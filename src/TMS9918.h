@@ -428,7 +428,18 @@ private:
                                          uint16_t vramMask, uint32_t backdrop);
     static void renderGfxIILineRaw      (int line, uint32_t* lineBuf,
                                          const uint8_t* vram, const uint8_t* regs,
-                                         uint16_t vramMask, uint32_t backdrop);
+                                         uint16_t vramMask, uint32_t backdrop,
+                                         bool patColLeak = true);
+    // Graphics II pattern-table mask. On the TMS9918A / 9928A / 9929A the
+    // colour-table mask bits R3 b0-b4 also mask the pattern table (see the
+    // definition); the 91xx and the Toshiba clones do not.
+    static uint16_t gfxIIPatternMask(const uint8_t* regs, bool patColLeak);
+    static bool     hasPatColLeak(ChipType chip) {
+        return chip == ChipType::TMS9918A || chip == ChipType::TMS9929A;
+    }
+    // The undocumented M3 + (M1 or M2) modes keep Graphics II's per-third
+    // pattern selection (see the definition): the R4 a hybrid line reads.
+    static uint8_t  hybridLineR4(uint8_t r4, int line, ChipType chip);
     static void renderTextLineRaw       (int line, uint32_t* lineBuf,
                                          const uint8_t* vram, const uint8_t* regs,
                                          uint16_t vramMask, uint32_t backdrop);
@@ -620,5 +631,40 @@ private:
     static constexpr int kMinActiveDrainCycles = 9;   // unused — see note above
 
 };
+
+// Graphics II's pattern table on the TMS9918A: R4 b0-b1 mask the screen
+// third, AND R3 b0-b4 — the colour table's own mask bits — mask the
+// character number's top five bits. [B] TI Data Manual § 2.2.1 / Table 2-1
+// only asks for R3 = $7F|$FF and R4 = 3|7 (all ones), which hides it; [D]
+// MAME tms9928a.cpp update_table_masks @ dc524e15 (`m_99` → the colour mask
+// leaks into the pattern mask; «on 91xx family, the colour table mask
+// doesn't affect the pattern table mask») and openMSX VDP.cc
+// updatePatternBase @ dc7fbd29 (VM_PALCOL_MIRRORING on TMS99X8A / 9929A,
+// not on TMS91x8 / 9129 / the Toshibas), whose comment cites a capture of
+// real hardware (youtube XJljSJqzDR0) — [A] second-hand. Until 2026-11-28
+// POM2 masked with R4 alone (bug hunt 2026-11-28).
+inline uint16_t TMS9918::gfxIIPatternMask(const uint8_t* regs, bool patColLeak)
+{
+    const uint16_t third = (uint16_t)(regs[4] & 0x03) << 11;
+    return patColLeak ? static_cast<uint16_t>(third | ((uint16_t)(regs[3] & 0x1F) << 6) | 0x003F)
+                      : static_cast<uint16_t>(third | 0x07FF);
+}
+
+// M3 with M1 (text) or M2 (multicolour): the chip clears M3 for the mode but
+// NOT for the pattern address — Graphics II's per-third selection stays:
+// pattern base = R4 b2 | (the line's third AND R4 b0-b1). [D] meisei vdp.c
+// :435-437 @ 99977105 (`pg=(line<<5&pg)|(pg&0x2000)` before `mode^=2`, and
+// the Toshibas without the mask: `pg|=0x1800`), openMSX CharacterConverter
+// renderText1Q / renderMultiQ @ dc7fbd29, MAME tms9928a.cpp cases 3 and 6
+// @ dc524e15 (`+ ((y >> 6) << 8)`) — three readings that agree. Until
+// 2026-11-28 POM2 dropped the third and read every line from R4's first
+// table (bug hunt 2026-11-28). Returned as the R4 a raw line renderer reads,
+// so the text and multicolour painters stay as they are.
+inline uint8_t TMS9918::hybridLineR4(uint8_t r4, int line, ChipType chip)
+{
+    const bool toshiba = chip == ChipType::T7937A || chip == ChipType::T6950;
+    const uint8_t mask = toshiba ? uint8_t{0x03} : static_cast<uint8_t>(r4 & 0x03);
+    return static_cast<uint8_t>((r4 & 0x04) | ((line >> 6) & mask));
+}
 
 #endif // TMS9918_H

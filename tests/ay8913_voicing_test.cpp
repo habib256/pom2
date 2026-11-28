@@ -1,0 +1,316 @@
+// POM2 Apple II Emulator
+// Copyright (C) 2026 VERHILLE Arnaud
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+// The AY-3-8913 voicing (AUDIO-014, AyPsgSynth.h `Voicing`).
+//
+// 1. The 8910 path is the code that was there before, tick for tick: a
+//    generator-state hash over a long register stream, recorded from the
+//    tree at d5875c51 (before the voicing existed), must not move.
+// 2. The 8913's counters fire on EQUALITY: a period lowered below the
+//    running count holds the output for exactly the wrap, for a tone
+//    (12 bits) and for the envelope (16 bits + the /2 prescaler).
+// 3. After a /RESET the 8913's tone counters run in lock-step, so two notes
+//    written at different moments line up ([A] tomcw, AppleWin #1330).
+// 4. What it does NOT change: a period RAISED (same as the 8910), the
+//    noise generator, the read-back, and a held channel is HELD, not muted.
+
+#include "Ay3_8910.h"
+#include "AyPsgSynth.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+namespace {
+
+int g_fail = 0;
+#define CHECK(cond)                                                          \
+    do {                                                                     \
+        if (!(cond)) {                                                       \
+            std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__,     \
+                         #cond);                                             \
+            ++g_fail;                                                        \
+        }                                                                    \
+    } while (0)
+
+using pom2::ay::ChipSynthState;
+using pom2::ay::Voicing;
+
+void step(ChipSynthState& cs, const uint8_t* r, Voicing v)
+{
+    if (v == Voicing::Ay8913) pom2::ay::stepTickImpl<true>(cs, r);
+    else                      pom2::ay::stepTick(cs, r);
+}
+
+// The 8910 identity script: a deterministic register stream over ~3 M base
+// ticks that crosses every path of the tick model — tone periods raised and
+// lowered under the running count (incl. 0 and 1), noise periods, every
+// envelope shape and period (incl. EP 0 and 1), same-value R13 retriggers,
+// mixer and amplitude changes, /RESET. The hash covers the generator state
+// after every tick, so it pins the model exactly, not a float render.
+uint64_t identityScript(Voicing v)
+{
+    ChipSynthState cs;
+    uint8_t r[16] = {};
+    uint32_t seed = 0x8913u;
+    auto rnd = [&seed]() { seed = seed * 1664525u + 1013904223u; return seed >> 8; };
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&h](uint64_t x) { h ^= x; h *= 1099511628211ull; };
+    for (int burst = 0; burst < 3000; ++burst) {
+        const int writes = 1 + static_cast<int>(rnd() % 4);
+        for (int w = 0; w < writes; ++w) {
+            const uint32_t k = rnd() % 100;
+            if (k < 2) {                                   // /RESET
+                std::memset(r, 0, 14);
+                cs.resetGenerators();
+            } else {
+                const int reg = static_cast<int>(rnd() % 14);
+                uint8_t val = static_cast<uint8_t>(rnd());
+                if (reg == 1 || reg == 3 || reg == 5) val &= (k & 1) ? 0x0F : 0x01;
+                if (reg == 12) val &= (k & 1) ? 0x00 : 0x03;
+                if (reg == 11 && (k % 7) == 0) val = 0;    // EP 0 and 1
+                if (reg == 11 && (k % 7) == 1) val = 1;
+                r[reg] = val;
+                if (reg == 13) cs.envRetrigger = true;
+            }
+        }
+        pom2::ay::applyEnvShape(cs, r);
+        const int ticks = 1 + static_cast<int>(rnd() % 2000);
+        for (int t = 0; t < ticks; ++t) {
+            step(cs, r, v);
+            mix(cs.toneOut[0] | cs.toneOut[1] << 1 | cs.toneOut[2] << 2 | cs.noiseOut << 3 |
+                static_cast<uint64_t>(cs.envStep & 0x1F) << 8 |
+                static_cast<uint64_t>(cs.envAttack) << 16 |
+                static_cast<uint64_t>(cs.envHolding) << 24);
+            mix(cs.toneCounter[0] | static_cast<uint64_t>(cs.toneCounter[1]) << 16 |
+                static_cast<uint64_t>(cs.toneCounter[2]) << 32);
+            mix(cs.envCounter ^ static_cast<uint64_t>(cs.noiseLfsr) << 32);
+        }
+    }
+    return h;
+}
+
+void testIdentity()
+{
+    // Recorded with the AyPsgSynth.h of d5875c51 — the tree before the
+    // voicing existed — compiled against this same script. Moving it means
+    // the default sound of every Mockingboard, Phasor and Echo+ changed.
+    constexpr uint64_t kBefore8913 = 0xed27c532ae982dfcull;
+    const uint64_t h8910 = identityScript(Voicing::Ay8910);
+    if (h8910 != kBefore8913)
+        std::fprintf(stderr, "8910 hash 0x%016llx\n", static_cast<unsigned long long>(h8910));
+    CHECK(h8910 == kBefore8913);
+    // The 8913 model itself, pinned so a change to it is a decision.
+    constexpr uint64_t k8913 = 0x542ed1f3f3ada679ull;
+    const uint64_t h8913 = identityScript(Voicing::Ay8913);
+    if (h8913 != k8913)
+        std::fprintf(stderr, "8913 hash 0x%016llx\n", static_cast<unsigned long long>(h8913));
+    CHECK(h8913 == k8913);
+    CHECK(h8913 != h8910);
+    std::printf("  ok: the 8910 tick model is the one before the voicing; the 8913's is pinned\n");
+}
+
+/// Ticks until channel A's output next changes (cap: `limit`).
+int ticksToToggle(ChipSynthState& cs, const uint8_t* r, Voicing v, int limit)
+{
+    const uint8_t was = cs.toneOut[0];
+    for (int t = 1; t <= limit; ++t) {
+        step(cs, r, v);
+        if (cs.toneOut[0] != was) return t;
+    }
+    return -1;
+}
+
+void testToneLoweredBelowCount()
+{
+    for (Voicing v : { Voicing::Ay8910, Voicing::Ay8913 }) {
+        ChipSynthState cs;
+        uint8_t r[16] = {};
+        r[0] = 0xE9; r[1] = 0x01;                       // 489, Cybernoid's first note
+        // Free-running from the reset, the 8913's counter meets 489 at once;
+        // settle both on the note.
+        while (ticksToToggle(cs, r, v, 5000) != 489) {}
+        for (int t = 0; t < 300; ++t) step(cs, r, v);   // count is now 300
+        CHECK(cs.toneCounter[0] == 300);
+        r[0] = 0xCD; r[1] = 0x00;                       // 205 < 300
+        const int gap = ticksToToggle(cs, r, v, 10000);
+        if (v == Voicing::Ay8910) {
+            CHECK(gap == 1);                            // >= fires at once
+        } else {
+            CHECK(gap == 4096 - 300 + 205);             // the long way round
+            CHECK(ticksToToggle(cs, r, v, 10000) == 205);   // then the new note
+        }
+    }
+    std::printf("  ok: a tone period lowered below the count — 8910 at once, 8913 after the wrap\n");
+}
+
+void testToneRaisedIsTheSame()
+{
+    for (Voicing v : { Voicing::Ay8910, Voicing::Ay8913 }) {
+        ChipSynthState cs;
+        uint8_t r[16] = {};
+        r[0] = 0xCD;
+        while (ticksToToggle(cs, r, v, 5000) != 205) {}
+        for (int t = 0; t < 100; ++t) step(cs, r, v);
+        r[0] = 0xE9; r[1] = 0x01;                       // 489 > 100
+        CHECK(ticksToToggle(cs, r, v, 10000) == 489 - 100);
+    }
+    std::printf("  ok: a period raised above the count behaves the same on both parts\n");
+}
+
+void testPeriodZero()
+{
+    ChipSynthState a, b;
+    uint8_t r[16] = {};
+    CHECK(ticksToToggle(a, r, Voicing::Ay8910, 10) == 1);       // 0 behaves as 1
+    CHECK(ticksToToggle(b, r, Voicing::Ay8913, 10000) == 4096); // met at the wrap
+    std::printf("  ok: period 0 — 8910 every tick (MAME), 8913 at each 4096-tick wrap\n");
+}
+
+void testAlignmentAfterReset()
+{
+    // mb-audit's tone test, as tomcw describes it (#1330): every channel at
+    // $400, written one after the other ~262 cycles (~33 ticks) apart.
+    for (Voicing v : { Voicing::Ay8910, Voicing::Ay8913 }) {
+        ChipSynthState cs;
+        uint8_t r[16] = {};
+        for (int t = 0; t < 900; ++t) step(cs, r, v);
+        r[1] = 0x04;                                    // A
+        for (int t = 0; t < 33; ++t) step(cs, r, v);
+        r[3] = 0x04;                                    // B, 33 ticks later
+        for (int t = 0; t < 33; ++t) step(cs, r, v);
+        r[5] = 0x04;                                    // C
+        int edgesA = 0, together = 0;
+        for (int t = 0; t < 40000; ++t) {
+            const uint8_t a0 = cs.toneOut[0], b0 = cs.toneOut[1], c0 = cs.toneOut[2];
+            step(cs, r, v);
+            const bool ea = cs.toneOut[0] != a0, eb = cs.toneOut[1] != b0,
+                       ec = cs.toneOut[2] != c0;
+            if (ea && t >= 8192) { ++edgesA; if (eb && ec) ++together; }
+        }
+        CHECK(edgesA > 10);
+        if (v == Voicing::Ay8913) CHECK(together == edgesA);   // phase-aligned
+        else                      CHECK(together == 0);        // offset by the writes
+    }
+    std::printf("  ok: after /RESET the 8913's notes line up whatever the write times\n");
+}
+
+void testEnvelopeLoweredBelowCount()
+{
+    for (Voicing v : { Voicing::Ay8910, Voicing::Ay8913 }) {
+        ChipSynthState cs;
+        uint8_t r[16] = {};
+        r[11] = 0x40;                                   // EP 64 = 128 ticks a step
+        r[13] = 0x08;                                   // sawtooth down, repeating
+        cs.envRetrigger = true;
+        pom2::ay::applyEnvShape(cs, r);
+        // Settle on a step edge, then run 100 ticks into the next step.
+        int guard = 0;
+        while (cs.envCounter != 0 && ++guard < 200000) step(cs, r, v);
+        int s = cs.envStep;
+        while (cs.envStep == s) step(cs, r, v);
+        for (int t = 0; t < 100; ++t) step(cs, r, v);
+        CHECK(cs.envCounter == 100);
+        r[11] = 0x10;                                   // EP 16: threshold 32 < 100
+        s = cs.envStep;
+        int held = 0;
+        while (cs.envStep == s && held < 200000) { step(cs, r, v); ++held; }
+        if (v == Voicing::Ay8910) CHECK(held == 1);
+        else                      CHECK(held == 131072 - 100 + 32);
+    }
+    std::printf("  ok: an envelope period lowered below the count — 8913 frozen for the wrap\n");
+}
+
+void testNoiseUnchanged()
+{
+    ChipSynthState a, b;
+    uint8_t r[16] = {};
+    r[6] = 0x07;
+    for (int t = 0; t < 50000; ++t) {
+        step(a, r, Voicing::Ay8910);
+        step(b, r, Voicing::Ay8913);
+        if (t == 20000) r[6] = 0x03;                    // lowered under the count
+        if (a.noiseLfsr != b.noiseLfsr) { CHECK(a.noiseLfsr == b.noiseLfsr); break; }
+    }
+    std::printf("  ok: the noise generator is the 8910's on both (no observation either way)\n");
+}
+
+void testHeldNotMuted()
+{
+    // A channel the 8913 holds HIGH keeps sounding at its amplitude — the
+    // spike on each volume change in tomcw's real-hardware Cybernoid trace.
+    ChipSynthState cs;
+    uint8_t r[16] = {};
+    r[7] = 0x3E;                                        // tone A on, noise off
+    r[8] = 0x0D;
+    r[0] = 0xE9; r[1] = 0x01;
+    while (ticksToToggle(cs, r, Voicing::Ay8913, 5000) != 489 || cs.toneOut[0] != 1) {}
+    for (int t = 0; t < 300; ++t) step(cs, r, Voicing::Ay8913);
+    r[0] = 0xCD; r[1] = 0x00;                           // held for 4001 ticks
+    const float acc = pom2::ay::integrateChipTicks(cs, r, 3000.0f, Voicing::Ay8913);
+    CHECK(cs.toneOut[0] == 1);
+    const float expect = 3000.0f * pom2::ay::kVolumeTable[13];
+    CHECK(acc > expect * 0.9999f && acc < expect * 1.0001f);
+    std::printf("  ok: a held channel holds its level (not tomcw's mute)\n");
+}
+
+void testReadBackIsTheSocketsNotTheVoicing()
+{
+    // R7 = $FF, R14 = $55, R15 = $69, then read back — mb-audit #22.
+    auto readBack = [](pom2::Ay3_8910::Chip chip, int reg) {
+        pom2::Ay3_8910 ay;
+        ay.chip = chip;
+        auto put = [&](uint8_t rg, uint8_t val) {
+            ay.applyControl(rg, 0x07);  ay.applyControl(rg, 0x04);
+            ay.applyControl(val, 0x06); ay.applyControl(val, 0x04);
+        };
+        put(7, 0xFF); put(14, 0x55); put(15, 0x69);
+        ay.applyControl(static_cast<uint8_t>(reg), 0x07);
+        ay.applyControl(static_cast<uint8_t>(reg), 0x04);
+        ay.applyControl(0, 0x05);
+        return ay.busOut;
+    };
+    for (Voicing v : { Voicing::Ay8910, Voicing::Ay8913 }) {
+        pom2::ay::setVoicing(v);
+        CHECK(pom2::ay::voicing() == v);
+        CHECK(readBack(pom2::Ay3_8910::Chip::Ay8913, 7) == 0x3F);
+        CHECK(readBack(pom2::Ay3_8910::Chip::Ay8913, 14) == 0x0E);
+        CHECK(readBack(pom2::Ay3_8910::Chip::Ay8910, 15) == 0x69);
+    }
+    pom2::ay::setVoicing(Voicing::Ay8910);
+    std::printf("  ok: the read-back follows the socket's part, never the voicing\n");
+}
+
+} // namespace
+
+int main()
+{
+    std::printf("ay8913_voicing:\n");
+    CHECK(pom2::ay::voicing() == Voicing::Ay8910);      // the default
+    testIdentity();
+    testToneLoweredBelowCount();
+    testToneRaisedIsTheSame();
+    testPeriodZero();
+    testAlignmentAfterReset();
+    testEnvelopeLoweredBelowCount();
+    testNoiseUnchanged();
+    testHeldNotMuted();
+    testReadBackIsTheSocketsNotTheVoicing();
+    if (g_fail) { std::fprintf(stderr, "%d check(s) failed\n", g_fail); return 1; }
+    std::printf("ay8913_voicing: all passed\n");
+    return 0;
+}

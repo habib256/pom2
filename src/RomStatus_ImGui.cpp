@@ -242,6 +242,7 @@ void RomStatus_ImGui::rescan()
     romDir_.clear();
     missingRequired_ = 0;
     missingOptional_ = 0;
+    missingImportOnly_ = 0;
 
     for (const auto& d : pom2::resourceSearchDirs()) {
         searchRoots_.push_back(d.string());
@@ -419,24 +420,35 @@ void RomStatus_ImGui::rescan()
         }
         p.crcLabel     = e.knownCrcLabel ? e.knownCrcLabel : "";
         p.requiredSize = e.size;
+        bool anyDownloadable = false, anyImportOnly = false;
         for (const char* c : e.candidates) {
             FileState f;
             f.candidate = c;
             f.crcKnown  = (e.knownCrc != 0);
             p.files.push_back(std::move(f));
+            if (pom2::romImportOnly(c)) { anyImportOnly = true; continue; }
+            for (const auto& x : pom2::romFetchCatalog())
+                if (x.destRel && std::string(x.destRel) == c && pom2::romDownloadable(x))
+                    anyDownloadable = true;
         }
+        p.importOnly = anyImportOnly && !anyDownloadable;
         scanProbe(p);
         // Re-evaluate the reference CRC now that the bytes are hashed.
         for (auto& f : p.files)
             if (f.found && f.crcKnown) f.crcOk = (f.crc == e.knownCrc);
         if (p.missingEffect != Probe::Missing::Unused &&
             (p.usedIndex < 0 ||
-             !p.files[static_cast<std::size_t>(p.usedIndex)].sizeOk))
-            ++missingOptional_;
+             !p.files[static_cast<std::size_t>(p.usedIndex)].sizeOk)) {
+            // Absent and import-only: no download would bring it, so it is
+            // not in the count the Download button is offered against.
+            if (p.importOnly && p.usedIndex < 0) ++missingImportOnly_;
+            else                                 ++missingOptional_;
+        }
         cards_.push_back(std::move(p));
     }
 
     scanned_ = true;
+    if (onRescan_) onRescan_();
 }
 
 void RomStatus_ImGui::renderTable(const char* id, std::vector<Probe>& rows,
@@ -499,6 +511,10 @@ void RomStatus_ImGui::renderTable(const char* id, std::vector<Probe>& rows,
         ImGui::TableNextColumn();
         if (have) {
             ImGui::TextUnformatted(used->candidate.c_str());
+        } else if (p.importOnly) {
+            // No source serves it yet: say how it gets here instead of a
+            // "missing" the Download button cannot answer.
+            ImGui::TextDisabled("import only (no download source yet)");
         } else {
             switch (p.missingEffect) {
             case Probe::Missing::Degraded:
@@ -646,6 +662,12 @@ void RomStatus_ImGui::render(bool* open, const std::string& activeProfileName,
                            " %d optional ROM or sample%s missing or invalid — "
                            "hover a row for the impact.",
                            missingOptional_, missingOptional_ == 1 ? "" : "s");
+    if (missingImportOnly_ > 0)
+        ImGui::TextDisabled(ICON_FA_FILE_IMPORT
+                            " %d optional ROM%s not here that no source can download yet — "
+                            "import %s (button below, or drop the file on the window).",
+                            missingImportOnly_, missingImportOnly_ == 1 ? "" : "s",
+                            missingImportOnly_ == 1 ? "it" : "them");
     if (missingRequired_ == 0 && missingOptional_ == 0)
         ImGui::TextColored(colOk(), ICON_FA_CIRCLE_CHECK
                            " Firmware and optional ROMs/samples are available "

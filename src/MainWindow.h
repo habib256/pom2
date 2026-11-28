@@ -34,12 +34,14 @@
 #include "Mat4.h"           // pom2::OrbitCamera member (3D voxel view)
 #include "AppleKeyLatch.h"
 #include "KeyboardJoystick.h"
+#include "MousePaddleButtons.h"  // pom2::mousepaddle (issue #26)
 #include "MouseGrab.h"      // pom2::mousegrab::Context (mouseGrabContext)
 #include "Pom2Theme.h"      // pom2::UiAccent member (View ▸ Interface)
 #include "PostScriptRender.h" // pom2::PostScriptSpooler member (LaserWriter)
 #include "PrinterScreenDump.h" // pom2::ScreenDumpOptions member
 #include "PanelRegistry.h"  // pom2::PanelRegistry member (the panel table)
 #include "SlotConnectors.h" // pom2::ConnectorSection member (Slot Config)
+#include "CardShortcutMenu.h" // pom2::CardShortcutPlan member (card shortcut menus)
 #include "RetroArtwork.h"
 #include "DriveRackFilePicker.h"
 #include "SessionFilePicker.h"
@@ -988,6 +990,25 @@ private:
     /// (percent of the screen that sweeps 0..255, default 100). PaddleMouse.h.
     bool   paddleMouseEnabled() const;
     double paddleMouseRange() const;
+    /// Issue #26: the host mouse buttons as PB0-PB2 — `mouse_paddle_buttons`
+    /// (off | auto | on, default auto) and `mouse_paddle_button_pb0..2`
+    /// (none | left | right | middle). Policy in MousePaddleButtons.h.
+    pom2::mousepaddle::Mode    mousePaddleButtonsMode() const;
+    pom2::mousepaddle::Mapping mousePaddleButtonsMapping() const;
+    void setMousePaddleButtonsMode(pom2::mousepaddle::Mode mode);
+    void setMousePaddleButtonMapping(int pbIdx, int hostButton);
+    /// The Machine-menu entry; the Joystick panel carries the same controls.
+    void renderMousePaddleButtonsMenu();
+    pom2::mousepaddle::Tracker mousePaddleTracker_;
+    /// The facts the last poll decided with — the menu and the Joystick
+    /// panel show the same verdict (`inactiveReason`) without re-deriving it.
+    pom2::mousepaddle::Context mousePaddleLastCtx_;
+    /// The previous frame's `screenHovered_`. renderFrame clears the live
+    /// flag BEFORE the game-port poll and renderScreenWindow sets it again
+    /// AFTER, so the poll must read this copy — reading `screenHovered_`
+    /// there always saw false, and INPUT-003's left/right = PB0/PB1 never
+    /// pressed anything.
+    bool screenHoveredLastFrame_ = false;
     /// Host Shift keys held, OR'd onto the //e Shift-key mod's PB2 wire.
     bool        leftShiftDown_  = false;
     bool        rightShiftDown_ = false;
@@ -1544,6 +1565,13 @@ private:
     void renderMissingFirmwareNotice();
     void reloadMissingFirmware();
     void openRomSetup(bool download);
+    /// The ROM Status panel, built on first use with its rescan listener
+    /// (romsMayHaveChanged) attached — the two places that create it.
+    pom2::RomStatus_ImGui& ensureRomStatusPanel();
+    /// A dump may have arrived (import, drop, download, Rescan): re-read what
+    /// is otherwise looked for once at start-up — the SSI 263 parameter ROM,
+    /// taken live (AudioCoordinator::refreshSsi263Voice).
+    void romsMayHaveChanged();
     bool romOfferChecked_ = false;
     int  romOfferMissing_ = 0;
     void renderPasteFileDialog();
@@ -1719,6 +1747,72 @@ private:
     /// rebuilds the machine. False when `fromKey` is not plugged or the
     /// rebuild was refused (the live machine is left intact either way).
     bool swapSlotCardVariant(const char* fromKey, const char* toKey);
+    /// Slot Configuration's Apply as a function: persist the user-editable
+    /// slots of `draft` (plus the staged Chat Mauve model when non-empty and
+    /// the RamWorks size when >= 0), rebuild — a cold boot — and on any
+    /// refusal put every key back exactly as it was (absent stays absent).
+    /// True when the machine took it; clears the panel's staged edits then.
+    /// The panel's button and Display ▸ Graphics card both call it.
+    /// Implemented in MainWindow_SlotConfig.cpp.
+    bool applySlotChanges(std::array<std::string, 8> draft,
+                          std::string chatMauveVariant, int ramWorksBanks);
+
+    // ── Card shortcut menus: Display ▸ Graphics card, Devices ▸ Z80 / CP/M
+    // cards, and their palette rows ──────────────────────────────────────
+    // Shortcuts onto the slot plan (MainWindow_CardShortcuts.cpp); the
+    // policy — what is offered, which slot, when to ask — is
+    // CardShortcutMenu.h, pinned by `card_shortcut_menu`.
+    /// The machine as the policy sees it: profile, plan, saved Chat Mauve
+    /// model, ROMs, Slot Config's staged edits.
+    pom2::CardShortcutMachine cardShortcutMachine() const;
+    /// Slot Configuration's staged-change count, 0 while its draft is unseeded.
+    int  stagedSlotChangeCount() const;
+    void renderZ80CardMenu();
+    /// The "which slot / discard staged edits?" confirmation. Called every
+    /// frame after the palette, outside any menu (a popup opened inside a
+    /// closing menu dies with it).
+    void renderCardShortcutConfirm();
+    /// Palette rows: id ("gfx.…" / "z80.…"), category, label, enabled, checked.
+    void forEachCardShortcutCommand(
+        const std::function<void(const std::string&, const char*, const std::string&,
+                                 bool, bool)>& fn);
+    /// Runs a "gfx.…" / "z80.…" palette id; false for any other id.
+    bool runCardShortcutCommand(const std::string& id);
+    /// A click on a choice (graphics or Z80): act, or open the confirmation.
+    void requestCardShortcut(const std::string& choiceId);
+    void requestCardShortcutRemoval(int slot);
+    /// Plug `c` into `slot` through applySlotChanges; on success an RGB card
+    /// also switches the display to the RGB monitor.
+    bool plugCardShortcut(const pom2::CardShortcut& c, int slot);
+    /// Unplug the graphics / Z80 card in `slot` through applySlotChanges.
+    bool unplugCardShortcut(int slot);
+    /// The Chat Mauve is plugged: switch its model live, the Le Chat Mauve
+    /// panel's path (no rebuild), persist it, show the RGB monitor.
+    bool switchChatMauveModel(const std::string& variant);
+    /// Display the RGB monitor, remembering the pipeline it replaced so
+    /// unplugging the card from the menu gives it back.
+    void showRgbMonitor();
+    /// The RGB card has left the plan (removed, or replaced from the "which
+    /// slot?" question): leave the RGB monitor for the pipeline it replaced.
+    void leaveRgbMonitorWithoutCard();
+    /// The Card Monitor switch (`card_monitor_switch`): 0 the card's soft
+    /// video switch, 1 Apple video, 2 card video. The Card Monitor panel's
+    /// radios and the Graphics card menu both set it here.
+    void setCardMonitorSwitch(int sel);
+    /// The Premium SoftCard //e tick: the saved option, or — in a loaded
+    /// session, which never holds the aux-slot card — the live hardware.
+    bool premiumSoftCardTicked();
+    struct CardShortcutConfirm {
+        bool                 openRequested = false;
+        bool                 removal = false;
+        int                  removeSlot = -1;
+        std::string          removeKey;     ///< The card asked about, re-checked each frame.
+        pom2::CardShortcut   choice;
+        pom2::CardShortcutPlan plan;
+    };
+    CardShortcutConfirm      cardConfirm_;
+    bool                     gfxRgbRemembered_ = false;
+    Apple2Display::HiResMode gfxPreRgbMode_ = Apple2Display::HiResMode::ColorCompositeOE;
     /// An Abstraction-Levels toggle whose setting the MACHINE has to take (the
     /// CCS 7710 and DAN ][ firmware levels): stage it, rebuild, and on a
     /// refusal put the key back exactly as it was and say so. The key is only

@@ -169,6 +169,9 @@ private:
         int  frameCycles = 17030;
         int  clockHz = 1022727;
         uint32_t now = 0;
+        /// RamWorks banks the recording has touched — read under the lock in
+        /// refresh(): the CPU thread allocates a plane on its first access.
+        std::array<bool, HeatData::kMaxAuxBanks> auxTouched{};
         std::vector<InterruptLoad::Frame> irq;
         InterruptLoad::Summary irqSummary;
         CycleMonitor monitor;

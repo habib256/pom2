@@ -570,7 +570,13 @@ src/StorageCoordinator.cpp               2456
 # bus reset keeps the card's 16 KB as the chip does; POM1 should pick up the
 # same split, which keeps the two copies diffable.
 #   src/TMS9918.cpp: 2029 -> 2037 (+8)
-src/TMS9918.cpp                          2037
+# 2026-11-28 (bug hunt, graphics cards): /RESET keeps R2-R7 ([B] TI Data
+# Manual § 2.1.7), and the M3-hybrid modes keep the screen third — the two
+# dispatchers pass the line's R4 through. The two table-addressing rules
+# themselves went inline into TMS9918.h; what stays is the dispatch and the
+# graded comments. POM1 should pick up the same three changes.
+#   src/TMS9918.cpp: 2037 -> 2056 (+19)
+src/TMS9918.cpp                          2056
 # 2026-11-18: ACCEPTED BY THE OWNER, same occasion as Memory.cpp above: the
 # paint editor that one alt-tab could kill (7fe85eec +20) and the deferred
 # items of both rounds (9548bc03 +97). Recorded at the exact size.

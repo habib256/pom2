@@ -59,7 +59,15 @@ title dix-auto iie-pal dix
   check scroll-scroll-scroll     # 174
   run 69
   check crazy-cycles             # 243
-  run 124
+  # Crazy Cycles part II, the two halves of AppleWin GH#1443 (PAL //e):
+  # HGR left, TEXT thrown mid-line and held through the next line's burst
+  # window -> no colour burst on any line, the PAL decoder kills the colour;
+  # TEXT left, HGR right -> the burst is there, colour (DEV § Colour burst).
+  run 24
+  check crazy-cycles-hgr-left    # 267
+  run 24
+  check crazy-cycles-hgr-right   # 291
+  run 76
   check question-of-frames       # 367
   run 76
   check plasmagoria              # 443

@@ -20,6 +20,7 @@
 
 #include "JoystickInput.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -117,6 +118,8 @@ JoystickPanel_ImGui::FrameResult JoystickPanel_ImGui::render(
     r.invert     = snap.invert;
     r.squareGate = snap.squareGate;
     r.source     = snap.source;
+    r.mouseButtonsMode = snap.mouseButtonsMode;
+    r.mouseButtonsMap  = snap.mouseButtonsMap;
 
     if (!open) { learning_ = -1; return r; }
 
@@ -158,6 +161,46 @@ JoystickPanel_ImGui::FrameResult JoystickPanel_ImGui::render(
         ImGui::SetTooltip("Arrows replace mouse/pad axes on PDL0/1. X = fire 1, Z = fire 2.\n"
                           "These keys stop typing into the Apple II. Menus and text fields keep them.\n"
                           "Ctrl/Alt/Super shortcuts keep their normal meaning.");
+
+    // ─── Mouse buttons as PB0-PB2 (issue #26, MousePaddleButtons.h) ─────
+    {
+        const char* modes[] = { "Off", "Auto (no controller plugged)", "On" };
+        ImGui::SetNextItemWidth(220.0f);
+        if (ImGui::Combo("Mouse buttons = fire", &r.mouseButtonsMode, modes, 3))
+            r.mouseButtonsChanged = true;
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "The host mouse buttons press the game-port buttons PB0-PB2\n"
+                "($C061-$C063) — the paddle / joystick fire buttons.\n"
+                "Auto: only while no game controller is plugged in (or while\n"
+                "'Mouse drives paddles 0/1' is on). A press counts only if it\n"
+                "starts on the Apple II screen. Inactive while the pointer is\n"
+                "captured, and while the program has switched an emulated\n"
+                "mouse on: then the clicks are the mouse's.");
+        if (r.mouseButtonsMode != 0) {
+            const char* buttons[] = { "none", "left", "right", "middle" };
+            for (int pb = 0; pb < kButtons; ++pb) {
+                ImGui::PushID(pb);
+                int cur = std::clamp(r.mouseButtonsMap[pb], -1, 2) + 1;
+                ImGui::SetNextItemWidth(90.0f);
+                char label[16];
+                std::snprintf(label, sizeof(label), "PB%d", pb);
+                if (ImGui::Combo(label, &cur, buttons, 4)) {
+                    r.mouseButtonsMap[pb] = cur - 1;
+                    r.mouseButtonsChanged = true;
+                }
+                if (ImGui::IsItemHovered() && snap.mouseMiddleInert && r.mouseButtonsMap[pb] == 2)
+                    ImGui::SetTooltip("The middle button toggles pointer capture while a Mouse\n"
+                                      "Card is plugged (or pans the 3D view): that job wins.");
+                ImGui::PopID();
+                if (pb + 1 < kButtons) ImGui::SameLine();
+            }
+            if (snap.mouseButtonsStatus.empty())
+                ImGui::TextDisabled("Mouse buttons: active.");
+            else
+                ImGui::TextDisabled("Mouse buttons: inactive — %s.", snap.mouseButtonsStatus.c_str());
+        }
+    }
 
     // ─── Device combo ────────────────────────────────────────────────────
     auto previewLabel = [&](int idx) -> std::string {

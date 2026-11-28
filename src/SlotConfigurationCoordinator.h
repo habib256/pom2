@@ -120,6 +120,48 @@ public:
                    ? dedupCleared_[static_cast<std::size_t>(slot)] : kNone;
     }
 
+    // ── A loaded session's slot plan (2026-11-29) ─────────────────────────
+    //
+    // A loaded session (docs/session-format.md) brings its OWN slot layout:
+    // the machine runs it, the user's `slot_N_card` keys still describe the
+    // user's machine, and the quit-time writer leaves them alone. An Apply
+    // made there (Slot Config, the card shortcut menu) used to write the
+    // session's WHOLE plan into those keys — plugging one SoftCard replaced
+    // six slots the user never touched — because the rebuild reads its plan
+    // from settings. Now the rebuild reads the staged plan through this
+    // override, and the keys take only the slots the user changed.
+
+    /// Make the next resolve() read `plan` INSTEAD of the saved slot keys
+    /// (the profile's built-ins, the //c rules and the single-instance policy
+    /// still apply). Held until clearPlanOverride(): the caller scopes it to
+    /// one rebuild.
+    void setPlanOverride(const CardMap& plan) { planOverride_ = plan; hasPlanOverride_ = true; }
+    void clearPlanOverride() noexcept { hasPlanOverride_ = false; }
+    bool hasPlanOverride() const noexcept { return hasPlanOverride_; }
+
+    /// What an Apply wrote to the slot keys, and what they held before — so a
+    /// refused rebuild puts back EXACTLY what was there, an absent key absent
+    /// (SettingRebuild.h, `Settings::capture`).
+    struct SlotKeyWrites {
+        std::array<bool, 8>        written{};
+        std::array<bool, 8>        wasPresent{};
+        std::array<std::string, 8> was{};
+        bool any() const noexcept;
+        /// Restore every written key to its captured state.
+        void undo(Settings& settings, const ProfileConfig& cfg) const;
+    };
+
+    /// Write the staged `draft` into the slot keys for `cfg`. Outside a
+    /// session (`sessionBaseline` null) every user-editable slot is written,
+    /// as Apply always did (slotKeyShouldPersist: no built-in, no
+    /// force-emptied //c connector, no slot resolve() emptied on its own).
+    /// In a loaded session, only the slots whose draft differs from
+    /// `*sessionBaseline` — the session machine's plan before the change —
+    /// are: the others keep the user's value, an absent key stays absent.
+    SlotKeyWrites writeDraftKeys(Settings& settings, const ProfileConfig& cfg,
+                                 const CardMap& draft,
+                                 const CardMap* sessionBaseline) const;
+
     /// True when `cardKey` is single-instance AND some slot other than
     /// `exceptSlot` already holds it in the effective plan. The Abstraction
     /// Levels panel asks before swapping a card for its other-level twin:
@@ -131,6 +173,8 @@ private:
     CardMap effectivePlan_{};
     CardMap draft_{};
     CardMap dedupCleared_{};
+    CardMap planOverride_{};
+    bool    hasPlanOverride_ = false;
 };
 
 } // namespace pom2

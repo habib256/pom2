@@ -106,11 +106,37 @@ pom2::SmartPortCard* plugSmartPort(EmulationController& ctrl)
     return raw;
 }
 
+// Under ASan / TSan every memcpy and lock is several times slower, so the
+// legitimate locked part (case D's ~30 MiB capture memcpy) can pass one PAL
+// frame on a shared runner: the nightly sanitizer leg went red on that
+// (issue #25, 2026-11-27) and green the next night with the same code. The
+// floor is a TIMING budget; the normal Linux and macOS legs run this test
+// and enforce it. Under a sanitizer the operations are still all checked
+// (they happened, they saved) and the time is only reported.
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+constexpr bool kSanitized = true;
+#elif defined(__has_feature)
+#  if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+constexpr bool kSanitized = true;
+#  else
+constexpr bool kSanitized = false;
+#  endif
+#else
+constexpr bool kSanitized = false;
+#endif
+
 void check(const char* what, long long waitUs, long long totalUs)
 {
     std::printf("  %-42s total %7lld us, max lock wait %6lld us\n", what, totalUs, waitUs);
+    std::fflush(stdout);   // an abort used to lose these lines from the CI log
     if (waitUs > kFloorUs) {
+        if (kSanitized) {
+            std::printf("  (sanitizer build: %lld us over the %lld us floor, reported only)\n",
+                        waitUs, kFloorUs);
+            return;
+        }
         std::printf("FAIL: %s held stateMutex for %lld us (floor %lld)\n", what, waitUs, kFloorUs);
+        std::fflush(stdout);
         assert(false && "file I/O under stateMutex");
     }
 }

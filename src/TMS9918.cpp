@@ -162,21 +162,24 @@ void TMS9918::reset()
         }
     }
     resetPin();
+    // Power-on keeps no register (unlike resetPin): all clear, R7 = $0F white.
+    regs.fill(0);
+    regs[7] = 0x0F;
+    snapshotDirty = true;
     framebuffer.fill(kPalette[15]);            // start with all-white screen (matches Replica-1 silicon)
 }
 
 void TMS9918::resetPin()
 {
     if (siliconStrictMode && (regs[1] & 0x80)) remapVramForR1Bit7(true);   // R1 -> 0: 4K mapping
-    regs.fill(0);
-    // Power-on backdrop: white. [A] one observation, Claudio's Replica-1 with a
-    // real TMS9918A (2026-05-12): hardReset boots into a white-on-white screen
-    // (white backdrop, display ON appears white because pattern table holds
-    // unpredictable bits that mostly render through the bistable VRAM). POM1
-    // emulates the visual result by setting R7 = $0F (colour 15 = white) on
-    // reset; with R1 bit 6 = 0 (display blanked from regs.fill(0)) the
-    // renderer paints just the backdrop, giving uniform white.
-    regs[7] = 0x0F;
+    // [B] TI TMS9918A Data Manual (Nov 1982) § 2.1.7: /RESET «clears VDP
+    // registers 0 and 1» (the display blanks), § 2.3.1-2.3.3 F, C and 5S —
+    // R2-R7 keep the program's values. [D] MAME device_reset @ dc524e15
+    // clears all eight; B outranks it. Until 2026-11-28 a Ctrl-Reset here
+    // whitened the backdrop and moved every table to $0000 (bug hunt). The
+    // white power-on backdrop ([A] Claudio's Replica-1, 2026-05-12) is reset().
+    regs[0] = 0;
+    regs[1] = 0;
     statusReg       = 0;
     controlLatch    = 0;
     latchIsSecond   = false;
@@ -776,17 +779,21 @@ void TMS9918::renderToBuffer(uint32_t* pixels, const Snapshot& snap)
 
     // meisei mode encoding: bit 0 = M1, bit 1 = M3, bit 2 = M2.
     int mode = (m1 ? 1 : 0) | (m3 ? 2 : 0) | (m2 ? 4 : 0);
-    if ((mode & 2) && (mode & 5)) mode ^= 2;
+    const bool m3Hybrid = (mode & 2) && (mode & 5);
+    if (m3Hybrid) mode ^= 2;
+    std::array<uint8_t, 8> hybridRegs = snap.regs;   // hybridLineR4, per line
 
     for (int line = 0; line < kScreenHeight; ++line) {
         uint32_t* lineBuf = &pixels[line * kScreenWidth];
         // Backdrop pre-fill already done above.
+        if (m3Hybrid) hybridRegs[4] = hybridLineR4(snap.regs[4], line, snap.chipType);
 
         switch (mode) {
             case 0: renderGfxILineRaw      (line, lineBuf, snap.vram.data(), snap.regs.data(), mask, backdrop); break;
-            case 1: renderTextLineRaw      (line, lineBuf, snap.vram.data(), snap.regs.data(), mask, backdrop); break;
-            case 2: renderGfxIILineRaw     (line, lineBuf, snap.vram.data(), snap.regs.data(), mask, backdrop); break;
-            case 4: renderMulticolorLineRaw(line, lineBuf, snap.vram.data(), snap.regs.data(), mask, backdrop); break;
+            case 1: renderTextLineRaw      (line, lineBuf, snap.vram.data(), hybridRegs.data(), mask, backdrop); break;
+            case 2: renderGfxIILineRaw     (line, lineBuf, snap.vram.data(), snap.regs.data(), mask, backdrop,
+                                            hasPatColLeak(snap.chipType)); break;
+            case 4: renderMulticolorLineRaw(line, lineBuf, snap.vram.data(), hybridRegs.data(), mask, backdrop); break;
             case 5: renderTextBarsLineRaw  (line, lineBuf, snap.regs.data(), backdrop); break;
             default: break;
         }
@@ -865,13 +872,14 @@ void TMS9918::renderGfxILineRaw(int line, uint32_t* lineBuf,
 
 void TMS9918::renderGfxIILineRaw(int line, uint32_t* lineBuf,
                                  const uint8_t* vram, const uint8_t* regs,
-                                 uint16_t vramMask, uint32_t backdrop)
+                                 uint16_t vramMask, uint32_t backdrop,
+                                 bool patColLeak)
 {
     const uint16_t nameBase    = (uint16_t)(regs[2] & 0x0F) << 10;
     const uint16_t colorBase   = (uint16_t)(regs[3] & 0x80) << 6;
     const uint16_t colorMask   = ((uint16_t)(regs[3] & 0x7F) << 6) | 0x003F;
     const uint16_t patternBase = (uint16_t)(regs[4] & 0x04) << 11;
-    const uint16_t patternMask = ((uint16_t)(regs[4] & 0x03) << 11) | 0x07FF;
+    const uint16_t patternMask = gfxIIPatternMask(regs, patColLeak);
     const int row       = line / 8;
     const int lineInRow = line % 8;
     const int section   = row / 8;
@@ -1259,13 +1267,21 @@ void TMS9918::renderLineToTemp(int line, uint32_t* lineBuf, uint8_t latchR0, uin
     int mode = (m1 ? 1 : 0) | (m3 ? 2 : 0) | (m2 ? 4 : 0);
     // Hybrid M3 + (M1 or M2): chip silently clears M3 internally (meisei
     // vdp.c:443-444). M1+M3 → text; M3+M2 → multicolor; all → text+M2 (mode 5).
-    if ((mode & 2) && (mode & 5)) mode ^= 2;
+    // The pattern address keeps the screen third (hybridLineR4).
+    std::array<uint8_t, 8> hybridRegs = regs;
+    const uint8_t* modeRegs = regs.data();
+    if ((mode & 2) && (mode & 5)) {
+        mode ^= 2;
+        hybridRegs[4] = hybridLineR4(regs[4], line, chipType);
+        modeRegs = hybridRegs.data();
+    }
 
     switch (mode) {
         case 0: renderGfxILineRaw      (line, lineBuf, vram.data(), regs.data(), mask, backdrop); break;
-        case 1: renderTextLineRaw      (line, lineBuf, vram.data(), regs.data(), mask, backdrop); break;
-        case 2: renderGfxIILineRaw     (line, lineBuf, vram.data(), regs.data(), mask, backdrop); break;
-        case 4: renderMulticolorLineRaw(line, lineBuf, vram.data(), regs.data(), mask, backdrop); break;
+        case 1: renderTextLineRaw      (line, lineBuf, vram.data(), modeRegs, mask, backdrop); break;
+        case 2: renderGfxIILineRaw     (line, lineBuf, vram.data(), regs.data(), mask, backdrop,
+                                        hasPatColLeak(chipType)); break;
+        case 4: renderMulticolorLineRaw(line, lineBuf, vram.data(), modeRegs, mask, backdrop); break;
         case 5: renderTextBarsLineRaw  (line, lineBuf, regs.data(), backdrop); break;
         // After the XOR rule: 3 → 1 (text), 6 → 4 (multicolor), 7 → 5 (bars).
         default: break;
@@ -1499,7 +1515,7 @@ void TMS9918::renderGraphicsII(uint32_t* pixels, const Snapshot& s, uint32_t bac
     uint16_t colorBase   = (uint16_t)(s.regs[3] & 0x80) << 6;
     uint16_t colorMask   = ((uint16_t)(s.regs[3] & 0x7F) << 6) | 0x003F;
     uint16_t patternBase = (uint16_t)(s.regs[4] & 0x04) << 11;
-    uint16_t patternMask = ((uint16_t)(s.regs[4] & 0x03) << 11) | 0x07FF;
+    uint16_t patternMask = gfxIIPatternMask(s.regs.data(), hasPatColLeak(s.chipType));
 
     for (int row = 0; row < 24; row++) {
         int section = row / 8;
@@ -1704,7 +1720,10 @@ void TMS9918::renderSprites(uint32_t* pixels, const Snapshot& s)
 //                 do NOT collide — matches openMSX/meisei (the [-32, 288)
 //                 overscan model was retired May 2026). Real-silicon ground
 //                 truth here is still unconfirmed; cf. Programming_TMS9918.md
-//                 §11 Bug N°4 + Test E.
+//                 §11 Bug N°4 + Test E. [B] Data Manual § 2.3.2: off-screen
+//                 sprites «are also considered», not where; [D] openMSX
+//                 SpriteChecker.cc @ dc7fbd29: in-screen pixels only. [F]
+//                 settled by: a pair overlapping only in the border.
 //   bit 6 ($40) — 5th-sprite-on-scanline overflow.
 //   bits 0..4   — when bit 6 is latched, the SAT index of the 5th sprite.
 //                 Otherwise, the index of the last sprite the chip walked

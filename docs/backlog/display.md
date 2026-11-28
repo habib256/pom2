@@ -290,6 +290,13 @@ named constant, nothing structural.
 | //c / //c+ / //c PAL use the //e rule | `ColourBurst.h` | [F] | the //c Technical Reference's video timing, or a scope |
 | Steady-state monitor (no transient across a mode change) | `BurstMonitor.h` | [F] | a video capture of a real monitor across a TEXT → graphics switch |
 
+Cross-checked 2026-11-29 against AppleWin GH#1443 (Crazy Cycles part II on a
+real PAL TV, photographs in the issue): both halves agree (DEV.md). What the
+issue's colour photograph also shows and POM2 does not: green vertical
+fringes over the TEXT half — the TV's cross-colour from text dots that fall in
+its chroma band, which POM2's PAL path (no 4.43 MHz chroma, DISPLAY-003)
+cannot produce [F].
+
 Not modelled: a TEXT segment on a line that also shows graphics keeps its
 colour fringes on NTSC in the LUT/MAME pipelines (text is crisp there by
 design); the saturation and brightness of the PAL V-inverted picture; the

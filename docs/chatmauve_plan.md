@@ -16,7 +16,10 @@ carries where it comes from, and each gap says what would close it.*
 > goldens, and the questions of § 6. Changed in the code on 2026-11-28 from
 > this verification: the latch's power-on per variant and no re-arm on
 > Ctrl-Reset; the Eve takes the latch at HR 000 while ENHRCPREG is off; the
-> Video-7's DIP-switch text colour and black-and-white inverse text. § 0 and § 2.2 describe the model as it
+> Video-7's DIP-switch text colour and black-and-white inverse text; and
+> (bug hunt, same day) the panel's force-mode / re-arm and a model change
+> now reach beam-raced frames (the latch ring), and a DIP-switch change
+> repaints a paused text screen. § 0 and § 2.2 describe the model as it
 > was *before* the plan.
 >
 > **Verified against the sources 2026-11-28**, each re-read for this pass:

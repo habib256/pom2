@@ -302,9 +302,7 @@ void MainWindow::registerPanelDraws()
     // ROM Status builds its panel object on first use — it holds a scan of
     // every ROM path, which a session that never opens it should not pay for.
     draw(P::RomStatus, [this] {
-        if (!romStatusPanel)
-            romStatusPanel = std::make_unique<pom2::RomStatus_ImGui>();
-        romStatusPanel->render(
+        ensureRomStatusPanel().render(
             &show(P::RomStatus),
             std::string(pom2::profileConfig(activeProfile).displayName),
             settings->getString("mechanical_sound_path", ""));

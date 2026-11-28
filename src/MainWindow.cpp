@@ -1583,7 +1583,10 @@ void MainWindow::render()
     // down, if it draws at all. Clearing it here is what makes "the screen
     // window is collapsed / hidden / not reached this frame" mean "the
     // pointer is not the guest's" — a latched `true` would keep feeding the
-    // Mouse Card from a widget that is no longer on screen.
+    // Mouse Card from a widget that is no longer on screen. The game-port
+    // poll below runs before renderScreenWindow, so it reads last frame's
+    // verdict through its own copy (MousePaddleButtons.h).
+    screenHoveredLastFrame_ = screenHovered_;
     screenHovered_ = false;
 
     // Host cursor over the screen, as decided by the previous frame's
@@ -1848,6 +1851,8 @@ void MainWindow::render()
     renderStatusBar();
     // Last: the palette is an overlay and must draw above every panel.
     renderCommandPalette();
+    // The card shortcut menus' confirmation (a palette row can open it too).
+    renderCardShortcutConfirm();
 
     // Hide the host OS cursor whenever the AppleWin HLE firmware is
     // driving a visible emulated cursor AND the host pointer is over the

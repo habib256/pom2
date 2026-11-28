@@ -33,7 +33,11 @@
 #include "NoSlotClock.h"
 #include "Settings.h"
 
+#include "IconsFontAwesome6.h"
 #include "imgui.h"
+
+#include <algorithm>
+#include <cstdio>
 
 void MainWindow::renderNoSlotClockPanelWindow()
 {
@@ -233,8 +237,26 @@ void MainWindow::renderJoystickPanelWindow()
             snap.appleIIButton[i] |= keyboardJoystick_.button(i);
         }
     }
+    // Issue #26: the mouse buttons as PB0-PB2, with the verdict the last
+    // game-port poll reached (MousePaddleButtons.h).
+    {
+        const auto map = mousePaddleButtonsMapping();
+        snap.mouseButtonsMode = static_cast<int>(mousePaddleButtonsMode());
+        snap.mouseButtonsMap  = map.pb;
+        const char* why = pom2::mousepaddle::inactiveReason(mousePaddleLastCtx_);
+        snap.mouseButtonsStatus = why ? why : "";
+        snap.mouseMiddleInert = !pom2::mousepaddle::usable(mousePaddleLastCtx_,
+                                                           pom2::mousepaddle::kMiddle);
+        for (int i = 0; i < 3; ++i)
+            snap.appleIIButton[i] |= mousePaddleTracker_.held(map.pb[i]);
+    }
 
     auto result = joystickPanel->render("Joystick", show(pom2::PanelId::Joystick), snap);
+    if (result.mouseButtonsChanged) {
+        setMousePaddleButtonsMode(static_cast<pom2::mousepaddle::Mode>(
+            std::clamp(result.mouseButtonsMode, 0, 2)));
+        for (int i = 0; i < 3; ++i) setMousePaddleButtonMapping(i, result.mouseButtonsMap[i]);
+    }
     if (result.centreMask) joystick->centrePaddles(result.centreMask);
     if (result.changed) {
         controller->lockState().memory().setJoyportMode(result.joyportMode);
@@ -280,6 +302,56 @@ void MainWindow::renderJoystickPanelWindow()
             }
         }
     }
+}
+
+// Machine ▸ Mouse buttons = fire buttons (issue #26). The Joystick panel
+// carries the same controls; both write through the same setters.
+void MainWindow::renderMousePaddleButtonsMenu()
+{
+    using namespace pom2::mousepaddle;
+    if (!ImGui::BeginMenu(ICON_FA_COMPUTER_MOUSE "  Mouse buttons = fire buttons")) {
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "The host mouse buttons press the game-port buttons PB0-PB2\n"
+                "($C061-$C063), the paddle / joystick fire buttons.\n"
+                "Auto (default): only while no game controller is plugged in.");
+        return;
+    }
+    const Mode cur = mousePaddleButtonsMode();
+    if (ImGui::MenuItem("Off", nullptr, cur == Mode::Off)) setMousePaddleButtonsMode(Mode::Off);
+    if (ImGui::MenuItem("Auto (no game controller plugged in)", nullptr, cur == Mode::Auto))
+        setMousePaddleButtonsMode(Mode::Auto);
+    if (ImGui::MenuItem("On (even with a controller)", nullptr, cur == Mode::On))
+        setMousePaddleButtonsMode(Mode::On);
+    ImGui::Separator();
+    const Mapping map = mousePaddleButtonsMapping();
+    const bool middleInert = !usable(mousePaddleLastCtx_, kMiddle);
+    for (int pb = 0; pb < kPaddleButtons; ++pb) {
+        char label[48];
+        std::snprintf(label, sizeof(label), "PB%d ($C06%d) = %s###pb%d", pb, pb + 1,
+                      buttonKey(map.pb[pb]), pb);
+        if (ImGui::BeginMenu(label, cur != Mode::Off)) {
+            for (int b = kNone; b < kHostButtons; ++b) {
+                char item[48];
+                std::snprintf(item, sizeof(item), "%s%s", buttonKey(b),
+                              (b == kMiddle && middleInert) ? "  (inert: capture toggle)" : "");
+                if (ImGui::MenuItem(item, nullptr, map.pb[pb] == b))
+                    setMousePaddleButtonMapping(pb, b);
+            }
+            ImGui::EndMenu();
+        }
+    }
+    ImGui::Separator();
+    if (const char* why = inactiveReason(mousePaddleLastCtx_))
+        ImGui::TextDisabled("Inactive now: %s", why);
+    else
+        ImGui::TextDisabled("Active now");
+    ImGui::TextDisabled("A press counts only if it starts on the");
+    ImGui::TextDisabled("Apple II screen. Captured pointer, or a");
+    ImGui::TextDisabled("program that switched the mouse on: the");
+    ImGui::TextDisabled("clicks are the mouse's. Middle = capture");
+    ImGui::TextDisabled("toggle while a Mouse Card is plugged.");
+    ImGui::EndMenu();
 }
 
 // ─── Mouse Inspector ─────────────────────────────────────────────────────

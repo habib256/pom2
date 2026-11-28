@@ -190,6 +190,13 @@ public:
     void    appendSnapshotState(std::vector<uint8_t>& out) const override;
     void    loadSnapshotState(const uint8_t* data, std::size_t len) override;
 
+    /// How AY `chip` (0-3) SOUNDS: AY-3-8910 or AY-3-8913 counters
+    /// (AUDIO-014, `AyPsgSynth.h`); unset, it follows `pom2::ay::voicing()`.
+    /// The Phasor carries 8913s ([A] French Touch, RM Phasor 1.0). At the
+    /// Phasor's 2 MHz the 8913's held stretches halve ([A] tomcw #1330).
+    void setAyVoicing(int chip, pom2::ay::Voicing voicing);
+    pom2::ay::Voicing ayVoicing(int chip) const;
+
     // ─── Test hooks ──────────────────────────────────────────────────────
     /// Current Phasor mode (see Mode enum).
     Mode mode() const { return mode_; }
@@ -296,6 +303,8 @@ private:
     // can restart the envelope even when the same value is re-stored —
     // real AY-3-8913 behaviour (set_shape runs on every R13 store).
     uint32_t ayEnvWriteCount_[4] = {0, 0, 0, 0};
+    /// Per-chip voicing; -1 = follow `pom2::ay::voicing()`.
+    std::atomic<int8_t> ayVoicing_[4] = {{-1}, {-1}, {-1}, {-1}};
     /// PB2 (/RESET) held low, per VIA pair. `onViaPortBChange` runs on every
     /// port-A/B output change, and holding /RESET low across a run of writes
     /// is legal, so an un-gated push queued one idempotent reset event per

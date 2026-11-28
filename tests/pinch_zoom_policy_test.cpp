@@ -221,6 +221,36 @@ void testLadder()
     CHECK(a.feed(0.0f) == 0);
 }
 
+// A pinch on a discrete ladder (the ImageWriter paper's 25-200 %) never moves
+// the other way, and its first rung out of "Fit" is the one next to the
+// fitted scale. Until 2026-11-29 it started from the NEAREST rung and added
+// the step: a fitted 2.6 (a wide window, a 72-dpi page) pinched IN went to
+// 200 %, out; a fitted 0.9 pinched in skipped 100 % for 200 %.
+void testLadderMove()
+{
+    const float z[] = {0.25f, 0.5f, 0.75f, 1.0f, 2.0f};
+    constexpr int n = 5;
+    auto scaleOf = [&](int i, float fit) { return i < 0 ? fit : z[i]; };
+    for (float fit : {0.1f, 0.2f, 0.3f, 0.55f, 0.6f, 0.9f, 1.0f, 1.05f, 1.5f, 2.0f, 2.6f, 4.0f})
+        for (int steps : {1, 2, 3, -1, -2, -3}) {
+            const int to = pz::ladderMove(z, n, -1, fit, steps);
+            const float s = scaleOf(to, fit);
+            if (steps > 0) CHECK(s >= fit);   // in never zooms out
+            else           CHECK(s <= fit);   // out never zooms in
+        }
+    CHECK(pz::ladderMove(z, n, -1, 0.9f, 1) == 3);     // 100 %, the next one in
+    CHECK(pz::ladderMove(z, n, -1, 0.9f, 2) == 4);
+    CHECK(pz::ladderMove(z, n, -1, 0.55f, -1) == 1);   // 50 %, the next one out
+    CHECK(pz::ladderMove(z, n, -1, 1.05f, -1) == 3);   // 100 %
+    CHECK(pz::ladderMove(z, n, -1, 1.0f, 1) == 4);     // on a rung: the one beyond
+    CHECK(pz::ladderMove(z, n, -1, 2.6f, 1) == -1);    // nothing beyond: stays fitted
+    CHECK(pz::ladderMove(z, n, -1, 0.2f, -1) == -1);
+    CHECK(pz::ladderMove(z, n, 2, 0.9f, 1) == 3);      // from a rung: plain steps
+    CHECK(pz::ladderMove(z, n, 4, 0.9f, 3) == 4);
+    CHECK(pz::ladderMove(z, n, 0, 0.9f, -2) == 0);
+    CHECK(pz::ladderMove(z, n, 2, 0.9f, 0) == 2);
+}
+
 } // namespace
 
 int main()
@@ -232,6 +262,7 @@ int main()
     testFit();
     testPressCancel();
     testLadder();
+    testLadderMove();
     if (failures) {
         std::printf("pinch_zoom_policy: %d failure(s)\n", failures);
         return 1;

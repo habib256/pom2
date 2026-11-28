@@ -190,6 +190,8 @@ void usage(const char* prog)
         "  $C0n1, or 2 for a failed assertion; 4 if it never exited in the budget\n"
         "  (--frames / --cycles; a minute by default).\n"
         "  --mockingboard <slot> Plug a Mockingboard A/C in that slot.\n"
+        "  --ay-voicing <part>   8910 (default) or 8913: the AY counters the\n"
+        "                        synthesis runs (DEV.md § Mockingboard, AUDIO-014).\n"
         "  --vgm <path>          Record the Mockingboard's AY writes, both chips, as\n"
         "                        VGM 1.71 (exact: each write at its 44.1 kHz sample).\n"
         "  --ym <path>           The same, first AY only, as YM5 (one frame a step).\n"
@@ -360,7 +362,7 @@ int main(int argc, char** argv)
             a == "--until" || a == "--cycles" ||
             a == "--screenshot" || a == "--softcard" || a == "--type" || a == "--als" ||
             a == "--softcard2" || a == "--speed" || a == "--test-port" ||
-            a == "--load" || a == "--run" || a == "--mockingboard" ||
+            a == "--load" || a == "--run" || a == "--mockingboard" || a == "--ay-voicing" ||
             a == "--vgm" || a == "--ym" || a == "--wav" || a == "--trace-file" ||
             a == "--trace-format" || a == "--profile" || a == "--symbols") {   // --speed: was "unknown arg" (2026-11-17)
             if (i + 1 >= argc) { needsValue(a); usage(argv[0]); return 1; }
@@ -451,6 +453,15 @@ int main(int argc, char** argv)
         }
         else if (a == "--mockingboard" && i+1 < argc) {
             if (!parseInt("--mockingboard", argv[++i], 1, 7, mockingboardSlot)) return 1;
+        }
+        else if (a == "--ay-voicing" && i+1 < argc) {
+            const std::string part = argv[++i];
+            if (part != "8910" && part != "8913") {
+                std::fprintf(stderr, "--ay-voicing: 8910 or 8913, not %s\n", part.c_str());
+                return 1;
+            }
+            pom2::ay::setVoicing(part == "8913" ? pom2::ay::Voicing::Ay8913
+                                                : pom2::ay::Voicing::Ay8910);
         }
         else if (a == "--vgm" && i+1 < argc) vgmPath = argv[++i];
         else if (a == "--ym"  && i+1 < argc) ymPath  = argv[++i];

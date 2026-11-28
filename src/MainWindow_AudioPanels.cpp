@@ -60,6 +60,32 @@
 // thread read-back stays consistent. Replaces the two sliders that used
 // to live in the Status panel.
 
+namespace {
+// The AY voicing (AUDIO-014): which counters every AY in the machine runs —
+// the Mockingboard's two, the Phasor's four, the Echo+'s two. Process-wide
+// and taken live, like the speech voice: drawn in the Mixer and in the
+// Mockingboard panel, one setting behind both.
+void drawAyVoicingCombo(pom2::Settings& settings)
+{
+    int v = pom2::ay::voicing() == pom2::ay::Voicing::Ay8913 ? 1 : 0;
+    ImGui::SetNextItemWidth(14.0f * ImGui::GetFontSize());
+    if (ImGui::Combo("AY sound chip", &v,
+                     "AY-3-8910 (every emulator)\0AY-3-8913 (held periods)\0")) {
+        pom2::ay::setVoicing(v ? pom2::ay::Voicing::Ay8913 : pom2::ay::Voicing::Ay8910);
+        settings.setString("mockingboard_ay_voicing", v ? "8913" : "8910");
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("How the AY sound chips SOUND (Mockingboard, Phasor, Echo+).\n"
+                          "AY-3-8910: the counters every emulator runs.\n"
+                          "AY-3-8913: the part on most Mockingboards and the Phasor.\n"
+                          "A period lowered below the running count is missed and\n"
+                          "the note holds - up to 32 ms for a tone, ~1 s for an\n"
+                          "envelope - the 'buggy bass' French Touch measured. A\n"
+                          "model fitted to recordings, not to the die (DEV.md).\n"
+                          "What a program READS BACK from the chip is unchanged.");
+}
+} // namespace
+
 void MainWindow::updateDriveSoundBank()
 {
     const auto mode = settings->getString("mechanical_sound_bank", "auto");
@@ -446,22 +472,43 @@ void MainWindow::renderAudioMixerWindow()
         // (Mockingboard C / Sound II, Phasor, Echo). Shown whatever is
         // plugged: it is a listening preference, like the printer's.
         {
-            int voice = pom2::Ssi263::voice() == pom2::Ssi263::Voice::Formant ? 1 : 0;
+            using V = pom2::Ssi263::Voice;
+            const bool haveRom = pom2::Ssi263::nativeAvailable();
+            const V cur = pom2::Ssi263::voice();
+            const char* names[] = {"Recorded phonemes", "Formant synthesis",
+                                   "Chip model (parameter ROM)"};
             ImGui::SetNextItemWidth(14.0f * ImGui::GetFontSize());
-            if (ImGui::Combo("Speech chip voice", &voice,
-                             "Recorded phonemes\0Formant synthesis (sings)\0")) {
-                pom2::Ssi263::setVoice(voice ? pom2::Ssi263::Voice::Formant
-                                             : pom2::Ssi263::Voice::Recorded);
-                settings->setString("ssi263_voice", voice ? "formant" : "recorded");
+            if (ImGui::BeginCombo("Speech chip voice",
+                                  names[static_cast<int>(pom2::Ssi263::effectiveVoice())])) {
+                for (int i = 0; i < 3; ++i) {
+                    const V v = static_cast<V>(i);
+                    const bool usable = v != V::Native || haveRom;
+                    if (!usable) ImGui::BeginDisabled();
+                    if (ImGui::Selectable(names[i], cur == v)) {
+                        pom2::Ssi263::setVoice(v);
+                        settings->setString("ssi263_voice", pom2::Ssi263::voiceSettingName(v));
+                    }
+                    if (!usable) {
+                        ImGui::EndDisabled();
+                        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                            ImGui::SetTooltip("Needs %s (the SSI-263A parameter ROM,\n"
+                                              "2 KiB) - not shipped with POM2.",
+                                              pom2::Ssi263NativeVoice::kRomPath);
+                    }
+                }
+                ImGui::EndCombo();
             }
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("SSI 263 speech (Mockingboard, Phasor, Echo).\n"
-                                  "Recorded: 62 takes of a real chip - faithful, but\n"
-                                  "the pitch and filter registers change nothing.\n"
-                                  "Formant: computed from the registers, so a program\n"
-                                  "that sets a pitch per syllable sings. A model\n"
-                                  "nobody has measured against the chip.");
+                                  "Chip model: computed from the chip's parameter ROM\n"
+                                  "and circuit, follows every register; measured close\n"
+                                  "to real chips. The default when the ROM is present.\n"
+                                  "Recorded: 62 takes of a real chip - the pitch and\n"
+                                  "filter registers change nothing.\n"
+                                  "Formant: an older model from the registers, never\n"
+                                  "measured against the chip.");
         }
+        drawAyVoicingCombo(*settings);
         if (printerSound->recordedReady()) {
             bool rec = printerSound->recorded();
             if (ImGui::Checkbox("Recorded ImageWriter II sounds", &rec)) {
@@ -647,6 +694,7 @@ void MainWindow::renderMockingboardPanelWindow()
     ImGui::SameLine();
     ImGui::TextDisabled(" | Volume: %.2f %s",
                         mb.volume, mb.muted ? "(MUTED)" : "");
+    drawAyVoicingCombo(*settings);
     ImGui::Separator();
 
     // Two-column display, one per 6522+AY pair.
@@ -688,7 +736,7 @@ void MainWindow::renderMockingboardPanelWindow()
                                  : ImVec4(0.5f, 0.5f, 0.5f, 1.0f),
                                "IFR.T1: %s", t1Fired ? "PENDING" : "clear");
             ImGui::Separator();
-            ImGui::TextDisabled("AY-3-8910 registers:");
+            ImGui::TextDisabled("AY registers:");
             // Two columns inside the cell: 8 regs each.
             for (int row = 0; row < 8; ++row) {
                 const int r0 = row;

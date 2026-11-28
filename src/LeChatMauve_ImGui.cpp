@@ -124,10 +124,18 @@ LeChatMauve_ImGui::FrameResult LeChatMauve_ImGui::render(
         if (ImGui::BeginCombo("Variant", LeChatMauveCard::variantLabel(snap.variant))) {
             for (int i = 0; i < LeChatMauveCard::kVariantCount; ++i) {
                 const V v = static_cast<V>(i);
+                // The RVB Graph is a slot-7 card (LeChatMauveCard::variantFitsSlot).
+                const bool fits = !snap.plugged || LeChatMauveCard::variantFitsSlot(v, snap.slot);
+                ImGui::BeginDisabled(!fits);
                 if (ImGui::Selectable(LeChatMauveCard::variantLabel(v), v == snap.variant)) {
                     r.requestVariant = true;
                     r.variantTo      = v;
                 }
+                ImGui::EndDisabled();
+                if (!fits && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("Slot %d only — this card is in slot %d "
+                                      "(Slot Configuration moves it).",
+                                      LeChatMauveCard::kRvbGraphSlot, snap.slot);
             }
             ImGui::EndCombo();
         }

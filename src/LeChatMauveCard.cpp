@@ -108,8 +108,25 @@ void LeChatMauveCard::armPowerOnLatch()
     // source, COL140 [F] (the Eve's own table IX-1 shows colour at HR 000).
     // [D] AppleWin @ 7fd7fd7c and MAME `device_reset` @ e1479b7a
     // (m_rgbmode = 3) power every card up in colour.
-    if (variant_ == Variant::Video7) { fifo = 0b00; mode = RenderMode::BW560; }
-    else                             { fifo = 0b11; mode = RenderMode::COL140; }
+    setLatch(variant_ == Variant::Video7 ? uint8_t{0b00} : uint8_t{0b11});
+}
+
+void LeChatMauveCard::setLatch(uint8_t value)
+{
+    const uint8_t before = fifo;
+    fifo = static_cast<uint8_t>(value & 0b11);
+    mode = static_cast<RenderMode>(fifo);
+    // Stamped at the present (no instruction in flight: a UI command, a
+    // model change, a power-on). Without a Memory, or with nothing in the
+    // ring yet, latchBefore() already answers the current value.
+    if (mem_ && latchRingSize_ > 0) recordLatchEdge(mem_->videoNow(), before);
+}
+
+void LeChatMauveCard::recordLatchEdge(uint64_t cycle, uint8_t before)
+{
+    latchRing_[latchRingHead_] = { cycle, before, fifo };
+    latchRingHead_ = (latchRingHead_ + 1) % kLatchRing;
+    if (latchRingSize_ < kLatchRing) ++latchRingSize_;
 }
 
 void LeChatMauveCard::onReset()
@@ -345,11 +362,7 @@ void LeChatMauveCard::clockFifo(bool dataBit)
     // got the POST-clock latch as its seed and forEachBeamSegment clocked
     // it a second time. Without a Memory there is no clock to stamp with —
     // the ring stays empty and latchBefore() degrades to the current value.
-    if (mem_) {
-        latchRing_[latchRingHead_] = { mem_->videoAccessCycle(), before, fifo };
-        latchRingHead_ = (latchRingHead_ + 1) % kLatchRing;
-        if (latchRingSize_ < kLatchRing) ++latchRingSize_;
-    }
+    if (mem_) recordLatchEdge(mem_->videoAccessCycle(), before);
 }
 
 LeChatMauveCard::RenderMode LeChatMauveCard::latchBefore(uint64_t cycle) const
@@ -466,7 +479,15 @@ LeChatMauveCard::HgrMode LeChatMauveCard::hgrMode(bool an3On) const
         // [B] Féline manual p. 38: `POKE -16290,0` (AN3 off) shows HGR in
         // monochrome; `POKE -16289,0` or Ctrl-Reset (AN3 back on) restores
         // the colours. [A] The //c adapter does the same (fenarinarsa,
-        // AppleWin #764).
+        // AppleWin #764). The mono picture has NO half-dot delay: [A] the
+        // Accurapple trace of a PAL //e (test_p_line88 @ 69f45f3, plan § 7)
+        // shows a bit-7 byte loaded on time while AN3 is off. [D] French
+        // Touch's AppleWin fork 5bd93677ab (2020-09-02, AppleWin #828; PR
+        // #830, never merged, not marked as tested on hardware) drew this
+        // state as composite mono with the delay kept; upstream's
+        // a3f5989176 changed only its idealised RGB monitor, and its RGB
+        // card path @ 7fd7fd7c still falls to the composite
+        // updateScreenDoubleHires40 ("TODO"). The trace outranks both.
         return an3On ? HgrMode::LcmColor : HgrMode::Mono;
 
     case Variant::Video7:
@@ -547,8 +568,16 @@ LeChatMauveCard::TextMode LeChatMauveCard::textMode(bool eightyCol, bool an3On) 
 
 uint32_t LeChatMauveCard::renderStateKey() const
 {
+    // The Video-7's DIP-switch text colour (bits 6-7) is a setting the panel
+    // moves live, with no video event: a static TEXT frame on a paused
+    // machine kept its old colour until something else repainted it (bug
+    // hunt 2026-11-28).
+    const uint32_t v7Text = video7TextColour_ == 12 ? 1u
+                          : video7TextColour_ == 9  ? 2u
+                          : video7TextColour_ == 6  ? 3u : 0u;
     return static_cast<uint32_t>(variant_)
          | (static_cast<uint32_t>(mode)          << 4)
+         | (v7Text                               << 6)
          | (static_cast<uint32_t>(eveSwitches_)  << 8)
          | (invertBit7_ ? (1u << 16) : 0u)
          | (static_cast<uint32_t>(rvbGeneration_ & 0x7FFF) << 17);

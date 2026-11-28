@@ -66,6 +66,9 @@ struct Capture {
     uint64_t startCycle     = 0;
     uint64_t endCycle       = 0;
     uint8_t  initial[2][16] = {};          // each chip's registers at the start
+    /// The chips were voiced as AY-3-8913s (AUDIO-014): the VGM header then
+    /// names that part, so a player that models it can. Default: AY-3-8910.
+    bool     ay8913         = false;
     std::vector<Write> writes;             // in cycle order
 };
 

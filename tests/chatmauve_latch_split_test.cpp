@@ -143,6 +143,52 @@ void testTimeJumpClearsRing()
     std::printf("  ok: a clock jump clears the latch ring\n");
 }
 
+// The panel's "force mode" / "re-arm" and a model change move the latch
+// without a bus clock. A beam-raced frame asks latchBefore() for its start
+// value, and the ring still held the last BUS edge: the forced mode showed
+// only on event-free frames, any frame with a soft-switch event reverted to
+// the old one, until the program clocked the latch again (bug hunt
+// 2026-11-28). Both now leave an edge in the ring.
+void testUiLatchMovesReachTheReplay(const std::vector<uint32_t>& col140,
+                                    const std::vector<uint32_t>& bw560)
+{
+    auto eventsFrame = [](Rig& r) {
+        r.mem.setCycleCounter(1000);
+        r.mem.beginVideoEventFrame();
+        r.mem.setCycleCounter(static_cast<uint64_t>(kSplitRow) * 65 + 2);
+        r.mem.memWrite(IIE_80COL_OFF, 0);       // events, but AN3 never rises
+        r.mem.memWrite(IIE_80COL_ON, 0);
+        return r.frame();
+    };
+    {
+        Rig r;                                   // Féline, COL140
+        r.clockLatchAt(2, false);                // the bus parks it at BW560
+        assert(r.card->currentMode() == LeChatMauveCard::RenderMode::BW560);
+        r.card->overrideMode(LeChatMauveCard::RenderMode::COL140);   // the panel
+        const auto f = eventsFrame(r);
+        for (int y : { 0, kSplitRow, 191 })
+            assert(rowEqual(f, col140, y) && "the forced mode must reach a beam-raced frame");
+    }
+    {
+        Rig r;
+        r.clockLatchAt(2, false);                // BW560 on the bus
+        r.card->armPowerOnLatch();               // the panel's re-arm: COL140
+        const auto f = eventsFrame(r);
+        for (int y : { 0, 191 })
+            assert(rowEqual(f, col140, y) && "the re-armed latch must reach a beam-raced frame");
+    }
+    {
+        Rig r;                                   // Féline, clocked to COL140 by the bus
+        r.clockLatchAt(2, true);
+        r.card->setVariant(LeChatMauveCard::Variant::Video7);   // powers up in 560 mono
+        assert(r.card->currentMode() == LeChatMauveCard::RenderMode::BW560);
+        const auto f = eventsFrame(r);
+        for (int y : { 0, 191 })
+            assert(rowEqual(f, bw560, y) && "a model change powers the new board's latch up");
+    }
+    std::printf("  ok: panel override, re-arm and model change reach the beam replay\n");
+}
+
 int main()
 {
     testTimeJumpClearsRing();
@@ -159,6 +205,7 @@ int main()
     }
     for (int y : { 8, 100, 180 })
         assert(!rowEqual(col140, bw560, y) && "modes must differ visibly");
+    testUiLatchMovesReachTheReplay(col140, bw560);
 
     // 1. COL140 on top, clocked to BW560 at row 96 — one beam-raced frame.
     {

@@ -322,6 +322,11 @@ int main()
                != std::string::npos,
            "source URL names Abdess/retrobios");
 
+    static const std::set<std::string> kImportOnly = { "roms/ssi263a.bin" };
+    expect(!pom2::romImportOnly("roms/apple2e.rom"), "a downloadable dump is not import-only");
+    expect(!pom2::romImportOnly("roms/not-catalogued.bin"),
+           "a path the fetch catalogue does not list is not called import-only");
+    expect(!pom2::romImportOnly(nullptr), "null is not import-only");
     std::set<std::string> dests;
     for (const auto& e : cat) {
         expect(e.destRel && *e.destRel, "every entry has a destRel");
@@ -334,7 +339,19 @@ int main()
         // MAME's ccs7710 romset) and the DAN ][ EPROM, the three that were.
         static const std::set<std::string> archiveOnly = {};
         const bool fromArchiveOnly = e.destRel && archiveOnly.count(e.destRel) != 0;
-        expect(e.url && *e.url, std::string("url for ") + (e.destRel ? e.destRel : "?"));
+        // Import-only entries (no source serves them) are named too: the
+        // SSI-263A parameter ROM since 2026-11-29. Identified on import,
+        // never fetched, and "import only" in ROM Status.
+        const bool importOnlyEntry = e.destRel && kImportOnly.count(e.destRel) != 0;
+        expect(pom2::romDownloadable(e) == !importOnlyEntry,
+               std::string("url for ") + (e.destRel ? e.destRel : "?") +
+               " iff not import-only");
+        if (e.destRel)
+            expect(pom2::romImportOnly(e.destRel) == importOnlyEntry,
+                   std::string("romImportOnly agrees: ") + e.destRel);
+        if (importOnlyEntry)
+            expect(e.expectedSha256 && *e.expectedSha256,
+                   std::string("an import-only entry is identified by its SHA-256: ") + e.destRel);
         expect(pom2::romArchiveOnly(e) == fromArchiveOnly,
                std::string("archive-only iff listed: ") + (e.destRel ? e.destRel : "?"));
         if (fromArchiveOnly)
@@ -618,8 +635,9 @@ int main()
         const auto all = pom2::romsToFetch([](const char*) { return false; });
         std::size_t downloadable = 0;
         for (const auto& e : cat) downloadable += pom2::romDownloadable(e) ? 1 : 0;
-        expect(all.size() == downloadable && downloadable == cat.size(),
-               "missing-everything queues the whole catalog (the archive-only dumps included)");
+        expect(all.size() == downloadable && downloadable == cat.size() - kImportOnly.size(),
+               "missing-everything queues the whole catalog but the import-only dumps "
+               "(the archive-only ones included)");
         for (const auto* e : all) expect(pom2::romDownloadable(*e), "no import-only entry is fetched");
     }
     {

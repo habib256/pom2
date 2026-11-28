@@ -22,17 +22,28 @@
 // registers, then signals the host (A/!R bit going high in the
 // readback + an IRQ edge per the configured mode).
 //
-// Ported in spirit from AppleWin `source/SSI263.cpp` (LGPL — POM2's
-// own chip-emulation code is independent; only the protocol contract
-// is shared; the imported phoneme PCM is separately attributed in
-// Ssi263PhonemeData.cpp and THIRD-PARTY.md). AppleWin is the only
-// reference target. MAME is not one:
+// POM2's own code modelling the chip's protocol; the reference is the
+// silicon, through these sources (pin table: DEV.md § SSI263, "Pin table"):
+// [B] SSI 263A data sheet (Silicon Systems; reactivemicro.com mirror
+//     "SSI-263A Data Sheet.pdf"): the register formats, the four modes, the
+//     frame / phoneme duration formulas, D7 = inverted A/R on any read
+//     ("the register address bits are ignored"), PD/RST keeping the
+//     registers. Read 2026-11-29.
+// [D] AppleWin `source/SSI263.cpp` @ 3f2fe6612d (2026-11-28, PR #1536) for
+//     the protocol: which writes acknowledge, CTL edges, the latched function,
+//     the sixteen-slot response counters. Its recorded-phoneme path (and
+//     `SSI263Phonemes.h`) was DELETED there; POM2's recorded voice stays
+//     pinned to the last revision that had it, 6c579da5bd94.
+// [D] Appletini ONE (github.com/hasseily/appletini-one) @ d225b751: the FPGA
+//     model AppleWin's new code comes from, and its capture of two real
+//     SSI 263 AP chips ([A] as it reports it).
+// MAME is not a reference:
 // [D] MAME src/devices/sound/ssi263hle.cpp @ ba60c481b5 (2024-01-07, still
 //     on master 2026-11-05) — a placeholder that maps the 64 phoneme codes
 //     onto a Votrax SC-01A, and says of itself "This is completely wrong,
-//     and exists only to have working audio in Thayer's Quest". (This
-//     comment said until 2026-11-05 that MAME had no `ssi263*` file at all,
-//     "verified 2026-05-27" — the file was sixteen months old by then.)
+//     and exists only to have working audio in Thayer's Quest".
+// The imported phoneme PCM is attributed in Ssi263PhonemeData.cpp and
+// THIRD-PARTY.md; the native voice's port in Ssi263Native.h.
 //
 // Register layout (5 registers, $00-$04 within the chip's window):
 //
@@ -64,16 +75,13 @@
 // returns `true` — the host card then takes the appropriate IRQ
 // action (CA1 strobe vs direct slot IRQ).
 //
-// Audio status
-// ------------
-// The 62-phoneme PCM blob (ported from AppleWin) is linked in via
-// `Ssi263PhonemeData.cpp`; `fillAudio()` renders audible speech by
-// grouping PCM by DUR on a 22050 Hz native output grid, then resampling to
-// the host rate, scaled by AMP. (An earlier revision shipped without the PCM data — the
-// register/IRQ machine alone — which is why some host-card comments
-// still referenced "silent v1" speech.) Host cards mix it in their
-// AudioSrc: EchoPlusCard calls fillAudio(), MockingboardCard (Sound II)
-// calls fillAudioTimed(), both under their card mutex.
+// Audio: three voices (`Voice`), one protocol. The recorded phonemes
+// (`Ssi263PhonemeData.cpp`, grouped by DUR on a 22050 Hz grid, scaled by
+// AMP), the formant model (`Ssi263Formant.h`) and the chip model from its
+// parameter ROM (`Ssi263Native.h`, when roms/ssi263a.bin is present — the
+// default then). Host cards mix them in their AudioSrc: EchoPlusCard calls
+// fillAudio(), MockingboardCard (Sound II) and PhasorCard fillAudioTimed(),
+// all under their card mutex.
 
 #ifndef POM2_SSI263_H
 #define POM2_SSI263_H
@@ -81,14 +89,17 @@
 #include "ByteIO.h"
 #include "CpuClock.h"
 
+#include <array>
 #include <cstddef>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "AyEventRing.h"
 #include "Ssi263Formant.h"
+#include "Ssi263Native.h"
 
 #include <atomic>
 
@@ -285,7 +296,9 @@ public:
         // on the next fillAudioTimed — the comment on aPrimed_ above.
         ctlEvents_.clear();
         aPrimed_ = false;
+        anchorUniform_ = true;
         formantStale_.store(true, std::memory_order_relaxed);
+        nativeStale_.store(true, std::memory_order_relaxed);
     }
 
     /// The CPU cycle counter rolled back with no blob for this chip (a bare
@@ -299,6 +312,7 @@ public:
         ctlEvents_.clear();
         aPrimed_ = false;
         formantStale_.store(true, std::memory_order_relaxed);
+        nativeStale_.store(true, std::memory_order_relaxed);
     }
 
     /// Total number of phonemes accepted via writes to $00 since reset.
@@ -307,16 +321,71 @@ public:
     uint32_t phonemeWriteCount() const { return phonemeWriteCount_; }
 
     /// Which sound the chip makes. `Recorded` is the 62 phoneme takes
-    /// (AppleWin's, of a real chip) and the default. `Formant` computes the
-    /// sound from the registers (Ssi263Formant.h): unvalidated, but the only
-    /// one the inflection, articulation and filter registers reach — a
-    /// driver that sets a pitch per syllable sings with it and drones
-    /// without. One choice for every SSI 263 in the machine: it is a
-    /// property of the listener's setting, not of a card. The protocol —
-    /// requests, durations, power-down — is the same code for both.
-    enum class Voice : uint8_t { Recorded = 0, Formant = 1 };
+    /// (AppleWin's, of a real chip) — the default when the parameter ROM is
+    /// absent; they ignore pitch, rate, articulation and filter. `Formant`
+    /// computes the sound from the registers (Ssi263Formant.h), unvalidated.
+    /// One choice for every SSI 263 in the machine: it is a property of the
+    /// listener's setting, not of a card. The protocol — requests,
+    /// durations, power-down — is the same code for all three.
+    ///
+    /// `Native` (2026-11-29) is the chip computed from its parameter ROM and
+    /// the SC-02 circuit (Ssi263Native.h, ported from AppleWin 3f2fe6612d):
+    /// it follows every register, and it is the one voice measured against
+    /// real chips (pitch within 0.02 Hz, level within 1.27 dB RMS — reported
+    /// by Appletini ONE). It needs `roms/ssi263a.bin`; without it the chip
+    /// speaks with the recordings whatever this says (`effectiveVoice`).
+    enum class Voice : uint8_t { Recorded = 0, Formant = 1, Native = 2 };
     static void  setVoice(Voice v) { voice_.store(static_cast<uint8_t>(v), std::memory_order_relaxed); }
     static Voice voice() { return static_cast<Voice>(voice_.load(std::memory_order_relaxed)); }
+    /// The parameter ROM is installed, so `Native` can sound.
+    static bool  nativeAvailable() { return Ssi263NativeVoice::parameterTable() != nullptr; }
+    /// What `voice()` actually renders: `Native` falls back to `Recorded`
+    /// while the ROM is missing.
+    static Voice effectiveVoice()
+    {
+        const Voice v = voice();
+        return v == Voice::Native && !nativeAvailable() ? Voice::Recorded : v;
+    }
+    /// The settings value (`ssi263_voice`): "recorded", "formant", "native".
+    /// Anything else — the key absent included — is "auto": the native voice
+    /// when its ROM is installed, else the recordings (DEV § SSI263, voices).
+    static Voice voiceFromSetting(const std::string& s)
+    {
+        if (s == "recorded") return Voice::Recorded;
+        if (s == "formant")  return Voice::Formant;
+        if (s == "native")   return Voice::Native;
+        return nativeAvailable() ? Voice::Native : Voice::Recorded;
+    }
+    static const char* voiceSettingName(Voice v)
+    {
+        return v == Voice::Formant ? "formant" : v == Voice::Native ? "native" : "recorded";
+    }
+    /// The parameter ROM may arrive AFTER start-up — ROM Status ▸ Import, a
+    /// dump dropped on the window, a Rescan once the user copied it into
+    /// roms/ (2026-11-29; until then it was looked for once per process and an
+    /// import stayed unusable until a restart). This installs `romPath` when
+    /// no table is installed yet (empty = not found: nothing to install), then
+    /// re-resolves `voiceSetting` — "auto" turns into the native voice the
+    /// moment the table is there. Live and thread-safe: the table is published
+    /// before any render can see it (Ssi263NativeVoice::installParameterRom),
+    /// and a chip whose voice turns native re-primes its model from the
+    /// registers on the next buffer (`nativeStale_`), which is where it reads
+    /// the table. File I/O: UI thread, never under stateMutex.
+    struct RomRefresh {
+        bool        available = false;       ///< a table is installed now
+        bool        newlyInstalled = false;  ///< ...by THIS call
+        std::string error;                   ///< why `romPath` was refused
+    };
+    static RomRefresh refreshVoice(const std::string& romPath, const std::string& voiceSetting,
+                                   const char* expectedSha256 = Ssi263NativeVoice::kImageSha256);
+    /// [F] Output gain of the native voice against the recordings: chosen so
+    /// a sustained vowel at the same AMP is about as loud in both voices
+    /// (POM2 mixing choice; AppleWin raises its native output 20 dB for its
+    /// own mixer). Not a measured analog level.
+    static constexpr float kNativeGain = 4.0f / 32768.0f;
+    /// The native voice has gone dormant (see kNativeDormantSamples) — for
+    /// tests and the UI; audio-thread state, read under the card mutex.
+    bool nativeDormant() const { return nativeQuiet_ >= kNativeDormantSamples; }
 
     // ─── Audio render ─────────────────────────────────────────────────────
     /// Sum the chip's current audio output into `output` (does NOT
@@ -345,6 +414,47 @@ private:
     /// (`formantStale_`), which is inaudible.
     Ssi263FormantVoice formant_;
     std::atomic<bool>  formantStale_{false};
+    /// The native voice — audio thread only, not in the snapshot, exactly as
+    /// the formant voice: a rewind, a reset or a switch back to it rebuilds
+    /// it from the registers (`nativeStale_`), as AppleWin's ResetSynthesis
+    /// does (DURPHON, INFLECT, RATEINF, FILFREQ, then CTTRAMP last).
+    Ssi263NativeVoice  native_;
+    std::atomic<bool>  nativeStale_{true};
+    /// Upstream's m_chipActive: set once a phoneme starts (DURPHON with CTL=0,
+    /// or CTL H->L), cleared only by a rebuild of a powered-down chip. An
+    /// inactive chip is not clocked at all (a Phasor's idle second chip costs
+    /// nothing).
+    bool     nativeActive_ = false;
+    uint32_t nativeTickPhase_ = 0;   ///< XCK ticks owed, x sampleRate
+    /// POM2 cost policy, not chip behaviour: clocking the model costs ~4 %
+    /// of a core per chip (Apple M1, -O2), so a chip that is POWERED DOWN and
+    /// whose output has not moved for this many host samples stops being
+    /// clocked and holds its last output; any store wakes it where it froze.
+    /// It waits for the transitioned-inflection glide to reach its target
+    /// (it runs in power-down, and the next phone starts from it); what it
+    /// still freezes — the voice divider's and the noise register's phase —
+    /// is not heard. The render runs under the card mutex like every voice,
+    /// so a speaking native chip lengthens the CPU thread's MMIO waits by
+    /// its render time per buffer.
+    static constexpr uint32_t kNativeDormantSamples = 8192;
+    uint32_t nativeQuiet_ = 0;
+    int16_t  nativeHeld_ = 0;
+    /// The registers last handed to the native voice (its CTL edge test).
+    struct NativeRegs { uint8_t r[5]; };
+    NativeRegs nFwd_{};
+    /// Untimed path (Cricket/Echo): every store `write()` took since the last
+    /// render, in order, forwarded to the native voice at the next one — the
+    /// stores themselves, not the registers they left, so a CTL pulse inside
+    /// one buffer still reaches it. Both sides run under the card mutex. Full
+    /// (a render stalled): dropped, and the voice is rebuilt from the
+    /// registers (`nativeStale_`). Not state: a restore rebuilds it.
+    struct UntimedStore { uint8_t reg; uint8_t val; };
+    std::array<UntimedStore, 256> untimed_{};
+    std::size_t untimedCount_ = 0;
+    void primeNative(uint8_t durPhon, uint8_t inflect, uint8_t rateInf,
+                     uint8_t cttrAmp, uint8_t filFreq, SsiMode mode);
+    void forwardNative(uint8_t reg, uint8_t val);
+    void renderNative(float* output, int frameCount, uint32_t sampleRate);
     uint8_t aInflect_ = 0;      ///< audio-side shadows, as aCttrAmp_ below
     uint8_t aRateInf_ = 0;
 
@@ -379,6 +489,16 @@ private:
     // Playback timing — countdown in CPU cycles to the end of the
     // current phoneme period. Zero = not playing / power-down.
     int phonemeRemainingCycles_ = 0;
+    /// Where the running period's sixteen slots stand, for `rescaleForRate`
+    /// (in XCK ticks). `anchorUniform_`: every slot of this period so far has
+    /// one length, so the position follows from the period start; set at a
+    /// start, a repeat and a restore. Otherwise the last re-timing anchored
+    /// it: `anchorTicks_` remaining then, of which `anchorRun_` in the
+    /// running slot and `anchorAfter_` whole slots of `anchorSlot_` after.
+    /// Not in the snapshot: a restore re-derives it as uniform (worst case,
+    /// a rate change in the restored phoneme is off by one slot's share).
+    bool    anchorUniform_ = true;
+    int64_t anchorTicks_ = 0, anchorRun_ = 0, anchorAfter_ = 0, anchorSlot_ = 1;
 
     // A/!R flag — high when the chip is requesting the next phoneme
     // (the current phoneme completed; power-down clears this flag).
@@ -415,6 +535,8 @@ private:
     /// frame mode forcing D = 3. Inflection and articulation synthesis
     /// remain outside the PCM model; the A/!R cadence does not.
     int computePhonemeDurationCycles() const;
+    /// A RATEINF write while a period runs: re-time the slots still to come.
+    void rescaleForRate(int oldRate);
 };
 
 } // namespace pom2

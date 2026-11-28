@@ -325,6 +325,45 @@ void testRing()
 
 } // namespace
 
+// AUDIO-014: the voicing reaches the card's render and the VGM header.
+void testAy8913Voicing()
+{
+    auto render = [](int which) {      // 0: unset (global), 1: 8910, 2: 8913
+        MockingboardCard card(4);
+        card.setCpuClock(1022727.0);
+        card.setStandardClock(1022727.0);
+        card.setSampleRate(44100);
+        if (which == 1) { card.setAyVoicing(0, pom2::ay::Voicing::Ay8910); card.setAyVoicing(1, pom2::ay::Voicing::Ay8910); }
+        if (which == 2) { card.setAyVoicing(0, pom2::ay::Voicing::Ay8913); card.setAyVoicing(1, pom2::ay::Voicing::Ay8913); }
+        assert((which == 2) == (card.ayVoicing(1) == pom2::ay::Voicing::Ay8913));
+        setupVias(card);
+        card.startAyCapture(17030);
+        ayWrite(card, 0, 7, 0x3E);
+        ayWrite(card, 0, 8, 0x0D);
+        // Cybernoid's channel A (tomcw/Cybernoid CybernoidTest2.a): 489 and
+        // 205 alternating, all registers rewritten every 20 ms.
+        std::vector<float> out, buf(2 * 882);
+        AudioSource* src = card.audioSource();
+        for (int frame = 0; frame < 40; ++frame) {
+            const int p = (frame & 1) ? 0x0CD : 0x1E9;
+            ayWrite(card, 0, 1, static_cast<uint8_t>(p >> 8));
+            ayWrite(card, 0, 0, static_cast<uint8_t>(p & 0xFF));
+            card.advanceCycles(20454);
+            src->fillAudioBuffer(buf.data(), 882);
+            out.insert(out.end(), buf.begin(), buf.begin() + 882);
+        }
+        const auto cap = card.stopAyCapture();
+        const auto vgm = aym::encodeVgm(cap);
+        return std::make_pair(out, vgm[0x78]);
+    };
+    const auto unset = render(0), ay8910 = render(1), ay8913 = render(2);
+    assert(unset.first == ay8910.first && "unset follows the global default, the 8910");
+    assert(unset.second == 0x00 && ay8910.second == 0x00);
+    assert(ay8913.second == 0x02 && "VGM $78: AYTYPE_AY8913");
+    assert(ay8913.first != ay8910.first && "the 8913 holds a lowered period");
+    std::printf("  ok: the voicing reaches the card's render; a VGM names the AY-3-8913\n");
+}
+
 int main()
 {
     std::printf("ay_music_export:\n");
@@ -333,6 +372,7 @@ int main()
     testYm5();
     testWav();
     testRing();
+    testAy8913Voicing();
     std::printf("ay_music_export: all passed\n");
     return 0;
 }

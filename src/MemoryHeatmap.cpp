@@ -202,7 +202,11 @@ void MemoryHeatmap::clear()
 
 uint32_t MemoryHeatmap::now() const
 {
-    return static_cast<uint32_t>(mem_.getCycleCounter() >> kStampShift) + 1u;
+    // The beam's clock, not the 6502's: an accelerator runs more CPU cycles
+    // a frame (the //c+'s Zip, four), and the fade and every "frames ago"
+    // count video frames (Style::frameCycles), as Debugger::frameOfRetired
+    // does. Monotonic across a speed change (Memory re-anchors it).
+    return static_cast<uint32_t>(mem_.videoNow() >> kStampShift) + 1u;
 }
 
 uint32_t MemoryHeatmap::stamp()

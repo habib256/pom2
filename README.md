@@ -163,6 +163,21 @@ ROMs that run the disks POM2 ships.
 | **State** | Rewind, snapshots and resumable sessions that rebuild the machine, its cards and its media |
 | **Automation** | `pom2_headless`, a loopback [HTTP control API](DEV.md#ai-control-server-aicontrolserver), a [C++ SDK](docs/SDK.md); `pom2_cpm`, `pom2_dos33` and `pom2_prodos` to move files on and off disk images; `pom2_disk` to make a formatted empty disk, a disk that boots your own binary with no operating system, or a healthy copy of a damaged WOZ |
 
+**Graphics and CP/M cards have a menu of their own.** **Display → Graphics
+card** lists every RGB and video card this machine can take: each Le Chat
+Mauve model (Féline, Eve, Video-7, RVB Graph, the //c adapter) as its own
+entry, the Videx Videoterm and UltraTerm, the VidHD and the E-Z Color. Each
+row shows its slot and a tick when it is fitted, and greyed rows say why
+they do not fit. Picking an RGB card also switches to the RGB monitor; the
+same submenu holds the Card Monitor switch for cards with their own picture.
+**Devices → Z80 / CP/M cards** does the same for the SoftCard, SoftCard II,
+ALS CP/M Card, PCPI Applicard and the Premium SoftCard //e. If the slot a
+card needs already holds another card, POM2 asks which one to replace.
+Fitting a card cold-boots the machine, as **Slot Configuration**'s Apply
+does. Switching between Chat Mauve models on a fitted card happens live.
+Slot Configuration still shows every slot. The command palette finds the
+same choices: type `video7`, `feline`, `cpm` or `softcard`.
+
 Some cards expose a high-level service instead of running every original chip
 or firmware. The [LLE/HLE matrix](docs/lle_vs_hle.md) gives each card's emulation
 level, and the [user guide](docs/USER-GUIDE.md) covers compatibility, write-back
@@ -190,6 +205,18 @@ in the **Joystick** panel. Arrows control movement, **X** is fire 1 and
 **Z** fire 2. These keys then stop typing into the Apple II; turn the option
 off to type them again. Menus and text fields keep their normal keyboard
 controls. The choice is remembered between launches.
+
+With no game controller plugged in, the **mouse buttons are the fire
+buttons**: click on the Apple II screen and the left button presses PB0
+(fire 1 / button 0), the right one PB1. A press only counts if it starts on
+the screen, so clicking a panel never fires. Set it in **Machine → Mouse
+buttons = fire buttons** or in the **Joystick** panel: **Off**, **Auto**
+(the default: only while no controller is plugged in) or **On**, and which
+mouse button (left, right, middle or none) feeds PB0, PB1 and PB2. While a
+program has switched an emulated mouse on, or the pointer is captured
+(Ctrl+Alt+G), the clicks belong to that mouse instead. The middle button
+stays the capture toggle while a Mouse Card is plugged in. **Machine → Mouse
+drives paddles 0/1** adds the pointer's position as paddles 0 and 1.
 
 For two-player joystick games, choose **Second joystick → Automatic (another
 controller)** in the same panel, or select a controller explicitly. Each pad

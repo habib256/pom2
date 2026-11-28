@@ -46,6 +46,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -71,6 +72,12 @@ public:
     /// Show the outcome of a ROM import (drop on the window, or the Import
     /// button) in the summary line, then rescan so the rows turn green.
     void noteImport(const std::string& summary);
+
+    /// Called at the end of every rescan() — an import, a finished
+    /// download, the Rescan button: whatever may have put a dump in roms/.
+    /// The window uses it for the parts that read a ROM once, at start-up,
+    /// and must take a late arrival live (the SSI 263 parameter ROM).
+    void setRescanListener(std::function<void()> listener) { onRescan_ = std::move(listener); }
 
     /// Start "Download missing ROMs" as if its button were pressed
     /// (the first-launch offer calls it). No-op while a run is in progress
@@ -123,6 +130,10 @@ private:
         /// hid whether the card still ran one level down (TODO G5-15).
         enum class Missing { Unknown, Degraded, Unavailable, Unused, Optional };
         Missing                missingEffect = Missing::Unknown;
+        /// No source can download it (pom2::romImportOnly): absent, it reads
+        /// "import only" and is not counted with the dumps "Download missing
+        /// ROMs" would fetch — the SSI-263A parameter ROM (2026-11-29).
+        bool                   importOnly = false;
     };
 
     std::vector<Probe> machine_;   ///< Main firmware, one probe per profile.
@@ -144,6 +155,8 @@ private:
     bool               scanned_ = false;
     int                missingRequired_ = 0;
     int                missingOptional_ = 0;
+    int                missingImportOnly_ = 0;   ///< absent, and no source serves them
+    std::function<void()> onRescan_;
 
     // RetroBIOS fetch — worker owned by this panel. The UI thread only
     // reads the atomics / the mutex-guarded line; it never calls curl.

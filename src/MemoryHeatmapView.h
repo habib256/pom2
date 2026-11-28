@@ -69,7 +69,7 @@ struct Style {
     Background background = Background::Bits;
     Palette palette = Palette::Pom2;
     bool trail = true;         // a byte touched since Clear keeps a dim tint
-    int  frameCycles = 17030;  // one video frame, in CPU cycles
+    int  frameCycles = 17030;  // one video frame, in video (beam) cycles — the stamps' clock
     std::array<bool, HeatData::kKinds> show{{true, true, true, true}};
 };
 

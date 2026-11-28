@@ -24,7 +24,8 @@ ALLOW=$(printf '%s\n' \
   $'crt_barrel_view\t*' \
   $'videx_videoterm_boot\t*' \
   $'card_snapshot_contract\tVideoterm+ROM' \
-  $'arekkusu_disks\t*' )
+  $'arekkusu_disks\t*' \
+  $'ssi263_native\tssi263a.bin' )
 # Since 2026-11-01 the test-media archive (pom2_media_20261119_1827 today) carries every disk and
 # ROM the suite opens — the SoftCard II's CP/M 2.28B, the Applicard's boot
 # disk and ROM, the UltraTerm's ROMs, the Premium SoftCard's CP/M 2.25 and
@@ -37,6 +38,11 @@ ALLOW=$(printf '%s\n' \
 # archive), so its skip is allowed in both shapes (`*`). The ROMs it also
 # needs are covered by the many tests that may not skip.
 # videx_videoterm_boot is the one ROM-gated test whose dumps are deliberately
+# ssi263_native's second half runs the SSI-263A parameter ROM
+# (roms/ssi263a.bin), which is not yet in POM2's firmware archive (added to
+# the catalogue 2026-11-29, import-only). Its first half — the engine on a
+# made-up table, the ROM gate and the fallback — runs everywhere. Remove this
+# line in the commit that adds the dump to pom2_firm + its fetch entry.
 # NOT in the tree: the Videoterm firmware and character ROMs are third-party
 # and are fetched at run time (ROM Status → RetroBIOS a2vidtrm.zip), pending
 # the legal-payload gate (TODO G1). The card itself stays covered on CI by

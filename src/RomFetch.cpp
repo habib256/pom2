@@ -358,6 +358,15 @@ const std::vector<RomFetchEntry>& catalogStorage()
           POM2_RETROBIOS_RAW "bios/Apple/Apple%20II/dan2_eprom.bin",
           nullptr, nullptr, 0xB1C3860Fu, "ThorstenBr DAN ][",
           "c64413319243ecab3e2a93a9f5e93702d372b32dd265fa13d45c38298a3a2130", 0u },
+        // IMPORT-ONLY (url null): no source serves the SSI-263A parameter ROM
+        // yet — neither POM2's archive nor RetroBIOS. The entry exists so a
+        // dropped or imported copy is IDENTIFIED (by its SHA-256) and
+        // installed under the name the speech chip probes; the fetch skips
+        // it. Size, CRC and digest: Ssi263NativeVoice::kImage* (not included
+        // here: a runtime header may not pull a card's).
+        { "roms/ssi263a.bin", "SSI-263A speech chip parameter ROM", 2048,
+          nullptr, nullptr, nullptr, 0xCC0A72EEu, "Appletini ONE ssi263a.bin",
+          "9c3bba73319e1ed3652c85dac19874df04cbb72e62fdd63d6cbd7b34ff81f941", 0u },
 
         // ── Reference dumps (no POM2 card reads them yet) ─────────────
         { "roms/341-0438-a.bin", "Apple 3.5\" SuperDrive controller", 32768,
@@ -856,6 +865,18 @@ std::string displayPath(const std::filesystem::path& p)
 bool romDownloadable(const RomFetchEntry& e)
 {
     return e.url && *e.url;
+}
+
+bool romImportOnly(const char* destRel)
+{
+    if (!destRel) return false;
+    bool listed = false;
+    for (const auto& e : catalogStorage()) {
+        if (!e.destRel || std::strcmp(e.destRel, destRel) != 0) continue;
+        if (romDownloadable(e)) return false;
+        listed = true;
+    }
+    return listed;
 }
 
 bool romArchiveOnly(const RomFetchEntry& e)

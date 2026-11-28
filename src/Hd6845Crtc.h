@@ -26,13 +26,15 @@
 // tick, so a paused machine's cursor freezes, and a rewind lands on the phase
 // of the moment it restores.
 //
-// Source of truth: MAME `src/devices/video/mc6845.cpp` —
-//   address_w            143-146
-//   register_r           192-212 (R12/R13 readable on the HD6845S: 1214)
-//   register_w           215-270 (the masks)
-//   HD check_cursor_visible 546-569 (no wrap, unlike the MC6845's 507-543)
-//   update_cursor_state  784-813 (R10 bits 6-5: on / off / 16 / 32 frames)
-//   device_reset         1029-1054 — NOT followed for R14-R17: the Hitachi
+// Source of truth: [D] MAME `src/devices/video/mc6845.cpp` @ dc524e15
+// (master, re-pinned 2026-11-28; the line numbers here before named no
+// revision and matched neither mame0287 nor master) —
+//   address_w            146-149
+//   register_r           195-215 (R12/R13 readable on the HD6845S)
+//   register_w           218-280 (the masks)
+//   HD check_cursor_visible 568-591 (no wrap, unlike the MC6845's 529-566)
+//   update_cursor_state  815-843 (R10 bits 6-5: on / off / 16 / 32 frames)
+//   device_reset         1082-1108 — NOT followed for R14-R17: the Hitachi
 //                        datasheet keeps every register across RES (reset())
 // The cursor blink counts FIELDS with the Hitachi period (cursorBlinkOn),
 // not MAME's frames and toggle-every-16/32.

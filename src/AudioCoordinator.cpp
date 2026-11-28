@@ -28,6 +28,7 @@
 #include "PhasorCard.h"
 #include "PrinterSoundDevice.h"
 #include "Ssi263.h"
+#include "ResourcePaths.h"
 #include "Settings.h"
 #include "SlotBus.h"
 #include "SpeakerDevice.h"
@@ -393,6 +394,34 @@ AudioCoordinator::CardMixSettings AudioCoordinator::restoreCardSettings(
     return result;
 }
 
+void AudioCoordinator::refreshSsi263Voice(const Settings& settings)
+{
+    // Only looked for while no table is installed: a 2 KiB read at most, and
+    // once installed the table is never replaced (Ssi263Native.h).
+    const std::string rom = Ssi263::nativeAvailable()
+                                ? std::string()
+                                : findResource(Ssi263NativeVoice::kRomPath);
+    const auto r = Ssi263::refreshVoice(rom, settings.getString("ssi263_voice", "auto"));
+    // Each outcome logged once per process: a Rescan or every profile switch
+    // must not repeat "no ssi263a.bin" in the log.
+    static bool absenceLogged = false;
+    static std::string refusalLogged;
+    if (r.newlyInstalled) {
+        pom2::log().info("Audio", std::string("SSI 263: parameter ROM installed from ") + rom +
+                                  " (voice: " +
+                                  Ssi263::voiceSettingName(Ssi263::voice()) + ")");
+    } else if (!r.available && !r.error.empty()) {
+        if (refusalLogged != rom + r.error) {
+            refusalLogged = rom + r.error;
+            pom2::log().warn("Audio", "SSI 263: " + rom + " refused: " + r.error);
+        }
+    } else if (!r.available && !absenceLogged) {
+        absenceLogged = true;
+        pom2::log().info("Audio", std::string("SSI 263: no ") + Ssi263NativeVoice::kRomPath +
+                                  ", the native voice is unavailable (recorded phonemes)");
+    }
+}
+
 void AudioCoordinator::restore(Settings& settings,
                                SpeakerDevice& speaker,
                                CassetteDevice& cassette,
@@ -478,10 +507,17 @@ void AudioCoordinator::restore(Settings& settings,
     printer.setVolume(settings.getFloat("printer_sound_volume", 0.35f));
     printer.setMuted(settings.getBool("printer_sound_muted", false));
     printer.pan.store(settings.getFloat("printer_sound_pan", 0.0f));
-    // The SSI 263's voice: the recorded phonemes unless the user asked for
-    // the formant synthesiser (Ssi263Formant.h — unvalidated, but it sings).
-    Ssi263::setVoice(settings.getString("ssi263_voice", "recorded") == "formant"
-                         ? Ssi263::Voice::Formant : Ssi263::Voice::Recorded);
+    // The SSI 263's voice: its parameter ROM, then the setting — absent (or
+    // "auto") = the native voice when the ROM is here, the recorded phonemes
+    // when it is not (DEV § SSI263, voices). The same call a later import
+    // makes (refreshSsi263Voice), so a dump that arrives after start-up is
+    // taken without a restart.
+    refreshSsi263Voice(settings);
+    // How every AY sounds (Mockingboard, Phasor, Echo+): the 8910's counters
+    // unless the user picked the AY-3-8913's (AUDIO-014, AyPsgSynth.h). A
+    // listening choice taken live, like the speech voice: no rebuild.
+    pom2::ay::setVoicing(settings.getString("mockingboard_ay_voicing", "8910") == "8913"
+                             ? pom2::ay::Voicing::Ay8913 : pom2::ay::Voicing::Ay8910);
     // The recorded ImageWriter II takes, when they are on this machine: the
     // default, because a recording of the real head beats a model of one.
     printer.setRecorded(settings.getBool("printer_sound_recorded", true) &&

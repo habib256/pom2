@@ -359,6 +359,10 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
             clockScaleDirty = false;
         };
         deriveTicks();
+        // AY-3-8910 or -8913 counters (AUDIO-014), read once a buffer.
+        const pom2::ay::Voicing voicing[4] = {
+            parent->ayVoicing(0), parent->ayVoicing(1),
+            parent->ayVoicing(2), parent->ayVoicing(3) };
         dcL.setRate(sr);
         dcR.setRate(sr);
 
@@ -427,13 +431,15 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
                     if (pos > 1.0)      pos = 1.0;
                     acc += pom2::ay::integrateChipTicks(
                         chip[ci], liveRegs[ci],
-                        static_cast<float>(ticksPerSample * (pos - segStart)));
+                        static_cast<float>(ticksPerSample * (pos - segStart)),
+                        voicing[ci]);
                     applyEvent(e);
                     segStart = pos;
                 }
                 acc += pom2::ay::integrateChipTicks(
                     chip[ci], liveRegs[ci],
-                    static_cast<float>(ticksPerSample * (1.0 - segStart)));
+                    static_cast<float>(ticksPerSample * (1.0 - segStart)),
+                    voicing[ci]);
                 side[ci >> 1] += acc * invTicksPerSample;
             }
             // 2 chips x 3 channels x peak 1.0 = 6.0 per side. Headroom-safe
@@ -715,7 +721,8 @@ void PhasorCard::setStandardClock(double hz)
 void PhasorCard::advanceVias(uint64_t cpuCycles)
 {
     // Independent speech oscillator: CPU-clock conversion, never native AY 2x.
-    // AppleWin 6c579da5bd94 SSI263.cpp:806-844: MB CA1, native direct IRQ.
+    // [D] AppleWin SSI263.cpp SetSpeechIRQ: MB CA1, native direct IRQ —
+    // 6c579da5bd94:806-844, unchanged at 3f2fe6612d:683-736 (re-read 2026-11-29).
     const int speechCycles = static_cast<int>(std::min<uint64_t>(cpuCycles, 0x7FFFFFFF));
     for (int i = 0; i < 2; ++i) {
         const bool request = ssi_[i].aRequest();
@@ -891,7 +898,8 @@ void PhasorCard::applyModeSwitch(uint8_t offset)
     m |= (offset & 0x7);              // OR in low 3 bits
     mode_ = static_cast<Mode>(m);
     // Re-publish a pending request when changing its interrupt route.
-    // AppleWin SSI263.cpp:852-869 (SetCardMode).
+    // [D] AppleWin SSI263.cpp SetCardMode — 6c579da5bd94:852-869, unchanged at
+    // 3f2fe6612d:740-758 (re-read 2026-11-29).
     if (mode_ != oldMode && mode_ == PH_Mockingboard)
         for (int i = 0; i < 2; ++i)
             if (ssi_[i].aRequest() && ssi_[i].irqEnabled() && !ssi_[i].powerDown())
@@ -1094,6 +1102,19 @@ PhasorCard::Diagnostics PhasorCard::captureDiagnostics() const
     d.mode        = static_cast<uint8_t>(mode_);
     d.clockScale  = (mode_ == PH_Phasor) ? 2 : 1;
     return d;
+}
+
+void PhasorCard::setAyVoicing(int chip, pom2::ay::Voicing voicing)
+{
+    if (chip >= 0 && chip < 4)
+        ayVoicing_[chip].store(static_cast<int8_t>(voicing), std::memory_order_relaxed);
+}
+
+pom2::ay::Voicing PhasorCard::ayVoicing(int chip) const
+{
+    const int8_t own = (chip >= 0 && chip < 4)
+        ? ayVoicing_[chip].load(std::memory_order_relaxed) : int8_t{-1};
+    return own < 0 ? pom2::ay::voicing() : static_cast<pom2::ay::Voicing>(own);
 }
 
 uint8_t PhasorCard::getAyRegister(int chip, int reg) const

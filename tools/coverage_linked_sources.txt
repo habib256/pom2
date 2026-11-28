@@ -28,6 +28,7 @@ src/AudioDevice.cpp
 src/AyMusicExport.cpp
 src/Block512Backing.cpp
 src/BurstMonitor.cpp
+src/CardShortcutMenu.cpp
 src/CassetteDevice.cpp
 src/CffaCard.cpp
 src/CharRomCatalog.cpp
@@ -137,6 +138,7 @@ src/SpSerialTransport.cpp
 src/SpTcpTransport.cpp
 src/SpeakerDevice.cpp
 src/Ssi263.cpp
+src/Ssi263Native.cpp
 src/StorageCoordinator.cpp
 src/StorageCoordinator_Chains.cpp
 src/StorageCoordinator_HdvBays.cpp

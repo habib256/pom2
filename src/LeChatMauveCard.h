@@ -211,10 +211,35 @@ public:
     /// switches through the broadcast, and the Eve's window is slot 3's):
     /// for them the slot number is informational. The RVB Graph is the
     /// exception — its control register and colour registers are its own
-    /// slot's $C0n0 and $Cn0F-$Cn3F (deviceSelectWrite / slotRomWrite); its
-    /// manual says slot 7 only, POM2 follows whatever slot it is plugged in.
+    /// slot's $C0n0 and $Cn0F-$Cn3F (deviceSelectWrite / slotRomWrite).
     explicit LeChatMauveCard(int slot = kDefaultSlot, Variant v = Variant::Feline)
         : slot_(slot), variant_(v) { armPowerOnLatch(); }
+
+    /// [B] RVB Graph *Manuel de Référence* ch. I / V: "slot 7 only" — SYNC
+    /// (pin 19) and COLOR REF (pin 35) reach slot 7 alone on a rev 2+ board,
+    /// and every program addresses its registers there (`POKE -16144`,
+    /// `$C0F0`; `$C70F-$C73F`). In another slot the board gets no sync and
+    /// no colour reference, and nothing writes its registers.
+    static constexpr int kRvbGraphSlot = 7;
+    /// Can this model work in `slot`? False only for the RVB Graph outside
+    /// slot 7. Slot Config, the Chat Mauve panel and the card shortcut menu
+    /// refuse that combination (2026-11-29).
+    static bool variantFitsSlot(Variant v, int slot)
+    {
+        return v != Variant::RvbGraph || slot == kRvbGraphSlot;
+    }
+    /// The model a card plugged in `slot` is BUILT as when the saved
+    /// `chatmauve_variant` asks for `requested`: the request itself when it
+    /// fits; the Féline (the slotted default) for an RVB Graph saved outside
+    /// slot 7 — a configuration from before the refusal, or a hand-edited
+    /// state.cfg. The setting is not rewritten: the plug logs the fallback,
+    /// Slot Config shows it, and putting the card back in slot 7 restores
+    /// the RVB Graph. [F] What a real RVB Graph does in slot 3 (no SYNC, no
+    /// COLOR REF) is not modelled; the Féline is a choice, not the silicon.
+    static Variant variantForSlot(Variant requested, int slot)
+    {
+        return variantFitsSlot(requested, slot) ? requested : Variant::Feline;
+    }
 
     int getSlot() const { return slot_; }
 
@@ -314,8 +339,9 @@ public:
     RenderMode latchBefore(uint64_t cycle) const;
 
     /// UI override: force a latch value independent of the bus. Resets back
-    /// to the bus-driven value on the next AN3 rising edge.
-    void overrideMode(RenderMode m) { mode = m; fifo = static_cast<uint8_t>(m); }
+    /// to the bus-driven value on the next AN3 rising edge. Recorded in the
+    /// latch ring like a clock edge (see setLatch).
+    void overrideMode(RenderMode m) { setLatch(static_cast<uint8_t>(m)); }
     /// The latch as the variant powers up (docs/chatmauve_plan.md § 3.1):
     /// [B] the Video-7 patent — 560 mono; [B] the Féline manual — colour
     /// (the //c adapter is a Féline); the Eve and the RVB Graph — COL140 [F].
@@ -381,6 +407,14 @@ private:
 
     bool isEve() const { return variant_ == Variant::Eve; }
     void clockFifo(bool dataBit);
+    /// Every latch move that is not a bus clock (the panel's override and
+    /// re-arm, a model change) goes through here: the ring gets an edge at
+    /// the machine's present, or latchBefore() — which a beam-raced frame
+    /// asks INSTEAD of currentMode() — kept answering the value from before
+    /// the move until the program clocked the latch again (bug hunt
+    /// 2026-11-28).
+    void setLatch(uint8_t value);
+    void recordLatchEdge(uint64_t cycle, uint8_t before);
     void eveDecode(uint16_t addr);
     void syncAuxShadow();
 };

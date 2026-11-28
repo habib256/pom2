@@ -63,12 +63,39 @@
 
 #include "ByteIO.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <vector>
 
 namespace pom2 {
+
+namespace ay {
+/// Which counters the synthesis runs — an AY-3-8910's (fire at or past the
+/// period) or an AY-3-8913's (fire on equality only). What it changes, the
+/// evidence and its grades: `AyPsgSynth.h`, at the first use. It is the
+/// SOUND only: the read-back of each socket is `Ay3_8910::chip` below.
+enum class Voicing : uint8_t { Ay8910 = 0, Ay8913 = 1 };
+
+/// The process-wide voicing, which every AY card (Mockingboard, Phasor,
+/// Echo+) follows for a socket not set on its own — settings key
+/// `mockingboard_ay_voicing`, the same shape as `Ssi263::voice()`. Not in
+/// any snapshot: it is a choice of part, not state.
+inline std::atomic<uint8_t>& voicingFlag()
+{
+    static std::atomic<uint8_t> flag{0};
+    return flag;
+}
+inline Voicing voicing()
+{
+    return voicingFlag().load(std::memory_order_relaxed) ? Voicing::Ay8913 : Voicing::Ay8910;
+}
+inline void setVoicing(Voicing v)
+{
+    voicingFlag().store(static_cast<uint8_t>(v), std::memory_order_relaxed);
+}
+} // namespace ay
 
 struct Ay3_8910
 {

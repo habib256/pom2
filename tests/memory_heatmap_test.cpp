@@ -800,6 +800,32 @@ void screenSpots()
     std::printf("  screen rows / lines / columns from an address, holes included OK\n");
 }
 
+// ── 10. Ages under an accelerator ──────────────────────────────────────────
+// The fade and every "N frames ago" count VIDEO frames (Style::frameCycles is
+// one video frame, as the debugger's interrupt-load strip counts them,
+// Debugger::frameOfRetired). Under an accelerator the 6502 burns more cycles
+// per frame — the //c+'s built-in Zip runs four — so a stamp taken off the
+// CPU counter aged four frames a frame, and the fade ran out in a quarter of
+// the frames the View popup says (bug hunt 2026-11-29).
+void acceleratedAges()
+{
+    Memory mem;
+    M6502 cpu(&mem);
+    MemoryHeatmap heat(mem, cpu);
+    mem.setVideoClockRatio(0.25);   // x4, as EmulationController_Clock sets it
+    const uint32_t before = heat.now();
+    constexpr int kFrame = 17030;   // one NTSC video frame
+    for (int i = 0; i < 4; ++i) mem.advanceCycles(kFrame);   // four CPU frames' worth
+    const uint32_t aged = heat.now() - before;
+    const uint32_t oneFrame = kFrame >> HeatData::kStampShift;
+    if (aged > oneFrame + 1) {
+        std::printf("FAIL one video frame at x4 aged %u stamps (one frame = %u)\n", aged, oneFrame);
+        assert(false);
+    }
+    assert(aged + 1 >= oneFrame);
+    std::printf("  ages and fade in video frames under an accelerator OK\n");
+}
+
 }  // namespace
 
 int main()
@@ -815,6 +841,7 @@ int main()
     monitor();
     pooling();
     screenSpots();
+    acceleratedAges();
     std::printf("memory_heatmap: OK\n");
     return 0;
 }

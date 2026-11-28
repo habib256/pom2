@@ -149,6 +149,35 @@ struct LadderAccumulator {
     }
 };
 
+/// Where a pinch of `steps` rungs (> 0 zooms in) lands on a discrete zoom
+/// ladder: `rungs` ascending, `n` of them, from rung `current`, or from a
+/// fitted scale `fit` that is no rung when `current` is -1. Returns a rung,
+/// or -1 to stay fitted. From the fit the first step is the rung next to it
+/// in the gesture's direction, and with no rung that way the view stays: a
+/// pinch never moves the other way. (Starting from the NEAREST rung and
+/// adding the step did — a fitted 2.6 pinched in went to 2.0 — and skipped
+/// the rung next to the fit when the nearest one lay beyond it.)
+inline int ladderMove(const float* rungs, int n, int current, float fit, int steps)
+{
+    if (n <= 0 || steps == 0) return current;
+    if (current >= 0) {
+        const int to = current + steps;
+        return to < 0 ? 0 : (to > n - 1 ? n - 1 : to);
+    }
+    if (steps > 0) {
+        int i = 0;
+        while (i < n && !(rungs[i] > fit)) ++i;   // the first rung above the fit
+        if (i == n) return -1;
+        const int to = i + steps - 1;
+        return to > n - 1 ? n - 1 : to;
+    }
+    int i = n - 1;
+    while (i >= 0 && !(rungs[i] < fit)) --i;      // the first rung below it
+    if (i < 0) return -1;
+    const int to = i + steps + 1;
+    return to < 0 ? 0 : to;
+}
+
 class Router {
 public:
     // ── settings ──────────────────────────────────────────────────────────

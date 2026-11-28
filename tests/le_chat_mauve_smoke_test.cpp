@@ -1077,6 +1077,19 @@ int main()
                 ++lit;
             }
         assert(lit > 0);
+
+        // The switches move from the panel with the machine stopped: no
+        // video RAM, no soft switch, no flash phase moves — the static TEXT
+        // frame must still repaint in the new colour (bug hunt 2026-11-28:
+        // renderStateKey left the DIP colour out, the frame-skip key said
+        // "unchanged" and the old tint stayed on screen).
+        raw->setVideo7TextColour(9);                  // amber switches
+        display.render(mem);
+        uint32_t amber = 0;
+        for (int y = 16; y < 24 && !amber; ++y)
+            for (int x = 0; x < cellW && !amber; ++x)
+                if (*pixelAt(display, x, y) != kBlack) amber = *pixelAt(display, x, y);
+        assert(amber != 0 && amber != tint && "a DIP-switch change repaints a paused text frame");
     }
 
     // ─── 16. The Eve takes the patent latch at HR 000, ENHRCPREG off ──────
@@ -1187,6 +1200,26 @@ int main()
         assert(mem.memRead(0xC740) == romBefore &&
                "no slot EPROM: $C700-$C7FF stays the floating bus");
         std::printf("  Chat Mauve leaves the floating bus alone OK\n");
+    }
+
+    // ── The RVB Graph is a slot-7 card (2026-11-29) ──────────────────────
+    // [B] its manual, ch. I / V: SYNC and COLOR REF reach slot 7 only, and
+    // programs write its registers at $C0F0 / $C70F-$C73F. Slot Config used
+    // to offer it in any slot; a saved one elsewhere is now plugged as the
+    // Féline (the slotted default), with the setting kept.
+    {
+        using V = LeChatMauveCard::Variant;
+        static_assert(LeChatMauveCard::kRvbGraphSlot == 7);
+        for (int slot = 1; slot <= 7; ++slot) {
+            for (int i = 0; i < LeChatMauveCard::kVariantCount; ++i) {
+                const V v = static_cast<V>(i);
+                const bool fits = LeChatMauveCard::variantFitsSlot(v, slot);
+                assert(fits == (v != V::RvbGraph || slot == 7));
+                assert(LeChatMauveCard::variantForSlot(v, slot) ==
+                       (fits ? v : V::Feline));
+            }
+        }
+        std::printf("  RVB Graph only in slot 7 OK\n");
     }
 
     return 0;

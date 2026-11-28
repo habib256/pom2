@@ -501,7 +501,7 @@ void MainWindow::renderSlotConfigPanel()
                     if (auxSlotTaken && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                         ImGui::SetTooltip(
                             "The Premium SoftCard //e occupies the auxiliary slot:\n"
-                            "no RamWorks beside it (Machine menu to remove it).");
+                            "no RamWorks beside it (Devices -> Z80 / CP/M cards to remove it).");
                     else if (ImGui::IsItemHovered())
                         ImGui::SetTooltip(
                             "RamWorks III bank-switched aux RAM ($C071/3/5/7).\n"
@@ -552,14 +552,38 @@ void MainWindow::renderSlotConfigPanel()
                                               LeChatMauveCard::variantLabel(cur))) {
                             for (int vi = 0; vi < LeChatMauveCard::kVariantCount; ++vi) {
                                 const auto v = static_cast<CmVariant>(vi);
+                                // Shown disabled with its reason, not hidden:
+                                // the model exists, and the row says where it
+                                // goes (same as the card shortcut menu's
+                                // "slot 7 only").
+                                const bool fits = LeChatMauveCard::variantFitsSlot(v, s);
+                                ImGui::BeginDisabled(!fits);
                                 if (ImGui::Selectable(LeChatMauveCard::variantLabel(v),
                                                       v == cur))
                                     chatMauveVariantDraft_ =
                                         LeChatMauveCard::variantKey(v);
+                                ImGui::EndDisabled();
+                                if (!fits &&
+                                    ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                                    ImGui::SetTooltip(
+                                        "Slot %d only: the RVB Graph takes SYNC and COLOR REF\n"
+                                        "from slot 7, and programs write its registers there\n"
+                                        "($C0F0, $C70F-$C73F). Put the card in slot 7 first.",
+                                        LeChatMauveCard::kRvbGraphSlot);
                             }
                             ImGui::EndCombo();
                         }
-                        if (ImGui::IsItemHovered())
+                        // A configuration saved before the refusal: say what
+                        // the plug does with it (LeChatMauveCard::variantForSlot).
+                        const bool cmMisplaced = !LeChatMauveCard::variantFitsSlot(cur, s);
+                        if (cmMisplaced) {
+                            ImGui::SameLine();
+                            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f),
+                                               "(slot 7 only — runs as the %s here)",
+                                               LeChatMauveCard::variantLabel(
+                                                   LeChatMauveCard::variantForSlot(cur, s)));
+                        }
+                        if (!cmMisplaced && ImGui::IsItemHovered())
                             ImGui::SetTooltip(
                                 "Which registers exist and which modes fall back.\n"
                                 "Feline / Adaptateur //c: mixed DHGR (Extasie, Arlequin).\n"
@@ -718,93 +742,11 @@ void MainWindow::renderSlotConfigPanel()
                                   : "Apply (cold-boots the machine)",
                       pending, pending == 1 ? "" : "s");
         if (ImGui::Button(applyLabel)) {
-            // Persist ONLY user-editable slots. The panel force-feeds the
-            // draft with the profile's built-in cards and force-empties the
-            // non-existent connectors on a noPhysicalSlots machine (see the
-            // rows above), so persisting all seven here clobbered the
-            // user's saved //e-era slot_N_card keys whenever Apply was
-            // clicked on a //c-class profile. Same guard as the
-            // ~MainWindow shutdown persist path.
-            // `Settings::capture`, not getString: an undo has to put an
-            // ABSENT key back as absent. Writing "" over one says "no card"
-            // where the file said "use the default map", so a refused Apply
-            // on a fresh install emptied every slot for good.
-            std::array<pom2::Settings::Saved, 8> previous{};
-            std::array<bool, 8> changed{};
-            for (int s = 1; s <= 7; ++s) {
-                const std::string key = pom2::slotCardSettingKey(profileCfg, s);
-                // slotKeyShouldPersist also skips a slot resolve() emptied:
-                // Apply used to write "" there, so a ][+ Videoterm was gone
-                // after any Apply on a //e (bug hunt 2026-10-27).
-                if (!pom2::slotKeyShouldPersist(
-                        profileCfg, s, draft[s],
-                        pom2::savedSlotCardKey(*settings, profileCfg, s),
-                        slotConfigCoordinator_->dedupCleared(s)))
-                    continue;
-                previous[s] = settings->capture(key);
-                changed[s] = true;
-                settings->setString(key, draft[s]);
-            }
-            // Captured, not read back as an int: a refused Apply on a fresh
-            // install wrote `ramworks_banks=1` where there had been no key —
-            // SettingRebuild.h's "absent stays absent" (bug hunt 2026-11-17).
-            pom2::Settings::Saved prevRamWorks;
-            bool ramWorksChanged = false;
-            if (ramWorksDraft_ >= 0 &&
-                ramWorksDraft_ != settings->getInt("ramworks_banks", 1)) {
-                prevRamWorks = settings->capture("ramworks_banks");
-                settings->setInt("ramworks_banks", ramWorksDraft_);
-                ramWorksChanged = true;
-            }
-            pom2::Settings::Saved prevCmVariant;
-            bool cmVariantChanged = false;
-            if (!profileCfg.noPhysicalSlots &&
-                !chatMauveVariantDraft_.empty() &&
-                chatMauveVariantDraft_ != cmVariantLive) {
-                prevCmVariant = settings->capture("chatmauve_variant");
-                settings->setString("chatmauve_variant", chatMauveVariantDraft_);
-                cmVariantChanged = true;
-            }
-            if (!settings->save()) {
-                for (int s = 1; s <= 7; ++s) {
-                    if (changed[s]) settings->restore(
-                        pom2::slotCardSettingKey(profileCfg, s), previous[s]);
-                }
-                if (cmVariantChanged)
-                    settings->restore("chatmauve_variant", prevCmVariant);
-                if (ramWorksChanged)
-                    settings->restore("ramworks_banks", prevRamWorks);
-                tapeStatusMessage = "Slot changes not applied — settings could not be saved.";
-                tapeStatusUntil = lastFrameTime + 8.0;
-                pom2::log().warn("Slots", tapeStatusMessage);
-            } else if (!restartEmulationFromSettings()) {
-                // The live machine was deliberately left intact. Restore the
-                // persisted mapping too, otherwise the refused draft would be
-                // applied silently on the next launch.
-                for (int s = 1; s <= 7; ++s) {
-                    if (changed[s]) settings->restore(
-                        pom2::slotCardSettingKey(profileCfg, s), previous[s]);
-                }
-                if (cmVariantChanged)
-                    settings->restore("chatmauve_variant", prevCmVariant);
-                if (ramWorksChanged)
-                    settings->restore("ramworks_banks", prevRamWorks);
-                if (!settings->save())
-                    pom2::log().error("Slots",
-                        "Could not persist the previous slot mapping after a refused rebuild.");
-            } else {
-                // restartEmulationFromSettings also captured live media paths
-                // after the first save; make those refreshed values durable.
-                if (!settings->save()) {
-                    tapeStatusMessage =
-                        "Slots applied, but updated settings could not be saved.";
-                    tapeStatusUntil = lastFrameTime + 8.0;
-                    pom2::log().warn("Slots", tapeStatusMessage);
-                }
-                slotConfigCoordinator_->resetDraft();
-                chatMauveVariantDraft_.clear();   // staged change consumed
-                ramWorksDraft_ = -1;
-            }
+            // The whole transaction — persist only the user-editable slots,
+            // rebuild, put every key back exactly as it was on a refusal —
+            // lives in `applySlotChanges` (MainWindow_SlotConfig.cpp), so
+            // Display ▸ Graphics card plugs through the very same path.
+            (void)applySlotChanges(draft, chatMauveVariantDraft_, ramWorksDraft_);
         }
         ImGui::EndDisabled();
         if (pending > 0 && ImGui::IsItemHovered())

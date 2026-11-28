@@ -40,6 +40,8 @@
 #ifndef POM2_ROM_CATALOG_H
 #define POM2_ROM_CATALOG_H
 
+#include "Ssi263Native.h"
+
 #include <cstdint>
 #include <vector>
 
@@ -257,6 +259,22 @@ inline const std::vector<RomCatalogEntry>& romCatalog()
           "II/II+ keeps its stock uppercase-only generator, which is what "
           "the machine shipped with.",
           RomMissingEffect::Unavailable },
+
+        // SSI-263A parameter ROM (Ssi263Native.h). The image Appletini ONE
+        // calls `ssi263a.bin`: 512 bytes of table + 1536 zero bytes. Maker
+        // of the file unknown [F]; its targets agree with two independent
+        // SSI-263P die reads on every bit but 16 amplitude nibbles, and a
+        // recording of two SSI 263 AP chips favours THIS file on those 16
+        // ([A], as Appletini reports it — docs/SSI263_SC02_ROM_FORMAT.md
+        // @ d225b751). Not yet in POM2's firmware archive: import-only.
+        { "Other cards", "SSI-263A speech chip parameter ROM (2 KiB)",
+          { Ssi263NativeVoice::kRomPath }, Ssi263NativeVoice::kImageBytes,
+          Ssi263NativeVoice::kImageCrc32,
+          "sha256 9c3bba73319e1ed3652c85dac19874df04cbb72e62fdd63d6cbd7b34ff81f941",
+          "The SSI 263 (Mockingboard C / Sound II, Phasor, Cricket) speaks with "
+          "the recorded phonemes, which ignore its pitch, rate, articulation "
+          "and filter registers; the chip-model voice is not offered.",
+          RomMissingEffect::Degraded },
 
         { "Other cards", "ThunderClock+ slot ROM (Thunderware)",
           { "roms/thunderclock_u9_v1.3.bin", "roms/thunderclock_u9.bin",

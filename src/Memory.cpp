@@ -1859,10 +1859,10 @@ std::string Memory::recentIoReadSummary() const
 // report happens after the read so the hit carries the value the bus saw.
 uint8_t Memory::memReadSlow(uint16_t addr)
 {
-    if (!readDivert_) return memReadSlowBody(addr);
-    const auto bank = divertedReadBank(addr);   // before: a read may page
+    const bool diverted = readDivert_;   // ONE inlined body (PERFORMANCE § 8.5)
+    const auto bank = diverted ? divertedReadBank(addr) : pom2::DebugBank{};   // before: a read may page
     const uint8_t v = memReadSlowBody(addr);
-    noteDivertedRead(addr, v, bank);   // read watches + heatmap, MemoryWatch.cpp
+    if (diverted) noteDivertedRead(addr, v, bank);   // read watches + heatmap, MemoryWatch.cpp
     return v;
 }
 // memReadSlow's body, unchanged from before the fast-path split: any path

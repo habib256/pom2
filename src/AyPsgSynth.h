@@ -117,6 +117,49 @@ inline constexpr float kVolumeTable[16] = {
     0.1319f, 0.2164f, 0.2974f, 0.3909f, 0.5128f, 0.6371f, 0.8186f, 1.0000f
 };
 
+/// How the three counters decide that a period has elapsed — the one place
+/// the AY-3-8913 is modelled as SOUNDING different from the 8910 (AUDIO-014;
+/// what it READS BACK is `Ay3_8910::chip`, a separate and grade-A matter).
+///
+///   Ay8910 — the counter fires when it reaches OR PASSES the period
+///            ([D] MAME `ay8910.cpp` @ mame0288 (2c38dc6e) :1077-1082,
+///            `while (tone->count >= period)`; :1120 for the envelope).
+///            Lowering a period below the running count fires at once.
+///            Every emulator does this; it is POM2's default.
+///   Ay8913 — the counter fires only on EQUALITY, and otherwise wraps:
+///            12 bits for a tone, 16 (+ the /2 prescaler) for the
+///            envelope. Lowering a period below the running count makes
+///            that counter run the long way round — up to 4096 base ticks
+///            (32 ms at the Mockingboard's 1 MHz) for a tone, 131072
+///            (~1 s) for the envelope — during which the output HOLDS.
+///
+/// The evidence, graded (DEV.md § Mockingboard, "The AY-3-8913"):
+///  [A] tomcw, AppleWin issue #1330 (2024-09/10), on a real 8913: three
+///      channels given the same period at different moments stay phase-
+///      aligned (an 8910/YM2149 keeps the offset); Cybernoid's channel A,
+///      re-periodised every 20 ms, "decays to zero, then there's a new spike
+///      when the amplitude changes" — the output held, not muted — and is
+///      far less broken at the Phasor's 2 MHz than at 1 MHz.
+///  [A] French Touch (fenarinarsa.com/?p=3183, 2024-05-19): envelope basses
+///      "buggy" on every 8913 tried (SMS Mockingboard M, RM 2.1/2.2, RM
+///      Phasor, an 8913 in a Mockingboard 4C, an Arduino at 2 MHz); captures
+///      show the envelope frozen at a level for many tone cycles, and the
+///      fault "still the same" at 2 MHz — too long for a 12-bit wait.
+///  [F] The mechanism — equality comparators — is POM2's inference: the
+///      smallest change to the counters that yields all of the above, and
+///      after a /RESET (periods 0) it leaves every tone counter free-running
+///      in lock-step, which IS tomcw's "global 12-bit counter" (his working
+///      theory: AppleWin branch GH1330-AY-3-8913 @ 0ebebf93, never merged,
+///      mutes the channel instead — the recordings show a HELD level).
+///      Not modelled: the noise counter (5 bits; no observation either way),
+///      and FT's remark that with R7=$FF the envelope bass sounded right.
+///      Settled by: a scope on one 8913 channel, tone period lowered below
+///      the running count at a known cycle (gap = 4096 - count + period),
+///      and the same for R11/R12; or a die shot of the 8913's comparators.
+///
+/// `Voicing` itself, and the process-wide choice, are declared in
+/// `Ay3_8910.h` so a card header can name them without this one.
+
 /// One PSG's audio-thread synthesis state. Counters are INTEGERS (MAME
 /// parity — `ay8910.cpp:998-1015`); `tickPhase` carries the fractional
 /// position between clock/8 ticks so the render loop can integrate.
@@ -235,8 +278,12 @@ inline void applyEnvShape(ChipSynthState& cs, const uint8_t* r)
 }
 
 /// Advance one PSG by exactly ONE clock/8 base tick — the grid MAME's
-/// stream runs on (`ay8910.cpp:1071-1147`).
-inline void stepTick(ChipSynthState& cs, const uint8_t* r)
+/// stream runs on (`ay8910.cpp:1071-1147`). `kEqualityCompare` is the
+/// AY-3-8913 voicing (`Voicing` above); the `false` instantiation is the
+/// 8910 path, unchanged instruction for instruction, so the default render
+/// stays byte-identical (pinned `ay8913_voicing`).
+template <bool kEqualityCompare>
+inline void stepTickImpl(ChipSynthState& cs, const uint8_t* r)
 {
     // ── Tone (MAME `ay8910.cpp:1073-1084`) ──
     // 12-bit period; period 0 behaves as 1 (MAME clamps identically,
@@ -244,6 +291,20 @@ inline void stepTick(ChipSynthState& cs, const uint8_t* r)
     // the AY's divide-by-2 output T-flop.
     for (int ch = 0; ch < 3; ++ch) {
         const int pv = ((r[ch * 2 + 1] & 0x0F) << 8) | r[ch * 2];
+        if constexpr (kEqualityCompare) {
+            // [F] 8913: a 12-bit up-counter that fires on EQUALITY only.
+            // Period 0 is reached when the counter wraps, every 4096 ticks
+            // — so after a /RESET the three counters run in lock-step,
+            // which is what lines a later note up with the others ([A]
+            // tomcw #1330, mb-audit tone test). A period lowered below the
+            // count is missed and the output holds until the wrap.
+            cs.toneCounter[ch] = static_cast<uint16_t>((cs.toneCounter[ch] + 1) & 0x0FFF);
+            if (cs.toneCounter[ch] == pv) {
+                cs.toneCounter[ch] = 0;
+                cs.toneOut[ch] ^= 1;
+            }
+            continue;
+        }
         const uint16_t p = static_cast<uint16_t>(pv == 0 ? 1 : pv);
         if (++cs.toneCounter[ch] >= p) {
             // MAME ay8910.cpp:1073-1084 (a2b6ba2d4be7) subtracts the
@@ -282,7 +343,21 @@ inline void stepTick(ChipSynthState& cs, const uint8_t* r)
         // exactly double the EP=1 rate.
         const uint32_t threshold =
             static_cast<uint32_t>(r[11] | (r[12] << 8)) * 2u;
-        if (++cs.envCounter >= threshold) {
+        bool fire;
+        if constexpr (kEqualityCompare) {
+            // [F] 8913: the envelope's 16-bit counter (behind the /2
+            // prescaler, hence 17 bits of base ticks) fires on EQUALITY
+            // only. A period lowered below the count freezes the level for
+            // up to 131072 ticks (~1 s at 1 MHz, ~0.5 s at 2 MHz) — French
+            // Touch's frozen bass ([A] fenarinarsa.com/?p=3183). EP = 0 is
+            // reached at the wrap. Unlike the 8910 path, where EP = 0 steps
+            // every tick, that last part has no observation behind it.
+            cs.envCounter = (cs.envCounter + 1) & 0x1FFFFu;
+            fire = cs.envCounter == threshold;
+        } else {
+            fire = ++cs.envCounter >= threshold;
+        }
+        if (fire) {
             cs.envCounter = 0;
             cs.envStep--;
             if (cs.envStep < 0) {
@@ -301,6 +376,12 @@ inline void stepTick(ChipSynthState& cs, const uint8_t* r)
             }
         }
     }
+}
+
+/// The 8910 tick, the name every caller used before the 8913 voicing.
+inline void stepTick(ChipSynthState& cs, const uint8_t* r)
+{
+    stepTickImpl<false>(cs, r);
 }
 
 /// Mixed analogue level of one PSG at its CURRENT tick state, in units
@@ -340,8 +421,9 @@ inline float chipLevel(const ChipSynthState& cs, const uint8_t* r)
 /// write falls inside is the SUM of its segments' integrals, which is what
 /// puts the write at its true sub-sample position instead of retro-applying
 /// it to the whole sample (bug hunt #19). `ticks == 0` contributes nothing.
-inline float integrateChipTicks(ChipSynthState& cs, const uint8_t* r,
-                                float ticks)
+template <bool kEqualityCompare>
+inline float integrateChipTicksImpl(ChipSynthState& cs, const uint8_t* r,
+                                    float ticks)
 {
     applyEnvShape(cs, r);
     float acc       = 0.0f;
@@ -350,7 +432,7 @@ inline float integrateChipTicks(ChipSynthState& cs, const uint8_t* r,
         const float avail = 1.0f - cs.tickPhase;
         if (avail <= 0.0f) {          // fp equality guard, not a hot path
             cs.tickPhase = 0.0f;
-            stepTick(cs, r);
+            stepTickImpl<kEqualityCompare>(cs, r);
             continue;
         }
         const float dt = (avail < remaining) ? avail : remaining;
@@ -359,18 +441,28 @@ inline float integrateChipTicks(ChipSynthState& cs, const uint8_t* r,
         remaining    -= dt;
         if (cs.tickPhase >= 1.0f) {
             cs.tickPhase = 0.0f;
-            stepTick(cs, r);
+            stepTickImpl<kEqualityCompare>(cs, r);
         }
     }
     return acc;
 }
 
+/// Dispatch once per segment, so the per-tick loop carries no voicing test.
+inline float integrateChipTicks(ChipSynthState& cs, const uint8_t* r,
+                                float ticks, Voicing voicing = Voicing::Ay8910)
+{
+    return voicing == Voicing::Ay8913
+        ? integrateChipTicksImpl<true>(cs, r, ticks)
+        : integrateChipTicksImpl<false>(cs, r, ticks);
+}
+
 /// One whole output sample, normalised — a single `integrateChipTicks`
 /// segment covering it.
 inline float renderChipSample(ChipSynthState& cs, const uint8_t* r,
-                              float ticksPerSample, float invTicksPerSample)
+                              float ticksPerSample, float invTicksPerSample,
+                              Voicing voicing = Voicing::Ay8910)
 {
-    return integrateChipTicks(cs, r, ticksPerSample) * invTicksPerSample;
+    return integrateChipTicks(cs, r, ticksPerSample, voicing) * invTicksPerSample;
 }
 
 /// MAME's default speaker high-pass, ported verbatim: a 2-pole

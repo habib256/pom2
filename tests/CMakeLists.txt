@@ -1388,6 +1388,7 @@ add_executable(test_rewind_audio_state
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${POM2_TEST_CORE_SOURCES}
 )
@@ -4633,6 +4634,7 @@ add_executable(madef_phase_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskIICard.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskIICard_Cycles.cpp
@@ -4661,6 +4663,7 @@ add_executable(u5_woz_save_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskIICard.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskIICard_Cycles.cpp
@@ -4698,6 +4701,7 @@ add_executable(dd2_ay_trace EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskIICard.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskIICard_Cycles.cpp
@@ -6695,6 +6699,7 @@ add_executable(test_phasor_card
     ${CMAKE_SOURCE_DIR}/src/PhasorCard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${POM2_TEST_CORE_SOURCES}
 )
@@ -6719,6 +6724,7 @@ add_executable(test_phasor_timeline
     ${CMAKE_SOURCE_DIR}/src/PhasorCard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${POM2_TEST_CORE_SOURCES}
 )
@@ -6773,6 +6779,7 @@ add_executable(test_audio_stereo
     ${CMAKE_SOURCE_DIR}/src/PhasorCard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${POM2_TEST_CORE_SOURCES}
 )
@@ -6800,6 +6807,7 @@ add_executable(test_ssi263
     ssi263_smoke_test.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
 )
 target_include_directories(test_ssi263 PRIVATE ${CMAKE_SOURCE_DIR}/src)
@@ -6815,11 +6823,44 @@ add_executable(test_ssi263_formant
     ssi263_formant_test.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
 )
 target_include_directories(test_ssi263_formant PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME ssi263_formant COMMAND test_ssi263_formant)
 set_tests_properties(ssi263_formant PROPERTIES TIMEOUT 20)
+
+# ─── SSI 263 native voice ────────────────────────────────────────────────
+# The third voice (Ssi263Native.h, ported from AppleWin 3f2fe6612d): the
+# data-sheet pitch on a made-up table, the ROM gate, the fallback to the
+# recordings without it — and, when roms/ssi263a.bin is present, the real
+# parameter ROM speaking. That half SKIPs without the dump.
+add_executable(test_ssi263_native
+    ssi263_native_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
+)
+target_include_directories(test_ssi263_native PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME ssi263_native COMMAND test_ssi263_native
+         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(ssi263_native PROPERTIES TIMEOUT 60)
+
+# The parameter ROM arriving after start-up (an import, a drop, a Rescan):
+# installed live and `ssi263_voice=auto` re-resolved, a chip already speaking
+# re-primed from its registers. Its own process — the table is process-wide
+# and one-shot. No dump needed: a made-up image with its own SHA-256.
+add_executable(test_ssi263_rom_refresh
+    ssi263_rom_refresh_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
+)
+target_include_directories(test_ssi263_rom_refresh PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME ssi263_rom_refresh COMMAND test_ssi263_rom_refresh)
+set_tests_properties(ssi263_rom_refresh PROPERTIES TIMEOUT 30)
 
 
 # ─── Echo+ card smoke test ───────────────────────────────────────────────
@@ -6831,6 +6872,7 @@ add_executable(test_echoplus_card
     ${CMAKE_SOURCE_DIR}/src/EchoPlusCard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${POM2_TEST_CORE_SOURCES}
 )
@@ -6972,6 +7014,7 @@ add_executable(test_ay_music_export
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${CMAKE_SOURCE_DIR}/src/M6502.cpp
     ${CMAKE_SOURCE_DIR}/src/M6502_Undoc.cpp
@@ -7028,6 +7071,7 @@ add_executable(test_mockingboard
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${CMAKE_SOURCE_DIR}/src/M6502.cpp
     ${CMAKE_SOURCE_DIR}/src/M6502_Undoc.cpp
@@ -7089,6 +7133,7 @@ add_executable(test_mockingboard_audio_quality
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${CMAKE_SOURCE_DIR}/src/M6502.cpp
     ${CMAKE_SOURCE_DIR}/src/M6502_Undoc.cpp
@@ -7154,6 +7199,7 @@ add_executable(test_mockingboard_sync
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${CMAKE_SOURCE_DIR}/src/M6502.cpp
     ${CMAKE_SOURCE_DIR}/src/M6502_Undoc.cpp
@@ -7217,6 +7263,7 @@ add_executable(test_mockingboard_4am_detect
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${CMAKE_SOURCE_DIR}/src/M6502.cpp
     ${CMAKE_SOURCE_DIR}/src/M6502_Undoc.cpp
@@ -7281,6 +7328,7 @@ add_executable(test_mockingboard_irq_delivery
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${CMAKE_SOURCE_DIR}/src/M6502.cpp
     ${CMAKE_SOURCE_DIR}/src/M6502_Undoc.cpp
@@ -7345,6 +7393,7 @@ add_executable(test_mockingboard_iie_irq
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${CMAKE_SOURCE_DIR}/src/M6502.cpp
     ${CMAKE_SOURCE_DIR}/src/M6502_Undoc.cpp
@@ -8644,6 +8693,7 @@ add_executable(test_mb_audit
     ${CMAKE_SOURCE_DIR}/src/PhasorCard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImage.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskImageWozFlux.cpp
@@ -9395,6 +9445,7 @@ set(POM2_DD1_AB_COMMON
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskIICard.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskIICard_Cycles.cpp
@@ -9587,6 +9638,7 @@ add_executable(test_audio_source_teardown
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${POM2_TEST_CORE_SOURCES}
 )
@@ -9680,6 +9732,7 @@ add_executable(test_mockingboard_timeline
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${CMAKE_SOURCE_DIR}/src/M6502.cpp
     ${CMAKE_SOURCE_DIR}/src/M6502_Undoc.cpp
@@ -9739,6 +9792,7 @@ add_executable(dix_return_crash_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${CMAKE_SOURCE_DIR}/src/SmartPort35Unit.cpp
     ${CMAKE_SOURCE_DIR}/src/SmartPortCard.cpp
@@ -10387,6 +10441,17 @@ target_include_directories(test_apple_key_latch PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME apple_key_latch COMMAND test_apple_key_latch)
 set_tests_properties(apple_key_latch PROPERTIES TIMEOUT 5)
 
+# The host mouse buttons as PB0-PB2 (GitHub issue #26) — pins
+# src/MousePaddleButtons.h: when they are paddle buttons (off/auto/on, a pad
+# plugged in, a captured pointer, a guest that switched the mouse on), that a
+# press counts only if it BEGAN on the screen and holds off it, the remap and
+# the middle button's capture-toggle job, and that the output reaches the
+# game-port side (a ][+ too). Header-only, no windowing stack.
+add_executable(test_mouse_paddle_buttons mouse_paddle_buttons_test.cpp)
+target_include_directories(test_mouse_paddle_buttons PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME mouse_paddle_buttons COMMAND test_mouse_paddle_buttons)
+set_tests_properties(mouse_paddle_buttons PROPERTIES TIMEOUT 5)
+
 # Cards with a picture of their own (CardVideoSource.h): which one the Apple
 # II Screen and the Card Monitor panel get when two are plugged, and when the
 # Card Monitor tab offers itself. Header-only, with fakes (bug hunt 2026-10-31).
@@ -10925,6 +10990,15 @@ pom2_add_headless_test(test_slot_connectors
     SOURCES slot_connectors_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
+# Display ▸ Graphics card and Devices ▸ Z80 / CP/M cards (2026-11-28) are
+# shortcuts onto the slot plan: what each machine is offered, which slot a
+# click takes, that an occupied slot is never taken without asking — and that
+# every plug the menu offers survives SlotConfigurationCoordinator::resolve.
+pom2_add_headless_test(test_card_shortcut_menu
+    NAME card_shortcut_menu TIMEOUT 10 PORTABLE
+    SOURCES card_shortcut_menu_test.cpp ${CMAKE_SOURCE_DIR}/src/CardShortcutMenu.cpp
+    LINK_LIBRARIES pom2_core_test)
+
 # Bug hunt #19: speech runs on the emuCycles timeline like the PSG side, so
 # a phoneme starts on the sample its stamped cycle falls in — it used to
 # take effect at CPU-NOW, a whole jitter buffer ahead of the music.
@@ -11392,6 +11466,7 @@ add_executable(dix_menu_raster_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${CMAKE_SOURCE_DIR}/src/SmartPort35Unit.cpp
     ${CMAKE_SOURCE_DIR}/src/SmartPortCard.cpp
@@ -11441,6 +11516,7 @@ add_executable(oldskool_raster_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${CMAKE_SOURCE_DIR}/src/SmartPort35Unit.cpp
     ${CMAKE_SOURCE_DIR}/src/SmartPortCard.cpp
@@ -11490,6 +11566,7 @@ add_executable(oldskool_crash_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${CMAKE_SOURCE_DIR}/src/SmartPort35Unit.cpp
     ${CMAKE_SOURCE_DIR}/src/SmartPortCard.cpp
@@ -11539,6 +11616,7 @@ add_executable(test_mockingboard_t1_irq_phase
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
     ${CMAKE_SOURCE_DIR}/src/M6502.cpp
     ${CMAKE_SOURCE_DIR}/src/M6502_Undoc.cpp
@@ -12208,6 +12286,7 @@ add_executable(test_ssi263_phoneme_map
     ssi263_phoneme_map_test.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263Formant.cpp
+    ${CMAKE_SOURCE_DIR}/src/Ssi263Native.cpp
     ${CMAKE_SOURCE_DIR}/src/Ssi263PhonemeData.cpp
 )
 target_include_directories(test_ssi263_phoneme_map PRIVATE ${CMAKE_SOURCE_DIR}/src)
@@ -12222,6 +12301,15 @@ add_executable(test_ay_noise_reset ay_noise_reset_state_test.cpp)
 target_include_directories(test_ay_noise_reset PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME ay_noise_reset_state COMMAND test_ay_noise_reset)
 set_tests_properties(ay_noise_reset_state PROPERTIES TIMEOUT 5)
+
+# ─── AY-3-8913 voicing (AUDIO-014) ───────────────────────────────────────
+# The 8910 tick model hashed against the tree before the voicing existed;
+# the 8913's equality comparators: held tone (12-bit wrap) and envelope
+# (17-bit), lock-step after /RESET, noise and read-back untouched.
+add_executable(test_ay8913_voicing ay8913_voicing_test.cpp)
+target_include_directories(test_ay8913_voicing PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME ay8913_voicing COMMAND test_ay8913_voicing)
+set_tests_properties(ay8913_voicing PROPERTIES TIMEOUT 15)
 
 # ─── The //c+ MIG and the hub agree, and the //c answers its status reads ─
 # Bug hunt #17: `$C028` -> bank 0 cleared only the hub's copy of "internal

@@ -29,6 +29,7 @@
 #include "MainWindow.h"
 
 #include "IconsFontAwesome6.h"
+#include "AudioCoordinator.h"
 #include "EmulationController.h"
 #include "Memory.h"
 #include "ResourcePaths.h"
@@ -111,13 +112,29 @@ void MainWindow::renderRomDownloadOffer()
 #endif
 }
 
+pom2::RomStatus_ImGui& MainWindow::ensureRomStatusPanel()
+{
+    if (!romStatusPanel) {
+        romStatusPanel = std::make_unique<pom2::RomStatus_ImGui>();
+        romStatusPanel->setRescanListener([this] { romsMayHaveChanged(); });
+    }
+    return *romStatusPanel;
+}
+
+void MainWindow::romsMayHaveChanged()
+{
+    // Firmware is read at a profile switch (reloadMissingFirmware covers the
+    // running machine's); the SSI 263 table was the one dump read once per
+    // process, so an import stayed unusable until a restart.
+    if (audioCoordinator_ && settings) audioCoordinator_->refreshSsi263Voice(*settings);
+}
+
 void MainWindow::openRomSetup(bool download)
 {
     // Panels are not rendered in kiosk mode. Leave it before opening setup;
     // the session's settings-read-only policy remains in force.
     if (kiosk_) toggleKioskMode();
-    if (!romStatusPanel)
-        romStatusPanel = std::make_unique<pom2::RomStatus_ImGui>();
+    ensureRomStatusPanel();
     show(pom2::PanelId::RomStatus) = true;
     if (download) {
         // An explicit screen-button click also answers the first-launch offer.

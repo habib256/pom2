@@ -161,8 +161,15 @@ const std::vector<RomFetchEntry>& romFetchCatalog();
 
 /// False for an IMPORT-ONLY entry (`url` null): a dump a card probes that no
 /// source serves. RomImport still identifies it; romsToFetch() skips it.
-/// (No entry is import-only since 2026-11-01; the predicate stays for one.)
+/// One entry is import-only since 2026-11-29: the SSI-263A parameter ROM.
 bool romDownloadable(const RomFetchEntry& e);
+
+/// True when `destRel` is catalogued for import but NO source can download
+/// it (every entry naming it is import-only). The ROM Status panel says
+/// "import only" there instead of counting it with the dumps "Download
+/// missing ROMs" would fetch. False for a path the fetch catalogue does not
+/// list at all — nothing identifies an import of that one either.
+bool romImportOnly(const char* destRel);
 
 /// True when `e.url` IS the POM2 archive: a dump RetroBIOS has no copy of.
 /// Served from the archive's member like every other entry, but with no

@@ -171,6 +171,56 @@ bool SlotConfigurationCoordinator::isMultiInstance(
            cardKey == "phasor" || cardKey == "echoplus";
 }
 
+bool SlotConfigurationCoordinator::SlotKeyWrites::any() const noexcept
+{
+    for (bool w : written) if (w) return true;
+    return false;
+}
+
+void SlotConfigurationCoordinator::SlotKeyWrites::undo(Settings& settings,
+                                                       const ProfileConfig& cfg) const
+{
+    for (int s = 1; s <= 7; ++s) {
+        const auto i = static_cast<std::size_t>(s);
+        if (!written[i]) continue;
+        settings.restore(slotCardSettingKey(cfg, s),
+                         Settings::Saved{ wasPresent[i], was[i] });
+    }
+}
+
+SlotConfigurationCoordinator::SlotKeyWrites
+SlotConfigurationCoordinator::writeDraftKeys(Settings& settings,
+                                             const ProfileConfig& cfg,
+                                             const CardMap& draft,
+                                             const CardMap* sessionBaseline) const
+{
+    SlotKeyWrites w;
+    for (int s = 1; s <= 7; ++s) {
+        const auto i = static_cast<std::size_t>(s);
+        // In a session, a slot the user did not touch is the SESSION's
+        // card, not a choice: its key keeps the user's own value.
+        if (sessionBaseline && draft[i] == (*sessionBaseline)[i]) continue;
+        // slotKeyShouldPersist also skips a slot resolve() emptied: Apply
+        // used to write "" there, so a ][+ Videoterm was gone after any
+        // Apply on a //e (bug hunt 2026-10-27).
+        if (!slotKeyShouldPersist(cfg, s, draft[i],
+                                  savedSlotCardKey(settings, cfg, s),
+                                  dedupCleared(s)))
+            continue;
+        const std::string key = slotCardSettingKey(cfg, s);
+        // `capture`, not getString: an undo has to put an ABSENT key back as
+        // absent. Writing "" over one says "no card" where the file said
+        // "use the default map", so a refused Apply on a fresh install
+        // emptied every slot for good.
+        const Settings::Saved before = settings.capture(key);
+        w.wasPresent[i] = before.present;
+        w.was[i]        = before.value;
+        w.written[i]    = true;
+        settings.setString(key, draft[i]);
+    }
+    return w;
+}
+
 std::string savedSlotCardKey(const Settings& settings,
                              const ProfileConfig& cfg, int slot)
 {
@@ -202,6 +252,11 @@ SlotConfigurationCoordinator::resolve(const Settings& settings,
         // Mockingboard 4c. Only a missing key gets this default: an explicit
         // empty value means the visitor removed the card and must survive a
         // reload. Desktop //c profiles keep their existing empty default.
+        // A loaded session's Apply: the staged plan, not the user's keys.
+        if (hasPlanOverride_) {
+            effectivePlan_[slot] = planOverride_[slot];
+            continue;
+        }
         const bool browserIicHeader = browserDefaults &&
             profileCfg.noPhysicalSlots && slot == 3;
         effectivePlan_[slot] = settings.getString(
@@ -217,7 +272,8 @@ SlotConfigurationCoordinator::resolve(const Settings& settings,
     // Compatibility with the old clock checkbox. An explicit per-slot value
     // always wins; this branch is intentionally inert with today's slot-4
     // default unless an older configuration explicitly expected a clock.
-    if (!settings.getBool("clock_card_enable", true) &&
+    if (!hasPlanOverride_ &&
+        !settings.getBool("clock_card_enable", true) &&
         settings.getString("slot_4_card", "__missing__") == "__missing__" &&
         effectivePlan_[4] == "clock") {
         effectivePlan_[4].clear();

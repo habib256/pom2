@@ -173,8 +173,10 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
         if (samplePhase_ >= 1 - 1e-10) {
             samplePhase_ = std::max(0.0, samplePhase_ - 1);
             const float step = float(busHz_ / (8 * rate_));
-            const float psgLeft = pom2::ay::renderChipSample(synth_[0], ay_[0].regs, step, 1 / step);
-            const float psgRight = pom2::ay::renderChipSample(synth_[1], ay_[1].regs, step, 1 / step);
+            // AY-3-8910 or -8913 counters: the process-wide choice (AUDIO-014).
+            const pom2::ay::Voicing voicing = pom2::ay::voicing();
+            const float psgLeft = pom2::ay::renderChipSample(synth_[0], ay_[0].regs, step, 1 / step, voicing);
+            const float psgRight = pom2::ay::renderChipSample(synth_[1], ay_[1].regs, step, 1 / step, voicing);
             const float speech = lastSpeech_ == -1 ? 0 : float(lastSpeech_) / 32768;
             // The PSG side only: the TMS5220's own output is already bipolar.
             const float acLeft  = psgDc_[0].process(psgLeft / 6);

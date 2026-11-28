@@ -187,7 +187,9 @@ void MemoryHeatmap_ImGui::drawViewPopup()
             if (ImGui::BeginCombo("AUX bank", preview)) {
                 if (ImGui::Selectable("Follow the CPU's bank", opt_.auxChoice < 0)) opt_.auxChoice = -1;
                 for (int b = 0; b < machine_.auxBanks; ++b) {
-                    const bool touched = heat_ && heat_->hasPlane(HeatData::auxPlane(b));
+                    // Copied under the lock (refresh): the CPU thread
+                    // allocates a bank's plane on its first access.
+                    const bool touched = machine_.auxTouched[static_cast<std::size_t>(b)];
                     char item[48];
                     std::snprintf(item, sizeof item, "bank %d%s%s", b, b == machine_.cpuAuxSlot ? "  (CPU)" : "",
                                   touched ? "  \xe2\x80\xa2" : "");

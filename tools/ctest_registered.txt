@@ -45,6 +45,7 @@ audio_mixer_smoke
 audio_source_teardown
 audio_stereo
 audio_warmup
+ay8913_voicing
 ay_event_ring
 ay_mame_parity
 ay_music_export
@@ -62,6 +63,7 @@ bundle_manifest_install
 bus_fastpath
 c800_release
 card_diagnostics_atomic
+card_shortcut_menu
 card_snapshot_contract
 card_snapshot_state
 card_video_source
@@ -327,6 +329,7 @@ mouse_card_quadrature_smoke
 mouse_card_smoke
 mouse_coordinator
 mouse_grab_policy
+mouse_paddle_buttons
 mouse_sync_policy
 no_slot_clock_prodos_driver
 no_slot_clock_smoke
@@ -472,7 +475,9 @@ ssc_keyboard_bridge
 ssc_tcp_transport
 ssc_transport_seam
 ssi263_formant
+ssi263_native
 ssi263_phoneme_map
+ssi263_rom_refresh
 ssi263_smoke
 ssi263_speech_timeline
 storage_coordinator

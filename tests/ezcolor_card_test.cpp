@@ -60,8 +60,73 @@ void readAddr(Memory& m, uint16_t a)  { m.memWrite(kCtrl, uint8_t(a)); m.memWrit
 
 } // namespace
 
+// The VDP alone (no bus, no access window): set a register / fill VRAM.
+void vreg(TMS9918& v, int r, uint8_t val) { v.writeControl(val); v.writeControl(uint8_t(0x80 | r)); }
+void vpoke(TMS9918& v, uint16_t a, uint8_t val)
+{
+    v.writeControl(uint8_t(a & 0xFF));
+    v.writeControl(uint8_t(0x40 | ((a >> 8) & 0x3F)));
+    v.writeData(val);
+}
+// Both renderers: the snapshot one and the live raster (one whole frame).
+uint32_t snapPixel(TMS9918& v, int x, int y)
+{
+    static TMS9918::Snapshot snap;
+    static std::vector<uint32_t> buf(std::size_t(TMS9918::kScreenWidth) * TMS9918::kScreenHeight);
+    v.copySnapshot(snap);
+    TMS9918::renderToBuffer(buf.data(), snap);
+    return buf[std::size_t(y) * TMS9918::kScreenWidth + x];
+}
+uint32_t livePixel(TMS9918& v, int x, int y)
+{
+    v.advanceCycles(60000);                       // past a whole frame
+    std::vector<uint32_t> buf(std::size_t(TMS9918::kScreenWidth) * TMS9918::kScreenHeight);
+    v.copyActiveFramebuffer(buf.data());
+    return buf[std::size_t(y) * TMS9918::kScreenWidth + x];
+}
+
+// 6. Two table-addressing rules the bus tests above do not reach (bug hunt
+//    2026-11-28; sources at TMS9918::gfxIIPatternMask / hybridLineR4).
+void testTableMasks()
+{
+    const uint32_t white = TMS9918::kPalette[15], blue = TMS9918::kPalette[4];
+    {
+        // Graphics II, R3 = $80 (colour at $2000, its five mask bits 0):
+        // on a TMS9918A those bits mask the PATTERN table too, so char $10
+        // on line 0 reads its pattern at $0000, not $0080.
+        TMS9918 v;
+        vreg(v, 0, 0x02); vreg(v, 1, 0xC0); vreg(v, 2, 0x0E);
+        vreg(v, 3, 0x80); vreg(v, 4, 0x03); vreg(v, 7, 0x01);
+        vpoke(v, 0x3800, 0x10);                   // name (0,0) = char $10
+        vpoke(v, 0x0000, 0xFF);                   // the masked pattern: lit
+        vpoke(v, 0x0080, 0x00);                   // the unmasked one: dark
+        vpoke(v, 0x2000, 0xF4);                   // colour: white on dark blue
+        CHECK(snapPixel(v, 0, 0) == white && "Graphics II: R3 masks the pattern table (snapshot)");
+        CHECK(livePixel(v, 0, 0) == white && "Graphics II: R3 masks the pattern table (raster)");
+        v.setChipType(TMS9918::ChipType::TMS9118);   // the 91xx have no such leak
+        CHECK(snapPixel(v, 0, 0) == blue && "TMS9118: R4 alone");
+    }
+    {
+        // M1 + M3 (text) keeps Graphics II's per-third pattern table: with
+        // R4 = $03, line 0 reads its patterns at $0000 and line 64 at $0800.
+        TMS9918 v;
+        vreg(v, 0, 0x02); vreg(v, 1, 0xD0); vreg(v, 2, 0x0E);
+        vreg(v, 4, 0x03); vreg(v, 7, 0xF4);
+        for (uint16_t a = 0x3800; a < 0x3800 + 960; ++a) vpoke(v, a, 0x00);
+        for (uint16_t a = 0x0000; a < 0x2000; ++a) vpoke(v, a, 0x00);
+        vpoke(v, 0x0000, 0xFC);                   // third 0, char 0, row 0
+        vpoke(v, 0x0800, 0xFC);                   // third 1, char 0, row 0
+        CHECK(snapPixel(v, 6, 0) == white && "text + M3: line 0 reads the first third's table");
+        CHECK(snapPixel(v, 6, 64) == white && "…line 64 the second's");
+        CHECK(livePixel(v, 6, 0) == white && livePixel(v, 6, 64) == white && "the raster agrees");
+        vpoke(v, 0x0800, 0x00);
+        CHECK(snapPixel(v, 6, 64) == blue);
+    }
+}
+
 int main()
 {
+    testTableMasks();
     Memory mem;
     auto owned = std::make_unique<EzColorCard>();
     EzColorCard* card = owned.get();
@@ -141,8 +206,16 @@ int main()
     CHECK(pic2[std::size_t(oy) * TMS9918::kFullWidth + ox] == pic[std::size_t(oy) * TMS9918::kFullWidth + ox]
           && "restored picture rebuilt from VRAM");
     CHECK(!card->ownsScreen(true, true) && !card->ownsScreen(false, false));
+    reg(mem, 2, 0x06);                  // a name table and a backdrop of the program's own
+    reg(mem, 7, 0x14);
     mem.slotBus().reset();
     CHECK(card->vdp().regsData()[1] == 0 && "bus reset resets the VDP");
+    // [B] TI Data Manual § 2.1.7: /RESET «clears VDP registers 0 and 1» —
+    // only those; R2-R7 keep the program's values (bug hunt 2026-11-28:
+    // POM2 cleared all eight and whitened the backdrop).
+    CHECK(card->vdp().regsData()[0] == 0);
+    CHECK(card->vdp().regsData()[2] == 0x06 && card->vdp().regsData()[7] == 0x14
+          && "bus RESET keeps R2-R7");
     // …its registers, not its DRAM: MAME tms9928a.cpp device_reset leaves
     // VRAM alone, and a Ctrl-Reset used to wipe it (bug hunt 2026-10-31).
     CHECK(card->vdp().vramData()[0x1234] == 0x11 && card->vdp().vramData()[0x1236] == 0x33
@@ -151,6 +224,8 @@ int main()
     mem.slotBus().reset(/*powerCycle=*/true);
     CHECK(card->vdp().vramData()[0x1235] == 0x00 && card->vdp().vramData()[0x1234] == 0xFF
           && "power cycle: the power-on pattern");
+    CHECK(card->vdp().regsData()[2] == 0 && card->vdp().regsData()[7] == 0x0F
+          && "power cycle: every register cleared, the white backdrop");
 
     // 5. The window. Display on, Graphics I, the beam on an active line.
     card->vdp().setSiliconStrictMode(true);

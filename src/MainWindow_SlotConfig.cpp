@@ -165,6 +165,111 @@ bool MainWindow::setSlotCardFromCli(int slot, const std::string& key,
     return true;
 }
 
+bool MainWindow::applySlotChanges(std::array<std::string, 8> draft,
+                                  std::string chatMauveVariant,
+                                  int ramWorksBanks)
+{
+    // Slot Configuration's Apply, moved out of the panel's button callback on
+    // 2026-11-28 so Display ▸ Graphics card plugs through the SAME
+    // transaction instead of a third copy of it (`setSlotCardFromCli` and
+    // `swapSlotCardVariant` are the two older ones, each with its own
+    // refusal rule). Arguments by value: the panel passes its coordinator
+    // draft and staged model, and the rebuild below re-seeds both.
+    const auto& profileCfg = pom2::profileConfig(activeProfile);
+    const std::string cmVariantLive =
+        settings->getString("chatmauve_variant", "feline");
+
+    // Persist ONLY user-editable slots. The panel force-feeds the
+    // draft with the profile's built-in cards and force-empties the
+    // non-existent connectors on a noPhysicalSlots machine (see the
+    // rows above), so persisting all seven here clobbered the
+    // user's saved //e-era slot_N_card keys whenever Apply was
+    // clicked on a //c-class profile. Same guard as the
+    // ~MainWindow shutdown persist path; the capture/undo rule
+    // (absent stays absent) lives in writeDraftKeys.
+    //
+    // In a LOADED SESSION the machine runs the session's layout, not the
+    // one the keys describe: only the slots the user changed here are
+    // written, and the rebuild reads the staged plan instead of the keys
+    // (setPlanOverride below). Writing the whole draft replaced six slots
+    // the user never touched (bug hunt 2026-11-29).
+    const bool inSession = sessionMachineActive_;
+    const auto sessionBaseline = slotCards;
+    const auto slotWrites = slotConfigCoordinator_->writeDraftKeys(
+        *settings, profileCfg, draft, inSession ? &sessionBaseline : nullptr);
+    // Captured, not read back as an int: a refused Apply on a fresh
+    // install wrote `ramworks_banks=1` where there had been no key —
+    // SettingRebuild.h's "absent stays absent" (bug hunt 2026-11-17).
+    pom2::Settings::Saved prevRamWorks;
+    bool ramWorksChanged = false;
+    if (ramWorksBanks >= 0 &&
+        ramWorksBanks != settings->getInt("ramworks_banks", 1)) {
+        prevRamWorks = settings->capture("ramworks_banks");
+        settings->setInt("ramworks_banks", ramWorksBanks);
+        ramWorksChanged = true;
+    }
+    pom2::Settings::Saved prevCmVariant;
+    bool cmVariantChanged = false;
+    if (!profileCfg.noPhysicalSlots &&
+        !chatMauveVariant.empty() &&
+        chatMauveVariant != cmVariantLive) {
+        prevCmVariant = settings->capture("chatmauve_variant");
+        settings->setString("chatmauve_variant", chatMauveVariant);
+        cmVariantChanged = true;
+    }
+    auto undo = [&] {
+        slotWrites.undo(*settings, profileCfg);
+        if (cmVariantChanged)
+            settings->restore("chatmauve_variant", prevCmVariant);
+        if (ramWorksChanged)
+            settings->restore("ramworks_banks", prevRamWorks);
+    };
+    if (!settings->save()) {
+        undo();
+        tapeStatusMessage = "Slot changes not applied — settings could not be saved.";
+        tapeStatusUntil = lastFrameTime + 8.0;
+        pom2::log().warn("Slots", tapeStatusMessage);
+        return false;
+    }
+    // The session's rebuild reads the staged plan, not the keys; scoped to
+    // this one rebuild whatever it does (it catches its own exceptions, the
+    // guard is for the ones it might not).
+    struct PlanOverrideScope {
+        pom2::SlotConfigurationCoordinator* c;
+        ~PlanOverrideScope() { if (c) c->clearPlanOverride(); }
+    } overrideScope{ inSession ? slotConfigCoordinator_.get() : nullptr };
+    if (inSession) slotConfigCoordinator_->setPlanOverride(draft);
+    const bool rebuilt = restartEmulationFromSettings();
+    slotConfigCoordinator_->clearPlanOverride();
+    // Still the session's machine (its layout plus this change), so the
+    // quit-time writer must keep skipping the slot keys —
+    // restartEmulationTransaction cleared the flag for the settings-built
+    // machine it assumes.
+    if (inSession && rebuilt) sessionMachineActive_ = true;
+    if (!rebuilt) {
+        // The live machine was deliberately left intact. Restore the
+        // persisted mapping too, otherwise the refused draft would be
+        // applied silently on the next launch.
+        undo();
+        if (!settings->save())
+            pom2::log().error("Slots",
+                "Could not persist the previous slot mapping after a refused rebuild.");
+        return false;
+    }
+    // restartEmulationFromSettings also captured live media paths
+    // after the first save; make those refreshed values durable.
+    if (!settings->save()) {
+        tapeStatusMessage =
+            "Slots applied, but updated settings could not be saved.";
+        tapeStatusUntil = lastFrameTime + 8.0;
+        pom2::log().warn("Slots", tapeStatusMessage);
+    }
+    slotConfigCoordinator_->resetDraft();
+    chatMauveVariantDraft_.clear();   // staged change consumed
+    ramWorksDraft_ = -1;
+    return true;
+}
+
 void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
 {
     namespace fs = std::filesystem;
@@ -295,6 +400,20 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
             if (LeChatMauveCard::parseVariant(
                     settings->getString("chatmauve_variant", ""), parsed))
                 variant = parsed;
+        }
+        // The RVB Graph works in slot 7 only; a saved one elsewhere is built
+        // as the Féline, said in the log, and the setting kept (see
+        // LeChatMauveCard::variantForSlot).
+        if (const Variant fit = LeChatMauveCard::variantForSlot(variant, s);
+            fit != variant) {
+            pom2::log().warn("Slots",
+                "Slot " + std::to_string(s) + ": the " +
+                LeChatMauveCard::variantLabel(variant) + " works in slot " +
+                std::to_string(LeChatMauveCard::kRvbGraphSlot) +
+                " only (SYNC and COLOR REF reach no other slot); plugged as the " +
+                LeChatMauveCard::variantLabel(fit) +
+                ". The saved model is kept: move the card to slot 7 to get it back.");
+            variant = fit;
         }
         auto card = std::make_unique<LeChatMauveCard>(s, variant);
         // Local, not a retained alias: the display genuinely needs the card

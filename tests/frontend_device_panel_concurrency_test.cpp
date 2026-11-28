@@ -169,4 +169,42 @@ int main()
         assert(!mismatched.has("chatmauve_variant"));
     }
     std::printf("  ok: chatmauve_variant follows the live profile\n");
+
+    // ── The RVB Graph is a slot-7 card (2026-11-29) ──
+    // Its registers are $C0F0 / $C70F-$C73F and SYNC + COLOR REF reach slot 7
+    // only ([B] its manual, ch. I / V). A panel request for it on a card in
+    // another slot is refused and NOT persisted: before, the card switched
+    // and `chatmauve_variant=rvb` was saved, to come back on every plug.
+    {
+        pom2::Settings s;
+        pom2::DevicePanelCoordinator c(controller, s);
+        c.setProfileProvider([] { return pom2::SystemProfile::AppleIIPlus; });
+        LeChatMauveCard* rgb = nullptr;
+        {
+            auto state = controller.lockState();
+            state.memory().slotBus().unplug(7);
+            auto card = std::make_unique<LeChatMauveCard>(3);
+            rgb = card.get();
+            state.memory().slotBus().plug(3, std::move(card));
+        }
+        pom2::LeChatMauve_ImGui::FrameResult rvb{};
+        rvb.requestVariant = true;
+        rvb.variantTo      = LeChatMauveCard::Variant::RvbGraph;
+        c.applyChatMauve(rvb);
+        assert(rgb->variant() == LeChatMauveCard::Variant::Feline &&
+               "an RVB Graph is refused on a card in slot 3");
+        assert(!s.has("chatmauve_variant") && "and the refusal is not saved");
+        // In slot 7 the same request is taken and saved.
+        {
+            auto state = controller.lockState();
+            state.memory().slotBus().unplug(3);
+            auto card = std::make_unique<LeChatMauveCard>(7);
+            rgb = card.get();
+            state.memory().slotBus().plug(7, std::move(card));
+        }
+        c.applyChatMauve(rvb);
+        assert(rgb->variant() == LeChatMauveCard::Variant::RvbGraph);
+        assert(s.getString("chatmauve_variant", "") == "rvb");
+    }
+    std::printf("  ok: the RVB Graph is refused outside slot 7\n");
 }

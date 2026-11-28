@@ -24,7 +24,7 @@ an explicit request before scheduling.
 | [AUDIO-008](#audio-008) | 🧊 | Frozen | 8-bit DAC (Marczewski) |
 | [AUDIO-009](#audio-009) | 🟢 | Implemented 2026-11-18; Ultima V run pending | Passport MIDI Music Card |
 | [AUDIO-013](#audio-013) | 🟠 | Ready — chosen | WAV capture and Mockingboard VGM/YM export |
-| [AUDIO-014](#audio-014) | 🧊 | Needs explicit request | AY-3-8913 voicing option |
+| [AUDIO-014](#audio-014) | 🟢 | Implemented 2026-11-29; the comparator is grade F | AY-3-8913 voicing option |
 | [AUDIO-015](#audio-015) | 🟠 | Ready | Votrax SC-01A on the Mockingboard Sound/Speech I |
 
 <a id="audio-011"></a>
@@ -65,17 +65,34 @@ a placeholder driving a Votrax SC-01 ("completely wrong", its own header),
 used only by Thayer's Quest, and it ignores inflection, rate, articulation,
 amplitude and filter frequency.
 
+**2026-11-29:** re-audited against AppleWin `3f2fe6612d` (PR #1536, which
+deleted the recorded phonemes for a parameter-ROM synthesiser), Appletini ONE
+`d225b751` and the SSI 263A data sheet. Fixed: RATE is live for each of a
+phoneme's sixteen slots; a warm reset (PD/RST) keeps the registers, as the
+data sheet says, instead of AppleWin's wipe. A third voice,
+`ssi263_voice = native` (`Ssi263Native.h/.cpp`, pinned `ssi263_native`),
+ports AppleWin's synthesiser and is the default whenever the SSI-263A
+parameter ROM (`roms/ssi263a.bin`) is present — the one voice measured
+against real SSI 263 AP chips (Appletini's capture, as reported). Pin table
+in [DEV](../../DEV.md#pin-table-re-audited-2026-11-29).
+
 Remaining:
 
-- SSI inflection, articulation and analog waveform synthesis are not
-  modelled by the default voice, the fixed PCM table (cut or looped to the
-  A/!R period, at the table's pitch). Since 2026-11-06 an opt-in second
-  voice does follow them: `ssi263_voice = formant` (`Ssi263Formant.h/.cpp`,
-  pinned `ssi263_formant`), a register-driven formant synthesiser ported
-  from Casso's, constants grade F. What remains is validating **both**
-  voices against a real SSI263 recording. Phasor now uses the SSI263AP reset
-  contract from AppleWin; the older SSI263P reset quirk and Cricket reset
-  behavior still need a hardware/firmware comparison.
+- **The parameter ROM is not in `pom2_firm` yet** (owner): add
+  `roms/ssi263a.bin` to the archive, then give it a `RomFetchEntry`
+  (archive-only; `rom_fetch_test`'s `archiveOnly` set) and drop its line from
+  `check_ctest_skips.sh`'s ALLOW list.
+- Validate the voices against a recording POM2 can hold: Appletini's capture
+  is reported, not public. Its residuals (voiced TH too bright, frication too
+  strong, AMP not darkening the tone) belong to the native model; the
+  recordings ignore pitch, rate, articulation and filter; the formant voice
+  is unmeasured.
+- A DURPHON written while D7 is low may not restart the response counter on
+  real chips (Appletini's 2026-10-06 capture); POM2, AppleWin and Appletini
+  all restart. [F] until a second observation pins the latch.
+- Whether the Mockingboard C wires RESET to pin 18 ([F], a scope); the
+  older SSI263P reset quirk and Cricket reset behaviour still need a
+  hardware/firmware comparison.
 - Phasor now implements both SSI263APs, address aliases, native direct
   IRQ/compatibility CA1 routing, cycle-stamped audio and PHS v3 rewind.
   Its mono speech sum with headroom is a mixing approximation; physical
@@ -316,14 +333,32 @@ AYs are not recorded (VGM holds two).
 
 ## AUDIO-014 — AY-3-8913 voicing option
 
-**Priority:** 🧊 · **State:** Proposal: Supported tier, needs an explicit request.
+**Priority:** 🟢 · **State:** Implemented 2026-11-29 (explicit request);
+what is left is a hardware question.
 
 French Touch's "Something is very wrong with the AY-3-8913" (2024) and
-deater's notes describe the 8913 sounding saturated with distorted bass
-envelopes. POM2 models the 8913's register read-back, not its sound.
+AppleWin #1330 describe the 8913 holding notes and freezing envelope basses.
+POM2 modelled the 8913's register read-back (2026-11-01), not its sound.
 
-**Scheduling condition:** an explicit request, with a recording of a real
-8913 board as the oracle.
+**Done 2026-11-29:** setting `mockingboard_ay_voicing` = `8910` (default,
+the tick model unchanged — hashed against the tree before) | `8913`, for
+every AY (Mockingboard, 4c, Phasor, Echo+); Audio Mixer and Mockingboard
+panel ▸ *AY sound chip*, headless `--ay-voicing`. The 8913 voicing runs
+equality comparators: a tone or envelope period lowered below the running
+count holds the output until the counter wraps (≤ 32 ms / ~1 s at 1 MHz),
+and the tone counters run in lock-step after /RESET. Not tomcw's mute
+theory: the real recordings show a held level. Checked against tomcw's
+real-hardware Cybernoid recording (80 % of frames agree in the noisy
+stretch, against 55 % for the mute model) and FT's Digidream comparison
+video (7 of 7 windows lean the right way). Evidence table and grades:
+[DEV § The AY-3-8913](../../DEV.md#the-ay-3-8913-audio-014). Pinned
+`ay8913_voicing`, `ay_music_export`.
+
+**Left (F):** the comparator itself — a scope on one 8913 channel with a
+period lowered below the count at a known cycle (gap = 4096 − count +
+period base ticks), the same for R11/R12, or a die photo; FT's remark that
+the envelope bass sounded right with R7 = $FF, which the model does not
+explain; period 0 / EP 0 on the 8913; the noise counter (left as the 8910's).
 
 <a id="audio-015"></a>
 

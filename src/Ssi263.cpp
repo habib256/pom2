@@ -56,7 +56,8 @@ inline int phonemePcmIndex(int code)
 
 int playbackDuration(uint8_t durPhon, Ssi263::SsiMode mode)
 {
-    // AppleWin 6c579da5bd94 SSI263.cpp:613-617, the primary audio path.
+    // [D] AppleWin 6c579da5bd94 SSI263.cpp:613-617, the primary audio path of
+    // the recorded voice (deleted upstream at 3f2fe6612d; kept pinned here).
     return mode == Ssi263::MODE_FRAME_IMMEDIATE_INFLECTION
         ? 3 : (durPhon >> Ssi263::DURATION_MODE_SHIFT);
 }
@@ -65,22 +66,52 @@ int playbackDuration(uint8_t durPhon, Ssi263::SsiMode mode)
 
 void Ssi263::reset(bool powerCycle)
 {
-    // AppleWin SSI263.h ResetState(): typical power-on phoneme/mode and
-    // observed filter silence (6c579da5bd94:56-68). The active function
-    // and interrupt enable are not latched until the first CTL H->L.
+    if (!powerCycle) {
+        // PD/RST (pin 18) low on a running machine — the board's RESET line,
+        // where the card wires it (Phasor; see the owners for the others).
+        // [B] SSI 263A data sheet, pin 18: "Power Down Control Input —
+        //     Silences audio output and retains DC bias without disturbing
+        //     register contents. Disables A/R output." and, under Control
+        //     Bit: CTL "is also set high when the PD/RST pin is brought low".
+        // [D] Appletini ONE ssi263_bus_wrapper.sv / ssi263_native_controller.sv
+        //     @ d225b751 — the same: CTL set, A/R released, DUR, INF, RATE
+        //     and FF kept "so software can resume by lowering CTL".
+        // [D] AppleWin SSI263.h ResetState(false) @ 3f2fe6612d (and
+        //     @ 6c579da5) also wipes DURPHON to $C0, INFLECT and RATEINF to 0
+        //     and FILFREQ to 0. POM2 followed that until 2026-11-29; the data
+        //     sheet outranks it (CLAUDE.md, grades), and nothing measured
+        //     backs the wipe — only D7 can be read back, the rest is heard.
+        cttrAmp_ |= CONTROL_MASK;
+        aRequest_ = false;
+        irqEnabled_ = false;          // re-latched from DR1:DR0 at CTL H->L
+        phonemeRemainingCycles_ = 0;
+        anchorUniform_ = true;
+        ctlEvents_.clear();
+        aPrimed_ = false;
+        timedPlayback_ = false;
+        nativeStale_.store(true, std::memory_order_relaxed);
+        return;
+    }
+    // Power-on. [D] AppleWin SSI263.h ResetState(true) @ 3f2fe6612d: the
+    // typical power-on phoneme/mode, and FILFREQ = $FF "empirically observed
+    // at chip power-on (GH#1302)" — [A] as AppleWin reports it; "other regs
+    // are seemingly random". The function and interrupt enable are not
+    // latched until the first CTL H->L.
     durPhon_ = 0xC0;
     inflect_ = 0;
     rateInf_ = 0;
     cttrAmp_ = CONTROL_MASK;     // CTL=1 → power-down at reset
-    filFreq_ = powerCycle ? FILTER_FREQ_SILENCE : 0;
+    filFreq_ = FILTER_FREQ_SILENCE;
     mode_ = MODE_IRQ_DISABLED;
     irqEnabled_ = false;
     phonemeRemainingCycles_ = 0;
+    anchorUniform_ = true;
     aRequest_ = false;
     phonemeWriteCount_ = 0;
     playbackPhoneme_ = 0;
     playbackOffset_  = 0;
     resampleAccum_   = 0.0f;
+    nativeStale_.store(true, std::memory_order_relaxed);
     // The audio-side timeline is not guest state, but it MUST die with
     // the chip: a Sound II queuePlaybackEvent + F12 otherwise leaves
     // ctlEvents_ and aPrimed_ armed, so fillAudioTimed keeps rendering
@@ -132,6 +163,74 @@ int Ssi263::computePhonemeDurationCycles() const
     return static_cast<int>(std::clamp<int64_t>(cycles, 1, std::numeric_limits<int>::max()));
 }
 
+void Ssi263::rescaleForRate(int oldRate)
+{
+    // A phoneme (or a frame) is SIXTEEN slots, and each slot takes the rate
+    // that is live when it is loaded — so a RATEINF write lengthens or
+    // shortens the slots still to come, not the one running.
+    // [B] SSI 263A data sheet p. 2-3: Frame Duration = 4096 x (16 - R) / XCK,
+    //     Phoneme Duration = Frame Duration x (4 - D); "All internal
+    //     attribute transitioning is performed relative to the Speech Rate
+    //     Register setting." (The sixteen slots are not on the sheet.)
+    // [D] AppleWin SSI263.cpp AdvanceResponseTiming / the RATEINF case @
+    //     3f2fe6612d: 16 slots of 256 x (16 - R) [x (4 - D)] ticks, "RATE is
+    //     live at each reload", and "a RATE write on a slot boundary feeds
+    //     that reload". [D] Appletini ONE ssi263_response_timing.sv @
+    //     d225b751: the same counters, in the FPGA. Both read them off the
+    //     SC-02 prototype schematic's duration counter (U37's low nibble).
+    // POM2 computed the whole period at the DURPHON write and kept it: a
+    // driver that writes DURPHON then RATEINF (the order the A/R handler
+    // naturally takes) got the OLD rate for the whole phoneme.
+    if (powerDown() || phonemeRemainingCycles_ <= 0) return;
+    const int dur = playbackDuration(durPhon_, mode_);
+    const int64_t slotOld = int64_t{256} * (16 - oldRate) * (4 - dur);
+    const int64_t slotNew = int64_t{256} * (16 - rate()) * (4 - dur);
+    const int64_t ticks = static_cast<int64_t>(phonemeRemainingCycles_) * xckHz_ / cpuClockHz_;
+    // Less than one XCK tick left: the last slot is ending, no reload is to
+    // come. Only a CPU faster than XCK gets here (an accelerator, the //c+'s
+    // 4x, a raised speed), where one tick is several cycles — and the walk
+    // below read "zero ticks left" as "on a reload" and added a whole slot at
+    // the new rate, so a RATEINF written in the period's last cycles pushed
+    // A/!R out by up to 16 ms (bug hunt 2026-11-29).
+    if (ticks <= 0) return;
+    // Where the period stands: the running slot's remainder and the count of
+    // whole slots after it. From the period start while every slot so far
+    // had one length; from the last re-timing otherwise — a second RATEINF
+    // write in the same slot must not re-cut a slot the first one left long.
+    int64_t runRem = 0, after = 0;     // runRem == 0: exactly on a reload
+    if (anchorUniform_) {
+        const int64_t elapsed = std::max<int64_t>(0, int64_t{16} * slotOld - ticks);
+        const int64_t idx = elapsed / slotOld, within = elapsed % slotOld;
+        if (elapsed == 0)       { runRem = slotOld; after = 15; }   // slot 0 was loaded before the write
+        else if (within == 0)   { runRem = 0; after = 16 - idx; }
+        else                    { runRem = slotOld - within; after = 15 - idx; }
+    } else {
+        const int64_t elapsed = std::max<int64_t>(0, anchorTicks_ - ticks);
+        if (elapsed < anchorRun_) {
+            runRem = anchorRun_ - elapsed; after = anchorAfter_;
+        } else {
+            const int64_t e = elapsed - anchorRun_;
+            const int64_t idx = e / anchorSlot_, within = e % anchorSlot_;
+            if (within == 0)    { runRem = 0; after = anchorAfter_ - idx; }
+            else                { runRem = anchorSlot_ - within; after = anchorAfter_ - 1 - idx; }
+        }
+    }
+    if (runRem == 0) {                 // on a boundary: the reload takes the new rate
+        runRem = slotNew;
+        after = std::max<int64_t>(0, after - 1);
+    }
+    after = std::max<int64_t>(0, after);
+    const int64_t next = runRem + after * slotNew;
+    anchorUniform_ = false;
+    anchorTicks_ = next;
+    anchorRun_ = runRem;
+    anchorAfter_ = after;
+    anchorSlot_ = slotNew;
+    const int64_t cycles = (next * cpuClockHz_ + xckHz_ - 1) / xckHz_;
+    phonemeRemainingCycles_ = static_cast<int>(
+        std::clamp<int64_t>(cycles, 1, std::numeric_limits<int>::max()));
+}
+
 void Ssi263::setCpuClockHz(double hz)
 {
     if (!(hz > 0.0) || !std::isfinite(hz) ||
@@ -153,6 +252,17 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
 {
     bool aRequestCleared = false;
 
+    // The untimed path (Cricket/Echo) hands the native voice every store in
+    // order at its next render — see `untimed_` in the header.
+    if (!timedPlayback_) {
+        if (untimedCount_ < untimed_.size()) {
+            untimed_[untimedCount_++] = UntimedStore{static_cast<uint8_t>(reg & 0x07), val};
+        } else {
+            untimedCount_ = 0;           // a stalled render: rebuild from the registers
+            nativeStale_.store(true, std::memory_order_relaxed);
+        }
+    }
+
     // Writes to $00..$02 clear A/!R and the chip's pending IRQ
     // (AppleWin: any of the first 3 registers' writes count as the
     // host "acknowledging" the previous phoneme request).
@@ -167,6 +277,7 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
         // Start a fresh phoneme unless the chip is in power-down.
         if (!powerDown()) {
             phonemeRemainingCycles_ = computePhonemeDurationCycles();
+            anchorUniform_ = true;
             ++phonemeWriteCount_;
             // Reset audio playback cursor to the start of the newly
             // latched phoneme. Without this, a new phoneme would
@@ -185,7 +296,12 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
         break;
     }
     case REG_INFLECT: inflect_ = val; break;
-    case REG_RATEINF: rateInf_ = val; break;
+    case REG_RATEINF: {
+        const int oldRate = rate();
+        rateInf_ = val;
+        if (rate() != oldRate) rescaleForRate(oldRate);
+        break;
+    }
     case REG_CTTRAMP: {
         const uint8_t prevCtl = cttrAmp_ & CONTROL_MASK;
         cttrAmp_ = val;
@@ -194,7 +310,10 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
         // (if any). This is how a freshly-powered chip starts speaking
         // — datasheet "Phoneme Initiation".
         if (prevCtl != 0 && newCtl == 0) {
-            // AppleWin SSI263.cpp SetDeviceModeAndInts():234-243.
+            // [B] data sheet, Selectable Operation Modes: DR1/DR0 set the mode
+            // "when the Control bit (CTL) is changed from a logic one to a
+            // logic zero". [D] AppleWin SSI263.cpp SetDeviceModeAndInts()
+            // 6c579da5:234-243 = 3f2fe6612d:246-259 (DR=00: ints off, mode kept).
             // DURPHON writes while running do not alter these latches.
             // Mode 00 disables IRQ while retaining the previous function.
             const auto requested = static_cast<SsiMode>(
@@ -202,10 +321,12 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
             irqEnabled_ = requested != MODE_IRQ_DISABLED;
             if (irqEnabled_) mode_ = requested;
             phonemeRemainingCycles_ = computePhonemeDurationCycles();
+            anchorUniform_ = true;
             // Power-up doesn't itself bump phonemeWriteCount_ — only
             // an explicit DURPHON write does.
             //
-            // AppleWin SSI263.cpp:200-209 — the CTL H→L branch runs
+            // [D] AppleWin SSI263.cpp 6c579da5:200-209 (3f2fe6612d:211-220:
+            // Play() now restarts the response counters) — the CTL H→L branch runs
             // `Play(m_durationPhoneme & PHONEME_MASK)`, which rewinds
             // the PCM playback cursor to the start of the LATCHED
             // phoneme (not just the IRQ countdown above). Without this
@@ -220,7 +341,8 @@ bool Ssi263::write(uint8_t reg, uint8_t val)
             }
         }
         // CTL L→H (0→1): power-down silences audio + clears A/!R + drops
-        // any pending IRQ (AppleWin SSI263.cpp ~line 165).
+        // any pending IRQ ([D] AppleWin SSI263.cpp @ 3f2fe6612d:225-234; [B]
+        // data sheet: Power Down "Disables A/R output").
         if (prevCtl == 0 && newCtl != 0) {
             if (aRequest_) aRequestCleared = true;
             aRequest_ = false;
@@ -259,6 +381,7 @@ bool Ssi263::advance(int cycles)
     // request at the next boundary without restarting the phoneme.
     const int period = std::max(1, computePhonemeDurationCycles());
     phonemeRemainingCycles_ = period - static_cast<int>((-remaining) % period);
+    anchorUniform_ = true;             // a new period: sixteen slots at today's rate
     // Phoneme just finished. Per AppleWin SSI263.cpp SetSpeechIRQ, the
     // A/!R pin is raised on phoneme completion regardless of the DR1:0
     // mode bits (only power-down — already handled above — suppresses it).
@@ -268,6 +391,73 @@ bool Ssi263::advance(int cycles)
     if (aRequest_) return false;   // already requesting; no new edge
     aRequest_ = true;
     return irqEnabled();
+}
+
+// ─── The native voice (Ssi263Native.h) ───────────────────────────────────
+
+void Ssi263::primeNative(uint8_t durPhon, uint8_t inflect, uint8_t rateInf,
+                         uint8_t cttrAmp, uint8_t filFreq, SsiMode mode)
+{
+    // [D] AppleWin SSI263::ResetSynthesis @ 3f2fe6612d: a fresh synth, the
+    // registers written back, CTL last so a running chip restarts its phone.
+    native_.reset();
+    nativeTickPhase_ = 0;
+    nativeQuiet_ = 0;
+    nativeHeld_ = 0;
+    nFwd_ = NativeRegs{{0xC0, 0, 0, CONTROL_MASK, FILTER_FREQ_SILENCE}};
+    nativeActive_ = false;
+    forwardNative(REG_DURPHON, durPhon);
+    forwardNative(REG_INFLECT, inflect);
+    forwardNative(REG_RATEINF, rateInf);
+    forwardNative(REG_FILFREQ, filFreq);
+    forwardNative(REG_CTTRAMP, cttrAmp);
+    // The latched function survives a DUR=00 write the CTL edge would miss.
+    if (mode != MODE_IRQ_DISABLED) native_.setFunction(mode);
+}
+
+void Ssi263::forwardNative(uint8_t reg, uint8_t val)
+{
+    reg &= 0x07;
+    const uint8_t r = reg >= REG_FILFREQ ? REG_FILFREQ : reg;
+    const bool ctlWasHigh = (nFwd_.r[REG_CTTRAMP] & CONTROL_MASK) != 0;
+    // Upstream's m_chipActive: a phoneme starts on DURPHON with CTL low, or
+    // on CTL H->L.
+    if ((r == REG_DURPHON && !ctlWasHigh) ||
+        (r == REG_CTTRAMP && ctlWasHigh && !(val & CONTROL_MASK)))
+        nativeActive_ = true;
+    nativeQuiet_ = 0;                  // any store wakes a dormant chip
+    nFwd_.r[r] = val;
+    native_.write(r, val);
+}
+
+void Ssi263::renderNative(float* output, int frameCount, uint32_t sampleRate)
+{
+    // An inactive chip is not clocked: it has never been asked to speak since
+    // power-on (or since a rebuild found it powered down), and its output is
+    // exactly zero. [D] AppleWin @ 3f2fe6612d clocks it anyway (SSI263.cpp
+    // :489-492) and gates only its buffer on m_chipActive (:476): nothing a
+    // cold chip clocks before its first phone survives into it (the glide
+    // seeds there), so skipping it is a POM2 cost choice, not a difference.
+    if (!nativeActive_ || !native_.hasTable()) return;
+    const bool poweredDown = (nFwd_.r[REG_CTTRAMP] & CONTROL_MASK) != 0;
+    if (!poweredDown) nativeQuiet_ = 0;
+    const uint64_t xck = static_cast<uint64_t>(xckHz_);
+    for (int i = 0; i < frameCount; ++i) {
+        if (nativeQuiet_ >= kNativeDormantSamples) {
+            // Dormant: powered down and settled. Hold the last output.
+            output[i] += static_cast<float>(nativeHeld_) * kNativeGain;
+            continue;
+        }
+        // The XCK ticks this host sample spans, carried exactly (no drift).
+        const uint64_t acc = nativeTickPhase_ + xck;
+        native_.advance(static_cast<uint32_t>(acc / sampleRate));
+        nativeTickPhase_ = static_cast<uint32_t>(acc % sampleRate);
+        const int16_t v = native_.sample();
+        if (poweredDown)
+            nativeQuiet_ = v == nativeHeld_ && native_.glideSettled() ? nativeQuiet_ + 1 : 0;
+        nativeHeld_ = v;
+        output[i] += static_cast<float>(v) * kNativeGain;
+    }
 }
 
 // ─── Audio render — native PCM grouping + host-rate sample hold ──────────
@@ -317,11 +507,21 @@ void Ssi263::queuePlaybackEvent(uint8_t reg, uint8_t val, uint64_t cycle)
         // on the next buffer, the same policy the PSG timeline uses.
         ctlEvents_.clear();
         aPrimed_ = false;
+        // The dropped stores never reach the native voice either: rebuild it
+        // from the registers, as a restore does.
+        nativeStale_.store(true, std::memory_order_relaxed);
     }
 }
 
 void Ssi263::applyPlaybackEvent(uint8_t reg, uint8_t val)
 {
+    // The native voice takes every store, in order, at its own sample — the
+    // same write AppleWin hands SSI263Synth::Write at that cycle.
+    if (effectiveVoice() == Voice::Native) {
+        if (!nativeStale_.load(std::memory_order_relaxed)) forwardNative(reg, val);
+    } else {
+        nativeStale_.store(true, std::memory_order_relaxed);
+    }
     switch (reg & 0x07) {
     case REG_DURPHON:
         aDurPhon_ = val;
@@ -400,13 +600,56 @@ void Ssi263::fillAudio(float* output, int frameCount, uint32_t sampleRate)
 
 std::atomic<uint8_t> Ssi263::voice_{static_cast<uint8_t>(Ssi263::Voice::Recorded)};
 
+Ssi263::RomRefresh Ssi263::refreshVoice(const std::string& romPath,
+                                        const std::string& voiceSetting,
+                                        const char* expectedSha256)
+{
+    RomRefresh r;
+    if (!nativeAvailable() && !romPath.empty()) {
+        r.newlyInstalled =
+            Ssi263NativeVoice::loadParameterRomFile(romPath, &r.error, expectedSha256);
+    }
+    r.available = nativeAvailable();
+    if (r.available) r.error.clear();
+    setVoice(voiceFromSetting(voiceSetting));
+    return r;
+}
+
 void Ssi263::renderSamples(float* output, int frameCount, uint32_t sampleRate,
                            uint8_t cttrAmp, uint8_t filFreq,
                            uint8_t durPhon, SsiMode mode,
                            uint8_t inflect, uint8_t rateInf)
 {
     if (frameCount <= 0 || sampleRate == 0) return;
-    if (voice() == Voice::Formant) {
+    const Voice v = effectiveVoice();
+    if (v != Voice::Native) {
+        nativeStale_.store(true, std::memory_order_relaxed);
+        untimedCount_ = 0;               // the rebuild reads the registers
+    }
+    if (v == Voice::Native) {
+        formantStale_.store(true, std::memory_order_relaxed);
+        if (nativeStale_.exchange(false, std::memory_order_relaxed)) {
+            primeNative(durPhon, inflect, rateInf, cttrAmp, filFreq, mode);
+            untimedCount_ = 0;           // already in the registers it was built from
+        } else if (!timedPlayback_) {
+            // Untimed (Cricket/Echo): nothing stamped the stores, so hand over
+            // every one since the last render, IN ORDER — quantised to the
+            // buffer, as the recordings are on this path. [D] AppleWin
+            // SSI263.cpp @ 3f2fe6612d:148-149 writes each store to the synth.
+            // Until 2026-11-29 this forwarded the registers that had CHANGED,
+            // DURPHON first and CTTRAMP last: a CTL 1-then-0 pulse inside one
+            // buffer left CTTRAMP as it was and never reached the model (no
+            // restart, no function re-latch), and a DURPHON stored after a
+            // CTL fall was forwarded before it, so the edge latched the NEW
+            // DUR bits where the chip latches the old (bug hunt 2026-11-29).
+            for (std::size_t k = 0; k < untimedCount_; ++k)
+                forwardNative(untimed_[k].reg, untimed_[k].val);
+        }
+        untimedCount_ = 0;
+        renderNative(output, frameCount, sampleRate);
+        return;
+    }
+    if (v == Voice::Formant) {
         if (formantStale_.exchange(false, std::memory_order_relaxed)) formant_.reset();
         Ssi263FormantVoice::Params p;
         p.phoneme      = static_cast<uint8_t>(playbackPhoneme_ & PHONEME_MASK);

@@ -116,6 +116,9 @@ int main()
     std::vector<std::pair<std::string, std::vector<std::uint8_t>>> members;
     std::vector<std::string> absent;
     for (const auto& e : pom2::romFetchCatalog()) {
+        // An import-only dump (the SSI-263A ROM) is in no archive: it is not
+        // a reason to leave the "up" shape out.
+        if (!pom2::romDownloadable(e)) continue;
         const fs::path p = fs::path(e.destRel);
         if (fs::exists(p)) members.emplace_back(pom2::romArchiveMember(e), readFile(p));
         else absent.push_back(e.destRel);

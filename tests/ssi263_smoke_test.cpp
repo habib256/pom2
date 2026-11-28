@@ -614,6 +614,131 @@ void testResetDropsQueuedPlayback()
     std::printf("  ok: reset drops queued speech events\n");
 }
 
+void testRateIsLiveForEachSixteenth()
+{
+    // A phoneme is sixteen slots; each takes the rate live when it is loaded
+    // ([D] AppleWin SSI263.cpp AdvanceResponseTiming @ 3f2fe6612d, Appletini
+    // ssi263_response_timing.sv @ d225b751; [B] the data sheet's formula for
+    // the whole). POM2 timed the whole phoneme at the DURPHON write, so a
+    // driver writing DURPHON then RATEINF kept the old rate to the end.
+    constexpr int kSlotR0 = 256 * 16 * 4;      // R = 0, D = 0
+    constexpr int kSlotRF = 256 * 1 * 4;       // R = F, D = 0
+    {   // mid-slot: the running slot finishes as loaded, the rest are fast
+        Ssi263 chip;
+        chip.reset();
+        chip.write(Ssi263::REG_CTTRAMP, 0x0F);
+        chip.write(Ssi263::REG_RATEINF, 0x00);
+        chip.write(Ssi263::REG_DURPHON, 0x00 | 0x05);
+        assert(chip.phonemeRemainingCycles() == 16 * kSlotR0);
+        assert(!chip.advance(1000));
+        chip.write(Ssi263::REG_RATEINF, 0xF0);
+        const int expected = (kSlotR0 - 1000) + 15 * kSlotRF;
+        assert(chip.phonemeRemainingCycles() == expected);
+        assert(!chip.advance(expected - 1));
+        assert(chip.advance(1));
+        // The repeat that follows is all at the new rate.
+        assert(chip.phonemeRemainingCycles() == 16 * kSlotRF);
+    }
+    {   // on a slot boundary: the reload takes the new rate
+        Ssi263 chip;
+        chip.reset();
+        chip.write(Ssi263::REG_CTTRAMP, 0x0F);
+        chip.write(Ssi263::REG_DURPHON, 0x00 | 0x05);
+        assert(!chip.advance(kSlotR0));
+        chip.write(Ssi263::REG_RATEINF, 0xF0);
+        assert(chip.phonemeRemainingCycles() == 15 * kSlotRF);
+    }
+    {   // the same instant as the start: slot 0 was loaded before the write
+        Ssi263 chip;
+        chip.reset();
+        chip.write(Ssi263::REG_CTTRAMP, 0x0F);
+        chip.write(Ssi263::REG_DURPHON, 0x00 | 0x05);
+        chip.write(Ssi263::REG_RATEINF, 0xF0);
+        assert(chip.phonemeRemainingCycles() == kSlotR0 + 15 * kSlotRF);
+    }
+    {   // frame mode (D forced to 3) follows the same rule
+        Ssi263 chip;
+        chip.reset();
+        chip.write(Ssi263::REG_DURPHON, 0x40);   // function 01 latched at CTL H->L
+        chip.write(Ssi263::REG_CTTRAMP, 0x0F);
+        chip.write(Ssi263::REG_DURPHON, 0x40 | 0x05);
+        assert(chip.phonemeRemainingCycles() == 4096 * 16);
+        assert(!chip.advance(100));
+        chip.write(Ssi263::REG_RATEINF, 0x80);   // R = 8: 256 x 8 a slot
+        assert(chip.phonemeRemainingCycles() == (256 * 16 - 100) + 15 * 256 * 8);
+    }
+    {   // two re-timings in one slot: the running slot is not re-cut
+        Ssi263 chip;
+        chip.reset();
+        chip.write(Ssi263::REG_CTTRAMP, 0x0F);
+        chip.write(Ssi263::REG_DURPHON, 0x00 | 0x05);      // R = 0: 16384 a slot
+        chip.write(Ssi263::REG_RATEINF, 0x80);             // R = 8: 8192
+        chip.write(Ssi263::REG_RATEINF, 0xF0);             // R = F: 1024
+        assert(chip.phonemeRemainingCycles() == kSlotR0 + 15 * kSlotRF);
+        assert(!chip.advance(500));
+        chip.write(Ssi263::REG_RATEINF, 0x80);
+        chip.write(Ssi263::REG_RATEINF, 0xF0);
+        assert(chip.phonemeRemainingCycles() == (kSlotR0 - 500) + 15 * kSlotRF);
+        // Past the long slot 0 and into the short ones.
+        assert(!chip.advance((kSlotR0 - 500) + 300));
+        chip.write(Ssi263::REG_RATEINF, 0x00);             // back to R = 0
+        assert(chip.phonemeRemainingCycles() == (kSlotRF - 300) + 14 * kSlotR0);
+    }
+    {   // under a CPU four times XCK (the //c+, an accelerator), a write in
+        // the period's last tick: no reload is to come, A/!R stays where it
+        // was. It used to gain a whole slot at the new rate (bug hunt
+        // 2026-11-29: "0 ticks left" was read as "on a reload").
+        Ssi263 chip;
+        chip.reset();
+        chip.setXckHz(1022727.0);
+        chip.setCpuClockHz(4.0 * 1022727.0);
+        chip.write(Ssi263::REG_CTTRAMP, 0x0F);
+        chip.write(Ssi263::REG_DURPHON, 0x00 | 0x05);      // R = 0
+        const int total = chip.phonemeRemainingCycles();
+        assert(!chip.advance(total - 2));
+        chip.write(Ssi263::REG_RATEINF, 0xF0);
+        assert(chip.phonemeRemainingCycles() == 2);
+        assert(chip.advance(2));
+    }
+    std::printf("  ok: RATEINF re-times the sixteenths still to come\n");
+}
+
+void testWarmResetKeepsRegisters()
+{
+    // [B] SSI 263A data sheet, pin 18 PD/RST: "Silences audio output and
+    // retains DC bias without disturbing register contents. Disables A/R
+    // output." — and CTL "is also set high when the PD/RST pin is brought
+    // low". POM2 wiped DURPHON/INFLECT/RATEINF and set FILFREQ to 0, as
+    // AppleWin's ResetState(false) does.
+    Ssi263 chip;
+    chip.reset();
+    chip.write(Ssi263::REG_INFLECT, 0x51);
+    chip.write(Ssi263::REG_RATEINF, 0xA8);
+    chip.write(Ssi263::REG_FILFREQ, 0xE7);
+    chip.write(Ssi263::REG_CTTRAMP, 0x5C);
+    chip.write(Ssi263::REG_DURPHON, 0x80 | 0x0E);
+    const int period = chip.phonemeRemainingCycles();
+    chip.advance(period);
+    assert(chip.aRequest());
+    chip.reset(false);
+    assert(chip.peekRegister(Ssi263::REG_DURPHON) == (0x80 | 0x0E));
+    assert(chip.peekRegister(Ssi263::REG_INFLECT) == 0x51);
+    assert(chip.peekRegister(Ssi263::REG_RATEINF) == 0xA8);
+    assert(chip.peekRegister(Ssi263::REG_FILFREQ) == 0xE7);
+    assert(chip.peekRegister(Ssi263::REG_CTTRAMP) == (0x80 | 0x5C));
+    assert(chip.powerDown() && !chip.aRequest() && chip.read(0) == 0x00);
+    assert(chip.phonemeRemainingCycles() == 0 && !chip.advance(10 * period));
+    // Lowering CTL resumes with the kept phoneme and rate.
+    chip.write(Ssi263::REG_CTTRAMP, 0x5C);
+    assert(chip.phonemeRemainingCycles() == period);
+    assert(chip.currentPhoneme() == 0x0E && chip.irqEnabled());
+    // Power-on still gives the observed FILFREQ = FF and a wiped chip.
+    chip.reset(true);
+    assert(chip.peekRegister(Ssi263::REG_FILFREQ) == 0xFF);
+    assert(chip.peekRegister(Ssi263::REG_RATEINF) == 0x00);
+    std::printf("  ok: warm reset (PD/RST) keeps the registers, sets CTL, drops A/R\n");
+}
+
 int main()
 {
     std::printf("Ssi263 chip smoke test\n");
@@ -631,6 +756,8 @@ int main()
     testClockChangePreservesRemainingTime();
     testSnapshotClampsPlaybackCursor();
     testResetDropsQueuedPlayback();
+    testRateIsLiveForEachSixteenth();
+    testWarmResetKeepsRegisters();
     std::printf("PASS\n");
     return 0;
 }

@@ -236,8 +236,18 @@ void DevicePanelCoordinator::applyChatMauve(
             persistInvert = true;
         }
         if (command.requestVariant) {
-            card->setVariant(command.variantTo);
-            persistVariant = true;
+            // The panel greys the RVB Graph outside slot 7; a request that
+            // gets here anyway is refused, and NOT persisted — the saved
+            // model would come back as a fallback on every plug.
+            if (LeChatMauveCard::variantFitsSlot(command.variantTo, card->getSlot())) {
+                card->setVariant(command.variantTo);
+                persistVariant = true;
+            } else {
+                log().warn("Chat Mauve",
+                    std::string("the ") + LeChatMauveCard::variantLabel(command.variantTo) +
+                    " works in slot " + std::to_string(LeChatMauveCard::kRvbGraphSlot) +
+                    " only; this card is in slot " + std::to_string(card->getSlot()));
+            }
         }
         // A guest register poked from the UI: same path as `STA $C0Bx`.
         if (command.requestEveSwitch)

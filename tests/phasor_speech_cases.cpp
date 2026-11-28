@@ -15,7 +15,9 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // Phasor speech routing oracle: AppleWin 6c579da5bd94
-// Mockingboard.cpp:698-711,800-819; SSI263.cpp:806-869,930-957.
+// Mockingboard.cpp:698-711,800-819; SSI263.cpp:806-869,930-957 — re-read at
+// 3f2fe6612d (2026-11-29): the routing is unchanged there; the warm reset is
+// not taken from it any more (testSnapshotsAndReset, DEV § SSI263 pin table).
 #include "PhasorCard.h"
 #include "M6502.h"
 #include "Memory.h"
@@ -162,11 +164,22 @@ void testSnapshotsAndReset()
     card.loadSnapshotState(legacy.data(), legacy.size());
     assert(!card.isIrqAsserted());
     assert(!(card.slotRomRead(0x60) & 0x80));
-    card.onReset(); // fixed AP silicon: warm FILFREQ=0, power FILFREQ=FF
+    // Warm reset = PD/RST low: CTL set, A/R released, the other registers
+    // kept ([B] SSI 263A data sheet, pin 18: "without disturbing register
+    // contents"; Appletini ONE d225b751 agrees). AppleWin 3f2fe6612d wipes
+    // them (FILFREQ=0); POM2 did too until 2026-11-29. Power-on: FILFREQ=FF.
+    program(card, 0x60);                 // both chips: DURPHON C2, FILFREQ 80, AMP F
+    card.advanceCycles(1000000);
+    card.onReset();
     auto reset = capture(card);
     const auto tail = reset.size() - 2 * pom2::Ssi263::kSnapshotBytes;
-    assert(reset[tail + 3] == 0x80 && reset[tail + 4] == 0);
-    assert(reset[tail + pom2::Ssi263::kSnapshotBytes + 4] == 0);
+    for (const std::size_t chip : {std::size_t{0}, pom2::Ssi263::kSnapshotBytes}) {
+        assert(reset[tail + chip + 0] == 0xC2);          // DURPHON kept
+        assert(reset[tail + chip + 3] == 0x8F);          // CTL set, ART/AMP kept
+        assert(reset[tail + chip + 4] == 0x80);          // FILFREQ kept
+        assert(reset[tail + chip + 9] == 0);             // A/R released
+    }
+    assert(!card.isIrqAsserted());
     card.onPowerCycle();
     reset = capture(card);
     assert(reset[tail + 4] == 0xFF);

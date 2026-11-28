@@ -10,6 +10,348 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-11-29 — Mouse buttons as paddle buttons (issue #26)
+
+With no game controller plugged in, the host mouse buttons now press the
+game port's buttons: left = PB0, right = PB1 by default, on a click that
+starts on the Apple II screen. Machine ▸ Mouse buttons = fire buttons and
+the Joystick panel set it — `mouse_paddle_buttons` off / **auto** (default:
+no controller present) / on, and `mouse_paddle_button_pb0..2` remaps each
+of PB0-PB2 to none / left / right / middle. The rules are a GLFW-free
+policy, `MousePaddleButtons.h`, pinned by `mouse_paddle_buttons`.
+
+Why the choices (DEV § Joystick / paddles): the buttons go to the
+game-port side (`setPaddleButton`), not the Apple-key latch, so they reach a
+][+ — which has no Apple keys — and obey `game_port_connected`. They step
+aside while the pointer is captured and while the guest has switched a
+mouse on, because on a //e PB0 is Open-Apple and a mouse program reads
+Open-Apple+click as a modified click; a paddle game never turns the mouse
+on, so the default map's Mouse Card in slot 4 does not block it. A press
+counts only if it begins on the screen (a click on a panel or a menu over
+the screen is not fire) and holds until released even off the screen. The
+middle button stays the capture toggle while a Mouse Card is plugged, so a
+middle mapping is inert there.
+
+Found on the way: INPUT-003's "left/right = PB0/PB1" (2026-10-24) never
+pressed anything. `renderFrame` clears the screen-hover flag before the
+game-port poll and sets it after, so the poll always read false; it now
+reads the previous frame's verdict.
+
+## 2026-11-29 — Nightly sanitizers: storage_lock_budget's timing floor (issue #25)
+
+The nightly ASan/UBSan leg failed once (2026-11-27) on `storage_lock_budget`
+and passed the next night with the same code: under a sanitizer every
+memcpy and lock is several times slower, and case D's legitimate locked
+part — the ~30 MiB capture memcpy — can pass one PAL frame on a shared
+runner. The floor is a timing budget, enforced by the normal Linux and
+macOS legs; under ASan / TSan the test still checks every operation (it
+happened, it saved) and only reports the time. Its lines are now flushed
+before an abort, which used to drop them from the CI log.
+
+## 2026-11-29 — Three fixes from the bug hunts
+
+- **Apply in a loaded session overwrote the user's saved slots.** Slot
+  Configuration's Apply — and the card shortcut menu, which goes through it —
+  wrote the session's WHOLE slot plan into `slot_N_card`, so plugging one
+  SoftCard in a session replaced six slots the user never touched, while the
+  quit-time writer was careful to save none of them. The rebuild reads its
+  plan from settings, which is why Apply wrote them all. Now, in a session,
+  only the slots the user changed are written (an untouched key keeps its
+  value, an absent one stays absent), the rebuild reads the staged plan
+  through `SlotConfigurationCoordinator::setPlanOverride`, and a refused
+  rebuild puts every key back exactly. The machine stays a session machine
+  afterwards, so quitting still writes no slot key. Pinned by
+  `slot_configuration_coordinator` (with the baseline ignored — the old
+  rule — it writes seven keys and fails).
+- **Slot Configuration offered the RVB Graph in any slot.** Its sync, its
+  colour reference and every program's register writes ($C0F0, $C70F-$C73F)
+  are slot 7's ([B] its manual, ch. I / V); the card shortcut menu already
+  said so. The model combo now shows it disabled with that reason outside
+  slot 7, the Chat Mauve panel greys it, and a panel request that gets
+  through is refused and not saved (`LeChatMauveCard::variantFitsSlot`). A
+  configuration saved before — the card in slot 3 with
+  `chatmauve_variant=rvb` — plugs as the Féline with a log line and a red
+  note on the row, the setting kept, so slot 7 gives the RVB Graph back.
+  Pinned by `le_chat_mauve_smoke` and `frontend_device_panel_concurrency`
+  (before: the variant switched and `rvb` was saved).
+- **The SSI 263 parameter ROM was looked for once per process.** An import
+  of `roms/ssi263a.bin` — ROM Status ▸ Import or a drop on the window —
+  stayed unusable until a restart, `ssi263_voice=auto` kept the recordings
+  and the Mixer greyed "Chip model" with "Needs roms/ssi263a.bin" while the
+  file was there. Worse, the import never recognised the file at all: the
+  fetch catalogue, which identifies imports, did not list it. It is now an
+  **import-only** entry (no source serves it yet; ROM Status says "import
+  only (no download source yet)" instead of counting it among the dumps
+  Download would fetch), and every ROM refresh — import, drop, finished
+  download, Rescan — installs it live and re-resolves the voice
+  (`Ssi263::refreshVoice`): the table is published before any render can see
+  it and never rewritten, and a chip already speaking re-primes from its
+  registers on its next buffer. Pinned by `ssi263_rom_refresh` (a made-up
+  2 KiB image whose own SHA-256 is handed to the gate) and `rom_fetch`.
+
+## 2026-11-29 — Display menu: an Extras submenu; no Graphics card submenu
+
+**Display ▸ Extras** holds the decorative views: the Monitor II frame and
+the 3D voxel view with its settings (owner's request). The **Display ▸
+Graphics card** submenu added the day before is gone (owner: not useful); its
+command-palette rows ("video7", "feline"…) stay, and Slot Configuration is
+the place to choose a card. Devices ▸ Z80 / CP/M cards no longer ends with a
+second Slot Configuration row — Devices opens with it.
+
+## 2026-11-29 — Bug hunt 2026-11-29 (display, heatmap, pinch)
+
+The colour burst per scanline, the memory heatmap and pinch zoom of
+2026-11-28, read by a second pair of eyes.
+
+- **The heatmap aged an accelerated machine four frames a frame.** Its stamps
+  came off the 6502's cycle counter while the fade slider and every "N fr
+  ago" count video frames (`Style::frameCycles`), as the debugger's
+  interrupt-load strip does (`Debugger::frameOfRetired`). Under an
+  accelerator the CPU runs more cycles a frame — the //c+'s built-in Zip four
+  — so a 30-frame fade ran out in 7.5 frames and every age read four times
+  too old. Stamps now come off the beam's clock (`Memory::videoNow`),
+  monotonic across a speed change. Pinned by `memory_heatmap` (an x4 clock
+  aged 266 stamps a frame instead of 66 before the fix).
+- **A pinch on the ImageWriter paper could zoom the wrong way.** Leaving "Fit
+  width", the first rung was the NEAREST rung plus the step: a fitted 2.6
+  (a wide window, a 72-dpi page) pinched in went to 200 %, out; a fitted 0.2
+  pinched out went to 25 %, in; a fitted 0.9 pinched in skipped 100 % for
+  200 %. The first rung is now the one next to the fit in the gesture's
+  direction, and none that way leaves Fit alone (`pinch::ladderMove`,
+  `PinchZoom.h`). Pinned by `pinch_zoom_policy` (17 checks failed before).
+- The heatmap's RamWorks bank list read the recording's plane table without
+  the lock while the CPU thread may allocate a plane in it (a data race); the
+  "touched" marks are now copied under the lock in `refresh()`.
+
+## 2026-11-29 — Bug hunt 2026-11-29 (UI, slots, settings)
+
+The card shortcut menus of 2026-11-28 (Display ▸ Graphics card, Devices ▸
+Z80 / CP/M cards, their palette rows), read by a second pair of eyes.
+
+- **A slot-bound model switched live in the wrong slot.** With the Chat
+  Mauve plugged anywhere but slot 7, a click on "RVB Graph" switched it live
+  — a slot-7 card whose colour registers ($C70F-$C73F) and control register
+  ($C0F0+) then sat in another slot's windows, where none of its software
+  looks. The policy listed the RVB Graph as slot-7-only for a *plug* but not
+  for a *model switch*. `planCardShortcut` now refuses it, the row is greyed
+  with the reason (move the card in Slot Configuration).
+- **An open card question acted on a machine that had changed.** The
+  "which slot?" / "discard staged edits?" modal lives across frames, and a
+  session load (File, a drop, the AI server's `/session/load`) can rebuild
+  the machine under it. Its button then plugged the plan made for the OLD
+  machine: a //e's UltraTerm "into slot 7" of a //c whose saved DB-15 key
+  named the Chat Mauve wrote `iic_rgb_adapter=ultraterm` — the adapter gone,
+  `resolve()` dropping the card, a cold boot for nothing and a "plugged"
+  message. The modal now re-asks the policy every frame
+  (`cardShortcutPlanStillHolds` / `cardShortcutRemovalStillHolds`) and closes,
+  saying so, when the answer moved. A removal request goes through the same
+  rule (never a profile's built-in).
+- **The RGB monitor kept running with no card.** Plugging another card over
+  the Chat Mauve from the "which slot?" question left the display on the RGB
+  pipeline, which without its card decodes as NTSC; only the explicit Remove
+  gave the previous pipeline back. Both now share one rule
+  (`rgbCardLeavesPlan`, `MainWindow::leaveRgbMonitorWithoutCard`), which also
+  forgets the remembered pipeline once the card has gone.
+- DEV.md's Devices-menu description still named "Accelerators & AUX slot".
+
+Pinned by `card_shortcut_menu` (three new groups; the RVB Graph case failed
+before the fix).
+
+## 2026-11-29 — Bug hunt 2026-11-29 (audio, cards)
+
+The day's SSI 263, AY-3-8913, TMS9918 and Chat Mauve changes, read together
+(the native voice compared line by line with AppleWin @ 3f2fe6612d: the
+synthesiser itself is a faithful port; the three faults were around it).
+
+- **A RATEINF write in a period's last cycles postponed A/!R by a slot.**
+  Under a CPU faster than XCK (the //c+'s 4x, an accelerator, a raised
+  speed) one XCK tick is several cycles; with under a tick left,
+  `Ssi263::rescaleForRate` read "0 ticks left" as "on a reload" and added a
+  whole sixteenth at the new rate — up to 16 ms late. It now leaves the
+  ending slot alone. Pinned in `ssi263_smoke`.
+- **The Cricket/Echo native voice missed CTL pulses and write order.** The
+  untimed path handed the model the registers that had CHANGED by the
+  render, DURPHON first and CTTRAMP last. A CTL 1-then-0 pulse inside one
+  audio buffer (CTTRAMP back to its old value) never reached it: no function
+  re-latch, no restart — a driver switching from transitioned to immediate
+  inflection kept gliding. And a DURPHON stored after a CTL fall was
+  forwarded before it, so the edge latched the new DUR bits where the chip
+  latches the old. `write()` now logs every store on that path and the
+  render forwards them in order, as AppleWin writes each store to its synth.
+  Pinned in `ssi263_native` (its ROM half, which runs where
+  `roms/ssi263a.bin` or `$POM2_SSI263_ROM` is present).
+- **The dormant native chip froze a pitch glide.** POM2 stops clocking a
+  powered-down, silent native chip; it waited for the glide counter to
+  settle only in function 11, but the counter runs in every function
+  (AppleWin: "The counters run in all function modes"), so a slide left
+  running in function 10 froze mid-way and the next transitioned phone
+  started from there. `glideSettled()` no longer exempts functions 01-10.
+  Pinned in `ssi263_native` (no ROM needed).
+
+## 2026-11-29 — The AY-3-8913, as it sounds: equality comparators (AUDIO-014)
+
+Most Mockingboards and the Phasor carry AY-3-8913s, and those hold notes and
+freeze envelope basses that an 8910 or a YM2149 plays right — French Touch
+built an adapter to swap them out (fenarinarsa.com/?p=3183), tomcw recorded
+Cybernoid going to pieces on one (AppleWin #1330). Every emulator, POM2
+included, played the 8910. POM2 modelled the 8913's read-back since
+2026-11-01, never its sound.
+
+- **A voicing per AY**: setting `mockingboard_ay_voicing` = `8910` (default)
+  | `8913`, for the Mockingboard (4c included), the Phasor and the Echo+; Audio
+  Mixer and Mockingboard panel ▸ *AY sound chip*; headless `--ay-voicing`;
+  per socket in code. Taken live, like the speech voice — no rebuild, nothing
+  in a snapshot. A VGM captured from 8913s says so (`$78` = 2).
+- **The model** (`AyPsgSynth.h`, grade F as a mechanism): the 8913's tone and
+  envelope counters fire on EQUALITY and wrap otherwise, so a period lowered
+  below the running count holds the output for the wrap — up to 32 ms for a
+  tone, ~1 s for an envelope at 1 MHz, half that at the Phasor's 2 MHz — and
+  after /RESET the tone counters run in lock-step.
+- **Why not tomcw's theory** (mute the channel until a global 12-bit counter
+  equals the period, AppleWin branch GH1330-AY-3-8913, unmerged): the real
+  recordings spike at every volume change during the fault, which a muted
+  channel cannot do and a held one does through the card's capacitors.
+  Against tomcw's own real-8913 Cybernoid recording, the equality model agrees
+  on 80 % of 20 ms frames in the noisy stretch, the mute model on 55 %, the
+  8910 on 20-35 %.
+- **The default did not move**: the 8910 path is a template instantiation of
+  the code that was there, its generator state hashed against the tree before
+  the change over 3 M ticks (`ay8913_voicing`), the float render compared bit
+  for bit, the bench hashes unchanged.
+
+Left F, with what would settle it, in DEV § The AY-3-8913.
+
+## 2026-11-29 — SSI 263: re-audited against AppleWin 3f2fe6612d and the data sheet; a third voice from the chip's parameter ROM
+
+AppleWin rewrote its SSI 263 on 2026-11-28 (PR #1536, Henri Asseily's model from
+his Appletini ONE card): the recorded phonemes POM2's default voice shares were
+deleted, a synthesiser driven by the chip's parameter ROM and the SC-02
+prototype circuit took their place, and the protocol citations POM2 pinned at
+`6c579da5` went stale. Re-audit, line by line, against the new code, Appletini's
+FPGA source (`d225b751`) and the **SSI 263A data sheet**, found two bugs:
+
+- **The speech rate was frozen at the DURPHON write.** A phoneme is sixteen
+  slots, each loaded with the rate live at that moment; POM2 computed the whole
+  period once, so a driver writing DURPHON then RATEINF — the order an A/R
+  handler naturally takes — kept the old rate to the end of the phoneme and its
+  next IRQ came late or early by up to 15/16 of the difference.
+  `Ssi263::rescaleForRate`; `ssi263_smoke::testRateIsLiveForEachSixteenth`
+  (fails on the old code).
+- **A warm reset wiped the chip.** PD/RST low "silences audio output ...
+  without disturbing register contents" and sets CTL (data sheet, pin 18; the
+  Appletini FPGA agrees). POM2, after AppleWin, zeroed FILFREQ, INFLECT and
+  RATEINF and reset DURPHON on a Phasor's Ctrl-Reset, so a program that only
+  lowered CTL afterwards spoke at filter 0 and rate 0. A lower grade never
+  overrules a higher one. `ssi263_smoke::testWarmResetKeepsRegisters`
+  (fails on the old code); `phasor_card_smoke` updated.
+
+The **native voice** (`Ssi263Native.h/.cpp`, `ssi263_voice = native`) ports
+AppleWin's `SSI263Synth` (GPL-2.0-or-later, from GPL-3.0 Appletini — both
+compatible). Its 2 KiB parameter ROM is a chip dump and is **not** in the
+source: `roms/ssi263a.bin` (CRC32 CC0A72EE, SHA-256 `9c3bba73…f941`), in the
+ROM catalogue as Degraded, loaded at start-up and SHA-gated. With it, the
+native voice is the default — the one voice measured against real SSI 263 AP
+chips (pitch within 0.02 Hz, level within 1.27 dB RMS, as Appletini reports);
+without it, nothing changes: the recordings speak. A powered-down, settled chip
+stops being clocked (~4 % of a core per speaking chip otherwise). The
+dump is not yet in `pom2_firm`, so the test's ROM half is an allowed SKIP.
+
+Citations: the stale "Mockingboard C does not wire RESET to pin 18, per
+AppleWin" became an [F] — AppleWin's own `Reset()` resets the AP on both
+revisions. The pin table is DEV § SSI263.
+
+## 2026-11-28 — Menus for the graphics cards and the Z80 / CP/M cards
+
+**Why.** The owner asked for menu access to the graphics cards ("Video-7 for
+example") and for the Z80 CP/M cards to be grouped in Devices. The
+graphics cards were spread over three windows. The five Le Chat Mauve models
+share one catalog key, and Slot Configuration shows the model combo only once
+the slot already holds the card. So a Video-7 on a //e took six clicks:
+the slot-7 combo, the model combo, Apply, then Display ▸ RGB card.
+The Videoterm, UltraTerm, VidHD and E-Z Color were rows in a 40-card picker,
+and the Card Monitor switch lived inside its own panel. Of the Z80 cards, four
+were reachable only through that picker. The fifth, the Premium SoftCard //e,
+sat under "Accelerators & AUX slot".
+
+**What.** **Display ▸ Graphics card** lists each Chat Mauve model as its own
+entry; the models made for another Apple II sit under "Other models". It also
+lists the cards with their own picture, a Remove row per fitted card, the RGB
+monitor and the Card Monitor switch. **Devices ▸ Z80 / CP/M cards** lists the
+SoftCard, ALS CP/M Card, SoftCard II and Applicard, and holds the Premium
+SoftCard toggle. With that toggle gone, "Accelerators & AUX slot" became
+**Accelerators**. Every row shows the slot it is in, or the slot it would go
+to, and ticks the fitted card. A greyed row says why it does not fit this
+machine: built-in 80 columns, a //e card, no slot on a //c, a missing ROM.
+The command palette has the same rows (`gfx.…`, `z80.…`).
+
+**Rules that keep it a shortcut, not a second configuration.**
+- **No silent eviction.** When every slot a card can use is taken, POM2 asks
+  which card it replaces. It also asks before discarding Slot Configuration's
+  staged edits.
+- **Slot Configuration's own transaction.** A plug goes through its Apply,
+  now `MainWindow::applySlotChanges` instead of the button's body. The Apply
+  button calls the same function.
+- **A live model switch.** Choosing another model on an already-fitted Chat
+  Mauve switches it live, through the Le Chat Mauve panel's path.
+- **The RGB monitor follows the card.** Picking an RGB card shows the RGB
+  monitor. Removing the card from the menu restores the pipeline it replaced.
+- **The same offers as Slot Configuration.** The policy (`CardShortcutMenu.h`,
+  GLFW- and ImGui-free) follows the picker's and `resolve()`'s rules: no
+  Videoterm on a //e, no VidHD on a ][ / ][+ or a //c, only the DB-15 adapter
+  on a //c, built in on the //c PAL. It never offers a //e's slot 3. Some
+  cards take only certain slots: the ALS card 4 or 7, the SoftCard II 4, the
+  Videoterm 3, the RVB Graph 7.
+
+Pinned by `card_shortcut_menu`: 203 checks, including one that plugs every
+card the menu offers on every profile and checks that `resolve()` keeps it.
+Driven in the real window with `$POM2_UI_COMMANDS` and `$POM2_WINDOW_SHOT`:
+- Video-7 on a //e: a live switch, and `hi_res_mode` became `ChatMauveRGB`.
+- VidHD on the default //e map: the modal listed slots 7 to 1, with no slot 3.
+- SoftCard on a ][+: plugged into slot 3.
+- Premium SoftCard on a //e: toggled on.
+- The //c adapter: `iic_rgb_adapter=chatmauve`.
+
+## 2026-11-28 — Graphics cards bug hunt: Chat Mauve latch ring, Video-7 text repaint, TMS9918 reset and table masks
+
+**Le Chat Mauve: a latch moved by the panel or a model change reached only
+event-free frames.** A beam-raced frame seeds its latch replay from
+`latchBefore()` (the timestamped ring of bus clocks), never from
+`currentMode()`; the panel's force-mode and re-arm and `setVariant` set the
+latch without an edge, so any frame carrying a soft-switch event painted the
+last BUS value until the program clocked the latch again. They now go
+through `setLatch`, which records an edge at the present. Pinned by case 6
+of `chatmauve_latch_split` (fails before, passes after).
+
+**Video-7: the DIP-switch text colour was not in the frame-skip key.**
+`renderStateKey` left `video7TextColour_` out, so on a paused machine a
+static TEXT screen kept its old tint after the panel changed the switches.
+Pinned in `le_chat_mauve_smoke` § 15.
+
+**E-Z Color / TMS9918: three rules.** (1) /RESET (Ctrl-Reset through JP1)
+cleared all eight VDP registers and whitened the backdrop; [B] the TI data
+manual § 2.1.7 clears R0 and R1 only — R2-R7 keep the program's tables and
+backdrop. MAME's `device_reset` [D] clears all eight; the manual outranks
+it. Power-on still clears everything (R7 = $0F). (2) Graphics II on a
+TMS9918A / 9929A: R3 b0-b4 also mask the pattern table ([D] MAME and
+openMSX @ pinned revisions, the latter citing a capture of the chip); POM2
+masked with R4 alone. (3) The undocumented M3 + M1 / M3 + M2 modes keep
+Graphics II's per-third pattern table ([D] meisei, openMSX, MAME agree);
+POM2 read every line from the first. All three pinned by `ezcolor_card`
+(fail before, pass after). POM1 carries the same VDP and should pick them
+up. `TMS9918.cpp` ceiling 2037 → 2056 (`tools/file_size_budget.txt`), the
+two addressing helpers inline in `TMS9918.h`.
+
+**Checked, no change:** French Touch's AppleWin RGB branches
+(`RGB_videocards`, `RGB_extramodes`, `RGB_HGR`, `RGB_DHIRES_fix`) all landed
+upstream in PRs #826 / #837, and upstream `RGBMonitor.cpp` has not moved
+since `7fd7fd7c`, POM2's pin; MAME `apple2video.cpp` is still at `e1479b7a`.
+FT's `bug828_HGR_AN3` (5bd93677ab, PR #830, never merged) drew HGR with AN3
+off as composite mono with the half-dot delay kept; POM2's Féline/IIc mono is
+undelayed after the [A] Accurapple trace — the disagreement is now written
+in `LeChatMauveCard::hgrMode`. The Videx Videoterm / UltraTerm / HD6845S
+matched MAME master `dc524e15` (or a higher grade) everywhere audited;
+`Hd6845Crtc.h` and DEV § Videx now pin that revision.
+
 ## 2026-11-28 — Tools menu tidied; the Memory viewer's ASCII in the fixed font
 
 **Tools ▸ Debugging** now reads Debugger, Watch, Screen Inspector, Memory
@@ -179,8 +521,9 @@ composite (delay line)".
 - Full-screen TEXT with "Sharp text" off is now luminance only on both
   standards (no burst → the killer; on PAL the LS175 anyway). It used to
   demodulate coloured fringes; that frame leaves the GPU shader for its twin.
-- A frame whose lines lose their burst is presented 560 wide in the LUT
-  pipelines (the dot stream is 560 samples a line).
+- A frame with a line painted from the dot stream is presented 560 wide in
+  the LUT pipelines (the dot stream is 560 samples a line); one whose lines
+  only have their chroma scaled keeps its width (2026-11-29).
 - Tests moved on purpose: `display_golden_hash` pal/split-midline (TEXT is on
   at every burst window of that frame, so the killer acts and its HGR part in
   the three colour LUTs equals the white monitor's hash);
@@ -208,6 +551,19 @@ composite (delay line)".
   own trap while killing is gone. A killed line with the trap in shows the
   colour's luminance, not the dot stream, in the LUT and AppleWin pipelines.
 - The monitor's service manual was not found; its decoder IC stays unknown.
+- AppleWin GH#1443 (Crazy Cycles part II, PAL //e): HGR on the left with
+  TEXT thrown on the right gives a black-and-white screen on a real PAL TV,
+  TEXT left / HGR right gives colour. POM2 already gives both, for the
+  mechanistic reason (TEXT held through the burst window on every line, or
+  not) — checked against the issue's photographs and POM2's own switch log.
+  Pinned: two new `dix-auto` corpus checks, `crazy-cycles-hgr-left` and
+  `crazy-cycles-hgr-right`. Re-blessed deliberately: `dix-auto
+  scroll-scroll-scroll` (its bottom graphics rows, under a TEXT region, now
+  wait for the PAL decoder's colour to come back — five lines of specks lose
+  their colour). A frame whose only burst effect is a chroma scaling now
+  stays 280 wide (only the dot stream needs 560), which kept
+  `unreeeal-superhero-3` byte-identical and moved the `display_golden_hash`
+  pal/split-bands colour hashes (same picture, 280 wide again).
 - `display_golden_hash` pal/split-bands (ntsc/medium/4bit) moved: the first
   HGR lines under its TEXT band are grey on PAL now; those three colour
   pipelines are pinned on their PAL hash alone (the PAL/NTSC equality check

@@ -326,6 +326,15 @@ void MainWindow::renderCommandPalette()
         add(id, "Panel", label, shortcut, enabled, checked);
     });
 
+    // ── Card shortcuts ───────────────────────────────────────────────────
+    // Display ▸ Graphics card and Devices ▸ Z80 / CP/M cards, row for row:
+    // "video7", "feline", "cpm", "softcard" find them.
+    forEachCardShortcutCommand([&add](const std::string& id, const char* cat,
+                                      const std::string& label, bool enabled,
+                                      bool checked) {
+        add(id.c_str(), cat, label, "", enabled, checked);
+    });
+
     // ── Media ────────────────────────────────────────────────────────────
     add("media.ejectall", "Media", "Eject all disks");
 
@@ -420,6 +429,7 @@ void MainWindow::runCommand(const std::string& id)
     // flags. `runPanelCommand` returns false for a non-panel id, so the
     // handling below it is unchanged.
     if (runPanelCommand(id)) return;
+    if (runCardShortcutCommand(id)) return;
 
     if (id == "media.ejectall") { ejectAllDisks(); return; }
 }
@@ -717,9 +727,10 @@ void MainWindow::renderMenuBar()
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip(
                     "The pointer over the Apple II screen turns paddle 0 (across)\n"
-                    "and paddle 1 (down); left/right button = PB0/PB1 while over\n"
-                    "the screen. The screen's edges are the knob's stops. Off while\n"
-                    "the Mouse Card holds the pointer. Replaces a pad's paddles 0/1.");
+                    "and paddle 1 (down); the buttons follow 'Mouse buttons = fire\n"
+                    "buttons' (left/right = PB0/PB1 by default). The screen's edges\n"
+                    "are the knob's stops. Off while the Mouse Card holds the\n"
+                    "pointer. Replaces a pad's paddles 0/1.");
             if (mousePdl) {
                 int range = settings->getInt("paddle_mouse_range", 100);
                 ImGui::SetNextItemWidth(160.0f);
@@ -729,6 +740,7 @@ void MainWindow::renderMenuBar()
                 }
             }
         }
+        renderMousePaddleButtonsMenu();   // issue #26 (MousePaddleButtons.h)
         if (pom2::profileConfig(activeProfile).iieMode &&
             !pom2::profileConfig(activeProfile).noPhysicalSlots) {
             // The //e Shift-key mod (INPUT-001): Shift wired to PB2.
@@ -812,9 +824,10 @@ void MainWindow::renderMenuBar()
         // only which groups it shows and in what order.
         //
         // Grouped by what the device IS to the user: storage, sound, input,
-        // printing/serial, network, the other cards, and last the hardware
-        // that is NOT in a slot — the CPU-socket accelerators and the //e's
-        // auxiliary slot — which used to sit in the Machine menu. Rewind is
+        // printing/serial, network, the other cards, the Z80 / CP/M cards
+        // (slot cards and the //e's aux-slot Premium SoftCard, 2026-11-28),
+        // and last the hardware that is NOT in a slot — the CPU-socket
+        // accelerators — which used to sit in the Machine menu. Rewind is
         // not a device: it is in Machine, under Step.
         panelMenuItem(pom2::PanelId::SlotConfig);
         // Drives is the panel everyone opens: second row, not inside a
@@ -835,7 +848,10 @@ void MainWindow::renderMenuBar()
         group(ICON_FA_PRINT "  Printers & serial", pom2::PanelGroup::DevPrinting);
         group(ICON_FA_NETWORK_WIRED "  Network",           pom2::PanelGroup::DevNetwork);
         group(ICON_FA_MICROCHIP "  Other cards",       pom2::PanelGroup::DevOther);
-        if (ImGui::BeginMenu(ICON_FA_BOLT "  Accelerators & AUX slot")) {
+        // The Z80 cards — four slot cards and the //e's aux-slot Premium
+        // SoftCard — as one group (2026-11-28; MainWindow_CardShortcuts.cpp).
+        renderZ80CardMenu();
+        if (ImGui::BeginMenu(ICON_FA_BOLT "  Accelerators")) {
             {
                 // Zip Chip — an accelerator in the 6502 SOCKET, not a slot card,
                 // so it is a machine option rather than a Slot Config row.
@@ -903,38 +919,15 @@ void MainWindow::renderMenuBar()
                     ImGui::SetTooltip("The speed saved in the chip's configuration: what it starts at\n"
                                       "after the next reset (the manual's SET Speed).");
             }
-            {
-                // Premium SoftCard //e — an AUXILIARY-slot card (the //e's 64 KB
-                // aux RAM and 80 columns, with a Z80), so a machine option and
-                // not a Slot Config row. Changing it rebuilds the cards.
-                bool psc = settings->getBool("premium_softcard", false);
-                // A loaded session is the machine it describes, and a session
-                // never holds the aux-slot card (captureSession refuses it): the
-                // tick follows the hardware there, not the saved option, which
-                // used to read "installed" over a machine without the card.
-                // Ticking it rebuilds from the settings, which re-seats it.
-                if (psc && sessionMachineActive_) {
-                    auto st = controller->lockState();
-                    psc = st.memory().slotBus().peripheral(0) != nullptr;   // only it uses slot 0
-                }
-                // Through SettingRebuild.h, as the Abstraction Levels row for the
-                // same key: saving first and ignoring a refused rebuild left the
-                // next launch plugging a card the user was told could not be
-                // applied (bug hunt 2026-11-07).
-                if (ImGui::MenuItem(ICON_FA_MEMORY "  Premium SoftCard //e (aux slot, CP/M)", nullptr, &psc))
-                    applyFirmwareToggle("premium_softcard", psc ? "true" : "false");
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip(
-                        "Microsoft's Premium SoftCard //e in the auxiliary slot: the\n"
-                        "extended 80-column card's 64 KB, shared with a 6 MHz Z80 for\n"
-                        "CP/M. //e-class machines with slots only. Boot its CP/M disk.");
-            }
             ImGui::EndMenu();
         }
         ImGui::EndMenu();
     }
 
     if (ImGui::BeginMenu("Display")) {
+        // No "Graphics card" submenu (removed 2026-11-29, owner: not useful):
+        // the cards are chosen in Slot Configuration, or by name in the
+        // command palette ("video7", "feline"…).
         // Presentation aspect (Phase 6). The Apple II pixel is not square;
         // these pick how the 280×192 active area fills the window.
         if (ImGui::BeginMenu(ICON_FA_EXPAND "  Aspect ratio")) {
@@ -978,13 +971,18 @@ void MainWindow::renderMenuBar()
         // sharpness / BCS). The shared effect stack runs on every pipeline,
         // so this one panel governs the CRT look across all modes.
         panelMenuItem(pom2::PanelId::Crt);
-        ImGui::MenuItem(ICON_FA_TV "  Monitor II frame", nullptr, &monitorArtworkEnabled);
 
-        // 3D voxel view (MicroM8 "Voxel Cube"): rebuild the screen as an
-        // upright 4:3 slab of equal-depth cubes; left-drag orbits, middle-drag
-        // pans, wheel zooms. Works on any colour mode.
-        panelMenuItem(pom2::PanelId::Voxel);
-        panelMenuItem(pom2::PanelId::VoxelSettings);
+        // The decorative views, one small "Extras" submenu (owner,
+        // 2026-11-29): the Monitor II artwork around the screen, and the 3D
+        // voxel view (MicroM8 "Voxel Cube": the screen as an upright 4:3
+        // slab of equal-depth cubes; left-drag orbits, middle-drag pans,
+        // wheel zooms; any colour mode) with its settings.
+        if (ImGui::BeginMenu(ICON_FA_WAND_MAGIC_SPARKLES "  Extras")) {
+            ImGui::MenuItem(ICON_FA_TV "  Monitor II frame", nullptr, &monitorArtworkEnabled);
+            panelMenuItem(pom2::PanelId::Voxel);
+            panelMenuItem(pom2::PanelId::VoxelSettings);
+            ImGui::EndMenu();
+        }
 
         // ── Color pipeline ──────────────────────────────────────────────
         // How the Apple II bit stream becomes colour. One pick; the CRT

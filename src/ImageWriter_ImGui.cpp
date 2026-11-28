@@ -175,8 +175,9 @@ void ImageWriter_ImGui::trimSheetTextures(int frame)
 
 // Two-finger pinch / Ctrl+wheel over the paper (PinchZoom.h): one rung of
 // the zoom ladder per ×1.25 of gesture, about the fingers — the paper point
-// under them stays put. From "Fit width" the climb starts at the rung
-// nearest the fitted scale. A smart magnify goes back to Fit width. Called
+// under them stays put. From "Fit width" the first rung is the one next to
+// the fitted scale in the gesture's direction (pinch::ladderMove). A smart
+// magnify goes back to Fit width. Called
 // inside the paper child, before the frame's scale is taken.
 void ImageWriter_ImGui::pinchZoom(float fitScale)
 {
@@ -191,15 +192,12 @@ void ImageWriter_ImGui::pinchZoom(float fitScale)
     } else {
         const int steps = pinchLadder_.feed(pg.logScale);
         if (steps == 0) return;
-        int rung = zoomMode_ - 1;
-        if (zoomMode_ == 0) {
-            rung = 0;
-            for (int i = 1; i < kRungs; ++i)
-                if (std::fabs(std::log(kZooms[i] / fitScale)) <
-                    std::fabs(std::log(kZooms[rung] / fitScale)))
-                    rung = i;
-        }
-        zoomMode_ = std::clamp(rung + steps, 0, kRungs - 1) + 1;
+        // Out of Fit, the first rung is the one next to the fitted scale in
+        // the gesture's direction, and none that way leaves Fit alone
+        // (pinch::ladderMove): a pinch never zooms the other way.
+        const int rung = pinch::ladderMove(kZooms, kRungs, zoomMode_ - 1, fitScale, steps);
+        if (rung < 0) return;
+        zoomMode_ = rung + 1;
         follow_ = false;
         scrollToShown_ = false;
     }

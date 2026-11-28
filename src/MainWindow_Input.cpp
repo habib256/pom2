@@ -86,6 +86,12 @@ static_assert(pom2::mousegrab::kModControl   == GLFW_MOD_CONTROL);
 static_assert(pom2::mousegrab::kModAlt       == GLFW_MOD_ALT);
 static_assert(pom2::mousegrab::kButtonLeft   == GLFW_MOUSE_BUTTON_LEFT);
 static_assert(pom2::mousegrab::kButtonMiddle == GLFW_MOUSE_BUTTON_MIDDLE);
+static_assert(pom2::mousepaddle::kLeft   == GLFW_MOUSE_BUTTON_LEFT);
+static_assert(pom2::mousepaddle::kRight  == GLFW_MOUSE_BUTTON_RIGHT);
+static_assert(pom2::mousepaddle::kMiddle == GLFW_MOUSE_BUTTON_MIDDLE);
+static_assert(pom2::mousepaddle::kLeft   == ImGuiMouseButton_Left);
+static_assert(pom2::mousepaddle::kRight  == ImGuiMouseButton_Right);
+static_assert(pom2::mousepaddle::kMiddle == ImGuiMouseButton_Middle);
 
 // Same contract for the keyboard policy in `KeyChord.h`.
 static_assert(pom2::keychord::kKeyA        == GLFW_KEY_A);
@@ -1006,6 +1012,42 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
     const bool suppressGame = menuActive || kioskSwallowPad_;
     const bool mousePaddles = paddleMouseEnabled() && !mouseGrabbed_ &&
                               !menuActive && !snesMaxInstalled;
+
+    // Issue #26: the host mouse buttons as PB0-PB2. Every rule — when, which
+    // button, where the press must begin — is in MousePaddleButtons.h; this
+    // only gathers the facts. The mouse inventory takes the state lock, so
+    // it is read here, before the locked block below (non-recursive mutex).
+    std::array<bool, pom2::mousepaddle::kPaddleButtons> mouseButtonsPb{};
+    {
+        using namespace pom2::mousepaddle;
+        Context mc;
+        mc.mode = mousePaddleButtonsMode();
+        if (mc.mode != Mode::Off) {
+            const int host = joystick->binding().hostIdx;
+            mc.padPresent  = host >= 0 && joystick->deviceState(host).present;
+            mc.paddleMouse = paddleMouseEnabled();
+            mc.grabbed     = mouseGrabbed_;
+            const auto mice = mouseCoordinator_->capture();
+            mc.mouseCardPlugged = mice.plugged();
+            // Has the guest switched its mouse on? The AppleWin HLE card
+            // holds the mode in its own register; the MAME card and the //c
+            // firmware keep it in the MODE screen hole ($07F8 + slot), bit 0
+            // = mouse on ([B] Apple II Mouse Technical Note #2 / the
+            // AppleMouse II User's Manual, SETMOUSE).
+            mc.guestMouseOn = mice.appleWinActive()
+                ? mice.appleWin.mouseOn()
+                : (mice.plugged() && (mice.holes.mode & 0x01) != 0);
+            mc.voxelView     = show(pom2::PanelId::Voxel);
+            mc.gamePortBusy  = suppressGame || snesMaxInstalled;
+            mc.screenHovered = screenHoveredLastFrame_;
+        }
+        const std::array<bool, kHostButtons> down{
+            ImGui::IsMouseDown(ImGuiMouseButton_Left),
+            ImGui::IsMouseDown(ImGuiMouseButton_Right),
+            ImGui::IsMouseDown(ImGuiMouseButton_Middle) };
+        mouseButtonsPb = mousePaddleTracker_.update(mc, mousePaddleButtonsMapping(), down);
+        mousePaddleLastCtx_ = mc;
+    }
     unsigned velocityMask = 0;
     if (!suppressGame && !snesMaxInstalled && !joyportActive && inputWindowFocused_ &&
         !ImGui::GetIO().WantCaptureKeyboard &&
@@ -1045,8 +1087,9 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
             paddle[i] = (menuActive || snesMaxInstalled) ? 128 : joystick->paddleValue(i);
 
         // INPUT-003: the host mouse as paddles 0/1 — over the pad, when the
-        // option is on and the Mouse Card does not hold the pointer.
-        bool extraButtons[2] = { false, false };
+        // option is on and the Mouse Card does not hold the pointer. Its
+        // buttons are issue #26's, decided above (MousePaddleButtons.h).
+        bool extraButtons[3] = { mouseButtonsPb[0], mouseButtonsPb[1], mouseButtonsPb[2] };
         if (mousePaddles) {
             const ImVec2 p = ImGui::GetMousePos();
             const double range = paddleMouseRange();
@@ -1054,10 +1097,6 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
                 p.x, screenRectMin.x, screenRectMax.x, range);
             paddle[1] = pom2::paddlemouse::axisToPaddle(
                 p.y, screenRectMin.y, screenRectMax.y, range);
-            if (screenHovered_) {            // a click on a panel is not fire
-                extraButtons[0] = ImGui::IsMouseDown(ImGuiMouseButton_Left);
-                extraButtons[1] = ImGui::IsMouseDown(ImGuiMouseButton_Right);
-            }
         }
 
         // Keyboard mode owns PDL0/1, even centred, so a mouse or a drifting
@@ -1074,7 +1113,7 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
             for (int i = 0; i < 3; ++i) mem.setPaddleButton(i, false);
         } else {
             for (int i = 0; i < 3; ++i)
-                mem.setPaddleButton(i, joystick->gamePortButton(i) || (i < 2 && extraButtons[i]));
+                mem.setPaddleButton(i, joystick->gamePortButton(i) || extraButtons[i]);
         }
     }
 
@@ -1247,7 +1286,10 @@ void MainWindow::onFileDrop(int count, const char** paths, bool atPointer)
                 pom2::markPersistentStateDirty();
                 tapeStatusMessage = r.summary;
                 tapeStatusUntil   = lastFrameTime + 8.0;
+                // The panel's rescan calls romsMayHaveChanged too; with the
+                // panel never opened, nothing else would.
                 if (romStatusPanel) romStatusPanel->noteImport(r.summary);
+                else                romsMayHaveChanged();
                 return;
             }
         }
@@ -1290,6 +1332,46 @@ void MainWindow::setAltAppleKeysSetting(bool on)
         appleKeys_.hostSolid = false;
         pushAppleKeys();
     }
+}
+
+pom2::mousepaddle::Mode MainWindow::mousePaddleButtonsMode() const
+{
+    if (!settings) return pom2::mousepaddle::Mode::Auto;
+    return pom2::mousepaddle::parseMode(settings->getString("mouse_paddle_buttons", "auto"));
+}
+
+pom2::mousepaddle::Mapping MainWindow::mousePaddleButtonsMapping() const
+{
+    using pom2::mousepaddle::Mapping;
+    using pom2::mousepaddle::buttonKey;
+    using pom2::mousepaddle::parseButton;
+    Mapping m;
+    if (!settings) return m;
+    // One literal per key, so tools/check_settings_keys.sh sees each of them.
+    m.pb[0] = parseButton(settings->getString("mouse_paddle_button_pb0", buttonKey(Mapping::defaultFor(0))), Mapping::defaultFor(0));
+    m.pb[1] = parseButton(settings->getString("mouse_paddle_button_pb1", buttonKey(Mapping::defaultFor(1))), Mapping::defaultFor(1));
+    m.pb[2] = parseButton(settings->getString("mouse_paddle_button_pb2", buttonKey(Mapping::defaultFor(2))), Mapping::defaultFor(2));
+    return m;
+}
+
+void MainWindow::setMousePaddleButtonsMode(pom2::mousepaddle::Mode mode)
+{
+    if (!settings) return;
+    settings->setString("mouse_paddle_buttons", pom2::mousepaddle::modeKey(mode));
+    if (!settingsReadOnly()) settings->save();
+}
+
+void MainWindow::setMousePaddleButtonMapping(int pbIdx, int hostButton)
+{
+    if (!settings) return;
+    const char* v = pom2::mousepaddle::buttonKey(hostButton);
+    switch (pbIdx) {
+    case 0: settings->setString("mouse_paddle_button_pb0", v); break;
+    case 1: settings->setString("mouse_paddle_button_pb1", v); break;
+    case 2: settings->setString("mouse_paddle_button_pb2", v); break;
+    default: return;
+    }
+    if (!settingsReadOnly()) settings->save();
 }
 
 bool MainWindow::paddleMouseEnabled() const

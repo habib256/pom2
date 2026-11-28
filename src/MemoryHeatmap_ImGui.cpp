@@ -140,6 +140,8 @@ void MemoryHeatmap_ImGui::refresh(EmulationController& ctrl)
         machine_.frameCycles = timing.cyclesPerFrame;
         machine_.clockHz = timing.cpuClockHz;
         opt_.style.frameCycles = machine_.frameCycles;
+        for (int b = 0; b < HeatData::kMaxAuxBanks; ++b)
+            machine_.auxTouched[static_cast<std::size_t>(b)] = heat_->hasPlane(HeatData::auxPlane(b));
         if (!frozen) {
             machine_.now = heat_->now();
             machine_.irq = heat_->interruptLoad().frames();

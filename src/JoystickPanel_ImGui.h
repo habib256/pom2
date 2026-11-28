@@ -70,6 +70,16 @@ public:
         /// Per paddle, a JoystickInput::Source code.
         std::array<int, kAxes> source{ 1, 2, 3, 4 };
 
+        // Issue #26: the host mouse buttons as PB0-PB2 (MousePaddleButtons.h).
+        // Mode 0 off / 1 auto / 2 on; map = host button per PB (-1 none,
+        // 0 left, 1 right, 2 middle). `mouseButtonsStatus` empty = active
+        // now, else why not. `mouseMiddleInert`: the middle button has
+        // another job here (capture toggle / voxel pan).
+        int mouseButtonsMode = 1;
+        std::array<int, kButtons> mouseButtonsMap{ 0, 1, -1 };
+        std::string mouseButtonsStatus;
+        bool mouseMiddleInert = false;
+
         // Live Apple-II-side values for confirmation.
         std::array<uint8_t, 4> appleIIPaddle{ 128, 128, 128, 128 };
         std::array<bool,    3> appleIIButton{ false, false, false };
@@ -91,6 +101,10 @@ public:
         std::array<bool, kAxes> invert{ false, false };
         bool  squareGate = true;
         std::array<int, kAxes> source{ 1, 2, 3, 4 };
+        /// The mouse-button controls changed (saved on their own keys).
+        bool mouseButtonsChanged = false;
+        int  mouseButtonsMode = 1;
+        std::array<int, kButtons> mouseButtonsMap{ 0, 1, -1 };
     };
 
     FrameResult render(const char* title, bool& open, const Snapshot& snap);

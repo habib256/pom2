@@ -568,6 +568,9 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
             ayClockHz() / 8.0 / static_cast<double>(sr));
         const float invTicksPerSample =
             (ticksPerSample > 0.0f) ? (1.0f / ticksPerSample) : 0.0f;
+        // AY-3-8910 or -8913 counters (AUDIO-014), read once a buffer.
+        const pom2::ay::Voicing voicing[2] = { parent->ayVoicing(0),
+                                               parent->ayVoicing(1) };
 
         dcL.setRate(sr);
         dcR.setRate(sr);
@@ -668,13 +671,15 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
                     if (pos > 1.0)      pos = 1.0;
                     acc += pom2::ay::integrateChipTicks(
                         cs, r, static_cast<float>(ticksPerSample
-                                                  * (pos - segStart)));
+                                                  * (pos - segStart)),
+                        voicing[ci]);
                     applyEvent(e);
                     segStart = pos;
                 }
                 acc += pom2::ay::integrateChipTicks(
                     cs, r, static_cast<float>(ticksPerSample
-                                              * (1.0 - segStart)));
+                                              * (1.0 - segStart)),
+                    voicing[ci]);
                 chipOut[ci] = acc * invTicksPerSample;
             }
             // ── Level + DC blocking ───────────────────────────────────
@@ -758,6 +763,19 @@ void MockingboardCard::setAyChip(pom2::Ay3_8910::Chip chip)
 {
     std::lock_guard<std::mutex> lk(mtx);
     for (auto& ay : ay_) if (ay) ay->chip = chip;
+}
+
+void MockingboardCard::setAyVoicing(int chip, pom2::ay::Voicing voicing)
+{
+    if (chip == 0 || chip == 1)
+        ayVoicing_[chip].store(static_cast<int8_t>(voicing), std::memory_order_relaxed);
+}
+
+pom2::ay::Voicing MockingboardCard::ayVoicing(int chip) const
+{
+    const int8_t own = (chip == 0 || chip == 1)
+        ? ayVoicing_[chip].load(std::memory_order_relaxed) : int8_t{-1};
+    return own < 0 ? pom2::ay::voicing() : static_cast<pom2::ay::Voicing>(own);
 }
 
 void MockingboardCard::onUnplug()
@@ -1055,9 +1073,15 @@ void MockingboardCard::resetCard(bool powerCycle)
     via_[1]->reset(powerCycle);
     ay_[0]->reset();
     ay_[1]->reset();
-    // Mockingboard-C RESET is not connected to SSI263 !PD/!RST pin 18.
-    // [D] AppleWin SSI263.cpp:38,930-956 @ 6c579da5 documents continued
-    // speech on Ctrl-Reset. Only removing power resets this chip here.
+    // [F] Whether the Mockingboard C wires the bus RESET to the SSI263's
+    // PD/RST (pin 18) is unknown; POM2 assumes not: only removing power
+    // resets this chip. [D] AppleWin SSI263.cpp @ 6c579da5 said "not
+    // connected" in its header (l. 38) while its Reset() (930-956) reset an
+    // SSI263AP anyway; @ 3f2fe6612d the header says "TODO: Confirm" and
+    // Reset() keeps resetting the AP "until confirmed". It reports that an
+    // SSI263P's phoneme continues after Ctrl-Reset on a real card. Settled
+    // by: a scope on pin 18 of a Mockingboard C during Ctrl-Reset. (Were it
+    // wired, the data sheet's PD/RST keeps the registers: Ssi263::reset(false).)
     if (ssi_ && powerCycle) ssi_->reset();
     assertIrq(false);
     // Re-anchor the lazy-sync clock to "now" so a freshly reset card
@@ -1485,6 +1509,9 @@ void MockingboardCard::startAyCapture(int cyclesPerFrame)
     cap->busHz          = busClock_.busHz();
     cap->cyclesPerFrame = cyclesPerFrame;
     cap->chips          = 2;
+    // One chip type in a VGM header: an 8913 when both sockets are voiced so.
+    cap->ay8913         = ayVoicing(0) == pom2::ay::Voicing::Ay8913 &&
+                          ayVoicing(1) == pom2::ay::Voicing::Ay8913;
     cap->startCycle     = syncedBusNow();
     ayCaptureOffset_    = 0;
     ayCaptureLast_      = cap->startCycle;

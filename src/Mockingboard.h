@@ -210,6 +210,12 @@ public:
     /// 2026-07-26: two Microchip AY38912A/P pulled from a 4c). Read-back differs per part —
     /// `Ay3_8910.h`. Set by whoever seats the card as a 4c.
     void setAyChip(pom2::Ay3_8910::Chip chip);
+    /// How socket `chip` (0 left, 1 right) SOUNDS: an AY-3-8910's counters
+    /// or an AY-3-8913's (AUDIO-014, `AyPsgSynth.h`). Unset, a socket
+    /// follows the process-wide `pom2::ay::voicing()` (the setting). A
+    /// listening choice the audio thread reads once a buffer — no rebuild.
+    void setAyVoicing(int chip, pom2::ay::Voicing voicing);
+    pom2::ay::Voicing ayVoicing(int chip) const;
     void    advanceCycles(int cycles) override;
     void    onReset() override;
     void    onPowerCycle() override;
@@ -384,6 +390,8 @@ private:
     // Bumped on every write to R13 (envelope shape) so the audio thread can
     // restart the envelope even when the shape value is unchanged.
     uint32_t ayEnvWriteCount_[2] = {0, 0};
+    /// Per-socket voicing; -1 = follow `pom2::ay::voicing()`.
+    std::atomic<int8_t> ayVoicing_[2] = {{-1}, {-1}};
 
     // ── emuCycles-stamped AY register-write queue ──────────────────────
     //

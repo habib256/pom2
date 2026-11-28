@@ -67,6 +67,7 @@
 #include "UthernetIICard.h"
 #include "WorkstationCard.h"
 
+#include <array>
 #include <cassert>
 #include <cstdio>
 #include <memory>
@@ -434,6 +435,110 @@ int main()
         pom2::Settings nothing;
         assert(pom2::savedSlotCardKey(nothing, iicCfg, 7).empty());
         assert(pom2::savedSlotCardKey(nothing, iieCfg, 6).empty());
+    }
+
+    // ── A loaded session's Apply writes only the slots the user changed ──
+    // (bug hunt 2026-11-29). A session brings its own layout; the user's
+    // keys describe the user's machine. Applying one SoftCard in a session
+    // used to write the session's WHOLE plan into slot_N_card — six slots
+    // the user never touched — because the rebuild reads its plan from
+    // settings. Now: writeDraftKeys(.., &baseline) writes the changed slot
+    // only, and the rebuild reads the staged plan through setPlanOverride.
+    {
+        const auto& cfg = pom2::profileConfig(pom2::SystemProfile::AppleIIe);
+        pom2::Settings user;
+        // The user's machine: two explicit keys, the rest ABSENT (= the
+        // default map). Absent must stay absent.
+        user.setString("slot_2_card", "phasor");
+        user.setString("slot_6_card", "diskii");
+        auto snapshotKeys = [&] {
+            std::array<pom2::Settings::Saved, 8> keys{};
+            for (int s = 1; s <= 7; ++s)
+                keys[static_cast<std::size_t>(s)] =
+                    user.capture(pom2::slotCardSettingKey(cfg, s));
+            return keys;
+        };
+        auto sameKeys = [](const std::array<pom2::Settings::Saved, 8>& a,
+                           const std::array<pom2::Settings::Saved, 8>& b, int except) {
+            for (int s = 1; s <= 7; ++s) {
+                if (s == except) continue;
+                const auto i = static_cast<std::size_t>(s);
+                if (a[i].present != b[i].present || a[i].value != b[i].value) return false;
+            }
+            return true;
+        };
+        const auto before = snapshotKeys();
+
+        pom2::SlotConfigurationCoordinator c;
+        (void)c.resolve(user, pom2::SystemProfile::AppleIIe);
+        // The session's layout — nothing like the user's.
+        const Coordinator::CardMap session = {
+            "", "ssc", "mockingboard", "", "clock", "cffa", "diskii", "" };
+        // The user plugs a SoftCard into slot 4 in the session.
+        Coordinator::CardMap draft = session;
+        draft[4] = "softcard";
+
+        // Before the fix Apply wrote every user-editable slot: what the
+        // non-session path still does, and exactly what a session must not.
+        {
+            pom2::Settings old = user;
+            const auto w = c.writeDraftKeys(old, cfg, draft, nullptr);
+            int written = 0;
+            for (bool b : w.written) written += b ? 1 : 0;
+            assert(written == 7 && "outside a session every editable slot is written");
+            assert(old.getString("slot_1_card", "?") == "ssc");
+            assert(old.has("slot_7_card") && old.getString("slot_7_card", "?").empty());
+            w.undo(old, cfg);
+            for (int s = 1; s <= 7; ++s) {
+                const auto k = pom2::slotCardSettingKey(cfg, s);
+                const auto i = static_cast<std::size_t>(s);
+                assert(old.has(k) == before[i].present);
+                assert(old.getString(k, "") == before[i].value);
+            }
+        }
+
+        // The session path: ONE key written, the six others untouched.
+        const auto writes = c.writeDraftKeys(user, cfg, draft, &session);
+        int written = 0;
+        for (bool b : writes.written) written += b ? 1 : 0;
+        assert(written == 1 && writes.written[4]);
+        assert(user.getString("slot_4_card", "") == "softcard");
+        assert(sameKeys(before, snapshotKeys(), 4) &&
+               "untouched slots keep the user's keys, absent stays absent");
+        assert(!user.has("slot_1_card") && !user.has("slot_7_card"));
+
+        // The rebuild reads the staged plan, not the keys: the session's
+        // layout plus the SoftCard. Without the override it would build the
+        // user's machine (Phasor in 2, Grappler+ in 1) plus the SoftCard.
+        c.setPlanOverride(draft);
+        const auto& rebuilt = c.resolve(user, pom2::SystemProfile::AppleIIe);
+        for (int s = 1; s <= 7; ++s)
+            assert(rebuilt[static_cast<std::size_t>(s)] ==
+                   draft[static_cast<std::size_t>(s)]);
+        c.clearPlanOverride();
+        assert(!c.hasPlanOverride());
+        const auto& userPlan = c.resolve(user, pom2::SystemProfile::AppleIIe);
+        assert(userPlan[2] == "phasor" && userPlan[1] == "grappler" &&
+               userPlan[4] == "softcard");
+
+        // The override still goes through the machine's rules: a built-in
+        // //c slot is forced whatever the staged plan says.
+        Coordinator::CardMap iicDraft = session;
+        iicDraft[6] = "cffa";
+        c.setPlanOverride(iicDraft);
+        assert(c.resolve(user, pom2::SystemProfile::AppleIIc)[6] == "diskii");
+        c.clearPlanOverride();
+
+        // A refused rebuild puts back EXACTLY what was there.
+        writes.undo(user, cfg);
+        assert(sameKeys(before, snapshotKeys(), 0));
+        assert(!user.has("slot_4_card"));
+
+        // An unchanged draft in a session writes nothing at all.
+        const auto none = c.writeDraftKeys(user, cfg, session, &session);
+        assert(!none.any());
+        assert(sameKeys(before, snapshotKeys(), 0));
+        std::printf("  ok: a session's Apply writes only the slot the user changed\n");
     }
 
     std::printf("slot_configuration_coordinator_test: OK\n");

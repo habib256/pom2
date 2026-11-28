@@ -169,12 +169,9 @@ void MainWindow::renderCardMonitorPanel()
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The main screen always shows the card's picture, as a\n"
                           "monitor cabled to the card alone.");
-    if (changed) {
-        settings->setInt("card_monitor_switch", sel);
-        if (!settingsReadOnly()) settings->save();
-        auto st = controller->lockState();
-        display->setCardMonitor(static_cast<Apple2Display::CardMonitor>(sel));
-    }
+    // One setter for the panel's radios and Display ▸ Graphics card
+    // (MainWindow_CardShortcuts.cpp).
+    if (changed) setCardMonitorSwitch(sel);
     renderEzColorJumper();
 
     // Paint under the lock — paintPicture reads the card's VRAM and CRTC —

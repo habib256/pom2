@@ -233,50 +233,56 @@ void Apple2Display::finishBurstFrame(Memory& mem,
                                    [](std::uint64_t c) { return c != 0; });
     if (!work || useCardPicture_) return;
 
-    // Killed lines are drawn from the dot stream: build it if this pipeline
-    // has none (the LUT/MAME paths). Rows it blanks (a mixed band) are text,
-    // never touched below.
-    if (!signalProducedFlag) {
-        const bool band = mixedBandLeftBlack_;
-        (void)fillCompositeSignal(mem, events);
-        mixedBandLeftBlack_ = band;
-    }
-    // The dot stream is 560 samples a line and an HGR stripe is one sample
-    // wide where the half-dot delay moved it: a 280-wide frame cannot hold
-    // it, so the frame goes to the 560 domain first (each 280 pixel doubled).
-    if (!useFrame80_) {
-        upscaleFrameToFrame80(0, kHeight);
-        setUseFrame80(true);
-    }
-    uint32_t* fb = frame80.data();
+    // Which columns each line repaints: from the dot stream (a killed line
+    // whose dot pattern reaches the monitor: always on NTSC, which has no
+    // trap; on PAL where the Apple's trap is out, ColourBurst.h trap), or by
+    // scaling its chroma (everything else that is not Normal).
     const bool palStd = mem.videoStandard() == VideoStandard::PAL;
-    constexpr int width = kWidth80, perCol = 14;
-    constexpr std::uint32_t kLit = 0xFFFFFFFFu, kDark = 0xFF000000u;
+    std::array<std::uint64_t, kHeight> mono{}, scaled{};
+    bool anyMono = false, anyScaled = false;
     for (int y = 0; y < kHeight; ++y) {
         const auto i = static_cast<std::size_t>(y);
         const auto r = static_cast<pom2::LineChroma>(lineChroma_[i]);
-        const std::uint64_t gfx  = (r != pom2::LineChroma::Normal) ? lineGfxCols_[i] : 0;
-        // A killed line shows the dot pattern only where it reaches the
-        // monitor: always on NTSC (no trap), on PAL where the Apple's trap is
-        // out (ColourBurst.h trap). Elsewhere it is the colour's luminance.
+        const std::uint64_t gfx = (r != pom2::LineChroma::Normal) ? lineGfxCols_[i] : 0;
         const bool dots = !palStd || demodLumaWide_[i];
-        const std::uint64_t mono = (r == pom2::LineChroma::Killed && dots ? gfx : 0) |
-                                   (palAwCut ? demodChromaCut_[i] : 0);
-        const std::uint64_t inv  = (r != pom2::LineChroma::Killed || !dots) ? gfx : 0;
+        mono[i]   = (r == pom2::LineChroma::Killed && dots ? gfx : 0) |
+                    (palAwCut ? demodChromaCut_[i] : 0);
+        scaled[i] = (r != pom2::LineChroma::Killed || !dots) ? gfx : 0;
+        anyMono   = anyMono || mono[i] != 0;
+        anyScaled = anyScaled || scaled[i] != 0;
+    }
+    if (!anyMono && !anyScaled) return;
+    if (anyMono) {
+        // The dot stream: build it if this pipeline has none (the LUT/MAME
+        // paths; rows it blanks — a mixed band — are text, never touched).
+        // It is 560 samples a line and an HGR stripe is one sample wide where
+        // the half-dot delay moved it: a 280-wide frame cannot hold it, so
+        // the frame goes to the 560 domain first (each 280 pixel doubled).
+        if (!signalProducedFlag) {
+            const bool band = mixedBandLeftBlack_;
+            (void)fillCompositeSignal(mem, events);
+            mixedBandLeftBlack_ = band;
+        }
+        if (!useFrame80_) {
+            upscaleFrameToFrame80(0, kHeight);
+            setUseFrame80(true);
+        }
+    }
+    const bool w560 = useFrame80_;
+    uint32_t* fb = w560 ? frame80.data() : frame.data();
+    const int width = w560 ? kWidth80 : kWidth, perCol = w560 ? 14 : 7;
+    constexpr std::uint32_t kLit = 0xFFFFFFFFu, kDark = 0xFF000000u;
+    for (int y = 0; y < kHeight; ++y) {
+        const auto i = static_cast<std::size_t>(y);
+        if (!mono[i] && !scaled[i]) continue;
         const float ku = lineGain_[i], kv = lineGain_[i] * lineV_[i];
-        if (!mono && !inv) continue;
         const uint8_t* sig = signalBuf.data() + i * kSignalWidth;
         uint32_t* row = fb + i * static_cast<std::size_t>(width);
         for (int c = 0; c < 40; ++c) {
-            const bool m = (mono >> c) & 1u, v = (inv >> c) & 1u;
+            const bool m = (mono[i] >> c) & 1u, v = (scaled[i] >> c) & 1u;
             if (!m && !v) continue;
-            for (int x = c * perCol; x < (c + 1) * perCol; ++x) {
-                if (m) {
-                    row[x] = sig[x] ? kLit : kDark;
-                } else {
-                    row[x] = scaleUV(row[x], ku, kv);
-                }
-            }
+            for (int x = c * perCol; x < (c + 1) * perCol; ++x)
+                row[x] = m ? (sig[x] ? kLit : kDark) : scaleUV(row[x], ku, kv);
         }
     }
     framebufferMutated();

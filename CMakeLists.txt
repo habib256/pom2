@@ -392,6 +392,7 @@ set(SOURCES
     src/MainWindow_SessionFiles.cpp
     src/BrowserFiles.cpp
     src/DriveRackMount.cpp
+    src/CardShortcutMenu.cpp
     src/MainWindow_DriveRack.cpp
     src/DiskIICard.cpp
     src/DiskIICard_Cycles.cpp
@@ -472,6 +473,7 @@ set(SOURCES
     src/sfxbeep/SfxPulse.cpp
     src/MainWindow_BugReport.cpp
     src/MainWindow_CardMonitor.cpp
+    src/MainWindow_CardShortcuts.cpp
     src/MainWindow_BasicListing.cpp
     src/MainWindow_OpenUrl.cpp
     src/ApplesoftListing.cpp
@@ -551,6 +553,7 @@ set(SOURCES
     src/Rewind_ImGui.cpp
     src/Ssi263.cpp
     src/Ssi263Formant.cpp
+    src/Ssi263Native.cpp
     src/Ssi263PhonemeData.cpp
     src/Block512Backing.cpp
     src/Block512Backing_WriteBack.cpp
@@ -773,6 +776,7 @@ set(POM2_DEVICES_SOURCES
     src/SoftCardZ80.cpp
     src/Ssi263.cpp
     src/Ssi263Formant.cpp
+    src/Ssi263Native.cpp
     src/Ssi263PhonemeData.cpp
     src/SuperSerialCard.cpp
     src/UthernetCard.cpp
@@ -872,6 +876,7 @@ set(POM2_FRONTEND_HEADERS
     src/Mat4.h
     src/MouseCoordinator.h
     src/MouseGrab.h
+    src/MousePaddleButtons.h
     src/MouseSync.h
     src/NetworkCoordinator.h
     src/PaddleMouse.h
@@ -884,6 +889,7 @@ set(POM2_FRONTEND_HEADERS
     src/RomCatalog.h
     src/SlotCardCatalog.h
     src/SlotConnectors.h
+    src/CardShortcutMenu.h
     src/SlotCardFactory.h
     src/SlotConfigurationCoordinator.h
     src/SlotProvisioningCoordinator.h
@@ -933,6 +939,7 @@ set(POM2_FRONTEND_SOURCES
     src/sfxbeep/SfxPulse.cpp
     src/MainWindow_BugReport.cpp
     src/MainWindow_CardMonitor.cpp
+    src/MainWindow_CardShortcuts.cpp
     src/MainWindow_BasicListing.cpp
     src/MainWindow_OpenUrl.cpp
     src/MainWindow_RomOffer.cpp
@@ -977,6 +984,7 @@ set(POM2_FRONTEND_SOURCES
     src/MainWindow_SessionFiles.cpp
     src/BrowserFiles.cpp
     src/DriveRackMount.cpp
+    src/CardShortcutMenu.cpp
     src/MainWindow_DriveRack.cpp
     src/DiskLibrary_ImGui.cpp
     src/HdvController_ImGui.cpp
@@ -1435,6 +1443,7 @@ set(HEADERS
     src/Rewind_ImGui.h
     src/Ssi263.h
     src/Ssi263Formant.h
+    src/Ssi263Native.h
     src/Ssi263PhonemeData.h
     src/Via6522.h
     src/Block512Backing.h
@@ -2123,6 +2132,7 @@ set(POM2_CORE_SOURCES
     src/ImageWriterPdf.cpp
     src/Ssi263.cpp
     src/Ssi263Formant.cpp
+    src/Ssi263Native.cpp
     src/Ssi263PhonemeData.cpp
     src/Block512Backing.cpp
     src/Block512Backing_WriteBack.cpp
@@ -2556,6 +2566,7 @@ add_executable(pom2_headless
     src/SpeakerDevice.cpp
     src/Ssi263.cpp
     src/Ssi263Formant.cpp
+    src/Ssi263Native.cpp
     src/Ssi263PhonemeData.cpp
     src/AlsCpmCard.cpp
     src/SoftCardIICard.cpp

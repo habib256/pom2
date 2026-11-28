@@ -53,10 +53,13 @@
 // A write to $C066-$C069 is also handed to the CycleMonitor: French Touch's
 // "Monitoring Card" markers, timed at the write's own cycle (CycleMonitor.h).
 //
-// Time is the CPU's cycle counter in units of 256 cycles, so a fade reads the
-// same at 0.1 % and at x4 (AppleWin FT fades by instructions executed: a
-// 0x1FFFF-instruction horizon). A clock that goes BACK (rewind, snapshot)
-// clears the map: stamps from the abandoned future would read as negative.
+// Time is the BEAM's clock (Memory::videoNow) in units of 256 cycles, so a
+// fade reads the same at 0.1 %, at x4 and under an accelerator — the //c+'s
+// Zip runs four CPU cycles a video cycle, and a stamp off the CPU counter
+// aged four frames a frame (bug hunt 2026-11-29). AppleWin FT fades by
+// instructions executed: a 0x1FFFF-instruction horizon. A clock that goes
+// BACK (rewind, snapshot) clears the map: stamps from the abandoned future
+// would read as negative.
 
 #ifndef POM2_MEMORY_HEATMAP_H
 #define POM2_MEMORY_HEATMAP_H
@@ -88,7 +91,7 @@ public:
 
     enum Kind : int { Read = 0, Write = 1, Exec = 2, Dma = 3 };
     static constexpr int kKinds = 4;
-    static constexpr int kStampShift = 8;   // a stamp = (cycles >> 8) + 1; 0 = never
+    static constexpr int kStampShift = 8;   // a stamp = (video cycles >> 8) + 1; 0 = never
 
     /// Where an access lands: a plane and a physical offset in it.
     struct Cell { int plane = -1; uint16_t phys = 0; };
