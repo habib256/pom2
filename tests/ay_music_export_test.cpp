@@ -304,6 +304,43 @@ void testWav()
     std::printf("  ok: WAV header, 16-bit samples clamped, atomic publish, discard\n");
 }
 
+void testWavRecovery()
+{
+    const fs::path dir = fs::temp_directory_path() / "pom2_wav_recovery_test";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    // An existing directory makes publishing fail on every platform, without
+    // relying on permissions (which a privileged test runner may bypass).
+    const fs::path target = dir / "take.wav";
+    fs::create_directory(target);
+    auto kept = [&](int n) {
+        return dir / (n == 1 ? "take.kept.wav" : "take.kept-" + std::to_string(n) + ".wav");
+    };
+    for (int n = 1; n <= 1000; ++n) {
+        std::ofstream f(kept(n), std::ios::binary);
+        f << "earlier recording " << n;
+        assert(f.good());
+    }
+    pom2::WavFileWriter w;
+    std::string err;
+    assert(w.open(dir / "provisional.wav", 44100, 2, err));
+    const float frames[] = { 0.25f, -0.25f };
+    w.write(frames, 1);
+    assert(!w.close(err, target));
+    for (int n = 1; n <= 1000; ++n) {
+        std::ifstream f(kept(n), std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(f)), {});
+        assert(bytes == "earlier recording " + std::to_string(n));
+    }
+    assert(fs::file_size(kept(1001)) == 48);
+    assert(err.find(kept(1001).u8string()) != std::string::npos);
+    assert(fs::is_directory(target));
+    for (const auto& e : fs::directory_iterator(dir))
+        assert(e.path().extension() != ".pom2tmp");
+    fs::remove_all(dir);
+    std::printf("  ok: failed WAV publish preserves earlier recovery takes\n");
+}
+
 void testRing()
 {
     pom2::AudioCaptureRing ring(4);
@@ -371,6 +408,7 @@ int main()
     testCaptureAcrossTimeJumps();
     testYm5();
     testWav();
+    testWavRecovery();
     testRing();
     testAy8913Voicing();
     std::printf("ay_music_export: all passed\n");

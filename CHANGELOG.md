@@ -838,6 +838,28 @@ chosen — a YM is usually 2 MHz, a PT3 a Spectrum's.
   warns that another set of the same model may behave differently, so no
   preset is named after the model.
 
+## 2026-11-22 — Archive cache writes check close failures and retain publish errors
+
+`MediaSource` checked the extraction stream's write but not its close. A
+late buffered-write error could publish a truncated image and report success;
+the next mount then reused the damaged cached copy. Close is checked before
+publishing, and failed writes leave no cache entry. Publishing failures in
+both extraction and download now retain the actual error before temporary
+cleanup, which previously replaced it with "Success". `media_source` pins
+the publish error with a blocking directory on every platform, and on POSIX
+uses a file-size limit to force the buffered-write failure and verify a
+complete extraction on retry. Both regressions failed against the old code.
+
+## 2026-11-22 — WAV recovery never overwrites an earlier take
+
+A failed WAV save keeps the take beside its temporary file. The recovery
+name search stopped at `.kept-1000.wav`, where POSIX rename could overwrite
+an earlier recording; checking existence before rename also raced with
+another instance. Recovery now publishes exclusively and retries occupied
+names without that cap. `ay_music_export` fills the first 1000 recovery
+names, forces a save failure, and checks every earlier take and the new WAV.
+The regression fails against the previous writer.
+
 **v1.2.7 marker** — 2026-11-29. Release notes: [v1.2.7](docs/releases/v1.2.7.md). No libretro release with it: the core builds from `main`.
 
 ## 2026-11-29 — Layouts as the owner drew them; the monitor frame is Mini-Apple II's; two logos in the credits

@@ -114,13 +114,28 @@ bool WavFileWriter::close(std::string& error, const std::filesystem::path& publi
         return true;
     }
     std::filesystem::remove(besideTarget, cec);
-    // Kept under a real .wav name beside the temp (same volume, so this
-    // rename cannot fail the way the first did): a *.pom2tmp is swept at
-    // a later launch (main.cpp), which would delete the take after all.
-    std::filesystem::path keep = temp_.parent_path() / pom2::fsPath(target_.stem().u8string() + ".kept.wav");
-    for (int n = 2; std::filesystem::exists(keep, cec) && n < 1000; ++n)
-        keep = temp_.parent_path() / pom2::fsPath(target_.stem().u8string() + ".kept-" + std::to_string(n) + ".wav");
-    std::filesystem::rename(temp_, keep, cec);
+    // Keep a real .wav name beside the temp: *.pom2tmp is swept at a later
+    // launch. Publishing must refuse an existing name atomically, including
+    // one created by another instance. The old exists()/rename() pair raced,
+    // and its 1000-name cap overwrote an earlier take on POSIX.
+    std::filesystem::path keep;
+    for (uint64_t n = 1;; ++n) {
+        keep = temp_.parent_path() / pom2::fsPath(target_.stem().u8string() +
+            (n == 1 ? std::string(".kept.wav") : ".kept-" + std::to_string(n) + ".wav"));
+        if (publishNewFileAtomic(temp_, keep, cec) || cec != std::errc::file_exists) break;
+    }
+    // A volume with neither an exclusive rename nor hard links (exFAT, FAT,
+    // SMB) fails the publish with another error than "exists". Fall back,
+    // once, to a plain rename onto a name seen free: racy against another
+    // instance, but the alternative is a take left as a *.pom2tmp, which the
+    // launch sweep deletes a day later.
+    if (cec && cec != std::errc::file_exists) {
+        std::error_code plain;
+        if (!std::filesystem::exists(keep, plain)) {
+            std::filesystem::rename(temp_, keep, plain);
+            if (!plain) cec.clear();
+        }
+    }
     error = "cannot publish " + target_.u8string() + " (" + renameError +
             "); the recording is kept as " + (cec ? temp_ : keep).u8string();
     return false;

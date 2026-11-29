@@ -131,9 +131,16 @@ bool writeFile(const fs::path& p, const std::vector<uint8_t>& data, std::string&
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+        // Small images can remain buffered until close: publishing before
+        // checking it cached a truncated file after a quota/disk-full error.
+        f.close();
         if (!f) { fs::remove(tmp, ec); err = pom2::utf8(tmp) + ": write failed"; return false; }
     }
-    if (!replaceMediaFileAtomic(tmp, p, ec)) { fs::remove(tmp, ec); err = pom2::utf8(p) + ": " + ec.message(); return false; }
+    if (!replaceMediaFileAtomic(tmp, p, ec)) {
+        err = pom2::utf8(p) + ": " + ec.message();
+        fs::remove(tmp, ec);
+        return false;
+    }
     return true;
 }
 
@@ -210,7 +217,11 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
     const std::string low = lower(pom2::utf8(dest.filename()));
     if (const char* ext = mediaArchiveExtension(h); ext && !endsWith(low, ext))
         to += ext;
-    if (!replaceMediaFileAtomic(tmp, to, ec)) { fs::remove(tmp, ec); err = pom2::utf8(to) + ": " + ec.message(); return false; }
+    if (!replaceMediaFileAtomic(tmp, to, ec)) {
+        err = pom2::utf8(to) + ": " + ec.message();
+        fs::remove(tmp, ec);
+        return false;
+    }
     published = to;
     return true;
 #endif

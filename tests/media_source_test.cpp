@@ -43,6 +43,11 @@
 #include <string>
 #include <vector>
 
+#ifndef _WIN32
+#include <csignal>
+#include <sys/resource.h>
+#endif
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -262,6 +267,50 @@ int main()
         } else {
             std::printf("media_source: no symlink here (%s), spelling case skipped\n",
                         lec.message().c_str());
+        }
+    }
+
+#ifndef _WIN32
+    // A buffered write can succeed while close() fails (a full disk, quota,
+    // or file-size limit). Never publish that truncated image into the cache.
+    {
+        const fs::path limitedCache = dir / "limited-cache";
+        const fs::path source = dir / "limited.dsk.gz";
+        const std::vector<uint8_t> small(512, 0x5A);
+        put(source, gzipStored(small, "limited.dsk"));
+        struct rlimit original{};
+        CHECK(getrlimit(RLIMIT_FSIZE, &original) == 0);
+        struct rlimit limited = original;
+        limited.rlim_cur = 128;
+        const auto handler = std::signal(SIGXFSZ, SIG_IGN);
+        const int set = setrlimit(RLIMIT_FSIZE, &limited);
+        CHECK(set == 0);
+        if (set == 0) {
+            const auto failed = pom2::resolveMediaSource(source.string(), limitedCache);
+            CHECK(!failed.ok && failed.error.find("write failed") != std::string::npos);
+            CHECK(setrlimit(RLIMIT_FSIZE, &original) == 0);
+            CHECK(fs::is_empty(limitedCache));
+            // A retry after the storage fault must extract the complete image,
+            // not reuse a truncated cache entry left by the failed attempt.
+            const auto retry = pom2::resolveMediaSource(source.string(), limitedCache);
+            CHECK(retry.ok && !retry.fromCache && get(retry.localPath) == small);
+        }
+        std::signal(SIGXFSZ, handler);
+    }
+#endif
+
+    // Failed publishing must report the rename error, not the "Success"
+    // from cleaning up the temporary. A directory blocks it on all hosts.
+    {
+        const fs::path source = dir / "game.dsk.gz";
+        const auto ready = pom2::resolveMediaSource(source.string(), cache);
+        CHECK(ready.ok);
+        if (ready.ok) {
+            fs::remove(ready.localPath);
+            fs::create_directory(ready.localPath);
+            const auto blocked = pom2::resolveMediaSource(source.string(), cache);
+            CHECK(!blocked.ok && !blocked.error.empty());
+            CHECK(blocked.error.find(std::error_code{}.message()) == std::string::npos);
         }
     }
 
