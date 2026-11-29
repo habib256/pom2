@@ -130,6 +130,17 @@ public:
     /// the probe.
     bool gridPointOf(int plane, uint16_t phys, float& x, float& y) const;
     std::size_t gridCount() const { return grids_.size(); }
+    /// Grid i's screen rectangle on the last frame, and the ROM column's box
+    /// it lies in (false: no such grid / no box). For the probe.
+    bool gridScreenRect(std::size_t i, float& x0, float& y0, float& x1, float& y1) const;
+    bool gridCellSize(std::size_t i, float& w, float& h) const
+    {
+        if (i >= grids_.size()) return false;
+        w = grids_[i].cellW; h = grids_[i].cellH;
+        return true;
+    }
+    bool gridBoxRect(float& x0, float& y0, float& x1, float& y1) const
+    { x0 = gridBox_[0]; y0 = gridBox_[1]; x1 = gridBox_[2]; y1 = gridBox_[3]; return x1 > x0; }
     /// Where a byte's cell centre is in the minimap's picture of its grid
     /// (false: the minimap is not shown, or no grid holds it).
     bool gridMinimapPointOf(int plane, uint16_t phys, float& x, float& y) const;
@@ -143,6 +154,17 @@ public:
     /// drawn (false: never drawn). For the probe.
     void viewButtonCentre(float& x, float& y) const
     { x = (viewBtn_[0] + viewBtn_[2]) * 0.5f; y = (viewBtn_[1] + viewBtn_[3]) * 0.5f; }
+    /// Every toolbar control's rectangle on the last frame (the mode pair,
+    /// the four chips, fade, Clear, Freeze, PNG, View, Go to, Back, Forward,
+    /// Fit), and the top of the map area under the toolbar. For the probe.
+    std::size_t toolbarItems() const { return toolRects_.size(); }
+    bool toolbarRect(std::size_t i, float& x0, float& y0, float& x1, float& y1) const
+    {
+        if (i >= toolRects_.size()) return false;
+        x0 = toolRects_[i][0]; y0 = toolRects_[i][1]; x1 = toolRects_[i][2]; y1 = toolRects_[i][3];
+        return true;
+    }
+    float canvasTop() const { return canvasTop_; }
     bool viewPopupRect(float& x0, float& y0, float& x1, float& y1) const
     { x0 = viewPopup_[0]; y0 = viewPopup_[1]; x1 = viewPopup_[2]; y1 = viewPopup_[3]; return x1 > x0; }
     /// The minimap's collapse button, or the pill of a collapsed one (false:
@@ -156,7 +178,8 @@ public:
     double lastPaintMs() const { return paintMs_; }
 
     /// The options, as one settings value (`memory_heatmap_options`).
-    std::string optionsText() const { return heatview::optionsText(opt_); }
+    /// (a solo saves the choice it will restore, not itself)
+    std::string optionsText() const;
     // The look is not a user choice any more (owner, 2026-11-28): a saved
     // palette / background / trail / glow from an older version is ignored.
     void setOptionsText(std::string_view text)
@@ -167,8 +190,17 @@ public:
         opt_.style.background = defaults.style.background;
         opt_.style.trail = defaults.style.trail;
         opt_.glow = defaults.glow;
+        soloSaved_ = false;
+        soloItem_ = -1;
         fitPending_ = true;
     }
+
+    /// The six things the window can show, in the toolbar's order.
+    enum ShowItem : int { ShowMain, ShowAux, ShowRom, ShowIo, ShowZp, ShowStack, kShowItems };
+    bool shown(int item) const;
+    /// Where a column's title / a grid's caption was drawn on the last frame
+    /// (a click there shows it alone). For the probe.
+    bool titleRect(int item, float& x0, float& y0, float& x1, float& y1) const;
 
 private:
     // ── What one frame draws (MemoryHeatmap_ImGui.cpp, _Paint.cpp) ─────────
@@ -274,6 +306,28 @@ private:
     /// ("Disk II slot 6: motor on"); "" when POM2 has no name for it.
     std::string ioName(uint16_t addr) const;
 
+    // ── What is shown (MemoryHeatmap_ImGui_Show.cpp) ───────────────────────
+    bool& showFlag(int item);
+    int shownCount() const;
+    /// Flip one of the six; the last one shown cannot be hidden. A change
+    /// ends a solo (what is now ticked stays).
+    void toggleShow(int item);
+    /// Show `item` alone; the same again brings back what was there before.
+    void solo(int item);
+    /// The title / caption under a point (last frame), or -1.
+    int titleAt(float x, float y) const;
+    /// The planes the magnified pages need that no column shows, copied
+    /// like a column (MemoryHeatmap_ImGui.cpp refresh).
+    std::vector<int> pagePlanes() const;
+    /// A plane's picture: its column, or the page source of a hidden one.
+    const Column* sourceOf(int plane) const;
+    /// The byte is on screen somewhere: its column, or a page grid.
+    bool isShown(int plane, uint16_t phys) const;
+    /// A page grid holds the byte: its centre in map units.
+    bool gridWorldPoint(int plane, uint16_t phys, float& cx, float& cy) const;
+    /// The pages' short name for an I/O switch, drawn in a large cell.
+    std::string shortIoName(uint16_t addr) const;
+
     // ── Beside the map (MemoryHeatmap_ImGui_Panel.cpp) ─────────────────────
     void drawInspector(EmulationController& ctrl, const LabelFn& labelOf);
     void drawLoupe(int plane, uint16_t phys);
@@ -311,6 +365,8 @@ private:
     bool miniTop_ = false;                // moved up: something it would hide is below
     float viewBtn_[4] = {0, 0, 0, 0};     // the View button, for the probe
     float viewPopup_[4] = {0, 0, 0, 0};   // the View popup, last drawn
+    std::vector<std::array<float, 4>> toolRects_;   // the toolbar's controls, last drawn
+    float canvasTop_ = 0.0f;              // the map area's top, last drawn
     bool regionGutter_ = false;           // region names in the left gutter (zoomed in)
 
     // Pointer and selection.
@@ -339,12 +395,19 @@ private:
     // the ones drawn this frame (screen pixels), their minimap pictures, the
     // pointer on one of them, which zero-page bytes carry a label (cached).
     std::vector<heatview::MagGrid> gridsMap_;
-    std::array<float, 10> gridKey_{};
+    std::vector<Column> pageCols_;        // planes the pages need that no column shows
+    struct TitleHit { int item; float x0, y0, x1, y1; };
+    std::vector<TitleHit> titleHits_;     // column titles and grid captions, last drawn
+    bool soloSaved_ = false;              // a solo is on; soloShown_ is what it restores
+    std::array<bool, 6> soloShown_{};
+    int  soloItem_ = -1;
+    std::array<std::string, 256> zpLabels_{};
+    std::array<float, 12> gridKey_{};
     std::vector<heatview::MagGrid> grids_;
+    std::array<float, 4> gridBox_{};      // the ROM column's box on screen, this frame
     std::array<GlTex, 3> gridMini_{};
     std::array<bool, 3> gridMiniOn_{};
     bool hoverGrid_ = false;
-    std::array<bool, 256> zpLabelled_{};
     int zpLabelPlane_ = -1;
     int zpLabelAge_ = 0;
 

@@ -48,8 +48,9 @@
 namespace pom2 {
 
 /// One line of the credits. `kind`: 0 a name, 1 a section title, 2 a note
-/// under a title (smaller, dim), 3 blank space, 4 a picture (French Touch's
-/// logo; `text` is unused — the window owns the one picture there is). A name may carry what the
+/// under a title (smaller, dim), 3 blank space, 4 a picture — `text` names
+/// it: "frenchtouch" (their logo, hi-res dots, drawn at whole pixels) or
+/// "apple2" (the Apple II logo of 1977, drawn smooth). A name may carry what the
 /// person did after a '|': "Name|role" — the window draws the role dimmer,
 /// beside the name. A role is written only where a source gives one; a name
 /// alone under a heading is credited for what the heading says.
@@ -74,15 +75,22 @@ inline constexpr CreditLine kThanksCredits[] = {
     // repository (github.com/Fr3nchT0uch/DIX, GPL v3:
     // _graph/FT-logo-2024-(HGR)-280x64-6-COL_FINAL.png, its 280x64 picture).
     {1, "French Touch"},
-    {4, ""},
+    {4, "frenchtouch"},
     {2, "their demos, tuned on real Apple IIs, are POM2's reference"},
-    {2, "for PAL timing, Le Chat Mauve and the SmartPort;"},
+    {2, "for PAL timing, the Mockingboard's timers and Le Chat Mauve;"},
+    {2, "the SmartPort follows the work of fenarinarsa and of BMOW;"},
     {2, "their requests made the debugger and the developer tools"},
     {0, "Arnaud \"GROUiK\" Cocquiere|founder of French Touch"},
-    {0, "Cyril \"fenarinarsa\" Lambin|French Touch"},
+    {0, "Cyril \"fenarinarsa\" Lambin|SmartPort, Le Chat Mauve, the memory heatmap"},
     {2, "logo by French Touch, from DIX (GPL v3)"},
     {3, ""}, {3, ""},
 
+    // The Apple II logo opens the makers' section (owner, 2026-11-29):
+    // pic/apple_ii_logo.png, Wikimedia Commons File:Apple_II.png (400 x 143,
+    // uploaded by ClueCog, 2017; tagged PD-textlogo there — below the
+    // threshold of originality — with the notice that it remains a
+    // TRADEMARK of Apple). Shown here to name the machine these people made.
+    {4, "apple2"},
     {1, "Apple, in the beginning"},
     {2, "the people who made these machines"},
     {0, "Steve Wozniak|designed the Apple I and the Apple II"},

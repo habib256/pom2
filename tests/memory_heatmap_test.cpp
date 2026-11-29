@@ -45,7 +45,10 @@
 //     hi-res row offsets, holes included.
 // 10. Ages under an accelerator count video frames.
 // 11. The magnified I/O / zero page / stack grids in the ROM column's empty
-//     box: how many fit, inside the box, apart, each cell its own byte.
+//     box: stacked, flush with the column, inside the box, how many fit,
+//     each cell its own byte at the fit, zoomed and panned.
+// 12. The toolbar's rows: wrapped by groups, Go to shrinking first.
+// 13. The six choices of what is shown, and where the pages go.
 
 #include "M6502.h"
 #include "Memory.h"
@@ -944,37 +947,37 @@ void acceleratedAges()
 
 // ── 11. The magnified grids in the ROM column's empty box ──────────────────
 // At the overview the I/O page, the zero page and the stack are one row of
-// pixels each; the window draws them 16 x 16 in the box the ROM column
-// leaves empty below $C000. The layout: as many grids as stay readable (the
-// stack dropped first, then the zero page), inside the box, apart, and
-// every cell hit-testing back to its own byte.
+// pixels each; the map draws them 16 x 16 in the box the ROM column leaves
+// empty below $C000. ONE arrangement: stacked, I/O, zero page, stack, each
+// exactly the column's width (the tick gutter inside it), never past its
+// right edge or the box's bottom; cells whole pixels, never taller than
+// wide; short of height the stack goes first, then the zero page; every
+// cell hit-testing back to its own byte.
 void checkGrids(const std::vector<hv::MagGrid>& g, float x0, float y0, float x1, float y1, float fs,
                 const char* what)
 {
     const hv::MagMetrics m = hv::magMetrics(fs);
-    static const hv::MagGrid::Kind order[] = {hv::MagGrid::Io, hv::MagGrid::ZeroPage, hv::MagGrid::Stack};
     for (std::size_t i = 0; i < g.size(); ++i) {
         const hv::MagGrid& a = g[i];
-        assert(a.kind == order[i] && "I/O first, then the zero page, then the stack");
-        if (a.x0 < x0 || a.y0 < y0 || a.x1 > x1 || a.y1 > y1) {
-            std::printf("FAIL %s: grid %zu [%g,%g]-[%g,%g] leaves the box\n", what, i, a.x0, a.y0, a.x1, a.y1);
+        if (a.kind != static_cast<hv::MagGrid::Kind>(i) || a.x0 < x0 - 0.001f || a.y0 < y0 - 0.001f ||
+            std::fabs(a.x1 - x1) > 0.001f || a.y1 > y1 + 0.001f ||
+            std::fabs(a.cellX + 16.0f * a.cellW - x1) > 0.001f) {
+            std::printf("FAIL %s: grid %zu kind %d [%g,%g]-[%g,%g], cells to %g, box [%g,%g]-[%g,%g]\n", what, i,
+                        a.kind, a.x0, a.y0, a.x1, a.y1, a.cellX + 16.0f * a.cellW, x0, y0, x1, y1);
             assert(false);
         }
-        assert(a.cellW >= static_cast<float>(m.minCell) && a.cellW == std::floor(a.cellW) && a.cellH == a.cellW);
-        assert(a.cellX >= a.x0 && a.cellY >= a.y0 + m.caption && "the caption is above the cells");
-        assert(a.cellX + 16.0f * a.cellW <= a.x1 + 0.01f && a.cellY + 16.0f * a.cellH <= a.y1 + 0.01f);
-        for (std::size_t j = i + 1; j < g.size(); ++j) {
-            const hv::MagGrid& b = g[j];
-            const bool apart = a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0;
-            if (!apart) {
-                std::printf("FAIL %s: grids %zu and %zu overlap\n", what, i, j);
-                assert(false);
-            }
-        }
+        assert(a.cellX - a.x0 >= m.tickW - 0.001f && "the $x0 gutter is inside the width, on the left");
+        assert(a.cellW >= static_cast<float>(m.minCell) && a.cellW == std::floor(a.cellW));
+        assert(a.cellH >= static_cast<float>(m.minCell) && a.cellH == std::floor(a.cellH) && a.cellH <= a.cellW);
+        assert(a.cellH == g[0].cellH && a.cellW == g[0].cellW && "one share for every grid");
+        assert(a.cellY >= a.y0 + m.caption + (a.topTicks ? m.tickH : 0.0f) - 0.001f);
+        assert(std::fabs(a.cellY + 16.0f * a.cellH - a.y1) < 0.001f);
+        if (i > 0) assert(a.y0 >= g[i - 1].y1 && "stacked, apart, in order");
         // Every cell, at its centre and just inside its corners, is its byte.
         for (int k = 0; k < 256; ++k) {
             float ax = 0, ay = 0, bx = 0, by = 0;
             hv::magCellRect(a, k, ax, ay, bx, by);
+            assert(bx <= x1 + 0.001f && by <= y1 + 0.001f);
             const float pts[][2] = {{(ax + bx) * 0.5f, (ay + by) * 0.5f}, {ax + 0.01f, ay + 0.01f},
                                     {bx - 0.01f, by - 0.01f}};
             for (const auto& p : pts) {
@@ -986,58 +989,81 @@ void checkGrids(const std::vector<hv::MagGrid>& g, float x0, float y0, float x1,
                 }
             }
         }
-        // A caption is not a cell.
+        // The caption and the gutter are not cells.
         std::size_t which = 0;
         int index = 0;
         assert(!hv::magGridHit(g, a.cellX + 1.0f, a.y0 + 1.0f, which, index));
+        assert(!hv::magGridHit(g, a.x0 + 1.0f, a.cellY + 1.0f, which, index));
     }
 }
 
 void magnifiedGrids()
 {
-    struct Case { float w, h, fs; std::size_t grids; };
-    // 13 px is the UI's 100 %; the 330 x 510 box is the overview of a
-    // 1500 x 860 window with the inspector open; 26 px is a 200 % UI.
-    const Case cases[] = {
-        {330, 510, 13, 3}, {341, 442, 13, 3}, {800, 192, 13, 3}, {660, 1020, 26, 3},
-        {300, 260, 13, 2},
-        {200, 200, 13, 1},
-        {100, 100, 13, 0}, {120, 160, 13, 0},
-    };
-    for (const Case& c : cases) {
-        const float x0 = 1000.5f, y0 = 40.25f;   // anywhere on the screen, not on whole pixels
-        const auto g = hv::layoutMagGrids(x0, y0, x0 + c.w, y0 + c.h, c.fs);
-        char what[64];
-        std::snprintf(what, sizeof what, "%gx%g at %g px", c.w, c.h, c.fs);
-        if (g.size() != c.grids) {
-            std::printf("FAIL %s: %zu grids, want %zu\n", what, g.size(), c.grids);
-            assert(false);
+    // The two boxes the owner measured: the quarter-window layout's ROM box
+    // (185 x 150 pt) holds the I/O page alone; the overview of a 1500 x 860
+    // window with the inspector (330 x 510) holds all three.
+    const auto quarter = hv::layoutMagGrids(0, 0, 185, 150, 13);
+    assert(quarter.size() == 1 && quarter[0].kind == hv::MagGrid::Io);
+    const auto big = hv::layoutMagGrids(0, 0, 330, 510, 13);
+    assert(big.size() == 3);
+    checkGrids(quarter, 0, 0, 185, 150, 13, "185x150");
+    checkGrids(big, 0, 0, 330, 510, 13, "330x510");
+    // Every box from 120 to 600 wide, 80 to 900 tall, at 100 % and 150 %:
+    // inside, flush right, in order, apart; a taller box never shows fewer.
+    for (const float fs : {13.0f, 19.5f}) {
+        for (float w = 120.0f; w <= 600.0f; w += 15.0f) {
+            std::size_t last = 0;
+            for (float h = 80.0f; h <= 900.0f; h += 10.0f) {
+                const float x0 = 1000.5f, y0 = 40.25f;   // not on whole pixels
+                const auto g = hv::layoutMagGrids(x0, y0, x0 + w, y0 + h, fs);
+                char what[64];
+                std::snprintf(what, sizeof what, "%gx%g at %g px", w, h, fs);
+                checkGrids(g, x0, y0, x0 + w, y0 + h, fs, what);
+                if (g.size() < last) {
+                    std::printf("FAIL %s: %zu grids, %zu in a shorter box\n", what, g.size(), last);
+                    assert(false);
+                }
+                last = g.size();
+            }
+            // Tall enough, every column that holds a cell holds the three.
+            const hv::MagMetrics m = hv::magMetrics(fs);
+            if (std::floor((w - m.tickW) / 16.0f) >= static_cast<float>(m.minCell)) assert(last == 3);
         }
-        checkGrids(g, x0, y0, x0 + c.w, y0 + c.h, c.fs, what);
-        for (const hv::MagGrid& m : g) assert(m.cellX == std::floor(m.cellX) && m.cellY == std::floor(m.cellY));
     }
-    // A box that holds all three, told to draw only the I/O page (no RAM
-    // column drawn to take the zero page from): one grid, larger.
-    const auto three = hv::layoutMagGrids(0, 0, 330, 510, 13);
+    // Short of height: the top ticks go before a grid does.
+    const hv::MagMetrics m = hv::magMetrics(13);
+    const float tight = 3.0f * (m.caption + 16.0f * 5.0f) + 2.0f * m.gap;   // three, 5 px, no top ticks
+    const auto noTicks = hv::layoutMagGrids(0, 0, 330, tight, 13);
+    assert(noTicks.size() == 3 && !noTicks[0].topTicks && noTicks[0].cellH == 5.0f);
+    assert(hv::layoutMagGrids(0, 0, 330, tight + 3.0f * m.tickH + 1.0f, 13)[0].topTicks);
+    // Too narrow, or told to draw only the I/O page.
+    assert(hv::layoutMagGrids(0, 0, 90, 900, 13).empty());
     const auto one = hv::layoutMagGrids(0, 0, 330, 510, 13, 1);
-    assert(three.size() == 3 && one.size() == 1 && one[0].kind == hv::MagGrid::Io);
-    assert(one[0].cellW >= three[0].cellW);
-    // Shrinking the box never adds a grid; the I/O page is the last to go.
-    std::size_t last = 3;
-    for (float s = 1.0f; s > 0.15f; s -= 0.05f) {
-        const auto g = hv::layoutMagGrids(0, 0, 330 * s, 510 * s, 13);
-        assert(g.size() <= last);
-        last = g.size();
-        if (!g.empty()) assert(g[0].kind == hv::MagGrid::Io);
-    }
-    assert(last == 0);
+    assert(one.size() == 1 && one[0].kind == hv::MagGrid::Io && one[0].cellH >= big[0].cellH);
     // The cells answer at the CPU address the window selects.
     hv::MagGrid io, zp, stack;
     io.kind = hv::MagGrid::Io;
     zp.kind = hv::MagGrid::ZeroPage;
     stack.kind = hv::MagGrid::Stack;
     assert(io.address(0x66) == 0xC066 && zp.address(0x10) == 0x0010 && stack.address(0xFF) == 0x01FF);
-    std::printf("  magnified I/O / zero page / stack grids: layout and hit test OK\n");
+    // The grids' cells: a never-touched byte on a base lighter than the
+    // canvas, an access lifted, 0 kept at 0 and the order of levels kept.
+    hv::Style style;
+    hv::HeatCell none;
+    const uint32_t base = hv::compose(hv::liftForGrid(none), style);
+    assert((base & 0xFF) >= 30 && ((base >> 16) & 0xFF) >= 40 && "a visible base, not the canvas");
+    for (int l = 0; l < 256; ++l) {
+        hv::HeatCell c, d;
+        c.k[HeatData::Write] = static_cast<uint8_t>(l);
+        d.k[HeatData::Write] = static_cast<uint8_t>(std::min(255, l + 1));
+        const hv::HeatCell lc = hv::liftForGrid(c), ld = hv::liftForGrid(d);
+        assert((l == 0) == (lc.k[HeatData::Write] == 0));
+        assert(l == 0 || lc.k[HeatData::Write] >= 96);
+        assert(lc.k[HeatData::Write] <= ld.k[HeatData::Write]);
+        assert(lc.k[HeatData::Read] == 0 && "a hidden or untouched kind stays dark");
+    }
+    assert(hv::liftForGrid(hv::HeatCell{{{255, 0, 0, 0}}, 60}).k[0] == 255);
+    std::printf("  magnified I/O / zero page / stack grids: stacked, flush, in the box, hit test OK\n");
 }
 
 /// Every cell of `world` through `t`: its screen rectangle hit-tests back to
@@ -1091,10 +1117,13 @@ void gridsOnTheMap()
                "no byte of the map under a grid");
     }
     // At the fit they are where layoutMagGrids put them on screen: whole
-    // pixels, square cells.
+    // pixel cells, never taller than wide, ending on the column's right edge.
     const hv::MagGrid s0 = hv::magGridToScreen(world[0], fit, ox, oy);
-    assert(std::fabs(s0.cellX - std::round(s0.cellX)) < 0.01f && std::fabs(s0.cellY - std::round(s0.cellY)) < 0.01f);
-    assert(std::fabs(s0.cellW - s0.cellH) < 0.01f && s0.cellW >= static_cast<float>(hv::magMetrics(fs).minCell));
+    assert(std::fabs(s0.cellW - std::round(s0.cellW)) < 0.01f && std::fabs(s0.cellH - std::round(s0.cellH)) < 0.01f);
+    assert(s0.cellH <= s0.cellW + 0.01f && s0.cellH >= static_cast<float>(hv::magMetrics(fs).minCell));
+    for (const hv::MagGrid& g : world)
+        assert(std::fabs(g.x1 - (rx + hv::Layout::kPlane)) < 0.01f &&
+               std::fabs(g.cellX + 16.0f * g.cellW - (rx + hv::Layout::kPlane)) < 0.01f);
     // The layout does not depend on the zoom: the same fit, the same grids.
     const auto again = hv::layoutMagGridsOnMap(l, fit, ox, oy, fs);
     assert(again.size() == world.size() && again[1].cellX == world[1].cellX && again[2].cellH == world[2].cellH);
@@ -1141,6 +1170,193 @@ void gridsOnTheMap()
     std::printf("  the grids on the map: laid out in map units, through fit / zoom / pan OK\n");
 }
 
+// ── 12. The toolbar wraps ──────────────────────────────────────────────────
+// One row when wide; in a side column, groups move to the next row whole,
+// the Go to field shrinks first, a group wider than a row splits; nothing
+// ever leaves the row; Go to and Fit stay at the right edge.
+std::vector<hv::ToolItem> toolbarItems(float k)   // the window's, at k x the 13 px UI
+{
+    std::vector<hv::ToolItem> v;
+    auto add = [&](float w, float gap, int group, float minW = 0.0f, bool right = false) {
+        v.push_back({w * k, gap, group, minW * k, right});
+    };
+    add(153, 0, 0);                                                       // Recent | Cumulative
+    add(63, 14, 1); add(58, 4, 1); add(58, 4, 1); add(59, 4, 1);          // the kind chips
+    add(59, 12, 6); add(53, 4, 6); add(56, 4, 6);                         // MAIN AUX ROM
+    add(45, 10, 6); add(43, 4, 6); add(60, 4, 6);                         // | I/O ZP Stack
+    add(130, 12, 2);                                                      // fade
+    add(32, 12, 3); add(32, 4, 3); add(32, 4, 3); add(70, 4, 3);          // Clear Freeze PNG View
+    add(190, 12, 4, 110, true); add(32, 4, 4, 0, true); add(32, 4, 4, 0, true);   // Go to < >
+    add(32, 4, 5, 0, true);                                               // Fit
+    return v;
+}
+
+int checkToolbar(const std::vector<hv::ToolItem>& items, float avail, const char* what)
+{
+    int rows = 0;
+    const auto p = hv::wrapToolbar(items, avail, rows);
+    assert(p.size() == items.size());
+    for (std::size_t i = 0; i < p.size(); ++i) {
+        if (p[i].x < -0.001f || p[i].x + p[i].width > avail + 0.001f || p[i].row < 0 || p[i].row >= rows) {
+            std::printf("FAIL %s: item %zu row %d at %g + %g in %g\n", what, i, p[i].row, p[i].x, p[i].width, avail);
+            assert(false);
+        }
+        assert(p[i].width <= items[i].width + 0.001f);
+        assert(p[i].width >= (items[i].minWidth > 0.0f ? std::min(items[i].minWidth, items[i].width) : items[i].width) - 0.001f);
+        if (i > 0) {
+            assert(p[i].row >= p[i - 1].row && "in order");
+            if (p[i].row == p[i - 1].row) assert(p[i].x >= p[i - 1].x + p[i - 1].width + items[i].gap - 0.001f);
+        }
+    }
+    // A group stays on one row unless it is wider than a whole row.
+    for (std::size_t i = 1; i < p.size(); ++i) {
+        if (items[i].group != items[i - 1].group || p[i].row == p[i - 1].row) continue;
+        float gw = 0.0f, gmin = 0.0f;
+        for (std::size_t j = 0; j < items.size(); ++j)
+            if (items[j].group == items[i].group) {
+                gw += items[j].width + items[j].gap;
+                gmin += (items[j].minWidth > 0.0f ? items[j].minWidth : items[j].width) + items[j].gap;
+            }
+        if (gmin <= avail) {
+            std::printf("FAIL %s: group %d split though %g fits in %g\n", what, items[i].group, gmin, avail);
+            assert(false);
+        }
+        (void)gw;
+    }
+    return rows;
+}
+
+void toolbarRows()
+{
+    const auto items = toolbarItems(1.0f);
+    int rows = 0;
+    // Wide: one row, exactly as before — Go to, Back, Forward and Fit at the
+    // right edge, the field at its full width.
+    auto wide = hv::wrapToolbar(items, 1484.0f, rows);
+    assert(rows == 1 && checkToolbar(items, 1484.0f, "1500 wide") == 1);
+    assert(std::fabs(wide.back().x + wide.back().width - 1484.0f) < 0.01f && wide[16].width == 190.0f);
+    assert(wide[15].x + wide[15].width < wide[16].x && "the actions stay left, Go to goes right");
+    // The side column (490 pt, 474 inside): three rows, groups whole.
+    const int r490 = checkToolbar(items, 474.0f, "490 wide");
+    assert(r490 >= 2 && r490 <= 4);
+    // From 360 pt up (to 2400 px, where even 150 % is one row), at 100 % and
+    // 150 %: nothing leaves a row; a wider
+    // toolbar never takes more rows.
+    for (const float k : {1.0f, 1.5f}) {
+        const auto v = toolbarItems(k);
+        int last = 1000;
+        for (float avail = 344.0f; avail <= 2400.0f; avail += 7.0f) {
+            char what[48];
+            std::snprintf(what, sizeof what, "%g wide at x%g", avail, k);
+            const int r = checkToolbar(v, avail, what);
+            if (r > last) {
+                std::printf("FAIL %s: %d rows, %d when narrower\n", what, r, last);
+                assert(false);
+            }
+            last = r;
+        }
+        assert(last == 1);
+    }
+    // The Go to field shrinks before its group wraps: a row with just the
+    // room for the field at its minimum keeps it there, narrower.
+    const float shrinkRoom = 153 + 14 + 250 + 12 + 342 + 12 + 130 + 12 + 178 + 12 + (110 + 4 + 32 + 4 + 32) + 4 + 32 + 1;
+    const auto shrunk = hv::wrapToolbar(items, shrinkRoom, rows);
+    assert(rows == 1 && shrunk[16].width < 190.0f && shrunk[16].width >= 110.0f);
+    // At 150 % in 344 px the four chips are wider than a row: they split, and
+    // still nothing leaves it.
+    const auto big = toolbarItems(1.5f);
+    const auto split = hv::wrapToolbar(big, 344.0f, rows);
+    bool chipsSplit = false;
+    for (std::size_t i = 2; i <= 4; ++i) chipsSplit = chipsSplit || split[i].row != split[1].row;
+    assert(chipsSplit && rows >= 4);
+    std::printf("  the toolbar wraps by groups, shrinks Go to first, never leaves its row OK\n");
+}
+
+// ── 13. What is shown fills the window ─────────────────────────────────────
+// Six choices — MAIN, AUX, ROM & I/O, and the I/O page, zero page and stack
+// magnified — in any combination; the pages under the ROM column, in a
+// column of their own without it, over the whole canvas without any column.
+void selections()
+{
+    // An options string saved before the pages existed loads them on.
+    const hv::Options old = hv::parseOptions("mode=recent fade=25 rom=1 main=0 aux=1 auxbank=-1 fill=1");
+    assert(old.showIo && old.showZp && old.showStack && !old.showMain && old.showAux && old.showRom);
+    hv::Options zpOnly;
+    zpOnly.showMain = zpOnly.showAux = zpOnly.showRom = zpOnly.showIo = zpOnly.showStack = false;
+    const hv::Options back = hv::parseOptions(hv::optionsText(zpOnly));
+    assert(back.showZp && !back.showIo && !back.showStack && !back.showMain && !back.showAux && !back.showRom);
+
+    const float fs = 14.0f;
+    const float views[][2] = {{1068, 680}, {414, 620}, {624, 220}};
+    for (const auto& view : views) {
+        const float w = view[0], h = view[1];
+        for (int bits = 0; bits < 64; ++bits) {
+            hv::Options o;
+            o.showMain = bits & 1; o.showAux = bits & 2; o.showRom = bits & 4;
+            o.showIo = bits & 8; o.showZp = bits & 16; o.showStack = bits & 32;
+            const hv::Layout l = hv::layoutFor(o, true, HeatData::auxPlane(0), w, h);
+            const std::vector<int> planes = hv::shownPlanes(o, true, HeatData::auxPlane(0));
+            assert(l.columns.size() == planes.size());
+            if (!bits) assert(planes.size() == 1 && planes[0] == HeatData::kMain && "nothing ticked shows MAIN");
+            const unsigned pages = hv::shownPages(o);
+            const hv::Transform t = hv::fit(l, w, h, true);
+            const auto world = hv::layoutMagGridsOnMap(l, t, 0, 0, fs);
+            char what[64];
+            std::snprintf(what, sizeof what, "%gx%g choice %02X", w, h, bits);
+            // Where the pages go.
+            if (!pages) assert(world.empty() && l.pagesIn == hv::Layout::Pages::None);
+            else if (o.showRom) assert(l.pagesIn == hv::Layout::Pages::RomColumn);
+            else if (!l.columns.empty()) assert(l.pagesIn == hv::Layout::Pages::OwnColumn && l.pagesX > l.columns.back().x);
+            else assert(l.pagesIn == hv::Layout::Pages::Canvas);
+            std::vector<hv::MagGrid> screen;
+            float bx0 = 1e9f, by0 = 1e9f, bx1 = -1e9f, by1 = -1e9f;
+            for (const hv::MagGrid& g : world) {
+                assert(pages & (1u << g.kind) && "only the pages ticked");
+                const hv::MagGrid sg = hv::magGridToScreen(g, t, 0, 0);
+                if (sg.x0 < -0.01f || sg.y0 < -0.01f || sg.x1 > w + 0.01f || sg.y1 > h + 0.01f) {
+                    std::printf("FAIL %s: grid %d [%g,%g]-[%g,%g] leaves the canvas\n", what, g.kind, sg.x0, sg.y0,
+                                sg.x1, sg.y1);
+                    assert(false);
+                }
+                // Apart from the other grids and from every column's bytes.
+                for (const hv::MagGrid& o2 : screen)
+                    assert(sg.x1 <= o2.x0 || o2.x1 <= sg.x0 || sg.y1 <= o2.y0 || o2.y1 <= sg.y0);
+                for (const auto& c : l.columns) {
+                    const float cx0 = t.toScreenX(c.x), cx1 = t.toScreenX(c.x + hv::Layout::kPlane + hv::Layout::kRail);
+                    const int r0 = hv::firstRow(c.plane);
+                    const float ya = t.toScreenY(std::min(hv::rowY(l, r0), hv::rowY(l, 255)));
+                    const float yb = ya + static_cast<float>(256 - r0) * t.scaleY;
+                    assert(sg.x1 <= cx0 || cx1 <= sg.x0 || sg.y1 <= ya || yb <= sg.y0);
+                }
+                screen.push_back(sg);
+                bx0 = std::min(bx0, sg.x0); by0 = std::min(by0, sg.y0);
+                bx1 = std::max(bx1, sg.x1); by1 = std::max(by1, sg.y1);
+            }
+            if (l.pagesIn == hv::Layout::Pages::Canvas) {
+                // Alone, the pages fill the window along its limiting side.
+                assert(!world.empty());
+                const float fill = std::max((bx1 - bx0) / w, (by1 - by0) / h);
+                if (fill < 0.9f) {
+                    std::printf("FAIL %s: the pages fill %.0f %% of the canvas\n", what, 100.0 * fill);
+                    assert(false);
+                }
+                for (const hv::MagGrid& g : screen) assert(g.cellH <= g.cellW && g.cellW <= 2.0f * g.cellH + 0.01f);
+            }
+            if (!world.empty()) (void)checkThrough(world, t, 0, 0, w, h, what);
+        }
+    }
+    // The zero page alone in a wide window: one grid, its cells large
+    // enough for a value (two lines of the UI font).
+    hv::Options only;
+    only.showMain = only.showAux = only.showRom = only.showIo = only.showStack = false;
+    const hv::Layout l = hv::layoutFor(only, true, HeatData::auxPlane(0), 1068, 680);
+    const auto g = hv::layoutMagGridsOnMap(l, hv::fit(l, 1068, 680, true), 0, 0, fs);
+    assert(g.size() == 1 && g[0].kind == hv::MagGrid::ZeroPage);
+    const hv::MagGrid sg = hv::magGridToScreen(g[0], hv::fit(l, 1068, 680, true), 0, 0);
+    assert(sg.cellH >= 2.0f * fs && sg.cellW >= 3.0f * fs);
+    std::printf("  six choices: columns, a pages column, the pages alone filling the canvas OK\n");
+}
+
 }  // namespace
 
 int main()
@@ -1160,6 +1376,8 @@ int main()
     acceleratedAges();
     magnifiedGrids();
     gridsOnTheMap();
+    toolbarRows();
+    selections();
     std::printf("memory_heatmap: OK\n");
     return 0;
 }

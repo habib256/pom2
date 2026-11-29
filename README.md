@@ -163,25 +163,44 @@ ROMs that run the disks POM2 ships.
 | **State** | Rewind, snapshots and resumable sessions that rebuild the machine, its cards and its media |
 | **Automation** | `pom2_headless`, a loopback [HTTP control API](DEV.md#ai-control-server-aicontrolserver), a [C++ SDK](docs/SDK.md); `pom2_cpm`, `pom2_dos33` and `pom2_prodos` to move files on and off disk images; `pom2_disk` to make a formatted empty disk, a disk that boots your own binary with no operating system, or a healthy copy of a damaged WOZ |
 
-**Graphics and CP/M cards have a menu of their own.** **Display → Graphics
-card** lists every RGB and video card this machine can take: each Le Chat
+**Graphics and CP/M cards have a menu of their own.** **Devices → Graphics
+cards** lists every RGB and video card this machine can take: each Le Chat
 Mauve model (Féline, Eve, Video-7, RVB Graph, the //c adapter) as its own
-entry, the Videx Videoterm and UltraTerm, the VidHD and the E-Z Color. Each
-row shows its slot and a tick when it is fitted, and greyed rows say why
-they do not fit. Picking an RGB card also switches to the RGB monitor; the
-same submenu holds the Card Monitor switch for cards with their own picture.
+entry, the Videx Videoterm and UltraTerm, the VidHD and the E-Z Color.
 **Devices → Z80 / CP/M cards** does the same for the SoftCard, SoftCard II,
-ALS CP/M Card, PCPI Applicard and the Premium SoftCard //e. If the slot a
-card needs already holds another card, POM2 asks which one to replace.
-Fitting a card cold-boots the machine, as **Slot Configuration**'s Apply
-does. Switching between Chat Mauve models on a fitted card happens live.
-Slot Configuration still shows every slot. The command palette finds the
-same choices: type `video7`, `feline`, `cpm` or `softcard`.
+ALS CP/M Card, PCPI Applicard and the Premium SoftCard //e. Each row shows its
+slot and a tick when it is fitted; greyed rows say why they do not fit. If
+the slot a card needs already holds another card, POM2 asks which one to
+replace. Fitting a card cold-boots the machine, as **Slot Configuration**'s
+Apply does. The command palette finds the same choices: type `video7`,
+`feline`, `cpm` or `softcard`.
 
 Some cards expose a high-level service instead of running every original chip
 or firmware. The [LLE/HLE matrix](docs/lle_vs_hle.md) gives each card's emulation
 level, and the [user guide](docs/USER-GUIDE.md) covers compatibility, write-back
 rules and setup.
+
+## For Apple II developers
+
+![The Memory Heatmap: every byte of main, auxiliary and ROM memory, lit as it is read, written or executed](pic/POM2-heatmap.png)
+
+POM2 is also a workbench for people who still write Apple II software.
+
+- **Memory Heatmap** — every byte of every bank, lit as it is written, read
+  or executed, with the I/O page, the zero page and the stack magnified a
+  cell a byte. The idea and the look are fenarinarsa's, from French Touch's
+  AppleWin.
+- **Debugger** — banks, breakpoints on the PC or on a read or a write (with
+  a beam window, a value, a pass count), a Watch window, Step Back, cycle
+  counts, your symbols and your source lines (cc65 and ACME).
+- **Beam Inspector** — the picture as the tube shows it right now, the mode
+  and page of every line, the byte under the mouse.
+- **Paint Editor as a monitor** — any video page, read-only while the
+  program runs, or two of them side by side.
+- **View → Layout** has two developer arrangements, **Basic Dev** and
+  **French Touch Dev**.
+
+Details: [the debugger guide](docs/debugger-banks.md).
 
 ## Bundled disks
 

@@ -103,7 +103,7 @@ const MemoryHeatmap_ImGui::Column* MemoryHeatmap_ImGui::columnOf(int plane) cons
 
 uint8_t MemoryHeatmap_ImGui::valueOf(int plane, uint16_t phys) const
 {
-    const Column* c = columnOf(plane);
+    const Column* c = sourceOf(plane);
     return c && c->values.size() > phys ? c->values[phys] : 0;
 }
 
@@ -627,7 +627,7 @@ void MemoryHeatmap_ImGui::exportPng()
     // units (at the fit's proportions, so not square at 2 px a byte).
     for (const heatview::MagGrid& g : gridsMap_) {
         const int plane = gridPlane(g);
-        const Column* c = plane < 0 ? nullptr : columnOf(plane);
+        const Column* c = plane < 0 ? nullptr : sourceOf(plane);
         const uint32_t base = g.address(0);
         const uint32_t lo = static_cast<uint32_t>(heatview::firstRow(plane < 0 ? 0 : plane)) << 8;
         if (!c || c->cells.size() < base + 256u - lo) continue;
@@ -640,7 +640,8 @@ void MemoryHeatmap_ImGui::exportPng()
             const int y1 = kMargin + static_cast<int>(std::lround(by * kPx));
             const int seam = x1 - x0 > 4 && y1 - y0 > 4 ? 1 : 0;
             fill(x0, y0, std::max(1, x1 - x0 - seam), std::max(1, y1 - y0 - seam),
-                 heatview::compose(c->cells[base + static_cast<uint32_t>(k) - lo], opt_.style) | 0xFF000000u);
+                 heatview::compose(heatview::liftForGrid(c->cells[base + static_cast<uint32_t>(k) - lo]), opt_.style) |
+                     0xFF000000u);
         }
     }
     ScreenshotMetadata meta;

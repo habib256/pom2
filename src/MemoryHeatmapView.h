@@ -137,6 +137,9 @@ Rgb railColour(uint8_t bits, Palette palette);
 struct Options {
     Style style;
     bool showRom = true, showMain = true, showAux = true;
+    // The three magnified pages (I/O $C000-$C0FF, zero page, stack); an old
+    // saved string without them loads with all three on.
+    bool showIo = true, showZp = true, showStack = true;
     int  auxChoice = -1;       // -1: the CPU's RamWorks bank
     bool bottomUp = true;      // FT / Apple: $0000 at the bottom
     bool fill = true;          // rows fill the height at the fit
@@ -150,6 +153,12 @@ struct Options {
 };
 std::string optionsText(const Options& o);
 Options parseOptions(std::string_view text);
+
+/// What the window shows, from the six choices — the columns MAIN, AUX
+/// (`auxPlane`, a //e only), ROM & I/O in that order, and the pages as a
+/// mask. Nothing shown at all (AUX alone on a ][+) shows MAIN.
+std::vector<int> shownPlanes(const Options& o, bool iie, int auxPlane);
+unsigned shownPages(const Options& o);
 
 // ── What is where ──────────────────────────────────────────────────────────
 
@@ -209,6 +218,9 @@ void markShown(const VideoSwitches& v, bool iie, Rails& main, Rails& aux0);
 // ── Layout and transform ───────────────────────────────────────────────────
 
 /// The canvas, in units of one byte: columns of 256 + a rail, side by side.
+/// The magnified pages as a mask (layoutMagGrids, Layout::pages).
+enum : unsigned { PageIo = 1u, PageZp = 2u, PageStack = 4u, AllPages = 7u };
+
 struct Layout {
     static constexpr float kPlane = 256.0f;   // one row = one page, one unit a byte
     static constexpr float kRail = 9.0f;      // bank rail 3, gap 1, video rail 3, pad 2
@@ -217,8 +229,25 @@ struct Layout {
     std::vector<Column> columns;
     float width = 0.0f, height = kPlane;
     bool bottomUp = true;                     // FT / Apple: $0000 at the bottom
+    /// Where the magnified pages go: under the ROM & I/O column (its rows
+    /// $00-$BF), in a column of their own at the right (no ROM column), or
+    /// over the whole canvas (no column at all); the box in map units.
+    enum class Pages : uint8_t { None, RomColumn, OwnColumn, Canvas };
+    Pages pagesIn = Pages::None;
+    unsigned pages = 0;                       // PageIo | PageZp | PageStack
+    float pagesX = 0, pagesY = 0, pagesW = 0, pagesH = 0;
 };
+/// The columns of `planes`, side by side; the three pages under the ROM &
+/// I/O column when it is one of them.
 Layout makeLayout(const std::vector<int>& planes, bool bottomUp);
+/// The canvas for a selection: the columns of `planes` and the pages of
+/// `pages` — under the ROM & I/O column when shown, else in a column of
+/// their own at the right, or, with no column at all, over a canvas shaped
+/// like the view (`viewW` x `viewH`) so the fit fills it.
+Layout makeLayout(const std::vector<int>& planes, bool bottomUp, unsigned pages, float viewW, float viewH);
+/// The canvas for the window's choices in a view of viewW x viewH pixels:
+/// makeLayout over shownPlanes and shownPages.
+Layout layoutFor(const Options& o, bool iie, int auxPlane, float viewW, float viewH);
 /// Canvas y of the top of a row (page).
 inline float rowY(const Layout& l, int row) { return l.bottomUp ? 255.0f - row : float(row); }
 /// The byte under a canvas point, or false (between columns, an empty row).
@@ -268,47 +297,82 @@ struct MagGrid {
     Kind kind = Io;
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;   // the whole grid: caption, ticks, cells
     float cellX = 0, cellY = 0;             // the top-left corner of the first byte's cell
-    float cellW = 0, cellH = 0;             // a cell (layoutMagGrids: square, whole pixels)
-    bool ticks = false;                     // row ($x0) and column (+0..F) ticks
+    float cellW = 0, cellH = 0;             // a cell: whole pixels at the fit, never taller than wide
+    bool topTicks = false;                  // the +0..F row over the cells (the $x0 gutter is always there)
     /// The CPU address of cell `i` (0-255): $C000+i, $0000+i or $0100+i —
     /// also its physical offset in the ROM plane or a RAM plane.
     uint16_t address(int i) const;
 };
 
 /// The sizes the grids are laid out with, from the UI font size in pixels
-/// (the UI scale): a caption line over each grid, the ticks' margins, the
-/// gap between grids, the padding inside the box, the smallest cell that is
-/// still readable and the largest worth drawing.
+/// (the UI scale): a caption line over each grid (the column titles' size),
+/// the left tick gutter ("$F0") and the top tick row ("+F"), the gap between
+/// two grids, and the smallest cell that still reads (~0.42 em).
 struct MagMetrics {
     float captionFont = 0, caption = 0;     // caption text size, its line
     float tickFont = 0, tickW = 0, tickH = 0;
-    float tickCell = 0;                     // ticks only from this cell size
-    float gap = 0, pad = 0;
-    int   minCell = 0, maxCell = 0;
+    float gap = 0;
+    int   minCell = 0;
 };
 MagMetrics magMetrics(float fontPx);
 
-/// The grids that fit in the box [x0, x1) x [y0, y1), at most `most` of them
-/// (3: I/O, zero page, stack; 1: I/O only). A grid smaller than minCell is
-/// never drawn: short of room, the stack goes first, then the zero page,
-/// then the I/O page (an empty vector). Of the arrangements that fit the
-/// most grids — the I/O page over or beside the others, the others side by
-/// side or stacked — the one with the largest zero page / stack cells wins,
-/// then the largest I/O cells. Whole pixels, inside the box, no overlap.
-std::vector<MagGrid> layoutMagGrids(float x0, float y0, float x1, float y1, float fontPx, int most = 3);
-/// The grids in the MAP: layoutMagGrids over the ROM & I/O column's rows
-/// $00-$BF as the fit transform `fit` draws them in a view whose top-left
-/// corner is (ox, oy) — so at the fit they sit on whole pixels — returned in
+/// The grids of `pages` in the box [x0, x1) x [y0, y1) — a column's width.
+/// ONE arrangement: stacked top to bottom, I/O, zero page, stack, each
+/// exactly the box's width — the tick gutter inside it on the left, the
+/// cells ending on the right edge. Cell width = (width - gutter) / 16 in
+/// whole pixels; cell height = an equal share of the height left after the
+/// captions, the top ticks and the gaps, in whole pixels, never more than the
+/// width. Short of height the top ticks go first, then the stack, then the
+/// zero page (the last ones of `pages` first); below minCell nothing is
+/// drawn (an empty vector).
+std::vector<MagGrid> layoutMagGrids(float x0, float y0, float x1, float y1, float fontPx,
+                                    unsigned pages = AllPages);
+/// The pages ALONE in a canvas (no column shown): stacked or side by side,
+/// whichever gives the larger cells; a cell at most twice as wide as tall
+/// (the grid then narrower, centred), never taller than wide.
+std::vector<MagGrid> layoutMagGridsAlone(float x0, float y0, float x1, float y1, float fontPx,
+                                         unsigned pages = AllPages);
+/// A cell as the grids draw it, for compose(): a never-touched byte on a
+/// neutral base clearly lighter than the canvas (the background raised to
+/// 52 + bg / 2), an access raised to at least 96 (96 + level x 0.625) so a
+/// lit cell stands out at 10 px. 0 stays 0, the order of levels is kept:
+/// the mode, the fade, the four filters and Freeze read the same.
+HeatCell liftForGrid(const HeatCell& c);
+/// The grids in the MAP: layoutMagGrids (layoutMagGridsAlone over a whole
+/// canvas) over the layout's pages box as the fit transform `fit` draws them in a view whose top-left
+/// corner is (ox, oy) — so at the fit their cells are whole pixels — returned in
 /// map units. They depend on the box's shape at the fit and the UI scale,
 /// never on the zoom. None without a ROM & I/O column.
 std::vector<MagGrid> layoutMagGridsOnMap(const Layout& l, const Transform& fit, float ox, float oy,
-                                         float fontPx, int most = 3);
+                                         float fontPx);
 /// A grid in map units through a view's transform: screen pixels.
 MagGrid magGridToScreen(const MagGrid& g, const Transform& t, float ox, float oy);
 /// The cell under a point (in the grids' own space): which grid, which byte.
 bool magGridHit(const std::vector<MagGrid>& grids, float x, float y, std::size_t& which, int& index);
 /// The rectangle of byte `index` of a grid, in the grid's own space.
 void magCellRect(const MagGrid& g, int index, float& ax, float& ay, float& bx, float& by);
+
+// ── The toolbar's rows ─────────────────────────────────────────────────────
+//
+// The toolbar is ONE row when the window is wide, as many as it needs when it
+// is not (a tool window docked in a side column is ~490 pt wide). Its items
+// come in groups that stay together — the mode pair, the four kind chips, the
+// fade, the actions (Clear / Freeze / PNG / View), Go to with Back / Forward,
+// Fit — and a group that does not fit the room left on a row goes to the next
+// row. Before that, a shrinkable item (the Go to field) gives up width down
+// to its minimum. Only a group wider than a whole row is split, between its
+// items. The trailing run of `right` items of a row (Go to, Fit) is pushed
+// to the row's right edge, as the single wide row always had it.
+struct ToolItem {
+    float width = 0;      // as drawn at its full size
+    float gap = 0;        // before it: inside its group, or between groups
+    int   group = 0;      // consecutive items of one group stay on one row
+    float minWidth = 0;   // 0: fixed; else it may shrink down to this
+    bool  right = false;  // pushed to the right edge of its row
+};
+struct ToolPlace { int row = 0; float x = 0, width = 0; };
+/// Where each item goes in a toolbar `avail` pixels wide; `rows` = how many.
+std::vector<ToolPlace> wrapToolbar(const std::vector<ToolItem>& items, float avail, int& rows);
 
 // ── Hot spots ──────────────────────────────────────────────────────────────
 

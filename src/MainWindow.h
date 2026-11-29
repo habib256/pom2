@@ -802,6 +802,7 @@ private:
     bool slotConfigHiddenByProfile_ = false;
     int  slotConfigQuietFrames_ = 0;   ///< frames its window appears without taking the focus
     int  debugTabsFrames_ = 0;   ///< frames left to front the Debug layout's tabs
+    bool miniSizeAsked_ = false;     ///< Mini-Apple II: the window resize was requested (once)
     bool debugTabsInspector_ = true; ///< also hand the focus to the Screen Inspector (Debug preset)
 
     // ── Interface appearance (View ▸ Interface) ──────────────────────────
@@ -1116,6 +1117,8 @@ private:
     int      ftLogoW_     = 0;
     int      ftLogoH_     = 0;
     bool     ftLogoTried_ = false;
+    unsigned appleLogoTex_ = 0;      ///< pic/apple_ii_logo.png (Commons, PD-textlogo; a trademark)
+    int      appleLogoW_ = 0, appleLogoH_ = 0;
 
     // Clickable keyboard with the machine's photo and measured hotspot table.
     // Lazy-loaded per skin, like the About photo, and

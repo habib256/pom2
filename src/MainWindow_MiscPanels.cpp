@@ -863,6 +863,24 @@ void MainWindow::ensureFrenchTouchLogoLoaded()
     ftLogoTex_ = tex;
     ftLogoW_   = w;
     ftLogoH_   = h;
+
+    // The Apple II logo of the makers' section, loaded with it (smooth).
+    const std::string apple = pom2::findResource("pic/apple_ii_logo.png");
+    int aw = 0, ah = 0, ac = 0;
+    unsigned char* ap = apple.empty() ? nullptr : stbi_load(apple.c_str(), &aw, &ah, &ac, 4);
+    if (!ap) return;
+    GLuint at = 0;
+    glGenTextures(1, &at);
+    glBindTexture(GL_TEXTURE_2D, at);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, aw, ah, 0, GL_RGBA, GL_UNSIGNED_BYTE, ap);
+    stbi_image_free(ap);
+    appleLogoTex_ = at;
+    appleLogoW_   = aw;
+    appleLogoH_   = ah;
 }
 
 void MainWindow::renderWelcomePanelWindow()

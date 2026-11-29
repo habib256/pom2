@@ -57,9 +57,22 @@ void MainWindow::renderThanksWindow()
         : 0.0f;
     const float logoW = hasLogo ? static_cast<float>(ftLogoW_) * logoZoom : 0.0f;
     const float logoH = hasLogo ? static_cast<float>(ftLogoH_) * logoZoom : 0.0f;
+    // The Apple II logo (kind 4, "apple2"): a smooth picture, at most its own
+    // size, never wider than 60 % of the window.
+    const bool  hasApple = appleLogoTex_ && appleLogoW_ > 0 && appleLogoH_ > 0;
+    const float appleW = hasApple ? std::min({static_cast<float>(appleLogoW_), area.x * 0.6f,
+                                              base * 26.0f}) : 0.0f;
+    const float appleH = hasApple ? appleW * static_cast<float>(appleLogoH_) /
+                                             static_cast<float>(appleLogoW_) : 0.0f;
+    const auto pictureHeight = [&](const char* which) {
+        if (std::strcmp(which, "apple2") == 0) return hasApple ? appleH + base * 1.6f : 0.0f;
+        return hasLogo ? logoH + base * 1.2f : 0.0f;
+    };
     const float size[5]   = {base * 1.15f, base * 1.55f, base * 1.0f, base, base};
-    const float height[5] = {size[0] * 1.45f, size[1] * 2.1f, size[2] * 1.5f, base * 1.2f,
-                             hasLogo ? logoH + base * 1.2f : 0.0f};
+    const float height[5] = {size[0] * 1.45f, size[1] * 2.1f, size[2] * 1.5f, base * 1.2f, 0.0f};
+    const auto lineHeight = [&](const pom2::CreditLine& l) {
+        return l.kind == 4 ? pictureHeight(l.text) : height[l.kind];
+    };
     // The credits open on the Apple II photograph, the About box's, centred.
     ensureAboutImageLoaded();
     const bool  hasPhoto = aboutImageTex_ && aboutImageW_ > 0 && aboutImageH_ > 0;
@@ -68,7 +81,7 @@ void MainWindow::renderThanksWindow()
                                                static_cast<float>(aboutImageW_) : 0.0f;
     const float photoBlock = hasPhoto ? photoH + base * 3.0f : 0.0f;
     float total = photoBlock;
-    for (const pom2::CreditLine& line : pom2::kThanksCredits) total += height[line.kind];
+    for (const pom2::CreditLine& line : pom2::kThanksCredits) total += lineHeight(line);
 
     // The whole area takes the mouse: wheel to move, click to pause.
     ImGui::InvisibleButton("##credits", ImVec2(std::max(area.x, 1.0f), std::max(area.y, 1.0f)));
@@ -108,13 +121,17 @@ void MainWindow::renderThanksWindow()
         y += photoBlock;
     }
     for (const pom2::CreditLine& line : pom2::kThanksCredits) {
-        const float h = height[line.kind];
+        const float h = lineHeight(line);
         if (line.kind == 4) {
-            if (hasLogo && y + h > origin.y && y < origin.y + area.y) {
-                const float x = std::floor(origin.x + (area.x - logoW) * 0.5f);
-                const float top = std::floor(y + (h - logoH) * 0.5f);
-                draw->AddImage(static_cast<ImTextureID>(static_cast<intptr_t>(ftLogoTex_)),
-                               ImVec2(x, top), ImVec2(x + logoW, top + logoH));
+            const bool apple = std::strcmp(line.text, "apple2") == 0;
+            const bool have = apple ? hasApple : hasLogo;
+            const float pw = apple ? appleW : logoW, ph = apple ? appleH : logoH;
+            if (have && y + h > origin.y && y < origin.y + area.y) {
+                const float x = std::floor(origin.x + (area.x - pw) * 0.5f);
+                const float top = std::floor(y + (h - ph) * 0.5f);
+                draw->AddImage(static_cast<ImTextureID>(static_cast<intptr_t>(
+                                   apple ? appleLogoTex_ : ftLogoTex_)),
+                               ImVec2(x, top), ImVec2(x + pw, top + ph));
             }
             y += h;
             continue;

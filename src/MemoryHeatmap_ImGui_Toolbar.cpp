@@ -14,7 +14,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Memory Heatmap, the toolbar: ONE row — the mode as a segmented control,
+// Memory Heatmap, the toolbar: one row when the window is wide, as many as
+// it needs when not (heatview::wrapToolbar: its groups move whole to the
+// next row, the Go to field shrinks first) — the mode as a segmented control,
 // the four kinds as coloured chips (they are the legend), the fade, Clear /
 // Freeze / PNG, a View popup holding every other choice, Go to with Back /
 // Forward and Fit. Also the keys, and the jumps (Go to, the hottest list,
@@ -33,6 +35,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 namespace pom2 {
 
@@ -85,26 +88,90 @@ void chip(const char* label, heatview::Rgb c, bool& on, const char* tip)
 
 void MemoryHeatmap_ImGui::drawToolbar(EmulationController& ctrl)
 {
-    ImGui::AlignTextToFramePadding();
-    const int mode = segmented("Recent", "Cumulative", opt_.style.cumulative ? 1 : 0,
-                               "Each access fades with its age (AppleWin FT's map).",
-                               "How often each byte was reached since Clear (log scale): a footprint.");
-    opt_.style.cumulative = mode == 1;
-
     static const struct { int kind; const char* label; const char* tip; } kKinds[] = {
         {HeatData::Write, "Write", "Writes by the 6502."},
         {HeatData::Read, "Read", "Data reads by the 6502 (an instruction's own bytes are execution)."},
         {HeatData::Exec, "Exec", "Instruction bytes the 6502 executed."},
         {HeatData::Dma, "DMA", "Accesses made by a card's processor holding the bus (SoftCard Z80)."},
     };
-    ImGui::SameLine(0.0f, 14.0f);
+    const bool frozen = frozen_ != nullptr;
+    const char* freezeLabel = frozen ? ICON_FA_SNOWFLAKE " Frozen" : ICON_FA_SNOWFLAKE;
+    const char* viewLabel = ICON_FA_SLIDERS " View";
+
+    // The items' widths, then their rows (heatview::wrapToolbar): one row
+    // when the window is wide, groups whole on the next row when it is not.
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float fs = ImGui::GetFontSize(), fh = ImGui::GetFrameHeight();
+    auto button = [&](const char* label) { return ImGui::CalcTextSize(label, nullptr, true).x + st.FramePadding.x * 2.0f; };
+    auto chipW = [&](const char* label) { return ImGui::CalcTextSize(label).x + fh * 1.25f; };
+    std::vector<heatview::ToolItem> items;
+    items.push_back({button("Recent") + 1.0f + button("Cumulative"), 0.0f, 0, 0.0f, false});   // 0
+    for (int i = 0; i < 4; ++i) items.push_back({chipW(kKinds[i].label), i ? 4.0f : 14.0f, 1, 0.0f, false});  // 1-4
+    // What is shown: MAIN AUX ROM | I/O ZP Stack, a group of its own.
+    static const struct { const char* label; const char* tip; } kShow[] = {
+        {"MAIN", "MAIN: the main 64K and its language card."},
+        {"AUX", "AUX: the //e's aux 64K (or the RamWorks bank chosen in View)."},
+        {"ROM", "ROM & I/O: $C000-$FFFF as the CPU reads it."},
+        {"I/O", "The I/O page $C000-$C0FF, magnified: the soft switches and the cards' registers."},
+        {"ZP", "The zero page $0000-$00FF, magnified, in the bank the CPU uses now."},
+        {"Stack", "The stack $0100-$01FF, magnified, with SP."},
+    };
+    for (int i = 0; i < kShowItems; ++i)
+        items.push_back({chipW(kShow[i].label), i == 0 ? 12.0f : i == ShowIo ? 10.0f : 4.0f, 6, 0.0f, false});   // 5-10
+    items.push_back({fs * 10.0f, 12.0f, 2, 0.0f, false});                                           // 11 fade
+    items.push_back({button(ICON_FA_ERASER), 12.0f, 3, 0.0f, false});                              // 6
+    items.push_back({button(freezeLabel), 4.0f, 3, 0.0f, false});                                  // 7
+    items.push_back({button(ICON_FA_CAMERA), 4.0f, 3, 0.0f, false});                               // 8
+    items.push_back({button(viewLabel), 4.0f, 3, 0.0f, false});                                    // 9
+    items.push_back({fs * 14.6f, 12.0f, 4, fs * 8.5f, true});                                       // 10 Go to
+    items.push_back({button(ICON_FA_ARROW_LEFT), 4.0f, 4, 0.0f, true});                            // 11
+    items.push_back({button(ICON_FA_ARROW_RIGHT), 4.0f, 4, 0.0f, true});                           // 12
+    items.push_back({button(ICON_FA_EXPAND), 4.0f, 5, 0.0f, true});                                // 13 Fit
+    int rows = 1;
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const std::vector<heatview::ToolPlace> at = heatview::wrapToolbar(items, ImGui::GetContentRegionAvail().x, rows);
+    const float rowH = ImGui::GetFrameHeightWithSpacing();
+    toolRects_.assign(items.size(), {});
+    std::size_t item = 0;
+    ImVec2 start;
+    auto next = [&]() {   // to item's place
+        start = ImVec2(origin.x + at[item].x, origin.y + static_cast<float>(at[item].row) * rowH);
+        ImGui::SetCursorScreenPos(start);
+    };
+    auto done = [&]() {   // its rectangle, for the probe
+        toolRects_[item] = {start.x, start.y, ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y};
+        ++item;
+    };
+
+    next();
+    const int mode = segmented("Recent", "Cumulative", opt_.style.cumulative ? 1 : 0,
+                               "Each access fades with its age (AppleWin FT's map).",
+                               "How often each byte was reached since Clear (log scale): a footprint.");
+    opt_.style.cumulative = mode == 1;
+    done();
+
     for (const auto& k : kKinds) {
+        next();
         chip(k.label, heatview::kindColour(k.kind), opt_.style.show[static_cast<std::size_t>(k.kind)], k.tip);
-        ImGui::SameLine(0.0f, 4.0f);
+        done();
     }
 
-    ImGui::SameLine(0.0f, 12.0f);
-    ImGui::SetNextItemWidth(130.0f);
+    // The six choices (lit = shown; the last one shown stays): banks in a
+    // cool grey, pages in teal.
+    for (int i = 0; i < kShowItems; ++i) {
+        next();
+        bool on = shown(i);
+        const bool na = i == ShowAux && !machine_.iie;   // no aux 64K on a ][ / ][+
+        ImGui::BeginDisabled(na);
+        chip(kShow[i].label, i < ShowIo ? heatview::Rgb{150, 162, 196} : heatview::Rgb{96, 206, 190}, on,
+             na ? "AUX: a //e's aux 64K (not on this machine)." : kShow[i].tip);
+        ImGui::EndDisabled();
+        if (on != shown(i)) toggleShow(i);
+        done();
+    }
+
+    next();
+    ImGui::SetNextItemWidth(at[item].width);
     ImGui::BeginDisabled(opt_.style.cumulative);
     ImGui::SliderInt("##fade", &opt_.style.fadeFrames, 1, 1500, "fade %d fr", ImGuiSliderFlags_Logarithmic);
     ImGui::EndDisabled();
@@ -112,36 +179,36 @@ void MemoryHeatmap_ImGui::drawToolbar(EmulationController& ctrl)
         ImGui::SetTooltip("An access fades to nothing in %d frames, %.2f s of emulated time.",
                           opt_.style.fadeFrames,
                           static_cast<double>(opt_.style.fadeFrames) * machine_.frameCycles / machine_.clockHz);
+    done();
 
-    ImGui::SameLine(0.0f, 12.0f);
+    next();
     if (ImGui::Button(ICON_FA_ERASER)) { wantClear_ = true; frozen_.reset(); }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Clear: forget every access recorded (C).");
-    ImGui::SameLine(0.0f, 4.0f);
-    const bool frozen = frozen_ != nullptr;
+    done();
+    next();
     if (frozen) ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(40, 110, 170, 255));
-    if (ImGui::Button(frozen ? ICON_FA_SNOWFLAKE " Frozen" : ICON_FA_SNOWFLAKE)) toggleFreeze(ctrl);
+    if (ImGui::Button(freezeLabel)) toggleFreeze(ctrl);
     if (frozen) ImGui::PopStyleColor();
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Freeze: keep this picture while the machine runs on; the recording goes on (F).");
-    ImGui::SameLine(0.0f, 4.0f);
+    done();
+    next();
     if (ImGui::Button(ICON_FA_CAMERA)) exportPng();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Save the map and its rails as a PNG (screenshots folder).");
-    ImGui::SameLine(0.0f, 4.0f);
-    if (ImGui::Button(ICON_FA_SLIDERS " View")) ImGui::OpenPopup("##heatview");
+    done();
+    next();
+    if (ImGui::Button(viewLabel)) ImGui::OpenPopup("##heatview");
     viewBtn_[0] = ImGui::GetItemRectMin().x; viewBtn_[1] = ImGui::GetItemRectMin().y;
     viewBtn_[2] = ImGui::GetItemRectMax().x; viewBtn_[3] = ImGui::GetItemRectMax().y;
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Banks shown, regions, labels, rails, orientation, fill,\n"
                           "minimap, loupe, inspector.");
+    done();
     drawViewPopup();
 
-    // Go to, then Back / Forward and Fit, on the right.
-    const float fh = ImGui::GetFrameHeight();
-    const float gotoW = 190.0f, tail = gotoW + 3.0f * (fh + 8.0f) + 4.0f;
-    ImGui::SameLine(0.0f, 12.0f);
-    const float room = ImGui::GetContentRegionAvail().x;
-    if (room > tail) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + room - tail);
-    ImGui::SetNextItemWidth(gotoW);
+    // Go to with Back / Forward, then Fit: at the right edge of their row.
+    next();
+    ImGui::SetNextItemWidth(at[item].width);
     if (focusGoto_) { ImGui::SetKeyboardFocusHere(); focusGoto_ = false; }
     if (ImGui::InputTextWithHint("##goto", ICON_FA_MAGNIFYING_GLASS " $addr, bank:$addr, label",
                                  gotoText_.data(), gotoText_.size(), ImGuiInputTextFlags_EnterReturnsTrue))
@@ -149,33 +216,50 @@ void MemoryHeatmap_ImGui::drawToolbar(EmulationController& ctrl)
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Go to an address (2000, $D000), one in a bank (aux:$2000, lc1:$D000,\n"
                           "aux3:$1000) or a label of the loaded symbols. Ctrl+G.");
-    ImGui::SameLine(0.0f, 4.0f);
+    done();
+    next();
     ImGui::BeginDisabled(historyPos_ <= 0);
     if (ImGui::Button(ICON_FA_ARROW_LEFT)) historyStep(-1);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Back (Alt+Left).");
-    ImGui::SameLine(0.0f, 4.0f);
+    done();
+    next();
     ImGui::BeginDisabled(historyPos_ < 0 || historyPos_ + 1 >= static_cast<int>(history_.size()));
     if (ImGui::Button(ICON_FA_ARROW_RIGHT)) historyStep(1);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Forward (Alt+Right).");
-    ImGui::SameLine(0.0f, 4.0f);
+    done();
+    next();
     if (ImGui::Button(ICON_FA_EXPAND)) fitPending_ = true;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Fit the whole map (Home).");
+    done();
+    // What follows starts under the last row, as after one row of widgets.
+    ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + static_cast<float>(rows) * rowH));
 }
 
 void MemoryHeatmap_ImGui::drawViewPopup()
 {
     if (!ImGui::BeginPopup("##heatview")) return;
-    ImGui::SeparatorText("Banks");
-    // Same order as the columns: MAIN, AUX, then ROM & I/O at the right.
-    ImGui::Checkbox("MAIN", &opt_.showMain);
+    ImGui::SeparatorText("Show");
+    // The toolbar's six chips: the columns in their order (MAIN, AUX, then
+    // ROM & I/O at the right), then the magnified pages. The last one shown
+    // stays (toggleShow).
+    auto box = [&](const char* label, int item) {
+        bool on = shown(item);
+        if (ImGui::Checkbox(label, &on)) toggleShow(item);
+    };
+    box("MAIN", ShowMain);
     if (machine_.iie) {
         ImGui::SameLine();
-        ImGui::Checkbox("AUX", &opt_.showAux);
+        box("AUX", ShowAux);
     }
     ImGui::SameLine();
-    ImGui::Checkbox("ROM & I/O", &opt_.showRom);
+    box("ROM & I/O", ShowRom);
+    box("I/O page", ShowIo);
+    ImGui::SameLine();
+    box("Zero page", ShowZp);
+    ImGui::SameLine();
+    box("Stack", ShowStack);
     if (machine_.iie) {
         if (machine_.auxBanks > 1) {
             ImGui::SetNextItemWidth(200.0f);
@@ -254,6 +338,7 @@ void MemoryHeatmap_ImGui::toggleFreeze(EmulationController& ctrl)
     // every RamWorks bank touched (~357 MiB with 8 MB).
     std::vector<int> planes;
     for (const Column& c : columns_) planes.push_back(c.plane);
+    for (const Column& c : pageCols_) planes.push_back(c.plane);   // the pages' own sources
     auto picture = std::make_unique<HeatData>();
     for (int p : planes) picture->planeForWrite(p);
     {
@@ -267,9 +352,16 @@ void MemoryHeatmap_ImGui::toggleFreeze(EmulationController& ctrl)
 
 void MemoryHeatmap_ImGui::jumpTo(int plane, uint16_t phys, bool record)
 {
-    if (plane == HeatData::kRom) opt_.showRom = true;
-    else if (plane == HeatData::kMain) opt_.showMain = true;
-    else { opt_.showAux = true; opt_.auxChoice = plane - HeatData::kAux0; }
+    // A byte whose column is hidden: its column comes back — unless a page
+    // grid shows it (the zero page alone, say): then it is selected there.
+    float gx = 0, gy = 0;
+    if (!columnOf(plane) && !gridWorldPoint(plane, phys, gx, gy)) {
+        if (plane == HeatData::kRom) opt_.showRom = true;
+        else if (plane == HeatData::kMain) opt_.showMain = true;
+        else { opt_.showAux = true; opt_.auxChoice = plane - HeatData::kAux0; }
+        soloSaved_ = false;   // the choice is the one now
+        soloItem_ = -1;
+    }
     if (record) {
         // Back returns to where the user was, the first time too.
         if (history_.empty() && selected_) history_.push_back({selPlane_, selPhys_});

@@ -206,6 +206,7 @@ int main(int argc, char** argv)
     bool open = true;
     Mouse mouse;
     int frame = 0, failures = 0;
+    int winW = kW, winH = kH;   // the window's size; a shot is cropped to it
     // The machine runs through the controller's own frame loop, as in the
     // app (tickFrame is one worker tick): its debugged loop is what reports
     // each instruction to the heatmap.
@@ -222,7 +223,8 @@ int main(int argc, char** argv)
         pom2::pinchZoomNewFrame();   // as main.cpp: Ctrl+wheel and pinches → the view under them
         // The whole frame (the window sizes itself on first use only).
         ImGui::SetWindowPos("Memory Heatmap", ImVec2(0, 0), ImGuiCond_Always);
-        ImGui::SetWindowSize("Memory Heatmap", ImVec2(kW, kH), ImGuiCond_Always);
+        ImGui::SetWindowSize("Memory Heatmap", ImVec2(static_cast<float>(winW), static_cast<float>(winH)),
+                             ImGuiCond_Always);
         heat.render(ctrl, &open, probeLabel, [](std::string_view t, pom2::DebugAddress& out) {
             if (t == "CLEAR_LOOP") { out = {0x0312, {}}; return true; }
             if (t == "MAIN_LOOP") { out = {0x031C, {}}; return true; }
@@ -240,12 +242,12 @@ int main(int argc, char** argv)
         if (!shot) return;
         std::vector<uint8_t> px(static_cast<std::size_t>(kW) * kH * 4);
         glReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-        std::vector<uint8_t> flipped(px.size());
-        for (int y = 0; y < kH; ++y)
-            std::copy_n(&px[static_cast<std::size_t>(kH - 1 - y) * kW * 4], kW * 4,
-                        &flipped[static_cast<std::size_t>(y) * kW * 4]);
+        std::vector<uint8_t> flipped(static_cast<std::size_t>(winW) * winH * 4);
+        for (int y = 0; y < winH; ++y)
+            std::copy_n(&px[static_cast<std::size_t>(kH - 1 - y) * kW * 4], winW * 4,
+                        &flipped[static_cast<std::size_t>(y) * winW * 4]);
         const std::string path = out + "/" + shot + ".png";
-        stbi_write_png(path.c_str(), kW, kH, 4, flipped.data(), kW * 4);
+        stbi_write_png(path.c_str(), winW, winH, 4, flipped.data(), winW * 4);
         std::printf("  wrote %s\n", path.c_str());
     };
     auto expect = [&](bool ok, const char* what) {
@@ -271,6 +273,82 @@ int main(int argc, char** argv)
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 30;
         std::printf("  a frame of the window at the fit: %.2f ms (UI thread, GL included; "
                     "refresh + paint %.2f ms)\n", ms, heat.lastPaintMs());
+    }
+
+    // At 1500 wide the toolbar is one row, as it always was.
+    {
+        float r0 = 0, r1 = 0, r2 = 0, r3 = 0, l0 = 0, l1 = 0, l2 = 0, l3 = 0;
+        heat.toolbarRect(0, r0, r1, r2, r3);
+        heat.toolbarRect(heat.toolbarItems() - 1, l0, l1, l2, l3);
+        expect(heat.toolbarItems() == 20 && std::fabs(l1 - r1) < 1.0f, "1500 wide: the toolbar is one row");
+    }
+
+    // The grids at the two window sizes the owner uses besides this one:
+    // docked in the side column (490 x 800) and a quarter of the screen
+    // (700 x 400), the inspector closed as it is by default. Stacked, each
+    // grid flush with the ROM & I/O column, never past its right edge or
+    // the box's bottom.
+    {
+        // And the toolbar wraps: at 490 and 380 wide every control inside the
+        // window, the map's top under the toolbar's last row. (At 380 the
+        // ROM column is too narrow for a readable grid cell: no count there.)
+        struct Size { int w, h; int grids; const char* shot; };
+        const Size sizes[] = {{490, 800, 3, "1_overview_490x800"}, {700, 400, 1, "1_overview_700x400"},
+                              {380, 700, -1, "1_overview_380x700"}};
+        for (const Size& z : sizes) {
+            winW = z.w; winH = z.h;
+            heat.setOptionsText(heat.optionsText() + " inspector=0");   // and a fit
+            for (int i = 0; i < 4; ++i) { step(1); draw(nullptr); }
+            draw(z.shot);
+            char what[96];
+            std::snprintf(what, sizeof what, "%d x %d: %d grid(s) shown", z.w, z.h, z.grids);
+            std::printf("  %d x %d: %zu grid(s)\n", z.w, z.h, heat.gridCount());
+            if (z.grids >= 0) expect(heat.gridCount() == static_cast<std::size_t>(z.grids), what);
+            float toolBottom = 0.0f;
+            bool onScreen = heat.toolbarItems() == 20;
+            for (std::size_t i = 0; i < heat.toolbarItems(); ++i) {
+                float t0 = 0, t1 = 0, t2 = 0, t3 = 0;
+                heat.toolbarRect(i, t0, t1, t2, t3);
+                if (t0 < 0.0f || t1 < 0.0f || t2 > static_cast<float>(z.w) || t3 > static_cast<float>(z.h)) {
+                    std::printf("  toolbar control %zu at [%.0f,%.0f]-[%.0f,%.0f] leaves the %d x %d window\n", i, t0,
+                                t1, t2, t3, z.w, z.h);
+                    onScreen = false;
+                }
+                toolBottom = std::max(toolBottom, t3);
+            }
+            std::snprintf(what, sizeof what, "%d x %d: every toolbar control inside the window", z.w, z.h);
+            expect(onScreen, what);
+            std::printf("  %d x %d: toolbar bottom %.0f, map top %.0f\n", z.w, z.h, toolBottom, heat.canvasTop());
+            std::snprintf(what, sizeof what, "%d x %d: the map starts under the toolbar's last row", z.w, z.h);
+            expect(heat.canvasTop() >= toolBottom, what);
+            if (z.w == 380) {   // the View button on a lower row: its popup opens whole, on screen
+                float vx = 0, vy = 0;
+                heat.viewButtonCentre(vx, vy);
+                mouse.x = vx; mouse.y = vy; draw(nullptr);
+                mouse.left = true;  draw(nullptr);
+                mouse.left = false; draw(nullptr);
+                draw(nullptr);
+                float p0 = 0, p1 = 0, p2 = 0, p3 = 0;
+                expect(heat.viewPopupRect(p0, p1, p2, p3) && p0 >= 0 && p1 >= 0 && p2 <= kW && p3 <= kH,
+                       "380 x 700: the View popup opens whole, on screen");
+                draw("1_overview_380x700_view");
+                mouse.x = 5; mouse.y = static_cast<float>(z.h) - 5; draw(nullptr);   // close it: a click beside it
+                mouse.left = true;  draw(nullptr);
+                mouse.left = false; draw(nullptr);
+            }
+            float b0 = 0, b1 = 0, b2 = 0, b3 = 0;
+            bool inside = heat.gridBoxRect(b0, b1, b2, b3);
+            for (std::size_t i = 0; i < heat.gridCount(); ++i) {
+                float g0 = 0, g1 = 0, g2 = 0, g3 = 0;
+                inside = inside && heat.gridScreenRect(i, g0, g1, g2, g3) && g0 >= b0 - 0.5f && g2 <= b2 + 0.5f &&
+                         g2 >= b2 - 0.5f && g1 >= b1 - 0.5f && g3 <= b3 + 0.5f;
+            }
+            std::snprintf(what, sizeof what, "%d x %d: every grid flush with the column, inside its box", z.w, z.h);
+            expect(inside, what);
+        }
+        winW = kW; winH = kH;
+        heat.setOptionsText(heat.optionsText() + " inspector=1");
+        for (int i = 0; i < 4; ++i) { step(1); draw(nullptr); }
     }
 
     // The overview fills the ROM column's empty box with the I/O page, the
@@ -358,6 +436,82 @@ int main(int argc, char** argv)
         ImGui::GetIO().AddKeyEvent(ImGuiKey_Home, true);  draw(nullptr);
         ImGui::GetIO().AddKeyEvent(ImGuiKey_Home, false); draw(nullptr);
         expect(heat.gridCount() == 3, "Home: the three grids at the fit again");
+    }
+
+    // What is shown, chosen: (a) the zero page alone fills the canvas, its
+    // cells large enough for their values, at 1500 x 860 and 490 x 800;
+    // (b) a click on the Stack caption shows it alone, a second brings back
+    // the six; (c) ROM & I/O hidden, the I/O page and the zero page get a
+    // column of their own at the right.
+    {
+        using MH = pom2::MemoryHeatmap_ImGui;
+        const std::string all = " main=1 aux=1 rom=1 io=1 zp=1 stack=1";
+        auto settle = [&]() { for (int i = 0; i < 4; ++i) { step(1); draw(nullptr); } };
+        struct Size { int w, h; const char* shot; const char* opts; };
+        const Size sizes[] = {{kW, kH, "2_only_zero_page", " inspector=1"},
+                              {490, 800, "2_only_zero_page_490x800", " inspector=0"}};
+        for (const Size& z : sizes) {
+            winW = z.w; winH = z.h;
+            heat.setOptionsText(heat.optionsText() + z.opts + " main=0 aux=0 rom=0 io=0 zp=1 stack=0");
+            settle();
+            char what[96];
+            std::snprintf(what, sizeof what, "%d x %d, the zero page alone: one grid", z.w, z.h);
+            expect(heat.gridCount() == 1 && heat.shown(MH::ShowZp) && !heat.shown(MH::ShowMain), what);
+            float g0 = 0, g1 = 0, g2 = 0, g3 = 0, cw = 0, ch = 0;
+            heat.gridScreenRect(0, g0, g1, g2, g3);
+            heat.gridCellSize(0, cw, ch);
+            std::printf("  %d x %d: zero page grid [%.0f,%.0f]-[%.0f,%.0f], cells %.0f x %.0f, map top %.0f\n", z.w, z.h,
+                        g0, g1, g2, g3, cw, ch, heat.canvasTop());
+            std::snprintf(what, sizeof what, "%d x %d: inside the canvas, most of its height, values fit", z.w, z.h);
+            expect(g0 >= 0 && g2 <= z.w && g1 >= heat.canvasTop() && g3 <= z.h &&
+                       g3 - g1 > 0.6f * (static_cast<float>(z.h) - heat.canvasTop()) && ch >= 14.0f && cw >= 19.0f,
+                   what);
+            float zx = 0, zy = 0;
+            heat.gridPointOf(pom2::HeatData::kMain, 0x0010, zx, zy);
+            mouse.x = zx; mouse.y = zy; draw(nullptr); draw(nullptr);
+            int hp = -1;
+            uint16_t hphys = 0;
+            std::snprintf(what, sizeof what, "%d x %d: the cell under the pointer is $0010", z.w, z.h);
+            expect(heat.hoveredByte(hp, hphys) && hp == pom2::HeatData::kMain && hphys == 0x0010, what);
+            draw(z.shot);
+            mouse.x = 5; mouse.y = static_cast<float>(z.h) - 5;
+        }
+        winW = kW; winH = kH;
+        heat.setOptionsText(heat.optionsText() + " inspector=1" + all);
+        settle();
+
+        // (b) Solo on the Stack caption, then back.
+        float t0 = 0, t1 = 0, t2 = 0, t3 = 0;
+        expect(heat.titleRect(MH::ShowStack, t0, t1, t2, t3), "the Stack caption is a click target");
+        mouse.x = (t0 + t2) * 0.5f; mouse.y = (t1 + t3) * 0.5f; draw(nullptr);
+        mouse.left = true;  draw(nullptr);
+        mouse.left = false; draw(nullptr);
+        settle();
+        bool alone = heat.shown(MH::ShowStack);
+        for (int i = 0; i < MH::kShowItems; ++i) alone = alone && (i == MH::ShowStack || !heat.shown(i));
+        expect(alone && heat.gridCount() == 1, "a click on the Stack caption shows the stack alone");
+        expect(heat.optionsText().find("main=1") != std::string::npos, "a solo saves what it will restore");
+        draw("2_solo_stack");
+        expect(heat.titleRect(MH::ShowStack, t0, t1, t2, t3), "the Stack caption, alone");
+        mouse.x = (t0 + t2) * 0.5f; mouse.y = (t1 + t3) * 0.5f; draw(nullptr);
+        mouse.left = true;  draw(nullptr);
+        mouse.left = false; draw(nullptr);
+        settle();
+        bool six = true;
+        for (int i = 0; i < MH::kShowItems; ++i) six = six && heat.shown(i);
+        expect(six && heat.gridCount() == 3, "the same click again brings the six back");
+
+        // (c) ROM & I/O hidden, I/O + zero page: a pages column at the right.
+        heat.setOptionsText(heat.optionsText() + " rom=0 io=1 zp=1 stack=0");
+        settle();
+        float a0 = 0, a1 = 0, a2 = 0, a3 = 0, p0 = 0, p1 = 0, p2 = 0, p3 = 0;
+        const bool aux = heat.titleRect(MH::ShowAux, a0, a1, a2, a3);
+        heat.gridScreenRect(0, p0, p1, p2, p3);
+        expect(heat.gridCount() == 2 && aux && p0 > a2, "ROM hidden: the I/O page and the zero page in a column of their own");
+        draw("2_pages_column");
+        heat.setOptionsText(heat.optionsText() + all);
+        settle();
+        mouse.x = 5; mouse.y = kH - 5; draw(nullptr);
     }
 
     // Hover $2A13 in MAIN: crosshair, loupe.

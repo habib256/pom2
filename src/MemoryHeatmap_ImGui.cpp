@@ -115,18 +115,10 @@ bool MemoryHeatmap_ImGui::takeRequest(Request& out)
 
 std::vector<int> MemoryHeatmap_ImGui::wantedPlanes() const
 {
-    std::vector<int> planes;
-    const bool aux = opt_.showAux && machine_.iie;
-    if (opt_.showMain || (!opt_.showRom && !aux)) planes.push_back(HeatData::kMain);
-    if (aux) {
-        const int slot = opt_.auxChoice < 0 ? machine_.cpuAuxSlot
-                                        : std::min(opt_.auxChoice, machine_.auxBanks - 1);
-        planes.push_back(HeatData::auxPlane(slot));
-    }
-    // ROM & I/O last, at the far right (owner, 2026-11-28): the RAM banks
-    // are what one reads first, side by side as in AppleWin FT.
-    if (opt_.showRom) planes.push_back(HeatData::kRom);
-    return planes;
+    // MAIN, AUX (the CPU's RamWorks bank or the one chosen), ROM & I/O, as
+    // the six choices say (heatview::shownPlanes, pinned).
+    const int slot = opt_.auxChoice < 0 ? machine_.cpuAuxSlot : std::min(opt_.auxChoice, machine_.auxBanks - 1);
+    return heatview::shownPlanes(opt_, machine_.iie, HeatData::auxPlane(slot));
 }
 
 // ── One frame's picture, copied under the lock ─────────────────────────────
@@ -180,34 +172,41 @@ void MemoryHeatmap_ImGui::refresh(EmulationController& ctrl)
         columns_.resize(planes.size());
         const HeatData& source = frozen ? static_cast<const HeatData&>(*frozen_)
                                         : static_cast<const HeatData&>(*heat_);
-        for (std::size_t i = 0; i < planes.size(); ++i) {
-            Column& c = columns_[i];
-            const bool moved = c.plane != planes[i] || c.values.empty();
-            c.plane = planes[i];
+        // One plane's copy: its record, and its bytes up to `valuesEnd` (a
+        // page source needs only the zero page and the stack).
+        auto copyColumn = [&](Column& c, int plane, uint32_t valuesEnd) {
+            const bool moved = c.plane != plane || c.values.empty();
+            c.plane = plane;
             // Frozen, the picture stays — unless the column now shows another
             // plane or the mode asks for the other half of the record.
-            if (frozen && !moved && c.copy.counts == opt_.style.cumulative) continue;
+            if (frozen && !moved && c.copy.counts == opt_.style.cumulative) return;
             const uint32_t lo = static_cast<uint32_t>(heatview::firstRow(c.plane)) << 8;
             source.copyPlane(c.plane, opt_.style.cumulative, lo, 0xFFFF, c.copy);
-            if (frozen && !moved) continue;    // the values and rails stay frozen
+            if (frozen && !moved) return;    // the values and rails stay frozen
             c.values.resize(0x10000);
             if (c.plane == HeatData::kMain) {
-                for (uint32_t p = 0; p < 0x10000; ++p)
+                for (uint32_t p = 0; p < valuesEnd; ++p)
                     c.values[p] = mem.lcPhysicalPeek(static_cast<uint16_t>(p));
             } else if (c.plane == HeatData::kRom) {
                 // No read of the I/O page: a soft switch would answer it.
                 std::fill(c.values.begin(), c.values.begin() + 0xC100, uint8_t{0});
-                for (uint32_t a = 0xC100; a < 0xD000; ++a)
+                for (uint32_t a = 0xC100; a < std::min<uint32_t>(0xD000, valuesEnd); ++a)
                     c.values[a] = mem.peekCpuView(static_cast<uint16_t>(a));
-                for (uint32_t a = 0xD000; a < 0x10000; ++a)
+                for (uint32_t a = 0xD000; a < valuesEnd; ++a)
                     c.values[a] = mem.romPeek(static_cast<uint16_t>(a));
             } else {
                 const auto slot = static_cast<uint8_t>(c.plane - HeatData::kAux0);
-                for (uint32_t p = 0; p < 0x10000; ++p)
+                for (uint32_t p = 0; p < valuesEnd; ++p)
                     c.values[p] = mem.auxPhysicalPeek(slot, static_cast<uint16_t>(p));
             }
             c.rails = {};
-        }
+        };
+        for (std::size_t i = 0; i < planes.size(); ++i) copyColumn(columns_[i], planes[i], 0x10000);
+        // The planes the shown pages need that no column shows (pagePlanes
+        // reads columns_ and machine_, both set above).
+        const std::vector<int> sources = pagePlanes();
+        pageCols_.resize(sources.size());
+        for (std::size_t i = 0; i < sources.size(); ++i) copyColumn(pageCols_[i], sources[i], 0x200);
         // The rails (AppleWin FT's bars): where each CPU page reads and
         // writes NOW, filed under the physical row it reaches; and the
         // pages the video shows. [D] FT @ 52ddd021 samples one address per
@@ -248,10 +247,16 @@ void MemoryHeatmap_ImGui::refresh(EmulationController& ctrl)
         for (int& p : planes) if (HeatData::isAux(p)) p = HeatData::auxPlane(0);
         return planes;
     };
-    if (shape(after) != shape(before) || layout_.bottomUp != opt_.bottomUp) fitPending_ = true;
-    layout_ = heatview::makeLayout(after, opt_.bottomUp);
-    // A selection in a plane no longer drawn goes.
-    if (selected_ && !columnOf(selPlane_)) selected_ = ranged_ = false;
+    // The pages' place in it: a change of where they go, which, or — alone
+    // over the canvas — of the view's shape refits as well.
+    const heatview::Layout old = layout_;
+    layout_ = heatview::makeLayout(after, opt_.bottomUp, heatview::shownPages(opt_), lastW_, lastH_);
+    if (shape(after) != shape(before) || old.bottomUp != opt_.bottomUp || old.pages != layout_.pages ||
+        old.pagesIn != layout_.pagesIn ||
+        (layout_.pagesIn == heatview::Layout::Pages::Canvas && std::fabs(old.width - layout_.width) > 0.5f))
+        fitPending_ = true;
+    // A selection no longer drawn — in no column and no page grid — goes.
+    if (selected_ && !columnOf(selPlane_) && !isShown(selPlane_, selPhys_)) selected_ = ranged_ = false;
 }
 
 // ── The window ─────────────────────────────────────────────────────────────
@@ -326,6 +331,7 @@ bool MemoryHeatmap_ImGui::cellRect(int plane, uint16_t phys, float ox, float oy,
 void MemoryHeatmap_ImGui::drawCanvas(EmulationController& ctrl, const LabelFn& labelOf)
 {
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    canvasTop_ = p0.y;
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const float statusH = ImGui::GetTextLineHeightWithSpacing() * 2.0f + 6.0f;
     const float stripH = monitorStripHeight();
@@ -354,6 +360,17 @@ void MemoryHeatmap_ImGui::drawCanvas(EmulationController& ctrl, const LabelFn& l
         }
         flashLoc_ = pendingLoc_;
         flashUntil_ = ImGui::GetTime() + 1.2;
+    } else if (pendingJump_) {
+        // Its column hidden, its page grid shown: selected there, the view
+        // brought to it at the zoom it has.
+        float cx = 0, cy = 0;
+        if (gridWorldPoint(pendingLoc_.plane, pendingLoc_.phys, cx, cy)) {
+            pendingJump_ = false;
+            select(pendingLoc_.plane, pendingLoc_.phys, false);
+            heatview::centreOn(xf_, layout_, w, h, cx, cy, xf_.scale);
+            flashLoc_ = pendingLoc_;
+            flashUntil_ = ImGui::GetTime() + 1.2;
+        }
     }
 
     ImGui::InvisibleButton("##heatcanvas", ImVec2(std::max(1.0f, avail.x),
@@ -413,7 +430,16 @@ void MemoryHeatmap_ImGui::drawCanvas(EmulationController& ctrl, const LabelFn& l
             else heatview::zoomAt(xf_, layout_, w, h, pg.focal.x - ox, pg.focal.y - oy, pg.factor());
         }
     }
-    if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !miniDragging_ && !inMini) {
+    // A column's title or a grid's caption (last frame's): a click shows it
+    // alone, the same click again what was shown before.
+    const int title = itemHovered && !inMini ? titleAt(m.x, m.y) : -1;
+    if (title >= 0) {
+        static const char* const kNames[] = {"MAIN", "AUX", "ROM & I/O", "the I/O page", "the zero page", "the stack"};
+        if (soloSaved_ && soloItem_ == title) ImGui::SetTooltip("Click: back to what was shown before.");
+        else ImGui::SetTooltip("Click: show %s alone; click again: back to what was shown before.", kNames[title]);
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) solo(title);
+    }
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !miniDragging_ && !inMini && title < 0) {
         pressed_ = true;
         panning_ = rangeDragging_ = false;
         if (io.KeyShift && hovered_) {
@@ -469,6 +495,7 @@ void MemoryHeatmap_ImGui::drawCanvas(EmulationController& ctrl, const LabelFn& l
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(ImVec2(ox - 1, oy - 1), ImVec2(ox + w + 1, oy + h + 1), kCanvas, 4.0f);
     dl->PushClipRect(ImVec2(ox, oy), ImVec2(ox + w, oy + h), true);
+    titleHits_.clear();   // drawGrids and drawAxes record this frame's
     drawColumns(dl, ox, oy, w, h);
     drawGrid(dl, ox, oy, w, h);
     drawRegions(dl, ox, oy, w, h);
@@ -885,6 +912,9 @@ void MemoryHeatmap_ImGui::drawAxes(ImDrawList* dl, float gx, float gy, float ox,
                 // Centred on what is visible of the column: it follows a pan.
                 const float tx = std::clamp((v0 + v1 - total) * 0.5f, v0, v1 - total);
                 dl->AddText(ImVec2(tx, gy + 1), IM_COL32(232, 234, 242, 255), title.c_str());
+                // The title text is its click target (solo): not the column.
+                const int item = plane == HeatData::kMain ? ShowMain : plane == HeatData::kRom ? ShowRom : ShowAux;
+                titleHits_.push_back({item, tx, gy, tx + ts.x, gy + 1 + ts.y});
                 if (withSub)
                     dl->AddText(nullptr, subFs, ImVec2(tx + ts.x + 10.0f, gy + 1 + fs * 0.12f), kMuted, sub);
                 if (cpuBank)
@@ -908,7 +938,9 @@ void MemoryHeatmap_ImGui::drawAxes(ImDrawList* dl, float gx, float gy, float ox,
         }
     }
     dl->PopClipRect();
-    // Page labels on the left: as dense as the zoom allows.
+    // Page labels on the left: as dense as the zoom allows (none when only
+    // pages are shown: there are no rows).
+    if (layout_.columns.empty()) return;
     dl->PushClipRect(ImVec2(gx, oy - fs * 0.5f), ImVec2(ox, oy + h + fs * 0.5f), true);
     int step = 1;
     while (step < 64 && step * sY < fs + 3.0f) step *= 2;

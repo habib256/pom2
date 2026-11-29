@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,15 @@ namespace {
 ImVec4 colourV(heatview::Rgb c, float alpha = 1.0f)
 {
     return ImVec4(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, alpha);
+}
+
+/// The first of `texts` (longest first) that fits `room` pixels: a line
+/// shortens by whole phrases, never by a cut word. "" when none does.
+std::string firstFitting(std::initializer_list<std::string> texts, float room)
+{
+    for (const std::string& t : texts)
+        if (ImGui::CalcTextSize(t.c_str()).x <= room) return t;
+    return {};
 }
 
 std::string grouped(uint64_t v)
@@ -82,9 +92,17 @@ void MemoryHeatmap_ImGui::drawStatusLine(EmulationController& ctrl, float x, flo
         ImGui::SetCursorScreenPos(ImVec2(x + 2.0f, y + ImGui::GetTextLineHeightWithSpacing()));
         if (!status_.empty() && ImGui::GetTime() < statusUntil_)
             ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.35f, 1.0f), "%s", status_.c_str());
-        else
-            ImGui::TextColored(dim, "wheel zoom \xc2\xb7 drag pan \xc2\xb7 click select \xc2\xb7 shift-drag a range "
-                                    "\xc2\xb7 right-click break / watch \xc2\xb7 Ctrl+G go to \xc2\xb7 Home fit");
+        else {
+            // The hint, shortened by phrases to the width (a side column).
+            const std::string hint = firstFitting(
+                {"wheel zoom \xc2\xb7 drag pan \xc2\xb7 click select \xc2\xb7 shift-drag a range "
+                 "\xc2\xb7 right-click break / watch \xc2\xb7 Ctrl+G go to \xc2\xb7 Home fit",
+                 "wheel zoom \xc2\xb7 drag pan \xc2\xb7 click select \xc2\xb7 right-click menu \xc2\xb7 Ctrl+G go to",
+                 "wheel zoom \xc2\xb7 drag pan \xc2\xb7 click select \xc2\xb7 right-click menu",
+                 "wheel zoom \xc2\xb7 drag pan \xc2\xb7 click select", "wheel zoom \xc2\xb7 drag pan"},
+                w - 4.0f);
+            ImGui::TextColored(dim, "%s", hint.c_str());
+        }
         ImGui::PopClipRect();
         return;
     }
@@ -275,7 +293,7 @@ void MemoryHeatmap_ImGui::drawMonitorStrip(ImDrawList* dl, float x, float y, flo
     const CycleMonitor& m = machine_.monitor;
     const float lh = ImGui::GetTextLineHeightWithSpacing();
     const float labelW = ImGui::CalcTextSize("section").x + 10.0f;
-    const float barW = std::min(320.0f, std::max(120.0f, w * 0.35f));
+    const float barW = std::min(320.0f, std::max(std::min(120.0f, w * 0.3f), w * 0.35f));
     const float barH = std::min(12.0f, lh - 5.0f);
     const int frame = machine_.frameCycles;
     auto row = [&](float ry, const char* name, const CycleMonitor::Stats& st, bool open,
@@ -291,15 +309,25 @@ void MemoryHeatmap_ImGui::drawMonitorStrip(ImDrawList* dl, float x, float y, flo
             dl->AddLine(ImVec2(tx, by), ImVec2(tx, by + barH), IM_COL32(255, 255, 255, 200));
         }
         dl->AddRect(ImVec2(bx - 1, by - 1), ImVec2(bx + barW + 1, by + barH + 1), IM_COL32(255, 255, 255, 120), 2.0f);
-        char t[160];
-        if (!st.count)
-            std::snprintf(t, sizeof t, "%s", open ? "started, not stopped yet" : "no span yet");
-        else
-            std::snprintf(t, sizeof t, "%s cycles  \xc2\xb7  %.1f %% of a frame  \xc2\xb7  %.0f lines%s%s",
-                          grouped(st.last).c_str(), 100.0 * static_cast<double>(st.lastVideo) / frame,
-                          CycleMonitor::lines(st.lastVideo), scaleFrames > 1 ? "  \xc2\xb7  scale " : "",
-                          scaleFrames == 4 ? "4 frames" : scaleFrames == 8 ? "8 frames" : "");
-        dl->AddText(ImVec2(bx + barW + 10.0f, ry), IM_COL32(220, 224, 234, 255), t);
+        // The figures, shortened by whole figures to the room beside the
+        // bar (the last ones go first; then only the bar).
+        const float room = x + w - (bx + barW + 10.0f);
+        std::string t;
+        if (!st.count) {
+            t = firstFitting({open ? "started, not stopped yet" : "no span yet"}, room);
+        } else {
+            char c[48], pc[24], ln[32], sc[32];
+            std::snprintf(c, sizeof c, "%s cycles", grouped(st.last).c_str());
+            std::snprintf(pc, sizeof pc, "%.1f %%", 100.0 * static_cast<double>(st.lastVideo) / frame);
+            std::snprintf(ln, sizeof ln, "%.0f lines", CycleMonitor::lines(st.lastVideo));
+            std::snprintf(sc, sizeof sc, "%s", scaleFrames == 4 ? "scale 4 frames" : scaleFrames == 8 ? "scale 8 frames" : "");
+            const std::string dot = "  \xc2\xb7  ";
+            const std::string full = std::string(c) + dot + pc + " of a frame" + dot + ln;
+            t = firstFitting({*sc ? full + dot + sc : full, full, std::string(c) + dot + pc + dot + ln,
+                              std::string(c) + dot + pc, std::string(c)},
+                             room);
+        }
+        if (!t.empty()) dl->AddText(ImVec2(bx + barW + 10.0f, ry), IM_COL32(220, 224, 234, 255), t.c_str());
     };
     const CycleMonitor::Bar sb = CycleMonitor::sectionBar(m.section().lastVideo, frame);
     row(y, "section", m.section(), m.sectionOpen(), sb, sb.frames);

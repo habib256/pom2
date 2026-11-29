@@ -148,9 +148,12 @@ screen the most room, with the storage panels on the right. **Mini-Apple II**
 places the screen above the keyboard on the left and Drives, Disk Library and
 Slot Configuration on the right. **Basic Dev** puts the Apple II screen on
 the left and the Debugger on the right, with the Watch window under it.
-**French Touch Dev** shows four panes: the Beam Inspector and the Debugger on
-top, two video pages side by side (the Paint Editor as a split monitor) and
-the Memory Heatmap under them. The **Split** box next to the Paint Editor's
+**French Touch Dev** puts the Apple II screen (the Beam Inspector a tab behind
+it) over two video pages side by side (the Paint Editor as a split monitor),
+and beside them the Debugger (the Memory Heatmap a tab behind it) over the
+Watch window. Mini-Apple II also resizes the window to the size it is drawn
+for and is the only layout with the Monitor II frame; the others adapt to the
+window as it is. The **Split** box next to the Paint Editor's
 **Monitor** box shows two pages side by side, each chosen above it (the page
 on screen, the page behind it, or any page): nothing
 is drawn over them.

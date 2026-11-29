@@ -1181,6 +1181,11 @@ MainWindow::~MainWindow()
         glDeleteTextures(1, &t);
         ftLogoTex_ = 0;
     }
+    if (appleLogoTex_) {
+        GLuint t = appleLogoTex_;
+        glDeleteTextures(1, &t);
+        appleLogoTex_ = 0;
+    }
     if (kbImageTex_) {
         GLuint t = kbImageTex_;
         glDeleteTextures(1, &t);
@@ -1297,7 +1302,10 @@ void MainWindow::selectDebugTabs()
     --debugTabsFrames_;
     // What ImGui::FocusWindow does for a docked window, without moving the
     // keyboard focus: ask the window's tab bar to show its tab.
-    for (const char* name : {"Screen Inspector", "Debugger", "Memory Heatmap", "HGR Paint Editor"})
+    // (Two names in one group: the later one wins — the Debugger over the
+    // heatmap, the Apple II Screen over the Beam Inspector.)
+    for (const char* name : {"Memory Heatmap", "Debugger", "HGR Paint Editor", "Watch",
+                             "Screen Inspector", "Apple II Screen"})
         if (ImGuiWindow* w = ImGui::FindWindowByName(name))
             if (w->DockNode && w->DockNode->TabBar)
                 w->DockNode->TabBar->NextSelectedTabId = w->TabId;
@@ -1310,6 +1318,27 @@ void MainWindow::selectDebugTabs()
 void MainWindow::applyDockLayout(DockLayout preset)
 {
     if (dockspaceId_ == 0) return;
+
+    // Mini-Apple II is a composition drawn for ONE window size (the owner's
+    // reference capture, 914 x 780 points: the screen in its frame over the
+    // keyboard, Drives beside them); every other layout adapts to the window
+    // as it is. The window is resized first and the layout built on the NEXT
+    // frame: the split sizes are computed from the dock space's size, and
+    // built in the same frame they kept the old window's (the side column
+    // came out at 58 % instead of 37.5 %).
+    if (preset == DockLayout::Reset && dockLayoutByUser_ && window && !kiosk_ && !miniSizeAsked_) {
+        const int tw = static_cast<int>(914.0f * uiScale_), th = static_cast<int>(780.0f * uiScale_);
+        int w = 0, h = 0;
+        glfwGetWindowSize(window, &w, &h);
+        if (w != tw || h != th) {
+            glfwSetWindowSize(window, tw, th);
+            miniSizeAsked_ = true;                 // once: a screen too small may refuse it
+            pendingDockLayout_ = preset;
+            dockLayoutRequested_ = true;
+            return;
+        }
+    }
+    miniSizeAsked_ = false;
 
     // Rebuild from scratch. RemoveNode undocks everything first, so windows
     // the preset doesn't mention end up floating rather than stuck in a
@@ -1359,16 +1388,19 @@ void MainWindow::applyDockLayout(DockLayout preset)
             focusDefaultDrives_ = true;
             showOnly({P::Drives, P::DiskLibrary, P::SlotConfig, P::Keyboard});
             // Mini-Apple II is the machine on a desk: its monitor has its
-            // frame (Display > Monitor II frame turns it off again).
+            // frame — the ONLY layout that has it (owner, 2026-11-29). Its
+            // window size is set above, before the splits are computed.
             if (byUser) monitorArtworkEnabled = true;
             right      = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right,
-                                                     0.34f, nullptr, &centre);
+                                                     0.375f, nullptr, &centre);
             bottom     = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down,
                                                      0.37f, nullptr, &centre);
             rightLower = right;
             break;
         case DockLayout::Emulation:
-            // No inspectors: one right column, all storage.
+            // No inspectors: one right column, all storage. No monitor
+            // frame: the picture takes the room.
+            if (byUser) monitorArtworkEnabled = false;
             right = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right,
                                                 0.32f, nullptr, &centre);
             rightLower = right;
@@ -1395,25 +1427,26 @@ void MainWindow::applyDockLayout(DockLayout preset)
             // asked for — the Debugger on the right, the Watch window at
             // its foot.
             showOnly({P::Debugger, P::Watch, P::DiskLibrary});
+            if (byUser) monitorArtworkEnabled = false;
             break;
         case DockLayout::FrenchTouch:
-            // The four panes of French Touch's AppleWin ("SHOW4", fenarinarsa
-            // — [D] Fr3nchT0uch/AppleWin @ 52ddd021, help/dbg-extended.html):
-            // the emulator's picture and the debugger on top, a video page
-            // of one's choice and the memory heatmap under them. The picture
-            // is the Beam Inspector's (the displayed frame with the beam). The page
-            // pane is the Paint Editor (its Monitor box does FT's TEXT1 /
-            // HGR2 / HGRX job); the Watch window is a tab behind the heatmap.
+            // After French Touch's AppleWin "SHOW4" ([D] Fr3nchT0uch/AppleWin
+            // @ 52ddd021, help/dbg-extended.html), arranged as the owner drew
+            // it (capture of 2026-11-29): on the left the Apple II Screen —
+            // the Beam Inspector a tab behind it — over the Paint Editor as a
+            // split page Monitor; on the right the Debugger — the Memory
+            // Heatmap a tab behind it — over the Watch window.
             right      = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right,
-                                                     0.50f, nullptr, &centre);
+                                                     0.52f, nullptr, &centre);
             bottom     = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down,
-                                                     0.48f, nullptr, &centre);
+                                                     0.46f, nullptr, &centre);
             rightLower = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down,
-                                                     0.48f, nullptr, &right);
+                                                     0.19f, nullptr, &right);
             showOnly({P::Debugger, P::ScreenInspector, P::HgrPaint, P::MemHeatmap, P::Watch});
-            // The page pane IS a monitor here, read-only, and split in two
-            // (owner, 2026-11-29): the page on screen beside the page behind
-            // it — the user picks others, or unticks Monitor to paint.
+            if (byUser) monitorArtworkEnabled = false;
+            // The page pane IS a monitor here, read-only, and split in two:
+            // the page on screen beside the page behind it — the user picks
+            // others, or unticks Monitor to paint.
             if (byUser && hgrPaintEditor) hgrPaintEditor->setMonitorSplit(true);
             break;
     }
@@ -1492,14 +1525,11 @@ void MainWindow::applyDockLayout(DockLayout preset)
         case DockLayout::FrenchTouch:
             dock("Debugger", right);
             dock("Disk Library", right);
-            // The picture pane is the Beam Inspector (owner, 2026-11-29):
-            // the frame as displayed WITH the beam on it, not the plain
-            // screen — which stays a tab behind it.
-            dock("Screen Inspector", centre);
+            dock("Screen Inspector", centre);          // a tab behind the screen
             dock("HGR Paint Editor", bottom);
-            dock("Memory Heatmap", rightLower);
+            dock("Memory Heatmap", right);              // a tab behind the Debugger
             dock("Watch", rightLower);
-            dock("Memory viewer", rightLower);
+            dock("Memory viewer", right);
             break;
 
     }
@@ -1540,7 +1570,7 @@ void MainWindow::applyDockLayout(DockLayout preset)
     // Not here: the tab bars of the nodes just built only exist a frame or
     // two from now (selectDebugTabs, called each frame while this counts).
     debugTabsFrames_ = (preset == DockLayout::Debug || preset == DockLayout::FrenchTouch) ? 6 : 0;
-    debugTabsInspector_ = preset == DockLayout::FrenchTouch;   // Basic Dev keeps the screen in front
+    debugTabsInspector_ = false;     // both developer layouts keep the Apple II Screen in front
 }
 
 // ─── Interface appearance ────────────────────────────────────────────────

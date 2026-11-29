@@ -22,18 +22,21 @@
 //
 //   * WHERE: laid out once in map units (heatview::layoutMagGridsOnMap,
 //     GL-free, pinned by the `memory_heatmap` test) at the fit transform's
-//     proportions — so at the fit the cells are square and on whole pixels —
+//     proportions — so at the fit each cell is a whole number of pixels —
 //     and again only when the fit changes (a resize, a column shown or
 //     hidden, the UI scale), never on a zoom. Then drawn through the view's
 //     transform like every byte: they zoom (a zoom on them makes the cells
 //     large, with the byte's value in each once it fits, as on the map), pan
 //     and clip with the map, and the minimap draws them in their place.
-//   * WHICH: the I/O page first; the zero page, then the stack, while their
-//     cells stay readable at the fit; a grid whose cells are drawn smaller
-//     than that on screen is skipped.
+//   * WHICH: one arrangement, stacked — I/O, zero page, stack — each as wide
+//     as the column, the tick gutter inside it, the cells ending on its
+//     right edge; the height shared equally, cells never taller than wide;
+//     short of height the top ticks go, then the stack, then the zero page.
+//     A grid whose cells are drawn smaller than ~0.42 em is skipped.
 //   * WHAT: each cell is the map's own colour for that byte (heatview::
 //     compose over the column's cells, so the mode, the fade, the four
-//     kinds' filters and a frozen picture all hold). The zero page and the
+//     kinds' filters and a frozen picture all hold), through liftForGrid —
+//     a visible base for a never-touched byte, a floor under every access. The zero page and the
 //     stack are those of the bank the CPU addresses now (ALTZP, read through
 //     Memory::debugBank under the lock in refresh()); in aux, the bank the
 //     AUX column shows (RamWorks). Their plane must be a drawn column: with
@@ -63,12 +66,22 @@ using heatview::MagGrid;
 
 namespace {
 
-constexpr ImU32 kCaption  = IM_COL32(200, 206, 222, 220);
-constexpr ImU32 kTick     = IM_COL32(128, 134, 150, 255);
+constexpr ImU32 kCaption  = IM_COL32(232, 234, 242, 255);   // the column titles'
+constexpr ImU32 kTick     = IM_COL32(150, 156, 172, 255);
 constexpr ImU32 kTickLit  = IM_COL32(255, 255, 255, 255);
-constexpr ImU32 kCellGap  = IM_COL32(13, 14, 17, 255);    // the map's canvas
+constexpr ImU32 kCellGap  = IM_COL32(13, 14, 17, 255);      // the map's canvas: the hairlines
+constexpr ImU32 kFrame    = IM_COL32(118, 124, 142, 255);
+constexpr ImU32 kHalo     = IM_COL32(0, 0, 0, 210);
 constexpr ImU32 kSpMark   = IM_COL32(120, 220, 255, 255);
 constexpr ImU32 kLabelTag = IM_COL32(120, 190, 255, 235);
+
+/// An outline OUTSIDE a cell, 1.5 px, over a dark halo — visible on a
+/// 10 x 6 px cell and on any colour around it.
+void outlineCell(ImDrawList* dl, float ax, float ay, float bx, float by, ImU32 col)
+{
+    dl->AddRect(ImVec2(ax - 2.0f, ay - 2.0f), ImVec2(bx + 2.0f, by + 2.0f), kHalo, 0.0f, 0, 3.0f);
+    dl->AddRect(ImVec2(ax - 1.25f, ay - 1.25f), ImVec2(bx + 1.25f, by + 1.25f), col, 0.0f, 0, 1.5f);
+}
 
 }  // namespace
 
@@ -77,18 +90,26 @@ constexpr ImU32 kLabelTag = IM_COL32(120, 190, 255, 235);
 void MemoryHeatmap_ImGui::placeGrids(float ox, float oy, float w, float h)
 {
     grids_.clear();
+    gridBox_ = {};
     if (fitPending_) return;
     // In map units, at the fit's proportions: laid out again only when the
-    // fit (or the UI scale, or whether a RAM column is drawn) changes.
+    // fit, the UI scale or the pages' box changes.
     const heatview::Transform fit = heatview::fit(layout_, w, h, opt_.fill);
-    bool ram = false;
-    for (const Column& c : columns_) ram = ram || c.plane != HeatData::kRom;
     const float fs = ImGui::GetFontSize();
-    const std::array<float, 10> key{fit.scale, fit.scaleY, fit.panX, fit.panY, ox, oy, fs, ram ? 3.0f : 1.0f,
-                                    layout_.width, layout_.bottomUp ? 1.0f : 0.0f};
+    const std::array<float, 12> key{fit.scale, fit.scaleY, fit.panX, fit.panY, ox, oy, fs,
+                                    static_cast<float>(layout_.pages),
+                                    static_cast<float>(static_cast<int>(layout_.pagesIn)), layout_.width,
+                                    layout_.pagesX, layout_.bottomUp ? 1.0f : 0.0f};
     if (key != gridKey_) {
         gridKey_ = key;
-        gridsMap_ = heatview::layoutMagGridsOnMap(layout_, fit, ox, oy, fs, ram ? 3 : 1);
+        gridsMap_ = heatview::layoutMagGridsOnMap(layout_, fit, ox, oy, fs);
+    }
+    // The box on screen: the drawing is clipped to it (a belt — the layout
+    // never leaves it).
+    if (layout_.pagesIn != heatview::Layout::Pages::None) {
+        const float inset = 3.0f * xf_.scaleY / std::max(fit.scaleY, 1e-3f);
+        const float x0 = ox + xf_.toScreenX(layout_.pagesX), y0 = oy + xf_.toScreenY(layout_.pagesY);
+        gridBox_ = {x0, y0 + inset, x0 + layout_.pagesW * xf_.scale, y0 + layout_.pagesH * xf_.scaleY - inset};
     }
     // Through this frame's transform; a grid off the view, or drawn smaller
     // than a readable cell, is left out (it is still in the minimap).
@@ -103,13 +124,13 @@ void MemoryHeatmap_ImGui::placeGrids(float ox, float oy, float w, float h)
 
 int MemoryHeatmap_ImGui::gridPlane(const MagGrid& g) const
 {
-    if (g.kind == MagGrid::Io) return columnOf(HeatData::kRom) ? HeatData::kRom : -1;
-    if (!HeatData::isAux(machine_.zpPlane)) return columnOf(HeatData::kMain) ? HeatData::kMain : -1;
+    if (g.kind == MagGrid::Io) return HeatData::kRom;
+    if (!HeatData::isAux(machine_.zpPlane)) return HeatData::kMain;
     // ALTZP on: the aux bank the AUX column shows (the CPU's, unless the
-    // View popup pinned another RamWorks bank there).
+    // View popup pinned another RamWorks bank there); AUX hidden, the CPU's.
     for (const Column& c : columns_)
         if (HeatData::isAux(c.plane)) return c.plane;
-    return -1;
+    return machine_.zpPlane;
 }
 
 bool MemoryHeatmap_ImGui::gridHit(float x, float y, int& plane, uint16_t& phys) const
@@ -169,9 +190,10 @@ void MemoryHeatmap_ImGui::drawGrids(ImDrawList* dl, const LabelFn& labelOf)
     const heatview::MagMetrics mm = heatview::magMetrics(ImGui::GetFontSize());
     ImFont* font = ImGui::GetFont();
     const float pulse = 0.65f + 0.35f * std::sin(static_cast<float>(ImGui::GetTime()) * 5.0f);
+    dl->PushClipRect(ImVec2(gridBox_[0], gridBox_[1]), ImVec2(gridBox_[2], gridBox_[3]), true);
     for (const MagGrid& g : grids_) {
         const int plane = gridPlane(g);
-        const Column* col = plane < 0 ? nullptr : columnOf(plane);
+        const Column* col = plane < 0 ? nullptr : sourceOf(plane);
         if (!col) continue;
         const uint16_t base = g.address(0);
         const uint32_t lo = static_cast<uint32_t>(heatview::firstRow(plane)) << 8;
@@ -179,114 +201,155 @@ void MemoryHeatmap_ImGui::drawGrids(ImDrawList* dl, const LabelFn& labelOf)
         const float sideW = 16.0f * g.cellW, sideH = 16.0f * g.cellH;
         const bool here = hovered_ && hoverPlane_ == plane && hoverPhys_ >= base && hoverPhys_ <= base + 0xFF;
         const int hoverIndex = here ? hoverPhys_ - base : -1;
+        const bool cpuStack = g.kind == MagGrid::Stack && plane == machine_.zpPlane;
 
-        // The caption: which page, and for the zero page and the stack, in
-        // which bank (main / aux, the RamWorks bank).
-        std::string caption = "I/O $C000-$C0FF";
+        // The caption, as the column titles: the page, then for the zero
+        // page and the stack the bank (main / aux / aux bank N), and SP.
+        std::string caption = "I/O  $C000-$C0FF";
         if (g.kind != MagGrid::Io) {
             std::string bank = "main";
             if (HeatData::isAux(plane))
                 bank = machine_.auxBanks > 1 ? "aux bank " + std::to_string(plane - HeatData::kAux0) : "aux";
-            caption = std::string(g.kind == MagGrid::ZeroPage ? "Zero page" : "Stack") + " \xe2\x80\x94 " + bank;
+            caption = std::string(g.kind == MagGrid::ZeroPage ? "Zero page  " : "Stack  ") + bank;
+            if (cpuStack) {
+                char sp[16];
+                std::snprintf(sp, sizeof sp, "  SP=$%02X", machine_.sp);
+                caption += sp;
+            }
         }
-        dl->PushClipRect(ImVec2(g.x0, g.y0), ImVec2(g.x1, g.y1), true);
         dl->AddText(font, mm.captionFont, ImVec2(g.x0 + 1.0f, g.y0 + 1.0f), here ? kTickLit : kCaption,
                     caption.c_str());
+        {   // a click on the caption shows this page alone (titleAt)
+            const ImVec2 cs = font->CalcTextSizeA(mm.captionFont, FLT_MAX, 0.0f, caption.c_str());
+            titleHits_.push_back({ShowIo + static_cast<int>(g.kind), g.x0, g.y0, std::min(g.x1, g.x0 + cs.x + 2.0f),
+                                  g.y0 + cs.y + 2.0f});
+        }
 
-        // Ticks: +0..F across (the bare digit when "+F" is wider than a
-        // cell), $x0 down; the hovered byte's row and column lit.
-        if (g.ticks) {
-            for (int j = 0; j < 16; ++j) {
+        // Ticks, always: $00..$F0 down the gutter (every row when the text
+        // fits a row, else every other, else every fourth), +0..+F across
+        // when the layout kept their row (the bare digit when "+F" is wider
+        // than a cell, every other one when even that is); the hovered
+        // byte's row and column lit.
+        const int rowStep = g.cellH >= mm.tickFont ? 1 : 2.0f * g.cellH >= mm.tickFont ? 2 : 4;
+        for (int r = 0; r < 16; r += rowStep) {
+            char t[8];
+            std::snprintf(t, sizeof t, "$%X0", r);
+            const float tw = font->CalcTextSizeA(mm.tickFont, FLT_MAX, 0.0f, t).x;
+            const bool lit = hoverIndex >= 0 && (hoverIndex >> 4) == r;
+            dl->AddText(font, mm.tickFont,
+                        ImVec2(g.cellX - tw - 4.0f, g.cellY + r * g.cellH + (g.cellH - mm.tickFont) * 0.5f),
+                        lit ? kTickLit : kTick, t);
+        }
+        if (g.topTicks) {
+            const bool plus = font->CalcTextSizeA(mm.tickFont, FLT_MAX, 0.0f, "+F").x <= g.cellW;
+            const int colStep = plus || font->CalcTextSizeA(mm.tickFont, FLT_MAX, 0.0f, "F").x <= g.cellW ? 1 : 2;
+            for (int j = 0; j < 16; j += colStep) {
                 char t[4];
                 std::snprintf(t, sizeof t, "+%X", j);
-                const char* text = font->CalcTextSizeA(mm.tickFont, FLT_MAX, 0.0f, t).x <= g.cellW ? t : t + 1;
+                const char* text = plus ? t : t + 1;
                 const float tw = font->CalcTextSizeA(mm.tickFont, FLT_MAX, 0.0f, text).x;
                 const bool lit = hoverIndex >= 0 && (hoverIndex & 0x0F) == j;
-                dl->AddText(font, mm.tickFont, ImVec2(g.cellX + j * g.cellW + (g.cellW - tw) * 0.5f, g.cellY - mm.tickH),
+                dl->AddText(font, mm.tickFont,
+                            ImVec2(g.cellX + j * g.cellW + (g.cellW - tw) * 0.5f, g.cellY - mm.tickFont - 2.0f),
                             lit ? kTickLit : kTick, text);
             }
-            for (int r = 0; r < 16; ++r) {
-                char t[8];
-                std::snprintf(t, sizeof t, "$%X0", r);
-                const float tw = font->CalcTextSizeA(mm.tickFont, FLT_MAX, 0.0f, t).x;
-                const bool lit = hoverIndex >= 0 && (hoverIndex >> 4) == r;
-                dl->AddText(font, mm.tickFont,
-                            ImVec2(g.cellX - tw - 3.0f, g.cellY + r * g.cellH + (g.cellH - mm.tickFont) * 0.5f),
-                            lit ? kTickLit : kTick, t);
-            }
         }
-        dl->PopClipRect();
 
-        // The cells, lit as the map lights each byte; a one-pixel seam
-        // between them once they are large enough to spare it.
-        dl->AddRectFilled(ImVec2(g.cellX - 1.0f, g.cellY - 1.0f), ImVec2(g.cellX + sideW + 1.0f, g.cellY + sideH + 1.0f),
-                          kCellGap);
-        const float cellMin = std::min(g.cellW, g.cellH);
-        const float seam = cellMin >= 8.0f ? 1.0f : 0.0f;
+        // The cells on the canvas colour, so the seams read as hairlines
+        // (from 6 px in that direction), in a 1 px frame. Each is lit as the
+        // map lights its byte, lifted for the grid (liftForGrid: a visible
+        // base, a floor under every access).
+        dl->AddRectFilled(ImVec2(g.cellX, g.cellY), ImVec2(g.cellX + sideW, g.cellY + sideH), kCellGap);
+        const float seamX = g.cellW >= 6.0f ? 1.0f : 0.0f, seamY = g.cellH >= 6.0f ? 1.0f : 0.0f;
         // Zoomed in until a value fits, each cell shows its byte as the map's
         // own cells do (no value on the I/O page: a read would be a switch).
-        const bool values = plane != HeatData::kRom && valueFits(g.cellW - seam, g.cellH - seam);
+        const bool values = plane != HeatData::kRom && valueFits(g.cellW - seamX, g.cellH - seamY);
+        // The zero page's symbols, cached (looked up again each second:
+        // symbols may be loaded meanwhile).
+        const bool zpLabels = g.kind == MagGrid::ZeroPage && opt_.labels && labelOf;
+        if (zpLabels && (zpLabelPlane_ != plane || --zpLabelAge_ <= 0)) {
+            zpLabelPlane_ = plane;
+            zpLabelAge_ = 60;
+            for (int i = 0; i < 256; ++i) {
+                const DebugAddress at = HeatData::cpuAddress(plane, static_cast<uint16_t>(i));
+                zpLabels_[static_cast<std::size_t>(i)] = labelOf(at.addr, at.bank);
+            }
+        }
+        // In a large cell (a page shown alone): the zero page's symbol over
+        // its value, the I/O switch's short name (no value: a read flips it).
+        const float tf = std::floor(ImGui::GetFontSize() * 0.72f);
+        const float fsz = ImGui::GetFontSize();
+        const bool names = g.cellW - seamX >= fsz * 3.0f && g.cellH - seamY >= fsz * 1.2f;
+        const bool symbols = zpLabels && values && g.cellW - seamX >= fsz * 3.0f && g.cellH - seamY >= fsz + tf + 4.0f;
+        const float cellMin = std::min(g.cellW, g.cellH);
+        const float tag = std::min(6.0f, cellMin * 0.5f);
         for (int i = 0; i < 256; ++i) {
             float ax = 0, ay = 0, bx = 0, by = 0;
             heatview::magCellRect(g, i, ax, ay, bx, by);
-            const uint32_t px = heatview::compose(col->cells[base + static_cast<uint32_t>(i) - lo], opt_.style);
-            dl->AddRectFilled(ImVec2(ax, ay), ImVec2(bx - seam, by - seam), px | 0xFF000000u);
-            if (values && col->values.size() > base + static_cast<std::size_t>(i))
-                drawCellValue(dl, ax, ay, bx - seam - ax, by - seam - ay, px, col->values[base + static_cast<std::size_t>(i)]);
-        }
-
-        // The zero page's labels: the map's corner tag on each labelled byte.
-        if (g.kind == MagGrid::ZeroPage && opt_.labels && labelOf && cellMin >= 8.0f) {
-            if (zpLabelPlane_ != plane || --zpLabelAge_ <= 0) {
-                zpLabelPlane_ = plane;
-                zpLabelAge_ = 60;   // symbols may be loaded meanwhile
-                for (int i = 0; i < 256; ++i) {
-                    const DebugAddress at = HeatData::cpuAddress(plane, static_cast<uint16_t>(i));
-                    zpLabelled_[static_cast<std::size_t>(i)] = !labelOf(at.addr, at.bank).empty();
+            const heatview::HeatCell lifted = heatview::liftForGrid(col->cells[base + static_cast<uint32_t>(i) - lo]);
+            const uint32_t px = heatview::compose(lifted, opt_.style);
+            const float cw = bx - seamX - ax, ch = by - seamY - ay;
+            dl->AddRectFilled(ImVec2(ax, ay), ImVec2(ax + cw, ay + ch), px | 0xFF000000u);
+            const int lum = static_cast<int>((px & 0xFF) * 3 + ((px >> 8) & 0xFF) * 6 + ((px >> 16) & 0xFF)) / 10;
+            const ImU32 ink = lum > 140 ? IM_COL32(10, 10, 14, 235) : IM_COL32(226, 230, 240, 200);
+            const std::string* label = zpLabels ? &zpLabels_[static_cast<std::size_t>(i)] : nullptr;
+            if (label && !label->empty() && cellMin >= 6.0f)   // the map's corner tag
+                dl->AddTriangleFilled(ImVec2(ax, ay), ImVec2(ax + tag, ay), ImVec2(ax, ay + tag), kLabelTag);
+            if (symbols && label && !label->empty()) {
+                dl->PushClipRect(ImVec2(ax + 1.0f, ay), ImVec2(ax + cw - 1.0f, ay + ch), true);
+                const ImVec2 ls = font->CalcTextSizeA(tf, FLT_MAX, 0.0f, label->c_str());
+                dl->AddText(font, tf, ImVec2(ax + std::max(2.0f, (cw - ls.x) * 0.5f), ay + 2.0f), ink, label->c_str());
+                dl->PopClipRect();
+                drawCellValue(dl, ax, ay + tf + 2.0f, cw, ch - tf - 2.0f, px, col->values[base + static_cast<std::size_t>(i)]);
+            } else if (values && col->values.size() > base + static_cast<std::size_t>(i)) {
+                drawCellValue(dl, ax, ay, cw, ch, px, col->values[base + static_cast<std::size_t>(i)]);
+            } else if (names && g.kind == MagGrid::Io) {
+                const std::string n = shortIoName(base + static_cast<uint16_t>(i));
+                if (!n.empty()) {
+                    dl->PushClipRect(ImVec2(ax + 1.0f, ay), ImVec2(ax + cw - 1.0f, ay + ch), true);
+                    const ImVec2 ns = font->CalcTextSizeA(tf, FLT_MAX, 0.0f, n.c_str());
+                    dl->AddText(font, tf, ImVec2(ax + std::max(2.0f, (cw - ns.x) * 0.5f), ay + (ch - ns.y) * 0.5f), ink,
+                                n.c_str());
+                    dl->PopClipRect();
                 }
             }
-            const float t = std::min(6.0f, cellMin * 0.4f);
-            for (int i = 0; i < 256; ++i) {
-                if (!zpLabelled_[static_cast<std::size_t>(i)]) continue;
-                float ax = 0, ay = 0, bx = 0, by = 0;
-                heatview::magCellRect(g, i, ax, ay, bx, by);
-                dl->AddTriangleFilled(ImVec2(ax, ay), ImVec2(ax + t, ay), ImVec2(ax, ay + t), kLabelTag);
-            }
         }
+        dl->AddRect(ImVec2(g.cellX - 1.0f, g.cellY - 1.0f), ImVec2(g.cellX + sideW, g.cellY + sideH), kFrame);
 
-        // The stack pointer: the first free byte, $0100 + SP (the 6502
-        // stores, then decrements) — in the bank the CPU uses now only.
-        if (g.kind == MagGrid::Stack && plane == machine_.zpPlane) {
-            float ax = 0, ay = 0, bx = 0, by = 0;
-            heatview::magCellRect(g, machine_.sp, ax, ay, bx, by);
-            dl->AddRect(ImVec2(ax - 0.5f, ay - 0.5f), ImVec2(bx - seam + 0.5f, by - seam + 0.5f), kSpMark, 0.0f, 0, 1.5f);
-            const float t = std::max(3.0f, std::min(cellMin * 0.35f, 10.0f)), cy = (ay + by - seam) * 0.5f;
-            dl->AddTriangleFilled(ImVec2(ax + 1.0f, cy - t * 0.6f), ImVec2(ax + 1.0f + t, cy),
-                                  ImVec2(ax + 1.0f, cy + t * 0.6f), kSpMark);
-        }
-
-        // The range, the selection, the pointer — as on the map.
+        // The range, then the stack pointer (the first free byte, $0100 +
+        // SP: the 6502 stores, then decrements — in the bank the CPU uses
+        // now only), the selection and the pointer, each outlined OUTSIDE
+        // its cell with a dark halo.
         if (ranged_ && selPlane_ == plane)
             for (int i = 0; i < 256; ++i) {
                 const int a = base + i;
                 if (a < rangeLo_ || a > rangeHi_) continue;
                 float ax = 0, ay = 0, bx = 0, by = 0;
                 heatview::magCellRect(g, i, ax, ay, bx, by);
-                dl->AddRectFilled(ImVec2(ax, ay), ImVec2(bx - seam, by - seam), IM_COL32(255, 210, 64, 64));
+                dl->AddRectFilled(ImVec2(ax, ay), ImVec2(bx - seamX, by - seamY), IM_COL32(255, 210, 64, 80));
             }
+        float ax = 0, ay = 0, bx = 0, by = 0;
+        if (cpuStack) {
+            heatview::magCellRect(g, machine_.sp, ax, ay, bx, by);
+            outlineCell(dl, ax, ay, bx - seamX, by - seamY, kSpMark);
+        }
         if (selected_ && selPlane_ == plane && selPhys_ >= base && selPhys_ <= base + 0xFF) {
-            float ax = 0, ay = 0, bx = 0, by = 0;
             heatview::magCellRect(g, selPhys_ - base, ax, ay, bx, by);
-            dl->AddRect(ImVec2(ax - 1.5f, ay - 1.5f), ImVec2(bx + 1.5f - seam, by + 1.5f - seam),
-                        IM_COL32(255, 210, 64, static_cast<int>(255 * pulse)), 0.0f, 0, 2.0f);
+            outlineCell(dl, ax, ay, bx - seamX, by - seamY, IM_COL32(255, 210, 64, static_cast<int>(255 * pulse)));
         }
         if (hoverIndex >= 0) {
-            float ax = 0, ay = 0, bx = 0, by = 0;
             heatview::magCellRect(g, hoverIndex, ax, ay, bx, by);
-            dl->AddRect(ImVec2(ax - 1.0f, ay - 1.0f), ImVec2(bx + 1.0f - seam, by + 1.0f - seam),
-                        IM_COL32(255, 255, 255, 235), 0.0f, 0, 1.5f);
+            outlineCell(dl, ax, ay, bx - seamX, by - seamY, IM_COL32(255, 255, 255, 245));
         }
     }
+    dl->PopClipRect();
+}
+
+bool MemoryHeatmap_ImGui::gridScreenRect(std::size_t i, float& x0, float& y0, float& x1, float& y1) const
+{
+    if (i >= grids_.size()) return false;
+    x0 = grids_[i].x0; y0 = grids_[i].y0; x1 = grids_[i].x1; y1 = grids_[i].y1;
+    return true;
 }
 
 void MemoryHeatmap_ImGui::drawGridTooltip(const LabelFn& labelOf)

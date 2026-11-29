@@ -412,6 +412,7 @@ set(SOURCES
     src/MemoryHeatmap_ImGui_Paint.cpp
     src/MemoryHeatmap_ImGui_Panel.cpp
     src/MemoryHeatmap_ImGui_Grids.cpp
+    src/MemoryHeatmap_ImGui_Show.cpp
     src/MemoryHeatmap_ImGui_Status.cpp
     src/MemoryHeatmap_ImGui_Toolbar.cpp
     src/MemoryHeatmapView.cpp
@@ -942,6 +943,7 @@ set(POM2_FRONTEND_SOURCES
     src/MemoryHeatmap_ImGui_Paint.cpp
     src/MemoryHeatmap_ImGui_Panel.cpp
     src/MemoryHeatmap_ImGui_Grids.cpp
+    src/MemoryHeatmap_ImGui_Show.cpp
     src/MemoryHeatmap_ImGui_Status.cpp
     src/MemoryHeatmap_ImGui_Toolbar.cpp
     src/MemoryHeatmapView.cpp

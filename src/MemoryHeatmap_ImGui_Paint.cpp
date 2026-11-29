@@ -102,7 +102,9 @@ void MemoryHeatmap_ImGui::paint(float w, float h)
     const heatview::Transform whole = heatview::fit(layout_, w, h, opt_.fill);
     const bool zoomed = s > whole.scale * 1.02f || sY > whole.scaleY * 1.02f;
     mini_ = {};
-    if (opt_.minimap && zoomed && w > 240.0f && h > 160.0f) {
+    // No column shown (the pages alone fill the canvas): nothing to find
+    // one's way in, no minimap.
+    if (opt_.minimap && zoomed && !layout_.columns.empty() && w > 240.0f && h > 160.0f) {
         const float boxW = std::min(230.0f, w * 0.3f), boxH = std::min(170.0f, h * 0.38f);
         const heatview::Transform t = heatview::fit(layout_, boxW, boxH, opt_.fill);
         const float mw = layout_.width * t.scale, mh = Layout::kPlane * t.scaleY;
@@ -212,6 +214,12 @@ void MemoryHeatmap_ImGui::paint(float w, float h)
             upload(c.mini, px.data(), std::min(mw, 256), std::min(mh, rows), false);
         }
     }
+    // The page sources (planes only the magnified pages show): their cells.
+    for (Column& c : pageCols_) {
+        const uint32_t lo = static_cast<uint32_t>(heatview::firstRow(c.plane)) << 8;
+        c.logMax = style.cumulative ? heatview::countScale(c.copy, lo, 0xFFFF, style) : 0.0f;
+        heatview::heatCells(c.plane, c.copy, c.values.data(), machine_.now, style, c.logMax, c.cells);
+    }
     paintGridMinimap();
 }
 
@@ -223,7 +231,7 @@ void MemoryHeatmap_ImGui::paintGridMinimap()
     std::vector<uint32_t> px;
     for (const heatview::MagGrid& g : gridsMap_) {
         const int plane = gridPlane(g);
-        const Column* col = plane < 0 ? nullptr : columnOf(plane);
+        const Column* col = plane < 0 ? nullptr : sourceOf(plane);
         if (!col) continue;
         const uint32_t base = g.address(0);
         const uint32_t lo = static_cast<uint32_t>(heatview::firstRow(plane)) << 8;
@@ -236,7 +244,7 @@ void MemoryHeatmap_ImGui::paintGridMinimap()
         if (mw < 16 || mh < 16) heatview::maxPool(cells, 16, mw, mh, pooled, true, 16);
         else pooled = cells;
         px.resize(pooled.size());
-        for (std::size_t k = 0; k < pooled.size(); ++k) px[k] = heatview::compose(minimapLift(pooled[k]), opt_.style);
+        for (std::size_t k = 0; k < pooled.size(); ++k) px[k] = heatview::compose(heatview::liftForGrid(pooled[k]), opt_.style);
         upload(gridMini_[g.kind], px.data(), mw, mh, false);
         gridMiniOn_[g.kind] = true;
     }

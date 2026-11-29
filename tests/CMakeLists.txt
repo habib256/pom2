@@ -11710,6 +11710,7 @@ add_executable(heatmap_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui_Paint.cpp
     ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui_Panel.cpp
     ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui_Grids.cpp
+    ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui_Show.cpp
     ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui_Status.cpp
     ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui_Toolbar.cpp
     ${CMAKE_SOURCE_DIR}/src/PinchZoom_ImGui.cpp

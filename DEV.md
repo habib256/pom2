@@ -12518,8 +12518,9 @@ Presets: **Reset** (screen above the machine keyboard on the left;
 **Emulation** (widest screen, one storage column, no debug
 tools), **Basic Dev** (`DockLayout::Debug`: the screen left, the Debugger
 right, the Watch window under it) and **French Touch Dev**
-(`DockLayout::FrenchTouch`: Beam Inspector + Debugger over the Paint Editor
-as a page monitor + the Memory Heatmap). The
+(`DockLayout::FrenchTouch`: the Apple II Screen — Beam Inspector a tab behind
+— over the Paint Editor as a split page monitor; the Debugger — Memory
+Heatmap a tab behind — over the Watch window). The
 menu entries are actions with no checkmarks — the moment a tab is dragged, the
 "active" preset stops describing what's on screen.
 
@@ -14248,11 +14249,16 @@ itself is UI and has no test.
   `APPLE2E.SYM`. A symbol file is the program's own vocabulary and wins.
 - **Docking.** Four layout presets since 2026-11-29: Emulation, Mini-Apple
   II, **Basic Dev** and **French Touch Dev**. Basic Dev is what "Debug" was,
-  with the plain Apple II Screen in front instead of the Beam Inspector
-  (owner: the inspector is French Touch Dev's picture pane); French Touch
-  Dev is the four panes of French Touch's AppleWin "SHOW4" — Beam Inspector
-  and Debugger on top, the Paint Editor opened as a read-only page Monitor
-  and the Memory Heatmap under them. The paragraph below describes the
+  with the plain Apple II Screen in front. French Touch Dev, after French
+  Touch's AppleWin "SHOW4" and arranged from the owner's capture: the Apple
+  II Screen (Beam Inspector a tab behind it) over the Paint Editor opened as
+  a read-only split page Monitor; the Debugger (Memory Heatmap a tab behind
+  it) over the Watch window. **Mini-Apple II alone sets the window's size**
+  (914 x 780 points x the UI scale, not in kiosk): it is a composition, the
+  others adapt. The resize is asked first and the layout built on the next
+  frame (`miniSizeAsked_`), because the splits take their sizes from the
+  dock space as it is when they are built. **The Monitor II frame is
+  Mini-Apple II's**: that preset turns it on, the three others off. The paragraph below describes the
   mechanism, which both share. Before that: Emulation, **Mini-Apple II** (the
   screen in its Monitor II frame above its keyboard, storage on the right — the former "Reset to
   default", still `DockLayout::Reset` and `layout.reset`) and Debug; the
@@ -14805,7 +14811,24 @@ status line / minimap / monitor bars, `_Panel.cpp` the inspector and the
 rest, `_Grids.cpp` the magnified grids; the drawing rules in
 `MemoryHeatmapView`, GL-free and pinned):
 
-* **One toolbar row.** Recent / Cumulative as a segmented control; the four
+* **One toolbar row when the window is wide, as many as it needs when not**
+  *(2026-11-29: tool windows open docked in a ~490 pt side column, where
+  the single row lost everything after the fade slider)*.
+  `heatview::wrapToolbar` (widths in, rows out; pinned by `memory_heatmap`
+  § 12 from 344 to 2400 px at 100 % and 150 %) keeps seven groups whole —
+  the mode pair, the four kind chips, the six "what is shown" chips, the
+  fade, Clear / Freeze / PNG / View, Go to with Back / Forward, Fit — and
+  moves a group that does not fit the room
+  left to the next row; first the Go to field shrinks (14.6 em → 8.5 em),
+  also to keep Fit beside it; only a group wider than a whole row (the four
+  chips at 150 % in 360 pt) splits between its items. Go to and Fit sit at
+  the right edge of their row, as on the single row. The fade and Go to
+  widths follow the UI scale. The map starts under the last row (the
+  toolbar sets the cursor there). In the footer the section / IRQ figures
+  shorten by whole figures ("cycles · % of a frame · lines · scale", then
+  "cycles · % · lines", "cycles · %", "cycles", then only the bar) and the
+  hint by whole phrases down to "wheel zoom · drag pan · click select ·
+  right-click menu" — never a cut word. Recent / Cumulative as a segmented control; the four
   kinds as coloured chips that are also the legend (Write red, Read blue,
   Exec green, DMA amber — click to hide); the fade; Clear, Freeze, PNG; a
   **View** popup with everything else (banks — MAIN, AUX, then ROM & I/O, the
@@ -14842,59 +14865,108 @@ rest, `_Grids.cpp` the magnified grids; the drawing rules in
   over the visible part of their own column (they used to clamp to the
   view's edge and read "ROM & I/O" above MAIN once zoomed); the empty rows of
   the ROM column say so once, quietly — when the grids below do not fill them.
+* **What is shown, chosen** *(2026-11-29, owner's request: "only the zero
+  page")*. Six independent choices — the columns **MAIN, AUX, ROM & I/O**
+  and the magnified pages **I/O, zero page, stack** — as six chips in the
+  toolbar (`MAIN AUX ROM | I/O ZP Stack`, lit = shown, a group of their own
+  in the wrapped toolbar; banks grey-blue, pages teal; AUX greyed on a ][ /
+  ][+) and the same six boxes in the View popup (replacing its three
+  "Banks" boxes; the RamWorks bank choice stays). Any combination; the last
+  one shown refuses to go (before, unticking every bank silently showed
+  MAIN — `shownPlanes` still falls back to MAIN if the only choice is AUX on
+  a machine without one). **What is ticked fills the window**
+  (`heatview::layoutFor` → `makeLayout(planes, bottomUp, pages, view)`,
+  pinned by `memory_heatmap` § 13 over all 64 combinations at three view
+  sizes): the columns side by side as always; the pages under the ROM & I/O
+  column when it is shown (stacked, its width); in **a column of their
+  own** at the right when it is not (stacked, full height); and with **no
+  column at all** over the whole canvas — the canvas then takes the view's
+  shape (`width = 256 × w / h`) so the fit fills it, and
+  `layoutMagGridsAlone` puts the pages side by side or stacked, whichever
+  gives the larger cells, a cell never taller than wide and at most twice
+  as wide as tall (wider than that, the grid narrows and centres). Pages
+  alone, the cells are large: the zero page and the stack show each byte's
+  value (the map's `valueFits` / `drawCellValue`), the zero page the
+  debugger's symbol over it when the cell has room for two lines, the I/O
+  page each switch's short name (`ioName` without its explanation: "PAGE2
+  on", "motor on"; no value — a read would flip the switch); there is
+  nothing to navigate, so **no minimap** and no page axis. The pages read
+  their bytes from the column that holds them, or, when it is hidden, from
+  a **page source**: the same copy made for them alone under the same lock
+  (`pageCols_`, values only for $0000-$01FF), frozen with the rest, its
+  cells painted with the columns'. **Solo:** a click on a column's title
+  text or a grid's caption shows it alone; the same click again brings back
+  what was ticked before (tooltip on the title). A solo is not saved: the
+  options text keeps the choice it will restore; new words `io=` `zp=`
+  `stack=`, absent in an old string = on. **Jumps** (Go to, Back /
+  Forward, the hottest bytes) to a byte whose column is hidden show that
+  column, as before — unless a page grid shows the byte (the zero page
+  alone, say): then it is selected there and the view centred on it.
 * **The magnified grids** *(2026-11-29, owner's request)*. At the overview
   the I/O page, the zero page and the stack are one row of pixels each, and
   three quarters of the ROM column was an empty box. That box now holds them
   **16 × 16, a cell a byte**, in a hex dump's order ($x00 top left, `+0..F`
-  across, `$x0` down; ticks when they fit): the **I/O page** first, then the
-  **zero page**, then the **stack** — as **part of the map**, not an overlay.
-  *Where:* `heatview::layoutMagGridsOnMap` runs `layoutMagGrids` over the
-  box as the **fit** transform draws it (so at the fit the cells are square
-  and on whole pixels) and converts the result to map units; it runs again
-  only when the fit changes (a resize, a column shown or hidden, the UI
-  scale, $0000 at the bottom), never on a zoom. Each frame the grids go
-  through the view's transform (`magGridToScreen`) like every byte: they
-  **zoom, pan and clip** with the map, and their cells keep the fit's
-  proportions in map units — so with Fill, square at the fit and wider than
-  tall once a deep zoom has made the bytes square (up to the fit's
-  row-height / byte-width ratio, ~2× in a wide window). Zoomed until a
-  value fits (the map's own test and drawing, `valueFits` / `drawCellValue`),
-  a zero page / stack cell shows its byte's value; the I/O page shows none,
-  as the map does not read `$C000-$C0FF`. A grid drawn smaller than a
-  readable cell (~0.55 em, 7 px at 13 px) is skipped. *Which:* the layout
-  tries the I/O page over or beside the other two (side by side or stacked),
-  all three in a row, the I/O page with the zero page, the I/O page alone;
-  the most grids win, then the largest zero page / stack cell, then the
-  largest I/O cell; short of room at the fit the stack goes first, then the
-  zero page. The "no ROM or I/O" note shows only when no grid can be laid
-  out at all. Pinned by `memory_heatmap` § 11: four box sizes and two UI
-  scales, and every cell's map rectangle hit-testing back to its byte at the
-  fit, zoomed ×4 on the I/O grid and panned half out of the view.
-  *Minimap:* each grid is drawn in its place in the inset, from its own
-  16 × 16 texture — the column cells lifted as the minimap lifts the map,
-  max-pooled (`maxPool` with a 16-wide source) when a cell is under a pixel
-  — so the view rectangle covers the grid one is zoomed on, and a click or a
-  drag there moves the view like anywhere else. *What:* each cell is
-  `heatview::compose` of the column's own cells, so the mode, the fade, the
-  kind filters and a frozen picture (Freeze copies the drawn columns, which
-  hold these pages) all apply. The zero page and the stack are the bank the
-  CPU addresses now — `Memory::debugBank($0000)` under the lock refresh()
-  already takes, as the rails ask it — and with ALTZP in aux, the bank the
-  AUX column shows (RamWorks); the caption says which ("Zero page — aux
-  bank 3"). Their plane must be a drawn column: with MAIN (or AUX) hidden
-  that grid is not drawn. *How:* a cell is its byte — hover, click,
-  shift-drag, double-click and right click do what they do on the map
-  (status line, inspector, crosshair, BP / BPMR / BPMW / Watch in the byte's
-  bank), through the same transform at any zoom. Go to, Back / Forward and
-  the hottest bytes still land on the byte's own row of the map. The tooltip
-  names the **switch** (`AppleIoNames.h`, the Debugger's table; `$C0nX`
-  named for the card in slot n — "Disk II slot 6: motor on" as the listing
-  says it, else the card's name and register), the zero page's **symbol**
-  (labelled bytes carry the map's blue corner tag), and on the stack **SP**:
-  the first free byte, `$0100 + SP`, outlined — read from the CPU under the
-  same lock, kept while frozen, drawn only in the bank the CPU uses. The
-  status line and the inspector name `$C0nX` the same way. The **PNG**
-  includes the grids' cells, where they sit in map units.
+  across, `$00..$F0` down) — as **part of the map**, not an overlay.
+  *The layout, one arrangement* (`heatview::layoutMagGrids`, redesigned the
+  same day: the first one tried five arrangements with square cells and,
+  depending on the window, picked one wider than the column or none):
+  **stacked, I/O, zero page, stack**, each exactly the column's width — the
+  `$x0` tick gutter (`ceil(0.72 em × 1.9) + 4`, 22 px at 13 px) inside it on
+  the left, the cells ending on the column's right edge. Cell width =
+  `floor((width − gutter) / 16)`; cell height = an equal share of the box's
+  height once each grid's caption line (`ceil(1 em) + 3`), its `+0..F` row
+  (`ceil(0.72 em) + 2`) and the gaps (`round(0.5 em)`, 7 px) are taken out,
+  floored to whole pixels and **never taller than wide**. The floor is
+  `max(4, floor(0.42 em))` — 5 px at 13 px, 8 px at 150 %. Short of height
+  the top tick row goes first, then the stack, then the zero page; the "no
+  ROM or I/O" note shows only when even the I/O grid cannot fit. So a
+  330 × 510 box (1500 × 860 with the inspector) holds the three at 19 × 8
+  px, the side column's ~126 × 460 the three at 6 × 6, the quarter-window
+  layout's 185 × 150 the I/O page alone at 10 × 7. Pinned by
+  `memory_heatmap` § 11 over a sweep (120-600 × 80-900, 100 % and 150 %):
+  inside the box, flush right, in order, apart, a taller box never fewer.
+  *In the map:* `layoutMagGridsOnMap` lays them out over the box as the
+  **fit** transform draws it, in map units, again only when the fit changes
+  (a resize, a column shown or hidden, the UI scale, $0000 at the bottom),
+  never on a zoom; each frame `magGridToScreen` takes them through the
+  view's transform like every byte — they **zoom, pan and clip** with the
+  map (and the drawing is clipped to the box as a belt). Zoomed until a
+  value fits (the map's own `valueFits` / `drawCellValue`), a zero page /
+  stack cell shows its value; the I/O page shows none, as the map does not
+  read `$C000-$C0FF`. A grid drawn smaller than the floor is skipped. The
+  map ↔ screen mapping is pinned at the fit, zoomed ×4 on the I/O grid and
+  panned half out. *Legible at a glance:* a caption per grid in the column
+  titles' size and colour — "I/O  $C000-$C0FF", "Zero page  main", "Stack
+  aux bank 3  SP=$E7"; the cells on the canvas colour with **hairline
+  seams** from 6 px in that direction, in a 1 px frame; ticks always, every
+  row or every other / fourth as the height allows, the hovered row and
+  column lit. Each cell is `compose(liftForGrid(cell))` — the map's one
+  colour function over a pre-scaled cell: a never-touched byte's background
+  raised to `52 + bg / 2`, a neutral base clearly lighter than the canvas
+  (no "black hole" grid), every access level raised to `96 + level × 0.625`
+  (0 stays 0, the order of levels is kept, so Recent / Cumulative, the four
+  filters and Freeze read exactly as on the map — pinned). The pointer, the
+  selection and SP are outlined **outside** the cell, 1.5 px over a dark
+  3 px halo, which stays visible on a 10 × 6 px cell. *Minimap:* each grid
+  in its place in the inset, from its own 16 × 16 texture (`liftForGrid`,
+  max-pooled with a 16-wide source below a pixel a cell); the view rectangle
+  covers the grid zoomed on, a click or drag there moves the view. *What:*
+  the zero page and the stack are the bank the CPU addresses now —
+  `Memory::debugBank($0000)` under the lock refresh() already takes, as the
+  rails ask it — and with ALTZP in aux, the bank the AUX column shows
+  (RamWorks); with MAIN (or AUX) hidden that grid is not drawn. *How:* a
+  cell is its byte — hover, click, shift-drag, double-click and right click
+  do what they do on the map (status line, inspector, crosshair and outline
+  on the byte's own cell, BP / BPMR / BPMW / Watch in the byte's bank), at
+  any zoom. Go to, Back / Forward and the hottest bytes still land on the
+  byte's own row. The tooltip names the **switch** (`AppleIoNames.h`, the
+  Debugger's table; `$C0nX` named for the card in slot n — "Disk II slot 6:
+  motor on" as the listing says it, else the card's name and register), the
+  zero page's **symbol** (labelled bytes carry the map's blue corner tag),
+  and on the stack **SP**, the first free byte `$0100 + SP` — read from the
+  CPU under the same lock, kept while frozen, drawn only in the bank the CPU
+  uses. The status line and the inspector name `$C0nX` the same way. The
+  **PNG** includes the grids' cells, where they sit in map units.
 * **Locating a byte.** Wheel zoom about the pointer (to 64 px a byte), drag
   to pan, Home / the expand button to fit. With **Fill** (default) a row
   fills the window's height at the fit. Address axes, the hovered page
@@ -14959,7 +15031,14 @@ drives the window with its own mouse and keys: the overview's three grids
 (a hover on `$C066` reported as the hovered byte, a click on `$0010`
 selecting MAIN's, the wheel on the I/O grid — its cells grown and still
 their bytes — and a click on the minimap over the zero page grid, whose
-cells then show their values), hover, wheel, click,
+cells then show their values; the overview again at 490 × 800, 700 × 400
+and 380 × 700, asserting how many grids show, that none passes the column's
+edge, that every toolbar control is inside the window and the map starts
+under the toolbar, and at 380 wide that the View popup opens whole; the
+zero page alone at 1500 × 860 and 490 × 800 — one grid, most of the
+canvas, cells large enough for values, the hovered cell $0010; a solo on the
+Stack caption and back; ROM & I/O hidden giving a pages column), hover,
+wheel, click,
 shift-drag, right click, Home, Go to a label, a drag on the minimap, its
 collapse and back, Alt+Left, the View popup (whole and on screen) —
 checking each result and saving a PNG of each step, the FT palette last.

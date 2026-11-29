@@ -984,14 +984,17 @@ void MainWindow::renderMenuBar()
         // sharpness / BCS). The shared effect stack runs on every pipeline,
         // so this one panel governs the CRT look across all modes.
         panelMenuItem(pom2::PanelId::Crt);
+        // The Monitor II artwork around the screen, right after the CRT
+        // settings it goes with (out of Extras, owner 2026-11-29). The
+        // Mini-Apple II layout turns it on; the other layouts turn it off.
+        ImGui::MenuItem(ICON_FA_TV "  Monitor II frame", nullptr, &monitorArtworkEnabled);
 
-        // The decorative views, one small "Extras" submenu (owner,
-        // 2026-11-29): the Monitor II artwork around the screen, and the 3D
+        // The decorative view, one small "Extras" submenu (owner,
+        // 2026-11-29): the 3D
         // voxel view (MicroM8 "Voxel Cube": the screen as an upright 4:3
         // slab of equal-depth cubes; left-drag orbits, middle-drag pans,
         // wheel zooms; any colour mode) with its settings.
         if (ImGui::BeginMenu(ICON_FA_WAND_MAGIC_SPARKLES "  Extras")) {
-            ImGui::MenuItem(ICON_FA_TV "  Monitor II frame", nullptr, &monitorArtworkEnabled);
             panelMenuItem(pom2::PanelId::Voxel);
             panelMenuItem(pom2::PanelId::VoxelSettings);
             ImGui::EndMenu();

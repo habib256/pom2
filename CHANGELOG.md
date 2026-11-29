@@ -12,6 +12,92 @@ marker and the previous one.
 
 **v1.2.7 marker** — 2026-11-29. Release notes: [v1.2.7](docs/releases/v1.2.7.md). No libretro release with it: the core builds from `main`.
 
+## 2026-11-29 — Layouts as the owner drew them; the monitor frame is Mini-Apple II's; two logos in the credits
+
+- **French Touch Dev, rearranged from the owner's capture.** On the left the
+  Apple II Screen, with the Beam Inspector a tab behind it, over the Paint
+  Editor as a split page Monitor (the page on screen beside the page behind
+  it); on the right the Debugger, with the Memory Heatmap a tab behind it,
+  over the Watch window. The first version put the Beam Inspector and the
+  heatmap in front; the screen and the listing are what one looks at.
+- **Mini-Apple II sets the window's size.** It is a composition — the screen
+  in its Monitor II frame over the keyboard, Drives beside them — drawn for
+  914 x 780 points, so choosing it resizes the main window to that (not in
+  kiosk). The window is resized first and the layout built on the next
+  frame: built in the same frame, the splits kept the old window's sizes
+  and the side column came out at 58 % instead of 37.5 %. Every other
+  layout adapts to the window as it is.
+- **The Monitor II frame belongs to Mini-Apple II**: that layout turns it
+  on, Emulation, Basic Dev and French Touch Dev turn it off. Its menu item
+  left Display ▸ Extras for the line after CRT Settings.
+- **Credits.** The Apple II logo of 1977 opens the makers' section
+  (`pic/apple_ii_logo.png`, Wikimedia Commons `File:Apple_II.png`, tagged
+  PD-textlogo there, and a trademark of Apple). The French Touch lines now
+  say what is theirs: PAL timing, the Mockingboard's timers and Le Chat Mauve
+  are held against their demos; the SmartPort follows the work of
+  fenarinarsa and of BMOW; fenarinarsa is credited for the SmartPort, Le
+  Chat Mauve and the memory heatmap.
+
+## 2026-11-29 — Memory Heatmap: choose what it shows — any of three banks and three pages, alone fills the window
+
+The owner asked to see, say, only the zero page. The window shows six
+independent things: the columns MAIN, AUX, ROM & I/O, and the magnified I/O
+page, zero page and stack — chosen from six chips in the toolbar (`MAIN AUX
+ROM | I/O ZP Stack`, a group of their own in the wrapped toolbar) or the
+same six boxes in the View popup, any combination, the last one refusing to
+go. What is ticked fills the window (`heatview::layoutFor`): the pages sit
+under the ROM & I/O column as before, in a column of their own when it is
+hidden, and with no column at all over the whole canvas — shaped like the
+view, the pages side by side or stacked for the larger cells (never taller
+than wide, at most 2:1), each cell then showing its byte's value, the zero
+page's symbols and the I/O switches' short names; no minimap then. Hidden
+columns still feed the pages, from a copy made for them under the same lock.
+A click on a column's title or a grid's caption shows it alone, the same
+click again restores the choice (not saved: the options keep what it will
+restore; an old options string loads with the three pages on). A jump to a
+byte of a hidden column shows the column as before, unless a page grid
+shows it — then it is selected there. Pinned by `memory_heatmap` § 13 (all
+64 choices at three sizes: inside the canvas, apart, the pages column, the
+pages alone filling ≥ 90 % of the limiting side, the old string);
+`heatmap_ui_probe` shows the zero page alone at two sizes, a solo and back,
+and a pages column.
+
+## 2026-11-29 — Memory Heatmap grids: stacked under the ROM column, flush with it, legible
+
+The owner saw the magnified grids overflow the ROM & I/O column to the
+right at his window size, and in the real window they read badly: docked in
+the side column the I/O grid was an empty black square with no ticks and
+the stack dropped; in a quarter of the screen there was no grid at all. The
+layout tried five arrangements and required SQUARE cells, so depending on
+the window it picked one wider than the column or gave up. Now ONE
+arrangement: stacked, I/O, zero page, stack, each exactly the column's
+width (the `$x0` gutter inside it, the cells ending on its right edge), the
+height shared equally after the captions, the `+0..F` row and the gaps,
+cells rectangular, never taller than wide, floor `max(4, floor(0.42 em))`
+(5 px at 13 px); short of height the top ticks go, then the stack, then the
+zero page. The 185 × 150 box of the quarter layout now holds the I/O grid;
+a 330 × 510 box the three. Legibility: captions in the column titles'
+style with the bank and `SP=$xx`, ticks always, a 1 px frame and hairline
+seams, a neutral base for a never-touched cell, every access lifted to a
+floor — `compose(liftForGrid(cell))`, the map's one colour function over a
+pre-scaled cell that keeps 0 at 0 and the order of levels, so the modes, the
+filters and Freeze are unchanged — and the pointer, selection and SP cells
+outlined outside the cell over a dark halo. Pinned by `memory_heatmap` over
+a sweep of box sizes at two UI scales; `heatmap_ui_probe` adds the 490 × 800
+and 700 × 400 windows.
+
+The same side column cut the window's chrome: the toolbar's single row lost
+everything after the fade slider (Clear, Freeze, PNG, View, Go to, Back /
+Forward, Fit were off screen and unreachable), and the footer cut the
+section / IRQ figures mid-number and the hint mid-word. The toolbar now
+wraps by groups (`heatview::wrapToolbar`, pinned from 344 to 1600 px at
+100 % and 150 %): one row when wide, exactly as before; a group that does
+not fit goes whole to the next row, after the Go to field has shrunk; the
+map starts under the last row. The footer's figures drop whole figures and
+the hint whole phrases instead of being cut. The probe checks every toolbar
+control inside the window at 490 and 380 wide and the View popup on screen
+from a lower row.
+
 ## 2026-11-29 — Paint editor: the split monitor, two pages side by side
 
 A demo that changes mode or page during the frame has no one page that
