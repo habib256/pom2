@@ -23,6 +23,7 @@
 #include "AtomicFileReplace.h"
 #include "EmulationController.h"
 #include "HgrPaintModel.h"        // hgrpaint:: geometry constants
+#include "PageMonitor.h"          // DisplayedLine, noteDisplayed
 #include "LeChatMauveCard.h"
 #include "Logger.h"
 #include "Memory.h"
@@ -30,6 +31,8 @@
 #include "PinchZoom_ImGui.h"
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -424,6 +427,45 @@ bool Pom2HgrPaintHost::liveVideo(LiveVideo& out) const
     out.col80   = d.eightyCol;  out.an3Off  = d.dhgr;
     out.store80 = d.eightyStore; out.altChar = d.altChar;
     out.iie     = mem.isIIE();
+    return true;
+}
+
+// What the beam displayed, line by line, for the split monitor's rail. The
+// same record the Beam Inspector draws its band from: Memory::displayFrame —
+// the switches at the last complete frame's start and every throw during it
+// (the beam view's composite while that is on). Copied under the lock, read
+// with it released. A line is described at its first byte and at each byte a
+// switch is thrown on, so a mid-line change of mode or page is seen; a throw
+// that changes neither (ALTCHAR, MIXED above the text band) splits nothing.
+bool Pom2HgrPaintHost::displayedLines(
+    std::array<hgrpaint::DisplayedLine, hgrpaint::kHiresHeight>& out) const
+{
+    if (!emu_) return false;
+    Memory::DisplayFrame frame;
+    bool iie = false;
+    {
+        auto st = emu_->lockState();
+        Memory& mem = st.memory();
+        frame = mem.displayFrame();
+        iie = mem.isIIE();
+    }
+    for (int y = 0; y < hgrpaint::kHiresHeight; ++y) {
+        hgrpaint::DisplayedLine line;
+        const auto note = [&](const Memory::DisplayState& s) {
+            const bool mixedText = !s.textMode && s.mixedMode && y >= 160;
+            const bool text = s.textMode || mixedText;
+            const hgrpaint::VideoPage p = hgrpaint::scannedVideoPage(
+                text, s.hiRes, s.page2, s.eightyCol, s.dhgr, s.eightyStore, iie);
+            hgrpaint::noteDisplayed(line, p, iie && text && s.eightyCol, mixedText);
+        };
+        note(frame.at(y, 0));
+        if (frame.splitInside(y)) {
+            const std::array<bool, 40> cols = frame.splitColumns(y);
+            for (int c = 1; c < 40; ++c)
+                if (cols[static_cast<std::size_t>(c)]) note(frame.at(y, c));
+        }
+        out[static_cast<std::size_t>(y)] = line;
+    }
     return true;
 }
 

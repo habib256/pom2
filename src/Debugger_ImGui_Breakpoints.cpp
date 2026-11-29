@@ -424,7 +424,8 @@ void Debugger_ImGui::drawLineMenu(EmulationController& ctrl, const Snapshot& sna
 }
 
 void Debugger_ImGui::applyAddressAction(EmulationController& ctrl, DebugAddressAction action,
-                                        uint16_t addr, const char* requester)
+                                        uint16_t addr, const char* requester,
+                                        DebugBank watchBank)
 {
     const auto arm = [&](int access) {
         auto st = ctrl.lockState();
@@ -433,7 +434,9 @@ void Debugger_ImGui::applyAddressAction(EmulationController& ctrl, DebugAddressA
         ctrl.syncDebugHook();
     };
     const auto watch = [&](WatchEntry::Format format) {
-        if (watches_.add({{addr, {}}, format})) watchRefs_ = {};
+        // `watchBank` is the byte's own bank when the asker knows it (the
+        // Memory Heatmap): AUX $2000 watched as *:$2000 showed main RAM.
+        if (watches_.add({{addr, watchBank}, format})) watchRefs_ = {};
         watchOpenRequest_ = true;
         // The Watch window appears; the window the user asked from keeps
         // its tab (three frames: a new tab is selected the frame after it

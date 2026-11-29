@@ -94,7 +94,20 @@ private:
     Tool tool = Tool::Pencil;
     hgrpaint::HgrColor color_ = hgrpaint::HgrColor::White;
     int  zoom_ = 14;                      // canvas pixels per sprite pixel
+    // Fit (the default): zoom_ is recomputed every frame so the two canvases
+    // fill the space they are given. Moving the Zoom slider or pinching
+    // switches it off; the Fit button or a smart magnify turns it back on.
+    bool zoomFit_ = true;
+    static constexpr int kZoomMin = 2, kZoomMax = 48;
     float pinchAcc_ = 0.0f;               // pinch not yet a whole step (ln)
+    // Height of what sits under the canvases last frame, per body layout
+    // ([0] narrow: the Stamp pane + files row; [1] wide: the files row and
+    // the library). The rows wrap with the width, so the canvases above them
+    // are sized from the previous frame's measure (HgrSpriteLayout.h).
+    float belowCanvasH_[2] = { 0.0f, 0.0f };
+    // The tool column's content was taller than the column last frame: it
+    // scrolls, and is widened by the scroll bar so no caption is cut.
+    bool leftBarScrolls_ = false;
     bool showGrid_ = true;
 
     // Where a Stamp / preview places the sprite on the live page.
@@ -214,9 +227,14 @@ private:
     void renderTopBar();
     void renderLeftBar();                                   // vertical tools + colour bar
     void renderPlacementPanel(const std::vector<uint8_t>& memory);  // stamp position / grab
-    void renderFilesAndLibrary();                           // Load/Save + dev sprite library
+    void renderFilesRow();                                  // Load/Save/PNG/ca65 export
+    bool hasDevSprites();                                   // host provides a non-empty library
     void renderCanvas();
     void renderColorCanvas();   // read-only NTSC colour view beside the B&W canvas
+    // The colour view's title in this state; its short form for a column too
+    // narrow for the long one (HgrSpriteLayout.h, needShortTitles).
+    const char* colourTitle(bool shortForm) const;
+    bool shortTitles_ = false;          // this frame's titles are the short forms
     void handleShortcuts();
 };
 

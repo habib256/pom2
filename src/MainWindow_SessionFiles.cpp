@@ -223,23 +223,9 @@ bool MainWindow::reconstructSessionMachine(const pom2::SessionArchive& session, 
 // named by the date — no dialog between the user and the machine. Play
 // picks a .pom2rec (or drop one on the window). The status bar shows REC /
 // PLAY while one runs; the outcome goes to the status line.
+// (A recording still running at quit is saved there too: main.cpp.)
 namespace {
-std::string newRecordingPath()
-{
-    std::error_code ec;
-    const std::filesystem::path dir = pom2::userDataDir() / "recordings";
-    std::filesystem::create_directories(dir, ec);
-    const std::time_t now = std::time(nullptr);
-    std::tm local{};
-#if defined(_WIN32)
-    localtime_s(&local, &now);
-#else
-    localtime_r(&now, &local);
-#endif
-    char name[64];
-    std::strftime(name, sizeof name, "rec-%Y%m%d-%H%M%S.pom2rec", &local);
-    return (dir / name).u8string();
-}
+std::string newRecordingPath() { return pom2::newInputRecordingPath(); }
 } // namespace
 
 void MainWindow::renderInputRecordingMenu()

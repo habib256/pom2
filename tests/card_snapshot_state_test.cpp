@@ -94,8 +94,7 @@ void testCffaAtaState()
     assert(c.deviceSelectRead(0xA) == 0x00);   // untouched
 
     // The EEPROM rides in the blob (MAME saves m_eeprom): a byte the config
-    // utility wrote comes back with the frame, then RES re-protects it
-    // (MAME reset_from_bus `m_writeprotect = true`).
+    // utility wrote comes back with the frame.
     pom2::CffaCard e(7);
     e.deviceSelectWrite(0x3, 0);                  // unlock
     e.expansionRomWrite(0x10, 0x5A);
@@ -104,11 +103,55 @@ void testCffaAtaState()
     e.expansionRomWrite(0x10, 0x00);
     e.loadSnapshotState(eblob.data(), eblob.size());
     assert(e.expansionRomRead(0x10) == 0x5A && "the EEPROM must round-trip");
+
+    // RESET does NOT re-lock it; only power-up does. [B] CFFA Manual 2.11
+    // Listing 1: CONFIG_ALLOW_WRITE = SRFF(…, VCC, VCC) — set by $C0n3,
+    // cleared by $C0n4, and the CPLD has no RESET input. [D] MAME
+    // reset_from_bus re-locks (`m_writeprotect = true`); POM2 followed it,
+    // and this case asserted it, until 2026-11-29. The CPLD source wins.
     e.onReset();
     e.expansionRomWrite(0x10, 0x11);
-    assert(e.expansionRomRead(0x10) == 0x5A && "RES must re-protect the EEPROM");
+    assert(e.expansionRomRead(0x10) == 0x11 &&
+           "a bus reset must leave the EEPROM write-enable as the program set it");
+    e.onPowerCycle();
+    e.expansionRomWrite(0x10, 0x22);
+    assert(e.expansionRomRead(0x10) == 0x11 && "power-up must re-protect the EEPROM");
 
-    std::printf("  ok: CFFA ATA taskfile + PIO state round-trips\n");
+    // [B] The data latches are SN74HCT373s, with no clear input: the high
+    // byte of the last data word read, served at $C0n0, survives RESET.
+    // Power loss leaves them at a stand-in zero.
+    {
+        pom2::CffaCard f(7);
+        std::vector<uint8_t> img(4 * 512, 0);
+        img[2 * 512 + 0] = 0x34;                  // block 2, word 0 = $1234
+        img[2 * 512 + 1] = 0x12;
+        assert(f.loadImageFromBytes(img, "cffa-reset", ""));
+        f.deviceSelectWrite(0xA, 1);              // sector count
+        f.deviceSelectWrite(0xB, 2);              // LBA 2
+        f.deviceSelectWrite(0xC, 0);
+        f.deviceSelectWrite(0xD, 0);
+        f.deviceSelectWrite(0xE, 0xE0);           // LBA, master
+        f.deviceSelectWrite(0xF, pom2::AtaBlockDevice::kCmdRead);
+        assert(f.deviceSelectRead(0x8) == 0x34);  // low byte; $12 latched
+        assert(f.deviceSelectRead(0x0) == 0x12);
+
+        // RESET reaches the drive through JP1 (factory-installed): its
+        // registers take the ATA-2 § 8.1.1 values — and NOT the latch.
+        f.onReset();
+        assert(f.deviceSelectRead(0x0) == 0x12 && "the '373 must survive RESET");
+        assert(f.deviceSelectRead(0x9) == 0x01 && "error = 01h, diagnostics passed");
+        assert(f.deviceSelectRead(0xA) == 0x01 && "sector count = 01h");
+        assert(f.deviceSelectRead(0xB) == 0x01 && "sector number = 01h");
+        assert(f.deviceSelectRead(0xC) == 0x00 && f.deviceSelectRead(0xD) == 0x00);
+        assert(f.deviceSelectRead(0xE) == 0x00 && "device/head = 00h");
+
+        f.onPowerCycle();
+        assert(f.deviceSelectRead(0x0) == 0x00 && "power loss: stand-in zero");
+        assert(f.deviceSelectRead(0xA) == 0x01);
+    }
+
+    std::printf("  ok: CFFA ATA taskfile + PIO state round-trips; RESET keeps "
+                "the EEPROM latch and the '373s, power-up clears them\n");
 }
 
 void testProDosHdvStreamCursor()

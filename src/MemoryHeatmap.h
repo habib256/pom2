@@ -44,11 +44,16 @@
 //
 // ── Feeding and cost ───────────────────────────────────────────────────────
 // Memory reports every read and write (`Memory::setHeatSink`), the Debugger
-// every instruction before it runs, every retirement and interrupt entry (the
+// every instruction about to run (after its breakpoint decision: a stopped
+// instruction is not offered), every retirement and interrupt entry (the
 // interrupt-load strip), and the span a card's processor holds the bus — all
-// on the CPU thread under stateMutex. The window copies what it draws under
-// the same lock. Not attached, it costs nothing (Memory.h § setHeatSink).
-// RamWorks planes are allocated on their first access.
+// on the CPU thread under stateMutex. An instruction's bytes are marked
+// executed when it RETIRES, not when it is offered: an IRQ taken at that
+// boundary runs the handler instead, and the instruction is offered again
+// after the RTI (noteHeatInterrupt drops the offer). The window copies what
+// it draws under the same lock. Not attached, it costs nothing (Memory.h
+// § setHeatSink). RamWorks planes are allocated on their first access and
+// released by a clear.
 //
 // A write to $C066-$C069 is also handed to the CycleMonitor: French Touch's
 // "Monitoring Card" markers, timed at the write's own cycle (CycleMonitor.h).
@@ -117,8 +122,17 @@ public:
     HeatData(HeatData&&) noexcept = default;
     HeatData& operator=(HeatData&&) noexcept = default;
 
-    /// Forget everything recorded (keeps the allocated planes).
+    /// Forget everything recorded. MAIN, ROM and AUX 0 are zeroed in place;
+    /// the RamWorks planes (aux 1 and up) are released, and come back on
+    /// their next access — with an 8 MB RamWorks all touched, filling them
+    /// was ~357 MiB written with the lock held.
     void clear();
+    /// A copy of `planes` only (the others absent), with the interrupt load
+    /// and the monitoring marks, into `out`. Allocate `out`'s planes first
+    /// (planeForWrite) with the lock released: under it, this is then a plain
+    /// copy into memory already there. Freeze copies the planes it draws —
+    /// all of them was 130 planes x 2.75 MiB with an 8 MB RamWorks.
+    void copyPlanesInto(HeatData& out, const std::vector<int>& planes) const;
     bool hasPlane(int plane) const {
         return plane >= 0 && plane < kPlanes && planes_[static_cast<std::size_t>(plane)] != nullptr;
     }
@@ -180,18 +194,24 @@ public:
     // MemoryHeatSink — CPU thread, under stateMutex.
     void noteHeatRead (uint16_t addr, DebugBank bank) override;
     void noteHeatWrite(uint16_t addr, DebugBank bank) override;
+    /// The instruction about to run: who makes the accesses that follow and
+    /// which bytes are its own fetches. Its bytes are marked executed when it
+    /// retires (noteHeatRetired) — or, for a hook that reports no retirement
+    /// (pom2_bench), on the next offer — and never if an interrupt is taken
+    /// in its place (noteHeatInterrupt).
     void noteHeatExec (uint16_t pc, DebugBank bank) override;
     void noteHeatBusMaster(bool card) override { busMaster_ = card; codeLen_ = 0; }
     void noteHeatRetired(uint8_t spAfter, int cycles, uint64_t frame) override;
     void noteHeatInterrupt(uint8_t spAfter, int cycles, uint64_t frame) override;
 
-    /// Forget everything recorded (under stateMutex).
+    /// Forget everything recorded (under stateMutex, or detached).
     void clear();
     /// Forget the monitoring marks' figures only (under stateMutex).
     void resetCycleMonitor() { monitor_.reset(); }
     /// The stamp of "now" (0 is "never").
     uint32_t now() const;
-    /// A copy of everything recorded (Freeze).
+    /// A copy of everything recorded (tests; the window freezes only the
+    /// planes it draws, copyPlanesInto).
     HeatData freeze() const { return HeatData(*this); }
 
 private:
@@ -207,6 +227,11 @@ private:
     uint16_t codeLo_ = 0;
     uint8_t  codeLen_ = 0;
     bool     busMaster_ = false;
+    // The offered instruction, marked executed once it is known to have run.
+    void commitExec();
+    DebugBank execBank_{};
+    uint8_t  execLen_ = 0;
+    bool     execPending_ = false;
 };
 
 }  // namespace pom2

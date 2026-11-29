@@ -97,7 +97,7 @@ void installHostOpenFilesHandler()
         return;
     }
     installed = true;
-    log().info("Host", "Finder opens and Dock drops route to the disk "
+    log().debug("Host", "Finder opens and Dock drops route to the disk "
                        "boot path");
 }
 

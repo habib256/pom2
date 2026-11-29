@@ -959,13 +959,13 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
             loggedJoyHost_    = hi;
             loggedJoyGamepad_ = gp;
             if (hi >= 0) {
-                pom2::log().info(
+                pom2::log().debug(
                     "Joystick", "bound #" + std::to_string(hi + 1) + " '" +
                     joystick->activeName() + "' gamepad-mapped=" +
                     (gp ? (snesMaxInstalled ? "yes (SNES MAX owns Start/Select; F1 opens the menu)" : "yes (Start opens kiosk disk menu)")
                         : "no (use F1 for the kiosk disk menu)"));
             } else {
-                pom2::log().info("Joystick", "no pad bound");
+                pom2::log().debug("Joystick", "no pad bound");
             }
         }
     }
@@ -1219,6 +1219,9 @@ void MainWindow::onFileDrop(int count, const char** paths, bool atPointer)
             (void)playInputRecordingFile(paths[i]);
             return;
         }
+    // An AY tune (.pt3/.vgm/.vgz/.ym) goes to Tools > AY Keyboard, which plays
+    // it on its own chips: it is no disk, and nothing to mount or boot.
+    if (routeAyTuneDrop(count, paths)) return;
     if (atPointer && window) {
         double x = 0, y = 0;
         glfwGetCursorPos(window, &x, &y);

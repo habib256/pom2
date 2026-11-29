@@ -411,6 +411,7 @@ set(SOURCES
     src/MemoryHeatmap_ImGui.cpp
     src/MemoryHeatmap_ImGui_Paint.cpp
     src/MemoryHeatmap_ImGui_Panel.cpp
+    src/MemoryHeatmap_ImGui_Grids.cpp
     src/MemoryHeatmap_ImGui_Status.cpp
     src/MemoryHeatmap_ImGui_Toolbar.cpp
     src/MemoryHeatmapView.cpp
@@ -471,6 +472,14 @@ set(SOURCES
     src/sfxbeep/SfxEditor.cpp
     src/sfxbeep/SfxModel.cpp
     src/sfxbeep/SfxPulse.cpp
+    src/Pom2AyKeysHost.cpp
+    src/MainWindow_AyKeys.cpp
+    src/aykeys/AyKeysEditor.cpp
+    src/aykeys/AyKeysEngine.cpp
+    src/aykeys/AyRegisterStream.cpp
+    src/aykeys/AyTuneLoader.cpp
+    src/aykeys/Pt3Player.cpp
+    src/aykeys/Pt3Tables.cpp
     src/MainWindow_BugReport.cpp
     src/MainWindow_CardMonitor.cpp
     src/MainWindow_CardShortcuts.cpp
@@ -899,13 +908,25 @@ set(POM2_FRONTEND_HEADERS
     src/hgrpaint/HgrPaintEditorTables.h
     src/hgrpaint/IHgrPaintHost.h
     src/hgrpaint/ImportCommon.h
+    src/hgrpaint/PageMonitor.h
     src/hgrpaint/PaintLayout.h
+    src/hgrsprite/HgrSpriteLayout.h
     src/sfxbeep/ISfxHost.h
     src/sfxbeep/SfxAsmExport.h
     src/sfxbeep/SfxBank.h
     src/sfxbeep/SfxEditor.h
     src/sfxbeep/SfxModel.h
     src/sfxbeep/SfxPulse.h
+    src/Pom2AyKeysHost.h
+    src/aykeys/AyKeysEditor.h
+    src/aykeys/AyKeysEngine.h
+    src/aykeys/AyKeysVoice.h
+    src/aykeys/AyRegisterStream.h
+    src/aykeys/AyTimeline.h
+    src/aykeys/AyTuneLoader.h
+    src/aykeys/IAyKeysHost.h
+    src/aykeys/Pt3Player.h
+    src/aykeys/Pt3Tables.h
 )
 
 set(POM2_FRONTEND_SOURCES
@@ -920,6 +941,7 @@ set(POM2_FRONTEND_SOURCES
     src/MemoryHeatmap_ImGui.cpp
     src/MemoryHeatmap_ImGui_Paint.cpp
     src/MemoryHeatmap_ImGui_Panel.cpp
+    src/MemoryHeatmap_ImGui_Grids.cpp
     src/MemoryHeatmap_ImGui_Status.cpp
     src/MemoryHeatmap_ImGui_Toolbar.cpp
     src/MemoryHeatmapView.cpp
@@ -937,6 +959,14 @@ set(POM2_FRONTEND_SOURCES
     src/sfxbeep/SfxEditor.cpp
     src/sfxbeep/SfxModel.cpp
     src/sfxbeep/SfxPulse.cpp
+    src/Pom2AyKeysHost.cpp
+    src/MainWindow_AyKeys.cpp
+    src/aykeys/AyKeysEditor.cpp
+    src/aykeys/AyKeysEngine.cpp
+    src/aykeys/AyRegisterStream.cpp
+    src/aykeys/AyTuneLoader.cpp
+    src/aykeys/Pt3Player.cpp
+    src/aykeys/Pt3Tables.cpp
     src/MainWindow_BugReport.cpp
     src/MainWindow_CardMonitor.cpp
     src/MainWindow_CardShortcuts.cpp
@@ -1143,6 +1173,7 @@ set(POM2_MEDIA_SOURCES
 
 set(POM2_RUNTIME_HEADERS
     src/HostMidiPort.h
+    src/AcmeReport.h
     src/Cc65DebugInfo.h
     src/SessionSnapshot.h
     src/SessionIIc.h
@@ -1313,6 +1344,7 @@ set(HEADERS
     src/MidiFileWriter.h
     src/MidiOutputCoordinator.h
     src/HostMidiPort.h
+    src/AcmeReport.h
     src/Cc65DebugInfo.h
     src/EzColorCard.h
     src/TMS9918.h
@@ -1344,6 +1376,7 @@ set(HEADERS
     src/AppleIoNames.h
     src/ThanksCredits.h
     src/Pom2SfxHost.h
+    src/Pom2AyKeysHost.h
     src/FetchedPagesFile.h
     src/SlowMotion.h
     src/MediaMount.h

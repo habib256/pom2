@@ -118,7 +118,7 @@ bool MouseCardAppleWin::loadRom(const std::string& slotRomPath)
     };
     hasVblCalibration_ = std::memcmp(slotRom.data() + 0x226, calibration,
                                      sizeof(calibration)) == 0;
-    pom2::log().info("MouseAW",
+    pom2::log().debug("MouseAW",
         "Loaded slot ROM " + slotRomPath + " (2048 bytes)");
     return true;
 }

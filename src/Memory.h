@@ -414,9 +414,9 @@ public:
     //   * $0000-$BFFF on a non-//e machine → plain main RAM;
     //   * $D000-$FFFF with the language card reading ROM → plain ROM.
     //     That second one is not an edge case: with no LC RAM mapped, EVERY
-    //     opcode fetch of Applesoft and the Monitor goes through it. (The
-    //     equivalent trap in NeoST's bus was worth −4 % vs −20 % depending on
-    //     whether the ROM window was in the fast path — see docs/PERFORMANCE.md.)
+    //     opcode fetch of Applesoft and the Monitor goes through it. (Fast-pathing
+    //     RAM alone misses half the traffic — see docs/PERFORMANCE.md,
+    //     "The trap".)
     //
     // Everything else — soft switches, slot ROM/IO, //e aux paging with bank
     // tracing on, LC RAM, the //c alt-firmware banks, the NoSlotClock window
@@ -1587,7 +1587,7 @@ private:
     bool tappedText(pom2::InputEvent::Kind k, const char* data, size_t length) {
         pom2::InputTap* t = inputTap_.load(std::memory_order_acquire);
         if (!t) return false;
-        pom2::InputEvent e; e.kind = k; e.text.assign(data, length);
+        pom2::InputEvent e; e.kind = k; e.text.assign(data, pom2::recordedTextLength(data, length, kPasteMaxChars));
         return t->takeInput(e);
     }
     /// The $C000 read, with the paste's wait for a line to be taken

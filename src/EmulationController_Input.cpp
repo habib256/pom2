@@ -46,7 +46,9 @@
 // exchange counter), a change made by hand (noteChangedByHand: the Memory
 // viewer, the PC, a mount), a jump in time (rewind, snapshot, session), a
 // profile switch, a boot from a slot. What it records up to there stays
-// good.
+// good. A time jump and a change by hand are reported AFTER the fact, so
+// that recording closes at its own last slice boundary, without a closing
+// fingerprint (endInputJournalLocked, machineAlreadyChanged).
 //
 // THE PLAYBACK IS CHECKED. Every 15 frames the recording stores the
 // machine's fingerprint (cycle, registers, the 64 KiB the CPU sees); the
@@ -96,6 +98,7 @@ struct EmulationController::InputJournalState final : pom2::InputTap {
     size_t next = 0;
     uint64_t nextCheckpoint = 0, exchangeAtStart = 0;
     uint64_t applied = 0, checks = 0;
+    uint64_t lastSlice = 0;     // the last slice boundary a recording stood on
     int64_t epoch = 0;          // the recording's own clock (HostClock.h)
     long utcOffset = 0;
     uint64_t epochCycle = 0;
@@ -111,6 +114,12 @@ struct EmulationController::InputJournalState final : pom2::InputTap {
         if (m == kPlaying) return true;     // the recording drives; the host is not heard
         if (m != kRecording) return false;
         std::lock_guard<std::mutex> lk(mtx);
+        // Read again under the mutex: endInputJournalLocked takes `pending`
+        // and leaves kRecording in the same hold, so an input that read
+        // kRecording above and lost the race to it is applied by the caller
+        // instead of being left in a queue no one will read.
+        if (const int again = mode.load(std::memory_order_acquire); again != kRecording)
+            return again == kPlaying;
         if (isLevel(e.kind)) {
             const bool mouse = e.kind == pom2::InputEvent::Kind::Mouse;
             const std::pair<int, int> key{static_cast<int>(e.kind), mouse ? 0 : e.a};
@@ -144,6 +153,29 @@ std::tm journalTime(void* context)
     const uint64_t now = j->memory ? j->memory->getCycleCounter() : j->epochCycle;
     const double elapsed = static_cast<double>(now - std::min(now, j->epochCycle)) / j->epochHz;
     return pom2::utcTime(static_cast<std::time_t>(j->epoch + j->utcOffset + static_cast<int64_t>(elapsed)));
+}
+
+// The game port's and the keyboard's LEVELS — paddles, PB0-2, the Apple /
+// Shift / Ctrl wires, the key latch and its strobe, the keys held — as the
+// Start entry carries them (InputEvent.h). The session does not hold them,
+// and a recording only stores a level when it CHANGES: without these the
+// playback ran on the playing host's levels until the first one moved. The
+// same bytes the rewind ring keeps per frame for Step Back
+// (rememberKeyboardForFrame, EmulationController_TimeTravel.cpp).
+std::string startLevels(const Memory& mem)
+{
+    std::vector<uint8_t> state;
+    const auto gamePort = mem.sdkPaddleState();
+    state.assign(gamePort.begin(), gamePort.end());
+    mem.appendSdkKeyboard(state);
+    return std::string(state.begin(), state.end());
+}
+
+bool loadStartLevels(Memory& mem, const std::string& levels, bool apply)
+{
+    const auto* p = reinterpret_cast<const uint8_t*>(levels.data());
+    return levels.size() > 6 && mem.loadSdkPaddles(p, 6, apply) &&
+           mem.loadSdkKeyboard(p + 6, levels.size() - 6, apply);
 }
 
 uint64_t fnv(uint64_t h, const void* data, size_t n)
@@ -221,6 +253,7 @@ bool EmulationController::beginInputRecordingLocked(std::string& error)
     }
     j.entries.clear();
     j.next = 0; j.applied = 0; j.checks = 0;
+    j.lastSlice = now;
     j.endWhy.clear();
     j.exchangeAtStart = pom2::hostExchangeEpoch().load(std::memory_order_relaxed);
     // The recording's own clock starts on the host's, in its time zone.
@@ -236,6 +269,7 @@ bool EmulationController::beginInputRecordingLocked(std::string& error)
     start.event.hash = machineFingerprintLocked();
     start.event.when = j.epoch;
     start.event.a = static_cast<int32_t>(j.utcOffset);
+    start.event.text = startLevels(mem);
     j.entries.push_back(start);
     // The clock as it runs now: a playback starts from a session that
     // restores the machine's model, not an accelerator's speed of the moment.
@@ -257,27 +291,50 @@ bool EmulationController::beginInputRecordingLocked(std::string& error)
     return true;
 }
 
-void EmulationController::endInputJournalLocked(const char* why)
+void EmulationController::endInputJournalLocked(const char* why, bool machineAlreadyChanged)
 {
     InputJournalState& j = *inputJournal_;
     const int m = j.mode.load();
     if (m == kOff) return;
-    const uint64_t now = mem.getCycleCounter();
+    uint64_t now = mem.getCycleCounter();
     if (m == kRecording) {
         // What the user did last still reaches the machine — and the record.
         std::vector<pom2::InputEvent> take;
-        { std::lock_guard<std::mutex> lk(j.mtx); take.swap(j.pending); }
-        j.mode.store(kOff, std::memory_order_release);   // applyJournalInputLocked applies, not taps
-        mem.setInputTap(nullptr);
-        for (const pom2::InputEvent& e : take) {
-            applyJournalInputLocked(e);
-            j.entries.push_back({now, e});
+        {
+            // kOff in the same hold as the queue is taken (takeInput reads
+            // the mode again under this mutex): no input falls in between.
+            std::lock_guard<std::mutex> lk(j.mtx);
+            take.swap(j.pending);
+            j.mode.store(kOff, std::memory_order_release);   // applyJournalInputLocked applies, not taps
         }
-        pom2::TimedInput check;
-        check.cycle = now;
-        check.event.kind = pom2::InputEvent::Kind::Checkpoint;
-        check.event.hash = machineFingerprintLocked();
-        j.entries.push_back(check);
+        mem.setInputTap(nullptr);
+        if (machineAlreadyChanged) {
+            // The caller has already moved the machine off the recorded path
+            // (noteTimeJump runs AFTER the restore, noteChangedByHand after
+            // the edit). Its cycle may be EARLIER than the last entry — a
+            // file whose entries go back in time is refused by the decoder —
+            // and its fingerprint is not the recorded machine's, so a closing
+            // Checkpoint would fail every playback at its last cycle. The
+            // recording ends where it last stood on its own path: its last
+            // slice boundary or its last entry, with no closing fingerprint.
+            // The inputs still waiting reach the machine as it is now, and
+            // are not recorded: the machine they reach is not the recorded one.
+            // (Not the restored machine's cycle: after a jump FORWARD, a
+            // later session or snapshot, the playback would run on unchecked
+            // to a cycle the recording never reached.)
+            now = std::max(j.lastSlice, j.entries.empty() ? uint64_t{0} : j.entries.back().cycle);
+            for (const pom2::InputEvent& e : take) applyJournalInputLocked(e);
+        } else {
+            for (const pom2::InputEvent& e : take) {
+                applyJournalInputLocked(e);
+                j.entries.push_back({now, e});
+            }
+            pom2::TimedInput check;
+            check.cycle = now;
+            check.event.kind = pom2::InputEvent::Kind::Checkpoint;
+            check.event.hash = machineFingerprintLocked();
+            j.entries.push_back(check);
+        }
         pom2::TimedInput end;
         end.cycle = now;
         end.event.kind = pom2::InputEvent::Kind::End;
@@ -317,7 +374,21 @@ bool EmulationController::beginInputPlaybackLocked(std::vector<pom2::TimedInput>
         error = "This recording has no start."; return false;
     }
     const uint64_t now = mem.getCycleCounter();
-    if (entries[0].cycle != now || entries[0].event.hash != machineFingerprintLocked()) {
+    // The game port and keyboard levels the recording started with — a
+    // recording made before 2026-11-29 has none, and plays on the host's.
+    const std::string& levels = entries[0].event.text;
+    if (!levels.empty() && !loadStartLevels(mem, levels, /*apply=*/false)) {
+        error = "This recording's game port and keyboard levels are damaged.";
+        return false;
+    }
+    if (entries[0].cycle != now) {
+        error = "The machine does not stand where the recording starts (its session did not\n"
+                "load the same machine).";
+        return false;
+    }
+    // Before the fingerprint: the key latch is in the 64 KiB it hashes.
+    if (!levels.empty()) (void)loadStartLevels(mem, levels, /*apply=*/true);
+    if (entries[0].event.hash != machineFingerprintLocked()) {
         error = "The machine does not stand where the recording starts (its session did not\n"
                 "load the same machine).";
         return false;
@@ -407,6 +478,7 @@ int EmulationController::inputSliceLocked(int chunk)
     if (m == kOff) return chunk;
     const uint64_t now = mem.getCycleCounter();
     if (m == kRecording) {
+        j.lastSlice = now;
         if (pom2::hostExchangeEpoch().load(std::memory_order_relaxed) != j.exchangeAtStart) {
             endInputJournalLocked("bytes came in from outside (a serial peer, the network): "
                                   "a playback could not reproduce them");

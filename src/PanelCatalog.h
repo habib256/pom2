@@ -66,6 +66,7 @@ enum class PanelGroup {
     DevInput,       ///< Devices ▸ Input
     DevPrinting,    ///< Devices ▸ Printers & serial
     DevNetwork,     ///< Devices ▸ Network
+    DevGraphics,    ///< Devices ▸ Graphics cards (with the card shortcuts)
     DevOther,       ///< Devices ▸ Other cards
     Display,        ///< Display menu
     View,           ///< View menu
@@ -88,7 +89,7 @@ enum class PanelId : std::size_t {
     Crt, CardMonitor, Voxel, VoxelSettings,
     MemViewer, Debugger, ScreenInspector, Watch, MemBar, MemBarH, MemGrid,
     MemHeatmap,
-    HgrPaint, HgrSprite, AiControl,
+    HgrPaint, HgrSprite, AyKeys, AiControl,
     Welcome, RomStatus, Abstraction,
     Count,
 };
@@ -214,7 +215,7 @@ inline constexpr PanelInfo kPanelCatalog[] = {
   "FujiNet relay: transport, attached devices and call counters." },
 
 // ── Devices ▸ Other cards ─────────────────────────────────────────────────
-{ PanelId::ChatMauve, "panel.chatmauve", "Le Chat Mauve (slot 7)", PanelGroup::DevOther,
+{ PanelId::ChatMauve, "panel.chatmauve", "Le Chat Mauve (slot 7)", PanelGroup::DevGraphics,
   "show_chatmauve", nullptr,
   "Le Chat Mauve RGB / Eve video card controls." },
 { PanelId::NoSlotClock, "panel.nsclock", "No-Slot Clock (DS1216E)", PanelGroup::DevOther,
@@ -250,7 +251,7 @@ inline constexpr PanelInfo kPanelCatalog[] = {
   "show_debugger", nullptr,
   "Registers, disassembly, breakpoints on the PC and on memory reads /\n"
   "writes with conditions, and step / step-over / run-to-cursor." },
-{ PanelId::ScreenInspector, "panel.screeninspector", "Screen Inspector", PanelGroup::Tools,
+{ PanelId::ScreenInspector, "panel.screeninspector", "Beam Inspector", PanelGroup::Tools,
   "show_screen_inspector", nullptr,
   "The screen as really displayed: coordinates, mode, byte and address\n"
   "under the mouse, the beam, and a hi-res page saved as the beam read it." },
@@ -273,14 +274,19 @@ inline constexpr PanelInfo kPanelCatalog[] = {
   "with age. Open, every access takes the slow path; closed, it costs nothing." },
 
 // ── Tools ───────────────────────────────────────────────────────────────
-{ PanelId::HgrPaint, "panel.hgrpaint", "HGR Paint Editor", PanelGroup::Tools,
+{ PanelId::HgrPaint, "panel.hgrpaint", "Paint Editor", PanelGroup::Tools,
   "show_hgr_paint", nullptr,
-  "Paint directly into HGR/GR/DHGR video RAM through the real NTSC\n"
-  "pipeline (image import included)." },
+  "Paint directly into HGR/GR/DHGR/DLGR video RAM through the real NTSC\n"
+  "pipeline (image import included); the page monitor shows TEXT too." },
 { PanelId::HgrSprite, "panel.hgrsprite", "HGR Sprite Editor", PanelGroup::Tools,
   "show_hgr_sprite", nullptr,
   "Draw HGR sprites on a scratch page, grab from / stamp to the live\n"
   "screen, export ca65 .byte tables." },
+{ PanelId::AyKeys, "panel.aykeys", "AY Keyboard", PanelGroup::Tools,
+  "show_ay_keys", nullptr,
+  "A piano on an AY-3-8910, and a PT3 / VGM / YM player, through POM2's\n"
+  "own Mockingboard synthesis on private chips: no card, no running\n"
+  "machine needed. The registers show live; the notes light up." },
 { PanelId::AiControl, "panel.aicontrol", "AI Control (HTTP)...", PanelGroup::Tools,
   "show_ai_control", nullptr,
   "Loopback HTTP control server: keys, screenshots, snapshots, reset." },

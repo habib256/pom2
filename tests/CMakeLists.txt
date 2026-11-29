@@ -7065,6 +7065,25 @@ endif()
 add_test(NAME ay_music_export COMMAND test_ay_music_export)
 set_tests_properties(ay_music_export PROPERTIES TIMEOUT 30)
 
+# ─── AY Keyboard (src/aykeys/): PT3, VGM, YM, the engine's clock ──────────
+# Every PT3 is built byte by byte in the test (nothing copyrighted); every VGM
+# and YM comes from POM2's own writer (AyMusicExport) and must read back to
+# the same writes. Truncated and corrupted files of each kind are refused
+# without a read past the end; the engine's frames land on audio-sample
+# boundaries with no drift. The window (AyKeysEditor) is not linked: no ImGui.
+add_executable(test_ay_keys
+    ay_keys_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/AyMusicExport.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/AyKeysEngine.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/AyRegisterStream.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/AyTuneLoader.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/Pt3Player.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/Pt3Tables.cpp
+)
+target_include_directories(test_ay_keys PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME ay_keys COMMAND test_ay_keys)
+set_tests_properties(ay_keys PROPERTIES TIMEOUT 60)
+
 
 add_executable(test_mockingboard
     mockingboard_smoke_test.cpp
@@ -10174,6 +10193,12 @@ add_test(NAME debugger COMMAND test_debugger)
 # here, ten times that under a sanitizer).
 set_tests_properties(debugger PROPERTIES TIMEOUT 120)
 
+# ─── ACME report listing → debugger source map (AcmeReport.h, header-only) ──
+add_executable(test_acme_report acme_report_test.cpp)
+target_include_directories(test_acme_report PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME acme_report COMMAND test_acme_report)
+set_tests_properties(acme_report PROPERTIES TIMEOUT 30)
+
 # ─── Interrupt load: IRQ/NMI share of each video frame (InterruptLoad.h) ──
 add_executable(test_interrupt_load
     interrupt_load_test.cpp
@@ -11684,6 +11709,7 @@ add_executable(heatmap_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui.cpp
     ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui_Paint.cpp
     ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui_Grids.cpp
     ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui_Status.cpp
     ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap_ImGui_Toolbar.cpp
     ${CMAKE_SOURCE_DIR}/src/PinchZoom_ImGui.cpp
@@ -11708,7 +11734,8 @@ endif()
 # ─── HGR / DHGR Paint editor window, at four sizes and two UI scales ───────
 # The editor (src/hgrpaint, POM2's host) drawn off screen in every state that
 # changes its layout — tools, DHGR / GR, the page monitor, the file browser
-# and the import preview — at 1500x900 down to 800x560, UI scale 1.0 and 1.5.
+# and the import preview — at 1500x900 down to 800x560, UI scale 1.0 and 1.5;
+# then the HGR Sprite Editor (src/hgrsprite) at 380 to 1340 x 750.
 # Saves a PNG of each under probeOutDir()/paint_ui and fails when a window of
 # the editor clips its content (or needs a horizontal bar outside the
 # canvas). Needs a GL 3.2 context (exits 77 without one), hence a probe.
@@ -11726,6 +11753,9 @@ add_executable(paint_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Layout.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Monitor.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintModel.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteAsmExport.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteBlit.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteEditor.cpp
     ${CMAKE_SOURCE_DIR}/src/PinchZoom_ImGui.cpp
     ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
     ${CMAKE_SOURCE_DIR}/src/UiFonts.cpp

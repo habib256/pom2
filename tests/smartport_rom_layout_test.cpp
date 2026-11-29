@@ -281,7 +281,14 @@ int main()
         r = call(0x00, kMirror1, 0);
         expect(r.carry == 1 && r.a == 0x28,
                tag + "a drive plugged after INIT stays unnumbered until a reset");
+        // The Apple's RESET line does not reach the drives: a resident ProDOS
+        // keeps the numbers it mapped (2026-11-29; renumbering here sent its
+        // writes to another disk). The machine restarting does.
         craw->onReset();
+        r = call(0x00, kMirror1, 0);
+        expect(r.carry == 1 && r.a == 0x28,
+               tag + "Ctrl-Reset alone does not renumber the chain");
+        craw->onPowerCycle();
         r = call(0x00, kMirror1, 0);
         expect(r.carry == 0 && r.a == 0x00,
                tag + "S2,D1 must answer for a loaded bay 2");

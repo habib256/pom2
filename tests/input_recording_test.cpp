@@ -9,12 +9,20 @@
 //   3. a recording altered by one key is caught: the playback stops and
 //      says it left the recording;
 //   4. the host's keyboard is not heard during a playback, and the clocks a
-//      program reads run on the recording's own time while one runs.
+//      program reads run on the recording's own time while one runs;
+//   5. a recording ended AFTER the fact — by a jump back in time, by a
+//      change made by hand — is saved readable and plays to its end;
+//   6. the game port's levels at the start travel in the recording (and a
+//      recording without them, as made before 2026-11-29, still plays);
+//   7. a paste far over what the keyboard takes keeps the file readable;
+//   8. while a recording's clock is in place, the clocks' arithmetic
+//      leaves the host's time zone out.
 
 #include "EmulationController.h"
 #include "HostClock.h"
 #include "InputRecording.h"
 #include "ResourcePaths.h"
+#include "SessionFiles.h"
 #include "SnapshotIO.h"
 #include "SystemProfile.h"
 #include "AtomicFileReplace.h"
@@ -22,6 +30,8 @@
 
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -169,17 +179,190 @@ void testRecordAndPlay(const std::string& rom)
     std::printf("[ OK ] a recording altered by one key is caught: the playback stops and says where\n");
 }
 
+// Plays `path` on a fresh //e to its end; true when it finished on every
+// fingerprint.
+bool playsToTheEnd(const std::string& rom, const std::string& path, int paddle0 = -1)
+{
+    auto b = makeIIe(rom);
+    frames(*b, 7);
+    if (paddle0 >= 0) b->memory().setPaddle(0, static_cast<uint8_t>(paddle0));
+    std::string error;
+    if (!playInputRecording(*b, path, error)) {
+        std::printf("  not played: %s\n", error.c_str());
+        return false;
+    }
+    for (int i = 0; i < 3000 && b->inputJournalMode() != EmulationController::InputJournalMode::Off; ++i)
+        b->tickFrame();
+    std::printf("  playback: %s\n", b->inputJournalStatus().c_str());
+    return b->inputJournalMode() == EmulationController::InputJournalMode::Off &&
+           !b->inputPlaybackDiverged() &&
+           b->inputJournalStatus().find("finished") != std::string::npos;
+}
+
+bool decodes(const std::string& path, InputRecordingFile& file)
+{
+    std::vector<uint8_t> bytes;
+    std::string error;
+    if (!readSnapshotFileBytes(path, bytes, error)) return false;
+    if (!decodeInputRecording(bytes, file, error)) {
+        std::printf("  refused: %s\n", error.c_str());
+        return false;
+    }
+    return true;
+}
+
+void testEndedAfterTheFact(const std::string& rom)
+{
+    const std::string session = pom2test::tempPath("input-recording-jump.pom2session");
+    const std::string path = pom2test::tempPath("input-recording-jump.pom2rec");
+    std::string error, why;
+
+    // A jump BACK in time: noteTimeJump runs after the restore, on a machine
+    // whose cycle is earlier than every entry. The file used to close on that
+    // cycle and that machine's fingerprint, and the decoder refused it.
+    auto a = makeIIe(rom);
+    frames(*a, 120);
+    assert(saveSessionFile(*a, session, error));
+    frames(*a, 30);
+    assert(startInputRecording(*a, error));
+    type(*a, "PRINT 3*4\n");
+    frames(*a, 20);
+    assert(screenHas(*a, "12"));
+    a->memory().queueKey('Z');                  // still waiting when the jump comes
+    assert(loadSessionFile(*a, session, error));
+    assert(a->inputJournalMode() == EmulationController::InputJournalMode::Off);
+    assert(saveInputRecording(*a, path, why, error));
+    assert(why.find("jumped in time") != std::string::npos);
+    InputRecordingFile file;
+    assert(decodes(path, file) && "a recording ended by a time jump is readable");
+    assert(file.entries.back().event.kind == InputEvent::Kind::End);
+    for (const auto& t : file.entries) assert(t.event.kind != InputEvent::Kind::Key || t.event.a != 'Z');
+    assert(playsToTheEnd(rom, path) && "and it plays to its end");
+    std::printf("[ OK ] a recording ended by a jump back in time is saved readable and plays to its end\n");
+
+    // A change by hand: noteChangedByHand runs after the edit, and a closing
+    // fingerprint of the edited machine failed every playback on its last cycle.
+    auto h = makeIIe(rom);
+    frames(*h, 120);
+    assert(startInputRecording(*h, error));
+    type(*h, "PRINT 5\n");
+    frames(*h, 20);
+    {
+        auto st = h->lockState();
+        st.memory().memWrite(0x0300, static_cast<uint8_t>(st.memory().peekCpuView(0x0300) ^ 0xFF));
+        h->noteChangedByHand();
+    }
+    assert(saveInputRecording(*h, path, why, error));
+    assert(why.find("changed by hand") != std::string::npos);
+    assert(decodes(path, file));
+    assert(playsToTheEnd(rom, path) && "a recording ended by a change by hand plays to its end");
+    std::filesystem::remove(path);
+    std::filesystem::remove(session);
+    std::printf("[ OK ] a recording ended by a change by hand plays to its end, unchecked past it\n");
+}
+
+void testStartLevels(const std::string& rom)
+{
+    const std::string path = pom2test::tempPath("input-recording-levels.pom2rec");
+    std::string error, why;
+    auto a = makeIIe(rom);
+    frames(*a, 120);
+    a->memory().setPaddle(0, 77);               // BEFORE the recording: in no entry
+    frames(*a, 2);
+    assert(startInputRecording(*a, error));
+    type(*a, "PRINT PDL(0)\n");
+    frames(*a, 30);
+    assert(screenHas(*a, "77"));
+    assert(saveInputRecording(*a, path, why, error));
+    InputRecordingFile file;
+    assert(decodes(path, file));
+    assert(file.entries[0].event.kind == InputEvent::Kind::Start && file.entries[0].event.text.size() > 6);
+    // The playing host's paddle stands at 128: the recording's 77 wins.
+    assert(playsToTheEnd(rom, path) && "the start's game port levels travel in the recording");
+    std::printf("[ OK ] the game port's levels at the start travel in the recording\n");
+
+    // A recording made before the levels were stored: its Start has no text.
+    // It still plays — on the playing host's levels, as it always did.
+    file.entries[0].event.text.clear();
+    std::vector<uint8_t> bytes;
+    encodeInputRecording(file, bytes);
+    std::error_code ec;
+    assert(writeFileAtomic(std::filesystem::path(path), bytes.data(), bytes.size(), ec));
+    assert(playsToTheEnd(rom, path, /*paddle0=*/77) && "a recording without levels still plays");
+    std::filesystem::remove(path);
+    std::printf("[ OK ] a recording without them (before 2026-11-29) still plays on the host's levels\n");
+}
+
+void testHugePaste(const std::string& rom)
+{
+    const std::string path = pom2test::tempPath("input-recording-paste.pom2rec");
+    std::string error, why;
+    auto a = makeIIe(rom);
+    frames(*a, 120);
+    assert(startInputRecording(*a, error));
+    // 2 MiB of "aé" (3 bytes of UTF-8), shifted so that the cut would fall
+    // inside an "é".
+    std::string big = "xy";
+    while (big.size() < (2u << 20)) big += "a\xC3\xA9";
+    a->memory().pasteText(big);
+    assert(saveInputRecording(*a, path, why, error));
+    InputRecordingFile file;
+    assert(decodes(path, file) && "a paste far over the keyboard's queue keeps the file readable");
+    bool found = false;
+    for (const auto& t : file.entries) {
+        if (t.event.kind != InputEvent::Kind::Paste) continue;
+        found = true;
+        const std::string& text = t.event.text;
+        assert(text.size() >= Memory::kPasteMaxChars && text.size() <= 4 * Memory::kPasteMaxChars);
+        assert(big.compare(0, text.size(), text) == 0);
+        assert((static_cast<unsigned char>(big[text.size()]) & 0xC0) != 0x80 && "cut on a character boundary");
+    }
+    assert(found);
+    std::filesystem::remove(path);
+    std::printf("[ OK ] a 2 MiB paste is recorded as what the keyboard can take, cut on a character\n");
+}
+
+void testZoneFreeClock()
+{
+#ifndef _WIN32
+    const char* was = std::getenv("TZ");
+    const std::string saved = was ? was : "";
+    // A zone with summer time, written out (no tz database needed).
+    setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
+    tzset();
+    static int context = 0;
+    setHostTimeOverride([](void*) { return utcTime(0); }, &context);
+    const std::time_t summer = 1782864000 + 12 * 3600;    // 2026-07-01 12:00 UTC
+    std::tm fields = hostClockFromTime(summer);
+    assert(fields.tm_hour == 12 && "the recording's clock is not converted through the host zone");
+    assert(hostClockToTime(fields) == summer);
+    std::tm set = utcTime(summer);
+    set.tm_isdst = -1;                                     // as the clocks set a time
+    assert(hostClockToTime(set) == summer && "no summer hour is taken off");
+    setHostTimeOverride(nullptr, nullptr);
+    std::tm local = hostClockFromTime(summer);
+    assert(local.tm_hour == 14 && "with no recording, the clocks keep the host's local time");
+    if (was) setenv("TZ", saved.c_str(), 1); else unsetenv("TZ");
+    tzset();
+    std::printf("[ OK ] under a recording's clock the clocks' arithmetic leaves the host zone out\n");
+#endif
+}
+
 } // namespace
 
 int main()
 {
     testCodec();
+    testZoneFreeClock();
     const std::string rom = findResource("roms/apple2e.rom");
     if (rom.empty()) {
         std::printf("SKIP input_recording: needs roms/apple2e.rom\n");
         return 77;
     }
     testRecordAndPlay(rom);
+    testEndedAfterTheFact(rom);
+    testStartLevels(rom);
+    testHugePaste(rom);
     std::printf("input_recording: all assertions passed\n");
     return 0;
 }

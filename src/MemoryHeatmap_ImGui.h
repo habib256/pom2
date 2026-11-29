@@ -37,16 +37,25 @@
 //     Enter: the listing; right click: BP / BPMR / BPMW / Watch;
 //   * the hottest bytes since Clear (a click jumps there); French Touch's
 //     $C066-$C069 section / IRQ timings (FT's two bars) and POM2's own
-//     interrupt load per frame.
+//     interrupt load per frame;
+//   * in the ROM column's empty box below $C000, the I/O page, the zero page
+//     and the stack magnified 16 x 16, a cell a byte — part of the map: they
+//     zoom, pan and show in the minimap with it, and are hovered, clicked
+//     and right-clicked like it.
 //
-// The recording (MemoryHeatmap) is attached only while this window is open:
-// closed, it costs the emulator nothing. Drawn every frame (closed too) so
-// the frame it is shut detaches it.
+// The recording (MemoryHeatmap) is attached only while this window is DRAWN:
+// closed, collapsed, a hidden dock tab or kiosk mode, it costs the emulator
+// nothing. Drawn every frame (closed too) so the frame it is shut detaches
+// it. Closed, the recording is freed; not drawn but open, it is kept but
+// detached, and CLEARED when the window shows again — what it holds stopped
+// at the detach, and a map with a hole in it must not pass for a live one.
+// A frozen picture stays frozen (it says so).
 //
 // Files: MemoryHeatmap_ImGui.cpp (window, refresh, the map), _Paint.cpp (the
 // textures: pooled, glow, minimap), _Toolbar.cpp (toolbar, View popup, Go to
 // and history, keys), _Status.cpp (status line, minimap, monitor bars),
-// _Panel.cpp (inspector, loupe, menus, breakpoints, legend, PNG).
+// _Panel.cpp (inspector, loupe, menus, breakpoints, legend, PNG), _Grids.cpp
+// (the magnified I/O / zero page / stack grids, the I/O switches' names).
 
 #ifndef POM2_MEMORY_HEATMAP_IMGUI_H
 #define POM2_MEMORY_HEATMAP_IMGUI_H
@@ -90,6 +99,10 @@ public:
                 const ResolveFn& resolve = {});
     /// Detach before the controller goes (shutdown).
     void detach(EmulationController& ctrl);
+    /// Nothing is drawn this frame (kiosk, a collapsed window, a hidden dock
+    /// tab): detach the recording, keep it; render() clears and re-attaches
+    /// it when the window shows again. Takes stateMutex itself.
+    void suspend(EmulationController& ctrl);
 
     /// Something for another window, applied by the caller with the lock
     /// released: the listing, the Memory viewer, the Watch window.
@@ -109,6 +122,17 @@ public:
     { plane = selPlane_; phys = selPhys_; return selected_; }
     bool selectedRange(uint16_t& lo, uint16_t& hi) const
     { lo = rangeLo_; hi = rangeHi_; return ranged_; }
+    /// The byte under the pointer on the last frame (false: none).
+    bool hoveredByte(int& plane, uint16_t& phys) const
+    { plane = hoverPlane_; phys = hoverPhys_; return hovered_; }
+    /// Where a byte's cell centre was drawn in a magnified grid on the last
+    /// frame (false: no grid shows it), and how many grids were drawn. For
+    /// the probe.
+    bool gridPointOf(int plane, uint16_t phys, float& x, float& y) const;
+    std::size_t gridCount() const { return grids_.size(); }
+    /// Where a byte's cell centre is in the minimap's picture of its grid
+    /// (false: the minimap is not shown, or no grid holds it).
+    bool gridMinimapPointOf(int plane, uint16_t phys, float& x, float& y) const;
     float zoom() const { return xf_.scale; }
 
     /// The screen rectangle of the minimap drawn on the last frame (false:
@@ -175,6 +199,12 @@ private:
         std::vector<InterruptLoad::Frame> irq;
         InterruptLoad::Summary irqSummary;
         CycleMonitor monitor;
+        /// Where the CPU's zero page and stack are now (ALTZP: main or an
+        /// aux bank) and its stack pointer — kept while frozen.
+        int zpPlane = HeatData::kMain;
+        uint8_t sp = 0xFF;
+        /// The card in each slot (its name, "" for none): the $C0nX names.
+        std::array<std::string, 8> slotCard;
     };
     struct Loc { int plane = HeatData::kMain; uint16_t phys = 0; };
     /// The minimap's inset (the picture's corners, its scale), the collapse
@@ -222,6 +252,28 @@ private:
     void drawMonitorStrip(ImDrawList* dl, float x, float y, float w);
     void drawMonitorSection();
 
+    // ── Magnified grids (MemoryHeatmap_ImGui_Grids.cpp) ────────────────────
+    /// The grids in map units (laid out again only when the fit changes),
+    /// then through this frame's transform into grids_ — those on screen and
+    /// drawn at least a readable cell.
+    void placeGrids(float ox, float oy, float w, float h);
+    /// The plane a grid draws (-1: not drawn — its column is not).
+    int gridPlane(const heatview::MagGrid& g) const;
+    bool gridHit(float x, float y, int& plane, uint16_t& phys) const;
+    void drawGrids(ImDrawList* dl, const LabelFn& labelOf);
+    /// The minimap's pictures of the grids (MemoryHeatmap_ImGui_Paint.cpp),
+    /// and drawing them in the inset (_Status.cpp).
+    void paintGridMinimap();
+    void drawGridMinimap(ImDrawList* dl);
+    /// A byte's value in its cell, as drawValues draws it: whether it fits a
+    /// cell of w x h pixels, and drawn with a contrast from the cell's colour.
+    static bool valueFits(float w, float h);
+    static void drawCellValue(ImDrawList* dl, float x, float y, float w, float h, uint32_t cellRgba, uint8_t value);
+    void drawGridTooltip(const LabelFn& labelOf);
+    /// What an I/O address does: the switch's name, or a card's register
+    /// ("Disk II slot 6: motor on"); "" when POM2 has no name for it.
+    std::string ioName(uint16_t addr) const;
+
     // ── Beside the map (MemoryHeatmap_ImGui_Panel.cpp) ─────────────────────
     void drawInspector(EmulationController& ctrl, const LabelFn& labelOf);
     void drawLoupe(int plane, uint16_t phys);
@@ -242,6 +294,7 @@ private:
     std::string describeByte(int plane, uint16_t phys, const LabelFn& labelOf) const;
 
     std::unique_ptr<MemoryHeatmap> heat_;
+    bool attached_ = false;               // heat_ is the controller's sink
     std::unique_ptr<HeatData> frozen_;    // the picture Freeze keeps
     std::vector<Column> columns_;
     Machine machine_;
@@ -281,6 +334,19 @@ private:
     int  historyPos_ = -1;
     double flashUntil_ = 0.0;             // the byte a jump landed on, ringed
     Loc  flashLoc_;
+
+    // The magnified grids in map units and the fit they were laid out for,
+    // the ones drawn this frame (screen pixels), their minimap pictures, the
+    // pointer on one of them, which zero-page bytes carry a label (cached).
+    std::vector<heatview::MagGrid> gridsMap_;
+    std::array<float, 10> gridKey_{};
+    std::vector<heatview::MagGrid> grids_;
+    std::array<GlTex, 3> gridMini_{};
+    std::array<bool, 3> gridMiniOn_{};
+    bool hoverGrid_ = false;
+    std::array<bool, 256> zpLabelled_{};
+    int zpLabelPlane_ = -1;
+    int zpLabelAge_ = 0;
 
     // The debugger's labels in view, cached (a lookup per byte per frame
     // would be thousands of map searches).

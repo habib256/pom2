@@ -17,7 +17,7 @@ audit `docs/audits/BRIEF-parite-amont.md` pins them a subsystem at a time.
 - [CPU](#cpu) · [Z80 core](#z80-core-z80hcpp--softcardcpm-phase-1) · [SoftCard Z80](#softcard-z80-softcardz80hcpp--cpm-phase-2) · [SoftCard II](#softcard-ii-softcardiicard) · [Applicard / Premium SoftCard](#z80-cards-with-their-own-ram-applicard-premium-softcard) · [Saturn 128K](#saturn-128k-saturncard) · [Videx UltraTerm](#videx-ultraterm-videxultratermcard)
 - [Memory](#memory)
 - [Display](#display)
-- [Audio](#audio) · [Mockingboard](#mockingboard) · [Floppy mechanical sounds](#floppy-mechanical-sounds)
+- [Audio](#audio) · [Mockingboard](#mockingboard) · [AY Keyboard](#ay-keyboard-srcaykeys-pom2aykeyshost-mainwindow_aykeyscpp) · [Floppy mechanical sounds](#floppy-mechanical-sounds)
 - [TransWarp](#transwarp-applied-engineering) · [Zip Chip](#zip-chip-cpu-socket-zipchip) · [FASTChip //e](#fastchip-e-cpu-socket-fastchip)
 - [Slot bus & IRQ aggregation](#slot-bus--irq-aggregation)
 - [Storage](#storage) · [ProDOSHardDiskCard](#prodosharddiskcard-hdv--synthetic-block-model) · [CffaCard](#cffacard-cffa-20--mame-faithful-ide) · [SmartPortCard](#smartportcard-e-liron-class)
@@ -3565,6 +3565,100 @@ and publishes on close. In `pom2_headless --wav` the device is
 emulated cycles owe, so two runs give the same file
 (`headless_audio_capture_repeatable`, with `tests/testport/tune.bin`).
 
+### AY Keyboard (`src/aykeys/`, `Pom2AyKeysHost`, `MainWindow_AyKeys.cpp`)
+
+Tools ▸ Sound ▸ **AY Keyboard** (panel `panel.aykeys`, settings key
+`show_ay_keys`). A piano that plays an AY-3-8910, and a player for **PT3**
+(ProTracker 3 / Vortex Tracker II), **VGM / VGZ** and **YM** tunes, both on
+three **private** AY chips — two for a tune, one for the keyboard — rendered
+by `AyPsgSynth.h`, the code the Mockingboard card renders through. It pokes
+no card: it works with no card plugged, on a //c, with the machine paused,
+in the browser. Developer view: the fourteen registers each chip RECEIVES,
+frame by frame, decoded per channel (period, note, volume, tone/noise
+gates); the notes sounding light up on the piano in their channel's colour
+(A red, B green, C blue; the tune's second chip lighter, the keyboard amber).
+
+**Files, one concern each.** `AyTimeline.h` (a tune as tick-stamped register
+writes) · `Pt3Player` + `Pt3Tables` (module bytes → 14 registers a frame) ·
+`AyRegisterStream` (VGM and YM readers) · `AyTuneLoader` (format by CONTENT;
+`.vgz` inflated through the host; LHA-packed YM refused by name; a commented
+slot for a further format) · `AyKeysVoice.h` (note ↔ period, rescaling, the
+keyboard's instrument) · `AyKeysEngine` (the audio-thread side) ·
+`AyKeysEditor` (the window) · `IAyKeysHost.h` (the seam). The window links
+ImGui; nothing else in `aykeys/` does.
+
+**Time is audio samples, not emulated time.** A loader renders the WHOLE
+tune to an immutable `AyTimeline` on the UI thread — a PT3's pointer-chasing
+never runs on the audio thread. The engine plays event *k* at device sample
+`floor((tick_k − passStart) × rate / tickRate)`, recomputed from the
+absolute tick, so a 50 Hz tune at 48 kHz (960 samples a frame) has no drift
+whatever the emulator's speed; a loop lands on its sample, not one late
+(`ay_keys`: frame edges still exact after 100 loops).
+
+**Thread contract** (`AyKeysEngine.h`). UI → audio: COMMANDS through a
+single-producer / single-consumer ring (acquire/release indices, no lock, no
+allocation on the audio side), drained at the top of each buffer; every
+UI-side call comes from the one UI thread. TUNES: the UI thread owns them;
+a command carries a raw pointer and a generation, and a tune is freed only
+after the audio thread acknowledged a LATER generation (`ackGen_`), so
+never on the audio thread nor under its feet. Audio → UI: STATUS as relaxed
+atomics (playing, ended, tick, 3 × 14 registers) — a frame may show two
+adjacent tune frames mixed; display only. The device rate: one atomic.
+
+**The clock** (`AyKeysVoice.h`, `Pt3Player.h`). f = clock / (16·TP) ([B] GI
+AY-3-8910 data sheet). A PT3 carries no clock: POM2 assumes the Spectrum's
+1 773 400 Hz — [D] Vortex Tracker II `options.dfm` @ 5be961f6 lists
+"1.7734 MHz (ZX Spectrum)" and "1.75 MHz (Pentagon 128K)", and its own
+`AY.pas` default is 1 750 000; [F] which one a tune was written for is not
+in the file (settled by its `.vt2` `ChipFreq=` line). A YM / VGM carries its
+own (YM2/YM3: the Atari ST's 2 MHz). Two choices only: **Spectrum** ("As
+written" for a VGM or YM) runs the chips at the tune's clock;
+**Mockingboard** runs them at the Apple bus clock of the profile being
+emulated (`pom2VideoTiming(...).cpuClockHz`, never an accelerated CPU
+clock) and rescales the tune's tone, noise and envelope periods by the
+exact ratio, rounded. What cannot follow exactly: small periods (TP 3 →
+1.73 → 2 is 2.5 semitones off), the floor at 1, the 5-bit noise (31 values
+→ 18), and a buzzer's envelope-to-tone ratio (rounded separately, so it
+beats). [C] An Apple II player does a cruder version: Vince Weaver's
+`pt3_lib` (dos33fsprogs @ aa67034e) multiplies by 9/16 and truncates —
+about 43 cents sharp on NTSC, 31 on PAL.
+
+**PT3 player — POM2's own implementation**, from the rules as read in
+[D] zxtune @ 736bf600 (LGPL-3.0) and [D] pt3_lib (0BSD / GPL-2.0-only); the
+note tables copied by script from zxtune and, for 3.4+, regenerated by
+pt3_lib's generator; the volume tables regenerated by [C] Ivan Roshin's
+VolTableCreator (the Spectrum player's Z80 routine). Versions 3.0-3.9 and
+Vortex files, the four note tables in their 3.3 / 3.4+ forms, samples,
+ornaments, envelope and its slide, noise, glissando, portamento, sample /
+ornament offsets, vibrato on/off, tempo. TurboSound (the 3.7 six-channel
+mode and the "02TS" two-module file) is detected and named; only the first
+chip plays. **Compared frame by frame** against Volutar's MIT C port of
+Bulba's player on twenty real modules (2026-11-29): 16 identical; the four
+others differ only where that port is wrong — a 3.3/3.4 volume-table typo
+(cell [12][13]), a C precedence slip in the envelope offset, and a channel's
+vibrato counters left over from the previous module (`Pt3Player.h` counts
+each to the frame; the single-module re-run of EA.PT3 was not done).
+
+**VGM / YM** ([B] vgmspec171.txt; [B] ST-Sound, the YM format author's own
+loader, @ a27c2933): every other chip's VGM command is skipped by its
+documented length; YM2!/YM3!/YM3b/YM5!/YM6!, interleaved or not; YM5/YM6
+special effects and digidrums are NOT played and the window says so. Every
+offset is bounds-checked: truncated and corrupted files are refused without
+a read past the end (`ay_keys`, under ASan/UBSan).
+
+**In POM2.** `Pom2AyKeysHost` (an `AudioSource` with the native-stereo
+path: a two-chip tune left / right as on a Mockingboard, the keyboard
+centred; the card's /3, 20 Hz DC blocker and 0.35 gain), registered while
+the window is open and renewed each frame (a profile switch unregisters
+every source). Closing the window pauses the tune; a tab hidden behind
+another keeps it playing. **Keys**: while the window is focused and no text
+field is active, the editor calls `ImGui::SetNextFrameWantCaptureKeyboard`,
+so `main.cpp`'s gate (`KeyChord.h` `routeHostKey`) keeps the piano keys
+from the Apple II and still routes F8-F12, Ctrl+Alt+F/G and Ctrl+Shift+P.
+**Drops**: a dropped `.pt3/.vgm/.vgz/.ym` opens the window and loads there
+(`routeAyTuneDrop`, before the recording, disk and ROM routes). Pinned by
+`ay_keys`.
+
 ### SSI263 + Echo+ (Street Electronics)
 
 `pom2::Ssi263` (`Ssi263.h/.cpp`) — Silicon Systems Inc. SSI263A
@@ -6522,8 +6616,39 @@ Ported from MAME `bus/a2bus/a2cffa.cpp`.
   implemented and is closed as out of scope in the standing decisions.
   Mounts via HDV Library.
 
-Pinned: `cffa_card_smoke` (ROM-gated). MAME cross-check ([D]): `mame
-apple2ee -sl7 cffa2 -hard1 <img>` (romset `~/mame_roms/cffa2/`).
+- **RESET reaches the drive, and nothing else** *(2026-11-29,
+  [audit](docs/audits/reset-wiring-2026-11-29.md) § 2)*. [B] CFFA 2.0B
+  schematic: edge pin 31 → JP1 "Reset Enable" (factory-installed, manual
+  2.11 Table 1) → IDE pin 1 / CF pin 41, so `onReset()` resets the
+  `AtaBlockDevice`. [B] The CPLD has no reset input (manual 2.11 Listing 1:
+  every flip-flop `CLRN = PRN = VCC`), so the EEPROM write-enable latch
+  `CONFIG_ALLOW_WRITE` — set by `$C0n3`, cleared by `$C0n4` — **survives a
+  Ctrl-Reset**, and so do the two SN74HCT373 data latches (no clear input).
+  `onPowerCycle()` re-protects the EEPROM ([B] ATF1502ASV data sheet § 4,
+  registers initialised at power-up; [F] only if the shipped `.jed` set the
+  power-reset option — POM2 keeps "protected"), zeroes the latches ([F]
+  stand-in), then calls `onReset()`. [D] MAME `a2cffa.cpp` `reset_from_bus`
+  @ mame0287 re-locks the EEPROM on every reset; POM2 did too until this
+  date — overruled by the CPLD source, do not re-align. Not modelled: JP1
+  removed, and the soft-unlock window is wider than the CPLD's
+  `$C800-$C81F` (a separate matter).
+- **The drive's post-reset taskfile is ATA-2's** *(2026-11-29)*. [B] ATA-2
+  X3T10/948D rev 4c § 8.1.1 g / § 8.2.1 g: Sector Count 01h, Sector Number
+  01h, cylinder 0, Device/Head 00h; § 8.1.1 h + Annex A.4: Error 01h
+  (diagnostics passed, no device 1). POM2 left SC 0, SN 0, D/H `$A0` before.
+  One `reset()` serves power-on, RESET- and SRST, and puts the default 16 × 63
+  geometry back on all three ([B] § 7.2; SanDisk CF manual § 5.1.17 — CF cards
+  revert on SRST too; [F] an ATA-3 drive "may" keep its `$91` geometry). The
+  member initialisers of a never-reset `AtaBlockDevice` are unchanged (SC 0,
+  D/H `$A0`): every mount (`loadImage`, `adoptImage`, `loadImageFromBytes`),
+  eject and cold boot resets the device, so a guest only meets them on a
+  card hot-plugged with no medium.
+
+Pinned: `cffa_card_smoke` (ROM-gated); the reset rules in
+`card_snapshot_state` (EEPROM latch and '373 kept by `onReset`, cleared by
+`onPowerCycle`) and `ata_block_device` (post-SRST taskfile + geometry). MAME
+cross-check ([D]): `mame apple2ee -sl7 cffa2 -hard1 <img>` (romset
+`~/mame_roms/cffa2/`).
 
 ### SmartPortCard (//e Liron-class)
 
@@ -7241,28 +7366,59 @@ the event type: `InputEvent.h`.
   ProDOS date) go through `pom2::hostLocalTimeNow()` (`HostClock.h`); a
   recording or a playback overrides it with the recording's start second and
   UTC offset plus the EMULATED time since, so a date replays the same bytes
-  anywhere.
+  anywhere. While that clock is in place, its fields are the recording's
+  local time carried as UTC, so the clocks' offset arithmetic (a set
+  No-Slot Clock, a ThunderClock Time Set) goes through
+  `pom2::hostClockToTime` / `hostClockFromTime` — `timegm` / `gmtime`
+  instead of `mktime` / `localtime` — and does not depend on the zone or
+  the daylight-saving rules of the host that records or plays *(2026-11-29)*.
+- **The start's levels.** The session holds no game port and no keyboard
+  levels, and a level is only recorded when it changes, so the Start entry
+  carries them in its text (*2026-11-29*): `Memory::sdkPaddleState` (paddles,
+  PB0-2, Apple / Shift / Ctrl wires) then `appendSdkKeyboard` (key latch and
+  strobe, held keys) — the bytes Step Back keeps per frame. The playback
+  applies them before it checks the start's fingerprint. A recording made
+  before has an empty text and plays on the playing host's levels, as it
+  did; no format change (an older POM2 ignores the text).
 - **What ends a recording** (at that cycle, saying why, the file then saved
   by itself): bytes coming IN from a peer (`pom2::noteHostExchange`, a
   counter apart from `noteHostIo`: SSC receive, Uthernet, FujiNet),
   `noteChangedByHand`, a disk change (`noteHostMediaSwap`), `noteTimeJump`,
-  a profile switch, `bootFromSlot`. Refused at start: a scrub, a card holding
+  a profile switch, `bootFromSlot`, quitting POM2 (saved at quit, `main.cpp`,
+  *2026-11-29*). Refused at start: a scrub, a card holding
   a host connection, a paste or a cassette playing, a 4play or SNES MAX
   card (they read the host's pads themselves). Step Back is refused while
   one runs.
+- **Ended after the fact.** `noteTimeJump` runs AFTER the restore at every
+  caller, `noteChangedByHand` after the edit: the machine is no longer the
+  recorded one, and after a jump back its cycle is earlier than the last
+  entry. So those two end with `machineAlreadyChanged`: the End entry goes
+  on the recording's last slice boundary (or its last entry, whichever is
+  later), with no closing fingerprint, and the inputs still waiting reach
+  the machine as it is without being recorded *(2026-11-29; before, the
+  file was refused by its own decoder after a jump back, and failed its last
+  check after a change by hand)*.
+- **Pastes** are recorded as what the keyboard can take — at most
+  4 × `kPasteMaxChars` bytes, cut on a UTF-8 boundary
+  (`pom2::recordedTextLength`, `InputEvent.h`) — not the whole clipboard:
+  a text over the decoder's 1 MiB limit made the whole file unreadable.
 - **Checked.** Every 15 frames (and at the end) the recording stores the
   machine's fingerprint (`machineFingerprintLocked`: cycle, registers, the
   64 KiB CPU view); the playback compares at the same cycle and stops at the
   first difference — or when no instruction ends on an entry's cycle — and
   says where (`inputPlaybackDiverged`). The host is not heard while a
-  playback runs. Pinned by `input_recording` (a real //e session with
-  typing, a paddle and a Ctrl-Reset, played on a fresh machine; then one
-  altered key, caught).
+  playback runs, and the CPU worker is parked from the session load to the
+  first entry (`playInputRecording`: a slice run in between left the machine
+  off the recording's first cycle). Pinned by `input_recording` (a real //e
+  session with typing, a paddle and a Ctrl-Reset, played on a fresh machine;
+  then one altered key, caught; a recording ended by a jump back and by a
+  change by hand, both played to their end; the start's paddle level, with
+  and without it stored; a 2 MiB paste; the zone-free clock arithmetic).
 - **File:** `POM2INPT`, version 1, the encoded session (`.pom2session`
   payload, disks embedded), then fixed-layout entries (cycle, kind, three
   ints, four doubles, hash, a second count, text). Written unlocked, at stop,
-  to `<user data>/recordings/rec-YYYYMMDD-HHMMSS.pom2rec`. Not in the
-  browser build yet.
+  to `<user data>/recordings/rec-YYYYMMDD-HHMMSS.pom2rec`
+  (`pom2::newInputRecordingPath`). Not in the browser build yet.
 
 ### Rewind / time-travel
 
@@ -9266,13 +9422,36 @@ CHANGELOG).
 `$C0nX` therefore still answers `$FF`, and `hostStrobeLog()` records what a
 guest does with it. → `docs/backlog/cards.md` § CARDS-002
 
+**Ctrl-Reset is a warm start; power off/on is a cold one** *(2026-11-29,
+[audit](docs/audits/reset-wiring-2026-11-29.md) § 1)*. [A] The 820-0204-B
+trace (markadev AppleII-RevEng @ `c36f316b`) sends edge pin 31 through a
+TL7705 supervisor to `~{LRESET}`, which reaches the card's 65SC02, the U15
+74HCT175 that holds the ROM-half bit (`$7C00`), and the ASIC — **not the
+SRAMs**, which have no reset input. [C] The firmware relies on that: `$C0F9`
+tests a warm-start mark at `$01FB-$01FD` (`$01FD = $01FC ^ $A5`) and takes
+`JMP ($01FB)` at `$C103` when it holds, the cold path at `$C106` when it does
+not; it also saves `$084E` and `$0AE4` on the stack around its RAM test. So
+`onReset()` restarts the CPU (`M6502::softReset`: SP − 3, I set, D clear),
+forces the upper ROM half and clears the ASIC's latches and timer ([F]
+stand-ins, which the POST rewrites anyway) — and keeps the RAM.
+`onPowerCycle()` zeroes the RAM ([F]: SRAM power-up content is undefined;
+zeros fail the mark), loads POM2's power-on registers, then calls
+`onReset()`; plugging the card runs it too. Until this date `onReset()` zeroed
+all 28 KB, so every reset was a cold start. Still [F]: whether the ASIC can
+itself pull `~{LRESET}` (a host-side card reset), whether it holds the SCC's
+/RD and /WR low together during it (the SCC reset is kept as a stand-in; the
+firmware issues WR9 = `$C0` on both paths at `$F0A7`), and the TL7705's
+1.3 ms release delay ([B] TI SLVS028K), not modelled.
+
 Pinned by `workstation_card_smoke`: cold reset enters `$C000` in the high ROM
 half, the card's 65C02 completes the POST, the SCC ends in SDLC at 230400
 bit/s, **the card acquires a LocalTalk node address and transmits LLAP
 frames**, the bank trampoline is where the map says, `$Cn00` round-trips to
 card RAM both ways, `$C800` serves the host driver, the snapshot round-trips
-(chip included) and rejects foreign blobs, reset re-boots cleanly, and —
-plugged into a real `SlotBus` — the guest reads the shared page through
+(chip included) and rejects foreign blobs, **a bus reset keeps card RAM and
+takes the firmware's warm path (`$C103`) with `$084E`/`$0AE4` intact, a power
+cycle clears it and takes the cold one (`$C106`)**, both re-pass the POST,
+and — plugged into a real `SlotBus` — the guest reads the shared page through
 `Memory::memRead`.
 
 And pinned from outside POM2 entirely by `workstation_card_cardcat`, which
@@ -10234,6 +10413,24 @@ XOR-deltas it — a mostly-idle NIC costs a handful of bytes per frame. The
 *inbound frame queue* is deliberately NOT saved: it mirrors host network
 state that has moved on by the time a rewind replays, and restoring it
 would re-deliver packets the guest already consumed.
+
+**Reset and power** *(2026-11-29, [audit](docs/audits/reset-wiring-2026-11-29.md)
+§ 3)*. [B] The card stores **no MAC**: the IET8900 "IP Dragon" module that
+carries the CS8900A ties EEDI to GND (data sheet PB1 p. 2), and the CS8900A
+data sheet DS271F4 § 4.6.2 makes the Individual Address undefined after any
+reset without an EEPROM. So `onPowerCycle()` puts the configured address
+back (`setMacAddress`, else `kDefaultMac` — an [F] stand-in for
+"undefined") before the reset; a guest-programmed IA used to survive a cold
+boot. `onReset()` is unchanged — a full chip reset that **keeps** the IA —
+and both halves are graded, not settled: [F] whether the carrier wires slot
+pin 31 (active low) to the module's RESET (J1.6, active high, so through its
+74LS04 — [E], an inference from the parts list) is undocumented, and [D]
+MAME `uthernet.cpp:55` @ mame0287 resets the chip on Ctrl-Reset while
+AppleWin `Uthernet1.cpp:1033` @ 0aee064a does nothing; the kept IA is [F]
+(MAME/VICE's "real HW keeps the last set address" is [E]). No driver found
+cares: [C] IP65's `reset:` rewrites the IA every time. The software test
+that would settle both is in [the measurement disk plan](docs/measurement_disk_plan.md)
+§ 1.
 
 Pinned by `uthernet_cs8900_smoke`.
 
@@ -12184,8 +12381,7 @@ cut that day offered the toggle only on a MOUNTED image, per drive / per
 card, and was withdrawn the same afternoon: on the real hardware the
 protection is the disk's (see § The notch under Storage).
 
-**A "Mounted" block heads the window** *(2026-09-08)*, the shape of
-NeoST's media pages: one row per loaded medium — a small eject button, a
+**A "Mounted" block heads the window** *(2026-09-08)*: one row per loaded medium — a small eject button, a
 small lock button, then "S6 D1: name" (Disk II drives per card, the two
 3.5" drives, the HDV; an empty drive draws nothing, the tree below is
 where a disk goes in). Eject reuses the per-tab requests
@@ -12320,8 +12516,10 @@ frame: the screen jitters and the tab won't drag out. Hence the
 Presets: **Reset** (screen above the machine keyboard on the left;
 **Drives / Disk Library / Slot Configuration** tabbed on the right),
 **Emulation** (widest screen, one storage column, no debug
-tools), **Debug** (memory viewer + maps right, horizontal map along the bottom),
-**Audio** (Mockingboard/Phasor/Echo+ right, mixer + tape bottom-right). The
+tools), **Basic Dev** (`DockLayout::Debug`: the screen left, the Debugger
+right, the Watch window under it) and **French Touch Dev**
+(`DockLayout::FrenchTouch`: Beam Inspector + Debugger over the Paint Editor
+as a page monitor + the Memory Heatmap). The
 menu entries are actions with no checkmarks — the moment a tab is dragged, the
 "active" preset stops describing what's on screen.
 
@@ -12445,7 +12643,7 @@ would hand the gesture to a panel hidden behind a floating window.
 **The views**: the memory heatmap (`zoomAt` about the fingers; not over its
 minimap), the HGR/DHGR Paint editor (its 1×-16× ladder) and sprite editor
 (cell size) — both through `IHgrPaintHost::takePinch`, a virtual that POM1's
-host leaves at its default — the Screen Inspector (leaves Fit, scrolls to
+host leaves at its default — the Beam Inspector (leaves Fit, scrolls to
 keep the point), the ImageWriter paper (Fit width → 25 %-200 % ladder) and
 the 3D voxel view (a dolly). The Apple II Screen, the Card Monitor and the
 keyboard panel size themselves to their panel and have no zoom to drive.
@@ -12526,7 +12724,12 @@ stale one behind.
 
 ### HGR / DHGR Paint editor (hgrpaint/, shared with POM1)
 
-Tools → *HGR Paint Editor* / *HGR Sprite Editor*. The editor itself (`src/hgrpaint/`, ~7 k lines:
+Tools → *Paint Editor* / *HGR Sprite Editor*. The paint window is titled
+"Paint Editor" (it edits HGR, GR, DHGR and DLGR and monitors TEXT) but keeps
+`HGR Paint Editor` as its ImGui id (`Paint Editor###HGR Paint Editor`): the
+id is what `imgui.ini` and `selectDebugTabs`' `FindWindowByName` look up,
+and POM2's ImGui hashes only the part after `###`, so saved layouts still
+find it. The editor itself (`src/hgrpaint/`, ~7 k lines:
 canvas/tools/undo/clipboard + the ii-pix-style image importer with CAM16-UCS
 perceptual dithering) is the **portable module shared verbatim with POM1** —
 it only talks to the emulator through the `hgrpaint::IHgrPaintHost` seam.
@@ -12547,6 +12750,42 @@ POM2's side is `Pom2HgrPaintHost`:
   monitor). Code `HgrPaintEditor_Monitor.cpp`, host `liveVideo` /
   `renderTextPage`; the rule pinned by `dhgr_paint_model`.
 
+- **Split monitor, as shipped** *(2026-11-29)*: two pages side by side, each with its choice above it, and nothing else — the crosshair, the cell outline, the status lines and the rail described below were built and removed the same day at the owner's request (a point of the screen is read in the Beam Inspector); their rules stay in `PageMonitor.h`, tested and unused by the window.
+- **Split monitor** *(2026-11-29)* — the **Split** box next to Monitor
+  shows two views side by side, **A** and **B**, for a program that changes
+  mode or page during the frame (what the Beam Inspector's band shows above
+  it in the French Touch Dev layout). Each view has ONE combo above it with
+  the single view's choices: the page on screen, the page behind it, or a
+  page picked from the list (the page row loses its buttons while Split is
+  on; off, the single view is unchanged). The first time Split is ticked, B
+  takes the page behind when A follows the screen, else A's mode on the
+  other page. Both pages are drawn at the same scale, so their rows line
+  up. **Crosshair**: the point hovered in one view is marked at the same
+  beam position in both — a faint cross and the cell it falls in, in each
+  view's own grid (280x192 HGR, 40x48 GR, 560x192 DHGR, 80x48 DLGR,
+  40/80x24 TEXT) — and one status line per view under the pair gives x / y
+  in that grid, the byte's address, main or aux for the double modes and
+  80 columns, and its value. **Rail — built and removed the same day** (owner: the Beam Inspector already carries that band; `railAt` and `displayedLines` stay, tested and unused by the window). As built: a strip along each view's left edge,
+  green on the lines where the beam displayed that view's mode AND page in
+  the last complete frame, white where the line changed mode or page inside
+  it and part of it came from that view, dark elsewhere. Its data is
+  `IHgrPaintHost::displayedLines` (optional; default: no data, no rail):
+  per line the mode, page, MIXED's text band and 80 columns at its first
+  byte, the bits of every mode/page it showed, and whether that changed
+  inside it. POM2's host builds it from `Memory::displayFrame` — the same
+  record the Beam Inspector's band is drawn from (the frame-start switches
+  + every throw of the last published frame; the beam view's composite
+  while that is on) — copied under one `lockState()` and folded with it
+  released: each line at its first byte and at every byte a switch is
+  thrown on (`splitColumns`), through `scannedVideoPage`, so a throw that
+  changes neither mode nor page (ALTCHAR, MIXED above line 160) splits
+  nothing. The rules are pure, in `hgrpaint/PageMonitor.h`
+  (`monitorCellAt`, `noteDisplayed`, `railAt`), and pinned by
+  `dhgr_paint_model`, which also checks `monitorCellAt` against the single
+  view's hover at every pixel. Split and B's choice are not persisted, like
+  the rest of the monitor; `setMonitor()` (the layout's call) never ticks
+  Split.
+
 - **Window layout** *(2026-11-28)* — page row + toolbar (file, undo / redo
   / clear, zoom, a **View** menu with grid, seams, 4:3, NTSC colour and its
   pipeline, flipbook, ghost, onion skin), side panel (tools, the current
@@ -12562,7 +12801,9 @@ POM2's side is `Pom2HgrPaintHost`:
   patterns, tool icons). **Probe** `paint_ui_probe` (`make probes`): the
   editor with POM2's real host at 1500x900 / 1180x760 / 960x640 / 800x560,
   UI zoom 1.0 and 1.5, in every layout state (tools, DHGR + flipbook +
-  ghost + onion, GR, the View menu, the monitor, both dialogs); PNGs under
+  ghost + onion, GR, the View menu, the monitor, the split monitor with and
+  without the mouse over view A — `g3_monitor_split`,
+  `g4_monitor_split_hover` — both dialogs); PNGs under
   `probeOutDir()/paint_ui`, and it fails when one of the editor's windows
   clips its content, needs a horizontal bar (the canvas excepted) or hangs
   off the screen. It sets the editor's state through
@@ -12701,6 +12942,33 @@ scorer now carries row 0 (pinned byte-identical to `renderHiRes` in
   ProDOS volume.
 - **Sprite editor** (`src/hgrsprite/`, POM1 port, same host seam):
   scratch-page sprite drawing, grab/stamp vs the live screen, ca65 export.
+  Layout: the cell size defaults to **Fit** (the shape and colour canvases
+  fill the window; the Zoom slider or a pinch takes over, Fit or a smart
+  magnify gives it back); the left bar is as wide as its captions — "×2
+  colour" (the whole sprite's one colour, live at ×2 only) and "×1 palette"
+  (bit 7 of every byte, Violet/Green vs Blue/Orange, live at ×1 only); the
+  toolbar rows, the files row and the placement pane flow
+  (`hgrpaint::layout::Flow`) instead of cutting, a slider narrows or puts its
+  label above it rather than lose it, a long status is elided in the middle.
+  **The body is responsive** (`HgrSpriteLayout.h`, pure, no ImGui): WIDE
+  (the Stamp pane beside the canvases) only when the column left beside it
+  holds both canvases side by side at a useful cell (16/14 of the font, i.e.
+  16 px at scale 1.0) and both titles; else NARROW — the canvases on the
+  full width, the Stamp pane under them, the files row under that. Decided
+  from widths only (monotonic in the width, so no flicker). The canvases go
+  side by side or one above the other, whichever gives the larger Fit cell
+  (never side by side when the titles would overlap; short titles "Shape" /
+  "Colour" when the long ones do not fit the column). Fit never drops below
+  8/14 of the font while the width allows more (less for a canvas already
+  12 font sizes long): the column scrolls instead. The column's scroll bar
+  width is always kept free, so its appearing cannot change the cell. Docked
+  at ~465 px (scale 1.0) the 2×16 default sprite gets 11 px cells, two
+  154×176 canvases side by side (they were ~85 px). Pinned in
+  `hgr_sprite_undo` with the measures POM2's fonts give at 380-1340 px and
+  scales 1.0 / 1.5; drawn by `paint_ui_probe` (`sprite_<W>x750_s10|s15_*`).
+  The dev sprite
+  library section exists only when the host serves a non-empty library
+  (`IHgrPaintHost::devSprites`, POM1's; POM2 serves none, so no header).
   **DHGR target** (POM2): the mono shape stamps/grabs/previews/exports as
   140-px 16-colour pixels on the DHGR pair (transparent background;
   export = `name_aux`/`name_main` byte-pair tables).
@@ -12747,6 +13015,19 @@ escape sequence could forge a log line or rewrite the terminal.
 `\n` / `\r` / `\t` / `\xNN`, and caps a line at 8 KiB with a marker;
 central because there are ~450 call sites and no POM2 message legitimately
 carries a newline. Pinned by `log_escape_sanitize`.
+
+**The console has a level** *(2026-11-29)*. A start used to print some fifty
+lines, most of them plumbing (which card ROM was found where, audio buffer
+sizes, the resets of start-up). The console now prints Info and above — the
+version, the machine, the media, anything wrong — and the plumbing is logged
+at Debug: `POM2_LOG=debug` shows it, `warn` / `error` narrow it further
+(`Logger::setConsoleLevel`). The same Info line repeated within one second is
+printed once: start-up builds the default machine and then the saved
+profile, so each mounted disk was announced three times; one second, so an
+event that really repeats (a save, a mount) is still reported each time.
+Neither applies to a sink (`setSink`: a libretro frontend has its own level
+filter and gets every line). `tools/wasm_links_smoke.mjs` reads the console
+(`booted disk:`, `--mount`): a line a script waits for stays at Info.
 
 ## Host control center (Slot Configuration + Floppy Emu)
 
@@ -13720,10 +14001,10 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   instruction boundary at or after an absolute beam-clock cycle — up to one
   instruction late, never early. It names a time, not an address, so it
   also fires while a card's processor holds the bus (`beamStopDue`, asked
-  between the card's instructions; `Hit::busMaster`). From the Screen Inspector: Next line, Next
+  between the card's instructions; `Hit::busMaster`). From the Beam Inspector: Next line, Next
   frame, VBL, a right click on the picture, a right click on a row of the
   switch list.
-- **Screen Inspector.** The beam marker is a cross over the whole picture in
+- **Beam Inspector.** The beam marker is a cross over the whole picture in
   two tones (dark edge, a core of the user's colour,
   `screen_inspector_beam_colour`): any single colour is one an Apple II
   picture can be. In blanking, an arrow on the edge the beam is behind. Drawn
@@ -13761,7 +14042,7 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   ruling, 2026-11-27: recording is the user's to turn on). A landing first
   re-executes the two frames leading to the one it restores, so the video
   soft-switch log and the published frame are rebuilt
-  (`Memory::setKeepVideoLogOnRestore`): without it the Screen Inspector had
+  (`Memory::setKeepVideoLogOnRestore`): without it the Beam Inspector had
   no page flip left to show after a step back.
   Both buttons are greyed, with the reason in their tooltip
   (`debugCanStepBack`), when the machine runs, the rewind is not recording,
@@ -13891,10 +14172,10 @@ additions, asked for by Grouik while writing his own demos in POM2:
 Pinned by `disasm_navigation` (the walk and the beam arithmetic); the panel
 itself is UI and has no test.
 
-**Beam view, slow motion, Screen Inspector** *(2026-11-25, same requests)*.
+**Beam view, slow motion, Beam Inspector** *(2026-11-25, same requests)*.
 
 - **Beam view** (`Memory::setBeamView`, `MemoryBeamView.cpp`; a checkbox in
-  the Screen Inspector — the Debugger's own copy went on 2026-11-27, a
+  the Beam Inspector — the Debugger's own copy went on 2026-11-27, a
   second box for one switch — off by default, not persisted). The
   display normally paints the last PUBLISHED frame, which lags by up to a
   frame — invisible at full speed, twenty seconds at 0.1 %, and wrong for
@@ -13920,7 +14201,7 @@ itself is UI and has no test.
   instruction costs its exact cycles and a video soft-switch access lands on
   its own cycle inside the instruction, but the machine advances by whole
   instructions — at 0.1 % a tick is about 20 cycles, a few instructions.
-- **Screen Inspector** (`ScreenInspector_ImGui.*`, Tools menu): the
+- **Beam Inspector** (`ScreenInspector_ImGui.*`, Tools menu): the
   display's own picture, zoomed, with the beam drawn on it under the beam
   view. **The state is per BYTE, not per line** (`Memory::displayFrame`,
   `DisplayFrame::at(y, column)`): French Touch's DIX flips TEXT, PAGE2 and
@@ -13939,7 +14220,8 @@ itself is UI and has no test.
   byte from the page its screen position displayed, holding what RAM held
   when the beam read it — `SCREEN-<stamp>-HGR#062000`, `-HGRAUX#062000`,
   `-TEXT#060400`, `-TEXTAUX#060400` in `screenshots/`, one per page the
-  frame used, loadable by the Paint editor and any Apple II tool.
+  frame used, loadable by the Paint editor and any Apple II tool. The
+  colours of the two edges are in the toolbar's *Legend (?)* tooltip.
 - **AppleWin's keys** in the Debugger, while it has the focus (and the
   keys are then kept from the Apple II): [D] AppleWin @ 7fd7fd7c,
   `Debug.cpp` `DebuggerProcessKey` — Space step, Ctrl+Space over,
@@ -13947,7 +14229,8 @@ itself is UI and has no test.
   run to cursor; Right follows the operand's target, Ctrl+Right sets PC to
   the cursor, Shift+Right and Tab return to the PC; Shift+Left jumps to the
   caller. The listing comes first in the panel and takes its height; the
-  tools (assembler, symbols, source, profiler, OS calls) fold below it.
+  tools (assembler, symbols, source, profiler, OS calls) share one tab
+  strip below it (see *Layout* below).
 - **The header is five aligned rows** — CPU, Video, Memory, Beam, Cycles —
   each behind the same 8-character label. *Video* spells the live switches
   (GRAPHICS/TEXT, HIRES/LORES, PAGE1/PAGE2, MIXED, 80COL, DHGR, 80STORE,
@@ -13963,11 +14246,18 @@ itself is UI and has no test.
   entries are descriptions of the action (a developer names switches their
   own way); the monitor names were cross-checked against AppleWin's
   `APPLE2E.SYM`. A symbol file is the program's own vocabulary and wins.
-- **Docking.** Three layout presets: Emulation, **Mini-Apple II** (the
+- **Docking.** Four layout presets since 2026-11-29: Emulation, Mini-Apple
+  II, **Basic Dev** and **French Touch Dev**. Basic Dev is what "Debug" was,
+  with the plain Apple II Screen in front instead of the Beam Inspector
+  (owner: the inspector is French Touch Dev's picture pane); French Touch
+  Dev is the four panes of French Touch's AppleWin "SHOW4" — Beam Inspector
+  and Debugger on top, the Paint Editor opened as a read-only page Monitor
+  and the Memory Heatmap under them. The paragraph below describes the
+  mechanism, which both share. Before that: Emulation, **Mini-Apple II** (the
   screen in its Monitor II frame above its keyboard, storage on the right — the former "Reset to
   default", still `DockLayout::Reset` and `layout.reset`) and Debug; the
   Audio one is gone, nobody used it. **Debug** is two halves and nothing
-  else: Screen Inspector on the left (a tab beside the Apple II Screen),
+  else: Beam Inspector on the left (a tab beside the Apple II Screen),
   Debugger on the right, the Disk Library a tab behind it — it opens those
   three, CLOSES every other panel and
   brings both tabs to the front (`MainWindow::selectDebugTabs`, over a few
@@ -13985,7 +14275,7 @@ itself is UI and has no test.
 - **Speaker SFX editor** (Tools ▸ Sound; `src/sfxbeep/`, shared verbatim
   with POM1; `Pom2SfxHost.*`). POM1's beeper editor: 50 built-in cues, a
   pitch / duration curve, and an assembler export of the table a program
-  plays through `$C030`. POM2's host previews it with its OWN audio source
+  plays through `$C030`. The bank list fills the window's height. POM2's host previews it with its OWN audio source
   (`SfxPreviewAudio`: pulses to a square wave at the active profile's CPU
   clock), so it sounds with the machine stopped and costs no CPU time.
 - **One power-on.** The constructor used to set the machine running, then
@@ -14063,6 +14353,38 @@ itself is UI and has no test.
   that wrap under their values, its buttons wrap, the listing takes the
   whole width (an operand's note needs it), and breakpoints and watches
   fold under it with their counts in the header, like the other tools.
+- **Layout** *(2026-11-29, ergonomics pass)*. **Debugger:** ONE command row
+  (`drawControls`, which ends with `drawNavigation`): the run state in a
+  fixed-width slot (Running / Stopped / Halted), the six verbs as icon
+  buttons whose tooltips name the action and its key (Run/Stop
+  `ICON_FA_PLAY`/`PAUSE`, Step `FORWARD_STEP`, Step Over
+  `ARROW_ROTATE_RIGHT`, Step Out `RIGHT_FROM_BRACKET`, Step Back
+  `BACKWARD_STEP`, Run Back `BACKWARD`), Rec, Run To Cursor, Follow PC, Go
+  to, Keys (?); each item wraps (`sameLineOrWrap`) only when it does not
+  fit. A suspended Follow PC shows a dash (`ImGuiItemFlags_MixedValue`),
+  and its "(looking elsewhere: Tab = back to PC)" note appears only where
+  the row has room for it and the rest — appearing on a wheel turn, it must
+  not wrap the row and move the listing under the pointer. `drawStopBanner` draws a line only when there is a reason (a hit, a
+  halted CPU): the reason, then the bank, the access bank and the beam on
+  the same line while they fit. The listing's height is `avail` minus what
+  sits under it THIS frame — two rows for the Breakpoints header and the
+  tool strip, the breakpoint list's 200 px when open, the open tool's
+  measured height (`toolHeight_`, written as it is drawn) — floored at ten
+  lines (eight of code), below which the window scrolls. The open states
+  are read when the frame begins (`TreeNodeGetOpen("###bpwatch")`,
+  `toolTab_`), so a click under the listing takes effect on the next frame,
+  the one sized for it. The tools — Assemble, Symbols, Source, Profiler, OS
+  calls — are one strip of `TabItemButton`s (`drawTools`): a real ImGui tab
+  bar always has a tab selected, and the tools must be able to be all
+  folded; the open one wears the selected tab's colour and draws in a child
+  of its own height. **Beam Inspector:** one toolbar row — Beam view and
+  its colour, *Zoom [Fit][factor]* (greyed, showing the fitted factor, while
+  Fit is on), Next line / Next frame / VBL, Switches, the PNG and
+  pages-as-fetched saves as icons, *Legend (?)* (the swatches, in a
+  tooltip) — then the Beam line with "top edge: line N", then Pixel and
+  Memory on one line when the panel is wider than the longest line either
+  can print (decided from the width, never from the mouse: the picture must
+  not move when the pointer enters it), else two.
 - **Scripting the window** for a check by eye: `$POM2_UI_COMMANDS` runs
   command-palette ids once after start-up (`layout.debug`, `speed.slow.1`),
   the companion of `$POM2_WINDOW_SHOT`.
@@ -14134,7 +14456,27 @@ like the two importers it feeds): per-byte ownership — C line over assembler
 line over macro body, narrower span on a tie — run-length encoded, because
 `DebuggerSourceMap` refuses overlapping ranges; labels go to `DebuggerSymbols`
 with ca65 scoping (`draw::loop`, `start@loop`), equates dropped, a name clash
-skipped instead of failing the import. Variable inspection remains separate work.
+skipped instead of failing the import. An ACME report listing (`acme -r`) is
+converted the same way (`AcmeReport.h`, header-only), recognised by its
+`; ******** Source:` banner rather than an extension. [B] Its format is read
+from ACME's writer (`input.c` `report_srcchar` / `report_printline`,
+`output.c` `report_binary`; meonwax/acme mirror `99fae48b` = 0.96.4, svn
+trunk r517) and run on ACME 0.97: `%6d  %-4s %-19s` then the line's text,
+the address being the OUTPUT BUFFER's (`write_idx`), never the `!pseudopc`
+one, and at most eight bytes shown before `...` — no continuation rows.
+So a `...` row owns its nine known bytes plus, at a lower rank, the run on
+to the next listed address unless a `*=` / `!skip` line intervenes;
+`!pseudopc` blocks are followed by their braces and relocated by the block
+address minus the buffer address of their first byte, the address evaluated
+with literals, earlier `NAME = value` rows and the labels loaded in Symbols
+(a block it cannot evaluate is left out and counted, not placed at its
+storage address); banners keep a context stack (`Source:` naming an open
+file is a return to it; trunk's `macro from` / `back` / `done`, where
+`back` after a loop inside a nested macro is ambiguous and resolved toward
+the outer one). The report's line texts are kept as the Source pane's
+fallback when a file is not on disk. Pinned by `acme_report` (real ACME
+0.97 output, trunk-shaped banners, truncations and hostile run-ons).
+Variable inspection remains separate work.
 
 `Debugger_Assembler.cpp` patches one numeric instruction through `memWrite`
 while stopped, entirely below `$C000`; it does not resolve debugger symbols
@@ -14391,7 +14733,7 @@ while FT's IRQ bar shows only the last span a program brackets.
 | Monitor frame | `NTSC_GetCyclesPerFrame()` (17030) on every machine | the machine's frame (17030 NTSC, 20280 PAL), in **video** cycles so an accelerator does not inflate the share |
 | Stop with no start | measured from a stale start | counted apart, not measured |
 | IRQ "total" | `elapsedInterruptCyclesTotal`, reset by each IRQ START — always the last span | the IRQ cycles closed inside the last section |
-| Split view ("SHOW3/SHOW4", an extra pane on TEXT1 / HGR2 / DHGRX…) | the heatmap shares a 4-pane split view | not here: the same job is the HGR Paint editor's *Monitor* box (TEXT / GR / HGR / DHGR / DLGR, page 1 / 2, or the page behind the one on screen — FT's "X" pages) and the Screen Inspector's "hi-res page as fetched" |
+| Split view ("SHOW3/SHOW4", an extra pane on TEXT1 / HGR2 / DHGRX…) | the heatmap shares a 4-pane split view | not here: the same job is the HGR Paint editor's *Monitor* box (TEXT / GR / HGR / DHGR / DLGR, page 1 / 2, or the page behind the one on screen — FT's "X" pages) and the Beam Inspector's "hi-res page as fetched" |
 
 **Recording** (`MemoryHeatmap.h`). Per physical byte of each plane: the stamp
 and the count of its last read, write, execution and DMA access, and for
@@ -14399,17 +14741,47 @@ reads and writes the PC and bank of the instruction and the bank of the
 access (~2.8 MB a plane). `HeatData::locate(addr, bank)` files an access
 under its plane and physical offset from `Memory::debugBank`'s answer;
 `cpuAddress(plane, phys)` is the inverse (pinned over every plane), which is
-what a breakpoint armed from the map uses. Memory reports every read and
-write, the Debugger every instruction before it runs (`noteHeatExec`, with
-the bank it already resolved), every retirement and interrupt entry, and the
-DMA span; a write to $C066-$C069 also goes to the `CycleMonitor`. A clock
-that goes back (rewind, snapshot) clears the map and the monitor. `HeatData`
-is copyable: **Freeze** keeps a whole picture — the monitor's figures too —
-while the machine and the recording go on.
+what a breakpoint armed from the map uses. The ROM & I/O plane's bank is
+*any*: the plane holds every bank that answers at `$C000-$FFFF` (`rom0` /
+`rom1`, a card's ROM, a card holding INH, the dropped writes), and no one
+qualifier covers it — `rom0` would miss a //c's other bank, and a BPMW would
+never fire (a write there is `ignored` or language-card RAM, never `rom`).
+So a breakpoint armed from that column is on the address alone, and at
+`$D000-$FFFF` it also stops on the language card's RAM; its tooltips and
+the status message say so (2026-11-29). Memory reports every read and
+write, the Debugger every instruction about to run (`noteHeatExec`, with
+the bank it already resolved, offered only **after** the breakpoint
+decision), every retirement and interrupt entry, and the DMA span; a write
+to $C066-$C069 also goes to the `CycleMonitor`. **Executed means it ran**:
+the offer only names the instruction (who makes the accesses, which bytes
+are its own fetches); its bytes are marked executed when it retires, and an
+interrupt taken in its place drops the offer (it is offered again after the
+RTI). Offered before the stop decision and marked on the offer, an
+instruction stopped at a PC breakpoint counted twice once resumed, and
+every IRQ added a phantom execution to the instruction it pre-empted. A
+hook that reports no retirement (`pom2_bench`'s) has each offer committed
+by the next. A clock that goes back (rewind, snapshot) clears the map and
+the monitor. **Clear** zeroes MAIN, ROM and AUX 0 in place and *releases*
+the RamWorks planes (they come back on their next access): with an 8 MB
+RamWorks all touched, filling 130 planes was ~357 MiB written with the
+lock held, on the CPU thread after a rewind. `HeatData` is copyable, but
+**Freeze** copies only the planes drawn (`copyPlanesInto`, its memory
+allocated and touched with the lock released) — the monitor's figures too —
+while the machine and the recording go on: the columns, the inspector, the
+hottest list and the range summary read nothing else; a column moved to
+another bank while frozen shows that bank empty.
 
-**Free while closed.** `EmulationController::setHeatSink` attaches it on the
-frame the window opens and detaches it on the frame it closes (the panel is
-drawn every frame for that edge; the MainWindow destructor detaches too).
+**Free while not drawn.** `EmulationController::setHeatSink` attaches it on
+the frame the window is drawn and detaches it on the frame it is not: closed
+(the recording is freed), collapsed, a dock tab behind another (ImGui's
+`Begin` returns false) or kiosk mode (the panels are not drawn;
+`MainWindow` calls `MemoryHeatmap_ImGui::suspend`). Not drawn but open, the
+recording is kept detached and **cleared when the window shows again**: it
+stopped at the detach, and a map with a hole in it must not pass as live (a
+frozen picture stays frozen — it says so). Before 2026-11-29 only closing
+detached: a collapsed window or a hidden tab kept every access diverted,
+~3.5x the CPU's cost, for nothing drawn. The panel is drawn every frame for
+that edge; the MainWindow destructor detaches too.
 Attached, it diverts every access through the mechanisms the watchpoints
 already use, so the hot paths are unchanged: `readDivert_` is folded into
 memRead's three gates (Memory.h § Read watchpoints) and `writable[]` is
@@ -14430,7 +14802,8 @@ and 0.039 s → 0.154 s (3.9×): the same ratio, ~30-49× real time.
 **The window** (`MemoryHeatmap_ImGui.cpp` the window and the map, `_Paint.cpp`
 the textures, `_Toolbar.cpp` the toolbar / Go to / keys, `_Status.cpp` the
 status line / minimap / monitor bars, `_Panel.cpp` the inspector and the
-rest; the drawing rules in `MemoryHeatmapView`, GL-free and pinned):
+rest, `_Grids.cpp` the magnified grids; the drawing rules in
+`MemoryHeatmapView`, GL-free and pinned):
 
 * **One toolbar row.** Recent / Cumulative as a segmented control; the four
   kinds as coloured chips that are also the legend (Write red, Read blue,
@@ -14468,7 +14841,60 @@ rest; the drawing rules in `MemoryHeatmapView`, GL-free and pinned):
   until the pointer is in the region (then its full name and outline); titles
   over the visible part of their own column (they used to clamp to the
   view's edge and read "ROM & I/O" above MAIN once zoomed); the empty rows of
-  the ROM column say so once, quietly.
+  the ROM column say so once, quietly — when the grids below do not fill them.
+* **The magnified grids** *(2026-11-29, owner's request)*. At the overview
+  the I/O page, the zero page and the stack are one row of pixels each, and
+  three quarters of the ROM column was an empty box. That box now holds them
+  **16 × 16, a cell a byte**, in a hex dump's order ($x00 top left, `+0..F`
+  across, `$x0` down; ticks when they fit): the **I/O page** first, then the
+  **zero page**, then the **stack** — as **part of the map**, not an overlay.
+  *Where:* `heatview::layoutMagGridsOnMap` runs `layoutMagGrids` over the
+  box as the **fit** transform draws it (so at the fit the cells are square
+  and on whole pixels) and converts the result to map units; it runs again
+  only when the fit changes (a resize, a column shown or hidden, the UI
+  scale, $0000 at the bottom), never on a zoom. Each frame the grids go
+  through the view's transform (`magGridToScreen`) like every byte: they
+  **zoom, pan and clip** with the map, and their cells keep the fit's
+  proportions in map units — so with Fill, square at the fit and wider than
+  tall once a deep zoom has made the bytes square (up to the fit's
+  row-height / byte-width ratio, ~2× in a wide window). Zoomed until a
+  value fits (the map's own test and drawing, `valueFits` / `drawCellValue`),
+  a zero page / stack cell shows its byte's value; the I/O page shows none,
+  as the map does not read `$C000-$C0FF`. A grid drawn smaller than a
+  readable cell (~0.55 em, 7 px at 13 px) is skipped. *Which:* the layout
+  tries the I/O page over or beside the other two (side by side or stacked),
+  all three in a row, the I/O page with the zero page, the I/O page alone;
+  the most grids win, then the largest zero page / stack cell, then the
+  largest I/O cell; short of room at the fit the stack goes first, then the
+  zero page. The "no ROM or I/O" note shows only when no grid can be laid
+  out at all. Pinned by `memory_heatmap` § 11: four box sizes and two UI
+  scales, and every cell's map rectangle hit-testing back to its byte at the
+  fit, zoomed ×4 on the I/O grid and panned half out of the view.
+  *Minimap:* each grid is drawn in its place in the inset, from its own
+  16 × 16 texture — the column cells lifted as the minimap lifts the map,
+  max-pooled (`maxPool` with a 16-wide source) when a cell is under a pixel
+  — so the view rectangle covers the grid one is zoomed on, and a click or a
+  drag there moves the view like anywhere else. *What:* each cell is
+  `heatview::compose` of the column's own cells, so the mode, the fade, the
+  kind filters and a frozen picture (Freeze copies the drawn columns, which
+  hold these pages) all apply. The zero page and the stack are the bank the
+  CPU addresses now — `Memory::debugBank($0000)` under the lock refresh()
+  already takes, as the rails ask it — and with ALTZP in aux, the bank the
+  AUX column shows (RamWorks); the caption says which ("Zero page — aux
+  bank 3"). Their plane must be a drawn column: with MAIN (or AUX) hidden
+  that grid is not drawn. *How:* a cell is its byte — hover, click,
+  shift-drag, double-click and right click do what they do on the map
+  (status line, inspector, crosshair, BP / BPMR / BPMW / Watch in the byte's
+  bank), through the same transform at any zoom. Go to, Back / Forward and
+  the hottest bytes still land on the byte's own row of the map. The tooltip
+  names the **switch** (`AppleIoNames.h`, the Debugger's table; `$C0nX`
+  named for the card in slot n — "Disk II slot 6: motor on" as the listing
+  says it, else the card's name and register), the zero page's **symbol**
+  (labelled bytes carry the map's blue corner tag), and on the stack **SP**:
+  the first free byte, `$0100 + SP`, outlined — read from the CPU under the
+  same lock, kept while frozen, drawn only in the bank the CPU uses. The
+  status line and the inspector name `$C0nX` the same way. The **PNG**
+  includes the grids' cells, where they sit in map units.
 * **Locating a byte.** Wheel zoom about the pointer (to 64 px a byte), drag
   to pan, Home / the expand button to fit. With **Fill** (default) a row
   fills the window's height at the fit. Address axes, the hovered page
@@ -14529,7 +14955,11 @@ of the view keeps its texture.
 **The probe** loads the app's fonts (`UiFonts.cpp`, moved out of `main.cpp`
 so both share it — its PNGs used to show "? Clear") and theme, runs a //e
 program that clears HGR1 and loops between French Touch's markers, and
-drives the window with its own mouse and keys: hover, wheel, click,
+drives the window with its own mouse and keys: the overview's three grids
+(a hover on `$C066` reported as the hovered byte, a click on `$0010`
+selecting MAIN's, the wheel on the I/O grid — its cells grown and still
+their bytes — and a click on the minimap over the zero page grid, whose
+cells then show their values), hover, wheel, click,
 shift-drag, right click, Home, Go to a label, a drag on the minimap, its
 collapse and back, Alt+Left, the View popup (whole and on screen) —
 checking each result and saving a PNG of each step, the FT palette last.
@@ -14542,8 +14972,11 @@ Not done: the map across the rewind history (a rewind clears it).
 Pinned by `memory_heatmap` (the acceptance case — a program clearing HGR
 page 1 lights exactly `$2000-$3FFF`, in MAIN, and in AUX under RAMWRT; the
 two $D000 banks, ALTZP, ROM, I/O and a RamWorks bank each in their plane;
-debugger pokes left out, DMA apart, counts, interrupt load; locate /
-cpuAddress inverses; detach, time jump, Freeze, the watchpoints; FT's
+debugger pokes left out, DMA apart, counts, interrupt load; an instruction
+stopped at a breakpoint and resumed, and one an IRQ pre-empted, executed
+once each, on the real debugged loop; Clear releasing a RamWorks plane and
+Freeze copying only the planes drawn; locate / cpuAddress inverses; detach,
+time jump, Freeze, the watchpoints; FT's
 colours bit for bit, background, fade and trail, POM2's palette, the glow;
 the fade table; the shown pages; regions; hit test, zoom; the options'
 round-trip, old strings included; a 6502 program timing itself between

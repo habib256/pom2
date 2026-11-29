@@ -34,7 +34,13 @@ constexpr uint16_t kSnapVersion = 1;
 UthernetCard::UthernetCard(int slot)
     : slot_(slot)
 {
-    chip_.setMacAddress(kDefaultMac);
+    chip_.setMacAddress(configuredMac_);
+}
+
+void UthernetCard::setMacAddress(const std::array<uint8_t, 6>& mac)
+{
+    configuredMac_ = mac;
+    chip_.setMacAddress(mac);
 }
 
 void UthernetCard::setBackend(std::unique_ptr<NetworkBackend> backend)
@@ -56,19 +62,49 @@ void UthernetCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     chip_.write(low4, v);
 }
 
-// `uthernet.cpp:54` reset_from_bus → cs8900a reset. Ctrl-Reset on a real
-// Apple II does pull the slot RESET line, and the CS8900A honours it, so
-// a warm reset really does drop the card's link state.
+// The bus RESET (audit docs/audits/reset-wiring-2026-11-29.md § 3).
+//
+// [B] IET8900 "IP Dragon" data sheet rev PB1 (2004-06-16) p. 2: the
+//     module's J1 pin 6 goes straight to CS8900A pin 75 RESET, which is
+//     active HIGH; [B] CS8900A data sheet DS271F4 § 3.3.1.1 p. 19: a RESET
+//     high for 400 ns resets "all circuitry and registers".
+// [F] Whether the Uthernet's carrier wires slot pin 31 (active LOW) to J1.6
+//     at all is undocumented — it would need an inverter, and the 74LS04 on
+//     the carrier is the only candidate ([E], an inference from the parts
+//     list, not a trace). [D] MAME uthernet.cpp:55 @ mame0287 assumes yes
+//     (`reset_from_bus() { m_netinf->reset(); }`); [D] AppleWin
+//     Uthernet1.cpp:1033-1039 @ 0aee064a assumes no (it touches the chip
+//     only on a power cycle). POM2 keeps the full chip reset it has always
+//     done. Settled by: continuity on a real card (edge pin 31 → a 74LS04
+//     input, that gate's output → J1.6), or in software — write RxCTL
+//     ($0104) ≠ $0005, press Ctrl-Reset, read it back: $0005 means the
+//     reset reached the chip (docs/measurement_disk_plan.md § 1).
+// No driver found depends on the choice: [C] IP65 drivers/cs8900a.s
+//     @ 25a9c5aa `reset:` issues its own SelfCTL reset and rewrites the
+//     Individual Address every time.
 void UthernetCard::onReset()
 {
-    // The chip keeps its programmed IA across a bus reset (MAME
-    // cs8900a.cpp device_reset does not touch it, and neither does the
-    // uthernet.cpp shim) — re-stamping kDefaultMac here silently reverted
-    // any guest- or UI-programmed address on every Ctrl-Reset. The
-    // default is stamped once at construction.
+    // The IA is NOT re-stamped here: the chip model keeps the last address
+    // across a reset ([F], see Cs8900aDevice::reset). Re-stamping kDefaultMac
+    // on every Ctrl-Reset silently reverted a guest-programmed address
+    // (bug hunt 2026-07-28).
     chip_.reset();
     if (backend_) backend_->nicReset();
     cyclesSincePoll_ = 0;
+}
+
+// Power off and on. [B] IET8900 PB1 p. 2: EEDI tied to GND, EECS / EESK /
+// EEDO unconnected — the module has NO EEPROM, so [B] DS271F4 § 4.6.2
+// p. 71 applies: "after a reset this register [the IA] is undefined, and
+// the driver must write an address to this register." Nothing on the card
+// stores an address across a power loss, so a guest-programmed IA must not
+// survive one (until 2026-11-29 it did: the default onPowerCycle was
+// onReset). [F] "Undefined" is modelled as the configured address — the
+// UI's, or kDefaultMac — the same stand-in the card starts with.
+void UthernetCard::onPowerCycle()
+{
+    chip_.setMacAddress(configuredMac_);
+    onReset();
 }
 
 void UthernetCard::advanceCycles(int cycles)

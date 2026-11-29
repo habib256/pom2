@@ -196,8 +196,7 @@ public:
     void noteNotch(const std::string& path, bool protect);
 
 private:
-    /// The "Mounted" block at the top of the window (the NeoST media page's
-    /// shape): one row per loaded medium — an eject button, a lock button
+    /// The "Mounted" block at the top of the window: one row per loaded medium — an eject button, a lock button
     /// for the notch, then "S6 D1: name". See renderMountedHeader.
     void renderMountedHeader(const CurrentlyMounted& mounted, Result& r);
 

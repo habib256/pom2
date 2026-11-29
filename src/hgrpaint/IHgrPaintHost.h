@@ -35,6 +35,7 @@
 #ifndef HGRPAINT_IHGRPAINT_HOST_H
 #define HGRPAINT_IHGRPAINT_HOST_H
 
+#include <array>
 #include <cstdint>
 #include <cstddef>
 #include <filesystem>
@@ -44,6 +45,7 @@
 #include <vector>
 
 #include "imgui.h"   // ImTextureID for textureToImTexture()
+#include "PageMonitor.h" // DisplayedLine for displayedLines()
 
 namespace hgrpaint {
 
@@ -281,6 +283,13 @@ public:
         bool iie = false;
     };
     virtual bool liveVideo(LiveVideo& out) const { (void)out; return false; }
+    // What the beam DISPLAYED on each scanline 0-191 of the last complete
+    // frame — mode, page, MIXED's text band, and whether the mode or page
+    // changed inside the line (DisplayedLine, PageMonitor.h). Feeds the rail
+    // along each view of the split monitor. Read-only, no side effect; a
+    // host with no per-line video record keeps the default: no rail.
+    virtual bool displayedLines(std::array<DisplayedLine, kHiresHeight>& out) const
+    { (void)out; return false; }
     // Render a 1 KB text page (+ its aux half in 80 columns) through the
     // host's own text pipeline: 280 wide in 40 columns, 560 in 80.
     virtual bool supportsTextPages() const { return false; }

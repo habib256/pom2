@@ -500,5 +500,45 @@ int main() {
         std::printf("ata: taskfile advances across a multi-sector transfer OK\n");
     }
 
+    // ── A reset leaves the taskfile as ATA-2 says, geometry back to default ──
+    // [B] ATA-2 rev 4c § 8.1.1 g / § 8.2.1 g: SC 01h, SN 01h, cylinder 0,
+    // D/H 00h; § 8.1.1 h + Annex A.4: Error 01h (device 0 passed, no device
+    // 1). POM2 left SC 0, SN 0, D/H $A0 until 2026-11-29. [B] § 7.2 and the
+    // SanDisk CF manual § 5.1.17: the default translation geometry comes
+    // back on a reset, SRST included. Same reset() serves RESET- and SRST.
+    {
+        AtaBlockDevice a;
+        assert(a.backing().loadFromBytes(makeImage(1200), "ata-reset", ""));
+        // Latch an odd geometry ($91: 32 spt, 8 heads) and dirty every
+        // taskfile register.
+        a.cs0_w(2, 32);
+        a.cs0_w(6, 0xA0 | 7);
+        a.cs0_w(7, AtaBlockDevice::kCmdInitParams);
+        a.cs0_w(2, 0x5A); a.cs0_w(3, 0x77); a.cs0_w(4, 0x12); a.cs0_w(5, 0x34);
+        a.cs0_w(6, 0xE5);
+
+        a.cs1_w(6, 0x04);                       // SRST high...
+        a.cs1_w(6, 0x00);                       // ...and released
+        assert(a.cs0_r(1) == 0x01 && "error = 01h, diagnostics passed");
+        assert(a.cs0_r(2) == 0x01 && "sector count = 01h");
+        assert(a.cs0_r(3) == 0x01 && "sector number = 01h");
+        assert(a.cs0_r(4) == 0x00 && a.cs0_r(5) == 0x00 && "cylinder = 0");
+        assert(a.cs0_r(6) == 0x00 && "device/head = 00h");
+        assert((a.cs0_r(7) & (AtaBlockDevice::kStBSY | AtaBlockDevice::kStDRQ |
+                              AtaBlockDevice::kStERR)) == 0);
+        assert(a.cs0_r(7) & AtaBlockDevice::kStDRDY);
+
+        // CHS straight off the reset values: C/H/S 0/0/1 + head 1 through
+        // the DEFAULT 16 × 63 geometry is LBA 63; under the 8 × 32 one $91
+        // latched it would have been 32.
+        a.cs0_w(6, 0x01);                       // CHS, master, head 1
+        a.cs0_w(7, AtaBlockDevice::kCmdRead);
+        assert(a.cs0_r(7) & AtaBlockDevice::kStDRQ);
+        uint8_t buf[kBlk];
+        readSector(a, buf);
+        for (size_t i = 0; i < kBlk; ++i) assert(buf[i] == pat(63, i));
+        std::printf("ata: reset leaves the ATA-2 signature and default geometry OK\n");
+    }
+
     return 0;
 }

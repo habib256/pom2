@@ -72,7 +72,15 @@ void SfxEditor::renderToolbar() {
 // auditions immediately so browsing the bank is audible.
 void SfxEditor::renderBank() {
     ImGui::TextDisabled("Bank (%zu)", bank_.size());
-    if (ImGui::BeginListBox("##bank", ImVec2(-1.0f, 240.0f))) {
+    // Fill the column down to the foot of the window, keeping room for the
+    // status line render() draws under the columns (separator + one line).
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float statusH = status_.empty()
+        ? 0.0f
+        : ImGui::GetTextLineHeightWithSpacing() + st.ItemSpacing.y + 1.0f;
+    const float listH = std::max(ImGui::GetContentRegionAvail().y - statusH,
+                                 ImGui::GetTextLineHeightWithSpacing() * 6.0f);
+    if (ImGui::BeginListBox("##bank", ImVec2(-1.0f, listH))) {
         for (int i = 0; i < static_cast<int>(bank_.size()); ++i) {
             const bool sel = (i == bankSel_);
             if (ImGui::Selectable(bank_[i].name.c_str(), sel)) {

@@ -24,7 +24,9 @@
 //         nearest-sampled 230-of-256 hatching is gone);
 //   glow  the fresh accesses at a quarter of the resolution, sampled linear
 //         and added over the map;
-//   mini  the minimap's picture, pooled the same way to its own size.
+//   mini  the minimap's picture, pooled the same way to its own size — and
+//         one for each magnified grid (16 x 16 bytes, pooled below a pixel a
+//         cell), drawn in its place in the ROM column's box.
 //
 // All on the UI thread with the lock released: the copy under the lock is
 // MemoryHeatmap_ImGui::refresh.
@@ -38,12 +40,27 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
 namespace pom2 {
 
 using heatview::Layout;
+
+namespace {
+
+/// The minimap's version of a cell: read at a glance on a translucent inset,
+/// anything touched since Clear lifted to a visible level, the background a
+/// little lighter.
+heatview::HeatCell minimapLift(heatview::HeatCell c)
+{
+    for (auto& l : c.k) if (l) l = static_cast<uint8_t>(std::max<int>(l, 120));
+    c.bg = static_cast<uint8_t>(std::min(255, c.bg + 26));
+    return c;
+}
+
+}  // namespace
 
 void MemoryHeatmap_ImGui::upload(GlTex& t, const uint32_t* px, int w, int h, bool linear)
 {
@@ -190,17 +207,38 @@ void MemoryHeatmap_ImGui::paint(float w, float h)
             const int mw = std::max(1, static_cast<int>(std::round(Layout::kPlane * mini_.s)));
             const int mh = std::max(1, static_cast<int>(std::round(static_cast<float>(rows) * mini_.sY)));
             heatview::maxPool(c.cells, rows, std::min(mw, 256), std::min(mh, rows), pooled);
-            // Read at a glance on a translucent inset: anything touched since
-            // Clear lifted to a visible level, the background a little lighter.
             px.resize(pooled.size());
-            for (std::size_t k = 0; k < pooled.size(); ++k) {
-                heatview::HeatCell lifted = pooled[k];
-                for (auto& l : lifted.k) if (l) l = static_cast<uint8_t>(std::max<int>(l, 120));
-                lifted.bg = static_cast<uint8_t>(std::min(255, lifted.bg + 26));
-                px[k] = heatview::compose(lifted, style);
-            }
+            for (std::size_t k = 0; k < pooled.size(); ++k) px[k] = heatview::compose(minimapLift(pooled[k]), style);
             upload(c.mini, px.data(), std::min(mw, 256), std::min(mh, rows), false);
         }
+    }
+    paintGridMinimap();
+}
+
+void MemoryHeatmap_ImGui::paintGridMinimap()
+{
+    gridMiniOn_ = {};
+    if (!mini_.shown) return;
+    std::vector<heatview::HeatCell> cells(256), pooled;
+    std::vector<uint32_t> px;
+    for (const heatview::MagGrid& g : gridsMap_) {
+        const int plane = gridPlane(g);
+        const Column* col = plane < 0 ? nullptr : columnOf(plane);
+        if (!col) continue;
+        const uint32_t base = g.address(0);
+        const uint32_t lo = static_cast<uint32_t>(heatview::firstRow(plane)) << 8;
+        if (col->cells.size() < base + 256u - lo) continue;
+        std::copy_n(col->cells.begin() + static_cast<std::ptrdiff_t>(base - lo), 256, cells.begin());
+        // One texel a cell, or max-pooled to the pixels the grid covers in
+        // the inset, as the minimap pools the map.
+        const int mw = std::clamp(static_cast<int>(std::lround(16.0f * g.cellW * mini_.s)), 1, 16);
+        const int mh = std::clamp(static_cast<int>(std::lround(16.0f * g.cellH * mini_.sY)), 1, 16);
+        if (mw < 16 || mh < 16) heatview::maxPool(cells, 16, mw, mh, pooled, true, 16);
+        else pooled = cells;
+        px.resize(pooled.size());
+        for (std::size_t k = 0; k < pooled.size(); ++k) px[k] = heatview::compose(minimapLift(pooled[k]), opt_.style);
+        upload(gridMini_[g.kind], px.data(), mw, mh, false);
+        gridMiniOn_[g.kind] = true;
     }
 }
 

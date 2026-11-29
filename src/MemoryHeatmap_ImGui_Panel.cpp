@@ -19,7 +19,6 @@
 
 #include "MemoryHeatmap_ImGui.h"
 
-#include "AppleIoNames.h"
 #include "Debugger.h"
 #include "EmulationController.h"
 #include "ResourcePaths.h"
@@ -28,6 +27,7 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <map>
@@ -164,12 +164,9 @@ std::string MemoryHeatmap_ImGui::describeByte(int plane, uint16_t phys, const La
         const std::string label = labelOf(at.addr, at.bank);
         if (!label.empty()) s += "\n" + label;
     }
-    if (plane == HeatData::kRom && phys < 0xC090) {
-        if (const char* io = motherboardIoName(phys, machine_.iicClass)) s += std::string("\n") + io;
-    } else if (plane == HeatData::kRom && phys < 0xC100) {
-        char t[48];
-        std::snprintf(t, sizeof t, "\nslot %d I/O, register %X", (phys - 0xC080) >> 4, phys & 0x0F);
-        s += t;
+    if (plane == HeatData::kRom && phys < 0xC100) {
+        const std::string io = ioName(phys);   // the switch, or the card's register
+        if (!io.empty()) s += "\n" + io;
     }
     if (!(plane == HeatData::kRom && phys < 0xC100)) {
         char t[32];
@@ -254,10 +251,11 @@ void MemoryHeatmap_ImGui::armRange(EmulationController& ctrl, int plane, uint16_
         std::snprintf(t, sizeof t, "Removed the memory breakpoints of %u byte(s) from %s.",
                       static_cast<unsigned>(hi - lo + 1), addressText(first).c_str());
     else
-        std::snprintf(t, sizeof t, "Break on %s: %u byte(s) from %s (%d new).",
+        std::snprintf(t, sizeof t, "Break on %s: %u byte(s) from %s (%d new)%s.",
                       access == Debugger::ReadWrite ? "read or write"
                           : access == Debugger::Read ? "read" : "write",
-                      static_cast<unsigned>(hi - lo + 1), addressText(first).c_str(), armed);
+                      static_cast<unsigned>(hi - lo + 1), addressText(first).c_str(), armed,
+                      plane == HeatData::kRom ? ", any bank" : "");
     say(t);
 }
 
@@ -363,10 +361,9 @@ void MemoryHeatmap_ImGui::drawInspector(EmulationController& ctrl, const LabelFn
             if (!label.empty()) ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "%s", label.c_str());
         }
         const bool io = plane == HeatData::kRom && phys < 0xC100;
-        if (io && phys < 0xC090) {
-            if (const char* n = motherboardIoName(phys, machine_.iicClass)) ImGui::TextWrapped("%s", n);
-        } else if (io) {
-            ImGui::Text("Slot %d I/O, register %X", (phys - 0xC080) >> 4, phys & 0x0F);
+        if (io) {
+            const std::string n = ioName(phys);   // the switch, or the card's register
+            if (!n.empty()) ImGui::TextWrapped("%s", n.c_str());
         } else if (plane == HeatData::kRom && phys < 0xC800) {
             ImGui::Text("Slot %d ROM", (phys >> 8) & 7);
         }
@@ -457,10 +454,23 @@ void MemoryHeatmap_ImGui::drawInspector(EmulationController& ctrl, const LabelFn
         }
         ButtonFlow flow;
         if (flow.button("Break on write")) armRange(ctrl, selPlane_, rangeLo_, rangeHi_, Debugger::Write);
+        // The ROM & I/O column holds every bank answering at $C000-$FFFF
+        // (rom0 / rom1, a card's ROM, a card holding INH, the dropped
+        // writes): no one bank qualifier covers it, so its breakpoints are
+        // on the address alone — and at $D000-$FFFF that is the language
+        // card's RAM too.
+        const bool anyBank = selPlane_ == HeatData::kRom;
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Stop at the first write into the range, in this bank:\n"
-                              "\"does my code write where it must not\".");
+            ImGui::SetTooltip(anyBank
+                ? "Stop at the first write to these addresses, in ANY bank: the ROM & I/O\n"
+                  "column has no single bank, so at $D000-$FFFF this also stops on the\n"
+                  "language card's RAM."
+                : "Stop at the first write into the range, in this bank:\n"
+                  "\"does my code write where it must not\".");
         if (flow.button("on read")) armRange(ctrl, selPlane_, rangeLo_, rangeHi_, Debugger::Read);
+        if (anyBank && ImGui::IsItemHovered())
+            ImGui::SetTooltip("Stop at the first read of these addresses, in ANY bank: at $D000-$FFFF\n"
+                              "this also stops on the language card's RAM.");
         if (flow.button("Remove")) armRange(ctrl, selPlane_, rangeLo_, rangeHi_, 0);
         if (flow.button("Unselect")) selected_ = ranged_ = false;
     } else {
@@ -584,7 +594,8 @@ void MemoryHeatmap_ImGui::drawLegend()
 
 void MemoryHeatmap_ImGui::exportPng()
 {
-    // Two pixels a byte, the columns and their rails as on screen.
+    // Two pixels a byte, the columns and their rails as on screen, and the
+    // magnified grids in the ROM column's box.
     constexpr int kPx = 2, kMargin = 16;
     const int width = static_cast<int>(layout_.width) * kPx + 2 * kMargin;
     const int height = 256 * kPx + 2 * kMargin;
@@ -610,6 +621,26 @@ void MemoryHeatmap_ImGui::exportPng()
                 fill(x0 + 257 * kPx, y, 3 * kPx, kPx, abgr(colour(heatview::railColour(bank, opt_.style.palette))));
             if (opt_.rails && c.rails.shown[static_cast<std::size_t>(r)])
                 fill(x0 + 261 * kPx, y, 3 * kPx, kPx, abgr(IM_COL32(236, 236, 240, 255)));
+        }
+    }
+    // The magnified grids, part of the map: each cell where it sits in map
+    // units (at the fit's proportions, so not square at 2 px a byte).
+    for (const heatview::MagGrid& g : gridsMap_) {
+        const int plane = gridPlane(g);
+        const Column* c = plane < 0 ? nullptr : columnOf(plane);
+        const uint32_t base = g.address(0);
+        const uint32_t lo = static_cast<uint32_t>(heatview::firstRow(plane < 0 ? 0 : plane)) << 8;
+        if (!c || c->cells.size() < base + 256u - lo) continue;
+        for (int k = 0; k < 256; ++k) {
+            float ax = 0, ay = 0, bx = 0, by = 0;
+            heatview::magCellRect(g, k, ax, ay, bx, by);
+            const int x0 = kMargin + static_cast<int>(std::lround(ax * kPx));
+            const int y0 = kMargin + static_cast<int>(std::lround(ay * kPx));
+            const int x1 = kMargin + static_cast<int>(std::lround(bx * kPx));
+            const int y1 = kMargin + static_cast<int>(std::lround(by * kPx));
+            const int seam = x1 - x0 > 4 && y1 - y0 > 4 ? 1 : 0;
+            fill(x0, y0, std::max(1, x1 - x0 - seam), std::max(1, y1 - y0 - seam),
+                 heatview::compose(c->cells[base + static_cast<uint32_t>(k) - lo], opt_.style) | 0xFF000000u);
         }
     }
     ScreenshotMetadata meta;

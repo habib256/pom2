@@ -126,7 +126,7 @@ bool DiskIICard::loadBootRom(const std::string& path)
         return false;
     }
     bootRomLoaded = true;
-    pom2::log().info("Disk II", "Boot PROM loaded: " + path);
+    pom2::log().debug("Disk II", "Boot PROM loaded: " + path);
     return true;
 }
 
@@ -156,7 +156,7 @@ bool DiskIICard::loadLssRom(const std::string& path, bool selectBitLss)
     lssTable_ = true;
     if (!selectBitLss) return true;
     p6RomLoaded = true;
-    pom2::log().info("Disk II", "P6 LSS PROM loaded: " + path);
+    pom2::log().debug("Disk II", "P6 LSS PROM loaded: " + path);
     return true;
 }
 
@@ -175,7 +175,7 @@ bool DiskIICard::loadBootRom13(const std::string& path)
     f.read(reinterpret_cast<char*>(bootRom13.data()), 256);
     if (!f) return false;
     bootRom13Loaded = true;
-    pom2::log().info("Disk II", "13-sector boot PROM loaded: " + path);
+    pom2::log().debug("Disk II", "13-sector boot PROM loaded: " + path);
     return true;
 }
 
@@ -194,7 +194,7 @@ bool DiskIICard::loadLssRom13(const std::string& path)
     f.read(reinterpret_cast<char*>(p6Rom13.data()), 256);
     if (!f) return false;
     p6Rom13Loaded = true;
-    pom2::log().info("Disk II", "13-sector LSS PROM loaded: " + path);
+    pom2::log().debug("Disk II", "13-sector LSS PROM loaded: " + path);
     return true;
 }
 

@@ -20,6 +20,8 @@
 // GEN2 HGR sprite editor — see HgrSpriteEditor.h. Sibling of tmssprite/TmsSpriteEditor.
 
 #include "HgrSpriteEditor.h"
+#include "HgrSpriteLayout.h"   // pure body layout: wide/narrow, arrangement, Fit
+#include "PaintLayout.h"       // hgrpaint::layout::Flow (header-only, ImGui only)
 
 #include "imgui.h"
 #include "IconsFontAwesome6.h"
@@ -28,7 +30,9 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
+#include <string>
 #include <vector>
 
 using hgrpaint::HgrColor;
@@ -829,14 +833,20 @@ void HgrSpriteEditor::loadDevSprite(const hgrpaint::DevSprite& s)
     status = "Loaded dev sprite: " + s.name;
 }
 
+// The library section exists only when the host serves one: a host with none
+// (POM2 today) shows no header, no path and no "not found" line.
+bool HgrSpriteEditor::hasDevSprites()
+{
+    if (!host) return false;
+    if (!devLoaded_) { devCats_ = host->devSprites(); devLoaded_ = true; }
+    for (const auto& c : devCats_)
+        if (!c.sprites.empty()) return true;
+    return false;
+}
+
 void HgrSpriteEditor::renderDevSprites()
 {
-    if (!host) return;
-    if (!devLoaded_) { devCats_ = host->devSprites(); devLoaded_ = true; }
-    if (devCats_.empty()) {
-        ImGui::TextDisabled("No sprite library found (dev/lib/gen2/sprites).");
-        return;
-    }
+    if (!hasDevSprites()) return;
     devCat_ = std::clamp(devCat_, 0, static_cast<int>(devCats_.size()) - 1);
 
     ImGui::SetNextItemWidth(180);
@@ -919,55 +929,162 @@ void HgrSpriteEditor::handleShortcuts()
 
 // ── UI ──────────────────────────────────────────────────────────────────────
 
+static float buttonWidth(const char* label)
+{
+    return ImGui::CalcTextSize(label, nullptr, true).x + 2.0f * ImGui::GetStyle().FramePadding.x;
+}
+
+// A width `px` at the 14 px base font, grown with the UI scale.
+static float em(float px) { return std::round(ImGui::GetFontSize() * (px / 14.0f)); }
+
+static float textWidth(const char* s) { return ImGui::CalcTextSize(s, nullptr, true).x; }
+
+// A framed item `w` wide with `label` after it.
+static float labelledWidth(const char* label, float w)
+{
+    const float t = textWidth(label);
+    return w + (t > 0.0f ? ImGui::GetStyle().ItemInnerSpacing.x + t : 0.0f);
+}
+
+// Both toolbar rows FLOW (hgrpaint::layout::Flow): an item that would cross
+// the right edge starts a new line, and the groups that belong together
+// (W, H, undo/redo, the shift arrows, Fit + Zoom) wrap as one.
 void HgrSpriteEditor::renderTopBar()
 {
+    namespace pl = hgrpaint::layout;
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float sp = st.ItemSpacing.x;
+    const float intW = em(90.0f);
+    char pxText[24];
+    std::snprintf(pxText, sizeof pxText, "(%d px)", wpx());
+
+    pl::Flow geo;
+    geo.keep(textWidth("W:") + sp + labelledWidth("bytes", intW) + sp + textWidth(pxText));
+    geo.next(textWidth("W:"));
     ImGui::TextUnformatted("W:");
-    ImGui::SameLine(); ImGui::SetNextItemWidth(90);
+    geo.next(labelledWidth("bytes", intW));
+    ImGui::SetNextItemWidth(intW);
     if (ImGui::InputInt("bytes", &wBytes_)) clampGeom();
-    ImGui::SameLine(); ImGui::TextDisabled("(%d px)", wpx());
-    ImGui::SameLine(0, 14); ImGui::TextUnformatted("H:");
-    ImGui::SameLine(); ImGui::SetNextItemWidth(90);
+    geo.next(textWidth(pxText));
+    ImGui::TextDisabled("%s", pxText);
+    geo.keep(textWidth("H:") + sp + labelledWidth("rows", intW));
+    geo.next(textWidth("H:"));
+    ImGui::TextUnformatted("H:");
+    geo.next(labelledWidth("rows", intW));
+    ImGui::SetNextItemWidth(intW);
     if (ImGui::InputInt("rows", &hRows_)) clampGeom();
 
-    ImGui::SameLine(0, 20);
-    if (ImGui::Button(ICON_FA_ROTATE_LEFT "##undo")) doUndo();
+    const char* undoLabel = ICON_FA_ROTATE_LEFT "##undo";
+    const char* redoLabel = ICON_FA_ROTATE_RIGHT "##redo";
+    geo.keep(buttonWidth(undoLabel) + sp + buttonWidth(redoLabel));
+    geo.next(buttonWidth(undoLabel));
+    if (ImGui::Button(undoLabel)) doUndo();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Undo (Ctrl+Z)");
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_ROTATE_RIGHT "##redo")) doRedo();
+    geo.next(buttonWidth(redoLabel));
+    if (ImGui::Button(redoLabel)) doRedo();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Redo (Ctrl+Y)");
 
     // Transform row.
+    const float lineW = ImGui::GetContentRegionAvail().x;
+    pl::Flow row;
+    const char* fhLabel  = ICON_FA_ARROWS_LEFT_RIGHT "##fh";
+    const char* fvLabel  = ICON_FA_ARROWS_UP_DOWN "##fv";
+    const char* rotLabel = ICON_FA_ROTATE "##rot";
+    row.next(buttonWidth("Clear"));
     if (ImGui::Button("Clear")) transformClear();
-    ImGui::SameLine(); if (ImGui::Button("Invert")) transformInvert();
-    ImGui::SameLine(); if (ImGui::Button(ICON_FA_ARROWS_LEFT_RIGHT "##fh")) transformFlipH();
+    row.next(buttonWidth("Invert"));
+    if (ImGui::Button("Invert")) transformInvert();
+    row.next(buttonWidth(fhLabel));
+    if (ImGui::Button(fhLabel)) transformFlipH();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Flip horizontally");
-    ImGui::SameLine(); if (ImGui::Button(ICON_FA_ARROWS_UP_DOWN "##fv")) transformFlipV();
+    row.next(buttonWidth(fvLabel));
+    if (ImGui::Button(fvLabel)) transformFlipV();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Flip vertically");
     // Rotate swaps W and H, so the rotated height (old width in px) must fit.
     const bool rotOk = (wpx() <= kRows);
-    ImGui::SameLine();
+    row.next(buttonWidth(rotLabel));
     ImGui::BeginDisabled(!rotOk);
-    if (ImGui::Button(ICON_FA_ROTATE "##rot")) transformRotateCW();
+    if (ImGui::Button(rotLabel)) transformRotateCW();
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip(rotOk ? "Rotate 90\xC2\xB0 clockwise (W and H swap)"
                                 : "Too wide to rotate (rotated height would exceed 192 rows)");
-    ImGui::SameLine(0, 12);
+    const float arrow = ImGui::GetFrameHeight();
+    row.keep(4.0f * arrow + 3.0f * sp);
+    row.next(arrow);
     if (ImGui::ArrowButton("##sl", ImGuiDir_Left))  transformShift(-1, 0);
-    ImGui::SameLine(); if (ImGui::ArrowButton("##sr", ImGuiDir_Right)) transformShift(1, 0);
-    ImGui::SameLine(); if (ImGui::ArrowButton("##su", ImGuiDir_Up))    transformShift(0, -1);
-    ImGui::SameLine(); if (ImGui::ArrowButton("##sd", ImGuiDir_Down))  transformShift(0, 1);
+    row.next(arrow);
+    if (ImGui::ArrowButton("##sr", ImGuiDir_Right)) transformShift(1, 0);
+    row.next(arrow);
+    if (ImGui::ArrowButton("##su", ImGuiDir_Up))    transformShift(0, -1);
+    row.next(arrow);
+    if (ImGui::ArrowButton("##sd", ImGuiDir_Down))  transformShift(0, 1);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Shift sprite pixels");
 
-    ImGui::SameLine(0, 16);
+    row.keep(pl::checkboxWidth("Grid"));
+    row.next(pl::checkboxWidth("Grid"));
     ImGui::Checkbox("Grid", &showGrid_);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(120);
-    ImGui::SliderInt("Zoom", &zoom_, 6, 32);
+    // Zoom = the cell size in screen pixels. "Fit" (the default) recomputes it
+    // every frame so the canvases fill the window; the slider still shows the
+    // size in use, and moving it takes over from Fit. The slider narrows to
+    // the room a line has rather than pushing its label past the edge.
+    const float zoomW = std::max(em(40.0f),
+        std::min(em(120.0f), lineW - buttonWidth("Fit") - sp
+                             - st.ItemInnerSpacing.x - textWidth("Zoom")));
+    const float fitZoomW = buttonWidth("Fit") + sp + labelledWidth("Zoom", zoomW);
+    row.keep(fitZoomW);
+    row.next(buttonWidth("Fit"));
+    if (zoomFit_) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+    const bool fitClicked = ImGui::Button("Fit");
+    if (zoomFit_) ImGui::PopStyleColor();
+    if (fitClicked) { zoomFit_ = true; pinchAcc_ = 0.0f; }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Size the cells so both canvases fill the space available");
+    row.next(labelledWidth("Zoom", zoomW));
+    ImGui::SetNextItemWidth(zoomW);
+    if (ImGui::SliderInt("Zoom", &zoom_, kZoomMin, kZoomMax)) zoomFit_ = false;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Cell size in screen pixels (moving it turns Fit off)");
+}
+
+// Captions of the left bar's two swatch groups. They also size the bar
+// (leftBarWidth), so a caption is never cut, whatever the UI scale.
+const char* const kColourCaption  = "\xC3\x97""2 colour";
+const char* const kPaletteCaption = "\xC3\x97""1 palette";
+const char* const kColourTip =
+    "Sprite colour at \xC3\x97""2 (magnify on).\n"
+    "The whole shape takes this one colour: each lit pixel becomes a\n"
+    "2-dot NTSC colour clock, so it reads as this hue instead of white.\n"
+    "Unused at \xC3\x97""1, where the sprite is the mono shape and its\n"
+    "colours are artifacts (see \xC3\x97""1 palette).";
+const char* const kPaletteTip =
+    "Palette bit (bit 7) of every sprite byte at \xC3\x97""1.\n"
+    "Violet / Green = bit 7 off, Blue / Orange = bit 7 on: which pair\n"
+    "of artifact colours the shape's isolated dots show.\n"
+    "Unused at \xC3\x97""2, where the \xC3\x97""2 colour sets the bit.";
+
+// Width of the left bar: its widest caption plus the child's padding.
+static float leftBarWidth()
+{
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float text = std::max({ ImGui::CalcTextSize("Tools").x,
+                                  ImGui::CalcTextSize(kColourCaption).x,
+                                  ImGui::CalcTextSize(kPaletteCaption).x,
+                                  ImGui::GetFrameHeight() * 1.6f });
+    return std::ceil(text + 2.0f * st.WindowPadding.x + 2.0f * st.ChildBorderSize);
+}
+
+// A caption that explains its group when hovered (also while it is greyed).
+static void groupCaption(const char* caption, const char* tip, bool active)
+{
+    if (active) ImGui::TextUnformatted(caption);
+    else        ImGui::TextDisabled("%s", caption);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
 }
 
 // Vertical tool bar down the left edge of the window: drawing tools stacked
-// over the sprite colour swatches (the whole-sprite colour, active at ×2).
+// over the two colour levers — the ×2 sprite colour and the ×1 palette bit.
+// Exactly one of the two is live at a time, following the ×2 (magnify) box.
 void HgrSpriteEditor::renderLeftBar()
 {
     const char* toolIcon[3] = { ICON_FA_PENCIL, ICON_FA_ERASER, ICON_FA_FILL_DRIP };
@@ -986,101 +1103,175 @@ void HgrSpriteEditor::renderLeftBar()
 
     // The sprite is MONOCHROME: a single chosen colour for the whole shape, and
     // it only reads as colour at ×2 (two adjacent ×1 dots make white — see the
-    // colour view). So the palette picks the sprite's one colour and is active
+    // colour view). So this group picks the sprite's one colour and is active
     // only in ×2 mode; the shape itself is drawn in black & white.
-    ImGui::TextUnformatted("Colour");
-    ImGui::TextDisabled("(\xC3\x97""2)");
+    groupCaption(kColourCaption, kColourTip, mag2_);
     ImGui::BeginDisabled(!mag2_);
     const float swW = ImGui::GetContentRegionAvail().x;    // full-width swatches
+    const float swH = ImGui::GetFrameHeight();
     for (int i = 1; i < 6; ++i) {
         ImGui::PushID(2000 + i);
         const bool sel = (static_cast<int>(color_) == i);
         if (ImGui::ColorButton(kColorName[i], ImGui::ColorConvertU32ToFloat4(kSwatch[i]),
-                               ImGuiColorEditFlags_NoTooltip, ImVec2(swW, 22)))
+                               ImGuiColorEditFlags_NoTooltip, ImVec2(swW, swH)))
             color_ = static_cast<HgrColor>(i);
         if (sel) {
             ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
             ImGui::GetWindowDrawList()->AddRect(mn, mx, IM_COL32(255,255,0,255), 0, 0, 2.0f);
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kColorName[i]);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip(mag2_ ? "%s: the sprite's colour at \xC3\x97""2"
+                                    : "%s: the sprite's colour at \xC3\x97""2\n"
+                                      "(tick \xC3\x97""2 (magnify) to use it)",
+                              kColorName[i]);
         ImGui::PopID();
     }
     ImGui::EndDisabled();
 
     // ×1 palette group (Woz's bit 7): the ONLY colour lever at ×1 — it flips the
     // whole sprite's artifact family Violet/Green ↔ Blue/Orange. Active in ×1.
+    // Each swatch shows both hues of its pair.
     ImGui::Separator();
-    ImGui::TextUnformatted("Palette");
-    ImGui::SameLine();
-    ImGui::TextDisabled("(\xC3\x97""1)");
+    groupCaption(kPaletteCaption, kPaletteTip, !mag2_);
     ImGui::BeginDisabled(mag2_);
     const float pgW = ImGui::GetContentRegionAvail().x;    // full-width group buttons
-    const struct { const char* label; int hue; bool grp1; } kPg[2] = {
-        { "Violet / Green", 2, false },   // bit 7 = 0
-        { "Blue / Orange",  4, true  },   // bit 7 = 1
+    const struct { const char* label; int hue, hue2; bool grp1; } kPg[2] = {
+        { "Violet / Green", 2, 3, false },   // bit 7 = 0
+        { "Blue / Orange",  4, 5, true  },   // bit 7 = 1
     };
     for (int i = 0; i < 2; ++i) {
         ImGui::PushID(3000 + i);
         const bool sel = (palGroup1_ == kPg[i].grp1);
         if (ImGui::ColorButton(kPg[i].label, ImGui::ColorConvertU32ToFloat4(kSwatch[kPg[i].hue]),
-                               ImGuiColorEditFlags_NoTooltip, ImVec2(pgW, 20)))
+                               ImGuiColorEditFlags_NoTooltip, ImVec2(pgW, swH)))
             palGroup1_ = kPg[i].grp1;
-        if (sel) {
-            ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
+        const ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
+        // Second hue of the pair on the right half (dimmed with the group).
+        ImGui::GetWindowDrawList()->AddRectFilled(
+            ImVec2(std::floor((mn.x + mx.x) * 0.5f), mn.y), mx,
+            ImGui::GetColorU32(ImGui::ColorConvertU32ToFloat4(kSwatch[kPg[i].hue2])),
+            ImGui::GetStyle().FrameRounding, ImDrawFlags_RoundCornersRight);
+        if (sel)
             ImGui::GetWindowDrawList()->AddRect(mn, mx, IM_COL32(255,255,0,255), 0, 0, 2.0f);
-        }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s  (bit 7 = %d)", kPg[i].label, kPg[i].grp1 ? 1 : 0);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip(mag2_ ? "%s  (bit 7 = %d) at \xC3\x97""1\n"
+                                      "(untick \xC3\x97""2 (magnify) to use it)"
+                                    : "%s  (bit 7 = %d) at \xC3\x97""1",
+                              kPg[i].label, kPg[i].grp1 ? 1 : 0);
         ImGui::PopID();
     }
     ImGui::EndDisabled();
 }
 
-// Placement on the live page (stamp position / magnify / stamp / grab). Sits to
-// the right of the canvases; tools + colours now live in the left bar.
+// Width of the placement pane's combo + sliders (150 px at the 14 px base
+// font, growing with the UI scale like their labels do).
+static float placeItemWidth() { return em(150.0f); }
+// The DHGR target's colour swatches (18 x 16 px at the base font).
+static ImVec2 dhgrSwatchSize() { return ImVec2(em(18.0f), em(16.0f)); }
+
+// One id for the long and the short form of the Stamp button.
+const char* const kStampLabel      = ICON_FA_STAMP " Stamp to page###stamp";
+const char* const kStampLabelShort = ICON_FA_STAMP " Stamp###stamp";
+const char* const kGrabLabel       = ICON_FA_EYE_DROPPER " Grab";
+
+// The placement pane's width when it stands beside the canvases: its widest
+// row, so nothing in it is cut.
+static float placementWidth()
+{
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float labelled = placeItemWidth() + st.ItemInnerSpacing.x +
+                           std::max({ ImGui::CalcTextSize("Byte X").x,
+                                      ImGui::CalcTextSize("Px X").x,
+                                      ImGui::CalcTextSize("Row Y").x,
+                                      ImGui::CalcTextSize("Page").x });
+    const float buttons = buttonWidth(kStampLabel) + st.ItemSpacing.x + buttonWidth(kGrabLabel);
+    const float swatches = 8.0f * dhgrSwatchSize().x + 7.0f * st.ItemSpacing.x;   // DHGR picker
+    return std::ceil(std::max({ labelled, buttons, swatches }) + st.ScrollbarSize);
+}
+
+// A combo or slider in a pane `paneW` wide, its label after it as usual —
+// the control narrowed to leave the label room when the pane is narrower
+// than both, and the label on the line ABOVE the control when even a
+// narrowed control (5 font sizes) would not leave it room. The ImGui id is
+// `id` ("###..."), the same in both forms. Returns what `draw` returns.
+template <class Draw>
+static bool labelledControl(hgrpaint::layout::Flow& flow, const char* text, const char* id,
+                            float paneW, Draw&& draw)
+{
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float want = placeItemWidth();
+    const float labelW = textWidth(text);
+    const float after = paneW - st.ItemInnerSpacing.x - labelW;
+    const bool above = after < std::min(want, ImGui::GetFontSize() * 5.0f);
+    const float ctrlW = above ? std::min(want, paneW) : std::min(want, after);
+    flow.next(above ? std::max(ctrlW, labelW) : ctrlW + st.ItemInnerSpacing.x + labelW);
+    ImGui::BeginGroup();
+    if (above) ImGui::TextUnformatted(text);
+    ImGui::SetNextItemWidth(ctrlW);
+    const std::string label = above ? std::string(id) : std::string(text) + id;
+    const bool changed = draw(label.c_str());
+    ImGui::EndGroup();
+    return changed;
+}
+
+// Placement on the live page (stamp position / magnify / stamp / grab):
+// beside the canvases on a wide body, under them on a narrow one, where its
+// items flow on as few lines as the width allows.
 void HgrSpriteEditor::renderPlacementPanel(const std::vector<uint8_t>& memory)
 {
+    namespace pl = hgrpaint::layout;
+    const float paneW = ImGui::GetContentRegionAvail().x;
     ImGui::TextUnformatted("Stamp position");
+    pl::Flow flow;
     // DHGR target (hosts with an aux bank): the shape stamps as 16-colour fat
     // pixels on the DHGR page instead of HGR bytes.
     if (host && host->supportsDhgr()) {
+        flow.next(pl::checkboxWidth("DHGR target"));
         ImGui::Checkbox("DHGR target", &dhgrTarget_);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Stamp/Grab/preview/export the shape as 140-px 16-colour\n"
                               "pixels on the DHGR page (aux+main pair). Only lit pixels\n"
                               "stamp (transparent background).");
         if (dhgrTarget_) {
-            // 16-colour picker for the lit pixels.
+            // 16-colour picker for the lit pixels: rows of 8 when they fit,
+            // else as many as the pane takes.
+            const ImVec2 sw = dhgrSwatchSize();
+            const float sp = ImGui::GetStyle().ItemSpacing.x;
+            const int perRow = std::clamp(static_cast<int>((paneW + sp) / (sw.x + sp)), 1, 8);
             ImDrawList* dl = ImGui::GetWindowDrawList();
             for (int i = 0; i < 16; ++i) {
-                if (i % 8 != 0) ImGui::SameLine();
+                if (i % perRow != 0) ImGui::SameLine();
                 ImGui::PushID(500 + i);
                 ImGui::PushStyleColor(ImGuiCol_Button, kDhgrSwatch[i]);
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kDhgrSwatch[i]);
                 ImGui::PushStyleColor(ImGuiCol_ButtonActive, kDhgrSwatch[i]);
-                if (ImGui::Button("##dsw", ImVec2(18, 16))) dhgrColor_ = i;
+                if (ImGui::Button("##dsw", sw)) dhgrColor_ = i;
                 ImGui::PopStyleColor(3);
                 if (i == dhgrColor_)
                     dl->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
                                 IM_COL32(255, 220, 60, 255), 0, 0, 2.0f);
                 ImGui::PopID();
             }
+            flow = pl::Flow();   // the swatches end their lines
         }
     } else {
         dhgrTarget_ = false;
     }
     int pageIdx = page2_ ? 1 : 0;
-    ImGui::SetNextItemWidth(150);
-    if (ImGui::Combo("Page", &pageIdx, dhgrTarget_
-                     ? "DHGR1 (aux+main $2000)\0DHGR2 (aux+main $4000)\0"
-                     : "HGR1 ($2000)\0HGR2 ($4000)\0")) page2_ = (pageIdx == 1);
-    ImGui::SetNextItemWidth(150);
+    if (labelledControl(flow, "Page", "###page", paneW, [&](const char* l) {
+            return ImGui::Combo(l, &pageIdx, dhgrTarget_
+                                ? "DHGR1 (aux+main $2000)\0DHGR2 (aux+main $4000)\0"
+                                : "HGR1 ($2000)\0HGR2 ($4000)\0"); }))
+        page2_ = (pageIdx == 1);
     if (dhgrTarget_) {
         // DHGR stamps at colour-pixel granularity (no byte alignment).
-        ImGui::SliderInt("Px X", &destPxX_,
-                         0, std::max(0, hgrpaint::kDhgrWidth - wpx()));
-    } else
-    if (ImGui::SliderInt("Byte X", &destByteCol_, 0, std::max(0, kByteCols - magF() * wBytes_))) clampGeom();
+        labelledControl(flow, "Px X", "###pxx", paneW, [&](const char* l) {
+            return ImGui::SliderInt(l, &destPxX_, 0, std::max(0, hgrpaint::kDhgrWidth - wpx())); });
+    } else if (labelledControl(flow, "Byte X", "###bytex", paneW, [&](const char* l) {
+                   return ImGui::SliderInt(l, &destByteCol_, 0,
+                                           std::max(0, kByteCols - magF() * wBytes_)); })) {
+        clampGeom();
+    }
     // ×2 colour is parity-locked: EVEN byte columns keep the chosen hue, ODD ones
     // flip it. We DON'T force even (advanced placement stays possible) — instead
     // the colour view reflects the live parity and an odd column is flagged.
@@ -1088,18 +1279,26 @@ void HgrSpriteEditor::renderPlacementPanel(const std::vector<uint8_t>& memory)
         ImGui::SetTooltip("\xC3\x97""2 colour is parity-locked: EVEN byte columns keep the\n"
                           "chosen hue; ODD columns flip Violet\xE2\x86\x94Green / Blue\xE2\x86\x94Orange.\n"
                           "The colour view reflects the current parity (honest).");
-    if (mag2_ && (destByteCol_ & 1)) {
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "odd \xE2\x86\x92 hue flipped");
+    if (mag2_ && !dhgrTarget_ && (destByteCol_ & 1)) {
+        const char* odd = "odd \xE2\x86\x92 hue flipped";
+        flow.next(textWidth(odd));
+        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "%s", odd);
     }
-    ImGui::SetNextItemWidth(150);
-    if (ImGui::SliderInt("Row Y", &destRow_, 0, std::max(0, kRows - magF() * hRows_))) clampGeom();
+    if (labelledControl(flow, "Row Y", "###rowy", paneW, [&](const char* l) {
+            return ImGui::SliderInt(l, &destRow_, 0, std::max(0, kRows - magF() * hRows_)); }))
+        clampGeom();
     if (!dhgrTarget_) {
-        if (ImGui::Checkbox("\xC3\x97""2 (magnify)", &mag2_)) clampGeom();
+        const char* magLabel = "\xC3\x97""2 (magnify)";
+        flow.next(pl::checkboxWidth(magLabel));
+        if (ImGui::Checkbox(magLabel, &mag2_)) clampGeom();
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Double the sprite (each pixel \xE2\x86\x92 2\xC3\x97""2) when stamping / previewing");
     }
-    if (ImGui::Button(ICON_FA_STAMP " Stamp to page")) {
+    // "Stamp to page" shortens to "Stamp" in a pane too narrow for it.
+    const char* stampLabel = buttonWidth(kStampLabel) <= paneW ? kStampLabel : kStampLabelShort;
+    flow.keep(buttonWidth(stampLabel) + ImGui::GetStyle().ItemSpacing.x + buttonWidth(kGrabLabel));
+    flow.next(buttonWidth(stampLabel));
+    if (ImGui::Button(stampLabel)) {
         if (dhgrTarget_) stampToDhgrPage(memory);
         else             stampToPage();
     }
@@ -1108,8 +1307,8 @@ void HgrSpriteEditor::renderPlacementPanel(const std::vector<uint8_t>& memory)
             ? "Plot the lit shape pixels in the chosen colour onto the live\n"
               "DHGR page (transparent background, destructive)"
             : "Write the sprite bytes onto the live HGR page (destructive)");
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_EYE_DROPPER " Grab")) {
+    flow.next(buttonWidth(kGrabLabel));
+    if (ImGui::Button(kGrabLabel)) {
         if (dhgrTarget_) grabFromDhgrPage(memory);
         else             grabFromPage(memory);
     }
@@ -1121,38 +1320,56 @@ void HgrSpriteEditor::renderPlacementPanel(const std::vector<uint8_t>& memory)
               "into the canvas (inverse of Stamp \xE2\x80\x94 grab from screen, edit as sprite)");
 }
 
-// Bottom strip: file actions (Load/Save/PNG/ca65) over the built-in dev sprite
-// library browser.
-void HgrSpriteEditor::renderFilesAndLibrary()
+// Files row under the canvases: Load / Save / PNG and the ca65 export. Each
+// item wraps to the next line when it would not fit, so nothing is cut. (A
+// Flow decides BEFORE the SameLine: SameLine-then-NewLine, the first form,
+// left the line's content one spacing wider than its last item.)
+void HgrSpriteEditor::renderFilesRow()
 {
+    const float rowW = ImGui::GetContentRegionAvail().x;
+    hgrpaint::layout::Flow flow;
+    flow.next(buttonWidth("Load"));
     if (ImGui::Button("Load")) openFileBrowser(FileAction::LoadSprite);
-    ImGui::SameLine(); if (ImGui::Button("Save")) openFileBrowser(FileAction::SaveSprite);
-    ImGui::SameLine(); if (ImGui::Button("PNG"))  openFileBrowser(FileAction::SavePng);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Load raw sprite bytes into the current W\xC3\x97H");
+    flow.next(buttonWidth("Save"));
+    if (ImGui::Button("Save")) openFileBrowser(FileAction::SaveSprite);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Save the raw sprite bytes (no header; reload with the same W\xC3\x97H)");
+    flow.next(buttonWidth("PNG"));
+    if (ImGui::Button("PNG"))  openFileBrowser(FileAction::SavePng);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Export the colour view as a PNG");
     // ca65 export: label + Export ASM (round-trips through the dev-library parser).
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(110);
+    const float nameW = std::min(em(110.0f), rowW);
+    flow.next(nameW);
+    ImGui::SetNextItemWidth(nameW);
     ImGui::InputText("##asmname", asmName_, sizeof(asmName_));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("ca65 label for the ASM export (sanitized to [a-z0-9_])");
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_FILE_EXPORT " Export ASM")) openFileBrowser(FileAction::ExportAsm);
+    const char* exportLabel = ICON_FA_FILE_EXPORT " Export ASM";
+    flow.next(buttonWidth(exportLabel));
+    if (ImGui::Button(exportLabel)) openFileBrowser(FileAction::ExportAsm);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Write the sprite as a ca65 .byte block\n"
                           "(the dev sprite library format \xE2\x80\x94 loadable back by POM1).\n"
                           "Follows the \xC3\x97""1/\xC3\x97""2 toggle: \xC3\x97""2 bakes the chosen\n"
                           "colour into the doubled colour-clock (4\xC3\x97 the bytes).");
     // Regime indicator so Save/Export intent is unambiguous.
-    ImGui::SameLine();
+    char regime[48];
     if (mag2_)
-        ImGui::TextDisabled("\xE2\x86\x92 \xC3\x97""2 %s", kColorName[static_cast<int>(color_)]);
+        std::snprintf(regime, sizeof(regime), "\xE2\x86\x92 \xC3\x97""2 %s",
+                      kColorName[static_cast<int>(color_)]);
     else
-        ImGui::TextDisabled("\xE2\x86\x92 \xC3\x97""1 %s", palGroup1_ ? "Blue/Orange" : "Violet/Green");
-
-    ImGui::Separator();
-
-    // Built-in GEN2 HGR sprite library (dev/lib/gen2/sprites).
-    if (ImGui::CollapsingHeader("Dev sprite library", ImGuiTreeNodeFlags_DefaultOpen))
-        renderDevSprites();
+        std::snprintf(regime, sizeof(regime), "\xE2\x86\x92 \xC3\x97""1 %s",
+                      palGroup1_ ? "Blue/Orange" : "Violet/Green");
+    flow.next(ImGui::CalcTextSize(regime).x);
+    ImGui::TextDisabled("%s", regime);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("What Save, PNG and Export ASM write: the \xC3\x97""1 shape with\n"
+                          "this palette bit, or the \xC3\x97""2 doubled sprite in this colour.\n"
+                          "With the DHGR target on, Export ASM writes the aux+main\n"
+                          "tables in the DHGR colour instead.");
 }
 
 // The lit pixels of the sprite region as horizontal runs [x0, x1) per row, in
@@ -1291,6 +1508,23 @@ void HgrSpriteEditor::renderCanvas()
     }
 }
 
+const char* const kShapeTitle      = "Black & white (shape)";
+const char* const kShapeTitleShort = "Shape";
+
+const char* HgrSpriteEditor::colourTitle(bool shortForm) const
+{
+    if (dhgrTarget_ && host) return shortForm ? "DHGR" : "Colour (DHGR)";
+    if (shortForm) return mag2_ ? "Colour \xC3\x97""2" : "Colour";
+    return mag2_ ? "Colour (\xC3\x97""2 NTSC)" : "Colour (NTSC)";
+}
+
+// A canvas title; its long form in a tooltip when the short one is shown.
+static void canvasTitle(const char* shown, const char* full)
+{
+    ImGui::TextUnformatted(shown);
+    if (std::strcmp(shown, full) != 0 && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", full);
+}
+
 // Read-only colour view: the sprite decoded through the real GEN2 NTSC pipeline
 // (mono ×1 or single-colour ×2), shown at the same on-screen size as the B&W
 // shape canvas so the two sit side by side and the colour bascules are legible.
@@ -1305,7 +1539,7 @@ void HgrSpriteEditor::renderColorCanvas()
     // too: colour is the dot phase mod 4, a byte-column pair is 14 dots, so
     // the exported tables are right only at an even plane byte column.
     if (dhgrTarget_ && host) {
-        ImGui::TextUnformatted("Colour (DHGR)");
+        canvasTitle(colourTitle(shortTitles_), colourTitle(false));
         std::vector<uint8_t> pair;
         buildDhgrPair(pair, 0);
         colorRgba_.assign(static_cast<size_t>(2 * hgrpaint::kHiresWidth)
@@ -1329,7 +1563,7 @@ void HgrSpriteEditor::renderColorCanvas()
         return;
     }
 
-    ImGui::TextUnformatted(mag2_ ? "Colour (\xC3\x97""2 NTSC)" : "Colour (NTSC)");
+    canvasTitle(colourTitle(shortTitles_), colourTitle(false));
     if (host) {
         // Build the sprite's real bytes and stamp them into a blank page, then
         // decode through the host NTSC pipeline (identical to the live card).
@@ -1381,79 +1615,140 @@ void HgrSpriteEditor::render(const std::vector<uint8_t>& memory,
     renderTopBar();
     ImGui::Separator();
 
-    // Vertical tool bar (drawing tools + colour swatches) down the left edge.
-    const float leftBarW = 66.0f;
-    ImGui::BeginChild("##hgrleftbar", ImVec2(leftBarW, 0), true);
+    const ImGuiStyle& st = ImGui::GetStyle();
+    // The status line keeps its place at the foot of the window: every pane
+    // stops above it (separator + one line of text).
+    const float footH = ImGui::GetTextLineHeightWithSpacing() + st.ItemSpacing.y + 1.0f;
+
+    // Vertical tool bar (drawing tools + colour swatches) down the left edge,
+    // as wide as its widest caption — plus a scroll bar when it scrolled
+    // last frame (a short window at a large UI scale), so no caption is cut.
+    const float barW = leftBarWidth() + (leftBarScrolls_ ? st.ScrollbarSize : 0.0f);
+
+    // The body's layout, decided from the widths (HgrSpriteLayout.h): WIDE =
+    // the Stamp pane beside the canvases, NARROW = under them.
+    layout::BodyMetrics m;
+    m.font         = ImGui::GetFontSize();
+    m.spacingX     = st.ItemSpacing.x;
+    m.spacingY     = st.ItemSpacing.y;
+    m.scrollbar    = st.ScrollbarSize;
+    m.toolBarW     = barW;
+    m.stampPaneW   = placementWidth();
+    m.shapeTitleW  = textWidth(kShapeTitle);
+    m.colourTitleW = textWidth(colourTitle(false));
+    m.titleH       = ImGui::GetTextLineHeightWithSpacing();
+    m.canvasGap    = em(16.0f);
+    const float bodyW = ImGui::GetContentRegionAvail().x;
+    shortTitles_ = layout::needShortTitles(m, bodyW, wpx());
+    if (shortTitles_) {
+        m.shapeTitleW  = textWidth(kShapeTitleShort);
+        m.colourTitleW = textWidth(colourTitle(true));
+    }
+
+    ImGui::BeginChild("##hgrleftbar", ImVec2(barW, -footH), true);
     renderLeftBar();
+    // Scrolls when its content (padding included) is taller than the child.
+    leftBarScrolls_ = ImGui::GetCursorPosY() - st.ItemSpacing.y + st.WindowPadding.y
+                      > ImGui::GetWindowHeight() + 0.5f;
     ImGui::EndChild();
 
     ImGui::SameLine();
 
-    // Everything to the right of the tool bar. Left column: the canvases with
-    // the files + dev-library strip directly beneath them. Right: placement panel.
-    ImGui::BeginChild("##hgrmain", ImVec2(0, 0));
+    // Everything to the right of the tool bar. The canvas column: the
+    // canvases, then (narrow) the Stamp pane, then the files row (and the dev
+    // library, when the host has one). Wide: the Stamp pane on the right, as
+    // wide as its widest row.
+    ImGui::BeginChild("##hgrmain", ImVec2(0, -footH));
 
-    const float oneCanvas = wpx() * static_cast<float>(zoom_);
-    const float leftColW = std::max(oneCanvas * 2.0f + 40.0f, 420.0f);
+    // What sits under the canvases, measured last frame in the same layout;
+    // a first guess before that.
+    const float colH = ImGui::GetContentRegionAvail().y;
+    const float belowWide = belowCanvasH_[1] > 0.0f
+        ? belowCanvasH_[1] : ImGui::GetFrameHeightWithSpacing() + st.ItemSpacing.y + 1.0f;
+    const float belowNarrow = belowCanvasH_[0] > 0.0f
+        ? belowCanvasH_[0] : ImGui::GetFrameHeightWithSpacing() * 7.0f;
+    const layout::BodyPlan plan = layout::planBody(m, bodyW, std::floor(colH),
+                                                   belowWide, belowNarrow, wpx(), hRows_,
+                                                   kZoomMin, kZoomMax, zoomFit_ ? 0 : zoom_);
+    if (zoomFit_) zoom_ = plan.fit.cell;
+    // Wide: the canvas pane fills the column's room (the files row at its
+    // foot, as before). Narrow: it is as tall as the canvases, so the Stamp
+    // pane sits right under them. Fit grows it past the room rather than
+    // shrink the canvases below the minimum cell; the column then scrolls.
+    const float paneH = std::max(ImGui::GetFrameHeight() * 3.0f,
+                                 std::floor(plan.wide ? plan.fit.paneH
+                                                      : std::min(plan.fit.paneH, plan.fit.needH)));
 
-    ImGui::BeginChild("##hgrleftcol", ImVec2(leftColW, 0));
+    ImGui::BeginChild("##hgrleftcol", ImVec2(plan.wide ? plan.columnW : 0.0f, 0));
 
-    // Canvas band sized to its content so the files strip sits just below the
-    // sprites; wide sprites scroll horizontally inside it.
-    const float canvasBandH = ImGui::GetTextLineHeightWithSpacing()
-                            + hRows_ * static_cast<float>(zoom_)
-                            + ImGui::GetStyle().ScrollbarSize + 8.0f;
-    ImGui::BeginChild("##hgrcanvaspane", ImVec2(0, canvasBandH), false,
+    ImGui::BeginChild("##hgrcanvaspane", ImVec2(0, paneH), false,
                       ImGuiWindowFlags_HorizontalScrollbar);
     // Two-finger pinch over the canvases (host-supplied): the cell size
     // follows the gesture, the fraction of a pixel it cannot take yet carried
-    // to the next frame; a smart magnify returns to the default size.
+    // to the next frame; a smart magnify returns to Fit.
     if (host) {
         hgrpaint::IHgrPaintHost::Pinch pg;
         const ImVec2 wmin = ImGui::GetWindowPos();
         const ImVec2 wmax(wmin.x + ImGui::GetWindowSize().x, wmin.y + ImGui::GetWindowSize().y);
         if (host->takePinch(wmin, wmax, pg)) {
             if (pg.fit) {
-                zoom_ = 14;
+                zoomFit_ = true;
                 pinchAcc_ = 0.0f;
             } else {
                 const float want = static_cast<float>(zoom_) * std::exp(pinchAcc_ + pg.logScale);
-                const int z = std::clamp(static_cast<int>(std::lround(want)), 6, 32);
+                const int z = std::clamp(static_cast<int>(std::lround(want)), kZoomMin, kZoomMax);
                 pinchAcc_ = std::clamp(std::log(want / static_cast<float>(z)), -0.1f, 0.1f);
                 zoom_ = z;
+                zoomFit_ = false;
             }
         }
     }
+    // Side by side, or one above the other when that gives the larger cell
+    // (or the two titles would not fit next to each other).
     ImGui::BeginGroup();
-    ImGui::TextUnformatted("Black & white (shape)");
+    canvasTitle(shortTitles_ ? kShapeTitleShort : kShapeTitle, kShapeTitle);
     renderCanvas();
     ImGui::EndGroup();
-    ImGui::SameLine(0.0f, 16.0f);
+    if (!plan.fit.stacked) ImGui::SameLine(0.0f, m.canvasGap);
     renderColorCanvas();
     ImGui::EndChild();
 
+    const float belowY0 = ImGui::GetCursorPosY();
+    if (!plan.wide) {
+        ImGui::Separator();
+        renderPlacementPanel(memory);
+    }
     ImGui::Separator();
+    renderFilesRow();
 
-    // Files + built-in dev sprite library, right under the sprites (scrolls itself).
-    ImGui::BeginChild("##hgrbottompane", ImVec2(0, 0));
-    renderFilesAndLibrary();
-    ImGui::EndChild();
+    // Built-in GEN2 HGR sprite library — only when the host serves one.
+    if (hasDevSprites()) {
+        ImGui::Separator();
+        if (ImGui::CollapsingHeader("Dev sprite library", ImGuiTreeNodeFlags_DefaultOpen)) {
+            const float libH = std::max(colH * 0.35f, ImGui::GetTextLineHeightWithSpacing() * 8.0f);
+            ImGui::BeginChild("##hgrdevlib", ImVec2(0, libH));
+            renderDevSprites();
+            ImGui::EndChild();
+        }
+    }
+    belowCanvasH_[plan.wide ? 1 : 0] = ImGui::GetCursorPosY() - belowY0;
 
-    ImGui::EndChild();   // left column
+    ImGui::EndChild();   // canvas column
 
-    ImGui::SameLine();
-    ImGui::BeginChild("##hgrplacepane", ImVec2(0, 0));
-    renderPlacementPanel(memory);
-    ImGui::EndChild();
+    if (plan.wide) {
+        ImGui::SameLine();
+        ImGui::BeginChild("##hgrplacepane", ImVec2(0, 0));
+        renderPlacementPanel(memory);
+        ImGui::EndChild();
+    }
 
     ImGui::EndChild();   // main
 
     renderFileBrowser();
 
-    if (!status.empty()) {
-        ImGui::Separator();
-        ImGui::TextUnformatted(status.c_str());
-    }
+    // A long status (a file path) is elided in the middle, never cut.
+    ImGui::Separator();
+    hgrpaint::layout::textFitted(status, ImGui::GetContentRegionAvail().x, false);
 }
 
 } // namespace hgrsprite

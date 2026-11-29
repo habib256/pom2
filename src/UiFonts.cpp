@@ -86,6 +86,16 @@ ImFont* loadUiFonts(ImGuiIO& io)
         };
         if (!basePath.empty()) {
             ImFontConfig baseCfg;
+            // The icon font owns its code points. DejaVu Sans has glyphs of
+            // its own in the private-use area the icons live in (U+F001 among
+            // them), and since ImGui 1.92 loads glyphs on demand from the
+            // FIRST source that has one, the text font answered for those
+            // icons: the music note of the Mockingboard, Phasor and AY
+            // Keyboard rows drew as DejaVu's placeholder ("88"). Excluding
+            // the icon range from the text font hands every icon to the icon
+            // font (found 2026-11-29 on a capture of the Tools menu).
+            static const ImWchar iconsOnly[] = { ICON_MIN_FA, ICON_MAX_16_FA, 0 };
+            baseCfg.GlyphExcludeRanges = iconsOnly;
             baseCfg.SizePixels    = 14.0f;
             baseCfg.OversampleH   = 2;
             baseCfg.OversampleV   = 2;

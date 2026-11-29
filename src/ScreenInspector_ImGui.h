@@ -36,6 +36,12 @@
 // (`Memory::captureFetchedPages`: hi-res, text / lo-res, and their aux
 // halves), which the Paint editor and any Apple II tool can open.
 //
+// Layout: ONE toolbar row (wrapping only when narrow) — Beam view and its
+// colour, Zoom [Fit][factor], Next line / Next frame / VBL, Switches, the two
+// saves as icons, and the colour legend as a tooltip — then the Beam line
+// (with the line the top edge reads) and the Pixel + Memory readout, on one
+// line when the panel is wide enough. The picture starts after those.
+//
 // Locking: one short `lockState()` per frame for the per-line states and the
 // byte under the mouse; the picture is the display's framebuffer, copied on
 // the UI thread like the main screen's.
@@ -78,7 +84,8 @@ private:
     std::vector<uint32_t> pixels_;
     float    zoom_ = 2.5f;
     bool     fit_  = true;      ///< size the picture to the panel      ///< screen pixels per Apple line
-    std::string status_;
+    std::string status_;            ///< what the last "pages as fetched" save did
+    double   statusUntil_ = 0.0;    ///< ...shown under the toolbar until then (ImGui time)
     /// The line the band on top reads byte by byte: the last one under the
     /// mouse.
     int      bandLine_ = 0;

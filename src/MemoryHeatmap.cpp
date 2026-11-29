@@ -102,8 +102,13 @@ HeatData::Cell HeatData::locate(uint16_t addr, DebugBank bank)
     case B::Slot:
     case B::Io:
         return addr >= 0xC000 ? Cell{kRom, addr} : Cell{};
-    case B::Any:
     case B::Ignored:
+        // A write the machine drops (the language card write-protected, a
+        // card holding INH): still an access the program made, and the stray
+        // write this map exists to show. Filed where the CPU aimed it, as
+        // the dropped writes to $C100-$CFFF already are.
+        return addr >= 0xC000 ? Cell{kRom, addr} : Cell{};
+    case B::Any:
         return {};
     }
     return {};
@@ -125,8 +130,11 @@ DebugAddress HeatData::cpuAddress(int plane, uint16_t phys)
 
 void HeatData::clear()
 {
-    for (auto& p : planes_) {
+    for (std::size_t i = 0; i < planes_.size(); ++i) {
+        auto& p = planes_[i];
         if (!p) continue;
+        // A RamWorks bank's plane goes: it comes back on its next access.
+        if (static_cast<int>(i) > kAux0) { p.reset(); continue; }
         for (auto& v : p->stamp) std::fill(v.begin(), v.end(), 0u);
         for (auto& v : p->count) std::fill(v.begin(), v.end(), 0u);
         for (auto* v : {&p->readPc, &p->writePc, &p->readPcBank, &p->writePcBank,
@@ -135,6 +143,20 @@ void HeatData::clear()
     }
     irq_.reset();
     monitor_.reset();
+}
+
+void HeatData::copyPlanesInto(HeatData& out, const std::vector<int>& planes) const
+{
+    for (int plane : planes) {
+        if (plane < 0 || plane >= kPlanes) continue;
+        const auto i = static_cast<std::size_t>(plane);
+        if (!planes_[i]) { out.planes_[i].reset(); continue; }   // nothing recorded there
+        // Vector copy-assignment of an equal size reuses out's storage.
+        if (out.planes_[i]) *out.planes_[i] = *planes_[i];
+        else out.planes_[i] = std::make_unique<PlaneData>(*planes_[i]);
+    }
+    out.irq_ = irq_;
+    out.monitor_ = monitor_;
 }
 
 HeatData::PlaneData& HeatData::planeForWrite(int plane)
@@ -198,6 +220,7 @@ void MemoryHeatmap::clear()
 {
     HeatData::clear();
     lastNow_ = 0;
+    execPending_ = false;
 }
 
 uint32_t MemoryHeatmap::now() const
@@ -261,13 +284,27 @@ void MemoryHeatmap::noteHeatWrite(uint16_t addr, DebugBank bank)
 
 void MemoryHeatmap::noteHeatExec(uint16_t pc, DebugBank bank)
 {
+    // An offer nobody retired nor interrupted: a hook that reports no
+    // retirement (pom2_bench's) — the instruction ran.
+    if (execPending_) commitExec();
     pc_ = pc;
     pcBank_ = packBank(bank);
     const uint8_t op = mem_.peekCpuView(pc);
     const int len = instructionLength(describeOpcode6502(op, cpu_.instructionSet()).mode);
+    // The fetch filter is set now, before the instruction's own fetches.
     codeLo_ = pc;
     codeLen_ = static_cast<uint8_t>(len);
-    for (int i = 0; i < len; ++i) {
+    execBank_ = bank;
+    execLen_ = codeLen_;
+    execPending_ = true;
+}
+
+void MemoryHeatmap::commitExec()
+{
+    execPending_ = false;
+    const uint16_t pc = pc_;
+    const DebugBank bank = execBank_;
+    for (int i = 0; i < execLen_; ++i) {
         const Cell c = locate(static_cast<uint16_t>(pc + i), bank);
         if (c.plane < 0) continue;
         const uint32_t t = stamp();
@@ -280,11 +317,15 @@ void MemoryHeatmap::noteHeatExec(uint16_t pc, DebugBank bank)
 
 void MemoryHeatmap::noteHeatRetired(uint8_t spAfter, int cycles, uint64_t frame)
 {
+    if (execPending_) commitExec();     // the offered instruction ran
     irq_.stepped(spAfter, cycles, frame);
 }
 
 void MemoryHeatmap::noteHeatInterrupt(uint8_t spAfter, int cycles, uint64_t frame)
 {
+    // The interrupt was taken in place of the offered instruction: it did
+    // not run, and is offered again after the RTI.
+    execPending_ = false;
     irq_.entered(spAfter, cycles, frame);
 }
 

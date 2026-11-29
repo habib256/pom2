@@ -247,7 +247,8 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
                                                       : ICON_FA_CIRCLE_PLAY)
                          + buttonWidth(ICON_FA_FORWARD_STEP)
                          + comboWidth(ICON_FA_BOLT " MAX")
-                         + 6.0f * ImGui::GetStyle().ItemSpacing.x
+                         + buttonWidth(ICON_FA_VOLUME_HIGH)      // Sound, after the speed
+                         + 7.0f * ImGui::GetStyle().ItemSpacing.x
                          // The machine-clock label, when it is drawn: the
                          // group stays centred with it (its widest form).
                          + (snap.keepMachineClock || snap.activeProfile == SystemProfile::AppleIIcPlus
@@ -414,6 +415,24 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
         }
     }
 
+    ImGui::SameLine();
+    // Sound, right after the emulation speed (owner, 2026-11-29: the two
+    // controls one reaches for while the machine runs; it sat at the far end
+    // of the tooling group before). The whole bus at once — the same switch as the mixer's Master
+    // mute, so the two always agree. Lit while muted, like the other
+    // toggles: the unusual state is the one that shows.
+    {
+        ToggleStyle t;
+        t.begin(snap.audioMuted);
+        if (iconButton({ snap.audioMuted ? ICON_FA_VOLUME_XMARK : ICON_FA_VOLUME_HIGH, "Sound",
+                         snap.audioMuted ? "Sound is off - click to turn it on"
+                                         : "Sound is on - click to mute everything",
+                         snap.audioMuted ? pal.accent : 0 })) {
+            r.requestMuteToggle = true;
+        }
+        t.end();
+    }
+
     verticalRule();
 
     // ── Display color / monochrome toggle ────────────────────────────
@@ -449,21 +468,6 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
     if (iconButton({ ICON_FA_EXPAND, "Kiosk",
                      "Full screen (kiosk) — no UI chrome  (Ctrl+Alt+F)" })) {
         r.requestKioskToggle = true;
-    }
-    ImGui::SameLine();
-    // Sound: the whole bus at once — the same switch as the mixer's Master
-    // mute, so the two always agree. Lit while muted, like the other
-    // toggles: the unusual state is the one that shows.
-    {
-        ToggleStyle t;
-        t.begin(snap.audioMuted);
-        if (iconButton({ snap.audioMuted ? ICON_FA_VOLUME_XMARK : ICON_FA_VOLUME_HIGH, "Sound",
-                         snap.audioMuted ? "Sound is off - click to turn it on"
-                                         : "Sound is on - click to mute everything",
-                         snap.audioMuted ? pal.accent : 0 })) {
-            r.requestMuteToggle = true;
-        }
-        t.end();
     }
     ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - ImGui::GetFrameHeight());
     if (iconButton({ ICON_FA_CIRCLE_INFO, "About",

@@ -447,12 +447,12 @@ bool PrinterSoundDevice::loadRecordedBank(const std::string& dir)
             "powerup_04_quick.mp3", "powerup_05_color.mp3", "powerup_06_mono.mp3" };
         for (int i = 0; i < kPowerUps; ++i) (void)load(kPowerUpNames[i], recPowerUp_[i], false);
         if (!ok || !feeds) {
-            pom2::log().info("PrinterSound", "no recorded ImageWriter II bank in " + dir);
+            pom2::log().debug("PrinterSound", "no recorded ImageWriter II bank in " + dir);
             return false;
         }
     }
     recReady_.store(true, std::memory_order_release);
-    pom2::log().info("PrinterSound",
+    pom2::log().debug("PrinterSound",
         "loaded the recorded ImageWriter II bank (Scott Lawrence, CC BY 4.0) from " + dir);
     return true;
 }
@@ -479,7 +479,7 @@ bool PrinterSoundDevice::loadSample(const std::string& wavPath)
     loopRate_ = rate == 0 ? 44100 : rate;
     loopPos_ = 0.0;
     loopReady_.store(true, std::memory_order_release);
-    pom2::log().info("PrinterSound", "loaded Virtual ][ matrix sample " + wavPath);
+    pom2::log().debug("PrinterSound", "loaded Virtual ][ matrix sample " + wavPath);
     return true;
 }
 

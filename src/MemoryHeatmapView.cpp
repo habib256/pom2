@@ -268,12 +268,13 @@ uint32_t glowColour(const HeatCell& c, const Style& style)
 }
 
 void maxPool(const std::vector<HeatCell>& src, int rows, int outW, int outH,
-             std::vector<HeatCell>& dst, bool withBackground)
+             std::vector<HeatCell>& dst, bool withBackground, int cols)
 {
-    outW = std::clamp(outW, 1, 256);
+    cols = std::clamp(cols, 1, 256);
+    outW = std::clamp(outW, 1, cols);
     outH = std::clamp(outH, 1, std::max(1, rows));
     dst.assign(static_cast<std::size_t>(outW) * static_cast<std::size_t>(outH), HeatCell{});
-    if (rows <= 0 || src.size() < static_cast<std::size_t>(rows) * 256u) return;
+    if (rows <= 0 || src.size() < static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols)) return;
     // HEAT: each source byte belongs to exactly one output pixel (an integer
     // partition), and the pixel keeps the hottest byte per kind.
     // BACKGROUND: a box filter over what the pixel covers — and never less
@@ -292,8 +293,8 @@ void maxPool(const std::vector<HeatCell>& src, int rows, int outW, int outH,
     // weights (normalised).
     struct Tap { int x; float w; };
     std::array<int, 257> c0{};
-    for (int i = 0; i <= outW; ++i) c0[static_cast<std::size_t>(i)] = i * 256 / outW;
-    const float fx = 256.0f / static_cast<float>(outW);
+    for (int i = 0; i <= outW; ++i) c0[static_cast<std::size_t>(i)] = i * cols / outW;
+    const float fx = static_cast<float>(cols) / static_cast<float>(outW);
     const float fy = static_cast<float>(rows) / static_cast<float>(outH);
     std::vector<Tap> taps;
     std::array<int, 257> tap0{};
@@ -301,8 +302,8 @@ void maxPool(const std::vector<HeatCell>& src, int rows, int outW, int outH,
         tap0[static_cast<std::size_t>(i)] = static_cast<int>(taps.size());
         if (!withBackground) continue;
         float x0 = 0.0f, width = 1.0f;
-        window(i, fx, outW < 256, 256, x0, width);
-        for (int x = static_cast<int>(x0); x < 256 && static_cast<float>(x) < x0 + width; ++x) {
+        window(i, fx, outW < cols, cols, x0, width);
+        for (int x = static_cast<int>(x0); x < cols && static_cast<float>(x) < x0 + width; ++x) {
             const float w = overlap(x0, x0 + width, x);
             if (w > 0.0f) taps.push_back({x, w / width});
         }
@@ -319,8 +320,8 @@ void maxPool(const std::vector<HeatCell>& src, int rows, int outW, int outH,
             for (int r = static_cast<int>(y0); r < rows && static_cast<float>(r) < y0 + height; ++r) {
                 const float wy = overlap(y0, y0 + height, r) / height;
                 if (wy <= 0.0f) continue;
-                const HeatCell* row = &src[static_cast<std::size_t>(r) * 256u];
-                for (int x = 0; x < 256; ++x) rowBg[static_cast<std::size_t>(x)] += wy * row[x].bg;
+                const HeatCell* row = &src[static_cast<std::size_t>(r) * static_cast<std::size_t>(cols)];
+                for (int x = 0; x < cols; ++x) rowBg[static_cast<std::size_t>(x)] += wy * row[x].bg;
             }
         }
         HeatCell* out = &dst[static_cast<std::size_t>(j) * static_cast<std::size_t>(outW)];
@@ -329,7 +330,7 @@ void maxPool(const std::vector<HeatCell>& src, int rows, int outW, int outH,
             const int a1 = std::max(a0 + 1, c0[static_cast<std::size_t>(i) + 1]);
             HeatCell& m = out[i];
             for (int r = r0; r < r1; ++r) {
-                const HeatCell* row = &src[static_cast<std::size_t>(r) * 256u];
+                const HeatCell* row = &src[static_cast<std::size_t>(r) * static_cast<std::size_t>(cols)];
                 for (int x = a0; x < a1; ++x)
                     for (std::size_t k = 0; k < m.k.size(); ++k) m.k[k] = std::max(m.k[k], row[x].k[k]);
             }
@@ -690,6 +691,267 @@ void centreOn(Transform& t, const Layout& l, float w, float h, float cx, float c
     t.panX = cx - w * 0.5f / t.scale;
     t.panY = cy - h * 0.5f / t.scaleY;
     clampPan(t, l, w, h);
+}
+
+// ── Magnified grids ────────────────────────────────────────────────────────
+
+uint16_t MagGrid::address(int i) const
+{
+    const int base = kind == Io ? 0xC000 : kind == ZeroPage ? 0x0000 : 0x0100;
+    return static_cast<uint16_t>(base + (i & 0xFF));
+}
+
+MagMetrics magMetrics(float fontPx)
+{
+    MagMetrics m;
+    const float fs = std::max(6.0f, fontPx);
+    m.captionFont = fs * 0.85f;
+    m.caption = std::ceil(m.captionFont) + 4.0f;
+    m.tickFont = fs * 0.72f;
+    m.tickW = std::ceil(m.tickFont * 1.9f) + 4.0f;     // "$F0"
+    m.tickH = std::ceil(m.tickFont) + 2.0f;
+    m.tickCell = std::ceil(m.tickFont * 0.9f);          // a hex digit over one cell
+    m.gap = std::round(fs * 0.8f);
+    m.pad = std::round(fs * 0.5f);
+    m.minCell = std::max(6, static_cast<int>(std::lround(fs * 0.55f)));
+    m.maxCell = std::max(m.minCell, static_cast<int>(std::lround(fs * 2.6f)));
+    return m;
+}
+
+namespace {
+
+/// A grid's size: its cell, and whether the ticks are drawn (they are
+/// dropped before the cell shrinks).
+struct MagSize { int cell = 0; bool ticks = false; };
+struct MagFoot { float w = 0, h = 0; };
+
+MagFoot magFoot(const MagMetrics& m, MagSize s)
+{
+    const float side = 16.0f * static_cast<float>(s.cell);
+    return {(s.ticks ? m.tickW : 0.0f) + side, m.caption + (s.ticks ? m.tickH : 0.0f) + side};
+}
+
+/// How a size ranks: its cell, plus two pixels for ticks — a grid keeps its
+/// ticks for up to two pixels of cell, no more.
+int rank(MagSize s) { return s.cell + (s.ticks ? 2 : 0); }
+
+/// Every size, best first.
+std::vector<MagSize> sizesOf(const MagMetrics& m)
+{
+    std::vector<MagSize> v;
+    for (int c = m.maxCell; c >= m.minCell; --c) {
+        if (static_cast<float>(c) >= m.tickCell) v.push_back({c, true});
+        v.push_back({c, false});
+    }
+    std::stable_sort(v.begin(), v.end(), [](MagSize a, MagSize b) { return rank(a) > rank(b); });
+    return v;
+}
+
+template <typename Fn>
+bool eachSize(const std::vector<MagSize>& sizes, Fn&& fn)
+{
+    for (MagSize s : sizes)
+        if (fn(s)) return true;
+    return false;
+}
+
+/// The largest grid that fits in w x h (cell 0: none).
+MagSize largestGrid(const MagMetrics& m, const std::vector<MagSize>& sizes, float w, float h)
+{
+    MagSize out;
+    eachSize(sizes, [&](MagSize s) {
+        const MagFoot f = magFoot(m, s);
+        if (f.w > w || f.h > h) return false;
+        out = s;
+        return true;
+    });
+    return out;
+}
+
+MagGrid placeGrid(MagGrid::Kind kind, const MagMetrics& m, float x, float y, MagSize s)
+{
+    const MagFoot f = magFoot(m, s);
+    MagGrid g;
+    g.kind = kind;
+    g.x0 = x;
+    g.y0 = y;
+    g.x1 = x + f.w;
+    g.y1 = y + f.h;
+    g.cellW = g.cellH = static_cast<float>(s.cell);
+    g.ticks = s.ticks;
+    g.cellX = x + (s.ticks ? m.tickW : 0.0f);
+    g.cellY = y + m.caption + (s.ticks ? m.tickH : 0.0f);
+    return g;
+}
+
+// The arrangements: the I/O page alone; over or beside the zero page; over
+// or beside the zero page and the stack, those two side by side or stacked;
+// all three in a row (a box wider than tall: the map without Fill).
+enum class Shape : uint8_t { Alone, IoOverZp, IoBesideZp, IoOverRow, IoOverColumn, IoBesideColumn, Row };
+struct MagPlan { Shape shape = Shape::Alone; MagSize ram, io; };
+
+int gridsOf(Shape s)
+{
+    return s == Shape::Alone ? 1 : (s == Shape::IoOverZp || s == Shape::IoBesideZp) ? 2 : 3;
+}
+
+bool ioOver(Shape s) { return s == Shape::IoOverZp || s == Shape::IoOverRow || s == Shape::IoOverColumn; }
+
+/// The zero page / stack block of a shape at size `s`.
+MagFoot ramBlock(Shape shape, const MagMetrics& m, MagSize s)
+{
+    MagFoot f = magFoot(m, s);
+    if (shape == Shape::IoOverRow || shape == Shape::Row) f.w = 2.0f * f.w + m.gap;
+    if (shape == Shape::IoOverColumn || shape == Shape::IoBesideColumn) f.h = 2.0f * f.h + m.gap;
+    return f;
+}
+
+/// The best sizes for a shape in w x h: the largest zero page / stack cell
+/// that leaves the I/O page a cell at least as large, then the I/O's largest.
+bool planShape(Shape shape, const MagMetrics& m, const std::vector<MagSize>& sizes, float w, float h,
+               MagPlan& out)
+{
+    out.shape = shape;
+    if (shape == Shape::Alone) {
+        out.io = largestGrid(m, sizes, w, h);
+        return out.io.cell > 0;
+    }
+    return eachSize(sizes, [&](MagSize s) {
+        const MagFoot r = ramBlock(shape, m, s);
+        if (r.w > w || r.h > h) return false;
+        const MagSize io = ioOver(shape) ? largestGrid(m, sizes, w, h - r.h - m.gap)
+                                         : largestGrid(m, sizes, w - r.w - m.gap, h);
+        if (io.cell < s.cell) return false;
+        out.ram = s;
+        out.io = io;
+        return true;
+    });
+}
+
+}  // namespace
+
+std::vector<MagGrid> layoutMagGrids(float x0, float y0, float x1, float y1, float fontPx, int most)
+{
+    std::vector<MagGrid> out;
+    const MagMetrics m = magMetrics(fontPx);
+    // Whole pixels: the cells must not shimmer between two frames.
+    const float bx0 = std::ceil(x0 + m.pad), by0 = std::ceil(y0 + m.pad);
+    const float bx1 = std::floor(x1 - m.pad), by1 = std::floor(y1 - m.pad);
+    const float w = bx1 - bx0, h = by1 - by0;
+    if (w <= 0.0f || h <= 0.0f || most < 1) return out;
+
+    static const Shape kShapes[] = {Shape::IoOverRow, Shape::IoOverColumn, Shape::IoBesideColumn, Shape::Row,
+                                    Shape::IoOverZp, Shape::IoBesideZp, Shape::Alone};
+    const std::vector<MagSize> sizes = sizesOf(m);
+    MagPlan best;
+    bool found = false;
+    for (int n = std::min(3, most); n >= 1 && !found; --n) {
+        for (Shape shape : kShapes) {
+            if (gridsOf(shape) != n) continue;
+            MagPlan p;
+            if (!planShape(shape, m, sizes, w, h, p)) continue;
+            // The smaller cells first (all must read), then the I/O page's,
+            // then the ticks.
+            const auto key = [](const MagPlan& q) {
+                return std::array<int, 3>{q.ram.cell, q.io.cell, rank(q.ram) + rank(q.io)};
+            };
+            if (!found || key(p) > key(best)) best = p;
+            found = true;
+        }
+    }
+    if (!found) return out;
+
+    // The block's size, then centred in the box.
+    const bool alone = best.shape == Shape::Alone;
+    const bool over = ioOver(best.shape);
+    const MagFoot fi = magFoot(m, best.io);
+    const MagFoot rb = alone ? MagFoot{} : ramBlock(best.shape, m, best.ram);
+    const MagFoot fr = magFoot(m, best.ram);
+    const float tw = alone ? fi.w : over ? std::max(fi.w, rb.w) : fi.w + m.gap + rb.w;
+    const float th = alone ? fi.h : over ? fi.h + m.gap + rb.h : std::max(fi.h, rb.h);
+    const float ax = std::floor(bx0 + (w - tw) * 0.5f), ay = std::floor(by0 + (h - th) * 0.5f);
+
+    if (best.shape == Shape::Row) {   // I/O | zero page | stack, top-aligned
+        out.push_back(placeGrid(MagGrid::Io, m, ax, ay, best.io));
+        out.push_back(placeGrid(MagGrid::ZeroPage, m, ax + fi.w + m.gap, ay, best.ram));
+        out.push_back(placeGrid(MagGrid::Stack, m, ax + fi.w + m.gap + fr.w + m.gap, ay, best.ram));
+        return out;
+    }
+    float ix = ax, iy = ay, rx = ax, ry = ay;   // the I/O grid, the RAM block
+    if (over) {
+        ix = std::floor(ax + (tw - fi.w) * 0.5f);
+        rx = std::floor(ax + (tw - rb.w) * 0.5f);
+        ry = ay + fi.h + m.gap;
+    } else if (!alone) {
+        iy = std::floor(ay + (th - fi.h) * 0.5f);
+        rx = ax + fi.w + m.gap;
+        ry = std::floor(ay + (th - rb.h) * 0.5f);
+    }
+    out.push_back(placeGrid(MagGrid::Io, m, ix, iy, best.io));
+    if (alone) return out;
+    out.push_back(placeGrid(MagGrid::ZeroPage, m, rx, ry, best.ram));
+    if (best.shape == Shape::IoOverRow)
+        out.push_back(placeGrid(MagGrid::Stack, m, rx + fr.w + m.gap, ry, best.ram));
+    else if (best.shape == Shape::IoOverColumn || best.shape == Shape::IoBesideColumn)
+        out.push_back(placeGrid(MagGrid::Stack, m, rx, ry + fr.h + m.gap, best.ram));
+    return out;
+}
+
+std::vector<MagGrid> layoutMagGridsOnMap(const Layout& l, const Transform& fit, float ox, float oy,
+                                         float fontPx, int most)
+{
+    std::vector<MagGrid> out;
+    const Layout::Column* rom = nullptr;
+    for (const auto& c : l.columns)
+        if (c.plane == HeatData::kRom) rom = &c;
+    if (!rom || fit.scale <= 0.0f || fit.scaleY <= 0.0f) return out;
+    // The box drawColumns frames (3 px in from the rows' edges), at the fit.
+    const float x0 = ox + fit.toScreenX(rom->x), x1 = x0 + Layout::kPlane * fit.scale;
+    const float y0 = oy + fit.toScreenY(std::min(rowY(l, 0), rowY(l, 0xBF)));
+    const float y1 = y0 + 0xC0 * fit.scaleY;
+    out = layoutMagGrids(x0, y0 + 3.0f, x1, y1 - 3.0f, fontPx, most);
+    for (MagGrid& g : out) {
+        auto cx = [&](float x) { return fit.toCanvasX(x - ox); };
+        auto cy = [&](float y) { return fit.toCanvasY(y - oy); };
+        g.x0 = cx(g.x0); g.x1 = cx(g.x1); g.cellX = cx(g.cellX);
+        g.y0 = cy(g.y0); g.y1 = cy(g.y1); g.cellY = cy(g.cellY);
+        g.cellW /= fit.scale;
+        g.cellH /= fit.scaleY;
+    }
+    return out;
+}
+
+MagGrid magGridToScreen(const MagGrid& g, const Transform& t, float ox, float oy)
+{
+    MagGrid s = g;
+    s.x0 = ox + t.toScreenX(g.x0); s.x1 = ox + t.toScreenX(g.x1); s.cellX = ox + t.toScreenX(g.cellX);
+    s.y0 = oy + t.toScreenY(g.y0); s.y1 = oy + t.toScreenY(g.y1); s.cellY = oy + t.toScreenY(g.cellY);
+    s.cellW = g.cellW * t.scale;
+    s.cellH = g.cellH * t.scaleY;
+    return s;
+}
+
+bool magGridHit(const std::vector<MagGrid>& grids, float x, float y, std::size_t& which, int& index)
+{
+    for (std::size_t i = 0; i < grids.size(); ++i) {
+        const MagGrid& g = grids[i];
+        if (g.cellW <= 0.0f || g.cellH <= 0.0f) continue;
+        if (x < g.cellX || y < g.cellY || x >= g.cellX + 16.0f * g.cellW || y >= g.cellY + 16.0f * g.cellH) continue;
+        const int col = std::min(15, static_cast<int>((x - g.cellX) / g.cellW));
+        const int row = std::min(15, static_cast<int>((y - g.cellY) / g.cellH));
+        which = i;
+        index = (row << 4) | col;
+        return true;
+    }
+    return false;
+}
+
+void magCellRect(const MagGrid& g, int index, float& ax, float& ay, float& bx, float& by)
+{
+    ax = g.cellX + static_cast<float>(index & 0x0F) * g.cellW;
+    ay = g.cellY + static_cast<float>((index >> 4) & 0x0F) * g.cellH;
+    bx = ax + g.cellW;
+    by = ay + g.cellH;
 }
 
 // ── Hot spots ──────────────────────────────────────────────────────────────

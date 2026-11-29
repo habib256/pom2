@@ -17,7 +17,10 @@
 // Debugger_ImGui — the window you interrogate a running Apple II from.
 //
 // Registers, a disassembly that follows the PC, a breakpoint gutter you click,
-// and the five verbs that matter: Run, Stop, Step, Step Over, Run To Cursor.
+// and the verbs that matter — Run/Stop, Step, Step Over, Step Out, Step Back,
+// Run Back as icons, then Run To Cursor — on ONE command row that opens with
+// the run state and ends with Go to. The listing takes every line the
+// sections under it leave.
 // The stop banner says WHY the machine is stopped, because "it stopped" and
 // "it stopped because you asked it to break at $C600" are different facts and
 // only one of them is useful.
@@ -48,6 +51,7 @@
 #include "CpuClock.h"
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -82,7 +86,7 @@ public:
     /// tab of the requester's dock node it would take the tab: the focus is
     /// handed back to the requester.
     void applyAddressAction(EmulationController& ctrl, DebugAddressAction action, uint16_t addr,
-                            const char* requester = nullptr);
+                            const char* requester = nullptr, DebugBank watchBank = {});
     /// Put the listing on `addr` in `bank` and bring the Debugger forward —
     /// asked from another window (the Memory Heatmap, which knows the bank).
     void showAddressInListing(uint16_t addr, DebugBank bank) { showInListing(addr, bank); }
@@ -203,9 +207,23 @@ private:
         uint64_t stopCycles = 0;
     };
     WatchRefs watchRefs_;
+    /// Why the machine stopped, on a line under the command row — only when
+    /// there is a reason to give (an idle "Stopped" is the row's first word).
     void drawStopBanner(const Snapshot& snap);
     void drawSource(EmulationController& ctrl, const Snapshot& snap);
     void drawAssembler(EmulationController& ctrl, const Snapshot& snap);
+    void drawSymbols();
+    void drawProfiler(EmulationController& ctrl, Snapshot& snap);
+
+    /// The rarely used tools (Assemble, Symbols, Source, Profiler, OS calls)
+    /// share ONE tab strip under the breakpoints: at most one is open, none
+    /// by default, and clicking the open one folds it. `shown` is the tool
+    /// as it stood when the frame began — the listing was sized for it, so a
+    /// click takes effect on the next frame instead of overflowing this one.
+    enum { kToolCount = 5 };
+    int   toolTab_ = -1;                     ///< the open tool, -1 none
+    float toolHeight_[kToolCount] = {};      ///< each one's content, measured as last drawn
+    void drawTools(EmulationController& ctrl, Snapshot& snap, int shown, float height);
 
     /// The OS-call trace, re-copied only when it has grown.
     std::vector<std::string> osLines_;
@@ -259,6 +277,10 @@ private:
     std::string sourceStatus_, sourceRoot_, sourceFile_;
     std::vector<std::string> sourceLines_;
     bool sourceLoaded_ = false;
+    /// An ACME report carries each listed line's text (file → line → text,
+    /// AcmeReport.h): shown when the source file is not on disk.
+    std::map<std::string, std::map<unsigned, std::string>> sourceReportText_;
+    bool sourceFromReport_ = false;
     std::string symbolStatus_;
     /// UI-017: the instruction trace this panel attached (null = none) and
     /// what the last trace / callgrind export said.

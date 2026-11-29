@@ -30,13 +30,25 @@ bool ataTraceOn()
 }
 } // namespace
 
+// One body for power-on, RESET- and SRST: the spec gives all three the same
+// register outcome. The values are the spec's, not MAME's.
 void AtaBlockDevice::reset()
 {
-    error_       = 0x00;
+    // [B] ATA-2 X3T10/948D rev 4c § 8.1.1 h and Annex A.4: Device 0 posts
+    //     its diagnostic result to the Error register — 01h "Device 0
+    //     passed, Device 1 passed or not present" (Table 11). POM2 fits one
+    //     device, and it passes.
+    error_       = 0x01;
     features_    = 0x00;
-    sectorCount_ = 0x00;
-    lba0_ = lba1_ = lba2_ = 0x00;
-    devHead_     = 0xA0;
+    // [B] ATA-2 rev 4c § 8.1.1 g (hardware reset), § 8.2.1 g (SRST): "the
+    //     device shall set the Sector Count register to 01h, the Sector
+    //     Number register to 01h, the Cylinder Low register to 00h, the
+    //     Cylinder High register to 00h, and the Device/Head register to
+    //     00h". POM2 had SC 0, SN 0, D/H $A0 until 2026-11-29.
+    sectorCount_ = 0x01;
+    lba0_        = 0x01;            // Sector Number
+    lba1_ = lba2_ = 0x00;           // Cylinder Low / High
+    devHead_     = 0x00;
     status_      = kStDRDY | kStDSC;
     control_     = 0x00;
     phase_       = Phase::Idle;
@@ -44,12 +56,21 @@ void AtaBlockDevice::reset()
     sectorsLeft_ = 0;
     wordIdx_     = 0;
     wordBuf_.fill(0);
-    // Power-on default translation geometry. POM2's reset() models the
-    // power-on path (the machine constructs/resets the card with it), so
-    // an odd geometry latched by a previous guest's INITIALIZE DEVICE
-    // PARAMETERS ($91) must not poison the next boot's CHS decode. (On
-    // real drives $91 survives a SOFT reset — ATA-2 §9.16 — but POM2 has
-    // no separate soft-reset entry for the card.)
+    // Back to the default translation geometry on every reset, SRST
+    // included, so a geometry a previous guest latched with INITIALIZE
+    // DEVICE PARAMETERS ($91) does not poison the next boot's CHS decode.
+    // [B] ATA-2 rev 4c § 7.2: the device "shall enter this [default
+    //     translation] mode following a reset".
+    // [B] SanDisk CompactFlash Memory Card Product Manual, Lit. 20-10-00038
+    //     rev 10.1BA, § 5.1.17: "The default setting is to revert to the POR
+    //     defaults when a soft reset occurs" (unless SET FEATURES 66h) — the
+    //     CF behaviour, on SRST as well.
+    // [F] ATA-3 X3T13/2008D rev 7b § 6.2 narrows the requirement to a
+    //     power-on reset ("may revert" otherwise), so a non-SanDisk ATA-3
+    //     device may keep its $91 geometry across RESET- or SRST. Settled
+    //     per card by reading IDENTIFY words 54-56 after $91, then after a
+    //     reset. (An earlier comment here cited "ATA-2 §9.16" for the
+    //     opposite rule; ATA-2 rev 4c § 9 is timing.)
     numSectors_ = 63;
     numHeads_   = 16;
 }
@@ -60,7 +81,7 @@ uint32_t AtaBlockDevice::currentLba() const
     // (atastorage.cpp:44-53): devHead bit 6 (IDE_DEVICE_HEAD_L) selects
     // LBA28 direct; clear = standard CHS through the latched geometry.
     // The CFFA firmware always runs LBA, but legacy callers (and the
-    // power-on devHead_ = $A0 default) are CHS — decoding their
+    // post-reset devHead_ = $00) are CHS — decoding their
     // cyl/head/sector registers as a raw LBA28 read the wrong block.
     if (devHead_ & 0x40) {
         return (static_cast<uint32_t>(devHead_ & 0x0F) << 24) |
@@ -69,8 +90,8 @@ uint32_t AtaBlockDevice::currentLba() const
                 static_cast<uint32_t>(lba0_);
     }
     // CHS: lba2/lba1 = cylinder high/low, lba0 = 1-based sector number.
-    // Sector number 0 is illegal in CHS (ATA-2 §8: sectors are 1-based,
-    // and 0 is the power-on register value): `+ 0 - 1` underflowed to
+    // Sector number 0 is illegal in CHS (sectors are 1-based; a reset
+    // leaves 01h there, but a guest can write 0): `+ 0 - 1` underflowed to
     // 0xFFFFFFFF, which the backing bounds-check silently turned into a
     // zero-filled read / dropped write with SUCCESS status. Map it to
     // block 0 of the cylinder/head instead — out-of-range commands still

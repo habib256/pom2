@@ -292,7 +292,7 @@ SlotConfigurationCoordinator::resolve(const Settings& settings,
         if (cfg.builtInSlots[slot].has_value()) {
             const std::string& forced = cfg.builtInSlots[slot]->cardKey;
             if (effectivePlan_[slot] != forced) {
-                log().info("Slots",
+                log().debug("Slots",
                     "Slot " + std::to_string(slot) + " forced to '" +
                     forced + "' (built-in on " +
                     std::string(cfg.displayName) + "); user setting '" +
@@ -375,7 +375,7 @@ SlotConfigurationCoordinator::resolve(const Settings& settings,
         // come along into every //c. DIGIDREAM, a "SPECIAL IIc/MB4C" release
         // in the corpus, prints "KO" and spins without one.
         if (slot == 3 && effectivePlan_[slot] == "mockingboard") {
-            log().info("Slots",
+            log().debug("Slots",
                 "Slot " + std::to_string(slot) +
                 " = Mockingboard 4c (internal expansion connector, $C400) on " +
                 std::string(cfg.displayName));

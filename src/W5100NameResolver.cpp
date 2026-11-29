@@ -156,7 +156,7 @@ W5100Resolver::Result W5100NameResolver::resolve(const std::string& name,
     // thread to collect a timed-out answer; when that second thread could
     // not be created, the std::async future died in this frame and its
     // destructor JOINED the lookup — getaddrinfo's whole timeout, on the
-    // CPU thread, under stateMutex (NeoST audit, 2026-11-11). A lookup
+    // CPU thread, under stateMutex (audit of 2026-11-11). A lookup
     // that throws is a failed lookup; the barrier keeps it off this thread.
     auto job    = std::make_shared<Job>();
     auto lookup = lookup_;

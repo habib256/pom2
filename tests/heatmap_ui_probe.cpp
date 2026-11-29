@@ -18,8 +18,11 @@
 // drawn off screen and saved frame by frame as PNGs (UI-022).
 //
 // A real EmulationController runs a //e program that clears HGR page 1 and
-// writes a counter into the language card's $D000 bank 1; the probe hovers a
-// byte (crosshair + loupe), zooms on it (values in the cells), clicks it (the
+// writes a counter into the language card's $D000 bank 1; the probe checks
+// the magnified I/O / zero page / stack grids of the overview (hovers $C066,
+// clicks $0010, zooms on the I/O grid, reaches the zero page through the
+// minimap), hovers a byte (crosshair + loupe), zooms on it (values in
+// the cells), clicks it (the
 // inspector), shift-drags a range, opens the right-click menu, pinches with
 // two fingers (the portable event a touchpad / touch screen source pushes,
 // PinchZoom.h), and checks what the window says it selected. Not a ctest test: it needs a GL context
@@ -268,6 +271,93 @@ int main(int argc, char** argv)
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 30;
         std::printf("  a frame of the window at the fit: %.2f ms (UI thread, GL included; "
                     "refresh + paint %.2f ms)\n", ms, heat.lastPaintMs());
+    }
+
+    // The overview fills the ROM column's empty box with the I/O page, the
+    // zero page and the stack, 16 x 16. Hover $C066 (paddle 2, and French
+    // Touch's section stop the program writes): the window reports $C066 in
+    // the ROM & I/O plane. Click $0010 (the program's counter, INC $10): it
+    // is selected in MAIN, as a click on the map would.
+    expect(heat.gridCount() == 3, "the overview draws the I/O, zero page and stack grids");
+    {
+        float gx = 0, gy = 0;
+        expect(heat.gridPointOf(pom2::HeatData::kRom, 0xC066, gx, gy), "the I/O grid shows $C066");
+        mouse.x = gx; mouse.y = gy;
+        draw(nullptr);
+        draw(nullptr);
+        int hp = -1;
+        uint16_t hphys = 0;
+        expect(heat.hoveredByte(hp, hphys) && hp == pom2::HeatData::kRom && hphys == 0xC066,
+               "the pointer on the I/O grid's cell is on $C066");
+        draw("1b_grid_hover_io");
+        expect(heat.gridPointOf(pom2::HeatData::kMain, 0x0010, gx, gy), "the zero page grid shows MAIN's $0010");
+        mouse.x = gx; mouse.y = gy; draw(nullptr);
+        mouse.left = true;  draw(nullptr);
+        mouse.left = false; draw(nullptr);
+        int sp = -1;
+        uint16_t sphys = 0;
+        expect(heat.selectedByte(sp, sphys) && sp == pom2::HeatData::kMain && sphys == 0x0010,
+               "a click on the zero page grid selects $0010 in MAIN");
+        expect(heat.zoom() < 2.0f && heat.gridCount() == 3, "a click on a grid neither zooms nor pans");
+        step(2);
+        draw("1c_grid_select_zp");
+
+        // The grids are part of the map: the wheel on the I/O grid zooms on
+        // it, the cells grow under the pointer and stay their bytes.
+        const float zFit = heat.zoom();
+        float cx = 0, cy = 0, cw0 = 0, cw1 = 0;
+        heat.gridPointOf(pom2::HeatData::kRom, 0xC088, cx, cy);
+        heat.gridPointOf(pom2::HeatData::kRom, 0xC089, cw0, gy);
+        const float cellAtFit = cw0 - cx;   // one cell's width, $C088 -> $C089
+        for (int i = 0; i < 7; ++i) {
+            heat.gridPointOf(pom2::HeatData::kRom, 0xC088, cx, cy);
+            mouse.x = cx; mouse.y = cy; mouse.wheel = 1.0f;
+            draw(nullptr);
+        }
+        draw(nullptr);
+        expect(heat.zoom() > zFit * 4.0f, "the wheel on the I/O grid zooms the map");
+        expect(heat.gridPointOf(pom2::HeatData::kRom, 0xC088, cx, cy) &&
+                   heat.gridPointOf(pom2::HeatData::kRom, 0xC089, cw1, gy),
+               "zoomed in, the I/O grid is still drawn");
+        std::printf("  I/O cell: %.1f px wide at the fit, %.1f px zoomed\n", cellAtFit, cw1 - cx);
+        expect(cw1 - cx > cellAtFit * 3.5f, "its cells grew with the zoom");
+        mouse.x = cx; mouse.y = cy; draw(nullptr); draw(nullptr);
+        expect(heat.hoveredByte(hp, hphys) && hp == pom2::HeatData::kRom && hphys == 0xC088,
+               "a zoomed I/O cell still hit-tests to $C088");
+        draw("1d_zoom_io_grid");
+
+        // Back to the fit, zoom on the view's centre with +, then a click on
+        // the minimap over the zero page grid: the view goes there, the
+        // cells are large enough for their values, and the minimap's view
+        // rectangle sits on the grid.
+        mouse.x = 5; mouse.y = kH - 5; draw(nullptr);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Home, true);  draw(nullptr);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Home, false); draw(nullptr);
+        for (int i = 0; i < 4; ++i) {
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Equal, true);  draw(nullptr);
+            ImGui::GetIO().AddKeyEvent(ImGuiKey_Equal, false); draw(nullptr);
+        }
+        float mx = 0, my = 0;
+        expect(heat.gridMinimapPointOf(pom2::HeatData::kMain, 0x0010, mx, my), "the minimap draws the zero page grid");
+        float m0 = 0, m1 = 0, m2 = 0, m3 = 0;
+        expect(heat.minimapRect(m0, m1, m2, m3) && mx > m0 && mx < m2 && my > m1 && my < m3,
+               "in the minimap's picture");
+        mouse.x = mx; mouse.y = my; draw(nullptr);
+        mouse.left = true;  draw(nullptr);
+        mouse.left = false; draw(nullptr);
+        draw(nullptr);
+        expect(heat.gridPointOf(pom2::HeatData::kMain, 0x0010, gx, gy) && gx > 0 && gx < kW && gy > 0 && gy < kH,
+               "a click on the minimap over a grid brings it into view");
+        mouse.x = gx; mouse.y = gy; draw(nullptr); draw(nullptr);
+        expect(heat.hoveredByte(hp, hphys) && hp == pom2::HeatData::kMain && hphys == 0x0010,
+               "a zoomed zero page cell still hit-tests to $0010");
+        step(2);
+        draw("1e_zoom_zp_values_minimap");
+
+        mouse.x = 5; mouse.y = kH - 5; draw(nullptr);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Home, true);  draw(nullptr);
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Home, false); draw(nullptr);
+        expect(heat.gridCount() == 3, "Home: the three grids at the fit again");
     }
 
     // Hover $2A13 in MAIN: crosshair, loupe.

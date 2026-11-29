@@ -89,8 +89,23 @@ void EchoPlusCard::onUnplug()
 
 void EchoPlusCard::onReset()
 {
+    // A warm reset is at most PD/RST low, which keeps the registers
+    // ([B] SSI 263A data sheet, pin 18 — cited in Ssi263::reset). Until
+    // 2026-11-29 this ran the power-on wipe: FILFREQ went to $FF, the silence
+    // value, and a program that sets the filter once at start-up was mute
+    // after Ctrl-Reset.
+    // [F] Whether this card wires pin 18 to the bus RESET at all. Settled by:
+    //     the card's schematic or a continuity check on a real one. If it
+    //     does not, CTL would also survive; software lowers CTL either way.
     std::lock_guard<std::mutex> lk(mtx_);
-    ssi_.reset();
+    ssi_.reset(false);
+    assertIrq(false);
+}
+
+void EchoPlusCard::onPowerCycle()
+{
+    std::lock_guard<std::mutex> lk(mtx_);
+    ssi_.reset(true);
     assertIrq(false);
 }
 

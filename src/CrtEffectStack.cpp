@@ -619,7 +619,7 @@ bool CrtEffectStack::initialize()
     glBindVertexArray(0);
 
     ready = true;
-    pom2::log().info("CRT", "Universal CRT effect stack ready");
+    pom2::log().debug("CRT", "Universal CRT effect stack ready");
     return true;
 }
 

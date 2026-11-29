@@ -13,7 +13,7 @@
 namespace pom2 {
 void Debugger_ImGui::drawAssembler(EmulationController& ctrl, const Snapshot& snap)
 {
-    if (!ImGui::CollapsingHeader("Assemble instruction")) return;
+    // (Its header is the Debugger's "Assemble" tab: Debugger_ImGui::drawTools.)
     ImGui::SetNextItemWidth(85);
     ImGui::InputText("Address (hex)", assemblyAddress_, sizeof(assemblyAddress_), ImGuiInputTextFlags_CharsHexadecimal);
     ImGui::SameLine();

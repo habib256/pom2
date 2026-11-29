@@ -44,10 +44,17 @@
 // `SlirpNetworkBackend`. With no backend the card still probes and
 // initialises correctly, it just never sees traffic.
 //
-// MAC address: the real card holds one in a serial EEPROM the CS8900A
-// reads at power-on. POM2 has no EEPROM image, so the card seeds a
-// locally-administered default (`kDefaultMac`) that the UI can override;
-// IP65 and Contiki both program their own over it anyway.
+// MAC address: the card stores NONE. [B] IET8900 "IP Dragon" data sheet
+// rev PB1 p. 2 — the module carrying the CS8900A ties EEDI to GND and
+// leaves EECS / EESK / EEDO unconnected, so there is no EEPROM, and [B]
+// CS8900A DS271F4 § 4.6.2 p. 71 makes the Individual Address undefined
+// after every reset until the driver writes one. [C] The drivers do: IP65
+// `reset:` writes it every time, and the Uthernet User Guide sets
+// Contiki's MAC as a software setting. POM2 seeds a locally-administered
+// default (`kDefaultMac`), or the address set through `setMacAddress`, at
+// construction and at every power cycle — an [F] stand-in for "undefined".
+// (This paragraph used to say the card held a MAC in a serial EEPROM;
+// nothing backed that.)
 
 #ifndef POM2_UTHERNET_CARD_H
 #define POM2_UTHERNET_CARD_H
@@ -89,7 +96,12 @@ public:
     uint8_t deviceSelectRead (uint8_t low4) override;
     void    deviceSelectWrite(uint8_t low4, uint8_t v) override;
 
+    /// The bus RESET: a full chip reset, the IA kept. Whether slot pin 31
+    /// reaches the chip at all is [F] — sources at the definition.
     void onReset() override;
+    /// Power off and on: the configured address back in the IA (the card
+    /// has no EEPROM to remember a guest's), then onReset().
+    void onPowerCycle() override;
     void advanceCycles(int cycles) override;
 
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
@@ -106,10 +118,15 @@ public:
     Cs8900aDevice&       chip()       { return chip_; }
     const Cs8900aDevice& chip() const { return chip_; }
 
-    void setMacAddress(const std::array<uint8_t, 6>& mac) { chip_.setMacAddress(mac); }
+    /// The host-side address (UI or default): programmed now, and put back
+    /// at every power cycle. A guest that writes the IA overrides it only
+    /// until the next power loss.
+    void setMacAddress(const std::array<uint8_t, 6>& mac);
+    const std::array<uint8_t, 6>& configuredMacAddress() const { return configuredMac_; }
 
 private:
     int                             slot_;
+    std::array<uint8_t, 6>          configuredMac_ = kDefaultMac;
     Cs8900aDevice                   chip_;
     std::unique_ptr<NetworkBackend> backend_;
     int                             cyclesSincePoll_ = 0;

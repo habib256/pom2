@@ -55,7 +55,7 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
 {
     ProfileSwitchResult result;
     const auto& cfg = profileConfig(p);
-    log().info("Profile", std::string("Switching to ") + std::string(cfg.displayName));
+    log().debug("Profile", std::string("Switching to ") + std::string(cfg.displayName));
 
     // A failed load leaves Memory's outgoing firmware intact. Validate the
     // candidate before afterFlush commits the frontend profile or tears down

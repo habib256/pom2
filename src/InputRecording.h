@@ -43,8 +43,14 @@ bool saveInputRecording(EmulationController& controller, const std::string& path
                         std::string& why, std::string& error);
 
 /// Load the recording's session and play it back from there; the machine
-/// runs. The outcome is in controller.inputJournalStatus() as it goes.
+/// runs. The CPU worker is parked from the load to the first entry (a
+/// running machine is set running again on a refusal). The outcome is in controller.inputJournalStatus() as it goes.
 bool playInputRecording(EmulationController& controller, const std::string& path,
                         std::string& error);
+
+/// Where a new recording is saved: <user data>/recordings/rec-<local date
+/// and time>.pom2rec (the directory is created). Stop, a recording that
+/// ended by itself, and one still running at quit all land there.
+std::string newInputRecordingPath();
 
 } // namespace pom2

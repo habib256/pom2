@@ -289,6 +289,7 @@ named constant, nothing structural.
 | ][ revision per profile (`kBurstIIPreRev7` for the 1977 ][) and the ][ lag | `ColourBurst.h` | [B] windows, [F] mapping | a board-revision setting; a scope on a ][ |
 | //c / //c+ / //c PAL use the //e rule | `ColourBurst.h` | [F] | the //c Technical Reference's video timing, or a scope |
 | Steady-state monitor (no transient across a mode change) | `BurstMonitor.h` | [F] | a video capture of a real monitor across a TEXT → graphics switch |
+| **The monitor itself: one model measured** — the colour's RETURN after a run of burst-less lines (the grey band of about 7 lines before the chroma is back, `PalDecoder`'s integrator and saturation recovery above) is the JVC TM-1010PN's and nobody else's | `BurstMonitor.h` | [A] for that monitor, [F] for every other | the same photographs on other monitor models (PAL and NTSC): how many lines until the colour is back, whether it comes back at all within the frame (reported for some monitors: lost until the next frame when the burst is disturbed at the wrong moment), and whether the band is grey or wrongly coloured. Two or three models would say whether a **monitor model setting** (tolerant / strict / the measured ones) is worth offering; with one model there is nothing to choose between |
 
 Cross-checked 2026-11-29 against AppleWin GH#1443 (Crazy Cycles part II on a
 real PAL TV, photographs in the issue): both halves agree (DEV.md). What the

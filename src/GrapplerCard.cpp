@@ -54,7 +54,7 @@ bool GrapplerCard::loadRom(const std::string& path)
     std::copy(bytes.begin(), bytes.end(), rom_.begin());
     romLoaded_ = true;
     romSource_ = path;
-    pom2::log().info("Grappler", "Loaded Grappler+ ROM: " + path);
+    pom2::log().debug("Grappler", "Loaded Grappler+ ROM: " + path);
     return true;
 }
 

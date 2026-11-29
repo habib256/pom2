@@ -170,7 +170,7 @@ public:
     /// IPv6 peers, every TCP slot taken), so a sweep of a full table always
     /// frees a slot. Before 2026-11-11 the table only grew and an alias was
     /// spent even on a refused destination: 512 datagrams to fe80::x and
-    /// IPv6 was dead for the session (NeoST audit).
+    /// IPv6 was dead for the session (audit of 2026-11-11).
     static constexpr std::size_t kMaxAliases6 =
         UdpRelay::kMaxFlows * 2 * UdpRelay::kMaxPeers + TcpRelay::kMaxConnections + 1;
     static constexpr uint32_t kAliasFirst = 0xF0000001, kAliasLast = 0xF000FFFE;

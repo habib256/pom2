@@ -17,12 +17,12 @@
 // MainWindow_CardShortcuts — two menus that reach a family of cards without
 // going through Slot Configuration (2026-11-28), and their palette rows:
 //
-//   * Display ▸ Graphics card — every RGB / video card valid on this machine,
-//     each Le Chat Mauve model its own entry, the slot it goes into, and the
-//     monitor that shows it. In Display rather than Devices because the card
-//     and the monitor it drives are chosen together — an RGB card is seen
-//     through the RGB monitor pipeline, a card with its own picture through
-//     the Card Monitor — and both of those were already in Display.
+//   * Graphics card — every RGB / video card valid on this machine, each Le
+//     Chat Mauve model its own entry, the slot it goes into, and the monitor
+//     that shows it. In DEVICES ▸ Graphics cards since 2026-11-29 (and the
+//     palette's "Graphics card: …" rows, ids `gfx.…`); its first home,
+//     Display ▸ Graphics card, was removed that day. Older comments that say
+//     "Display ▸ Graphics card" mean this menu.
 //   * Devices ▸ Z80 / CP/M cards — the four Z80 slot cards and the Premium
 //     SoftCard //e (the aux-slot one, a setting), all in one place. Devices,
 //     with the other kinds of device: a CP/M card has no monitor to pair with.
@@ -347,6 +347,44 @@ bool MainWindow::premiumSoftCardTicked()
         psc = st.memory().slotBus().peripheral(0) != nullptr;   // only it uses slot 0
     }
     return psc;
+}
+
+void MainWindow::renderGraphicsCardMenu()
+{
+    // Devices ▸ Graphics cards (owner, 2026-11-29): every RGB / video card
+    // valid on this machine, each Le Chat Mauve model its own row. The same
+    // rows as the palette's "Graphics card: …" and the same path: a plug
+    // goes through Slot Configuration's Apply, an occupied slot asks first.
+    // Its first home, Display ▸ Graphics card, was removed the same day; the
+    // monitor that shows a card stays in Display and in the Card Monitor.
+    pom2::openMenuIfAsked(ICON_FA_DISPLAY "  Graphics cards");
+    if (!ImGui::BeginMenu(ICON_FA_DISPLAY "  Graphics cards")) return;
+
+    // The graphics cards' own panels first (Le Chat Mauve's settings window:
+    // it sat under "Other cards" until 2026-11-29), then the cards to plug.
+    bool anyPanel = false;
+    for (const pom2::PanelInfo& info : pom2::kPanelCatalog)
+        if (info.group == pom2::PanelGroup::DevGraphics) { panelMenuItem(info.id); anyPanel = true; }
+    if (anyPanel) pom2::menuHeading("Plug a card");
+
+    const pom2::CardShortcutMachine m = cardShortcutMachine();
+    auto request = [this](const std::string& id) { requestCardShortcut(id); };
+    for (const auto& c : pom2::graphicsCardChoices(m)) shortcutMenuItem(c, m, request);
+
+    const auto removals = pom2::graphicsCardRemovals(m);
+    if (!removals.empty()) {
+        ImGui::Separator();
+        for (const auto& r : removals) {
+            const std::string label = ICON_FA_EJECT "  Remove the " + r.label;
+            if (ImGui::MenuItem(label.c_str(), slotWord(r.slot).c_str()))
+                requestCardShortcutRemoval(r.slot);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Empties %s. The machine cold-boots, as with\n"
+                                  "Slot Configuration's Apply.",
+                                  slotWord(r.slot).c_str());
+        }
+    }
+    ImGui::EndMenu();
 }
 
 void MainWindow::renderZ80CardMenu()

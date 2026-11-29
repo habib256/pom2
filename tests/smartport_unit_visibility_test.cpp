@@ -161,8 +161,12 @@ int main()
         card.setBayType(0, std::string());
         check(status(1) == 0x28, "an unplugged drive no longer answers");
         check(card.bayForChainNumber(2) == 2, "unit 2 is still bay 2 until the reset");
-        // The reset's INIT numbers the cable again.
+        // The Apple's RESET line does not renumber the cable (2026-11-29: a
+        // resident ProDOS kept its unit numbers and wrote to another disk)…
         card.onReset();
+        check(card.bayForChainNumber(2) == 2, "Ctrl-Reset keeps unit 2 on bay 2");
+        // …a restart does: the firmware's bus reset and INIT.
+        card.onPowerCycle();
         check(card.chainLength() == 1 && card.bayForChainNumber(1) == 2,
               "after a reset the remaining drive is unit 1");
         check(status(1) == 0x00, "…and answers as unit 1");

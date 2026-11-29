@@ -283,11 +283,11 @@ void MainWindow::registerPanelDraws()
                 break;
             case R::Kind::Watch:
                 debuggerPanel->applyAddressAction(*controller, pom2::DebugAddressAction::Watch,
-                                                  request.at.addr, "Memory Heatmap");
+                                                  request.at.addr, "Memory Heatmap", request.at.bank);
                 break;
             case R::Kind::WatchWord:
                 debuggerPanel->applyAddressAction(*controller, pom2::DebugAddressAction::WatchWord,
-                                                  request.at.addr, "Memory Heatmap");
+                                                  request.at.addr, "Memory Heatmap", request.at.bank);
                 break;
             case R::Kind::None:
                 break;
@@ -297,6 +297,9 @@ void MainWindow::registerPanelDraws()
     draw(P::MemGrid,      [this] { renderMemoryGridWindow(); });
     draw(P::HgrPaint,     [this] { renderHgrPaintWindow(); });
     draw(P::HgrSprite,    [this] { renderHgrSpriteWindow(); });
+    // Always drawn: the frame it is closed drops the keyboard grab and pauses
+    // the tune (MainWindow_AyKeys.cpp).
+    draw(P::AyKeys,       [this] { renderAyKeysWindow(); }, /*always=*/true);
     draw(P::AiControl,    [this] { renderAiControlPanelWindow(); });
     draw(P::Welcome,      [this] { renderWelcomePanelWindow(); });
     // ROM Status builds its panel object on first use — it holds a scan of
@@ -361,6 +364,7 @@ const char* panelIcon(pom2::PanelId id)
     case P::MemHeatmap:    return ICON_FA_FIRE;
     case P::HgrPaint:      return ICON_FA_PAINTBRUSH;
     case P::HgrSprite:     return ICON_FA_PEN_RULER;
+    case P::AyKeys:        return ICON_FA_MUSIC;
     case P::AiControl:     return ICON_FA_ROBOT;
     case P::Welcome:       return ICON_FA_CIRCLE_QUESTION;
     case P::RomStatus:     return ICON_FA_MICROCHIP;

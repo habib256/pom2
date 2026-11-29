@@ -17,6 +17,8 @@
 #include "Pom2Theme.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <string>
 #include <cstring>
 
 namespace pom2 {
@@ -164,6 +166,24 @@ ImFont* g_monoFont = nullptr;
 
 void setMonoFont(ImFont* font) { g_monoFont = font; }
 ImFont* monoFont() { return g_monoFont; }
+
+void openMenuIfAsked(const char* label)
+{
+    static const char* const path = std::getenv("POM2_UI_OPEN_MENU");
+    if (!path || !label) return;
+    const int frame = ImGui::GetFrameCount();
+    if (frame < 45 || frame > 47) return;        // after $POM2_UI_COMMANDS (frame 30)
+    // A menu matches when one component of the path is a substring of its
+    // label (labels carry an icon and padding in front of the words).
+    const std::string all(path), text(label);
+    std::size_t at = 0;
+    while (at <= all.size()) {
+        const std::size_t end = std::min(all.find('/', at), all.size());
+        const std::string part = all.substr(at, end - at);
+        if (!part.empty() && text.find(part) != std::string::npos) { ImGui::OpenPopup(label); return; }
+        at = end + 1;
+    }
+}
 
 void menuHeading(const char* title)
 {

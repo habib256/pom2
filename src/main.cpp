@@ -29,6 +29,7 @@
 #include "PrinterPortControl.h"
 #include "SlotBus.h"
 #include "HostOpenFiles.h"
+#include "InputRecording.h"
 #include "PinchZoomHost.h"
 #include "PinchZoom_ImGui.h"
 #include "Pom2Theme.h"
@@ -1324,6 +1325,32 @@ int main(int argc, char* argv[])
     if (auto queue = frameCtx.mainWindow->emul().sessionLoadQueue()) queue->close();
     if (deferredThread.joinable()) deferredThread.join();
     if (autoBootThread.joinable()) autoBootThread.join();
+#endif
+
+#ifndef __EMSCRIPTEN__
+    // ── A recording of host input still running at quit is saved ────────
+    // Stop (File menu) and a recording that ended by itself
+    // (MainWindow::pollInputRecording) were its only savers: quitting
+    // mid-recording threw it away. Same folder and name as Stop's. The
+    // worker is parked first, so the recording ends on a slice boundary.
+    {
+        EmulationController& emul = mainWindow.emul();
+        if (emul.inputJournalMode() == EmulationController::InputJournalMode::Recording ||
+            emul.inputRecordingEndedWaiting()) {
+            emul.stop();
+            {
+                auto st = emul.lockState();
+                if (emul.inputJournalMode() == EmulationController::InputJournalMode::Recording)
+                    emul.endInputJournalLocked("POM2 was closed");
+            }
+            std::string why, error;
+            const std::string path = pom2::newInputRecordingPath();
+            if (pom2::saveInputRecording(emul, path, why, error))
+                pom2::log().info("Input", "recording of host input saved at quit (" + why + "): " + path);
+            else
+                pom2::log().error("Input", "recording of host input not saved at quit: " + error);
+        }
+    }
 #endif
 
     // ── --save-tape: dump the cassette before anything is torn down ─────

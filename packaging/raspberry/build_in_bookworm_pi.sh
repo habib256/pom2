@@ -141,8 +141,6 @@ if [ "$DO_PGO" = "1" ]; then
     # rebuilds POM2 with no profile at all for exactly the files that matter,
     # again silently. GCC mangles the object path into the file name by turning
     # '/' into '#', so retargeting is a pure string substitution.
-    # (NeoST does not need this: its GUI and headless share one `neost_core`
-    # library, hence one set of objects.)
     copied=0
     for f in "$PROFDIR"/*pom2_bench.dir*.gcda; do
         [ -e "$f" ] || continue

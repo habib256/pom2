@@ -118,8 +118,10 @@ uint32_t glowColour(const HeatCell& c, const Style& style);
 /// one; the same for rows — per kind the maximum. The background is box-
 /// filtered by the area each byte covers (texture, and aliasing otherwise).
 /// `withBackground` false skips the filter (the glow needs only the heat).
+/// `cols`: the source's width, 256 (a plane's rows) or less (a magnified
+/// grid's 16 x 16).
 void maxPool(const std::vector<HeatCell>& src, int rows, int outW, int outH,
-             std::vector<HeatCell>& dst, bool withBackground = true);
+             std::vector<HeatCell>& dst, bool withBackground = true, int cols = 256);
 /// Low-pass the background along each row, [1 2 1] / 4 (mirrored at the
 /// ends), for a map drawn at 1-3 pixels a byte: nearest sampling at a
 /// fractional scale gives bytes 1 or 2 pixels wide, and a $00 / $FF fill
@@ -248,6 +250,65 @@ void zoomAt(Transform& t, const Layout& l, float w, float h, float sx, float sy,
 void clampPan(Transform& t, const Layout& l, float w, float h);
 /// Centre the view on a canvas point at `scale` (at least the fit).
 void centreOn(Transform& t, const Layout& l, float w, float h, float cx, float cy, float scale);
+
+// ── Magnified grids (the ROM column's empty box) ──────────────────────────
+//
+// The ROM & I/O column has nothing below $C000: 192 rows of an empty box.
+// The map fills it with the pages a pixel a byte cannot show: 16 x 16 cells,
+// one a byte, in a hex dump's order ($x00 top left, +0..F across, $x0 down)
+// — the I/O page first, then the zero page, then the stack. Each cell is
+// coloured by compose(), as the map colours that byte. The grids are PART OF
+// THE MAP: laid out once in map units (layoutMagGridsOnMap, at the fit's
+// proportions), drawn through the view's transform (magGridToScreen) like
+// every byte — they zoom, pan and clip with it, and show in the minimap.
+// One struct for both spaces: screen pixels, or map units.
+
+struct MagGrid {
+    enum Kind : uint8_t { Io, ZeroPage, Stack };
+    Kind kind = Io;
+    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;   // the whole grid: caption, ticks, cells
+    float cellX = 0, cellY = 0;             // the top-left corner of the first byte's cell
+    float cellW = 0, cellH = 0;             // a cell (layoutMagGrids: square, whole pixels)
+    bool ticks = false;                     // row ($x0) and column (+0..F) ticks
+    /// The CPU address of cell `i` (0-255): $C000+i, $0000+i or $0100+i —
+    /// also its physical offset in the ROM plane or a RAM plane.
+    uint16_t address(int i) const;
+};
+
+/// The sizes the grids are laid out with, from the UI font size in pixels
+/// (the UI scale): a caption line over each grid, the ticks' margins, the
+/// gap between grids, the padding inside the box, the smallest cell that is
+/// still readable and the largest worth drawing.
+struct MagMetrics {
+    float captionFont = 0, caption = 0;     // caption text size, its line
+    float tickFont = 0, tickW = 0, tickH = 0;
+    float tickCell = 0;                     // ticks only from this cell size
+    float gap = 0, pad = 0;
+    int   minCell = 0, maxCell = 0;
+};
+MagMetrics magMetrics(float fontPx);
+
+/// The grids that fit in the box [x0, x1) x [y0, y1), at most `most` of them
+/// (3: I/O, zero page, stack; 1: I/O only). A grid smaller than minCell is
+/// never drawn: short of room, the stack goes first, then the zero page,
+/// then the I/O page (an empty vector). Of the arrangements that fit the
+/// most grids — the I/O page over or beside the others, the others side by
+/// side or stacked — the one with the largest zero page / stack cells wins,
+/// then the largest I/O cells. Whole pixels, inside the box, no overlap.
+std::vector<MagGrid> layoutMagGrids(float x0, float y0, float x1, float y1, float fontPx, int most = 3);
+/// The grids in the MAP: layoutMagGrids over the ROM & I/O column's rows
+/// $00-$BF as the fit transform `fit` draws them in a view whose top-left
+/// corner is (ox, oy) — so at the fit they sit on whole pixels — returned in
+/// map units. They depend on the box's shape at the fit and the UI scale,
+/// never on the zoom. None without a ROM & I/O column.
+std::vector<MagGrid> layoutMagGridsOnMap(const Layout& l, const Transform& fit, float ox, float oy,
+                                         float fontPx, int most = 3);
+/// A grid in map units through a view's transform: screen pixels.
+MagGrid magGridToScreen(const MagGrid& g, const Transform& t, float ox, float oy);
+/// The cell under a point (in the grids' own space): which grid, which byte.
+bool magGridHit(const std::vector<MagGrid>& grids, float x, float y, std::size_t& which, int& index);
+/// The rectangle of byte `index` of a grid, in the grid's own space.
+void magCellRect(const MagGrid& g, int index, float& ax, float& ay, float& bx, float& by);
 
 // ── Hot spots ──────────────────────────────────────────────────────────────
 

@@ -25,9 +25,11 @@
 #include "Pom2Theme.h"
 
 #include "BrowserFiles.h"
+#include "AcmeReport.h"
 #include "Cc65DebugInfo.h"
 #include "Disassembler6502.h"
 #include "EmulationController.h"
+#include "IconsFontAwesome6.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "NativeFileDialog.h"
@@ -39,6 +41,7 @@
 #include "imgui_internal.h"     // NavWindow: is the Apple II Screen the focused window?
 
 #include <algorithm>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -72,6 +75,32 @@ std::string flagsText(uint8_t p)
 ImVec4 kBreakColour{0.85f, 0.30f, 0.25f, 1.0f};
 ImVec4 kPcColour   {0.95f, 0.78f, 0.25f, 1.0f};
 ImVec4 kDimColour  {0.55f, 0.55f, 0.60f, 1.0f};
+ImVec4 kRunColour  {0.45f, 0.90f, 0.50f, 1.0f};
+
+/// The breakpoint list's height when its header is open.
+constexpr float kBreakpointListHeight = 200.0f;
+/// The Go to field's width, at the end of the command row.
+constexpr float kGotoFieldWidth = 140.0f;
+
+/// Stay on the row while an item `width` wide fits, else start a new one:
+/// the panel is often half a window wide.
+void sameLineOrWrap(float width)
+{
+    ImGui::SameLine();
+    if (ImGui::GetCursorPosX() + width > ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x)
+        ImGui::NewLine();
+}
+
+/// The width of a text button or checkbox, for sameLineOrWrap.
+float buttonWidth(const char* label)
+{
+    return ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+}
+float checkboxWidth(const char* label)
+{
+    return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x +
+           ImGui::CalcTextSize(label, nullptr, true).x;
+}
 
 }  // namespace
 
@@ -229,26 +258,48 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
         }
     }
 
+    // One command row (run state, the verbs, Rec, Run To Cursor, Follow PC,
+    // Go to, Keys), then — only when there is one — why the machine stopped.
+    drawControls(ctrl, snap);
     drawStopBanner(snap);
     // The refusal is about ONE attempt: gone as soon as the machine moves.
     if (snap.running || snap.cycles != backStatusCycles_) backStatus_.clear();
     if (!backStatus_.empty()) ImGui::TextColored(kBreakColour, "%s", backStatus_.c_str());
-    drawControls(ctrl, snap);
-    drawNavigation(snap);
     ImGui::Separator();
     drawRegisters(snap);
     drawBeamAndCycles(snap);
     ImGui::Separator();
     // The listing is what the panel is FOR: it comes first, across the whole
-    // width (an operand's note needs the room) and takes the height, leaving
-    // space for the tool headers below it (closed). An open tool grows
-    // downward and the window scrolls.
+    // width (an operand's note needs the room) and takes ALL the height the
+    // sections under it leave — measured for THIS frame: a folded header is
+    // one row, the open breakpoint list its own height, the open tool the
+    // height it last drew at. Below about eight lines of code the window
+    // scrolls instead of squashing the listing. (It used to reserve six
+    // header rows whatever their state, and showed ten lines in a tall panel.)
+    // The open states are read as they stood when the frame began: a click
+    // below the listing takes effect on the next frame, which is the one
+    // sized for it.
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float rowH       = ImGui::GetFrameHeightWithSpacing();
+    const float lineH      = ImGui::GetTextLineHeightWithSpacing();
+    const float listingMin = 10.0f * lineH;          // 8 lines of code + the child's padding
+    const bool  bpOpen     = ImGui::TreeNodeGetOpen(ImGui::GetID("###bpwatch"));
+    const int   toolShown  = toolTab_;
+    const float avail      = ImGui::GetContentRegionAvail().y;
+    float below = 2.0f * rowH + (bpOpen ? kBreakpointListHeight + style.ItemSpacing.y : 0.0f);
+    float toolH = 0.0f;
+    if (toolShown >= 0) {
+        const float want = toolHeight_[toolShown] > 0.0f ? toolHeight_[toolShown] : 14.0f * lineH;
+        toolH = std::min(want, std::max(6.0f * lineH, avail - below - listingMin - style.ItemSpacing.y));
+        below += toolH + style.ItemSpacing.y;
+    }
+    // (A few pixels of slack: the sum above lands exactly on the window's
+    // bottom, and a rounding over it would bring a scrollbar.)
+    const float mainHeight = std::max(listingMin, avail - below - style.ItemSpacing.y - 2.0f);
     // NoScrollWithMouse + NoScrollbar: the listing is not a scrolled region
     // (it is laid out from viewAddr_ each frame), so the wheel must neither
     // scroll it nor fall through to the Debugger window. drawDisassembly
     // reads the wheel itself and moves viewAddr_ by instructions.
-    const float mainHeight = std::max(220.0f,
-        ImGui::GetContentRegionAvail().y - 6.0f * (ImGui::GetFrameHeightWithSpacing() + 4.0f) - 18.0f);
     ImGui::BeginChild("##disasm", ImVec2(0, mainHeight), true,
                       ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoScrollbar);
     {
@@ -257,7 +308,7 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
     }
     ImGui::EndChild();
 
-    // Breakpoints fold like the other tools: the gutter of the listing sets
+    // Breakpoints fold under the listing: the gutter of the listing sets
     // one and a right click sets the others, so the list is for reviewing
     // them and giving them conditions. One list, three kinds — on the PC
     // (BP), on a read (BPMR), on a write (BPMW) — named as AppleWin names
@@ -266,17 +317,79 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
         char title[96];
         std::snprintf(title, sizeof title, "Breakpoints (%zu on the PC, %zu on memory)###bpwatch",
                       snap.breakpoints.size(), snap.watchpoints.size());
-        if (ImGui::CollapsingHeader(title)) {
+        if (ImGui::CollapsingHeader(title) && bpOpen) {
             ScopedMonoFont mono;
-            ImGui::BeginChild("##bpcol", ImVec2(0, 200), true);
+            ImGui::BeginChild("##bpcol", ImVec2(0, kBreakpointListHeight), true);
             drawBreakpointList(ctrl, snap);
             ImGui::EndChild();
         }
     }
     drawGateEditor(ctrl);
-    drawAssembler(ctrl, snap);
+    drawTools(ctrl, snap, toolShown, toolH);
 
-    if (ImGui::CollapsingHeader("Your program's symbols (optional file)")) {
+    ImGui::End();
+}
+
+// ── The tools under the listing: one tab strip, one open at a time ───────
+
+void Debugger_ImGui::drawTools(EmulationController& ctrl, Snapshot& snap, int shown, float height)
+{
+    struct Tool { const char* tab; const char* what; };
+    static const Tool kTools[kToolCount] = {
+        {"Assemble", "Assemble: write one instruction into RAM, at the cursor, the PC\n"
+                     "or any address (the CPU stopped)."},
+        {"Symbols",  "Symbols: YOUR program's labels, from an optional file (AppleWin .sym,\n"
+                     "VICE/cc65 labels, cc65 .dbg). The machine's own addresses are\n"
+                     "named without one."},
+        {"Source",   "Source: the line of your source the PC (or the cursor) is on,\n"
+                     "from a .p2map, a cc65 .dbg or an ACME report."},
+        {"Profiler", "Profiler and execution history: cycles per address, the last 256\n"
+                     "steps, the interrupt load per frame, an instruction trace to a\n"
+                     "file, a callgrind export."},
+        {"OS calls", "OS calls and traces: ProDOS MLI, SmartPort, Monitor, Pascal BIOS,\n"
+                     "Applecorn, CP/M and the Disk II head, each call with its result."},
+    };
+    // Tabs that are buttons: an ImGui tab bar always has one tab selected,
+    // and the tools must be able to be ALL folded (the listing's room). The
+    // open one wears the selected tab's colour, focused or not.
+    if (ImGui::BeginTabBar("##tools")) {
+        for (int i = 0; i < kToolCount; ++i) {
+            const bool active = toolTab_ == i;
+            if (active) {
+                const ImVec4 selected = ImGui::GetStyleColorVec4(ImGuiCol_TabSelected);
+                ImGui::PushStyleColor(ImGuiCol_Tab, selected);
+                ImGui::PushStyleColor(ImGuiCol_TabDimmed, selected);
+            }
+            const bool clicked = ImGui::TabItemButton(kTools[i].tab);
+            if (active) ImGui::PopStyleColor(2);
+            if (clicked) toolTab_ = active ? -1 : i;
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s\n\n%s", kTools[i].what,
+                                  active ? "Click to fold it." : "Click to open it under the listing; click again to fold it.");
+        }
+        ImGui::EndTabBar();
+    }
+    if (shown < 0 || shown >= kToolCount) return;
+    ImGui::BeginChild("##tool", ImVec2(0, height), true);
+    switch (shown) {
+        case 0: drawAssembler(ctrl, snap); break;
+        case 1: drawSymbols(); break;
+        case 2: drawSource(ctrl, snap); break;
+        case 3: drawProfiler(ctrl, snap); break;
+        default: drawOsCalls(ctrl, snap); break;
+    }
+    // Its own height, for the next frame's layout: what it drew, scrolled
+    // or not, and the child's bottom padding.
+    toolHeight_[shown] = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y +
+                         ImGui::GetStyle().WindowPadding.y + 1.0f;
+    ImGui::EndChild();
+}
+
+// ── Symbols: the built-in names, and YOUR program's from an optional file ─
+
+void Debugger_ImGui::drawSymbols()
+{
+    {
         ImGui::Checkbox("Name the machine's own addresses in the listing", &ioNames_);
         ImGui::TextWrapped("Built in, no file needed: soft switches, language card, monitor ROM entry points, "
                            "ProDOS MLI, vectors, Mockingboard and Disk II registers. A symbol file adds YOUR "
@@ -321,10 +434,13 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
         ImGui::TextWrapped("AppleWin .sym, VICE/cc65 labels, cc65 .dbg (labels) and NAME = $address. Bank-qualified symbols are supported (entry = aux1:$0800). Use labels in the breakpoint field.");
         ImGui::TextWrapped("%s", symbolStatus_.c_str());
     }
+}
 
-    drawSource(ctrl,snap);
+// ── Profiler and execution history ──────────────────────────────────────
 
-    if (ImGui::CollapsingHeader("Profiler and execution history")) {
+void Debugger_ImGui::drawProfiler(EmulationController& ctrl, Snapshot& snap)
+{
+    {
         if (ImGui::Checkbox("Profile CPU steps", &snap.profiling)) {
             auto st = ctrl.lockState();
             ctrl.debugger().setProfiling(snap.profiling);
@@ -381,17 +497,12 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
         }
         ImGui::EndChild();
     }
-
-    drawOsCalls(ctrl, snap);
-
-    ImGui::End();
 }
 
 // ── ProDOS MLI / SmartPort / Pascal BIOS / CP/M BDOS calls ───────────────
 
 void Debugger_ImGui::drawOsCalls(EmulationController& ctrl, Snapshot& snap)
 {
-    if (!ImGui::CollapsingHeader("OS calls and traces")) return;
     pom2::OsTraceKinds& k = snap.trace;
     bool changed = ImGui::Checkbox("ProDOS MLI", &k.mli);
     ImGui::SameLine();
@@ -445,13 +556,9 @@ void Debugger_ImGui::drawStopBanner(const Snapshot& snap)
             "CPU halted (a JAM opcode on a 6502; STP or WAI on a 65C02) - a reset clears it.");
         return;
     }
-    if (!snap.hit.valid()) {
-        ImGui::TextColored(kDimColour, snap.running ? "Running." : "Stopped.");
-        return;
-    }
-    ImGui::Text("Bank: %s", snap.hit.pcBank.text().c_str());
-    if (snap.hit.reason == Debugger::Reason::WatchRead || snap.hit.reason == Debugger::Reason::WatchWrite)
-        ImGui::Text("Access bank: %s", snap.hit.bank.text().c_str());
+    // Idle: "Running" / "Stopped" is the command row's first word, and costs
+    // no line of its own.
+    if (!snap.hit.valid()) return;
     char msg[160];
     switch (snap.hit.reason) {
         case Debugger::Reason::Breakpoint:
@@ -510,62 +617,97 @@ void Debugger_ImGui::drawStopBanner(const Snapshot& snap)
             break;
     }
     ImGui::TextColored(kPcColour, "%s", msg);
-    // Where the beam was: at the instruction's first cycle for a stop on
-    // the PC, at the cycle of the ACCESS for a memory breakpoint — which is
-    // the figure a program racing the beam is after.
-    const BeamPosition at = beamPositionAt(snap.hit.videoCycle, snap.standard);
+    // Then, on the same line while it fits: the bank the PC was in, the
+    // bank of the access for a memory breakpoint, and where the beam was —
+    // at the instruction's first cycle for a stop on the PC, at the cycle of
+    // the ACCESS for a memory breakpoint, which is the figure a program
+    // racing the beam is after.
     const bool access = snap.hit.reason == Debugger::Reason::WatchRead ||
                         snap.hit.reason == Debugger::Reason::WatchWrite;
-    ImGui::SameLine();
-    ImGui::TextColored(kDimColour, "%s V %d  H %d%s", access ? "Access at" : "Beam at",
-                       at.line, at.h, at.vbl ? " (VBL)" : at.hbl ? " (HBL)" : "");
+    const auto more = [](const char* text) {
+        sameLineOrWrap(ImGui::CalcTextSize(text).x);
+        ImGui::TextColored(kDimColour, "%s", text);
+    };
+    char part[96];
+    std::snprintf(part, sizeof part, "bank %s", snap.hit.pcBank.text().c_str());
+    more(part);
+    if (access) {
+        std::snprintf(part, sizeof part, "access bank %s", snap.hit.bank.text().c_str());
+        more(part);
+    }
+    const BeamPosition at = beamPositionAt(snap.hit.videoCycle, snap.standard);
+    std::snprintf(part, sizeof part, "%s V %d  H %d%s", access ? "access at" : "beam at",
+                  at.line, at.h, at.vbl ? " (VBL)" : at.hbl ? " (HBL)" : "");
+    more(part);
 }
 
-// ── The five verbs ───────────────────────────────────────────────────────
+// ── The command row ──────────────────────────────────────────────────────
+// ONE row, wrapping only when the panel is too narrow: the run state, the
+// six verbs as icons (each tooltip names it and its key), Rec, Run To
+// Cursor, Follow PC, then Go to and the keys' help (drawNavigation). It
+// used to take three rows and a line of its own for an idle "Stopped.".
 
 void Debugger_ImGui::drawControls(EmulationController& ctrl, const Snapshot& snap)
 {
+    // The run state opens the row, in a slot as wide as its longest word, so
+    // the buttons after it never move when it changes. WHY the machine
+    // stopped, when there is a reason, is the line under the row.
+    {
+        const char* word = snap.halted ? "Halted" : snap.running ? "Running" : "Stopped";
+        const ImVec4& colour = snap.halted ? kBreakColour
+                             : snap.running ? kRunColour
+                             : snap.hit.valid() ? kPcColour : kDimColour;
+        float slot = 0.0f;
+        for (const char* w : {"Running", "Stopped", "Halted"})
+            slot = std::max(slot, ImGui::CalcTextSize(w).x);
+        const float x0 = ImGui::GetCursorPosX();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(colour, "%s", word);
+        ImGui::SameLine(x0 + slot + ImGui::GetStyle().ItemSpacing.x * 2.0f);
+    }
+    const float iconW = std::round(ImGui::GetFrameHeight() * 1.5f);
+    const auto tip = [](const char* text) {
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", text);
+    };
     // Run and Stop are one button in two states: the machine is either going
     // or it is not, and a pair of buttons where one is always dead reads as
     // broken. Same reasoning as a media transport.
     if (snap.running) {
-        if (ImGui::Button("Stop", ImVec2(76, 0)))
+        if (ImGui::Button(ICON_FA_PAUSE "##runstop", ImVec2(iconW, 0)))
             ctrl.setMode(EmulationController::Mode::Stopped);
+        tip("Stop the machine where it is (no key here; the toolbar's Pause does the same)");
     } else {
-        if (ImGui::Button("Run", ImVec2(76, 0))) {
+        if (ImGui::Button(ICON_FA_PLAY "##runstop", ImVec2(iconW, 0))) {
             {
                 auto st = ctrl.lockState();
                 ctrl.debugResume();
             }
             ctrl.setMode(EmulationController::Mode::Running);
         }
+        tip("Run from the PC, until a breakpoint or Stop\n(no key here; the toolbar's Play does the same)");
     }
-    // Each button stays on the row while it fits, else starts a new one: the
-    // panel is often half a window wide.
-    const auto next = [](float width) {
-        ImGui::SameLine();
-        if (ImGui::GetCursorPosX() + width > ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x)
-            ImGui::NewLine();
-    };
-    next(76.0f);
-    if (ImGui::Button("Step", ImVec2(76, 0)))     { lookingAround_ = false; ctrl.debugStepInstruction(); }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Execute one instruction (Space, F7)");
-    next(90.0f);
-    if (ImGui::Button("Step Over", ImVec2(90, 0))) { lookingAround_ = false; ctrl.debugStepOver(); }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Run a JSR to completion; otherwise a plain step (Ctrl+Space)");
-    next(82.0f);
-    if (ImGui::Button("Step Out", ImVec2(82, 0))) { lookingAround_ = false; ctrl.debugStepOut(); }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Run until the current routine returns (Shift+Space)");
+    sameLineOrWrap(iconW);
+    if (ImGui::Button(ICON_FA_FORWARD_STEP "##step", ImVec2(iconW, 0))) {
+        lookingAround_ = false; ctrl.debugStepInstruction();
+    }
+    tip("Step: execute one instruction (Space, F7)");
+    sameLineOrWrap(iconW);
+    if (ImGui::Button(ICON_FA_ARROW_ROTATE_RIGHT "##stepover", ImVec2(iconW, 0))) {
+        lookingAround_ = false; ctrl.debugStepOver();
+    }
+    tip("Step Over: run a JSR to completion; otherwise a plain step (Ctrl+Space)");
+    sameLineOrWrap(iconW);
+    if (ImGui::Button(ICON_FA_RIGHT_FROM_BRACKET "##stepout", ImVec2(iconW, 0))) {
+        lookingAround_ = false; ctrl.debugStepOut();
+    }
+    tip("Step Out: run until the current routine returns (Shift+Space)");
     // Backwards, through the rewind ring. Greyed when there is no way back:
     // the rewind is not recording, its history ends here, or the machine is
     // running — the tooltip says which.
-    const auto backward = [&](const char* label, float width, const char* what) {
-        next(width);
+    const auto backward = [&](const char* label, const char* what) {
+        sameLineOrWrap(iconW);
         ImGui::BeginDisabled(!snap.canGoBack);
-        const bool pressed = ImGui::Button(label, ImVec2(width, 0));
+        const bool pressed = ImGui::Button(label, ImVec2(iconW, 0));
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
             if (snap.canGoBack) ImGui::SetTooltip("%s", what);
@@ -573,15 +715,15 @@ void Debugger_ImGui::drawControls(EmulationController& ctrl, const Snapshot& sna
         }
         return pressed && snap.canGoBack;
     };
-    if (backward("Step Back", 90.0f,
-                 "Go back one instruction (Shift+F7).\n"
+    if (backward(ICON_FA_BACKWARD_STEP "##stepback",
+                 "Step Back: go back one instruction (Shift+F7).\n"
                  "Restores the rewind's previous frame and re-executes up to the\n"
                  "instruction before this one. Not across a key, a mouse movement\n"
                  "or bytes from outside that reached the machine while it ran.")) {
         goBack(ctrl, snap, false);
     }
-    if (backward("Run Back", 84.0f,
-                 "Go back to the previous breakpoint (Ctrl+F7): the latest\n"
+    if (backward(ICON_FA_BACKWARD "##runback",
+                 "Run Back: go back to the previous breakpoint (Ctrl+F7): the latest\n"
                  "point, before this one, where a breakpoint on the PC or on memory\n"
                  "would have stopped - with its conditions, not its \"ignore N\".\n"
                  "With none in the history: its oldest point.")) {
@@ -591,7 +733,7 @@ void Debugger_ImGui::drawControls(EmulationController& ctrl, const Snapshot& sna
     // like the Rewind panel's Record it is the same switch as (owner's
     // ruling, 2026-11-27): recording costs memory and a capture per frame,
     // and is the user's to turn on.
-    next(70.0f);
+    sameLineOrWrap(checkboxWidth("Rec"));
     // Not during a Rewind-panel scrub: that panel ends its scrub before it
     // stops recording, and switching from here would leave the machine on
     // a scrubbed frame of a ring that is gone.
@@ -606,19 +748,40 @@ void Debugger_ImGui::drawControls(EmulationController& ctrl, const Snapshot& sna
         ImGui::SetTooltip("Record the machine's history (the Rewind panel's Record).\n"
                           "Step Back and Run Back need it: tick it, then run. It keeps\n"
                           "about 30 s, a few megabytes on a stock machine.");
-    next(118.0f);
+    sameLineOrWrap(buttonWidth("Run To Cursor"));
     ImGui::BeginDisabled(!cursorValid_);
-    if (ImGui::Button("Run To Cursor", ImVec2(118, 0)))
+    if (ImGui::Button("Run To Cursor"))
         ctrl.debugRunToCursor(cursorAddr_, cursorBank_);
     ImGui::EndDisabled();
-    if (!cursorValid_ && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Click a line in the disassembly first (then Ctrl+Down)");
-    next(110.0f);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", cursorValid_ ? "Run until the PC reaches the selected line (Ctrl+Down)"
+                                             : "Click a line in the disassembly first (then Ctrl+Down)");
+    sameLineOrWrap(checkboxWidth("Follow PC"));
+    // Following suspended by a scroll or a Go to: the box shows a dash, and
+    // the note says so where the row has room for it AND for the rest of
+    // the row — appearing on a wheel turn, it must not wrap the row and
+    // move the listing under the pointer.
+    const bool suspended = followPc_ && lookingAround_;
+    if (suspended) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
     if (ImGui::Checkbox("Follow PC", &followPc_)) lookingAround_ = false;
-    if (followPc_ && lookingAround_) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("(looking elsewhere: Tab = back to PC)");
+    if (suspended) ImGui::PopItemFlag();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", suspended
+            ? "Following the PC is suspended while you look elsewhere:\n"
+              "Tab, a step, a stop or Run brings the listing back to the PC."
+            : "Keep the listing on the PC as the machine runs and steps.");
+    if (suspended) {
+        const char* note = "(looking elsewhere: Tab = back to PC)";
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float rest = style.ItemSpacing.x * 4.0f + ImGui::CalcTextSize(note).x + kGotoFieldWidth +
+                           buttonWidth("Go to") + ImGui::CalcTextSize("unknown address or label").x;
+        const float boxEnd = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
+        if (boxEnd + rest <= ImGui::GetWindowWidth() - style.WindowPadding.x) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", note);
+        }
     }
+    drawNavigation(snap);
 }
 
 // Step Back / Run Back, and what to say when the machine refused.
@@ -801,12 +964,19 @@ void Debugger_ImGui::scrollView(const Snapshot& snap, int instructions)
     viewAddr_ = disasmStep(snap.memory.data(), viewAddr_, instructions, snap.isa);
 }
 
+// The end of the command row (drawControls): the field and its button keep
+// together when the row wraps.
 void Debugger_ImGui::drawNavigation(const Snapshot& snap)
 {
-    ImGui::SetNextItemWidth(160);
+    const float fieldW = kGotoFieldWidth;
+    sameLineOrWrap(fieldW + ImGui::GetStyle().ItemSpacing.x + buttonWidth("Go to"));
+    ImGui::SetNextItemWidth(fieldW);
     const bool entered = ImGui::InputTextWithHint("##goto", "$C600 or label", gotoEntry_,
                                                   sizeof(gotoEntry_),
                                                   ImGuiInputTextFlags_EnterReturnsTrue);
+    if (ImGui::IsItemHovered() && !ImGui::IsItemActive())
+        ImGui::SetTooltip("Go to: a hex address, a label of your symbols, or bank:$addr.\n"
+                          "Enter or the Go to button puts the listing there.");
     ImGui::SameLine();
     if ((ImGui::Button("Go to") || entered) && gotoEntry_[0]) {
         DebugAddress location;
@@ -822,8 +992,9 @@ void Debugger_ImGui::drawNavigation(const Snapshot& snap)
     }
     // (Beam view lives in the Screen Inspector only: it is a way of showing
     // the picture, and a second box here drove the same switch.)
-    ImGui::SameLine();
-    if (gotoFailed_) ImGui::TextColored(kBreakColour, "unknown address or label");
+    const char* failed = "unknown address or label";
+    sameLineOrWrap(ImGui::CalcTextSize(gotoFailed_ ? failed : "Keys (?)").x);
+    if (gotoFailed_) ImGui::TextColored(kBreakColour, "%s", failed);
     else {
         ImGui::TextColored(kDimColour, "Keys (?)");
         if (ImGui::IsItemHovered())
@@ -1067,13 +1238,12 @@ std::string Debugger_ImGui::operandNote(const Snapshot& snap, uint16_t addr, int
 // Source files are read on the UI thread, after the machine snapshot lock.
 void Debugger_ImGui::drawSource(EmulationController& ctrl, const Snapshot& snap)
 {
-    if (!ImGui::CollapsingHeader("Source")) return;
     ImGui::SetNextItemWidth(420);
     ImGui::InputText("Map file", sourceMapPath_, sizeof(sourceMapPath_));
     ImGui::SameLine();
     if (nativeFileDialogAvailable() && ImGui::Button("Browse##source")) {
         std::string picked;
-        if (nativeFileDialog(false,"Load source map","p2map,dbg,txt","","",picked)==FileDialogResult::Selected) {
+        if (nativeFileDialog(false,"Load source map","p2map,dbg,txt,lst,rep","","",picked)==FileDialogResult::Selected) {
             if (picked.size()<sizeof(sourceMapPath_))
                 std::snprintf(sourceMapPath_,sizeof(sourceMapPath_),"%s",picked.c_str());
             else sourceStatus_="The selected path is too long.";
@@ -1091,25 +1261,49 @@ void Debugger_ImGui::drawSource(EmulationController& ctrl, const Snapshot& snap)
         text=std::move(value); return true;
     };
     if (ImGui::Button("Load source map")) {
-        // A cc65 .dbg is converted to .p2map text and fed to the same
-        // importer (Cc65DebugInfo.h); its file paths are relative to the
-        // directory ld65 ran in, normally the .dbg's own.
+        // A cc65 .dbg or an ACME report (acme -r) is converted to .p2map
+        // text and fed to the same importer (Cc65DebugInfo.h, AcmeReport.h);
+        // the paths they name are relative to the directory the tool ran
+        // in, normally the file's own. Told apart by their content (the
+        // report's "; ******** Source:" banner, the .dbg's version record),
+        // the .dbg also by its extension. Read up to the larger bound: a
+        // plain map still meets the importer's own 4 MiB.
         std::string text;
-        const bool cc65=cc65dbg::isDebugFilePath(sourceMapPath_);
         cc65dbg::Conversion converted;
-        if (!readBounded(std::filesystem::u8path(sourceMapPath_),text,
-                         cc65 ? kCc65DebugFileLimit : 4*1024*1024))
-            sourceStatus_=cc65 ? "Cannot read cc65 debug file (maximum 16 MiB)."
-                               : "Cannot read source map (maximum 4 MiB).";
-        else if (cc65 && !cc65dbg::toSourceMap(text,converted,sourceStatus_)) {}
-        else if (sourceMap_.load(cc65 ? converted.text : text,sourceStatus_)) {
-            sourceRoot_=std::filesystem::u8path(sourceMapPath_).parent_path().u8string();
-            sourceStatus_=std::to_string(sourceMap_.size())+" source ranges loaded"+
-                (cc65 ? " from cc65 debug info." : ".");
-            sourceFile_.clear(); sourceLoaded_=false;
+        acme::Conversion report;
+        if (!readBounded(std::filesystem::u8path(sourceMapPath_),text,kCc65DebugFileLimit)) {
+            sourceStatus_="Cannot read the map file (maximum 16 MiB).";
+        } else {
+            const bool isAcme=acme::looksLikeReport(text);
+            const bool cc65=!isAcme && (cc65dbg::isDebugFilePath(sourceMapPath_) ||
+                                        text.compare(0,14,"version\tmajor=")==0);
+            // A !pseudopc address may name a label: the ones loaded in Symbols.
+            auto label = [this](std::string_view name, long long& value) {
+                uint16_t addr=0, literal=0;
+                if (!symbols_.resolve(name,addr)) return false;
+                // resolve() also reads bare hex: "BEEF" must be a loaded name.
+                if (DebuggerSymbols::address(name,literal) && symbols_.label(addr)!=name) return false;
+                value=addr; return true;
+            };
+            if (cc65 && !cc65dbg::toSourceMap(text,converted,sourceStatus_)) {}
+            else if (isAcme && !acme::toSourceMap(text,report,sourceStatus_,{},label)) {}
+            else if (sourceMap_.load(cc65 ? converted.text : isAcme ? report.text : text,sourceStatus_)) {
+                sourceRoot_=std::filesystem::u8path(sourceMapPath_).parent_path().u8string();
+                sourceStatus_=std::to_string(sourceMap_.size())+" source ranges loaded"+
+                    (cc65 ? " from cc65 debug info." : isAcme ? " from an ACME report." : ".");
+                if (report.unresolved)
+                    sourceStatus_+=" "+std::to_string(report.unresolved)+" line(s) in !pseudopc blocks"
+                        " left out: their address names a label. Load the label file (acme -l) in"
+                        " Symbols, then load the report again.";
+                if (report.skipped)
+                    sourceStatus_+=" "+std::to_string(report.skipped)+" line(s) not fully mapped"
+                        " (past $FFFF, or on bytes an earlier line maps).";
+                sourceReportText_=std::move(report.sourceText);
+                sourceFile_.clear(); sourceLoaded_=false;
+            }
         }
     }
-    ImGui::TextWrapped("A .p2map, or a cc65 .dbg (ld65 --dbgfile, assembled with -g). Map rows: aux0:$0800-$0802 \"src/main.s\" 42. Paths are relative to the map. Ranges use inclusive hexadecimal addresses; lines start at 1.");
+    ImGui::TextWrapped("A .p2map, a cc65 .dbg (ld65 --dbgfile, assembled with -g) or an ACME report (acme -r). Map rows: aux0:$0800-$0802 \"src/main.s\" 42. Paths are relative to the map. Ranges use inclusive hexadecimal addresses; lines start at 1.");
     ImGui::TextWrapped("%s",sourceStatus_.c_str());
     const DebugAddress location{following() || !cursorValid_ ? snap.pc : cursorAddr_,
         following() || !cursorValid_ ? snap.pcBank : cursorBank_};
@@ -1129,7 +1323,16 @@ void Debugger_ImGui::drawSource(EmulationController& ctrl, const Snapshot& snap)
         std::string text;
         sourceLoaded_=readBounded(path,text);
         sourceLines_.clear();
-        if (!sourceLoaded_) return;
+        sourceFromReport_=false;
+        if (!sourceLoaded_) {
+            // Not on disk: the text an ACME report listed, when it did.
+            const auto listed=sourceReportText_.find(entry->file);
+            if (listed==sourceReportText_.end() || listed->second.empty()) return;
+            sourceLines_.resize(listed->second.rbegin()->first);
+            for (const auto& [number,line] : listed->second) sourceLines_[number-1]=line;
+            sourceLoaded_=sourceFromReport_=true;
+            return;
+        }
         std::istringstream input(text); std::string line;
         while (std::getline(input,line)) sourceLines_.push_back(std::move(line));
     };
@@ -1139,6 +1342,7 @@ void Debugger_ImGui::drawSource(EmulationController& ctrl, const Snapshot& snap)
     }
     ImGui::SameLine();
     if (ImGui::Button("Reload source")) loadSource();
+    if (sourceFromReport_) { ImGui::SameLine(); ImGui::TextDisabled("(file not found: the report's text)"); }
     if (!sourceLoaded_) { ImGui::TextDisabled("Cannot read source (maximum 4 MiB)."); return; }
     ImGui::BeginChild("##sourceLines",ImVec2(0,125),true,ImGuiWindowFlags_HorizontalScrollbar);
     {

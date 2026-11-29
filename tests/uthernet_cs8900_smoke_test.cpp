@@ -984,11 +984,16 @@ void testSnapshotCorruptTxStateIsClamped()
     std::printf("  corrupt transmit state restores coherent\n");
 }
 
-// The chip keeps its programmed IA across a bus reset — MAME
-// `cs8900a.cpp` device_reset does not touch it, and the uthernet.cpp
-// shim does not reprogram it. UthernetCard::onReset used to re-stamp
-// kDefaultMac, silently reverting the guest's address on every
-// Ctrl-Reset (bug-hunt 2026-07-28).
+// The chip keeps its programmed IA across a bus reset — an [F] stand-in:
+// [B] CS8900A DS271F4 § 4.6.2 makes it undefined after a reset when there
+// is no EEPROM. UthernetCard::onReset used to re-stamp kDefaultMac,
+// silently reverting the guest's address on every Ctrl-Reset (bug-hunt
+// 2026-07-28).
+//
+// A power cycle is different: [B] IET8900 PB1 p. 2, the module has no
+// EEPROM, so nothing on the card can carry a guest's address across a
+// power loss. The default onPowerCycle() was onReset(), and a guest IA
+// survived a cold boot until 2026-11-29 (docs/audits/reset-wiring-2026-11-29.md § 3).
 void testMacSurvivesCardReset()
 {
     pom2::UthernetCard card(3);
@@ -997,8 +1002,28 @@ void testMacSurvivesCardReset()
 
     card.onReset();
     assert(card.chip().macAddress() == kOurMac);
-
+    assert(readPpWord(card, kPpMacAddr) ==
+           static_cast<uint16_t>(kOurMac[0] | (kOurMac[1] << 8)));
+    // The rest of the chip DID reset: RxCTL is back to its register number.
+    writePpWord(card, kPpCcRxCtl, 0x0D05);
+    card.onReset();
+    assert(readPpWord(card, kPpCcRxCtl) == 0x0005);
     std::printf("  programmed MAC survives a bus reset\n");
+
+    // Power off and on: the configured address comes back — the default...
+    card.onPowerCycle();
+    assert(card.chip().macAddress() == pom2::UthernetCard::kDefaultMac);
+    assert(readPpWord(card, kPpMacAddr) ==
+           static_cast<uint16_t>(pom2::UthernetCard::kDefaultMac[0] |
+                                 (pom2::UthernetCard::kDefaultMac[1] << 8)));
+    // ...or the one set from the host side, whatever the guest wrote since.
+    const std::array<uint8_t, 6> hostMac = { 0x02, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE };
+    card.setMacAddress(hostMac);
+    assert(card.configuredMacAddress() == hostMac);
+    programMac(card, kOurMac);
+    card.onPowerCycle();
+    assert(card.chip().macAddress() == hostMac);
+    std::printf("  a power cycle puts the configured MAC back\n");
 }
 
 // ── Bug-hunt pins (2026-09-06) ────────────────────────────────────────

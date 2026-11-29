@@ -772,7 +772,7 @@ void IWMDevice::sync(uint64_t nowCycles)
         static bool warnedCatchUp = false;
         if (!warnedCatchUp) {
             warnedCatchUp = true;
-            pom2::log().warn("IWM",
+            pom2::log().debug("IWM",
                 "sync gap beyond one platter revolution — timeline snapped "
                 "forward (idle drive re-enabled, or a restored snapshot)");
         }

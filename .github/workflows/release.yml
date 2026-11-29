@@ -690,7 +690,7 @@ jobs:
           # The ubuntu-24.04-arm runner is a Neoverse: it EXECUTES cortex-a72
           # code (same ARMv8-A ISA; -mcpu only schedules and picks extensions
           # that are already present). So this is a real launch, not a symbolic
-          # one — the same reason NeoST's pi400 job trusts its own smoke.
+          # one.
           test -x squashfs-root/AppRun || { echo "ERROR: squashfs-root/AppRun missing"; exit 1; }
           OUT=$(./squashfs-root/AppRun --help 2>&1)
           echo "$OUT"

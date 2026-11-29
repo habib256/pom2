@@ -22,6 +22,7 @@ a2audit
 a2osx_boot
 abstraction_catalog
 accelerator_clock_chunk
+acme_report
 ai_control_json
 ai_control_mem_bank
 ai_control_server_smoke
@@ -47,6 +48,7 @@ audio_stereo
 audio_warmup
 ay8913_voicing
 ay_event_ring
+ay_keys
 ay_mame_parity
 ay_music_export
 ay_noise_reset_state

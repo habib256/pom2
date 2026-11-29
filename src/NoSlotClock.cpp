@@ -64,16 +64,12 @@ std::tm addSeconds(std::tm tm, int64_t seconds)
     // repeated autumn hour it is. Forcing -1 let mktime pick summer time for
     // the second one, so a set clock read 01:00 twice an hour apart and then
     // jumped ([B] DS1216E: the chip counts elapsed time; bug hunt 2026-11-17).
-    std::time_t t = std::mktime(&tm);
+    // While a recording of host input runs, its clock is not the host's local
+    // time and is converted without the host's zone (HostClock.h).
+    std::time_t t = pom2::hostClockToTime(tm);
     if (t == static_cast<std::time_t>(-1)) return tm;
     t += static_cast<std::time_t>(seconds);
-    std::tm out{};
-#if defined(_WIN32)
-    localtime_s(&out, &t);
-#else
-    localtime_r(&t, &out);
-#endif
-    return out;
+    return pom2::hostClockFromTime(t);
 }
 int fromBcd(uint8_t v) { return (v >> 4) * 10 + (v & 0x0F); }
 }  // namespace
@@ -140,7 +136,9 @@ void NoSlotClock::endTransfer()
         set.tm_year = (now.tm_year / 100) * 100 + fromBcd(byte(7));   // same century
         set.tm_isdst = -1;
         std::tm host = now;   // its tm_isdst as resolved (see addSeconds)
-        const std::time_t a = std::mktime(&set), b = std::mktime(&host);
+        // Without the host's zone while a recording's clock is in place
+        // (HostClock.h): the offset must not depend on where it replays.
+        const std::time_t a = pom2::hostClockToTime(set), b = pom2::hostClockToTime(host);
         if (a != static_cast<std::time_t>(-1) && b != static_cast<std::time_t>(-1))
             offsetSec_ = static_cast<int64_t>(a) - static_cast<int64_t>(b);
     }

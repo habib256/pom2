@@ -10,11 +10,9 @@ campaigns. They are not measurements of every subsequent checkout. Use the
 documented `pom2_bench` commands and identity checks to measure a new change;
 current functional contracts live in [DEV.md](../DEV.md).
 
-Method and structure follow the same campaign done on **NeoST** (`../neost/docs/PERFORMANCE.md`),
-POM2's sibling Atari ST emulator: same deterministic-headless-subject
-discipline, same PGO/LTO recipe, same traps. The hot spots differ because the
-machines differ — POM2's are the 6502 bus and the Disk II flux walker, where
-NeoST's were the 68000 bus and its scheduler.
+The method: a deterministic headless subject, a profile before any change,
+identical output after it, then the PGO/LTO recipe. POM2's hot spots are the
+6502 bus and the Disk II flux walker.
 
 **Non-negotiable constraint for everything below**: POM2 is a cycle-accurate
 emulator. None of these optimisations changes a single value it produces. Each
@@ -166,9 +164,8 @@ untouched):
   helper at `Memory.h:1269`);
 * `$D000-$FFFF` with the language card mapped to ROM → ROM.
 
-> **The trap, and it is the same one NeoST hit.** The first instinct is to
-> fast-path RAM only. On the ST that yielded −4 % because *the TOS executes
-> from ROM*; here it is exactly the same — with no LC RAM mapped, every
+> **The trap.** The first instinct is to fast-path RAM only. That misses
+> where the code runs: with no LC RAM mapped, every
 > opcode fetch of Applesoft and the Monitor goes through the language-card
 > path. The ROM window is not an extra case, it is half the traffic.
 

@@ -236,7 +236,14 @@ public:
     bool takesC800() const override { return true; }
 
     void onPlug()  override;
+    /// The bus RESET (Ctrl-Reset): the card's 65C02, its ROM-half latch and
+    /// the ASIC — NOT its RAM, which has no reset input, so the firmware's
+    /// warm-start mark at $01FB-$01FD sends it down the warm path. Sources
+    /// at the definition.
     void onReset() override;
+    /// Power off and on: RAM back to the power-on stand-in (which fails the
+    /// warm-start mark — a cold start), then onReset().
+    void onPowerCycle() override;
     void advanceCycles(int cycles) override;
     void setCpuClock(double hz) override;
     void setMachineCpuClock(double hz) override { setCpuClock(hz); }
@@ -264,6 +271,10 @@ public:
 
     uint8_t cardRam(uint16_t addr) const
     { return addr < kRamBytes ? ram_[addr] : 0; }
+    /// The firmware's reset dispatch: $C0F9 tests the warm-start mark, and
+    /// $C103 (`JMP ($01FB)`) is the warm path, $C106 the cold one.
+    static constexpr uint16_t kWarmStartPc = 0xC103;
+    static constexpr uint16_t kColdStartPc = 0xC106;
     const Scc8530Device& scc() const { return scc_; }
     Scc8530Device& scc() { return scc_; }
     /// Which 32 KiB half of the dump is currently at $8000-$FFFF.

@@ -103,3 +103,6 @@ imgui.ini
 
 # Python bytecode, left by tools/*.py importing one another
 __pycache__/
+
+# Graphify code map (local, regenerable: graphify update .) — scope in .graphifyignore
+graphify-out/

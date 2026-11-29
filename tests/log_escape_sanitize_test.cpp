@@ -75,6 +75,9 @@ int main()
     std::fflush(stderr);
     FILE* redirected = std::freopen(capture.string().c_str(), "w", stderr);
     assert(redirected && "could not redirect stderr");
+    // The console prints Info and above by default (2026-11-29); this test
+    // is about what a line looks like, at every level.
+    pom2::log().setConsoleLevel(pom2::LogLevel::Debug);
     pom2::log().error("CLI",     "--load cannot open " + ansi);
     pom2::log().warn ("Storage", "persisted path not found: " + forged);
     pom2::log().info ("Media",   "Write-protected: " + title);

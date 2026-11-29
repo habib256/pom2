@@ -31,6 +31,7 @@
 #include "Memory.h"
 #include "PaintCardBatcher.h"
 #include "hgrpaint/HgrPaintModel.h"
+#include "hgrpaint/PageMonitor.h"
 
 #include <cassert>
 #include <cstdio>
@@ -357,6 +358,81 @@ int main()
         assert(scannedVideoPage(false, true, false, true, true, false, false).mode == 0);
     }
 
-    std::printf("dhgr_paint_model: OK (incl. PaintCardBatcher nesting, page on screen)\n");
+    // ── The split monitor: the cell at one beam position, in each mode ────
+    {
+        // HGR line 96, half way across: byte 20 of the line, dot 140.
+        MonitorCell c = monitorCellAt(0, false, false, 0.5, 96);
+        assert(c.cols == 280 && c.rows == 192 && c.x == 140 && c.y == 96);
+        assert(c.byteColumn == 20 && !c.aux && !c.doubled && c.address == 0x223C);
+        assert(c.y0 == 96 && c.y1 == 97);
+        assert(monitorCellAt(0, false, true, 0.5, 96).address == 0x423C);
+        // DHGR: dot 280 of 560 is the first dot of an AUX byte; seven dots on,
+        // the MAIN byte of the same column.
+        c = monitorCellAt(2, false, false, 0.5, 96);
+        assert(c.cols == 560 && c.x == 280 && c.aux && c.doubled && c.address == 0x223C);
+        c = monitorCellAt(2, false, false, 287.5 / 560.0, 96);
+        assert(c.x == 287 && !c.aux && c.byteColumn == 20 && c.address == 0x223C);
+        // GR: block (20, 24) = text row 12, the lower nibble's row; 4 lines tall.
+        c = monitorCellAt(1, false, false, 0.5, 96);
+        assert(c.cols == 40 && c.rows == 48 && c.x == 20 && c.y == 24);
+        assert(c.address == 0x063C && c.y0 == 96 && c.y1 == 100);
+        // DLGR: block column 40 of 80 is an AUX one.
+        c = monitorCellAt(3, false, false, 0.5, 97);
+        assert(c.cols == 80 && c.x == 40 && c.aux && c.address == 0x063C);
+        // TEXT: row 12 in 40 and 80 columns (aux on the even cells), page 2.
+        c = monitorCellAt(4, false, false, 0.5, 100);
+        assert(c.cols == 40 && c.rows == 24 && c.y == 12 && c.address == 0x063C);
+        assert(c.y0 == 96 && c.y1 == 104);
+        c = monitorCellAt(4, true, true, 0.5, 100);
+        assert(c.cols == 80 && c.aux && c.address == 0x0A3C);
+        // Out of range clamps to the last cell; the cell holds the point.
+        c = monitorCellAt(1, false, false, 1.0, 500);
+        assert(c.x == 39 && c.y == 47 && c.address == 0x07F7);
+        // Agrees with the single view's tooltip (HgrPaintEditor_Monitor.cpp)
+        // at every canvas pixel: 280-wide lx, the 80-cell grid of a wide mode.
+        for (int mode = 0; mode <= 4; ++mode)
+            for (int col80 = 0; col80 < 2; ++col80)
+                for (int ly = 0; ly < 192; ly += 7)
+                    for (int lx = 0; lx < 280; ++lx) {
+                        const bool lores = (mode == 1 || mode == 3 || mode == 4);
+                        const bool wide = mode == 2 || mode == 3 || (mode == 4 && col80);
+                        const int col = wide ? (lx * 2) / 7 : lx / 7;
+                        const int byteCol = wide ? col / 2 : col;
+                        const int off = lores ? grBlockOffset(byteCol, ly / 4)
+                                              : (hgrRowAddress(ly) - kHiresBase) + byteCol;
+                        const uint16_t base = lores ? 0x0400 : 0x2000;
+                        const double fx = (lx + 0.25) / 280.0;
+                        const MonitorCell m = monitorCellAt(mode, col80 != 0, false, fx, ly);
+                        assert(m.address == base + off);
+                        assert(m.aux == (wide && col % 2 == 0));
+                        assert(m.fx0 <= fx && fx < m.fx1 && m.y0 <= ly && ly < m.y1);
+                    }
+    }
+
+    // ── The split monitor's rail: what the beam displayed on a line ───────
+    {
+        DisplayedLine l;                       // no data: no view is lit
+        assert(railAt(l, 0, false) == Rail::Off && railAt(l, 4, false) == Rail::Off);
+        noteDisplayed(l, VideoPage{0, false}, false, false);
+        assert(l.mode == 0 && !l.page2 && !l.split);
+        assert(railAt(l, 0, false) == Rail::Lit);
+        assert(railAt(l, 0, true) == Rail::Off && railAt(l, 4, false) == Rail::Off);
+        noteDisplayed(l, VideoPage{0, false}, false, false);   // a throw that changes nothing
+        assert(!l.split && railAt(l, 0, false) == Rail::Lit);
+        // PAGE2 thrown inside the line: both pages get the second tint, the
+        // line keeps the mode and page it started with.
+        noteDisplayed(l, VideoPage{0, true}, false, false);
+        assert(l.split && l.mode == 0 && !l.page2);
+        assert(railAt(l, 0, false) == Rail::Split && railAt(l, 0, true) == Rail::Split);
+        assert(railAt(l, 2, false) == Rail::Off);
+        // MIXED's text band: TEXT page 1, described as the band.
+        DisplayedLine band;
+        noteDisplayed(band, VideoPage{4, false}, true, true);
+        assert(band.mixedText && band.col80 && railAt(band, 4, false) == Rail::Lit);
+        assert(displayedBit(5, false) == 0 && displayedBit(-1, true) == 0);
+        assert(displayedBit(4, true) == (1u << 9));
+    }
+
+    std::printf("dhgr_paint_model: OK (incl. PaintCardBatcher nesting, page on screen, split monitor)\n");
     return 0;
 }

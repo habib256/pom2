@@ -115,7 +115,13 @@ void MemoryHeatmap_ImGui::drawStatusLine(EmulationController& ctrl, float x, flo
         }
     }
     const bool io = plane == HeatData::kRom && phys < 0xC100;
-    if (!io) {
+    if (io) {   // the switch's name, or the card's register (no value: a read would toggle it)
+        const std::string name = ioName(phys);
+        if (!name.empty()) {
+            ImGui::SameLine(0.0f, 14.0f);
+            ImGui::TextUnformatted(name.c_str());
+        }
+    } else {
         const uint8_t v = valueOf(plane, phys);
         const char ch = static_cast<char>(v & 0x7F);
         ImGui::SameLine(0.0f, 14.0f);
@@ -192,6 +198,7 @@ bool MemoryHeatmap_ImGui::drawMinimap(ImDrawList* dl, float ox, float oy, float 
                      ImVec2(x0 + Layout::kPlane * mini_.s, y0 + static_cast<float>(256 - r0) * mini_.sY),
                      uvTop, uvBottom, IM_COL32(255, 255, 255, 238));
     }
+    drawGridMinimap(dl);   // the magnified grids, in their place in the ROM column
     if (pio.DrawCallback_SetSamplerLinear) dl->AddCallback(pio.DrawCallback_SetSamplerLinear, nullptr);
     // Each column's outline and initial, so the banks read apart at this size.
     const float tf = ImGui::GetFontSize() * 0.7f;
@@ -223,6 +230,32 @@ bool MemoryHeatmap_ImGui::drawMinimap(ImDrawList* dl, float ox, float oy, float 
     dl->AddText(ImVec2((mini_.bx0 + mini_.bx1 - ms.x) * 0.5f, (mini_.by0 + mini_.by1 - ms.y) * 0.5f),
                 IM_COL32(235, 238, 246, hot ? 255 : 190), ICON_FA_MINUS);
     return true;
+}
+
+void MemoryHeatmap_ImGui::drawGridMinimap(ImDrawList* dl)
+{
+    for (const heatview::MagGrid& g : gridsMap_) {
+        const GlTex& t = gridMini_[g.kind];
+        if (!gridMiniOn_[g.kind] || !t.id) continue;
+        const float x0 = mini_.x0 + g.cellX * mini_.s, y0 = mini_.y0 + g.cellY * mini_.sY;
+        dl->AddImage(static_cast<ImTextureID>(t.id), ImVec2(x0, y0),
+                     ImVec2(x0 + 16.0f * g.cellW * mini_.s, y0 + 16.0f * g.cellH * mini_.sY), ImVec2(0.0f, 0.0f),
+                     ImVec2(1.0f, 1.0f), IM_COL32(255, 255, 255, 238));
+    }
+}
+
+bool MemoryHeatmap_ImGui::gridMinimapPointOf(int plane, uint16_t phys, float& x, float& y) const
+{
+    if (!mini_.shown) return false;
+    for (const heatview::MagGrid& g : gridsMap_) {
+        if (gridPlane(g) != plane || phys < g.address(0) || phys > g.address(255)) continue;
+        float ax = 0, ay = 0, bx = 0, by = 0;
+        heatview::magCellRect(g, phys - g.address(0), ax, ay, bx, by);
+        x = mini_.x0 + (ax + bx) * 0.5f * mini_.s;
+        y = mini_.y0 + (ay + by) * 0.5f * mini_.sY;
+        return true;
+    }
+    return false;
 }
 
 // ── French Touch's monitoring bars ─────────────────────────────────────────

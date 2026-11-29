@@ -58,7 +58,7 @@ bool CffaCard::loadRom(const std::string& path)
     rom_[0x801] = 0x0D;
 
     romLoaded_ = true;
-    pom2::log().info("CFFA", "Loaded firmware ROM: " + path);
+    pom2::log().debug("CFFA", "Loaded firmware ROM: " + path);
     return true;
 }
 
@@ -127,14 +127,48 @@ bool CffaCard::ejectImage()
     return true;
 }
 
+// THE BUS RESET reaches the drive and nothing else on this card (audit
+// docs/audits/reset-wiring-2026-11-29.md § 2).
 void CffaCard::onReset()
 {
-    // MAME a2cffa.cpp reset_from_bus(): `m_writeprotect = true`. A program
-    // that unlocked the EEPROM ($C0n3) and was reset kept it writable.
-    writeProtect_ = true;
+    // The drive IS reset by the Apple's RESET:
+    // [B] CFFA 2.0B schematic (Rich Dreher, rev B): edge pin 31 → JP1
+    //     "Reset Enable" → 40-pin IDE header pin 1 and CompactFlash socket
+    //     pin 41 (-IDE_RESET), R1 47k pull-up. CFFA Manual 2.11 Table 1
+    //     (p. 10): "JP1 Reset Enable. Factory Default: jumper installed."
+    //     POM2 models the factory default; with JP1 out no reset would reach
+    //     the drive (not modelled — no setting for it).
     ata_.reset();
+    // NOT the EEPROM write-enable latch: it stays as the program left it.
+    // [B] CFFA Manual 2.11 Listing 1 (CPLD v2.1, AHDL):
+    //     CONFIG_ALLOW_WRITE = SRFF(!ENABLE_CONFIG, !DISABLE_CONFIG, 7Mclk,
+    //     VCC, VCC) — set by $C0n3, cleared by $C0n4, CLRN = PRN = VCC, and
+    //     the CPLD has no RESET input at all. Power-up is the only other
+    //     thing that sets it: onPowerCycle.
+    // [D] MAME a2cffa.cpp reset_from_bus() @ mame0287 sets
+    //     `m_writeprotect = true` — OVERRULED by the CPLD source above (a
+    //     lower grade never overrules a higher one). POM2 followed MAME here
+    //     until 2026-11-29; do not "re-align" on it.
+    // NOR the two data latches: [B] U1/U3 are SN74HCT373s, which have no
+    // clear input, so the high byte of the last data word survives.
+}
+
+// Power off and on: what the RESET line does not reach but power loss does.
+void CffaCard::onPowerCycle()
+{
+    // [B] Atmel ATF1502ASV data sheet 1615J-PLD-01/06 § 4 "Power-up Reset":
+    //     "all registers will be initialized" — the CPLD's latch comes up
+    //     cleared, i.e. the config window LOCKED.
+    // [F] ...if the power-reset option was set when the shipped .jed was
+    //     made (the same § 4 names a -power_reset flag). POM2 keeps its
+    //     long-standing power-on value, protected. Settled by: on a real run-6
+    //     card, power on, write a byte to $C81F, read it back (then restore
+    //     it); or by reading that fuse in the .jed.
+    writeProtect_ = true;
+    // [F] '373 content at power-up is undefined; zero is a stand-in.
     lastReadData_  = 0;
     lastWriteData_ = 0;
+    onReset();
 }
 
 // ── $C0nX device-select — MAME a2cffa.cpp read_c0nx (~L117-147) ────────────

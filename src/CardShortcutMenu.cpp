@@ -42,6 +42,12 @@ std::string effectiveChatMauveVariant(const CardShortcutMachine& m)
     if (m.cfg->noPhysicalSlots) return LeChatMauveCard::variantKey(Variant::IIcAdapter);
     Variant v = Variant::Feline;
     if (!LeChatMauveCard::parseVariant(m.chatMauveVariant, v)) v = Variant::Feline;
+    // A plugged card runs the model its slot allows (an RVB Graph kept in
+    // the settings runs as the Féline in slot 3): tick THAT one. Ticking the
+    // saved model made a click on "Féline" a switch, which overwrote the
+    // kept setting.
+    for (int s = 1; s <= 7; ++s)
+        if (planAt(m, s) == "chatmauve") { v = LeChatMauveCard::variantForSlot(v, s); break; }
     return LeChatMauveCard::variantKey(v);
 }
 

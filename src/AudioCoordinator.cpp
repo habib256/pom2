@@ -417,7 +417,7 @@ void AudioCoordinator::refreshSsi263Voice(const Settings& settings)
         }
     } else if (!r.available && !absenceLogged) {
         absenceLogged = true;
-        pom2::log().info("Audio", std::string("SSI 263: no ") + Ssi263NativeVoice::kRomPath +
+        pom2::log().debug("Audio", std::string("SSI 263: no ") + Ssi263NativeVoice::kRomPath +
                                   ", the native voice is unavailable (recorded phonemes)");
     }
 }
@@ -637,7 +637,7 @@ void AudioCoordinator::applyLadderRung(std::uint32_t frames, const std::string& 
     }
     if (!pinned) ladder_.reached(frames);
     if (device_.periodFrames() != before) {
-        log().info("Audio", "device buffer: " + std::to_string(before) +
+        log().debug("Audio", "device buffer: " + std::to_string(before) +
                             " -> " + std::to_string(frames) + " frames (" +
                             std::to_string(static_cast<int>(beforeMs + 0.5)) +
                             " -> " +
@@ -645,7 +645,7 @@ void AudioCoordinator::applyLadderRung(std::uint32_t frames, const std::string& 
                                 device_.bufferSeconds() * 1000.0 + 0.5)) +
                             " ms), " + why);
     } else if (AudioDevice::appliesAtNextLoad() && frames != before) {
-        log().info("Audio", "device buffer: " + std::to_string(frames) +
+        log().debug("Audio", "device buffer: " + std::to_string(frames) +
                             " frames remembered for the next load (now " +
                             std::to_string(before) + "), " + why);
     }
@@ -672,7 +672,7 @@ bool AudioCoordinator::applyDeviceFrames(std::uint32_t frames, const std::string
         return false;
     }
     if (device_.periodFrames() != before)
-        log().info("Audio", "device buffer: " + std::to_string(before) + " -> " +
+        log().debug("Audio", "device buffer: " + std::to_string(before) + " -> " +
                             std::to_string(frames) + " frames (" +
                             std::to_string(static_cast<int>(beforeMs + 0.5)) + " -> " +
                             std::to_string(static_cast<int>(device_.bufferSeconds() * 1000.0 + 0.5)) +
@@ -685,7 +685,7 @@ void AudioCoordinator::applyLead(double seconds, const char* why)
 {
     if (!speaker_ || !(seconds > 0.0)) return;
     if (speaker_->playbackLeadSeconds() != seconds)
-        log().info("Audio", "speaker lead: " +
+        log().debug("Audio", "speaker lead: " +
                             std::to_string(static_cast<int>(speaker_->playbackLeadSeconds() * 1000.0 + 0.5)) +
                             " -> " + std::to_string(static_cast<int>(seconds * 1000.0 + 0.5)) +
                             " ms, " + why);

@@ -175,7 +175,7 @@ void MainWindow::renderHgrPaintWindow()
     const float w = hgrpaint::kHiresWidth  * 3.0f + 40.0f;
     const float h = hgrpaint::kHiresHeight * 3.0f + 180.0f;
     ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin("HGR Paint Editor", &show(pom2::PanelId::HgrPaint)))
+    if (ImGui::Begin("Paint Editor###HGR Paint Editor", &show(pom2::PanelId::HgrPaint)))
         hgrPaintEditor->render(hgrPaintMem_, hgrPaintAux_.empty() ? nullptr
                                                                   : &hgrPaintAux_);
     ImGui::End();
@@ -834,6 +834,35 @@ void MainWindow::ensureAboutImageLoaded()
     aboutImageTex_ = tex;
     aboutImageW_   = w;
     aboutImageH_   = h;
+}
+
+void MainWindow::ensureFrenchTouchLogoLoaded()
+{
+    if (ftLogoTried_) return;
+    ftLogoTried_ = true;
+
+    const std::string path = pom2::findResource("pic/french_touch_logo.png");
+    if (path.empty()) return;
+
+    int w = 0, h = 0, channels = 0;
+    unsigned char* pixels = stbi_load(path.c_str(), &w, &h, &channels, 4);
+    if (!pixels) return;
+
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    // NEAREST: hi-res dots, enlarged by a whole factor (the Thanks window).
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    stbi_image_free(pixels);
+
+    ftLogoTex_ = tex;
+    ftLogoW_   = w;
+    ftLogoH_   = h;
 }
 
 void MainWindow::renderWelcomePanelWindow()

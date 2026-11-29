@@ -388,8 +388,8 @@ void DiskLibrary_ImGui::onFloppyEmuCtx(const std::string& path,
     }
 }
 
-// One row per loaded medium, the way NeoST's media pages list their drives
-// (an eject button, then "A: name"), plus the notch as a second button —
+// One row per loaded medium (an eject button, then the drive and the
+// name), plus the notch as a second button —
 // the two things you do to a disk that is IN a drive without opening a
 // panel: take it out, or flip its write-protect. Nothing is drawn for an
 // empty drive: the library below is where a disk goes in.

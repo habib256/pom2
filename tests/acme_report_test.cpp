@@ -1,0 +1,401 @@
+// POM2 Apple II Emulator
+// Copyright (C) 2026 VERHILLE Arnaud
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+// acme_report — an ACME report listing (`acme -r`) turned into a .p2map
+// (src/AcmeReport.h), then loaded by the debugger's own importer and read
+// back address by address.
+//
+// The first fixture is real ACME output, not a hand-made imitation: ACME
+// 0.97 "Zem" (28 June 2020), `acme -f plain -o out.bin -r report.txt
+// -l labels.txt main.a`, on the source reproduced above it. The second is
+// written to the shape ACME's svn trunk r517 prints (macro bodies under
+// "macro from", "back", "done", no blank rows) — read from its source
+// (input.c, macro.c, flow.c), not run. The third is hand-made in the 0.97
+// layout for the !pseudopc cases the first does not reach.
+
+#include "AcmeReport.h"
+#include "DebuggerSourceMap.h"
+#include "DebuggerSymbols.h"
+
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+
+namespace {
+
+using B = pom2::DebugBank;
+namespace acme = pom2::acme;
+
+// main.a, for reading the expectations below (sub/inc.a is "SUB nop / rts"):
+//    1 ; demo                          17        }
+//    2 !macro wait .n {                18        !byte 1,2,3,4,5,6,7,8,9,10,11,12
+//    3        ldx #.n                  19        !pseudopc $9000 {
+//    4 -      dex                      20 RELOC  lda RELOC
+//    5        bne -                    21        nop
+//    6 }                               22        }
+//    7 OFFSET = $3800                  23        rts
+//    8        *= $0800                 24 BASE
+//    9 START  lda #$00                 25        !pseudopc BASE+OFFSET { ; "{" in a comment
+//   10        sta $C050                26        !text "}"
+//   11                                 27        jmp *
+//   12        !source "sub/inc.a"      28        }
+//   13        jsr SUB                  29        !fill 20, $ea
+//   14        +wait 5                  30        *= $2000
+//   15        !for i, 0, 3 {           31        brk
+//   16        sta $0400+i
+const char* kAcme097 =
+    "\n"
+    "; ******** Source: main.a\n"
+    "     1                          ; demo\n"
+    "     2                          !macro wait .n {\n"
+    "     3                          \tldx #.n\n"
+    "     4                          -\tdex\n"
+    "     5                          \tbne -\n"
+    "     6                          }\n"
+    "     7                          OFFSET = $3800\n"
+    "     8                          \t*= $0800\n"
+    "     9  0800 a900               START\tlda #$00\n"
+    "    10  0802 8d50c0             \tsta $C050\n"
+    "    11                          \n"
+    "\n"
+    "; ******** Source: sub/inc.a\n"
+    "     1  0805 ea                 SUB\tnop\n"
+    "     2  0806 60                 \trts\n"
+    "\n"
+    "; ******** Source: main.a\n"
+    "    13  0807 200508             \tjsr SUB\n"
+    "    14  080a a205cad0fd         \t+wait 5\n"
+    "    15                          \t!for i, 0, 3 {\n"
+    "    16                          \tsta $0400+i\n"
+    "    17  080f 8d00048d01048d02...\t}\n"
+    "    18  081b 0102030405060708...\t!byte 1,2,3,4,5,6,7,8,9,10,11,12\n"
+    "    19                          \t!pseudopc $9000 {\n"
+    "    20  0827 ad0090             RELOC\tlda RELOC\n"
+    "    21  082a ea                 \tnop\n"
+    "    22                          \t}\n"
+    "    23  082b 60                 \trts\n"
+    "    24                          BASE\n"
+    "    25                          \t!pseudopc BASE+OFFSET { ; \"{\" in a comment\n"
+    "    26  082c 7d                 \t!text \"}\"\n"
+    "    27  082d 4c2d40             \tjmp *\n"
+    "    28                          \t}\n"
+    "    29  0830 eaeaeaeaeaeaeaea...\t!fill 20, $ea\n"
+    "    30                          \t*= $2000\n"
+    "    31  2000 00                 \tbrk\n"
+    "\n";
+
+/// The label file ACME wrote beside it (`-l labels.txt`), as the debugger's
+/// Symbols tab would hand it over.
+bool labels(std::string_view name, long long& value)
+{
+    struct { const char* name; long long value; } const k[] = {
+        {"SUB", 0x805}, {"i", 4}, {"RELOC", 0x9000}, {"START", 0x800},
+        {"OFFSET", 0x3800}, {"BASE", 0x82c}};
+    for (const auto& e : k)
+        if (name == e.name) { value = e.value; return true; }
+    return false;
+}
+
+/// A row exactly as ACME prints one: "%6d  %-4s %-19s%s".
+std::string row(int line, const char* address, const char* bytes, const char* text)
+{
+    char out[256];
+    std::snprintf(out, sizeof out, "%6d  %-4s %-19s%s\n", line, address, bytes, text);
+    return out;
+}
+
+struct Loaded {
+    acme::Conversion c;
+    pom2::DebuggerSourceMap map;
+    unsigned line(uint16_t a, B bank = {}) const
+    {
+        const auto* e = map.lookup({a, bank});
+        return e ? e->line : 0u;
+    }
+    std::string file(uint16_t a) const
+    {
+        const auto* e = map.lookup({a, {}});
+        return e ? e->file : std::string();
+    }
+};
+
+bool load(Loaded& out, std::string_view report, std::string_view bank = {},
+          const acme::SymbolLookup& lookup = {})
+{
+    std::string error;
+    if (!acme::toSourceMap(report, out.c, error, bank, lookup)) return false;
+    const bool ok = out.map.load(out.c.text, error);
+    if (!ok) std::fprintf(stderr, "map refused: %s\n%s", error.c_str(), out.c.text.c_str());
+    return ok;
+}
+
+void testRealAcme097()
+{
+    Loaded m;
+    assert(load(m, kAcme097, {}, labels));
+    assert(m.c.unresolved == 0 && m.c.skipped == 0);
+    // Plain lines, and the included file and the return to the parent.
+    assert(m.line(0x0800) == 9 && m.line(0x0801) == 9 && m.file(0x0800) == "main.a");
+    assert(m.line(0x0802) == 10 && m.line(0x0804) == 10);
+    assert(m.line(0x0805) == 1 && m.file(0x0805) == "sub/inc.a");
+    assert(m.line(0x0806) == 2 && m.file(0x0806) == "sub/inc.a");
+    assert(m.line(0x0807) == 13 && m.file(0x0807) == "main.a" && m.line(0x0809) == 13);
+    // A macro call: its five bytes are listed on the call row.
+    assert(m.line(0x080A) == 14 && m.line(0x080E) == 14);
+    // The loop's twelve bytes sit on the row that closes it; the row shows
+    // eight and "...", the rest runs on to the next listed address.
+    assert(m.line(0x080F) == 17 && m.line(0x0817) == 17 && m.line(0x081A) == 17);
+    assert(m.line(0x081B) == 18 && m.line(0x0826) == 18);
+    // !pseudopc $9000: stored at $0827, mapped where it runs.
+    assert(m.line(0x9000) == 20 && m.line(0x9002) == 20 && m.line(0x9003) == 21);
+    assert(m.line(0x0827) == 0 && m.line(0x082A) == 0 && m.line(0x9004) == 0);
+    assert(m.line(0x082B) == 23);
+    // !pseudopc BASE+OFFSET: BASE from the label file, OFFSET from the
+    // report's own assignment; a brace in a string and in a comment
+    // counts for nothing.
+    assert(m.line(0x402C) == 26 && m.line(0x402D) == 27 && m.line(0x402F) == 27);
+    assert(m.line(0x082C) == 0);
+    // "..." then a `*=`: the nine known bytes only, nothing guessed.
+    assert(m.line(0x0830) == 29 && m.line(0x0838) == 29 && m.line(0x0839) == 0);
+    assert(m.line(0x2000) == 31 && m.line(0x2001) == 0 && m.line(0x07FF) == 0);
+    // Lines that emit nothing own no address.
+    for (unsigned a = 0; a < 0x10000; ++a) {
+        const unsigned l = m.line(static_cast<uint16_t>(a));
+        assert(l != 8 && l != 15 && l != 16 && l != 19 && l != 22);
+    }
+    // Unqualified: the fallback for every bank.
+    assert(m.line(0x0800, {B::Aux, 3}) == 9);
+
+    // The text each line had, for a source file that is not on disk. 0.97
+    // loses the `!source` line itself (line 12).
+    const auto& text = m.c.sourceText;
+    assert(text.at("main.a").at(9) == "START\tlda #$00");
+    assert(text.at("main.a").at(8) == "\t*= $0800");
+    assert(text.at("main.a").at(11).empty());
+    assert(text.at("main.a").count(12) == 0);
+    assert(text.at("sub/inc.a").at(1) == "SUB\tnop");
+
+    // Without the label file, BASE is unknown: that block's two rows are
+    // left out rather than placed at $082C, and counted.
+    Loaded bare;
+    assert(load(bare, kAcme097));
+    assert(bare.c.unresolved == 2 && bare.line(0x082C) == 0 && bare.line(0x402C) == 0);
+    assert(bare.line(0x9000) == 20);                 // a literal needs no label
+
+    // A POM2 bank qualifier, when the caller names one.
+    Loaded aux;
+    assert(load(aux, kAcme097, "aux1", labels));
+    assert(aux.line(0x0800, {B::Aux, 1}) == 9 && aux.line(0x0800, {B::Main}) == 0);
+}
+
+// Trunk r517: macro bodies are listed under "macro from", numbered in the
+// file that defines them; "back" returns into a macro body (after a loop in
+// it, a nested macro or a file it included); "Source:" names the file the
+// listing returns to; blank rows are not printed.
+void testTrunkMacroBanners()
+{
+    std::string r = "\n; ******** Source: main.a\n";
+    r += row(1, "", "", "\t*= $0800");
+    r += row(2, "0800", "a900", "\tlda #$00");
+    r += row(3, "", "", "\t+outer");
+    r += "\n; ******** macro from lib/macros.a\n";
+    r += row(2, "0802", "ea", "\tnop");
+    r += row(3, "", "", "\t!for i, 0, 1 {");
+    r += row(4, "", "", "\tiny");
+    r += "\n; ******** back\n";                        // the loop ends: still lib/macros.a
+    r += row(5, "0803", "c8c8", "\t}");
+    r += row(6, "", "", "\t+inner");
+    r += "\n; ******** macro from lib/inner.a\n";
+    r += row(2, "0805", "e8", "\tinx");
+    r += "\n; ******** back\n";                        // the nested macro ends
+    r += row(7, "0806", "ca", "\tdex");
+    r += row(8, "", "", "\t!source \"lib/data.a\"");
+    r += "\n; ******** Source: lib/data.a\n";
+    r += row(1, "0807", "0102", "\t!byte 1, 2");
+    r += "\n; ******** back\n";                        // the include ends, inside the macro
+    r += row(9, "0809", "60", "\trts");
+    r += "\n; ******** Source: main.a\n";
+    r += row(4, "080a", "4c0008", "\tjmp $0800");
+    r += "\n; ******** done\n";
+    Loaded m;
+    assert(load(m, r));
+    assert(m.line(0x0800) == 2 && m.file(0x0801) == "main.a");
+    assert(m.line(0x0802) == 2 && m.file(0x0802) == "lib/macros.a");
+    assert(m.line(0x0803) == 5 && m.line(0x0804) == 5 && m.file(0x0804) == "lib/macros.a");
+    assert(m.line(0x0805) == 2 && m.file(0x0805) == "lib/inner.a");
+    assert(m.line(0x0806) == 7 && m.file(0x0806) == "lib/macros.a");
+    assert(m.line(0x0807) == 1 && m.file(0x0808) == "lib/data.a");
+    assert(m.line(0x0809) == 9 && m.file(0x0809) == "lib/macros.a");
+    assert(m.line(0x080A) == 4 && m.line(0x080C) == 4 && m.file(0x080C) == "main.a");
+    assert(m.c.sourceText.at("lib/macros.a").at(6) == "\t+inner");
+}
+
+// !pseudopc in more shapes: around an included file, nested, on one line,
+// a brace in a character literal.
+void testPseudoPcShapes()
+{
+    std::string r = "\n; ******** Source: reloc.a\n";
+    r += row(1, "", "", "\t*= $1000");
+    r += row(2, "", "", "\t!pseudopc $D000 {");
+    r += "\n; ******** Source: part.a\n";
+    r += row(1, "1000", "a97b", "\tlda #'{'");
+    r += row(2, "", "", "\t!pseudopc $E000 {");
+    r += row(3, "1002", "ea", "\tnop");
+    r += row(4, "", "", "\t}");
+    r += row(5, "1003", "60", "\trts");
+    r += "\n; ******** Source: reloc.a\n";
+    r += row(4, "", "", "\t}");
+    r += row(5, "1004", "ea", "\tnop");
+    r += row(6, "1005", "ea", "\t!pseudopc $C000 { nop }");
+    r += row(7, "1006", "ea", "\tnop");
+    Loaded m;
+    assert(load(m, r));
+    assert(m.line(0xD000) == 1 && m.line(0xD001) == 1 && m.file(0xD000) == "part.a");
+    assert(m.line(0xE000) == 3 && m.line(0xD002) == 0);
+    assert(m.line(0xD003) == 5);                     // back in the outer block
+    assert(m.line(0x1004) == 5 && m.file(0x1004) == "reloc.a");
+    assert(m.line(0xC000) == 6 && m.line(0x1005) == 0);
+    assert(m.line(0x1006) == 7);
+    assert(m.c.unresolved == 0 && m.c.skipped == 0);
+}
+
+void testEdges()
+{
+    // An address past $FFFF (65816 code) is skipped, not wrapped.
+    std::string r = "\n; ******** Source: a.a\n";
+    r += row(1, "10000", "ea", "\tnop");
+    r += row(2, "0800", "ea", "\tnop");
+    Loaded m;
+    assert(load(m, r));
+    assert(m.c.skipped == 1 && m.c.entries == 1 && m.line(0x0000) == 0 && m.line(0x0800) == 2);
+
+    // Two rows on one address (overlays): the first keeps it.
+    r = "\n; ******** Source: a.a\n";
+    r += row(1, "", "", "\t*= $0800");
+    r += row(2, "0800", "ea", "\tnop");
+    r += row(3, "", "", "\t*= $0800");
+    r += row(4, "0800", "60", "\trts");
+    assert(load(m, r));
+    assert(m.line(0x0800) == 2 && m.c.skipped == 1);
+
+    // CR LF line ends, and a no-byte row whose trailing blanks were trimmed.
+    r = "\r\n; ******** Source: a.a\r\n     1\r\n     2  0800 ea                 \tnop\r\n";
+    assert(load(m, r) && m.line(0x0800) == 2);
+
+    // !skip between a "..." row and the next: the run-on stops at nine bytes.
+    r = "\n; ******** Source: a.a\n";
+    r += row(1, "0800", "0102030405060708...", "\t!fill 12, 1");
+    r += row(2, "", "", "\t!skip 4");
+    r += row(3, "0810", "ea", "\tnop");
+    assert(load(m, r));
+    assert(m.line(0x0808) == 1 && m.line(0x0809) == 0 && m.line(0x0810) == 3);
+
+    // Sniffing: the report's banner, not a cc65 .dbg nor a .p2map.
+    assert(acme::looksLikeReport(kAcme097));
+    assert(acme::looksLikeReport("; ******** Source: x.a\n"));
+    assert(!acme::looksLikeReport("version\tmajor=2,minor=0\n"));
+    assert(!acme::looksLikeReport("# map\n$0800-$0801 \"main.a\" 9\n"));
+    assert(!acme::looksLikeReport("; ******** macro from x.a\n"));
+    assert(!acme::looksLikeReport(""));
+}
+
+void testRefusals()
+{
+    acme::Conversion c;
+    std::string error;
+    const std::string head = "\n; ******** Source: a.a\n";
+    for (const std::string& bad : {
+             std::string(),                                          // empty: no rows
+             head + row(1, "", "", "\t*= $0800"),                    // no code
+             row(1, "0800", "ea", "\tnop"),                          // a row before any banner
+             head + "    12  08\n",                                  // cut inside the address
+             head + "    12  0800\n",                                // address, no bytes
+             head + "    12  0800 a9b                text\n",        // half a byte
+             head + "    12  0800 a9...              text\n",        // "..." after one pair
+             head + "    12  0800 zz                 text\n",        // not hex
+             head + "    12  0800 0102030405060708090a\n",            // nine pairs, no "..."
+             head + "    1x  0800 ea                 nop\n",         // line number
+             head + " 1000001  0800 ea                 nop\n",       // line number too large
+             head + "    12 0800 ea                 nop\n",          // one separator blank
+             head + "    12      x                  nop\n",          // junk in the blank fields
+             head + "hello\n",                                       // not a row
+             std::string("\n; ******** Sour\n") + row(1, "0800", "ea", "\tnop"),  // unknown banner
+             head + "\n; ******** back\n" + row(1, "0800", "ea", "\tnop"),         // back outside a macro
+             std::string("\n; ******** Source: \n") + row(1, "0800", "ea", "\tnop"), // no file name
+             head + row(1, "0800", "ea", "\tnop") + "\n; ******** done\n" +
+                 row(2, "0801", "ea", "\tnop")}) {                  // a row after "done"
+        assert(!acme::toSourceMap(bad, c, error));
+        assert(!error.empty());
+    }
+    // A refusal names the line.
+    assert(!acme::toSourceMap(head + "    12  08\n", c, error));
+    assert(error.find("line 3") != std::string::npos);
+    // Too big.
+    assert(!acme::toSourceMap(std::string(acme::kMaxReportBytes + 1, ' '), c, error));
+
+    // Every truncation of the real report either converts or is refused
+    // with a message — never a read past the end.
+    const std::string real = kAcme097;
+    for (std::size_t n = 0; n <= real.size(); ++n) {
+        const bool ok = acme::toSourceMap(std::string_view(real).substr(0, n), c, error);
+        assert(ok || !error.empty());
+        if (ok) {
+            pom2::DebuggerSourceMap map;
+            assert(map.load(c.text, error));
+        }
+    }
+    // A run-on cannot be stretched past its budget by a hostile report:
+    // "..." rows alternating with far-away addresses still convert quickly.
+    std::string hostile = head;
+    for (int i = 0; i < 2000; ++i) {
+        hostile += row(i + 1, "0000", "0102030405060708...", "x");
+        hostile += row(i + 1, "fff0", "ea", "y");
+    }
+    assert(acme::toSourceMap(hostile, c, error));
+}
+
+// ACME's `-l` symbol list, loaded in Symbols before the report: it also
+// holds constants that are no address (a negative one as $fffffffe, one above
+// 16 bits, a float). They are skipped and counted and the labels around them
+// load; one such line used to refuse the whole file.
+void testLabelFileConstants()
+{
+    pom2::DebuggerSymbols symbols;
+    std::string error;
+    assert(symbols.load("main\t= $c00\t; unused\nNEG = $fffffffe\nBIG = $12345\n"
+                        "PI = 3.5\nloop = $c10\n", error));
+    assert(symbols.size() == 2 && symbols.skippedConstants() == 3);
+    pom2::DebugAddress a;
+    assert(symbols.resolveLocation("loop", a) && a.addr == 0x0C10);
+    assert(symbols.resolveLocation("main", a) && a.addr == 0x0C00);
+    // A conflict is still an error, in the assignment form too.
+    assert(!symbols.load("A = $0800\nA = $0801\n", error));
+}
+
+} // namespace
+
+int main()
+{
+    testLabelFileConstants();
+    testRealAcme097();
+    testTrunkMacroBanners();
+    testPseudoPcShapes();
+    testEdges();
+    testRefusals();
+    std::printf("acme_report: OK\n");
+    return 0;
+}

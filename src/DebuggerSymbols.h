@@ -73,6 +73,7 @@ public:
         std::istringstream input{std::string(text)};
         std::string line;
         std::size_t number = 0;
+        std::size_t skipped = 0;
         while (std::getline(input, line)) {
             ++number;
             const auto comment = line.find_first_of(";#");
@@ -92,7 +93,18 @@ public:
                 value = first;
                 name = second;
             }
+            // An assembler's symbol list also holds CONSTANTS that are no
+            // address: ACME's `-l` file writes a negative one as $fffffffe,
+            // one above 16 bits as $12345, a float as 3.5. One such line
+            // used to refuse the whole file, and with it every label of the
+            // program. They are skipped and counted; an AppleWin or VICE
+            // line that does not parse is still an error, as is a conflict.
+            const bool assignment = second == "=" || second == "EQU" || second == "equ";
             DebugAddress addr;
+            if (assignment && !name.empty() && !DebuggerSymbols{}.resolveLocation(value, addr)) {
+                ++skipped;
+                continue;
+            }
             const bool validName = !name.empty() && name.size() <= 255 &&
                 name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.$@:") == std::string::npos;
             if (!validName || !DebuggerSymbols{}.resolveLocation(value, addr) ||
@@ -105,10 +117,14 @@ public:
         }
         names_ = std::move(names);
         labels_ = std::move(labels);
+        skippedConstants_ = skipped;
         return true;
     }
+    /// Assignments of the last load whose value was no 16-bit address.
+    std::size_t skippedConstants() const { return skippedConstants_; }
 
 private:
+    std::size_t skippedConstants_ = 0;
     std::map<std::string, DebugAddress> names_;
     std::map<DebugAddress, std::string> labels_;
 };

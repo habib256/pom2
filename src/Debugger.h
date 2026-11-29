@@ -254,8 +254,10 @@ public:
     }
     /// Watchpoints specifically — what Memory gates its hook on.
     bool watchArmed() const { return watchpointCount() != 0; }
-    /// The memory heatmap's execution half: told of every instruction before
-    /// it runs, while set. Under stateMutex; the caller re-syncs the hook.
+    /// The memory heatmap's execution half: told of every instruction about
+    /// to run (after the stop decision), of its retirement and of an
+    /// interrupt taken in its place, while set. Under stateMutex; the caller
+    /// re-syncs the hook.
     void setHeatSink(MemoryHeatSink* sink) { heat_ = sink; }
 
     /// M6502DebugHook. Called before the instruction at `pc` is executed;

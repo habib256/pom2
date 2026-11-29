@@ -67,7 +67,7 @@ void EmulationController::hardResetLocked()
     // a rewind drops, and for the same reason (Debugger.h; bug hunt #9).
     if (debugger_) { debugger_->clearForTimeJump(); syncDebugHook(); markReplayBarrier(); }
     processor.hardReset();
-    pom2::log().info("Emul", "Hard reset");
+    pom2::log().debug("Emul", "Hard reset");
 }
 
 void EmulationController::softReset()
@@ -140,5 +140,5 @@ void EmulationController::coldBootLocked()
     // Virtual ][ power switch. No-op on the MAME bank. The first cold boot
     // of a process is PopOn; a later one (the toolbar) is PopOff then PopOn.
     if (floppy525) floppy525->powerSwitch();
-    pom2::log().info("Emul", "Cold boot (RAM wiped)");
+    pom2::log().debug("Emul", "Cold boot (RAM wiped)");
 }

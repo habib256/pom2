@@ -60,6 +60,26 @@ void runFrames(pom2::WorkstationCard& card, int frames)
             card.advanceCycles(4096);
 }
 
+/// Which way the firmware's reset routine went. A one-cycle budget runs at
+/// most one card instruction (`cpuDebt_` absorbs the rest), so stepping
+/// that way sees every PC the card passes through.
+struct ResetPath { bool warm = false, cold = false, reached = false; };
+
+ResetPath traceResetPath(pom2::WorkstationCard& card, uint16_t stopPc)
+{
+    ResetPath p;
+    // The reset routine runs the POST (ROM checksum, RAM test, SCC
+    // loopback) before $C181: a few million card cycles, one per call.
+    for (long i = 0; i < 20000000L; ++i) {
+        const uint16_t pc = card.cardPc();
+        if (pc == pom2::WorkstationCard::kWarmStartPc) p.warm = true;
+        if (pc == pom2::WorkstationCard::kColdStartPc) p.cold = true;
+        if (pc == stopPc) { p.reached = true; break; }
+        card.advanceCycles(1);
+    }
+    return p;
+}
+
 } // namespace
 
 int main()
@@ -326,15 +346,64 @@ int main()
     std::printf("  ok: snapshot round-trips, rejects foreign/newer blobs, "
                 "accepts older ones\n");
 
-    // ─── It keeps running after the reset the slot bus can send ──────────
-    card.onReset();
-    assert(card.cardPc() == 0xC000);
-    assert(card.romHighHalf());
-    assert(card.cardRam(0x42D1) == 0x00 && "reset should clear card RAM");
-    runFrames(card, 400);
-    assert(card.postErrors() == 0x00 && "the firmware should re-pass its POST");
-    assert(card.scc().txRate(A) == 230400);
-    std::printf("  ok: reset re-boots the card cleanly\n");
+    // ─── Ctrl-Reset is a WARM start; power off/on is a cold one ──────────
+    // [A] The bus RESET reaches the card's 65SC02 and its ROM-half latch
+    // through a TL7705, and nothing reaches the SRAMs (markadev 820-0204-B
+    // trace, docs/audits/reset-wiring-2026-11-29.md § 1). [C] The firmware
+    // relies on it: $C0F9 tests a warm-start mark at $01FB-$01FD and jumps
+    // through it at $C103, and it saves $084E / $0AE4 around its RAM test.
+    // Until 2026-11-29 onReset zeroed all card RAM, so every reset was a
+    // cold start ($C106) and those two bytes were lost; this case asserted
+    // that wipe.
+    {
+        // Plant two values the firmware means to keep, the way a running
+        // card would hold them. Card RAM starts at byte 5 of the blob.
+        auto plant = [&](uint16_t addr, uint8_t v) {
+            std::vector<uint8_t> b;
+            card.appendSnapshotState(b);
+            b[5 + addr] = v;
+            card.loadSnapshotState(b.data(), b.size());
+            assert(card.cardRam(addr) == v);
+        };
+        const uint8_t keep084E = card.cardRam(0x084E);
+        const uint8_t keep0AE4 = card.cardRam(0x0AE4);
+        plant(0x084E, 0x5A);
+        plant(0x0AE4, 0xC3);
+
+        card.onReset();
+        assert(card.cardPc() == 0xC000);
+        assert(card.romHighHalf());
+        assert(card.cardRam(0x42D1) == 0x48 && "a bus reset must keep card RAM");
+        // $C181 is just past the restore of the two saved bytes.
+        const ResetPath warm = traceResetPath(card, 0xC181);
+        assert(warm.reached && "the warm reset never got past the POST");
+        assert(warm.warm && !warm.cold &&
+               "Ctrl-Reset must take the firmware's warm path (JMP ($01FB))");
+        assert(card.cardRam(0x084E) == 0x5A && card.cardRam(0x0AE4) == 0xC3 &&
+               "the bytes the firmware saves across its RAM test must survive");
+        plant(0x084E, keep084E);            // back to the card's own values
+        plant(0x0AE4, keep0AE4);
+
+        runFrames(card, 400);
+        assert(card.postErrors() == 0x00 && "the firmware should re-pass its POST");
+        assert(card.scc().txRate(A) == 230400);
+        assert(card.signaturePublished());
+        std::printf("  ok: Ctrl-Reset keeps card RAM and takes the warm path\n");
+
+        plant(0x084E, 0x5A);
+        card.onPowerCycle();
+        assert(card.cardPc() == 0xC000);
+        assert(card.romHighHalf());
+        assert(card.cardRam(0x42D1) == 0x00 && "power loss clears card RAM");
+        assert(card.cardRam(0x084E) == 0x00);
+        const ResetPath cold = traceResetPath(card, 0xC181);
+        assert(cold.reached && cold.cold && !cold.warm &&
+               "a power cycle must take the firmware's cold path ($C106)");
+        runFrames(card, 400);
+        assert(card.postErrors() == 0x00 && "the firmware should re-pass its POST");
+        assert(card.scc().txRate(A) == 230400);
+        std::printf("  ok: a power cycle clears card RAM and takes the cold path\n");
+    }
 
     // ─── It services a driver call the way AppleShare makes one ──────────
     // AppleShare's ATINIT calls the card at `$Cn14` in ProDOS-MLI style —

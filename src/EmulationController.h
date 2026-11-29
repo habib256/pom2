@@ -162,7 +162,7 @@ public:
     /// in the Memory viewer, the PC. Re-executing history cannot reproduce
     /// that, and a Step Back from a frame before it would silently undo it:
     /// the way back closes here. Caller holds `stateMutex`.
-    void noteChangedByHand() { markReplayBarrier(); endInputJournalLocked("the machine was changed by hand"); }
+    void noteChangedByHand() { markReplayBarrier(); endInputJournalLocked("the machine was changed by hand", /*machineAlreadyChanged=*/true); }
 
     // ── Host input recording and playback (EmulationController_Input.cpp) ──
     /// A recording keeps every input that reaches the machine from outside —
@@ -184,7 +184,13 @@ public:
     bool beginInputRecordingLocked(std::string& error);
     /// End a recording, or a playback, at this cycle, saying why (shown to
     /// the user). Caller holds `stateMutex`. No-op when nothing runs.
-    void endInputJournalLocked(const char* why);
+    /// `machineAlreadyChanged`: the caller has ALREADY changed the machine
+    /// in a way the recording cannot replay — a time jump (noteTimeJump,
+    /// called after the restore) or a change by hand (noteChangedByHand,
+    /// after the edit). The recording then ends where it last stood on its
+    /// own path, with no closing fingerprint: the machine now is not the
+    /// recorded one, and its cycle may even be earlier than the last entry.
+    void endInputJournalLocked(const char* why, bool machineAlreadyChanged = false);
     /// The recorded entries, the recording having ended (by
     /// endInputJournalLocked or by itself: inputRecordingEndedWaiting()).
     /// Takes `stateMutex`; leaves the controller ready for another.

@@ -140,9 +140,10 @@ void hgrpaint::HgrPaintEditor::releaseGL()
         if (flipTex)          host->destroyTexture(flipTex);
         if (pasteTex)         host->destroyTexture(pasteTex);
         if (monTex)           host->destroyTexture(monTex);
+        if (monBTex)          host->destroyTexture(monBTex);
     }
     texture = importPreviewTex = importSrcTex = onionTex = flipTex = nullptr;
-    pasteTex = monTex = nullptr;
+    pasteTex = monTex = monBTex = nullptr;
 }
 
 void hgrpaint::HgrPaintEditor::renderShadow(uint32_t* out, bool mono)

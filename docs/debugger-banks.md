@@ -195,7 +195,7 @@ When several names share an address/bank, the listing uses the first one.
 
 ## Assemble instruction
 
-Expand **Assemble instruction** and stop the CPU. Enter a hexadecimal
+Open the **Assemble** tab under the listing and stop the CPU. Enter a hexadecimal
 **Address**, or choose **Use cursor / PC**, then enter one instruction.
 The byte preview uses the current NMOS/CMOS instruction table. Mnemonics
 and register suffixes are case-insensitive; `;` starts a comment.
@@ -204,7 +204,7 @@ Operands accept `$` hexadecimal, `%` binary or unprefixed decimal values.
 For example, `LDA $10` selects zero-page addressing, while `LDA $0010`
 forces absolute addressing. Branch operands are target addresses, not
 relative displacements; `BNE $0800` must be within −128…127 bytes of the
-following instruction. Symbols loaded in the Symbols section, arithmetic
+following instruction. Symbols loaded in the **Symbols** tab, arithmetic
 expressions, labels, directives and multiple-instruction source files are
 not accepted here.
 
@@ -217,7 +217,7 @@ mapping in mind when checking the result in the disassembly or memory viewer.
 
 ## Profiling and history
 
-In **Profiler and execution history**, enable **Profile CPU steps**, **Keep last 256
+In the **Profiler** tab, enable **Profile CPU steps**, **Keep last 256
 steps**, or both. The profile table shows the twenty address/bank entries
 with the largest accumulated cycle counts, with visits and symbols. History
 is shown oldest first, with the instruction's original code bank/PC, next PC,
@@ -270,7 +270,8 @@ valid map. File reads happen outside the emulator state lock.
 
 ### cc65 debug files
 
-The Map file field also takes a **cc65 `.dbg`** file — the one ld65 writes
+The Map file field also takes a **cc65 `.dbg`** file (recognised by its
+extension or its first `version` record) — the one ld65 writes
 with `--dbgfile` (`cl65 -g … -Wl --dbgfile,game.dbg`, or `ca65 -g` then
 `ld65 --dbgfile game.dbg`). POM2 converts it to `.p2map` rows and loads those,
 so every rule above still applies; the file itself may be up to 16 MiB.
@@ -286,11 +287,67 @@ one wins. Ranges are written for every bank (cc65's bank numbers come from
 the linker config and name nothing POM2 knows); a span that would run past
 `$FFFF` is skipped.
 
-The Symbols section takes the same `.dbg` and imports its **labels**:
+The **Symbols** tab takes the same `.dbg` and imports its **labels**:
 `start`, scoped labels the ca65 way (`draw::loop`), and cheap locals under
 their owner (`start@loop`). Equates are left out — `COUNT = 5` would label
 zero page — and a second label with a name already taken by another address
 is skipped and counted, rather than refusing the whole import.
+
+### ACME report listings
+
+The Map file field also takes the **report listing** of the ACME
+cross-assembler. Assemble with `-r` for the report and `-l` for the labels,
+from the directory that holds your sources:
+
+```sh
+acme -f plain -o main.bin -r main.rep -l main.lbl main.a
+```
+
+Load `main.lbl` in **Symbols** first (ACME's `NAME = $0800` lines; a
+`!sl "file"` in the source writes the same file; a constant that is no
+16-bit address — ACME writes a negative one as `$fffffffe`, a float as
+`3.5` — is skipped, the labels around it load), then `main.rep` in
+**Source**. The report is recognised by its content — its first line is the
+`; ******** Source: main.a` banner — whatever its extension, and may be up to
+16 MiB; POM2 converts it to `.p2map` rows, so every rule above applies.
+Source paths are the ones ACME names in its banners, relative to the
+directory ACME ran in, and are resolved against the report's directory:
+write the report next to the sources. When a source file is not found
+there, the pane shows the text the report itself carries, with a note.
+
+What the report gives, and what POM2 does with it:
+
+- **One row per line read from a file**, with the address of its first byte
+  and at most eight bytes: a line that emits more shows eight and `...`.
+  POM2 gives that line its nine known bytes and the bytes up to the next
+  listed address, unless a `*=` or a `!skip` sits in between (then only the
+  nine).
+- **Macros and loops are not expanded** (ACME 0.96 and 0.97 as released): a
+  macro call's bytes belong to the call line, a `!for` or `!do` loop's to
+  the `}` that closes it. ACME's development trunk lists macro bodies, under
+  a `; ******** macro from FILE` banner and numbered in the file that
+  defines the macro; POM2 follows those banners too.
+- **`!source` / `!src`**: the included file's rows follow its own banner,
+  and the parent's banner comes back after it.
+- **`!pseudopc ADDRESS { … }`**: the report lists the address the bytes are
+  stored at, not the one they run at. POM2 follows the block's braces and
+  moves its rows to ADDRESS. ADDRESS may be a number, a label of the file
+  loaded in Symbols (which is why the labels go first) or a `NAME = value`
+  the report showed earlier, combined with `+ - * / & | << >> < >` and
+  parentheses. A block whose address cannot be worked out is left out of
+  the map, and the status line counts its lines, rather than placing them
+  where they are stored. Not followed: a `!pseudopc` inside a macro body,
+  a `!skip` before a block's first byte, the old block-less form, the
+  `--fullstop` (`.pseudopc`) spelling.
+- Two lines on one address (overlays assembled to run at the same place):
+  the first keeps it. Addresses above `$FFFF` are skipped. Ranges are
+  written for every bank, as for cc65.
+
+The report's labels (`START lda #0`) are not imported from it: the label
+file is the complete list. Format read from ACME's own report writer
+(`input.c`, `output.c`: the github.com/meonwax/acme mirror at `99fae48b`,
+0.96.4, and SourceForge svn trunk r517) and pinned in the `acme_report` test
+against real ACME 0.97 output.
 
 Variable inspection, stack locals and expression evaluation are not
 implemented. Format read from cc65's own writer (ld65 `dbgfile.c`,

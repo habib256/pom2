@@ -1238,9 +1238,9 @@ void testIpv6()
     CHECK(routeDestination6(peer, 80, true, {false,true}, host) == Route::Refused);
 }
 
-// ── 13. The NeoST audit of 2026-11-11 ────────────────────────────────────
+// ── 13. The audit of 2026-11-11 ──────────────────────────────────────────
 //
-// Six findings against this code imported into NeoST at b07f3a0a. Each case
+// Six findings against this code as it stood at b07f3a0a. Each case
 // below failed before its fix.
 
 /// An IPv6 guest on fd00:2::/64, talking through `rig`.
@@ -1279,7 +1279,7 @@ struct Guest6 {
 
 void testAudit20261111()
 {
-    std::printf("[13] NeoST audit 2026-11-11: alias and DNS tables, DNS budget, TCP idle, NIC reset\n");
+    std::printf("[13] audit 2026-11-11: alias and DNS tables, DNS budget, TCP idle, NIC reset\n");
     const auto peerNumber = [](unsigned n) {
         Ipv6 a{0x20,1,0x0d,0xb8}; a[14] = static_cast<uint8_t>(n >> 8); a[15] = static_cast<uint8_t>(n); return a;
     };

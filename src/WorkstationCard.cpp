@@ -97,7 +97,9 @@ void WorkstationCard::startCardCpu()
     cardCpu_ = std::make_unique<M6502>(cardMem_.get());
     // The card is a 65C02 board: its firmware is full of STZ / BRA / TSB.
     cardCpu_->setCpuMode(M6502::CpuMode::CMOS);
-    onReset();
+    // Plugging a card is powering it: its RAM starts from the power-on
+    // stand-in, not from whatever a previous loadRom left there.
+    onPowerCycle();
 }
 
 void WorkstationCard::onPlug()
@@ -107,13 +109,49 @@ void WorkstationCard::onPlug()
                    "no firmware loaded — the card is inert (see RomCatalog)");
 }
 
+// THE BUS RESET, and only what it reaches (audit
+// docs/audits/reset-wiring-2026-11-29.md § 1).
+//
+// [A] markadev AppleII-RevEng, Apple-II-Workstation-Card/Schematic.pdf
+//     @ c36f316b (a trace of a real 820-0204-B), sheet 1 "Reset": edge pin
+//     31 → U19 TL7705ACP RESIN; U19's output ~{LRESET} drives U10 65SC02
+//     pin 40, U15 74HCT175 /MR (the soft-switch latch) and ASIC U11 pin 34.
+//     Nothing else on the board has a reset input — in particular NOT the
+//     SRAMs (HY6264 + 62256). So the card's RAM SURVIVES a Ctrl-Reset.
+// [C] And the firmware counts on that. 341-0358-A $C0F9: `LDA $01FC /
+//     EOR #$A5 / EOR $01FD / BNE $C106 / JMP ($01FB)` — the Apple II
+//     power-up-byte idiom: a valid mark takes the warm path through the
+//     vector at $01FB, a bad one the cold path at $C106, which writes the
+//     vector ($C118) and the mark. It also saves $084E and $0AE4 on the
+//     stack around its RAM test ($C13C-$C143, restored $C176-$C17B): two
+//     bytes meant to outlive a reset of the card. Until 2026-11-29 this
+//     function zeroed all 28 KiB, so every reset was a cold start and those
+//     bytes were lost; the wipe now belongs to onPowerCycle alone.
+// [B] TI TL77xxA data sheet SLVS028K § 8.3.2: the supervisor holds its
+//     output td = 1.3e4 × CT after RESIN rises, CT = C19 0.1 µF → 1.3 ms.
+//     NOT modelled: the card CPU restarts with the host. Add the delay only
+//     if a host routine is ever seen racing the card's $0200 page copy.
+// [F] Whether ASIC U11 pin 34 can itself DRIVE ~{LRESET} (U19's output is
+//     open-collector with a pull-up), i.e. whether the host has a way to
+//     reset the card CPU. Settled by: a scope on U19 pin 5 while the host
+//     writes each $C0n0-$C0nF on a real card.
 void WorkstationCard::onReset()
 {
     if (!cardCpu_) return;
 
-    std::fill(ram_.begin(), ram_.end(), uint8_t{0});
+    // [F] What ASIC U11 clears at ~{LRESET} — the $7000-$7B00 latches, the
+    //     interval timer, the entropy counter — is not visible on the trace.
+    //     Cleared as a stand-in; the firmware rewrites $7000, $7800, $7900,
+    //     $7A00 and $7B00 in its POST on both paths anyway. Settled by:
+    //     reading each latch through the firmware right after a Ctrl-Reset
+    //     on a real card.
     latch_.fill(0);
-    romBase_    = 0x8000;        // the half whose vectors the card boots from
+    // [A] markadev trace @ c36f316b: ~{LRESET} → U15 74HCT175 /MR. Q1 = 0
+    //     forces MA15 high (Q1 → 2N3906 pull-up), the upper half of the
+    //     27512 — the half whose vector table the card boots from.
+    //     ([C] $7C00 = U15 is an inference: the firmware writes it and only
+    //     bit 1 moves the ROM half, which is Q1.)
+    romBase_    = 0x8000;
     timerAcc_   = 0;
     cpuDebt_    = 0;
     timerFlag_  = false;
@@ -123,17 +161,51 @@ void WorkstationCard::onReset()
     entropy_    = 0;
     cardAcc_    = 0;
     strobes_.clear();
+    // [F] The Z85C30 has no RESET pin; its /RD and /WR come from the ASIC,
+    //     and the trace cannot tell whether the ASIC pulls both low at once
+    //     during ~{LRESET} (the Z8530's hardware-reset condition). Reset as
+    //     a stand-in: harmless, because [C] the firmware issues WR9 = $C0
+    //     (Force Hardware Reset) itself on both paths ($C144 JSR $F0A7,
+    //     table at $F0D5), so the chip is in the same state after $F0A7
+    //     either way. Settled by: a two-channel scope on the Z85C30's /RD
+    //     and /WR during a Ctrl-Reset.
     scc_.reset();
-    // The SCC's callback fires only on a CHANGE of its own output, and
-    // hardReset keeps the CPU's source mask (devices release their own
-    // line): a timer flag up at reset would leave /IRQ held with no source.
+    // The SCC's callback fires only on a CHANGE of its own output, and the
+    // CPU's reset keeps its source mask (devices release their own line): a
+    // timer flag up at reset would leave /IRQ held with no source.
     updateIrqLine();
 
-    cardCpu_->hardReset();
-    // hardReset takes the vector through the bus, which is already live, so
-    // the PC is the dump's own RESET vector ($C000).
+    // [A] markadev trace @ c36f316b: ~{LRESET} → U10 G65SC02 pin 40.
+    //     So this is a CPU RESET, the sequence M6502::softReset models
+    //     (vector, I set, D cleared on a 65C02, SP walked down by three with
+    //     no stack write — its sources are there), not a register wipe:
+    //     A/X/Y survive and SP only moves down from where the firmware left
+    //     it (at or below $FA), so the pushes before $C0F9 land below the
+    //     warm-start mark at $01FB-$01FD. The register stand-in for power-on
+    //     is onPowerCycle's, applied before it calls here. The vector is taken
+    //     through the bus, which is already live, so the PC is the dump's
+    //     own RESET vector ($C000).
+    cardCpu_->softReset();
     cardCpu_->start();
     started_ = true;
+}
+
+// Power off and on: what the RESET line does not reach but power loss does.
+void WorkstationCard::onPowerCycle()
+{
+    if (!cardCpu_) return;
+    // [F] SRAM power-up content is undefined. Zeros are a deterministic
+    //     stand-in, and they fail the firmware's warm-start mark
+    //     (0 ^ $A5 ^ 0 ≠ 0), so a power-on takes the cold path at $C106 —
+    //     as it would on any power-up pattern that does not happen to hold
+    //     a valid mark (MAME's 00 FF fill fails it too). Not worth settling:
+    //     the firmware never depends on the content.
+    std::fill(ram_.begin(), ram_.end(), uint8_t{0});
+    // [F] POM2's power-on register state (A = X = Y = 0, SP = $FF); a real
+    //     65C02 powers up with them undefined. onReset then applies the
+    //     RESET sequence on top, as the TL7705's power-on reset does.
+    cardCpu_->hardReset();
+    onReset();
 }
 
 // ─────────────────────────────────────────────────────────────────────────

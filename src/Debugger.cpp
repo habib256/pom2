@@ -606,10 +606,14 @@ void Debugger::beginStep(uint16_t pc, bool explicitStep)
         hit_ = kept;
     }
     // Both entries reach here — the run loop's onInstruction and F7's
-    // explicit step — so a tracer sees every instruction going IN, and the
-    // memory heatmap marks its bytes executed.
+    // explicit step — so a tracer sees every instruction going IN.
     if (trace_) trace_->before(pc, curBank_);
-    if (heat_) heat_->noteHeatExec(pc, curBank_);
+    // The memory heatmap is offered the instruction only once it is going
+    // to run: an explicit step always runs it (or takes an interrupt, which
+    // the heatmap is told of); the run loop offers it in onInstruction,
+    // AFTER the stop decision — offered before, an instruction stopped at a
+    // PC breakpoint was counted executed again on the resume.
+    if (heat_ && explicitStep) heat_->noteHeatExec(pc, curBank_);
 }
 
 bool Debugger::onInstruction(uint16_t pc)
@@ -696,7 +700,10 @@ bool Debugger::onInstruction(uint16_t pc)
     // stepSkipFirst_ fix above). The handler's own instructions sit at other
     // addresses and leave it armed.
     for (const Amnesty& a : amnesties_)
-        if (a.pc == pc && a.bank == curBank_) return false;
+        if (a.pc == pc && a.bank == curBank_) {
+            if (heat_) heat_->noteHeatExec(pc, curBank_);   // it runs: see beginStep
+            return false;
+        }
 
     if (transientHit) {
         // Transients are one-shot by construction — step-over must not leave
@@ -711,7 +718,9 @@ bool Debugger::onInstruction(uint16_t pc)
         hit_.videoCycle = memory_ ? memory_->videoNow() : 0;
         return true;
     }
-    return breakpointStops(pc);
+    if (breakpointStops(pc)) return true;
+    if (heat_) heat_->noteHeatExec(pc, curBank_);   // it runs: see beginStep
+    return false;
 }
 
 bool Debugger::probeInstruction(uint16_t pc)

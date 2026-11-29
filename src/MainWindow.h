@@ -145,6 +145,8 @@ namespace pom2 { class ScreenInspector_ImGui; }
 class Pom2HgrPaintHost;
 class Pom2SfxHost;
 namespace sfxbeep { class SfxEditor; }
+class Pom2AyKeysHost;
+namespace aykeys { class AyKeysEditor; }
 namespace hgrpaint { class HgrPaintEditor; }
 namespace hgrsprite { class HgrSpriteEditor; }
 
@@ -478,6 +480,13 @@ private:
     void renderSfxEditorWindow();
     // Sprite editor (src/hgrsprite/) — reuses the same host seam.
     std::unique_ptr<hgrsprite::HgrSpriteEditor>   hgrSpriteEditor;
+    /// Tools > AY Keyboard: an AY-3-8910 piano and PT3 / VGM / YM player on
+    /// private chips (src/aykeys/) and POM2's host for it (Pom2AyKeysHost.h).
+    /// MainWindow_AyKeys.cpp draws it and routes dropped tunes to it.
+    std::unique_ptr<Pom2AyKeysHost>               ayKeysHost_;
+    std::unique_ptr<aykeys::AyKeysEditor>         ayKeysEditor_;
+    void renderAyKeysWindow();
+    bool routeAyTuneDrop(int count, const char** paths);
     // All plugged Disk II cards, sorted by slot ascending. `diskCard`
     // (below) is the primary alias = `diskCards.empty() ? nullptr :
     // diskCards.front()`. Most legacy code paths use `diskCard` directly
@@ -690,7 +699,8 @@ private:
     enum class DockLayout {
         Reset,        ///< Screen + Disk Library + an inspector tab group.
         Emulation,    ///< Screen wide, storage panels right. No debug tools.
-        Debug,        ///< Screen Inspector left, Debugger right.
+        Debug,        ///< "Basic Dev": screen left, Debugger right, Watch under it.
+        FrenchTouch,  ///< Four panes: screen, Debugger, page monitor, heatmap.
     };
     ImGuiID    dockspaceId_        = 0;
     DockLayout pendingDockLayout_  = DockLayout::Reset;
@@ -792,6 +802,7 @@ private:
     bool slotConfigHiddenByProfile_ = false;
     int  slotConfigQuietFrames_ = 0;   ///< frames its window appears without taking the focus
     int  debugTabsFrames_ = 0;   ///< frames left to front the Debug layout's tabs
+    bool debugTabsInspector_ = true; ///< also hand the focus to the Screen Inspector (Debug preset)
 
     // ── Interface appearance (View ▸ Interface) ──────────────────────────
     // Accent hue + user zoom, both persisted (`ui_accent` / `ui_scale`).
@@ -1099,6 +1110,12 @@ private:
     int      aboutImageW_   = 0;
     int      aboutImageH_   = 0;
     bool     aboutImageTried_ = false;
+    // French Touch's logo, in the Thank you window (pic/french_touch_logo.png,
+    // theirs, from DIX, GPL v3). Same lazy loading; freed in ~MainWindow.
+    unsigned ftLogoTex_   = 0;
+    int      ftLogoW_     = 0;
+    int      ftLogoH_     = 0;
+    bool     ftLogoTried_ = false;
 
     // Clickable keyboard with the machine's photo and measured hotspot table.
     // Lazy-loaded per skin, like the About photo, and
@@ -1767,6 +1784,7 @@ private:
     pom2::CardShortcutMachine cardShortcutMachine() const;
     /// Slot Configuration's staged-change count, 0 while its draft is unseeded.
     int  stagedSlotChangeCount() const;
+    void renderGraphicsCardMenu();
     void renderZ80CardMenu();
     /// The "which slot / discard staged edits?" confirmation. Called every
     /// frame after the palette, outside any menu (a popup opened inside a
@@ -1838,6 +1856,7 @@ private:
     /// first About-dialog open. Silent no-op if the asset can't be
     /// resolved via ResourcePaths (kiosk builds, missing pic/ folder).
     void ensureAboutImageLoaded();
+    void ensureFrenchTouchLogoLoaded();
     /// Slot Configuration panel: per-slot card assignment (built-ins greyed).
     /// STAGED — edits land on Apply, which restarts the machine.
     /// Implemented in MainWindow_Slots.cpp.

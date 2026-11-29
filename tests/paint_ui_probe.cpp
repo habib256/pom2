@@ -25,14 +25,23 @@
 // 1.5 — Pom2Theme's zoom, fonts AND geometry) it draws the editor in every
 // state that changes the layout: the Pencil, Select (with a clip), Text and
 // Palette-shift tools, DHGR with flipbook + ghost + onion skin, GR with its
-// 16-colour bar, the page monitor on TEXT, a long status line, and the two
-// modals (file browser, import preview).
+// 16-colour bar, the page monitor on TEXT, the split monitor (HGR page 1 next
+// to TEXT page 1, with and without the mouse over A: g3_monitor_split,
+// g4_monitor_split_hover), a long status line, and the two modals (file
+// browser, import preview).
 //
 // After each frame it walks the editor's ImGui windows and reports any whose
 // content is wider or taller than what it shows: "CUT" when there is no
 // scroll bar to reach the rest (the content is clipped), "scroll" when there
 // is one. The canvas itself may scroll (that is its zoom). The run fails if
 // anything is CUT, or if a window outside the canvas needs a horizontal bar.
+//
+// Then the HGR SPRITE EDITOR (src/hgrsprite, same host), with a few pixels
+// drawn, at 380 / 465 (a docked column) / 700 / 1000 / 1340 x 750 and the same
+// two scales: the default 2 x 16 sprite, x2 at an odd Byte X with a long
+// status, the DHGR target (its swatches), an 8 x 24 sprite and a 1 x 96 one —
+// PNGs `sprite_<W>x<H>_s10|s15_<step>.png`, the same CUT / HSCRL checks (its
+// canvas pane is checked too: Fit must make the canvases fit it).
 //
 // Not a ctest test: it needs a GL context, and its PNGs are for eyes.
 // `cmake --build build --target paint_ui_probe`, then look in
@@ -47,6 +56,7 @@
 #include "ProbeOutDir.h"
 #include "UiFonts.h"
 #include "hgrpaint/HgrPaintEditor.h"
+#include "hgrsprite/HgrSpriteEditor.h"
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -92,6 +102,19 @@ struct HgrPaintEditorTestAccess {
     {
         e.monitor = on; e.monMode = mode; e.monFollow = follow;
     }
+    // The split monitor: A and B each on a page picked by hand.
+    static void split(E& e, int aMode, bool aP2, int bMode, bool bP2)
+    {
+        e.monitor = true; e.monSplit = true; e.monSplitSeeded = true;
+        e.monFollow = 0;  e.monMode = aMode;  e.monPage2 = aP2;
+        e.monBFollow = 0; e.monBMode = bMode; e.monBPage2 = bP2;
+    }
+    // The centre of a split view's picture, last frame (screen coordinates).
+    static ImVec2 splitViewCentre(const E& e, int view)
+    {
+        return ImVec2(e.monViewAt[view].x + e.monViewSize.x * 0.5f,
+                      e.monViewAt[view].y + e.monViewSize.y * 0.5f);
+    }
     static void zoom(E& e, int idx) { e.zoomIdx = idx; }
     static void fit(E& e) { e.wantFit = true; }
     static void status(E& e, const std::string& s) { e.status = s; }
@@ -108,11 +131,41 @@ struct HgrPaintEditorTestAccess {
         e.flipShow = e.ghostOther = e.onionShow = false;
         e.onionTex = nullptr;   // the probe owns that texture
         e.clip = {}; e.hasSel = false; e.textPlaced = false; e.status.clear();
-        e.monitor = false;
+        e.monitor = false; e.monSplit = false;
     }
 };
 
 } // namespace hgrpaint
+
+namespace hgrsprite {
+
+// The sprite editor's state, set directly (its friend, as above).
+struct HgrSpriteEditorTestAccess {
+    using E = HgrSpriteEditor;
+    static void reset(E& e, int wBytes, int hRows)
+    {
+        e.wBytes_ = wBytes; e.hRows_ = hRows;
+        e.mag2_ = false; e.dhgrTarget_ = false; e.zoomFit_ = true;
+        e.destByteCol_ = 8; e.destRow_ = 80; e.status.clear();
+        std::fill(e.scratch.begin(), e.scratch.end(), 0);
+        // A little ship in the top-left 14 x 16 pixels, so no canvas is empty.
+        static const char* kShip[16] = {
+            "......##......", ".....####.....", ".....#..#.....", "....######....",
+            "....##..##....", "...########...", "..##########..", ".####.##.####.",
+            "##############", "##.########.##", "#...######...#", "....##..##....",
+            "...###..###...", "..##......##..", ".##........##.", "##..........##",
+        };
+        for (int y = 0; y < 16 && y < hRows; ++y)
+            for (int x = 0; x < 14 && x < wBytes * 7; ++x)
+                if (kShip[y][x] == '#')
+                    hgrpaint::plotPage(e.scratch.data(), x, y, hgrpaint::HgrColor::White);
+    }
+    static void mag2(E& e, int byteCol) { e.mag2_ = true; e.destByteCol_ = byteCol; }
+    static void dhgr(E& e) { e.dhgrTarget_ = true; }
+    static void status(E& e, const std::string& s) { e.status = s; }
+};
+
+} // namespace hgrsprite
 
 namespace {
 
@@ -121,10 +174,17 @@ enum ToolIdx { Pencil = 0, Eraser, Line, Rect, Ellipse, Fill, Eyedrop, Select, P
 
 constexpr int kMaxW = 1500, kMaxH = 900;
 
+// The app's window title: "Paint Editor" shown, the old "HGR Paint Editor" kept
+// as the ImGui id (the part after ###), so saved layouts still find it.
+constexpr const char* kWindowTitle = "Paint Editor###HGR Paint Editor";
+// The sprite editor's window, as the app titles it.
+constexpr const char* kSpriteTitle = "HGR Sprite Editor";
+
 struct Overflow { std::string window; float overX, overY; bool sbX, sbY; };
 
-// Every window of the editor whose content does not fit what it shows.
-std::vector<Overflow> overflows()
+// Every window of the editor titled `title` whose content does not fit what
+// it shows.
+std::vector<Overflow> overflows(const char* title)
 {
     std::vector<Overflow> out;
     ImGuiContext& g = *GImGui;
@@ -132,14 +192,19 @@ std::vector<Overflow> overflows()
         if (!w->Active || w->Hidden) continue;
         const std::string name = w->Name;
         const bool popup = name.rfind("##Popup_", 0) == 0;
-        const bool ours = popup || name.rfind("HGR Paint Editor", 0) == 0 ||
+        const bool ours = popup || name.rfind(title, 0) == 0 ||
                           name.rfind("Import preview##hgr", 0) == 0 ||
                           name.rfind("HGR File##browser", 0) == 0;
         if (!ours) continue;
         // A window (a menu, a dialog) that hangs off the screen is cut too.
+        // Not a CHILD: one that reaches past the screen sits in a parent that
+        // scrolls, and that parent is reported below with its scroll bar (the
+        // sprite editor's canvas pane at 380 px and UI scale 1.5 was flagged
+        // CUT for being scrolled).
         const ImVec2 d = ImGui::GetIO().DisplaySize;
-        if (w->Pos.x < -0.5f || w->Pos.y < -0.5f ||
-            w->Pos.x + w->Size.x > d.x + 0.5f || w->Pos.y + w->Size.y > d.y + 0.5f)
+        if (!(w->Flags & ImGuiWindowFlags_ChildWindow) &&
+            (w->Pos.x < -0.5f || w->Pos.y < -0.5f ||
+             w->Pos.x + w->Size.x > d.x + 0.5f || w->Pos.y + w->Size.y > d.y + 0.5f))
             out.push_back({name + " (off screen)", std::max(0.0f, w->Pos.x + w->Size.x - d.x),
                            std::max(0.0f, w->Pos.y + w->Size.y - d.y), false, false});
         // The canvas child scrolls by design (zoom).
@@ -256,12 +321,18 @@ int main(int argc, char** argv)
         auxSnap.assign(mem.videoAuxData(), mem.videoAuxData() + 0x10000);
     };
 
+    hgrsprite::HgrSpriteEditor sed(&host);
+    bool sprite = false;   // frames draw the sprite editor instead of the paint one
+
     bool closeAll = false, openView = false;
+    // Where the mouse is for the next frames: nowhere, or (the split's
+    // hover shots) over a point of the window.
+    ImVec2 mouseAt(-1.0f, -1.0f);
     auto frame = [&](int W, int H, const char* shot, const std::string& tag) {
         snapshot();
         io.DisplaySize = ImVec2(static_cast<float>(W), static_cast<float>(H));
         io.DeltaTime = 1.0f / 60.0f;
-        io.AddMousePosEvent(-1, -1);
+        io.AddMousePosEvent(mouseAt.x, mouseAt.y);
         ImGui_ImplOpenGL3_NewFrame();
         ImGui::NewFrame();
         pom2::pinchZoomNewFrame();
@@ -269,7 +340,9 @@ int main(int argc, char** argv)
         ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(static_cast<float>(W), static_cast<float>(H)), ImGuiCond_Always);
         bool open = true;
-        if (ImGui::Begin("HGR Paint Editor", &open)) {
+        if (sprite) {
+            if (ImGui::Begin(kSpriteTitle, &open)) sed.render(memSnap, &auxSnap);
+        } else if (ImGui::Begin(kWindowTitle, &open)) {
             // The toolbar's View menu, opened as its button does (same ID scope).
             if (openView) { openView = false; ImGui::OpenPopup("##paintview"); }
             ed.render(memSnap, &auxSnap);
@@ -283,7 +356,7 @@ int main(int argc, char** argv)
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         ++frames;
         if (!shot) return;
-        for (const Overflow& o : overflows()) {
+        for (const Overflow& o : overflows(sprite ? kSpriteTitle : kWindowTitle)) {
             const bool cut = (o.overX > 1.5f && !o.sbX) || (o.overY > 1.5f && !o.sbY);
             const bool hscroll = o.overX > 1.5f && o.sbX;
             char line[512];
@@ -301,6 +374,18 @@ int main(int argc, char** argv)
                         &flipped[static_cast<size_t>(y) * W * 4]);
         const std::string path = out + "/" + shot + ".png";
         stbi_write_png(path.c_str(), W, H, 4, flipped.data(), W * 4);
+    };
+    // The machine's display for the split's rails: HGR page 1 + MIXED, or
+    // back to the text screen the other shots were taken on.
+    auto setScreen = [&](bool hgrMixed) {
+        auto st = ctrl.lockState();
+        Memory& mem = st.memory();
+        mem.setUnattributedAccess(true);
+        mem.memWrite(hgrMixed ? 0xC050 : 0xC051, 0);   // GRAPHICS / TEXT
+        mem.memWrite(hgrMixed ? 0xC053 : 0xC052, 0);   // MIXED on / off
+        mem.memWrite(0xC054, 0);                        // page 1
+        mem.memWrite(hgrMixed ? 0xC057 : 0xC056, 0);   // HIRES / LORES
+        mem.setUnattributedAccess(false);
     };
     // A state takes a few frames to settle (fit, popups opening, auto-resize).
     auto settle = [&](int W, int H, const std::string& name) {
@@ -370,6 +455,21 @@ int main(int argc, char** argv)
             TA::monitor(ed, true, 0, 1);
             settle(W, H, name("g2_monitor_follow"));
 
+            // The split: A = HGR page 1 (the two-colour disc), B = TEXT
+            // page 1 (the probe's line of text). The screen is put on HGR
+            // page 1 with MIXED on, so the rails differ too: A's lit on
+            // lines 0-159, B's on 160-191 (the four text rows).
+            setScreen(true);
+            TA::reset(ed);
+            TA::split(ed, 0, false, 4, false);
+            settle(W, H, name("g3_monitor_split"));
+            // The shared crosshair: the mouse over the middle of A marks the
+            // same point in B, and both status lines give their cell.
+            mouseAt = TA::splitViewCentre(ed, 0);
+            settle(W, H, name("g4_monitor_split_hover"));
+            mouseAt = ImVec2(-1.0f, -1.0f);
+            setScreen(false);
+
             TA::reset(ed);
             TA::page(ed, 0, false);
             TA::browser(ed, files, true);
@@ -385,8 +485,43 @@ int main(int argc, char** argv)
         }
     }
 
+    // The sprite editor, from a docked column up. Its canvas pane is not
+    // exempt: with Fit, the canvases must fit it (no scroll bar of its own).
+    sprite = true;
+    using SA = hgrsprite::HgrSpriteEditorTestAccess;
+    const int spriteWidths[] = { 380, 465, 700, 1000, 1340 };
+    constexpr int kSpriteH = 750;
+    for (float sc : scales) {
+        pom2::applyTheme(pom2::UiAccent::Amber, sc, 1.0f);
+        for (const int W : spriteWidths) {
+            char pre[64];
+            std::snprintf(pre, sizeof pre, "sprite_%dx%d_s%02d_", W, kSpriteH,
+                          static_cast<int>(sc * 10 + 0.5f));
+            auto name = [&](const char* what) { return std::string(pre) + what; };
+
+            SA::reset(sed, 2, 16);
+            settle(W, kSpriteH, name("a_default"));
+
+            SA::mag2(sed, 9);   // odd Byte X: the "hue flipped" note
+            SA::status(sed, "Saved sprite /Users/someone/Documents/Apple II/sprites/A_RATHER_LONG_NAME.hgrspr");
+            settle(W, kSpriteH, name("b_x2_odd_status"));
+
+            SA::reset(sed, 2, 16);
+            SA::dhgr(sed);
+            settle(W, kSpriteH, name("c_dhgr_target"));
+
+            SA::reset(sed, 8, 24);
+            settle(W, kSpriteH, name("d_wide_8x24"));
+
+            SA::reset(sed, 1, 96);
+            settle(W, kSpriteH, name("e_tall_1x96"));
+        }
+    }
+    sprite = false;
+
     host.destroyTexture(onionTex);
     ed.releaseGL();
+    sed.releaseGL();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui::DestroyContext();
     glfwDestroyWindow(win);

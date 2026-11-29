@@ -23,8 +23,10 @@
 #include "CpuClock.h"
 #include "EmulationController.h"
 #include "IconsFontAwesome6.h"
+#include "M6502.h"
 #include "Memory.h"
 #include "PinchZoom_ImGui.h"
+#include "SlotPeripheral.h"
 
 #include "imgui.h"
 #include "Pom2GL.h"
@@ -82,14 +84,25 @@ MemoryHeatmap_ImGui::~MemoryHeatmap_ImGui()
         release(c.glow);
         release(c.mini);
     }
+    for (GlTex& t : gridMini_) release(t);
 }
 
 void MemoryHeatmap_ImGui::detach(EmulationController& ctrl)
 {
     if (!heat_) return;
-    ctrl.setHeatSink(nullptr);
+    if (attached_) ctrl.setHeatSink(nullptr);
+    attached_ = false;
     heat_.reset();
     frozen_.reset();
+}
+
+void MemoryHeatmap_ImGui::suspend(EmulationController& ctrl)
+{
+    if (!attached_) return;
+    // Every access was diverted to the slow path (~3.5x the CPU's cost) for
+    // a window that draws nothing.
+    ctrl.setHeatSink(nullptr);           // takes the lock itself
+    attached_ = false;
 }
 
 bool MemoryHeatmap_ImGui::takeRequest(Request& out)
@@ -142,11 +155,20 @@ void MemoryHeatmap_ImGui::refresh(EmulationController& ctrl)
         opt_.style.frameCycles = machine_.frameCycles;
         for (int b = 0; b < HeatData::kMaxAuxBanks; ++b)
             machine_.auxTouched[static_cast<std::size_t>(b)] = heat_->hasPlane(HeatData::auxPlane(b));
+        for (int slot = 1; slot <= 7; ++slot) {
+            const SlotPeripheral* card = mem.slotBus().peripheral(slot);
+            machine_.slotCard[static_cast<std::size_t>(slot)] = card ? std::string(card->name()) : std::string();
+        }
         if (!frozen) {
             machine_.now = heat_->now();
             machine_.irq = heat_->interruptLoad().frames();
             machine_.irqSummary = heat_->interruptLoad().summary();
             machine_.monitor = heat_->cycleMonitor();
+            // The zero page and stack the CPU addresses now (ALTZP), for the
+            // magnified grids — Memory::debugBank, as the rails ask it.
+            const int zp = HeatData::locate(0x0000, mem.debugBank(0x0000)).plane;
+            machine_.zpPlane = zp < 0 ? HeatData::kMain : zp;
+            machine_.sp = st.cpu().getStackPointer();
         }
         const std::vector<int> planes = wantedPlanes();
         if (planes.size() < columns_.size())
@@ -219,7 +241,14 @@ void MemoryHeatmap_ImGui::refresh(EmulationController& ctrl)
     }
     std::vector<int> after;
     for (const Column& c : columns_) after.push_back(c.plane);
-    if (after != before || layout_.bottomUp != opt_.bottomUp) fitPending_ = true;
+    // Refit when the SHAPE changes — a column added or removed — not when
+    // the AUX column merely follows the CPU into another RamWorks bank: a
+    // program flipping $C071/$C073 reset the zoom on every flip.
+    const auto shape = [](std::vector<int> planes) {
+        for (int& p : planes) if (HeatData::isAux(p)) p = HeatData::auxPlane(0);
+        return planes;
+    };
+    if (shape(after) != shape(before) || layout_.bottomUp != opt_.bottomUp) fitPending_ = true;
     layout_ = heatview::makeLayout(after, opt_.bottomUp);
     // A selection in a plane no longer drawn goes.
     if (selected_ && !columnOf(selPlane_)) selected_ = ranged_ = false;
@@ -231,6 +260,10 @@ void MemoryHeatmap_ImGui::render(EmulationController& ctrl, bool* open, const La
                                  const ResolveFn& resolve)
 {
     if (!*open) { detach(ctrl); return; }
+
+    ImGui::SetNextWindowSize(ImVec2(1180, 720), ImGuiCond_FirstUseEver);
+    // Collapsed, or a dock tab behind another: nothing drawn, nothing recorded.
+    if (!ImGui::Begin("Memory Heatmap", open)) { ImGui::End(); suspend(ctrl); return; }
     if (!heat_) {
         const Memory* mem = nullptr;
         const M6502* cpu = nullptr;
@@ -242,12 +275,16 @@ void MemoryHeatmap_ImGui::render(EmulationController& ctrl, bool* open, const La
         // Built (~8 MB zeroed) with the lock released; the objects it points
         // at live as long as the controller.
         heat_ = std::make_unique<MemoryHeatmap>(*mem, *cpu);
-        ctrl.setHeatSink(heat_.get());   // takes the lock itself
         fitPending_ = true;
+    } else if (!attached_) {
+        // Shown again after a suspend: what the map holds stopped there.
+        // Detached, nothing else touches it, so this needs no lock.
+        heat_->clear();
     }
-
-    ImGui::SetNextWindowSize(ImVec2(1180, 720), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Memory Heatmap", open)) { ImGui::End(); return; }
+    if (!attached_) {
+        ctrl.setHeatSink(heat_.get());   // takes the lock itself
+        attached_ = true;
+    }
 
     const auto t0 = std::chrono::steady_clock::now();
     drawToolbar(ctrl);
@@ -345,11 +382,14 @@ void MemoryHeatmap_ImGui::drawCanvas(EmulationController& ctrl, const LabelFn& l
     }
 
     // ── What is under the pointer ──────────────────────────────────────────
-    hovered_ = false;
+    hovered_ = hoverGrid_ = false;
+    placeGrids(ox, oy, w, h);   // where last frame's transform and minimap put them
     if (itemHovered && inMap && !inMini && !miniDragging_) {
         int column = 0;
         uint16_t phys = 0;
-        if (heatview::hit(layout_, xf_.toCanvasX(m.x - ox), xf_.toCanvasY(m.y - oy), column, phys)) {
+        if (gridHit(m.x, m.y, hoverPlane_, hoverPhys_)) {
+            hovered_ = hoverGrid_ = true;   // a magnified cell is its byte
+        } else if (heatview::hit(layout_, xf_.toCanvasX(m.x - ox), xf_.toCanvasY(m.y - oy), column, phys)) {
             hovered_ = true;
             hoverPlane_ = layout_.columns[static_cast<std::size_t>(column)].plane;
             hoverPhys_ = phys;
@@ -425,6 +465,7 @@ void MemoryHeatmap_ImGui::drawCanvas(EmulationController& ctrl, const LabelFn& l
         paint(w, h);
         paintMs_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     }
+    placeGrids(ox, oy, w, h);   // this frame's zoom, pan and minimap
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(ImVec2(ox - 1, oy - 1), ImVec2(ox + w + 1, oy + h + 1), kCanvas, 4.0f);
     dl->PushClipRect(ImVec2(ox, oy), ImVec2(ox + w, oy + h), true);
@@ -434,6 +475,7 @@ void MemoryHeatmap_ImGui::drawCanvas(EmulationController& ctrl, const LabelFn& l
     drawValues(dl, ox, oy, w, h);
     drawLabels(dl, ox, oy, w, h, labelOf);
     drawMarks(dl, ox, oy);
+    drawGrids(dl, labelOf);
     mini_.shown = drawMinimap(dl, ox, oy, w, h);
     dl->PopClipRect();
     dl->AddRect(ImVec2(ox - 1, oy - 1), ImVec2(ox + w + 1, oy + h + 1), kFrame, 4.0f);
@@ -441,7 +483,9 @@ void MemoryHeatmap_ImGui::drawCanvas(EmulationController& ctrl, const LabelFn& l
     if (regionGutter_) drawGutterRegions(dl, p0.x, ox, oy, w, h);
 
     // ── Tooltip with the loupe, while a byte is smaller than its value ─────
-    if (hovered_ && opt_.loupe && std::min(xf_.scale, xf_.scaleY) < 16.0f && !panning_ &&
+    // A magnified cell has its own (the grid already is a loupe).
+    if (hovered_ && hoverGrid_) drawGridTooltip(labelOf);
+    else if (hovered_ && opt_.loupe && std::min(xf_.scale, xf_.scaleY) < 16.0f && !panning_ &&
         !rangeDragging_ && !ImGui::IsPopupOpen("##heatmenu")) {
         ImGui::BeginTooltip();
         ImGui::TextUnformatted(describeByte(hoverPlane_, hoverPhys_, labelOf).c_str());
@@ -480,14 +524,16 @@ void MemoryHeatmap_ImGui::drawColumns(ImDrawList* dl, float ox, float oy, float 
         const ImVec2 uvBottom(1.0f, layout_.bottomUp ? 0.0f : 1.0f);
         if (c.map.id)
             dl->AddImage(static_cast<ImTextureID>(c.map.id), ImVec2(ax, ay), ImVec2(bx, by), uvTop, uvBottom);
-        // The empty rows of the ROM column: said once, quietly.
+        // The empty rows of the ROM column: said once, quietly — unless the
+        // magnified grids fill them (drawGrids): only when none can be laid
+        // out at all.
         if (c.plane == HeatData::kRom) {
             const float ey0 = oy + xf_.toScreenY(std::min(heatview::rowY(layout_, 0), heatview::rowY(layout_, 0xBF)));
             const float ey1 = ey0 + 0xC0 * sY;
             dl->AddRect(ImVec2(x0, ey0 + 3), ImVec2(x1, ey1 - 3), IM_COL32(255, 255, 255, 14), 6.0f);
-            const char* note = "no ROM or I/O below $C000";
+            const char* note = gridsMap_.empty() ? "no ROM or I/O below $C000" : "";
             const ImVec2 ts = ImGui::CalcTextSize(note);
-            if (x1 - x0 > ts.x + 12 && ey1 - ey0 > ts.y * 3)
+            if (*note && x1 - x0 > ts.x + 12 && ey1 - ey0 > ts.y * 3)
                 dl->AddText(ImVec2((x0 + x1 - ts.x) * 0.5f, (ey0 + ey1 - ts.y) * 0.5f), IM_COL32(255, 255, 255, 46), note);
         }
     }
@@ -652,11 +698,27 @@ void MemoryHeatmap_ImGui::drawGutterRegions(ImDrawList* dl, float gx, float ox, 
     dl->PopClipRect();
 }
 
+bool MemoryHeatmap_ImGui::valueFits(float w, float h)
+{
+    const float fs = ImGui::GetFontSize();
+    return w >= fs * 1.35f && h >= fs;
+}
+
+void MemoryHeatmap_ImGui::drawCellValue(ImDrawList* dl, float x, float y, float w, float h, uint32_t px,
+                                        uint8_t value)
+{
+    const int lum = static_cast<int>((px & 0xFF) * 3 + ((px >> 8) & 0xFF) * 6 + ((px >> 16) & 0xFF)) / 10;
+    char hex[4];
+    std::snprintf(hex, sizeof hex, "%02X", value);
+    const ImVec2 ts = ImGui::CalcTextSize(hex);
+    dl->AddText(ImVec2(x + (w - ts.x) * 0.5f, y + (h - ts.y) * 0.5f),
+                lum > 140 ? IM_COL32(10, 10, 14, 230) : IM_COL32(226, 230, 240, 170), hex);
+}
+
 void MemoryHeatmap_ImGui::drawValues(ImDrawList* dl, float ox, float oy, float w, float h)
 {
     const float s = xf_.scale, sY = xf_.scaleY;
-    const float fs = ImGui::GetFontSize();
-    if (s < fs * 1.35f || sY < fs) return;
+    if (!valueFits(s, sY)) return;
     const float cx0 = xf_.toCanvasX(0.0f), cx1 = xf_.toCanvasX(w);
     const float cy0 = xf_.toCanvasY(0.0f), cy1 = xf_.toCanvasY(h);
     for (std::size_t i = 0; i < columns_.size(); ++i) {
@@ -673,15 +735,9 @@ void MemoryHeatmap_ImGui::drawValues(ImDrawList* dl, float ox, float oy, float w
             for (int bcol = b0; bcol <= b1; ++bcol) {
                 const auto phys = static_cast<uint16_t>((row << 8) | bcol);
                 if (c.plane == HeatData::kRom && phys < 0xC100) continue;   // no value read there
-                const uint32_t px = c.rgba[phys];
-                const int lum = static_cast<int>((px & 0xFF) * 3 + ((px >> 8) & 0xFF) * 6 + ((px >> 16) & 0xFF)) / 10;
-                char hex[4];
-                std::snprintf(hex, sizeof hex, "%02X", c.values[phys]);
-                const ImVec2 ts = ImGui::CalcTextSize(hex);
                 const float sx = ox + xf_.toScreenX(colX + static_cast<float>(bcol));
                 const float sy = oy + xf_.toScreenY(static_cast<float>(y));
-                dl->AddText(ImVec2(sx + (s - ts.x) * 0.5f, sy + (sY - ts.y) * 0.5f),
-                            lum > 140 ? IM_COL32(10, 10, 14, 230) : IM_COL32(226, 230, 240, 170), hex);
+                drawCellValue(dl, sx, sy, s, sY, c.rgba[phys], c.values[phys]);
             }
         }
     }

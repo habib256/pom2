@@ -84,7 +84,10 @@ public:
     Block512Backing&       backing()       { return backing_; }
     const Block512Backing& backing() const { return backing_; }
 
-    /// Hard reset (power-on / SRST): clears the taskfile and any in-flight PIO.
+    /// Reset — power-on, RESET- (the CFFA wires the Apple's RESET to it) or
+    /// SRST: drops any in-flight PIO and leaves the taskfile as ATA-2
+    /// § 8.1.1 / § 8.2.1 say (Error 01h, SC 01h, SN 01h, cylinder 0,
+    /// D/H 00h) with the default 16 × 63 geometry. Sources at the definition.
     void reset();
 
     /// Is THIS device the one the host last addressed? Register 6 bit 4 (DRV

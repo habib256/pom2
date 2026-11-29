@@ -36,6 +36,7 @@
 #ifndef HGRPAINT_EDITOR_H
 #define HGRPAINT_EDITOR_H
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -79,6 +80,21 @@ public:
     // Destroy GPU textures via the host. Call from the app's shutdown path BEFORE
     // the GL context is destroyed (the destructor runs too late). Idempotent.
     void releaseGL();
+
+    /// Put the window in (or out of) its read-only Monitor mode, following
+    /// the page on screen — what the Monitor box does. For a host layout
+    /// that shows this window as a page monitor beside a debugger. Leaves
+    /// the Split box as the user left it.
+    void setMonitor(bool on) { monitor = on; if (on) monFollow = 1; }
+    /// The Monitor with its two views side by side (what the Split box
+    /// does): A follows the page on screen, B the page behind it the first
+    /// time. For a host layout whose page pane compares two pages.
+    void setMonitorSplit(bool on)
+    {
+        setMonitor(on || monitor);
+        monSplit = on;
+        if (on && !monSplitSeeded) seedSplitView();
+    }
 
 private:
     // The layout probe (tests/paint_ui_probe.cpp) sets tools, modes and
@@ -148,10 +164,35 @@ private:
     std::vector<uint32_t> monRgba;
     std::vector<uint8_t>  monBuf;
     std::string monScreen;          // what the machine shows, for the status line
+    VideoPage monOn;                // the page on screen this frame…
+    bool monOnKnown = false;        // …when the host reports its switches
+    // Split: two views side by side — A is the view above (monFollow /
+    // monMode / monPage2), B has its own choice of the same kind — with a
+    // crosshair at the same beam position in both, and a rail per view lit
+    // on the lines the beam displayed from that view's mode and page
+    // (PageMonitor.h). Not persisted, like the rest of the monitor.
+    bool monSplit = false;
+    bool monSplitSeeded = false;    // B's default is chosen the first time Split is ticked
+    int  monBFollow = 2;            // same encoding as monFollow
+    int  monBMode = 0;
+    bool monBPage2 = true;
+    void* monBTex = nullptr;
+    std::vector<uint32_t> monBRgba;
+    std::array<DisplayedLine, kHiresHeight> monLines{};   // the rail's data, this frame
+    ImVec2 monViewAt[2] = {};       // each view's picture (screen), last frame
+    ImVec2 monViewSize{0.0f, 0.0f};
     void renderPageButtons(layout::Flow& row);   // the page row (editor and monitor)
     void followLiveVideo();
+    void seedSplitView();
+    // Render one page as the monitor shows it into `rgba` + `tex`; true
+    // when the page's aux half could be read (the double modes, 80 columns).
+    bool renderMonitorPage(int mode, bool onPage2, const std::vector<uint8_t>& memory,
+                           const std::vector<uint8_t>* aux,
+                           std::vector<uint32_t>& rgba, void*& tex);
     void renderMonitor(const std::vector<uint8_t>& memory,
                        const std::vector<uint8_t>* aux);
+    void renderMonitorSplit(const std::vector<uint8_t>& memory,
+                            const std::vector<uint8_t>* aux);
     bool grMode = false;            // lo-res GR blocks (40×48)
     bool dhgrMode = false;          // IIe double hi-res (140×192, 16 colours)
     bool dlgrMode = false;          // IIe double lo-res (80×48, 16 colours)

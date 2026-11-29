@@ -100,6 +100,13 @@ std::tm localTimeR(std::time_t t)
     return out;
 }
 
+// The inverse of pom2::hostClockToTime: local time, or — while a recording
+// of host input runs — the recording's clock, which carries no host zone.
+std::tm clockTimeR(std::time_t t)
+{
+    return pom2::hostTimeOverridden() ? pom2::utcTime(t) : localTimeR(t);
+}
+
 std::tm hostLocalTime()
 {
     return pom2::hostLocalTimeNow();   // HostClock.h: or a recording's own clock
@@ -134,29 +141,28 @@ std::unique_ptr<ClockCard> ClockCard::makeForTest(int slotNum, TimeFn fn,
 
 void ClockCard::onReset()
 {
-    shiftReg.fill(0);
+    // The bus RESET reaches the CARD, not the chip.
+    // [B] NEC uPD1990AC data sheet (1983 NEC ICs for Consumer Use) p. 802,
+    //     power-supply circuit: VDD held up by 3 x Ni-Cd behind a power-down
+    //     protection circuit (VDD = 2.0-5.5 V, p. 793) — and the chip has no
+    //     reset pin. So nothing inside it changes at a RESET, nor at a power
+    //     cycle of the Apple: the time counter, the TP rate, a Time Set in
+    //     progress (userOffset*, counterHeld_), and — since 2026-11-29 — the
+    //     shift register, the latched command, test mode and a data-out in
+    //     progress. Until then this function zeroed those four while its own
+    //     comment said the chip had no reset: a program that latched TIME
+    //     READ, took a Ctrl-Reset and shifted the time out read zeros.
+    // [D] MAME upd1990a.cpp:89 @ mame0287 sets `m_testmode = false` in
+    //     device_start (power applied to the EMULATED device), which is this
+    //     object's construction here, not a bus reset.
+    // [F] The chip's state when its battery is first connected: the data
+    //     sheet gives none for the command latch. POM2's constructor values
+    //     stand in for it.
     prevWrite          = 0;
-    lastMode           = kModeRegisterHold;
-    dataOutStart_      = false;
-    dataOutCycles_     = 0;
-    // userOffsetActive / userOffsetSeconds deliberately SURVIVE a bus
-    // RESET: the uPD1990AC on the ThunderClock+ is battery-backed (the
-    // card carries an on-board NiCd; the chip's time counter keeps
-    // ticking with the machine powered off — [B] NEC uPD1990AC data sheet
-    // (1983 NEC ICs for Consumer Use) p. 802, power-supply circuit: VDD held up
-    // by 3 x Ni-Cd behind a power-down protection circuit (the sheet has no
-    // "V_BATT" section; VDD = 2.0-5.5 V, p. 793); mirrored by MAME `upd1990a.cpp` whose device_reset never
-    // touches the time counter). Wiping the user-set time here made every
-    // Ctrl-Reset / profile switch forget a TIME_SET.
-    // RESET disables the CARD's interrupt hardware (manual 5-2 point 2).
-    // It does not stop TP: the uPD1990AC has no reset pin and runs from its
-    // own battery, so TP keeps the rate it had, as the time counter keeps
-    // its time (see above). Stopping TP here left a guest that enables
-    // interrupts after a reset with no tick at all.
+    // RESET disables the CARD's interrupt hardware ([B] ThunderClock Plus
+    // manual 5-2 point 2). It does not stop TP (see above): stopping it left
+    // a guest that enables interrupts after a reset with no tick at all.
     irqEnabled_        = false;
-    // MAME `upd1990a.cpp:89` `m_testmode = false;` in `device_start`'s
-    // init block; the flag is only ever raised by a MODE_TEST latch.
-    testMode_          = false;
     clearIrqRequest();
 }
 
@@ -164,16 +170,18 @@ std::tm ClockCard::effectiveTime() const
 {
     // A Time Set holds the counter until the next group-0 command (NEC
     // p. 797, see ClockCard.h): it reads the set instant, not one that ran.
-    if (counterHeld_) return localTimeR(heldTime_);
+    if (counterHeld_) return clockTimeR(heldTime_);
     std::tm host = timeFn();
     if (!userOffsetActive) return host;
     // Compose `host + offset` via std::mktime / localtime_r so the
     // BCD bytes that come out the shift register reflect the user's
     // set time + elapsed real seconds since the counter was released.
-    std::time_t hostT = std::mktime(&host);
+    // (Without the host's zone while a recording of host input runs:
+    // pom2::hostClockToTime, HostClock.h.)
+    std::time_t hostT = pom2::hostClockToTime(host);
     if (hostT == static_cast<std::time_t>(-1)) return host;
     hostT += userOffsetSeconds;
-    return localTimeR(hostT);
+    return clockTimeR(hostT);
 }
 
 void ClockCard::latchTimeToShiftReg()
@@ -271,7 +279,7 @@ std::time_t chipFieldsToTime(std::tm desired, int dow, int hostYear)
             std::tm t = desired;
             t.tm_year  = hostYear + sign * k;
             t.tm_isdst = -1;
-            const std::time_t r = std::mktime(&t);
+            const std::time_t r = pom2::hostClockToTime(t);
             if (r == static_cast<std::time_t>(-1)) continue;
             if (t.tm_mon != mon || t.tm_mday != mday) continue;   // no such date
             if (dow >= 0 && dow <= 6 && t.tm_wday != dow) continue;
@@ -280,7 +288,7 @@ std::time_t chipFieldsToTime(std::tm desired, int dow, int hostYear)
     }
     desired.tm_year  = hostYear;
     desired.tm_isdst = -1;
-    return std::mktime(&desired);
+    return pom2::hostClockToTime(desired);
 }
 
 }  // namespace
@@ -315,7 +323,7 @@ void ClockCard::releaseHeldCounter()
 {
     if (!counterHeld_) return;
     std::tm hostTm = timeFn();
-    const std::time_t hostT = std::mktime(&hostTm);
+    const std::time_t hostT = pom2::hostClockToTime(hostTm);
     if (hostT == static_cast<std::time_t>(-1)) return;
     userOffsetSeconds = heldTime_ - hostT;
     userOffsetActive  = true;
@@ -789,7 +797,7 @@ void ClockCard::tryLoadDump()
     }
     romFromDump_ = true;
     romSource_   = resolved;
-    pom2::log().info("Clock", "Loaded ThunderClock+ ROM dump: " + resolved);
+    pom2::log().debug("Clock", "Loaded ThunderClock+ ROM dump: " + resolved);
 }
 
 uint8_t ClockCard::expansionRomRead(uint16_t offset)

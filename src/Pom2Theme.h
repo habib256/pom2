@@ -137,6 +137,13 @@ void verticalRule(float padX = 6.0f);
 /// nothing beside them is a menu row to be confused with).
 void menuHeading(const char* title);
 
+/// Development aid, the companion of $POM2_WINDOW_SHOT / $POM2_UI_COMMANDS
+/// (WindowCapture.h): call just before `ImGui::BeginMenu(label)`. When
+/// $POM2_UI_OPEN_MENU names this menu — a '/'-separated path of menu words,
+/// "View/Layout", "Devices/Graphics cards" — the menu is opened by itself a
+/// little after start-up, so a script can photograph it. One getenv, once.
+void openMenuIfAsked(const char* label);
+
 /// Filled indicator dot, vertically centred on the current text line and
 /// followed by `SameLine`. `on` picks between the given colour and the
 /// palette's inactive grey, so a caller can pass one colour and let the

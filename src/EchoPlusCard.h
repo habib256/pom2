@@ -99,6 +99,7 @@ public:
     void    setCpuClock(double hz) override;
     void    setStandardClock(double hz) override;
     void    onReset()  override;
+    void    onPowerCycle() override;
     void    onUnplug() override;
 
     // ─── Test / UI hooks ─────────────────────────────────────────────────

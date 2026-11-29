@@ -119,7 +119,7 @@ bool SmartPortCard::loadLironRom(const std::string& path)
     lironRom_    = std::move(bytes);
     lironLoaded_ = true;
     buildRom();   // re-base the slot page on the real dump
-    pom2::log().info("SmartPort",
+    pom2::log().debug("SmartPort",
         "Loaded real Liron controller ROM (" + path + ") — slot " +
         std::to_string(slot_) + " presents authentic identity ($Cn07=$00 "
         "SmartPort class, $CnFE=$BF, ProDOS entry $Cn0A)");
@@ -150,7 +150,21 @@ void SmartPortCard::onReset()
 {
     activeUnit_ = 0;
     activeAbsent_ = false;
-    chainStale_ = true;          // the bus reset; INIT numbers the chain again
+    // The chain keeps its numbers across the Apple's RESET line. Until
+    // 2026-11-29 this renumbered it, and a resident ProDOS (Ctrl-Reset, no
+    // reboot) then reached ANOTHER drive under the unit number it had
+    // mapped: units in bays 1 and 3, a drive added in bay 2, Ctrl-Reset, and
+    // the writes for bay 3's volume landed on bay 2's disk. The same rule as
+    // SmartPortBusDevice::abortTransaction: chain numbers change only with a
+    // bus reset followed by a fresh INIT scan.
+    // [C] Liron ROM $C9E5 — the bus reset is a phase pattern the FIRMWARE
+    //     drives at its boot entry, not the bus RESET line.
+    // [F] That the disk port carries no RESET signal to the drives (recalled,
+    //     not re-read). Settled by: the disk-port pinout in the Apple IIc
+    //     Technical Reference.
+    // Renumbered instead where the firmware would INIT: a power cycle
+    // (onPowerCycle), the boot routine being entered (slotRomRead), and the
+    // INIT call.
     selectedBlock_.fill(0);
     streamOffset_.fill(0);
     readCacheValid_.fill(false);
@@ -359,8 +373,18 @@ void SmartPortCard::noteAccess(SmartPortUnit* unit)
     lastAccessCycle_ = cpuCycleTotal_;
 }
 
+void SmartPortCard::onPowerCycle()
+{
+    chainStale_ = true;          // every drive lost its number with the power
+    onReset();
+}
+
 uint8_t SmartPortCard::slotRomRead(uint8_t low8)
 {
+    // The boot routine's first byte is fetched only when the slot is booted
+    // (PR#n, the autostart scan, Ctrl-Open-Apple-Reset): the firmware's bus
+    // reset + INIT, so a drive added since the last boot gets its number.
+    if (low8 == kBootOff) chainStale_ = true;
     return rom_[low8];
 }
 
@@ -1439,6 +1463,7 @@ uint8_t SmartPortCard::spExecute()
             // the drive as an INIT and reports what that drive answers,
             // which depends on the chain; $28 here is POM2's own choice.
             if (unitNo != 0) return fail(0x28);
+            chainStale_ = true;                        // INIT numbers the chain
             return ok();
         default:
             return fail(0x01);                         // bad command

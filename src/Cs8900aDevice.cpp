@@ -310,8 +310,19 @@ void Cs8900aDevice::reset()
     // that wants none never writes the LAF at all, so nothing ever cleared it.
     hashMask_.fill(0);
 
-    // Spec says the MAC is undefined after reset; real hardware keeps the
-    // last programmed address, and so do we.
+    // The Individual Address is put back as it was.
+    // [B] CS8900A data sheet DS271F4 § 4.6.2 p. 71: with no EEPROM to load
+    //     it from, "after a reset this register is undefined, and the
+    //     driver must write an address to this register"; [B] IET8900 PB1
+    //     p. 2: the Uthernet's module ties EEDI to GND — no EEPROM.
+    // [F] Keeping it is POM2's stand-in for "undefined". [E] The claim
+    //     behind it — "real HW: keeps the last set address", MAME
+    //     cs8900a.cpp:334-337 @ mame0287, inherited from VICE — names no
+    //     measurement and no card. Settled by: write an IA, set SelfCTL
+    //     ($0114) bit 6 (RESET), read $0158-$015D back on a real card, then
+    //     the same across a Ctrl-Reset
+    //     (docs/measurement_disk_plan.md § 1). A power cycle re-stamps the
+    //     card's configured address instead (UthernetCard::onPowerCycle).
     for (int i = 0; i < 6; ++i)
         ppWrite8(static_cast<uint16_t>(kPpMacAddr + i), mac_[static_cast<size_t>(i)]);
 

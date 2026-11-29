@@ -1,0 +1,111 @@
+// POM2 Apple II Emulator
+// Copyright (C) 2026 VERHILLE Arnaud
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+// AyKeysEditor — the AY Keyboard window body (ImGui): a piano that plays an
+// AY-3-8910 with a few synthesiser controls, and a player for PT3 / VGM /
+// YM tunes, both through the private chips of AyKeysEngine. A developer
+// window: the fourteen registers each chip receives are shown live, frame
+// by frame, and the notes they make light up on the piano in their
+// channel's colour.
+//
+// The piano: white keys with the black ones overlaid, mouse press and
+// glissando, two PC keyboard rows as two octaves (QWERTY or AZERTY), an
+// octave shift, a panic button.
+//
+// The caller wraps render() in ImGui::Begin/End. When the window is not
+// rendered (closed, collapsed) the caller calls onWindowHidden(), so the
+// keyboard grab is dropped and no note hangs.
+
+#ifndef AYKEYS_AY_KEYS_EDITOR_H
+#define AYKEYS_AY_KEYS_EDITOR_H
+
+#include "aykeys/AyKeysEngine.h"
+#include "aykeys/AyKeysVoice.h"
+#include "aykeys/IAyKeysHost.h"
+
+#include <cstdint>
+#include <string>
+
+namespace aykeys {
+
+class AyKeysEditor {
+public:
+    explicit AyKeysEditor(IAyKeysHost* host);
+
+    /// Draw the window body (caller wraps in Begin/End).
+    void render();
+
+    /// True while the window grabs the PC keyboard for the piano (focused,
+    /// no text field active): the host must then keep those keys from the
+    /// emulated machine. Valid after render(); reflects the last frame.
+    bool wantsKeyboard() const { return kbdActive_; }
+
+    /// The window is not being rendered this frame: drop the keyboard grab
+    /// and silence any held note.
+    void onWindowHidden();
+
+    /// The window was CLOSED (not merely a hidden tab): onWindowHidden, and
+    /// the tune pauses. Cheap to call every frame while closed.
+    void onWindowClosed();
+
+    /// Load a tune from a file (a picked path, a typed one, a dropped file).
+    /// The status line says what happened; true when it plays.
+    bool loadFile(const std::string& path);
+
+private:
+    void renderTransport();
+    void renderRegisters();
+    void renderInstrument();
+    void renderKeyboard();
+    void handlePcKeys();
+    void pressPiano(int note);
+    void releasePiano();
+    void panic();
+    void sendKeyRegisters(bool writeR13);
+    void applyClock();
+    double chipClock() const;
+    void doLoad();
+    void renderLoadPrompt();
+
+    IAyKeysHost*  host_;
+    AyKeysEngine& engine_;
+    Instrument    inst_;
+    uint8_t       keyRegs_[14] = {};    // the keyboard chip, UI-side mirror
+    int           keyChannel_ = 0;      // channel the held note sounds on
+    int           octave_ = 3;          // the PC keys' lower octave
+    bool          azerty_ = false;
+    bool          voicing8913_ = false;
+    bool          mockingboardClock_ = false;
+    bool          loop_ = true;
+    bool          voicingSynced_ = false;   // took the cards' voicing once
+    bool          rendered_ = false;        // drawn since the last close
+    double        appliedClock_ = 0.0;
+    bool          appliedRescale_ = false;
+
+    int  heldNote_  = -1;               // sounding on the keyboard chip
+    bool pianoDown_ = false;            // mouse held on the piano
+    bool kbdActive_ = false;            // grabbing the PC keyboard
+    int  kbdNote_   = -1;               // held through the PC keyboard
+
+    std::string status_;
+    std::string tuneName_;
+    bool loadPromptOpen_ = false;
+    char loadPath_[512] = {};
+};
+
+}  // namespace aykeys
+
+#endif  // AYKEYS_AY_KEYS_EDITOR_H

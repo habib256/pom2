@@ -48,7 +48,8 @@
 namespace pom2 {
 
 /// One line of the credits. `kind`: 0 a name, 1 a section title, 2 a note
-/// under a title (smaller, dim), 3 blank space. A name may carry what the
+/// under a title (smaller, dim), 3 blank space, 4 a picture (French Touch's
+/// logo; `text` is unused — the window owns the one picture there is). A name may carry what the
 /// person did after a '|': "Name|role" — the window draws the role dimmer,
 /// beside the name. A role is written only where a source gives one; a name
 /// alone under a heading is credited for what the heading says.
@@ -64,6 +65,22 @@ inline constexpr CreditLine kThanksCredits[] = {
     {3, ""},
     {2, "exists because of the people below."},
     {2, "Thank you."},
+    {3, ""}, {3, ""},
+
+    // French Touch first, before Apple (owner, 2026-11-29): their code, tuned
+    // on real machines, is the reference POM2's PAL timing, Le Chat Mauve and
+    // SmartPort are held against, and their requests made the debugger and
+    // the developer tools what they are. The logo is theirs, from the DIX
+    // repository (github.com/Fr3nchT0uch/DIX, GPL v3:
+    // _graph/FT-logo-2024-(HGR)-280x64-6-COL_FINAL.png, its 280x64 picture).
+    {1, "French Touch"},
+    {4, ""},
+    {2, "their demos, tuned on real Apple IIs, are POM2's reference"},
+    {2, "for PAL timing, Le Chat Mauve and the SmartPort;"},
+    {2, "their requests made the debugger and the developer tools"},
+    {0, "Arnaud \"GROUiK\" Cocquiere|founder of French Touch"},
+    {0, "Cyril \"fenarinarsa\" Lambin|French Touch"},
+    {2, "logo by French Touch, from DIX (GPL v3)"},
     {3, ""}, {3, ""},
 
     {1, "Apple, in the beginning"},

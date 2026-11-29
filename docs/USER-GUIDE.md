@@ -60,7 +60,7 @@ Library**. Selecting a profile resets the emulated machine. **F10** toggles
 fullscreen. If the machine keeps trying to boot an empty drive, press **F11**
 (Ctrl-Reset) to reach BASIC on an Applesoft-equipped profile.
 
-The **Debugger > Assemble instruction** section accepts one 6502/65C02
+The Debugger's **Assemble** tab (under the listing) accepts one 6502/65C02
 instruction at a time. Stop the CPU, enter a hexadecimal address and a mnemonic
 such as `LDA #$00`, then choose **Assemble and advance**. The byte preview uses
 the selected CPU mode; out-of-range branches are rejected. Operands accept
@@ -143,11 +143,17 @@ the running picture. The old pixels have a little depth now.
 ### Arrange the workspace
 
 Drag panel tabs to dock them together or move them into another part of the
-window. **View → Layout** offers **Reset to default**, **Emulation**,
-**Debug** and **Audio** arrangements. Reset places the screen above the
-keyboard on the left and Drives, Disk Library and Slot Configuration on the
-right. Emulation gives the screen more room with storage panels on the right;
-Debug groups memory tools; Audio groups sound-card inspectors, mixer and tape.
+window. **View → Layout** offers four arrangements. **Emulation** gives the
+screen the most room, with the storage panels on the right. **Mini-Apple II**
+places the screen above the keyboard on the left and Drives, Disk Library and
+Slot Configuration on the right. **Basic Dev** puts the Apple II screen on
+the left and the Debugger on the right, with the Watch window under it.
+**French Touch Dev** shows four panes: the Beam Inspector and the Debugger on
+top, two video pages side by side (the Paint Editor as a split monitor) and
+the Memory Heatmap under them. The **Split** box next to the Paint Editor's
+**Monitor** box shows two pages side by side, each chosen above it (the page
+on screen, the page behind it, or any page): nothing
+is drawn over them.
 These actions rearrange docking; open a hidden panel from its menu when needed.
 Slot-numbered device windows can be docked manually and retain that placement.
 
@@ -524,7 +530,7 @@ these machines so versatile.
 | **Input and printing** | Mouse Card, joysticks/paddles, 4play, SNES MAX, Super Serial, CCS 7710 serial, parallel interfaces and ImageWriter II |
 | **Expansion** | Z80 cards for CP/M (Microsoft SoftCard, SoftCard II and Premium SoftCard //e, PCPI Applicard, ALS CP/M Card), TransWarp, Zip Chip and FASTChip socket accelerators, clocks and Apple II Workstation Card |
 | **Connections** | Uthernet I/II, FujiNet relay, TNFS disk downloads and a ProDOS host-folder volume |
-| **Creative tools** | HGR/DHGR Paint Editor, HGR Sprite Editor, screenshots and print exports |
+| **Creative tools** | Paint Editor (HGR, DHGR, GR, DLGR), HGR Sprite Editor, AY Keyboard (a piano and PT3 / VGM / YM player on the Mockingboard's AY chip, Tools ▸ Sound), screenshots and print exports |
 | **Inspection** | Memory viewer, bank-aware debugger with symbols, conditional breakpoints, step over/out, source correspondence, profiling and history; OS-call trace; snapshots, resumable sessions and an optional AI-control HTTP API |
 
 For card keys, firmware details and implementation notes, see

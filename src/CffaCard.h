@@ -139,7 +139,13 @@ public:
     /// stream against the restored firmware cursor.
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The bus RESET: the drive (through JP1, factory-installed) and nothing
+    /// else — the EEPROM write-enable latch and the '373 data latches have no
+    /// reset input. Sources at the definition.
     void    onReset() override;
+    /// Power off and on: the CPLD's power-up reset locks the EEPROM again,
+    /// the data latches go to a stand-in zero, then onReset().
+    void    onPowerCycle() override;
 
 private:
     int slot_;

@@ -353,7 +353,7 @@ int Memory::loadAppleIIRomImpl(const AppleIIRomImage& image, bool pickLower16KFo
     // Known defects of a pinned dump, put right in memory (RomErrata.h).
     if (const std::string fix = pom2::applyRomErrata(mem.data()); !fix.empty())
         pom2::log().info("ROM", std::string(filename) + ": " + fix);
-    pom2::log().info("ROM", std::string("Loaded ") + filename + " at $" +
+    pom2::log().debug("ROM", std::string("Loaded ") + filename + " at $" +
                      [&]{ char b[8]; std::snprintf(b, 8, "%04X", loadAddr); return std::string(b); }() +
                      (iieMode ? " (IIe)" : ""));
     return 1;
@@ -439,7 +439,7 @@ int Memory::loadCharRom(const char* filename, int bank)
             "split by offset instead");
     }
 
-    pom2::log().info("ROM",
+    pom2::log().debug("ROM",
         "Loaded char ROM (" + std::to_string(size) + " B" +
         (charRomLowercase_ ? ", lowercase" : ", uppercase only") + "): " +
         filename);

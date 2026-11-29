@@ -131,8 +131,8 @@ void MemoryHeatmap_ImGui::drawToolbar(EmulationController& ctrl)
     viewBtn_[0] = ImGui::GetItemRectMin().x; viewBtn_[1] = ImGui::GetItemRectMin().y;
     viewBtn_[2] = ImGui::GetItemRectMax().x; viewBtn_[3] = ImGui::GetItemRectMax().y;
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Banks shown, palette, background, trail, glow, regions, labels, rails,\n"
-                          "orientation, minimap, loupe, inspector.");
+        ImGui::SetTooltip("Banks shown, regions, labels, rails, orientation, fill,\n"
+                          "minimap, loupe, inspector.");
     drawViewPopup();
 
     // Go to, then Back / Forward and Fit, on the right.
@@ -245,8 +245,22 @@ void MemoryHeatmap_ImGui::drawViewPopup()
 void MemoryHeatmap_ImGui::toggleFreeze(EmulationController& ctrl)
 {
     if (frozen_) { frozen_.reset(); return; }
-    auto st = ctrl.lockState();
-    frozen_ = std::make_unique<HeatData>(heat_->freeze());
+    if (!heat_) return;
+    // Only the planes drawn: everything a frozen window reads — the columns,
+    // the inspector, the hottest list, the range summary — is in them; a
+    // column moved to another bank while frozen shows that bank empty. The
+    // copy's memory is allocated and touched here, with the lock released,
+    // so the lock covers a plain copy of at most three planes (~8 MiB), not
+    // every RamWorks bank touched (~357 MiB with 8 MB).
+    std::vector<int> planes;
+    for (const Column& c : columns_) planes.push_back(c.plane);
+    auto picture = std::make_unique<HeatData>();
+    for (int p : planes) picture->planeForWrite(p);
+    {
+        auto st = ctrl.lockState();
+        heat_->copyPlanesInto(*picture, planes);
+    }
+    frozen_ = std::move(picture);
 }
 
 // ── Go to and the history ──────────────────────────────────────────────────

@@ -8,6 +8,7 @@
 // owns the machine's inputs.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -35,7 +36,10 @@ struct InputEvent {
         Clock,            // hz, stockHz, machineHz, ratio: an accelerator or speed change
         Checkpoint,       // hash: the machine at this cycle, for the replay to check
         End,              // text: why the recording ended
-        Start,            // hash: the machine; when: the host's UTC second; a: its UTC offset (s)
+        Start,            // hash: the machine; when: the host's UTC second; a: its UTC offset (s);
+                          // text: the game port and keyboard LEVELS at the start, as bytes —
+                          // Memory::sdkPaddleState (6) then appendSdkKeyboard; empty in a
+                          // recording made before 2026-11-29 (the playing host's levels then)
     };
     Kind kind = Kind::Key;
     int32_t a = 0, b = 0, c = 0;
@@ -50,6 +54,27 @@ struct TimedInput {
     uint64_t cycle = 0;
     InputEvent event;
 };
+
+/// How much of a pasted text a recording keeps (Memory::tappedText): what
+/// the keyboard can take, not the whole clipboard. It queues at most
+/// `maxChars` characters, and the decoder refuses a text over 1 MiB, so one
+/// huge paste made the whole recording unreadable. A character is at most 4
+/// bytes of UTF-8 (CR LF is 2), so 4 x maxChars bytes is every buffer the
+/// queue can fill, short of one padded with bytes the keyboard drops anyway.
+/// Cut on a character boundary, as MainWindow::pasteFromFile does: the
+/// keyboard decides UTF-8 for the WHOLE buffer, and a split character turned
+/// every accent into high-ASCII. Recording and playback apply the same cut
+/// text, so they agree whatever was cut.
+inline std::size_t recordedTextLength(const char* data, std::size_t length, std::size_t maxChars)
+{
+    const std::size_t cap = 4 * maxChars;
+    if (length <= cap) return length;
+    std::size_t keep = cap;
+    for (int back = 0; back < 3 && keep > 0 &&
+         (static_cast<unsigned char>(data[keep]) & 0xC0) == 0x80; ++back)
+        --keep;
+    return keep;
+}
 
 /// Receives the host inputs Memory would otherwise apply at once. Returns
 /// true when it took the input (queued it for a slice boundary, or dropped

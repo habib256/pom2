@@ -66,6 +66,35 @@ inline std::tm hostLocalTimeNow()
     return localTimeOf(std::time(nullptr));
 }
 
+/// True while a recording's (or a playback's) own clock stands in for the host's.
+inline bool hostTimeOverridden()
+{
+    return hostTimeOverride().fn.load(std::memory_order_acquire) != nullptr;
+}
+
+/// The clocks' arithmetic on the time hostLocalTimeNow() hands out — a set
+/// clock kept as an offset (No-Slot Clock, ThunderClock). On the host's
+/// own clock that is local time: std::mktime / localtime. While a
+/// recording's clock is in place, its fields are that recording's local
+/// time carried as UTC (tm_isdst 0): converted through the host's zone,
+/// the offset would come out differently on a host in another zone, or
+/// across a daylight-saving change, and the replay would read another
+/// date. So the zone is left out: timegm / gmtime.
+inline std::time_t hostClockToTime(std::tm& t)
+{
+    if (!hostTimeOverridden()) return std::mktime(&t);
+#if defined(_WIN32)
+    return _mkgmtime(&t);
+#else
+    return timegm(&t);
+#endif
+}
+
+inline std::tm hostClockFromTime(std::time_t t)
+{
+    return hostTimeOverridden() ? utcTime(t) : localTimeOf(t);
+}
+
 /// Seconds the local time is ahead of UTC at `t` (UTC+4 → 14400).
 inline long utcOffsetSeconds(std::time_t t)
 {

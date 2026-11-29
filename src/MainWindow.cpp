@@ -61,6 +61,8 @@
 #include "Pom2HgrPaintHost.h"
 #include "Pom2SfxHost.h"
 #include "sfxbeep/SfxEditor.h"
+#include "Pom2AyKeysHost.h"
+#include "aykeys/AyKeysEditor.h"
 #include "MouseCoordinator.h"
 #include "NetworkCoordinator.h"
 #include "AudioCoordinator.h"
@@ -161,6 +163,8 @@ MainWindow::MainWindow(bool forceIIPlus)
       sfxHost_       (std::make_unique<Pom2SfxHost>(controller.get())),
       sfxEditor_     (std::make_unique<sfxbeep::SfxEditor>(sfxHost_.get())),
       hgrSpriteEditor(std::make_unique<hgrsprite::HgrSpriteEditor>(hgrPaintHost.get())),
+      ayKeysHost_    (std::make_unique<Pom2AyKeysHost>(controller.get())),
+      ayKeysEditor_  (std::make_unique<aykeys::AyKeysEditor>(ayKeysHost_.get())),
       mouseCoordinator_(std::make_unique<pom2::MouseCoordinator>(*controller)),
       networkCoordinator_(std::make_unique<pom2::NetworkCoordinator>()),
       printerCoordinator_(std::make_unique<pom2::PrinterCoordinator>()),
@@ -1172,6 +1176,11 @@ MainWindow::~MainWindow()
         glDeleteTextures(1, &t);
         aboutImageTex_ = 0;
     }
+    if (ftLogoTex_) {
+        GLuint t = ftLogoTex_;
+        glDeleteTextures(1, &t);
+        ftLogoTex_ = 0;
+    }
     if (kbImageTex_) {
         GLuint t = kbImageTex_;
         glDeleteTextures(1, &t);
@@ -1288,14 +1297,14 @@ void MainWindow::selectDebugTabs()
     --debugTabsFrames_;
     // What ImGui::FocusWindow does for a docked window, without moving the
     // keyboard focus: ask the window's tab bar to show its tab.
-    for (const char* name : {"Screen Inspector", "Debugger"})
+    for (const char* name : {"Screen Inspector", "Debugger", "Memory Heatmap", "HGR Paint Editor"})
         if (ImGuiWindow* w = ImGui::FindWindowByName(name))
             if (w->DockNode && w->DockNode->TabBar)
                 w->DockNode->TabBar->NextSelectedTabId = w->TabId;
     // The inspector shares its group with the Apple II Screen, which takes
     // its tab back unless the inspector also holds the focus. (The keyboard
     // still reaches the Apple II: the inspector does not capture it.)
-    ImGui::SetWindowFocus("Screen Inspector");
+    if (debugTabsInspector_) ImGui::SetWindowFocus("Screen Inspector");
 }
 
 void MainWindow::applyDockLayout(DockLayout preset)
@@ -1380,7 +1389,32 @@ void MainWindow::applyDockLayout(DockLayout preset)
             bottom     = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down,
                                                      0.24f, nullptr, &right);
             rightLower = right;
-            showOnly({P::Debugger, P::ScreenInspector, P::Watch, P::DiskLibrary});
+            // "Basic Dev" (owner, 2026-11-29): the plain Apple II screen on
+            // the left — not the Beam Inspector, which is French Touch Dev's
+            // picture pane and opens here as a tab beside the screen when
+            // asked for — the Debugger on the right, the Watch window at
+            // its foot.
+            showOnly({P::Debugger, P::Watch, P::DiskLibrary});
+            break;
+        case DockLayout::FrenchTouch:
+            // The four panes of French Touch's AppleWin ("SHOW4", fenarinarsa
+            // — [D] Fr3nchT0uch/AppleWin @ 52ddd021, help/dbg-extended.html):
+            // the emulator's picture and the debugger on top, a video page
+            // of one's choice and the memory heatmap under them. The picture
+            // is the Beam Inspector's (the displayed frame with the beam). The page
+            // pane is the Paint Editor (its Monitor box does FT's TEXT1 /
+            // HGR2 / HGRX job); the Watch window is a tab behind the heatmap.
+            right      = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right,
+                                                     0.50f, nullptr, &centre);
+            bottom     = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down,
+                                                     0.48f, nullptr, &centre);
+            rightLower = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down,
+                                                     0.48f, nullptr, &right);
+            showOnly({P::Debugger, P::ScreenInspector, P::HgrPaint, P::MemHeatmap, P::Watch});
+            // The page pane IS a monitor here, read-only, and split in two
+            // (owner, 2026-11-29): the page on screen beside the page behind
+            // it — the user picks others, or unticks Monitor to paint.
+            if (byUser && hgrPaintEditor) hgrPaintEditor->setMonitorSplit(true);
             break;
     }
     if (rightLower == 0) rightLower = right;
@@ -1455,7 +1489,32 @@ void MainWindow::applyDockLayout(DockLayout preset)
             dock("Memory Map Bar (Horizontal)", bottom);
             break;
 
+        case DockLayout::FrenchTouch:
+            dock("Debugger", right);
+            dock("Disk Library", right);
+            // The picture pane is the Beam Inspector (owner, 2026-11-29):
+            // the frame as displayed WITH the beam on it, not the plain
+            // screen — which stays a tab behind it.
+            dock("Screen Inspector", centre);
+            dock("HGR Paint Editor", bottom);
+            dock("Memory Heatmap", rightLower);
+            dock("Watch", rightLower);
+            dock("Memory viewer", rightLower);
+            break;
+
     }
+
+    // The tools a preset does not show still get a home, in every preset:
+    // opened later from the Tools menu they come up as a tab of the side
+    // group instead of a window floating over the Apple's screen. (French
+    // Touch Dev placed the heatmap and the Paint Editor itself, above.)
+    if (preset != DockLayout::FrenchTouch) {
+        dock("Memory Heatmap", rightLower ? rightLower : right);
+        dock("HGR Paint Editor", rightLower ? rightLower : right);
+    }
+    dock("HGR Sprite Editor", rightLower ? rightLower : right);
+    dock("Speaker SFX Editor", rightLower ? rightLower : right);
+    dock("AY Keyboard", rightLower ? rightLower : right);
 
     // Nothing may be left floating over a freshly applied layout. The preset
     // names its own panels; every OTHER panel window ImGui knows — one the
@@ -1480,7 +1539,8 @@ void MainWindow::applyDockLayout(DockLayout preset)
     // The Debug layout's two working tabs go to the front of their groups.
     // Not here: the tab bars of the nodes just built only exist a frame or
     // two from now (selectDebugTabs, called each frame while this counts).
-    debugTabsFrames_ = preset == DockLayout::Debug ? 6 : 0;
+    debugTabsFrames_ = (preset == DockLayout::Debug || preset == DockLayout::FrenchTouch) ? 6 : 0;
+    debugTabsInspector_ = preset == DockLayout::FrenchTouch;   // Basic Dev keeps the screen in front
 }
 
 // ─── Interface appearance ────────────────────────────────────────────────
@@ -1640,6 +1700,9 @@ void MainWindow::render()
         pumpImageWriter();
         pumpMidiOut();             // the Passport MIDI card's music, likewise
         pumpRecording();           // a WAV take keeps reaching its file
+        // The panels are not drawn: an open Memory Heatmap would keep every
+        // access diverted to its recording for a map nobody sees.
+        memHeatmap_->suspend(*controller);
         return;
     }
 

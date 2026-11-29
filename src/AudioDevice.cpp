@@ -406,7 +406,7 @@ bool AudioDevice::initAudio(uint32_t periodFrames, bool quiet)
         return false;
     }
 
-    pom2::log().info("Audio",
+    pom2::log().debug("Audio",
         std::string("miniaudio ready: the device's own rate is ") +
         std::to_string(actualSampleRate) + " Hz" +
         (actualSampleRate == kSampleRate

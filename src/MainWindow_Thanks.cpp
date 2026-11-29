@@ -48,8 +48,18 @@ void MainWindow::renderThanksWindow()
     const ImVec2 area   = ImGui::GetContentRegionAvail();
     const float  base   = ImGui::GetFontSize();
     // Line heights by kind: a name, a title, a note, a blank.
-    const float size[4]   = {base * 1.15f, base * 1.55f, base * 1.0f, base};
-    const float height[4] = {size[0] * 1.45f, size[1] * 2.1f, size[2] * 1.5f, base * 1.2f};
+    // French Touch's logo (kind 4): 280x64 Apple II hi-res dots, drawn at a
+    // whole number of screen pixels a dot so it stays the pixel art it is.
+    ensureFrenchTouchLogoLoaded();
+    const bool  hasLogo  = ftLogoTex_ && ftLogoW_ > 0 && ftLogoH_ > 0;
+    const float logoZoom = hasLogo
+        ? std::max(1.0f, std::floor(std::min(area.x * 0.85f, 560.0f) / static_cast<float>(ftLogoW_)))
+        : 0.0f;
+    const float logoW = hasLogo ? static_cast<float>(ftLogoW_) * logoZoom : 0.0f;
+    const float logoH = hasLogo ? static_cast<float>(ftLogoH_) * logoZoom : 0.0f;
+    const float size[5]   = {base * 1.15f, base * 1.55f, base * 1.0f, base, base};
+    const float height[5] = {size[0] * 1.45f, size[1] * 2.1f, size[2] * 1.5f, base * 1.2f,
+                             hasLogo ? logoH + base * 1.2f : 0.0f};
     // The credits open on the Apple II photograph, the About box's, centred.
     ensureAboutImageLoaded();
     const bool  hasPhoto = aboutImageTex_ && aboutImageW_ > 0 && aboutImageH_ > 0;
@@ -99,6 +109,16 @@ void MainWindow::renderThanksWindow()
     }
     for (const pom2::CreditLine& line : pom2::kThanksCredits) {
         const float h = height[line.kind];
+        if (line.kind == 4) {
+            if (hasLogo && y + h > origin.y && y < origin.y + area.y) {
+                const float x = std::floor(origin.x + (area.x - logoW) * 0.5f);
+                const float top = std::floor(y + (h - logoH) * 0.5f);
+                draw->AddImage(static_cast<ImTextureID>(static_cast<intptr_t>(ftLogoTex_)),
+                               ImVec2(x, top), ImVec2(x + logoW, top + logoH));
+            }
+            y += h;
+            continue;
+        }
         if (line.kind != 3 && y + h > origin.y && y < origin.y + area.y) {
             const float s = size[line.kind];
             const ImU32 colour = line.kind == 1 ? titleColour : line.kind == 2 ? noteColour : nameColour;

@@ -27,7 +27,10 @@
 //     ROM and I/O space in its own plane, RamWorks banks in theirs (and
 //     their bytes readable without paging them in).
 //  3. Who: the debugger's own pokes are not recorded; a card's processor
-//     holding the bus is DMA; counts and the interrupt load.
+//     holding the bus is DMA; counts and the interrupt load. Executed means
+//     it ran: not an instruction stopped at a breakpoint, nor one an IRQ
+//     pre-empted. Clear releases the RamWorks planes; Freeze copies the
+//     planes drawn.
 //  4. Locate / cpuAddress are inverses (what a range breakpoint relies on).
 //  5. Detached, nothing is left; a time jump back clears; shared with the
 //     watchpoints; a frozen copy does not follow the live one.
@@ -40,6 +43,9 @@
 //  8. Max-pooling: an isolated access survives any downscale, per kind.
 //  9. Where a byte is on the screen: the inverse of Memory's text and
 //     hi-res row offsets, holes included.
+// 10. Ages under an accelerator count video frames.
+// 11. The magnified I/O / zero page / stack grids in the ROM column's empty
+//     box: how many fit, inside the box, apart, each cell its own byte.
 
 #include "M6502.h"
 #include "Memory.h"
@@ -93,7 +99,7 @@ void load(Memory& mem)
 }
 
 // Runs the program with the heatmap attached, feeding it each instruction
-// the way the Debugger's hook does.
+// the way the Debugger's hook does: offered, then retired.
 void run(const Memory& mem, M6502& cpu, MemoryHeatmap& heat)
 {
     cpu.setProgramCounter(kOrg);
@@ -102,6 +108,7 @@ void run(const Memory& mem, M6502& cpu, MemoryHeatmap& heat)
         if (pc == kEnd) break;
         heat.noteHeatExec(pc, mem.debugBank(pc));
         cpu.step();
+        heat.noteHeatRetired(cpu.getStackPointer(), cpu.getCurrentInstructionCycles(), 0);
     }
     assert(cpu.getProgramCounter() == kEnd && "the clear loop must finish");
 }
@@ -236,8 +243,31 @@ void banksApart()
     rw.memWrite(0xC073, 0);
     assert(rw.auxPhysicalPeek(2, 0x1234) == 0x5A && "bank 2 read from the backing store");
     assert(rw.auxPhysicalPeek(0, 0x1234) == 0 && "bank 0 never written");
+    // Clear releases a RamWorks plane instead of filling it (with 8 MB all
+    // touched that was ~357 MiB written under the lock); it comes back on
+    // the next access. MAIN, ROM and AUX 0 stay, zeroed.
+    heat2.clear();
+    assert(!heat2.hasPlane(HeatData::auxPlane(2)) && "Clear releases a RamWorks plane");
+    assert(heat2.hasPlane(HeatData::kMain) && heat2.hasPlane(HeatData::kRom) &&
+           heat2.hasPlane(HeatData::kAux0));
+    rw.memWrite(0xC073, 2);
+    rw.memWrite(0x1235, 0x5B);
+    assert(heat2.hasPlane(HeatData::auxPlane(2)) && "...and it comes back on the next access");
+    assert(stampOf(heat2, HeatData::auxPlane(2), HeatData::Write, 0x1235) != 0);
+    assert(stampOf(heat2, HeatData::auxPlane(2), HeatData::Write, 0x1234) == 0);
+    // Freeze copies the planes drawn, and only those.
+    HeatData picture;
+    picture.planeForWrite(HeatData::kMain);
+    picture.planeForWrite(HeatData::auxPlane(3));   // drawn, never touched
+    heat2.copyPlanesInto(picture, {HeatData::kMain, HeatData::auxPlane(2), HeatData::auxPlane(3)});
+    assert(stampOf(picture, HeatData::auxPlane(2), HeatData::Write, 0x1235) != 0);
+    assert(picture.hasPlane(HeatData::kMain) && stampOf(picture, HeatData::kMain, HeatData::Write, 0x1235) == 0);
+    assert(!picture.hasPlane(HeatData::kRom) && "a plane not drawn is not copied");
+    assert(!picture.hasPlane(HeatData::auxPlane(3)) && "an untouched plane stays absent");
+    rw.memWrite(0x1236, 1);
+    assert(stampOf(picture, HeatData::auxPlane(2), HeatData::Write, 0x1236) == 0 && "the copy stays put");
     rw.setHeatSink(nullptr);
-    std::printf("  RamWorks bank 2 in its own plane OK\n");
+    std::printf("  RamWorks bank 2 in its own plane; Clear releases it; Freeze copies the planes drawn OK\n");
     mem.setHeatSink(nullptr);
 }
 
@@ -283,6 +313,87 @@ void who()
     mem.setHeatSink(nullptr);
 }
 
+// ── 3b. Executed means it ran ──────────────────────────────────────────────
+// The Debugger offers an instruction to the heatmap only after its stop
+// decision, reports its retirement, and reports an interrupt taken in its
+// place (Debugger::onInstruction / onStepCompleted / onInterruptEntered).
+// This hook keeps that order on the real debugged loop (M6502::run): an
+// instruction stopped at a PC breakpoint and resumed counts once, and an
+// IRQ taken at a boundary counts nothing for the instruction it pre-empted
+// until that instruction really runs.
+//   0300 58        CLI
+//   0301 EA        NOP
+//   0302 EA        NOP          the IRQ is taken here
+//   0303 EA        NOP          the breakpoint
+//   0304 4C 04 03  JMP $0304
+//   0400 40        RTI          the handler
+void executedMeansRan()
+{
+    struct Hook final : M6502DebugHook {
+        MemoryHeatmap* heat = nullptr;
+        const Memory* mem = nullptr;
+        M6502* cpu = nullptr;
+        uint16_t breakAt = 0x0303;
+        bool stopped = false;                 // the resume amnesty, once
+        bool onInstruction(uint16_t pc) override
+        {
+            if (pc == breakAt && !stopped) { stopped = true; return true; }
+            heat->noteHeatExec(pc, mem->debugBank(pc));
+            return false;
+        }
+        void onStepCompleted(const M6502& c, uint16_t, int cycles) override
+        {
+            if (cycles > 0) heat->noteHeatRetired(c.getStackPointer(), cycles, 0);
+        }
+        void onInterruptEntered(const M6502& c, uint16_t, int cycles) override
+        {
+            cpu->setIrqLine(M6502::IRQ_SRC_LEGACY, false);   // acknowledged
+            if (cycles > 0) heat->noteHeatInterrupt(c.getStackPointer(), cycles, 0);
+        }
+    } hook;
+    Memory mem;
+    mem.setIIEMode(true);
+    M6502 cpu(&mem);
+    const uint8_t prog[] = {0x58, 0xEA, 0xEA, 0xEA, 0x4C, 0x04, 0x03};
+    for (unsigned i = 0; i < sizeof prog; ++i) mem.memWrite(static_cast<uint16_t>(0x0300 + i), prog[i]);
+    mem.memWrite(0x0400, 0x40);
+    (void)mem.memRead(0xC08B);              // the language card's RAM, read + write,
+    (void)mem.memRead(0xC08B);              // for the IRQ vector
+    mem.memWrite(0xFFFE, 0x00);
+    mem.memWrite(0xFFFF, 0x04);
+    MemoryHeatmap heat(mem, cpu);
+    mem.setHeatSink(&heat);
+    hook.heat = &heat;
+    hook.mem = &mem;
+    hook.cpu = &cpu;
+    cpu.setDebugHook(&hook);
+    cpu.setProgramCounter(0x0300);
+    auto execs = [&](uint16_t a) { return countOf(heat, HeatData::kMain, HeatData::Exec, a); };
+    (void)cpu.run(1);                       // CLI
+    (void)cpu.run(1);                       // NOP $0301
+    assert(cpu.getProgramCounter() == 0x0302 && execs(0x0300) == 1 && execs(0x0301) == 1);
+    cpu.setIrqLine(M6502::IRQ_SRC_LEGACY, true);
+    (void)cpu.run(1);                       // the IRQ, in place of $0302
+    assert(cpu.getProgramCounter() == 0x0400 && "the IRQ was taken");
+    assert(execs(0x0302) == 0 && stampOf(heat, HeatData::kMain, HeatData::Exec, 0x0302) == 0 &&
+           "an instruction an IRQ pre-empted has not run");
+    (void)cpu.run(1);                       // RTI
+    assert(cpu.getProgramCounter() == 0x0302 && execs(0x0400) == 1);
+    (void)cpu.run(1);                       // $0302 runs now
+    assert(execs(0x0302) == 1 && "...and counts once it has");
+    const int spent = cpu.run(1);           // the breakpoint
+    assert(spent == 0 && cpu.getProgramCounter() == 0x0303 && "the breakpoint stops");
+    (void)spent;
+    assert(execs(0x0303) == 0 && "an instruction stopped at its breakpoint has not run");
+    (void)cpu.run(1);                       // resumed
+    assert(cpu.getProgramCounter() == 0x0304 && execs(0x0303) == 1 && "resumed, it counts once");
+    // Its fetch was execution, not a data read.
+    assert(countOf(heat, HeatData::kMain, HeatData::Read, 0x0303) == 0);
+    cpu.setDebugHook(nullptr);
+    mem.setHeatSink(nullptr);
+    std::printf("  executed = ran: not at a breakpoint stop, not under an IRQ taken OK\n");
+}
+
 // ── 4. Locate and cpuAddress ───────────────────────────────────────────────
 
 void inverses()
@@ -308,7 +419,12 @@ void inverses()
     assert(HeatData::locate(0xC600, slot6).plane == HeatData::kRom);
     pom2::DebugBank ignored;
     ignored.kind = pom2::DebugBank::Ignored;
-    assert(HeatData::locate(0xD000, ignored).plane < 0);
+    // A write the machine drops (LC write-protected) is still shown, where
+    // the CPU aimed it — the stray write the map is for; nothing below $C000
+    // is ever "ignored", so that stays unfiled.
+    assert(HeatData::locate(0xD000, ignored).plane == HeatData::kRom);
+    assert(HeatData::locate(0xD000, ignored).phys == 0xD000);
+    assert(HeatData::locate(0x2000, ignored).plane < 0);
     std::printf("  locate / cpuAddress inverses OK\n");
 }
 
@@ -826,6 +942,205 @@ void acceleratedAges()
     std::printf("  ages and fade in video frames under an accelerator OK\n");
 }
 
+// ── 11. The magnified grids in the ROM column's empty box ──────────────────
+// At the overview the I/O page, the zero page and the stack are one row of
+// pixels each; the window draws them 16 x 16 in the box the ROM column
+// leaves empty below $C000. The layout: as many grids as stay readable (the
+// stack dropped first, then the zero page), inside the box, apart, and
+// every cell hit-testing back to its own byte.
+void checkGrids(const std::vector<hv::MagGrid>& g, float x0, float y0, float x1, float y1, float fs,
+                const char* what)
+{
+    const hv::MagMetrics m = hv::magMetrics(fs);
+    static const hv::MagGrid::Kind order[] = {hv::MagGrid::Io, hv::MagGrid::ZeroPage, hv::MagGrid::Stack};
+    for (std::size_t i = 0; i < g.size(); ++i) {
+        const hv::MagGrid& a = g[i];
+        assert(a.kind == order[i] && "I/O first, then the zero page, then the stack");
+        if (a.x0 < x0 || a.y0 < y0 || a.x1 > x1 || a.y1 > y1) {
+            std::printf("FAIL %s: grid %zu [%g,%g]-[%g,%g] leaves the box\n", what, i, a.x0, a.y0, a.x1, a.y1);
+            assert(false);
+        }
+        assert(a.cellW >= static_cast<float>(m.minCell) && a.cellW == std::floor(a.cellW) && a.cellH == a.cellW);
+        assert(a.cellX >= a.x0 && a.cellY >= a.y0 + m.caption && "the caption is above the cells");
+        assert(a.cellX + 16.0f * a.cellW <= a.x1 + 0.01f && a.cellY + 16.0f * a.cellH <= a.y1 + 0.01f);
+        for (std::size_t j = i + 1; j < g.size(); ++j) {
+            const hv::MagGrid& b = g[j];
+            const bool apart = a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0;
+            if (!apart) {
+                std::printf("FAIL %s: grids %zu and %zu overlap\n", what, i, j);
+                assert(false);
+            }
+        }
+        // Every cell, at its centre and just inside its corners, is its byte.
+        for (int k = 0; k < 256; ++k) {
+            float ax = 0, ay = 0, bx = 0, by = 0;
+            hv::magCellRect(a, k, ax, ay, bx, by);
+            const float pts[][2] = {{(ax + bx) * 0.5f, (ay + by) * 0.5f}, {ax + 0.01f, ay + 0.01f},
+                                    {bx - 0.01f, by - 0.01f}};
+            for (const auto& p : pts) {
+                std::size_t which = 99;
+                int index = -1;
+                if (!hv::magGridHit(g, p[0], p[1], which, index) || which != i || index != k) {
+                    std::printf("FAIL %s: grid %zu cell %d hit back as %zu / %d\n", what, i, k, which, index);
+                    assert(false);
+                }
+            }
+        }
+        // A caption is not a cell.
+        std::size_t which = 0;
+        int index = 0;
+        assert(!hv::magGridHit(g, a.cellX + 1.0f, a.y0 + 1.0f, which, index));
+    }
+}
+
+void magnifiedGrids()
+{
+    struct Case { float w, h, fs; std::size_t grids; };
+    // 13 px is the UI's 100 %; the 330 x 510 box is the overview of a
+    // 1500 x 860 window with the inspector open; 26 px is a 200 % UI.
+    const Case cases[] = {
+        {330, 510, 13, 3}, {341, 442, 13, 3}, {800, 192, 13, 3}, {660, 1020, 26, 3},
+        {300, 260, 13, 2},
+        {200, 200, 13, 1},
+        {100, 100, 13, 0}, {120, 160, 13, 0},
+    };
+    for (const Case& c : cases) {
+        const float x0 = 1000.5f, y0 = 40.25f;   // anywhere on the screen, not on whole pixels
+        const auto g = hv::layoutMagGrids(x0, y0, x0 + c.w, y0 + c.h, c.fs);
+        char what[64];
+        std::snprintf(what, sizeof what, "%gx%g at %g px", c.w, c.h, c.fs);
+        if (g.size() != c.grids) {
+            std::printf("FAIL %s: %zu grids, want %zu\n", what, g.size(), c.grids);
+            assert(false);
+        }
+        checkGrids(g, x0, y0, x0 + c.w, y0 + c.h, c.fs, what);
+        for (const hv::MagGrid& m : g) assert(m.cellX == std::floor(m.cellX) && m.cellY == std::floor(m.cellY));
+    }
+    // A box that holds all three, told to draw only the I/O page (no RAM
+    // column drawn to take the zero page from): one grid, larger.
+    const auto three = hv::layoutMagGrids(0, 0, 330, 510, 13);
+    const auto one = hv::layoutMagGrids(0, 0, 330, 510, 13, 1);
+    assert(three.size() == 3 && one.size() == 1 && one[0].kind == hv::MagGrid::Io);
+    assert(one[0].cellW >= three[0].cellW);
+    // Shrinking the box never adds a grid; the I/O page is the last to go.
+    std::size_t last = 3;
+    for (float s = 1.0f; s > 0.15f; s -= 0.05f) {
+        const auto g = hv::layoutMagGrids(0, 0, 330 * s, 510 * s, 13);
+        assert(g.size() <= last);
+        last = g.size();
+        if (!g.empty()) assert(g[0].kind == hv::MagGrid::Io);
+    }
+    assert(last == 0);
+    // The cells answer at the CPU address the window selects.
+    hv::MagGrid io, zp, stack;
+    io.kind = hv::MagGrid::Io;
+    zp.kind = hv::MagGrid::ZeroPage;
+    stack.kind = hv::MagGrid::Stack;
+    assert(io.address(0x66) == 0xC066 && zp.address(0x10) == 0x0010 && stack.address(0xFF) == 0x01FF);
+    std::printf("  magnified I/O / zero page / stack grids: layout and hit test OK\n");
+}
+
+/// Every cell of `world` through `t`: its screen rectangle hit-tests back to
+/// it on the screen grids, and its centre taken back to map units hits it
+/// on the map grids. Returns how many cell centres fall inside the w x h view.
+int checkThrough(const std::vector<hv::MagGrid>& world, const hv::Transform& t, float ox, float oy, float w,
+                 float h, const char* what)
+{
+    std::vector<hv::MagGrid> screen;
+    for (const hv::MagGrid& g : world) screen.push_back(hv::magGridToScreen(g, t, ox, oy));
+    int inView = 0;
+    for (std::size_t i = 0; i < screen.size(); ++i)
+        for (int k = 0; k < 256; ++k) {
+            float ax = 0, ay = 0, bx = 0, by = 0;
+            hv::magCellRect(screen[i], k, ax, ay, bx, by);
+            const float sx = (ax + bx) * 0.5f, sy = (ay + by) * 0.5f;
+            std::size_t which = 99;
+            int index = -1;
+            const bool onScreen = hv::magGridHit(screen, sx, sy, which, index) && which == i && index == k;
+            const bool onMap = hv::magGridHit(world, t.toCanvasX(sx - ox), t.toCanvasY(sy - oy), which, index) &&
+                               which == i && index == k;
+            if (!onScreen || !onMap) {
+                std::printf("FAIL %s: grid %zu cell %d (screen %d, map %d)\n", what, i, k, onScreen, onMap);
+                assert(false);
+            }
+            if (sx >= ox && sx < ox + w && sy >= oy && sy < oy + h) ++inView;
+        }
+    return inView;
+}
+
+// The grids are part of the map: laid out once in map units, in the ROM
+// column's empty box, and drawn through the view's transform — they zoom,
+// pan and clip with it.
+void gridsOnTheMap()
+{
+    const hv::Layout l = hv::makeLayout({HeatData::kMain, HeatData::auxPlane(0), HeatData::kRom}, true);
+    const float ox = 61.0f, oy = 97.0f, w = 1068.0f, h = 680.0f, fs = 14.0f;
+    const hv::Transform fit = hv::fit(l, w, h, true);
+    const auto world = hv::layoutMagGridsOnMap(l, fit, ox, oy, fs);
+    assert(world.size() == 3 && "a 1500 x 860 window with the inspector holds all three");
+    // In the ROM column, inside rows $00-$BF, clear of the ROM's own rows.
+    float rx = 0, ry = 0;
+    assert(hv::cellOrigin(l, HeatData::kRom, 0x0000, rx, ry));
+    const float boxTop = std::min(hv::rowY(l, 0), hv::rowY(l, 0xBF)), boxBottom = boxTop + 0xC0;
+    for (const hv::MagGrid& g : world) {
+        assert(g.x0 >= rx - 0.01f && g.x1 <= rx + hv::Layout::kPlane + 0.01f);
+        assert(g.y0 >= boxTop - 0.01f && g.y1 <= boxBottom + 0.01f);
+        int col = -1;
+        uint16_t phys = 0;
+        assert(!hv::hit(l, (g.cellX + g.x1) * 0.5f, (g.cellY + g.y1) * 0.5f, col, phys) &&
+               "no byte of the map under a grid");
+    }
+    // At the fit they are where layoutMagGrids put them on screen: whole
+    // pixels, square cells.
+    const hv::MagGrid s0 = hv::magGridToScreen(world[0], fit, ox, oy);
+    assert(std::fabs(s0.cellX - std::round(s0.cellX)) < 0.01f && std::fabs(s0.cellY - std::round(s0.cellY)) < 0.01f);
+    assert(std::fabs(s0.cellW - s0.cellH) < 0.01f && s0.cellW >= static_cast<float>(hv::magMetrics(fs).minCell));
+    // The layout does not depend on the zoom: the same fit, the same grids.
+    const auto again = hv::layoutMagGridsOnMap(l, fit, ox, oy, fs);
+    assert(again.size() == world.size() && again[1].cellX == world[1].cellX && again[2].cellH == world[2].cellH);
+
+    // At the fit, every cell is on screen and its own byte.
+    assert(checkThrough(world, fit, ox, oy, w, h, "fit") == 3 * 256);
+    // Zoomed x4 on the I/O grid: its cells four times as wide, still each
+    // its own byte, the grid's centre where the zoom held it.
+    hv::Transform z = fit;
+    const float gx = (world[0].cellX + 8.0f * world[0].cellW), gy = (world[0].cellY + 8.0f * world[0].cellH);
+    hv::zoomAt(z, l, w, h, fit.toScreenX(gx), fit.toScreenY(gy), 4.0f);
+    const hv::MagGrid sz = hv::magGridToScreen(world[0], z, ox, oy);
+    assert(std::fabs(sz.cellW - 4.0f * s0.cellW) < 0.05f && sz.cellH >= s0.cellH - 0.01f);
+    assert(std::fabs(ox + z.toScreenX(gx) - (ox + fit.toScreenX(gx))) < 0.5f);
+    const int zoomed = checkThrough(world, z, ox, oy, w, h, "zoomed x4");
+    assert(zoomed > 0 && zoomed < 3 * 256);
+    // Panned so the I/O grid's centre is on the view's left edge: half of it
+    // out of the view (clipped), the other half still its own bytes.
+    hv::Transform p = z;
+    p.panX = gx;
+    const int half = checkThrough(world, p, ox, oy, w, h, "panned half out");
+    int ioIn = 0;
+    const hv::MagGrid sp = hv::magGridToScreen(world[0], p, ox, oy);
+    for (int k = 0; k < 256; ++k) {
+        float ax = 0, ay = 0, bx = 0, by = 0;
+        hv::magCellRect(sp, k, ax, ay, bx, by);
+        if ((ax + bx) * 0.5f >= ox) ++ioIn;
+    }
+    assert(ioIn == 128 && "the right half of the I/O grid, columns 8-F");
+    assert(half > 0);
+    // A view too small for a readable cell lays out nothing; no ROM column,
+    // nothing.
+    assert(hv::layoutMagGridsOnMap(l, hv::fit(l, 200, 120, true), 0, 0, fs).empty());
+    const hv::Layout noRom = hv::makeLayout({HeatData::kMain}, true);
+    assert(hv::layoutMagGridsOnMap(noRom, hv::fit(noRom, w, h, true), 0, 0, fs).empty());
+    // The grids' own 16 x 16 pool (the minimap): an access survives.
+    std::vector<hv::HeatCell> cells(256), pooled;
+    cells[0x9F].k[HeatData::Write] = 200;
+    hv::maxPool(cells, 16, 5, 3, pooled, true, 16);
+    assert(pooled.size() == 15);
+    int lit = 0;
+    for (const hv::HeatCell& c : pooled) lit += c.k[HeatData::Write] == 200;
+    assert(lit == 1);
+    std::printf("  the grids on the map: laid out in map units, through fit / zoom / pan OK\n");
+}
+
 }  // namespace
 
 int main()
@@ -833,6 +1148,7 @@ int main()
     acceptance();
     banksApart();
     who();
+    executedMeansRan();
     inverses();
     lifetime();
     view();
@@ -842,6 +1158,8 @@ int main()
     pooling();
     screenSpots();
     acceleratedAges();
+    magnifiedGrids();
+    gridsOnTheMap();
     std::printf("memory_heatmap: OK\n");
     return 0;
 }

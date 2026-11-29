@@ -1,0 +1,23 @@
+# Graphify (code map) scope — gitignore syntax. See docs/GRAPHIFY.md.
+# POM2's own code, tests and tools are mapped; third-party code, build
+# trees, media, firmware and artwork are not.
+build/
+build_wasm/
+build-libretro/
+imgui/
+third_party/
+src/third_party/
+src/IconsFontAwesome6.h
+roms/
+disks_3.5/
+disks_5.4/
+hdv/
+floppyemu/
+cassettes/
+prodos_folder/
+pic/
+fonts/
+resources/
+reports/
+research_notes/
+graphify-out/

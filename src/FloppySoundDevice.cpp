@@ -126,7 +126,7 @@ bool FloppySoundDevice::loadSamples(const std::string& dir, FormFactor ff)
     // Release-store publishes the samples_ writes above to the audio thread.
     samplesLoaded_.store(allLoaded, std::memory_order_release);
     if (allLoaded) {
-        pom2::log().info("FloppySound",
+        pom2::log().debug("FloppySound",
             std::string("loaded 10 ") + p + "\" samples from " + dir);
     }
     return allLoaded;
@@ -151,7 +151,7 @@ int FloppySoundDevice::loadExtras(const std::string& dir)
     }
     extraMask_.store(mask, std::memory_order_release);
     if (loaded)
-        pom2::log().info("FloppySound", "loaded " + std::to_string(loaded) +
+        pom2::log().debug("FloppySound", "loaded " + std::to_string(loaded) +
                          " drive extra(s) (door / head stop) from " + dir);
     return loaded;
 }
@@ -244,7 +244,7 @@ bool FloppySoundDevice::loadVirtualII(const std::string& dir, std::string* error
     }
     viiReady_.store(requiredOk, std::memory_order_release);
     if (requiredOk) {
-        pom2::log().info("FloppySound",
+        pom2::log().debug("FloppySound",
             "loaded Virtual ][ set (" + std::to_string(loaded) +
             " files) from " + dir);
     }

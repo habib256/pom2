@@ -145,7 +145,7 @@ bool MouseCard::loadRoms(const std::string& slotRomPath,
             return false;
         }
         slotRomLoaded = true;
-        pom2::log().info("Mouse",
+        pom2::log().debug("Mouse",
             "Loaded slot ROM " + slotRomPath + " (2048 bytes)");
     }
 

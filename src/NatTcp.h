@@ -30,7 +30,7 @@
 //     be less than 2 hours 4 minutes — kIdleMs is exactly that. Without one,
 //     a guest that rebooted or lost its stack left connections with nothing
 //     in flight (so nothing ever retransmitted and failed) holding slots of
-//     the 32-entry table for the whole session (NeoST audit, 2026-11-11).
+//     the 32-entry table for the whole session (audit of 2026-11-11).
 
 #ifndef POM2_NAT_TCP_H
 #define POM2_NAT_TCP_H

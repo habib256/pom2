@@ -3,6 +3,7 @@
 
 #include "AtomicFileReplace.h"
 #include "EmulationController.h"
+#include "ResourcePaths.h"
 #include "SessionArchive.h"
 #include "SessionLoadQueue.h"
 #include "SessionMachine.h"
@@ -10,6 +11,7 @@
 #include "SnapshotIO.h"
 
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <system_error>
 
@@ -78,7 +80,13 @@ bool decodeInputRecording(const std::vector<uint8_t>& bytes, InputRecordingFile&
                        bytes.begin() + static_cast<std::ptrdiff_t>(r.at + sessionLen));
     r.at += sessionLen;
     const uint32_t count = r.u32();
-    if (!r.ok || count > kMaxEntries) { error = "truncated recording (entries)"; return false; }
+    // An entry is at least kMinEntryBytes on disk, so the file's own length
+    // bounds the count: a corrupt count field used to reserve gigabytes (and
+    // threw length_error on a 32-bit build, from a drop callback).
+    constexpr std::size_t kMinEntryBytes = 73;   // 8+1+3*4+4*8+8+8+4, text empty
+    if (!r.ok || count > kMaxEntries || count > (bytes.size() - r.at) / kMinEntryBytes) {
+        error = "truncated recording (entries)"; return false;
+    }
     out.entries.reserve(count);
     uint64_t lastCycle = 0;
     for (uint32_t i = 0; i < count; ++i) {
@@ -168,18 +176,47 @@ bool playInputRecording(EmulationController& controller, const std::string& path
     if (!decodeInputRecording(bytes, file, error)) return false;
     SessionArchive session;
     if (!decodeSessionArchive(file.session, session, error)) return false;
+    // The worker stays parked from the session load to the playback's start:
+    // the load releases the state lock before beginInputPlaybackLocked takes
+    // it again, and a worker still Running ran a slice in between — the
+    // machine then no longer stood on the recording's first cycle, and the
+    // playback was refused (or, had it been accepted, would have started
+    // late). Not under the lock: the load does file and UI work of its own.
+    const bool wasRunning = controller.getMode() == EmulationController::Mode::Running;
+    controller.stop();
+    auto refuse = [&] {
+        if (wasRunning) controller.setMode(EmulationController::Mode::Running);
+        return false;
+    };
     // The session load the user knows (File ▸ Open session): on the
     // desktop it goes through the UI's own queue, which rebuilds the panels.
     const bool loaded = controller.sessionLoadQueue()
         ? controller.sessionLoadQueue()->load(session, error)
         : reconstructSession(controller, session, error);
-    if (!loaded) return false;
+    if (!loaded) return refuse();
     {
         auto state = controller.lockState();
-        if (!controller.beginInputPlaybackLocked(std::move(file.entries), error)) return false;
+        if (!controller.beginInputPlaybackLocked(std::move(file.entries), error)) return refuse();
     }
     controller.setMode(EmulationController::Mode::Running);
     return true;
+}
+
+std::string newInputRecordingPath()
+{
+    std::error_code ec;
+    const std::filesystem::path dir = userDataDir() / "recordings";
+    std::filesystem::create_directories(dir, ec);
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+#if defined(_WIN32)
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    char name[64];
+    std::strftime(name, sizeof name, "rec-%Y%m%d-%H%M%S.pom2rec", &local);
+    return (dir / name).u8string();
 }
 
 } // namespace pom2

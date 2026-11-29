@@ -262,7 +262,7 @@ Bytes queryHostDns(const Bytes& query)
     // Apple's libresolv (BIND 9's, like FreeBSD's) splits the teardown:
     // res_nclose only closes the sockets, res_ndestroy also frees what
     // res_ninit allocated. With res_nclose every lookup leaked ~250 bytes —
-    // measured +49 MB over 200 000 lookups (NeoST audit, 2026-11-11). glibc
+    // measured +49 MB over 200 000 lookups (audit of 2026-11-11). glibc
     // has no res_ndestroy; its res_nclose frees what its res_ninit took.
 #if defined(__APPLE__) || defined(__FreeBSD__)
     res_ndestroy(&state);

@@ -230,6 +230,7 @@ public:
     bool    takesC800() const override { return true; }  // MAME a2bus.h:145 take_c800
     bool    exposesIicOnboardRom() const override;
     void    onReset() override;
+    void    onPowerCycle() override;
     void    advanceCycles(int cycles) override;
 
     // Rewind/snapshot: transfer-in-progress state (unit select, block

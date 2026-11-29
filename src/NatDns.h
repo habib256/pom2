@@ -10,7 +10,7 @@
 // pending work is bounded and new wire lookups are limited to four/second.
 // The IPv4 and IPv6 servers of one backend share that budget
 // (`shareBudgetWith`): two proxies with a bucket each let a guest reach
-// eight a second by alternating families (NeoST audit, 2026-11-11).
+// eight a second by alternating families (audit of 2026-11-11).
 // queryHostDns in NatHostSockets owns the platform-specific blocking call.
 //
 // [B] RFC 1035 § 4 (message format), § 4.1.1 (header, RCODE values).

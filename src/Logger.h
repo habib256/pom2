@@ -22,7 +22,10 @@
 #define POM2_LOGGER_H
 
 #include <cstddef>
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <functional>
 #include <mutex>
 #include <string>
 
@@ -89,9 +92,19 @@ public:
         const std::string safeMsg = sanitizeLogText(msg);
         std::lock_guard<std::mutex> lk(mtx);
         if (sink_) {
+            // A host's own log (a libretro frontend) has its own level
+            // filter: it gets every line.
             sink_(sinkUser_, level, safeTag.c_str(), safeMsg.c_str());
             return;
         }
+        // The console: what a user needs to see by default — the version,
+        // the machine, the media, and anything wrong. The plumbing (which
+        // card ROM was found where, audio buffer sizes, start-up resets) is
+        // Debug, shown with POM2_LOG=debug.
+        if (static_cast<int>(level) < minLevel_) return;
+        if (level == LogLevel::Info && minLevel_ > static_cast<int>(LogLevel::Debug) &&
+            repeatedJustNow(safeTag, safeMsg))
+            return;
         std::fprintf(stderr, "[%s] %s: %s\n",
                      names[static_cast<int>(level)], safeTag.c_str(),
                      safeMsg.c_str());
@@ -105,11 +118,43 @@ public:
         sink_ = sink;
         sinkUser_ = user;
     }
+    /// The lowest level the console prints (never applied to a sink).
+    /// Default Info; $POM2_LOG = debug | info | warn | error overrides it.
+    void setConsoleLevel(LogLevel level) {
+        std::lock_guard<std::mutex> lk(mtx);
+        minLevel_ = static_cast<int>(level);
+    }
+    Logger() {
+        if (const char* e = std::getenv("POM2_LOG")) {
+            const std::string v(e);
+            if (v == "debug") minLevel_ = 0;
+            else if (v == "warn") minLevel_ = 2;
+            else if (v == "error") minLevel_ = 3;
+        }
+    }
+
     void debug(const char* tag, const std::string& m) { log(LogLevel::Debug, tag, m); }
     void info (const char* tag, const std::string& m) { log(LogLevel::Info,  tag, m); }
     void warn (const char* tag, const std::string& m) { log(LogLevel::Warn,  tag, m); }
     void error(const char* tag, const std::string& m) { log(LogLevel::Error, tag, m); }
 private:
+    /// The same Info line again within a second: start-up builds the default
+    /// machine and then the saved profile, so "Loaded DIRTBIKE.dsk" came
+    /// three times. One second, so an event that really repeats (a save, a
+    /// mount) is still reported each time it happens. Called under `mtx`.
+    bool repeatedJustNow(const std::string& tag, const std::string& msg) {
+        const auto now = std::chrono::steady_clock::now();
+        const std::size_t h = std::hash<std::string>{}(tag + '\x1f' + msg);
+        for (Recent& r : recent_)
+            if (r.hash == h && now - r.at < std::chrono::seconds(1)) { r.at = now; return true; }
+        recent_[recentNext_] = {h, now};
+        recentNext_ = (recentNext_ + 1) % (sizeof recent_ / sizeof recent_[0]);
+        return false;
+    }
+    struct Recent { std::size_t hash = 0; std::chrono::steady_clock::time_point at{}; };
+    Recent recent_[16];
+    std::size_t recentNext_ = 0;
+    int minLevel_ = static_cast<int>(LogLevel::Info);
     std::mutex mtx;
     Sink sink_ = nullptr;
     void* sinkUser_ = nullptr;

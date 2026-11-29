@@ -606,11 +606,17 @@ void testModeSevenIsTestNotTp4096()
     assert(!card->testModeActive());
     assert(card->tpRateHz() == 256);
 
-    // A reset clears it too.
+    // A bus RESET does not: the uPD1990AC has no reset pin and runs from its
+    // own battery ([B] its data sheet, cited in ClockCard::onReset; POM2
+    // cleared it until 2026-11-29). The next mode latch leaves test mode.
     card->deviceSelectWrite(0, seven);
     card->deviceSelectWrite(0, seven | kBitStb);
     assert(card->testModeActive());
     card->onReset();
+    assert(card->testModeActive());
+    card->deviceSelectWrite(0, tp256);
+    card->deviceSelectWrite(0, tp256 | kBitStb);
+    card->deviceSelectWrite(0, tp256);
     assert(!card->testModeActive());
 }
 

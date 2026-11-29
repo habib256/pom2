@@ -301,7 +301,8 @@ void MainWindow::renderCommandPalette()
     add("help.bug",    "Help", "Report a bug");
     add("layout.emulation", "Layout", "Emulation layout");
     add("layout.reset",     "Layout", "Mini-Apple II layout");
-    add("layout.debug",     "Layout", "Debug layout");
+    add("layout.debug",     "Layout", "Basic Dev layout (screen, Debugger, Watch)");
+    add("layout.frenchtouch", "Layout", "French Touch Dev layout (four panes)");
     {
         std::size_t n = 0;
         const pom2::UiAccent* accents = pom2::allAccents(n);
@@ -414,6 +415,7 @@ void MainWindow::runCommand(const std::string& id)
     if (id == "layout.reset")     { pendingDockLayout_ = DockLayout::Reset;     dockLayoutRequested_ = true; dockLayoutByUser_ = true; return; }
     if (id == "layout.emulation") { pendingDockLayout_ = DockLayout::Emulation; dockLayoutRequested_ = true; dockLayoutByUser_ = true; return; }
     if (id == "layout.debug")     { pendingDockLayout_ = DockLayout::Debug;     dockLayoutRequested_ = true; dockLayoutByUser_ = true; return; }
+    if (id == "layout.frenchtouch") { pendingDockLayout_ = DockLayout::FrenchTouch; dockLayoutRequested_ = true; dockLayoutByUser_ = true; return; }
     if (id.rfind("accent.", 0) == 0) {
         uiAccent_ = pom2::accentFromKey(id.c_str() + 7);
         applyUiTheme();
@@ -487,6 +489,7 @@ void MainWindow::renderMenuBar()
 {
     if (!ImGui::BeginMainMenuBar()) return;
 
+    pom2::openMenuIfAsked("File");
     if (ImGui::BeginMenu("File")) {
 #ifdef __EMSCRIPTEN__
         // In the browser the session rows stay FIRST: its File menu's length
@@ -545,10 +548,14 @@ void MainWindow::renderMenuBar()
                               "DOS 3.3 disk, see the pom2_dos33 tool.");
         if (!basicListingStatus_.empty()) ImGui::TextDisabled("%s", basicListingStatus_.c_str());
 #ifndef __EMSCRIPTEN__
-        ImGui::Separator();
+        // Two different things kept apart (owner, 2026-11-29): a session is
+        // the machine as it stands; a recording is what was typed and moved,
+        // played back from a session it carries.
+        pom2::menuHeading("Session");
         if (ImGui::MenuItem(ICON_FA_FLOPPY_DISK "  Save session...")) sessionFilePicker_.open(true);
         if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN "  Open session...")) sessionFilePicker_.open(false);
         renderBrowserSessionMenu();
+        pom2::menuHeading("Record & play");
         renderInputRecordingMenu();
         // Quit is a no-op in the browser: the frame loop is driven by
         // emscripten_set_main_loop_arg (main.cpp), which ignores
@@ -815,6 +822,7 @@ void MainWindow::renderMenuBar()
         ImGui::EndMenu();
     }
 
+    pom2::openMenuIfAsked("Devices");
     if (ImGui::BeginMenu("Devices")) {
         // Slot Configuration first: it decides what the rest contains. Then
         // one submenu per kind of device, so the menu is seven lines and not
@@ -847,6 +855,9 @@ void MainWindow::renderMenuBar()
         group(ICON_FA_GAMEPAD "  Input",             pom2::PanelGroup::DevInput);
         group(ICON_FA_PRINT "  Printers & serial", pom2::PanelGroup::DevPrinting);
         group(ICON_FA_NETWORK_WIRED "  Network",           pom2::PanelGroup::DevNetwork);
+        // Every graphics card valid on this machine, and Le Chat Mauve's
+        // own panel with them (owner, 2026-11-29).
+        renderGraphicsCardMenu();
         group(ICON_FA_MICROCHIP "  Other cards",       pom2::PanelGroup::DevOther);
         // The Z80 cards — four slot cards and the //e's aux-slot Premium
         // SoftCard — as one group (2026-11-28; MainWindow_CardShortcuts.cpp).
@@ -924,8 +935,10 @@ void MainWindow::renderMenuBar()
         ImGui::EndMenu();
     }
 
+    pom2::openMenuIfAsked("Display");
     if (ImGui::BeginMenu("Display")) {
-        // No "Graphics card" submenu (removed 2026-11-29, owner: not useful):
+        // No "Graphics card" submenu HERE (removed 2026-11-29; it is now
+        // Devices > Graphics cards, MainWindow_CardShortcuts.cpp):
         // the cards are chosen in Slot Configuration, or by name in the
         // command palette ("video7", "feline"…).
         // Presentation aspect (Phase 6). The Apple II pixel is not square;
@@ -993,6 +1006,7 @@ void MainWindow::renderMenuBar()
         ImGui::EndMenu();
     }
 
+    pom2::openMenuIfAsked("View");
     if (ImGui::BeginMenu("View")) {
         // ── Full screen = kiosk ─────────────────────────────────────────
         // There is no separate "full screen": going full screen IS kiosk
@@ -1034,6 +1048,7 @@ void MainWindow::renderMenuBar()
         // Task-oriented presets. No checkmarks on purpose: the entries are
         // actions, and the moment the user drags a tab the "active" preset
         // stops describing what's on screen.
+        pom2::openMenuIfAsked(ICON_FA_TABLE_COLUMNS " Layout");
         if (ImGui::BeginMenu(ICON_FA_TABLE_COLUMNS " Layout")) {
             auto layoutItem = [&](const char* label, DockLayout p,
                                   const char* tip) {
@@ -1051,10 +1066,13 @@ void MainWindow::renderMenuBar()
                        "The machine on a desk: the screen above its keyboard on\n"
                        "the left; Drives, Disk Library and Slot Configuration\n"
                        "tabbed on the right.");
-            layoutItem(ICON_FA_BUG "  Debug", DockLayout::Debug,
-                       "Screen Inspector on the left (a tab beside the screen),\n"
-                       "Debugger on the right; memory viewer, maps and the other\n"
-                       "inspectors as tabs behind it.");
+            layoutItem(ICON_FA_BUG "  Basic Dev", DockLayout::Debug,
+                       "The Apple II screen on the left, the Debugger on the right\n"
+                       "with the Watch window under it.");
+            layoutItem(ICON_FA_BORDER_ALL "  French Touch Dev", DockLayout::FrenchTouch,
+                       "Four panes, as in French Touch's AppleWin (SHOW4): the Beam\n"
+                       "Inspector and the Debugger on top; under them a video page of\n"
+                       "your choice (the Paint Editor's Monitor) and the Memory Heatmap.");
             ImGui::Separator();
             ImGui::TextDisabled("Drag any tab to re-dock; layout is saved.");
             if (ImGui::IsItemHovered())
@@ -1138,6 +1156,7 @@ void MainWindow::renderMenuBar()
         ImGui::EndMenu();
     }
 
+    pom2::openMenuIfAsked("Tools");
     if (ImGui::BeginMenu("Tools")) {
         if (ImGui::MenuItem(ICON_FA_TERMINAL "  Command palette...", "Ctrl+Shift+P"))
             openCommandPalette();
@@ -1152,16 +1171,15 @@ void MainWindow::renderMenuBar()
         panelMenuItem(pom2::PanelId::Debugger);
         panelMenuItem(pom2::PanelId::Watch);
         panelMenuItem(pom2::PanelId::ScreenInspector);
-        // The heatmap at the root; every other view of memory under one
-        // "Memory map" submenu (owner, 2026-11-28).
+        // Two views of memory in the menu: the heatmap (where, live) and
+        // the viewer (the bytes). The Memory Map Bar, its horizontal twin
+        // and the Memory Map Grid answer the heatmap's question with less —
+        // regions, labels, rails and every bank are on the heatmap — so they
+        // left the menu on 2026-11-29 (owner: no useless options in the
+        // developer interface). They still exist: command palette, "memory
+        // map".
         panelMenuItem(pom2::PanelId::MemHeatmap);
-        if (ImGui::BeginMenu(ICON_FA_MAP "  Memory map")) {
-            panelMenuItem(pom2::PanelId::MemViewer);
-            panelMenuItem(pom2::PanelId::MemBar);
-            panelMenuItem(pom2::PanelId::MemBarH);
-            panelMenuItem(pom2::PanelId::MemGrid);
-            ImGui::EndMenu();
-        }
+        panelMenuItem(pom2::PanelId::MemViewer);
         pom2::menuHeading("Graphics");
         panelMenuItem(pom2::PanelId::HgrPaint);
         panelMenuItem(pom2::PanelId::HgrSprite);
@@ -1171,6 +1189,9 @@ void MainWindow::renderMenuBar()
             ImGui::SetTooltip("Design sound effects for the Apple II's 1-bit speaker: 50 built-in\n"
                               "cues, a pitch and duration curve, live preview, and an assembler\n"
                               "export of the table your program plays through $C030.");
+        // The AY Keyboard: a piano and a tune player on private AY chips —
+        // the Mockingboard's sound with no card and no running machine.
+        panelMenuItem(pom2::PanelId::AyKeys);
         // AI control is not a tool like the others — it opens the machine to
         // a program outside POM2 — so it gets its own section, set apart.
         // The row hides itself under WASM (AiControlServer cannot open a
@@ -1184,6 +1205,7 @@ void MainWindow::renderMenuBar()
         ImGui::EndMenu();
     }
 
+    pom2::openMenuIfAsked("Help");
     if (ImGui::BeginMenu("Help")) {
         // Three rows, and one of them used to be wrong: ROM Status's tooltip
         // was attached to the Abstraction Levels item (two IsItemHovered

@@ -766,7 +766,7 @@ void EmulationController::start()
         // The audio is made on this thread: ask the OS to run it ahead of
         // ordinary work, as far as the user may (ThreadPriority.h).
         pom2::runGuarded("Emulation", [this] {
-            pom2::log().info("Emulation", "thread " + pom2::raiseCurrentThreadPriority());
+            pom2::log().debug("Emulation", "thread " + pom2::raiseCurrentThreadPriority());
             workerLoop();
         });
         mode.store(Mode::Stopped);
@@ -1300,7 +1300,10 @@ void EmulationController::flushAudioForRewind()
 
 void EmulationController::noteTimeJump(bool keepDebuggerMeasurements)
 {
-    endInputJournalLocked("the machine jumped in time (a rewind, a snapshot, a session)");
+    // After the restore, at every caller: the machine already stands
+    // elsewhere in time, so the recording closes where it last stood.
+    endInputJournalLocked("the machine jumped in time (a rewind, a snapshot, a session)",
+                          /*machineAlreadyChanged=*/true);
     // Caller holds stateMtx. Jumping the CPU/RAM back in time leaves the
     // free-running audio devices holding samples — and cycle stamps — from a
     // future that no longer happens.

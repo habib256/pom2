@@ -21,6 +21,7 @@
 #include "Disassembler6502.h"
 #include "EmulationController.h"
 #include "FetchedPagesFile.h"
+#include "IconsFontAwesome6.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "PinchZoom_ImGui.h"
@@ -65,6 +66,12 @@ const ModeColour kModeColours[] = {
 const ImU32 kPage1Colour = IM_COL32(60, 70, 110, 255);
 const ImU32 kPage2Colour = IM_COL32(110, 150, 255, 255);
 const ImU32 kSplitColour = IM_COL32(255, 255, 255, 255);
+/// What the two edges of the picture are (the legend's tooltip, and the
+/// Beam line's "top edge: line N").
+const char* const kEdgesLegend =
+    "Left edge: every line - its mode, its page, and a white mark when a\n"
+    "switch is thrown inside the line.\n"
+    "Top edge: ONE line read byte by byte - the line last under the mouse.";
 
 ImU32 modeColour(const char* mode)
 {
@@ -198,7 +205,7 @@ void ScreenInspector_ImGui::render(EmulationController& ctrl, Apple2Display& dis
     // preset puts it on the left, beside the Debugger). This size only serves
     // a window the user has pulled out to float.
     ImGui::SetNextWindowSize(ImVec2(900, 760), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Screen Inspector", open)) { ImGui::End(); return; }
+    if (!ImGui::Begin("Beam Inspector###Screen Inspector", open)) { ImGui::End(); return; }
 
     // The display is rendered by whoever shows it first this frame; with the
     // Apple II Screen hidden behind this panel's tab, that is us. No lock
@@ -268,22 +275,38 @@ void ScreenInspector_ImGui::render(EmulationController& ctrl, Apple2Display& dis
                               "on any picture). The cross is drawn while the beam view is on,\n"
                               "and whenever the machine is stopped.");
     }
-    ImGui::SameLine();
-    ImGui::Checkbox("Fit", &fit_);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Size the picture to the panel, like the Apple II Screen.\nUntick to choose the zoom.");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(fit_);
-    ImGui::SetNextItemWidth(120);
-    ImGui::SliderFloat("Zoom", &zoom_, 1.0f, 6.0f, "x%.1f");
-    ImGui::EndDisabled();
-    // The two saves stay on the row while they fit (half a window is common).
-    const auto next = [](const char* label) {
+    // Every control stays on ONE row while it fits (half a window is common).
+    const auto fits = [](float wide) {
         ImGui::SameLine();
-        const float wide = ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f;
         if (ImGui::GetCursorPosX() + wide > ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x)
             ImGui::NewLine();
     };
+    const auto next = [&](const char* label) {
+        fits(ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f);
+    };
+    // Zoom reads as ONE control: its label, then Fit, then the factor. With
+    // Fit on the slider is greyed and shows the factor the fit chose.
+    {
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float sliderW = 100.0f;
+        fits(ImGui::CalcTextSize("Zoom").x + style.ItemSpacing.x + ImGui::GetFrameHeight() +
+             style.ItemInnerSpacing.x + ImGui::CalcTextSize("Fit").x + style.ItemSpacing.x + sliderW);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Zoom");
+        ImGui::SameLine();
+        ImGui::Checkbox("Fit", &fit_);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Size the picture to the panel, like the Apple II Screen.\nUntick to choose the zoom.");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(fit_);
+        ImGui::SetNextItemWidth(sliderW);
+        ImGui::SliderFloat("##zoom", &zoom_, 1.0f, 6.0f, "x%.1f");
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", fit_ ? "The factor Fit chose for this panel. Untick Fit to set your own."
+                                         : "The picture's zoom (also: pinch, or Ctrl+wheel - Cmd+wheel on a Mac -\n"
+                                           "over the picture).");
+    }
     // Run until the beam is somewhere: the next line, the top of the next
     // frame, the start of vertical blanking. A right click on the picture
     // runs to that point.
@@ -298,17 +321,21 @@ void ScreenInspector_ImGui::render(EmulationController& ctrl, Apple2Display& dis
     next("VBL");
     if (ImGui::Button("VBL")) ctrl.debugRunToBeam(192, 0);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Run until vertical blanking starts (V 192, H 0), then stop.");
-    next("Switches");
+    fits(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Switches").x);
     ImGui::Checkbox("Switches", &showSwitches_);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("List every video soft switch the program threw during the frame,\n"
                           "with the beam position (V, H) of each and the instruction that\n"
                           "did it. Click a row: the Debugger's listing goes to it.");
-    next("Save PNG");
-    if (ImGui::Button("Save PNG") && savePng) savePng();
-    next("Save pages as fetched");
+    // The two saves, as icons at the end of the row.
+    fits(2.0f * (ImGui::CalcTextSize(ICON_FA_FILE_EXPORT).x + ImGui::GetStyle().FramePadding.x * 2.0f) +
+         ImGui::GetStyle().ItemSpacing.x);
+    if (ImGui::Button(ICON_FA_CAMERA "##savepng") && savePng) savePng();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Save PNG: the picture as a screenshot (F9)");
+    ImGui::SameLine();
     ImGui::BeginDisabled(!applePicture);
-    if (ImGui::Button("Save pages as fetched")) {
+    if (ImGui::Button(ICON_FA_FILE_EXPORT "##savefetched")) {
         auto pages = std::make_unique<Memory::FetchedPages>();
         {
             auto st = ctrl.lockState();
@@ -322,21 +349,57 @@ void ScreenInspector_ImGui::render(EmulationController& ctrl, Apple2Display& dis
         status_ = !error.empty() ? "Save failed: " + error
                                  : "Saved " + std::to_string(written.size()) + " page(s) as " +
                                    base + "-* in " + dir.string();
+        statusUntil_ = ImGui::GetTime() + 10.0;
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("The video pages built from what the beam read: every byte from the\n"
+        ImGui::SetTooltip("Save the pages as the beam fetched them (no key).\n"
+                          "The video pages built from what the beam read: every byte from the\n"
                           "page its screen position displayed, with what RAM held at that moment.\n"
                           "One file per page the frame used: hi-res (8 KB), text / lo-res (1 KB),\n"
-                          "and their AUX halves for 80 columns and the double modes.\n"
-                          "They open in the Paint editor and in any Apple II tool.");
-    if (!status_.empty()) ImGui::TextDisabled("%s", status_.c_str());
+                          "and their AUX halves for 80 columns and the double modes, in the\n"
+                          "screenshots folder. They open in the Paint editor and in any Apple II tool.%s%s",
+                          status_.empty() ? "" : "\n\nLast save: ", status_.c_str());
+    // The colours of the two edges, on demand: they used to take two lines
+    // above the picture for good.
+    {
+        const char* label = "Legend (?)";
+        fits(ImGui::CalcTextSize(label).x);
+        ImGui::TextDisabled("%s", label);
+        if (ImGui::IsItemHovered()) {
+            ImGui::BeginTooltip();
+            for (const ModeColour& m : kModeColours) legendSwatch(m.colour, m.mode);
+            ImGui::NewLine();
+            legendSwatch(kPage1Colour, "page 1");
+            legendSwatch(kPage2Colour, "page 2");
+            legendSwatch(kSplitColour, "switch inside a line");
+            ImGui::NewLine();
+            ImGui::TextUnformatted(kEdgesLegend);
+            ImGui::EndTooltip();
+        }
+    }
+    // What the last save did, for ten seconds (and in the button's tooltip
+    // for good): a status line that stayed cost the picture a line for ever.
+    if (!status_.empty() && ImGui::GetTime() < statusUntil_) ImGui::TextDisabled("%s", status_.c_str());
 
     // The readout sits ABOVE the picture so it stays visible whatever the
     // window's height; it describes the picture drawn below it, so its lines
     // are reserved here and filled once the picture's geometry is known.
+    // Two lines when the panel is wide enough for the Pixel and Memory
+    // readouts side by side, three otherwise — decided by the WIDTH alone,
+    // against the longest line either can print, so the picture never moves
+    // when the mouse enters it.
+    bool oneProbeLine = false;
+    float readoutLineH = 0.0f;
+    {
+        ScopedMonoFont mono;
+        const char* widest = "Pixel   X 559 of 0-559   Y 191   DLORES, page 2 (MIXED on)   "
+                             "Memory  $2000 (aux) = $FF 'W'   byte 39 of the line, bit 6";
+        oneProbeLine = ImGui::CalcTextSize(widest).x <= ImGui::GetContentRegionAvail().x;
+        readoutLineH = ImGui::GetTextLineHeightWithSpacing();
+    }
     const ImVec2 readoutAt = ImGui::GetCursorPos();
-    ImGui::Dummy(ImVec2(0.0f, ImGui::GetTextLineHeightWithSpacing() * 5.0f));
+    ImGui::Dummy(ImVec2(0.0f, readoutLineH * (oneProbeLine ? 2.0f : 3.0f) - ImGui::GetStyle().ItemSpacing.y));
 
     // ── The picture, with the mode gutter on its left ────────────────────
     // 280 x 192 Apple pixels at zoom 1, whatever the framebuffer's width.
@@ -459,13 +522,11 @@ void ScreenInspector_ImGui::render(EmulationController& ctrl, Apple2Display& dis
     // ── Readout ──────────────────────────────────────────────────────────
     {
         ScopedMonoFont mono;
-        if (beam.vbl)      ImGui::Text("Beam    V %3d  H %2d   vertical blanking", beam.line, beam.h);
-        else if (beam.hbl) ImGui::Text("Beam    V %3d  H %2d   horizontal blanking", beam.line, beam.h);
-        else               ImGui::Text("Beam    V %3d  H %2d   on byte %d", beam.line, beam.h, beam.column);
-        if (!applePicture) {
-            ImGui::TextDisabled("A card's own picture is on screen: nothing to probe.");
-            ImGui::TextUnformatted("");
-        } else if (hovered && size.x > 0 && size.y > 0) {
+        // The probe first: it moves the top edge's line, which the Beam
+        // line names.
+        const bool probing = applePicture && hovered && size.x > 0 && size.y > 0;
+        char pixelText[96] = {0}, memoryText[96] = {0};
+        if (probing) {
             const double fx = std::clamp(static_cast<double>((mouse.x - at.x) / size.x), 0.0, 0.999999);
             const int y = std::clamp(static_cast<int>((mouse.y - at.y) / size.y * 192.0f), 0, 191);
             bandLine_ = y;      // the band on top reads this line from now on
@@ -478,9 +539,9 @@ void ScreenInspector_ImGui::render(EmulationController& ctrl, Apple2Display& dis
                 auto st = ctrl.lockState();
                 value = st.memory().fetchedVideoByte(y, p.address, p.aux);
             }
-            ImGui::Text("Pixel   X %3d of 0-%d   Y %3d   %s, page %d%s",
-                        p.x, p.xMax, y, p.mode, p.page2 ? 2 : 1,
-                        s.mixedMode && !s.textMode ? " (MIXED on)" : "");
+            std::snprintf(pixelText, sizeof pixelText, "Pixel   X %3d of 0-%d   Y %3d   %s, page %d%s",
+                          p.x, p.xMax, y, p.mode, p.page2 ? 2 : 1,
+                          s.mixedMode && !s.textMode ? " (MIXED on)" : "");
             char what[48];
             if (p.bit >= 0)
                 std::snprintf(what, sizeof what, "byte %d of the line, bit %d", p.byteColumn, p.bit);
@@ -488,34 +549,45 @@ void ScreenInspector_ImGui::render(EmulationController& ctrl, Apple2Display& dis
                 std::snprintf(what, sizeof what, "row %d, column %d", p.row, p.byteColumn);
             const char printable = static_cast<char>(value & 0x7F);
             if (p.bit < 0 && std::strncmp(p.mode, "TEXT", 4) == 0 && printable >= 0x20 && printable < 0x7F)
-                ImGui::Text("Memory  $%04X%s = $%02X '%c'   %s", p.address, p.aux ? " (aux)" : "",
-                            value, printable, what);
+                std::snprintf(memoryText, sizeof memoryText, "Memory  $%04X%s = $%02X '%c'   %s",
+                              p.address, p.aux ? " (aux)" : "", value, printable, what);
             else
-                ImGui::Text("Memory  $%04X%s = $%02X   %s", p.address, p.aux ? " (aux)" : "", value, what);
+                std::snprintf(memoryText, sizeof memoryText, "Memory  $%04X%s = $%02X   %s",
+                              p.address, p.aux ? " (aux)" : "", value, what);
             // Outline the byte under the mouse.
             const float bx = at.x + size.x * static_cast<float>(p.byteColumn) / 40.0f;
             const float by = at.y + size.y * static_cast<float>(y) / 192.0f;
             ImGui::GetForegroundDrawList()->AddRect(
                 ImVec2(bx, by), ImVec2(bx + size.x / 40.0f, by + size.y / 192.0f),
                 IM_COL32(255, 255, 0, 200));
+        }
+        if (beam.vbl)      ImGui::Text("Beam    V %3d  H %2d   vertical blanking", beam.line, beam.h);
+        else if (beam.hbl) ImGui::Text("Beam    V %3d  H %2d   horizontal blanking", beam.line, beam.h);
+        else               ImGui::Text("Beam    V %3d  H %2d   on byte %d", beam.line, beam.h, beam.column);
+        // Which line the top edge reads — live, so it stays on view; what
+        // the edges are is in the Legend.
+        if (applePicture) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("   top edge: line %d", bandLine_);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kEdgesLegend);
+        }
+        if (!applePicture) {
+            ImGui::TextDisabled("A card's own picture is on screen: nothing to probe.");
+            if (!oneProbeLine) ImGui::TextUnformatted("");
+        } else if (probing) {
+            if (oneProbeLine) {
+                ImGui::Text("%s   %s", pixelText, memoryText);
+            } else {
+                ImGui::TextUnformatted(pixelText);
+                ImGui::TextUnformatted(memoryText);
+            }
+        } else if (oneProbeLine) {
+            ImGui::TextDisabled("Pixel, Memory   move the mouse over the picture: the byte the beam read there");
         } else {
             ImGui::TextDisabled("Pixel   move the mouse over the picture");
             ImGui::TextDisabled("Memory  the byte the beam read there, and its address");
         }
     }
-    // Legend of the two edges, on two short lines so it fits a half window.
-    const char* const edges =
-        "Left edge: every line - its mode, its page, and a white mark when a\n"
-        "switch is thrown inside the line.\n"
-        "Top edge: ONE line read byte by byte - the line last under the mouse.";
-    for (const ModeColour& m : kModeColours) legendSwatch(m.colour, m.mode);
-    ImGui::NewLine();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", edges);
-    legendSwatch(kPage1Colour, "page 1");
-    legendSwatch(kPage2Colour, "page 2");
-    legendSwatch(kSplitColour, "switch inside a line");
-    ImGui::TextDisabled("  top edge: line %d", bandLine_);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", edges);
     ImGui::SetCursorPos(afterPicture);
     ImGui::Dummy(ImVec2(0.0f, 0.0f));   // an item, so the cursor move is legal
 
