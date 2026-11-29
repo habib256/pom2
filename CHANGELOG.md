@@ -10,6 +10,8 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+**v1.2.7 marker** — 2026-11-29. Release notes: [v1.2.7](docs/releases/v1.2.7.md). No libretro release with it: the core builds from `main`.
+
 ## 2026-11-29 — Mouse buttons as paddle buttons (issue #26)
 
 With no game controller plugged in, the host mouse buttons now press the

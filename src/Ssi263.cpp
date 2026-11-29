@@ -418,7 +418,7 @@ void Ssi263::primeNative(uint8_t durPhon, uint8_t inflect, uint8_t rateInf,
 void Ssi263::forwardNative(uint8_t reg, uint8_t val)
 {
     reg &= 0x07;
-    const uint8_t r = reg >= REG_FILFREQ ? REG_FILFREQ : reg;
+    const uint8_t r = std::min<uint8_t>(reg, REG_FILFREQ);
     const bool ctlWasHigh = (nFwd_.r[REG_CTTRAMP] & CONTROL_MASK) != 0;
     // Upstream's m_chipActive: a phoneme starts on DURPHON with CTL low, or
     // on CTL H->L.
