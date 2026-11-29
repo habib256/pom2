@@ -14,6 +14,13 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
+// Credit: the memory heatmap is fenarinarsa's (Cyril Lambin) — the tool he
+// wrote into French Touch's AppleWin, https://github.com/Fr3nchT0uch/AppleWin
+// (branch `extended_debugger`, read at commit 52ddd021; GPL, as AppleWin).
+// POM2's is a REWRITE made from reading that source, not a copy of it: what
+// is kept as he draws it, and where POM2 differs, is tabled in DEV.md
+// § Memory heatmap and in MemoryHeatmap.h.
+
 // Memory Heatmap, what is shown: six independent choices — the columns
 // MAIN, AUX, ROM & I/O and the magnified pages I/O, zero page, stack — any
 // combination, the last one shown refusing to go. What is ticked fills the

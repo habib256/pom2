@@ -188,8 +188,9 @@ POM2 is also a workbench for people who still write Apple II software.
 
 - **Memory Heatmap** — every byte of every bank, lit as it is written, read
   or executed, with the I/O page, the zero page and the stack magnified a
-  cell a byte. The idea and the look are fenarinarsa's, from French Touch's
-  AppleWin.
+  cell a byte. The idea and the look are fenarinarsa's, from
+  [French Touch's AppleWin](https://github.com/Fr3nchT0uch/AppleWin/releases/tag/v1.29.15v100FT);
+  POM2's is a rewrite made from reading his.
 - **Debugger** — banks, breakpoints on the PC or on a read or a write (with
   a beam window, a value, a pass count), a Watch window, Step Back, cycle
   counts, your symbols and your source lines (cc65 and ACME).
