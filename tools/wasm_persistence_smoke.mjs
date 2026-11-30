@@ -399,7 +399,7 @@ try {
     'the second upload replaced the first disk');
   assert.equal(await evaluate("Module.FS.readFile('/uploads/disk-2/import.nib')[0]"), 0xFF);
   await evaluate('Module._pom2_persist_now()');
-  const importedCheckpoint = Buffer.from((await checkpoint()).bytes);
+  const importedCheckpoint = sessionRecords(Buffer.from((await checkpoint()).bytes));
   assert(importedCheckpoint.includes(Buffer.alloc(1024, 0xAA)), 'boot disk missing from session');
   assert(importedCheckpoint.includes(Buffer.alloc(1024, 0xFF)), 'second disk missing from session');
   // Download the curated image, then reuse it without overwriting writes.
