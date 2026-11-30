@@ -88,12 +88,15 @@ private:
     int           octave_ = 3;          // the PC keys' lower octave
     bool          azerty_ = false;
     bool          voicing8913_ = false;
-    bool          mockingboardClock_ = false;
+    // The chips' clock: a TARGET the user picks, whatever the tune; a tune is
+    // rescaled from its own (source) clock to it (AyKeysVoice.h). Kept for
+    // the session (not saved): a newly opened tune plays on the target in
+    // force, the Mockingboard until the user picks another.
+    ChipTarget    target_ = kDefaultChipTarget;
     bool          loop_ = true;
     bool          voicingSynced_ = false;   // took the cards' voicing once
     bool          rendered_ = false;        // drawn since the last close
     double        appliedClock_ = 0.0;
-    bool          appliedRescale_ = false;
 
     int  heldNote_  = -1;               // sounding on the keyboard chip
     bool pianoDown_ = false;            // mouse held on the piano

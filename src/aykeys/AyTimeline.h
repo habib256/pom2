@@ -41,6 +41,63 @@
 
 namespace aykeys {
 
+// ─── The clock a tune was written for ────────────────────────────────────
+//
+// A register dump means nothing without its clock: f = clock / (16 * TP)
+// ([B] GI AY-3-8910 data sheet), so the same periods sound 0.58x as high on
+// a Mockingboard as on a Spectrum. Every loader says which clock its tune
+// was written for, and WHERE that came from — the file's own header, or a
+// convention because the format has no clock field — so the window can show
+// it and rescale from it (AyKeysVoice.h).
+//
+//   * 2 000 000 Hz, the Atari ST's YM2149. [B] Leonard's YM format page
+//     (leonard.oxg.free.fr/ymformat.html, YM6 header, offset 22: "YM master
+//     clock implementation in Hz .(ex:2000000 for ATARI-ST version, 1773400
+//     for ZX-SPECTRUM)"); [B] ST-Sound @ a27c2933, Ym2149Ex.h
+//     `#define ATARI_CLOCK 2000000L`, the clock Ymload.cpp gives a YM2!, YM3!
+//     and YM3b, which carry none.
+//   * 1 773 400 Hz, the ZX Spectrum 128's AY. [B] the same page, same field.
+//     A PT3 carries no clock and is assumed to be one (Pt3Player.h grades
+//     that, and the Pentagon's 1.75 MHz beside it).
+//   * 1 000 000 Hz, the Amstrad CPC. [B] YMFORMAT.TXT's YM5 header table,
+//     offset 22: "YM2149 External frequency in Hz (ex:2000000 for ATARI-ST
+//     version, 1000000 for AMSTRAD CPC)" — read as Ay_Emul's help quotes it
+//     (documentation.help, AY-3-8910/12 emulator, "YM" page), not in the
+//     original file. The same help warns that YM2/YM3/YM3b files hold Atari
+//     AND Amstrad music with no clock to tell them apart ("Don't forget to set
+//     chip frequency to 2 000 000 Hz for Atari and to 1 000 000 Hz for
+//     Amstrad while listening YM2, YM3 and YM3b files").
+
+/// The ZX Spectrum 128's AY clock: what a PT3 is assumed to be written for.
+inline constexpr double kSpectrumClockHz   = 1773400.0;
+/// The Atari ST's YM2149 clock: what a YM2/YM3/YM3b is assumed to be
+/// written for, and one of the AY Keyboard's three targets.
+inline constexpr double kAtariStClockHz    = 2000000.0;
+/// The Amstrad CPC's AY clock (named only, for a YM5/YM6 header that says it).
+inline constexpr double kAmstradCpcClockHz = 1000000.0;
+
+/// Where a timeline's `clockHz` came from.
+enum class ClockSource : uint8_t {
+    Header,       // the file states it: YM5/YM6 offset 22, VGM offset $74
+    Convention,   // the format has no clock field: assumed (PT3, YM2/YM3/YM3b)
+};
+
+/// The machine a clock value belongs to, for display; "" for a value that is
+/// no machine POM2 knows (it is still used exactly as the file says).
+inline const char* knownClockName(double hz)
+{
+    if (hz == kAtariStClockHz)    return "Atari ST";
+    if (hz == kSpectrumClockHz)   return "ZX Spectrum 128";
+    if (hz == kAmstradCpcClockHz) return "Amstrad CPC";
+    // [D] Vortex Tracker II options.dfm @ 5be961f6: "1.75 MHz (Pentagon 128K)".
+    if (hz == 1750000.0)          return "Pentagon 128";
+    // POM2's own VGM / YM export writes the Apple bus clock of the profile
+    // (AyMusicExport.h; the two values and their grades are in CpuClock.h).
+    if (hz == 1022727.0)          return "Apple II bus, NTSC";
+    if (hz == 1015625.0)          return "Apple II bus, PAL";
+    return "";
+}
+
 /// One register store. `reg` is 0-13 (the I/O ports R14/R15 make no sound
 /// and are dropped by the loaders). A store to R13 always restarts the
 /// envelope, even with the value it already holds — that is the chip's rule
@@ -56,8 +113,10 @@ struct AyEvent {
 struct AyTimeline {
     std::string format;              // "PT3 3.5", "VGM 1.71", "YM5", ...
     std::string title, author, comment;
-    double      clockHz   = 1773400.0;   // the AY clock the tune was WRITTEN for
-    std::string clockName;               // whose clock that is ("Spectrum"), if the format implies one
+    double      clockHz   = kSpectrumClockHz;   // the AY clock the tune was WRITTEN for
+    ClockSource clockSource = ClockSource::Convention;
+    std::string clockName;               // whose clock that is ("Atari ST"), "" if no known machine's
+    std::string clockOrigin;             // where it came from, one phrase for the window
     uint32_t    tickRate  = 50;          // ticks per second
     int         chips     = 1;           // 1 or 2
     std::vector<AyEvent> events;         // sorted by tick, stable within a tick

@@ -15,7 +15,8 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // AyKeysVoice — the AY Keyboard's instrument and the pitch arithmetic both
-// the keyboard and the register display use. Pure, header-only.
+// the keyboard and the register display use, and the rescale of a tune from
+// its source clock to the chips' target clock. Pure, header-only.
 //
 // ─── Pitch ───────────────────────────────────────────────────────────────
 //
@@ -29,20 +30,38 @@
 // Notes are numbered 0-95 from C0: note n is MIDI n + 12, A4 (440 Hz,
 // [B] ISO 16) is note 57. Equal temperament.
 //
-// ─── Mockingboard rescaling ──────────────────────────────────────────────
+// ─── Rescaling between clocks ────────────────────────────────────────────
 //
-// A tune's periods are for the clock it was written for (a Spectrum AY at
-// ~1.7734 MHz, an Atari ST at 2 MHz); a Mockingboard's AY runs at the Apple
-// bus clock (~1.0227 MHz NTSC, ~1.0156 MHz PAL — CpuClock.h, SlotBusClock.h),
-// so the same values sound 0.58x as high. `rescalePeriod` multiplies a period
-// by chipClock / tuneClock, rounded — which is what an Apple II player has to
-// do with its note tables. What CANNOT be rescaled exactly:
+// A tune's periods are for the clock it was written for — its SOURCE clock:
+// a Spectrum AY at 1.7734 MHz, an Atari ST at 2 MHz, an Amstrad CPC at
+// 1 MHz, whatever a YM5 or VGM header says (AyTimeline.h, `clockHz` and
+// where it came from). The AY Keyboard's chips run at a TARGET clock: a
+// Mockingboard's — the Apple bus clock (~1.0227 MHz NTSC, ~1.0156 MHz PAL —
+// CpuClock.h, SlotBusClock.h), on which the same values sound 0.58x as high
+// as on a Spectrum, and the default, since hearing a tune as an Apple II
+// would play it is what the tool is for — the Atari ST's, the Spectrum's,
+// or "as written", the tune's own source clock (no rescale at all).
+// `rescaleRegisters` multiplies the tone, noise and envelope periods by
+// target / source, rounded — which is what an Apple II player has to do with
+// its note tables — in every one of the source x target combinations; when
+// the two clocks are EQUAL the registers pass through byte for byte, so a
+// tune played on its own machine's clock is exactly what was written.
+// What CANNOT be rescaled exactly:
 //   * rounding — a period is an integer; small periods (high notes) carry
 //     the largest relative error: TP 3 -> 1.73 -> 2 is 15 % (2.5 semitones)
 //     off, TP 30 -> 17.3 -> 17 under 2 %, a mid-range TP 300 under 0.1 %;
 //   * the floor — nothing goes below period 1: a tune's top notes, and its
 //     noise at periods 1-2, cannot reach their pitch on the slower clock;
-//   * noise — 5 bits: the 31 rescaled values collapse onto 18 distinct ones;
+//   * the ceiling — going to a FASTER clock (a Mockingboard tune on the
+//     Atari ST's 2 MHz: x1.96) multiplies: a tone period past 4095 (below
+//     ~31 Hz at 2 MHz), a noise period past 31 or an envelope period past
+//     65535 is clamped there and sounds higher than written;
+//   * noise — 5 bits: the 31 rescaled values collapse onto 18 distinct ones
+//     (Spectrum to Mockingboard);
+//   * period 0 stays 0 — each chip has its own rule for it (the 8910 plays
+//     a tone or noise 0 as 1, the 8913 waits for its counter to wrap, an
+//     envelope 0 steps at twice the rate of 1: AyPsgSynth.h), and the target
+//     chip applies its own;
 //   * envelope against tone — a "buzzer" sound ties the envelope period to a
 //     tone period (EP = TP/16 or similar); the two are rounded separately,
 //     so the ratio drifts and the buzz beats against the tone it was tuned to.
@@ -52,11 +71,13 @@
 // noise and envelope periods by 9/16 = 0.5625 and TRUNCATES. The exact
 // ratio is 0.5767 on NTSC and 0.5727 on PAL, so that player plays its tunes
 // about 2.5 % (43 cents) sharp on NTSC, 1.8 % (31 cents) on PAL. POM2's
-// "as on a Mockingboard" uses the exact ratio: it answers "what would this
+// "Mockingboard" target uses the exact ratio: it answers "what would this
 // tune sound like on a Mockingboard", not "what does pt3_lib play".
 
 #ifndef AYKEYS_AY_KEYS_VOICE_H
 #define AYKEYS_AY_KEYS_VOICE_H
+
+#include "aykeys/AyTimeline.h"     // the clocks: kSpectrumClockHz, kAtariStClockHz
 
 #include <algorithm>
 #include <cmath>
@@ -95,9 +116,58 @@ inline double noteForPeriod(int period, double clockHz)
 /// chip treats it as its own special case either way).
 inline int rescalePeriod(int period, double fromHz, double toHz, int maxPeriod)
 {
-    if (period <= 0 || fromHz <= 0.0 || toHz <= 0.0) return period;
+    if (period <= 0 || !(fromHz > 0.0) || !(toHz > 0.0)) return period;
     const long p = std::lround(period * toHz / fromHz);
     return static_cast<int>(std::clamp<long>(p, 1, maxPeriod));
+}
+
+/// A tune's R0-R13 written for a chip at `fromHz`, as a chip at `toHz` must
+/// receive them: the three 12-bit tone periods (R0-R5), the 5-bit noise
+/// period (R6) and the 16-bit envelope period (R11/R12) by rescalePeriod;
+/// every other register, and the bits above a period's width (a VGM may
+/// carry them; the chip ignores them), copied. With equal clocks — or one
+/// that is not a positive number — `out` is `in` byte for byte.
+inline void rescaleRegisters(const uint8_t in[14], double fromHz, double toHz, uint8_t out[14])
+{
+    for (int r = 0; r < 14; ++r) out[r] = in[r];
+    if (fromHz == toHz || !(fromHz > 0.0) || !(toHz > 0.0)) return;
+    for (int ch = 0; ch < 3; ++ch) {
+        const int tp = rescalePeriod(in[ch * 2] | (in[ch * 2 + 1] & 0x0F) << 8, fromHz, toHz, 4095);
+        out[ch * 2]     = static_cast<uint8_t>(tp & 0xFF);
+        out[ch * 2 + 1] = static_cast<uint8_t>((in[ch * 2 + 1] & 0xF0) | (tp >> 8));
+    }
+    out[6] = static_cast<uint8_t>((in[6] & 0xE0) | rescalePeriod(in[6] & 0x1F, fromHz, toHz, 31));
+    const int ep = rescalePeriod(in[11] | in[12] << 8, fromHz, toHz, 65535);
+    out[11] = static_cast<uint8_t>(ep & 0xFF);
+    out[12] = static_cast<uint8_t>(ep >> 8);
+}
+
+/// The clocks the AY Keyboard's chips can run at (see "Rescaling between
+/// clocks" above), in the window's button order. The Mockingboard's is the
+/// host's: it follows the emulated profile's video standard
+/// (IAyKeysHost::mockingboardClockHz). AsWritten is the tune's OWN clock,
+/// whatever it is (a 1 MHz Amstrad CPC YM, an unknown header value): the
+/// registers byte for byte, the reference a conversion is compared with.
+enum class ChipTarget { Mockingboard = 0, AtariSt = 1, Spectrum = 2, AsWritten = 3 };
+inline constexpr int kChipTargetCount = 4;
+
+/// The tool's purpose sets the default: load a tune written for a Spectrum
+/// or an Atari ST and hear what it gives on an Apple II's Mockingboard, to
+/// judge whether it is worth taking.
+inline constexpr ChipTarget kDefaultChipTarget = ChipTarget::Mockingboard;
+
+/// The target's clock. `mockingboardHz` is the host's Apple bus clock;
+/// `tuneHz` the loaded tune's own clock, 0 with no tune — AsWritten then
+/// falls back to the Mockingboard's, so the piano always has a clock.
+inline double targetClockHz(ChipTarget t, double mockingboardHz, double tuneHz = 0.0)
+{
+    switch (t) {
+    case ChipTarget::AtariSt:      return kAtariStClockHz;
+    case ChipTarget::Spectrum:     return kSpectrumClockHz;
+    case ChipTarget::AsWritten:    return tuneHz > 0.0 ? tuneHz : mockingboardHz;
+    case ChipTarget::Mockingboard:
+    default:                       return mockingboardHz;
+    }
 }
 
 /// The keyboard's instrument: what a key press writes to the keyboard's own

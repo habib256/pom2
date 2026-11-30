@@ -138,6 +138,8 @@ bool readVgm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string
     out = AyTimeline{};
     out.chips    = (rawClock & 0x40000000u) ? 2 : 1;
     out.clockHz  = clock;
+    out.clockSource = ClockSource::Header;
+    out.clockOrigin = "VGM header, offset $74";
     out.tickRate = 44100;                                // [B] spec: samples at 44.1 kHz
     char ver[16];
     std::snprintf(ver, sizeof ver, "VGM %x.%02x", (version >> 8) & 0xFF, version & 0xFF);
@@ -153,7 +155,13 @@ bool readVgm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string
     case 0x03: out.format += ", AY8930"; out.notes.push_back("AY8930: its expanded mode is not played"); break;
     default:   out.format += ", YM2149 family"; break;
     }
-    if (type >= 0x10 && (flags & 0x10)) out.clockHz = clock / 2.0;
+    // A YM2149 with its pin 26 low divides its input clock by 2 before
+    // anything else, so the periods were written for half the header's value.
+    if (type >= 0x10 && (flags & 0x10)) {
+        out.clockHz = clock / 2.0;
+        out.clockOrigin += ", halved by the YM2149's pin 26 ($79 bit 4)";
+    }
+    out.clockName = knownClockName(out.clockHz);
 
     // GD3 tag ($14, relative): track (EN), -, game (EN), -, system (EN), -,
     // author (EN). Best effort: a broken tag costs the title, not the tune.
@@ -288,6 +296,11 @@ bool readYm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string&
         madMax = id("YM2!");
         out.format   = madMax ? "YM2 (Mad Max)" : id("YM3b") ? "YM3b" : "YM3";
         out.clockHz  = kAtariStClockHz;
+        out.clockSource = ClockSource::Convention;
+        out.clockName   = knownClockName(kAtariStClockHz);
+        out.clockOrigin = std::string("no clock in a ") + (madMax ? "YM2" : id("YM3b") ? "YM3b" : "YM3") +
+                          " file: the Atari ST's is assumed, as ST-Sound does (an Amstrad CPC rip "
+                          "would want 1 MHz)";
         out.tickRate = 50;
         fr = {data + 4, static_cast<uint32_t>((size - 4) / 14), 14, true};
         if (id("YM3b")) {
@@ -327,6 +340,9 @@ bool readYm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string&
             return false;
         }
         out.clockHz  = clock;
+        out.clockSource = ClockSource::Header;
+        out.clockName   = knownClockName(out.clockHz);
+        out.clockOrigin = out.format + " header, offset 22";
         out.tickRate = rate;
         fr = {data + off, frames, 16, (attrib & 1u) != 0};
     } else if (id("YM4!")) {

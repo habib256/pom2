@@ -35,9 +35,12 @@
 //   StSoundLibrary/Ymload.cpp and YmMusic.cpp: the format's author's
 //   reference implementation, read here as its definition.
 //   YM2! (Mad Max) / YM3! / YM3b — 14 interleaved registers a frame at 50 Hz
-//   on the Atari ST's 2 MHz (ATARI_CLOCK); YM3b ends with a little-endian
-//   loop frame. YM5! / YM6! — "LeOnArD!", big-endian header (frames,
-//   attributes, digidrums, clock, rate, loop frame, extra), drum samples,
+//   on the Atari ST's 2 MHz (ATARI_CLOCK) — a CONVENTION: the file has no
+//   clock field, and an Amstrad CPC rip in YM3 wants 1 MHz (AyTimeline.h);
+//   YM3b ends with a little-endian loop frame. YM5! / YM6! — "LeOnArD!",
+//   big-endian header (frames, attributes, digidrums, clock at offset 22 —
+//   [B] also Leonard's own YM6 table, leonard.oxg.free.fr/ymformat.html —
+//   rate at 26, loop frame, extra), drum samples,
 //   three NUL-terminated strings, then 16 registers a frame, interleaved
 //   when attribute bit 0 is set. R13 = $FF means "not written this frame".
 //   What POM2 writes: YM5!, interleaved, uncompressed, no digidrums, the
@@ -48,8 +51,8 @@
 //   YMT formats. YM4! is refused: ST-Sound itself dropped it ("No more YM4!
 //   support. Use YM5! format.").
 //   Most YM files in the wild are LHA (-lh5-) archives: ST-Sound unpacks
-//   them first. POM2 has no LHA decoder; AyTuneLoader recognises the
-//   archive and says so rather than calling it corrupt.
+//   them first, and so does AyTuneLoader (LhaArchive.h) before handing the
+//   member to readYm — which therefore always sees an unpacked file.
 
 #ifndef AYKEYS_AY_REGISTER_STREAM_H
 #define AYKEYS_AY_REGISTER_STREAM_H
@@ -62,9 +65,10 @@
 
 namespace aykeys {
 
-/// The Atari ST's YM2149 clock, the one YM2/YM3 files assume (ST-Sound
-/// `ATARI_CLOCK`, see the header).
-inline constexpr double kAtariStClockHz = 2000000.0;
+// The clocks: AyTimeline.h (`kAtariStClockHz`, the one YM2/YM3 files
+// assume — ST-Sound's `ATARI_CLOCK`). Each reader sets the timeline's
+// `clockSource`: Header for a VGM (offset $74) and a YM5/YM6 (offset 22),
+// Convention for a YM2/YM3/YM3b.
 
 /// Read a VGM (uncompressed). False, with `error`, when it is not a VGM,
 /// holds no AY-3-8910, or is truncated / corrupt.

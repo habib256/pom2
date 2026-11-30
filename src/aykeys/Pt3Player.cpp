@@ -485,7 +485,10 @@ bool renderPt3(const uint8_t* data, std::size_t size, AyTimeline& out,
     out.title    = h.title;
     out.author   = h.author;
     out.clockHz  = kSpectrumClockHz;
-    out.clockName = "Spectrum";
+    out.clockSource = ClockSource::Convention;
+    out.clockName   = knownClockName(kSpectrumClockHz);
+    out.clockOrigin = "no clock in a PT3: a ZX Spectrum 128 assumed "
+                      "(written on a Pentagon, 1.75 MHz, it would sound 23 cents sharp)";
     out.tickRate = kPt3FrameRate;
     out.chips    = 1;
     if (h.noteTable > 3)

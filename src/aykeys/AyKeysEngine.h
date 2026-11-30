@@ -128,10 +128,12 @@ public:
     void stop();                       // back to the start, silent
     void setLoop(bool loop);
     void setVoicing(pom2::ay::Voicing v);
-    /// The clock the three chips run at. With `rescaleTune`, the tune's tone,
-    /// noise and envelope periods are re-expressed from its own clock to this
-    /// one (AyKeysVoice.h, "Mockingboard rescaling"); without, the chips
-    /// should be given the tune's own clock.
+    /// The clock the three chips run at (the window's target: Spectrum,
+    /// Atari ST or Mockingboard). With `rescaleTune`, the tune's tone, noise
+    /// and envelope periods are re-expressed from its own clock to this one
+    /// (AyKeysVoice.h, "Rescaling between clocks") — and passed through byte
+    /// for byte when the two are equal; without, the registers are played as
+    /// written whatever the clock (the pitch then follows the chip's clock).
     void setClock(double chipClockHz, bool rescaleTune);
     /// A store to the keyboard's chip. R13 restarts the envelope.
     void keyWrite(uint8_t reg, uint8_t val);
@@ -194,7 +196,7 @@ private:
     uint32_t passStartTick_ = 0;
     std::size_t nextEvent_ = 0;
     uint32_t rate_ = 44100;
-    double   chipClock_ = 1773400.0;
+    double   chipClock_ = kSpectrumClockHz;
     bool     rescale_ = false;
     pom2::ay::Voicing voicing_ = pom2::ay::Voicing::Ay8910;
     uint8_t  written_[2][16] = {};      // the tune's registers as written
