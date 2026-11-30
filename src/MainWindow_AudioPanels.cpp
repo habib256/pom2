@@ -24,6 +24,8 @@
 #include "MainWindow.h"
 #include "DevicePanelCoordinator.h"
 #include "AudioCoordinator.h"
+#include "AppleIoNames.h"
+#include "Pom2Theme.h"
 #include "EmulationController.h"
 
 #include "AudioDevice.h"
@@ -643,25 +645,112 @@ void MainWindow::renderChatMauvePanelWindow()
 
 // ─── Mockingboard live state panel ───────────────────────────────────────
 //
-// Diagnostic window for the Mockingboard A/C. Shows both 6522 VIAs' T1
-// counter / IFR / IER + slot IRQ state, and both AY-3-8910 register
-// banks (R0..R15). Primary use case: figuring out why an IRQ-driven
-// music driver is silent. Three observable cases:
-//
-//   1. AY registers all stay 0 — the music handler isn't running at
-//      all. Check IFR/IER + irqAsserted on the VIA. If T1 ticks but
-//      IRQ never asserts, the IER is wrong or the driver hasn't
-//      enabled T1 yet.
-//   2. AY registers move every few frames — the driver is running and
-//      the AY synth is producing samples; if you hear nothing, look at
-//      AudioDevice (volume/mute) or the channel mixer R7.
-//   3. AY registers load once and freeze — the install ran but only
-//      one IRQ landed. Likely the handler isn't re-arming T1 or the
-//      ack path is broken.
-//
-// The panel takes the controller state mutex for each snapshot and
-// reads via the card's existing test/debug accessors
-// (`peekViaRegister`, `getAyRegister`, `isIrqAsserted`).
+namespace {
+using MockingboardView = pom2::AudioCoordinator::MockingboardSnapshot;
+constexpr ImGuiTableFlags kChipTable = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH
+                                     | ImGuiTableFlags_SizingStretchProp;
+
+void drawMockingboardVoices(const MockingboardView& mb)
+{
+    if (!ImGui::BeginTable("voices", 5, kChipTable)) return;
+    for (const char* heading : {"Voice", "Period", "Tone", "Noise", "Level"})
+        ImGui::TableSetupColumn(heading);
+    ImGui::TableHeadersRow();
+    pom2::ScopedMonoFont mono;
+    for (int chip = 0; chip < 2; ++chip) {
+        const auto& regs = mb.via[chip].ay;
+        for (int ch = 0; ch < 3; ++ch) {
+            const int period = regs[2 * ch] | ((regs[2 * ch + 1] & 15) << 8);
+            const int level = regs[8 + ch];
+            ImGui::TableNextColumn(); ImGui::Text("AY%d %c", chip, 'A' + ch);
+            ImGui::TableNextColumn(); ImGui::Text("$%03X", period);
+            ImGui::TableNextColumn(); ImGui::TextUnformatted((regs[7] & (1 << ch)) ? "Off" : "On");
+            ImGui::TableNextColumn(); ImGui::TextUnformatted((regs[7] & (8 << ch)) ? "Off" : "On");
+            ImGui::TableNextColumn();
+            if (level & 0x10) ImGui::TextUnformatted("Env");
+            else ImGui::Text("%d", level & 15);
+        }
+    }
+    ImGui::EndTable();
+    if (!ImGui::BeginTable("generators", 4, kChipTable)) return;
+    for (const char* heading : {"Chip", "Noise period", "Env period", "Shape"})
+        ImGui::TableSetupColumn(heading);
+    ImGui::TableHeadersRow();
+    for (int c = 0; c < 2; ++c) {
+        const auto& regs = mb.via[c].ay;
+        ImGui::TableNextColumn(); ImGui::Text("AY%d", c);
+        ImGui::TableNextColumn(); ImGui::Text("$%02X", regs[6] & 31);
+        ImGui::TableNextColumn(); ImGui::Text("$%04X", regs[11] | (regs[12] << 8));
+        ImGui::TableNextColumn(); ImGui::Text("$%X", regs[13] & 15);
+    }
+    ImGui::EndTable();
+}
+
+// A register name and the corresponding value on each physical chip.
+void drawMockingboardRegisters(const MockingboardView& mb, bool via)
+{
+    static constexpr const char* ayNames[] = {
+        "Tone A fine", "Tone A coarse", "Tone B fine", "Tone B coarse",
+        "Tone C fine", "Tone C coarse", "Noise period", "Mixer",
+        "Level A", "Level B", "Level C", "Envelope fine", "Envelope coarse",
+        "Envelope shape", "Port A", "Port B"
+    };
+    const int chips = via && mb.sharedVia ? 1 : 2;
+    if (!ImGui::BeginTable("registers", chips + 1, kChipTable)) return;
+    ImGui::TableSetupColumn("Register", ImGuiTableColumnFlags_WidthStretch, 2.5f);
+    for (int c = 0; c < chips; ++c) {
+        char name[32];
+        if (via) std::snprintf(name, sizeof name, "VIA%d $C%d%02X", c + 1, mb.slot, c * 0x80);
+        else std::snprintf(name, sizeof name, "AY%d", c);
+        ImGui::TableSetupColumn(name, ImGuiTableColumnFlags_WidthStretch, via ? 1.5f : 1.0f);
+    }
+    ImGui::TableHeadersRow();
+    pom2::ScopedMonoFont mono;
+    for (int r = 0; r < 16; ++r) {
+        ImGui::TableNextColumn();
+        if (via) ImGui::Text("+%X  %s", r, pom2::via6522RegisterName(r));
+        else ImGui::Text("R%-2d %s", r, ayNames[r]);
+        for (int c = 0; c < chips; ++c) {
+            ImGui::TableNextColumn();
+            const int value = via ? mb.via[c].registers[r] : mb.via[c].ay[r];
+            ImGui::Text("$%02X", value);
+            if (ImGui::IsItemHovered()) {
+                if (via) ImGui::SetTooltip("$%04X = %d", 0xC000 + (mb.slot << 8) + c * 0x80 + r, value);
+                else ImGui::SetTooltip("R%d = %d", r, value);
+            }
+        }
+    }
+    ImGui::EndTable();
+}
+
+void drawMockingboardBus(const MockingboardView& mb)
+{
+    if (!ImGui::BeginTable("bus", 3, kChipTable)) return;
+    ImGui::TableSetupColumn("Bus activity");
+    for (int c = 0; c < 2; ++c) {
+        char name[32];
+        std::snprintf(name, sizeof name, "AY%d ($C%d%02X)", c, mb.slot, c * 0x80);
+        ImGui::TableSetupColumn(name);
+    }
+    ImGui::TableHeadersRow();
+    using Chip = pom2::AudioCoordinator::ViaAySnapshot;
+    const auto row = [&](const char* label, uint32_t Chip::*field) {
+        ImGui::TableNextColumn(); ImGui::TextUnformatted(label);
+        for (const auto& chip : mb.via) {
+            ImGui::TableNextColumn(); ImGui::Text("%u", chip.*field);
+        }
+    };
+    row("VIA writes", &Chip::viaWrites);
+    row("AY writes", &Chip::ayWrites);
+    row("AY resets", &Chip::ayResets);
+    row("Latch", &Chip::cmdLatch);
+    row("Write", &Chip::cmdWrite);
+    row("Read", &Chip::cmdRead);
+    row("Inactive", &Chip::cmdInactive);
+    ImGui::EndTable();
+}
+} // namespace
+
 void MainWindow::renderMockingboardPanelWindow()
 {
     if (!show(pom2::PanelId::Mockingboard)) return;
@@ -675,122 +764,86 @@ void MainWindow::renderMockingboardPanelWindow()
         return;
     }
 
-    // One acquisition for the whole panel: plugged state, slot, level, the two
-    // 6522+AY pairs and the Sound II SSI263. The card is resolved from the
-    // live SlotBus inside that lock, so the panel can no longer read through
-    // an alias that a slot rebuild has already destroyed. It also replaces
-    // TWO separate lock_guard(stateMutex()) blocks — the chip registers and
-    // the SSI263 state could previously come from different machine states.
-    const auto mb = audioCoordinator_->captureMockingboard();
+    const auto mb = audioCoordinator_->captureMockingboard(mockingboardPanelSlot_);
     if (!mb.plugged) {
-        ImGui::TextDisabled("No Mockingboard plugged. Use Hardware → Slot "
-                            "Configuration to assign it to a slot.");
+        ImGui::TextWrapped("No Mockingboard installed. Open Hardware → Slot Configuration to add one.");
         ImGui::End();
         return;
     }
-    const auto& via = mb.via;
-    const bool slotIrq = mb.slotIrq;
-
-    // Slot IRQ indicator and volume readout.
-    ImGui::Text("Slot IRQ line: %s", slotIrq ? "ASSERTED (low)" : "released");
+    char slotLabel[16];
+    std::snprintf(slotLabel, sizeof slotLabel, "Slot %d", mb.slot);
+    if (mb.slots.size() > 1) {
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+        if (ImGui::BeginCombo("##slot", slotLabel)) {
+            for (int slot : mb.slots) {
+                char name[16];
+                std::snprintf(name, sizeof name, "Slot %d", slot);
+                if (ImGui::Selectable(name, slot == mb.slot)) mockingboardPanelSlot_ = slot;
+            }
+            ImGui::EndCombo();
+        }
+    } else ImGui::TextUnformatted(slotLabel);
     ImGui::SameLine();
-    ImGui::TextDisabled(" | Volume: %.2f %s",
-                        mb.volume, mb.muted ? "(MUTED)" : "");
-    drawAyVoicingCombo(*settings);
-    ImGui::Separator();
+    ImGui::Text("IRQ %s", mb.slotIrq ? "asserted" : "released");
+    ImGui::SameLine();
+    ImGui::TextDisabled("Volume %.0f%%%s", mb.volume * 100.0f, mb.muted ? " (muted)" : "");
 
-    // Two-column display, one per 6522+AY pair.
-    if (ImGui::BeginTable("##mb_chips", 2,
-                          ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("VIA #1 + AY #0 ($Cn00-$Cn0F)");
-        ImGui::TableSetupColumn("VIA #2 + AY #1 ($Cn80-$Cn8F)");
-        ImGui::TableHeadersRow();
-        ImGui::TableNextRow();
-        for (int c = 0; c < 2; ++c) {
-            ImGui::TableSetColumnIndex(c);
-            const auto& v = via[c];
-            // Telemetry first — these counters tell you instantly
-            // whether the music driver is even talking to this VIA.
-            // viaWrites grows on every guest STA $CnXX (Mockingboard
-            // slot-ROM window); ayWrites grows only when LATCH→WRITE
-            // strobes successfully complete and a register lands in
-            // the AY. Both staying near zero mid-game = the driver
-            // isn't running or its IRQ handler is short-circuiting
-            // before the AY phase.
-            ImGui::Text("VIA writes : %u", v.viaWrites);
-            ImGui::Text("AY writes  : %u  (register-store WRITE strobes)",
-                        v.ayWrites);
-            ImGui::Text("AY resets  : %u  (!RESET pulses, wipes all regs)",
-                        v.ayResets);
-            ImGui::TextDisabled("AY cmd:  LATCH=%u WRITE=%u INACT=%u READ=%u",
-                                v.cmdLatch, v.cmdWrite, v.cmdInactive,
-                                v.cmdRead);
-            ImGui::Separator();
-            ImGui::Text("T1 ctr  $%02X%02X   latch $%02X%02X",
-                        v.t1ch, v.t1cl, v.t1lh, v.t1ll);
-            ImGui::Text("ACR=$%02X  PCR=$%02X  SR=$%02X",
-                        v.acr, v.pcr, v.sr);
-            ImGui::Text("IFR=$%02X  IER=$%02X  T1en=%s",
-                        v.ifr, v.ier, (v.ier & 0x40) ? "yes" : "no");
-            const bool t1Fired = (v.ifr & 0x40) != 0;
-            ImGui::TextColored(t1Fired
+    if (ImGui::BeginTabBar("##mb_inspector")) {
+        if (ImGui::BeginTabItem("Voices")) {
+            drawMockingboardVoices(mb);
+            drawAyVoicingCombo(*settings);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("VIA")) {
+            if (mb.sharedVia) ImGui::TextWrapped("Mockingboard 4c: both address ranges share VIA1.");
+            for (int c = 0; c < (mb.sharedVia ? 1 : 2); ++c) {
+                const auto& r = mb.via[c].registers;
+                ImGui::TextWrapped("VIA%d  T1 $%04X  latch $%04X  T2 $%04X", c + 1,
+                                   r[4] | (r[5] << 8), r[6] | (r[7] << 8), r[8] | (r[9] << 8));
+                ImGui::TextWrapped("T1 interrupt %s, flag %s", (r[14] & 0x40) ? "enabled" : "disabled",
+                                   (r[13] & 0x40) ? "pending" : "clear");
+            }
+            drawMockingboardRegisters(mb, true);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("AY registers")) {
+            drawMockingboardRegisters(mb, false);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Bus")) {
+            drawMockingboardBus(mb);
+            ImGui::EndTabItem();
+        }
+
+        const auto& ssiSnap = mb.ssi;
+        if (mb.hasSsi && ImGui::BeginTabItem("Speech")) {
+            ImGui::TextColored(ImVec4(0.7f, 0.85f, 1.0f, 1.0f),
+                               "Sound II SSI263  $C%d40-$C%d44", mb.slot, mb.slot);
+            if (ssiSnap.powerDown) {
+                ImGui::TextColored(ImVec4(0.7f, 0.7f, 0.4f, 1.0f),
+                                   "  CTL=1  →  POWER DOWN (silent)");
+            }
+            ImGui::TextColored(ssiSnap.aRequest
                                  ? ImVec4(1.0f, 0.6f, 0.2f, 1.0f)
                                  : ImVec4(0.5f, 0.5f, 0.5f, 1.0f),
-                               "IFR.T1: %s", t1Fired ? "PENDING" : "clear");
-            ImGui::Separator();
-            ImGui::TextDisabled("AY registers:");
-            // Two columns inside the cell: 8 regs each.
-            for (int row = 0; row < 8; ++row) {
-                const int r0 = row;
-                const int r1 = row + 8;
-                ImGui::Text("R%-2d %3u $%02X    R%-2d %3u $%02X",
-                            r0, v.ay[r0], v.ay[r0],
-                            r1, v.ay[r1], v.ay[r1]);
-            }
-            // Friendly labels for the regs that decide audibility.
-            ImGui::Separator();
-            const uint16_t periodA = v.ay[0] | ((v.ay[1] & 0x0F) << 8);
-            const uint16_t periodB = v.ay[2] | ((v.ay[3] & 0x0F) << 8);
-            const uint16_t periodC = v.ay[4] | ((v.ay[5] & 0x0F) << 8);
-            ImGui::Text("Ch A period $%03X  vol $%X", periodA, v.ay[8] & 0x1F);
-            ImGui::Text("Ch B period $%03X  vol $%X", periodB, v.ay[9] & 0x1F);
-            ImGui::Text("Ch C period $%03X  vol $%X", periodC, v.ay[10] & 0x1F);
-            ImGui::Text("Mixer $%02X (tone %c%c%c noise %c%c%c)",
-                        v.ay[7],
-                        (v.ay[7] & 0x01) ? '.' : 'A',
-                        (v.ay[7] & 0x02) ? '.' : 'B',
-                        (v.ay[7] & 0x04) ? '.' : 'C',
-                        (v.ay[7] & 0x08) ? '.' : 'A',
-                        (v.ay[7] & 0x10) ? '.' : 'B',
-                        (v.ay[7] & 0x20) ? '.' : 'C');
+                               "A/!R: %s",
+                               ssiSnap.aRequest ? "REQUEST" : "running");
+            const auto& via2 = mb.via[1].registers;
+            ImGui::TextWrapped("VIA2 CA1 interrupt %s, flag %s",
+                               (via2[14] & 0x02) ? "enabled" : "disabled",
+                               (via2[13] & 0x02) ? "pending" : "clear");
+            ImGui::TextWrapped("Phoneme $%02X (%d)  remaining %d cycles",
+                        ssiSnap.currentPhoneme, ssiSnap.currentPhoneme,
+                        ssiSnap.phonemeRemainingCycles);
+            ImGui::TextWrapped("Writes since reset %u  |  IRQ %s",
+                        ssiSnap.phonemeWriteCount,
+                        ssiSnap.irqEnabled ? "enabled" : "disabled");
+            ImGui::TextWrapped("Registers  $00=%02X  $01=%02X  $02=%02X  $03=%02X  $04=%02X",
+                        ssiSnap.regs[0], ssiSnap.regs[1], ssiSnap.regs[2],
+                        ssiSnap.regs[3], ssiSnap.regs[4]);
+            ImGui::EndTabItem();
         }
-        ImGui::EndTable();
-    }
-
-    // ── Sound II SSI263 section (only if this variant has one) ─────────
-    const auto& ssiSnap = mb.ssi;
-    if (mb.hasSsi) {
-        ImGui::Separator();
-        ImGui::TextColored(ImVec4(0.7f, 0.85f, 1.0f, 1.0f),
-                           "SSI263 (Sound II — speech @ $Cs40-$Cs44)");
-        if (ssiSnap.powerDown) {
-            ImGui::TextColored(ImVec4(0.7f, 0.7f, 0.4f, 1.0f),
-                               "  CTL=1  →  POWER DOWN (silent)");
-        }
-        ImGui::TextColored(ssiSnap.aRequest
-                             ? ImVec4(1.0f, 0.6f, 0.2f, 1.0f)
-                             : ImVec4(0.5f, 0.5f, 0.5f, 1.0f),
-                           "  A/!R: %s  →  VIA1.IFR.CA1 if PCR.0=0",
-                           ssiSnap.aRequest ? "REQUEST" : "running");
-        ImGui::Text("  Phoneme: $%02X (%d)  remaining: %d cyc",
-                    ssiSnap.currentPhoneme, ssiSnap.currentPhoneme,
-                    ssiSnap.phonemeRemainingCycles);
-        ImGui::Text("  Writes since reset: %u  |  IRQ enable: %s",
-                    ssiSnap.phonemeWriteCount,
-                    ssiSnap.irqEnabled ? "yes" : "no");
-        ImGui::Text("  Regs: $00=%02X  $01=%02X  $02=%02X  $03=%02X  $04=%02X",
-                    ssiSnap.regs[0], ssiSnap.regs[1], ssiSnap.regs[2],
-                    ssiSnap.regs[3], ssiSnap.regs[4]);
+        ImGui::EndTabBar();
     }
 
     ImGui::End();

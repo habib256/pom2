@@ -520,6 +520,7 @@ private:
     std::vector<std::string> midiPorts_;
     bool midiPortsListed_ = false;
     std::string midiRecordStatus_;
+    int mockingboardPanelSlot_ = -1;
     // AUDIO-013 (MainWindow_Recording.cpp): the Mockingboard whose AY
     // writes are being recorded (by slot, never by pointer — a profile
     // switch can replace the card), and the mixed-bus WAV take.

@@ -1720,6 +1720,7 @@ MockingboardCard::Diagnostics MockingboardCard::captureDiagnostics() const
 {
     Diagnostics d;
     std::lock_guard<std::mutex> lk(mtx);
+    d.sharedVia = mb4c_;
     for (int c = 0; c < 2; ++c) {
         Diagnostics::Chip& out = d.chip[c];
         for (int r = 0; r < 16; ++r)

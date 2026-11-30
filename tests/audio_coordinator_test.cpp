@@ -70,6 +70,8 @@ int main()
             2, MockingboardCard::Variant::AC);
         mb2->setVolume(0.25f);
         mb2->setMuted(true);
+        mb2->setMockingboard4c(true);
+        mb2->slotRomWrite(0x83, 0x5A); // DDRA through the 4c's upper mirror
         bus.plug(2, std::move(mb2));
 
         auto echo = std::make_unique<EchoPlusCard>(3);
@@ -103,6 +105,11 @@ int main()
 
     const auto mb = audio.captureMockingboard();
     assert(mb.plugged && mb.slot == 6 && mb.hasSsi);
+    assert(mb.slots == std::vector<int>({2, 6}) && !mb.sharedVia);
+    const auto compact = audio.captureMockingboard(2);
+    assert(compact.slot == 2 && compact.sharedVia && !compact.hasSsi);
+    assert(compact.via[0].registers[3] == 0x5A && compact.via[1].registers[3] == 0x5A);
+    assert(compact.via[1].viaWrites == 1 && compact.via[0].viaWrites == 0);
     const auto ph = audio.capturePhasor();
     assert(ph.plugged && ph.slot == 4);
     const auto ep = audio.captureEchoPlus();
@@ -147,6 +154,7 @@ int main()
     assert(rebuilt.mockingboardSlots == std::vector<int>({2}));
     assert(rebuilt.echoPlusSlots == std::vector<int>({3, 6}));
     assert(audio.captureMockingboard().slot == 2);
+    assert(audio.captureMockingboard(6).slot == 2);
     assert(audio.captureEchoPlus().slot == 6);
     assert(audio.applyMixerCard(command)); // slot 2 is still a Mockingboard
 

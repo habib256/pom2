@@ -287,15 +287,18 @@ bool AudioCoordinator::applyMixerCard(const MixerCardCommand& command)
 }
 
 AudioCoordinator::MockingboardSnapshot
-AudioCoordinator::captureMockingboard() const
+AudioCoordinator::captureMockingboard(int preferredSlot) const
 {
     MockingboardSnapshot snapshot;
     if (!controller_) return snapshot;
 
     auto state = controller_->lockState();
     auto& bus = state.memory().slotBus();
-    auto* card = primaryCard<MockingboardCard>(bus);
-    if (!card) return snapshot;
+    for (int slot = 1; slot < SlotBus::kSlotCount; ++slot)
+        if (cardAt<MockingboardCard>(bus, slot)) snapshot.slots.push_back(slot);
+    if (snapshot.slots.empty()) return snapshot;
+    auto* card = cardAt<MockingboardCard>(bus, preferredSlot);
+    if (!card) card = cardAt<MockingboardCard>(bus, snapshot.slots.back());
 
     // ONE acquisition of the card mutex for the whole panel — see
     // MockingboardCard::captureDiagnostics. This used to be 51.
@@ -305,20 +308,12 @@ AudioCoordinator::captureMockingboard() const
     snapshot.volume = card->getVolume();
     snapshot.muted = card->isMuted();
     snapshot.slotIrq = d.irqAsserted;
+    snapshot.sharedVia = d.sharedVia;
     for (int c = 0; c < 2; ++c) {
         auto& via = snapshot.via[static_cast<std::size_t>(c)];
         const auto& src = d.chip[c];
-        via.t1cl = src.via[0x04];
-        via.t1ch = src.via[0x05];
-        via.t1ll = src.via[0x06];
-        via.t1lh = src.via[0x07];
-        via.sr = src.via[0x0A];
-        via.acr = src.via[0x0B];
-        via.pcr = src.via[0x0C];
-        via.ifr = src.via[0x0D];
-        via.ier = src.via[0x0E];
-        for (int reg = 0; reg < 16; ++reg)
-            via.ay[static_cast<std::size_t>(reg)] = src.ay[reg];
+        std::copy(std::begin(src.via), std::end(src.via), via.registers.begin());
+        std::copy(std::begin(src.ay), std::end(src.ay), via.ay.begin());
         via.viaWrites = src.viaWrites;
         via.ayWrites = src.ayWrites;
         via.ayResets = src.ayResets;
