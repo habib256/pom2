@@ -10,6 +10,15 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-11-30 — Mockingboard inspector and Memory Viewer navigation
+
+- Choose a Mockingboard slot and inspect six AY voices, VIA timers and
+  interrupt flags, both AY register banks, and bus writes and strobes.
+  The 4c shows one shared VIA. The Sound II's Speech tab reports VIA2 CA1.
+- Double-click an instruction in a Memory Viewer's Code tab to follow its
+  operand. Shift+double-click opens the target in another viewer. In Hex,
+  Compare captures a bank or selection and lets you navigate between changes.
+
 ## 2026-11-30 — Grouik's three: several Memory Viewers with a real code view, sessions that come back stopped, one layout fewer
 
 From French Touch's Grouik, who now debugs his demos in POM2 on a laptop.
