@@ -99,6 +99,11 @@ public:
     void    onReset() override;
     void    onPowerCycle() override;
     void    setCpuClock(double hz) override { busClock_.setCpuClock(hz); }
+    // The machine's own clock wins over the menu's pacing, which comes first
+    // (SlotPeripheral.h): at x2 the 6840 and the 31 250-baud line ran at half
+    // the machine's rate, as MockingboardCard's VIAs would without the same
+    // override.
+    void    setMachineCpuClock(double hz) override { busClock_.setCpuClock(hz); }
     void    setStandardClock(double hz) override;
     void    appendSnapshotState(std::vector<uint8_t>& out) const override;
     void    loadSnapshotState(const uint8_t* data, std::size_t len) override;

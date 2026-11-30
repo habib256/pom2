@@ -40,6 +40,8 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -347,6 +349,145 @@ void testCoordinatorRecording()
 
 } // namespace
 
+// ─── A record taken mid-character ────────────────────────────────────────
+// The card as a session builds it: its clocks first, then its record, then
+// the bus divider's carry (the session's BUSCLOCK section).
+void clockCard(pom2::PassportMidiCard& c, double bus, double accel)
+{
+    c.setStandardClock(bus);
+    c.setCpuClock(bus * accel);
+    c.setMachineCpuClock(bus * accel);
+}
+
+// One CPU cycle of a program that keeps the line busy: it refills the TDR the
+// cycle it sees TDRE. Returns the bytes the card handed the host this cycle.
+std::size_t stepCard(pom2::PassportMidiCard& c, uint8_t& next, std::vector<pom2::MidiOutByte>& scratch)
+{
+    if (c.acia().status() & 0x02) c.deviceSelectWrite(9, next++);
+    c.advanceCycles(1);
+    scratch.clear();
+    c.drainMidiOut(scratch);
+    return scratch.size();
+}
+
+// 2026-11-30. The record held the time left on the character in 1/16 bus
+// tick, truncated: a character whose end fell less than 1/16 tick past a
+// whole tick ended one tick EARLY after a load — at MIDI's ÷16 8N1 on an NTSC
+// bus (327.27264 ticks a frame) from the 334th back-to-back byte; on PAL at
+// ÷1 8N2 (22.34375) from the third. Every cycle of the target characters is
+// captured, restored into a fresh card and run on against the original:
+// TDRE, the IRQ bit and each byte handed to the host must fall on the same
+// cycle. The record without the exact times (an older build's) must still
+// load, write itself back unchanged, and show the tick it loses.
+void testMidCharacterRecord()
+{
+    struct Line { const char* name; double bus, accel; uint8_t control; int targets[2]; bool oldLoses; };
+    const Line lines[] = {
+        { "NTSC ÷16 8N1",       1022727.0, 1.0, 0x35, { 1, 334 }, true  },
+        { "NTSC ÷16 8N1, 3.5x", 1022727.0, 3.5, 0x35, { 1, 334 }, true  },
+        { "PAL ÷16 8N1",        1015625.0, 1.0, 0x35, { 1, 2 },   false },
+        { "PAL ÷1 8N2",         1015625.0, 1.0, 0x30, { 1, 3 },   true  },
+        { "PAL ÷1 8N2, 3.91x",  1015625.0, 4000000.0 / 1015625.0, 0x30, { 1, 3 }, true  },
+    };
+    constexpr std::size_t kAcia = 4 + 4 + Mc6840Ptm::kStateBytes;   // PMD1, then the PTM's record
+    for (const Line& line : lines) {
+        struct Capture { std::size_t at; std::vector<uint8_t> blob; double fraction; uint8_t next; int target; };
+        struct Trace { uint8_t status; std::size_t sent; };
+        std::vector<Capture> captures;
+        std::vector<Trace> trace;
+        pom2::PassportMidiCard orig(2);
+        clockCard(orig, line.bus, line.accel);
+        orig.deviceSelectWrite(8, 0x03);
+        orig.deviceSelectWrite(8, line.control);   // with the transmit interrupt (CR6:5 = 01)
+        uint8_t next = 0x40;
+        std::vector<pom2::MidiOutByte> scratch;
+        std::size_t sent = 0;
+        const int last = line.targets[1] + 1;
+        while (sent < std::size_t(last)) {
+            for (int target : line.targets)
+                if (sent == std::size_t(target - 1) && orig.acia().shifting()) {
+                    Capture c{ trace.size(), {}, orig.busClockFraction(), next, target };
+                    orig.appendSnapshotState(c.blob);
+                    captures.push_back(std::move(c));
+                }
+            sent += stepCard(orig, next, scratch);
+            trace.push_back({ orig.acia().status(), sent });
+        }
+        int oldEarly[2] = { 0, 0 };
+        for (const Capture& c : captures) {
+            // The record as written: exact, canonical, on the original's timeline.
+            pom2::PassportMidiCard copy(2);
+            clockCard(copy, line.bus, line.accel);
+            copy.loadSnapshotState(c.blob.data(), c.blob.size());
+            copy.setBusClockFraction(c.fraction);
+            std::vector<uint8_t> again;
+            copy.appendSnapshotState(again);
+            assert(again == c.blob);
+            assert(copy.acia().shifting());
+            // The same record without the exact times: an older build's.
+            std::vector<uint8_t> old(c.blob.begin(), c.blob.begin() + std::ptrdiff_t(kAcia + 13));
+            old[kAcia + 8] = uint8_t(old[kAcia + 8] & ~0x10);
+            pom2::PassportMidiCard legacy(2);
+            clockCard(legacy, line.bus, line.accel);
+            legacy.loadSnapshotState(old.data(), old.size());
+            legacy.setBusClockFraction(c.fraction);
+            std::vector<uint8_t> oldAgain;
+            legacy.appendSnapshotState(oldAgain);
+            assert(oldAgain == old);                 // canonical in its own form
+            uint8_t n1 = c.next, n2 = c.next;
+            std::size_t s1 = c.at ? trace[c.at - 1].sent : 0, s2 = s1;
+            bool legacyEnded = false;
+            // On to the end of the character after the target: its start is
+            // the target's end, so a tick lost there shows twice.
+            const std::size_t stop = std::size_t(c.target) + 1;
+            for (std::size_t i = c.at; i < trace.size() && (i == c.at || trace[i - 1].sent < stop); ++i) {
+                s1 += stepCard(copy, n1, scratch);
+                assert(copy.acia().status() == trace[i].status);
+                assert(s1 == trace[i].sent);
+                s2 += stepCard(legacy, n2, scratch);
+                if (!legacyEnded && s2 > std::size_t(c.target - 1)) {
+                    legacyEnded = true;
+                    if (trace[i].sent == std::size_t(c.target - 1))
+                        ++oldEarly[c.target == line.targets[0] ? 0 : 1];
+                }
+            }
+        }
+        // The first character of a burst starts on a whole tick and never
+        // loses one; the target is picked where the old form does (not on
+        // PAL at ÷16, whose 325-tick frame keeps every end on a half tick).
+        assert(oldEarly[0] == 0);
+        if (line.oldLoses) assert(oldEarly[1] > 0);
+        std::printf("  ok: 6850 record mid-character, %s: %zu captures restore to the cycle"
+                    " (the old form ends early from %d of them)\n",
+                    line.name, captures.size(), oldEarly[1]);
+    }
+    // The menu's pacing (x2: setCpuClock twice the machine's clock, which
+    // follows) leaves a character as many CPU cycles long as at x1.
+    for (double bus : { 1022727.0, 1015625.0 }) {
+        std::size_t gaps[2] = {};
+        for (int paced = 0; paced < 2; ++paced) {
+            pom2::PassportMidiCard card(2);
+            card.setStandardClock(bus);
+            card.setCpuClock(bus * (paced ? 2.0 : 1.0));
+            card.setMachineCpuClock(bus);
+            card.deviceSelectWrite(8, 0x03);
+            card.deviceSelectWrite(8, 0x15);
+            uint8_t next = 0;
+            std::vector<pom2::MidiOutByte> scratch;
+            std::size_t sent = 0, at = 0, first = 0;
+            while (sent < 2) {
+                const std::size_t got = stepCard(card, next, scratch);
+                ++at;
+                if (got && sent == 0) first = at;
+                sent += got;
+            }
+            gaps[paced] = at - first;
+        }
+        assert(gaps[0] == gaps[1] && gaps[0] >= 325 && gaps[0] <= 328);
+    }
+    std::printf("  ok: the speed menu's pacing leaves the 31 250-baud line on machine time\n");
+}
+
 int main()
 {
     testPtm16Bit();
@@ -354,6 +495,7 @@ int main()
     testPtmHoldAndModes();
     testAciaTiming();
     testCardOnABus();
+    testMidCharacterRecord();
     testAssembler();
     testMidiFile();
     testCoordinatorRecording();

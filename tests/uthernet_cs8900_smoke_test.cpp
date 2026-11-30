@@ -187,6 +187,19 @@ void testPowerOnDefaults()
     // Reserved control register (0x11).
     assert(readPpWord(card, 0x0110) == 0x0300);
 
+    // LineST ([B] DS271PP4 § 4.4.17): no cable, the reset value — LinkOK
+    // clear. With a backend that moves frames: LinkOK, 10BT, PolarityOK.
+    // "none" is a cable out again; AUIonly reports the AUI.
+    constexpr uint16_t kPpSeLineSt = 0x0134;
+    assert(readPpWord(card, kPpSeLineSt) == 0x0014);
+    card.setBackend(std::make_unique<pom2::LoopbackNetworkBackend>());
+    assert(readPpWord(card, kPpSeLineSt) == 0x1294);
+    writePpWord(card, kPpCcLineCtl, 0x0113);            // AUIonly
+    assert(readPpWord(card, kPpSeLineSt) == 0x0114);
+    writePpWord(card, kPpCcLineCtl, 0x0013);
+    card.setBackend(std::make_unique<pom2::NullNetworkBackend>());
+    assert(readPpWord(card, kPpSeLineSt) == 0x0014);
+
     // Nothing is enabled out of reset.
     assert(!card.chip().receiverEnabled());
     assert(!card.chip().transmitterEnabled());

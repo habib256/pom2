@@ -87,9 +87,21 @@ public:
     bool inReset() const { return (control_ & 0x03) == 0x03; }
     uint8_t control() const { return control_; }
     double now() const { return now_; }
+    /// A character is leaving the shift register.
+    bool shifting() const { return shifting_; }
     /// Bus ticks one character of the current word format takes.
     double frameTicks() const;
 
+    /// `ACI1`, control, TDR, shift byte, RDR, flags, the time left on the
+    /// character in 1/16 bus tick (u32) — then, flag bit 4 set, the bus
+    /// time and the character's end as IEEE doubles (16 bytes). The 1/16
+    /// remainder was the whole record until 2026-11-30, and it truncated: a
+    /// character whose end fell less than 1/16 tick past a whole tick (from
+    /// the 334th back-to-back MIDI byte on an NTSC machine) ended one tick
+    /// EARLY after a load. The two times, restored bit for bit, make the
+    /// restored chip the saved one. A record without them (bit 4 clear) loads
+    /// as it always did, and is written back in its own form until the next
+    /// character starts, so it stays canonical.
     void appendState(std::vector<uint8_t>& out) const;
     bool loadState(const uint8_t* data, std::size_t len);
 
@@ -110,6 +122,7 @@ private:
     uint8_t rdr_ = 0;
     bool    rdrf_ = false;
     bool    overrun_ = false;
+    bool    legacyTime_ = false;   // loaded from a record with no exact times
     std::deque<uint8_t> rx_;
 };
 

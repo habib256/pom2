@@ -162,6 +162,17 @@ public:
     void appendSnapshotState(std::vector<uint8_t>& out) const;
     void loadSnapshotState(const uint8_t* data, std::size_t len);
 
+    // ── Session (docs/session-format.md, kind 42) ─────────────────────
+    // Defined in SessionCardsNet.cpp. The rewind blob, then what it leaves
+    // out because a rewind cannot keep it: the frames the chip has taken off
+    // the wire and not yet handed over (its on-chip buffer memory, bounded
+    // by kMaxFrameQueueBytes) and the ISQ's staged-frame flag. They are the
+    // chip's, not the network's, so pulling the cable does not lose them.
+    void appendSessionState(std::vector<uint8_t>& out) const;
+    /// Strict, like every session loader: false = refused. Validate on a
+    /// detached chip first; a refused load leaves this one unspecified.
+    bool loadSessionState(const uint8_t* data, std::size_t len);
+
 private:
     // PacketPage accessors — clamped equivalents of MAME's GET_PP_*/
     // SET_PP_* macros (`cs8900a.cpp:99-144`).
@@ -200,6 +211,8 @@ private:
     // `cs8900a.cpp:773-1007` — register side effects.
     void sideEffectsWritePp(uint16_t ppAddress, bool oddAddress);
     void sideEffectsReadPp (uint16_t ppAddress, bool oddAddress);
+    /// LineST as the physical link stands now (LinkOK = a backend that moves frames).
+    uint16_t lineStatus() const;
     /// Read-to-clear, applied AFTER the word has been fetched.
     ///
     /// The event registers clear when they are read (datasheet §4.4), but a

@@ -25,6 +25,7 @@
 #include "Memory.h"
 #include "ResourcePaths.h"
 
+#include <algorithm>
 #include <cassert>
 #include <filesystem>
 #include <cstdint>
@@ -571,6 +572,63 @@ void testMachineClockOwnsOscillators()
 // MODE_TEST itself leaves TP alone (`:344-359` never touches `m_timer_tp`)
 // and makes a following SHIFT / TIME_READ latch put TP at XTAL/1024 = 32 Hz
 // (`:240-242`, `:307-309`).
+// 2026-11-30. TP comes off the uPD1990AC's own 32.768 kHz crystal ([B] NEC
+// 1983 p. 792): a 2048 Hz pulse is 2048 per second of machine time whatever
+// an accelerator does to the 6502, on either standard. The card counts it in
+// standard-clock cycles, so its record does not depend on the accelerator: a
+// detached card at the standard clock — a session's validator — writes it
+// back byte for byte (the record used to hold a half-period in accelerated
+// cycles, and the validator refused every such session), and a card rebuilt
+// at the saved clock with it runs on in step with the original.
+void testTpUnderAnAccelerator()
+{
+    for (const double stock : {1022727.0, 1015625.0}) {
+        for (const double accel : {1.0, 3.5, 4000000.0 / stock, 0.4}) {
+            const double cpu = stock * accel;
+            auto clocked = [&](ClockCard& c, double hz) {
+                c.setCpuClock(hz);
+                c.setMachineCpuClock(hz);
+                c.setStandardClock(stock);
+            };
+            ClockCard card(4), stockCard(4);
+            clocked(card, cpu);
+            clocked(stockCard, stock);
+            armTpInterrupts(card, 6);
+            armTpInterrupts(stockCard, 6);
+            const int pulses = countIrqPulses(card, static_cast<int>(cpu));   // one second
+            assert(pulses >= 2047 && pulses <= 2049);
+            card.advanceCycles(12345);   // somewhere inside a period
+            std::vector<uint8_t> blob, stockBlob;
+            card.appendSnapshotState(blob);
+            stockCard.appendSnapshotState(stockBlob);
+            // The rate and its half-period (bytes 21-28) are the stock card's.
+            assert(blob.size() >= 54 && std::equal(blob.begin() + 21, blob.begin() + 29, stockBlob.begin() + 21));
+            // Only an accelerator leaves a carry: the record's last tail.
+            assert(accel != 1.0 ? (blob.size() == 54 || blob.size() == 62) : blob.size() == 54);
+            ClockCard validator(4);
+            validator.setCpuClock(stock);
+            validator.setStandardClock(stock);
+            validator.loadSnapshotState(blob.data(), blob.size());
+            std::vector<uint8_t> again;
+            validator.appendSnapshotState(again);
+            assert(again == blob);
+            ClockCard twin(4);
+            clocked(twin, cpu);
+            twin.loadSnapshotState(blob.data(), blob.size());
+            for (int c = 0; c < 400000; c += 7) {
+                card.advanceCycles(7);
+                twin.advanceCycles(7);
+                assert(card.slotIrqAsserted() == twin.slotIrqAsserted());
+                assert((card.deviceSelectRead(0) & 0xA0) == (twin.deviceSelectRead(0) & 0xA0));
+            }
+            std::vector<uint8_t> a, b;
+            card.appendSnapshotState(a);
+            twin.appendSnapshotState(b);
+            assert(a == b);
+        }
+    }
+}
+
 void testModeSevenIsTestNotTp4096()
 {
     auto card = ClockCard::makeForTest(4, &fixedTime_2026_05_09_14_37_42);
@@ -968,6 +1026,8 @@ int main()
     testTpRatesAreExactToOnePulse();
     testMachineClockOwnsOscillators();
     std::printf("TP rates 64/256/2048 Hz → IRQ pulse counts: OK\n");
+    testTpUnderAnAccelerator();
+    std::printf("TP counted on the standard clock: same record under any accelerator: OK\n");
 
     testModeSevenIsTestNotTp4096();
     std::printf("Mode code 7 is MODE_TEST on the parallel part: OK\n");

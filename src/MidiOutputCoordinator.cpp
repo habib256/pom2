@@ -43,14 +43,22 @@ MidiOutputCoordinator::~MidiOutputCoordinator()
     if (thread_.joinable()) thread_.join();
 }
 
+void MidiOutputCoordinator::silence()
+{
+    assembler_.reset();
+    std::lock_guard<std::mutex> lk(mtx_);
+    // The queue is emptied HERE, not by the sender when it wakes: a feed()
+    // that lands before the sender ran would otherwise have its messages —
+    // the new timeline's first ones, such as the byte a restored session's
+    // ACIA was shifting out — cleared with the old ones.
+    queue_.clear();
+    panic_ = true;
+    cv_.notify_all();
+}
+
 void MidiOutputCoordinator::feed(std::vector<MidiOutByte>& bytes, bool cardPresent, double cpuHz)
 {
-    if (cardWasPresent_ && !cardPresent) {
-        assembler_.reset();
-        std::lock_guard<std::mutex> lk(mtx_);
-        panic_ = true;
-        cv_.notify_all();
-    }
+    if (cardWasPresent_ && !cardPresent) silence();
     cardWasPresent_ = cardPresent;
     if (bytes.empty()) return;
     assembled_.clear();
@@ -172,8 +180,7 @@ void MidiOutputCoordinator::run()
             continue;
         }
         if (panic_) {
-            panic_ = false;
-            queue_.clear();
+            panic_ = false;   // silence() emptied the queue; what is in it now came after
             anchored = false;
             lk.unlock();
             if (port.isOpen()) quiet();

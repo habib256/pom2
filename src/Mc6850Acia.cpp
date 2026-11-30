@@ -19,12 +19,14 @@
 #include "Mc6850Acia.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace pom2 {
 
 namespace {
 constexpr uint8_t kRdrf = 0x01, kTdre = 0x02, kOvrn = 0x20, kIrq = 0x80;
+constexpr uint8_t kExactTimes = 0x10;   // record flag: the two times follow
 constexpr char kMagic[4] = { 'A', 'C', 'I', '1' };
 // CR4:2 -> data bits, parity (0 none, 1 even, 2 odd), stop bits. [B] the
 // data sheet's word-select table.
@@ -43,6 +45,7 @@ void Mc6850Acia::setTiming(double busTicksPerTxClock)
 void Mc6850Acia::powerOn()
 {
     control_ = 0x03;
+    legacyTime_ = false;
     tdrFull_ = shifting_ = false;
     rdrf_ = overrun_ = false;
     rdr_ = tdr_ = 0;
@@ -123,6 +126,7 @@ void Mc6850Acia::writeControl(uint8_t v)
 
 void Mc6850Acia::startShift(double at)
 {
+    legacyTime_ = false;   // this character's times are exact
     shiftByte_ = tdr_;
     tdrFull_ = false;
     shifting_ = true;
@@ -150,7 +154,9 @@ void Mc6850Acia::tick(double busTicks, std::vector<Sent>& out)
         startShift(now_);   // a break just ended with a character waiting
 }
 
-// Times are saved relative to `now_`, which restarts at 0 on load.
+// The layout is in the header (appendState). The 1/16 remainder stays in
+// every record — the form an older build reads — and the exact times follow
+// it unless this chip was loaded from a record that had none.
 void Mc6850Acia::appendState(std::vector<uint8_t>& out) const
 {
     out.insert(out.end(), kMagic, kMagic + 4);
@@ -158,15 +164,35 @@ void Mc6850Acia::appendState(std::vector<uint8_t>& out) const
     out.push_back(tdr_);
     out.push_back(shiftByte_);
     out.push_back(rdr_);
-    out.push_back(uint8_t((tdrFull_ ? 1 : 0) | (shifting_ ? 2 : 0) | (rdrf_ ? 4 : 0) | (overrun_ ? 8 : 0)));
+    out.push_back(uint8_t((tdrFull_ ? 1 : 0) | (shifting_ ? 2 : 0) | (rdrf_ ? 4 : 0) | (overrun_ ? 8 : 0) |
+                          (legacyTime_ ? 0 : kExactTimes)));
     const double left = shifting_ ? std::max(0.0, shiftEnd_ - now_) : 0.0;
     const uint32_t q = uint32_t(std::min(left * 16.0, 4.0e9));   // 1/16 bus tick
     for (int i = 0; i < 4; ++i) out.push_back(uint8_t(q >> (8 * i)));
+    if (legacyTime_) return;
+    for (double t : { now_, shiftEnd_ }) {
+        uint64_t bits = 0;
+        std::memcpy(&bits, &t, sizeof bits);
+        for (int i = 0; i < 8; ++i) out.push_back(uint8_t(bits >> (8 * i)));
+    }
 }
 
 bool Mc6850Acia::loadState(const uint8_t* data, std::size_t len)
 {
     if (!data || len < 13 || std::memcmp(data, kMagic, 4) != 0) return false;
+    const bool exact = (data[8] & kExactTimes) != 0;
+    double times[2] = {};
+    if (exact) {
+        if (len < 13 + 16) return false;   // torn: the times are missing
+        for (int t = 0; t < 2; ++t) {
+            uint64_t bits = 0;
+            for (int i = 0; i < 8; ++i) bits |= uint64_t(data[13 + 8 * t + i]) << (8 * i);
+            std::memcpy(&times[t], &bits, sizeof bits);
+        }
+        // Bus ticks since construction, and an end that is a time too: a
+        // NaN or an infinity is not a record this chip writes.
+        if (!std::isfinite(times[0]) || !std::isfinite(times[1]) || times[0] < 0.0) return false;
+    }
     control_ = data[4];
     tdr_ = data[5];
     shiftByte_ = data[6];
@@ -177,8 +203,9 @@ bool Mc6850Acia::loadState(const uint8_t* data, std::size_t len)
     overrun_ = (data[8] & 8) != 0;
     uint32_t q = 0;
     for (int i = 0; i < 4; ++i) q |= uint32_t(data[9 + i]) << (8 * i);
-    now_ = 0.0;
-    shiftEnd_ = q / 16.0;
+    legacyTime_ = !exact;
+    now_ = exact ? times[0] : 0.0;
+    shiftEnd_ = exact ? times[1] : q / 16.0;
     rx_.clear();
     return true;
 }

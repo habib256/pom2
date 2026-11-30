@@ -827,9 +827,44 @@ void Cs8900aDevice::latchInterruptStatusQueue()
     ppWrite16(kPpSeIsq, value);
 }
 
+// ── LineST: the state of the physical link ───────────────────────────────
+// [B] CS8900A data sheet DS271PP4 (Cirrus Logic, 2001) § 4.4.17 "Register
+//     14: Line Status" p. 63: bit 7 LinkOK "If set, the 10BASE-T link has
+//     not failed. When clear, the link has failed, either because the
+//     CS8900A has just come out of reset, or because the receiver has not
+//     detected any activity (link pulses or received packets) for at least
+//     50 ms"; bit 8 AUI, bit 9 10BT (the interface in use); bit C
+//     PolarityOK; bit E CRS; reset value $0014.
+// [B] same, § 4.4.16 "Register 13: Line Control" p. 62: AUIonly (bit 8) set
+//     selects the AUI, clear the 10BASE-T port (alone or by auto-select).
+// The cable is the backend: one that moves frames is a link partner sending
+// link pulses, the "none" backend (or no backend) is a cable out. Until
+// 2026-11-29 the register read its reset value whatever the backend, so a
+// program that tests LinkOK before sending saw a dead link for ever.
+// [F] The delay: a real chip raises LinkOK a few link pulses after the cable
+//     goes in and drops it 50 ms after it goes out; here both are immediate.
+// [F] CRS (a frame arriving right now) stays 0: frames arrive whole.
+// [F] On the AUI port the 10BASE-T receiver's LinkOK is not stated by the
+//     data sheet; it reads 0 here. Settled by: a status read on a real card
+//     with AUIonly set.
+uint16_t Cs8900aDevice::lineStatus() const
+{
+    constexpr uint16_t kRegisterId = 0x0014, kLinkOk = 0x0080, kAui = 0x0100,
+                       kTenBaseT = 0x0200, kPolarityOk = 0x1000;
+    if ((ppRead16(kPpCcLineCtl) & 0x0100) != 0) return kRegisterId | kAui;
+    const bool cableIn = backend_ != nullptr && backend_->isValid();
+    return cableIn ? static_cast<uint16_t>(kRegisterId | kLinkOk | kTenBaseT | kPolarityOk)
+                   : kRegisterId;
+}
+
 void Cs8900aDevice::sideEffectsReadPp(uint16_t ppAddress, bool oddAddress)
 {
     switch (ppAddress) {
+    case kPpSeLineSt:
+        // Refreshed on the low half, so the two byte reads of one word see
+        // one coherent status.
+        if (!oddAddress) ppWrite16(kPpSeLineSt, lineStatus());
+        break;
     case kPpSeIsq:
         // The word is fetched on the low half and latched for the high one,
         // so the two byte reads of one $C0n8/9 access see one coherent event.

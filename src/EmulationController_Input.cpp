@@ -270,6 +270,21 @@ bool EmulationController::beginInputRecordingLocked(std::string& error)
     start.event.when = j.epoch;
     start.event.a = static_cast<int32_t>(j.utcOffset);
     start.event.text = startLevels(mem);
+    // The mouse baseline: every Mouse entry is the host's counters, which a
+    // mouse turns into motion as a difference from the last ones it was
+    // given. Pin the mice on the live host's counters and button here and
+    // keep those in Start, so the playback can put the same baseline back
+    // whatever pointer the playing host has — the first entry then moves
+    // the guest exactly as it did here (a recording started mid-drag keeps
+    // its held button). The mice normally hold these counters already (they
+    // were the last routed); what seeding drops is motion banked since a
+    // mouse's last poll — at most one host event — and a fresh card's zero
+    // counters, which would have read the next update as a jump.
+    // Always stored: with no mouse on the bus it is the host pointer all the
+    // same, which no entry then uses.
+    (void)seedHostMiceLocked(lastHostMouse_);
+    start.event.b = pom2::packMouseBaseline(lastHostMouse_.x, lastHostMouse_.y);
+    start.event.c = lastHostMouse_.button ? 1 : 0;
     j.entries.push_back(start);
     // The clock as it runs now: a playback starts from a session that
     // restores the machine's model, not an accelerator's speed of the moment.
@@ -346,6 +361,10 @@ void EmulationController::endInputJournalLocked(const char* why, bool machineAlr
     } else {
         j.mode.store(kOff, std::memory_order_release);
         mem.setInputTap(nullptr);
+        // The host's pointer kept moving while the recording drove the mice
+        // (its updates were dropped, not applied). Hand the mice back on the
+        // live counters, or its next update would land as one jump.
+        (void)seedHostMiceLocked(lastHostMouse_);
         j.setStatus(std::string("Playback ended: ") + (why ? why : ""));
     }
     pom2::setHostTimeOverride(nullptr, nullptr);
@@ -374,10 +393,16 @@ bool EmulationController::beginInputPlaybackLocked(std::vector<pom2::TimedInput>
         error = "This recording has no start."; return false;
     }
     const uint64_t now = mem.getCycleCounter();
-    // The game port and keyboard levels the recording started with — a
-    // recording made before 2026-11-29 has none, and plays on the host's.
+    // The mouse baseline and the levels (beginInputRecordingLocked): bounded
+    // as the file decoder bounds them, since entries need not come from a file.
+    const int32_t mouseXY = entries[0].event.b;
+    const int32_t mouseButton = entries[0].event.c;
     const std::string& levels = entries[0].event.text;
-    if (!levels.empty() && !loadStartLevels(mem, levels, /*apply=*/false)) {
+    if (mouseXY < 0 || mouseXY > 0xFFFF || mouseButton < 0 || mouseButton > 1) {
+        error = "This recording's mouse baseline is damaged.";
+        return false;
+    }
+    if (!loadStartLevels(mem, levels, /*apply=*/false)) {
         error = "This recording's game port and keyboard levels are damaged.";
         return false;
     }
@@ -387,7 +412,7 @@ bool EmulationController::beginInputPlaybackLocked(std::vector<pom2::TimedInput>
         return false;
     }
     // Before the fingerprint: the key latch is in the 64 KiB it hashes.
-    if (!levels.empty()) (void)loadStartLevels(mem, levels, /*apply=*/true);
+    (void)loadStartLevels(mem, levels, /*apply=*/true);
     if (entries[0].event.hash != machineFingerprintLocked()) {
         error = "The machine does not stand where the recording starts (its session did not\n"
                 "load the same machine).";
@@ -406,6 +431,17 @@ bool EmulationController::beginInputPlaybackLocked(std::vector<pom2::TimedInput>
     j.mode.store(kPlaying, std::memory_order_release);
     mem.setInputTap(&j);
     j.setStatus("Playing a recording");
+    // The mice back on the counters and button the recording began from, so
+    // its Mouse entries move the guest as they did there — not by their
+    // distance from the playing host's pointer. Not lastHostMouse_: that
+    // stays the live host's, for when the playback ends.
+    {
+        HostMouseInput baseline;
+        baseline.x = static_cast<uint8_t>(mouseXY & 0xFF);
+        baseline.y = static_cast<uint8_t>(mouseXY >> 8);
+        baseline.button = mouseButton != 0;
+        (void)seedHostMiceLocked(baseline);
+    }
     (void)inputSliceLocked(1);   // what falls on this cycle: the clock as it was
     return true;
 }
@@ -466,9 +502,26 @@ int EmulationController::routeHostMouseLocked(uint8_t x, uint8_t y, bool button)
     pom2::InputEvent e;
     e.kind = pom2::InputEvent::Kind::Mouse;
     e.a = x; e.b = y; e.c = button ? 1 : 0;
+    // The LIVE host pointer, whatever becomes of it: no mouse on the bus, a
+    // recording that defers it, a playback that drops it. The GUI keeps its
+    // own counters running through all three, so this is what a mouse must
+    // take as its baseline when it next listens to the host (a session load,
+    // the end of a playback): seedHostMiceLocked.
+    lastHostMouse_ = { x, y, button };
     if (routed == 0 || inputJournal_->takeInput(e)) return routed;
     applyJournalInputLocked(e);
     return routed;
+}
+
+int EmulationController::seedHostMiceLocked(const HostMouseInput& in)
+{
+    int seeded = 0;
+    for (int slot = 0; slot < SlotBus::kSlotCount; ++slot)
+        if (SlotPeripheral* p = mem.slotBus().peripheral(slot); p && p->takesHostMouse()) {
+            p->seedHostMouse(in.x, in.y, in.button);
+            ++seeded;
+        }
+    return seeded;
 }
 
 int EmulationController::inputSliceLocked(int chunk)

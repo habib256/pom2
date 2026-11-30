@@ -140,6 +140,14 @@ public:
     /// IRQs as a timebase). Wired from EmulationController::setVideoStandard.
     void setCpuClock(double hz) override;
     void setMachineCpuClock(double hz) override;
+    /// The video standard's crystal clock, never scaled by an accelerator.
+    /// TP and DATA_OUT are counted in cycles of THIS clock, converted from
+    /// CPU cycles at the machine's rate: the uPD1990AC runs off its own
+    /// 32.768 kHz crystal, so its pulses are real time whatever the 6502's
+    /// speed, and a record counted this way is the same under every
+    /// accelerator (see tpHalfPeriodQ8_). Until it is called the timebase
+    /// follows the CPU clock, as a hand-built card in a test expects.
+    void setStandardClock(double hz) override;
 
     /// Snapshot/rewind: 'CLK1'-tagged blob with the uPD1990AC bit-bang
     /// state (40-bit shift register + edge-detect latches + mode), the
@@ -276,9 +284,25 @@ private:
     // event, so the slot IRQ fires `tpRateHz_` times per second while
     // enabled. tpHalfPeriodQ8_ == 0 means the timer is stopped.
     //
-    // Both are in 1/256ths of a CPU cycle (Q8), not whole cycles. The exact
-    // half-period is `cpuClockHz_ / (2·rate)`, which is fractional: 249.69
-    // cycles at 2048 Hz on an NTSC machine. Rounding that to a whole 250 and
+    // Both are in 1/256ths of a cycle of the STANDARD's clock (Q8), not of
+    // the CPU's: [B] NEC uPD1990AC data sheet (1983 NEC Integrated Circuits
+    // for Consumer Use) p. 792, "employs the oscillation of a 32.768 kHz
+    // crystal as a reference" and "Provided with timing pulse outputs
+    // (Selection of 64 Hz, 256 Hz or 2 048 Hz)"; p. 797, "64 Hz (duty 50 %)
+    // is output from the TP terminal". [D] MAME a2thunderclock.cpp @ mame0287
+    // clocks the chip from that 32.768 kHz crystal, not the bus (audit
+    // parite-upd1990a-2026-11-01; `kChipXtalHz`). Nothing the Apple's
+    // clock does reaches that crystal, so TP is real time under any
+    // accelerator and on either standard. The Q8 period used to be counted
+    // in the machine's (accelerated) CPU cycles: the same real-time rate, but
+    // a record no detached validator — built at the standard clock — could
+    // reproduce, so every session saved with a Zip Chip, a FASTChip or a
+    // TransWarp running and TP armed was refused by its own loader
+    // (2026-11-30). CPU cycles reach this timebase through `toStandard_`
+    // with `standardCarry_` kept for exactness; on a stock machine the two
+    // clocks are one and nothing is converted. The exact half-period is
+    // `timebaseHz() / (2·rate)`, which is fractional: 249.69 cycles at
+    // 2048 Hz on an NTSC machine. Rounding that to a whole 250 and
     // subtracting it every toggle is a SYSTEMATIC error, not a dithered one —
     // measured 2045.45 Hz against a nominal 2048 (-0.12 %, 4.5 s/hour for a
     // guest using TP as its timebase). The chip's TP derives from its own
@@ -295,6 +319,17 @@ private:
     bool machineClockSet_ = false;
     void applyMachineClock(double hz);
     double cpuClockHz_       = static_cast<double>(POM2_CPU_CLOCK_HZ);
+    // The standard's crystal clock (0 = not given: the CPU clock), standard
+    // cycles per CPU cycle (1 on a stock machine), and the fraction of a
+    // standard cycle not yet counted — machine state under an accelerator,
+    // saved as the record's optional last tail.
+    double standardClockHz_  = 0.0;
+    double toStandard_       = 1.0;
+    double standardCarry_    = 0.0;
+    double timebaseHz() const { return standardClockHz_ > 0.0 ? standardClockHz_ : cpuClockHz_; }
+    /// The clocks moved: re-derive the ratio, and rescale the TP and
+    /// DATA_OUT phases when the TIMEBASE moved (`oldTimebase`).
+    void retime(double oldTimebase);
     int  tpRateHz_           = 0;
     int  tpHalfPeriodQ8_     = 0;
     int  tpAccumQ8_          = 0;
@@ -309,7 +344,7 @@ private:
     bool testMode_           = false;
 
     // DATA_OUT's pulse in REGISTER_HOLD (1 Hz) and TIME_READ (0.5 Hz): the
-    // level at mode entry and the CPU cycles since. In the snapshot since
+    // level at mode entry and the timebase cycles since. In the snapshot since
     // 2026-11-07 (second optional tail): a restore used to restart the wave.
     bool     dataOutStart_  = false;
     uint64_t dataOutCycles_ = 0;

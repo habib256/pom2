@@ -70,6 +70,13 @@ public:
     /// `cpuHz` is the paced CPU clock the stamps are counted at.
     void feed(std::vector<MidiOutByte>& bytes, bool cardPresent, double cpuHz);
 
+    /// The machine jumped to another moment (a session was loaded): what the
+    /// synth was told belongs to a timeline that no longer exists. Drops a
+    /// half-assembled message and the running status, empties the queue and
+    /// silences the port (all notes off), so no note hangs and no SysEx tail
+    /// is spliced onto the new timeline. UI thread, like feed().
+    void silence();
+
     /// Choose the host output ("" = none). The open happens on the sender
     /// thread; the result shows in status().
     void setPort(const std::string& name);
