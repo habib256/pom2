@@ -16,6 +16,7 @@
 #include "Settings.h"
 #include "RewindBuffer.h"
 #include "SlotBus.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -197,7 +198,7 @@ void StorageCoordinator::restoreHdvDrive2(ProDOSHardDiskCard& hdv,
     bool restored = false;
     if (medium.loaded && !medium.path.empty()) {
         std::error_code ec;
-        if (std::filesystem::is_regular_file(medium.path, ec))
+        if (std::filesystem::is_regular_file(pom2::fsPath(medium.path), ec))
             restored = hdv.loadDrive(1, medium.path);
     }
     if (!restored && hdv.backing(1).isLoaded())

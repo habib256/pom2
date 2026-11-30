@@ -22,6 +22,7 @@
 #include "Logger.h"
 #include "Pom2Build.h"
 #include "ResourcePaths.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <atomic>
@@ -399,7 +400,7 @@ bool dirIsWritable(const fs::path& dir)
     fs::remove(probe, ec);
     return true;
 #else
-    return ::access(dir.string().c_str(), W_OK) == 0;
+    return ::access(pom2::utf8(dir).c_str(), W_OK) == 0;
 #endif
 }
 
@@ -456,7 +457,7 @@ bool downloadUrl(const std::string& url, const fs::path& dest, std::string& err,
     }
     std::error_code ec;
     fs::create_directories(dest.parent_path(), ec);
-    const fs::path tmp = dest.string() + ".part";
+    const fs::path tmp = pom2::fsPath(pom2::utf8(dest) + ".part");
     fs::remove(tmp, ec);
     // Our own cap as well as curl's: before curl 8.4 `--max-filesize` does
     // nothing when the server announces no size, and the 30 ms poll is where
@@ -471,7 +472,7 @@ bool downloadUrl(const std::string& url, const fs::path& dest, std::string& err,
         if (oversized()) { tooBig = true; return true; }
         return cancelled && cancelled();
     };
-    const bool ran = runHostTool(curl, curlDownloadArgs(url, tmp.string()), {}, 120000, err, stop);
+    const bool ran = runHostTool(curl, curlDownloadArgs(url, pom2::utf8(tmp)), {}, 120000, err, stop);
     const bool big = tooBig || oversized();
     if (!ran || big) {
         fs::remove(tmp, ec);
@@ -541,7 +542,7 @@ bool readAll(const fs::path& path, std::vector<std::uint8_t>& out, std::string& 
 {
     std::ifstream f(path, std::ios::binary);
     if (!f) {
-        err = "could not read " + path.string();
+        err = "could not read " + pom2::utf8(path);
         return false;
     }
     f.seekg(0, std::ios::end);
@@ -553,12 +554,12 @@ bool readAll(const fs::path& path, std::vector<std::uint8_t>& out, std::string& 
     // the session with no message anywhere.
     const std::streampos end = f.tellg();
     if (end < 0) {
-        err = "could not measure " + path.string();
+        err = "could not measure " + pom2::utf8(path);
         return false;
     }
     const auto n = static_cast<std::uintmax_t>(end);
     if (n > kMaxReadBytes) {
-        err = path.filename().string() + " is " + std::to_string(n) +
+        err = pom2::utf8(path.filename()) + " is " + std::to_string(n) +
               " bytes — refusing to load it";
         return false;
     }
@@ -566,7 +567,7 @@ bool readAll(const fs::path& path, std::vector<std::uint8_t>& out, std::string& 
     out.resize(static_cast<std::size_t>(n));
     if (n && !f.read(reinterpret_cast<char*>(out.data()),
                      static_cast<std::streamsize>(n))) {
-        err = "short read of " + path.string();
+        err = "short read of " + pom2::utf8(path);
         return false;
     }
     return true;
@@ -623,8 +624,8 @@ bool backupBeforeReplace(const fs::path& dest, std::string& backupOut, std::stri
     const fs::path dir = replacedRomsDir();
     fs::create_directories(dir, ec);
     if (ec) {
-        err = "cannot keep the old " + dest.filename().string() +
-              " (" + dir.string() + ": " + ec.message() + ") — not replaced";
+        err = "cannot keep the old " + pom2::utf8(dest.filename()) +
+              " (" + pom2::utf8(dir) + ": " + ec.message() + ") — not replaced";
         return false;
     }
     const std::time_t now = std::time(nullptr);
@@ -637,18 +638,18 @@ bool backupBeforeReplace(const fs::path& dest, std::string& backupOut, std::stri
     char stamp[32];
     std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tmv);
     for (int n = 0; n < 100; ++n) {
-        const fs::path target = dir / (dest.filename().string() + "." + stamp +
+        const fs::path target = dir / pom2::fsPath(pom2::utf8(dest.filename()) + "." + stamp +
             (n ? ("-" + std::to_string(n)) : std::string()));
         ec.clear();
         // copy_options::none refuses an existing target: never overwrite a
         // backup either.
         if (fs::copy_file(dest, target, fs::copy_options::none, ec)) {
-            backupOut = target.string();
+            backupOut = pom2::utf8(target);
             return true;
         }
         if (!fs::exists(target)) break;              // a real failure
     }
-    err = "cannot keep the old " + dest.filename().string() +
+    err = "cannot keep the old " + pom2::utf8(dest.filename()) +
           (ec ? (": " + ec.message()) : std::string()) + " — not replaced";
     return false;
 }
@@ -658,7 +659,7 @@ bool commitBytes(const fs::path& dest, const RomFetchEntry& entry,
                  std::string& backupOut)
 {
     if (entry.expectedSize && bytes.size() != entry.expectedSize) {
-        err = dest.filename().string() + " is " + std::to_string(bytes.size()) +
+        err = pom2::utf8(dest.filename()) + " is " + std::to_string(bytes.size()) +
               " bytes, expected " + std::to_string(entry.expectedSize);
         return false;
     }
@@ -668,7 +669,7 @@ bool commitBytes(const fs::path& dest, const RomFetchEntry& entry,
             char buf[192];
             std::snprintf(buf, sizeof(buf),
                           "%s has CRC32 %08X, expected %08X%s%s",
-                          dest.filename().string().c_str(), got,
+                          pom2::utf8(dest.filename()).c_str(), got,
                           entry.expectedCrc,
                           entry.crcLabel ? " — " : "",
                           entry.crcLabel ? entry.crcLabel : "");
@@ -684,7 +685,7 @@ bool commitBytes(const fs::path& dest, const RomFetchEntry& entry,
     if (entry.expectedSha256 && *entry.expectedSha256) {
         const std::string got = sha256Hex(bytes.data(), bytes.size());
         if (got != entry.expectedSha256) {
-            err = dest.filename().string() + " has SHA-256 " + got +
+            err = pom2::utf8(dest.filename()) + " has SHA-256 " + got +
                   ", expected " + entry.expectedSha256 +
                   " — this is not the dump POM2 asked for";
             return false;
@@ -707,7 +708,7 @@ bool commitBytes(const fs::path& dest, const RomFetchEntry& entry,
     std::error_code ec;
     fs::create_directories(dest.parent_path(), ec);
     if (!writeFileAtomic(dest, bytes.data(), bytes.size(), ec)) {
-        err = "could not write " + dest.string() +
+        err = "could not write " + pom2::utf8(dest) +
               (ec ? (": " + ec.message()) : std::string());
         return false;
     }
@@ -812,7 +813,7 @@ bool romsDirTakesDownloads(const std::filesystem::path& romsDir)
     // ROMs away with the old bundle. ~/Library/Application Support/POM2
     // survives both.
     for (const auto& part : romsDir) {
-        const std::string s = part.string();
+        const std::string s = pom2::utf8(part);
         if (s.size() > 4 && s.compare(s.size() - 4, 4, ".app") == 0) return false;
     }
     return dirIsWritable(romsDir);
@@ -840,21 +841,21 @@ std::filesystem::path writableRomsDir()
         // is still what the machine loads.
         if (!romsDirTakesDownloads(roms)) break;
         const fs::path abs = fs::absolute(roms, ec);
-        return ec ? roms : fs::path(abs).lexically_normal();
+        return ec ? roms : abs.lexically_normal();
     }
     return perUser / "roms";
 }
 
 std::string displayPath(const std::filesystem::path& p)
 {
-    std::string s = p.string();
+    std::string s = pom2::utf8(p);
 #if defined(_WIN32)
-    const char* home = std::getenv("USERPROFILE");
+    const std::filesystem::path home = pom2::envPath("USERPROFILE");
 #else
-    const char* home = std::getenv("HOME");
+    const std::filesystem::path home = pom2::envPath("HOME");
 #endif
-    if (home && *home) {
-        const std::string h = fs::path(home).lexically_normal().string();
+    if (!home.empty()) {
+        const std::string h = pom2::utf8(home.lexically_normal());
         if (s.size() > h.size() && s.compare(0, h.size(), h) == 0 &&
             (s[h.size()] == '/' || s[h.size()] == '\\'))
             return "~" + s.substr(h.size());
@@ -911,7 +912,7 @@ std::vector<const RomFetchEntry*> romsToFetch()
         // which is all POM2 knows about it.
         std::vector<std::uint8_t> have;
         std::string err;
-        if (!readAll(resolved, have, err) || !localDumpAcceptable(e, have))
+        if (!readAll(pom2::fsPath(resolved), have, err) || !localDumpAcceptable(e, have))
             out.push_back(&e);
     }
     return out;
@@ -957,7 +958,7 @@ fs::path uniqueFetchDir(const fs::path& destRoot)
 #else
     const unsigned long pid = static_cast<unsigned long>(::getpid());
 #endif
-    return destRoot / (std::string(kFetchDirPrefix) + "-" + std::to_string(pid) +
+    return destRoot / pom2::fsPath(std::string(kFetchDirPrefix) + "-" + std::to_string(pid) +
                        "-" + std::to_string(counter.fetch_add(1) + 1));
 }
 
@@ -966,7 +967,7 @@ void sweepStaleFetchDirs(const fs::path& destRoot)
     std::error_code ec;
     const auto cutoff = fs::file_time_type::clock::now() - std::chrono::hours(24);
     for (fs::directory_iterator it(destRoot, ec), end; !ec && it != end; it.increment(ec)) {
-        const std::string name = it->path().filename().string();
+        const std::string name = pom2::utf8(it->path().filename());
         if (name.rfind(kFetchDirPrefix, 0) != 0) continue;
         std::error_code sec;
         if (!it->is_directory(sec) || sec) continue;
@@ -982,7 +983,7 @@ void sweepStaleFetchDirs(const fs::path& destRoot)
 
 std::string romArchiveMember(const RomFetchEntry& e)
 {
-    return "roms/" + fs::path(e.destRel).filename().string();
+    return "roms/" + pom2::utf8(pom2::fsPath(e.destRel).filename());
 }
 
 RomFetchResult fetchMissingRoms(const fs::path& destRoot,
@@ -991,7 +992,7 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
                                 RomFetchSources sources)
 {
     RomFetchResult r;
-    r.destDir = destRoot.string();
+    r.destDir = pom2::utf8(destRoot);
 
 #if defined(__EMSCRIPTEN__)
     (void)progress;
@@ -1026,7 +1027,7 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
     std::error_code ec;
     fs::create_directories(destRoot, ec);
     if (!fs::is_directory(destRoot, ec)) {
-        r.error   = "cannot create " + destRoot.string();
+        r.error   = "cannot create " + pom2::utf8(destRoot);
         r.summary = r.error;
         return r;
     }
@@ -1064,7 +1065,7 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
             err = bad->second;
             return {};
         }
-        fs::path zipPath = scratch / ("pack-" + std::to_string(zipCache.size() + zipFailed.size()) + ".zip");
+        fs::path zipPath = scratch / pom2::fsPath("pack-" + std::to_string(zipCache.size() + zipFailed.size()) + ".zip");
         if (!fetchUrl(url, zipPath, err)) {
             if (!(cancelled && cancelled())) zipFailed.emplace(url, err);
             return {};
@@ -1108,7 +1109,7 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
         tick(e->label);
         std::string err;
         std::string backup;
-        fs::path dest = destRoot / fs::path(e->destRel).filename();
+        fs::path dest = destRoot / pom2::fsPath(e->destRel).filename();
         // A wrong dump of the same name in a root searched BEFORE `destRoot`
         // would keep winning findResource: the file would be saved where the
         // machine never looks, and the run reported "saved 0, failed 1" for
@@ -1119,12 +1120,12 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
         {
             const std::string shadow = findResource(e->destRel);
             std::error_code shadowEc;
-            if (!shadow.empty() && !fs::equivalent(shadow, dest, shadowEc)) {
-                const fs::path probe = fs::path(shadow).parent_path() / ".pom2-write-probe";
+            if (!shadow.empty() && !fs::equivalent(pom2::fsPath(shadow), dest, shadowEc)) {
+                const fs::path probe = pom2::fsPath(shadow).parent_path() / ".pom2-write-probe";
                 bool writable = false;
                 { std::ofstream f(probe, std::ios::binary | std::ios::trunc); writable = f.good(); }
                 fs::remove(probe, shadowEc);
-                if (writable) dest = fs::path(shadow);
+                if (writable) dest = pom2::fsPath(shadow);
             }
         }
 
@@ -1149,7 +1150,7 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
             err.clear();
             backup.clear();
             if (!e->zipMember) {
-                const fs::path raw = scratch / fs::path(e->destRel).filename();
+                const fs::path raw = scratch / pom2::fsPath(e->destRel).filename();
                 ok = fetchUrl(e->url, raw, err);
                 if (ok) {
                     std::vector<std::uint8_t> bytes;
@@ -1186,9 +1187,9 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
             // a success the machine will not see.
             const std::string resolved = findResource(e->destRel);
             std::error_code eqEc;
-            if (!resolved.empty() && !fs::equivalent(resolved, dest, eqEc)) {
+            if (!resolved.empty() && !fs::equivalent(pom2::fsPath(resolved), dest, eqEc)) {
                 ok = false;
-                err = std::string("saved ") + dest.string() + ", but " +
+                err = std::string("saved ") + pom2::utf8(dest) + ", but " +
                       resolved + " is found first and is not the expected "
                       "dump — remove or replace it";
             }
@@ -1200,7 +1201,7 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
             if (!backup.empty()) {
                 ++r.replaced;
                 log().info("ROM", std::string("the previous ") +
-                           fs::path(e->destRel).filename().string() +
+                           pom2::utf8(pom2::fsPath(e->destRel).filename()) +
                            " was not the expected dump; kept as " + backup);
             }
         } else {

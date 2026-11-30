@@ -31,6 +31,7 @@
 #include "Logger.h"
 #include "PersistentFs.h"
 #include "TwoImg.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cstring>
@@ -99,7 +100,7 @@ bool Disk35Image::loadFileUnchecked(const std::string& imgPath)
     eject();
     path_ = imgPath;
 
-    std::ifstream f(imgPath, std::ios::binary | std::ios::ate);
+    std::ifstream f(pom2::fsPath(imgPath), std::ios::binary | std::ios::ate);
     if (!f) {
         lastError_ = "Disk35Image: cannot open " + imgPath;
         return false;
@@ -405,23 +406,23 @@ bool Disk35Image::exportRawTo(const std::string& outPath,
     // an existing image with a different disk is the one mistake this feature
     // could make that the user cannot undo.
     std::error_code ec;
-    if (std::filesystem::exists(outPath, ec)) {
+    if (std::filesystem::exists(pom2::fsPath(outPath), ec)) {
         errOut = outPath + " already exists";
         return false;
     }
     // Same temp-then-rename discipline as saveDirty: a partial 800 KB write
     // must never be left behind looking like a mountable image.
-    const std::string tmp = tempSiblingPath(outPath).string();
+    const std::string tmp = pom2::utf8(tempSiblingPath(pom2::fsPath(outPath)));
     // …and the same temp-path scrutiny as `saveDirty` below: the target was
     // just checked for existence, but the sibling temp name was not, and a
     // symlink there would send the 800 KB write somewhere else entirely.
     std::error_code prepEc;
-    if (!prepareTempPath(tmp, prepEc)) {
+    if (!prepareTempPath(pom2::fsPath(tmp), prepEc)) {
         errOut = "temp path unusable " + tmp + ": " + prepEc.message();
         return false;
     }
     {
-        std::ofstream f(tmp, std::ios::binary | std::ios::out | std::ios::trunc);
+        std::ofstream f(pom2::fsPath(tmp), std::ios::binary | std::ios::out | std::ios::trunc);
         if (!f) { errOut = "cannot open " + tmp + " for write"; return false; }
         f.write(reinterpret_cast<const char*>(blocks_.data()),
                 static_cast<std::streamsize>(blocks_.size()));
@@ -430,19 +431,19 @@ bool Disk35Image::exportRawTo(const std::string& outPath,
         if (!f) {
             errOut = "write failed on " + tmp;
             std::error_code rmEc;
-            std::filesystem::remove(tmp, rmEc);
+            std::filesystem::remove(pom2::fsPath(tmp), rmEc);
             return false;
         }
     }
     // A converted image is a NEW file. The exclusive publisher flushes it
     // before making it visible and refuses a destination created meanwhile.
-    if (!publishNewFileAtomic(tmp, outPath, ec)) {
+    if (!publishNewFileAtomic(pom2::fsPath(tmp), pom2::fsPath(outPath), ec)) {
         if (ec == std::errc::file_exists)
             errOut = outPath + " already exists";
         else
             errOut = "cannot create " + outPath + ": " + ec.message();
         std::error_code rmEc;
-        std::filesystem::remove(tmp, rmEc);
+        std::filesystem::remove(pom2::fsPath(tmp), rmEc);
         return false;
     }
     return true;
@@ -546,22 +547,22 @@ bool Disk35Image::writeWholeFile(const PendingWriteBack& pending,
     // Unique per process AND per call: a fixed `<path>.pom2tmp` is the name
     // every POM2 instance derives, so two of them saving the same image
     // interleaved their writes into one temp file. See tempSiblingPath().
-    const std::string tmp = tempSiblingPath(target).string();
+    const std::string tmp = pom2::utf8(tempSiblingPath(pom2::fsPath(target)));
     // Same temp-path scrutiny as every AtomicFileReplace caller: a symlink
     // or hard link planted at <path>.pom2tmp would redirect the trunc onto
     // the user's file (or another victim) before anything is committed.
     std::error_code prepEc;
-    if (!prepareTempPath(tmp, prepEc)) {
+    if (!prepareTempPath(pom2::fsPath(tmp), prepEc)) {
         error = "Disk35Image: temp path unusable " + tmp + ": " +
                 prepEc.message();
         return false;
     }
     {
-        std::ofstream f(tmp, std::ios::binary | std::ios::out | std::ios::trunc);
+        std::ofstream f(pom2::fsPath(tmp), std::ios::binary | std::ios::out | std::ios::trunc);
         if (!f) {
             error = "Disk35Image: cannot open " + tmp + " for write";
             std::error_code rm;
-            std::filesystem::remove(tmp, rm);
+            std::filesystem::remove(pom2::fsPath(tmp), rm);
             return false;
         }
         f.write(reinterpret_cast<const char*>(pending.bytes.data()),
@@ -575,7 +576,7 @@ bool Disk35Image::writeWholeFile(const PendingWriteBack& pending,
             // DiskIICard::flushPendingWrites does for the same case.
             error = "Disk35Image: write failed on " + tmp;
             std::error_code ec;
-            std::filesystem::remove(tmp, ec);
+            std::filesystem::remove(pom2::fsPath(tmp), ec);
             return false;
         }
     }
@@ -583,11 +584,11 @@ bool Disk35Image::writeWholeFile(const PendingWriteBack& pending,
     // would become the image's: carry the image's permissions across, read
     // at the rename and not before the write (a notch flipped meanwhile).
     std::error_code ec;
-    if (!replaceMediaFileAtomic(tmp, target, ec)) {
+    if (!replaceMediaFileAtomic(pom2::fsPath(tmp), pom2::fsPath(target), ec)) {
         error = "Disk35Image: cannot replace " + target + ": " +
                 ec.message();
         std::error_code ec2;
-        std::filesystem::remove(tmp, ec2);
+        std::filesystem::remove(pom2::fsPath(tmp), ec2);
         return false;
     }
     // Browser build: durable only once the IDBFS mount is flushed, and only

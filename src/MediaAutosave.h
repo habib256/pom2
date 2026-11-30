@@ -58,6 +58,7 @@
 #define POM2_MEDIA_AUTOSAVE_H
 
 #include "Logger.h"
+#include "Utf8Path.h"
 
 #include <chrono>
 #include <atomic>
@@ -117,15 +118,15 @@ inline MediaFileStamp stampMediaFile(const std::string& path, bool withHash)
     namespace fs = std::filesystem;
     MediaFileStamp s;
     std::error_code ec;
-    if (!fs::is_regular_file(path, ec) || ec) return s;
-    const auto size = fs::file_size(path, ec);
+    if (!fs::is_regular_file(pom2::fsPath(path), ec) || ec) return s;
+    const auto size = fs::file_size(pom2::fsPath(path), ec);
     if (ec) return s;
-    const auto time = fs::last_write_time(path, ec);
+    const auto time = fs::last_write_time(pom2::fsPath(path), ec);
     if (ec) return s;
     s.size  = size;
     s.mtime = static_cast<std::int64_t>(time.time_since_epoch().count());
     if (withHash) {
-        std::ifstream f(path, std::ios::binary);
+        std::ifstream f(pom2::fsPath(path), std::ios::binary);
         if (!f) return s;
         std::uint64_t h = 0xcbf29ce484222325ull;
         char buf[65536];
@@ -200,7 +201,7 @@ struct MediaCommitOrder {
 inline std::string divertedSiblingFor(const std::string& path)
 {
     namespace fs = std::filesystem;
-    const fs::path p(path);
+    const fs::path p(pom2::fsPath(path));
     const std::time_t t = std::time(nullptr);
     std::tm tm{};
 #ifdef _WIN32
@@ -210,15 +211,15 @@ inline std::string divertedSiblingFor(const std::string& path)
 #endif
     char stamp[32];
     std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
-    const std::string base = p.stem().string() + ".guest-" + stamp;
+    const std::string base = pom2::utf8(p.stem()) + ".guest-" + stamp;
     for (int n = 1; n < 1000; ++n) {
         fs::path candidate = p.parent_path() /
-            (base + (n > 1 ? "-" + std::to_string(n) : std::string()) +
-             p.extension().string());
+            pom2::fsPath(base + (n > 1 ? "-" + std::to_string(n) : std::string()) +
+             pom2::utf8(p.extension()));
         std::error_code ec;
-        if (!fs::exists(candidate, ec)) return candidate.string();
+        if (!fs::exists(candidate, ec)) return pom2::utf8(candidate);
     }
-    return (p.parent_path() / (base + "-x" + p.extension().string())).string();
+    return pom2::utf8(p.parent_path() / pom2::fsPath(base + "-x" + pom2::utf8(p.extension())));
 }
 }  // namespace detail
 
@@ -260,10 +261,10 @@ using MediaCommitWrite =
 inline std::string mediaPathKey(const std::string& path)
 {
     std::error_code ec;
-    const auto absolute = std::filesystem::absolute(path, ec);
+    const auto absolute = std::filesystem::absolute(pom2::fsPath(path), ec);
     if (ec) return path;
-    std::string key = std::filesystem::weakly_canonical(absolute, ec).string();
-    return ec || key.empty() ? absolute.lexically_normal().string() : key;
+    std::string key = pom2::utf8(std::filesystem::weakly_canonical(absolute, ec));
+    return ec || key.empty() ? pom2::utf8(absolute.lexically_normal()) : key;
 }
 
 /// Whether the file at `path` is still the one a mount read (`mounted`) or

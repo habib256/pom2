@@ -22,6 +22,7 @@
 #include "program_file.hpp"
 #include "tape_content.hpp"
 #include "pom2/core.hpp"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <array>
@@ -1135,7 +1136,7 @@ unsigned runFrame()
 std::string optionalRom(const DiskState& state, const char* name)
 {
     if (!state.appleDiskFirmware) return {};
-    const auto path = state.firmware / name;
+    const auto path = state.firmware / pom2::fsPath(name);
     std::error_code missing;
     return std::filesystem::exists(path, missing) ? pom2::libretro::sdkPath(path) : std::string{};
 }
@@ -1631,7 +1632,9 @@ bool installCards(pom2::Core& target, DiskState& state, std::string& summary)
     }
     const auto board = option("pom2_mockingboard");
     if (board != "disabled") {
-        const auto model = board == "sound2" ? pom2::MockingboardModel::SoundII : pom2::MockingboardModel::AC;
+        const auto model = board == "sound2"    ? pom2::MockingboardModel::SoundII
+                         : board == "megaaudio" ? pom2::MockingboardModel::MegaAudio
+                                                : pom2::MockingboardModel::AC;
         int slot = 4;
         const auto slotOption = option("pom2_mockingboard_slot");
         if (slotOption != "auto") slot = static_cast<int>(std::clamp(numberOption("pom2_mockingboard_slot", 4), 1L, 7L));

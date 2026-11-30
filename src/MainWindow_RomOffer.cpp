@@ -41,6 +41,7 @@
 #include "Settings.h"
 
 #include "imgui.h"
+#include "Utf8Path.h"
 
 #include <optional>
 #include <string>
@@ -71,7 +72,7 @@ void MainWindow::renderRomDownloadOffer()
         pom2::log().info("ROM", "first-launch offer: " +
                          std::to_string(romOfferMissing_) +
                          " catalogued dumps are not installed; a download "
-                         "would go to " + pom2::writableRomsDir().string());
+                         "would go to " + pom2::utf8(pom2::writableRomsDir()));
         ImGui::OpenPopup(kRomOfferTitle);
     }
     if (!ImGui::BeginPopupModal(kRomOfferTitle, nullptr,

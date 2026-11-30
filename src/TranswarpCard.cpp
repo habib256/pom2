@@ -25,6 +25,7 @@
 #include "M6502.h"
 #include "Memory.h"
 #include "ResourcePaths.h"
+#include "Utf8Path.h"
 
 #include <cstring>
 #include <fstream>
@@ -227,7 +228,7 @@ std::string TranswarpCard::loadRomFromDisk()
              + " — the card accelerates but will not shadow $F000-$FFFF "
                "(dump: 4096 bytes, CRC32 afe37f55)";
 
-    std::ifstream f(path, std::ios::binary | std::ios::ate);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary | std::ios::ate);
     if (!f) return std::string("cannot open ") + path;
     const auto size = static_cast<std::size_t>(f.tellg());
     if (size != kRomSize)

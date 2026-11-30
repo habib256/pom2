@@ -34,8 +34,11 @@
 #  pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #endif
 #define STB_IMAGE_WRITE_STATIC
+// UTF-8 file names on Windows too (Utf8Path.h): stb converts them to UTF-16.
+#define STBIW_WINDOWS_UTF8
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
+#include "Utf8Path.h"
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic pop
 #endif
@@ -46,7 +49,7 @@ bool savePrinterBytes(const std::string& path, const std::vector<uint8_t>& bytes
                       std::string& error)
 {
     std::error_code ec;
-    if (!writeFileAtomic(path, bytes.data(), bytes.size(), ec)) {
+    if (!writeFileAtomic(pom2::fsPath(path), bytes.data(), bytes.size(), ec)) {
         error = "cannot write " + path + ": " + ec.message();
         return false;
     }
@@ -74,19 +77,19 @@ int renderPrinterBytesToPng(const std::vector<uint8_t>& bytes, IwModel model,
     for (std::size_t i = 0; i < printer.completedPageCount(); ++i) {
         const auto& page = printer.completedPage(i);
         ImageWriter::pageToRgba(page, rgba);
-        const fs::path out = pathPrefix + "-" + std::to_string(i + 1) + ".png";
+        const fs::path out = pom2::fsPath(pathPrefix + "-" + std::to_string(i + 1) + ".png");
         const fs::path tmp = tempSiblingPath(out);
         std::error_code ec;
         bool ok = prepareTempPath(tmp, ec) &&
                   rgba.size() >= static_cast<std::size_t>(page.w) *
                                      static_cast<std::size_t>(page.h) * 4 &&
-                  stbi_write_png(tmp.string().c_str(), page.w, page.h, 4,
+                  stbi_write_png(pom2::utf8(tmp).c_str(), page.w, page.h, 4,
                                  rgba.data(), page.w * 4) != 0;
         if (ok) ok = replaceFileAtomic(tmp, out, ec);
         if (!ok) {
             std::error_code ignored;
             fs::remove(tmp, ignored);
-            error = "cannot write " + out.string() +
+            error = "cannot write " + pom2::utf8(out) +
                     (ec ? ": " + ec.message() : std::string());
             return -1;
         }

@@ -35,6 +35,7 @@
 #include "SlotBus.h"
 #include "SlotPeripheral.h"
 #include "SmartPortCard.h"
+#include "Utf8Path.h"
 
 #include <cstddef>
 #include <string>
@@ -287,11 +288,11 @@ std::string StorageCoordinator::resolvePersistedMediaPath(const std::string& pat
 {
     if (path.empty()) return {};
     std::error_code ec;
-    if (std::filesystem::is_regular_file(path, ec)) return path;
-    if (std::filesystem::path(path).is_absolute()) return {};
+    if (std::filesystem::is_regular_file(pom2::fsPath(path), ec)) return path;
+    if (pom2::fsPath(path).is_absolute()) return {};
     for (const std::string& candidate : { "../" + path, "../../" + path }) {
         ec.clear();
-        if (std::filesystem::is_regular_file(candidate, ec)) return candidate;
+        if (std::filesystem::is_regular_file(pom2::fsPath(candidate), ec)) return candidate;
     }
     return {};
 }

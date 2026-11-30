@@ -62,6 +62,8 @@
 #include "TestPortCard.h"
 #include "Version.h"
 #include "WavRecorder.h"
+#include "Utf8Path.h"
+#include "Utf8Args.h"
 
 #include <atomic>
 #include <cerrno>
@@ -87,7 +89,7 @@ void onSignal(int /*sig*/) { g_quit = true; }
 bool fileExists(const std::string& p)
 {
     std::error_code ec;
-    return std::filesystem::is_regular_file(p, ec);
+    return std::filesystem::is_regular_file(pom2::fsPath(p), ec);
 }
 
 // Resolve a bundled asset. Tries POM2's real resolver first — the one the GUI
@@ -227,7 +229,7 @@ void usage(const char* prog)
 // this format is that a CI step can parse it in three lines of Python.
 bool writePpm(const std::string& path, int w, int h, const uint32_t* rgba)
 {
-    std::ofstream f(path, std::ios::binary);
+    std::ofstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) return false;
     f << "P6\n" << w << " " << h << "\n255\n";
     std::vector<uint8_t> rgb(static_cast<size_t>(w) * static_cast<size_t>(h) * 3);
@@ -290,6 +292,7 @@ std::string unescape(const std::string& in)
 
 int main(int argc, char** argv)
 {
+    pom2::Utf8Args utf8Args(argc, argv);   // UTF-8 on Windows too (Utf8Args.h)
     std::string romArg, promArg, diskArg, setupOverride, shotPath;
     int  port        = SuperSerialCard::kDefaultPort;
     int  pasteAfter  = 6;     // emulated seconds before pasting setup
@@ -524,7 +527,7 @@ int main(int argc, char** argv)
     // --symbols: read now, so a bad file is a usage error.
     pom2::DebuggerSymbols symbols;
     if (!symbolsPath.empty()) {
-        std::ifstream f(symbolsPath, std::ios::binary);
+        std::ifstream f(pom2::fsPath(symbolsPath), std::ios::binary);
         const std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         std::string why;
         pom2::cc65dbg::Conversion converted;
@@ -551,7 +554,7 @@ int main(int argc, char** argv)
     // machine exists. An AppleSingle says where it goes (its ProDOS aux type,
     // which is what cc65's apple2 target writes); anything else needs addr.
     for (auto& l : loads) {
-        std::ifstream f(l.path, std::ios::binary);
+        std::ifstream f(pom2::fsPath(l.path), std::ios::binary);
         if (!f) { std::fprintf(stderr, "--load: cannot open %s\n", l.path.c_str()); return 1; }
         std::vector<uint8_t> bytes(0x10001);
         f.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
@@ -712,7 +715,7 @@ int main(int argc, char** argv)
                                  "roms/SSC.rom" }) {
             const std::string rom = findAsset(rel);
             if (rom.empty()) continue;
-            std::ifstream f(rom, std::ios::binary);
+            std::ifstream f(pom2::fsPath(rom), std::ios::binary);
             std::vector<uint8_t> bytes(SuperSerialCard::kFirmwareBytes + 1);
             f.read(reinterpret_cast<char*>(bytes.data()),
                    static_cast<std::streamsize>(bytes.size()));

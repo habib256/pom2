@@ -55,6 +55,7 @@
 #include "VsDriveTransport.h"
 
 #include "imgui.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <array>
@@ -448,8 +449,8 @@ void MainWindow::renderPrinterPanelWindow()
 #endif
         char stamp[32];
         std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
-        printerSavePath = (pom2::userDataDir() / "printouts" /
-                           (std::string("spool-") + stamp + ".txt")).string();
+        printerSavePath = pom2::utf8(pom2::userDataDir() / "printouts" /
+                           pom2::fsPath(std::string("spool-") + stamp + ".txt"));
     }
 
 #ifdef __EMSCRIPTEN__
@@ -474,7 +475,7 @@ void MainWindow::renderPrinterPanelWindow()
     if (ImGui::Button("Save as .txt", ImVec2(100, 0))) {
         namespace fs = std::filesystem;
         std::error_code ec;
-        const fs::path p = fs::path(printerSavePath);
+        const fs::path p = pom2::fsPath(printerSavePath);
         if (p.has_parent_path()) fs::create_directories(p.parent_path(), ec);
         // Unique per process AND per call, then scrutinised: a fixed
         // `<target>.pom2tmp` is the name every POM2 instance derives, and a
@@ -492,10 +493,10 @@ void MainWindow::renderPrinterPanelWindow()
             out.open(tmp, std::ios::binary | std::ios::trunc);
         if (!tmpUsable) {
             printerLastSaveStatus = "Save failed: temp path unusable " +
-                                    tmp.string() + ": " + prepEc.message();
+                                    pom2::utf8(tmp) + ": " + prepEc.message();
         } else if (!out) {
             printerLastSaveStatus = "Save failed: cannot open " +
-                                    p.string();
+                                    pom2::utf8(p);
         } else {
             const std::string& text = printerPanel.spoolText;
             out.write(text.data(), static_cast<std::streamsize>(text.size()));
@@ -503,7 +504,7 @@ void MainWindow::renderPrinterPanelWindow()
             out.close();
             if (!out) {
                 printerLastSaveStatus = "Save failed: short write to " +
-                                        tmp.string();
+                                        pom2::utf8(tmp);
                 fs::remove(tmp, ec);
             } else {
                 if (havePerms) {
@@ -512,11 +513,11 @@ void MainWindow::renderPrinterPanelWindow()
                 }
                 if (!pom2::replaceFileAtomic(tmp, p, ec)) {
                     printerLastSaveStatus = "Save failed: cannot replace " +
-                                            p.string() + ": " + ec.message();
+                                            pom2::utf8(p) + ": " + ec.message();
                     fs::remove(tmp, ec);
                 } else {
                     printerLastSaveStatus = "Saved " +
-                        std::to_string(text.size()) + " bytes → " + p.string();
+                        std::to_string(text.size()) + " bytes → " + pom2::utf8(p);
                 }
             }
         }
@@ -563,7 +564,7 @@ void MainWindow::pumpPostScript(const std::vector<uint8_t>& fresh)
     // and a scratch path inside POM2's own data dir is one the user can
     // find if an interpreter ever leaves something behind.
     postScriptSpooler_.setScratchDir(
-        (pom2::userDataDir() / "printouts" / "spool").string());
+        pom2::utf8(pom2::userDataDir() / "printouts" / "spool"));
     postScriptSpooler_.setPageGeometry(imageWriter->currentPage().dpi,
                                        imageWriter->paperWidthIn(),
                                        imageWriter->paperLengthIn());
@@ -796,7 +797,7 @@ void MainWindow::renderImageWriterWindow()
             host.sourceLabel += (i ? ", " : "") + ignored[i];
         host.sourceLabel += ")";
     }
-    host.saveDir = (pom2::userDataDir() / "printouts").string();
+    host.saveDir = pom2::utf8(pom2::userDataDir() / "printouts");
 
     // ── Print history (printer plan phase E) ─────────────────────────────
     // The panel lists and asks; the store stays here. Rebuilt each frame,

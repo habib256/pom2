@@ -22,6 +22,7 @@
 // miniaudio is compiled via AudioDevice.cpp (MINIAUDIO_IMPLEMENTATION lives
 // there). We only need the function prototypes here.
 #include "third_party/miniaudio.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <atomic>
@@ -49,8 +50,8 @@ template <typename Emit>
 bool writeTapeAtomic(const std::string& path, std::string& error, Emit&& emit)
 {
     namespace fs = std::filesystem;
-    const fs::path target(path);
-    const fs::path tmp(path + ".pom2tmp");
+    const fs::path target(pom2::fsPath(path));
+    const fs::path tmp(pom2::fsPath(path + ".pom2tmp"));
     std::error_code permEc;
     const fs::perms perms = fs::status(target, permEc).permissions();
     const bool havePerms = !permEc;
@@ -62,18 +63,18 @@ bool writeTapeAtomic(const std::string& path, std::string& error, Emit&& emit)
     {
         std::error_code tmpEc;
         if (!pom2::prepareTempPath(tmp, tmpEc)) {
-            error = "Cannot use temp tape file " + tmp.string() + ": " + tmpEc.message();
+            error = "Cannot use temp tape file " + pom2::utf8(tmp) + ": " + tmpEc.message();
             return false;
         }
     }
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!out) { error = "Cannot write tape file: " + tmp.string(); return false; }
+        if (!out) { error = "Cannot write tape file: " + pom2::utf8(tmp); return false; }
         emit(out);
         out.flush();
         out.close();
         if (!out) {
-            error = "Short write on tape file: " + tmp.string();
+            error = "Short write on tape file: " + pom2::utf8(tmp);
             std::error_code ignored;
             fs::remove(tmp, ignored);
             return false;
@@ -124,7 +125,7 @@ void writeLe32(std::ofstream& f, uint32_t v)
 
 std::string lowerExtension(const std::string& path)
 {
-    std::string ext = std::filesystem::path(path).extension().string();
+    std::string ext = pom2::utf8(pom2::fsPath(path).extension());
     std::transform(ext.begin(), ext.end(), ext.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return ext;
@@ -235,7 +236,7 @@ bool finishPcm(PcmDurationDecoder& d, std::string& error,
 std::string CassetteDevice::lookupTapeInfo(const std::string& path)
 {
     namespace fs = std::filesystem;
-    const fs::path tapePath(path);
+    const fs::path tapePath(pom2::fsPath(path));
     const fs::path dir = tapePath.parent_path();
     if (dir.empty()) return {};
 
@@ -243,7 +244,7 @@ std::string CassetteDevice::lookupTapeInfo(const std::string& path)
     std::ifstream file(infoFile);
     if (!file.is_open()) return {};
 
-    const std::string baseName = tapePath.filename().string();
+    const std::string baseName = pom2::utf8(tapePath.filename());
     std::string line;
     while (std::getline(file, line)) {
         if (line.empty() || line[0] == '#') continue;
@@ -920,7 +921,7 @@ bool CassetteDevice::saveRecording(const RecordingCopy& rec, const std::string& 
 
 bool CassetteDevice::loadAciTape(const std::string& path)
 {
-    std::ifstream file(path, std::ios::binary);
+    std::ifstream file(pom2::fsPath(path), std::ios::binary);
     if (!file.is_open()) { lastError = "Cannot open tape file: " + path; return false; }
     uint8_t header[16]{};
     file.read(reinterpret_cast<char*>(header), sizeof(header));
@@ -980,7 +981,7 @@ bool CassetteDevice::saveAciTape(const RecordingCopy& rec, const std::string& pa
 
 bool CassetteDevice::loadWavTape(const std::string& path)
 {
-    std::ifstream file(path, std::ios::binary);
+    std::ifstream file(pom2::fsPath(path), std::ios::binary);
     if (!file.is_open()) { lastError = "Cannot open tape file: " + path; return false; }
     // Bounded streaming read, including non-seekable/special files. A prior
     // seek/tell gate still fed an endless FIFO or /dev/zero to an unbounded
@@ -1143,7 +1144,11 @@ bool CassetteDevice::loadAudioStream(const std::string& path)
     std::lock_guard<std::mutex> lock(audioStreamMutex);
 
     ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 1, audioOutputSampleRate);
+#ifdef _WIN32   // miniaudio's narrow opener reads the ANSI code page (Utf8Path.h)
+    if (ma_decoder_init_file_w(pom2::fsPath(path).c_str(), &cfg, &audioStreamDecoder) != MA_SUCCESS) {
+#else
     if (ma_decoder_init_file(path.c_str(), &cfg, &audioStreamDecoder) != MA_SUCCESS) {
+#endif
         lastError = "Cannot decode audio: " + path;
         // closeAudioStream() already ran: the previous decoder is gone.
         // Leaving loadedTapeReady / audioStreamMode set described a tape
@@ -1227,7 +1232,11 @@ bool CassetteDevice::loadMiniaudioTape(const std::string& path)
 
     ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 1, 0);
     ma_decoder decoder;
+#ifdef _WIN32   // miniaudio's narrow opener reads the ANSI code page (Utf8Path.h)
+    if (ma_decoder_init_file_w(pom2::fsPath(path).c_str(), &cfg, &decoder) != MA_SUCCESS) {
+#else
     if (ma_decoder_init_file(path.c_str(), &cfg, &decoder) != MA_SUCCESS) {
+#endif
         lastError = "Cannot decode audio file: " + path;
         return false;
     }
@@ -1256,7 +1265,11 @@ bool CassetteDevice::loadMiniaudioTape(const std::string& path)
         }
         if (ma_decoder_seek_to_pcm_frame(&decoder, 0) != MA_SUCCESS) {
             ma_decoder_uninit(&decoder);
+#ifdef _WIN32   // miniaudio's narrow opener reads the ANSI code page (Utf8Path.h)
+            if (ma_decoder_init_file_w(pom2::fsPath(path).c_str(), &cfg, &decoder) != MA_SUCCESS) {
+#else
             if (ma_decoder_init_file(path.c_str(), &cfg, &decoder) != MA_SUCCESS) {
+#endif
                 lastError = "Cannot decode audio file: " + path;
                 return false;
             }

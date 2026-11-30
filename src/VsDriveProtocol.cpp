@@ -4,6 +4,7 @@
 
 #include "Block512Backing.h"   // pom2::noteMediaWrite
 #include "HostClock.h"
+#include "Utf8Path.h"
 
 #include <sys/stat.h>
 #if defined(_WIN32)
@@ -56,9 +57,9 @@ bool VsDriveProtocol::open(const std::array<std::string, 2>& paths,
     }
     for (size_t i = 0; i < paths.size(); ++i) {
         if (paths[i].empty()) continue;
-        std::FILE* file = readOnly[i] ? nullptr : std::fopen(paths[i].c_str(), "r+b");
+        std::FILE* file = readOnly[i] ? nullptr : pom2::fopenUtf8(paths[i], "r+b");
         const bool writable = file != nullptr;
-        if (!file) file = std::fopen(paths[i].c_str(), "rb");
+        if (!file) file = pom2::fopenUtf8(paths[i], "rb");
         if (!file) {
             error = "Cannot open VSDrive " + std::to_string(i + 1) + ": " + paths[i];
             close();
@@ -97,7 +98,7 @@ std::FILE* VsDriveProtocol::liveFile(std::size_t drive)
     if (::fstat(fileno(f), &open) != 0 || ::stat(paths_[drive].c_str(), &named) != 0)
         return f;
     if (open.st_dev == named.st_dev && open.st_ino == named.st_ino) return f;
-    std::FILE* fresh = std::fopen(paths_[drive].c_str(), writable_[drive] ? "r+b" : "rb");
+    std::FILE* fresh = pom2::fopenUtf8(paths_[drive], writable_[drive] ? "r+b" : "rb");
     if (!fresh) return f;
     if (std::fseek(fresh, 0, SEEK_END) == 0) {
         const long length = std::ftell(fresh);

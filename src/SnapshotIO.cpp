@@ -21,6 +21,7 @@
 #include "SnapshotIO.h"
 
 #include "AtomicFileReplace.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cstring>
@@ -139,7 +140,7 @@ std::string readFixedName(std::istream& in)
 SnapshotWriter::SnapshotWriter(const std::string& path,
                                std::uint32_t machineId)
     : out(nullptr)
-    , targetPath_(path)
+    , targetPath_(pom2::fsPath(path))
     // Unique per process AND per call — `<path>.tmp` was the name EVERY POM2
     // instance derived, so two of them saving a snapshot to one path (a
     // second window, a headless run, two /snapshot/save calls) opened the
@@ -147,7 +148,7 @@ SnapshotWriter::SnapshotWriter(const std::string& path,
     // bytes and still reported success, and the loser's finish() failed. Same
     // rule, and the same swept `.pom2tmp` suffix, as every other write-back
     // in the tree (bug hunt #9).
-    , tempPath_(pom2::tempSiblingPath(path).string())
+    , tempPath_(pom2::tempSiblingPath(pom2::fsPath(path)))
     , fileBacked_(true)
     , machineId_(machineId)
 {
@@ -274,7 +275,7 @@ void SnapshotWriter::writeSection(std::string_view name,
 
 // ─── Reader ───────────────────────────────────────────────────────────────
 SnapshotReader::SnapshotReader(const std::string& path)
-    : fileStream_(path, std::ios::binary)
+    : fileStream_(pom2::fsPath(path), std::ios::binary)
     , in(fileStream_.rdbuf())
 {
     if (!fileStream_.good()) {

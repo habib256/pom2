@@ -46,6 +46,7 @@
 #include "Voxel3DRenderer.h"
 
 #include "imgui.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -97,17 +98,17 @@ void MainWindow::saveScreenshot()
         return;
     }
 
-    pom2::log().info("Screenshot", "wrote " + out.string() +
+    pom2::log().info("Screenshot", "wrote " + pom2::utf8(out) +
                      " (" + std::to_string(w) + "x" + std::to_string(h) + ")");
-    tapeStatusMessage = "Screenshot: " + out.string();
+    tapeStatusMessage = "Screenshot: " + pom2::utf8(out);
 #ifdef __EMSCRIPTEN__
     // userDataDir() is MEMFS in the browser: the file vanishes on reload and
     // its path means nothing to the visitor, who was told it was written
     // (WASM-4, bug hunt 2026-11-01 round 3). Hand it over as a download.
     {
         std::string derr;
-        tapeStatusMessage = pom2::downloadBrowserFile(out.string(), out.filename().string(), derr)
-            ? "Screenshot downloaded: " + out.filename().string()
+        tapeStatusMessage = pom2::downloadBrowserFile(pom2::utf8(out), pom2::utf8(out.filename()), derr)
+            ? "Screenshot downloaded: " + pom2::utf8(out.filename())
             : "Screenshot: " + derr;
     }
 #endif

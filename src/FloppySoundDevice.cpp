@@ -21,6 +21,7 @@
 #include "Logger.h"
 
 #include "third_party/miniaudio.h"  // IMPLEMENTATION lives in AudioDevice.cpp
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cmath>
@@ -102,9 +103,9 @@ bool FloppySoundDevice::loadSamples(const std::string& dir, FormFactor ff)
     int loaded = 0;
     for (const auto& e : kSamples) {
         const fs::path full =
-            fs::path(dir) / (std::string(p) + "_" + e.stem + ".wav");
+            pom2::fsPath(dir) / pom2::fsPath(std::string(p) + "_" + e.stem + ".wav");
         Sample s;
-        if (loadOneWav(full.string(), s)) {
+        if (loadOneWav(pom2::utf8(full), s)) {
             s.nominalMs = e.nominalMs;
             // Crossfade looping samples — spin_loaded / spin_empty and
             // the four seek_* clips. spin_start_*, spin_end, step_1_1
@@ -119,7 +120,7 @@ bool FloppySoundDevice::loadSamples(const std::string& dir, FormFactor ff)
             ++loaded;
         } else {
             pom2::log().warn("FloppySound",
-                std::string("missing sample: ") + full.string());
+                std::string("missing sample: ") + pom2::utf8(full));
         }
     }
     const bool allLoaded = (loaded == SAMPLE_COUNT);
@@ -144,7 +145,7 @@ int FloppySoundDevice::loadExtras(const std::string& dir)
     int loaded = 0;
     for (int i = 0; i < EXTRA_COUNT; ++i) {
         Sample s;
-        if (!loadOneWav((fs::path(dir) / kNames[i]).string(), s)) continue;
+        if (!loadOneWav(pom2::utf8(pom2::fsPath(dir) / pom2::fsPath(kNames[i])), s)) continue;
         extras_[static_cast<size_t>(i)] = std::move(s);
         mask |= 1u << i;
         ++loaded;
@@ -161,7 +162,11 @@ bool FloppySoundDevice::loadOneWav(const std::string& path, Sample& out)
     if (!pom2::virtualIIContainerComplete(path)) return false;
     ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 1, 0);
     ma_decoder dec;
+#ifdef _WIN32   // miniaudio's narrow opener reads the ANSI code page (Utf8Path.h)
+    if (ma_decoder_init_file_w(pom2::fsPath(path).c_str(), &cfg, &dec) != MA_SUCCESS)
+#else
     if (ma_decoder_init_file(path.c_str(), &cfg, &dec) != MA_SUCCESS)
+#endif
         return pom2::decodeVirtualIIOriginal(path, out.data, out.sourceRate, 10ull * 192000ull);
 
     out.sourceRate = dec.outputSampleRate;
@@ -203,7 +208,7 @@ bool FloppySoundDevice::loadViiFile(const std::string& dir, const char* rel,
     namespace fs = std::filesystem;
     bool ok = false;
     for (const auto& candidate : pom2::virtualIISoundFiles(rel)) {
-        if (loadOneWav((fs::path(dir) / candidate).string(), out)) {
+        if (loadOneWav(pom2::utf8(pom2::fsPath(dir) / pom2::fsPath(candidate)), out)) {
             ok = true;
             break;
         }

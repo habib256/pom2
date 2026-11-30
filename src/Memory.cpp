@@ -27,6 +27,7 @@
 #include "M6502.h"
 #include "NoSlotClock.h"
 #include "SpeakerDevice.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -202,7 +203,7 @@ bool Memory::prepareAppleIIRom(const char* filename, AppleIIRomImage& image, std
 {
     image = {};
     error.clear();
-    std::ifstream f(filename, std::ios::binary | std::ios::ate);
+    std::ifstream f(pom2::fsPath(filename), std::ios::binary | std::ios::ate);
     if (!f) { error = std::string("Cannot open ROM: ") + filename; return false; }
     const auto length = f.tellg();
     if (length < 0 || !plausibleMainRomSize(static_cast<std::size_t>(length))) {
@@ -361,7 +362,7 @@ int Memory::loadAppleIIRomImpl(const AppleIIRomImage& image, bool pickLower16KFo
 
 int Memory::loadCharRom(const char* filename, int bank)
 {
-    std::ifstream f(filename, std::ios::binary);
+    std::ifstream f(pom2::fsPath(filename), std::ios::binary);
     if (!f) {
         lastError = std::string("Cannot open char ROM: ") + filename;
         pom2::log().warn("ROM", lastError);

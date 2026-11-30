@@ -31,6 +31,7 @@
 #include "ProDOSBlockCard.h"
 #include "RewindBuffer.h"
 #include "SmartPortUnit.h"
+#include "Utf8Path.h"
 
 #include <filesystem>
 #include <memory>
@@ -220,7 +221,7 @@ bool sameImageFile(const std::string& a, const std::string& b)
 {
     if (a.empty() || b.empty()) return false;
     std::error_code ec;
-    if (std::filesystem::equivalent(a, b, ec) && !ec) return true;
+    if (std::filesystem::equivalent(pom2::fsPath(a), pom2::fsPath(b), ec) && !ec) return true;
     return a == b;
 }
 

@@ -23,6 +23,7 @@
 #include "PersistentFs.h"
 #include "TwoImg.h"
 #include "ProDOSVolume.h"
+#include "Utf8Path.h"
 #include <cctype>
 
 #include <algorithm>
@@ -53,7 +54,7 @@ bool Block512Backing::readImageFile(const std::string& path, PreparedImage& out,
     out = PreparedImage{};
 
     const pom2::MediaFileStamp statBefore = pom2::stampMediaFile(path, /*withHash=*/false);
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) {
         error = "Cannot open HDV image: " + path;
         pom2::log().warn("HDV", error);
@@ -520,14 +521,14 @@ Block512Backing::takeWriteBack(std::vector<uint8_t> scratch)
         const int verdict = fileVerdict_->exchange(0);
         if (verdict != 0) {
             if (!diverted_) {
-                const std::filesystem::path was(path_);
-                std::string ext = was.extension().string();
+                const std::filesystem::path was(pom2::fsPath(path_));
+                std::string ext = pom2::utf8(was.extension());
                 for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                 if (ext == ".2mg" || ext == ".2img" || ext.empty()) ext = ".hdv";   // the copy is the bare volume
                 const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
                 divertedFrom_ = path_;
-                path_ = (was.parent_path() / (was.stem().string() + ".guest-" + std::to_string(now) + "-" +
-                                              std::to_string(mountId_) + ext)).string();
+                path_ = pom2::utf8(was.parent_path() / pom2::fsPath(pom2::utf8(was.stem()) + ".guest-" + std::to_string(now) + "-" +
+                                              std::to_string(mountId_) + ext));
                 diverted_ = true;
             }
             mountStamp_ = {};
@@ -714,8 +715,8 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
     // A diverted mount whose copy is not there yet: the whole volume makes it.
     if (!pending.wholeVolume.empty()) {
         std::error_code probe;
-        if (!std::filesystem::exists(std::filesystem::symlink_status(pending.path, probe))) {
-            const std::filesystem::path tmp = tempSiblingPath(pending.path);
+        if (!std::filesystem::exists(std::filesystem::symlink_status(pom2::fsPath(pending.path), probe))) {
+            const std::filesystem::path tmp = tempSiblingPath(pom2::fsPath(pending.path));
             std::error_code ec;
             bool ok = prepareTempPath(tmp, ec);
             if (ok) {
@@ -723,7 +724,7 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
                 sink.write(reinterpret_cast<const char*>(pending.wholeVolume.data()),
                            static_cast<std::streamsize>(pending.wholeVolume.size()));
                 sink.close();
-                ok = static_cast<bool>(sink) && publishNewFileAtomic(tmp, pending.path, ec);
+                ok = static_cast<bool>(sink) && publishNewFileAtomic(tmp, pom2::fsPath(pending.path), ec);
             }
             if (!ok) {
                 error = "Cannot create the copy " + pending.path + (ec ? ": " + ec.message() : "");
@@ -743,7 +744,7 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
     // Rewrite a complete sibling copy, preserving the 2IMG envelope and any
     // trailer.  An in-place series of 512-byte writes could leave the user's
     // only image half-updated when a later write/flush failed.
-    std::ifstream source(pending.path, std::ios::binary | std::ios::ate);
+    std::ifstream source(pom2::fsPath(pending.path), std::ios::binary | std::ios::ate);
     if (!source) {
         // A file that is gone is not replaced: an unplugged stick comes back,
         // and the save lands when it does (pinned by block_autosave).
@@ -778,7 +779,7 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
     // Unique per process + per call: a fixed `<image>.pom2tmp` is the name
     // every POM2 instance derives, so two of them flushing the same image
     // truncated each other's in-flight write. See tempSiblingPath().
-    const std::filesystem::path tmp = tempSiblingPath(pending.path);
+    const std::filesystem::path tmp = tempSiblingPath(pom2::fsPath(pending.path));
     // Same temp-path scrutiny as `Disk35Image::saveDirty` and every other
     // AtomicFileReplace caller: the TARGET was validated at mount, but this
     // sibling name is derived afterwards and gets none of that. A symlink
@@ -788,7 +789,7 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
     // itself truncates it before anything is committed. See prepareTempPath.
     std::error_code prepEc;
     if (!prepareTempPath(tmp, prepEc)) {
-        error = "Temp path unusable " + tmp.string() + ": " + prepEc.message();
+        error = "Temp path unusable " + pom2::utf8(tmp) + ": " + prepEc.message();
         pom2::log().warn("HDV", error);
         return false;
     }
@@ -796,7 +797,7 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
     if (!sink ||
         !sink.write(reinterpret_cast<const char*>(output.data()),
                     static_cast<std::streamsize>(output.size()))) {
-        error = "Write failed on " + tmp.string();
+        error = "Write failed on " + pom2::utf8(tmp);
         sink.close();
         std::error_code ignored;
         std::filesystem::remove(tmp, ignored);
@@ -806,7 +807,7 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
     sink.flush();
     sink.close();
     if (!sink) {
-        error = "Flush failed on " + tmp.string();
+        error = "Flush failed on " + pom2::utf8(tmp);
         std::error_code ignored;
         std::filesystem::remove(tmp, ignored);
         pom2::log().warn("HDV", error);
@@ -815,7 +816,7 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
     // Carries the image's mode across the inode swap, read at the rename
     // under the notch's lock (MediaNotch.h) — not before the write.
     std::error_code ec;
-    if (!replaceMediaFileAtomic(tmp, pending.path, ec)) {
+    if (!replaceMediaFileAtomic(tmp, pom2::fsPath(pending.path), ec)) {
         error = "Cannot replace " + pending.path + ": " + ec.message();
         std::error_code ignored;
         std::filesystem::remove(tmp, ignored);

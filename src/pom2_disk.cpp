@@ -34,6 +34,8 @@
 #include "ProDOSDiskFs.h"
 #include "WozCompat.h"
 #include "WozRecover.h"
+#include "Utf8Path.h"
+#include "Utf8Args.h"
 
 #include <algorithm>
 #include <cctype>
@@ -86,7 +88,7 @@ void usage()
 
 bool readHostFile(const std::string& path, std::vector<uint8_t>& out)
 {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) return false;
     out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
     return !f.bad();
@@ -94,7 +96,7 @@ bool readHostFile(const std::string& path, std::vector<uint8_t>& out)
 
 std::string lowerExtension(const std::string& path)
 {
-    std::string ext = fs::path(path).extension().string();
+    std::string ext = pom2::utf8(pom2::fsPath(path).extension());
     for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return ext;
 }
@@ -104,14 +106,14 @@ std::string lowerExtension(const std::string& path)
 bool writeImage(const std::string& path, const std::vector<uint8_t>& bytes, bool force)
 {
     std::error_code ec;
-    const fs::path target(path);
+    const fs::path target(pom2::fsPath(path));
     if (!force && fs::exists(target, ec)) {
         std::fprintf(stderr, "%s already exists (--force to replace it)\n", path.c_str());
         return false;
     }
     const fs::path tmp = pom2::tempSiblingPath(target);
     if (!pom2::prepareTempPath(tmp, ec)) {
-        std::fprintf(stderr, "%s: %s\n", tmp.string().c_str(), ec.message().c_str());
+        std::fprintf(stderr, "%s: %s\n", pom2::utf8(tmp).c_str(), ec.message().c_str());
         return false;
     }
     {
@@ -120,7 +122,7 @@ bool writeImage(const std::string& path, const std::vector<uint8_t>& bytes, bool
                 static_cast<std::streamsize>(bytes.size()));
         if (!f) {
             fs::remove(tmp, ec);
-            std::fprintf(stderr, "%s: write failed\n", tmp.string().c_str());
+            std::fprintf(stderr, "%s: write failed\n", pom2::utf8(tmp).c_str());
             return false;
         }
     }
@@ -152,10 +154,10 @@ bool wrap(const std::vector<uint8_t>& dosOrdered, const std::string& ext,
         std::ofstream f(scratch, std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(dosOrdered.data()),
                 static_cast<std::streamsize>(dosOrdered.size()));
-        if (!f) { error = "cannot write " + scratch.string(); return false; }
+        if (!f) { error = "cannot write " + pom2::utf8(scratch); return false; }
     }
     auto image = std::make_unique<DiskImage>();          // 242 KB: not on the stack
-    const bool loaded = image->loadFile(scratch.string(), DiskImage::SectorOrder::Dos33);
+    const bool loaded = image->loadFile(pom2::utf8(scratch), DiskImage::SectorOrder::Dos33);
     fs::remove(scratch, ec);
     if (!loaded) { error = image->getLastError(); return false; }
 
@@ -346,8 +348,9 @@ int commandRecover(const std::vector<std::string>& args, bool force)
     // By FILE, not by spelling: `a.woz` and `./a.woz` (or a hard link, or a
     // symlink) are the same file, and --force would have overwritten it.
     std::error_code sameEc;
-    if (fs::path(args[0]) == fs::path(args[1]) ||
-        (fs::exists(args[1], sameEc) && fs::equivalent(args[0], args[1], sameEc))) {
+    if (pom2::fsPath(args[0]) == pom2::fsPath(args[1]) ||
+        (fs::exists(pom2::fsPath(args[1]), sameEc) &&
+         fs::equivalent(pom2::fsPath(args[0]), pom2::fsPath(args[1]), sameEc))) {
         // The damaged file is the evidence; it is never the output.
         std::fprintf(stderr, "recover writes a COPY: give another name for the healthy file\n");
         return 1;
@@ -373,6 +376,7 @@ int commandRecover(const std::vector<std::string>& args, bool force)
 
 int main(int argc, char** argv)
 {
+    pom2::Utf8Args utf8Args(argc, argv);   // UTF-8 on Windows too (Utf8Args.h)
     std::vector<std::string> args;
     bool force = false;
     for (int i = 1; i < argc; ++i) {

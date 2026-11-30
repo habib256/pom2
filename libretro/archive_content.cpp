@@ -10,6 +10,7 @@
 #include "ZipMember.h"
 #include "portable_name.hpp"
 #include "pom2/core.hpp"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -290,7 +291,7 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
     if (!error.empty()) return {};
 
     Unpack unpack;
-    unpack.folder = cacheRoot / digest.substr(0, 24);
+    unpack.folder = cacheRoot / pom2::fsPath(digest.substr(0, 24));
     // The folders this code owns are checked for planted links; the one
     // above them is the player's (a symlinked system or saves "pom2" folder
     // is theirs to make).

@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "ResourcePaths.h"
+#include "Utf8Path.h"
 
 #include <cstdint>
 #include <cstdlib>
@@ -48,8 +49,8 @@ fs::path probeExecutablePath()
     std::vector<char> buf(size + 1, '\0');
     if (_NSGetExecutablePath(buf.data(), &size) != 0) return {};
     std::error_code ec;
-    fs::path p = fs::weakly_canonical(fs::path(buf.data()), ec);
-    return ec ? fs::path(buf.data()) : p;
+    fs::path p = fs::weakly_canonical(pom2::fsPath(buf.data()), ec);
+    return ec ? pom2::fsPath(buf.data()) : p;
 #elif defined(_WIN32)
     // MAX_PATH is not a valid executable-path bound. Grow until the complete
     // path fits; the manifest opts the rest of the Win32 filesystem calls
@@ -98,16 +99,16 @@ const UserDataDir& userDataDirInfo()
         UserDataDir out;
         fs::path dir;
 #if defined(_WIN32)
-        if (const char* local = std::getenv("LOCALAPPDATA"); local && *local)
-            dir = fs::path(local) / "POM2";
+        if (const fs::path local = pom2::envPath("LOCALAPPDATA"); !local.empty())
+            dir = local / "POM2";
 #elif defined(__APPLE__)
-        if (const char* home = std::getenv("HOME"); home && *home)
-            dir = fs::path(home) / "Library" / "Application Support" / "POM2";
+        if (const fs::path home = pom2::envPath("HOME"); !home.empty())
+            dir = home / "Library" / "Application Support" / "POM2";
 #else
-        if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg)
-            dir = fs::path(xdg) / "POM2";
-        else if (const char* home = std::getenv("HOME"); home && *home)
-            dir = fs::path(home) / ".local" / "share" / "POM2";
+        if (const fs::path xdg = pom2::envPath("XDG_DATA_HOME"); !xdg.empty())
+            dir = xdg / "POM2";
+        else if (const fs::path home = pom2::envPath("HOME"); !home.empty())
+            dir = home / ".local" / "share" / "POM2";
 #endif
         out.perUser = !dir.empty();
         if (dir.empty()) {
@@ -150,18 +151,20 @@ fs::path userConfigDir()
     // while %LOCALAPPDATA% is fine.
     std::vector<fs::path> candidates;
 #  if defined(_WIN32)
-    if (const char* appData = std::getenv("APPDATA"); appData && *appData)
-        candidates.emplace_back(fs::path(appData) / "POM2");
-    if (const char* local = std::getenv("LOCALAPPDATA"); local && *local)
-        candidates.emplace_back(fs::path(local) / "POM2");
+    // The WIDE environment (Utf8Path.h): C:\Users\Jérôme read through a
+    // narrow getenv is the ANSI code page's spelling, or `?`.
+    if (const fs::path appData = pom2::envPath("APPDATA"); !appData.empty())
+        candidates.emplace_back(appData / "POM2");
+    if (const fs::path local = pom2::envPath("LOCALAPPDATA"); !local.empty())
+        candidates.emplace_back(local / "POM2");
 #  elif defined(__APPLE__)
-    if (const char* home = std::getenv("HOME"); home && *home)
-        candidates.emplace_back(fs::path(home) / "Library" / "Application Support" / "POM2");
+    if (const fs::path home = pom2::envPath("HOME"); !home.empty())
+        candidates.emplace_back(home / "Library" / "Application Support" / "POM2");
 #  else
-    if (const char* config = std::getenv("XDG_CONFIG_HOME"); config && *config)
-        candidates.emplace_back(fs::path(config) / "POM2");
-    else if (const char* home = std::getenv("HOME"); home && *home)
-        candidates.emplace_back(fs::path(home) / ".config" / "POM2");
+    if (const fs::path config = pom2::envPath("XDG_CONFIG_HOME"); !config.empty())
+        candidates.emplace_back(config / "POM2");
+    else if (const fs::path home = pom2::envPath("HOME"); !home.empty())
+        candidates.emplace_back(home / ".config" / "POM2");
 #  endif
     for (const fs::path& dir : candidates) {
         std::error_code ec;
@@ -238,14 +241,14 @@ std::string findResource(const std::string& rel)
     std::error_code ec;
 
     // Absolute paths bypass the search roots entirely.
-    fs::path relp(rel);
+    fs::path relp(pom2::fsPath(rel));
     if (relp.is_absolute()) {
         return fs::exists(relp, ec) ? rel : std::string{};
     }
 
     for (const fs::path& base : resourceSearchDirs()) {
         fs::path cand = base.empty() ? relp : (base / relp);
-        if (fs::exists(cand, ec)) return cand.string();
+        if (fs::exists(cand, ec)) return pom2::utf8(cand);
     }
     return {};
 }

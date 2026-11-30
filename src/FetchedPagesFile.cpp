@@ -18,6 +18,7 @@
 
 #include "AtomicFileReplace.h"
 #include "HostFileTag.h"
+#include "Utf8Path.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -38,9 +39,9 @@ std::vector<std::filesystem::path> saveFetchedPages(const Memory::FetchedPages& 
                           std::size_t size, uint16_t address) {
         if (!used || !error.empty()) return;
         const std::filesystem::path out =
-            directory / (base + "-" + what + hostFileTag(0x06, address));
+            directory / pom2::fsPath(base + "-" + what + hostFileTag(0x06, address));
         if (writeFileAtomic(out, bytes, size, ec)) written.push_back(out);
-        else error = out.string() + ": " + ec.message();
+        else error = pom2::utf8(out) + ": " + ec.message();
     };
     save(pages.usedHiRes,    "HGR",     pages.hiResMain.data(), pages.hiResMain.size(), 0x2000);
     save(pages.usedHiResAux, "HGRAUX",  pages.hiResAux.data(),  pages.hiResAux.size(),  0x2000);

@@ -17,6 +17,7 @@
 #include "Ssi263Native.h"
 
 #include "Sha256.h"
+#include "Utf8Path.h"
 
 #include <atomic>
 #include <cstring>
@@ -64,7 +65,7 @@ bool Ssi263NativeVoice::installParameterRom(const std::uint8_t* image, std::size
 bool Ssi263NativeVoice::loadParameterRomFile(const std::string& path, std::string* why,
                                              const char* expectedSha256)
 {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) {
         if (why) *why = "cannot open " + path;
         return false;

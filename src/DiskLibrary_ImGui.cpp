@@ -20,6 +20,7 @@
 #include "ResourcePaths.h"
 #include "Pom2Theme.h"   // palette() for the favourite star + mounted marker
 #include "imgui.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -156,14 +157,14 @@ void DiskLibrary_ImGui::rescanInto(
     out.clear();
     std::error_code ec;
     for (const char* dir : roots) {
-        if (!fs::is_directory(dir, ec)) continue;
-        const fs::path root(dir);
+        if (!fs::is_directory(pom2::fsPath(dir), ec)) continue;
+        const fs::path root(pom2::fsPath(dir));
         for (auto it = fs::recursive_directory_iterator(root,
                  fs::directory_options::skip_permission_denied, ec);
              it != fs::recursive_directory_iterator(); it.increment(ec))
         {
             const auto& de = *it;
-            const std::string name = de.path().filename().string();
+            const std::string name = pom2::utf8(de.path().filename());
             // Skip dotfiles + dotdirs (.git, .DS_Store, …).
             if (!name.empty() && name.front() == '.') {
                 if (de.is_directory(ec)) it.disable_recursion_pending();
@@ -172,7 +173,7 @@ void DiskLibrary_ImGui::rescanInto(
             if (!de.is_regular_file(ec)) continue;
             // Lower-case the extension so MAJUSCULE dumps (DOS32PLS.D13,
             // DOS13SEC.DSK) match the accept predicates' lower-case literals.
-            std::string ext = de.path().extension().string();
+            std::string ext = pom2::utf8(de.path().extension());
             for (char& c : ext)
                 c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             const auto sz = static_cast<uint64_t>(de.file_size(ec));
@@ -180,9 +181,9 @@ void DiskLibrary_ImGui::rescanInto(
             if (!acceptExtAndSize(ext, sz)) continue;
 
             Entry e;
-            e.displayName = fs::relative(de.path(), root, ec).string();
+            e.displayName = pom2::utf8(fs::relative(de.path(), root, ec));
             if (e.displayName.empty()) e.displayName = name;
-            e.fullPath    = de.path().string();
+            e.fullPath    = pom2::utf8(de.path());
             e.sizeBytes   = sz;
             // The notch: no write bit for anyone → the loaders mount it
             // write-protected (MediaNotch.h). One status() per file, at scan.
@@ -425,7 +426,7 @@ void DiskLibrary_ImGui::renderMountedHeader(const CurrentlyMounted& mounted,
                 ? "Write-protected — click to write-enable this disk"
                 : "Writable — click to write-protect this disk (the notch)");
         ImGui::SameLine();
-        ImGui::Text("%s: %s", label, fs::path(path).filename().string().c_str());
+        ImGui::Text("%s: %s", label, pom2::utf8(pom2::fsPath(path).filename()).c_str());
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", path.c_str());
         ImGui::PopID();
     };

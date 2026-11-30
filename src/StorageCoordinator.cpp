@@ -38,6 +38,7 @@
 #include "SmartPortHdvUnit.h"
 #include "SmartPortUnit.h"
 #include "Sony35Drive.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -254,17 +255,17 @@ bool mountSmartPortUnitAs(
 std::string freePoNameFor(const std::string& wozPath)
 {
     if (wozPath.empty()) return {};
-    const std::filesystem::path source(wozPath);
+    const std::filesystem::path source(pom2::fsPath(wozPath));
     const auto directory = source.parent_path();
-    const std::string stem = source.stem().string();
+    const std::string stem = pom2::utf8(source.stem());
     std::error_code error;
     for (int number = 1; number <= 99; ++number) {
         const std::string name = number == 1
             ? stem + ".po"
             : stem + " (" + std::to_string(number) + ").po";
-        const auto candidate = directory / name;
+        const auto candidate = directory / pom2::fsPath(name);
         if (!std::filesystem::exists(candidate, error))
-            return candidate.string();
+            return pom2::utf8(candidate);
         error.clear();
     }
     return {};
@@ -371,12 +372,12 @@ void invalidateRewindForMediaChange(EmulationController& controller)
 void sweepMountDirDebris(const std::string& imagePath)
 {
     if (imagePath.empty()) return;
-    const std::filesystem::path p(imagePath);
+    const std::filesystem::path p(pom2::fsPath(imagePath));
     const std::filesystem::path dir =
         p.has_parent_path() ? p.parent_path() : std::filesystem::path(".");
     if (const std::size_t swept = pom2::sweepStaleTempSiblings(dir))
         pom2::log().info("Storage", "swept " + std::to_string(swept) +
-                         " stale temp file(s) from " + dir.string());
+                         " stale temp file(s) from " + pom2::utf8(dir));
 }
 
 /// The volume name a synthesised image carries (block 2, offset 4: the
@@ -2052,7 +2053,7 @@ void StorageCoordinator::restoreRebuildSnapshot(
                 continue;
             }
             std::error_code ec;
-            if (std::filesystem::is_regular_file(medium.path, ec)) {
+            if (std::filesystem::is_regular_file(pom2::fsPath(medium.path), ec)) {
                 (void)card->insertDisk(static_cast<int>(drive), medium.path);
             }
         }
@@ -2064,7 +2065,7 @@ void StorageCoordinator::restoreRebuildSnapshot(
         bool restored = false;
         if (medium.loaded && !medium.path.empty()) {
             std::error_code ec;
-            if (std::filesystem::is_regular_file(medium.path, ec))
+            if (std::filesystem::is_regular_file(pom2::fsPath(medium.path), ec))
                 restored = rebuilt.primaryHdv->loadImage(medium.path);
         }
         if (!restored && rebuilt.primaryHdv->isImageLoaded())
@@ -2082,7 +2083,7 @@ void StorageCoordinator::restoreRebuildSnapshot(
         bool restored = false;
         if (medium.loaded && !medium.path.empty()) {
             std::error_code ec;
-            if (std::filesystem::is_regular_file(medium.path, ec))
+            if (std::filesystem::is_regular_file(pom2::fsPath(medium.path), ec))
                 restored = card->loadImage(medium.path);
         }
         if (!restored && card->isImageLoaded()) (void)card->ejectImage();

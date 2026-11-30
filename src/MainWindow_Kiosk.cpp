@@ -47,6 +47,7 @@
 #include "StorageCoordinator.h"
 
 #include "imgui.h"
+#include "Utf8Path.h"
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
@@ -196,8 +197,8 @@ void MainWindow::kioskRescanDisks()
         for (const auto& e : dirs) if (e == key) return;   // dedup
         dirs.push_back(key);
     };
-    if (!cur.empty()) addDir(fs::path(cur).parent_path());
-    for (const auto& d : kioskRomDirs_) addDir(fs::path(d));
+    if (!cur.empty()) addDir(pom2::fsPath(cur).parent_path());
+    for (const auto& d : kioskRomDirs_) addDir(pom2::fsPath(d));
 
     if (dirs.empty()) {
         kioskStatus_ = boot ? "No disk folder to browse — add one via ROM folders"
@@ -219,12 +220,12 @@ void MainWindow::kioskRescanDisks()
     // long common prefix (≥6 chars, ≥half the shorter stem) — the same title's
     // other sides ("… (Side A)" ↔ "… (Side B)"), not every disk in the folder.
     const std::string curName = cur.empty() ? std::string{}
-                                            : fs::path(cur).filename().string();
+                                            : pom2::utf8(pom2::fsPath(cur).filename());
     const std::string curKey  = cur.empty() ? std::string{}
-                                            : toLower(fs::path(cur).stem().string());
+                                            : toLower(pom2::utf8(pom2::fsPath(cur).stem()));
     auto isSibling = [&](const fs::path& p) {
         if (curKey.empty()) return false;
-        const std::string k = toLower(p.stem().string());
+        const std::string k = toLower(pom2::utf8(p.stem()));
         if (k == curKey) return true;
         const size_t pref   = commonPrefix(curKey, k);
         const size_t minLen = std::min(curKey.size(), k.size());
@@ -238,7 +239,7 @@ void MainWindow::kioskRescanDisks()
     for (const auto& dir : dirs) {
         for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
             if (!it->is_regular_file(ec)) continue;
-            if (classifyDiskForSlot(it->path().string()) == DiskSlotClass::Unknown)
+            if (classifyDiskForSlot(pom2::utf8(it->path())) == DiskSlotClass::Unknown)
                 continue;
             found.push_back(it->path());
         }
@@ -247,7 +248,7 @@ void MainWindow::kioskRescanDisks()
     std::sort(found.begin(), found.end(), [&](const fs::path& a, const fs::path& b) {
         const bool sa = isSibling(a), sb = isSibling(b);
         if (sa != sb) return sa;
-        return a.filename().string() < b.filename().string();
+        return pom2::utf8(a.filename()) < pom2::utf8(b.filename());
     });
 
     // Mark the disk currently in the boot drive so the list shows a ● next to
@@ -256,20 +257,20 @@ void MainWindow::kioskRescanDisks()
     // entries come out of canonicalized dirs.
     std::error_code ecCur;
     const fs::path curCanon = cur.empty()
-        ? fs::path{} : fs::weakly_canonical(fs::path(cur), ecCur);
+        ? fs::path{} : fs::weakly_canonical(pom2::fsPath(cur), ecCur);
     kioskMountedPath_ = cur;
     for (const auto& p : found) {
-        const std::string name = p.filename().string();
+        const std::string name = pom2::utf8(p.filename());
         const bool isMounted = !cur.empty() &&
-            (p.string() == cur ||
+            (pom2::utf8(p) == cur ||
              (!ecCur && !curCanon.empty() && p == curCanon));
         if (isMounted) {
             kioskDiskSel_     = int(kioskDiskPaths_.size());
             // Adopt the scanned spelling so the render loop's exact string
             // compare against kioskDiskPaths_ draws the ● marker.
-            kioskMountedPath_ = p.string();
+            kioskMountedPath_ = pom2::utf8(p);
         }
-        kioskDiskPaths_.push_back(p.string());
+        kioskDiskPaths_.push_back(pom2::utf8(p));
         kioskDiskLabels_.push_back(name);
     }
 
@@ -534,11 +535,11 @@ void MainWindow::updateKioskMenu()
                 namespace fs = std::filesystem;
                 std::error_code ec;
                 fs::path start = (!kioskRomDirs_.empty() &&
-                                  fs::is_directory(kioskRomDirs_.back(), ec))
-                                     ? fs::path(kioskRomDirs_.back())
+                                  fs::is_directory(pom2::fsPath(kioskRomDirs_.back()), ec))
+                                     ? pom2::fsPath(kioskRomDirs_.back())
                                      : fs::current_path(ec);
                 fs::path abs = fs::absolute(start, ec);
-                kioskBrowseDir_ = (ec ? start : abs).lexically_normal().string();
+                kioskBrowseDir_ = pom2::utf8((ec ? start : abs).lexically_normal());
                 kioskComputeShortcuts();
                 kioskScanBrowse(kioskBrowseDir_);
                 kioskPage_ = KioskPage::Browse;
@@ -576,9 +577,9 @@ void MainWindow::updateKioskMenu()
                 kioskRomDirSel_ = 0;
                 kioskPage_ = KioskPage::RomDirs;
             } else if (kioskBrowseSel_ == 1) {              // .. parent
-                const fs::path p(kioskBrowseDir_);
+                const fs::path p(pom2::fsPath(kioskBrowseDir_));
                 if (p.has_parent_path() && p.parent_path() != p)
-                    kioskBrowseDir_ = p.parent_path().string();
+                    kioskBrowseDir_ = pom2::utf8(p.parent_path());
                 kioskScanBrowse(kioskBrowseDir_);
                 kioskBrowseSel_ = 0;
             } else if (kioskBrowseSel_ < 2 + nShort) {      // shortcut
@@ -843,7 +844,7 @@ void MainWindow::renderKioskMenu()
             else if (i == 1)            rowText(sel, kGreen, ICON_FA_FOLDER_OPEN " ..");
             else if (i < 2 + nShort)    rowText(sel, kGreen, "%s", kioskBrowseShortcutLabels_[i - 2].c_str());
             else                        rowText(sel, kGreen, ICON_FA_FOLDER_OPEN " %s",
-                                                fs::path(kioskBrowseSubdirs_[i - 2 - nShort]).filename().string().c_str());
+                                                pom2::utf8(pom2::fsPath(kioskBrowseSubdirs_[i - 2 - nShort]).filename()).c_str());
         }
         ImGui::EndChild();
         ImGui::SetWindowFontScale(1.0f);
@@ -859,13 +860,13 @@ void MainWindow::kioskScanBrowse(const std::string& dir)
     namespace fs = std::filesystem;
     kioskBrowseSubdirs_.clear();
     std::error_code ec;
-    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    for (fs::directory_iterator it(pom2::fsPath(dir), ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code e2;
-        if (it->is_directory(e2)) kioskBrowseSubdirs_.push_back(it->path().string());
+        if (it->is_directory(e2)) kioskBrowseSubdirs_.push_back(pom2::utf8(it->path()));
     }
     std::sort(kioskBrowseSubdirs_.begin(), kioskBrowseSubdirs_.end(),
               [](const std::string& a, const std::string& b) {
-                  return fs::path(a).filename().string() < fs::path(b).filename().string();
+                  return pom2::utf8(pom2::fsPath(a).filename()) < pom2::utf8(pom2::fsPath(b).filename());
               });
     kioskBrowseSel_ = 0;
 }
@@ -877,14 +878,14 @@ void MainWindow::kioskComputeShortcuts()
     kioskBrowseShortcutLabels_.clear();
     auto add = [&](const std::string& path, const std::string& label) {
         std::error_code ec;
-        if (!fs::is_directory(path, ec)) return;
+        if (!fs::is_directory(pom2::fsPath(path), ec)) return;
         if (std::find(kioskBrowseShortcutPaths_.begin(), kioskBrowseShortcutPaths_.end(),
                       path) != kioskBrowseShortcutPaths_.end()) return;   // dedup
         kioskBrowseShortcutPaths_.push_back(path);
         kioskBrowseShortcutLabels_.push_back(label);
     };
     add("/", std::string(ICON_FA_SERVER) + " / (filesystem root)");
-    if (const char* home = std::getenv("HOME"))
+    if (const std::string home = pom2::envUtf8("HOME"); !home.empty())
         add(home, std::string(ICON_FA_FOLDER_OPEN) + " Home");
     // Removable-media mount points (guarded so each OS only shows what exists).
     const char* user = std::getenv("USER");
@@ -894,12 +895,12 @@ void MainWindow::kioskComputeShortcuts()
     roots.push_back("/mnt");
     for (const auto& r : roots) {
         std::error_code ec;
-        if (!fs::is_directory(r, ec)) continue;
-        for (fs::directory_iterator it(r, ec), end; !ec && it != end; it.increment(ec)) {
+        if (!fs::is_directory(pom2::fsPath(r), ec)) continue;
+        for (fs::directory_iterator it(pom2::fsPath(r), ec), end; !ec && it != end; it.increment(ec)) {
             std::error_code e2;
             if (it->is_directory(e2))
-                add(it->path().string(),
-                    std::string(ICON_FA_HARD_DRIVE) + " " + it->path().filename().string());
+                add(pom2::utf8(it->path()),
+                    std::string(ICON_FA_HARD_DRIVE) + " " + pom2::utf8(it->path().filename()));
         }
     }
 }
@@ -914,7 +915,7 @@ void MainWindow::kioskLoadRomDirs()
     // stick's folder for good. The scan (addDir) skips what is not there.
     std::error_code ec;
     fs::path file = kioskRomDirsFile(*settings);
-    const fs::path legacy = fs::path(settings->getStorePath()).parent_path() / "kiosk_romdirs.txt";
+    const fs::path legacy = pom2::fsPath(settings->getStorePath()).parent_path() / "kiosk_romdirs.txt";
     if (!fs::exists(file, ec) && legacy != file) file = legacy;   // pre-dotfile name
     kioskRomDirs_ = pom2::readPathListFile(file);
 }

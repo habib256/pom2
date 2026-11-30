@@ -21,6 +21,7 @@
 #include "Disassembler6502.h"
 #include "M6502.h"
 #include "Memory.h"
+#include "Utf8Path.h"
 
 #include <array>
 #include <cstring>
@@ -60,11 +61,7 @@ bool InstructionTrace::openFile(const std::filesystem::path& path, std::string f
     close();
     cpu_ = nullptr;
     memory_ = nullptr;
-#if defined(_WIN32)
-    out_ = _wfopen(path.c_str(), L"wb");
-#else
-    out_ = std::fopen(path.c_str(), "wb");
-#endif
+    out_ = pom2::fopenUtf8(pom2::utf8(path), "wb");
     if (!out_) { error = "cannot create " + path.u8string(); return false; }
     // One write(2) per MB, not per line: `after` runs on the CPU worker
     // under the machine lock, once per instruction.

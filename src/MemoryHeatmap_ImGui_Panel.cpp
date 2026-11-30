@@ -32,6 +32,7 @@
 #include "ScreenshotExport.h"
 
 #include "imgui.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cmath>
@@ -659,7 +660,7 @@ void MemoryHeatmap_ImGui::exportPng()
     std::filesystem::path out;
     std::string error;
     if (saveScreenshotPng(userDataDir() / "screenshots", width, height, px, meta, out, error))
-        say("Saved " + out.string());
+        say("Saved " + pom2::utf8(out));
     else
         say("PNG: " + error);
 }

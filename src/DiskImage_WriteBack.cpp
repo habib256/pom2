@@ -40,6 +40,7 @@
 #include "AtomicFileReplace.h"
 #include "Logger.h"
 #include "PersistentFs.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <array>
@@ -68,19 +69,19 @@ bool writeFileAtomic(const std::string& path, std::string& lastError,
     // second window, a headless run) opened one temp file with trunc,
     // interleaved their writes, and whichever renamed last published a disk
     // made of both. See pom2::tempSiblingPath.
-    const std::string tmp = pom2::tempSiblingPath(path).string();
+    const std::string tmp = pom2::utf8(pom2::tempSiblingPath(pom2::fsPath(path)));
     // The temp name is derived from a target the caller validated, but gets
     // none of that scrutiny itself, and `ofstream(trunc)` follows symlinks.
     // Anything already sitting at <image>.pom2tmp is our own crash debris or
     // somebody else's redirection — see `prepareTempPath`, and
     // `Disk35Image::saveDirty`, which has always done this.
     std::error_code prepEc;
-    if (!pom2::prepareTempPath(tmp, prepEc)) {
+    if (!pom2::prepareTempPath(pom2::fsPath(tmp), prepEc)) {
         lastError = "Temp path unusable " + tmp + ": " + prepEc.message();
         return false;
     }
     {
-        std::ofstream wf(tmp, std::ios::binary | std::ios::out | std::ios::trunc);
+        std::ofstream wf(pom2::fsPath(tmp), std::ios::binary | std::ios::out | std::ios::trunc);
         if (!wf) { lastError = "Cannot open " + tmp + " for write"; return false; }
         emit(wf);
         wf.flush();
@@ -88,7 +89,7 @@ bool writeFileAtomic(const std::string& path, std::string& lastError,
         if (!wf) {
             lastError = "Short write on " + tmp;
             std::error_code ec;
-            std::filesystem::remove(tmp, ec);
+            std::filesystem::remove(pom2::fsPath(tmp), ec);
             return false;
         }
     }
@@ -96,10 +97,10 @@ bool writeFileAtomic(const std::string& path, std::string& lastError,
     // inherit the temp file's umask-derived mode. It reads the image's mode
     // AT the rename, under the notch's lock (MediaNotch.h).
     std::error_code ec;
-    if (!pom2::replaceMediaFileAtomic(tmp, path, ec)) {
+    if (!pom2::replaceMediaFileAtomic(pom2::fsPath(tmp), pom2::fsPath(path), ec)) {
         lastError = "Cannot replace " + path + ": " + ec.message();
         std::error_code ec2;
-        std::filesystem::remove(tmp, ec2);
+        std::filesystem::remove(pom2::fsPath(tmp), ec2);
         return false;
     }
     // Browser build: mark IDBFS dirty for images under /persistent; the
@@ -310,7 +311,7 @@ bool DiskImage::commitWriteBack(PendingWriteBack&& pending, std::string& error,
             wholeSurface && pending.surface.size() == static_cast<std::size_t>(kTracks);
         std::vector<uint8_t> bytes(imageBytes, 0);
         if (!fromSurface) {
-            std::ifstream rf(target, std::ios::binary);
+            std::ifstream rf(pom2::fsPath(target), std::ios::binary);
             if (!rf ||
                 !rf.seekg(static_cast<std::streamoff>(pending.header.size())) ||
                 !rf.read(reinterpret_cast<char*>(bytes.data()),

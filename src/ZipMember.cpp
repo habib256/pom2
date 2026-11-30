@@ -23,6 +23,8 @@
 // keeps every entry point internal to this file — MainWindow_MiscPanels and
 // Pom2HgrPaintHost own the other copies — and the unused ones are silenced
 // here rather than by editing the third-party header.
+// UTF-8 file names on Windows too (Utf8Path.h): stb converts them to UTF-16.
+#define STBI_WINDOWS_UTF8
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_STATIC
 #define STBI_ONLY_PNG

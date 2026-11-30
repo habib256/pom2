@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "HostFileTag.h"
+#include "Utf8Path.h"
 
 #include <cctype>
 #include <cstdio>
@@ -131,7 +132,7 @@ std::string hostNameForType(const std::string& name, std::uint8_t type,
         return name + hostFileTag(type, aux);
     if (name.find('.') != std::string::npos) {
         if (auxPlain &&
-            prodosTypeFromExtension(fs::path(name).extension().string()) == type)
+            prodosTypeFromExtension(pom2::utf8(pom2::fsPath(name).extension())) == type)
             return name;
     } else if (const char* ext = extensionForProdosType(type); ext && auxPlain) {
         return name + ext;

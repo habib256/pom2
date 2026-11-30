@@ -40,6 +40,8 @@
 #include "AtomicFileReplace.h"
 #include "CpmDiskFs.h"
 #include "MediaNotch.h"
+#include "Utf8Path.h"
+#include "Utf8Args.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -76,7 +78,7 @@ void usage()
 
 bool readHostFile(const std::string& path, std::vector<uint8_t>& out)
 {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) return false;
     out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
     return !f.bad();
@@ -86,6 +88,7 @@ bool readHostFile(const std::string& path, std::vector<uint8_t>& out)
 
 int main(int argc, char** argv)
 {
+    pom2::Utf8Args utf8Args(argc, argv);   // UTF-8 on Windows too (Utf8Args.h)
     int user = 0;
     enum class TextMode { Auto, Text, Binary };
     TextMode textMode = TextMode::Auto;
@@ -143,11 +146,11 @@ int main(int argc, char** argv)
         if (!writable()) {
             return 1;
         }
-        const std::filesystem::path target(imagePath);
+        const std::filesystem::path target(pom2::fsPath(imagePath));
         const std::filesystem::path tmp = pom2::tempSiblingPath(target);
         std::error_code ec;
         if (!pom2::prepareTempPath(tmp, ec)) {
-            std::fprintf(stderr, "%s: %s\n", tmp.string().c_str(), ec.message().c_str());
+            std::fprintf(stderr, "%s: %s\n", pom2::utf8(tmp).c_str(), ec.message().c_str());
             return 1;
         }
         {
@@ -156,7 +159,7 @@ int main(int argc, char** argv)
                     std::streamsize(disk.image().size()));
             if (!f) {
                 std::filesystem::remove(tmp, ec);
-                std::fprintf(stderr, "%s: write failed\n", tmp.string().c_str());
+                std::fprintf(stderr, "%s: write failed\n", pom2::utf8(tmp).c_str());
                 return 1;
             }
         }
@@ -191,7 +194,7 @@ int main(int argc, char** argv)
         // marks a converted file on the way back.
         const std::string out = args.size() == 4
             ? args[3] : pom2::cpmfs::hostNameForCpm(args[2], asText);
-        std::ofstream f(out, std::ios::binary | std::ios::trunc);
+        std::ofstream f(pom2::fsPath(out), std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
         if (!f) { std::fprintf(stderr, "%s: write failed\n", out.c_str()); return 1; }
         if (args.size() == 3 && out != args[2]) std::printf("%s\n", out.c_str());

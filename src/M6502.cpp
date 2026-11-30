@@ -21,6 +21,7 @@
 #include "M6502.h"
 #include "Logger.h"
 #include "Memory.h"
+#include "Utf8Path.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -1917,8 +1918,8 @@ bool     g_prevValid = false;
 const bool  g_crashTrap    = std::getenv("POM2_TRACE_HANG") != nullptr;
 const bool  g_traceIllegal = std::getenv("POM2_TRACE_ILLEGAL") != nullptr;
 FILE* const g_pcTrace_file = [] {
-    const char* p = std::getenv("POM2_TRACE_PC");
-    return p ? std::fopen(p, "w") : static_cast<FILE*>(nullptr);
+    const std::string p = pom2::envUtf8("POM2_TRACE_PC");
+    return !p.empty() ? pom2::fopenUtf8(p, "w") : static_cast<FILE*>(nullptr);
 }();
 // Cap so a forgotten trace can't fill the disk. 3M instructions is ~130 MB
 // and about 10 s of emulated time — raise it with POM2_TRACE_PC_MAX when

@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "ProDOSHostNameMap.h"
+#include "Utf8Path.h"
 
 #include <mutex>
 
@@ -35,7 +36,7 @@ std::map<std::string, std::shared_ptr<const HostNameMap>> nameMaps;   // folder 
 
 std::string hostNameMapKey(const fs::path& dir)
 {
-    std::string k = dir.lexically_normal().generic_string();
+    std::string k = dir.lexically_normal().generic_u8string();
     while (k.size() > 1 && k.back() == '/') k.pop_back();
     return k;
 }
@@ -50,19 +51,19 @@ std::uint64_t hostNameMapHash(const std::vector<std::uint8_t>& bytes)
 void recordFolderScanStart(const std::string& hostFolder)
 {
     std::lock_guard<std::mutex> lk(registryMutex);
-    scanStarts[hostNameMapKey(hostFolder)] = fs::file_time_type::clock::now();
+    scanStarts[hostNameMapKey(pom2::fsPath(hostFolder))] = fs::file_time_type::clock::now();
 }
 
 void recordFolderNameMap(const std::string& hostFolder, std::shared_ptr<const HostNameMap> map)
 {
     std::lock_guard<std::mutex> lk(registryMutex);
-    nameMaps[hostNameMapKey(hostFolder)] = std::move(map);
+    nameMaps[hostNameMapKey(pom2::fsPath(hostFolder))] = std::move(map);
 }
 
 std::optional<fs::file_time_type> takeFolderScanStart(const std::string& hostFolder)
 {
     std::lock_guard<std::mutex> lk(registryMutex);
-    const auto it = scanStarts.find(hostNameMapKey(hostFolder));
+    const auto it = scanStarts.find(hostNameMapKey(pom2::fsPath(hostFolder)));
     if (it == scanStarts.end()) return std::nullopt;
     const auto t = it->second;
     scanStarts.erase(it);
@@ -72,7 +73,7 @@ std::optional<fs::file_time_type> takeFolderScanStart(const std::string& hostFol
 std::shared_ptr<const HostNameMap> takeFolderNameMap(const std::string& hostFolder)
 {
     std::lock_guard<std::mutex> lk(registryMutex);
-    const auto it = nameMaps.find(hostNameMapKey(hostFolder));
+    const auto it = nameMaps.find(hostNameMapKey(pom2::fsPath(hostFolder)));
     if (it == nameMaps.end()) return nullptr;
     auto m = std::move(it->second);
     nameMaps.erase(it);

@@ -19,6 +19,7 @@
 #include "Logger.h"
 #include "PersistentFs.h"
 #include "ResourcePaths.h"
+#include "Utf8Path.h"
 
 #include <cctype>
 #include <cmath>
@@ -54,8 +55,8 @@ fs::path resolveStorePath()
 {
     if (const fs::path dir = pom2::userConfigDir(); !dir.empty())
         return dir / "state.cfg";
-    if (const char* home = std::getenv("HOME"); home && *home)
-        return fs::path(home) / ".pom2_state";
+    if (const fs::path home = pom2::envPath("HOME"); !home.empty())
+        return home / ".pom2_state";
     // No writable home either — the working directory is the last resort.
     return fs::path("pom2_state.cfg");
 }
@@ -173,7 +174,7 @@ bool Settings::load()
     // defaults over every setting the user had (the AI token with them).
     // save() moves it aside instead — see setAsideUnreadable().
     auto refuse = [&](const std::string& why) {
-        pom2::log().warn("Settings", why + path.string() +
+        pom2::log().warn("Settings", why + pom2::utf8(path) +
                          " — it will be kept aside, not overwritten");
         unreadableOnDisk_ = true;
         return false;
@@ -220,7 +221,7 @@ bool Settings::load()
         if (!key.empty()) store[key] = value;
     }
     pom2::log().info("Settings",
-        "Loaded " + std::to_string(store.size()) + " keys from " + path.string());
+        "Loaded " + std::to_string(store.size()) + " keys from " + pom2::utf8(path));
     return true;
 }
 
@@ -232,12 +233,12 @@ bool Settings::setAsideUnreadable(const fs::path& path) const
     fs::rename(path, aside, ec);
     if (ec && ec != std::errc::no_such_file_or_directory) {
         pom2::log().warn("Settings", "Not saving: cannot move the unreadable " +
-                         path.string() + " aside (" + ec.message() + ")");
+                         pom2::utf8(path) + " aside (" + ec.message() + ")");
         return false;
     }
     if (!ec)
         pom2::log().warn("Settings", "Kept the unreadable settings file as " +
-                         aside.string());
+                         pom2::utf8(aside));
     unreadableOnDisk_ = false;
     return true;
 }
@@ -275,14 +276,14 @@ bool Settings::save() const
     std::error_code tmpEc;
     if (!pom2::prepareTempPath(tmp, tmpEc)) {
         pom2::log().warn("Settings",
-            "Cannot prepare " + tmp.string() + ": " + tmpEc.message());
+            "Cannot prepare " + pom2::utf8(tmp) + ": " + tmpEc.message());
         return false;
     }
     {
         std::ofstream f(tmp, std::ios::trunc);
         if (!f) {
             pom2::log().warn("Settings",
-                "Cannot open " + tmp.string() + " for write");
+                "Cannot open " + pom2::utf8(tmp) + " for write");
             discardTemp();
             return false;
         }
@@ -299,7 +300,7 @@ bool Settings::save() const
         f.flush();
         f.close();
         if (!f) {
-            pom2::log().warn("Settings", "Write/flush failed on " + tmp.string());
+            pom2::log().warn("Settings", "Write/flush failed on " + pom2::utf8(tmp));
             discardTemp();
             return false;
         }
@@ -323,7 +324,7 @@ bool Settings::save() const
     std::error_code ec;
     if (!replaceFileAtomic(tmp, path, ec)) {
         pom2::log().warn("Settings",
-            "Rename " + tmp.string() + " → " + path.string() + " failed: " + ec.message());
+            "Rename " + pom2::utf8(tmp) + " → " + pom2::utf8(path) + " failed: " + ec.message());
         discardTemp();
         return false;
     }
@@ -432,16 +433,16 @@ void Settings::setFloat (const std::string& key, float v)
     store[key] = out;
 }
 
-std::string Settings::getStorePath() const { return resolveStorePath().string(); }
+std::string Settings::getStorePath() const { return pom2::utf8(resolveStorePath()); }
 
 std::filesystem::path settingsSidePath(const std::string& storePath,
                                        const std::string& name)
 {
-    const fs::path store(storePath);
+    const fs::path store(pom2::fsPath(storePath));
     const fs::path dir = store.has_parent_path() ? store.parent_path() : fs::path(".");
-    const std::string base = store.filename().string();
-    if (!base.empty() && base[0] == '.') return dir / (".pom2_" + name);
-    return dir / name;
+    const std::string base = pom2::utf8(store.filename());
+    if (!base.empty() && base[0] == '.') return dir / pom2::fsPath(".pom2_" + name);
+    return dir / pom2::fsPath(name);
 }
 
 std::vector<std::string> readPathListFile(const fs::path& file)

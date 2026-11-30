@@ -21,6 +21,7 @@
 #include "ChildProcess.h"
 #include "ThreadGuard.h"
 #include "Logger.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -156,12 +157,12 @@ void pruneStaleScratch(const std::string& dir)
 
     std::error_code ec;
     const auto cutoff = fs::file_time_type::clock::now() - std::chrono::hours(1);
-    fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec);
+    fs::directory_iterator it(pom2::fsPath(dir), fs::directory_options::skip_permission_denied, ec);
     if (ec) return;
     for (const auto& e : it) {
         std::error_code entryEc;
         if (!e.is_regular_file(entryEc) || entryEc) continue;
-        const std::string name = e.path().filename().string();
+        const std::string name = pom2::utf8(e.path().filename());
         if (name.rfind("pom2ps_", 0) != 0) continue;
         const auto when = fs::last_write_time(e.path(), entryEc);
         if (entryEc || when > cutoff) continue;
@@ -187,7 +188,7 @@ std::string uniqueStem(const std::string& dir, const void* salt)
     std::snprintf(buf, sizeof(buf), "pom2ps_%lu_%lx_%lu", pid,
                   static_cast<unsigned long>(reinterpret_cast<std::uintptr_t>(salt)),
                   counter++);
-    return (std::filesystem::path(dir) / buf).string();
+    return pom2::utf8(pom2::fsPath(dir) / buf);
 }
 
 } // namespace
@@ -300,7 +301,7 @@ bool renderPostScript(const std::string& interpreterPath,
     }
 
     std::error_code ec;
-    std::filesystem::create_directories(scratchDir, ec);
+    std::filesystem::create_directories(pom2::fsPath(scratchDir), ec);
     pruneStaleScratch(scratchDir);
     const std::string stem = uniqueStem(scratchDir, &req);
     const std::string psPath  = stem + ".ps";
@@ -319,13 +320,13 @@ bool renderPostScript(const std::string& interpreterPath,
         const std::string &a, &b;
         ~Scrub() {
             std::error_code e;
-            std::filesystem::remove(a, e);
-            std::filesystem::remove(b, e);
+            std::filesystem::remove(pom2::fsPath(a), e);
+            std::filesystem::remove(pom2::fsPath(b), e);
         }
     } scrub{psPath, pgmPath};
 
     {
-        std::ofstream ps(psPath, std::ios::binary | std::ios::trunc);
+        std::ofstream ps(pom2::fsPath(psPath), std::ios::binary | std::ios::trunc);
         if (!ps || !ps.write(reinterpret_cast<const char*>(req.postscript.data()),
                              static_cast<std::streamsize>(req.postscript.size()))) {
             out.error = "cannot stage the job in " + scratchDir;
@@ -400,7 +401,7 @@ bool renderPostScript(const std::string& interpreterPath,
         return false;
     }
 
-    std::ifstream in(pgmPath, std::ios::binary | std::ios::ate);
+    std::ifstream in(pom2::fsPath(pgmPath), std::ios::binary | std::ios::ate);
     if (!in) { out.error = "the interpreter produced no page"; return false; }
     const std::streampos end = in.tellg();
     // A multi-page job is several P5 blocks in this one file, so the ceiling
