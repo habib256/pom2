@@ -25,7 +25,9 @@
 #include "CpuClock.h"
 #include "Debugger.h"
 #include "HostPacing.h"
+#include "MachineTimeDevice.h"
 
+#include <algorithm>
 #include <mutex>
 
 // Same derivation as setVideoStandard, times what the ACCELERATOR CARD
@@ -59,13 +61,19 @@ void EmulationController::applyAcceleratorClock(double mul)
     // The UI/CLI/API MAX bucket is the 1,000,000-cycle work budget. It
     // fast-forwards emulated time; interpreting it as a 60 MHz oscillator
     // makes the Disk II boot ROM miss every nibble on its fixed bus clock.
-    // Custom 2x/4x CPU-frequency settings retain their existing clock model.
+    // Every other budget (x2, x4, slow motion, --speed) is host pacing too:
+    // it scales the paced clock below and never the machine's.
     const int requestedBase = baseCyclesPerFrame_.load();
     const int base = requestedBase == 1'000'000 ? vt.cyclesPerFrame : requestedBase;
     const double stockHz = static_cast<double>(vt.cpuClockHz) *
         (base > 0 ? static_cast<double>(base) / vt.cyclesPerFrame : 1.0);
     const double hz = stockHz * mul;
     const double machineHz = machineCpuHz(vt, requestedBase, hz, mul);
+    // `base` is the speed menu's, never the disk turbo's override: the turbo
+    // is neither host pacing the cards hear nor an accelerator (DEV § Clock
+    // & threading). The base's pacing k reaches the cards only as the ratio
+    // of the two clocks below (HostPacing.h); the guest's time is the
+    // machine clock, which it leaves alone.
     // Fast path only when the BEAM agrees too: setVideoStandard and a stock
     // snapshot restore the clock, not the ratio (a //c+ → //e switch kept the
     // beam at ~1/4 speed; bug hunt 2026-11-07).
@@ -108,7 +116,10 @@ void EmulationController::applyClockLocked(double hz, double stockHz, double mac
     // its backlog then plays at the speed it was made at. The cards' AY
     // replays do the same through their bus clock (busNow_).
     if (spk)       spk->setCpuClockAt(mem.getCycleCounter(), hz, stockHz);
-    if (tape)      tape->setCpuClock(hz);
+    // The deck runs on the crystal (Memory::cassetteAdvanceCycles), so its
+    // monitor converts at the clock without the accelerator: the stock one,
+    // paced. The audio-file deck plays at the pacing k.
+    if (tape)      tape->setCpuClock(stockHz);
     if (floppy525) floppy525->setCpuClock(stockHz);   // the Disk II stamps stock time
     if (floppy35)  floppy35->setCpuClock(hz);
     // The speed menu's pacing k (HostPacing.h): the drive noise follows the
@@ -117,6 +128,8 @@ void EmulationController::applyClockLocked(double hz, double stockHz, double mac
     const double pacing = pom2::hostPacing(hz, machineHz);
     if (floppy525) floppy525->setHostPacing(pacing);
     if (floppy35)  floppy35->setHostPacing(pacing);
+    if (tape)      tape->setHostPacing(pacing);
+    if (timeDevice_) timeDevice_->setHostPacing(pacing);   // the printer's noise
     for (int slot = 0; slot < SlotBus::kSlotCount; ++slot)   // 0: the aux slot
         if (SlotPeripheral* card = mem.slotBus().peripheral(slot)) {
             card->setCpuClock(hz);
@@ -124,6 +137,58 @@ void EmulationController::applyClockLocked(double hz, double stockHz, double mac
             // Disk II's platter and sequencer (STORAGE-015).
             card->setMachineCpuClock(machineHz);
         }
+}
+
+double EmulationController::chunkMultiplierLocked()
+{
+    // The multiplier the next slice runs at, read at its start. Exact and
+    // independent of the host's pacing because every change of speed ENDS a
+    // slice where it happens (Memory::requestSliceEnd from the accelerator's
+    // access, or a slice cut where a slow-down window runs out:
+    // chunkCyclesLocked): a slice start that a tick boundary adds reads the
+    // value already in force (2026-11-30, `pacing_invisible`; the grid
+    // sampling tried first lagged an enable by up to a chunk, `zip_chip`).
+    return std::max(1e-3, mem.cpuSpeedMultiplier());
+}
+
+int EmulationController::chunkCyclesLocked(double remainCpu) const
+{
+    // Up to kClockSampleCycles, ending ON that grid of the absolute counter
+    // (the IWM's drive-disable pulse runs there: runCpuSlice), and at the
+    // cycle where an accelerator's slow-down window runs out.
+    const uint64_t k = static_cast<uint64_t>(kClockSampleCycles);
+    const uint64_t toGrid = k - mem.getCycleCounter() % k;   // 1..k
+    double chunk = std::max(1.0, remainCpu);
+    chunk = std::min(chunk, static_cast<double>(toGrid));
+    const uint64_t toChange = mem.cyclesToAcceleratorChange();
+    if (toChange != pom2::CpuSocketAccelerator::kNoChange)
+        chunk = std::min(chunk, static_cast<double>(std::max<uint64_t>(toChange, 1)));
+    return static_cast<int>(chunk);
+}
+
+void EmulationController::runToCycle(uint64_t target)
+{
+    std::lock_guard<std::mutex> lk(stateMtx);
+    while (mem.getCycleCounter() < target && mode.load() == Mode::Running) {
+        const double mul = chunkMultiplierLocked();
+        applyAcceleratorClock(mul);
+        const double remain = static_cast<double>(target - mem.getCycleCounter());
+        const int ran = runCpuSlice(chunkCyclesLocked(remain));
+        if (ran <= 0) break;
+    }
+}
+
+void EmulationController::setMachineTimeDevice(pom2::MachineTimeDevice* device)
+{
+    std::lock_guard<std::mutex> lk(stateMtx);
+    timeDevice_ = device;
+    if (!device) { mem.slotBus().setPrinterSync({}); return; }
+    device->setHostPacing(pom2::hostPacing(cpuClockHz_.load(), machineCpuClockHz_.load()));
+    // From inside a card's bus access, with stateMtx held by the CPU thread
+    // (or by whoever drives a card's line under the lock).
+    mem.slotBus().setPrinterSync([this](int newBytes) {
+        if (timeDevice_) timeDevice_->onCardAccess(mem, newBytes);
+    });
 }
 
 // NOT inside the __EMSCRIPTEN__ guard: tickFrame — the browser-RAF CPU

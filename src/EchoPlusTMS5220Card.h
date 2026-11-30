@@ -13,6 +13,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 class M6502;
 class EchoPlusTMS5220Card : public SlotPeripheral {
@@ -42,6 +43,12 @@ public:
     void setMuted(bool value);
     bool isMuted() const;
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
+    /// The session form: appendSnapshotState with its HOST-side fields (the
+    /// PSG synthesisers, the host-sample phase, the DC blockers) written
+    /// neutral, so a session depends on the machine alone and not on the
+    /// speed menu's pacing (EchoPlusTMS5220Snapshot.cpp). Same layout; loaded
+    /// by loadSnapshotState.
+    void appendSessionState(std::vector<uint8_t>& out) const;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
     struct Snap { uint8_t tmsStatus, tmsLastWrite, ayRegs[2][16]; };
     Snap snapshot() const;
@@ -72,6 +79,9 @@ private:
     /// host sample being built, and the part of it covered. Host side only:
     /// not in the snapshot (a restore starts the sample's average afresh).
     double speechAcc_ = 0, speechWeight_ = 0;
+    /// The span's speech steps (cycle offset, level BEFORE the step), from
+    /// advance()'s machine-time pass for its host pass. Scratch.
+    std::vector<std::pair<double, int16_t>> steps_;
     uint32_t rate_ = kAudioSampleRate;
     int16_t lastSpeech_ = -1;
     uint8_t lastWrite_ = 0;

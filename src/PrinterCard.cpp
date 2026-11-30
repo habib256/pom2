@@ -61,14 +61,19 @@ void PrinterCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     // the same byte appears there as the strobe, and spooling both would
     // double every character.
     if (low4 != 0 && low4 != 1) return;
-    std::lock_guard<std::mutex> lk(bufferMtx_);
-    if (spool_.size() == kMaxSpoolBytes) {
-        spool_.pop_front();
-        ++spoolBase_;
+    {
+        std::lock_guard<std::mutex> lk(bufferMtx_);
+        if (spool_.size() == kMaxSpoolBytes) {
+            spool_.pop_front();
+            ++spoolBase_;
+        }
+        spool_.push_back(v);
+        ++spoolTotal_;
+        pom2::noteMediaWrite();   // printed output is irreversible: bump at the leaf (see PrinterCoordinator::notePrinted)
     }
-    spool_.push_back(v);
-    ++spoolTotal_;
-    pom2::noteMediaWrite();   // printed output is irreversible: bump at the leaf (see PrinterCoordinator::notePrinted)
+    // To the printer's mechanism at this instant, the spool's lock released
+    // (the drain takes it): MachineTimeDevice.h.
+    syncHostPrinter(1);
 }
 
 std::vector<uint8_t> PrinterCard::spoolBytes() const

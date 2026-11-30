@@ -36,8 +36,23 @@ constexpr uint64_t kSettleCycles = POM2_CPU_CLOCK_HZ / 10;   // 0.1 s
 constexpr uint64_t kMaxWaitCycles = 2 * POM2_CPU_CLOCK_HZ;   // 2 s
 } // namespace
 
+// The keyboard encoder's auto-repeat (Keyboard.h § Auto-repeat): a key
+// pressed since the last CPU slice starts its delay now, on the beam's clock.
+// Once per slice (EmulationController::runCpuSlice); one relaxed load when no
+// key is being pressed. The //e repeats on the third 16-frame edge, the //c
+// on the fourth; a ][ / ][+ not at all.
+void Memory::stampKeyRepeat()
+{
+    if (!keyboard_.repeatStampDue()) return;
+    keyboard_.stampRepeat(videoNow(),
+                          static_cast<uint64_t>(pom2VideoTiming(videoStandard()).cyclesPerFrame),
+                          !iieMode ? 0 : (isIIcClass() ? 4 : 3));
+}
+
 uint8_t Memory::readKeyLatch()
 {
+    // A held key's auto-repeat, due by now on the beam's clock (Keyboard.h).
+    if (keyboard_.repeatArmed()) keyboard_.serviceRepeat(videoNow());
     // No CPU wired (a bare Memory in a test): no time passes, so there is
     // nothing to wait for.
     if (keyboard_.pasteHeld() && !cpu) keyboard_.releasePasteHold();

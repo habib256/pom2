@@ -261,6 +261,15 @@ public:
     /// so a future unlocked caller can't tear the double.
     void setCpuClock(double hz) { realtimeTimebaseHz_.store(hz > 1.0 ? hz : 1.0); }
     double realtimeClockHz() const { return realtimeTimebaseHz_.load(); }
+    /// The speed menu's pacing k (HostPacing.h), for the AUDIO-FILE deck
+    /// (DeckMode::AudioStream): a host player the machine does not read, and
+    /// still a peripheral of the machine — at xk it plays k times faster,
+    /// pitch included, and it stops with the machine (the suspended bus).
+    /// The program tape needs no k: it advances on the machine's cycles
+    /// (beam cycles, Memory::cassetteAdvanceCycles) and its monitor converts
+    /// at the paced clock above.
+    void setHostPacing(double k);
+    double hostPacing() const { return hostPacing_.load(std::memory_order_relaxed); }
 
 private:
     // The Apple II cassette (and its tape file format) is timed in CPU
@@ -386,6 +395,16 @@ private:
     ma_decoder audioStreamDecoder{};
     uint64_t  audioStreamCursor       = 0;
     uint64_t  audioStreamTotalFrames  = 0;
+    // The paced read of the stream (setHostPacing, readStreamPaced), under
+    // audioStreamMutex.
+    std::atomic<double> hostPacing_{1.0};
+    std::vector<float>  streamBuf_;
+    std::size_t         streamBufPos_ = 0;
+    double              streamFrac_ = 0.0;
+    float               streamPrev_ = 0.0f, streamNext_ = 0.0f;
+    bool                streamPrimed_ = false;
+    uint64_t            streamCursorAt_ = 0;
+    int readStreamPaced(float* output, int frameCount, double k);
 
     mutable std::string lastError;
 };

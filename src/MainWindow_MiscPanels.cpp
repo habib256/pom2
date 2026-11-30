@@ -103,19 +103,13 @@ void MainWindow::applyFirmwareToggle(const char* key, const char* value)
 
 void MainWindow::renderMemoryViewerWindow()
 {
-    // The whole body — window, locked snapshot, and the flush that MUST
-    // happen after the lock is released — belongs to DebugCoordinator. The
-    // ordering is the reason it is one unit: the write sink re-takes
-    // stateMutex to push each poke through Memory::memWrite like a CPU store,
-    // and that mutex is non-recursive, so flushing inline would freeze the UI
-    // thread while it still holds the lock the worker needs at its next chunk.
-    debugCoordinator_->renderMemoryViewer(show(pom2::PanelId::MemViewer));
-    // A right click on a byte: break on its read / write, watch it. Applied
-    // here, with the viewer's lock released.
-    pom2::DebugAddressAction action;
-    uint16_t addr = 0;
-    if (debugCoordinator_->memoryViewer().takeAddressAction(action, addr))
-        debuggerPanel->applyAddressAction(*controller, action, addr, "Memory viewer");
+    // The whole body — the eight windows, the ONE locked copy they share,
+    // and what they ask of the machine applied after the lock is released —
+    // belongs to DebugCoordinator. The ordering is the reason it is one
+    // unit: the write sink re-takes stateMutex to push each poke through
+    // Memory::memWrite like a CPU store, and that mutex is non-recursive.
+    // The Debugger lends its labels, its Go to parser and its menu actions.
+    debugCoordinator_->renderMemoryViewers(*debuggerPanel);
 }
 
 // ─── Cassette deck ───────────────────────────────────────────────────────

@@ -99,10 +99,43 @@ void testBeam()
 
 } // namespace
 
+// "Follow the operand" (the listing's Right arrow, the Debugger's and a
+// Memory Viewer's code view since 2026-11-30): absolute operands, branches
+// both ways, BRA only from the 65C02, BBR/BBS only on a Rockwell/WDC part.
+void testFollowTarget()
+{
+    using pom2::Cpu6502Set;
+    std::vector<uint8_t> mem(0x10000, 0xEA);
+    auto at = [&](uint16_t a, std::initializer_list<uint8_t> bytes) {
+        for (uint8_t b : bytes) mem[a++] = b;
+    };
+    at(0x6000, {0x20, 0xED, 0xFD});          // JSR $FDED
+    at(0x6003, {0xD0, 0xFB});                // BNE $6000
+    at(0x6005, {0xA9, 0x10});                // LDA #$10: no target
+    at(0x6007, {0x80, 0x02});                // BRA +2 (65C02)
+    at(0x6009, {0x0F, 0x12, 0x03});          // BBR0 $12,+3 (Rockwell/WDC)
+    at(0xFFFF, {0x4C});                      // JMP at the top: operand wraps
+    mem[0x0000] = 0x34; mem[0x0001] = 0x12;
+    uint16_t t = 0;
+    check(pom2::disasmFollowTarget(mem.data(), 0x6000, Cpu6502Set::Nmos6502, t) && t == 0xFDED,
+          "JSR abs -> its operand");
+    check(pom2::disasmFollowTarget(mem.data(), 0x6003, Cpu6502Set::Nmos6502, t) && t == 0x6000,
+          "a backward branch");
+    check(!pom2::disasmFollowTarget(mem.data(), 0x6005, Cpu6502Set::Nmos6502, t), "immediate: none");
+    check(!pom2::disasmFollowTarget(mem.data(), 0x6007, Cpu6502Set::Nmos6502, t), "NMOS $80 is no branch");
+    check(pom2::disasmFollowTarget(mem.data(), 0x6007, Cpu6502Set::Ncr65C02, t) && t == 0x600B,
+          "BRA on the NCR 65C02");
+    check(pom2::disasmFollowTarget(mem.data(), 0x6009, Cpu6502Set::Superset65C02, t) && t == 0x600F,
+          "BBR0 on a Rockwell/WDC part: the relative target");
+    check(pom2::disasmFollowTarget(mem.data(), 0xFFFF, Cpu6502Set::Nmos6502, t) && t == 0x1234,
+          "an operand that wraps past $FFFF");
+}
+
 int main()
 {
     testWalk();
     testBeam();
+    testFollowTarget();
     if (g_failures) return 1;
     std::puts("disasm_navigation: OK");
     return 0;

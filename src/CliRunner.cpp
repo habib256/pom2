@@ -33,6 +33,7 @@
 #include "Logger.h"
 #include "Utf8Path.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
@@ -117,6 +118,14 @@ void runDeferredActions(const std::vector<CliAction>& actions,
     // machine is held; a sequence that ends (or fails) without one gives it
     // back the way it was.
     MachineHold hold(emu);
+    // `--stop` (Grouik, 2026-11-30): the sequence ends STOPPED, wherever the
+    // flag is written — so the machine is held from the very first action
+    // and a --run only points the PC. Order-free on purpose: written after
+    // a --run it would otherwise arrive once the program had already run.
+    const bool stopAtEnd = std::any_of(actions.begin(), actions.end(),
+        [](const CliAction& act) { return act.kind == CliAction::Kind::Stop; });
+    if (stopAtEnd) hold.engage();
+    bool stepped = false;      // a --step owns the mode: --stop leaves it be
     bool ok = true;
     for (std::size_t index = 0; index < actions.size(); ++index) {
         const CliAction& a = actions[index];
@@ -133,13 +142,20 @@ void runDeferredActions(const std::vector<CliAction>& actions,
             case CliAction::Kind::Run: {
                 // The PC only — A/X/Y/P/SP and the stack stay the machine's,
                 // as a JMP from its own loader would leave them.
-                startProgramAt(emu, static_cast<uint16_t>(a.addressI));
-                hold.handOver();
-                char buf[64];
-                std::snprintf(buf, sizeof(buf), "--run jumped to $%04X", a.addressI);
+                char buf[80];
+                if (stopAtEnd) {
+                    pointProgramAt(emu, static_cast<uint16_t>(a.addressI));
+                    std::snprintf(buf, sizeof(buf), "--run: PC = $%04X, held (--stop)", a.addressI);
+                } else {
+                    startProgramAt(emu, static_cast<uint16_t>(a.addressI));
+                    hold.handOver();
+                    std::snprintf(buf, sizeof(buf), "--run jumped to $%04X", a.addressI);
+                }
                 pom2::log().info("CLI", buf);
                 break;
             }
+            case CliAction::Kind::Stop:
+                break;     // read before the loop: stopAtEnd
             case CliAction::Kind::Mount: {
                 // `--session-load s --mount s6d1:demo.dsk`: the freshly built
                 // disk swapped into the restored drive — its head, motor,
@@ -180,6 +196,7 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                 emu.setMode(EmulationController::Mode::Stopped);
                 emu.requestStep(a.countI);   // queues N steps (counter, not coalesced)
                 hold.handOver();             // the steps own the mode now
+                stepped = true;
                 pom2::log().info("CLI", "--step requested " + std::to_string(a.countI));
                 break;
             }
@@ -228,6 +245,10 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                 SessionSaveOptions save;
                 save.recordPaths = a.recordPaths;
                 save.debugger    = true;      // breakpoints, watches (SessionDebugger.h)
+                // Held by this sequence, the machine is stopped only for now:
+                // record the mode the sequence gives back, including --stop.
+                if (stopAtEnd) save.stopped = true;
+                else if (hold.engaged()) save.stopped = !hold.resumesRunning();
                 if (!saveSessionFile(emu, a.pathS, error, save)) {
                     pom2::log().error("Session", error); ok = false;
                 } else {
@@ -248,11 +269,19 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                                                             : DebuggerRestore::Auto;
                 load.notes            = &notes;
                 load.anchorQuickSlots = true;
+                SessionRunState saved = SessionRunState::NotRecorded;
+                load.runState         = &saved;
                 if (!loadSessionFile(emu, a.pathS, error, load)) {
                     pom2::log().error("Session", error); ok = false;
                     break;
                 }
-                pom2::log().info("Session", "loaded " + a.pathS);
+                // Saved stopped comes back stopped, saved running comes back
+                // running — at the END of the sequence, still held until then.
+                // A --run, --step or --stop later in it decides instead.
+                if (saved != SessionRunState::NotRecorded)
+                    hold.settle(saved == SessionRunState::Running);
+                pom2::log().info("Session", "loaded " + a.pathS +
+                    (saved == SessionRunState::Stopped ? " (saved stopped: it stays stopped)" : ""));
                 for (const auto& note : notes) pom2::log().info("Session", note);
                 if (!a.reopenDisks) break;
                 // --session-reopen-disks: the recorded source files back into
@@ -379,6 +408,18 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                 break;
             }
         }
+    }
+    // --stop: stopped at the end, whatever came before (a failure included:
+    // the machine is then held where the failure left it, for inspection).
+    // Not over a --step: the queued steps own the mode, and a park would
+    // cancel them.
+    if (stopAtEnd && !stepped) {
+        hold.settle(false);
+        uint16_t pc = 0;
+        { auto st = emu.lockState(); pc = st.cpu().getProgramCounter(); }
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "--stop: stopped at $%04X", pc);
+        pom2::log().info("CLI", buf);
     }
 }
 

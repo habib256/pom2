@@ -30,8 +30,26 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace pom2 {
+
+/// A peer that is part of the MACHINE rather than the world outside it —
+/// POM2's own VSDrive server (VsDriveTransport.cpp). The host-pacing law
+/// (HostPacing.h): its byte timing is something the guest sees, so it runs
+/// on the machine's time. The card hands it each byte the instant the byte's
+/// last bit leaves the 6551 at the programmed rate, counted in the MACHINE's
+/// CPU cycles on the CPU thread, and sends its answers back down the line at
+/// that rate (SuperSerialCard::advanceCycles). A telnet or serial peer is the
+/// real world and keeps its own time (drainTransportTx).
+class SerialMachinePeer
+{
+public:
+    virtual ~SerialMachinePeer() = default;
+    /// One byte from the guest; answers appended to `replies`. CPU thread,
+    /// the card's buffer lock held: memory work only, no file I/O.
+    virtual void receiveFromGuest(uint8_t byte, std::vector<uint8_t>& replies) = 0;
+};
 
 class SuperSerialTransport
 {

@@ -87,7 +87,8 @@ enum class PanelId : std::size_t {
     Ssc, Ethernet, Printer, ImageWriter, ChatMauve, Joystick, Keyboard,
     Rewind, Mouse, NoSlotClock,
     Crt, CardMonitor, Voxel, VoxelSettings,
-    MemViewer, Debugger, ScreenInspector, Watch, MemBar, MemBarH, MemGrid,
+    MemViewer, MemViewer2, MemViewer3, MemViewer4, MemViewer5, MemViewer6, MemViewer7,
+    MemViewer8, Debugger, ScreenInspector, Watch, MemBar, MemBarH, MemGrid,
     MemHeatmap,
     HgrPaint, PageMonitor, HgrSprite, AyKeys, AiControl,
     Welcome, RomStatus, Abstraction,
@@ -95,6 +96,16 @@ enum class PanelId : std::size_t {
 };
 
 inline constexpr std::size_t kPanelCount = static_cast<std::size_t>(PanelId::Count);
+
+/// Viewer `index` (0-7) of the Memory Viewer pool.
+constexpr PanelId memoryViewerPanel(int index)
+{
+    return static_cast<PanelId>(static_cast<std::size_t>(PanelId::MemViewer) +
+                                static_cast<std::size_t>(index < 0 || index > 7 ? 0 : index));
+}
+static_assert(static_cast<std::size_t>(PanelId::MemViewer8) -
+              static_cast<std::size_t>(PanelId::MemViewer) == 7,
+              "the eight Memory Viewers are consecutive enumerators");
 
 struct PanelInfo {
     /// The compile-time handle. Everything that HOLDS a panel — the
@@ -123,6 +134,10 @@ struct PanelInfo {
     /// configuration, the drive stack and the printer's paper view.
     bool defaultOpen = false;
 };
+
+/// The tooltip of Memory Viewers 2-8 (shown wherever a list names them).
+inline constexpr const char* kMoreViewersTip =
+    "Another Memory Viewer: Tools > New Memory Viewer opens the next one free.";
 
 // clang-format off
 inline constexpr PanelInfo kPanelCatalog[] = {
@@ -246,7 +261,20 @@ inline constexpr PanelInfo kPanelCatalog[] = {
 // They persist like the rest now.
 { PanelId::MemViewer, "panel.memviewer", "Memory viewer", PanelGroup::Tools,
   "show_memviewer", nullptr,
-  "Hex + ASCII view of the emulated memory, with a live follow mode." },
+  "Memory as hex and Apple II text, or as the Debugger's listing that stays\n"
+  "where you put it. The wheel moves it by lines; Tools > New Memory Viewer\n"
+  "opens another (up to eight)." },
+// Viewers 2-8: the same window, more of them (DebugCoordinator; why a pool of
+// eight: MemoryViewerPolicy.h). Rows like any panel so the dock, imgui.ini,
+// the settings and a personal layout keep each one; offered in no menu or
+// palette list of their own — "New Memory Viewer" opens them.
+{ PanelId::MemViewer2, "panel.memviewer2", "Memory viewer 2", PanelGroup::Tools, "show_memviewer2", nullptr, kMoreViewersTip },
+{ PanelId::MemViewer3, "panel.memviewer3", "Memory viewer 3", PanelGroup::Tools, "show_memviewer3", nullptr, kMoreViewersTip },
+{ PanelId::MemViewer4, "panel.memviewer4", "Memory viewer 4", PanelGroup::Tools, "show_memviewer4", nullptr, kMoreViewersTip },
+{ PanelId::MemViewer5, "panel.memviewer5", "Memory viewer 5", PanelGroup::Tools, "show_memviewer5", nullptr, kMoreViewersTip },
+{ PanelId::MemViewer6, "panel.memviewer6", "Memory viewer 6", PanelGroup::Tools, "show_memviewer6", nullptr, kMoreViewersTip },
+{ PanelId::MemViewer7, "panel.memviewer7", "Memory viewer 7", PanelGroup::Tools, "show_memviewer7", nullptr, kMoreViewersTip },
+{ PanelId::MemViewer8, "panel.memviewer8", "Memory viewer 8", PanelGroup::Tools, "show_memviewer8", nullptr, kMoreViewersTip },
 { PanelId::Debugger, "panel.debugger", "Debugger", PanelGroup::Tools,
   "show_debugger", nullptr,
   "Registers, disassembly, breakpoints on the PC and on memory reads /\n"

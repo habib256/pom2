@@ -324,8 +324,9 @@ public:
     /// 256 MiB is sized from the two cases that must not change — it holds
     /// 32 Letter sheets at 144 dpi four times over and still ~30 at 300 dpi
     /// — and from the largest sheet there is: four of those fit, which is
-    /// the number of ejects one `tick()` may make, so the archiver's
-    /// per-frame pass still finds every sheet of a catch-up burst. The
+    /// the number of ejects an unpaced mechanism makes per 60th of a
+    /// second of the machine's time, so the archiver's per-frame pass still
+    /// finds every sheet of a catch-up burst at x1. The
     /// newest sheet is kept whatever its size (a single one cannot pass it).
     static constexpr size_t kMaxPageStackBytes = 256u << 20;
 
@@ -492,16 +493,21 @@ public:
     // The interface card hands bytes over at bus speed — a `PRINT` loop
     // spools a whole page in a millisecond of emulated time. A real
     // ImageWriter II eats them at the speed of its carriage and platen,
-    // so `queueBytes` + `tick` model the mechanism: bytes wait in the
-    // printer's input buffer and are printed as the head can reach them.
+    // so `queueBytes` + `advance` model the mechanism: bytes wait in the
+    // printer's input buffer and are printed as the head can reach them —
+    // in the MACHINE's time (PrinterMechanism.h): k times faster under the
+    // speed menu's xk, slower in slow motion, not at all while paused, the
+    // same under an accelerator (the host-pacing law).
     //
     // Speeds are Apple's published figures (ImageWriter II Owner's
     // Manual, "Specifications"): 250 cps draft, 45 cps near-letter-
-    // quality. `Instant` is the old behaviour — everything prints the
-    // frame it arrives.
+    // quality. `Instant` is the old behaviour — everything prints as it
+    // arrives (sheets still take an eject's time: kCatchUpSheets per 60th
+    // of a second).
     /// Print quality the GUEST selected with `ESC a n` (Table 4-1:
     /// 0 = correspondence, 1 = draft, 2 = NLQ). Distinct from `Speed`
-    /// below, which is the HOST's pacing knob — the two were conflated
+    /// below, which is the USER's choice of mechanism (a faster or slower
+    /// printer on the desk, not the host's pacing) — the two were conflated
     /// before the character ROMs landed, when NLQ could only mean "slower".
     enum class Quality : uint8_t { Correspondence = 0, Draft, NLQ, Count };
     Quality quality() const { return quality_; }
@@ -512,15 +518,34 @@ public:
     void  setSpeed(Speed s);
     Speed speed() const { return speed_; }
 
-    /// Hand `n` bytes to the printer's input buffer. They print over the
-    /// next ticks; nothing is rendered here.
+    /// Hand `n` bytes to the printer's input buffer. They print as the
+    /// mechanism advances; nothing is rendered here.
     void queueBytes(const uint8_t* data, size_t n);
-    /// Advance the mechanism by `dt` seconds of host time, printing
-    /// whatever the head had time to lay down.
-    void tick(double dt);
-    /// Print what is still queued right now ("Print now" button, and every
-    /// tick under `Speed::Instant`) — bounded by `kCatchUpSheets` ejects per
-    /// call. Instant skips the *mechanism delay*, not the page-raster copy an
+    /// The mechanism's clock: cycles per second of `advance`. In a machine
+    /// it is the beam's crystal (PrinterMechanism.h: the standard's CPU
+    /// clock, which neither the speed menu nor an accelerator moves); the
+    /// default is the NTSC one.
+    void   setTimebase(double hz);
+    double timebase() const { return timebaseHz_; }
+    /// Advance the mechanism by `cycles` of the timebase — the MACHINE's
+    /// time — printing whatever the head had time to lay down. Associative:
+    /// advance(a) then advance(b) leaves the printer exactly as advance(a+b)
+    /// (integer credit, no cap, no per-call budget), so the host's pacing and
+    /// where it cut the worker's ticks never show in what was printed by a
+    /// given emulated cycle, nor in when the input buffer drains — the BUSY
+    /// line a guest polls (the host-pacing law, HostPacing.h).
+    void advance(uint64_t cycles);
+    /// Cycles of the timebase until the mechanism can take its next unit
+    /// of work — the earliest the input buffer can shrink — or kNoUnit when
+    /// it is idle. 0: it can now.
+    static constexpr uint64_t kNoUnit = ~uint64_t{0};
+    uint64_t cyclesUntilNextUnit() const;
+    /// `advance` in seconds of mechanism time (the fraction carried). For
+    /// tests and tools that drive a printer with no machine behind it.
+    void tick(double seconds);
+    /// Print what is still queued right now ("Print now" button, and the
+    /// switch to `Speed::Instant`) — bounded by `kCatchUpSheets` ejects per
+    /// call when `budgetSheets`. Instant skips the *mechanism delay*, not the page-raster copy an
     /// eject costs, and `ESC R 999 <FF>` is one six-byte sequence asking for
     /// 999 of them. When the budget runs out `catchingUp()` stays true and
     /// the rest lands on the following ticks, so check `busy()` rather than
@@ -528,9 +553,9 @@ public:
     /// Drain the queue with no mechanism delay.
     ///
     /// `budgetSheets` caps how many sheets one call may eject, leaving the
-    /// rest armed for the next call. The AUTOMATIC per-frame path
-    /// (`Speed::Instant`, which routes every `tick()` straight here) passes
-    /// true, because the work behind a six-byte queue is unbounded —
+    /// rest armed (catch-up) for `advance`. The automatic path (the switch
+    /// to `Speed::Instant`) passes true, because the work behind a six-byte
+    /// queue is unbounded —
     /// `ESC R 999 <FF>` asks for 999 ejects, ~2.1 s of raster copying at
     /// 300 dpi inside one UI frame, and it blows past PrinterHistory's
     /// eight-sheets-in-flight assumption on the way.
@@ -553,7 +578,7 @@ public:
     /// True while the mechanism still owes work: queued bytes, or an
     /// `ESC R` run only partly expanded. The repeat is paced like anything
     /// else it prints, so it outlives the byte that asked for it and
-    /// `tick()` must keep being called until this clears.
+    /// `advance()` must keep being called until this clears.
     bool   busy() const {
         return pendingHead_ < pending_.size() || repeatRemaining_ > 0;
     }
@@ -586,6 +611,10 @@ public:
     // (`POM2_TRACE_PRINTER=<path>` to choose the file).
     bool startTrace(const std::string& path, std::string& err);
     void stopTrace();
+    /// Write the trace's buffered lines out. The mechanism runs under the
+    /// machine's lock (PrinterMechanism.h), so its lines are buffered and
+    /// the UI's pump writes them (MainWindow::pumpImageWriter).
+    void flushTrace();
     bool tracing() const { return trace_ != nullptr; }
     const std::string& tracePath() const { return tracePath_; }
     /// Log a host-side line (printf-style). No-op when not tracing.
@@ -749,11 +778,21 @@ private:
     bool     feedLatchedOff_ = false;   // Auto saw the guest's own LF
     bool     crJustFed_      = false;   // last byte was a CR that fed
 
-    // ─── Mechanism pacing (see queueBytes/tick) ──────────────────────────
+    // ─── Mechanism pacing (see queueBytes/advance) ───────────────────────
     Speed                speed_ = Speed::Draft;
     std::vector<uint8_t> pending_;
     size_t               pendingHead_ = 0;
-    double               credit_ = 0.0;   // banked mechanism seconds
+    /// Banked mechanism time, in cycles of `timebaseHz_` (negative while
+    /// an unpaced eject is being paid for). Integer, so advancing is
+    /// associative (see advance).
+    int64_t              credit_ = 0;
+    double               timebaseHz_ = 1022727.0;
+    double               tickFraction_ = 0.0;   // tick()'s carried cycle
+    /// Cycles the next unit needs (nextUnitCost, priced; see advance).
+    int64_t nextUnitNeed() const;
+    int64_t cyclesFor(double seconds) const;
+    int64_t unpacedUnitCycles() const;
+    int64_t ejectCycles() const;
 
     /// Seconds the mechanism needs to consume `ch` in the current state
     /// (glyph, dot column, carriage return, paper feed, or a free
@@ -818,19 +857,16 @@ private:
     void armRepeat(const uint8_t* pat, uint8_t len, uint32_t count,
                    bool restoresMsb);
 
-    /// How long the byte at the head of the queue has gone unaffordable.
-    /// A cost model that can never afford a byte would wedge the printer
-    /// *and* the guest waiting on it (that is exactly what a form feed
-    /// under a too-low credit cap did), so past `kStallSeconds` the byte
-    /// is forced through and the trace says so.
-    double stalledFor_ = 0.0;
-    static constexpr double kStallSeconds = 10.0;
+    // (No stall watchdog since 2026-11-30: it existed for a credit cap that
+    // could make a form feed unaffordable. In the machine's time there is no
+    // cap — a paused machine banks nothing — and every unit's price is
+    // bounded by kMaxUnitSeconds, so every unit is eventually afforded.)
 
-    // ─── Backlog catch-up (see queueBytes/tick) ──────────────────────────
+    // ─── Backlog catch-up (see queueBytes/advance) ───────────────────────
     // The mechanism may never fall more than `kMaxBacklog` behind the
     // card: hours of queued "mechanism time" parked on the heap is a leak
     // in all but name. Past that, Draft/NLQ pacing yields and the printer
-    // catches up — but it must catch up ACROSS TICKS. Draining the
+    // catches up — but it must catch up OVER TIME. Draining the
     // backlog inside `queueBytes()` (which is what this used to do) ran it
     // synchronously on the UI thread, from `pumpImageWriter()`: measured
     // 852 ms for plain text and 301 s for a form-feed storm, each in ONE
@@ -843,11 +879,14 @@ private:
     // Budgets sized against measured cost: ~0.8 us per glyph and ~0.5 ms
     // per eject (a Letter/144 raster memcpy), so 16 KiB + 4 sheets is
     // ~13 ms — under a 60 Hz frame — and clears the 1 MiB arming
-    // threshold in about a second of wall clock.
+    // threshold in about a second at x1. Since 2026-11-30 they are PRICES in
+    // the machine's time rather than per-call caps (advance: one unit
+    // 1/(60 x kCatchUpBytes) s, an eject 1/(60 x kCatchUpSheets) s), which
+    // keeps the same rate at x1 and keeps advancing associative.
     static constexpr size_t kMaxBacklog    = 1u << 20;    // arm catch-up
     static constexpr size_t kHardBacklog   = 4u << 20;    // drop past this
-    static constexpr size_t kCatchUpBytes  = 16u << 10;   // per tick
-    static constexpr size_t kCatchUpSheets = 4;           // per tick
+    static constexpr size_t kCatchUpBytes  = 16u << 10;   // per 60th of a second
+    static constexpr size_t kCatchUpSheets = 4;           // per 60th of a second
     bool   catchUp_       = false;
     size_t droppedInput_  = 0;
     size_t sheetsEjected_ = 0;   // monotonic; budgets the eject rate
@@ -860,7 +899,8 @@ private:
     std::vector<uint8_t> raw_;         // see rawStream()
     std::FILE*  trace_       = nullptr;
     std::string tracePath_;
-    double      traceClock_  = 0.0;    // seconds of tick() time, for stamps
+    double      traceClock_  = 0.0;    // seconds of mechanism time, for stamps
+    uint64_t    traceCycles_ = 0;
     uint8_t     traceRow_[16]{};
     int         traceRowLen_ = 0;
     uint64_t    traceOffset_ = 0;

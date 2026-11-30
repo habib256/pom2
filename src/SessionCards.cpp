@@ -265,7 +265,15 @@ std::unique_ptr<SlotPeripheral> prepareAdditionalSessionCard(const SessionArchiv
         tms->setSampleRate(rate);
     }
     card->loadSnapshotState(r.state.data(), r.state.size());
-    std::vector<uint8_t> canonical; card->appendSnapshotState(canonical);
+    std::vector<uint8_t> canonical;
+    // The Echo+'s session form (its host-side PSG state neutral); a record
+    // an older build wrote with the live state still loads in full.
+    if (auto* tms = dynamic_cast<EchoPlusTMS5220Card*>(card.get())) {
+        tms->appendSessionState(canonical);
+        if (canonical != r.state) { canonical.clear(); card->appendSnapshotState(canonical); }
+    } else {
+        card->appendSnapshotState(canonical);
+    }
     if (canonical != r.state) { error = "invalid session expansion card state"; return {}; }
     return card;
 }
@@ -312,6 +320,9 @@ bool captureAdditionalSessionCard(SlotPeripheral* card, std::vector<uint8_t>& ou
     }
     if (captureNetSessionCard(card, out)) return true;   // incl. the SSC's session form
     if (auto* mouse = dynamic_cast<MouseCardAppleWin*>(card)) mouse->appendSessionState(out);
+    // The Echo+: the machine without its host-side PSG synthesis, which the
+    // speed menu's pacing shapes (EchoPlusTMS5220Snapshot.cpp).
+    else if (auto* tms = dynamic_cast<EchoPlusTMS5220Card*>(card)) tms->appendSessionState(out);
     else card->appendSnapshotState(out);
     return true;
 }

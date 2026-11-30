@@ -38,7 +38,7 @@ namespace {
 ///     MHz. Dividing its cycle stamps by the NTSC clock reported a 30-second
 ///     ring as "120.0 s", disagreeing by a factor of four with the "history
 ///     (s)" slider sitting right beside it.
-///   * **PAL** runs 20313 cycles at 50 Hz (~1.0156 MHz).
+///   * **PAL** runs 20280 cycles at 50.08 Hz (1.015625 MHz).
 ///
 /// The worker's own budget is the honest source: cyclesPerFrame x refresh
 /// is what it spends per wall-clock second at 1×, and a socket or slot

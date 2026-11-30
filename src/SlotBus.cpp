@@ -82,6 +82,11 @@ const uint8_t* SlotPeripheral::busAuxRam() const
     return bus_ ? bus_->auxRamRef() : nullptr;
 }
 
+void SlotPeripheral::syncHostPrinter(int newBytes) const
+{
+    if (bus_) bus_->syncPrinter(newBytes);
+}
+
 void SlotPeripheral::assertIrq(bool asserted)
 {
     if (asserted == irqAsserted_) return;

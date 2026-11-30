@@ -414,6 +414,7 @@ set(SOURCES
     src/Debugger_ImGui_Watch.cpp
     src/Debugger_Assembler.cpp
     src/DisasmNavigation.cpp
+    src/DisasmListing.cpp
     src/ScreenInspector_ImGui.cpp
     src/MemoryHeatmap.cpp
     src/MemoryHeatmap_ImGui.cpp
@@ -537,6 +538,7 @@ set(SOURCES
     src/MouseCoordinator.cpp
     src/NetworkCoordinator.cpp
     src/PrinterCoordinator.cpp
+    src/PrinterMechanism.cpp
     src/SlotCardFactory.cpp
     src/SlotConfigurationCoordinator.cpp
     src/SlotConfigurationCoordinator_Build.cpp
@@ -550,6 +552,7 @@ set(SOURCES
     src/ProfileSwitch.cpp
     src/MC6821.cpp
     src/MemoryViewer_ImGui.cpp
+    src/MemoryViewerPolicy.cpp
     src/Mockingboard.cpp
     src/MouseCard.cpp
     src/MouseCardAppleWin.cpp
@@ -880,6 +883,7 @@ set(POM2_FRONTEND_HEADERS
     src/DebuggerWatchList.h
     src/DebugAddressMenu.h
     src/DisasmNavigation.h
+    src/DisasmListing.h
     src/BeamPosition.h
     src/ScreenInspector_ImGui.h
     src/CycleMonitor.h
@@ -918,6 +922,7 @@ set(POM2_FRONTEND_HEADERS
     src/PanelRegistry.h
     src/Pom2GL.h
     src/PrinterCoordinator.h
+    src/PrinterMechanism.h
     src/PrinterFeedCursor.h
     src/RomCatalog.h
     src/SlotCardCatalog.h
@@ -962,6 +967,7 @@ set(POM2_FRONTEND_SOURCES
     src/Debugger_ImGui_Watch.cpp
     src/Debugger_Assembler.cpp
     src/DisasmNavigation.cpp
+    src/DisasmListing.cpp
     src/ScreenInspector_ImGui.cpp
     src/MemoryHeatmap.cpp
     src/MemoryHeatmap_ImGui.cpp
@@ -1022,6 +1028,7 @@ set(POM2_FRONTEND_SOURCES
     src/MouseCoordinator.cpp
     src/NetworkCoordinator.cpp
     src/PrinterCoordinator.cpp
+    src/PrinterMechanism.cpp
     src/SlotCardFactory.cpp
     src/SlotConfigurationCoordinator.cpp
     src/SlotConfigurationCoordinator_Build.cpp
@@ -1069,6 +1076,7 @@ set(POM2_FRONTEND_SOURCES
     src/NetworkCardSettings.cpp
     src/MainWindow_Session.cpp
     src/MemoryViewer_ImGui.cpp
+    src/MemoryViewerPolicy.cpp
     src/NtscPostProcessor.cpp
     src/CrtEffectStack.cpp
     src/Voxel3DRenderer.cpp
@@ -1205,6 +1213,7 @@ set(POM2_MEDIA_SOURCES
 
 set(POM2_RUNTIME_HEADERS
     src/HostMidiPort.h
+    src/MachineTimeDevice.h
     src/AcmeReport.h
     src/Cc65DebugInfo.h
     src/SessionSnapshot.h
@@ -1414,6 +1423,7 @@ set(HEADERS
     src/DebuggerWatchList.h
     src/DebugAddressMenu.h
     src/DisasmNavigation.h
+    src/DisasmListing.h
     src/BeamPosition.h
     src/ScreenInspector_ImGui.h
     src/CycleMonitor.h
@@ -1492,6 +1502,7 @@ set(HEADERS
     src/MainWindow.h
     src/MC6821.h
     src/MemoryViewer_ImGui.h
+    src/MemoryViewerPolicy.h
     src/Mockingboard.h
     src/MouseCard.h
     src/MouseCardAppleWin.h
@@ -1536,6 +1547,8 @@ set(HEADERS
     src/HostIoEpoch.h
     src/HostClock.h
     src/HostPacing.h
+    src/MachineTimeDevice.h
+    src/PrinterMechanism.h
     src/InputEvent.h
     src/Settings.h
     src/SessionSettings.h
@@ -2193,6 +2206,7 @@ set(POM2_CORE_SOURCES
     src/MouseCoordinator.cpp
     src/NetworkCoordinator.cpp
     src/PrinterCoordinator.cpp
+    src/PrinterMechanism.cpp
     src/SlotCardFactory.cpp
     src/SlotConfigurationCoordinator.cpp
     src/SlotConfigurationCoordinator_Build.cpp

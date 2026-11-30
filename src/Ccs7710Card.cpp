@@ -237,7 +237,10 @@ uint8_t Ccs7710Card::deviceSelectRead(uint8_t low4)
 void Ccs7710Card::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
     if (low4 & 1) {
-        if ((control_ & 0x03) != 0x03) spoolByte(v);
+        if ((control_ & 0x03) != 0x03) {
+            spoolByte(v);
+            syncHostPrinter(1);   // to the printer's mechanism at this instant (MachineTimeDevice.h)
+        }
         updateIrq();
         return;
     }

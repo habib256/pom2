@@ -27,15 +27,18 @@
 // runs k frames' worth of its cycles, which is what the worker does.
 
 #include "AlfMusicCard.h"
+#include "CassetteDevice.h"
 #include "Dac8Audio.h"
 #include "EchoPlusCard.h"
 #include "EchoPlusTMS5220Card.h"
 #include "HostPacing.h"
+#include "ImageWriter.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "Mockingboard.h"
 #include "PhasorCard.h"
 #include "PorteParoleCard.h"
+#include "PrinterSoundDevice.h"
 #include "SamCard.h"
 #include "SlotBus.h"
 #include "SpeakerDevice.h"
@@ -46,6 +49,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
 #include <functional>
 #include <memory>
 #include <utility>
@@ -515,6 +521,159 @@ void testSscIdleInterruptKeepsTheGuestBaud()
     expect(ssc.irqState() != 0, "SSC: at x2 a character still lasts ~1065 machine cycles");
 }
 
+// The mechanism runs on the MACHINE's time (PrinterMechanism.h, 2026-11-30),
+// advanced by beam cycles from wherever the host's pacing cut the CPU's
+// slices — and the guest polls the BUSY line it drives. So advancing must be
+// associative: by a then b is by a+b, exactly, whatever the cut. And
+// `cyclesUntilNextUnit` must name the cycle the buffer can next shrink, so the
+// CPU's slice can end there.
+void testPrinterMechanismIsAssociative()
+{
+    auto job = [] {
+        std::vector<uint8_t> j;
+        for (int i = 0; i < 3000; ++i) j.push_back(static_cast<uint8_t>(i % 80 == 79 ? 0x0D : 'A' + i % 26));
+        const uint8_t tail[] = { 0x1B, 'V', '0', '4', '0', '0', 0xFF, 0x0C };
+        j.insert(j.end(), tail, tail + sizeof tail);
+        return j;
+    }();
+    auto make = [&] {
+        auto iw = std::make_unique<pom2::ImageWriter>(72, pom2::ImageWriter::PaperSize::Letter);
+        iw->setSpeed(pom2::ImageWriter::Speed::Draft);
+        iw->setTimebase(1015625.0);                    // a PAL machine's crystal
+        iw->queueBytes(job.data(), job.size());
+        return iw;
+    };
+    auto one = make(), many = make(), odd = make();
+    const uint64_t total = 6ull * 1015625ull;          // 6 s of machine time
+    one->advance(total);
+    for (uint64_t done = 0; done < total; done += 20280) many->advance(std::min<uint64_t>(20280, total - done));
+    uint64_t done = 0, step = 1;
+    while (done < total) {                             // irregular cuts, 1 to ~1M cycles
+        const uint64_t n = std::min(total - done, step);
+        odd->advance(n);
+        done += n;
+        step = (step * 7 + 13) % 1000003 + 1;
+    }
+    expect(one->bytesReceived() == many->bytesReceived(), "printer: the mechanism's time is associative");
+    expect(one->bytesReceived() == odd->bytesReceived(), "printer: the mechanism's time is associative");
+    expect(one->pendingBytes() == many->pendingBytes() && one->pendingBytes() == odd->pendingBytes(), "printer: the mechanism's time is associative");
+    expect(one->completedPageCount() == odd->completedPageCount(), "printer: the mechanism's time is associative");
+    expect(one->bytesReceived() > 1000 && one->bytesReceived() < 2000, "printer: the mechanism's time is associative");   // 250 cps of machine time
+
+    // The next unit's cycle: advancing just short of it takes nothing, and
+    // to it takes exactly one more.
+    auto iw = make();
+    iw->advance(1);                                    // the first unit is affordable after its own time
+    const uint64_t before = iw->bytesReceived();
+    const uint64_t ahead = iw->cyclesUntilNextUnit();
+    expect(ahead != pom2::ImageWriter::kNoUnit && ahead > 1, "printer: the mechanism's time is associative");
+    iw->advance(ahead - 1);
+    expect(iw->bytesReceived() == before, "printer: the mechanism's time is associative");
+    iw->advance(1);
+    expect(iw->bytesReceived() == before + 1, "printer: the mechanism's time is associative");
+    pom2::ImageWriter idle(72, pom2::ImageWriter::PaperSize::Letter);
+    expect(idle.cyclesUntilNextUnit() == pom2::ImageWriter::kNoUnit, "printer: the mechanism's time is associative");
+}
+
+// The printer's noise (PrinterSoundDevice, 2026-11-30): its mechanism runs
+// on the machine's time (PrinterMechanism.h), and what one hears at x2 is the
+// x1 printer played twice as fast — a strike's grain lasts half as long.
+std::size_t grainLength(double k)
+{
+    pom2::PrinterSoundDevice dev;
+    dev.setSampleRate(kSr);
+    dev.setVolume(1.0f);
+    dev.setHostPacing(k);
+    dev.strike(9);
+    std::vector<float> out(8820, 0.0f);
+    dev.fillAudioBuffer(out.data(), static_cast<int>(out.size()));
+    std::size_t last = 0;
+    for (std::size_t i = 0; i < out.size(); ++i)
+        if (std::fabs(out[i]) > 1e-4f) last = i;
+    return last;
+}
+
+void testPrinterNoise()
+{
+    const std::size_t x1 = grainLength(1.0), x2 = grainLength(2.0), x05 = grainLength(0.5);
+    std::printf("printer grain: x1 %zu frames, x2 %zu, x0.5 %zu\n", x1, x2, x05);
+    expect(x1 > 100, "printer: a strike is heard");
+    expect(near(static_cast<double>(x2), x1 / 2.0, 0.15), "printer: at x2 a strike lasts half as long");
+    expect(near(static_cast<double>(x05), x1 * 2.0, 0.15), "printer: at 50 % it lasts twice as long");
+    pom2::PrinterSoundDevice dev;
+    dev.setHostPacing(0.0);
+    expect(dev.hostPacing() == 1.0, "printer: an unusable k is 1");
+}
+
+// The cassette's AUDIO-FILE deck (DeckMode::AudioStream) follows the pacing
+// like every source: at x2 the tape plays twice as fast, pitch included.
+void testCassetteDeckPacing()
+{
+    namespace fs = std::filesystem;
+    const fs::path wav = fs::temp_directory_path() / "pom2-pacing-deck.wav";
+    {
+        const uint32_t n = kSr * 2;                       // 2 s of 441 Hz
+        std::vector<int16_t> pcm(n);
+        for (uint32_t i = 0; i < n; ++i)
+            pcm[i] = static_cast<int16_t>(12000.0 * std::sin(2.0 * 3.14159265358979 * 441.0 * i / kSr));
+        std::ofstream f(wav, std::ios::binary);
+        auto u32 = [&](uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        auto u16 = [&](uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+        f.write("RIFF", 4); u32(36 + n * 2); f.write("WAVEfmt ", 8);
+        u32(16); u16(1); u16(1); u32(kSr); u32(kSr * 2); u16(2); u16(16);
+        f.write("data", 4); u32(n * 2);
+        f.write(reinterpret_cast<const char*>(pcm.data()), static_cast<std::streamsize>(n * 2));
+    }
+    auto play = [&](double k, double& seconds) {
+        CassetteDevice deck;
+        deck.setSampleRate(kSr);
+        deck.setHostPacing(k);
+        if (!deck.loadAudioStream(wav.string())) return std::vector<float>{};
+        deck.playTape();
+        std::vector<float> out(kSr / 2, 0.0f);            // half a second of host audio
+        deck.fillAudioBuffer(out.data(), static_cast<int>(out.size()));
+        seconds = deck.getPlaybackPositionSeconds();
+        return std::vector<float>(out.begin() + 4410, out.end());   // past the ramp-in
+    };
+    double s1 = 0.0, s2 = 0.0;
+    const auto a = play(1.0, s1), b = play(2.0, s2);
+    expect(!a.empty() && !b.empty(), "deck: the stream loads");
+    if (!a.empty() && !b.empty()) {
+        std::printf("deck: x1 %.0f Hz after %.3f s of tape, x2 %.0f Hz after %.3f s\n",
+                    zcHz(a), s1, zcHz(b), s2);
+        expect(near(zcHz(a), 441.0), "deck: x1 plays the tape's pitch");
+        expect(near(zcHz(b), 882.0), "deck: x2 plays it an octave up");
+        expect(s2 > 1.8 * s1, "deck: x2 runs through twice the tape");
+    }
+    std::error_code ec;
+    fs::remove(wav, ec);
+}
+
+// The program tape under an ACCELERATOR keeps the recorder's speed: the deck
+// counts the crystal's (beam) cycles, not the CPU's (Memory::
+// cassetteAdvanceCycles). A SAVE run at 4x records the pulse the machine's
+// time says, not one four times too long.
+void testCassetteUnderAccelerator()
+{
+    Memory mem;
+    CassetteDevice deck;
+    mem.setCassetteDevice(&deck);
+    deck.armRecording();
+    (void)deck.toggleOutput();
+    mem.setVideoClockRatio(0.25);                         // a 4x accelerator
+    for (int i = 0; i < 1000; ++i) mem.advanceCycles(4);  // 4000 CPU cycles
+    (void)deck.toggleOutput();
+    const auto rec = deck.copyRecording();
+    const uint32_t got = rec.durations.empty() ? 0 : rec.durations.back();
+    std::printf("tape under 4x: 4000 CPU cycles recorded as %u\n", got);
+    expect(got >= 990 && got <= 1010, "tape: under 4x the deck counts the crystal's 1000 cycles");
+    mem.setVideoClockRatio(1.0);
+    for (int i = 0; i < 1000; ++i) mem.advanceCycles(4);
+    (void)deck.toggleOutput();
+    const auto rec2 = deck.copyRecording();
+    expect(!rec2.durations.empty() && rec2.durations.back() == 4000, "tape: at 1x the CPU's cycles, as before");
+}
+
 } // namespace
 
 int main()
@@ -534,6 +693,10 @@ int main()
     testPorteParole();
     testEchoPlusTms();
     testSscIdleInterruptKeepsTheGuestBaud();
+    testPrinterMechanismIsAssociative();
+    testPrinterNoise();
+    testCassetteDeckPacing();
+    testCassetteUnderAccelerator();
     std::printf("host_pacing_law: %d failure(s)\n", failures);
     return failures ? 1 : 0;
 }

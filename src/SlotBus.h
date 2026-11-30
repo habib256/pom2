@@ -156,6 +156,18 @@ public:
     {
         return accessCycle_ ? accessCycle_() : cycleSource_ ? cycleSource_() : 0;
     }
+    /// The host printer's mechanism, in the machine's time
+    /// (MachineTimeDevice.h): a printer card calls `syncPrinter` from inside
+    /// the access that strobed a byte, so the byte reaches the mechanism at
+    /// that emulated instant whatever the host's pacing (the BUSY line it
+    /// may raise is something the guest reads). Installed by
+    /// EmulationController::setMachineTimeDevice; empty = nothing happens.
+    /// `newBytes`: how many bytes this access just put in the card's spool
+    /// (the first drain of a new source adopts what came before, never
+    /// these); -1 for a status READ, which only matters with the handshake.
+    using PrinterSyncFn = std::function<void(int newBytes)>;
+    void setPrinterSync(PrinterSyncFn fn) { printerSync_ = std::move(fn); }
+    void syncPrinter(int newBytes) const { if (printerSync_) printerSync_(newBytes); }
     using VblEdgeFn = std::function<uint64_t(uint64_t cpuNow)>;
     void setVblEdgeSource(VblEdgeFn fn) { vblEdge_ = std::move(fn); }
     uint64_t nextVblCpuCycle(uint64_t cpuNow) const { return vblEdge_ ? vblEdge_(cpuNow) : 0; }
@@ -419,6 +431,7 @@ private:
     };
     std::array<AccessLog, kSlotCount> accessLogs_{};
     CycleSourceFn cycleSource_;
+    PrinterSyncFn printerSync_;
     VblEdgeFn vblEdge_;
     CycleSourceFn   accessCycle_;
     const uint64_t* cycleCounterRef_ = nullptr;

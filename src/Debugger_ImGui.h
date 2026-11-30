@@ -42,6 +42,7 @@
 
 #include "Debugger.h"
 #include "DebugAddressMenu.h"
+#include "DisasmListing.h"
 #include "Memory.h"
 #include "DebuggerSymbols.h"
 #include "DebuggerSourceMap.h"
@@ -131,6 +132,15 @@ public:
     /// The "Save state here" button (stopped): MainWindow takes the request
     /// and saves a new state file (QuickSlots.h).
     bool takeSaveStateRequest() { const bool r = saveStateRequested_; saveStateRequested_ = false; return r; }
+    /// "Show $xxxx in the Memory Viewer" picked in a menu here: MainWindow
+    /// takes it and hands it to the viewers (DebugCoordinator).
+    bool takeMemoryViewerRequest(uint16_t& addr)
+    {
+        if (!memViewerRequest_) return false;
+        memViewerRequest_ = false;
+        addr = memViewerAddr_;
+        return true;
+    }
 
 private:
     /// A value snapshot of everything the panel draws, taken under the lock
@@ -183,9 +193,9 @@ private:
         uint8_t slotKind[8] = {};
         bool iicClass = false;
     };
-    /// "; PAGE2 on (page 2)" for the instruction at `addr`: the operand's
-    /// label from the loaded symbols, else the machine's own I/O name.
-    std::string operandNote(const Snapshot& snap, uint16_t addr, int len) const;
+    /// The listing's view of the snapshot (DisasmListing.h), and the
+    /// switch that names the machine's own addresses in its operand notes.
+    ListingFrame listingFrame(const Snapshot& snap) const;
     bool ioNames_ = true;
 
     void drawControls(EmulationController& ctrl, const Snapshot& snap);
@@ -270,11 +280,13 @@ private:
     uint64_t osEmitted_ = ~uint64_t(0);
     void drawOsCalls(EmulationController& ctrl, Snapshot& snap);
 
-    /// Disassembly origin. Follows the PC unless the user has scrolled away.
-    uint16_t  viewAddr_    = 0;
+    /// The listing (DisasmListing.h, shared with the Memory Viewer's code
+    /// view): its origin, which follows the PC unless the user has scrolled
+    /// away (`lookingAround` — following suspended by a scroll / Go to), and
+    /// its cursor, the address last clicked — the target of Run To Cursor.
+    ListingCursor listing_;
     bool      followPc_    = true;     ///< the checkbox; only the user writes it
-    bool      lookingAround_ = false;  ///< following suspended by a scroll / Go to
-    bool      following() const { return followPc_ && !lookingAround_; }
+    bool      following() const { return followPc_ && !listing_.lookingAround; }
     /// The machine was running at the previous frame: a stop then brings the
     /// view back to the PC even after the user scrolled away.
     bool      wasRunning_  = false;
@@ -283,16 +295,11 @@ private:
     void drawNavigation(const Snapshot& snap);
     /// AppleWin's debugger keys, while this window has the focus.
     void handleKeys(EmulationController& ctrl, const Snapshot& snap);
-    /// Addresses of the lines the listing drew last frame (cursor keys keep
-    /// the cursor among them).
-    std::vector<uint16_t> listed_;
     /// Scroll the listing by `instructions` (negative = up) and stop
     /// following the PC.
     void scrollView(const Snapshot& snap, int instructions);
 
     bool      gotoFailed_  = false;
-    /// Fractional wheel travel (trackpads send fractions of a notch).
-    float     wheelAccum_  = 0.0f;
 
     /// The resettable cycle counter: cycles counted from `cycleMark_`.
     uint64_t  cycleMark_ = 0;
@@ -326,6 +333,8 @@ private:
     /// whether the command line named them.
     std::string loadedSymbolsPath_, loadedSourceMapPath_;
     bool pinnedSymbols_ = false, pinnedSourceMap_ = false, saveStateRequested_ = false;
+    bool memViewerRequest_ = false;
+    uint16_t memViewerAddr_ = 0;
     /// UI-017: the instruction trace this panel attached (null = none) and
     /// what the last trace / callgrind export said.
     std::unique_ptr<InstructionTrace> trace_;
@@ -334,11 +343,6 @@ private:
     char assemblyAddress_[8] = {"0300"};
     char assemblySource_[128] = {"LDA #$00"};
     std::string assemblyStatus_;
-    /// The address the user last clicked in the disassembly — the target for
-    /// Run To Cursor.
-    uint16_t  cursorAddr_  = 0;
-    DebugBank cursorBank_{};
-    bool      cursorValid_ = false;
 };
 
 } // namespace pom2

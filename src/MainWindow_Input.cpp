@@ -119,6 +119,17 @@ static_assert(pom2::KeyboardJoystick::control(GLFW_KEY_RIGHT, 0) == pom2::Keyboa
 static_assert(pom2::KeyboardJoystick::control(GLFW_KEY_UP, 0) == pom2::KeyboardJoystick::Up);
 static_assert(pom2::KeyboardJoystick::control(GLFW_KEY_DOWN, 0) == pom2::KeyboardJoystick::Down);
 
+namespace {
+// Set by onKey on a host key repeat, consumed by the onChar GLFW sends right
+// after it (one MainWindow per process; UI thread only).
+bool& dropRepeatChar()
+{
+    static bool drop = false;
+    return drop;
+}
+
+}  // namespace
+
 void MainWindow::injectAscii(uint8_t apple2Code)
 {
     // Not under lockState(), on purpose: queueKey takes `Memory::kbMutex`,
@@ -132,6 +143,8 @@ void MainWindow::injectAscii(uint8_t apple2Code)
 
 void MainWindow::onChar(unsigned int codepoint)
 {
+    // The character of a host key repeat: the machine repeats the key itself.
+    if (dropRepeatChar()) { dropRepeatChar() = false; return; }
     // While the kiosk menu is up, its keyboard fallbacks (K toggles the key
     // band, etc.) are read via ImGui::IsKeyPressed — the same keystroke must
     // not also land in the $C000 latch.
@@ -385,6 +398,13 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
     // optional in an adventure game. The fallback moved to F2, which no
     // Apple II program can type. See MainWindow_Kiosk.cpp.)
 
+    // A held key repeats in the MACHINE, on the beam's clock (Keyboard.h
+    // § Auto-repeat — the //e's and //c's encoders; a ][ / ][+ does not
+    // repeat). The host's repeat runs on the host's clock, which the speed
+    // menu does not scale: dropped for every key routed to the machine, and
+    // so is the character the host composes with it (onChar).
+    if (action == GLFW_REPEAT && characterKey) { dropRepeatChar() = true; return; }
+    dropRepeatChar() = false;
     if (action != GLFW_PRESS && action != GLFW_REPEAT) return;
     // Windows AltGr disqualifies Ctrl here (AltGr+E on QWERTZ typed $05
     // instead of "€"); an Open-/Solid-Apple Alt does not. Every Ctrl+Alt
@@ -1203,27 +1223,33 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
     // reference across the two, as this function used to, is what made the
     // split invisible.
     Memory& mem = controller->memory();
+    // A held direction is a held KEY (tokens past GLFW's last key code):
+    // the machine's own encoder repeats it, on the beam's clock (Keyboard.h
+    // § Auto-repeat) — the //e and //c do, a ][ / ][+ does not. It repeated
+    // on the host's clock until 2026-11-30, which the speed menu does not
+    // scale (the host-pacing law).
+    constexpr uint16_t kPadArrowToken = 500;
     if (suppressGame || snesMaxInstalled || joyportActive || !play.valid) {
-        // Drop the auto-repeat history so a direction still held from menu
-        // navigation re-arms cleanly (press-then-delay) once released.
-        for (bool& h : padArrowHeld_) h = false;
+        // Release, so a direction still held from menu navigation presses
+        // afresh once the menu closes.
+        for (int i = 0; i < 4; ++i)
+            if (padArrowHeld_[i]) { mem.setKeyHeld(static_cast<uint16_t>(kPadArrowToken + i), false); padArrowHeld_[i] = false; }
     } else {
         if (play.spaceEdge) mem.queueKey(0x20);   // Square   → SPACE
         if (play.enterEdge) mem.queueKey(0x0D);   // Triangle → RETURN
-        // D-pad → Apple II arrow codes (←$08 →$15 ↑$0B ↓$0A) with auto-repeat
-        // so a held direction keeps moving, like the //e keyboard.
+        // D-pad → Apple II arrow codes (←$08 →$15 ↑$0B ↓$0A).
         const bool    held[4] = { play.dpadUp, play.dpadDown, play.dpadLeft, play.dpadRight };
         const uint8_t code[4] = { 0x0B, 0x0A, 0x08, 0x15 };
-        const double  t = ImGui::GetTime();
         for (int i = 0; i < 4; ++i) {
-            if (!held[i]) { padArrowHeld_[i] = false; continue; }
-            if (!padArrowHeld_[i]) {                       // press: fire once
+            const auto token = static_cast<uint16_t>(kPadArrowToken + i);
+            if (!held[i]) {
+                if (padArrowHeld_[i]) { mem.setKeyHeld(token, false); padArrowHeld_[i] = false; }
+                continue;
+            }
+            if (!padArrowHeld_[i]) {                       // press: the key goes down
+                mem.setKeyHeld(token, true);
                 mem.queueKey(code[i]);
-                padArrowHeld_[i]  = true;
-                padArrowNextT_[i] = t + 0.35;              // delay before repeat
-            } else if (t >= padArrowNextT_[i]) {           // held: repeat
-                mem.queueKey(code[i]);
-                padArrowNextT_[i] = t + 0.06;              // ~16/s
+                padArrowHeld_[i] = true;
             }
         }
     }

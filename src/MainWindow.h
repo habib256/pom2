@@ -709,7 +709,6 @@ private:
         Reset,        ///< Screen + Disk Library + an inspector tab group.
         Emulation,    ///< Screen wide, storage panels right. No debug tools.
         Debug,        ///< "Basic Dev": screen left, Debugger right, Watch under it.
-        FrenchTouch,  ///< Four panes: screen, Debugger, page monitor, heatmap.
     };
     ImGuiID    dockspaceId_        = 0;
     DockLayout pendingDockLayout_  = DockLayout::Reset;

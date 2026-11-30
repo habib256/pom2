@@ -70,6 +70,25 @@ constexpr size_t coreSize = 170;
 constexpr size_t snapshotSize = 4 + coreSize + pom2::Via6522::kSnapshotBytes + 2 +
     2 * pom2::Ay3_8910::kSnapshotBytes + 2 * 84 + 24 + 2 + 1 + 4;
 }
+void EchoPlusTMS5220Card::appendSessionState(std::vector<uint8_t>& out) const {
+    std::lock_guard<std::mutex> lock(mtx_);
+    // A SESSION holds the machine: the TMS5220, the 6522, the AY registers,
+    // the phases counted in machine cycles. The PSG synthesisers' generator
+    // state, the host-sample phase and the DC blockers' history are HOST side
+    // — advanced once per host sample, so a function of the speed menu's
+    // pacing (pacing_invisible, 2026-11-30: the same machine at x2 saved
+    // another record from byte 269, the first synthesiser's tickPhase). Here
+    // they are written NEUTRAL — a fresh synthesiser, phase 0, a clean filter
+    // — in the same layout, which every reader already takes: the session
+    // depends on the machine alone, and a loaded session starts its PSG
+    // waveform afresh (inaudible: the AY's tone phase). The rewind ring keeps
+    // the full form (appendSnapshotState): one process, one host, continuity.
+    const Synth neutral[2] = {};
+    pack(out, speech_, via_, ay_, neutral, viaPhase_, speechPhase_, 0.0, lastSpeech_, lastWrite_, rate_);
+    out.insert(out.end(), {'D', 'C'});
+    for (int i = 0; i < 2 * 4; ++i) pom2::byteio::putU32(out, 0);
+    pom2::byteio::putU32(out, rate_);
+}
 void EchoPlusTMS5220Card::appendSnapshotState(std::vector<uint8_t>& out) const {
     std::lock_guard<std::mutex> lock(mtx_);
     pack(out, speech_, via_, ay_, synth_, viaPhase_, speechPhase_, samplePhase_, lastSpeech_, lastWrite_, rate_);

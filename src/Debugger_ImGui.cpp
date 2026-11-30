@@ -202,26 +202,26 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
     // event the user was waiting for.
     // "Follow PC" is the user's switch and nothing else writes it: the wheel,
     // Go to and the other ways of looking elsewhere only SUSPEND it
-    // (lookingAround_), until the next step, stop, run or Tab. They used to
+    // (listing_.lookingAround), until the next step, stop, run or Tab. They used to
     // untick the box — one brush of a trackpad and it was off ("Follow PC
     // does not hold", 2026-11-25).
     if (wasRunning_ != snap.running) {
-        lookingAround_ = false;
-        if (!snap.running) viewAddr_ = snap.pc;
+        listing_.lookingAround = false;
+        if (!snap.running) listing_.viewAddr = snap.pc;
     }
     wasRunning_ = snap.running;
-    if (following()) viewAddr_ = snap.pc;
+    if (following()) listing_.viewAddr = snap.pc;
     // "Show $xxxx in the listing", asked while this panel was closed or a
     // hidden tab: applied HERE, after the lines above — which, on the frame
     // the panel comes back, would send the listing to the PC again.
     if (showPending_) {
         showPending_ = false;
-        viewAddr_ = cursorAddr_ = showAddr_;
+        listing_.viewAddr = listing_.cursorAddr = showAddr_;
         // The bank asked for (a bank-qualified breakpoint's row), else the
         // one mapped there now: the Source pane and Run To Cursor need one.
-        cursorBank_ = showBank_.kind == DebugBank::Any ? snap.banks[showAddr_] : showBank_;
-        cursorValid_ = true;
-        lookingAround_ = true;
+        listing_.cursorBank = showBank_.kind == DebugBank::Any ? snap.banks[showAddr_] : showBank_;
+        listing_.cursorValid = true;
+        listing_.lookingAround = true;
     }
 
     // F7 steps while the window is open. Handled HERE rather than in
@@ -249,7 +249,7 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
         // fields, and it would have rewound the machine.)
         const ImGuiIO& keys = ImGui::GetIO();
         if (ImGui::IsKeyPressed(ImGuiKey_F7, /*repeat=*/keys.KeyShift)) {
-            lookingAround_ = false;
+            listing_.lookingAround = false;
             // KeySuper too, on a Mac only: ImGui swaps Ctrl and Cmd there
             // (ConfigMacOSXBehaviors), so the physical Ctrl arrives as Super
             // — and fell through to a plain step, moving the machine FORWARD
@@ -308,9 +308,9 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
     // bottom, and a rounding over it would bring a scrollbar.)
     const float mainHeight = std::max(listingMin, avail - below - style.ItemSpacing.y - 2.0f);
     // NoScrollWithMouse + NoScrollbar: the listing is not a scrolled region
-    // (it is laid out from viewAddr_ each frame), so the wheel must neither
+    // (it is laid out from listing_.viewAddr each frame), so the wheel must neither
     // scroll it nor fall through to the Debugger window. drawDisassembly
-    // reads the wheel itself and moves viewAddr_ by instructions.
+    // reads the wheel itself and moves listing_.viewAddr by instructions.
     ImGui::BeginChild("##disasm", ImVec2(0, mainHeight), true,
                       ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoScrollbar);
     {
@@ -760,17 +760,17 @@ void Debugger_ImGui::drawControls(EmulationController& ctrl, const Snapshot& sna
     }
     sameLineOrWrap(iconW);
     if (ImGui::Button(ICON_FA_FORWARD_STEP "##step", ImVec2(iconW, 0))) {
-        lookingAround_ = false; ctrl.debugStepInstruction();
+        listing_.lookingAround = false; ctrl.debugStepInstruction();
     }
     tip("Step: execute one instruction (Space, F7)");
     sameLineOrWrap(iconW);
     if (ImGui::Button(ICON_FA_ARROW_ROTATE_RIGHT "##stepover", ImVec2(iconW, 0))) {
-        lookingAround_ = false; ctrl.debugStepOver();
+        listing_.lookingAround = false; ctrl.debugStepOver();
     }
     tip("Step Over: run a JSR to completion; otherwise a plain step (Ctrl+Space)");
     sameLineOrWrap(iconW);
     if (ImGui::Button(ICON_FA_RIGHT_FROM_BRACKET "##stepout", ImVec2(iconW, 0))) {
-        lookingAround_ = false; ctrl.debugStepOut();
+        listing_.lookingAround = false; ctrl.debugStepOut();
     }
     tip("Step Out: run until the current routine returns (Shift+Space)");
     // Backwards, through the rewind ring. Greyed when there is no way back:
@@ -821,12 +821,12 @@ void Debugger_ImGui::drawControls(EmulationController& ctrl, const Snapshot& sna
                           "Step Back and Run Back need it: tick it, then run. It keeps\n"
                           "about 30 s, a few megabytes on a stock machine.");
     sameLineOrWrap(buttonWidth("Run To Cursor"));
-    ImGui::BeginDisabled(!cursorValid_);
+    ImGui::BeginDisabled(!listing_.cursorValid);
     if (ImGui::Button("Run To Cursor"))
-        ctrl.debugRunToCursor(cursorAddr_, cursorBank_);
+        ctrl.debugRunToCursor(listing_.cursorAddr, listing_.cursorBank);
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("%s", cursorValid_ ? "Run until the PC reaches the selected line (Ctrl+Down)"
+        ImGui::SetTooltip("%s", listing_.cursorValid ? "Run until the PC reaches the selected line (Ctrl+Down)"
                                              : "Click a line in the disassembly first (then Ctrl+Down)");
     // Stopped where a part has just loaded is exactly when the state is worth
     // keeping: a new session file, with these breakpoints (QuickSlots.h).
@@ -843,9 +843,9 @@ void Debugger_ImGui::drawControls(EmulationController& ctrl, const Snapshot& sna
     // the note says so where the row has room for it AND for the rest of
     // the row — appearing on a wheel turn, it must not wrap the row and
     // move the listing under the pointer.
-    const bool suspended = followPc_ && lookingAround_;
+    const bool suspended = followPc_ && listing_.lookingAround;
     if (suspended) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
-    if (ImGui::Checkbox("Follow PC", &followPc_)) lookingAround_ = false;
+    if (ImGui::Checkbox("Follow PC", &followPc_)) listing_.lookingAround = false;
     if (suspended) ImGui::PopItemFlag();
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", suspended
@@ -876,7 +876,7 @@ void Debugger_ImGui::goBack(EmulationController& ctrl, const Snapshot& snap, boo
         backStatusCycles_ = snap.cycles;
         return;
     }
-    lookingAround_ = false;
+    listing_.lookingAround = false;
     const bool went = toBreakpoint ? ctrl.debugRunBack() : ctrl.debugStepBack();
     // False covers several things — the history ended in the meantime, or a
     // replay was given up — so the line says what is true of all of them.
@@ -1132,8 +1132,8 @@ void Debugger_ImGui::scrollView(const Snapshot& snap, int instructions)
     // Running and following: the listing is pinned to a moving PC, and a
     // stray wheel event must not freeze it. Untick the box to look around.
     if (snap.running && following()) return;
-    lookingAround_ = true;
-    viewAddr_ = disasmStep(snap.memory.data(), viewAddr_, instructions, snap.isa);
+    listing_.lookingAround = true;
+    listing_.viewAddr = disasmStep(snap.memory.data(), listing_.viewAddr, instructions, snap.isa);
 }
 
 // The end of the command row (drawControls): the field and its button keep
@@ -1154,12 +1154,12 @@ void Debugger_ImGui::drawNavigation(const Snapshot& snap)
         DebugAddress location;
         gotoFailed_ = !symbols_.resolveLocation(gotoEntry_, location);
         if (!gotoFailed_) {
-            viewAddr_    = location.addr;
-            lookingAround_ = true;
-            cursorAddr_  = location.addr;
-            cursorBank_  = location.bank.kind == DebugBank::Any ? snap.banks[location.addr]
+            listing_.viewAddr    = location.addr;
+            listing_.lookingAround = true;
+            listing_.cursorAddr  = location.addr;
+            listing_.cursorBank  = location.bank.kind == DebugBank::Any ? snap.banks[location.addr]
                                                                 : location.bank;
-            cursorValid_ = true;
+            listing_.cursorValid = true;
         }
     }
     // (Beam view lives in the Screen Inspector only: it is a way of showing
@@ -1207,62 +1207,53 @@ void Debugger_ImGui::handleKeys(EmulationController& ctrl, const Snapshot& snap)
     if (io.WantTextInput || snap.memory.size() < 0x10000) return;
     const uint8_t* mem = snap.memory.data();
     const auto moveCursor = [&](uint16_t to) {
-        cursorAddr_ = to; cursorBank_ = snap.banks[to]; cursorValid_ = true;
+        listing_.cursorAddr = to; listing_.cursorBank = snap.banks[to]; listing_.cursorValid = true;
     };
-    const auto show = [&](uint16_t to) { viewAddr_ = to; lookingAround_ = true; moveCursor(to); };
-    const uint16_t cursor = cursorValid_ ? cursorAddr_ : snap.pc;
+    const auto show = [&](uint16_t to) { listing_.viewAddr = to; listing_.lookingAround = true; moveCursor(to); };
+    const uint16_t cursor = listing_.cursorValid ? listing_.cursorAddr : snap.pc;
     // On macOS ImGui swaps Ctrl and Cmd: the physical Ctrl arrives as Super.
     // Only there — elsewhere Super is the Windows key, and Win+Down must not
     // run to the cursor.
     const bool ctrlKey = io.KeyCtrl || (io.ConfigMacOSXBehaviors && io.KeySuper);
 
     if (ImGui::IsKeyPressed(ImGuiKey_Space, /*repeat=*/true)) {
-        lookingAround_ = false;
+        listing_.lookingAround = false;
         if (io.KeyShift)     ctrl.debugStepOut();
         else if (ctrlKey)    ctrl.debugStepOver();
         else                 ctrl.debugStepInstruction();
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) { lookingAround_ = false; moveCursor(snap.pc); }
+    if (ImGui::IsKeyPressed(ImGuiKey_Tab, false)) { listing_.lookingAround = false; moveCursor(snap.pc); }
 
     const bool up = ImGui::IsKeyPressed(ImGuiKey_UpArrow), down = ImGui::IsKeyPressed(ImGuiKey_DownArrow);
     if (down && ctrlKey) {
-        if (cursorValid_) ctrl.debugRunToCursor(cursorAddr_, cursorBank_);
+        if (listing_.cursorValid) ctrl.debugRunToCursor(listing_.cursorAddr, listing_.cursorBank);
     } else if (up || down) {
         const int dir = down ? 1 : -1;
         if (io.KeyShift) {            // one BYTE: resynchronise a listing by hand
-            viewAddr_ = static_cast<uint16_t>(viewAddr_ + dir);
-            lookingAround_ = true;
+            listing_.viewAddr = static_cast<uint16_t>(listing_.viewAddr + dir);
+            listing_.lookingAround = true;
         } else {
             const uint16_t to = disasmStep(mem, cursor, dir, snap.isa);
             moveCursor(to);
             // Keep the cursor on screen: scroll when it leaves the lines drawn.
-            if (std::find(listed_.begin(), listed_.end(), to) == listed_.end())
+            if (std::find(listing_.listed.begin(), listing_.listed.end(), to) == listing_.listed.end())
                 scrollView(snap, dir);
         }
     }
     if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, false)) {
         if (ctrlKey) {
-            if (cursorValid_ && !snap.running) {
+            if (listing_.cursorValid && !snap.running) {
                 auto st = ctrl.lockState();
-                st.cpu().setProgramCounter(cursorAddr_);
+                st.cpu().setProgramCounter(listing_.cursorAddr);
                 ctrl.noteChangedByHand();
             }
         } else if (io.KeyShift || io.KeyAlt) {
-            lookingAround_ = false; moveCursor(snap.pc);
+            listing_.lookingAround = false; moveCursor(snap.pc);
         } else {
-            // The operand's target: an absolute address, or a branch's.
-            int len = 1;
-            (void)disassemble6502(mem, cursor, len, snap.isa);
-            const uint8_t op = mem[cursor];
-            const uint8_t b1 = mem[(cursor + 1) & 0xFFFF], b2 = mem[(cursor + 2) & 0xFFFF];
-            const bool branch = (op & 0x1F) == 0x10 ||
-                                (op == 0x80 && snap.isa != Cpu6502Set::Nmos6502);
-            if (len == 3 && (op & 0x0F) == 0x0F && snap.isa == Cpu6502Set::Superset65C02)
-                show(static_cast<uint16_t>(cursor + 3 + static_cast<int8_t>(b2)));   // BBR / BBS
-            else if (len == 3)
-                show(static_cast<uint16_t>(b1 | (b2 << 8)));
-            else if (len == 2 && branch)
-                show(static_cast<uint16_t>(cursor + 2 + static_cast<int8_t>(b1)));
+            // The operand's target: an absolute address, or a branch's
+            // (DisasmNavigation.h — the Memory Viewer's code view uses it too).
+            uint16_t to = 0;
+            if (disasmFollowTarget(mem, cursor, snap.isa, to)) show(to);
         }
     }
     if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false) && io.KeyShift) {
@@ -1281,130 +1272,37 @@ void Debugger_ImGui::drawDisassembly(EmulationController& ctrl, const Snapshot& 
         ImGui::TextDisabled("memory not attached");
         return;
     }
-
-    const int rows = std::max(8, static_cast<int>(
-        ImGui::GetContentRegionAvail().y / ImGui::GetTextLineHeightWithSpacing()) - 1);
-
-    // The wheel moves the listing by instructions (three a notch, as a text
-    // editor scrolls three lines); Page Up / Page Down by a screenful. Ctrl +
-    // wheel is left alone: it is POM2's interface zoom.
-    const ImGuiIO& io = ImGui::GetIO();
-    if (ImGui::IsWindowHovered() && io.MouseWheel != 0.0f && !io.KeyCtrl) {
-        wheelAccum_ -= io.MouseWheel * 3.0f;
-        const int whole = static_cast<int>(wheelAccum_);   // toward zero
-        if (whole != 0) {
-            wheelAccum_ -= static_cast<float>(whole);
-            scrollView(snap, whole);
-        }
-    }
-    if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !io.WantTextInput) {
-        if (ImGui::IsKeyPressed(ImGuiKey_PageDown)) scrollView(snap, rows - 4);
-        if (ImGui::IsKeyPressed(ImGuiKey_PageUp))   scrollView(snap, -(rows - 4));
-    }
-
-    // Start three instructions above the anchor so the user sees where the
-    // machine came from, not just where it is. Walking back through variable-
-    // length code is a vote (DisasmNavigation.h): exact on real code, a guess
-    // on data.
-    uint16_t addr = disasmStep(snap.memory.data(), viewAddr_, -3, snap.isa);
-    listed_.clear();
-
-    for (int i = 0; i < rows; ++i) {
-        int len = 1;
-        const std::string mnem =
-            disassemble6502(snap.memory.data(), addr, len, snap.isa);
-        listed_.push_back(addr);
-        const bool isPc = (addr == snap.pc);
-        const DebugAddress location{addr,snap.banks[addr]};
-        const bool wildcard = std::binary_search(snap.breakpoints.begin(),snap.breakpoints.end(),DebugAddress{addr,{}});
-        const bool isBp = wildcard || std::binary_search(snap.breakpoints.begin(),snap.breakpoints.end(),location);
-
-        // The gutter IS the control: clicking it toggles the breakpoint, the
-        // way every debugger since Turbo Pascal has worked. A separate "add
-        // breakpoint" dialog for the common case would be a worse tool.
-        ImGui::PushID(static_cast<int>(addr));
-        const char* mark = isBp ? "*" : " ";
-        if (ImGui::SmallButton(mark)) {
-            auto st = ctrl.lockState();
-            if (isBp) ctrl.debugger().removeBreakpoint(addr,wildcard ? DebugBank{} : location.bank);
-            else ctrl.debugger().addBreakpoint(addr,location.bank);
-            ctrl.syncDebugHook();          // touches the CPU — hence lockState
-        }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip(isBp ? "Remove breakpoint at $%04X"
-                                   : "Break at $%04X (right-click the line for more)", addr);
-        ImGui::PopID();
-        ImGui::SameLine();
-
-        char bytes[12] = {0};
-        for (int b = 0; b < len && b < 3; ++b)
-            std::snprintf(bytes + b * 3, sizeof(bytes) - static_cast<std::size_t>(b) * 3,
-                          "%02X ", snap.memory[(addr + b) & 0xFFFF]);
-
-        // address  bytes  mnemonic   [own label]   ; what the operand is
-        char line[192];
-        const std::string label = symbols_.label(addr,location.bank);
-        const std::string note  = operandNote(snap, addr, len);
-        std::snprintf(line, sizeof(line), "%-11s %-9s %-12s %s%s%s%s", location.text().c_str(), bytes,
-                      mnem.c_str(), label.c_str(), label.empty() || note.empty() ? "" : "  ",
-                      note.empty() ? "" : "; ", note.c_str());
-
-        if (isPc)      ImGui::PushStyleColor(ImGuiCol_Text, kPcColour);
-        else if (isBp) ImGui::PushStyleColor(ImGuiCol_Text, kBreakColour);
-        if (ImGui::Selectable(line, cursorValid_ && addr == cursorAddr_)) {
-            cursorAddr_  = addr;
-            cursorBank_ = location.bank;
-            cursorValid_ = true;
-        }
-        if (isPc || isBp) ImGui::PopStyleColor();
-        // Right click: the breakpoints and the watch this line can give.
-        // (After the colour is popped: the menu is not the line's colour.)
-        ImGui::PushID(static_cast<int>(addr) + 0x10000);
-        if (ImGui::BeginPopupContextItem("##line")) {
-            cursorAddr_ = addr; cursorBank_ = location.bank; cursorValid_ = true;
-            // Hold the listing still under the menu: following a running PC
-            // would take this line, and the menu with it, off the list.
-            lookingAround_ = true;
-            drawLineMenu(ctrl, snap, addr, len, mnem, isBp, wildcard);
-            ImGui::EndPopup();
-        }
-        ImGui::PopID();
-
-        addr = static_cast<uint16_t>(addr + len);
-    }
+    // The lines are DisasmListing's (the Memory Viewer's code view draws the
+    // same); what the Debugger decides is passed in: its scroll rule (no
+    // scroll while following a running PC), the gutter, the line menu.
+    ListingHooks hooks;
+    hooks.scroll = [&](int instructions) { scrollView(snap, instructions); };
+    hooks.toggleBreakpoint = [&](uint16_t addr, DebugBank bank, bool isBp, bool wildcard) {
+        auto st = ctrl.lockState();
+        if (isBp) ctrl.debugger().removeBreakpoint(addr, wildcard ? DebugBank{} : bank);
+        else ctrl.debugger().addBreakpoint(addr, bank);
+        ctrl.syncDebugHook();          // touches the CPU — hence lockState
+    };
+    hooks.lineMenu = [&](uint16_t addr, int len, const std::string& mnem, bool isBp, bool wildcard) {
+        drawLineMenu(ctrl, snap, addr, len, mnem, isBp, wildcard);
+    };
+    drawListing(listingFrame(snap), listing_,
+                [this](uint16_t addr, DebugBank bank) { return symbols_.label(addr, bank); },
+                ioNames_, hooks);
 }
 
-// ── What the operand is ─────────────────────────────────────────────────
-
-std::string Debugger_ImGui::operandNote(const Snapshot& snap, uint16_t addr, int len) const
+ListingFrame Debugger_ImGui::listingFrame(const Snapshot& snap) const
 {
-    if (len != 3) return {};
-    const uint8_t op = snap.memory[addr];
-    // BBR / BBS are zero page + relative: no absolute operand.
-    if ((op & 0x0F) == 0x0F && snap.isa == Cpu6502Set::Superset65C02) return {};
-    const uint16_t target = static_cast<uint16_t>(snap.memory[(addr + 1) & 0xFFFF] |
-                                                  (snap.memory[(addr + 2) & 0xFFFF] << 8));
-    // The program's own name for it first: a symbol file is its vocabulary.
-    std::string own = symbols_.label(target, snap.banks[target]);
-    if (!own.empty() || !ioNames_) return own;
-    if (const char* rom = monitorEntryName(target)) return rom;
-    if (target < 0xC000 || target > 0xC7FF) return {};
-    if (target < 0xC090) {
-        const char* name = motherboardIoName(target, snap.iicClass);
-        return name ? name : std::string{};
-    }
-    char text[64];
-    if (target < 0xC100) {                       // $C0nX: slot n-8's switches
-        const int slot = ((target >> 4) & 0x0F) - 8;
-        if (snap.slotKind[slot] != 2) return {};
-        std::snprintf(text, sizeof text, "Disk II slot %d: %s", slot, diskIISwitchName(target & 0x0F));
-        return text;
-    }
-    const int slot = (target >> 8) & 0x07;        // $Cn00-$CnFF: slot n's page
-    if (snap.slotKind[slot] != 1) return {};
-    std::snprintf(text, sizeof text, "Mockingboard slot %d: VIA %d %s", slot,
-                  (target & 0x80) ? 2 : 1, via6522RegisterName(target & 0x0F));
-    return text;
+    ListingFrame f;
+    f.memory      = snap.memory.data();
+    f.banks       = snap.banks.data();
+    f.isa         = snap.isa;
+    f.pc          = snap.pc;
+    f.running     = snap.running;
+    f.breakpoints = &snap.breakpoints;
+    f.slotKind    = snap.slotKind;
+    f.iicClass    = snap.iicClass;
+    return f;
 }
 
 bool Debugger_ImGui::loadSourceMapFile(const std::string& path)
@@ -1491,8 +1389,8 @@ void Debugger_ImGui::drawSource(EmulationController& ctrl, const Snapshot& snap)
     if (ImGui::Button("Load source map")) (void)loadSourceMapFile(sourceMapPath_);
     ImGui::TextWrapped("A .p2map, a cc65 .dbg (ld65 --dbgfile, assembled with -g) or an ACME report (acme -r). Map rows: aux0:$0800-$0802 \"src/main.s\" 42. Paths are relative to the map. Ranges use inclusive hexadecimal addresses; lines start at 1.");
     ImGui::TextWrapped("%s",sourceStatus_.c_str());
-    const DebugAddress location{following() || !cursorValid_ ? snap.pc : cursorAddr_,
-        following() || !cursorValid_ ? snap.pcBank : cursorBank_};
+    const DebugAddress location{following() || !listing_.cursorValid ? snap.pc : listing_.cursorAddr,
+        following() || !listing_.cursorValid ? snap.pcBank : listing_.cursorBank};
     const auto* entry=sourceMap_.lookup(location);
     if (!entry) { ImGui::TextDisabled("No source mapping for %s",location.text().c_str()); return; }
     ImGui::Text("%s -> %s:%u",location.text().c_str(),entry->file.c_str(),entry->line);

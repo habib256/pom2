@@ -69,6 +69,14 @@ public:
     /// IWM's drive-disable delay). Default: no acceleration, one for one.
     virtual uint64_t stockCyclesBetween(uint64_t from, uint64_t to) const
     { return to > from ? to - from : 0; }
+    /// The CPU cycle at which the multiplier will next change BY ITSELF — a
+    /// slow-down window running out — or kNoChange. The controller ends its
+    /// slice there, so the chip speeds up again on the first instruction
+    /// boundary at or after it, whatever the host's pacing made of the tick
+    /// (Memory::cyclesToAcceleratorChange). Changes an ACCESS makes are
+    /// caught at the access (Memory::accelRead / accelWrite).
+    static constexpr uint64_t kNoChange = ~uint64_t{0};
+    virtual uint64_t speedChangeAt(uint64_t now) const { (void)now; return kNoChange; }
 
     /// The machine's reset line.
     virtual void onReset(uint64_t now) = 0;

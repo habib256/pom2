@@ -67,8 +67,14 @@ public:
 
     /// One frame's drain. `cardPresent` false: no Passport is plugged (the
     /// bytes are then empty); a present -> absent edge silences the port.
-    /// `cpuHz` is the paced CPU clock the stamps are counted at.
-    void feed(std::vector<MidiOutByte>& bytes, bool cardPresent, double cpuHz);
+    /// `cpuHz` is the paced CPU clock the stamps are counted at: the live
+    /// port plays them in the host's time, so at x2 the tempo doubles with
+    /// the universe (the synth's pitch is the host's, outside the machine).
+    /// `machineHz` (the clock without the speed menu's pacing) times the
+    /// `.mid` file, which must not depend on the host's pacing: recorded at
+    /// x2 it plays at the guest's tempo. 0: `cpuHz`.
+    void feed(std::vector<MidiOutByte>& bytes, bool cardPresent, double cpuHz,
+              double machineHz = 0.0);
 
     /// The machine jumped to another moment (a session was loaded): what the
     /// synth was told belongs to a timeline that no longer exists. Drops a

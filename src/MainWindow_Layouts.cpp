@@ -136,8 +136,8 @@ void MainWindow::beforeNewFrame()
 void MainWindow::applyLayoutSnapshot(const lay::Snapshot& s)
 {
     // Whatever a preset still had queued is superseded: Mini-Apple II waits
-    // a frame for its window resize, and the two developer presets push
-    // their tabs to the front for a few frames (selectDebugTabs).
+    // a frame for its window resize, and Basic Dev pushes its tabs to the
+    // front for a few frames (selectDebugTabs).
     dockLayoutRequested_ = false;
     dockLayoutByUser_    = false;
     miniSizeAsked_       = false;

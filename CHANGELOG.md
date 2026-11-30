@@ -10,6 +10,185 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-11-30 — Grouik's three: several Memory Viewers with a real code view, sessions that come back stopped, one layout fewer
+
+From French Touch's Grouik, who now debugs his demos in POM2 on a laptop.
+
+- **Memory Viewers, up to eight at once.** Tools ▸ New Memory Viewer
+  (`memviewer.new`) opens the first one closed; each docks and tabs like any
+  panel and comes back where it was. A fixed pool of catalog rows
+  (`MemViewer` … `MemViewer8`, hidden from the menus but persisted and
+  captured by personal layouts) rather than windows made at run time: ImGui,
+  imgui.ini and `UserLayouts` key everything on the window name, and eight
+  fixed names needed no new mechanism. Viewer 1 keeps the old window's
+  identity (`Memory viewer`), so a docked place carries over. Each viewer's
+  choices persist in `memory_viewer_state` (`MemoryViewerPolicy.h`).
+- **One lock per frame for all of them.** `DebugCoordinator` copies what the
+  open viewers need under ONE `lockState()` (`captureMemoryViewerFrame`),
+  taken by the first viewer actually shown; they draw unlocked, and what
+  they ask — a byte typed in, a breakpoint, run to here — is applied after.
+  The old viewer drew under the lock.
+- **Hex view, rebuilt.** Fixed font; the bank of every row as the Debugger
+  names it; the Apple II text attributes; 8 / 16 / 32 bytes or fit; the CPU
+  view or a physical bank (main, aux / RamWorks N, LC banks, ROM, a card's
+  ROM through its own side-effect-free peek); **the wheel moves three lines a
+  notch** (it moved by whole blocks); drag selection with start / end /
+  length; double-click follows a pointer, with back / forward; follow PC / SP
+  / `($zp)`; a byte typed over in place (two digits commit and move on). The
+  I/O page is shown `--` and never read; `$C000-$CFFF` cannot be typed over —
+  the old viewer let a double-click edit write a soft switch. Changed bytes:
+  the Watch window's rule. Dropped: the rows slider, the byte region colours,
+  the bookmarks.
+- **Code view = the Debugger's listing.** Its drawing moved, unchanged, into
+  `DisasmListing.h/.cpp`; the Debugger passes its own scroll rule, gutter and
+  line menu as hooks, a viewer its own, so a viewer's listing stands still
+  while the Debugger's follows the PC. "Follow the operand" became
+  `disasmFollowTarget` (DisasmNavigation.h) for both. The Debugger's stepping
+  keys stay with the Debugger. The address menu everywhere gains *Show in
+  the Memory Viewer*.
+- **Sessions remember running or stopped.** The question: "if I stop at a PC
+  and save the session, does the load resume at that PC?" It restored the PC
+  and then RAN from it on a running POM2: the run state was in no session,
+  and every load kept the mode the machine had before. Now a person's save
+  writes the optional `RUNSTATE` core section (its own section: the
+  `DEBUGGER` record is refused whole when it grows); saved stopped, the load
+  parks the worker before the machine is replaced and leaves it stopped;
+  saved running, it runs; an older session changes nothing. A scripted load
+  applies it at the end of the sequence (`MachineHold::settle`). **`--stop`**
+  ends any command line stopped with the Debugger open, wherever written; a
+  `--run ADDR` then only sets the PC (`pointProgramAt`). HTTP: `"stopped"`
+  on `/session/load` and `/program/load`, and in their replies.
+- **The French Touch Dev layout is gone** (its namesake: "not much point in
+  having it by default — everyone will make their own"). Previous layout and
+  the personal layouts are that answer. Nothing stored a preset's id, so
+  nothing breaks: the palette's `layout.frenchtouch` is an unknown command.
+  Basic Dev now opens the Beam Inspector, the Page Monitor and the Memory
+  Viewers as tabs behind the Apple II screen, the Debugger staying in view.
+- Pinned by `memory_viewer_policy` (new), `memory_viewer_write_lock`
+  (rewritten for the copy-then-draw contract, with the wheel),
+  `disasm_navigation`, `user_layouts`, `cli_runner`, `cli_kiosk`,
+  `session_machine`, `ai_control_server_smoke`.
+
+## 2026-11-30 — Nothing the program sees depends on the host's pacing: the printer, the keyboard, VSDrive, the cassette
+
+The owner's rule, completed: seen from inside the machine, nothing
+distinguishes a x2 universe from a normal one. The speed menu, `--speed`,
+slow motion, MAX and pause scale (or stop) the time of the whole machine and
+its peripherals; only an accelerator speeds the 6502 alone. Sound was brought
+under it in the entry below; this closes what a PROGRAM could see.
+
+- **`pacing_invisible`, the invariant as a test** (new). Every catalog card
+  on a //e and a ][+, a //c PAL's built-ins and the fresh-install maps, built
+  by session_catalog's builder (moved, unchanged, into
+  `tests/SessionCatalogSupport.h`), run the same program to the same emulated
+  cycle at x1, x0.5, x2, x4, 10 % and MAX: the session captures must be byte
+  for byte the same, and so must what the guest sent out (printer spools, the
+  SSC's bytes, MIDI with its cycle stamps). Then the media-less catalog under
+  a Zip Chip and a TransWarp (and the FASTChip //e) inside a x2 universe, the
+  clocks asserted (the 6502 at accelerator x pacing, the cards' machine clock
+  at the accelerator's alone); the printer's handshake; the keyboard's
+  repeat; a recording made at x1 replayed at x2; and PAUSE, under which
+  nothing moves. The host's pacing reaches the machine through one number,
+  the tick budget; `EmulationController::runToCycle` (new) lands each twin on
+  the same instruction boundary, so the test drives no wall clock at all.
+- **The ImageWriter runs on the machine's time.** This **reverses** the
+  2026-07-26 entry ("paper keeps moving while the guest is paused, turbo'd or
+  rewound"). Until now the UI's frame loop fed and ticked it by ImGui's
+  DeltaTime, and with the real handshake on (`imagewriter_backpressure`) the
+  Grappler+'s ACK, the PIC's and the 1981 Grappler's BUSY dropped when the
+  host's clock said so: at x2 the buffer drained twice as fast in the guest's
+  time, a paused machine's printer went on draining, and with no GUI there
+  was no mechanism at all. `PrinterMechanism` (new, a `MachineTimeDevice`) is
+  driven by the CPU thread from every slice in BEAM cycles (the crystal, which
+  neither the speed menu nor an accelerator moves); a back-pressured card's
+  strobe hands the byte over at that instant (`SlotBus::syncPrinter`); while
+  BUSY is held the slice ends on the cycle where the head can take its next
+  unit, so BUSY falls — and the Grappler+'s /ACK interrupt fires — at the
+  same emulated cycle at any pacing. `ImageWriter::advance` replaces the
+  host-seconds `tick` (kept as a wrapper for tests): integer credit, no 1 s
+  cap, no per-call budget, no stall watchdog — associative, so where a tick
+  was cut never shows; catch-up and Instant keep their x1 rates as PRICES in
+  machine time (16 KiB and 4 sheets per 60th of a second). The UI holds the
+  printer's lock to draw and archive; the trace is buffered and written by
+  the UI's pump. The noise follows the law (`PrinterSoundDevice` renders at
+  the host rate over k). It prints k times faster at xk, slower in slow
+  motion, not at all while paused, the same under an accelerator.
+- **The keyboard's auto-repeat is the encoder's, in the machine's time.**
+  It was the host's `GLFW_REPEAT`: at x2 a program saw half the rate. Now
+  `Keyboard` repeats the held key itself, on the beam's clock: the //e on the
+  third 16-frame edge after the press (32-48 frames, 534-801 ms at 60 Hz),
+  then every 4 frames (15 Hz) — [B] Sather, *Understanding the Apple IIe*
+  pp. 3-17, 3-19, 7-15; the //c and //c Plus on the fourth (0.8-1.07 s, [B]
+  IIc Technical Reference Fig. 11-17 / 11-26); a ][ / ][+ never (the REPT
+  key, [B] Apple II Reference Manual 1979 p. 6-7). Host repeats of keys
+  routed to the machine are dropped, the composed character too; the
+  gamepad's D-pad is a held key now, not a 350/60 ms host timer.
+- **VSDrive is a peripheral of the machine.** Its thread drained the SSC on
+  the host's clock and dropped the answer whenever it was ready. Now the card
+  hands each byte to the server as it leaves the 6551 at the line's rate in
+  machine cycles (`SerialMachinePeer`) and sends the answer back at that
+  rate; the images are served from memory and a write is committed to the
+  file — flushed, synced, in order — by the transport's writer thread, off
+  the machine's lock (retried and logged on failure, as the block devices'
+  autosave). A telnet or serial peer is the real world and keeps its time.
+- **The cassette.** The program tape counted CPU cycles: under a 4 MHz Zip
+  it played four times too fast and a SAVE recorded pulses four times too
+  long. It counts beam cycles now (`Memory::cassetteAdvanceCycles`), its
+  monitor at the clock without the accelerator. The audio-file deck — open
+  for the owner until today — follows the law: at xk it plays k times faster,
+  pitch included, and it stops on pause.
+- **Found by the walk, fixed at the root.**
+  - **The accelerator's change of speed** took effect at the next CPU slice,
+    and where a slice started was the host's pacing: the beam and bus clocks
+    mapped the same CPU cycles differently at x1 and x2. Every change now
+    ends the slice at the instruction that makes it (`Memory::
+    requestSliceEnd` from the Zip / FASTChip access, the TransWarp's slot
+    window and `$C074`; a slice cut where a slow-down window runs out:
+    `speedChangeAt`), so the new speed starts on the next instruction
+    boundary at any pacing — sooner than the up-to-4096-cycle lag of the
+    per-chunk sampling before it. A Z80 card holding the bus (SoftCard, ALS)
+    runs in its smallest steps while a speed can change, and a change its own
+    access makes ends the slice there too: the ALS card under a TransWarp
+    diverged at 10 % until then (its CPU-cycle conversion and 60 Hz deadline
+    took the new clock where the tick happened to end).
+  - **The Echo+ (TMS5220) record depended on the pacing** (the walk's only
+    failure on its first run: from byte 269, its first PSG synthesiser).
+    The synthesisers, the host-sample phase and the DC blockers are host
+    side, advanced per host sample: a session writes them neutral
+    (`appendSessionState`; the rewind form keeps them). And the TMS5220's
+    8 kHz steps, which TALK STATUS / BUFFER LOW / BUFFER EMPTY report to the
+    guest, were accumulated in pieces cut at host-sample boundaries: they
+    count machine cycles alone now. The Porte Parole's REQ and the SSI263's
+    A/!R and IRQ were already on machine time.
+  - **The IWM's drive-disable pulse** ran at each worker tick's end; it runs
+    on the 4096-cycle grid of the absolute counter now.
+  - **The Passport MIDI's `.mid` file** was timed at the paced clock (a
+    recording at x2 played twice as fast); it uses the machine clock.
+- **Left as they are, said so** (the outside world): a clock card's calendar
+  date keeps the real one under pause and slow motion; a real network or
+  serial peer, a host synthesiser's pitch, the hand on a joystick or mouse.
+  Audible departures with no guest consequence: under MAX k is 1 (x1 pitch,
+  the backlog dropped) and the disk turbo keeps the speed menu's k.
+- **Texts.** The speed labels said "2x (2.05 MHz)", an accelerator's unit:
+  "2x whole machine" now, the tooltip saying the difference; `--speed` /
+  `--cpu-max` help, the stale 17045 / 20313 figures, the controller's and
+  `HostPacing.h`'s comments.
+- **Pinned.** `pacing_invisible` (new; besides the menu's speeds it cuts
+  time adversarially — single-instruction slices, then a budget changing
+  every tick through primes from 1 to 16381 — and requires the same state;
+  it caught the printer's first byte: a new source's first drain adopted
+  everything spooled as old backlog, the byte just strobed included, or
+  not, depending on whether a slice had ended before the first strobe —
+  the drain now adopts only what came before the access, every printer
+  card's strobe syncs the mechanism, and a status read under the handshake
+  brings it to that instruction. A strobe that schedules a new deadline
+  ends the slice so the Grappler+ delivers the same ACK interrupt even when
+  the guest never polls the card);
+  `host_pacing_law` (+ the printer
+  mechanism's associativity, its noise at x2 and 50 %, the cassette deck at
+  x2, the tape under 4x); `vsdrive_serial` (the exchange on the card's
+  cycles); `device_standard_clock` (the deck handed k).
+
 ## 2026-11-30 — The speed menu speeds up the whole universe: tempo AND pitch, every card
 
 The owner's ruling, for all cards: "at x2 it is the time of POM2's WHOLE
@@ -59,7 +238,8 @@ pitch").
   cassette's audio-file deck (a host player the machine cannot read; whether
   the law reaches it is open) and the printer, still host-paced here
   (`PrinterSoundSink.h`) — the owner ruled the same day that it follows the
-  machine's time too: k times faster, stopped on pause (its own entry).
+  machine's time too: k times faster, stopped on pause (the entry above,
+  "Nothing the program sees...", with the audio-file deck).
 - **The rule, in one sentence** (owner, 2026-11-30): seen from inside the
   machine, nothing distinguishes a x2 universe from a normal one. An
   accelerator inside a paced universe multiplies with it (x4 in x2: a 6502

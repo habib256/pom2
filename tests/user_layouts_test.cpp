@@ -199,6 +199,25 @@ void testFormat()
     }
 }
 
+// A layout names panels by their catalog command id, never a preset: the
+// presets are actions (View > Layout), and one that is removed (French Touch
+// Dev, 2026-11-30) leaves no trace in a kept layout. The extra Memory Viewers
+// are catalogued panels like any other ("panel.memviewer2" ...), so a layout
+// keeps which ones were open; an id this POM2 no longer knows survives the
+// file and is skipped when the layout is applied (MainWindow_Layouts.cpp
+// opens only what kPanelCatalog names).
+void testPanelIds()
+{
+    std::printf("panel ids\n");
+    lay::Snapshot s = sample("two viewers");
+    s.openPanels = {"panel.memviewer", "panel.memviewer2", "panel.memviewer5", "panel.gone"};
+    lay::Snapshot back;
+    std::string err;
+    check(lay::parse(lay::serialize(s), back, err), "layout with several viewers parses");
+    check(back.openPanels == s.openPanels, "every viewer id, and an unknown one, round trips");
+    check(lay::serialize(s).find("layout.") == std::string::npos, "a layout file names no preset");
+}
+
 void testDanglingDockIds()
 {
     std::printf("dangling DockIds\n");
@@ -322,6 +341,7 @@ int main()
     testSlugs();
     testOrderAndChecks();
     testFormat();
+    testPanelIds();
     testDanglingDockIds();
     testUndoSlot();
     testStore();

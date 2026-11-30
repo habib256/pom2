@@ -70,7 +70,8 @@ void MainWindow::pumpMidiOut()
     }
     const std::string want = present ? midiPortSetting() : std::string();
     if (want != midiOut_->portName()) midiOut_->setPort(want);
-    midiOut_->feed(midiBytes_, present, controller->emulatedCpuClockHz());
+    midiOut_->feed(midiBytes_, present, controller->emulatedCpuClockHz(),
+                   controller->machineCpuClockHz());
 }
 
 void MainWindow::renderMidiSection()

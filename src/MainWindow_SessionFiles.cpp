@@ -148,9 +148,18 @@ void MainWindow::renderSessionFileDialog()
                                                             : pom2::DebuggerRestore::Auto;
             load.notes            = &kept;
             load.anchorQuickSlots = true;
+            pom2::SessionRunState saved = pom2::SessionRunState::NotRecorded;
+            load.runState         = &saved;
             ok = pom2::loadSessionFile(*controller, picked->path, error, load);
             if (ok && picked->reopenDisks)
                 (void)pom2::reopenSessionDisks(*controller, recorded, {}, kept);
+            // Saved stopped comes back stopped, saved running comes back
+            // running (an older session leaves the mode as it was) — once
+            // the disks are back, the hold still in place.
+            if (ok && saved != pom2::SessionRunState::NotRecorded)
+                hold.settle(saved == pom2::SessionRunState::Running);
+            if (ok && saved == pom2::SessionRunState::Stopped)
+                kept.push_back("saved stopped: the machine stays stopped at its PC (Run to go on)");
         }
 #ifdef __EMSCRIPTEN__
         if (ok && picked->save)

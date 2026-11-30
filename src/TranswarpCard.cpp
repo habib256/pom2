@@ -104,6 +104,10 @@ void TranswarpCard::advanceCycles(int cycles)
     if (slowCycles_ > 0) {
         slowCycles_ -= cycles;
         if (slowCycles_ < 0) slowCycles_ = 0;
+        // The window ran out: full speed from this instruction boundary,
+        // not from wherever the next chunk happens to start (Memory::
+        // requestSliceEnd — the host-pacing law, and one cycle exact).
+        if (slowCycles_ == 0 && memory_) memory_->requestSliceEnd();
     }
 }
 
@@ -114,7 +118,9 @@ void TranswarpCard::hitSlot(int slot)
     if (!accelerationEnabled()) return;
     if (slot < 1 || slot > 7) return;
     if (slotAccelerated(slot)) return;
+    const bool opening = slowCycles_ == 0;
     slowCycles_ = microsToCycles(kSlotSlowMicros);
+    if (opening && memory_) memory_->requestSliceEnd();   // 1 MHz from this instruction
 }
 
 void TranswarpCard::hitJoystick()
@@ -123,7 +129,9 @@ void TranswarpCard::hitJoystick()
     // read. The window covers a whole PREAD sweep, which is why it is two
     // orders of magnitude longer than a slot access.
     if (!accelerationEnabled()) return;
+    const bool opening = slowCycles_ == 0;
     slowCycles_ = microsToCycles(kJoySlowMicros);
+    if (opening && memory_) memory_->requestSliceEnd();   // 1 MHz from this instruction
 }
 
 // ─── Bus snoop (MAME dma_r / dma_w) ──────────────────────────────────────
@@ -146,6 +154,8 @@ bool TranswarpCard::busSnoop(uint16_t addr, bool isWrite, uint8_t value)
     }
 
     if (isWrite && addr == 0xC074) {
+        // A change of speed: it takes effect at this instruction's end.
+        if (memory_) memory_->requestSliceEnd();
         // MAME `dma_w`: this one RETURNS — the Apple never sees the access.
         switch (value) {
         case 0:

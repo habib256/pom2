@@ -104,7 +104,7 @@ void Core::Impl::applySpeed(double multiplier)
     // the cards are told the CPU's clock (their AYs keep the bus clock).
     memory.setVideoClockRatio(1.0 / multiplier);
     speaker.setCpuClockAt(memory.getCycleCounter(), hz, stockHz);
-    cassette.setCpuClock(hz);
+    cassette.setCpuClock(stockHz);   // the deck runs on the crystal (Memory::cassetteAdvanceCycles)
     if (driveSound525) driveSound525->setCpuClock(stockHz);   // the Disk II stamps stock time
     if (driveSound35) driveSound35->setCpuClock(hz);
     for (int slot = 0; slot < SlotBus::kSlotCount; ++slot)

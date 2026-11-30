@@ -307,9 +307,11 @@ inline int paramDigit(uint8_t p)
 // quoted as a 5 in/s slew.
 constexpr double kQuotedCpi = 12.0;
 constexpr double kFeedIps  = 5.0;
-/// Never bank more than this much mechanism time: a hidden window or a
-/// long host stall must not dump half a page in one frame.
-constexpr double kMaxCredit = 1.0;
+/// The dearest unit the cost model may ask for. `ESC H 9999` + FF on the
+/// longest paper is ~14 s of honest transport; anything past this is a cost
+/// model mistake, and a unit that could never be afforded would wedge the
+/// printer and the guest waiting on its BUSY line.
+constexpr double kMaxUnitSeconds = 60.0;
 
 /// Bit-image horizontal density (dots per inch) per pitch index.
 /// 0-7 = ImageWriter II pitches (8 pins/column, 72 dpi vertical),
@@ -518,8 +520,7 @@ void ImageWriter::resetPrinterHard()
     // Power cycle — whatever was still in the input buffer is gone with it.
     pending_.clear();
     pendingHead_ = 0;
-    credit_      = 0.0;
-    stalledFor_  = 0.0;           // and so is the stall watchdog
+    credit_      = 0;
     catchUp_     = false;         // and the backlog it was chasing
     resetPrinter();               // re-arms the CR/LF detector
 }
@@ -612,7 +613,6 @@ void ImageWriter::newPage(bool save, bool resetx)
             "[%8.3f] PAGE %s (head was at %.2f\" x %.2f\", %zu on the stack)\n",
             traceClock_, save ? "sheet ejected" : "sheet restarted",
             curX_, curY_, pages_.size());
-        std::fflush(trace_);
     }
     if (save) {
         // Two ceilings, one rule (oldest first, counted): the sheet count,
@@ -1036,6 +1036,10 @@ bool ImageWriter::startTrace(const std::string& path, std::string& err)
         err = "cannot open " + path + " for writing";
         return false;
     }
+    // The mechanism runs on the CPU thread now (PrinterMechanism.h), under
+    // the machine's lock: the trace lines go to a buffer, and the UI's pump
+    // writes it out (flushTrace) — no write per line under that lock.
+    std::setvbuf(trace_, nullptr, _IOFBF, 1u << 20);
     tracePath_   = path;
     traceOffset_ = 0;
     traceRowLen_ = 0;
@@ -1054,6 +1058,11 @@ bool ImageWriter::startTrace(const std::string& path, std::string& err)
         "# (or as RX bytes that should have been graphics data).\n\n");
     std::fflush(trace_);
     return true;
+}
+
+void ImageWriter::flushTrace()
+{
+    if (trace_) std::fflush(trace_);
 }
 
 void ImageWriter::stopTrace()
@@ -1076,7 +1085,6 @@ void ImageWriter::traceEvent(const char* fmt, ...)
     std::vfprintf(trace_, fmt, ap);
     va_end(ap);
     std::fputc('\n', trace_);
-    std::fflush(trace_);
 }
 
 void ImageWriter::traceFlushRow()
@@ -1096,7 +1104,6 @@ void ImageWriter::traceFlushRow()
     }
     std::fprintf(trace_, "|\n");
     traceRowLen_ = 0;
-    std::fflush(trace_);
 }
 
 void ImageWriter::traceByte(uint8_t ch)
@@ -1124,7 +1131,6 @@ void ImageWriter::traceCommand()
     std::fprintf(trace_, "[%8.3f] CMD  ESC %c ($%02X)%s%s\n", traceClock_,
                  (c >= 0x20 && c < 0x7F) ? static_cast<char>(c) : '?', c,
                  params.empty() ? "" : "  params=", params.c_str());
-    std::fflush(trace_);
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -1256,9 +1262,7 @@ void ImageWriter::flushPending(bool budgetSheets)
     }
     pending_.clear();
     pendingHead_ = 0;
-    credit_      = 0.0;
-    stalledFor_  = 0.0;   // the queue is gone; don't arm the next job's
-                          // watchdog with time this one spent stalled
+    credit_      = 0;
     catchUp_     = false; // nothing left to catch up on
 }
 
@@ -1336,112 +1340,111 @@ double ImageWriter::nextUnitCost() const
     return 0.0;
 }
 
-void ImageWriter::tick(double dt)
+void ImageWriter::setTimebase(double hz)
 {
+    if (std::isfinite(hz) && hz >= 1000.0 && hz <= 1.0e9) timebaseHz_ = hz;
+}
+
+int64_t ImageWriter::cyclesFor(double seconds) const
+{
+    // At least one cycle a unit, so no stream of free units (escape
+    // parameters, columns past the margin — `ESC V 9999` floods) is ever
+    // unbounded work at one instant; at most kMaxUnitSeconds.
+    if (!(seconds > 0.0)) return 1;
+    const double s = std::min(seconds, kMaxUnitSeconds);
+    return std::max<int64_t>(1, std::llround(s * timebaseHz_));
+}
+
+int64_t ImageWriter::unpacedUnitCycles() const
+{
+    // Catch-up runs the head flat out: 16 KiB of work per 60th of a second
+    // (kCatchUpBytes per frame, the budget the per-tick drain used to have).
+    // Instant has no mechanism delay at all.
+    if (!catchUp_) return 0;
+    return std::max<int64_t>(1, static_cast<int64_t>(
+        std::ceil(timebaseHz_ / (60.0 * static_cast<double>(kCatchUpBytes)))));
+}
+
+int64_t ImageWriter::ejectCycles() const
+{
+    // An eject copies a whole page raster: kCatchUpSheets per 60th of a
+    // second while the mechanism is not paced (catch-up, Instant).
+    return std::max<int64_t>(1, static_cast<int64_t>(
+        std::ceil(timebaseHz_ / (60.0 * static_cast<double>(kCatchUpSheets)))));
+}
+
+int64_t ImageWriter::nextUnitNeed() const
+{
+    // Paced: the head's time for the next unit. Unpaced (catch-up or
+    // Instant): the unit's own price plus room for an eject, so however a
+    // span of time is cut, no more than kCatchUpSheets sheets leave per
+    // 60th of a second.
+    if (catchUp_ || speed_ == Speed::Instant) return unpacedUnitCycles() + ejectCycles();
+    return cyclesFor(nextUnitCost());
+}
+
+uint64_t ImageWriter::cyclesUntilNextUnit() const
+{
+    if (!busy()) return kNoUnit;
+    const int64_t need = nextUnitNeed();
+    return credit_ >= need ? 0 : static_cast<uint64_t>(need - credit_);
+}
+
+void ImageWriter::advance(uint64_t cycles)
+{
+    // In the MACHINE's time, counted in cycles of `timebaseHz_` (the beam's
+    // crystal, PrinterMechanism.h). Integer credit, no cap, no per-call
+    // budget: advancing by a then b is advancing by a+b, so where the host's
+    // pacing cuts the worker's ticks — or whether the UI held the printer's
+    // lock when a slice ended — changes nothing in what the printer has
+    // printed by a given emulated cycle, nor when its buffer drains below
+    // the BUSY threshold (the host-pacing law). The old host-time model had
+    // a 1 s credit cap for a hidden window, a per-tick work budget for the
+    // UI thread and a stall watchdog for the cap's own victims; in the
+    // machine's time a paused or slowed machine banks nothing, the work per
+    // emulated second is bounded by the unit prices, and a unit is never
+    // dearer than kMaxUnitSeconds.
     if (!busy()) {
         pending_.clear();
         pendingHead_ = 0;
-        credit_      = 0.0;
-        stalledFor_  = 0.0;   // idle printer: the next job starts fresh
+        credit_      = 0;     // idle printer: the next job starts fresh
         catchUp_     = false;
         return;
     }
-    if (speed_ == Speed::Instant) { flushPending(/*budgetSheets=*/true); return; }
+    const uint64_t add = std::min<uint64_t>(cycles, uint64_t{1} << 50);
+    traceCycles_ += add;
+    traceClock_ = static_cast<double>(traceCycles_) / timebaseHz_;
+    credit_ += static_cast<int64_t>(add);
 
-    // Behind by more than kMaxBacklog: pacing is suspended and the head
-    // runs flat out — but only for a bounded slice of this tick, so the
-    // window keeps repainting while it catches up. It stays armed until
-    // the queue is EMPTY, not merely back under the threshold: stopping
-    // at the threshold would hand ~512 KiB back to the 250 cps model and
-    // spend half an hour of wall clock printing it, which is neither what
-    // the memory bound wanted nor what the user is waiting for.
-    if (catchUp_) {
-        // Budgeted in units of WORK, not in queue positions: an outstanding
-        // repeat byte is a unit that consumes no input byte, and `pending_`
-        // may even be empty while a run is still owed.
-        size_t       work        = 0;
-        const size_t sheetBudget = sheetsEjected_ + kCatchUpSheets;
-        while (busy() && work < kCatchUpBytes && sheetsEjected_ < sheetBudget) {
-            ++work;
-            if (repeatRemaining_ > 0) { printRepeatUnit(); continue; }
-            acceptByte(pending_[pendingHead_++]);
-        }
-        credit_     = 0.0;
-        stalledFor_ = 0.0;   // nothing is unaffordable while un-paced
-        if (!busy()) catchUp_ = false;
-        compactPending();
-        return;
+    while (busy()) {
+        const bool unpaced = catchUp_ || speed_ == Speed::Instant;
+        const int64_t need = nextUnitNeed();
+        if (credit_ < need) break;
+        const size_t sheetsBefore = sheetsEjected_;
+        // Paced: the unit's own time. Unpaced: its price, and an eject's if
+        // it made one (known only once it ran — a line feed past the bottom
+        // margin ejects as surely as a form feed).
+        credit_ -= unpaced ? unpacedUnitCycles() : need;
+        // A repeat byte the previous unit left outstanding comes before the
+        // next input byte — the run is what the head is busy with.
+        if (repeatRemaining_ > 0) printRepeatUnit();
+        else                      acceptByte(pending_[pendingHead_++]);
+        if (unpaced && sheetsEjected_ != sheetsBefore) credit_ -= ejectCycles();
     }
-
-    // Bank the elapsed time, capped so a hidden window or a long host
-    // stall doesn't dump half a page in one frame. The cap has to leave
-    // room for the byte at the head of the queue: a form feed near the top
-    // of a Letter sheet costs 2.2 s of paper transport, and a flat 1 s cap
-    // meant that byte could NEVER be afforded — the queue stalled forever,
-    // BUSY stayed asserted, and the guest spun in its firmware ACK loop
-    // (Print Shop froze on every page eject).
-    if (dt > 0.0) {
-        traceClock_ += dt;
-        credit_ = std::min(credit_ + dt, std::max(kMaxCredit, nextUnitCost()));
-    }
-
-    // The paced loop needs the SAME work budget as the catch-up one. Credit
-    // bounds the mechanism SECONDS a tick may spend, and most bytes cost
-    // some — but not all do: an escape sequence's parameter digits are free,
-    // and so is every bit-image column past the right margin (the carriage
-    // is against the stop and the column is discarded). An `ESC V 9999` flood
-    // is therefore millions of zero-cost units that credit can never stop,
-    // drained in one UI-thread tick with the window frozen for it.
-    size_t units = 0;
-    while (busy() && units < kCatchUpBytes) {
-        const double cost = nextUnitCost();    // state-dependent: read first
-        if (cost > credit_) break;
-        credit_ -= cost;
-        ++units;
-        // A repeat byte the previous unit left outstanding comes before
-        // the next input byte — the run is what the head is busy with.
-        if (repeatRemaining_ > 0) { printRepeatUnit(); continue; }
-        acceptByte(pending_[pendingHead_++]);
-    }
-
-    // Watchdog. Nothing should ever be unaffordable for this long — but a
-    // wedged printer takes the guest down with it (it waits on ACK), so a
-    // cost-model mistake must degrade to "printed late", never to a hang.
-    if (units == 0 && dt > 0.0) {
-        stalledFor_ += dt;
-        // The threshold has to clear the dearest byte the cost model can
-        // legitimately produce, or the watchdog fires on a byte that was
-        // merely SLOW. `ESC H 9999` + FF is 69" of paper at 5 ips = 13.9 s
-        // of honest mechanism time, and a flat 10 s cap cut it short and
-        // logged a STALL for a printer that was working correctly. The
-        // credit cap already grows to `head` (see above), so waiting that
-        // long is the paced answer; the watchdog is only for a cost the
-        // model can never afford at all.
-        const double patience = std::max(kStallSeconds, nextUnitCost() * 1.5);
-        if (stalledFor_ >= patience) {
-            if (repeatRemaining_ > 0) {
-                traceEvent("STALL: repeat byte $%02X unaffordable for %.1f s "
-                           "(cost %.3f s, credit %.3f s) — forcing it through "
-                           "(%u left)",
-                           repeatPat_[repeatPatPos_], stalledFor_,
-                           nextUnitCost(), credit_, repeatRemaining_);
-                printRepeatUnit();
-            } else {
-                const uint8_t ch = pending_[pendingHead_];
-                traceEvent("STALL: byte $%02X unaffordable for %.1f s "
-                           "(cost %.3f s, credit %.3f s) — forcing it through",
-                           ch, stalledFor_, byteCost(ch), credit_);
-                ++pendingHead_;
-                acceptByte(ch);
-            }
-            credit_     = 0.0;
-            stalledFor_ = 0.0;
-        }
-    } else {
-        stalledFor_ = 0.0;
-    }
-
+    if (!busy()) catchUp_ = false;
     compactPending();
+}
+
+void ImageWriter::tick(double seconds)
+{
+    // Seconds of mechanism time, for tests and tools that drive a printer
+    // with no machine. The fractional cycle is carried, so many small ticks
+    // sum to the same cycles as one large one.
+    if (!(seconds > 0.0)) { advance(0); return; }
+    const double c = seconds * timebaseHz_ + tickFraction_;
+    const double whole = std::floor(c);
+    tickFraction_ = c - whole;
+    advance(static_cast<uint64_t>(whole));
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -1469,7 +1472,6 @@ void ImageWriter::setupBitImage(uint8_t dens, uint32_t numCols)
             traceClock_, bitGraph_.horizDens, bitGraph_.vertDens, numCols,
             bitGraph_.bytesColumn, bitGraph_.bytesColumn == 1 ? "" : "s",
             bitGraph_.remBytes, curX_);
-        std::fflush(trace_);
     }
 }
 

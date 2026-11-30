@@ -247,7 +247,7 @@ const ProfileConfig& cfgAppleIIcPlus()
 }
 
 // European PAL variants. Same ROMs / CPU / slot layout as their NTSC siblings
-// — only the machine timing differs (312 lines, ~50 Hz, 20313 cyc/frame). We
+// — only the machine timing differs (312 lines, ~50 Hz, 20280 cyc/frame). We
 // derive them by copying the NTSC config and overriding the timing fields, so
 // the (long) //c slot table is never duplicated.
 const ProfileConfig& cfgAppleIIePAL()

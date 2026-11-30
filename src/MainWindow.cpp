@@ -70,11 +70,13 @@
 #include "DevicePanelCoordinator.h"
 #include "SlotCardFactory.h"
 #include "DebugCoordinator.h"
+#include "MemoryViewerPolicy.h"
 #include "SlotConfigurationCoordinator.h"
 #include "SlotProvisioningCoordinator.h"
 #include "SlotRebuildCoordinator.h"
 #include "StorageCoordinator.h"
 #include "PrinterCoordinator.h"
+#include "PrinterMechanism.h"
 #include "MidiOutputCoordinator.h"
 #include "WavRecorder.h"
 #include "CrtEffectStack.h"
@@ -711,6 +713,12 @@ MainWindow::MainWindow(bool forceIIPlus)
                                 pom2::ImageWriter::Speed::Count))
                 imageWriter->setSpeed(
                     static_cast<pom2::ImageWriter::Speed>(spd));
+            // From here on the CPU thread drives the mechanism, on the
+            // machine's time (PrinterMechanism.h): every later touch of the
+            // ImageWriter takes the printer's lock.
+            printerCoordinator_->attachPrinter(*imageWriter, *controller);
+            printerCoordinator_->mechanism()->setSound(printerSound.get());
+            printerCoordinator_->mechanism()->setBackPressure(printerBackPressure);
         }
         sscPortInput       = settings->getInt  ("ssc_port",        sscPortInput);
         diskTurboWhileMotor = settings->getBool("disk_turbo",      diskTurboWhileMotor);
@@ -925,7 +933,7 @@ MainWindow::MainWindow(bool forceIIPlus)
     // 128 K, 65C02, 80 columns, all seven slots free. It is expressed as a
     // default for `getString` rather than as a new `activeProfile` initialiser
     // so the catch-up below runs `applyProfile` for it, which is what actually
-    // installs the PAL video standard, the 20313-cycle frame budget and the
+    // installs the PAL video standard, the 20280-cycle frame budget and the
     // per-card clock updates. Falls back to the auto-probed profile when no
     // //e ROM was found (a PAL //e with no //e ROM would just fail to boot).
     const std::string defaultProfile =
@@ -1128,13 +1136,23 @@ MainWindow::~MainWindow()
     // neither reached printouts/history on quit (bug hunt 2026-11-18). The
     // LaserWriter's jobs are not waited for: that is an external interpreter.
     if (imageWriter && printerHistory && printerHistory->isOpen()) {
-        pumpImageWriter();                       // the cards' last bytes
-        if (imageWriter->modelProfile().lineage != pom2::IwLineage::PostScript) {
-            imageWriter->flushPending();
-            if (!imageWriter->currentPageBlank()) imageWriter->formFeed();
+        pumpImageWriter();
+        if (auto* mech = printerCoordinator_->mechanism()) {
+            {
+                auto st = controller->lockState();
+                mech->advanceTo(st.memory(), true);   // the cards' last bytes
+            }
+            auto lk = mech->lock();
+            if (imageWriter->modelProfile().lineage != pom2::IwLineage::PostScript) {
+                imageWriter->flushPending();
+                if (!imageWriter->currentPageBlank()) imageWriter->formFeed();
+            }
+            archiveNewPrinterPages();
         }
-        archiveNewPrinterPages();
     }
+    // The controller outlives this window's members; it must not drive a
+    // printer that is about to go (PrinterCoordinator's destructor would too).
+    printerCoordinator_->detachPrinter();
 
     // Detach every audio source BEFORE any member is destroyed.
     //
@@ -1307,10 +1325,9 @@ void MainWindow::selectDebugTabs()
     --debugTabsFrames_;
     // What ImGui::FocusWindow does for a docked window, without moving the
     // keyboard focus: ask the window's tab bar to show its tab.
-    // (Two names in one group: the later one wins — the Debugger over the
-    // heatmap, the Apple II Screen over the Beam Inspector.)
-    for (const char* name : {"Memory Heatmap", "Debugger", "PageMonitor", "Watch",
-                             "Screen Inspector", "Apple II Screen"})
+    // (Two names in one group: the later one wins — the Apple II Screen over
+    // the Beam Inspector.)
+    for (const char* name : {"Debugger", "Watch", "Screen Inspector", "Apple II Screen"})
         if (ImGuiWindow* w = ImGui::FindWindowByName(name))
             if (w->DockNode && w->DockNode->TabBar)
                 w->DockNode->TabBar->NextSelectedTabId = w->TabId;
@@ -1427,32 +1444,11 @@ void MainWindow::applyDockLayout(DockLayout preset)
                                                      0.24f, nullptr, &right);
             rightLower = right;
             // "Basic Dev" (owner, 2026-11-29): the plain Apple II screen on
-            // the left — not the Beam Inspector, which is French Touch Dev's
-            // picture pane and opens here as a tab beside the screen when
-            // asked for — the Debugger on the right, the Watch window at
-            // its foot.
+            // the left — the Beam Inspector and the Page Monitor are tabs
+            // behind it, opened when asked for (Grouik keeps his tools as
+            // tabs) — the Debugger on the right, the Watch window at its foot.
             showOnly({P::Debugger, P::Watch, P::DiskLibrary});
             if (byUser) monitorArtworkEnabled = false;
-            break;
-        case DockLayout::FrenchTouch:
-            // After French Touch's AppleWin "SHOW4" ([D] Fr3nchT0uch/AppleWin
-            // @ 52ddd021, help/dbg-extended.html), arranged as the owner drew
-            // it (capture of 2026-11-29): on the left the Apple II Screen —
-            // the Beam Inspector a tab behind it — over the Page Monitor,
-            // split; on the right the Debugger — the Memory
-            // Heatmap a tab behind it — over the Watch window.
-            right      = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right,
-                                                     0.52f, nullptr, &centre);
-            bottom     = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down,
-                                                     0.46f, nullptr, &centre);
-            rightLower = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down,
-                                                     0.19f, nullptr, &right);
-            showOnly({P::Debugger, P::ScreenInspector, P::PageMonitor, P::MemHeatmap, P::Watch});
-            if (byUser) monitorArtworkEnabled = false;
-            // The page pane is the Page Monitor, split in two (by default the
-            // page on screen beside the page not displayed; the user's own
-            // choice of pages is kept). The Paint Editor is not part of it.
-            if (byUser) pageMonitorView().setSplit(true);
             break;
     }
     if (rightLower == 0) rightLower = right;
@@ -1485,7 +1481,6 @@ void MainWindow::applyDockLayout(DockLayout preset)
             // Hidden tools open as additional right-column tabs.
             dock("Cassette Deck", rightLower);
             dock("Floppy Emu (BMOW)", rightLower);
-            dock("Memory viewer", rightLower);
             dock("Mockingboard (VIA + AY state)", rightLower);
             dock("Mouse Inspector", rightLower);
             dock("CRT Settings (Composite NTSC)", rightLower);
@@ -1518,7 +1513,6 @@ void MainWindow::applyDockLayout(DockLayout preset)
             dock("Debugger", right);
             dock("Watch", bottom);
             dock("Disk Library", right);
-            dock("Memory viewer", right);
             dock("Memory Map Grid", right);
             dock("Memory Map Bar", right);
             dock("Mouse Inspector", rightLower);
@@ -1527,26 +1521,17 @@ void MainWindow::applyDockLayout(DockLayout preset)
             dock("Memory Map Bar (Horizontal)", bottom);
             break;
 
-        case DockLayout::FrenchTouch:
-            dock("Debugger", right);
-            dock("Disk Library", right);
-            dock("Screen Inspector", centre);          // a tab behind the screen
-            dock("PageMonitor", bottom);                // "###PageMonitor": any title
-            dock("Memory Heatmap", right);              // a tab behind the Debugger
-            dock("Watch", rightLower);
-            dock("Memory viewer", right);
-            break;
-
     }
 
     // The tools a preset does not show still get a home, in every preset:
     // opened later from the Tools menu they come up as a tab of the side
-    // group instead of a window floating over the Apple's screen. (French
-    // Touch Dev placed the heatmap and the Page Monitor itself, above.)
-    if (preset != DockLayout::FrenchTouch) {
-        dock("Memory Heatmap", rightLower ? rightLower : right);
-        dock("PageMonitor", rightLower ? rightLower : right);
-    }
+    // group instead of a window floating over the Apple's screen. In Basic
+    // Dev the Page Monitor and the Memory Viewers are tabs behind the screen
+    // (Grouik's arrangement: the Debugger stays in view beside them).
+    dock("Memory Heatmap", rightLower ? rightLower : right);
+    const ImGuiID toolTabs = preset == DockLayout::Debug ? centre : (rightLower ? rightLower : right);
+    dock("PageMonitor", toolTabs);
+    for (int i = 0; i < pom2::memview::kViewerCount; ++i) dock(pom2::memview::windowId(i), toolTabs);
     dock("HGR Paint Editor", rightLower ? rightLower : right);
     dock("HGR Sprite Editor", rightLower ? rightLower : right);
     dock("Speaker SFX Editor", rightLower ? rightLower : right);
@@ -1575,8 +1560,8 @@ void MainWindow::applyDockLayout(DockLayout preset)
     // The Debug layout's two working tabs go to the front of their groups.
     // Not here: the tab bars of the nodes just built only exist a frame or
     // two from now (selectDebugTabs, called each frame while this counts).
-    debugTabsFrames_ = (preset == DockLayout::Debug || preset == DockLayout::FrenchTouch) ? 6 : 0;
-    debugTabsInspector_ = false;     // both developer layouts keep the Apple II Screen in front
+    debugTabsFrames_ = preset == DockLayout::Debug ? 6 : 0;
+    debugTabsInspector_ = false;     // Basic Dev keeps the Apple II Screen in front
 }
 
 // ─── Interface appearance ────────────────────────────────────────────────

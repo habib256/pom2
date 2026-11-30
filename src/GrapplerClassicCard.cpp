@@ -39,6 +39,7 @@ uint8_t GrapplerClassicCard::deviceSelectRead(uint8_t low4)
     if (low4 & 0x02)      setStrobe(false);
     else if (low4 & 0x04) setStrobe(true);
     if (low4 & 0x01) {
+        syncHostPrinter(-1);   // the lines at THIS instruction (MachineTimeDevice.h)
         return static_cast<uint8_t>((openBus() & 0xF0) |
                                     (printer_.busyLine()   ? 0x08 : 0) |
                                     (printer_.peLine()     ? 0x04 : 0) |
@@ -63,7 +64,9 @@ void GrapplerClassicCard::setStrobe(bool level)
     // is its /ACK pulse, which clears the latch.
     if (strobe_ && !level) ackLatch_ = true;
     if (!strobe_ && level) {
-        if (printer_.strobe(dataLatch_)) ackLatch_ = false;
+        const bool took = printer_.strobe(dataLatch_);
+        if (took) ackLatch_ = false;
+        syncHostPrinter(took ? 1 : 0);   // the byte reaches the mechanism now (MachineTimeDevice.h)
     }
     strobe_ = level;
 }

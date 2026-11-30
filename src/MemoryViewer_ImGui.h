@@ -14,184 +14,225 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// Memory viewer / hex editor. Hex grid + ASCII column, region-coloured by
-// Apple II zone (zero page, stack, text pages, HGR pages, I/O, ROM).
-// Inline edit with undo/redo, search, change highlighting, and a togglable
-// 6502 disassembly view sharing the same address cursor.
+// MemoryViewer_ImGui — ONE Memory Viewer window's body. Up to eight are open
+// at once (DebugCoordinator owns them; MemoryViewerPolicy.h says why eight).
+//
+// Two views of the same place (Grouik's request, 2026-11-30):
+//
+//   * HEX — a fixed-pitch grid: the bank-qualified address (`main:$7E82`,
+//     `aux0:`, `lc1:`, `rom0:`, `slot6:` — the Debugger's names), the bytes,
+//     and the Apple II text the bytes are (normal, inverse, flashing,
+//     MouseText). 8 / 16 / 32 bytes a row or "fit the window"; the CPU's
+//     view or one physical bank; the wheel moves it by lines; a drag selects
+//     a range; a double-click follows the 16-bit word there, with back and
+//     forward; a byte is typed over in place (the CPU's view only).
+//   * CODE — the Debugger's own listing (DisasmListing.h), the same lines,
+//     gutter and menu, but it stays where it was put while the Debugger's
+//     follows the PC: look at a routine here while stepping there.
+//
+// ── Locking ──────────────────────────────────────────────────────────────
+// The window never touches the machine. DebugCoordinator copies what every
+// open viewer needs ONCE per frame under the state lock
+// (`captureMemoryViewerFrame` + the CPU registers and breakpoints), releases
+// it, and each viewer draws from that copy. What a viewer asks of the
+// machine — a byte typed in, a breakpoint, run to here — is queued
+// (`takeRequest`, `flushPendingWrites`) and applied by the coordinator once
+// every viewer has drawn, each action taking the lock itself.
+//
+// ── I/O space ────────────────────────────────────────────────────────────
+// $C000-$C0FF is shown as "--": a read of a soft switch is an ACTION (it
+// flips paging, clears the keyboard strobe, steps a drive), so the viewer
+// never reads it; hovering one names the switch instead (AppleIoNames.h).
+// $C100-$CFFF shows what Memory::peekCpuView can say without an action —
+// the internal ROM, a card that answers its own side-effect-free peek, else
+// the flat mirror — exactly what the Debugger's listing shows there.
 
 #ifndef POM2_MEMORY_VIEWER_IMGUI_H
 #define POM2_MEMORY_VIEWER_IMGUI_H
 
-#include "imgui.h"
-#include "Opcode6502.h"
+#include "DebugAddress.h"
 #include "DebugAddressMenu.h"
+#include "DisasmListing.h"
+#include "MemoryViewerPolicy.h"
+#include "Opcode6502.h"
 
-#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 class Memory;
 
+/// Everything the open viewers read in one frame, copied under ONE lock.
+struct MemoryViewerFrame {
+    bool valid = false;
+    std::vector<uint8_t> cpu;                    ///< 64 KiB, Memory::snapshotCpuView
+    std::array<pom2::DebugBank, 256> pageBanks{};///< Memory::debugBank of each page
+    /// 64 Ki entries, pageBanks spread to every byte — only when a code view
+    /// is open (the listing names each line's bank).
+    std::vector<pom2::DebugBank> banks;
+    /// One physical bank a viewer shows: its bytes, and which of them could
+    /// be read without an action (a slot ROM's card may not say).
+    struct Physical {
+        pom2::DebugBank source;
+        std::vector<uint8_t> bytes, known;
+    };
+    std::vector<Physical> physical;
+    // The machine, as the listing and the follow options read it.
+    uint16_t pc = 0;
+    uint8_t  sp = 0;
+    pom2::Cpu6502Set isa = pom2::Cpu6502Set::Nmos6502;
+    bool     running = false;
+    uint64_t cycles = 0;
+    std::vector<pom2::DebugAddress> breakpoints;
+    uint8_t  slotKind[8] = {};
+    bool     iicClass = false;
+    bool     iie = false;
+    bool     altChar = false;
+    uint32_t auxBanks = 1;                       ///< RamWorks banks installed (1 = stock aux)
+    std::array<bool, 8> slotHasCard{};           ///< for the bank combo's slot ROMs
+
+    /// The bytes of `source` and, for a physical one, which are known
+    /// (null for the CPU's view: all are). Null bytes when not captured.
+    const uint8_t* bytesFor(const pom2::DebugBank& source, const uint8_t** known) const;
+};
+
+/// Fill `out` from the machine: the CPU's view, the page banks, each of
+/// `sources` (physical), and the machine facts above that Memory knows.
+/// The caller holds the state lock, and fills the CPU registers, the run
+/// state and the breakpoints itself (they are the controller's). Reads
+/// nothing with a side effect (Memory::peekCpuView's rules; a slot ROM
+/// through the card's own peek, else "unknown").
+void captureMemoryViewerFrame(const Memory& mem, const std::vector<pom2::DebugBank>& sources,
+                              bool wantBanks, MemoryViewerFrame& out);
+
 class MemoryViewer_ImGui
 {
 public:
-    explicit MemoryViewer_ImGui(Memory* memory);
+    MemoryViewer_ImGui() = default;
 
-    // Render the entire viewer window contents. Caller owns Begin()/End()
-    // and decides where the window sits in the layout.
-    //
-    // LOCKING CONTRACT: the host calls render() with the emulator state
-    // mutex HELD (the hex grid reads Memory::data() directly and would
-    // otherwise tear against the CPU worker), then calls
-    // flushPendingWrites() with the mutex RELEASED. Nothing in render()
-    // may reach the write sink, because that sink re-takes the same
-    // non-recursive std::mutex.
-    void render();
+    /// What the viewer reads from the Debugger: its labels, Go to's parser.
+    struct Context {
+        pom2::ListingLabel label;
+        std::function<bool(std::string_view, pom2::DebugAddress&)> resolve;
+        bool ioNames = true;
+    };
 
-    // Apply the byte edits queued by the last render() (inline edit, Undo,
-    // Redo) through the write callback, in the order the user made them.
-    //
-    // MUST be called with the state mutex released — see render(). The
-    // callback installed by MainWindow re-locks it to route the write
-    // through Memory::memWrite, and re-locking a non-recursive std::mutex
-    // on the same thread is undefined behaviour (it hangs the UI thread
-    // while it still holds the lock the CPU worker needs, freezing the
-    // whole emulator).
+    /// The window's contents (the caller owns Begin / End). Draws from
+    /// `frame` only; takes no lock and calls no write sink.
+    void render(const MemoryViewerFrame& frame, const Context& context);
+    /// The window was not drawn this frame (closed, or a tab behind
+    /// another): "changed" starts over when it comes back.
+    void notShown();
+
+    /// Apply the bytes typed in during render(), in order, through the
+    /// write callback — with the state lock RELEASED (the callback takes
+    /// it, and it is non-recursive).
     void flushPendingWrites();
+    /// The sink: stores `value` at `addr` as the CPU would (under the lock)
+    /// and returns the byte it replaced, read at the WRITE target — the
+    /// undo record is built from that, never from the read view (RAMRD vs
+    /// RAMWRT under 80STORE).
+    void setWriteCallback(std::function<uint8_t(uint16_t, uint8_t)> cb) { writeCallback_ = std::move(cb); }
 
-    // Programmatic navigation — used by future "go to PC" buttons or a
-    // disassembly listing that wants to centre on a label.
+    /// Put the view on `address` (the history keeps where it was).
     void navigateToAddress(int address);
 
-    // Inclusive byte range currently visible in the hex grid. Used by the
-    // memory-map widgets to draw a viewport overlay so the bar and the
-    // viewer stay in sync visually.
+    /// The byte under the cursor (the moving end of the selection); false
+    /// when nothing is selected.
+    bool cursor(uint16_t& at) const { at = sel_.end; return sel_.active; }
+
+    /// The bytes the hex grid showed last frame (the memory maps draw it).
     struct ViewportRange { int startAddress; int endAddress; };
-    ViewportRange getViewportRange() const {
-        const int span = bytesPerRow * displayRows;
-        const int end  = std::min(0xFFFF, startAddress + span - 1);
-        return { startAddress, end };
-    }
+    ViewportRange getViewportRange() const;
 
-    // Hook fired for each queued byte edit when flushPendingWrites() runs.
-    // MainWindow plumbs this through EmulationController so the write goes
-    // through Memory::memWrite under stateMutex (rather than scribbling on
-    // the raw array) — hence it is NEVER invoked from render().
-    //
-    // It RETURNS the byte it replaced, read from the write target under the
-    // same lock. The undo record is built from that, not from the hex grid:
-    // the grid resolves aux through RAMRD while a write resolves it through
-    // RAMWRT, so under 80STORE/RAMWRT an Undo taken from the grid pushed a
-    // MAIN-RAM byte into aux.
-    void setWriteCallback(std::function<uint8_t(uint16_t, uint8_t)> cb) {
-        writeCallback = std::move(cb);
-    }
+    /// What the viewer asks of the machine or of another window, once its
+    /// frame is drawn (the coordinator applies it, lock released).
+    struct Request {
+        enum class Kind : uint8_t {
+            None,
+            Address,            ///< a DebugAddressMenu pick: `action` at `addr`
+            NewViewer,          ///< show `addr` in a new Memory Viewer
+            ToggleBreakpoint,   ///< the code view's gutter: `addr` in `bank`
+            RunToHere,
+            SetPc,
+        };
+        Kind kind = Kind::None;
+        pom2::DebugAddressAction action = pom2::DebugAddressAction::None;
+        uint16_t addr = 0;
+        pom2::DebugBank bank{};
+        bool isBp = false, wildcard = false;
+    };
+    bool takeRequest(Request& out);
+    void newViewerUnavailable();
 
-    // Push the core's instruction set (M6502::instructionSet()) so the
-    // Disasm view decodes what the CPU runs: 65C02 opcodes, 3-byte BBR/BBS
-    // on a Rockwell/WDC part, one-byte NOPs in their place on the Apple's
-    // NCR65C02. Set each frame.
-    void setInstructionSet(pom2::Cpu6502Set set) { disasmSet_ = set; }
-
-    /// What a right click on a byte asked of the debugger (break on read /
-    /// write, watch…), once: render() runs under the machine's state lock
-    /// and the action takes that lock, so the caller applies it afterwards.
-    bool takeAddressAction(pom2::DebugAddressAction& action, uint16_t& addr) {
-        if (addressAction_ == pom2::DebugAddressAction::None) return false;
-        action = addressAction_; addr = addressActionAddr_;
-        addressAction_ = pom2::DebugAddressAction::None;
-        return true;
-    }
+    /// What is kept across launches (MemoryViewerPolicy.h, `memory_viewer_state`).
+    const pom2::memview::ViewerSettings& settings() const { return set_; }
+    void setSettings(const pom2::memview::ViewerSettings& s);
+    void setMode(pom2::memview::Mode mode);
+    /// The source the coordinator must capture for this viewer.
+    pom2::DebugBank source() const { return wantsCode() ? pom2::DebugBank{} : set_.source; }
+    bool wantsCode() const { return set_.mode == pom2::memview::Mode::Code; }
 
 private:
-    Memory* memory;
-    std::function<uint8_t(uint16_t, uint8_t)> writeCallback;
-    pom2::Cpu6502Set disasmSet_ = pom2::Cpu6502Set::Nmos6502;
-    pom2::DebugAddressAction addressAction_ = pom2::DebugAddressAction::None;
-    uint16_t addressActionAddr_ = 0;
+    pom2::memview::ViewerSettings set_;
+    std::function<uint8_t(uint16_t, uint8_t)> writeCallback_;
+    std::vector<Request> requests_;
 
-    // Per-frame PAGED copy of what the CPU would fetch (Memory::
-    // snapshotCpuView). The hex grid used to index Memory::data(), the flat
-    // main-bank mirror, which shows main RAM while the machine executes out
-    // of aux / a RamWorks bank / the language card.
-    std::vector<uint8_t> view_;
-
-    // Layout state.
-    int  startAddress  = 0x0000;
-    int  bytesPerRow   = 16;
-    int  displayRows   = 32;
-    bool showAscii     = true;
-    bool showDisasm    = false;
-    bool showChanges   = true;
-    bool colorizeRegions = true;
-
-    // Change-highlight tracking. Per-byte frame counter — bytes touched in
-    // the last `kChangeFadeFrames` ticks render with an orange flash.
-    std::vector<uint8_t>  prevMemory;
-    std::vector<uint32_t> changeFrame;
-    uint32_t              frameCounter = 0;
-    static constexpr uint32_t kChangeFadeFrames = 45;  // ~0.75 s at 60 fps
-
-    // Search.
-    char searchBuffer[256] = {0};
-    int  searchAddress     = -1;
-    bool showSearch        = false;
-    bool searchAscii       = false;
-
-    // Inline edit. Double-click on a byte arms editAddress for one frame.
-    int  editAddress  = -1;
-    char editBuffer[4] = {0};
-    bool editFocusSet  = false;
-    // Set once the edit InputText has actually held ImGui's active id.
-    // SetKeyboardFocusHere() posts a nav-move request that only resolves in
-    // EndFrame, so the item is NOT active on the frame that requests focus —
-    // testing "lost focus" before that made the box cancel itself on its
-    // first frame and no byte edit ever committed.
-    bool editWasActive = false;
-
+    // ── Hex view ─────────────────────────────────────────────────────────
+    uint16_t top_ = 0;                 ///< first byte of the first row drawn
+    int      rowsShown_ = 16, bprShown_ = 16;
+    bool     userMoved_ = false;       ///< a scroll suspends "follow" until a stop / run
+    bool     wasRunning_ = false;
+    float    wheelAccum_ = 0.0f;
+    pom2::memview::Selection sel_;
+    bool     dragging_ = false;
+    pom2::memview::History history_;
+    pom2::memview::ChangeTracker changes_;
+    pom2::memview::Comparison comparison_;
+    pom2::DebugBank trackedSource_{};
+    // The inline editor (a byte typed over).
+    int      editAddr_ = -1;
+    int      editDigit_ = -1;          ///< first hex digit, if typed
     struct EditRecord { uint16_t address; uint8_t oldValue; uint8_t newValue; };
-    std::vector<EditRecord> undoStack;
-    std::vector<EditRecord> redoStack;
-
-    // Writes staged by render() and drained by flushPendingWrites(). The
-    // indirection exists purely for the locking contract documented on
-    // render(): the sink re-enters the host's state mutex, which render()
-    // is already inside. Ordered, so an edit followed by an Undo in the
-    // same frame lands in that order.
-    //
-    // `record` distinguishes a fresh user edit (which must push an undo entry
-    // built from the byte the write actually replaced) from an Undo/Redo
-    // replay (which already knows both values).
+    std::vector<EditRecord> undo_, redo_;
     struct PendingWrite { uint16_t address; uint8_t value; bool record; };
-    std::vector<PendingWrite> pendingWrites;
+    std::vector<PendingWrite> pendingWrites_;
+    // Go to, search.
+    char     gotoBuf_[64] = {};
+    bool     gotoFailed_ = false;
+    char     searchBuf_[128] = {};
+    bool     searchText_ = false;
+    bool     searchMatched_ = false;
+    uint16_t searchAddress_ = 0;
+    std::string status_;
+    int      popupAddr_ = -1;
 
-    // Bookmarks.
-    std::vector<int> bookmarks;
+    // ── Code view ────────────────────────────────────────────────────────
+    pom2::ListingCursor listing_;
 
-    // Helpers.
-    void renderControls();
-    void renderRegionBanner();
-    void renderHexView();
-    void renderDisasmView();
-    void renderSearchDialog();
-    void handleNavigation();
-    void detectChanges();
-
-    void jumpToAddress(int address);
-    void searchHexBytes();
-    void searchAsciiString();
-    void applyEdit(uint16_t address, uint8_t newValue);
+    void drawToolbar(const MemoryViewerFrame& f, const Context& ctx);
+    void drawComparison(const MemoryViewerFrame& f);
+    void drawHex(const MemoryViewerFrame& f, const Context& ctx);
+    void drawCode(const MemoryViewerFrame& f, const Context& ctx);
+    void drawStatus(const MemoryViewerFrame& f);
+    void hexKeys();
+    void codeKeys(const MemoryViewerFrame& f);
+    void byteMenu(const MemoryViewerFrame& f, const uint8_t* bytes, const uint8_t* known, uint16_t addr);
+    void go(uint16_t addr);            ///< move there, keeping where it was
+    void goTo(pom2::DebugAddress location);
+    void applyLocation(pom2::DebugAddress location);
+    void back();
+    void forward();
+    uint16_t here() const;             ///< the place the history records
+    void search(const MemoryViewerFrame& frame, bool backwards);
+    void stageEdit(uint16_t address, uint8_t value);
     void undo();
     void redo();
-
-    uint8_t        readByte(int address) const;
-    const uint8_t* memoryPointer() const;
-    static char    printable(uint8_t v);
-
-    ImVec4      regionColour(int address) const;
-    const char* regionName  (int address) const;
+    void address(pom2::DebugAddressAction action, uint16_t addr, pom2::DebugBank bank = {});
+    void requestNewViewer(uint16_t addr);
 };
 
 #endif // POM2_MEMORY_VIEWER_IMGUI_H

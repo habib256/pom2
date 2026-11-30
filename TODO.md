@@ -94,9 +94,11 @@ correctness before cleanup):
 The non-stock `--speed` clock-domain residue (SSI263, hybrid speech/PCM,
 serial timing — [2026-11-09 follow-up](docs/audits/core-bug-hunt-2026-11-09.md))
 was addressed on 2026-11-30 by the host-pacing law (DEV § Clock & threading;
-CHANGELOG 2026-11-30); reproduce at normal/x2/x4 before closing it. Still
-outside the law: the ImageWriter's mechanism (host time until its own
-change lands) and the cassette's audio-file deck (an owner decision).
+CHANGELOG 2026-11-30); reproduce at normal/x2/x4 before closing it. The
+whole machine is under the law since (`pacing_invisible`): the ImageWriter's
+mechanism, the keyboard's auto-repeat, VSDrive and the cassette deck too. A
+card that `pacing_invisible` names is a leak left: fix it at its root, never
+by an allow-list (the outside-world exceptions are named in the test).
 
 **Gated on a measurement or on other work:**
 

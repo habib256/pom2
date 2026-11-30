@@ -18,7 +18,8 @@ void Debugger_ImGui::drawAssembler(EmulationController& ctrl, const Snapshot& sn
     ImGui::InputText("Address (hex)", assemblyAddress_, sizeof(assemblyAddress_), ImGuiInputTextFlags_CharsHexadecimal);
     ImGui::SameLine();
     if (ImGui::Button("Use cursor / PC"))
-        std::snprintf(assemblyAddress_, sizeof(assemblyAddress_), "%04X", cursorValid_ ? cursorAddr_ : snap.pc);
+        std::snprintf(assemblyAddress_, sizeof(assemblyAddress_), "%04X",
+                      listing_.cursorValid ? listing_.cursorAddr : snap.pc);
     ImGui::SetNextItemWidth(300);
     const bool enter = ImGui::InputText("Instruction", assemblySource_, sizeof(assemblySource_), ImGuiInputTextFlags_EnterReturnsTrue);
     unsigned address = 0;
@@ -43,7 +44,8 @@ void Debugger_ImGui::drawAssembler(EmulationController& ctrl, const Snapshot& sn
             ctrl.debugger().patchMemory(state.memory(), uint16_t(address), bytes.data(), bytes.size());
             ctrl.rewind().clear();
             // (Suspends the following, as a scroll does; the box is the user's.)
-            lookingAround_ = true; viewAddr_ = uint16_t(address);
+            listing_.lookingAround = true;
+            listing_.viewAddr = static_cast<uint16_t>(address);
             assemblyStatus_ = "Instruction written.";
             std::snprintf(assemblyAddress_, sizeof(assemblyAddress_), "%04X", unsigned(address + bytes.size()));
         } else assemblyStatus_ = "Stop the CPU and try again.";

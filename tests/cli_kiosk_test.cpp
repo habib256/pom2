@@ -394,6 +394,23 @@ void testLoadWithoutAddressAndDebuggerFlags()
     assert(!parse({"POM2", "--session-load", "s.pom2session", "--session-keep-debugger",
                    "--session-replace-debugger"}, help) && "one or the other");
 
+    // --stop (2026-11-30): the sequence ENDS stopped, wherever it is written
+    // — one action, read by the runner before the loop (cli_runner pins
+    // that half). Grouik's line, with Windows paths, and the flag twice.
+    auto stop = parse({"POM2", "--session-load", "C:\\demos\\part4.pom2session",
+                       "--session-reopen-disks", "--load", "C:\\build\\PART5#066000",
+                       "--stop", "--stop"}, help);
+    assert(stop && !help);
+    assert(stop->deferredActions.size() == 3 && "--stop twice is one action");
+    assert(stop->deferredActions[0].kind == K::SessionLoad && stop->deferredActions[0].reopenDisks);
+    assert(stop->deferredActions[0].pathS == "C:\\demos\\part4.pom2session");
+    assert(stop->deferredActions[1].kind == K::Load && stop->deferredActions[1].addressI == -1);
+    assert(stop->deferredActions[1].pathS == "C:\\build\\PART5#066000");
+    assert(stop->deferredActions[2].kind == K::Stop);
+    auto first = parse({"POM2", "--stop", "--run", "6000"}, help);
+    assert(first && first->deferredActions.size() == 2 && first->deferredActions[0].kind == K::Stop &&
+           first->deferredActions[1].kind == K::Run && "written first, it still parses");
+
     assert(!parse({"POM2", "--load", "6000:"}, help) && "an address with no path");
     assert(!parse({"POM2", "--break", "12ZZ"}, help));
     assert(!parse({"POM2", "--break"}, help));

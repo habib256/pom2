@@ -192,9 +192,11 @@ public:
     /// (French Touch / DIX) that need it. Wired from
     /// `EmulationController::setVideoStandard`, same as the speaker and
     /// cassette, AND from `applyAcceleratorClock` — so under a TransWarp
-    /// or the //c+'s 4x this is the ACCELERATED clock. It therefore drives
-    /// only what is counted in CPU cycles: the replay cursor, and the
-    /// SSI263's phoneme length (the chip's own oscillator is real time).
+    /// or the //c+'s 4x this is the ACCELERATED clock, and under the speed
+    /// menu the PACED one. It drives only the conversion of emulated time
+    /// into host samples — the replay cursor (HostPacing.h). The SSI263's
+    /// phoneme length counts the MACHINE clock (setMachineCpuClock below),
+    /// so neither the speed menu nor the record ever sees the pacing.
     void setCpuClock(double hz) override;
     /// CPU clock without the speed menu's pacing: VIA timers keep machine
     /// time, so x2/x4 fast-forward them along with the rest of the machine.

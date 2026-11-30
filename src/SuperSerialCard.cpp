@@ -480,10 +480,18 @@ void SuperSerialCard::onTransportDisconnected()
 void SuperSerialCard::deliverRxBytes(const uint8_t* data, size_t n)
 {
     if (n == 0) return;
+    {
+        std::lock_guard<std::mutex> lk(bufferMtx);
+        deliverRxBytesLocked(data, n);
+    }
+    rxCount += n;
+}
+
+void SuperSerialCard::deliverRxBytesLocked(const uint8_t* data, size_t n)
+{
     bool armRxIrq = false;
     bool echoLoopback = false;
     {
-        std::lock_guard<std::mutex> lk(bufferMtx);
         for (size_t i = 0; i < n; ++i) {
             // MAME `mos6551.cpp:542-543`: SR_RDRF still set on the next
             // byte's arrival → set SR_OVERRUN. We model the same on ring
@@ -522,7 +530,68 @@ void SuperSerialCard::deliverRxBytes(const uint8_t* data, size_t n)
         }
         if (armRxIrq) raiseIrqSource(IRQ_RDRF);
     }
-    rxCount += n;
+}
+
+void SuperSerialCard::attachMachinePeer(pom2::SerialMachinePeer* peer)
+{
+    std::lock_guard<std::mutex> lk(bufferMtx);
+    machinePeer_ = peer;
+    peerTxAcc_ = 0.0;
+    peerRxAcc_ = 0.0;
+    peerRx_.clear();
+    machinePeerArmed_.store(peer != nullptr, std::memory_order_relaxed);
+}
+
+void SuperSerialCard::serviceMachinePeer(int cycles)
+{
+    {
+        std::lock_guard<std::mutex> lk(bufferMtx);
+        if (!machinePeer_) return;
+        // One character time at the programmed rate, in MACHINE cycles
+        // (cpuClockHz_ is the machine clock: setMachineCpuClock): the same
+        // at x1 and x2 in the guest's time. Unprogrammed (no rate yet): at
+        // once.
+        const double perChar = bytesPerSecond_ > 0.0 ? cpuClockHz_ / bytesPerSecond_ : 0.0;
+        // Down the line to the guest, one character time each.
+        if (peerRx_.empty()) {
+            peerRxAcc_ = 0.0;
+        } else {
+            peerRxAcc_ += cycles;
+            while (!peerRx_.empty() && peerRxAcc_ >= perChar) {
+                const uint8_t b = peerRx_.front();
+                peerRx_.pop_front();
+                deliverRxBytesLocked(&b, 1);
+                ++rxCount;
+                peerRxAcc_ -= perChar;
+            }
+            if (peerRx_.empty()) peerRxAcc_ = 0.0;
+        }
+        // Up the line to the peer: a byte reaches it when its last bit has
+        // left, and what it answers starts down one character time later.
+        if (txBuf.empty()) {
+            peerTxAcc_ = 0.0;
+        } else {
+            const bool wasFull = txBuf.size() >= kBufCap;
+            peerTxAcc_ += cycles;
+            std::vector<uint8_t> replies;
+            size_t taken = 0;
+            while (!txBuf.empty() && peerTxAcc_ >= perChar) {
+                const uint8_t b = txBuf.front();
+                txBuf.pop_front();
+                peerTxAcc_ -= perChar;
+                ++taken;
+                machinePeer_->receiveFromGuest(b, replies);
+            }
+            if (txBuf.empty()) peerTxAcc_ = 0.0;
+            if (!replies.empty()) {
+                if (peerRx_.empty()) peerRxAcc_ = 0.0;
+                peerRx_.insert(peerRx_.end(), replies.begin(), replies.end());
+            }
+            if (wasFull && taken > 0 && txIrqEnable_) raiseIrqSource(IRQ_TDRE);
+        }
+    }
+    // On the CPU thread already: drive the line now.
+    if (irqLineDirty_.exchange(false, std::memory_order_acquire)) pushIrqLine();
 }
 
 size_t SuperSerialCard::rxQueueDepth() const
@@ -796,6 +865,9 @@ void SuperSerialCard::advanceCycles(int cycles)
     if (irqLineDirty_.exchange(false, std::memory_order_acquire)) {
         pushIrqLine();
     }
+    // A peer that is part of the machine (VSDrive) runs on its cycles.
+    if (machinePeerArmed_.load(std::memory_order_relaxed) && cycles > 0)
+        serviceMachinePeer(cycles);
 
     // [B] R6551 "Continuous Data Transmit", figure 7: with the transmit
     // interrupt armed and nothing to send, "IRQ interrupts continue to occur
@@ -1176,7 +1248,8 @@ void SuperSerialCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     if (!(low4 & 0x08)) return;
     if ((low4 & 0x04) && !builtInPort_) return;
     const uint8_t reg = low4 & 0x03;
-    std::lock_guard<std::mutex> lk(bufferMtx);
+    std::unique_lock<std::mutex> lk(bufferMtx);
+    const size_t tapBefore = printerSpoolBase_ + printerSpool_.size();
     switch (reg) {
         case 0x0: {  // TDR (data register) — push to TX queue.
             // Real 6551 transmits all 8 bits up to `m_wordlength`.
@@ -1205,6 +1278,11 @@ void SuperSerialCard::deviceSelectWrite(uint8_t low4, uint8_t v)
         case 0x2: applyCommandReg(v);     break;
         case 0x3: applyControlReg(v);     break;
     }
+    // A byte the printer tap took goes to the printer's mechanism at this
+    // instant, the ring's lock released (the drain takes it): MachineTimeDevice.h.
+    const size_t tapAfter = printerSpoolBase_ + printerSpool_.size();
+    lk.unlock();
+    if (tapAfter != tapBefore) syncHostPrinter(static_cast<int>(tapAfter - tapBefore));
 }
 
 void SuperSerialCard::transmitByte(uint8_t v)

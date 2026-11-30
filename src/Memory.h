@@ -109,6 +109,7 @@ public:
     /// 3.6 x 4 = ~14x with both fitted — and then, until 2026-11-18, the
     /// Zip took over at ~3.9x inside every TransWarp slow-down window, which
     /// is exactly when the card had asked for 1 MHz.
+    void requestSliceEnd(); bool takeSliceEndRequest(); bool speedMayChange() const; uint64_t cyclesToAcceleratorChange() const; bool accelRead(pom2::CpuSocketAccelerator&, uint16_t, uint8_t&); void accelWrite(pom2::CpuSocketAccelerator&, uint16_t, uint8_t);   // MemoryGamePort.cpp
     double cpuSpeedMultiplier() const
     {
         const double m = slots.cpuSpeedMultiplier();
@@ -1002,6 +1003,7 @@ public:
     // via $C000 / clears the strobe via $C010. State + FIFO live in
     // pom2::Keyboard (`keyboard_`); these forward to it, and the softswitch
     // read path calls `keyboard_.readLatch()` / `lastKey7()` directly.
+    void stampKeyRepeat();   // the encoder's auto-repeat, once per CPU slice (MemoryPaste.cpp)
     /// A live key. The ][ / ][+ keyboard cannot emit $61-$7A, so a-z folds
     /// to A-Z there, as pasteText already did: typing `print 6*7` with the
     /// host's Caps Lock off answered ?SYNTAX ERROR (bug hunt 2026-09-29).
@@ -1394,7 +1396,6 @@ private:
     void noteBankWrite(uint16_t addr, bool toAux, uint8_t v);
     void checkBankRead(uint16_t addr, bool fromAux, uint8_t v);
 
-
     std::array<uint8_t, 0x10000> mem{};       // flat 64 KB RAM/ROM mirror
     std::array<bool,    0x10000> writable{};  // false in ROM regions
     // Write-watchpoint table: one byte per address, empty until the first
@@ -1636,12 +1637,11 @@ private:
             : static_cast<uint64_t>(std::ceil(static_cast<double>(d) / vRatio_)));
     }
 
-    // Cassette: non-owning pointer set by EmulationController.
-    CassetteDevice* cassette = nullptr;
+    CassetteDevice* cassette = nullptr;   // non-owning, set by EmulationController
+    uint64_t cassetteBeam_ = 0; bool cassetteBeamValid_ = false; bool sliceEndRequested_ = false;   // MemoryGamePort.cpp
 
-    // Dallas DS1216E No-Slot Clock. Non-owning; lives in
-    // EmulationController so it survives profile switches (battery-
-    // backed RTC keeps state across resets on real hardware).
+    // Dallas DS1216E No-Slot Clock. Non-owning; lives in EmulationController so
+    // it survives profile switches (battery-backed: state across resets).
     pom2::NoSlotClock* noSlotClock_ = nullptr;
 
     // Zip Chip seam (CpuSocketAccelerator.h). The helpers run on the

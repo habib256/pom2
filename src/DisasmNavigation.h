@@ -48,6 +48,14 @@ uint16_t disasmPrevious(const uint8_t* mem64k, uint16_t addr, Cpu6502Set set);
 uint16_t disasmStep(const uint8_t* mem64k, uint16_t addr, int count,
                     Cpu6502Set set);
 
+/// Where "follow the operand" goes from the instruction at `addr` (the
+/// listing's Right arrow, the Debugger's and a Memory Viewer's): a
+/// three-byte instruction's absolute operand, a branch's target, a
+/// Rockwell / WDC BBR / BBS's target. False for anything else (immediate,
+/// zero page, implied).
+bool disasmFollowTarget(const uint8_t* mem64k, uint16_t addr, Cpu6502Set set,
+                        uint16_t& target);
+
 } // namespace pom2
 
 #endif // POM2_DISASM_NAVIGATION_H

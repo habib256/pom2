@@ -185,6 +185,14 @@ void MainWindow::registerPanels()
             return devicePanelCoordinator_->captureInventory().ethernetPlugged();
         } });
 
+    // Memory Viewers 2-8 are the same window, more of them: offered by
+    // Tools > New Memory Viewer (DebugCoordinator), not as eight menu rows.
+    // Their catalog rows still persist, dock and travel with a layout.
+    for (int i = 1; i < pom2::memview::kViewerCount; ++i)
+        panels_.hideFromUi(pom2::memoryViewerPanel(i));
+    debugCoordinator_->bindViewerFlags(
+        [this](int i) -> bool& { return show(pom2::memoryViewerPanel(i)); });
+
 #ifdef __EMSCRIPTEN__
     // AiControlServer::start() cannot open a listening socket in the browser
     // sandbox, so the panel is absent rather than greyed: a greyed row says
@@ -246,13 +254,22 @@ void MainWindow::registerPanelDraws()
     draw(P::CardMonitor,  [this] { renderCardMonitorPanel(); }, /*always=*/true);
     draw(P::Voxel,        [] { /* drawn inside renderScreenWindow */ });
     draw(P::VoxelSettings,[this] { renderVoxelSettingsWindow(); });
-    draw(P::MemViewer,    [this] { renderMemoryViewerWindow(); });
+    // Always drawn: it draws all eight Memory Viewers, open ones only, with
+    // one lock between them (DebugCoordinator); the other seven rows draw
+    // nothing of their own.
+    draw(P::MemViewer,    [this] { renderMemoryViewerWindow(); }, /*always=*/true);
+    for (int i = 1; i < pom2::memview::kViewerCount; ++i)
+        draw(pom2::memoryViewerPanel(i), [] { /* drawn with Memory viewer 1 */ });
     // Always drawn: "Show $xxxx in the listing" from another window opens it.
     draw(P::Debugger,     [this] { debuggerPanel->render(*controller,
                                                          &show(P::Debugger));
                                    // Its "Save state here" (QuickSlots.h).
                                    if (debuggerPanel->takeSaveStateRequest())
-                                       runQuickSlot(pom2::QuickSlots::Action::SaveNew, 0); }, /*always=*/true);
+                                       runQuickSlot(pom2::QuickSlots::Action::SaveNew, 0);
+                                   // "Show $xxxx in the Memory Viewer" from its menus.
+                                   uint16_t at = 0;
+                                   if (debuggerPanel->takeMemoryViewerRequest(at))
+                                       debugCoordinator_->showInMemoryViewer(at); }, /*always=*/true);
     draw(P::ScreenInspector, [this] {
         screenInspector_->render(*controller, *display, &show(P::ScreenInspector),
                                  [this] { saveScreenshot(); },
@@ -281,8 +298,7 @@ void MainWindow::registerPanelDraws()
                 debuggerPanel->showAddressInListing(request.at.addr, request.at.bank);
                 break;
             case R::Kind::MemoryViewer:
-                show(P::MemViewer) = true;
-                debugCoordinator_->memoryViewer().navigateToAddress(request.at.addr);
+                debugCoordinator_->showInMemoryViewer(request.at.addr);
                 break;
             case R::Kind::Watch:
                 debuggerPanel->applyAddressAction(*controller, pom2::DebugAddressAction::Watch,
@@ -359,6 +375,9 @@ const char* panelIcon(pom2::PanelId id)
     case P::Voxel:         return ICON_FA_CUBES;
     case P::VoxelSettings: return ICON_FA_CUBE;
     case P::MemViewer:     return ICON_FA_MEMORY;
+    case P::MemViewer2: case P::MemViewer3: case P::MemViewer4: case P::MemViewer5:
+    case P::MemViewer6: case P::MemViewer7: case P::MemViewer8:
+                           return ICON_FA_MEMORY;
     case P::Debugger:      return ICON_FA_BUG;
     case P::ScreenInspector: return ICON_FA_CROSSHAIRS;
     case P::Watch:         return ICON_FA_EYE;
@@ -443,6 +462,8 @@ void MainWindow::loadPanelVisibility()
     debuggerPanel->setHeaderDetailed(settings->getBool("debugger_header_detailed", false));
     // The Memory Heatmap's choices (mode, fade, banks, orientation...).
     memHeatmap_->setOptionsText(settings->getString("memory_heatmap_options", ""));
+    // Each Memory Viewer's place, bank, view and width (MemoryViewerPolicy.h).
+    debugCoordinator_->setSettingsText(settings->getString("memory_viewer_state", ""));
     screenInspector_->setBeamColour(static_cast<uint32_t>(
         settings->getInt("screen_inspector_beam_colour",
                          static_cast<int>(screenInspector_->beamColour()))));
@@ -457,6 +478,7 @@ void MainWindow::savePanelVisibility()
     settings->setString("debugger_watch_list", debuggerPanel->watchListText());
     settings->setBool("debugger_header_detailed", debuggerPanel->headerDetailed());
     settings->setString("memory_heatmap_options", memHeatmap_->optionsText());
+    settings->setString("memory_viewer_state", debugCoordinator_->settingsText());
     settings->setInt("screen_inspector_beam_colour",
                      static_cast<int>(screenInspector_->beamColour()));
 }

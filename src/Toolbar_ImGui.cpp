@@ -330,8 +330,8 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
     // bucket the cyclesPerFrame value rounds into; off-bucket values
     // (the user typed a custom speed) read as
     // "custom" with no checkmark. The buckets follow the active video
-    // standard (1× = 17045 @60 Hz NTSC, 20313 @50 Hz PAL) so "1×" is the
-    // machine's real clock on both.
+    // standard (1× = one video frame: 17030 NTSC, 20280 PAL) so "1×" is real
+    // time on both; 2× and 4× pace the WHOLE machine (HostPacing.h).
     const VideoTiming& vt = pom2VideoTiming(snap.videoStandard);
     // 1× is the profile's stock budget. Every profile's is the stock clock
     // now — the //c Plus's 4 MHz is its built-in accelerator (a ZipChip the
@@ -342,8 +342,6 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
     const int kSpeed2x  = kSpeed1x * 2;
     const int kSpeed4x  = kSpeed1x * 4;
     static constexpr int kSpeedMax = 1'000'000;
-    const double mhz1x =
-        static_cast<double>(kSpeed1x) * vt.cpuClockHz / vt.cyclesPerFrame / 1e6;
     const char* speedLabel = "Speed";
     if      (snap.cyclesPerFrame == kSpeed1x)  speedLabel = ICON_FA_GAUGE_SIMPLE " 1×";
     else if (snap.cyclesPerFrame == kSpeed2x)  speedLabel = ICON_FA_GAUGE      " 2×";
@@ -360,17 +358,13 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
     ImGui::SetNextItemWidth(comboWidth(ICON_FA_HOURGLASS_HALF " 0.25 %"));
     if (ImGui::BeginCombo("##POM2ToolbarSpeed", speedLabel)) {
         char lbl[64];
-        std::snprintf(lbl, sizeof lbl,
-                      ICON_FA_GAUGE_SIMPLE " 1× (%.2f MHz)", mhz1x);
-        if (ImGui::Selectable(lbl, snap.cyclesPerFrame == kSpeed1x))
+        // Host pacing, not a CPU frequency (an accelerator's unit): the
+        // whole machine runs k times faster in the host's time.
+        if (ImGui::Selectable(ICON_FA_GAUGE_SIMPLE " 1× real time", snap.cyclesPerFrame == kSpeed1x))
             r.setCyclesPerFrame = kSpeed1x;
-        std::snprintf(lbl, sizeof lbl,
-                      ICON_FA_GAUGE       " 2× (%.2f MHz)", mhz1x * 2);
-        if (ImGui::Selectable(lbl, snap.cyclesPerFrame == kSpeed2x))
+        if (ImGui::Selectable(ICON_FA_GAUGE " 2× whole machine", snap.cyclesPerFrame == kSpeed2x))
             r.setCyclesPerFrame = kSpeed2x;
-        std::snprintf(lbl, sizeof lbl,
-                      ICON_FA_GAUGE_HIGH  " 4× (%.2f MHz)", mhz1x * 4);
-        if (ImGui::Selectable(lbl, snap.cyclesPerFrame == kSpeed4x))
+        if (ImGui::Selectable(ICON_FA_GAUGE_HIGH " 4× whole machine", snap.cyclesPerFrame == kSpeed4x))
             r.setCyclesPerFrame = kSpeed4x;
         if (ImGui::Selectable(ICON_FA_BOLT       " MAX (uncapped)",
                               snap.cyclesPerFrame == kSpeedMax))
@@ -387,7 +381,10 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
     }
     // Before the clock label: SetTooltip overrides the previous one, and the
     // "last item" below would be the label (bug hunt 2026-11-25).
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Emulation speed");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Speed of the whole machine — CPU, cards, drives, printer and sound\n"
+                          "together; the program cannot tell. An accelerator (Zip Chip,\n"
+                          "FASTChip, TransWarp) is the other thing: the 6502 alone.");
     // The machine's own clock, when it is not the stock one or the machine
     // has an accelerator on board: "1×" is the pacing, and a //c Plus at "1×"
     // runs at 4 MHz. Without this the Esc-at-reset switch to 1 MHz was

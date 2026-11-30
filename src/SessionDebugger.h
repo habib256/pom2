@@ -108,4 +108,28 @@ bool debuggerHoldsBreakpoints(const Debugger& debugger);
 void applySessionDebuggerBreakpoints(Debugger& debugger, const M6502& cpu,
                                      const SessionDebuggerRecord& record);
 
+// ── Run or stopped ──────────────────────────────────────────────────────
+// Whether the machine was RUNNING or STOPPED (the debugger's Stop, a
+// breakpoint, a step) when the session was saved — Grouik's question,
+// 2026-11-30: a session saved stopped at a PC comes back stopped at that PC,
+// one saved running comes back running. Its own section, "RUNSTATE", not a
+// field of DEBUGGER: that record is refused whole when a byte is added to
+// it, and a reader that does not know a section skips it — an older POM2
+// restores the machine and keeps its own run state. Written by the saves a
+// person makes (SessionSaveOptions::debugger), so input recordings and tests
+// stay byte-stable. Payload: u8 version (1), u8 state (0 running, 1 stopped).
+inline constexpr char kSessionRunStateSection[] = "RUNSTATE";
+
+enum class SessionRunState : uint8_t {
+    NotRecorded,   ///< an older session, or one saved without the section
+    Running,
+    Stopped,
+};
+
+void appendSessionRunState(std::vector<uint8_t>& core, bool stopped);
+/// NotRecorded when the section is absent or from a later version (its
+/// state is then not guessed). False with `error` on a malformed one.
+bool readSessionRunState(const std::vector<uint8_t>& core, SessionRunState& out,
+                         std::string& error);
+
 }
