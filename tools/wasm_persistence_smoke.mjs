@@ -6,7 +6,21 @@ import { spawn } from 'node:child_process';
 import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
+import { inflateSync } from 'node:zlib';
 import path from 'node:path';
+
+// A session file is a 20-byte header, a payload and a CRC32. Since version 8
+// the payload is compressed: byte 1, the inflated length (u32 LE), a zlib
+// stream (docs/session-format.md). The checks below read the RECORDS, so they
+// read them inflated, laid out as a version-7 file had them.
+function sessionRecords(archive) {
+  if (archive.readUInt32LE(8) < 8) return archive;
+  const payload = archive.subarray(20, archive.length - 4);
+  assert.equal(payload[0], 1, 'unknown session payload encoding');
+  const records = inflateSync(payload.subarray(5));
+  assert.equal(records.length, payload.readUInt32LE(1), 'session payload length');
+  return Buffer.concat([archive.subarray(0, 20), records, archive.subarray(archive.length - 4)]);
+}
 
 const bundle = path.resolve(process.argv[2] || 'wasm');
 const lazyDisk = 'bundled_disks/A2FILECMD-PRODOS-XL-1.0.2mg';
@@ -213,7 +227,8 @@ try {
   await click(400, 78); // Resume this machine on reload
   await waitFor(() => evaluate("Module.FS.analyzePath('/persistent/browser-resume.enabled').exists"),
     '//c automatic checkpoint');
-  assert.equal((await checkpoint()).version, 7);
+  // The file version: 8 since the compressed container (session-format.md).
+  assert.equal((await checkpoint()).version, 8);
   // A manually paused session must stay paused after a real tab reload.
   await click(110, 10); // Machine
   await click(150, 58); // Pause
@@ -281,17 +296,18 @@ try {
   const writable = await checkpoint();
   assert.match(writable.marker, /^stopped\n[01]\n$/);
   const archive = Buffer.from(writable.bytes);
+  const records = sessionRecords(archive);
   let pos = 20;
-  const skip = () => { const length = archive.readUInt32LE(pos); pos += 4; const start = pos; pos += length; return {start, length}; };
+  const skip = () => { const length = records.readUInt32LE(pos); pos += 4; const start = pos; pos += length; return {start, length}; };
   skip(); skip(); // configuration and CPU/RAM core
-  if (archive.readUInt32LE(8) >= 7) skip(); // embedded cassette
+  if (records.readUInt32LE(8) >= 7) skip(); // embedded cassette
   let media;
   for (let slot = 0; slot < 8; ++slot) {
-    const kind = archive[pos++]; skip(); const state = skip();
+    const kind = records[pos++]; skip(); const state = skip();
     if (kind === 1) {
-      const runtimeLength = archive.readUInt32LE(state.start);
+      const runtimeLength = records.readUInt32LE(state.start);
       const start = state.start + 4 + runtimeLength + 4;
-      media = archive.subarray(start, start + 5);
+      media = records.subarray(start, start + 5);
     }
   }
   assert(media && media.subarray(0, 4).equals(Buffer.from([68,77,83,1])),
@@ -337,7 +353,7 @@ try {
   const hdvCheckpoint = await checkpoint();
   assert.match(hdvCheckpoint.marker, /^stopped\n[01]\n$/);
   const hdvArchive = Buffer.from(hdvCheckpoint.bytes);
-  assert(hdvArchive.includes(Buffer.from([66,77,83,1])), 'HDV sparse blocks missing from checkpoint');
+  assert(sessionRecords(hdvArchive).includes(Buffer.from([66,77,83,1])), 'HDV sparse blocks missing from checkpoint');
   assert(hdvArchive.length < 1024*1024, 'sparse HDV was archived at full size');
   await evaluate(`(() => {
     Module.FS.unlink('/persistent/session-block.hdv'); Module.pom2StateDirty = true;
