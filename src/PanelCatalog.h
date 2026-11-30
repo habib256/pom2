@@ -89,7 +89,7 @@ enum class PanelId : std::size_t {
     Crt, CardMonitor, Voxel, VoxelSettings,
     MemViewer, Debugger, ScreenInspector, Watch, MemBar, MemBarH, MemGrid,
     MemHeatmap,
-    HgrPaint, HgrSprite, AyKeys, AiControl,
+    HgrPaint, PageMonitor, HgrSprite, AyKeys, AiControl,
     Welcome, RomStatus, Abstraction,
     Count,
 };
@@ -277,7 +277,16 @@ inline constexpr PanelInfo kPanelCatalog[] = {
 { PanelId::HgrPaint, "panel.hgrpaint", "Paint Editor", PanelGroup::Tools,
   "show_hgr_paint", nullptr,
   "Paint directly into HGR/GR/DHGR/DLGR video RAM through the real NTSC\n"
-  "pipeline (image import included); the page monitor shows TEXT too." },
+  "pipeline (image import included)." },
+// The display name is THIS string and nothing else: the window title, the
+// menus and the palette read it (MainWindow_PageMonitor.cpp), and the window
+// is identified by "###PageMonitor", so renaming it is a one-line change that
+// keeps the docked place.
+{ PanelId::PageMonitor, "panel.pagemonitor", "Page Monitor", PanelGroup::Tools,
+  "show_page_monitor", nullptr,
+  "The machine's video pages, live and read-only: two side by side, each\n"
+  "the page on screen, the page not displayed, or any HGR / GR / DHGR /\n"
+  "DLGR / TEXT page; the byte under the mouse in a tooltip." },
 { PanelId::HgrSprite, "panel.hgrsprite", "HGR Sprite Editor", PanelGroup::Tools,
   "show_hgr_sprite", nullptr,
   "Draw HGR sprites on a scratch page, grab from / stamp to the live\n"

@@ -1,4 +1,4 @@
-# Resumable sessions (v7; v1–v6 compatible)
+# Resumable sessions (file version 8; versions 1–7 still load)
 
 `.pom2session` bundles CPU/RAM state, supported card state and embedded
 floppy/block contents and program tapes, including unsaved writes. Opening a
@@ -19,7 +19,14 @@ dropping its cards and disks.
   II's four PROM images and configuration, Slinky's 4 KB firmware, and the
   clock card's slot/expansion ROM bytes are embedded. Empty slots are
   reconstructed as well. Slinky's sparse 1 MB RAM and the clock's in-progress serial and
-  timer state are included; host wall-clock time continues advancing.
+  timer state are included; host wall-clock time continues advancing. The
+  clock counts its TP and DATA_OUT phases on the video standard's clock, never
+  an accelerator's (the uPD1990AC has its own crystal), so its record is the
+  same with a Zip Chip, a FASTChip or a TransWarp running; under one, the
+  fraction of a standard-clock cycle not yet counted follows as an IEEE double
+  (`CLK1` grows from 54 to 62 bytes). Until 2026-11-30 the record held a TP
+  period in accelerated cycles and such a session was refused by its own
+  loader.
 - Read-only or writable 5.25-inch media: DOS/ProDOS
   sector images, 13-sector images and nibble images, including normalized
   supported wrappers. Both drives of every Disk II are embedded as nibble
@@ -30,8 +37,9 @@ dropping its cards and disks.
   Supported MacBinary wrappers are stripped during the original mount.
 
 - On //c-class machines, both built-in serial ACIAs, the IOU mouse,
-  Mockingboard 4c and Le Chat Mauve adapter are included. Serial ports must
-  be idle, without listeners/connections or queued transport bytes.
+  Mockingboard 4c and Le Chat Mauve adapter are included. A serial port saves
+  with its listener, telnet peer or VSDrive host live: it is restored as if
+  its cable had been pulled ([The cable is unplugged](#the-cable-is-unplugged-kinds-42-44-serial-kind-7)).
 - Read-only or writable 400K/800K media in the onboard Sony mechanisms
   and SmartPort 3.5-inch units are embedded, including WOZ/MOOF captures.
   The SmartPort chain geometry and unit types are reconstructed; transfer buffers,
@@ -40,8 +48,8 @@ dropping its cards and disks.
 - Version 6 adds both drives of ProDOS HDV cards and HDV units in mixed
   SmartPort chains. Raw and 2IMG block contents, protection flags, dirty
   blocks and partial transfers survive without reopening source files.
-  The ProDOS card's built-in slot ROM is checked. SmartPort still requires the
-  built-in firmware; external Liron firmware is unsupported.
+  The ProDOS card's built-in slot ROM is checked. (A SmartPort card running
+  Apple's Liron dump joined in v7 — see below.)
 
 - Version 7 adds Zip Chip socket state, TransWarp firmware/shadow/timers,
   CFFA 2.0 EEPROM/ATA state and embedded block media, Phasor, SSI263 Echo+,
@@ -54,13 +62,100 @@ dropping its cards and disks.
   queue is not saved. The Passport MIDI card (kind 21) saves both chips: the
   MC6840's latches, counters, control registers, flags and timer 3's
   prescaler phase, and the MC6850's registers with the time left on the
-  character being shifted out. Bytes already sent are host output and are
-  not replayed.
+  character being shifted out — since 2026-11-30 also, flagged by status
+  bit 4, the chip's bus time and that character's end as IEEE doubles
+  (`ACI1` grows from 13 to 29 bytes), restored bit for bit so the character
+  ends on the cycle it would have: the 1/16-tick remainder alone truncated,
+  and a character ending less than 1/16 tick past a whole tick (from the
+  334th back-to-back MIDI byte on NTSC) ended one tick early. A record
+  without the times loads as before. Bytes already sent are host output and are
+  not replayed; the byte being shifted out is machine state and is delivered
+  after the load. On the desktop a load first silences the host MIDI port
+  (all notes off) and drops what was drained and not yet played, so no
+  note hangs and no message cut by the load is completed by another
+  moment's bytes.
+- Since 2026-11-29, still v7: both Mouse Cards, the AppleWin-model `mouseaw`
+  (kind 22) and the 68705 `mouse` (kind 23); the Grappler+ (kind 24), the
+  Grappler of 1981 (kind 25) and the Apple Parallel Interface (kind 26); and
+  the SmartPort 3.5" card running Apple's Liron dump (`roms/liron.rom`). Each
+  card's firmware is embedded, so the restore needs none of `roms/`. The mice
+  keep everything the guest can see — mode, position, clamp window, buttons
+  and their history, pending interrupt causes and the IRQ line, the PIA, the
+  command cursor; the AppleWin model also its TIMEDATA rate and the next
+  VBL edge as a CPU-cycle stamp (its own 60 Hz timer is not on the PAL beam),
+  the 68705 model its whole MCU. The host pointer is not in a session: on
+  load every mouse takes the counters the host last sent as its baseline, so
+  the next host motion moves the cursor by exactly that motion, and the
+  button the host holds now. The parallel cards keep their latches, ACK and
+  IRQ state, ROM bank and DIP switches; the `$C800` owner travels in the core
+  as for every card. The printer and its paper are the host's: nothing
+  printed is replayed, and a restored card prints onto the printer as the
+  host has it. A card holding a byte its printer has not taken refuses the
+  capture until the printer takes it.
+- Also since 2026-11-29: POM2's synthetic `printer` card (kind 27, no state:
+  it takes every byte at once), VidHD (28), Saturn 128K (29, its 128 KB and
+  bank latches), Videx Videoterm (30) and UltraTerm (31, CRTC, control
+  registers, VRAM; firmware and character ROMs embedded), E-Z Color (32, the
+  TMS9918A with its 16 KB VRAM; the JP2 interrupt jumper in the identity),
+  the expansion Super Serial Card (serial identity 2, Apple's EPROM embedded
+  when it runs it) and the CFFA3000 rebuilt as itself
+  (SmartPort identity 3, fixed bays). Their rewind blob was already the whole
+  bus state; the session adds the identity that rebuilds the card.
+- Also since 2026-11-29, the cards wired to the outside world: Uthernet I
+  (kind 42, the CS8900A with the frames in its buffer), Uthernet II (43, the
+  W5100's registers, Sn_IR and both 8 KB buffers) and the FujiNet relay (44);
+  and every Super Serial Card saves with its link live. None of them carries
+  its host side: [the cable is unplugged](#the-cable-is-unplugged-kinds-42-44-serial-kind-7)
+  at a restore.
+- Also since 2026-11-29, the cards with a processor or a bus protocol of
+  their own ([kinds 33-41](#cards-with-their-own-processor-kinds-33-41)):
+  the Microsoft SoftCard (33), SoftCard II (34), ALS CP/M Card (35), PCPI
+  Applicard (36), the Premium SoftCard //e in the //e auxiliary slot (37),
+  the Apple II Workstation Card (38), the `liron` card at silicon level (39,
+  its IWM, its SmartPort bus responder and its bays' 3.5-inch and hard-disk
+  media), the DAN ][ (40, both SD images) and the CCS 7710 (41). Each card's
+  second processor resumes on the instruction and the cycle it was at; the
+  card RAM, the firmware and the pacing remainders the rewind blob leaves out
+  are in the record.
 - The machine snapshot's Memory trailer ends with an optional beam-clock
   section (24 bytes: CPU anchor, video anchor, video cycles per CPU cycle as
   an IEEE double). Under an accelerator the beam no longer follows the CPU
   counter, so a restore without it lands on another scanline. Older blobs end
   before it and restore with the beam on the CPU counter, as they always did.
+  **The clock a load starts at** (2026-11-30). Every card record is counted
+  in the clock its card ran at, so a machine taking a session goes on the
+  saved accelerator multiplier (the `BUSCLOCK` section) once its core is
+  restored and before any card takes its record — the same order whether
+  the load rebuilds the machine or loads in place over the running one.
+  Without it a rebuilt machine started on the stock clock until its first
+  chunk, and one loaded in place on whatever its accelerator was doing (a Zip
+  Chip, FASTChip or TransWarp in another state than at the save, the //c
+  Plus's 4x slowed by a slot access): a card that rescales a remainder to its
+  clock (the Porte Parole) or checks one against it (the Workstation Card)
+  lost the record's exactness or refused it, and the ALS CP/M Card, the
+  AppleWin mouse and the SSI263s ran off the saved timeline. The records
+  checked against the clock before anything is replaced (the Workstation
+  Card's remainders) are checked against the one the load will apply, not
+  the one the live card happens to run at. **Only the accelerator comes from
+  the session**: it is machine state (the Zip Chip's, the FASTChip's and the
+  //c Plus's registers travel in the core, the TransWarp's in its record).
+  The speed menu, slow motion and MAX (`--cpu-max`, the speed slider) are the
+  host's pacing and stay as the user has them — through a load in place and
+  through a rebuild alike, where they are kept as the factor of a video frame
+  they are (x2 of an NTSC frame becomes x2 of a PAL session's; MAX stays MAX;
+  a rebuild used to reset them to the profile's 1x); the cards are put on the
+  clock the two make together, as every chunk computes it. No card record
+  depends on the pacing: the chips with a time base of their own (the speech
+  chips, DEV.md § Clock sources) count the machine's time, never the paced
+  clock, since 2026-11-30. A recording or a playback of host input running
+  at the load ends there ("the machine jumped in time"), before the clock
+  moves: a playback pins the clock to its recording's, and the load is exact. The video standard needs
+  nothing: a load in place is the same profile (the machine identity is the
+  profile's key, and the ENV section the firmware and geometry). A load
+  refused at any step never reaches that point, so it leaves the running
+  machine's clock as it was. When the running machine could not take the
+  session in place and the rebuild refuses too, the refusal names both
+  reasons, the in-place one first.
 - A ProDOS host-folder volume is captured as its current block image. It
   resumes as a detached disk, without the directory path or host syncing.
 - Program tapes embed their pulse source, cursor, comparator/output state,
@@ -69,9 +164,9 @@ dropping its cards and disks.
 
 Le Chat Mauve cards are also supported on slotted machines. SmartPort-based
 cards, including CFFA3000 and SuperDrive, preserve their unit topology and
-SuperDrive mode through the SmartPort record; they require POM2's built-in
-firmware rather than an external Liron ROM. CFFA 2.0 uses its separate ATA
-record.
+SuperDrive mode through the SmartPort record, on POM2's built-in firmware or
+(a `smartport35` card on a slotted machine) on Apple's Liron dump, which the record
+then embeds. CFFA 2.0 uses its separate ATA record.
 
 Restored disks are detached from host files; the drive label is `(session disk)`.
 Version 5 writable media retain their guest-visible protection/write-enable
@@ -85,15 +180,19 @@ Reopen the bundle explicitly on subsequent launches, or enable the browser
 automatic-resume option described below. The loader recreates the machine configuration automatically.
 Host gamepad input, mixer settings and window layout stay live.
 
-Unsupported cards, unknown socket accelerators, pending eject/write-back
-operations, active serial transports and streamed audio decks cause refusal. No unsupported device is
-silently omitted. A session can capture unsaved floppy writes without
+Every catalog card is supported (see [Preparing a machine](#preparing-a-machine-and-resolving-refusals),
+which lists the only refusals left: transient states, streamed audio decks
+and the size limit); a live network or serial link never refuses. No
+unsupported device is silently omitted. A session can capture unsaved floppy writes without
 flushing them. Before loading, outgoing dirty host-backed media must still
 be flushed or saved; outgoing detached session media can be rolled back.
 Outgoing host cassette recordings must be saved/cleared before replacement;
-detached session recordings may be rolled back. Remove outgoing network or
-Workstation cards before requesting a different topology; the loader does
-not stop their host workers under the machine lock.
+detached session recordings may be rolled back. A load that replaces the
+machine first joins the outgoing cards' host workers — a Super Serial Card's
+listener or VSDrive host, a FujiNet link — with no lock held, once every other
+check has passed, as Slot Config does; it never joins one under the machine
+lock. The Workstation Card has no host worker (POM2 attaches no LocalTalk
+network) and is replaced like any card.
 
 ## Using it
 
@@ -155,7 +254,133 @@ POM2 --session-load game.pom2session
 ```
 
 These are deferred actions: like `--snapshot-save/load`, they execute in CLI
-order after startup. A load selects the recorded configuration automatically. For a machine already running with its optional
+order after startup. A load selects the recorded configuration automatically.
+The CLI thread waits for the owner-thread queue, so the restore is complete
+before the next action starts, and from a `--session-load` to the `--run` or
+`--step` after it the CPU worker is parked: `--session-load s --load 6000:p.bin
+--run 6000` restores, overwrites and jumps with nothing executed in between
+([USER-GUIDE § A cross-development loop](USER-GUIDE.md#a-cross-development-loop);
+`POST /program/load` is the same gesture over HTTP). The restored drives hold
+the session's embedded copies, never the image files as they are now; to read
+a disk rebuilt since, name it AFTER the load — `--session-load s --mount
+s6d1:demo.dsk --load … --run …` swaps it into the restored drive (head,
+motor, phases and sequencer kept, the new file's write-protect), in order and
+held, and drops the embedded copy without writing it anywhere (`"mount"` in
+`POST /program/load`). It serves every drive the drive rack mounts into;
+`--35-disk1/2/3` after the load do the same for the //c Plus's on-board 3.5"
+drives. A `--mount` written before the `--session-load` is a startup mount,
+which the session then replaces.
+
+### Source paths and reopening the disks
+
+A session saved by a person — **File > Save session…**, `--session-save`,
+HTTP `/session/save` — records, for each drive holding a FILE, that file's
+absolute path. It is the optional `HOSTPATH` record (below); the disks stay
+embedded exactly as before, so the session still loads alone when the files
+are gone or on another computer. **A path discloses the user name and the
+folder tree of the computer that saved it**: for a session given to someone,
+save without — untick *Record disk paths in saved sessions* (File menu, and
+the session window), `--session-save-no-paths file.pom2session`, or
+`"omit_paths":true`. Nothing is recorded for a session's own detached copy, a
+ProDOS host-folder volume, or a medium whose file is gone; a disk opened
+from a URL, a `.zip`/`.7z`/`.gz` or TNFS records its LOCAL cache file, never
+the source, and reopening never fetches anything. Browser automatic resume,
+input recordings and every test save record no path.
+
+Reopening is on request only, so the same file gives the same machine:
+`--session-reopen-disks` after the `--session-load` (it modifies the latest
+one), `"reopen_disks":true` on `POST /session/load` and `/program/load`, or
+the *Reopen the source disks* tick. Inside the same hold as the load, each
+recorded file is swapped back into its drive like a `--mount` (all drive
+kinds above, the //c Plus's Sony drives included). An explicit `--mount` /
+`--35-diskN` for a drive later in the same line (or `"mount"` in the same
+request) wins for that drive. A file that is missing, not a path on this
+computer (a session saved on another OS), unreadable or of a kind the drive
+does not take leaves that drive with the session's copy; the load succeeds
+and the drive and the reason are logged, shown on the status line and
+returned in the HTTP reply's `"kept"` list.
+
+**Writes.** On the session's embedded copy, guest writes stay in memory and
+reach no file. On a reopened (or swapped-in) file the drive is an ordinary
+mounted disk: writes go to that file under the normal policy — writable by
+default, the write-protect notch being the file's host read-only bit — and
+reach it about a second after the drive goes quiet (block devices on their
+own autosave). The external-change guard applies as to any mount: the
+baseline is the file as read at the reopen, so a disk image rebuilt between
+two runs is simply read fresh, never treated as changed; if another program
+rewrites the file WHILE it is mounted, the next guest write goes to
+`<name>.guest-<timestamp><ext>` beside it and the file is left as the other
+program wrote it.
+
+A drive swapped while the restored machine was mid-way through a block
+transfer fails that transfer: the bytes still to come read `$FF`, a write
+still streaming reaches neither disk, and the card's error is raised (the
+SmartPort card's `$C0n4` bit 0, the HDV card's status bit 5, the CFFA's ATA
+ERR/ABRT); the next call reads the new disk. A path recorded on the other system (`C:\dev\x.dsk` read on macOS or Linux,
+`/home/u/x.dsk` read on Windows) is recognised from its text alone
+(`hostPathShape`, `SessionMedia.h`) and kept as the session's copy with
+"not a path on this computer": no file call is made on it.
+
+### The debugger's working state
+
+A session a person saves (File > Save session…, `--session-save`, HTTP,
+quick save, the Debugger's *Save state here*) and the browser's automatic
+checkpoints also carry the debugger's working state, when there is any:
+
+- every breakpoint — on the PC (BP), on a read (BPMR) or a write (BPMW) —
+  with its physical bank qualifier (`main`, `auxN`, `lcN`, `auxNlcN`, `romN`,
+  `slotN`, `io`, `flat`…, [debugger-banks.md](debugger-banks.md)), its
+  register condition and its gate (beam window, byte value, passes to let go
+  by). A gate's pass **counter** is not saved: it restarts at zero, so "let 3
+  passes go" counts from the restored point;
+- the Watch window's list (address, bank, format) and the cycle counter's
+  mark;
+- the **paths** of the symbol file and the source map, never their tables:
+  the assembler rewrites them at every build, so they are re-read from the
+  files at the restore. They follow the disk-path privacy choice (the same
+  tick, `--session-save-no-paths`, `"omit_paths"`). A file that is missing or
+  not a path on this computer is noted; the machine's built-in names need
+  nothing. A file named with `--symbols` / `--source-map` is never replaced
+  by the session's.
+
+**Restoring.** By default (File > Open session…, `--session-load`,
+`POST /session/load`, `/program/load`, quick load) the session's state
+replaces the debugger's **only when the running debugger holds nothing** — no
+breakpoint, no watchpoint, an empty Watch list. A debugger that holds some
+keeps them, and the load says so (status line, log, the HTTP reply's
+`"notes"`): reloading the same state while moving breakpoints around never
+loses them. To take the session's anyway: `--session-replace-debugger` after
+the `--session-load`, the *Session breakpoints replace mine* tick, or
+`"debugger":"replace"`; to never touch the debugger:
+`--session-keep-debugger` or `"debugger":"keep"`.
+
+Input recordings (`.pom2rec`) carry no debugger state, so they stay
+byte-stable; window layout is never in a session. A machine whose debugger
+holds nothing writes no section, so its session is byte-identical to one
+saved before the record existed.
+
+### Quick save / quick load (desktop)
+
+`Ctrl+Alt+Shift+1`…`9` saves slot N, `Ctrl+Alt+1`…`9` loads it,
+`Ctrl+Alt+Shift+0` saves to a new file named by the time, `Ctrl+Alt+0` undoes
+the last load (a second press redoes it); also File > Quick save / load, the
+command palette (`session.quicksave.N`, `session.quickload.N`,
+`session.quicksave.new`, `session.undoload`) and the Debugger's *Save state
+here* (a new file, while stopped). Each slot is an ordinary `.pom2session`
+written by the same save path, debugger state included, the disk paths
+following the File-menu tick. **Where:** beside the session last loaded by
+name in this run (command line, File > Open session…, HTTP) —
+`part4.pom2session` gives `part4-slot1.pom2session` … and
+`part4-20261129-213000.pom2session` — and before any such load in
+`<user data>/quicksaves/` (`slot1.pom2session` …). A quick load first saves
+the machine as it stands to `<user data>/quicksaves/undo-last-load.pom2session`
+(a session load drops the rewind ring, so this is the undo). An empty slot
+does nothing and says so; the status line names the file, the time and the
+size, or the refusal. The keys are inactive while a text field is being
+edited, and Windows AltGr never triggers them. Not in the browser build (its
+automatic resume is the equivalent).
+
+For a machine already running with its optional
 local AI-control server enabled:
 
 ```sh
@@ -173,19 +398,82 @@ Unknown profile IDs and unsupported devices are refused without replacing the ma
 
 ### Preparing a machine and resolving refusals
 
-The default desktop enhanced PAL //e includes Grappler+ and a Mouse Card;
-neither is supported in a session. In **Machine > Slot Configuration**, remove
-unsupported cards and apply the configuration before saving. The default
-browser //c uses supported built-in devices and Mockingboard 4c.
+**No preparation is needed** (since 2026-11-30). Every card of the slot
+catalog saves, in every slot and on every machine that can hold it — the ][,
+the ][+, the four //e models, and on the //c family the built-in ports, the
+Mockingboard 4c and the Le Chat Mauve adapter — together with the machine's
+own options: the No-Slot Clock, a Zip Chip or a FASTChip //e, RamWorks up to
+8 MB and the Premium SoftCard //e in the //e auxiliary slot. A card's
+configuration travels with it (a model, DIP switches, a jumper, its
+firmware), so the machine rebuilt from a session is the one that was saved,
+on a computer with none of the ROM dumps.
 
-| Refusal | Action |
+What a session still refuses is a moment, not a card: something is half-way
+between the machine and the host, and saving now would either lose it or
+replay it. Wait for it to finish, then save.
+
+| Refusal | What to wait for |
 |---|---|
-| Unsupported card | Remove it before capture. Expansion SSC, parallel printer interfaces, Mouse Cards, Videx (Videoterm and UltraTerm), VidHD, E-Z Color, the Z80 cards (SoftCard, SoftCard II, Applicard, ALS CP/M Card), Saturn 128K, CCS 7710, DAN ][, network and Workstation cards have no session record; neither has the Premium SoftCard //e in the //e auxiliary slot (switch it off in the Machine menu — the refusal names it). The //c IOU mouse is supported. |
-| Serial port not idle | Stop VSDrive/listeners/connections and drain queued transport bytes. Only built-in //c ports are supported, even when an expansion SSC is idle. |
-| Outgoing medium has unsaved changes or pending writes | Let host write-back finish or explicitly sync/save the outgoing medium before loading. Detached session disks can be rolled back without writing their contents to a host file. |
-| Streamed audio deck | Eject it; supported program tapes use embedded pulses. Save or clear an outgoing host cassette recording before replacing it. |
-| Archive exceeds 32 MiB | Reduce the mounted media or their contents. Sparse HDVs omit clean zero blocks, but a dense 32 MiB disk plus machine state exceeds the archive limit. |
+| Printer card holds a byte | A Grappler+, Grappler (1981) or Apple Parallel Interface strobed a byte its printer has not taken (off line, out of paper, disconnected — or, for the last two, a full input buffer). Let the printer take it (back on line, `--printer-port`, or a moment), then save. |
+| Liron disk ejected by the guest | A UniDisk EJECT the host has not carried out yet: the guest already sees the drive empty, and a session cannot say so. Wait the moment it takes the drive panel to take the disk out. |
+| Medium with pending writes or a pending eject | A 3.5-inch, Disk II, block (HDV, CFFA, SmartPort, DAN ][, Liron) or host-folder medium whose write-back or eject is in flight. The autosave lands about a second after the drive goes quiet (`POST /disk/sync` waits for it). A Disk II caught in the middle of an unusually long write burst refuses the same way: wait for the write to end. |
+| Streamed audio deck | Not a moment but a host feature: eject it; program tapes are embedded. |
+| Archive exceeds 32 MiB | Not a moment either: the limit is on the session's content before compression. Reduce the mounted media or their contents. Sparse HDVs omit clean zero blocks, but a dense 32 MiB disk plus machine state exceeds it. |
 | Session path suffix | Desktop save dialogs append a missing suffix; CLI and HTTP saves require an explicit `.pom2session` destination, including after symlink resolution. |
+
+Before a LOAD replaces the running machine, the same rule applies to what
+is going: an outgoing medium with unsaved changes or pending writes must be
+synced first (detached session disks can be rolled back without writing their
+contents to a host file), and an outgoing host cassette recording must be
+saved or cleared.
+
+A card refused as unsupported can only reach a slot by hand, never through
+Slot Config, a profile or the command line: a Workstation Card, a silicon
+`liron`, a Mouse Card or a 1981 Grappler without its firmware (the factory
+leaves the slot empty instead), a card other than the Premium SoftCard in the
+//e auxiliary slot, a socket accelerator other than the Zip Chip and the
+FASTChip.
+
+**The ratchet.** `session_catalog` (`tests/session_catalog_test.cpp`) walks
+every key of the slot catalog (`kCardTypes`, SlotCardCatalog.h) on every
+profile, so a card added to the catalog is walked with no edit to the test.
+Each machine is built the way the application builds it — the profile's slot
+plan through `SlotConfigurationCoordinator::resolve`, every card through
+`SlotCardFactory::create` with its configuration read from the settings (the
+factory builds every catalog key since 2026-11-30; Slot Config only wires),
+the media through `StorageCoordinator::restoreMediaFromSettings` — then run a
+few frames, saved, loaded into a fresh machine of another profile, saved
+again (byte-identical), and run on side by side with the original
+(byte-identical). It also walks every Chat Mauve model, configured cards
+(E-Z Color's jumper, the CCS 7710 and DAN ][ firmware choice, the Grappler+
+and SSC switches, the TransWarp's DIP banks), every bay's write-back opt-in
+flipped away from the process default, the machine options above and the
+fresh-install slot maps; and, since 2026-11-30, the ThunderClock+ with its TP
+interrupt armed under each accelerator (Zip Chip fast and slow, FASTChip //e,
+TransWarp) on an NTSC //e, a PAL //e and a ][+, and every media-less card
+once more on an accelerated //e (Zip Chip) and ][+ (TransWarp), each capture
+asserted to be taken while the machine runs fast; each of those cards is also
+saved with its accelerator fast and loaded IN PLACE into the same machine
+running slow, and the other way round — the load must be the in-place one
+(`EmulationController::lastSessionLoadPath`), recapture to the saved bytes
+and run on in step with a machine rebuilt from the same file — and one
+machine holding every speech chip keeps the speed menu at x2, slow motion at
+50 % and 0.1 % and MAX through such a load with its recapture byte for byte,
+keeps them as a factor through a rebuild from NTSC to PAL, ends a recording
+and a playback of host input at the load, and refuses a malformed `BUSCLOCK`
+with its bytes and its clock unchanged. The stimuli are checked at
+the capture: the Porte Parole speaking, the clock's TP armed, the Passport's
+6850 shifting a character out. A capture or a load that refuses fails the test with
+the card's name and the refusal; so does a catalog key the factory cannot
+build or that no profile could round-trip. The only tolerated outcomes are
+success and a card the catalog says cannot exist on that machine (resolve()
+drops it). ROMs come from `roms/` when the dump is there and from a
+deterministic pattern otherwise, through the factory's resource locator; a
+second pass gives the factory no dump at all. It runs under the suite's
+protected media default like every test, and walks the media-carrying cards
+again under the product's writable default inside the same process, through
+the test seam `ScopedMediaWriteDefault` (`MediaWritePolicy.h`) — safe because
+the only media it mounts are temporary files of its own.
 
 Automatic resume uses the same capture restrictions. After correcting a refusal,
 choose **File > Automatic resume > Retry with current configuration** if
@@ -194,19 +482,93 @@ it does not replace an unsupported device with an empty slot.
 
 ## Wire layout and restoration
 
-All integers are little-endian; maximum file size is 32 MiB.
+All integers are little-endian; maximum file size is 32 MiB, and maximum
+CONTENT (the records below, uncompressed) is 32 MiB minus the 24-byte frame.
+
+### The container (file version 8, 2026-11-30)
+
+A save writes file version 8: the version-7 records below, compressed as one
+zlib stream. The frame is the one every version has:
 
 | Field | Encoding |
 |---|---|
 | Magic | Eight bytes, `POM2SESS` |
-| Version | u32, currently 7; versions 1 through 7 accepted |
+| Version | u32: 8 for every save; 1 through 8 accepted |
 | Machine identity | Nonzero u32 profile identity |
 | Payload size | u32, exactly file size minus 24 |
-| Controller configuration | u32 length + bytes (up to 64) |
-| Core snapshot | u32 length + existing ENV/CPU/MEM/MEX snapshot, plus a 1-byte NMI section while an /NMI edge is pending (up to 17 MiB) |
-| Cassette (v7+) | u32 length + CTS state (magic `CTS` + byte 1) (up to 9 MiB); empty means no tape |
-| Eight slot records | u8 kind + length-prefixed identity (up to 16 KiB) + state (within the 32 MiB file limit; 1 MiB in v1) |
+| Payload | version 8: encoding u8 (1 = zlib), the records' length once inflated u32, then a zlib stream (RFC 1950 header, RFC 1951 DEFLATE blocks, Adler-32). Versions 1-7: the records themselves, uncompressed |
 | CRC32 | u32 IEEE reversed-polynomial CRC over all preceding bytes |
+
+**Compatibility.** Every file of versions 1-7 still loads, unchanged. A POM2
+older than the container refuses a version-8 file with "unsupported session
+version" — it checks the version before anything else, so it never misreads
+compressed bytes as records; a POM2 that meets a version above 8 says the file
+was "saved by a newer POM2". The records inside are version 7's — kinds,
+identities, states and the optional core sections `BUSCLOCK`, `HOSTPATH` and `DEBUGGER`,
+which ride inside the compressed core exactly as before (an older reader's
+"skip a section it does not know" no longer matters: it refuses the whole
+file).
+
+**Limits and checks, in order.** The CRC32 over the file (damage), the
+encoding byte (only 1), the stated length against the content budget of
+32 MiB − 24 BEFORE the one allocation the inflater makes — which is also its
+bound: a stream that would write past it is refused on the byte that would
+— then the inflate itself (block types, code completeness as zlib's
+reference decoder `puff` requires, distances inside the output, stored-block
+lengths), the Adler-32 of the inflated bytes, the inflated length equal to
+the stated one, and no byte after the stream. Only then are the records
+parsed, with every bound they always had (17 MiB core, 16 KiB identity, the
+128 MiB media expansion across slots). A session a user is handed cannot make
+POM2 allocate more than a version-7 file of the same limit could.
+
+**Determinism.** The compressor is POM2's own (`ZlibStream.h`, no library):
+the same machine gives the same bytes on every platform and compiler — no
+randomness, no floating point, ties in the Huffman build broken on the
+symbol number, matcher parameters pinned. Round-trip tests compare
+encodings byte for byte, and a decoded file re-encodes to itself. Any zlib
+reads the stream (`python3 -c "import zlib…"`), and POM2 reads any zlib
+stream without a preset dictionary.
+
+**Where it runs.** Capture copies the machine under the controller lock;
+encoding — the compression with it — runs after the lock is released
+(`saveSessionFile`, `startInputRecording`), as the CRC always did. The
+rewind ring and the SDK snapshot use `captureMachineState` directly and are
+not compressed: rewind captures every frame.
+
+**Sizes** (measured 2026-11-30 with `POM2 --ai-control` and
+`/session/save` on the 1.2.7 tree, the fresh-install //e Enhanced PAL with
+`A2FILECMD-DOS3.3-1.0.dsk` in drive 1, compressed with `ZlibStream`; times
+on an Apple M-series, encode + CRC, before file I/O, for the compressed
+container before the Disk II surface was stored once). "Version 8" is the
+container alone; "v8, one copy" adds the Disk II record that keeps a writable
+floppy once (below):
+
+| Machine | Version 7 | Version 8 | v8, one copy | Save | Load |
+|---|---|---|---|---|---|
+| Fresh-install //e Enhanced PAL + DOS 3.3 disk | 684 454 | 110 420 | 77 882 | 1.8 → 6.6 ms | 1.8 → 3.0 ms |
+| The same, DOS 3.3 disks in both drives | 1 152 673 | 175 436 | 110 456 | | |
+| The same, RamWorks 1 MB | 1 913 258 | 115 210 | 82 319 | 5.1 → 8.7 ms | 4.9 → 5.1 ms |
+| The same, RamWorks 8 MB | 11 088 298 | 124 619 | 92 265 | 29.4 → 24.3 ms | 28.9 → 20.7 ms |
+| ][+ with a SoftCard (and the default map) | 680 307 | 107 084 | 74 586 | 1.8 → 6.5 ms | 1.8 → 2.9 ms |
+| //e with Saturn 128K + Uthernet II + Workstation | 921 243 | 142 951 | 110 461 | 2.4 → 8.5 ms | 2.4 → 4.0 ms |
+
+Where the bytes were: the core's MEX (aux RAM, language cards, every
+RamWorks bank — 10.5 MB at 8 MB) compresses to 0.1 %; MEM to 37 %; ENV (the
+machine ROMs) to 56 %; the Saturn's 128 KB to 157 bytes, the W5100's buffers
+to 84, the Workstation Card's 64 KiB dump to about a third. A mounted
+writable 5.25" disk was stored twice — the nibble capture inside the Disk II
+runtime blob (the rewind's copy) and its media record, about 32 KB each once
+compressed and farther apart than DEFLATE's 32 KiB window — until the record
+kept it once (2026-11-30, below).
+
+### The records
+
+| Field | Encoding |
+|---|---|
+| Controller configuration | u32 length + bytes (up to 64) |
+| Core snapshot | u32 length + existing ENV/CPU/MEM/MEX snapshot, plus a 1-byte NMI section while an /NMI edge is pending, plus the optional `BUSCLOCK` section, plus the optional `HOSTPATH` section (up to 17 MiB), plus the optional `DEBUGGER` section |
+| Cassette (v7+) | u32 length + CTS state (magic `CTS` + byte 1) (up to 9 MiB); empty means no tape |
+| Eight slot records | u8 kind + length-prefixed identity (up to 16 KiB) + state (within the 32 MiB content limit; 1 MiB in v1) |
 
 Slot kinds are 0 empty, 1 Disk II, 2 Mockingboard A/C, 3 Sound II, 4 SNES MAX,
 5 Slinky and 6 ThunderClock+ (v3+), 7 built-in serial, 8 IOU mouse,
@@ -214,7 +576,41 @@ Slot kinds are 0 empty, 1 Disk II, 2 Mockingboard A/C, 3 Sound II, 4 SNES MAX,
 and 12 ProDOS HDV (v6+). Version 7 adds 13 CFFA, 14 TransWarp, 15 Phasor,
 16 SSI263 Echo+, 17 S.A.M., 18 4play and 19 TMS5220C Echo+; 20 Porte Parole
 (MEA8000) joined v7 on 2026-11-07 — a build older than that refuses a session
-that carries it, with "invalid session card record", rather than misreading it.
+that carries it, with "invalid session card record", rather than misreading it
+— and 21 Passport MIDI (MC6840 + MC6850) joined it later the same way, as
+did 22 Mouse Card (AppleWin model), 23 Mouse Card (68705), 24 Grappler+,
+25 Grappler (1981), 26 Apple Parallel Interface, 27 the synthetic printer
+card, 28 VidHD, 29 Saturn 128K, 30 Videx Videoterm, 31 Videx UltraTerm and
+32 E-Z Color on 2026-11-29; 33 Microsoft SoftCard, 34 SoftCard II, 35 ALS
+CP/M Card, 36 Applicard, 37 Premium SoftCard //e, 38 Workstation Card,
+39 Liron, 40 DAN ][ and 41 CCS 7710 joined the same day, and so did 42
+Uthernet I, 43 Uthernet II and 44 FujiNet, numbered explicitly after them.
+New kinds
+are appended, never renumbered; an older reader's kind bound refuses them
+with that message before any record is decoded, so the version stays 7.
+Kind 2's identity is empty for a Mockingboard A/C and `02` for one of the
+two Mockingboards a MEGA Audio emulates (2026-11-29; its state is the same
+MBS2 blob with variant byte 2, and its T1 counter may hold -1, the `$FFFE`
+cycle that card spends before reloading). A build older than it rebuilds an
+A/C and refuses the record ("session card type/firmware differs").
+Kind 17's identity is empty for the original S.A.M. (state empty: its next
+write supplies the level) and `01` for the MEGA Audio's four-DAC S.A.M.
+(2026-11-29; state `SAM4` + version 1 + the four DAC latches, 9 bytes, each
+DAC re-held on its latch at load). Kind 45 (2026-11-29) is the A.L.F. Apple
+Music II: no identity; state `ALF1` + version 1 + for each of the three
+SN76489s its R0-R7 (u16 little-endian: dividers up to `$3FF`, attenuators
+and the noise control up to `$F` / `$7`) and the register a data byte would
+go to (0-7), 56 bytes, refused whole if any field is out of range. The chips'
+counters and noise register are audio-side state, as the AY's are, and run on
+after a load. A build older than either refuses the record.
+The Mockingboard 4c on a //c's internal connector is kind 2 with an empty
+identity: its one-6522 wiring is derived from the profile and slot.
+Kind 9 (Le Chat Mauve)'s identity is its model (0 Féline, 1 Adaptateur //c,
+2 Eve, 3 Video-7, 4 RVB Graph); a Video-7 whose DIP switches select a text
+colour other than white adds that colour's lo-res index (6 blue, 9 amber,
+12 green) as a second byte (2026-11-30). A build older than it refuses the
+2-byte identity ("invalid session card identity"). The invert-bit-7 option is
+a display preference and stays out.
 Configuration v1 is four bytes: version, No-Slot Clock present, enabled and
 slot (255 means no slot). Configuration v2 appends a socket-accelerator kind byte and one
 parameter: 1 = Zip Chip + its boot-fast flag, 2 = FASTChip //e + its power-on speed
@@ -223,13 +619,31 @@ machine snapshot like the Zip Chip's.
 The ENV section carries the exact firmware and geometry used to build the
 candidate; standalone `.pom2snap` loads continue comparing ENV without
 installing it.
-Slot 0 carries kind 11 on //c-class machines and remains empty otherwise;
-no actual peripheral may occupy slot 0. The language card lives in the core
+Slot 0 carries kind 11 on //c-class machines. On a slotted //e it is the
+auxiliary slot, and carries kind 37 when a Premium SoftCard //e sits there
+(2026-11-29); it is empty otherwise, and no other kind may occupy it — a
+build older than kind 37 refused any card there. The language card lives in the core
 memory snapshot. The Sony record contains three presence bytes followed by
 three media blobs, one for each wired mechanism (v4). Version 5 follows
 each media blob with a Sony write-state blob. SmartPort records contain
 runtime state followed by fourteen media blobs; the identity binds the unit
 count, controller mode and empty/3.5-inch/HDV bay topology (HDV requires v6).
+Its first byte is the firmware: 1 = POM2's own, 2 = Apple's Liron dump, whose
+4096 bytes follow the bay types (2026-11-29). The dump supplies only the slot
+page's identity bytes and the `$C800` bank under the same HLE service
+overlays, so the runtime record is identical. Identity 2 is refused on a
+//c-class machine and in SuperDrive mode (the factory never builds either),
+and by a build older than it ("invalid session card identity"). 3 is the
+CFFA3000: POM2's firmware, no Liron dump, no SuperDrive mode, its eight
+devices on fixed bays (no chain compaction) — rebuilt as a CFFA3000.
+Built-in serial (kind 7) identity 1 is a //c port: 1, cable, DIP 1, DIP 2,
+printer tap, modem lines tied, IRQ DIP, raw mode. Identity 2 is the expansion
+card on a slotted machine: the same seven bytes, then a firmware flag and,
+when set, Apple's 2 KB 341-0065-A EPROM. Its runtime record is the same:
+the 17-byte `SSC1` blob, then — since 2026-11-29, only while a received byte
+waits in the RDR — `01` and that byte (19 bytes; a build older than it refuses
+those with "invalid session serial register state"). See [The cable is
+unplugged](#the-cable-is-unplugged-kinds-42-44-serial-kind-7).
 CRC detects damage, not intentional forgery. The loader still validates all
 lengths, type/firmware matches and nested state after checksum verification.
 Disk II timelines and VIA counters receive semantic bounds as well, so an
@@ -237,9 +651,78 @@ otherwise canonical blob cannot request an unbounded clock catch-up or
 overflow a signed timer on the next advance.
 
 Disk II state contains its existing runtime blob followed by two embedded
-media blobs. A media blob is `DRO1`, a presence byte, then (when present)
+media blobs. **The surface is stored once** (since 2026-11-30): the runtime
+blob is the rewind's `D2S1` form, whose per-drive capture flag is followed,
+for a loaded writable nibble disk, by an 8-byte identity and the drive's
+whole surface (35 × 6656 nibbles and 35 owed-to-the-file flags) — the copy a
+rewind rolls a nibble write back with. The drive's media record (`DMS`
+around `DRO1`) carries the very same tracks, so a session writes flag **2**,
+the identity and no surface; the loader rebuilds the flag-1 form from the
+drive's media record (owed flags clear) before any check, so every check and
+the restore read exactly what they read before. A flag 2 on a drive whose
+media record holds no writable nibble surface (empty, WOZ, protected) is
+refused ("invalid session Disk II surface reference"). Files written before
+carry flag 1 and both copies and load as they did; their two copies are equal
+by construction, and a file whose copies differ was, and still is, refused by
+the canonical round trip (the changed track comes out owed). The in-flight
+write burst and the write framing stay in the runtime blob; a WOZ never had
+the runtime copy. The SDK state (libretro save states) keeps writing both
+copies. A build older than this refuses a flag 2 (its length check fails and
+the canonical round trip refuses the record) — and it refuses version 8
+files outright anyway. A media blob is `DRO1`, a presence byte, then (when present)
 sectors-per-track, sector order and nibble-format bytes plus 35 × 6656 raw
-nibbles. Empty blobs are exactly five bytes. No host paths or write-back jobs enter the archive.
+nibbles. Empty blobs are exactly five bytes. No host paths or write-back jobs enter the media records (a source path, when recorded, is the separate `HOSTPATH` section below).
+
+The `BUSCLOCK` section (2026-11-30) follows the machine's sections: nine
+IEEE doubles, little-endian (72 bytes). The first is the accelerator
+multiplier the cards were last fanned out at (`SlotBus::cardClockMultiplier`,
+set by every clock fan-out), put back before any card takes its record (see
+"The clock a load starts at" above). The other eight, one per slot 0-7, are
+the fraction of a slot-bus tick each card's divider carries (`SlotBusClock`,
+`busClockFraction`: the Mockingboards, the Phasor, the Passport MIDI, the
+68705 mouse, the E-Z Color, the Disk II's motor clock), applied after every
+card has taken its record. The section is written only when the multiplier
+is not 1 or a carry is not 0, which only an accelerator makes. Before it the
+carries were left out, and a 6522, 6840, 68705 or VDP restored under an
+accelerator ran one tick off the saved timeline. **Compatibility:** an older
+POM2 skips it and restores as before (stock clock, carries at 0); a file
+without it loads on the multiplier 1 — right for every file this POM2
+writes, and what a file from an older POM2 always loaded on. A reader that
+knows it refuses the whole session ("invalid session bus clock section"),
+with the machine and its clock untouched, when it appears twice, is not 72
+bytes, holds a multiplier outside (0, 64] or a carry outside [0, 1) (a NaN
+fails both), or holds only the stock values.
+
+The `HOSTPATH` section (name padded to the snapshot format's 8 bytes) comes
+after the machine's sections and `BUSCLOCK` (only `DEBUGGER` may follow it). Payload, little-endian: version u8 (1), count u8
+(1-128), then per entry slot u8 (1-7 a card's drive or bay, 0 the //c-class
+on-board Sony drives), drive u8 (0-based: 0-13, 0-2 for slot 0), length u16
+(1-4096) and that many bytes of UTF-8 with no control byte. **Compatibility:**
+every snapshot reader skips a section it does not know, so a POM2 older than
+the record restores the session and ignores the paths; the format version
+stays 7. A reader that knows it refuses the WHOLE session when the record is
+malformed — a second `HOSTPATH`, another version, a zero count, a drive out of
+range, a duplicate drive, an empty or overlong path, invalid UTF-8, a NUL or
+other control byte, a length past the end or a byte after the last entry —
+and no byte of a path ever reaches a file call before that check.
+
+The `DEBUGGER` section (`SessionDebugger.h`) is the last section of the core,
+written only when the debugger holds something. Payload, little-endian:
+version u8 (1); u16 breakpoint count, each u16 address, u8 bank kind, u8
+index, u8 segment, u8 flags (bit 0 condition, bit 1 gate), then the condition
+when flagged (u8 register A/X/Y/P/SP/PC, u8 compare = ≠ < ≤ > ≥, u16 value,
+u16 mask) and the gate when flagged; u16 watchpoint count, each the same
+address and bank, u8 access (1 read, 2 write, 3 both), u8 flags (bit 1 gate),
+the gate when flagged; u32 length + the Watch list's text (at most 64 KiB, no
+NUL); u8 mark present + u64 cycle mark; u16 length + UTF-8 symbol-file path,
+u16 length + UTF-8 source-map path (empty, or the `HOSTPATH` path rules). A
+gate is u8 beam window on, u16 V min, u16 V max, u8 H min, u8 H max, u8 value
+test on, u8 compare, u8 value, u32 passes to let go by. **Compatibility:** as
+`HOSTPATH` — an older POM2 skips it; a reader that knows it refuses the whole
+session when it is malformed (another version, a bank qualifier the debugger
+cannot write — its text form must round-trip — a register, compare, access or
+flag out of range, a NUL in the Watch text, an invalid path, a length past
+the end, a byte after the last field), before any state is replaced.
 
 Version 2 adds `DWO1` followed by the original canonical WOZ bytes, bounded
 at 16 MiB per WOZ payload. The normal WOZ decoder validates these in memory,
@@ -248,7 +731,7 @@ file still has a 32 MiB cap; larger sessions are refused, not truncated.
 Decoded media storage across slots is limited to 128 MiB. Version 1 keeps
 its original limits and rejects WOZ records; old read-only nibble sessions
 remain loadable. Version 2 WOZ sessions also remain loadable. New saves use
-version 7. Version 3 binds Slinky state to the exact 4 KB ROM image and the
+records of version 7 in a file of version 8 (above). Version 3 binds Slinky state to the exact 4 KB ROM image and the
 clock to its slot/expansion ROM bytes. Version 4 adds //c-class devices and
 protected 3.5-inch media. Version 5 adds writable/dirty media and their
 write framing. Older readers refuse the new version.
@@ -316,6 +799,13 @@ IWM rebinding stays in restore mode, avoiding a sync or write flush over the
 new media. Successful controller loads clear the abandoned rewind/debug/audio
 timeline. Rejected loads preserve it.
 
+`session_snapshot` also saves a Disk II mid-read and mid-write on a .dsk (both
+drives), a .nib and a WOZ, loads it into a fresh machine and runs both cards
+on through the same accesses: the same bytes read, the same tracks written,
+the same record recaptured; the one-copy record is exactly the released one
+less the surfaces, the released form prepares to the same state, copies that
+disagree are refused, and a flag 2 with no surface behind it is refused.
+
 `session_snapshot`, `session_file_picker`, CLI parser/runner tests and the HTTP server smoke test
 exercise the path. The session test removes the original floppy before load,
 compares resumed Disk II reads, resumes CPU execution, checks 13-sector/nibble
@@ -355,6 +845,187 @@ Other v7 cards use their existing snapshot formats and empty identities.
 Each is decoded on a detached validator and must round-trip canonically;
 Phasor timers are range-checked before loading.
 
+The cards added on 2026-11-29 carry a version byte (1), their configuration
+and their firmware verbatim in the identity, and are rebuilt from it alone:
+
+| Kind | Identity | State |
+|---|---|---|
+| 22 Mouse Card, AppleWin model (`mouseaw`) | 1, //c-host flag, the 2 KB 341-0270-C EPROM | the `MAW1` rewind blob (91 bytes: PIA latches, command buffer and cursor, mode/status, position, clamp window, buttons and their previous values, frame length, TIMEDATA rate, IRQ level, the MC6821) + the next VBL edge, u64 CPU cycle (all ones = not phased) |
+| 23 Mouse Card, 68705 (`mouse`) | 1, the 2 KB EPROM, the 2 KB 341-0269 MCU image | the `MSE1` blob (181 bytes: ROM bank, PIA↔MCU port shadows, quadrature counters, MCU pacing, the whole M68705P3, the MC6821) |
+| 24 Grappler+ | 1, ROM-present flag, S1 printer-type DIPs (0-7), S1:1, then the 4 KB EPROM when present | `GP` 1: `$C800` bank, ACK latch, IRQ disable, held-byte flag + value (8 bytes) |
+| 25 Grappler (1981) | 1, the 2 KB EPROM | `GPC` 1: data latch, /STROBE, ACK latch, held flag + value (9 bytes) |
+| 26 Apple Parallel Interface | 1, SW1:6, the 512-byte PROM | `PIC` 1: data latch, autostrobe, ACK latch, IRQ enable, firmware page, held flag + value (11 bytes) |
+
+A mouse or 1981 card whose firmware is absent never reaches a slot, so one
+has no record (refused as unsupported); a Grappler+ without its dump runs
+POM2's stub page and records the ROM-present flag 0. The loader requires the
+exact length and a canonical round trip on a detached card, the frame length
+the machine's beam gives (20280 PAL, 17030 NTSC), mouse positions in
+0-$FFFF and a VBL stamp below 2^61; the held-byte flag must be 0 — a held
+byte is refused at capture, and loading one would print it at once. Not
+saved, deliberately: the host pointer (the mice's host counters and button;
+the `MSE1` blob keeps a `lastAxis` trace of the counter, which nothing reads
+back) and the whole printer side of the
+cable — the ImageWriter's paper, buffer, escape-sequence parser and the BUSY,
+SELECT, paper-out and connected lines. A restored parallel card talks to the
+printer as the host has it now; a capture taken mid-escape-sequence sends its
+tail to that printer's current state, as moving a real Apple to a printer
+already powered on would.
+
+### The cable is unplugged (kinds 42-44, serial kind 7)
+
+The cards wired to the outside world save their bus-visible state; the host
+side of their cable — TCP connections and listening sockets, the NAT's flows
+and DHCP lease, a telnet peer, a VSDrive host, a host serial port, the FujiNet
+relay — is not in a session and is never put back as though nothing had
+happened. **A loaded card is what the guest would find had the cable been
+pulled at the save and plugged back in at the load**, and "pulled" is what
+each device already shows when its link goes: no register value is invented
+for it. The transform is applied at capture, so the file is exactly what a
+load gives (a recapture is byte-identical) and a record claiming a state no
+unplugged card can be in is refused. A live link never refuses a save.
+
+What the cable is plugged back INTO is the host's: the restored card takes
+the Ethernet backend (`ethernet_backend`), the loopback fence
+(`uthernet_allow_loopback`), virtual DNS, the FujiNet transport and an SSC
+listener or VSDrive host from the settings of the computer that loads it, as
+Slot Config gives them (`NetworkCardSettings.h`), and links and listeners
+start after the load with no lock held. A frontend with no settings (the
+headless runner, the libretro core) gives the card what no setting has
+touched: host sockets for the W5100, the "none" backend, closed fences, an
+SSC transport that is not listening, no FujiNet link. Loading in place over
+the same machine keeps the live card's host side as it is — whatever its
+accelerator is doing at the time (see "The clock a load starts at").
+
+| Kind | Identity | State | At the load |
+|---|---|---|---|
+| 42 Uthernet I | 1, the configured MAC (6) | `C8S` 1, the CS8900A rewind blob (`A908` v2, 4193 bytes), ISQ staged-frame flag, frame count u16, per frame: length u16 (1-1518), flags (hashed, IA match, broadcast, multicast, buffer CRC), hash index (0-63), the bytes — at most 4096 bytes in all; then the poll phase u16 (< 2048) | The frames the chip took off the wire before the save are in its 4 KB buffer memory and are read on. LineST is not touched: POM2 has never driven its link bit, so a restored card reads what a fresh one does. |
+| 43 Uthernet II | 1 | `W5S` 1, MR, the indirect address u16, the common registers ($0000-$002F), the four socket banks ($0400-$07FF), the TX and RX buffers ($4000-$7FFF), per socket: RX write cursor u16, RX size u16, Sn_SR, Sn_IR; then the poll phase u16 (< 2048) — 17 489 bytes | A socket that had a peer (SYN_SENT, ESTABLISHED, CLOSE_WAIT, FIN_WAIT, LAST_ACK) is SOCK_CLOSED with Sn_IR TIMEOUT, the datasheet's lost-peer answer; the bytes already in its RX ring still read. UDP, INIT and LISTEN sockets get their host socket back on the card's first access, through the guest's own OPEN / LISTEN path; IPRAW and MACRAW go on through the backend. |
+| 44 FujiNet | 1 | `FNS` 1 | Every call answers $28 "no device" — the dropped-link answer — until a transport reconnects and enumerates; the built-in N:'s channel is closed. |
+| 7 Super Serial Card | as above | the `SSC1` blob, then `01` + the RDR's byte while one waits | A connected peer is a DCD/DSR (and, with a full transmit ring, TDRE) interrupt source, raised as a hang-up raises it, per the cable, tied lines and printer tap; DCD/DSR then read from the cable with no peer. The bytes behind the RDR's were still on the wire; the transmit ring went out on the pulled cable. |
+
+The loader requires the exact form, the statuses above (MACRAW on socket 0
+only), Sn_IR bits 0-4, MR bit 7 clear, RX cursors inside the ring RMSR
+carves (none in a socket RMSR gives no memory), an RxEvent read mask of two
+bits and a decoded filter that is RxCTL's, and a canonical round trip on a
+detached card. The guest's own 16-bit pointers (Sn_RX_RD, Sn_TX_RD/WR) are
+legal at any value and masked where used.
+
+**The loopback perimeter holds across a session.** No record can carry a TCP
+connection, so none can be "already connected" to 127.0.0.1 or anywhere. A
+socket left OPEN connects through `checkDestination` like a fresh card's;
+a UDP socket's every datagram is checked; a LISTEN socket listens again only
+through `listenSocket`, which needs the LOADING host's
+`uthernet_allow_loopback`, a port outside the privileged and POM2-owned ones
+and no other listener on it — refused, it reads SOCK_CLOSED + TIMEOUT, the
+answer LISTEN always gives. The fence itself is a setting and never in a
+session. Pinned by `session_cards_net`.
+
+**Threads.** Capture and restore run under the state lock, the lock every
+register access of these cards takes; the W5100's and the NAT's other threads
+are detached DNS lookups that post to mailboxes the CPU thread drains, so
+nothing else touches chip state. The SSC's transport worker delivers bytes and
+connection edges under the card's own buffer mutex, so its capture reads the
+registers, the RDR byte and the edge in one hold of that mutex. Every FujiNet
+SmartPort call is a whole round trip inside one bus write, so no packet is in
+flight at a capture. A capture opens, closes, joins and waits on nothing; a
+restore closes the replaced card's host sockets (non-blocking) and the W5100
+reopens what a guest would have open from its own register path, on the CPU
+thread.
+
+### Cards with their own processor (kinds 33-41)
+
+A capture runs under the machine lock between two of the worker's CPU
+slices: the 6502 stands on an instruction boundary, and so does every card
+processor, because each runs whole instructions inside a call (`Z80::step`,
+`M6502::run`). What it carries from one call to the next is in the record:
+the rewind blob, which holds the full register file — for a Z80 the main
+and alternate sets, IX, IY, SP, PC, I, R, IFF1/IFF2, IM, HALT, the EI delay,
+the latched NMI, the INT line and its data byte, MEMPTR (WZ) and a DD/FD
+prefix retired but not yet followed (POM2's core models no Q register) —
+plus what that blob leaves out, which a rewind can afford to restart and a
+session cannot. Every absolute stamp a card keeps is a CPU cycle, and the
+session restores the CPU counter as saved, so none is rebased. The 64 KB of
+the Z80 cards' own RAM is stored whole (section compression is a later
+step); the Premium SoftCard's Z80 memory IS the //e's aux RAM, carried once
+in the core's MEX section.
+
+| Kind | Identity | State |
+|---|---|---|
+| 33 Microsoft SoftCard (`softcard`) | 1 | blob(`SFZ2`, 37 bytes: bus owner, first-grant latch, odd T-state carried, the Z80) + the accelerated-cycle carry (IEEE double, 0 ≤ x < 1) |
+| 34 SoftCard II (`softcard2`) | 1 | blob(`SC2a`: boot mode, both Am2950 latches and their full flags, the Z80, the boot-mode replay buffer — at most 8 bytes of an instruction undone while the 6502 had not fed its next byte — the 64 KB) + the T-states owed (double, −64 < x ≤ 0) |
+| 35 ALS CP/M Card (`alscpm`) | 1 | blob(`ALS1`: bus owner, first grant, bank, tick pending, the Z80, the next 60 Hz deadline as a CPU cycle < 2^62, the 64 KB) + where in the Apple bus cycle the Z80 stands + the accelerated carry (doubles, 0 ≤ x < 1) |
+| 36 PCPI Applicard (`applicard`) | 1, the 2 KB boot ROM | blob(`APC1`: ROM overlay, both latches, the Z80, the 64 KB) + the T-states owed |
+| 37 Premium SoftCard //e (`premium_softcard`, slot 0) | 1 | blob(`PSC1`: the `$C07E` register, call pending, I bit 7 last seen, the Z80, the 1 KB DRAM under the text page) + the T-states owed |
+| 38 Workstation Card (`workstation`) | 1 | blob(the 64 KiB dump — an identity holds 16 KiB, so the dump leads the state and must equal the live card's) + blob(`WSK1` v2: 28 KiB RAM, the 65C02's registers and halt latch, the latches, ROM half, timer, entropy, the Z8530 SCC whole) + card-CPU debt (u32 ≤ 64) + host→card clock remainder (u64, below the card clock) + the card bus's cycle counter (u64) |
+| 39 Liron (`liron`) | 1, unit count (2-14, even), bus-responder switch, the 4 KB dump | blob(R) then each loaded bay's medium; R = blob(`LIR2`: the IWM whole, the SmartPort bus transaction, both Sony mechanisms, the card clock, the media mask) + u16 bays that still answer as a UniDisk when empty + blob(Sony write state) × 2 + 14 bay tags (0 empty, 1 3.5-inch `D35`/`DMS`, 2 hard disk `BMS`) + 14 bytes: the write-back opt-in each bay keeps for the kind it does not hold (bit 0 its empty 3.5-inch image, bit 1 its empty hard disk; 0 for a loaded medium, whose own record carries it) |
+| 40 DAN ][ (`dan2`) | 1, EPROM flag, the 512-byte EPROM when set (POM2's page is rebuilt from the slot) | blob(`DAN1`: port C, the command being received, the WRITE streaming in and its bytes, the reply queue) + blob(`BMS` SD A) + blob(`BMS` SD B) |
+| 41 CCS 7710 (`ccs7710`) | 1, PROM flag, the 256-byte page the two nibble PROMs make when set | blob(`C771`: control, RDR, RDRF and overrun, a line queue of length 0) |
+
+Where each processor stands, and what resumes it exactly:
+
+* **SoftCard, ALS** — bus masters: the record says which CPU owns the bus;
+  when it is the Z80, the 6502 stays parked and the next slice is the Z80's,
+  as before the save. The odd T-state (SoftCard) or the position inside the
+  Apple bus cycle (ALS) and the fraction of an accelerated cycle are the
+  only things between two instructions; all are carried. The ALS's 60 Hz
+  deadline survives the load's time jump (`AlsCpmCard::onTimeJump` drops only
+  a deadline more than one period ahead of the counter: until 2026-11-29 it
+  dropped every one, so a rewind or a session moved the next tick by up to a
+  period).
+* **SoftCard II, Applicard, Premium SoftCard** — 6 MHz Z80s paced against the
+  elapsed CPU cycles: each advance ends owing a fraction of its last
+  instruction, which is carried. The SoftCard II's boot-mode hold (an
+  instruction undone while its next byte is not in the latch) is its replay
+  buffer, in the blob.
+* **Workstation Card** — its 65C02 in the existing CPU form (PC, A, X, Y, P,
+  S, the halt latch); its /IRQ is a level re-derived from the timer flag and
+  the SCC's output. The debt against the next slice and the clock remainder
+  are carried, so the card resumes on the same cycle of its own crystal.
+* **Liron** — no processor of its own (the 6502 runs its EPROM); a bus
+  transaction in flight resumes where it was: the frame being received, a
+  reply part read, a WRITE whose data packet has not come. Its medium travels
+  as its bay, not as its process-local mount id, so the data packet lands on
+  the session's copy of that disk (and a disk swapped there later still fails
+  it, `$27`). A reply in progress is the drive's buffer, read before the
+  swap: it completes with the old disk's bytes. An empty bay keeps its
+  write-back opt-in, and the empty 3.5-inch image behind a Sony mechanism
+  decides that mechanism's write-protect sense, which the runtime carries:
+  the opt-in travels too, so a bay whose opt-in differs from the process
+  default (`POM2_MEDIA_WRITE_DEFAULT`, a settings restore) loads back as
+  saved — before 2026-11-29's fix such a session was refused by its own
+  loader. A protected unit (its notch) round-trips protected; a WRITE to it
+  pending at the save is answered `$2B` after the load, as before it.
+* **DAN ][** — the ATmega is modelled at its protocol: a READ's reply queue
+  is its buffer, a WRITE streaming in keeps its bytes. A disk swapped under
+  that WRITE after a load (`--mount`, reopened source disks) takes the rest
+  of the block and drops it: [C] the protocol answers the status before the
+  data (Apple2Arduino.ino `do_command`, as izapple2 models it), so there is no
+  later status for the driver to find an error in.
+
+Wiring at a rebuild is Slot Config's: the SoftCard and the ALS get the
+machine's bus and 6502, the Premium SoftCard the machine's aux RAM before it
+is seated (its `$C07E` decode and A15 flip are then this machine's), the
+Liron the 3.5-inch sound bank; the Z80 trace observer and the card trace are
+hung by the plug, the clocks by the video standard (slot 0 included). On a
+//c-class machine none of kinds 33-41 is admitted (no slot), and kind 37
+only in slot 0 of a slotted //e.
+
+**The cable is unplugged here too.** The CCS 7710's queue is the far end's
+bytes not yet in the receive register: none arrives after a load, the byte
+in the RDR does. [F] Whether a real 7710 with its cable pulled reads /DCD
+high is unknown — POM2's card ties /DCD and /CTS low and keeps them so;
+settled by its schematic or a status read on a card with nothing on the
+DB-25. What it sent went to the printer spool, which, as for the printer
+cards, is the host's and is not replayed. POM2 attaches no LocalTalk network
+to the Workstation Card: its SCC sees a silent line before and after a load,
+so there is no link to drop.
+
+Not saved, deliberately: the SoftCard II's decoder of 6502 BIOS calls for the
+OS-call trace (an observer's state, restarted at the next call), the
+Workstation Card's log of host `$C0nX` strobes (diagnostics), and the
+derived pacing ratios each card recomputes at its next slice.
+
 The CTS block (`CTS` + byte 1) stores flags, cassette cycle stamps, the current segment remainder,
 playback index, rewind carry, and bounded loaded/recorded duration vectors
 (maximum 1,048,576 transitions each). It contains no host path. Hardware
@@ -366,3 +1037,63 @@ reconstruction, Zip/TransWarp, split ATA transfers, detached folder volumes,
 program-tape playback/recording continuation, malformed payload refusal and
 the owner-thread load queue. The lower-level `restoreSession` remains a
 strict same-configuration primitive used by reconstruction preflight.
+
+`alf_music_card` covers kind 45 and `sam_megaaudio` kind 17 identity `01`:
+byte-identical recapture into a fresh machine, the two machines continuing
+identically (the A.L.F.'s latched register awaiting its data byte included),
+and malformed records — an identity, a truncated or extended state, an
+out-of-range register, an unknown version — refused with the machine untouched.
+
+`session_cards` covers kinds 22-32, SmartPort identities 2 and 3 and serial
+identity 2 (the last two machines run side by side with the original after
+the load and stay byte-identical): byte-identical
+recapture after a load into a fresh machine, the guest continuing on the
+restored card exactly as on the original (VBL interrupts on the same cycle,
+68705 state, a half-streamed READ BLOCK, strobes reaching the printer), no
+cursor jump from the host's counters, the held-byte refusal, malformed
+records refused with the machine untouched and no printer output, and the
+fresh-install //e saved and reloaded as it is. It uses `roms/` dumps when
+present and a pattern otherwise, so it never skips.
+
+`session_cards_cpu` covers kinds 33-41: each card's processor runs a
+hand-assembled loop that writes a changing value the 6502 reads (the SoftCard
+handing the bus back and being granted it again, the SoftCard II fed its
+loader through the latch and saved with an instruction undone, the ALS's
+60 Hz interrupt, the Applicard's NMI, the Workstation Card's timer IRQ);
+save, load into a fresh machine of another profile, byte-identical
+recapture, then the original and the restored machine run side by side and
+stay byte-identical; a Liron WRITE whose data packet arrives after the load
+and a READ reply half read, a DAN ][ READ and WRITE mid-block and its
+interrupted-transfer rule, the CCS 7710's line unplugged, the Premium
+SoftCard seated on the loading machine's aux RAM; and malformed records
+refused with the machine untouched. Synthetic ROMs: it never skips.
+
+`session_cards_net` covers kinds 42-44 and the Super Serial Card saved with
+its link up, with no network (a fake W5100 socket factory, in-process
+loopback backends, a fake SSC transport, no FujiNet link): byte-identical
+recapture; a W5100 connection read on after the load (its unread bytes, then
+SOCK_CLOSED + TIMEOUT, then a new connection), its UDP socket reopened, its
+LISTEN refused on a host that keeps loopback closed and restored on one that
+opted in, a record "ESTABLISHED to 127.0.0.1" refused and an OPEN socket's
+CONNECT to it stopped by the fence; MACRAW and the CS8900A (a frame half read,
+one queued) running on side by side with the original; the SSC's RDR byte and
+unplug edge, its in-place load keeping the live transport, and a replacing
+load joining the outgoing listener first; the FujiNet answering "no device";
+and malformed records refused with the machine untouched.
+
+`session_container` covers the container: a save is version 8, smaller, and
+re-encodes to the same bytes; a version-7 file as a released POM2 wrote it
+(the kept uncompressed writer `SessionContainer::Stored`, test-only, given a
+Disk II record with both copies of its surface) loads into the same machine
+and re-saves to the same version-8 bytes; `HOSTPATH` and `DEBUGGER` are found
+in the inflated core; a truncated or corrupted stream, a wrong Adler-32, a
+stated length over the budget (or of 4 GiB), one the stream falls short of or
+runs past, a byte after the stream, an unknown encoding, a newer version,
+valid zlib holding invalid records and a damaged file are refused — each with
+a valid CRC so the inflater is what refuses — and a refused file leaves the
+machine as it was; the zlib pair round-trips empty, one-byte, long-run,
+random, text-like and `00 FF` inputs and refuses every truncation. It prints
+the sizes and times it measured.
+
+`session_catalog` is the ratchet described in [Preparing a
+machine](#preparing-a-machine-and-resolving-refusals).

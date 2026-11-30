@@ -249,7 +249,10 @@ void MainWindow::registerPanelDraws()
     draw(P::MemViewer,    [this] { renderMemoryViewerWindow(); });
     // Always drawn: "Show $xxxx in the listing" from another window opens it.
     draw(P::Debugger,     [this] { debuggerPanel->render(*controller,
-                                                         &show(P::Debugger)); }, /*always=*/true);
+                                                         &show(P::Debugger));
+                                   // Its "Save state here" (QuickSlots.h).
+                                   if (debuggerPanel->takeSaveStateRequest())
+                                       runQuickSlot(pom2::QuickSlots::Action::SaveNew, 0); }, /*always=*/true);
     draw(P::ScreenInspector, [this] {
         screenInspector_->render(*controller, *display, &show(P::ScreenInspector),
                                  [this] { saveScreenshot(); },
@@ -296,6 +299,7 @@ void MainWindow::registerPanelDraws()
     draw(P::MemBarH,      [this] { renderMemoryBarHorizontalWindow(); });
     draw(P::MemGrid,      [this] { renderMemoryGridWindow(); });
     draw(P::HgrPaint,     [this] { renderHgrPaintWindow(); });
+    draw(P::PageMonitor,  [this] { renderPageMonitorWindow(); });
     draw(P::HgrSprite,    [this] { renderHgrSpriteWindow(); });
     // Always drawn: the frame it is closed drops the keyboard grab and pauses
     // the tune (MainWindow_AyKeys.cpp).
@@ -363,6 +367,7 @@ const char* panelIcon(pom2::PanelId id)
     case P::MemGrid:       return ICON_FA_TABLE_CELLS;
     case P::MemHeatmap:    return ICON_FA_FIRE;
     case P::HgrPaint:      return ICON_FA_PAINTBRUSH;
+    case P::PageMonitor:   return ICON_FA_CLONE;
     case P::HgrSprite:     return ICON_FA_PEN_RULER;
     case P::AyKeys:        return ICON_FA_MUSIC;
     case P::AiControl:     return ICON_FA_ROBOT;
@@ -435,6 +440,7 @@ void MainWindow::loadPanelVisibility()
     // What two debugging panels keep besides being open: the Watch list and
     // the colour of the Screen Inspector's beam marker.
     debuggerPanel->setWatchListText(settings->getString("debugger_watch_list", ""));
+    debuggerPanel->setHeaderDetailed(settings->getBool("debugger_header_detailed", false));
     // The Memory Heatmap's choices (mode, fade, banks, orientation...).
     memHeatmap_->setOptionsText(settings->getString("memory_heatmap_options", ""));
     screenInspector_->setBeamColour(static_cast<uint32_t>(
@@ -449,6 +455,7 @@ void MainWindow::savePanelVisibility()
         settings->setBool(key, flag);
     });
     settings->setString("debugger_watch_list", debuggerPanel->watchListText());
+    settings->setBool("debugger_header_detailed", debuggerPanel->headerDetailed());
     settings->setString("memory_heatmap_options", memHeatmap_->optionsText());
     settings->setInt("screen_inspector_beam_colour",
                      static_cast<int>(screenInspector_->beamColour()));

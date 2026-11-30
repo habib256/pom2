@@ -52,6 +52,8 @@
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
+#include "Utf8Path.h"
+#include "Utf8Args.h"
 
 #include <GLFW/glfw3.h>
 
@@ -165,7 +167,15 @@ static void glfw_key_callback(GLFWwindow* w, int key, int sc, int action, int mo
                                    (mods & GLFW_MOD_ALT)) ||
                                   (key == GLFW_KEY_F &&
                                    (mods & GLFW_MOD_CONTROL) &&
-                                   (mods & GLFW_MOD_ALT)));
+                                   (mods & GLFW_MOD_ALT)) ||
+                                  // Quick save / load: from a focused panel
+                                  // too — never from a text field being typed
+                                  // in, never Windows AltGr (KeyChord.h).
+                                  pom2::keychord::quickSlotChord(key, mods,
+                                      glfwGetKey(w, GLFW_KEY_RIGHT_ALT) == GLFW_PRESS,
+                                      pom2::keychord::hostIsWindows(),
+                                      ImGui::GetIO().WantTextInput).action !=
+                                      pom2::keychord::QuickSlotKey::None);
         if (pom2::keychord::routeHostKey(ImGui::GetIO().WantCaptureKeyboard,
                                         isGlobalKey, action == GLFW_RELEASE)) {
             mw->onKey(key, sc, action, mods);
@@ -296,6 +306,7 @@ static std::atomic<bool> g_tnfsAbort{false};
 
 int main(int argc, char* argv[])
 {
+    pom2::Utf8Args utf8Args(argc, argv);   // UTF-8 on Windows too (Utf8Args.h)
     if (const int broker = pom2::ChildProcess::runConsoleSignalBrokerIfRequested(
             argc, argv); broker >= 0)
         return broker;
@@ -312,7 +323,7 @@ int main(int argc, char* argv[])
         !cfgDir.empty()) {
         if (const std::size_t swept = pom2::sweepStaleTempSiblings(cfgDir))
             pom2::log().info("POM2", "swept " + std::to_string(swept) +
-                             " stale temp file(s) from " + cfgDir.string());
+                             " stale temp file(s) from " + pom2::utf8(cfgDir));
     }
 
     bool helpRequested = false;
@@ -512,7 +523,7 @@ int main(int argc, char* argv[])
         // under Emscripten, which is how the browser build ended up writing
         // its layout to a filesystem that does not survive a reload.
         if (const fs::path dir = pom2::userConfigDir(); !dir.empty()) {
-            iniPath = (dir / "imgui.ini").string();
+            iniPath = pom2::utf8(dir / "imgui.ini");
             // Up to v0.8.5 this file lived at ~/.config/POM2/imgui.ini on
             // every Unix (macOS included) and in the launch directory on
             // Windows, while state.cfg already used the per-platform
@@ -522,25 +533,25 @@ int main(int argc, char* argv[])
             // panel floating on the first launch after upgrade. Carry the
             // old file over, once, when the new place is empty.
             std::error_code ec;
-            if (!fs::exists(iniPath, ec)) {
+            if (!fs::exists(pom2::fsPath(iniPath), ec)) {
                 std::vector<fs::path> legacy;
 #if defined(_WIN32)
                 legacy.emplace_back("imgui.ini");
 #else
-                if (const char* home = std::getenv("HOME"); home && *home)
-                    legacy.emplace_back(fs::path(home) / ".config" / "POM2" / "imgui.ini");
+                if (const fs::path home = pom2::envPath("HOME"); !home.empty())
+                    legacy.emplace_back(home / ".config" / "POM2" / "imgui.ini");
 #endif
                 for (const fs::path& old : legacy) {
-                    if (old.string() == iniPath || !fs::exists(old, ec)) continue;
-                    if (fs::copy_file(old, iniPath, ec) && !ec) {
+                    if (pom2::utf8(old) == iniPath || !fs::exists(old, ec)) continue;
+                    if (fs::copy_file(old, pom2::fsPath(iniPath), ec) && !ec) {
                         pom2::log().info("UI", "Migrated ImGui layout from " +
-                                         old.string() + " to " + iniPath);
+                                         pom2::utf8(old) + " to " + iniPath);
                         break;
                     }
                 }
             }
-        } else if (const char* home = std::getenv("HOME"); home && *home) {
-            iniPath = (fs::path(home) / ".pom2_imgui.ini").string();
+        } else if (const fs::path home = pom2::envPath("HOME"); !home.empty()) {
+            iniPath = pom2::utf8(home / ".pom2_imgui.ini");
         } else {
             iniPath = "imgui.ini";
         }
@@ -554,7 +565,7 @@ int main(int argc, char* argv[])
         io.IniFilename = nullptr;
         {
             std::error_code ec;
-            if (std::filesystem::exists(iniPath, ec) && !ec)
+            if (std::filesystem::exists(pom2::fsPath(iniPath), ec) && !ec)
                 ImGui::LoadIniSettingsFromDisk(iniPath.c_str());
         }
 #else
@@ -641,7 +652,7 @@ int main(int argc, char* argv[])
             ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         if (lower.rfind("tnfs://", 0) == 0) {
             pom2::Settings settingsForPaths;
-            const std::filesystem::path store(settingsForPaths.getStorePath());
+            const std::filesystem::path store(pom2::fsPath(settingsForPaths.getStorePath()));
             const std::filesystem::path cache =
                 (store.has_parent_path() ? store.parent_path()
                                          : std::filesystem::path("."))
@@ -674,7 +685,7 @@ int main(int argc, char* argv[])
             pom2::TnfsFetchLimits limits;
             limits.abort = &g_tnfsAbort;
             const auto got = pom2::tnfsFetchImage(plan->bootDiskPath,
-                                                  cache.string(), limits);
+                                                  pom2::utf8(cache), limits);
             if (previousSigint != SIG_ERR) std::signal(SIGINT, previousSigint);
             if (got.ok) {
                 plan->bootDiskPath = got.localPath;
@@ -707,7 +718,7 @@ int main(int argc, char* argv[])
     // Say what actually happened, before anything looks at the extension.
     if (!plan->bootDiskPath.empty()) {
         std::error_code existEc;
-        if (!std::filesystem::exists(plan->bootDiskPath, existEc)) {
+        if (!std::filesystem::exists(pom2::fsPath(plan->bootDiskPath), existEc)) {
             pom2::log().error("CLI", "file not found: " + plan->bootDiskPath);
             plan->bootDiskPath.clear();
         }
@@ -942,6 +953,24 @@ int main(int argc, char* argv[])
     mount35Cli(1, plan->disk35External, "--35-disk2");
     mount35Cli(2, plan->disk35ExternalSecond, "--35-disk3");
 
+    // --symbols / --source-map / --break: the Debugger's files, loaded here on
+    // the thread that draws it (its tables are not shared with the CLI
+    // thread), and its window opened when a breakpoint is asked for. A file
+    // that does not load is a warning: the machine and the actions go on.
+    {
+        bool wantsBreak = false;
+        for (const auto& a : plan->deferredActions)
+            wantsBreak = wantsBreak || a.kind == pom2::CliAction::Kind::Break;
+        if (!plan->symbolsPath.empty() || !plan->sourceMapPath.empty() || wantsBreak) {
+            std::string error;
+            if (mainWindow.prepareDebuggerFromCli(plan->symbolsPath, plan->sourceMapPath,
+                                                  wantsBreak, error))
+                pom2::log().info("CLI", "debugger files loaded");
+            else
+                pom2::log().warn("CLI", error);
+        }
+    }
+
     // ─── Phase C deferred actions: kick off in a background thread that
     // sleeps briefly (let the worker thread + first render frame land)
     // then runs every action in order. The thread is TRACKED (not
@@ -960,7 +989,16 @@ int main(int argc, char* argv[])
     // against a machine the boot was about to reset out from under them).
     // Pre-set when there is no positional disk, so the no-disk path keeps
     // its old timing exactly.
-    std::atomic<bool>  bootDiskSettled{plan->bootDiskPath.empty()};
+    // "No positional disk" is not enough: --prodos-folder, --blank-disk and
+    // --mount run in the same frame-30 step (cliBootCountdown below), and
+    // left ungated they landed AFTER a --session-load at 60 Hz (frame 30 is
+    // ~500 ms, the actions start at 250 ms) and before it at 144 Hz — a
+    // --mount then replaced the session's restored disk, or was replaced by
+    // it, depending on the monitor. The same four conditions as the countdown.
+    std::atomic<bool>  bootDiskSettled{plan->bootDiskPath.empty() &&
+                                       plan->prodosFolderPath.empty() &&
+                                       plan->blankDiskPath.empty() &&
+                                       plan->mounts.empty()};
 #ifndef __EMSCRIPTEN__
     std::thread        deferredThread;
     if (!plan->deferredActions.empty()) {
@@ -1243,6 +1281,12 @@ int main(int argc, char* argv[])
             c.browserSessionInitialized = true;
         }
 #endif
+        // Between two frames: the last one is rendered and swapped, the next
+        // not begun. A layout put back from View ▸ Layout loads its ImGui
+        // settings here, the point where ImGui itself rebuilds its dock
+        // tree (DockContextRebuildNodes, run from NewFrame) — never in the
+        // middle of a frame whose windows are already submitted.
+        c.mainWindow->beforeNewFrame();
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();

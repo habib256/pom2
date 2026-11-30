@@ -57,6 +57,7 @@
 #include "ScreenInspector_ImGui.h"
 #include "MemoryHeatmap_ImGui.h"
 #include "HgrPaintEditor.h"     // portable hgrpaint/ editor (shared with POM1)
+#include "PageMonitorView.h"    // Tools > Page Monitor (MainWindow_PageMonitor.cpp)
 #include "HgrSpriteEditor.h"    // portable hgrsprite/ editor (same host seam)
 #include "Pom2HgrPaintHost.h"
 #include "Pom2SfxHost.h"
@@ -94,6 +95,7 @@
 #include "CommandPalette_ImGui.h"
 
 #include "imgui_internal.h"   // BeginViewportSideBar (status bar)
+#include "Utf8Path.h"
 #include <GLFW/glfw3.h>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>      // EM_ASM: hide the canvas cursor (render())
@@ -417,7 +419,7 @@ MainWindow::MainWindow(bool forceIIPlus)
     };
     for (const char* d : floppySampleDirs) {
         const std::string dir = pom2::findResource(d);
-        if (dir.empty() || !fs::is_directory(dir)) continue;
+        if (dir.empty() || !fs::is_directory(pom2::fsPath(dir))) continue;
         const bool ok525 = controller->floppySound525().loadSamples(
             dir, FloppySoundDevice::FormFactor::FF525);
         const bool ok35  = controller->floppySound35().loadSamples(
@@ -429,7 +431,7 @@ MainWindow::MainWindow(bool forceIIPlus)
     for (const char* d : { "roms/floppy_extras", "../roms/floppy_extras",
                            "../../roms/floppy_extras" }) {
         const std::string dir = pom2::findResource(d);
-        if (dir.empty() || !fs::is_directory(dir)) continue;
+        if (dir.empty() || !fs::is_directory(pom2::fsPath(dir))) continue;
         if (controller->floppySound525().loadExtras(dir) > 0) break;
     }
     // The recorded ImageWriter II bank (Scott Lawrence, CC BY 4.0 — see
@@ -438,7 +440,7 @@ MainWindow::MainWindow(bool forceIIPlus)
     for (const char* d : { "roms/printer_samples", "../roms/printer_samples",
                            "../../roms/printer_samples" }) {
         const std::string dir = pom2::findResource(d);
-        if (dir.empty() || !fs::is_directory(dir)) continue;
+        if (dir.empty() || !fs::is_directory(pom2::fsPath(dir))) continue;
         if (printerSound->loadRecordedBank(dir)) break;
     }
     // Virtual ][ Disk II / printer / power-switch recordings. Commercial,
@@ -449,12 +451,12 @@ MainWindow::MainWindow(bool forceIIPlus)
     for (const auto& d : virtualIIDirs) {
         if (d.empty()) continue;
         const std::string dir = pom2::findResource(d);
-        if (dir.empty() || !fs::is_directory(dir)) continue;
+        if (dir.empty() || !fs::is_directory(pom2::fsPath(dir))) continue;
         const bool drives = controller->floppySound525().loadVirtualII(dir);
         (void)controller->floppySound35().loadVirtualII(dir);
         for (const auto& file : pom2::virtualIISoundFiles(pom2::kVirtualIIPrinterSound)) {
-            const auto path = (fs::path(dir) / file).string();
-            if (fs::is_regular_file(path) && printerSound->loadSample(path)) break;
+            const auto path = pom2::utf8(pom2::fsPath(dir) / pom2::fsPath(file));
+            if (fs::is_regular_file(pom2::fsPath(path)) && printerSound->loadSample(path)) break;
         }
         if (drives) break;
     }
@@ -550,7 +552,7 @@ MainWindow::MainWindow(bool forceIIPlus)
                 std::error_code ec;
                 for (const char* c : { "floppyemu", "../floppyemu",
                                        "../../floppyemu" }) {
-                    if (fs::is_directory(c, ec)) { sd = c; break; }
+                    if (fs::is_directory(pom2::fsPath(c), ec)) { sd = c; break; }
                 }
                 if (sd.empty()) {
 #ifdef __EMSCRIPTEN__
@@ -564,7 +566,7 @@ MainWindow::MainWindow(bool forceIIPlus)
                     // so the next launch finds the same card.
                     const fs::path own = pom2::userDataDir() / "floppyemu";
                     fs::create_directories(own, ec);
-                    sd = own.string();
+                    sd = pom2::utf8(own);
 #endif
                 }
             }
@@ -581,6 +583,7 @@ MainWindow::MainWindow(bool forceIIPlus)
             hs.browserDir = settings->getString("hgr_paint_dir",   "");
             hgrPaintEditor->restoreSession(hs);
         }
+        restorePageMonitorSettings();
         controller->rewind().setEnabled(settings->getBool("rewind_enabled", false));
         // History length, in seconds → frames at THIS profile's refresh rate.
         // The panel writes the key (renderRewindWindow); without this read the
@@ -658,7 +661,7 @@ MainWindow::MainWindow(bool forceIIPlus)
             {
                 std::string herr;
                 const auto historyDir = pom2::userDataDir() / "printouts" / "history";
-                if (!printerHistory->open(historyDir.string(), herr))
+                if (!printerHistory->open(pom2::utf8(historyDir), herr))
                     pom2::log().warn("PrinterHistory", herr);
             }
 
@@ -679,13 +682,14 @@ MainWindow::MainWindow(bool forceIIPlus)
             // POM2_TRACE_PRINTER=1 (or =<path>) opens the printer trace
             // before anything can print, so a printout that goes wrong
             // during boot is captured too.
-            if (const char* t = std::getenv("POM2_TRACE_PRINTER")) {
-                if (*t && std::strcmp(t, "0") != 0) {
+            // A path: read from the wide environment (Utf8Path.h).
+            if (const std::string t = pom2::envUtf8("POM2_TRACE_PRINTER"); !t.empty()) {
+                if (t != "0") {
                     const std::string path =
-                        (std::strcmp(t, "1") == 0)
-                            ? (pom2::userDataDir() / "printouts" /
-                               "imagewriter_trace.log").string()
-                            : std::string(t);
+                        t == "1"
+                            ? pom2::utf8(pom2::userDataDir() / "printouts" /
+                               "imagewriter_trace.log")
+                            : t;
                     std::string err;
                     if (imageWriter->startTrace(path, err))
                         pom2::log().info("ImageWriter", "Tracing to " + path);
@@ -854,7 +858,7 @@ MainWindow::MainWindow(bool forceIIPlus)
             auto& image = controller->disk35(drive);
             image.setWriteBackEnabled(wb);
             const auto path = settings->getString("disk35_path_" + suffix, "");
-            const bool present = !path.empty() && fs::is_regular_file(path, ec);
+            const bool present = !path.empty() && fs::is_regular_file(pom2::fsPath(path), ec);
             // Not found (a drive not plugged in yet): keep the key, or the
             // quit-time writer records the empty drive as "" for good.
             if (!path.empty() && !present)
@@ -1154,6 +1158,7 @@ MainWindow::~MainWindow()
     // ~Voxel3DRenderer's) ran after glfwTerminate() had already torn the
     // context down — a driver-dependent crash on the way out.
     if (hgrPaintEditor)  hgrPaintEditor->releaseGL();
+    if (pageMonitor_)    pageMonitor_->releaseGL();
     if (hgrSpriteEditor) hgrSpriteEditor->releaseGL();
     if (imageWriterPanel) imageWriterPanel->shutdown();
 
@@ -1304,7 +1309,7 @@ void MainWindow::selectDebugTabs()
     // keyboard focus: ask the window's tab bar to show its tab.
     // (Two names in one group: the later one wins — the Debugger over the
     // heatmap, the Apple II Screen over the Beam Inspector.)
-    for (const char* name : {"Memory Heatmap", "Debugger", "HGR Paint Editor", "Watch",
+    for (const char* name : {"Memory Heatmap", "Debugger", "PageMonitor", "Watch",
                              "Screen Inspector", "Apple II Screen"})
         if (ImGuiWindow* w = ImGui::FindWindowByName(name))
             if (w->DockNode && w->DockNode->TabBar)
@@ -1433,8 +1438,8 @@ void MainWindow::applyDockLayout(DockLayout preset)
             // After French Touch's AppleWin "SHOW4" ([D] Fr3nchT0uch/AppleWin
             // @ 52ddd021, help/dbg-extended.html), arranged as the owner drew
             // it (capture of 2026-11-29): on the left the Apple II Screen —
-            // the Beam Inspector a tab behind it — over the Paint Editor as a
-            // split page Monitor; on the right the Debugger — the Memory
+            // the Beam Inspector a tab behind it — over the Page Monitor,
+            // split; on the right the Debugger — the Memory
             // Heatmap a tab behind it — over the Watch window.
             right      = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right,
                                                      0.52f, nullptr, &centre);
@@ -1442,12 +1447,12 @@ void MainWindow::applyDockLayout(DockLayout preset)
                                                      0.46f, nullptr, &centre);
             rightLower = ImGui::DockBuilderSplitNode(right, ImGuiDir_Down,
                                                      0.19f, nullptr, &right);
-            showOnly({P::Debugger, P::ScreenInspector, P::HgrPaint, P::MemHeatmap, P::Watch});
+            showOnly({P::Debugger, P::ScreenInspector, P::PageMonitor, P::MemHeatmap, P::Watch});
             if (byUser) monitorArtworkEnabled = false;
-            // The page pane IS a monitor here, read-only, and split in two:
-            // the page on screen beside the page behind it — the user picks
-            // others, or unticks Monitor to paint.
-            if (byUser && hgrPaintEditor) hgrPaintEditor->setMonitorSplit(true);
+            // The page pane is the Page Monitor, split in two (by default the
+            // page on screen beside the page not displayed; the user's own
+            // choice of pages is kept). The Paint Editor is not part of it.
+            if (byUser) pageMonitorView().setSplit(true);
             break;
     }
     if (rightLower == 0) rightLower = right;
@@ -1526,7 +1531,7 @@ void MainWindow::applyDockLayout(DockLayout preset)
             dock("Debugger", right);
             dock("Disk Library", right);
             dock("Screen Inspector", centre);          // a tab behind the screen
-            dock("HGR Paint Editor", bottom);
+            dock("PageMonitor", bottom);                // "###PageMonitor": any title
             dock("Memory Heatmap", right);              // a tab behind the Debugger
             dock("Watch", rightLower);
             dock("Memory viewer", right);
@@ -1537,11 +1542,12 @@ void MainWindow::applyDockLayout(DockLayout preset)
     // The tools a preset does not show still get a home, in every preset:
     // opened later from the Tools menu they come up as a tab of the side
     // group instead of a window floating over the Apple's screen. (French
-    // Touch Dev placed the heatmap and the Paint Editor itself, above.)
+    // Touch Dev placed the heatmap and the Page Monitor itself, above.)
     if (preset != DockLayout::FrenchTouch) {
         dock("Memory Heatmap", rightLower ? rightLower : right);
-        dock("HGR Paint Editor", rightLower ? rightLower : right);
+        dock("PageMonitor", rightLower ? rightLower : right);
     }
+    dock("HGR Paint Editor", rightLower ? rightLower : right);
     dock("HGR Sprite Editor", rightLower ? rightLower : right);
     dock("Speaker SFX Editor", rightLower ? rightLower : right);
     dock("AY Keyboard", rightLower ? rightLower : right);
@@ -1871,7 +1877,7 @@ void MainWindow::render()
                 newPath = pom2::resolveCharRomPath(charRomLocale);
             }
             namespace fs = std::filesystem;
-            if (!newPath.empty() && fs::exists(newPath)) {
+            if (!newPath.empty() && fs::exists(pom2::fsPath(newPath))) {
                 // The lock scope ends at `loadCharRom`. `settings->save()`
                 // is a write + fsync + rename — hundreds of microseconds to
                 // tens of milliseconds — and stateMutex is taken by the CPU
@@ -1946,6 +1952,7 @@ void MainWindow::render()
     renderCommandPalette();
     // The card shortcut menus' confirmation (a palette row can open it too).
     renderCardShortcutConfirm();
+    renderLayoutDialogs();   // View ▸ Layout: save as, rename, delete
 
     // Hide the host OS cursor whenever the AppleWin HLE firmware is
     // driving a visible emulated cursor AND the host pointer is over the

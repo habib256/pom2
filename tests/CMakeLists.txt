@@ -55,9 +55,11 @@ if(TARGET pom2_libretro)
     set_tests_properties(pom2_libretro_abi pom2_libretro_media pom2_libretro_disk_persistence PROPERTIES
         TIMEOUT 30 SKIP_RETURN_CODE 77)
     find_package(Python3 COMPONENTS Interpreter REQUIRED)
-    foreach(scenario IN ITEMS keyboard dix desktop formats)
+    foreach(scenario IN ITEMS keyboard dix desktop formats utf8)
         set(media)
-        if(scenario STREQUAL "formats")
+        # utf8: the system, save and content folders named in four scripts
+        # (src/Utf8Path.h) — on the Windows job, under python.exe's ANSI page.
+        if(scenario STREQUAL "formats" OR scenario STREQUAL "utf8")
             set(media "${CMAKE_SOURCE_DIR}/packaging/disks/DIRTBIKE.dsk")
         elseif(scenario STREQUAL "dix")
             set(media "${CMAKE_SOURCE_DIR}/packaging/disks/DIX-fix.po")
@@ -6932,6 +6934,7 @@ add_executable(test_cli_runner
     cli_runner_test.cpp
     ${CMAKE_SOURCE_DIR}/src/CliDispatcher.cpp
     ${CMAKE_SOURCE_DIR}/src/CliRunner.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProgramLoad.cpp
     ${CMAKE_SOURCE_DIR}/src/Debugger.cpp
     ${CMAKE_SOURCE_DIR}/src/OsCallTrace.cpp
     ${CMAKE_SOURCE_DIR}/src/OsCallTrace_Guest.cpp
@@ -7070,13 +7073,17 @@ set_tests_properties(ay_music_export PROPERTIES TIMEOUT 30)
 # and YM comes from POM2's own writer (AyMusicExport) and must read back to
 # the same writes. Truncated and corrupted files of each kind are refused
 # without a read past the end; the engine's frames land on audio-sample
-# boundaries with no drift. The window (AyKeysEditor) is not linked: no ImGui.
+# boundaries with no drift. Each format's SOURCE clock (YM5 / VGM header,
+# YM3 / PT3 convention) and the rescale to each of the three target clocks
+# (Spectrum, Atari ST, Mockingboard): identity bit-exact, clamps held.
+# The window (AyKeysEditor) is not linked: no ImGui.
 add_executable(test_ay_keys
     ay_keys_test.cpp
     ${CMAKE_SOURCE_DIR}/src/AyMusicExport.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/AyKeysEngine.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/AyRegisterStream.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/AyTuneLoader.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/LhaArchive.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/Pt3Player.cpp
     ${CMAKE_SOURCE_DIR}/src/aykeys/Pt3Tables.cpp
 )
@@ -7568,6 +7575,8 @@ add_executable(test_ai_control_server
     ai_control_server_smoke_test.cpp
     ${CMAKE_SOURCE_DIR}/src/ProDOSHardDiskCard.cpp
     ${CMAKE_SOURCE_DIR}/src/AiControlServer.cpp
+    ${CMAKE_SOURCE_DIR}/src/AiControlServer_Program.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProgramLoad.cpp
     ${CMAKE_SOURCE_DIR}/src/TextScreenCapture.cpp
     ${CMAKE_SOURCE_DIR}/src/AiControlServer_Printer.cpp
     ${CMAKE_SOURCE_DIR}/src/PrinterPortControl.cpp
@@ -10710,6 +10719,26 @@ pom2_add_headless_test(test_sam_card
     SOURCES sam_card_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
+# The MEGA Audio's four-DAC S.A.M. (SamCard::Variant::MegaAudio, catalog
+# megaaudio_sam): four independent voices at $C0n0-$C0n3, the $C0n4-$C0nF
+# mirror, a one-DAC S.A.M. program still sounding, the L/R/L/R
+# placement, its latches through a snapshot and a session.
+pom2_add_headless_test(test_sam_megaaudio
+    NAME sam_megaaudio TIMEOUT 30
+    SOURCES sam_megaaudio_test.cpp
+    LINK_LIBRARIES pom2_core_test)
+
+# The A.L.F. Apple Music II (AlfMusicCard, Sn76489.h, Sn76489Synth.h): the
+# $C0n0-$C0n2 decode, the latch/data protocol and its edge cases, tone pitch
+# at the card's clock on NTSC and PAL and under an accelerator, the 2 dB
+# attenuator, the SN76489 noise register bit for bit, stereo routing, and
+# the card through a snapshot and a session. Hand-written register
+# sequences only: no disk, no ROM.
+pom2_add_headless_test(test_alf_music_card
+    NAME alf_music_card TIMEOUT 30
+    SOURCES alf_music_card_test.cpp
+    LINK_LIBRARIES pom2_core_test)
+
 # Unmodified upstream regression plus POM2 PCM/bus differential coverage.
 add_executable(test_mea8000_upstream
     ${CMAKE_SOURCE_DIR}/third_party/porteparole-mea8000/tests/TestMea8000.cpp)
@@ -11015,6 +11044,14 @@ pom2_add_headless_test(test_slot_connectors
     SOURCES slot_connectors_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
+# The Page Monitor's rules (hgrpaint/PageMonitor.h, 2026-11-29): the page
+# list it shares with the Paint editor, the owner's defaults (split, the page
+# on screen beside the page not displayed), what a pane follows, and the
+# settings form with its fallbacks. Header-only + scannedVideoPage.
+pom2_add_headless_test(test_page_monitor_policy
+    NAME page_monitor_policy TIMEOUT 10 PORTABLE
+    SOURCES page_monitor_policy_test.cpp ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintModel.cpp)
+
 # Display ▸ Graphics card and Devices ▸ Z80 / CP/M cards (2026-11-28) are
 # shortcuts onto the slot plan: what each machine is offered, which slot a
 # click takes, that an occupied slot is never taken without asking — and that
@@ -11022,6 +11059,16 @@ pom2_add_headless_test(test_slot_connectors
 pom2_add_headless_test(test_card_shortcut_menu
     NAME card_shortcut_menu TIMEOUT 10 PORTABLE
     SOURCES card_shortcut_menu_test.cpp ${CMAKE_SOURCE_DIR}/src/CardShortcutMenu.cpp
+    LINK_LIBRARIES pom2_core_test)
+
+# View ▸ Layout's "Previous layout" and personal layouts (2026-11-29): names,
+# file names (no path separator, ASCII, unique), the file format, the undo
+# swap, the store's save / replace / rename / delete — and the stale-DockId
+# filter without which loading a kept layout over live windows crashes a
+# release build inside ImGui (UserLayouts.h, dropDanglingDockIds).
+pom2_add_headless_test(test_user_layouts
+    NAME user_layouts TIMEOUT 10 PORTABLE
+    SOURCES user_layouts_test.cpp ${CMAKE_SOURCE_DIR}/src/UserLayouts.cpp
     LINK_LIBRARIES pom2_core_test)
 
 # Bug hunt #19: speech runs on the emuCycles timeline like the PSG side, so
@@ -11046,6 +11093,24 @@ pom2_add_headless_test(test_card_diagnostics_atomic
 pom2_add_headless_test(test_mockingboard_bus_edges
     NAME mockingboard_bus_edges TIMEOUT 60
     SOURCES mockingboard_bus_edges_test.cpp
+    LINK_LIBRARIES pom2_core_test)
+
+# The //c's Mockingboard 4c: ONE 6522 behind $C400 and $C480, its two AYs on
+# that 6522's port A — sequential programming reaches each AY, "open both,
+# send both, close both" with two bytes comes out mono (French Touch's report
+# for the real card), a snapshot resumes an open AY function.
+pom2_add_headless_test(test_mockingboard_4c_bus
+    NAME mockingboard_4c_bus TIMEOUT 30
+    SOURCES mockingboard_4c_bus_test.cpp
+    LINK_LIBRARIES pom2_core_test)
+
+# The MEGA Audio's emulated Mockingboard (a2heaven, FPGA 6522), with mb-audit
+# as the oracle: DetectMegaAudioCard and the testTbl_MegaAudio values against
+# the real 6522's on the A/C, the read-backs, and a T1-interrupt PAGE2 flip
+# landing exactly one beam column later — what French Touch saw.
+pom2_add_headless_test(test_mockingboard_megaaudio
+    NAME mockingboard_megaaudio TIMEOUT 30
+    SOURCES mockingboard_megaaudio_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
 # The ProDOS HD card's second drive: its ROM driver reaches drive 1 or 2 by
@@ -11734,9 +11799,11 @@ endif()
 
 # ─── HGR / DHGR Paint editor window, at four sizes and two UI scales ───────
 # The editor (src/hgrpaint, POM2's host) drawn off screen in every state that
-# changes its layout — tools, DHGR / GR, the page monitor, the file browser
-# and the import preview — at 1500x900 down to 800x560, UI scale 1.0 and 1.5;
-# then the HGR Sprite Editor (src/hgrsprite) at 380 to 1340 x 750.
+# changes its layout — tools, DHGR / GR, the file browser and the import
+# preview — at 1500x900 down to 800x560, UI scale 1.0 and 1.5; the Page
+# Monitor (src/hgrpaint/PageMonitorView) at the same sizes, one pane, split,
+# hovered and zoomed; then the HGR Sprite Editor (src/hgrsprite) at 380 to
+# 1340 x 750.
 # Saves a PNG of each under probeOutDir()/paint_ui and fails when a window of
 # the editor clips its content (or needs a horizontal bar outside the
 # canvas). Needs a GL 3.2 context (exits 77 without one), hence a probe.
@@ -11752,8 +11819,8 @@ add_executable(paint_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Dialogs.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Layout.cpp
-    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Monitor.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintModel.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/PageMonitorView.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteAsmExport.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteBlit.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteEditor.cpp
@@ -12814,6 +12881,78 @@ add_executable(test_session_machine session_machine_test.cpp)
 target_link_libraries(test_session_machine PRIVATE pom2_core_test)
 add_test(NAME session_machine COMMAND test_session_machine)
 set_tests_properties(session_machine PROPERTIES TIMEOUT 30)
+
+# UTF-8 paths through every helper of src/Utf8Path.h, in a folder named in
+# four scripts — on Windows (Pom2PortableTests.cmake) under the runner's
+# legacy ANSI code page, where a narrow call left anywhere fails it.
+add_executable(test_utf8_paths utf8_paths_test.cpp)
+target_link_libraries(test_utf8_paths PRIVATE pom2_core_test)
+add_test(NAME utf8_paths COMMAND test_utf8_paths WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(utf8_paths PROPERTIES TIMEOUT 60)
+
+# Session kinds 22-26 (both Mouse Cards, Grappler+, Grappler 1981, Apple
+# Parallel Interface) and the SmartPort card on the Liron dump (identity 2):
+# byte-identical recapture, the guest continuing on the restored card, the
+# host mouse re-seeded without a jump, refusals that leave the machine as it
+# was — and the fresh-install //e saved as it is. Uses roms/ dumps when
+# present, a pattern otherwise: never skips.
+add_executable(test_session_cards session_cards_test.cpp)
+target_link_libraries(test_session_cards PRIVATE pom2_core_test)
+add_test(NAME session_cards COMMAND test_session_cards)
+set_tests_properties(session_cards PROPERTIES TIMEOUT 60)
+
+# Session kinds 33-41, the cards with their own processor or bus protocol
+# (SessionCardsCpu.cpp): SoftCard, SoftCard II, ALS CP/M Card, Applicard,
+# Premium SoftCard //e (aux slot), Workstation Card, Liron, DAN ][, CCS 7710.
+# Each card's CPU runs a hand-assembled loop; save -> load into a fresh
+# machine -> byte-identical recapture -> original and restored run side by
+# side and stay identical, transfers in flight resume, malformed records are
+# refused with the machine untouched. Pattern ROMs: never skips.
+add_executable(test_session_cards_cpu session_cards_cpu_test.cpp)
+target_link_libraries(test_session_cards_cpu PRIVATE pom2_core_test)
+add_test(NAME session_cards_cpu COMMAND test_session_cards_cpu)
+set_tests_properties(session_cards_cpu PROPERTIES TIMEOUT 120)
+
+# Session kinds 42-44 (Uthernet I, Uthernet II, FujiNet) and the Super Serial
+# Card saved with its link up: the cable is unplugged at a restore. The W5100's
+# connection comes back SOCK_CLOSED + TIMEOUT with its unread bytes still
+# readable, its UDP / LISTEN sockets go through the guest's own fences again
+# (a session cannot carry a socket past the loopback perimeter), the CS8900A
+# keeps the frames in its buffer, the SSC its RDR byte and the unplug's DCD
+# edge; MACRAW and the CS8900A run on side by side with the original.
+# Opens no network: a fake W5100 socket factory, in-process loopback
+# backends, a fake SSC transport, no FujiNet link started.
+add_executable(test_session_cards_net session_cards_net_test.cpp)
+target_link_libraries(test_session_cards_net PRIVATE pom2_core_test)
+add_test(NAME session_cards_net COMMAND test_session_cards_net)
+set_tests_properties(session_cards_net PROPERTIES TIMEOUT 60)
+
+# The catalog-wide ratchet (docs/session-format.md § Preparing a machine):
+# EVERY key of the slot catalog on every profile, built as Slot Config builds
+# it (resolve -> SlotCardFactory -> restoreMediaFromSettings), plus each Chat
+# Mauve model, the configured cards, the machine options (No-Slot Clock,
+# Zip Chip, FASTChip, RamWorks up to 8 MB, the Premium SoftCard) and the
+# fresh-install maps: save -> load into a fresh machine of another profile ->
+# byte-identical recapture -> original and restored run on side by side and
+# stay identical. A refusal fails, naming the card; a catalog key no profile
+# could round-trip fails. Pattern ROMs where roms/ lacks a dump: never skips.
+# Runs protected like every test; the media-carrying cards are walked again
+# under the product's writable default inside the process
+# (ScopedMediaWriteDefault, MediaWritePolicy.h), on media of its own making.
+add_executable(test_session_catalog session_catalog_test.cpp)
+target_link_libraries(test_session_catalog PRIVATE pom2_core_test)
+add_test(NAME session_catalog COMMAND test_session_catalog)
+set_tests_properties(session_catalog PROPERTIES TIMEOUT 240 LABELS slow)
+
+# The compressed session container (file version 8, ZlibStream.h): smaller,
+# deterministic, the records unchanged; version-7 files (written by the kept
+# uncompressed writer) still load; HOSTPATH / DEBUGGER still found; truncated,
+# corrupted, oversized, mis-stated and trailing streams refused with the
+# machine untouched; the zlib pair round-trips and refuses truncations.
+add_executable(test_session_container session_container_test.cpp)
+target_link_libraries(test_session_container PRIVATE pom2_core_test)
+add_test(NAME session_container COMMAND test_session_container)
+set_tests_properties(session_container PROPERTIES TIMEOUT 60)
 
 # Host input recording: the .pom2rec codec, and a real //e session recorded
 # and played on a fresh machine with every fingerprint checked

@@ -301,6 +301,7 @@ void MainWindow::persistSession(bool flushMedia)
         settings->setInt   ("hgr_paint_pipe",  hs.canvasPipeline);
         settings->setString("hgr_paint_dir",   hs.browserDir);
     }
+    savePageMonitorSettings();
     settings->setBool  ("rewind_enabled",  controller->rewind().enabled());
     settings->setInt   ("imagewriter_paper",
                         static_cast<int>(imageWriter->paperSize()));

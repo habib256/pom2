@@ -8,7 +8,7 @@ cmake_minimum_required(VERSION 3.16)
 # link exists to prevent. Must be set before project().
 cmake_policy(SET CMP0091 NEW)
 
-project(pom2_imgui VERSION 1.2.7 LANGUAGES CXX)
+project(pom2_imgui VERSION 1.3.0 LANGUAGES CXX)
 
 # The MSVC runtime, linked statically into EVERY target (/MT), before any is
 # created: the desktop exe, pom2_core, the tests that link it, and the libretro
@@ -305,12 +305,18 @@ configure_file(
 
 set(SOURCES
     src/SessionArchive.cpp
+    src/ZlibStream.cpp
     src/SessionSnapshot.cpp
     src/SessionIIc.cpp
     src/SessionFiles.cpp
+    src/SessionMedia.cpp
+    src/SessionDebugger.cpp
+    src/QuickSlots.cpp
     src/InputRecording.cpp
     src/SessionMachine.cpp
     src/SessionCards.cpp
+    src/SessionCardsCpu.cpp
+    src/SessionCardsNet.cpp
     src/SessionLoadQueue.cpp
     src/BrowserSessionStore.cpp
     src/DiskImage_Session.cpp
@@ -357,6 +363,8 @@ set(SOURCES
     src/RewindBuffer.cpp
     src/AiControlServer.cpp
     src/AiControlServer_Printer.cpp
+    src/AiControlServer_Program.cpp
+    src/ProgramLoad.cpp
     src/PrinterPortControl.cpp
     src/PrinterRender.cpp
     src/Apple2Display.cpp
@@ -467,6 +475,7 @@ set(SOURCES
     src/MainWindow_SettingsPanels.cpp
     src/MainWindow_CrtPanel.cpp
     src/MainWindow_MiscPanels.cpp
+    src/MainWindow_PageMonitor.cpp
     src/MainWindow_Thanks.cpp
     src/Pom2SfxHost.cpp
     src/sfxbeep/SfxAsmExport.cpp
@@ -479,11 +488,14 @@ set(SOURCES
     src/aykeys/AyKeysEngine.cpp
     src/aykeys/AyRegisterStream.cpp
     src/aykeys/AyTuneLoader.cpp
+    src/aykeys/LhaArchive.cpp
     src/aykeys/Pt3Player.cpp
     src/aykeys/Pt3Tables.cpp
     src/MainWindow_BugReport.cpp
     src/MainWindow_CardMonitor.cpp
     src/MainWindow_CardShortcuts.cpp
+    src/MainWindow_Layouts.cpp
+    src/UserLayouts.cpp
     src/MainWindow_BasicListing.cpp
     src/MainWindow_OpenUrl.cpp
     src/ApplesoftListing.cpp
@@ -502,6 +514,7 @@ set(SOURCES
     src/RetroArtwork.cpp
     src/MainWindow_Input.cpp
     src/MainWindow_SlotConfig.cpp
+    src/NetworkCardSettings.cpp
     src/MainWindow_Session.cpp
     src/PanelRegistry.cpp
     # Host-policy coordinators ported from refactor/core-boundaries-and-coordinators.
@@ -586,8 +599,8 @@ set(SOURCES
     src/hgrpaint/HgrPaintEditor.cpp
     src/hgrpaint/HgrPaintEditor_Dialogs.cpp
     src/hgrpaint/HgrPaintEditor_Layout.cpp
-    src/hgrpaint/HgrPaintEditor_Monitor.cpp
     src/hgrpaint/HgrPaintModel.cpp
+    src/hgrpaint/PageMonitorView.cpp
     src/hgrsprite/HgrSpriteAsmExport.cpp
     src/hgrsprite/HgrSpriteBlit.cpp
     src/hgrsprite/HgrSpriteEditor.cpp
@@ -597,6 +610,7 @@ set(SOURCES
     src/TranswarpCard.cpp
     src/SlinkyCard.cpp
     src/SamCard.cpp
+    src/AlfMusicCard.cpp
     src/Mea8000.cpp
     src/PorteParoleCard.cpp
     src/Dac8Audio.cpp
@@ -686,6 +700,9 @@ endif()
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/Pom2Architecture.cmake)
 
 set(POM2_DEVICES_HEADERS
+    src/StockTimeline.h
+    src/Sn76489.h
+    src/Sn76489Synth.h
     src/Tms9918BeamClock.h
     src/Tms9918Diagnostics.h
     src/Tms5220Tables.h
@@ -757,6 +774,7 @@ set(POM2_DEVICES_SOURCES
     src/TranswarpCard.cpp
     src/SlinkyCard.cpp
     src/SamCard.cpp
+    src/AlfMusicCard.cpp
     src/Mea8000.cpp
     src/PorteParoleCard.cpp
     src/Dac8Audio.cpp
@@ -807,6 +825,7 @@ set(POM2_DEVICES_SOURCES
 # that names SpOverSlipLink or FujiNetNetDevice.
 set(POM2_FOUNDATION_SOURCES
     src/SessionArchive.cpp
+    src/ZlibStream.cpp
     src/CorpusManifest.cpp
     src/CharRomDump.cpp
     src/ChildProcess.cpp
@@ -814,7 +833,10 @@ set(POM2_FOUNDATION_SOURCES
 )
 
 set(POM2_FOUNDATION_HEADERS
+    src/Utf8Path.h
+    src/Utf8Args.h
     src/SessionArchive.h
+    src/ZlibStream.h
     src/CorpusManifest.h
     src/SessionIO.h
     src/DriveSoundPolicy.h
@@ -910,6 +932,7 @@ set(POM2_FRONTEND_HEADERS
     src/hgrpaint/IHgrPaintHost.h
     src/hgrpaint/ImportCommon.h
     src/hgrpaint/PageMonitor.h
+    src/hgrpaint/PageMonitorView.h
     src/hgrpaint/PaintLayout.h
     src/hgrsprite/HgrSpriteLayout.h
     src/sfxbeep/ISfxHost.h
@@ -925,6 +948,7 @@ set(POM2_FRONTEND_HEADERS
     src/aykeys/AyRegisterStream.h
     src/aykeys/AyTimeline.h
     src/aykeys/AyTuneLoader.h
+    src/aykeys/LhaArchive.h
     src/aykeys/IAyKeysHost.h
     src/aykeys/Pt3Player.h
     src/aykeys/Pt3Tables.h
@@ -955,6 +979,7 @@ set(POM2_FRONTEND_SOURCES
     src/MainWindow_Midi.cpp
     src/MainWindow_Recording.cpp
     src/MainWindow_MiscPanels.cpp
+    src/MainWindow_PageMonitor.cpp
     src/MainWindow_Thanks.cpp
     src/Pom2SfxHost.cpp
     src/sfxbeep/SfxAsmExport.cpp
@@ -967,11 +992,14 @@ set(POM2_FRONTEND_SOURCES
     src/aykeys/AyKeysEngine.cpp
     src/aykeys/AyRegisterStream.cpp
     src/aykeys/AyTuneLoader.cpp
+    src/aykeys/LhaArchive.cpp
     src/aykeys/Pt3Player.cpp
     src/aykeys/Pt3Tables.cpp
     src/MainWindow_BugReport.cpp
     src/MainWindow_CardMonitor.cpp
     src/MainWindow_CardShortcuts.cpp
+    src/MainWindow_Layouts.cpp
+    src/UserLayouts.cpp
     src/MainWindow_BasicListing.cpp
     src/MainWindow_OpenUrl.cpp
     src/MainWindow_RomOffer.cpp
@@ -1037,6 +1065,7 @@ set(POM2_FRONTEND_SOURCES
     src/RetroArtwork.cpp
     src/MainWindow_Input.cpp
     src/MainWindow_SlotConfig.cpp
+    src/NetworkCardSettings.cpp
     src/MainWindow_Session.cpp
     src/MemoryViewer_ImGui.cpp
     src/NtscPostProcessor.cpp
@@ -1056,8 +1085,8 @@ set(POM2_FRONTEND_SOURCES
     src/hgrpaint/HgrPaintEditor.cpp
     src/hgrpaint/HgrPaintEditor_Dialogs.cpp
     src/hgrpaint/HgrPaintEditor_Layout.cpp
-    src/hgrpaint/HgrPaintEditor_Monitor.cpp
     src/hgrpaint/HgrPaintModel.cpp
+    src/hgrpaint/PageMonitorView.cpp
     src/hgrsprite/HgrSpriteAsmExport.cpp
     src/hgrsprite/HgrSpriteBlit.cpp
     src/hgrsprite/HgrSpriteEditor.cpp
@@ -1180,6 +1209,9 @@ set(POM2_RUNTIME_HEADERS
     src/SessionSnapshot.h
     src/SessionIIc.h
     src/SessionFiles.h
+    src/SessionMedia.h
+    src/SessionDebugger.h
+    src/QuickSlots.h
     src/InputRecording.h
     src/PrinterRender.h
     src/AiControlJson.h
@@ -1234,13 +1266,20 @@ set(POM2_RUNTIME_SOURCES
     src/SessionSnapshot.cpp
     src/SessionIIc.cpp
     src/SessionFiles.cpp
+    src/SessionMedia.cpp
+    src/SessionDebugger.cpp
+    src/QuickSlots.cpp
     src/InputRecording.cpp
     src/SessionMachine.cpp
     src/SessionCards.cpp
+    src/SessionCardsCpu.cpp
+    src/SessionCardsNet.cpp
     src/SessionLoadQueue.cpp
     src/BrowserSessionStore.cpp
     src/AiControlServer.cpp
     src/AiControlServer_Printer.cpp
+    src/AiControlServer_Program.cpp
+    src/ProgramLoad.cpp
     src/PrinterPortControl.cpp
     src/PrinterRender.cpp
     src/Debugger.cpp
@@ -1325,10 +1364,17 @@ pom2_enforce_source_layers(${CMAKE_CURRENT_SOURCE_DIR})
 pom2_enforce_mainwindow_line_limit(${CMAKE_CURRENT_SOURCE_DIR} 2000)
 
 set(HEADERS
+    src/Utf8Path.h
+    src/Utf8Args.h
     src/SessionArchive.h
+    src/ZlibStream.h
     src/SessionSnapshot.h
     src/SessionIIc.h
+    src/SessionCardsCpu.h
     src/SessionFiles.h
+    src/SessionMedia.h
+    src/SessionDebugger.h
+    src/QuickSlots.h
     src/InputRecording.h
     src/SessionIO.h
     src/M6502.h
@@ -1387,6 +1433,7 @@ set(HEADERS
     src/MachineSnapshot.h
     src/RewindBuffer.h
     src/AiControlServer.h
+    src/ProgramLoad.h
     src/AiControlJson.h
     src/PrinterPortControl.h
     src/PrinterRender.h
@@ -1512,6 +1559,10 @@ set(HEADERS
     src/FastChip.h
     src/CpuSocketAccelerator.h
     src/SamCard.h
+    src/AlfMusicCard.h
+    src/Sn76489.h
+    src/Sn76489Synth.h
+    src/StockTimeline.h
     src/Mea8000.h
     src/PorteParoleCard.h
     src/Dac8Audio.h
@@ -2005,12 +2056,18 @@ if(NOT EMSCRIPTEN OR POM2_LIBRETRO_ONLY)
 # assertion-enabled test twin. One list so the two cannot drift.
 set(POM2_CORE_SOURCES
     src/SessionArchive.cpp
+    src/ZlibStream.cpp
     src/SessionSnapshot.cpp
     src/SessionIIc.cpp
     src/SessionFiles.cpp
+    src/SessionMedia.cpp
+    src/SessionDebugger.cpp
+    src/QuickSlots.cpp
     src/InputRecording.cpp
     src/SessionMachine.cpp
     src/SessionCards.cpp
+    src/SessionCardsCpu.cpp
+    src/SessionCardsNet.cpp
     src/SessionLoadQueue.cpp
     src/BrowserSessionStore.cpp
     src/DiskImage_Session.cpp
@@ -2057,6 +2114,8 @@ set(POM2_CORE_SOURCES
     src/RewindBuffer.cpp
     src/AiControlServer.cpp
     src/AiControlServer_Printer.cpp
+    src/AiControlServer_Program.cpp
+    src/ProgramLoad.cpp
     src/PrinterPortControl.cpp
     src/PrinterRender.cpp
     src/W5100HostSockets.cpp
@@ -2186,6 +2245,7 @@ set(POM2_CORE_SOURCES
     src/TranswarpCard.cpp
     src/SlinkyCard.cpp
     src/SamCard.cpp
+    src/AlfMusicCard.cpp
     src/Mea8000.cpp
     src/PorteParoleCard.cpp
     src/Dac8Audio.cpp
