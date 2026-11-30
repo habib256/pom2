@@ -47,6 +47,7 @@
 #include "ImageWriter.h"
 #include "PrinterCard.h"
 #include "PrinterCoordinator.h"
+#include "PrinterMechanism.h"
 #include "PrinterSoundDevice.h"
 #include "Settings.h"
 #include "SuperSerialCard.h"
@@ -565,9 +566,16 @@ void MainWindow::pumpPostScript(const std::vector<uint8_t>& fresh)
     // find if an interpreter ever leaves something behind.
     postScriptSpooler_.setScratchDir(
         pom2::utf8(pom2::userDataDir() / "printouts" / "spool"));
-    postScriptSpooler_.setPageGeometry(imageWriter->currentPage().dpi,
-                                       imageWriter->paperWidthIn(),
-                                       imageWriter->paperLengthIn());
+    pom2::PrinterMechanism* mech = printerCoordinator_->mechanism();
+    if (!mech) return;
+    {
+        // The paper is the mechanism's, which the CPU thread advances: read
+        // it under the printer's own lock (PrinterMechanism.h).
+        auto lk = mech->lock();
+        postScriptSpooler_.setPageGeometry(imageWriter->currentPage().dpi,
+                                           imageWriter->paperWidthIn(),
+                                           imageWriter->paperLengthIn());
+    }
 
     if (!fresh.empty()) {
         postScriptSpooler_.feed(fresh.data(), fresh.size());
@@ -585,6 +593,7 @@ void MainWindow::pumpPostScript(const std::vector<uint8_t>& fresh)
 
     pom2::PsRenderResult page;
     if (postScriptSpooler_.takeResult(page)) {
+        auto lk = mech->lock();
         if (page.ok) {
             imageWriter->adoptRenderedPage(page.gray.data(), page.w, page.h);
             // `showpage` is what finished this sheet, so eject it — that is
@@ -619,103 +628,40 @@ void MainWindow::pumpPostScript(const std::vector<uint8_t>& fresh)
         }
     }
 
-    // The mechanism still ticks: an ejected page has to reach the stack, and
-    // the panel's own animations answer to it.
-    imageWriter->tick(static_cast<double>(ImGui::GetIO().DeltaTime));
 }
 
 void MainWindow::pumpImageWriter()
 {
-    // The printer is downstream of the interface card: every byte the card
-    // spooled since the last frame is handed to the ImageWriter, in order.
-    // Cheap enough to run unconditionally (the panel need not be open —
-    // a printout should be waiting when the user opens the tray).
+    // The printer is downstream of the interface card, and since 2026-11-30
+    // it runs on the MACHINE's time (PrinterMechanism.h): the CPU thread
+    // hands it every byte the cards spool and advances its carriage and
+    // platen by the beam's cycles, so it prints k times faster at xk, slows
+    // in slow motion, stops while the machine is paused and ignores an
+    // accelerator — and the BUSY / ACK a back-pressured guest polls drops at
+    // the same emulated instant at any pacing. Until then this function fed
+    // it and ticked it by ImGui's DeltaTime ("the guest can be paused,
+    // turbo'd or rewound — the paper still moves at 250 cps"), which is the
+    // host's time. What is left here is the host side: the sheets go to the
+    // history, the trace to its file, the LaserWriter's PostScript to its
+    // interpreter. Cheap enough to run unconditionally (the panel need not be
+    // open — a printout should be waiting when the user opens the tray).
     if (!imageWriter) return;
-
-    // Archive first, so this runs on EVERY path — the "no source this frame"
-    // branch below returns early, and a job already inside the printer's
-    // buffer keeps ejecting sheets after its card is unplugged. Running at
-    // the top costs one frame of lag and never misses a page.
-    archiveNewPrinterPages();
-
-    // One call resolves every candidate source under the machine lock,
-    // applies the physical priority (PrinterCard > Grappler+ > parallel card
-    // (Grappler 1981 / PIC) > FujiNet unit > SSC tap — `PrinterCoordinator`),
-    // advances the feed cursor across a source change or a cleared
-    // spool, and hands back an OWNED byte batch. The cursor handover rules
-    // still live in printerFeedCursor() (PrinterFeedCursor.h explains why
-    // re-seating at 0 was wrong); they are now applied inside the coordinator
-    // instead of being re-stated per source here. Pinned by testSpoolSeam.
-    auto batch = printerCoordinator_->drainImageWriter(*controller);
-    std::vector<uint8_t> fresh = std::move(batch.bytes);
-
-    if (!batch.haveSource()) {
-        // No source this frame (card unplugged, or the tap switched off).
-        // The mechanism keeps running: a job already in the printer's input
-        // buffer must still reach paper even with nothing feeding it —
-        // unplugging the card does not un-print the page.
-        //
-        // Release BUSY on the way out: the release block at the bottom of
-        // this function is the ONLY writer of the Grappler's BUSY line, and
-        // an early return that skips it forever leaves a back-pressured
-        // guest spinning on the ACK bit.
-        printerCoordinator_->setGrapplerBusy(*controller, false);
-        imageWriter->tick(static_cast<double>(ImGui::GetIO().DeltaTime));
-        return;
-    }
-
-    // The LaserWriter's PostScript mode forks the stream here rather than in
-    // the printer: there is no parser to route to, the job goes to an
-    // external interpreter, and the finished page comes back as a raster.
-    if (imageWriter->modelProfile().lineage == pom2::IwLineage::PostScript) {
-        // Same early-return rule as above: with BUSY latched by a long
-        // dot-matrix job, switching the model to the LaserWriter took this
-        // branch every frame and the release block below never ran — the
-        // guest hung in the firmware's ACK poll ($CD89) forever. The
-        // PostScript path has no input-buffer model to hold the line for.
-        printerCoordinator_->setGrapplerBusy(*controller, false);
-        pumpPostScript(fresh);
-        return;
-    }
-
-    if (!fresh.empty()) {
-        imageWriter->queueBytes(fresh.data(), fresh.size());
-        if (imageWriter->tracing())
-            imageWriter->traceEvent("card delivered %zu byte%s (queue now %zu)",
-                                    fresh.size(), fresh.size() == 1 ? "" : "s",
-                                    imageWriter->pendingBytes());
-    }
-    // Print what the mechanism had time for this frame. ImGui's DeltaTime
-    // is the host frame time, which is what a real print head answers to
-    // (the guest can be paused, turbo'd or rewound — the paper still
-    // moves at 250 cps).
-    imageWriter->tick(static_cast<double>(ImGui::GetIO().DeltaTime));
-
-    // Report the printer's input buffer back up the cable. A stock
-    // ImageWriter II buffers 2 KB and stops acknowledging bytes until the
-    // head catches up; the Grappler firmware spins on that ACK bit before
-    // every byte, so a guest printing a long job now waits for the paper
-    // instead of blasting a whole page into a host queue.
+    pom2::PrinterMechanism* mech = printerCoordinator_->mechanism();
+    if (!mech) return;
+    mech->setBackPressure(printerBackPressure);
+    std::vector<uint8_t> fresh;
+    bool postScript = false;
     {
-        // Only hold the line when the user asked for the real handshake:
-        // a Print Shop page is ~100 KB of dot columns, which at 250 cps
-        // keeps the guest blocked for minutes. Faithful, and
-        // indistinguishable from a hang unless you know to expect it.
-        const bool busy =
-            printerBackPressure &&
-            imageWriter->pendingBytes() > pom2::ImageWriter::kInputBufferBytes;
-        const auto update = printerCoordinator_->setGrapplerBusy(*controller, busy);
-        if (update.grapplerPlugged && update.changed) {
-            if (imageWriter->tracing())
-                imageWriter->traceEvent(
-                    "BUSY=%d — the Apple II %s (queue %zu / %zu buffer)",
-                    busy ? 1 : 0,
-                    busy ? "is now waiting on the printer"
-                         : "may send again",
-                    imageWriter->pendingBytes(),
-                    pom2::ImageWriter::kInputBufferBytes);
-        }
+        auto lk = mech->lock();
+        archiveNewPrinterPages();
+        imageWriter->flushTrace();
+        postScript = imageWriter->modelProfile().lineage == pom2::IwLineage::PostScript;
+        fresh = mech->takePostScript();
     }
+    // The LaserWriter's PostScript mode forks the stream at the mechanism:
+    // there is no parser to route to, the job goes to an external
+    // interpreter, and the finished page comes back as a raster.
+    if (postScript || !fresh.empty()) pumpPostScript(fresh);
 }
 
 void MainWindow::renderImageWriterWindow()
@@ -723,6 +669,7 @@ void MainWindow::renderImageWriterWindow()
     if (!show(pom2::PanelId::ImageWriter) || !imageWriter || !imageWriterPanel) return;
 
     pom2::ImageWriter_ImGui::HostInfo host;
+    int deferredCardDip = -1;
 
     // There is one ImageWriter and up to three things that can feed it, so
     // pumpImageWriter() arbitrates: parallel cards outrank the SSC tap,
@@ -782,13 +729,15 @@ void MainWindow::renderImageWriterWindow()
         host.cardDipValue = printerHost.grapplerPrinterType;
         host.cardDipRecommended = static_cast<int>(PT::AppleDotMatrix);
         host.backPressure = printerBackPressure;
-        host.onBackPressureChanged =
-            [this](bool v) { printerBackPressure = v; };
-        // Re-resolves the card under the lock before writing: this callback
-        // runs later in the frame, and the slot can have been rebuilt.
-        host.onCardDipChanged = [this](int v) {
-            printerCoordinator_->setGrapplerPrinterType(*controller, v);
+        host.onBackPressureChanged = [this](bool v) {
+            printerBackPressure = v;
+            if (auto* m = printerCoordinator_->mechanism()) m->setBackPressure(v);
         };
+        // Applied after the panel, once the printer's lock is released: it
+        // takes the machine's, and the order is machine -> printer, never
+        // the reverse (PrinterMechanism.h). It re-resolves the card under
+        // that lock before writing — the slot can have been rebuilt.
+        host.onCardDipChanged = [&deferredCardDip](int v) { deferredCardDip = v; };
     }
 
     if (host.haveSource && !ignored.empty()) {
@@ -852,7 +801,16 @@ void MainWindow::renderImageWriterWindow()
     host.canSaveFiles = false;   // MEMFS writes vanish on reload
 #endif
 
-    imageWriterPanel->render(&show(pom2::PanelId::ImageWriter), *imageWriter, host);
+    {
+        // The paper is the mechanism's, advanced by the CPU thread: the panel
+        // draws and edits it under the printer's lock (PrinterMechanism.h).
+        // Nothing in the panel takes the machine's lock (see above).
+        std::unique_lock<std::mutex> lk;
+        if (auto* m = printerCoordinator_->mechanism()) lk = m->lock();
+        imageWriterPanel->render(&show(pom2::PanelId::ImageWriter), *imageWriter, host);
+    }
+    if (deferredCardDip >= 0)
+        printerCoordinator_->setGrapplerPrinterType(*controller, deferredCardDip);
 }
 
 void MainWindow::renderAiControlPanelWindow()
@@ -1155,6 +1113,8 @@ void MainWindow::startDeferredSscListeners()
     }
 }
 
+// The caller holds the printer's lock (PrinterMechanism::lock): the sheets
+// are ejected by the mechanism on the CPU thread.
 void MainWindow::archiveNewPrinterPages()
 {
     if (!imageWriter || !printerHistory || !printerHistory->isOpen()) return;
@@ -1250,8 +1210,11 @@ void MainWindow::dumpScreenToPrinter()
     // for the one actually fitted — the Epson wants ESC * with a binary count
     // and bit 7 as the top dot, the C. Itoh family ESC G with four ASCII
     // digits and bit 0.
+    pom2::PrinterMechanism* mech = printerCoordinator_->mechanism();
+    if (!mech) return;
     std::vector<uint8_t> stream;
-    const pom2::IwModelProfile& head = imageWriter->modelProfile();
+    auto printerLock = mech->lock();
+    const pom2::IwModelProfile head = imageWriter->modelProfile();
     if (head.lineage == pom2::IwLineage::EscP) {
         // ...and within the Epson lineage, `ESC *` is FX-generation. An
         // MX-80 has only `ESC K`, and would print an `ESC *` dump's data
@@ -1278,9 +1241,15 @@ void MainWindow::dumpScreenToPrinter()
             opts.restorePitch = static_cast<uint8_t>(imageWriter->pitchCommand());
         pom2::buildScreenDumpImageWriter(px.data(), w, h, w, opts, stream);
     }
+    printerLock.unlock();
     if (stream.empty()) return;
 
-    imageWriter->queueBytes(stream.data(), stream.size());
+    // Into the mechanism at the machine's now, as a card's bytes would be:
+    // the dump prints at the head's speed in the machine's time like any job.
+    {
+        auto st = controller->lockState();
+        mech->queueHostBytes(st.memory(), stream.data(), stream.size());
+    }
     show(pom2::PanelId::ImageWriter) = true;  // the user asked to print; show the paper
 }
 

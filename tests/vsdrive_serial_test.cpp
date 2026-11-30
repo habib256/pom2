@@ -43,11 +43,20 @@ int main()
 
     // Send the exact five bytes produced by a2filecmd's VSDrive read path
     // through the emulated ACIA, then read the native host's 522-byte reply.
+    // The server is part of the machine (the host-pacing law, 2026-11-30):
+    // the exchange runs on the card's cycles at the line's rate, never on
+    // the host's clock — 19200 baud at 1 022 727 Hz is 532.7 cycles a
+    // character, so the five bytes go up and the 522 come down in 527
+    // character times, and not one byte arrives early.
     constexpr std::array<uint8_t, 5> request{0xC5, 0x03, 0, 0, 0xC6};
     for (uint8_t b : request) card.deviceSelectWrite(0x8, b);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-    while (card.rxQueueDepth() < 522 && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    const double perChar = 1022727.0 / 1920.0;
+    card.advanceCycles(static_cast<int>(perChar * 5.0) - 2);   // the request still on the wire
+    assert(card.rxQueueDepth() == 0 && "an answer before the question has left");
+    card.advanceCycles(4);                                     // its last bit leaves
+    card.advanceCycles(static_cast<int>(perChar * 100.0));     // a hundred characters' time
+    assert(card.rxQueueDepth() == 99 || card.rxQueueDepth() == 100);
+    for (int i = 0; i < 5000 && card.rxQueueDepth() < 522; ++i) card.advanceCycles(100);
     assert(card.rxQueueDepth() == 522);
     std::vector<uint8_t> reply;
     while (card.rxQueueDepth()) reply.push_back(card.deviceSelectRead(0x8));

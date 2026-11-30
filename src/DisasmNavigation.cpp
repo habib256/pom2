@@ -73,4 +73,23 @@ uint16_t disasmStep(const uint8_t* mem, uint16_t addr, int count, Cpu6502Set set
     return addr;
 }
 
+bool disasmFollowTarget(const uint8_t* mem, uint16_t addr, Cpu6502Set set, uint16_t& target)
+{
+    const int len = lengthAt(mem, addr, set);
+    const uint8_t op = mem[addr];
+    const uint8_t b1 = mem[static_cast<uint16_t>(addr + 1)];
+    const uint8_t b2 = mem[static_cast<uint16_t>(addr + 2)];
+    // Bxx: $10 $30 … $F0; BRA ($80) exists from the 65C02 on.
+    const bool branch = (op & 0x1F) == 0x10 || (op == 0x80 && set != Cpu6502Set::Nmos6502);
+    if (len == 3 && (op & 0x0F) == 0x0F && set == Cpu6502Set::Superset65C02)
+        target = static_cast<uint16_t>(addr + 3 + static_cast<int8_t>(b2));   // BBR / BBS
+    else if (len == 3)
+        target = static_cast<uint16_t>(b1 | (b2 << 8));
+    else if (len == 2 && branch)
+        target = static_cast<uint16_t>(addr + 2 + static_cast<int8_t>(b1));
+    else
+        return false;
+    return true;
+}
+
 } // namespace pom2

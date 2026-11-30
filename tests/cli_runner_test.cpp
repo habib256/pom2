@@ -395,6 +395,74 @@ void testHoldGivesTheMachineBack()
     fs::remove(blob, ec);
 }
 
+// ── --stop, and a session's run state (Grouik, 2026-11-30) ─────────────
+// "If I stop at a PC and save the session, does the load resume at that PC?"
+// It does now, STOPPED: a session saved stopped comes back stopped, one saved
+// running comes back running (the RUNSTATE section, SessionDebugger.h). And
+// `--stop` ends any sequence stopped, wherever it is written: with --run, at
+// the address before its first instruction, nothing run, no breakpoint left.
+void testStopEndsTheSequenceStopped()
+{
+    // A running machine, spinning at $0800.
+    EmulationController ctrl;
+    ctrl.setMachineId(pom2::snapshotMachineId(pom2::SystemProfile::AppleIIPlus));
+    poke(ctrl, 0x0800, {0x4C, 0x00, 0x08});                // JMP $0800
+    { auto st = ctrl.lockState(); st.cpu().setProgramCounter(0x0800); }
+    ctrl.start();
+    // --stop written FIRST, then --load 0300:... --run 0300.
+    const auto blob = writeBlob("pom2_cli_stop.bin", std::vector<uint8_t>{0xEE, 0x10, 0x03, 0x00});
+    pom2::CliAction stop{}; stop.kind = pom2::CliAction::Kind::Stop;
+    pom2::CliAction run{};  run.kind = pom2::CliAction::Kind::Run; run.addressI = 0x0300;
+    pom2::runDeferredActions({stop, loadAction(0x0300, blob), run}, ctrl);
+    check(ctrl.getMode() == EmulationController::Mode::Stopped, "--stop leaves the machine stopped");
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    {
+        auto st = ctrl.lockState();
+        check(st.cpu().getProgramCounter() == 0x0300, "at the --run address");
+        check(st.memory().peekMainRam(0x0310) == 0x00, "before its first instruction (INC $0310 not run)");
+        check(!ctrl.debugger().hasBreakpoint(0x0300), "and no breakpoint is left behind");
+    }
+
+    // A session saved STOPPED comes back stopped at its PC, on a machine that
+    // was running when it was loaded — not one instruction of it run.
+    const std::string path = pom2test::tempPath("pom2-cli-stopped.pom2session");
+    pom2::CliAction save{}; save.kind = pom2::CliAction::Kind::SessionSave; save.pathS = path;
+    pom2::runDeferredActions({save}, ctrl);                // stopped at $0300
+    { auto st = ctrl.lockState(); st.cpu().setProgramCounter(0x0800); }
+    ctrl.setMode(EmulationController::Mode::Running);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    pom2::CliAction load{}; load.kind = pom2::CliAction::Kind::SessionLoad; load.pathS = path;
+    pom2::runDeferredActions({load}, ctrl);
+    check(ctrl.getMode() == EmulationController::Mode::Stopped, "a session saved stopped comes back stopped");
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    {
+        auto st = ctrl.lockState();
+        check(st.cpu().getProgramCounter() == 0x0300, "at the saved PC");
+        check(st.memory().peekMainRam(0x0310) == 0x00, "with nothing run");
+    }
+
+    // A session saved RUNNING comes back running, on a stopped machine.
+    poke(ctrl, 0x0300, {0x4C, 0x00, 0x03});                // JMP $0300
+    ctrl.setMode(EmulationController::Mode::Running);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    pom2::runDeferredActions({save}, ctrl);                // saved running
+    ctrl.stop();
+    pom2::runDeferredActions({load}, ctrl);
+    check(ctrl.getMode() == EmulationController::Mode::Running, "a session saved running comes back running");
+    // ...unless --stop says otherwise.
+    pom2::runDeferredActions({load, stop}, ctrl);
+    check(ctrl.getMode() == EmulationController::Mode::Stopped, "--stop overrides a session saved running");
+    ctrl.setMode(EmulationController::Mode::Running);
+    pom2::runDeferredActions({save, stop}, ctrl);
+    ctrl.setMode(EmulationController::Mode::Running);
+    pom2::runDeferredActions({load}, ctrl);
+    check(ctrl.getMode() == EmulationController::Mode::Stopped, "--stop is recorded by --session-save in the same command");
+    ctrl.stop();
+    std::error_code ec;
+    fs::remove(path, ec);
+    fs::remove(blob, ec);
+}
+
 // `--load PATH` with no address: the name's #06AAAA tag (HostFileTag.h)
 // gives it. A name with no tag, or a tag whose type has no load address, is
 // refused and stops the sequence.
@@ -661,6 +729,7 @@ int main()
     testLoadTakesTheAddressFromTheName();
     testBreakSetsABreakpoint();
     testHoldGivesTheMachineBack();
+    testStopEndsTheSequenceStopped();
     testSessionLoadRunIsOneGesture();
     testMountAfterSessionSwapsTheRestoredDrive();
     testReopenDisksPutsTheRebuiltFileBack();

@@ -90,7 +90,17 @@ void Keyboard::queueKey(uint8_t apple2Key)
     struct Counted { ~Counted() { pom2::noteHostIo(); } } counted;
     std::lock_guard<std::mutex> lk(mtx_);
     const uint8_t b = apple2Key & 0x7F;
-    if (!pressCodeValid_) { pressCode_ = b; pressCodeValid_ = true; }
+    if (!pressCodeValid_) {
+        pressCode_ = b; pressCodeValid_ = true;
+        // The character a held key typed is the one its encoder repeats
+        // (stampRepeat): the delay starts at the next CPU slice.
+        if (heldKeys_.test(pressToken_)) {
+            repeatToken_ = pressToken_;
+            repeatCode_  = b;
+            repeatArmed_.store(false, std::memory_order_relaxed);
+            repeatStampDue_.store(true, std::memory_order_relaxed);
+        }
+    }
     injectedKey_ = heldKeys_.none();
     if (!pasteQueue_.empty()) {
         // A host paste is draining — append so this live keystroke is
@@ -123,6 +133,47 @@ void Keyboard::clearStrobe()
     // $C000 read — the ROM still clocks the paste out at exactly the rate it
     // can consume, one byte per poll that finds the strobe clear.
     publish();
+}
+
+void Keyboard::stampRepeat(uint64_t beamNow, uint64_t frameCycles, int delayEdges)
+{
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (!repeatStampDue_.load(std::memory_order_relaxed)) return;
+    repeatStampDue_.store(false, std::memory_order_relaxed);
+    if (delayEdges <= 0 || frameCycles == 0 || repeatToken_ == kNoRepeatToken ||
+        !heldKeys_.test(repeatToken_)) {
+        disarmRepeat();
+        return;
+    }
+    const uint64_t edge = 16 * frameCycles;                 // the flash counter's F3
+    const uint64_t first = (beamNow / edge + 1) * edge;     // its next rising edge
+    repeatNext_   = first + static_cast<uint64_t>(delayEdges - 1) * edge;
+    repeatPeriod_ = 4 * frameCycles;                        // vertical / 4
+    repeatArmed_.store(true, std::memory_order_relaxed);
+}
+
+void Keyboard::serviceRepeat(uint64_t beamNow)
+{
+    bool struck = false;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (!repeatArmed_.load(std::memory_order_relaxed) || beamNow < repeatNext_) return;
+        if (repeatToken_ == kNoRepeatToken || !heldKeys_.test(repeatToken_)) {
+            disarmRepeat();
+            return;
+        }
+        // Several repeats falling between two looks are one strobe: the
+        // strobe is a flip-flop. A paste in flight owns the latch.
+        const uint64_t late = (beamNow - repeatNext_) / repeatPeriod_;
+        repeatNext_ += (late + 1) * repeatPeriod_;
+        if (pasteQueue_.empty()) {
+            lastKey_  = repeatCode_;
+            keyReady_ = true;
+            publish();
+            struck = true;
+        }
+    }
+    if (struck) pom2::noteHostIo();   // a key the user is holding: no replay crosses it
 }
 
 uint8_t Keyboard::readLatch()

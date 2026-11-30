@@ -21,6 +21,7 @@
 #include "Logger.h"
 #include "HostIoEpoch.h"
 #include "HostPacing.h"
+#include "MachineTimeDevice.h"
 #include "ThreadGuard.h"
 #include "ThreadPriority.h"
 #include "BlockWriteBackExecutor.h"   // pom2::drainMediaCommits
@@ -87,6 +88,7 @@ void EmulationController::setVideoStandard(VideoStandard s)
     // the two clocks below (HostPacing.h, applyClockLocked).
     if (floppy525) floppy525->setHostPacing(pom2::hostPacing(hz, machineHz));
     if (floppy35)  floppy35->setHostPacing(pom2::hostPacing(hz, machineHz));
+    if (tape)      tape->setHostPacing(pom2::hostPacing(hz, machineHz));
     // The Mockingboard's emuCycles replay cursor (audio thread) needs the
     // same retune: it maps a queued AY register write's CPU-cycle stamp to
     // a sample offset inside the buffer, so a cursor left at the NTSC rate
@@ -810,8 +812,8 @@ void EmulationController::tickFrame()
     // lock-hold) so any host code that grabs stateMtx between frames
     // still gets fair access mid-budget. On WASM there's only one
     // thread, but the lock is cheap and keeps the lock-discipline
-    // contract identical to the threaded path.
-    constexpr int kLockChunkCycles = 4096;
+    // contract identical to the threaded path. The chunk size is
+    // chunkCyclesLocked's (kClockSampleCycles, ending on that grid).
     // WALL-CLOCK PACING. This path is driven by the browser's rAF
     // (`emscripten_set_main_loop_arg(..., fps = 0, ...)`), i.e. once per
     // DISPLAY refresh — which has nothing to do with the emulated
@@ -858,22 +860,21 @@ void EmulationController::tickFrame()
     for (double doneBase = 0.0; doneBase < static_cast<double>(budget); ) {
         std::lock_guard<std::mutex> lk(stateMtx);
         if (mode.load() != Mode::Running) break;
-        const double mul = std::max(1e-3, mem.cpuSpeedMultiplier());
+        // Read at the slice's start; every change of speed ends a slice
+        // where it happens, so this is exact at any pacing
+        // (chunkMultiplierLocked, the host-pacing law).
+        const double mul = chunkMultiplierLocked();
         // Keep the clock the emuCycles consumers are told on the SAME
         // granularity as the speed the chunk is actually run at — see
         // applyAcceleratorClock. One double compare when nothing moved.
         applyAcceleratorClock(mul);
         const double remainCpu =
             std::ceil((static_cast<double>(budget) - doneBase) * mul);
-        const int chunk = static_cast<int>(std::min<double>(
-            static_cast<double>(kLockChunkCycles), std::max(1.0, remainCpu)));
+        const int chunk = chunkCyclesLocked(remainCpu);
         const int actually = runCpuSlice(chunk);
         doneBase += static_cast<double>(actually > 0 ? actually : chunk) / mul;
     }
-    if (iwmDev) {
-        std::lock_guard<std::mutex> lk(stateMtx);
-        iwmDev->tick(mem.getCycleCounter());
-    }
+    // (The IWM's pulse is on the machine's grid now: runCpuSlice.)
     // Rewind capture for the single-threaded (WASM) path — same quiescent
     // frame-boundary hook as the worker loop. Gated on enabled() so a
     // disabled ring costs nothing.
@@ -1343,6 +1344,62 @@ void EmulationController::noteTimeJump(bool keepDebuggerMeasurements)
 int EmulationController::runCpuSlice(int chunk)
 {
     chunk = inputSliceLocked(chunk);   // host input recording / playback, EmulationController_Input.cpp
+    (void)mem.takeSliceEndRequest();   // a request that ended the last slice is spent
+    // A key the host pressed since the last slice starts its auto-repeat
+    // delay here, on the beam's clock (Keyboard.h § Auto-repeat): after the
+    // recorded input above, so a playback stamps it on the recorded cycle.
+    mem.stampKeyRepeat();
+    // A host-side peripheral in the machine's time (MachineTimeDevice.h, the
+    // printer's mechanism): the slice ends where it next changes something
+    // the guest can see, so the change lands on the first instruction
+    // boundary at or after that beam cycle — the machine's timeline, never
+    // where the host's pacing happened to cut the tick.
+    if (timeDevice_) {
+        const uint64_t beam = mem.videoNow();
+        uint64_t ahead = timeDevice_->beamUntilNextEvent(beam);
+        if (ahead == 0) {                    // due now: apply it before running
+            timeDevice_->advanceTo(mem, true);
+            ahead = timeDevice_->beamUntilNextEvent(beam);
+        }
+        if (ahead != pom2::MachineTimeDevice::kNoEvent && ahead > 0) {
+            const uint64_t start = mem.getCycleCounter();
+            // Use the anchored beam clock so a fractional video cycle in
+            // the current CPU cycle counts towards the deadline, too.
+            if (mem.videoCycleAt(start + static_cast<uint64_t>(chunk)) - beam >= ahead) {
+                int first = 1;
+                int last = chunk;
+                while (first < last) {
+                    const int mid = first + (last - first) / 2;
+                    if (mem.videoCycleAt(start + static_cast<uint64_t>(mid)) - beam >= ahead)
+                        last = mid;
+                    else
+                        first = mid + 1;
+                }
+                chunk = first;
+            }
+        }
+    }
+    struct AdvanceDevice {
+        EmulationController& self;
+        uint64_t startCell;
+        ~AdvanceDevice()
+        {
+            // The IWM's drive-disable timer (MAME `iwm.cpp:70-84`) drains
+            // only when the IWM is synced. It is pulsed on the machine's own
+            // 4096-cycle grid — the first instruction boundary at or after
+            // each grid point, where a chunk always ends — and no longer at
+            // the end of every worker tick: where a tick ends is the host's
+            // pacing, and the moment the drive's motor stopped would have
+            // moved with it (the host-pacing law). Cheap when idle.
+            const uint64_t k = static_cast<uint64_t>(kClockSampleCycles);
+            if (self.iwmDev && self.mem.getCycleCounter() / k != startCell)
+                self.iwmDev->tick(self.mem.getCycleCounter());
+            if (self.timeDevice_) {
+                const bool due = self.timeDevice_->beamUntilNextEvent(self.mem.videoNow()) == 0;
+                self.timeDevice_->advanceTo(self.mem, due);
+            }
+        }
+    } advanceDevice{*this, mem.getCycleCounter() / static_cast<uint64_t>(kClockSampleCycles)};
     // The LATCHED HIT is reconciled first (why: further down), so that a
     // hit the DMA card's processor makes below is a stop, never "stale".
     if (debugger_ && debugger_->stopRequested() && mode.load() == Mode::Running)
@@ -1363,15 +1420,28 @@ int EmulationController::runCpuSlice(int chunk)
     // back (bug hunt 2026-11-17). With a watch armed, run it in the smallest
     // slices it takes (`dmaRun(1)` runs at least one instruction) and stop at
     // the first boundary after a hit, as the 6502 does. No watch: unchanged.
+    // An accelerator's change of speed made while the card holds the bus (a
+    // slot access by its Z80 opening a TransWarp window) must end the slice
+    // there, as it does for the 6502 (Memory::requestSliceEnd): the card's
+    // CPU-cycle conversion and its 60 Hz deadline follow the new clock from
+    // that instruction, not from wherever the host's pacing cut the tick
+    // (`pacing_invisible`: the ALS card under a TransWarp diverged at 10 %).
+    // So while a speed can change, the card runs in its smallest slices too,
+    // the same cadence at any pacing.
+    const bool speedMayChange = mem.speedMayChange();
+    bool speedChanged = false;
     auto runDma = [&](SlotPeripheral* dma, int budget) -> int {
         return debugger_->runAsBusMaster([&] {
-            if (!debugger_->watchArmed() && !debugger_->beamStopArmed()) return dma->dmaRun(budget);
+            const bool watching = debugger_->watchArmed() || debugger_->beamStopArmed();
+            if (!watching && !speedMayChange) return dma->dmaRun(budget);
             int used = 0;
             while (used < budget && dma->dmaActive()) {
                 const int s = dma->dmaRun(1);
                 if (s <= 0) break;
                 used += s;
-                if (debugger_->stopRequested() || debugger_->beamStopDue(processor.getProgramCounter())) break;
+                if (mem.takeSliceEndRequest()) { speedChanged = true; break; }
+                if (watching && (debugger_->stopRequested() ||
+                                 debugger_->beamStopDue(processor.getProgramCounter()))) break;
             }
             return used;
         });
@@ -1385,7 +1455,7 @@ int EmulationController::runCpuSlice(int chunk)
         if (debugger_->stopRequested()) { noteDebuggerStop(); return dmaSpent; }
         // A card that flips off mid-slice returns what it consumed; the
         // remainder of the chunk goes back to the 6502.
-        if (dmaSpent >= chunk || dma->dmaActive()) return dmaSpent;
+        if (dmaSpent >= chunk || dma->dmaActive() || speedChanged) return dmaSpent;
         chunk -= dmaSpent;
     }
     // The hook must not outlive what armed it. `M6502::step` gates its
@@ -1432,6 +1502,9 @@ int EmulationController::runCpuSlice(int chunk)
     // Symmetric hand-over: the 6502 yields mid-chunk when its $CnXX
     // write grants the bus (the card calls M6502::stop()); give the
     // remainder to the new claimant instead of burning a dead chunk.
+    // A change of speed stopped the 6502 (Memory::requestSliceEnd): the slice
+    // ends here, and the next one runs at the new clock — a bus master too.
+    if (spent < chunk && mem.takeSliceEndRequest()) return dmaSpent + spent;
     if (spent < chunk) {
         if (SlotPeripheral* dma = mem.slotBus().dmaClaimant()) {
             const int z = runDma(dma, chunk - spent);
@@ -1785,8 +1858,8 @@ void EmulationController::workerLoop()
         //
         // Smaller chunks would mostly amortise into wasted contention;
         // larger chunks (we tried 16K first) leave the UI noticeably
-        // laggy during long disk reads.
-        constexpr int kLockChunkCycles = 4096;
+        // laggy during long disk reads. (kClockSampleCycles, and the chunks
+        // end on that grid: chunkCyclesLocked.)
         // int64 accumulator: cyclesPerFrame is capped only at INT_MAX by the
         // CLI, and processor.run() may overshoot `chunk`, so an `int done`
         // could overflow (signed UB) near the ceiling. int64 makes the loop
@@ -1827,15 +1900,17 @@ void EmulationController::workerLoop()
             std::lock_guard<std::mutex> lk(stateMtx);
             // Under the lock: the multiplier is card state the CPU thread
             // writes, and the UI may replug the bus between chunks.
-            const double mul = std::max(1e-3, mem.cpuSpeedMultiplier());
+            // Read at the slice's start; every change of speed ends a slice
+            // where it happens (chunkMultiplierLocked), so where this tick
+            // began never decides when it takes effect.
+            const double mul = chunkMultiplierLocked();
             // Keep the clock the emuCycles consumers are told on the SAME
             // granularity as the speed the chunk is actually run at — see
             // applyAcceleratorClock. One double compare when nothing moved.
             applyAcceleratorClock(mul);
             const double remainCpu =
                 std::ceil((static_cast<double>(baseBudget) - doneBase) * mul);
-            const int chunk = static_cast<int>(std::min<double>(
-                static_cast<double>(kLockChunkCycles), std::max(1.0, remainCpu)));
+            const int chunk = chunkCyclesLocked(remainCpu);
             const int actually = runCpuSlice(chunk);
             doneBase += static_cast<double>(actually > 0 ? actually : chunk) / mul;
             // No mem.advanceCycles here — see Step branch above.
@@ -1847,15 +1922,9 @@ void EmulationController::workerLoop()
             // in waitUntilParked() until we reach the Stopped branch.
             continue;
         }
-        // Pulse the IWM once per frame so its 1-emulated-second
-        // drive-disable timer (MAME `iwm.cpp:70-84 update_timer_tick`)
-        // still drains when the //c+ alt firmware stops poking
-        // $C0Ex between disk operations. Cheap when idle — the
-        // `!active_` early-out in `sync` short-circuits.
-        if (iwmDev) {
-            std::lock_guard<std::mutex> lk(stateMtx);
-            iwmDev->tick(mem.getCycleCounter());
-        }
+        // The IWM's drive-disable timer is pulsed on the machine's own
+        // 4096-cycle grid inside runCpuSlice, not here: where a tick ends
+        // is the host's pacing (2026-11-30).
 
         // Rewind: capture a full machine snapshot at this quiescent frame
         // boundary (CPU budget spent, IWM ticked — nothing else mutates

@@ -56,8 +56,10 @@ void MidiOutputCoordinator::silence()
     cv_.notify_all();
 }
 
-void MidiOutputCoordinator::feed(std::vector<MidiOutByte>& bytes, bool cardPresent, double cpuHz)
+void MidiOutputCoordinator::feed(std::vector<MidiOutByte>& bytes, bool cardPresent, double cpuHz,
+                                 double machineHz)
 {
+    const double fileHz = machineHz > 0.0 ? machineHz : cpuHz;
     if (cardWasPresent_ && !cardPresent) silence();
     cardWasPresent_ = cardPresent;
     if (bytes.empty()) return;
@@ -67,7 +69,7 @@ void MidiOutputCoordinator::feed(std::vector<MidiOutByte>& bytes, bool cardPrese
     if (assembled_.empty()) return;
     std::lock_guard<std::mutex> lk(mtx_);
     for (auto& m : assembled_) {
-        if (recordPending_) { recorder_.start(m.cycle, cpuHz); recordPending_ = false; }
+        if (recordPending_) { recorder_.start(m.cycle, fileHz); recordPending_ = false; }
         if (recorder_.recording()) recorder_.add(m);
         if (thread_.joinable() && (!openPort_.empty() || !wantPort_.empty()))
             queue_.push_back({ std::move(m), cpuHz });

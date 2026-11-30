@@ -32,7 +32,7 @@
 // All three share `buildMemoryRegions()`, which lays out the canonical
 // Apple II memory map (zero page, stack, text/HGR pages, soft switches,
 // slot ROMs, Applesoft, Monitor) plus the Disk II PROM band when slot 6
-// is plugged. Colours mirror `MemoryViewer_ImGui::regionColour()` so the
+// is plugged. Colours mirror the old Memory viewer's region colours so the
 // bar, the grid, and the hex viewer feel like one tool.
 //
 // Click anywhere on a bar/grid cell to centre the Memory viewer on that
@@ -61,7 +61,7 @@
 namespace {
 
 // Apple II canonical region palette. Hues match
-// `MemoryViewer_ImGui::regionColour()` so the bar, grid and hex viewer all
+// the old Memory viewer's region colours so the bar, grid and hex viewer all
 // agree on what each zone looks like at a glance.
 constexpr ImU32 kRamColor   = IM_COL32( 80, 200,  80, 255);  // user RAM (heat-mapped at render)
 constexpr ImU32 kZpColor    = IM_COL32(242, 217, 128, 255);  // zero page (sand)
@@ -433,7 +433,7 @@ void MainWindow::renderMemoryBarWindow()
     }
 
     // --- Memory viewer viewport overlay ---
-    if (show(pom2::PanelId::MemViewer)) {
+    if (debugCoordinator_->anyViewerOpen()) {
         const auto vp = debugCoordinator_->memoryViewer().getViewportRange();
         float vpY0 = addrToY(vp.startAddress);
         float vpY1 = addrToY(vp.endAddress);
@@ -488,8 +488,7 @@ void MainWindow::renderMemoryBarWindow()
             ImGui::EndTooltip();
 
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                show(pom2::PanelId::MemViewer) = true;
-                debugCoordinator_->memoryViewer().navigateToAddress(static_cast<int>(hoverAddr));
+                debugCoordinator_->showInMemoryViewer(static_cast<uint16_t>(hoverAddr));
             }
         }
     }
@@ -682,7 +681,7 @@ void MainWindow::renderMemoryBarHorizontalWindow()
     }
 
     // --- Memory viewer viewport overlay ---
-    if (show(pom2::PanelId::MemViewer)) {
+    if (debugCoordinator_->anyViewerOpen()) {
         const auto vp = debugCoordinator_->memoryViewer().getViewportRange();
         float vpX0 = addrToX(vp.startAddress);
         float vpX1 = addrToX(vp.endAddress);
@@ -737,8 +736,7 @@ void MainWindow::renderMemoryBarHorizontalWindow()
             ImGui::EndTooltip();
 
             if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                show(pom2::PanelId::MemViewer) = true;
-                debugCoordinator_->memoryViewer().navigateToAddress(static_cast<int>(hoverAddr));
+                debugCoordinator_->showInMemoryViewer(static_cast<uint16_t>(hoverAddr));
             }
         }
     }
@@ -840,8 +838,7 @@ void MainWindow::renderMemoryGridWindow()
                     if (mousePos.x >= p0.x && mousePos.x < p1.x &&
                         mousePos.y >= p0.y && mousePos.y < p1.y) {
                         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                            show(pom2::PanelId::MemViewer) = true;
-                            debugCoordinator_->memoryViewer().navigateToAddress(addr);
+                            debugCoordinator_->showInMemoryViewer(static_cast<uint16_t>(addr));
                         }
                         ImGui::BeginTooltip();
                         ImGui::Text("Page $%02X : $%04X-$%04X", page, addr, addr + 0xFF);

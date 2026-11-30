@@ -177,8 +177,9 @@ void printUsage()
         "  -p, --preset <ii|ii+|iie-u|iie|iic|iic+|iie-u-pal|iie-pal|iic-pal>\n"
         "                             System profile to boot into\n"
         "  --ii-plus, --ii+           Force II+ mode (ignore roms/apple2e.rom)\n"
-        "  --speed <cycles/frame>     Override CPU pacing (1x = one video frame: NTSC 17030, PAL 20280)\n"
-        "  --cpu-max                  Run flat-out (speed depends on the host)\n"
+        "  --speed <cycles/frame>     Host pacing of the whole machine, sound and printer included\n"
+        "                             (1x = one video frame: NTSC 17030, PAL 20280)\n"
+        "  --cpu-max                  Run the whole machine flat-out (speed depends on the host)\n"
         "  --ai-control[=PORT]        Start loopback control + screen capture server.\n"
         "                              Uses the token from the AI Control panel\n"
         "                              (`ai_control_token`) or $POM2_AI_CONTROL_TOKEN;\n"
@@ -226,6 +227,15 @@ void printUsage()
         "                              and the rest of the machine are untouched)\n"
         "  --break <addr>             Debugger breakpoint at addr, any bank; opens\n"
         "                              the Debugger window\n"
+        "  --stop                     End the sequence STOPPED, the Debugger open,\n"
+        "                              instead of running: after a --session-load,\n"
+        "                              at the session's PC; with --run <addr>, at\n"
+        "                              <addr> before its first instruction (the PC\n"
+        "                              is set, nothing runs, no breakpoint is left).\n"
+        "                              Wherever it is written. Without it, a session\n"
+        "                              saved stopped comes back stopped and one saved\n"
+        "                              running comes back running; an older session\n"
+        "                              leaves the machine as it was\n"
         "  --paste <file>             Feed file contents to keyboard (<=4096)\n"
         "  --step <N>                 Queue N single steps; does not wait before next action\n"
         "  --trace-brk                log CPU state + PC trace on every BRK\n"
@@ -780,6 +790,16 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
         else if (a == "--source-map") {
             const char* v = needArg(i, "--source-map"); if (!v) return std::nullopt;
             plan.sourceMapPath = v;
+        }
+        else if (a == "--stop") {
+            // Where it is written does not matter: it is about how the whole
+            // sequence ends (CliRunner). Twice is once.
+            const bool already = std::any_of(plan.deferredActions.begin(), plan.deferredActions.end(),
+                [](const CliAction& act) { return act.kind == CliAction::Kind::Stop; });
+            if (!already) {
+                CliAction act{}; act.kind = CliAction::Kind::Stop;
+                plan.deferredActions.push_back(std::move(act));
+            }
         }
         else if (a == "--run") {
             const char* v = needArg(i, "--run"); if (!v) return std::nullopt;

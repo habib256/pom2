@@ -5,6 +5,7 @@
 // the caller adds the floating bus on the remaining seven bits.
 #include "Memory.h"
 #include "CassetteDevice.h"
+#include "M6502.h"
 
 uint8_t Memory::gamePortReadBit7(uint8_t mirrored)
 {
@@ -40,4 +41,89 @@ uint8_t Memory::gamePortReadBit7(uint8_t mirrored)
                 : static_cast<uint8_t>(iicProfile_ ? 0x00 : 0x80);
         default: return 0;  // unreachable: mirrored ∈ $60-$67
     }
+}
+
+// The cassette input ($C060, read beside the game port) and its output are
+// on the crystal's time too, like the paddles above.
+void Memory::cassetteAdvanceCycles(int cycles)
+{
+    // The deck runs on the crystal, like the beam: under an accelerator the
+    // $C060 bit and the $C020 pulses are timed in BEAM cycles (until
+    // 2026-11-30, CPU cycles: a tape under a 4 MHz Zip played 4x fast).
+    if (vRatio_ == 1.0) {
+        cassetteBeamValid_ = false;
+        cassette->advanceCycles(cycles);
+        return;
+    }
+    const uint64_t beam = videoNow();
+    if (!cassetteBeamValid_ || beam < cassetteBeam_ || beam - cassetteBeam_ > (1u << 24)) {
+        cassetteBeamValid_ = true;   // first accelerated instruction, or a time jump
+        cassetteBeam_ = videoCycleAt(cycleCounter - static_cast<uint64_t>(cycles));
+        if (cassetteBeam_ > beam) cassetteBeam_ = beam;
+    }
+    const uint64_t span = beam - cassetteBeam_;
+    cassetteBeam_ = beam;
+    if (span > 0) cassette->advanceCycles(static_cast<int>(span));
+}
+
+// ── An accelerator's speed changes, at the instruction that makes them ──
+// The controller reads the multiplier at the start of each CPU slice
+// (EmulationController::chunkMultiplierLocked). For that to be EXACT — and
+// independent of where the host's pacing cuts the worker's ticks (the
+// host-pacing law, `pacing_invisible`) — every change ends the slice where
+// it happens: an access that switches the chip (a $C05A / $C05B write, a
+// speaker click or a slot access opening a slow-down window, a TransWarp
+// $C074) stops the CPU at that instruction's end (M6502::stop: the run loop
+// already tests it per instruction, nothing added to the bus path), and a
+// window running out by itself is a slice boundary the controller cuts
+// (cyclesToAcceleratorChange). The new speed then takes effect on the first
+// instruction boundary after the change, at x1, x2 or 10 % alike — sooner
+// than the per-chunk sampling before 2026-11-30, which could lag a change
+// by up to a 4096-cycle chunk.
+void Memory::requestSliceEnd()
+{
+    // The 6502's run loop tests `running` per instruction; a bus master's
+    // (a Z80 card holding the bus: SoftCard, ALS) is driven step by step by
+    // the controller while a speed can change, and tests this flag.
+    sliceEndRequested_ = true;
+    if (cpu) cpu->stop();
+}
+
+bool Memory::takeSliceEndRequest()
+{
+    const bool was = sliceEndRequested_;
+    sliceEndRequested_ = false;
+    return was;
+}
+
+bool Memory::speedMayChange() const
+{
+    // A socket chip (Zip, FASTChip, the //c Plus's CGGA) or an accelerator
+    // CARD (the TransWarp, the bus snooper) is fitted.
+    return activeAccel() != nullptr || slots.busSnooper() != nullptr;
+}
+
+uint64_t Memory::cyclesToAcceleratorChange() const
+{
+    const pom2::CpuSocketAccelerator* a = timingAccel();
+    if (!a) return pom2::CpuSocketAccelerator::kNoChange;
+    const uint64_t at = a->speedChangeAt(cycleCounter);
+    if (at == pom2::CpuSocketAccelerator::kNoChange || at <= cycleCounter)
+        return pom2::CpuSocketAccelerator::kNoChange;
+    return at - cycleCounter;
+}
+
+bool Memory::accelRead(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t& v)
+{
+    const double before = a.cpuSpeedMultiplier(cycleCounter);
+    const bool took = accelIoRead(a, addr, v);
+    if (a.cpuSpeedMultiplier(cycleCounter) != before) requestSliceEnd();
+    return took;
+}
+
+void Memory::accelWrite(pom2::CpuSocketAccelerator& a, uint16_t addr, uint8_t value)
+{
+    const double before = a.cpuSpeedMultiplier(cycleCounter);
+    a.ioWrite(static_cast<uint8_t>(addr), value, accelNow());
+    if (a.cpuSpeedMultiplier(cycleCounter) != before) requestSliceEnd();
 }

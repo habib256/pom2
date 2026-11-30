@@ -19,9 +19,11 @@
 // of POM2's WHOLE universe that speeds up ... and that holds for every
 // card").
 //
-// The speed menu (x2, x4), `--speed`, slow motion (50 % ... 0.1 %) and MAX
-// are HOST PACING: they change how many emulated seconds pass per host
-// second, nothing else, and the guest cannot tell. So what one hears under
+// The speed menu (x2, x4), `--speed`, slow motion (50 % ... 0.1 %), MAX and
+// PAUSE are HOST PACING: they change how many emulated seconds pass per host
+// second (none, paused), nothing else, and the guest cannot tell — the same
+// program reaches the same state after the same emulated cycles at any
+// pacing (`pacing_invisible`). So what one hears under
 // pacing k is the x1 machine played k times faster — a tape played fast:
 // every source k times faster in tempo AND k times higher in pitch. An
 // ACCELERATOR (Zip Chip, FASTChip, TransWarp, the //c Plus's 4x) is the
@@ -41,11 +43,17 @@
 // the PACED clock (standard x pacing x accelerator), and
 // `setMachineCpuClock`, the MACHINE clock (standard x accelerator). k is
 // their ratio, through `hostPacing` below and nowhere else; the controller
-// hands the devices it owns (the drive sounds) the same ratio. Within 1 % of
-// x1, under MAX and under the disk turbo the two clocks are ONE number, so
-// k is exactly 1.0 and every source is bit for bit what it was: MAX and the
-// turbo are uncapped, k is unknown there, and each source plays at x1 and
-// drops what the host cannot play in time (its own backlog rule).
+// hands the devices it owns (the drive sounds, the cassette deck, the
+// printer's noise through its MachineTimeDevice) the same ratio. Within 1 %
+// of x1 and under MAX the two clocks are ONE number, so k is exactly 1.0 and
+// every source is bit for bit what it was: MAX is uncapped, k is unknown
+// there, and each source plays at x1 and drops what the host cannot play in
+// time (its own backlog rule). The disk turbo never reaches the clocks at
+// all (applyAcceleratorClock reads the speed menu's base budget, not the
+// turbo's override): under it k stays the speed menu's, and each source
+// drops the excess the same way. Those two are the audible departures from
+// the law; the guest cannot tell either. Paused, the audio bus is suspended
+// and nothing is rendered.
 //
 // What stays in HOST time, on purpose: the DC blockers (the host's output
 // coupling — in emulated time slow motion would hold a level for minutes),

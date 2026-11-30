@@ -9817,8 +9817,8 @@ while this table and the handler implementations give the detailed contract):
 | `/keyboard` | POST | `{"text":…}` / `{"raw":…}` → the paste queue |
 | `/disk`, `/eject` | POST | insert / eject by `{slot, drive, path}`; the endpoints drive the **primary** (lowest-slot) Disk II — `slot` may be omitted, and when given must match that card's real slot (validated and echoed back; a hard-coded "6" used to touch the slot-5 primary while confirming slot 6) |
 | `/snapshot/save`, `/snapshot/load` | POST | save path **must** end `.pom2snap` so an agent cannot clobber an unrelated file; load magic-byte-checks the blob |
-| `/session/save`, `/session/load` | POST | `{"path":"game.pom2session"}` (+ `"omit_paths":true` on save: no source paths recorded; + `"reopen_disks":true` on load: the recorded files swapped back in, held, the reply carrying `"reopened":N,"kept":[…]`; + `"debugger":"auto|keep|replace"` on load, the reply always carrying `"notes":[…]` — SessionDebugger.h; save records the debugger's state); save captures the supported machine/media bundle atomically, load reconstructs profile, firmware and cards after detached validation; desktop loads use the UI owner-thread queue. See [session limits](docs/session-format.md) |
-| `/program/load` | POST | `{"path":"PART5#066000"[,"addr":N][,"session":"part4.pom2session"][,"reopen_disks":true][,"mount":{"slot":6,"drive":0,"path":"demo.dsk"}][,"debugger":"auto|keep|replace"][,"run":N]}` — the reply ends with `"notes":[…]` (what the session load did with the debugger); `reopen_disks` reopens the session's recorded files (all but the drive `mount` names) and adds `"reopened"`/`"kept"` to the reply; `mount` (the shape of `/disk`, drive 0-based) swaps that drive's disk after the restore, through the same owner-thread mount as `--session-load s --mount sNdM:x` (`mountSessionDrive`); the top-level keys are read with the `mount` object blanked out, the JSON reader being flat; the CLI's `--session-load … --load … --run …` in one request, the worker held between the steps (`MachineHold`, `ProgramLoad.h`; `AiControlServer_Program.cpp`). No `addr`: the name's `#06AAAA` tag. Both paths read-fenced. Everything is validated and the file read before the machine is touched; a failure resumes it as it was. Without `run` the machine resumes its previous mode |
+| `/session/save`, `/session/load` | POST | `{"path":"game.pom2session"}` (+ `"omit_paths":true` on save: no source paths recorded; + `"reopen_disks":true` on load: the recorded files swapped back in, held, the reply carrying `"reopened":N,"kept":[…]`; + `"debugger":"auto|keep|replace"` on load, the reply always carrying `"notes":[…]` — SessionDebugger.h; + `"stopped":true|false` on load: how it ends, else the session's recorded run state (RUNSTATE), the reply carrying `"stopped"`; save records the debugger's state and the run state); save captures the supported machine/media bundle atomically, load reconstructs profile, firmware and cards after detached validation; desktop loads use the UI owner-thread queue. See [session limits](docs/session-format.md) |
+| `/program/load` | POST | `{"path":"PART5#066000"[,"addr":N][,"session":"part4.pom2session"][,"reopen_disks":true][,"mount":{"slot":6,"drive":0,"path":"demo.dsk"}][,"debugger":"auto|keep|replace"][,"run":N][,"stopped":true|false]}` — `"stopped":true` with `run` sets the PC and leaves the machine stopped there (the CLI's `--run N --stop`); without `run`, `stopped` decides how the load ends, else the session's recorded run state; the reply carries `"stopped"` and ends with `"notes":[…]` (what the session load did with the debugger); `reopen_disks` reopens the session's recorded files (all but the drive `mount` names) and adds `"reopened"`/`"kept"` to the reply; `mount` (the shape of `/disk`, drive 0-based) swaps that drive's disk after the restore, through the same owner-thread mount as `--session-load s --mount sNdM:x` (`mountSessionDrive`); the top-level keys are read with the `mount` object blanked out, the JSON reader being flat; the CLI's `--session-load … --load … --run …` in one request, the worker held between the steps (`MachineHold`, `ProgramLoad.h`; `AiControlServer_Program.cpp`). No `addr`: the name's `#06AAAA` tag. Both paths read-fenced. Everything is validated and the file read before the machine is touched; a failure resumes it as it was. Without `run`, `stopped` or a recorded run state, the machine resumes its previous mode |
 | `/speed` | POST | `{"cycles_per_frame":N}` (1–2000000) or `{"preset":"1x\|2x\|max"}`; 1x/2x follow active PAL/NTSC timing, max selects 1000000 cycles/frame |
 | `/screen.ppm` | GET | binary PPM of the live framebuffer |
 | `/screen/text` | GET | JSON of motherboard text RAM (`text`, `columns`, `rows`, `first_row`, `page`, `source`) |
@@ -11649,9 +11649,9 @@ one tick — so print density drives the texture with no extra machinery.
 
 **Web Audio → pull mixer.** The reference schedules on an `AudioContext`
 timeline. POM2's mixer pulls a mono float buffer, so the timeline becomes an
-audio FRAME COUNTER the audio thread advances and the UI thread reads when it
-stamps a grain — the same arrangement `FloppySoundDevice` documents for its
-step cadence.
+audio FRAME COUNTER the audio thread advances and the mechanism (the CPU
+thread, since 2026-11-30) reads when it stamps a grain — the same arrangement
+`FloppySoundDevice` documents for its step cadence.
 
 **The load-bearing detail** is the cap on how far ahead the scheduling cursor
 may run (0.2 s). A full-black screen dump is tens of thousands of strikes
@@ -11668,7 +11668,12 @@ the ImageWriter II), so a job fired in at any speed still prints at that
 rate, and the grains are emitted as the head lays the bytes down. That rate
 is in the machine's time (§ ImageWriter II printer, the host-pacing law):
 under pacing k the grains come k times faster and higher, as every source
-does, and stop while the machine is paused.
+does, and stop while the machine is paused. The device renders every time
+it holds — a grain's length and spacing, its band, the platen's clack gap,
+the recorded loops' and takes' read rate — at the host rate over k
+(`renderRate`, `pacedRenderRate`); k reaches it as `setHostPacing` from the
+controller's clock fan-out through the mechanism. Pinned by
+`host_pacing_law` (a strike's grain half as long at x2, twice at 50 %).
 
 **The grain cursor is strictly increasing** *(2026-09-09, bug hunt #13)*:
 `schedule()` drops a grain once the cursor sits *on* the `kMaxAheadSeconds`
@@ -11847,11 +11852,14 @@ Design notes and the remaining phases: [docs/printer_plan.md](docs/printer_plan.
 
 `ImageWriter` (`ImageWriter.h/.cpp`) is the **printer**, not an interface
 card — it never appears in the slot catalog. Whatever printer interface
-card is plugged (`PrinterCard`, `GrapplerCard`, or the `CentronicsPrinter` behind a `grappler1` / `pic`) spools bytes; the UI's
-per-frame `MainWindow::pumpImageWriter()` streams them into the printer
-via `drainSpoolFrom(consumed, out)`, and `ImageWriter_ImGui` shows the
-resulting page. Card → cable → printer, in that order, exactly like the
-real desk.
+card is plugged (`PrinterCard`, `GrapplerCard`, or the `CentronicsPrinter` behind a `grappler1` / `pic`) spools bytes; the printer's
+MECHANISM (`PrinterMechanism.h`, a `MachineTimeDevice`) takes them into the
+printer via `drainSpoolFrom(consumed, out)` from the CPU thread, in the
+machine's time (below), and `ImageWriter_ImGui` shows the resulting page
+under the mechanism's lock; the UI's per-frame
+`MainWindow::pumpImageWriter()` only archives the ejected sheets, writes the
+trace and hands the LaserWriter's PostScript to its interpreter. Card →
+cable → printer, in that order, exactly like the real desk.
 
 **Ported from greg-kennedy/ImageWriter** ([D] `imagewriter.cpp` — the
 GSport / KEGS / DOSBox lineage by Christopher G. Mason), itself written
@@ -12005,16 +12013,41 @@ Letter at the default 144 dpi is 1224×1584.
 **The mechanism prints at its own speed.** The card hands bytes over at
 bus speed — a `PRINT` loop spools a page in a millisecond of emulated
 time — so `queueBytes()` parks them in the printer's input buffer and
-`tick(dt)` releases them at the rate the head can actually lay them
+`advance(cycles)` releases them at the rate the head can actually lay them
 down, in the MACHINE's time (§ Clock & threading, the host-pacing law): at
 x2 a page prints twice as fast, in slow motion it crawls, and while the
 machine is paused the head and the paper stop; an accelerator changes
 nothing — the printer is a peripheral, not the 6502. A head paced in host
 time would let a program tell x2 from x1: the BUSY / ACK handshake below
 would release its bytes at another rate in the guest's own time. Until
-2026-11-30 `dt` was the host frame time (`ImGui::GetIO().DeltaTime`) and the
-paper kept moving while the guest was paused or turbo'd. A printout is
-irreversible: it drops the rewind ring (CLAUDE.md, the rewind rule).
+2026-11-30 the UI ticked it by the host frame time
+(`ImGui::GetIO().DeltaTime`) and the paper kept moving while the guest was
+paused or turbo'd. A printout is irreversible: it drops the rewind ring
+(CLAUDE.md, the rewind rule).
+
+How the machine's time reaches it (`PrinterMechanism.cpp`). The CPU thread
+advances the mechanism after every slice (`EmulationController::
+runCpuSlice`), by BEAM cycles (`Memory::videoNow`, the crystal: the
+timebase is the standard's clock, 1 022 727 or 1 015 625 Hz), with
+`stateMutex` held, then the mechanism's own lock. `advance` is
+associative — integer credit, no cap, no per-call budget — so cutting the
+machine's time differently (the host's pacing, a slice end that found the
+UI holding the lock and skipped) changes nothing in what is printed by a
+given emulated cycle. Every printer card's strobe hands its byte over
+inside the access that made it (`SlotBus::syncPrinter`, with the count it
+spooled: a new source's first drain adopts only what came BEFORE, so it
+never matters whether that first drain fell at the strobe or at an earlier
+slice end), and with the handshake on every status read brings the
+mechanism to that instruction first — the Grappler+, the 1981 Grappler and
+the PIC. While
+BUSY is held the mechanism names the beam cycle where the head can take its
+next unit (`cyclesUntilNextUnit`): the slice ends there and BUSY drops on
+the first instruction boundary at or after it — the Grappler+'s /ACK
+interrupt included. The UI never takes the machine's lock while holding
+the printer's (the Grappler's printer-type switch is applied after the
+panel). Headless hosts install no mechanism, as before: no paper, no BUSY.
+Pinned by `pacing_invisible` (the handshake at x1, x2, x0.5, 10 %, x4, and
+nothing moving while paused) and `host_pacing_law` (associativity).
 Speeds are Apple's published figures (*ImageWriter II Owner's Manual*, "Specifications"): **250 cps draft**,
 **45 cps NLQ**, both quoted at the 12 cpi default pitch, so the carriage
 crosses `cps/12` inches per second. `byteCost()` charges per byte from
@@ -12022,26 +12055,23 @@ that: one character = `1/cps`; a bit-image byte = one dot column at the
 active density on a unidirectional (half-rate) pass; `CR` = a direction
 change in draft but the full return slew in NLQ (draft is bidirectional);
 `LF` = `lineSpacing / 5 ips` of paper transport; `FF` = whatever is left
-of the sheet. Escape-sequence bytes and other control codes are free —
-they land in a register, not on paper. `Speed::Instant` restores the old
-print-everything-this-frame behaviour.
+of the sheet. Escape-sequence bytes and other control codes cost one cycle
+of the timebase — they land in a register, not on paper, and the cycle only
+keeps a flood of them (`ESC V 9999` past the margin) from being unbounded
+work at one instant. `Speed::Instant` restores the old print-as-it-arrives
+behaviour (sheets still take an eject's time, below).
 
-**No byte may ever be unaffordable.** `tick` banks elapsed time and spends
-it byte by byte, capped so a hidden window can't dump half a page at once
-— but the cap has to leave room for the byte at the head of the queue. A
-flat 1 s cap against a form feed that costs `(bottomMargin - curY)/5 ips`
-= 2.2 s on a Letter sheet meant that byte was never affordable: the queue
-stalled forever, BUSY stayed asserted, and the guest hung in its firmware
-ACK loop. Print Shop froze on every page eject. The cap is now
-`max(kMaxCredit, cost of the head byte)`, and a watchdog forces any byte
-that has waited through anyway, logging it — a cost-model mistake must
-degrade to "printed late", never to a hang. The watchdog's patience is
-`max(kStallSeconds, 1.5 × the head byte's cost)`, not a flat 10 s: since
-the credit cap already grows to the head cost, a byte that is merely
-*slow* becomes affordable on its own, and a flat threshold cut a
-legitimately long form feed short and logged a STALL for a printer that
-was working correctly. Pinned by `imagewriter_smoke`
-(`testNoUnaffordableByte`, `testCommandBoundsAndTabs` case 6).
+**No byte may ever be unaffordable.** In host time `tick` banked elapsed
+time under a cap, for a hidden window; a flat 1 s cap against a form feed
+that costs `(bottomMargin - curY)/5 ips` = 2.2 s on a Letter sheet once
+meant that byte was never affordable: the queue stalled forever, BUSY
+stayed asserted, and the guest hung in its firmware ACK loop (Print Shop
+froze on every page eject), and a watchdog then forced such bytes through.
+In the machine's time there is no cap (a paused machine banks nothing) and
+no watchdog: every unit's price is bounded by `kMaxUnitSeconds` (60 s;
+`ESC H 9999` + FF is ~14 s of honest transport), so every unit is afforded
+in its time. Pinned by `imagewriter_smoke` (`testNoUnaffordableByte`,
+`testCommandBoundsAndTabs` case 6).
 
 **The credit cap bounds seconds, not work.** Those are different, and
 conflating them was a freeze. Past `kMaxBacklog` (1 MiB) the mechanism
@@ -12050,11 +12080,13 @@ gives up on Draft/NLQ pacing — but it must catch up *across ticks*.
 synchronously, on the UI thread, from `pumpImageWriter()`: measured
 852 ms for plain text and **301 s for a form-feed storm, in one frame**,
 while audio and the CPU worker carried on — a hard freeze. `catchUp_` now
-arms instead, and `tick()` drains a bounded slice: `kCatchUpBytes`
-(16 KiB) **and** `kCatchUpSheets` (4), budgeted separately because an
-eject copies a whole page raster (~1.9 MB at Letter/144) and so is orders
-of magnitude dearer per byte than a glyph. Worst frame: ~14 ms, and a
-1 MiB backlog clears in about a second. It stays armed until the queue is
+arms instead, and the mechanism runs flat out at a bounded RATE:
+`kCatchUpBytes` (16 KiB) **and** `kCatchUpSheets` (4) per 60th of a second
+of machine time, priced separately because an eject copies a whole page
+raster (~1.9 MB at Letter/144) and so is orders of magnitude dearer per
+byte than a glyph (until 2026-11-30 these were per-tick caps; as prices
+they keep advancing associative). Worst 60th of a second: ~14 ms of work,
+and a 1 MiB backlog clears in about a second at x1. It stays armed until the queue is
 *empty*, not merely back under the threshold — stopping at the threshold
 would hand ~512 KiB back to the 250 cps model and spend half an hour of
 wall clock on it. Past a hard ceiling (`kHardBacklog`, 4 MiB) the oldest
@@ -12940,9 +12972,10 @@ survives a topology rebuild.
   which mouse card kind is plugged (None / MAME / AppleWin / IIc, the //c's IOU mouse), the AppleWin
   inspector snapshot and the ProDOS screen-holes snapshot, and the routing of
   host pointer input — without retaining a SlotBus alias.
-* **`DebugCoordinator`** — the memory viewer instance and its
-  two-phase contract at the emulation-state boundary: read under the lock,
-  write after unlocking.
+* **`DebugCoordinator`** — the eight Memory Viewers and their contract at
+  the emulation-state boundary: one copy under the lock per frame for all
+  of them, drawing unlocked, every write and action after unlocking
+  ([§ Memory Viewers](#memory-viewers-memoryviewer_imgui-memoryviewerpolicy-disasmlisting)).
 
 ### Coverage, and its floor
 
@@ -13293,10 +13326,13 @@ Presets: **Reset** (screen above the machine keyboard on the left;
 **Drives / Disk Library / Slot Configuration** tabbed on the right),
 **Emulation** (widest screen, one storage column, no debug
 tools), **Basic Dev** (`DockLayout::Debug`: the screen left, the Debugger
-right, the Watch window under it) and **French Touch Dev**
-(`DockLayout::FrenchTouch`: the Apple II Screen — Beam Inspector a tab behind
-— over the Page Monitor, split; the Debugger — Memory Heatmap a tab behind —
-over the Watch window). The
+right, the Watch window under it; the Beam Inspector, the Page Monitor and
+the Memory Viewers dock as tabs behind the screen, so the Debugger stays in
+view beside the one in front). **French Touch Dev** was removed on
+2026-11-30 (Grouik: "everyone will make their own" — Previous layout and the
+personal layouts below are that answer). Nothing persisted a preset's id: a
+layout file names panels, never presets, and the palette's
+`layout.frenchtouch` is now an unknown command, which does nothing. The
 menu entries are actions with no checkmarks — the moment a tab is dragged, the
 "active" preset stops describing what's on screen.
 
@@ -13858,7 +13894,7 @@ is fenarinarsa's page monitor, from French Touch's AppleWin fork
   status line says what the machine shows (mode, page, MIXED's four text
   lines, 80STORE) and what each pane shows.
 - **Defaults** (owner, 2026-11-29): **split**, A on the page on screen, B on
-  the page not displayed — the French Touch Dev pair. A user who unticks
+  the page not displayed — the double-buffering pair. A user who unticks
   Split keeps it unticked.
 - **Toolbar**: Split, Colour (off = monochrome), Zoom (Fit, or 1x-4x of
   280 x 192, the panes then scrolling).
@@ -13891,9 +13927,9 @@ is fenarinarsa's page monitor, from French Touch's AppleWin fork
   host cannot draw falls back to the default), `page_monitor_zoom`,
   `page_monitor_colour`. The editor's Monitor and Split were never saved, so
   nothing is carried over.
-- **Layouts.** French Touch Dev docks it, split, under the Apple II Screen
-  (where the Paint editor sat as a monitor); every other layout gives it a
-  home in the side group.
+- **Layouts.** Basic Dev gives it a home as a tab behind the Apple II
+  Screen; the other presets in the side group. (French Touch Dev docked it,
+  split, under the screen until that preset was removed, 2026-11-30.)
 - **Pinned** by `page_monitor_policy` (the page list, the defaults, what a
   pane follows incl. TEXT and 80STORE, the settings form and its fallbacks)
   and `dhgr_paint_model` (`scannedVideoPage`, `monitorCellAt`); drawn by
@@ -14726,6 +14762,39 @@ on the part's first instruction. All three take their value after a space,
 like `--load` / `--run` (the `=VALUE` rule is for the flags whose value is
 optional).
 
+**Running or stopped across a session, and `--stop`** *(2026-11-30,
+Grouik: "if I stop at a PC and save the session, does the load resume at
+that PC? Could a flag break there instead of running?")*. Before: the run
+state was in no session; a load restored the PC and the machine kept the
+mode it had before the load (`MachineHold` gives back what it found,
+`ProgramLoad.cpp`; File ▸ Load session held nothing unless it reopened
+disks) — so a session saved stopped came back RUNNING from its PC on a
+running POM2. Now a session saved by a person carries the run state (the
+optional `RUNSTATE` core section, `SessionDebugger.h`: written whenever the
+`DEBUGGER` options are, i.e. the GUI, `/session/save`, `--session-save`,
+quick saves, the browser's checkpoints; never in a `.pom2rec` or a test's
+plain save). **A session saved stopped comes back stopped, one saved running
+comes back running; an older session leaves the mode as it was.** Saved
+stopped, `loadSessionFile` parks the worker BEFORE the machine is replaced,
+so the restored PC is where it stands, not one instruction run (a refused
+load restarts a machine it parked). A caller with a held sequence asks for
+the state (`SessionLoadOptions::runState`) and applies it at the END
+(`MachineHold::settle`), so a `--load` / `--mount` after the session still
+lands on a machine standing still; the others (quick load, the browser's
+import) get the rule from the load itself. A save made inside a held
+sequence records the mode the sequence gives back
+(`SessionSaveOptions::stopped`). **`--stop`** is the explicit override: the
+sequence ENDS stopped, with the Debugger open (`prepareDebuggerFromCli`),
+wherever the flag is written — the machine is held from the first action,
+and a `--run ADDR` only points the PC (`pointProgramAt`): stopped at ADDR
+before its first instruction, no breakpoint left behind (`--break ADDR --run
+ADDR` gives the same stop through a breakpoint that stays; `--stop` is not
+sugar for it). Not over a `--step`, whose queued steps own the mode. HTTP:
+`"stopped": true|false` on `/session/load` and `/program/load`; both replies
+say `"stopped"`. Pinned `cli_runner` (`testStopEndsTheSequenceStopped`),
+`cli_kiosk`, `session_machine` (`runStateTravelsWithTheSession`),
+`ai_control_server_smoke`.
+
 **Startup mounts gate the actions too** *(2026-11-29)*. `bootDiskSettled`
 was pre-set whenever there was no positional disk, but `--mount`,
 `--blank-disk` and `--prodos-folder` run in the same frame-30 step: at 60 Hz
@@ -14877,7 +14946,7 @@ Flags: `-p`/`--preset ii|ii+|iie-u|iie|iic|iic+|iie-u-pal|iie-pal|iic-pal`,
 `--35-disk1 path`/`--35-disk2 path`/`--35-disk3 path` (//c+ internal,
 external 1, external 2), `--blank-disk [drive:]path`,
 `--prodos-folder dir`, `--load [addr:]file`,
-`--run`, `--break`, `--symbols`, `--source-map`, `--session-save-no-paths`, `--session-reopen-disks`, `--session-keep-debugger`, `--session-replace-debugger`, `--paste`, `--step`, `--play`/`--rec`/`--rewind`,
+`--run`, `--break`, `--stop`, `--symbols`, `--source-map`, `--session-save-no-paths`, `--session-reopen-disks`, `--session-keep-debugger`, `--session-replace-debugger`, `--paste`, `--step`, `--play`/`--rec`/`--rewind`,
 `--snapshot-save`/`--snapshot-load`,
 `--session-save`/`--session-load`,
 `--fujinet[=PORT]`/`--fujinet-serial[=DEV]`/`--fujinet-slot N`,
@@ -15047,8 +15116,18 @@ overwritten; `setMode(Stopped)` cancels `stepsPending`; every resume in
 clocks come from three numbers. The **video standard** (`setStandardClock`)
 is the profile's. The **accelerator multiplier** — the Zip Chip, the
 FASTChip //e and the //c Plus's 4x (their registers are in the core
-snapshot) and the TransWarp (its card record), sampled once per chunk by
-`applyAcceleratorClock` — is machine state. The **base budget**
+snapshot) and the TransWarp (its card record), read at each CPU slice's
+start (`chunkMultiplierLocked`) and fanned out by `applyAcceleratorClock` —
+is machine state. Every change of speed ENDS a slice where it happens: the
+access that switches the chip or opens a slow-down window stops the CPU at
+that instruction's end (`Memory::accelRead` / `accelWrite`, the TransWarp's
+`hitSlot` / `$C074` / window end → `Memory::requestSliceEnd` →
+`M6502::stop`, which the run loop already tests per instruction), and a
+socket chip's window running out is a slice boundary
+(`speedChangeAt`, `Memory::cyclesToAcceleratorChange`). So the new speed
+takes effect on the first instruction boundary after the change — at x1,
+x2 or 10 % alike, and sooner than the per-chunk sampling it replaced
+(up to 4096 cycles late). The **base budget**
 (`baseCyclesPerFrame_`: the speed menu x2/x4, `--speed`, `--cpu-max` and the
 MAX slider's 1 000 000, slow motion's 50 %-0.1 % budgets; the disk turbo
 override never reaches the clocks) is host pacing and is never saved.
@@ -15166,11 +15245,84 @@ the law: the AY Keyboard and SFX tools (not the machine) and Passport MIDI's
 pitch (a host synthesiser; its tempo follows k). The ImageWriter is inside
 it: its mechanism and its noise run on the machine's time — k times faster
 under pacing k, stopped while the machine is paused, unchanged by an
-accelerator (§ ImageWriter II printer). Open, for the owner: the cassette's
-audio-file deck (a host media player playing a file the machine does not
-read) still plays in host time. Pinned by `host_pacing_law` (every source
-at x0.5/x1/x2, an accelerator, x1 with one clock against two, 0.1 %), `floppy_sound_smoke`
-and `mockingboard_audio_quality` (purity at x4).
+accelerator (§ ImageWriter II printer). So is the cassette's audio-file
+deck (a host player for a file the machine does not read; the owner's
+ruling, 2026-11-30): `CassetteDevice::setHostPacing` reads k decoded frames
+per host frame, interpolated — tempo and pitch — and the suspended bus stops
+it on pause. Pinned by `host_pacing_law` (every source at x0.5/x1/x2, an
+accelerator, x1 with one clock against two, 0.1 %, the printer, the deck),
+`floppy_sound_smoke` and `mockingboard_audio_quality` (purity at x4).
+
+**What a program can see, under the law** *(2026-11-30)*. Beyond sound,
+every time base the guest can read runs on the machine's cycles, never on
+the host's, and `pacing_invisible` states it as an invariant: every catalog
+card, the same program, the same number of emulated cycles at x1, x0.5, x2,
+x4, 10 % and MAX — byte-identical session captures and identical output
+(printer spools, serial bytes, MIDI with its stamps); an accelerator inside
+a x2 universe (6502 at accelerator x pacing, the cards' machine clock at the
+accelerator's); PAUSE, under which nothing moves. What it took:
+
+- **The ImageWriter** (§ ImageWriter II printer): a `MachineTimeDevice` the
+  CPU thread advances by beam cycles; the BUSY / ACK it drives drops on the
+  same emulated cycle at any pacing.
+- **The keyboard's auto-repeat** (`Keyboard.h` § Auto-repeat): the encoder's,
+  on the beam's clock — the //e on the third 16-frame edge after the press
+  then every 4 frames ([B] Sather, *Understanding the Apple IIe* pp. 3-17,
+  3-19, 7-15), the //c and //c Plus on the fourth ([B] IIc Technical
+  Reference Fig. 11-17 / 11-26), a ][ / ][+ never ([B] Apple II Reference
+  Manual 1979 p. 6-7, the REPT key, which POM2 does not have). The host's
+  `GLFW_REPEAT` no longer reaches the machine; a recording made at x1
+  replays at x2 to the cycle.
+- **VSDrive** (`VsDriveTransport.cpp`): POM2's own server is part of the
+  machine, a `SerialMachinePeer` the SSC hands each byte as it leaves the
+  6551, answering at the line's rate in machine cycles; its images in
+  memory, its writes committed off the lock by a writer thread.
+- **The cassette** (`Memory::cassetteAdvanceCycles`): the program tape
+  counts beam cycles, so an accelerator no longer plays it fast nor records
+  a SAVE's pulses long.
+- **The accelerator's change of speed** (`Memory::requestSliceEnd`): read
+  at each slice's start, as before, but every change ends the slice at the
+  instruction that makes it (or where a slow-down window runs out), so a
+  slice start a tick boundary adds reads the value already in force. A grid
+  sampling tried first was pacing-invisible but lagged an enable by up to a
+  chunk (`zip_chip` caught it); this is both. A Z80 card holding the bus
+  (SoftCard, ALS) is run in its smallest steps while a speed can change
+  (`Memory::speedMayChange`), and its own access ending a slice is honoured
+  the same way (`Memory::takeSliceEndRequest`). The cards' fractional
+  carries (the SoftCard's and the ALS's accelerated-cycle carry and bus
+  position, the SoftCard II / Applicard / Premium T-state debt, the slot
+  bus dividers) are advanced only at the machine's own points — one
+  instruction, one access — never at a slice or tick boundary, so a host
+  cut adds no term to their sums; the Workstation card's are integer.
+  `pacing_invisible` also cuts time adversarially (single-instruction
+  slices, a budget changing every tick through primes). The IWM's drive-disable pulse
+  runs on the 4096-cycle grid of the absolute counter, every chunk ending on
+  it.
+- **The Echo+ TMS5220's record** (`EchoPlusTMS5220Card::appendSessionState`):
+  its two PSG synthesisers' generator state, the host-sample phase and the
+  DC blockers were in the record, advanced once per HOST sample — so the
+  same machine at x2 saved another record (from byte 269, the first
+  synthesiser's tickPhase). A session now writes them neutral (the rewind
+  form keeps them, for continuity). And the TMS5220's 8 kHz steps — whose
+  TALK STATUS, BUFFER LOW / EMPTY the guest reads — were accumulated in
+  pieces cut at host-sample boundaries; they are counted in machine cycles
+  alone now, the host pass only reading where they fell. The Porte Parole's
+  REQ (its MEA8000 clocked from machine cycles, `advanceClocks`) and the
+  SSI263's A/!R and IRQ (`Ssi263::advance` on the machine clock) were
+  already machine-timed; their host resamplers are not in their records.
+- **The `.mid` file** of the Passport MIDI is timed at the machine clock, the
+  live port at the paced one (tempo follows k; the synth's pitch is the
+  host's).
+
+The outside world keeps its own time, by name: a clock card's calendar date
+(ThunderClock, No-Slot Clock — under pause and slow motion the real date
+moves on, as the date on the desk does), a real network or serial peer (the
+SSC's socket, the Uthernets' sockets and their NAT, FujiNet), a host MIDI
+synthesiser's pitch, the hand on a joystick or a mouse (the POSITION is the
+hand's; the 558 timer that reads a paddle counts stock cycles), host UI (the
+kiosk menu's navigation repeat). Host-side plumbing no program reads: the
+floppy and block-device autosave's "~1 s after the drive goes quiet", the
+rewind ring's history length, the audio device's buffers.
 
 ### Debugger (`Debugger.h/.cpp`, `Debugger_ImGui.*`)
 
@@ -15192,10 +15344,10 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   only the interface was renamed.
 - **Created bare, conditioned afterwards.** The gutter, a right click on a
   line of the listing (break here / when the operand is read / written,
-  watch the operand, run to here, set PC) or on a byte of the Memory viewer
+  watch the operand, run to here, set PC) or on a byte of a Memory Viewer
   (`DebugAddressMenu.h`) creates one; the "When" cell of its row opens the
-  editor. The Memory viewer draws under `stateMutex`, so its menu only
-  records the pick and `MainWindow` applies it once the lock is released.
+  editor. A menu only records the pick; it is applied with no lock held
+  (`Debugger_ImGui::applyAddressAction` takes the lock itself).
 - **Gates** (`Debugger::Gate`, `gateOpens`). Any breakpoint may require the
   **beam** inside a window of V and H (BeamPosition.h's numbering; minimum
   above maximum wraps), a memory breakpoint may test the **byte** read or
@@ -15466,19 +15618,17 @@ itself is UI and has no test.
   entries are descriptions of the action (a developer names switches their
   own way); the monitor names were cross-checked against AppleWin's
   `APPLE2E.SYM`. A symbol file is the program's own vocabulary and wins.
-- **Docking.** Four layout presets since 2026-11-29: Emulation, Mini-Apple
-  II, **Basic Dev** and **French Touch Dev**. Basic Dev is what "Debug" was,
-  with the plain Apple II Screen in front. French Touch Dev, after French
-  Touch's AppleWin "SHOW4" and arranged from the owner's capture: the Apple
-  II Screen (Beam Inspector a tab behind it) over the Page Monitor, split
-  (the Paint Editor's Monitor box until the Page Monitor took it over, the
-  same day); the Debugger (Memory Heatmap a tab behind it) over the Watch
-  window. **Mini-Apple II alone sets the window's size**
+- **Docking.** Three layout presets: Emulation, Mini-Apple II and **Basic
+  Dev**. Basic Dev is what "Debug" was, with the plain Apple II Screen in
+  front. (A fourth, French Touch Dev — four panes after French Touch's
+  AppleWin "SHOW4" — lived from 2026-11-29 to 2026-11-30: Grouik, its
+  namesake, asked for it to go, everyone docking his own.) **Mini-Apple II
+  alone sets the window's size**
   (914 x 780 points x the UI scale, not in kiosk): it is a composition, the
   others adapt. The resize is asked first and the layout built on the next
   frame (`miniSizeAsked_`), because the splits take their sizes from the
   dock space as it is when they are built. **The Monitor II frame is
-  Mini-Apple II's**: that preset turns it on, the three others off. The paragraph below describes the
+  Mini-Apple II's**: that preset turns it on, the two others off. The paragraph below describes the
   mechanism, which both share. Before that: Emulation, **Mini-Apple II** (the
   screen in its Monitor II frame above its keyboard, storage on the right — the former "Reset to
   default", still `DockLayout::Reset` and `layout.reset`) and Debug; the
@@ -15884,6 +16034,124 @@ breakpoint, and missed it outright when the entry runs once. The four
 verbs call `clearForTimeJump()`, which is what a rewind already did for the
 same reason. Pinned in `debugger` (`testStepOverDecodesTheCpuView`,
 `testResetClearsTheLatchedStop`).
+
+#### Memory Viewers (`MemoryViewer_ImGui`, `MemoryViewerPolicy`, `DisasmListing`)
+
+*(2026-11-30, Grouik's requests: several Memory Viewers at once, the old
+"Disasm" box made a real code view with the debugger's mouse navigation and
+a fixed font, and a wheel that moves by lines instead of whole blocks.)*
+
+- **Eight windows, a fixed pool.** Tools ▸ Memory viewer is viewer 1; Tools
+  ▸ New Memory Viewer (palette `memviewer.new`, the `+` of a viewer's
+  toolbar, "Show in a new Memory Viewer" in its menus) opens the first one
+  closed. Each is a catalog row — `PanelId::MemViewer` … `MemViewer8`,
+  `panel.memviewer` … `panel.memviewer8`, `show_memviewer` …
+  `show_memviewer8` — hidden from the menus and the palette lists
+  (`PanelRegistry::hideFromUi`) but persisted, closed by a preset's
+  `showOnly`, captured and restored by a personal layout like any panel. The
+  window identity is fixed (`memview::windowId`: `Memory viewer`, `Memory
+  viewer 2` … `8`; the title includes the mode or physical bank before
+  `###<id>`), so imgui.ini, the dock
+  and `UserLayouts` find each one; viewer 1 keeps the old window's identity,
+  so an existing dock place carries over. A pool rather than windows made at
+  run time: ImGui and the layout files key everything on the window name,
+  and eight named windows need no naming, persistence or layout format of
+  their own. A viewer opened in a dock that never knew it joins viewer 1's
+  node (`SetNextWindowDockID`, first use only). The presets dock all eight
+  where viewer 1 goes (Basic Dev: tabs behind the Apple II Screen).
+- **Who it talks to.** "Show $xxxx in the Memory Viewer" — the Debugger's
+  menus (`DebugAddressAction::ShowInMemoryViewer`, taken by MainWindow with
+  `takeMemoryViewerRequest`), the heatmap, the memory maps — goes to the
+  viewer focused last when it is open, else the first one open, else viewer 1
+  is opened (`memview::showTarget`, `DebugCoordinator::showInMemoryViewer`).
+- **One lock per frame for all of them.** `DebugCoordinator::renderMemoryViewers`
+  knows before any window is begun what the open viewers need (the bank each
+  shows, whether a code view wants every address's bank). The first viewer
+  whose `Begin` says it is visible takes ONE `lockState()` and fills a
+  `MemoryViewerFrame`: the CPU's view (`snapshotCpuView`), the bank of each
+  page, each physical bank shown, PC / SP / ISA / cycles / breakpoints. Every
+  viewer draws from that copy with no lock held; a closed viewer, or a tab
+  behind another, costs nothing and takes no lock. What a viewer asks — a
+  byte typed in, a gutter click, run to here, set PC, a Debugger menu pick —
+  is queued and applied after every viewer has drawn, each action taking
+  the lock itself (`flushPendingWrites`, `takeRequest`). Typing a byte is
+  `Debugger::patchMemory` under the lock, as before (not a stop, not a pass;
+  `noteChangedByHand`), the undo record built from `peekCpuWriteTarget`.
+- **Hex view.** The UI's mono font (`ScopedMonoFont`); per row the address
+  with its physical bank as the Debugger names it (`main:$7E82`, `aux0:`,
+  `lc1:`/`lc0:`, `rom0:`, `slot6:`), the bytes, the Apple II text column
+  (`textScreenChar` + `memview::appleTextStyle`: normal, inverse boxed,
+  flashing dim-boxed, MouseText `?`). 8 / 16 / 32 bytes a row or **fit**
+  (the widest power of two that fits). Drawn by the draw list from its top
+  address each frame, one invisible button over the grid hit-tested by
+  arithmetic — no item per byte, no clipper list. **Banks**: the CPU view,
+  or main RAM, an aux / RamWorks bank, LC bank 1 / 2 (main or aux N), the
+  ROM, a slot's ROM — read with the heatmap's side-effect-free peeks
+  (`lcPhysicalPeek`, `auxPhysicalPeek`, `romPeek`, `internalIORomData`); a
+  slot ROM only through the card's own `peekSlotRom` / `peekExpansionRom`,
+  else `--`. **The I/O page `$C000-$C0FF` is shown `--` in the CPU view and
+  never read** (a read is an action); hovering names the switch
+  (`AppleIoNames.h`). `$C100-$CFFF` is what `peekCpuView` says. Only the CPU
+  view below `$C000` and from `$D000` can be typed over
+  (`memview::editable`); the flush refuses anything else whatever is staged.
+  **Changed**: the Watch window's rule over 64 KiB (`memview::ChangeTracker`):
+  stopped, different from the stop before this one; running, changed since
+  the previous UI frame and kept marked 45 UI frames (host time, display
+  only). A viewer that was hidden starts over.
+- **Code view.** The Debugger's listing, unchanged — moved out of
+  `Debugger_ImGui::drawDisassembly` into `DisasmListing.h/.cpp`
+  (`drawListing`, `listingOperandNote`, `ListingFrame`, `ListingCursor`,
+  `ListingHooks`), the Debugger keeping its own scroll rule, gutter and line
+  menu through the hooks; "follow the operand" became
+  `disasmFollowTarget` (`DisasmNavigation.h`), used by both. In a viewer the
+  listing never follows the PC unless its Follow box says so: look at a
+  routine here while stepping in the Debugger. The CPU view only (the
+  listing decodes what the CPU fetches, in the machine's instruction set).
+  Its line menu: break here / remove, run to here, set PC (stopped), show in
+  the Debugger, follow the operand, the operand's own menu.
+- **Keys and mouse.** Hex: wheel 3 rows a notch (`memview::wheelSteps`, the
+  listing's own feel), Up/Down a row, Left/Right a byte (Shift extends), Page
+  Up/Down a screen, Home/End `$0000` / the last screen, click selects, drag
+  selects a range (status line: start, end, length; past an edge the grid
+  scrolls), double-click follows the little-endian word there, Enter or a hex
+  digit types over the byte (two digits commit and move on), Escape clears.
+  Code: wheel, Up/Down (Shift: a byte), Page Up/Down, Right or Enter follow
+  the operand, Left back, Tab the PC. Double-click follows the same operand.
+  Shift+double-click opens it in another Code window. The caller stays in
+  place even when all eight windows are open. Narrow Code tabs scroll
+  horizontally to expose long symbols. Both: Alt+Left / Alt+Right and the
+  mouse's back / forward buttons through the history (`memview::History`,
+  64 bank-qualified addresses), Go to (an address, a label, `bank:$addr`),
+  Places, and Find next / previous (hex bytes or Apple II text). Ctrl+G
+  focuses Go to and Ctrl+F opens Find, with Command on macOS. Code searches
+  the CPU view and Hex searches its selected bank. Fixed-width hex rows
+  can scroll horizontally. Follow PC / SP / `($zp)` is suspended by
+  a scroll until the machine next stops or runs. The Debugger's stepping
+  keys never fire from a viewer: a focused viewer captures the keyboard, and
+  F7 / Space step only from the Debugger.
+- **Compare.** `memview::Comparison` captures the full Hex view or its
+  selection from the shared frame. Each viewer owns its reference and keeps
+  it while hidden or showing another bank. Refresh compares only bytes
+  readable in both snapshots. The highlighted bytes, their old values and
+  the Previous/Next buttons all use the same address list. Capturing or
+  refreshing the reference uses the frame copy without taking the machine
+  lock or writing to the guest.
+- **Kept from the old viewer**: the edit with undo / redo through the write
+  sink, Find, the change highlight, the region name (status line), the
+  overlay on the memory maps. **Dropped**: the rows slider (the window's
+  height decides), the region colours of the bytes, the bookmarks (Go to
+  with labels, Places and the history replace them).
+- **Settings**: `show_memviewer`…`show_memviewer8` (the catalog's) and
+  `memory_viewer_state` — one entry per viewer that differs from the default,
+  `index:mode,source,addr,width,text,follow,zp` (`memview::serialize` /
+  `parse`; a damaged entry leaves that viewer at its default, a later field
+  is ignored).
+- **Pinned** by `memory_viewer_policy` (rows, wrap, fit, selection, history,
+  follow, sources, editable, text styles, the change rule, the pool, the
+  settings text), `memory_viewer_write_lock` (headless ImGui: the copy, the
+  wheel by three rows, a click and two digits typed, the write only after
+  the frame), `disasm_navigation` (`disasmFollowTarget`), `user_layouts`
+  (several viewer ids in a layout), `panel_registry` (the catalog rows).
 
 #### Interrupt load per frame (`InterruptLoad.h`)
 

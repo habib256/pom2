@@ -88,8 +88,9 @@ struct Snapshot {
     /// Catalog command ids of the panels that were open.
     std::vector<std::string> openPanels;
     bool monitorFrame = true;   ///< Monitor II frame around the screen
-    /// The Page Monitor's two-pane split: French Touch Dev turns it on, so
-    /// going back from that preset has to put the user's own choice back.
+    /// The Page Monitor's two-pane split, as the arrangement had it (a
+    /// layout file keeps it; the presets leave it alone since French Touch
+    /// Dev, the one preset that set it, was removed on 2026-11-30).
     bool pageMonitorSplit = true;
     /// Main window size in screen coordinates; 0 = leave the window alone
     /// (unknown, maximised, or the browser, whose canvas follows the page).

@@ -447,11 +447,6 @@ int Memory::loadCharRom(const char* filename, int bank)
     return 1;
 }
 
-void Memory::cassetteAdvanceCycles(int cycles)
-{
-    cassette->advanceCycles(cycles);
-}
-
 void Memory::advanceCyclesVideo()
 {
     const uint64_t vnow = videoNow();   // the beam's clock, not the CPU's
@@ -554,7 +549,8 @@ void Memory::advanceCyclesVideo()
     // ── Per-video-frame publication of the beam-racing event log ────────
     // The recording frame closes at each video-frame boundary (65 × 262/312
     // cycles) and becomes the published frame the UI renders from. Decoupled
-    // from both the worker's CPU budget tick (17045/20313 ≠ one video frame)
+    // from both the worker's tick (one frame at x1, any length under the host's
+    // pacing)
     // and the UI's vsync: a 60 Hz UI over 50 Hz PAL content re-renders the
     // same published frame instead of stealing a half-recorded one — the
     // old tick-bracket model dropped every event recorded between the UI's
@@ -1024,7 +1020,10 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     }
     // IIe AKD follows physical key state, independently of the strobe.
     // II/II+ reads still clear the strobe and return bit 7 low.
-    if (low == 0x10) return keyboard_.readStrobe(iieMode);
+    if (low == 0x10) {
+        if (keyboard_.repeatArmed()) keyboard_.serviceRepeat(videoNow());   // Keyboard.h
+        return keyboard_.readStrobe(iieMode);
+    }
     // //c mouse IOU overrides the IIe status aliases and paddle inputs.
     // Keyboard writes above retain their strobe-clear side effect.
     if (iicProfile_ && (low == 0x15 || low == 0x17 || (low >= 0x40 && low <= 0x6F))) {
@@ -1912,7 +1911,7 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
     // $C000-$C07F — built-in I/O page (keyboard, speaker, cassette,
     // display soft switches, paddles).
     if (addr <= 0xC0FF) if (auto* a = activeAccel()) {   // Zip Chip (ZipChip.h)
-        uint8_t v; if (accelIoRead(*a, addr, v)) return v;
+        uint8_t v; if (accelRead(*a, addr, v)) return v;   // MemoryGamePort.cpp
     }
     if (addr <= 0xC07F) return softSwitchAccess(addr, /*isWrite=*/false, 0);
 
@@ -2245,7 +2244,7 @@ void Memory::memWriteSlow(uint16_t addr, uint8_t value)
         iicCardWindow_ = false;
 
     if (addr <= 0xC0FF) if (auto* a = activeAccel())     // Zip Chip: watches, never takes
-        a->ioWrite(static_cast<uint8_t>(addr), value, accelNow());
+        accelWrite(*a, addr, value);   // MemoryGamePort.cpp
     if (addr <= 0xC07F) {
         softSwitchAccess(addr, /*isWrite=*/true, value);
         return;

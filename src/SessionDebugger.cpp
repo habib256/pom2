@@ -240,6 +240,27 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
     return true;
 }
 
+void appendSessionRunState(std::vector<uint8_t>& core, bool stopped)
+{
+    const std::vector<uint8_t> payload{1, uint8_t(stopped ? 1 : 0)};
+    appendSessionCoreSection(core, kSessionRunStateSection, payload);
+}
+
+bool readSessionRunState(const std::vector<uint8_t>& core, SessionRunState& out, std::string& error)
+{
+    out = SessionRunState::NotRecorded;
+    std::vector<uint8_t> bytes;
+    bool present = false;
+    if (!findSessionCoreSection(core, kSessionRunStateSection, 64, bytes, present, error) ||
+        (present && bytes.empty())) {
+        error = "invalid session run state"; return false;
+    }
+    if (!present || bytes[0] != 1) return true;     // absent, or a later version: not guessed
+    if (bytes.size() != 2 || bytes[1] > 1) { error = "invalid session run state"; return false; }
+    out = bytes[1] ? SessionRunState::Stopped : SessionRunState::Running;
+    return true;
+}
+
 void applySessionDebuggerBreakpoints(Debugger& debugger, const M6502& cpu,
                                      const SessionDebuggerRecord& record)
 {

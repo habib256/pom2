@@ -126,13 +126,61 @@ public:
         if (heldKeys_.test(token) != down) pom2::noteHostIo();   // an input no replay reproduces
         heldKeys_.set(token, down);
         if (down) { pressToken_ = token; pressCodeValid_ = false; }
+        else if (token == repeatToken_) disarmRepeat();
     }
     void releaseHeldKeys() {
         std::lock_guard<std::mutex> lk(mtx_);
         hostKeysTracked_ = true;
         if (heldKeys_.any()) pom2::noteHostIo();
         heldKeys_.reset();
+        disarmRepeat();
     }
+
+    // ── Auto-repeat, in the machine's time ───────────────────────────────
+    // The keyboard encoder repeats a held key itself; the host's own key
+    // repeat (GLFW_REPEAT) is not used for keys routed to the machine
+    // (MainWindow_Input.cpp). A host repeat runs on the host's clock: at
+    // x2 a program saw half its repeat rate, and under slow motion a flood
+    // (the host-pacing law, HostPacing.h). Here the delay and the rate are
+    // counted on the beam's clock (Memory::videoNow), so they are the
+    // machine's at any pacing and under any accelerator.
+    //
+    //   //e  [B] Sather, *Understanding the Apple IIe* p. 3-17: "When a key
+    //        is held for 534-801 milliseconds, the AUTOSTRB starts to
+    //        alternate at 15 Hz"; p. 3-19 Table 3.3: delay "32-48 vertical
+    //        scans", frequency "Vertical freq./4"; p. 7-15: both are
+    //        "functions of the display vertical scan rate", and F3 of the
+    //        flash counter clocks the delay. So: the first repeat on the
+    //        THIRD rising edge of a 16-frame clock after the press (32 to 48
+    //        frames, by the press's phase), then one every 4 frames.
+    //        [F] Which edge: the third is the only count that gives Sather's
+    //        32-48; the edges' phase against the beam is POM2's (frame 0 =
+    //        power-on). Settled by: a scope on AUTOSTRB of a real //e. On a
+    //        PAL //e the same counts give 640-960 ms and 12.5 Hz — Sather's
+    //        formula, not a measurement [F].
+    //        [D] MAME apple2e.cpp @ mame0287 L5080-5082 / L3710-3723: a free
+    //        15 Hz timer, 10 ticks of delay (667-733 ms), also on PAL.
+    //   //c, //c+  [B] Apple IIc Technical Reference Manual (1st ed.) p. 239,
+    //        Fig. 11-17, and 2nd ed. Fig. 11-26: "0.8 to 1.07 seconds" before
+    //        the IOU strobes on its own — 48-64 frames, the FOURTH edge.
+    //        Rate not stated by Apple: [D] MAME (same timer as the //e), the
+    //        //e's vertical/4.
+    //   ][, ][+  no auto-repeat: [B] Apple II Reference Manual (1979)
+    //        p. 6-7 — a key repeats only while REPT is held with it (10 Hz,
+    //        a 555; 15 Hz on the later AY-5-3600 board, [B] Sather,
+    //        *Understanding the Apple II* p. 7-17). POM2 has no REPT key.
+    //
+    // The press is stamped at the first CPU slice after it (stampRepeat,
+    // EmulationController::runCpuSlice) — a recorded press is applied at a
+    // slice start, so a playback stamps the recorded cycle — and repeats are
+    // applied when the guest LOOKS ($C000, $C010: serviceRepeat), which is
+    // the only way it can see one. Host input in flight, like the latch:
+    // not in any snapshot.
+    bool repeatStampDue() const { return repeatStampDue_.load(std::memory_order_relaxed); }
+    bool repeatArmed() const { return repeatArmed_.load(std::memory_order_relaxed); }
+    /// `delayEdges`: 0 = no auto-repeat; else the 16-frame edge that starts it.
+    void stampRepeat(uint64_t beamNow, uint64_t frameCycles, int delayEdges);
+    void serviceRepeat(uint64_t beamNow);
     bool keyHeld(uint16_t token) const {
         if (token >= heldKeys_.size()) return false;
         std::lock_guard<std::mutex> lk(mtx_);
@@ -208,6 +256,7 @@ public:
         heldKeys_.reset();
         pasteQueue_.clear();
         pasteHeld_.store(false, std::memory_order_relaxed);
+        disarmRepeat();
         publish();
     }
 
@@ -226,6 +275,12 @@ public:
     }
 
 private:
+    // `mtx_` held.
+    void disarmRepeat() {
+        repeatArmed_.store(false, std::memory_order_relaxed);
+        repeatStampDue_.store(false, std::memory_order_relaxed);
+        repeatToken_ = kNoRepeatToken;
+    }
     // Shared body of pasteText / pasteKeyStream. `mtx_` held by the caller.
     std::size_t pushChars(const char* data, std::size_t length,
                           bool foldToUpper, bool dropControls, bool& prevCR);
@@ -255,6 +310,16 @@ private:
     bool                 pressCodeValid_ = false;
     // pasteKeyStream's persistent "saw a CR" state — see its declaration.
     bool                 streamPrevCR_ = false;
+    // Auto-repeat (see stampRepeat). The key and its character under `mtx_`;
+    // the two flags are atomics so the slice start and the $C000 poll test
+    // them without the lock.
+    static constexpr uint16_t kNoRepeatToken = 0xFFFF;
+    uint16_t             repeatToken_ = kNoRepeatToken;
+    uint8_t              repeatCode_  = 0;
+    uint64_t             repeatNext_  = 0;   // beam cycle of the next repeat
+    uint64_t             repeatPeriod_ = 0;
+    std::atomic<bool>    repeatStampDue_{ false };
+    std::atomic<bool>    repeatArmed_{ false };
     std::atomic<uint8_t> mirror_{ 0 };
     std::atomic<bool>    pasteArmed_{ false };
     std::atomic<bool>    pasteHeld_{ false };

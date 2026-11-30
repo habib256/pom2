@@ -123,6 +123,15 @@ void AiControlServer::handleProgramLoad(socket_t fd, const Request& req)
     if (!parseDebuggerRestore(top, debugger)) {
         sendJsonError(fd, 400, "debugger must be \"auto\", \"keep\" or \"replace\""); return;
     }
+    // "stopped": how the load ENDS — true: stopped (at "run" when given,
+    // before its first instruction, else at the session's PC); false:
+    // running. Absent: "run" runs, else the session's recorded run state,
+    // else the machine as it was. The CLI's --stop.
+    bool stopped = false;
+    const bool stoppedGiven = jsonFindValueAt(top, "stopped") != std::string::npos;
+    if (!jsonOptionalBoolOk(top, "stopped", stopped)) {
+        sendJsonError(fd, 400, "stopped must be true or false"); return;
+    }
     long addr = -1, run = -1;
     if (!jsonOptionalIntOk(top, "addr", addr) || addr < -1 || addr > 0xFFFF) {
         sendJsonError(fd, 400, "addr must be an integer 0..65535"); return;
@@ -182,6 +191,8 @@ void AiControlServer::handleProgramLoad(socket_t fd, const Request& req)
     load.debugger = debugger;
     load.notes = &notes;
     load.anchorQuickSlots = true;
+    SessionRunState saved = SessionRunState::NotRecorded;
+    load.runState = &saved;
     if (safeSession && !loadSessionFile(*ctrl_, *safeSession, error, load)) {
         sendJsonError(fd, 400, "session: " + error); return;
     }
@@ -198,17 +209,22 @@ void AiControlServer::handleProgramLoad(socket_t fd, const Request& req)
         sendJsonError(fd, 400, "mount: " + error); return;
     }
     if (!storeProgramImage(*ctrl_, image, error)) { sendJsonError(fd, 400, error); return; }
-    if (run >= 0) {
+    if (run >= 0 && !(stoppedGiven && stopped)) {
         startProgramAt(*ctrl_, static_cast<uint16_t>(run));
         hold.handOver();
     } else {
+        if (run >= 0) pointProgramAt(*ctrl_, static_cast<uint16_t>(run));
+        if (stoppedGiven) hold.settle(!stopped);
+        else if (saved != SessionRunState::NotRecorded) hold.settle(saved == SessionRunState::Running);
         hold.resume();
     }
-    char body[128];
+    const bool endsStopped = ctrl_->getMode() != EmulationController::Mode::Running;
+    char body[160];
     std::snprintf(body, sizeof body,
-                  "{\"addr\":%u,\"len\":%zu,\"session\":%s,\"mount\":%s,\"run\":%ld",
+                  "{\"addr\":%u,\"len\":%zu,\"session\":%s,\"mount\":%s,\"run\":%ld,\"stopped\":%s",
                   static_cast<unsigned>(image.address), image.bytes.size(),
-                  safeSession ? "true" : "false", safeMount ? "true" : "false", run);
+                  safeSession ? "true" : "false", safeMount ? "true" : "false", run,
+                  endsStopped ? "true" : "false");
     sendJsonOk(fd, std::string(body) + reopened + "," + notesJson(notes) + "}");
 }
 

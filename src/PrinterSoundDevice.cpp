@@ -25,6 +25,7 @@
 // durations, Q, peaks and spacing carry no source in web-a2e either.
 
 #include "PrinterSoundDevice.h"
+#include "HostPacing.h"
 #include "Logger.h"
 #include "VirtualIISoundLoader.h"
 
@@ -189,6 +190,22 @@ int PrinterSoundDevice::activeGrains() const
 
 // ── UI thread: schedule a grain ──────────────────────────────────────────
 
+void PrinterSoundDevice::setHostPacing(double k)
+{
+    if (!(k > 0.0) || !std::isfinite(k)) k = 1.0;
+    pacing_.store(k, std::memory_order_relaxed);
+}
+
+uint32_t PrinterSoundDevice::renderRate() const
+{
+    // The law (HostPacing.h): the x1 printer played k times faster. Every
+    // time in here — a grain's length and spacing, its band, the platen's
+    // clack gap, the loops' and takes' read rate — is the mechanism's, so
+    // the whole device renders at the host rate over k.
+    const uint32_t hz = sampleRate_ == 0 ? 44100 : sampleRate_;
+    return pom2::pacedRenderRate(hz, pacing_.load(std::memory_order_relaxed));
+}
+
 void PrinterSoundDevice::schedule(double durSeconds, double freqHz, double q,
                                   double hpHz, double peak,
                                   double spacingSeconds, double jitterHz)
@@ -198,7 +215,7 @@ void PrinterSoundDevice::schedule(double durSeconds, double freqHz, double q,
     std::lock_guard<std::mutex> lk(mtx_);
     if (!powered_) return;
 
-    const double   fs      = static_cast<double>(sampleRate_);
+    const double   fs      = static_cast<double>(renderRate());   // HostPacing.h
     const uint64_t now     = frameCounter_.load(std::memory_order_relaxed);
     const uint64_t maxAhead = now + static_cast<uint64_t>(kMaxAheadSeconds * fs);
 
@@ -227,12 +244,14 @@ void PrinterSoundDevice::schedule(double durSeconds, double freqHz, double q,
     if (!slot) return;                  // pool full: thin from the other end
 
     const double jitter = static_cast<double>(noise()) * jitterHz;
-    const double f0     = std::max(60.0, freqHz + jitter);
+    // Under pacing k the grains render at fs/k: k times higher. Kept under
+    // Nyquist of that rate, or the bandpass designs garbage.
+    const double f0     = std::min(0.45 * fs, std::max(60.0, freqHz + jitter));
 
     slot->start = start;
     slot->end   = start + static_cast<uint64_t>(durSeconds * fs);
     slot->bp.bandpass(f0, q, fs);
-    slot->hp.highpass(hpHz, fs);
+    slot->hp.highpass(std::min(0.45 * fs, hpHz), fs);
     slot->peak = static_cast<float>(peak);
 
     // Near-instant attack, then an exponential decay that lands on the floor
@@ -288,7 +307,7 @@ void PrinterSoundDevice::paperFeed(double inches)
         // not sound like one sample on repeat — and not more often than the
         // platen can: a run of micro-feeds (bit-image rows) is one motion.
         const uint64_t now = frameCounter_.load(std::memory_order_relaxed);
-        const uint32_t sr  = sampleRate_ == 0 ? 44100 : sampleRate_;
+        const uint32_t sr  = renderRate();
         if (anyClack_ && now - lastClackFrame_ <
                 static_cast<uint64_t>(kClackMinGapSeconds * sr)) return;
         anyClack_ = true;
@@ -513,7 +532,7 @@ void PrinterSoundDevice::armLoop(double seconds)
         std::lock_guard<std::mutex> lk(mtx_);
         if (!powered_) return;
     }
-    const uint32_t sr = sampleRate_ == 0 ? 44100 : sampleRate_;
+    const uint32_t sr = renderRate();
     const uint64_t now = frameCounter_.load(std::memory_order_relaxed);
     const uint64_t ext = now + static_cast<uint64_t>(seconds * static_cast<double>(sr));
     uint64_t cur = loopUntil_.load(std::memory_order_relaxed);
@@ -524,7 +543,7 @@ void PrinterSoundDevice::armLoop(double seconds)
 
 void PrinterSoundDevice::mixShots(float* output, int frameCount, float vol)
 {
-    const uint32_t sr = sampleRate_ == 0 ? 44100 : sampleRate_;
+    const uint32_t sr = renderRate();
     for (auto& v : shots_) {
         if (!v.take) continue;
         const auto& d = v.take->data;
@@ -546,7 +565,7 @@ void PrinterSoundDevice::mixLoop(const std::vector<float>& take, uint32_t takeRa
         return;
     const uint64_t until = loopUntil_.load(std::memory_order_relaxed);
     if (base >= until) { loopEnv_ = 0.0f; return; }   // the release ends by `until`
-    const uint32_t sr = sampleRate_ == 0 ? 44100 : sampleRate_;
+    const uint32_t sr = renderRate();
     const double rate = static_cast<double>(takeRate) / static_cast<double>(sr);
     if (!(rate > 0.0) || rate > 1e6) return;
     const double len = static_cast<double>(take.size());

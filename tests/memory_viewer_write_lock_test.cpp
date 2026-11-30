@@ -26,23 +26,30 @@
 // emulator stops dead. Trigger was View → Memory viewer, double-click a
 // byte, type two hex digits, Enter.
 //
-// The contract that replaced it (documented on MemoryViewer_ImGui::render()):
-// render() only STAGES edits; the host drains them with flushPendingWrites()
-// AFTER releasing the lock. This test drives a real headless Dear ImGui
-// frame through a real double-click-edit and asserts both halves:
+// The contract that replaced it, as the viewers work since 2026-11-30
+// (several at once, DebugCoordinator): the machine is COPIED under the lock
+// (captureMemoryViewerFrame), each viewer draws from the copy with no lock
+// held, and a byte typed in is only STAGED; the host drains it with
+// flushPendingWrites(), whose callback takes the lock itself. This test
+// drives a real headless Dear ImGui frame: a click selects a byte, two hex
+// digits typed over it commit it (the viewer moves on to the next byte),
+// and asserts:
 //
 //   * the write callback is never entered while render() is on the stack
-//     (checked by try_lock on the stand-in state mutex — a genuine re-lock
-//     would fail it, and the pre-fix code would not even get that far);
-//   * the staged byte does reach Memory, exactly once, after the flush.
+//     (checked by try_lock on the stand-in state mutex);
+//   * the staged byte does reach Memory, exactly once, after the flush;
+//   * the wheel moves the view by LINES, three a notch (Grouik's request:
+//     it used to move by whole blocks).
 //
 // Headless ImGui: no backend, no GL. NewFrame/Render work as long as the
 // atlas is built and DisplaySize/DeltaTime are set.
 
 #include "MemoryViewer_ImGui.h"
+#include "IconsFontAwesome6.h"
 #include "Memory.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <cassert>
 #include <cfloat>
@@ -74,7 +81,11 @@ int main()
     }
 
     Memory memory;
-    MemoryViewer_ImGui viewer(&memory);
+    MemoryViewer_ImGui viewer;
+    pom2::memview::ViewerSettings start;
+    start.addr = 0x0300;                 // user RAM: editable
+    start.width = 16;
+    viewer.setSettings(start);
 
     // Stand-in for EmulationController::stateMutex() — deliberately the same
     // kind: a plain, NON-recursive std::mutex.
@@ -84,8 +95,8 @@ int main()
     uint16_t lastAddress = 0;
     uint8_t  lastValue   = 0;
 
-    // Mirror of the sink MainWindow installs: it re-takes the state mutex so
-    // the poke goes through Memory::memWrite like a CPU store would.
+    // Mirror of the sink DebugCoordinator installs: it takes the state
+    // mutex so the poke goes through Memory::memWrite like a CPU store.
     viewer.setWriteCallback([&](uint16_t a, uint8_t v) -> uint8_t {
         const bool lockWasFree = stateMutex.try_lock();
         assert(lockWasFree && "write callback entered with stateMutex held — "
@@ -99,94 +110,234 @@ int main()
         return replaced;
     });
 
-    // One UI frame, wired exactly like renderMemoryViewerWindow(): render
-    // under the lock, flush outside it.
+    // One UI frame, wired like DebugCoordinator::renderMemoryViewers: the
+    // copy under the lock, the drawing without it, the flush after.
+    MemoryViewerFrame copy;
+    MemoryViewer_ImGui::Context context;
+    context.resolve = [](std::string_view name, pom2::DebugAddress& at) {
+        if (name != "main:$0400") return false;
+        at = {0x0400, {pom2::DebugBank::Main}};
+        return true;
+    };
+    float width = kWinW;
+    MemoryViewer_ImGui otherViewer;
+    bool otherOpen = false;
+    bool gotoFocused = false;
+    bool findOpen = false;
+    bool horizontalScroll = false;
     bool sinkEnteredDuringRender = false;
     auto frame = [&]() {
-        ImGui::NewFrame();
-        ImGui::SetNextWindowPos (ImVec2(0.0f, 0.0f));
-        ImGui::SetNextWindowSize(ImVec2(kWinW, kWinH));
-        ImGui::Begin("Memory viewer", nullptr, ImGuiWindowFlags_NoSavedSettings);
         {
             std::lock_guard<std::mutex> lk(stateMutex);
-            const int before = writeCalls;
-            viewer.render();
-            if (writeCalls != before) sinkEnteredDuringRender = true;
+            captureMemoryViewerFrame(memory, {viewer.source()}, viewer.wantsCode(), copy);
         }
-        const bool hovered = ImGui::IsAnyItemHovered();
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos (ImVec2(0.0f, 0.0f));
+        ImGui::SetNextWindowSize(ImVec2(width, kWinH));
+        ImGui::Begin("Memory viewer", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        const int before = writeCalls;
+        viewer.render(copy, context);
+        gotoFocused = ImGui::GetActiveID() == ImGui::GetID("##goto");
+        findOpen = ImGui::IsPopupOpen("##find");
+        horizontalScroll = false;
+        for (const ImGuiWindow* child : ImGui::GetCurrentWindow()->DC.ChildWindows)
+            if (child->ChildId == ImGui::GetID(viewer.wantsCode() ? "##code" : "##hex"))
+                horizontalScroll = child->ScrollbarX;
+        if (writeCalls != before) sinkEnteredDuringRender = true;
         ImGui::End();
+        if (otherOpen) {
+            ImGui::SetNextWindowPos(ImVec2(500.0f, 0.0f));
+            ImGui::SetNextWindowSize(ImVec2(450.0f, kWinH));
+            ImGui::Begin("Memory viewer 2");
+            otherViewer.render(copy, {});
+            ImGui::End();
+        }
         ImGui::Render();
         viewer.flushPendingWrites();
-        return hovered;
     };
 
-    // Settle the layout (the clipper needs a frame to measure).
     io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
     frame();
     frame();
+    assert(viewer.getViewportRange().startAddress == 0x0300);
 
-    // ── Locate a hex cell ───────────────────────────────────────────────
-    // The grid's geometry depends on the font metrics, so probe for it
-    // instead of hard-coding: sweep the first few hex columns at a handful
-    // of row heights until an item reports hover. The only hoverable items
-    // in that band are the byte Selectables (the ASCII column is plain
-    // text), so a hit is a cell.
-    float cellX = -1.0f, cellY = -1.0f;
-    for (float y = 380.0f; y <= 430.0f && cellY < 0.0f; y += 3.0f) {
-        for (float x = 52.0f; x <= 130.0f; x += 2.0f) {
+    // ── The wheel: three rows a notch ───────────────────────────────────
+    io.AddMousePosEvent(kWinW * 0.5f, kWinH * 0.5f);
+    frame();
+    io.AddMouseWheelEvent(0.0f, -1.0f);               // one notch toward the user
+    frame();
+    assert(viewer.getViewportRange().startAddress == 0x0300 + 3 * 16 &&
+           "one notch = three rows of 16 bytes, not a block");
+    io.AddMouseWheelEvent(0.0f, 1.0f);
+    frame();
+    assert(viewer.getViewportRange().startAddress == 0x0300);
+
+    // ── Click a byte: sweep a line of the grid until one is selected ────
+    uint16_t at = 0;
+    for (float y = 120.0f; y <= 200.0f && !viewer.cursor(at); y += 4.0f)
+        for (float x = 60.0f; x <= 400.0f && !viewer.cursor(at); x += 6.0f) {
             io.AddMousePosEvent(x, y);
-            if (frame()) { cellX = x; cellY = y; break; }
+            frame();
+            io.AddMouseButtonEvent(0, true);   frame();
+            io.AddMouseButtonEvent(0, false);  frame();
         }
-    }
-    assert(cellX >= 0.0f && "no hex cell found — grid layout changed?");
+    assert(viewer.cursor(at) && "no byte selected — grid layout changed?");
+    io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    for (int i = 0; i < 25; ++i) frame();             // the click chain expires
 
-    // ── Double-click the cell, type two hex digits, press Enter ─────────
-    auto editCell = [&](char hi, char lo) {
-        // Let any previous click chain expire: ImGui keeps counting rapid
-        // clicks at the same spot (3, 4, …) and IsMouseDoubleClicked() is
-        // exactly "count == 2", so a second edit issued too soon would never
-        // arm. io.MouseDoubleClickTime defaults to 0.30 s.
-        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
-        for (int i = 0; i < 25; ++i) frame();
-
-        io.AddMousePosEvent(cellX, cellY);
-        io.AddMouseButtonEvent(0, true);   frame();
-        io.AddMouseButtonEvent(0, false);  frame();
-        io.AddMouseButtonEvent(0, true);   frame();  // double click → edit arms
-        io.AddMouseButtonEvent(0, false);  frame();  // InputText submitted
-        frame();                                     // nav-move resolves: active
-        // One character per frame: ImGui trickles its input queue, so both
-        // digits in a single frame would lose one.
+    // ── Type two hex digits over it ─────────────────────────────────────
+    auto typeByte = [&](char hi, char lo) {
         io.AddInputCharacter(hi);  frame();
         io.AddInputCharacter(lo);  frame();
-        io.AddKeyEvent(ImGuiKey_Enter, true);   frame();
-        io.AddKeyEvent(ImGuiKey_Enter, false);  frame();
     };
-
-    editCell('7', 'F');
-
-    // The edit landed — through flushPendingWrites(), and nowhere else.
+    const uint16_t edited = at;
+    typeByte('7', 'F');
     assert(!sinkEnteredDuringRender);
     assert(writeCalls == 1);
-    assert(lastValue == 0x7F);
-    const uint16_t edited = lastAddress;
+    assert(lastAddress == edited && lastValue == 0x7F);
     assert(memory.data()[edited] == 0x7F);
+    assert(viewer.cursor(at) && at == static_cast<uint16_t>(edited + 1) &&
+           "the cursor moves on to the next byte");
 
-    // A second edit on the same cell: the queue really is drained (a stale
-    // entry would re-apply 0x7F) and the contract holds on every pass.
-    editCell('0', 'A');
+    // Continue typing at the next byte without waiting for focus to move.
+    io.AddInputCharacter('0');  frame();
+    io.AddInputCharacter('A');  frame();
     assert(!sinkEnteredDuringRender);
     assert(writeCalls == 2);
-    assert(lastAddress == edited);
-    assert(lastValue == 0x0A);
-    assert(memory.data()[edited] == 0x0A);
+    assert(lastAddress == static_cast<uint16_t>(edited + 1) && lastValue == 0x0A);
+    assert(memory.data()[edited] == 0x7F && memory.data()[static_cast<uint16_t>(edited + 1)] == 0x0A);
+
+    // A host may deliver several characters before the next UI frame.
+    for (char c : {'1', '2', 'B', 'c'}) io.AddInputCharacter(c);
+    frame();
+    assert(!sinkEnteredDuringRender && writeCalls == 4);
+    assert(memory.data()[static_cast<uint16_t>(edited + 2)] == 0x12);
+    assert(memory.data()[static_cast<uint16_t>(edited + 3)] == 0xBC);
 
     // A flush with nothing staged is a no-op, not a replay.
+    const int writes = writeCalls;
     viewer.flushPendingWrites();
-    assert(writeCalls == 2);
+    assert(writeCalls == writes);
+
+    // The I/O page is never written, whatever is staged.
+    assert(!pom2::memview::editable(pom2::DebugBank{}, 0xC030));
+
+    const auto chord = [&](ImGuiKey modifier, ImGuiKey key) {
+        io.AddKeyEvent(modifier, true);
+        io.AddKeyEvent(key, true);
+        frame();
+        io.AddKeyEvent(key, false);
+        io.AddKeyEvent(modifier, false);
+        frame();
+    };
+    const ImGuiKey shortcut = io.ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+    chord(shortcut, ImGuiKey_G);
+    assert(gotoFocused && "the Go shortcut focuses the address field");
+    io.AddInputCharactersUTF8("main:$0400");
+    frame();
+    io.AddKeyEvent(ImGuiKey_Enter, true); frame();
+    io.AddKeyEvent(ImGuiKey_Enter, false); frame();
+    assert(viewer.source().kind == pom2::DebugBank::Main && viewer.getViewportRange().startAddress == 0x0400);
+    chord(ImGuiMod_Alt, ImGuiKey_LeftArrow);
+    assert(viewer.source().kind == pom2::DebugBank::Any && "Back restores the old view's bank");
+    chord(ImGuiMod_Alt, ImGuiKey_RightArrow);
+    assert(viewer.source().kind == pom2::DebugBank::Main && "Forward restores the destination bank");
+
+    width = 240.0f;
+    frame(); frame();
+    assert(horizontalScroll && "the full row stays accessible in a narrow window");
+    chord(shortcut, ImGuiKey_F);
+    assert(findOpen && "the Find shortcut opens the search popup");
+    memory.memWrite(0x0400, 0xA7);
+    memory.memWrite(0x0401, 0xC5);
+    frame();
+    io.AddInputCharactersUTF8("A7 C5"); frame();
+    io.AddKeyEvent(ImGuiKey_Enter, true); frame();
+    io.AddKeyEvent(ImGuiKey_Enter, false); frame();
+    assert(viewer.cursor(at) && at == 0x0401 && "Find selects the two-byte match starting at the cursor");
+    assert(writeCalls == 4 && "typing into Find never edits memory");
+
+    viewer.setMode(pom2::memview::Mode::Code);
+    assert(viewer.source().kind == pom2::DebugBank::Any && "Code uses the CPU view");
+    viewer.setMode(pom2::memview::Mode::Hex);
+    assert(viewer.source().kind == pom2::DebugBank::Main && "Hex gets its bank back");
+
+    ImGui::ClosePopupToLevel(0, true);
+    frame();
+    assert(!findOpen);
+    ImGuiWindow* window = ImGui::FindWindowByName("Memory viewer");
+    assert(window);
+    ImGui::ActivateItemByID(window->GetID("Compare###compareRef"));
+    frame();
+    assert(GImGui->OpenPopupStack.Size == 1 && GImGui->OpenPopupStack.back().Window);
+    ImGui::ActivateItemByID(GImGui->OpenPopupStack.back().Window->GetID("Capture bank"));
+    frame();
+    assert(GImGui->OpenPopupStack.empty());
+
+    viewer.notShown();
+    memory.memWrite(0x0410, 0x15);
+    memory.memWrite(0x0430, 0x35);
+    frame();
+    ImGui::ActivateItemByID(window->GetID(ICON_FA_ANGLE_RIGHT "##nextChange"));
+    frame();
+    assert(viewer.cursor(at) && at == 0x0410 && "next change uses the reference kept while hidden");
+    ImGui::ActivateItemByID(window->GetID(ICON_FA_ANGLE_LEFT "##prevChange"));
+    frame();
+    assert(viewer.cursor(at) && at == 0x0430 && "previous change wraps to the last difference");
+    assert(writeCalls == 4 && "comparison and navigation do not write to memory");
+
+    // A caller and its callee in two Code windows. Click the actual listing
+    // row at the position where its symbol is rendered.
+    constexpr uint16_t caller = 0x2300, callee = 0x2400;
+    for (int i = -16; i <= 16; ++i) {
+        memory.memWrite(caller + i, 0xEA);
+        memory.memWrite(callee + i, 0xEA);
+    }
+    memory.memWrite(caller, 0x20); // JSR $2400
+    memory.memWrite(caller + 1, 0x00);
+    memory.memWrite(caller + 2, 0x24);
+    ImVec2 callPos;
+    context.label = [&](uint16_t addr, pom2::DebugBank) -> std::string {
+        if (addr != caller) return {};
+        callPos = ImGui::GetCursorScreenPos();
+        callPos.x += 10.0f;
+        callPos.y += ImGui::GetTextLineHeight() / 2;
+        return "caller_with_a_long_label_in_a_narrow_docked_tab";
+    };
+    width = 420.0f;
+    viewer.setMode(pom2::memview::Mode::Code);
+    viewer.navigateToAddress(caller);
+    frame(); frame();
+    assert(horizontalScroll && "the full disassembly line is available in a narrow Code tab");
+    auto doubleClickCall = [&] {
+        io.AddMousePosEvent(callPos.x, callPos.y);
+        frame();
+        for (int n = 0; n < 2; ++n) {
+            io.AddMouseButtonEvent(0, true); frame();
+            io.AddMouseButtonEvent(0, false); frame();
+        }
+    };
+    doubleClickCall();
+    assert(viewer.settings().addr == callee && "double-click follows the JSR operand");
+    chord(ImGuiMod_Alt, ImGuiKey_LeftArrow);
+    assert(viewer.settings().addr == caller);
+    for (int i = 0; i < 25; ++i) frame();
+    io.AddKeyEvent(ImGuiMod_Shift, true);
+    doubleClickCall();
+    io.AddKeyEvent(ImGuiMod_Shift, false); frame();
+    MemoryViewer_ImGui::Request req;
+    assert(viewer.takeRequest(req) && req.kind == MemoryViewer_ImGui::Request::Kind::NewViewer);
+    assert(req.addr == callee && viewer.settings().addr == caller);
+    otherViewer.setSettings(viewer.settings());
+    otherViewer.navigateToAddress(req.addr);
+    otherOpen = true;
+    frame(); frame();
+    io.AddMousePosEvent(690.0f, kWinH * 0.5f); frame();
+    io.AddMouseWheelEvent(0.0f, -1.0f); frame();
+    assert(otherViewer.settings().addr == callee + 3 && viewer.settings().addr == caller);
+    assert(!viewer.takeRequest(req) && writeCalls == 4);
 
     ImGui::DestroyContext();
-    std::printf("memory_viewer_write_lock_test: OK (%d writes applied)\n",
-                writeCalls);
+    std::printf("memory_viewer_write_lock_test: OK (%d writes applied)\n", writeCalls);
     return 0;
 }

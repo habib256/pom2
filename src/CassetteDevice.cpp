@@ -295,9 +295,15 @@ void CassetteDevice::fillAudioBuffer(float* output, int frameCount)
             return;
         }
         ma_uint64 framesRead = 0;
-        ma_decoder_read_pcm_frames(&audioStreamDecoder, output,
-                                   static_cast<ma_uint64>(frameCount), &framesRead);
-        audioStreamCursor += framesRead;
+        const double k = hostPacing_.load(std::memory_order_relaxed);
+        if (k == 1.0) {
+            ma_decoder_read_pcm_frames(&audioStreamDecoder, output,
+                                       static_cast<ma_uint64>(frameCount), &framesRead);
+            audioStreamCursor += framesRead;
+            streamPrimed_ = false;
+        } else {
+            framesRead = static_cast<ma_uint64>(readStreamPaced(output, frameCount, k));
+        }
 
         constexpr float kStreamGain = 0.71f;
         const float vol = muted.load(std::memory_order_relaxed)
@@ -372,6 +378,61 @@ void CassetteDevice::fillAudioBuffer(float* output, int frameCount)
             s += clickBuffer[clickCursor++] * vol;
         output[i] = s;
     }
+}
+
+void CassetteDevice::setHostPacing(double k)
+{
+    if (!(k > 0.0) || !std::isfinite(k)) k = 1.0;
+    hostPacing_.store(std::clamp(k, 1e-3, 1e3), std::memory_order_relaxed);
+}
+
+int CassetteDevice::readStreamPaced(float* output, int frameCount, double k)
+{
+    // The audio-file deck is a peripheral of the machine like every other
+    // (the host-pacing law, HostPacing.h): under pacing k the tape is played
+    // k times faster, tempo AND pitch — k decoded frames per host frame,
+    // linearly interpolated. Paused, the bus is suspended and nothing is
+    // read, so it stops with the machine. audioStreamMutex held. A cursor
+    // that moved under the resampler (a seek, a rewind, a reopen) restarts
+    // it from the decoder's new position.
+    if (!streamPrimed_ || audioStreamCursor != streamCursorAt_) {
+        streamBuf_.clear();
+        streamBufPos_ = 0;
+        streamFrac_ = 0.0;
+        streamPrimed_ = false;
+    }
+    auto next = [this](float& out) -> bool {
+        if (streamBufPos_ >= streamBuf_.size()) {
+            streamBuf_.resize(1024);
+            ma_uint64 got = 0;
+            ma_decoder_read_pcm_frames(&audioStreamDecoder, streamBuf_.data(),
+                                       static_cast<ma_uint64>(streamBuf_.size()), &got);
+            audioStreamCursor += got;
+            streamBuf_.resize(static_cast<std::size_t>(got));
+            streamBufPos_ = 0;
+            if (got == 0) return false;
+        }
+        out = streamBuf_[streamBufPos_++];
+        return true;
+    };
+    int written = 0;
+    bool ended = false;
+    if (!streamPrimed_) {
+        if (!next(streamPrev_) || !next(streamNext_)) ended = true;
+        else streamPrimed_ = true;
+    }
+    while (!ended && written < frameCount) {
+        while (streamFrac_ >= 1.0) {
+            streamPrev_ = streamNext_;
+            if (!next(streamNext_)) { ended = true; break; }
+            streamFrac_ -= 1.0;
+        }
+        if (ended) break;
+        output[written++] = streamPrev_ + static_cast<float>(streamFrac_) * (streamNext_ - streamPrev_);
+        streamFrac_ += k;
+    }
+    streamCursorAt_ = audioStreamCursor;
+    return written;
 }
 
 void CassetteDevice::setVolume(float v)

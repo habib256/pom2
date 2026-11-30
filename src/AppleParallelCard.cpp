@@ -35,6 +35,10 @@ bool AppleParallelCard::loadProm(const std::vector<uint8_t>& bytes)
 
 uint8_t AppleParallelCard::deviceSelectRead(uint8_t low4)
 {
+    // The printer's lines (and a byte its BUSY held, which releasing it
+    // prints and /ACKs) as they stand at THIS instruction, never as of the
+    // CPU slice's end (MachineTimeDevice.h).
+    syncHostPrinter(-1);
     // a2pic.cpp:210-238.
     switch (low4 & 0x07) {
         case 3:
@@ -134,7 +138,9 @@ void AppleParallelCard::strobe(uint8_t byte)
     // The strobe clears the latch; a printer that takes the byte pulses /ACK
     // right away (no strobe timer here), one that cannot leaves it clear.
     clearAckLatch();
-    if (printer_.strobe(byte)) setAckLatch();
+    const bool took = printer_.strobe(byte);
+    if (took) setAckLatch();
+    syncHostPrinter(took ? 1 : 0);   // the byte reaches the mechanism now (MachineTimeDevice.h)
 }
 
 void AppleParallelCard::setAckLatch()

@@ -79,13 +79,17 @@ bool saveSessionFile(EmulationController& ctrl, const std::string& path, std::st
     SessionArchive captured;
     std::vector<SessionHostPath> hostPaths;
     SessionDebuggerRecord debugger;
+    bool stopped = false;
     {
         auto state = ctrl.lockState();
         if (!controllerDevicesSupported(ctrl, state.memory().isIIcClass(), error) ||
             !captureSession(captured, state.cpu(), state.memory(), ctrl.machineId(), error) ||
             !ctrl.cassette().appendSessionState(captured.cassette, error)) return false;
         if (recordPaths) collectSessionHostPaths(ctrl, state.memory(), hostPaths);
-        if (options.debugger) captureSessionDebugger(ctrl.debugger(), debugger);
+        if (options.debugger) {
+            captureSessionDebugger(ctrl.debugger(), debugger);
+            stopped = options.stopped.value_or(ctrl.getMode() != EmulationController::Mode::Running);
+        }
     }
     // Unlocked: the paths are made absolute and checked against the disk.
     if (recordPaths) appendSessionHostPaths(captured.core, std::move(hostPaths));
@@ -96,6 +100,7 @@ bool saveSessionFile(EmulationController& ctrl, const std::string& path, std::st
             (void)queue->captureDebuggerUi(recordPaths, debugger.ui, ignored);
         }
         appendSessionDebugger(captured.core, debugger);
+        appendSessionRunState(captured.core, stopped);
     }
     std::vector<uint8_t> bytes;
     if (!encodeSessionArchive(captured, bytes, error)) return false;
@@ -124,14 +129,29 @@ bool loadSessionFile(EmulationController& ctrl, const std::string& path, std::st
     bool haveDebugger = false;
     SessionDebuggerRecord debugger;
     if (!readSessionDebugger(prepared.core, haveDebugger, debugger, error)) return false;
+    SessionRunState runState = SessionRunState::NotRecorded;
+    if (!readSessionRunState(prepared.core, runState, error)) return false;
+    // Saved stopped: the worker parks BEFORE the machine is replaced, so the
+    // restored one stands at its saved PC without having run an instruction.
+    // (stop() blocks until parked; no lock is held here.)
+    // A refused load gives the machine back as it was found.
+    const EmulationController::Mode before = ctrl.getMode();
+    const bool parked = runState == SessionRunState::Stopped && before != EmulationController::Mode::Stopped;
+    if (parked) ctrl.stop();
     auto queue = ctrl.sessionLoadQueue();
-    if (!(queue ? queue->load(prepared, error) : reconstructSession(ctrl, prepared, error))) return false;
+    if (!(queue ? queue->load(prepared, error) : reconstructSession(ctrl, prepared, error))) {
+        if (parked && before == EmulationController::Mode::Running)
+            ctrl.setMode(EmulationController::Mode::Running);
+        return false;
+    }
     if (options.recordedPaths) *options.recordedPaths = std::move(hostPaths);
     if (options.anchorQuickSlots) QuickSlots::anchorOn(path);
     if (haveDebugger && options.debugger != DebuggerRestore::Keep)
         restoreSessionDebugger(ctrl, debugger, options.debugger, options.notes);
     else if (haveDebugger && options.notes)
         options.notes->push_back("the debugger was kept as it is (the session's breakpoints were not applied)");
+    if (options.runState) *options.runState = runState;
+    else if (runState == SessionRunState::Running) ctrl.setMode(EmulationController::Mode::Running);
     return true;
 }
 }

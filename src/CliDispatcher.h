@@ -97,6 +97,8 @@ struct CliAction {
                        //                     address its name's #06AAAA tag gives)
         Run,           // addressI          : setProgramCounter + start running
         Break,         // addressI          : debugger breakpoint (any bank)
+        Stop,          // (no args)         : the sequence ENDS stopped, Debugger
+                       //                     open; wherever written (CliRunner)
         Paste,         // pathS             : feed file content as keystrokes (≤ 4096)
         Step,          // countI            : single-step countI times
         TraceBrk,      // (no args)         : enable BRK trace dump

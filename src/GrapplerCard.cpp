@@ -106,6 +106,9 @@ uint8_t GrapplerCard::deviceSelectRead(uint8_t /*low4*/)
     //
     // The previous $FF read decoded for real firmware as "busy AND out
     // of paper" — the worst possible value for that poll.
+    // BUSY as the printer's mechanism stands at THIS instruction, never as
+    // of the CPU slice's end (MachineTimeDevice.h, `pacing_invisible`).
+    syncHostPrinter(-1);
     const bool acked = ackEffective();
     if (acked != irqAsserted_ && !irqDisable_) updateIrq();
     return static_cast<uint8_t>((irqAsserted_ ? 0x80 : 0x00) |
@@ -158,6 +161,7 @@ void GrapplerCard::releasePending()
     spoolByte(pendingValue_);
     ackLatch_ = true;     // the /ACK pulse the byte was waiting for
     updateIrq();
+    syncHostPrinter(1);   // the byte reaches the mechanism now (MachineTimeDevice.h)
 }
 
 void GrapplerCard::setOnline(bool online)
@@ -202,6 +206,10 @@ void GrapplerCard::deviceSelectWrite(uint8_t low4, uint8_t v)
             const uint8_t latched = dipMsb_ ? v : static_cast<uint8_t>(v & 0x7F);
             if (printerAccepts()) {
                 spoolByte(latched);
+                // At this emulated instant: the mechanism may raise BUSY, and
+                // the firmware's very next status read must see it whatever
+                // the host's pacing (MachineTimeDevice.h).
+                syncHostPrinter(1);
             } else {
                 // Offline, out of paper or no printer: no /ACK. MAME's data
                 // write clears the latch (grappler.cpp:559-570); the byte

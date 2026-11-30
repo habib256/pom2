@@ -44,6 +44,7 @@ src/CorpusManifest.cpp
 src/CrtEffectStack.cpp
 src/Cs8900aDevice.cpp
 src/Debugger.cpp
+src/DisasmListing.cpp
 src/DisasmNavigation.cpp
 src/Disassembler6502.cpp
 src/Disk35Image.cpp
@@ -92,6 +93,7 @@ src/MemoryHeatmap.cpp
 src/MemoryHeatmapView.cpp
 src/MemoryProfile_IIcClass.cpp
 src/MemoryVideoLog.cpp
+src/MemoryViewerPolicy.cpp
 src/MemoryViewer_ImGui.cpp
 src/MemoryWatch.cpp
 src/Mockingboard.cpp

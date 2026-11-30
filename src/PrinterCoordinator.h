@@ -24,18 +24,36 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
 class EmulationController;
+class SlotBus;
 
 namespace pom2 {
 
 class Settings;
+class ImageWriter;
+class PrinterMechanism;
 
 class PrinterCoordinator
 {
 public:
+    PrinterCoordinator();
+    ~PrinterCoordinator();
+    PrinterCoordinator(const PrinterCoordinator&) = delete;
+    PrinterCoordinator& operator=(const PrinterCoordinator&) = delete;
+
+    /// The printer at the far end of the cable, on the MACHINE's time
+    /// (PrinterMechanism.h): made here and hung on `controller`, which then
+    /// advances it from the CPU thread. Everything that touches `printer`
+    /// afterwards holds `mechanism()->lock()`. `detachPrinter` unhangs it
+    /// (the object stays, for the UI's last reads); the destructor does too.
+    void attachPrinter(ImageWriter& printer, EmulationController& controller);
+    void detachPrinter();
+    PrinterMechanism* mechanism() const { return mechanism_.get(); }
+
     enum class SourceKind : std::uint8_t {
         None,
         PrinterCard,
@@ -105,6 +123,18 @@ public:
     /// Host back-pressure onto the parallel cable: the Grappler+'s BUSY, and
     /// the Parallel source's CentronicsPrinter (PIC, 1981 Grappler) on edges.
     BusyUpdate setGrapplerBusy(EmulationController& controller, bool busy);
+    /// The two above with the machine lock ALREADY held by the caller — the
+    /// printer's mechanism, which runs on the CPU thread inside a slice or a
+    /// card's strobe (PrinterMechanism.h). Same state, same rules: every
+    /// caller holds `stateMutex`, which is what serialises them.
+    /// `justSpooled`: bytes the access being served just put in the spool.
+    /// The first drain of a new source adopts what it held BEFORE them as old
+    /// backlog (never reprinted, as at a cable handover) and prints them —
+    /// so whether that first drain comes at the strobe or earlier, at a
+    /// slice's end, the paper and the BUSY it drives are the same
+    /// (`pacing_invisible`'s adversarial cuts, 2026-11-30).
+    FeedBatch drainLocked(SlotBus& bus, int justSpooled = 0);
+    BusyUpdate setBusyLocked(SlotBus& bus, bool busy);
     void persistGrappler(Settings& settings,
                          EmulationController& controller) const;
 
@@ -127,11 +157,13 @@ private:
         }
     };
 
-    void prepareDrain(SourceIdentity identity, std::size_t total);
+    void prepareDrain(SourceIdentity identity, std::size_t total, std::size_t fresh = 0);
     /// Declare the batch irreversible so the rewind ring drops its history
     /// (see the .cpp for why a cursor reset would be the wrong fix).
     static void notePrinted(const FeedBatch& batch);
 
+    std::unique_ptr<PrinterMechanism> mechanism_;
+    EmulationController* mechanismHost_ = nullptr;
     SourceIdentity source_;
     std::size_t consumed_ = 0;
     /// setGrapplerBusy's hold on a Centronics (Parallel-source) printer: which

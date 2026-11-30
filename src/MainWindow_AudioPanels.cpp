@@ -1064,7 +1064,7 @@ void MainWindow::updateAutoTurbo()
     // to save `getCyclesPerFrame()` into a MainWindow member before writing
     // 1 M, and restore that member when the drive stopped — so anything that
     // changed the machine's speed DURING the burst was silently reverted:
-    // a profile switch to PAL (20313) or a //c+ (68180) mid-load came back as
+    // a profile switch to PAL (20280) or a //c+ (68180) mid-load came back as
     // whatever was current when the motor spun up, and a speed-menu change
     // while loading never took effect at all. `setTurboOverride` /
     // `clearTurboOverride` keep the base in the controller, so the exit

@@ -960,7 +960,8 @@ int main(int argc, char* argv[])
     {
         bool wantsBreak = false;
         for (const auto& a : plan->deferredActions)
-            wantsBreak = wantsBreak || a.kind == pom2::CliAction::Kind::Break;
+            wantsBreak = wantsBreak || a.kind == pom2::CliAction::Kind::Break ||
+                         a.kind == pom2::CliAction::Kind::Stop;   // stopped: show where
         if (!plan->symbolsPath.empty() || !plan->sourceMapPath.empty() || wantsBreak) {
             std::string error;
             if (mainWindow.prepareDebuggerFromCli(plan->symbolsPath, plan->sourceMapPath,

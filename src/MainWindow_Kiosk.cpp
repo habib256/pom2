@@ -464,7 +464,10 @@ void MainWindow::updateKioskMenu()
 
     // ── Temporal auto-repeat for held directions (400ms delay, 150ms rate) ──
     // The paused loop runs unthrottled, so a per-frame step would be
-    // unaimable; gate held-direction steps on the wall clock instead. Edge
+    // unaimable; gate held-direction steps on the wall clock instead (host
+    // UI, outside the machine: the menu's own cursor — a key it sends INTO
+    // the machine is one press, and the machine repeats held keys itself on
+    // its own clock, Keyboard.h § Auto-repeat). Edge
     // presses from the keyboard already single-step via IsKeyPressed below,
     // so `step` covers the *held* pad/keys case only.
     const bool upHeld   = nav.upHeld   || ImGui::IsKeyDown(ImGuiKey_UpArrow);

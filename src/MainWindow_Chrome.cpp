@@ -44,6 +44,7 @@
 #include "ImageWriter.h"
 #include "MouseCoordinator.h"
 #include "PrinterCoordinator.h"
+#include "PrinterMechanism.h"
 #include "ProDOSHardDiskCard.h"
 #include "SlotConfigurationCoordinator.h"
 #include "StorageCoordinator.h"
@@ -251,19 +252,17 @@ void MainWindow::renderCommandPalette()
         "Ctrl+Alt+G", mouseCoordinator_->capture().plugged(),
         mouseGrabbed_);
 
-    // Speed buckets, labelled with the real clock so "2x" isn't abstract.
+    // Speed buckets. They are HOST PACING — the whole machine, cards, drives,
+    // printer and sound alike, k times faster in the host's time — not a
+    // CPU frequency, which is an accelerator's unit (the host-pacing law).
     {
         const VideoTiming& vt = pom2VideoTiming(controller->getVideoStandard());
         const int cur = controller->getCyclesPerFrame();
         // 1x is one video frame per tick at the standard's clock (CpuClock.h).
-        const double mhz = static_cast<double>(vt.cpuClockHz) / 1e6;
+        add("speed.1x", "Machine", "Speed 1x (real time)", "", true, cur == vt.cyclesPerFrame);
+        add("speed.2x", "Machine", "Speed 2x — whole machine", "", true, cur == vt.cyclesPerFrame * 2);
+        add("speed.4x", "Machine", "Speed 4x — whole machine", "", true, cur == vt.cyclesPerFrame * 4);
         char buf[64];
-        std::snprintf(buf, sizeof buf, "Speed 1x (%.2f MHz)", mhz);
-        add("speed.1x", "Machine", buf, "", true, cur == vt.cyclesPerFrame);
-        std::snprintf(buf, sizeof buf, "Speed 2x (%.2f MHz)", mhz * 2);
-        add("speed.2x", "Machine", buf, "", true, cur == vt.cyclesPerFrame * 2);
-        std::snprintf(buf, sizeof buf, "Speed 4x (%.2f MHz)", mhz * 4);
-        add("speed.4x", "Machine", buf, "", true, cur == vt.cyclesPerFrame * 4);
         add("speed.max", "Machine", "Speed MAX (uncapped)", "", true,
             cur == 1'000'000);
         for (const pom2::SlowSpeed& slow : pom2::kSlowSpeeds) {
@@ -315,13 +314,15 @@ void MainWindow::renderCommandPalette()
 
     // ── Layout + interface ───────────────────────────────────────────────
     add("tools.sfx",   "Tools", "Speaker SFX editor", "", true, showSfxEditor_);
+    add("memviewer.new",  "Tools", "New Memory Viewer");
+    add("memviewer.hex",  "Tools", "Memory Viewer: hex view");
+    add("memviewer.code", "Tools", "Memory Viewer: code view (the Debugger's listing)");
     add("help.about",  "Help", "About POM2");
     add("help.thanks", "Help", "Thank you (credits)");
     add("help.bug",    "Help", "Report a bug");
     add("layout.emulation", "Layout", "Emulation layout");
     add("layout.reset",     "Layout", "Mini-Apple II layout");
     add("layout.debug",     "Layout", "Basic Dev layout (screen, Debugger, Watch)");
-    add("layout.frenchtouch", "Layout", "French Touch Dev layout (four panes)");
     forEachLayoutCommand([&add](const std::string& id, const std::string& label, bool enabled) {
         add(id.c_str(), "Layout", label, "", enabled);
     });
@@ -439,6 +440,7 @@ void MainWindow::runCommand(const std::string& id)
 
     // Layout + interface
     if (id == "tools.sfx")   { showSfxEditor_ = !showSfxEditor_; return; }
+    if (debugCoordinator_->runCommand(id)) return;          // memviewer.*
     if (id == "help.about")  { showAbout = true; return; }
     if (id == "help.thanks") { showThanks_ = true; return; }
     if (id == "help.bug")    { openBugReport(); return; }
@@ -447,7 +449,6 @@ void MainWindow::runCommand(const std::string& id)
     if (id == "layout.reset")       { requestDockLayout(DockLayout::Reset);       return; }
     if (id == "layout.emulation")   { requestDockLayout(DockLayout::Emulation);   return; }
     if (id == "layout.debug")       { requestDockLayout(DockLayout::Debug);       return; }
-    if (id == "layout.frenchtouch") { requestDockLayout(DockLayout::FrenchTouch); return; }
     if (runLayoutCommand(id)) return;   // previous, save as, personal layouts
     if (id.rfind("accent.", 0) == 0) {
         uiAccent_ = pom2::accentFromKey(id.c_str() + 7);
@@ -1124,10 +1125,6 @@ void MainWindow::renderMenuBar()
             layoutItem(ICON_FA_BUG "  Basic Dev", DockLayout::Debug,
                        "The Apple II screen on the left, the Debugger on the right\n"
                        "with the Watch window under it.");
-            layoutItem(ICON_FA_BORDER_ALL "  French Touch Dev", DockLayout::FrenchTouch,
-                       "Four panes, as in French Touch's AppleWin (SHOW4): the Apple II\n"
-                       "screen and the Debugger on top; under them the Page Monitor (the\n"
-                       "page on screen beside the page not displayed) and the Watch window.");
             // Previous layout, the user's own layouts, Save as / Manage.
             layoutMenuRows();
             ImGui::Separator();
@@ -1238,6 +1235,11 @@ void MainWindow::renderMenuBar()
         // map".
         panelMenuItem(pom2::PanelId::MemHeatmap);
         panelMenuItem(pom2::PanelId::MemViewer);
+        if (ImGui::MenuItem(ICON_FA_PLUS "  New Memory Viewer"))
+            (void)debugCoordinator_->openNewViewer();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Another Memory Viewer window (up to eight): its own address,\n"
+                              "bank, view and width; dock it as a tab anywhere.");
         pom2::menuHeading("Graphics");
         panelMenuItem(pom2::PanelId::HgrPaint);
         panelMenuItem(pom2::PanelId::HgrSprite);
@@ -1662,24 +1664,32 @@ void MainWindow::renderStatusBar()
             }
 
             // A print in progress has to be visible without the paper tray
-            // being open: the printer runs at 250 cps, so a page takes
-            // minutes of host time, and with the real handshake enabled
-            // the guest is deliberately frozen for that whole stretch.
-            // Unexplained, that reads as a hung emulator.
-            if (imageWriter && imageWriter->busy()) {
+            // being open: the printer runs at 250 cps of the machine's time,
+            // so a page takes minutes at x1, and with the real handshake
+            // enabled the guest is deliberately frozen for that whole
+            // stretch. Unexplained, that reads as a hung emulator.
+            bool printing = false;
+            size_t printQueue = 0;
+            if (auto* mech = printerCoordinator_->mechanism(); mech && imageWriter) {
+                auto lk = mech->lock();   // the CPU thread drives it (PrinterMechanism.h)
+                printing = imageWriter->busy();
+                printQueue = imageWriter->pendingBytes();
+            }
+            if (printing) {
                 const bool waiting =
                     printerBackPressure &&
                     printerCoordinator_->captureHost(*controller).grapplerBusy;
                 pom2::verticalRule();
                 ImGui::TextColored(u32(pal.warn),
                                    ICON_FA_PRINT " printing %zu B%s",
-                                   imageWriter->pendingBytes(),
+                                   printQueue,
                                    waiting ? " (Apple II waiting)" : "");
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip(
                         "The ImageWriter is still laying this job down at "
-                        "its real speed.\nDevices → ImageWriter II to watch "
-                        "the sheet, or \"Print now\" to skip the wait.");
+                        "its real speed, in the machine's time (faster at x2,\n"
+                        "stopped while paused). Devices → ImageWriter II to "
+                        "watch the sheet, or \"Print now\" to skip the wait.");
             }
 
             // Transient disk load / boot (and other) status messages, shown

@@ -614,8 +614,8 @@ void debuggerTravelsWithTheSession()
         auto state = target->lockState();
         assert(state.cpu().getProgramCounter() == 0x4321);
     }
-    // A machine with no breakpoints writes no section at all: byte-identical
-    // to a session saved before the record existed.
+    // A machine with no breakpoints writes no DEBUGGER section (the run
+    // state, RUNSTATE, is a section of its own: runStateTravelsWithTheSession).
     {
         auto plain = std::make_unique<EmulationController>();
         plain->setMachineId(id);
@@ -624,6 +624,99 @@ void debuggerTravelsWithTheSession()
         assert(readSnapshotFileBytes(bundle, bytes, error) && decodeSessionArchive(bytes, archive, error));
         bool present = true; SessionDebuggerRecord record;
         assert(readSessionDebugger(archive.core, present, record, error) && !present);
+    }
+    std::filesystem::remove(bundle);
+}
+
+// ── Running or stopped (RUNSTATE, SessionDebugger.h) ──────────────────────
+// Grouik, 2026-11-30: a session saved while the debugger had the machine
+// stopped at a PC comes back stopped at that PC; one saved running comes
+// back running. A caller that asks for the state applies it itself (a
+// scripted sequence); the others get the rule from the load.
+void runStateTravelsWithTheSession()
+{
+    std::puts("a session's run state: saved stopped comes back stopped");
+    const auto id = snapshotMachineId(SystemProfile::AppleIIPlus);
+    const std::string bundle = pom2test::tempPath("pom2-runstate.pom2session");
+    std::string error;
+    auto stateOf = [&](const std::string& path) {
+        std::vector<uint8_t> bytes; SessionArchive archive;
+        assert(readSnapshotFileBytes(path, bytes, error) && decodeSessionArchive(bytes, archive, error));
+        SessionRunState st = SessionRunState::NotRecorded;
+        assert(readSessionRunState(archive.core, st, error));
+        return st;
+    };
+    auto source = std::make_unique<EmulationController>();
+    source->setMachineId(id);
+    { auto state = source->lockState(); state.cpu().setProgramCounter(0x6000); }
+    SessionSaveOptions save; save.debugger = true;
+    assert(saveSessionFile(*source, bundle, error, save));
+    assert(stateOf(bundle) == SessionRunState::Stopped && "a stopped controller is recorded stopped");
+    source->setMode(EmulationController::Mode::Running);       // no worker: the mode alone
+    assert(saveSessionFile(*source, bundle, error, save));
+    assert(stateOf(bundle) == SessionRunState::Running);
+    save.stopped = true;                                         // a held sequence says what it gives back
+    assert(saveSessionFile(*source, bundle, error, save));
+    assert(stateOf(bundle) == SessionRunState::Stopped);
+    SessionSaveOptions plain;                                    // recordings, tests: byte-stable
+    assert(saveSessionFile(*source, bundle, error, plain));
+    assert(stateOf(bundle) == SessionRunState::NotRecorded);
+
+    // Saved stopped, loaded on a running machine: stopped, at the saved PC.
+    assert(saveSessionFile(*source, bundle, error, save));
+    {
+        auto target = std::make_unique<EmulationController>();
+        target->setMachineId(id);
+        target->setMode(EmulationController::Mode::Running);
+        assert(loadSessionFile(*target, bundle, error));
+        assert(target->getMode() == EmulationController::Mode::Stopped);
+        auto state = target->lockState();
+        assert(state.cpu().getProgramCounter() == 0x6000);
+    }
+    // Saved running, loaded on a stopped machine: running. Asked for the
+    // state, the load reports it and leaves the mode to the caller.
+    save.stopped = false;
+    assert(saveSessionFile(*source, bundle, error, save));
+    {
+        auto target = std::make_unique<EmulationController>();
+        target->setMachineId(id);
+        assert(loadSessionFile(*target, bundle, error));
+        assert(target->getMode() == EmulationController::Mode::Running);
+        target->setMode(EmulationController::Mode::Stopped);
+        SessionRunState reported = SessionRunState::NotRecorded;
+        SessionLoadOptions load; load.runState = &reported;
+        assert(loadSessionFile(*target, bundle, error, load));
+        assert(reported == SessionRunState::Running);
+        assert(target->getMode() == EmulationController::Mode::Stopped && "the caller decides");
+    }
+    // An older session (no section) leaves the machine as it was; a later
+    // version of the section is not guessed at; a malformed one refuses the
+    // whole session before anything is replaced.
+    {
+        auto target = std::make_unique<EmulationController>();
+        target->setMachineId(id);
+        assert(saveSessionFile(*source, bundle, error, plain));
+        target->setMode(EmulationController::Mode::Running);
+        assert(loadSessionFile(*target, bundle, error));
+        assert(target->getMode() == EmulationController::Mode::Running);
+        auto write = [&](const SessionArchive& a) {
+            std::vector<uint8_t> encoded;
+            assert(encodeSessionArchive(a, encoded, error));
+            std::ofstream(bundle, std::ios::binary | std::ios::trunc)
+                .write(reinterpret_cast<const char*>(encoded.data()), static_cast<std::streamsize>(encoded.size()));
+        };
+        SessionArchive later = capture(*source);
+        appendSessionCoreSection(later.core, kSessionRunStateSection, {2, 1, 9});
+        write(later);
+        assert(stateOf(bundle) == SessionRunState::NotRecorded);
+        SessionArchive forged = capture(*source);
+        appendSessionCoreSection(forged.core, kSessionRunStateSection, {1, 7});
+        write(forged);
+        { auto state = target->lockState(); state.cpu().setProgramCounter(0x4321); }
+        assert(!loadSessionFile(*target, bundle, error) && error.find("run state") != std::string::npos);
+        assert(target->getMode() == EmulationController::Mode::Running && "refused: nothing changed");
+        auto state = target->lockState();
+        assert(state.cpu().getProgramCounter() == 0x4321);
     }
     std::filesystem::remove(bundle);
 }
@@ -833,6 +926,7 @@ int main()
 {
     windowsShapedPaths();
     debuggerTravelsWithTheSession();
+    runStateTravelsWithTheSession();
     quickSlots();
     swapFailsTheTransferInFlight();
     sessionMachineKeepsUserSerialAndClockSettings();

@@ -51,7 +51,7 @@ From `src/ImageWriter.h/.cpp` (719 + 2141 lines today):
 |---|---|
 | Command parser | **Strong.** ESC C/D/F/G/H/I/K/L/R/S/T/U/V/Z/a/g/h/l/s/t/u/'/(/) …, soft switches, user-defined characters, tabs, margins — ported from AppleWin `imagewriter.cpp` with cited line ranges |
 | Colour ribbon | **Strong.** Four-band subtractive model, one byte per page pixel (`yyyxxxxx`: 5 bits ink, 3 bits band) |
-| Pacing | **Better than the reference.** Draft/NLQ cps from Apple's published figures, with a catch-up model. *(Corrected: never `emuCycles`-driven — host time as built, § 9; the machine's time since the 2026-11-30 ruling, DEV § ImageWriter II printer.)* |
+| Pacing | **Better than the reference.** Draft/NLQ cps from Apple's published figures, with a catch-up model. *(Corrected: never `emuCycles`-driven — host time as built, § 9; the machine's time since the 2026-11-30 ruling — `ImageWriter::advance` in beam cycles, `PrinterMechanism.h`; DEV § ImageWriter II printer.)* |
 | Paper | Fixed `PaperSize` enum (Letter/…); auto-feed DIP modelled with a latch |
 | Export | PDF (`ImageWriterPdf`), completed-sheet stack |
 | **Glyphs** | **Substitute.** `hgrpaint::kBBFontCp437`, an 8×8 CP437 bitmap font — the header says so plainly |
@@ -317,7 +317,10 @@ already in real time when they are emitted, and stamping them would add
 nothing. `PrinterSoundSink` says so where someone would otherwise wonder.
 *(Superseded 2026-11-30: the owner ruled that the printer follows the
 machine's time like every peripheral — the head, and so its grains, k times
-faster under the speed menu and stopped on pause; DEV § Printer sound.)*
+faster under the speed menu and stopped on pause; DEV § Printer sound. Built
+the same day: `ImageWriter::advance` in beam cycles, driven from the CPU's
+slices by `PrinterMechanism`, the sound device rendering at the host rate
+over k.)*
 
 *Wrong 2: `FloppySoundDevice` as the model.* The floppy plays MAME's WAV set.
 The plan assumed there was no equivalent free ImageWriter sample set — and,
@@ -365,10 +368,11 @@ sample-rate change drops grains built for the old rate.
 - **Its pacing.** POM2's is `emuCycles`-driven and tied to the emulated clock;
   a browser emulator's is not. Keep POM2's. *(As built, 2026-10-06: the head
   paces itself on host time, `ImageWriter::tick(double dt)` at the model's
-  cps — see § 9 "Wrong 1" and `ImageWriter.h:389`. Ruled 2026-11-30: the
-  head runs on the machine's time — k times faster under the speed menu,
-  stopped on pause, untouched by an accelerator; DEV § Clock & threading,
-  the host-pacing law.)*
+  cps — see § 9 "Wrong 1". Ruled and built 2026-11-30: the head runs on
+  the machine's time — k times faster under the speed menu, stopped on
+  pause, untouched by an accelerator: `ImageWriter::advance(cycles)` driven
+  by `PrinterMechanism` from the CPU's slices; DEV § Clock & threading, the
+  host-pacing law.)*
 - **The agent/tool layer** (`printer-tools.js`) — POM2's equivalent is the AI
   control API, and the commands should be added there, in POM2's own idiom,
   not ported.

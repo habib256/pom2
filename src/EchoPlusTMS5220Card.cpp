@@ -177,22 +177,51 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
     // until 2026-11-30. At x1 (k exactly 1) every sample is what it was.
     const double pacing = pom2::hostPacing(cpuHz_, machineCpuHz_);
     const bool squeeze = pacing > 1.0;
-    double left = double(cycles);
+    // MACHINE time first, on its own: the chip's 8 kHz steps at the cycle
+    // offsets they fall on in this span. Until 2026-11-30 (pacing_invisible)
+    // one loop cut the span at both the speech steps and the HOST samples,
+    // whose spacing is the paced clock's: the phase accumulated in different
+    // pieces at x1 and x2, and the guest-visible chip (TALK STATUS, BUFFER
+    // LOW / EMPTY, /READY, /INT) could step at another instant. Its steps now
+    // depend on the machine's cycles alone; the host pass below only reads
+    // where they fell.
+    steps_.clear();
+    double left = double(cycles), at = 0;
     while (left > 0) {
-        const double delta = std::min({left, (1 - speechPhase_) * speechHz / 8000,
-                                            (1 - samplePhase_) * cpuHz_ / rate_});
+        const double toStep = (1 - speechPhase_) * speechHz / 8000;
+        if (toStep > left) { speechPhase_ += left * 8000 / speechHz; break; }
+        at += toStep; left -= toStep;
+        speechPhase_ = 0;
+        const int16_t before = lastSpeech_;
+        speech_.process(&lastSpeech_, 1);
+        if (lastSpeech_ != before) steps_.push_back({at, before});
+    }
+    if (speechPhase_ >= 1 - 1e-10) {      // landed a hair short of a step
+        speechPhase_ = 0;
+        const int16_t before = lastSpeech_;
+        speech_.process(&lastSpeech_, 1);
+        if (lastSpeech_ != before) steps_.push_back({double(cycles), before});
+    }
+    // HOST samples second — output only, at the paced clock (HostPacing.h):
+    // the speech level in force at each instant is the value before the next
+    // recorded step, or the current one past the last. Nothing here reaches
+    // the chip or the record.
+    std::size_t k = 0;
+    double t = 0;
+    left = double(cycles);
+    auto levelNow = [&] { return k < steps_.size() ? steps_[k].second : lastSpeech_; };
+    while (left > 0) {
+        const double toEvent = k < steps_.size() ? std::max(0.0, steps_[k].first - t) : left;
+        const double delta = std::min({left, toEvent, (1 - samplePhase_) * cpuHz_ / rate_});
         if (squeeze) {
             const double w = delta * rate_ / cpuHz_;
-            speechAcc_ += (lastSpeech_ == -1 ? 0.0 : double(lastSpeech_)) * w;
+            const int16_t level = levelNow();
+            speechAcc_ += (level == -1 ? 0.0 : double(level)) * w;
             speechWeight_ += w;
         }
-        speechPhase_ += delta * 8000 / speechHz;
         samplePhase_ += delta * rate_ / cpuHz_;
-        left -= delta;
-        if (speechPhase_ >= 1 - 1e-10) {
-            speechPhase_ = std::max(0.0, speechPhase_ - 1);
-            speech_.process(&lastSpeech_, 1);
-        }
+        left -= delta; t += delta;
+        while (k < steps_.size() && t >= steps_[k].first - 1e-12) ++k;
         if (samplePhase_ >= 1 - 1e-10) {
             samplePhase_ = std::max(0.0, samplePhase_ - 1);
             const float step = float(busHz_ * pacing / (8 * rate_));
@@ -200,7 +229,8 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
             const pom2::ay::Voicing voicing = pom2::ay::voicing();
             const float psgLeft = pom2::ay::renderChipSample(synth_[0], ay_[0].regs, step, 1 / step, voicing);
             const float psgRight = pom2::ay::renderChipSample(synth_[1], ay_[1].regs, step, 1 / step, voicing);
-            float speech = lastSpeech_ == -1 ? 0 : float(lastSpeech_) / 32768;
+            const int16_t level = levelNow();
+            float speech = level == -1 ? 0 : float(level) / 32768;
             if (squeeze && speechWeight_ > 0) speech = float(speechAcc_ / speechWeight_ / 32768);
             speechAcc_ = speechWeight_ = 0;
             // The PSG side only: the TMS5220's own output is already bipolar.

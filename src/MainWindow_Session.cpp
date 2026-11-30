@@ -53,6 +53,7 @@
 #include "NtscPostProcessor.h"
 #include "NetworkCoordinator.h"
 #include "PrinterCoordinator.h"
+#include "PrinterMechanism.h"
 #include "PrinterSoundDevice.h"
 #include "Pom2Theme.h"
 #include "ProDOSHardDiskCard.h"
@@ -303,6 +304,10 @@ void MainWindow::persistSession(bool flushMedia)
     }
     savePageMonitorSettings();
     settings->setBool  ("rewind_enabled",  controller->rewind().enabled());
+    // The printer's settings under its own lock: the CPU thread drives it
+    // (PrinterMechanism.h).
+    std::unique_lock<std::mutex> printerLock;
+    if (auto* mech = printerCoordinator_->mechanism()) printerLock = mech->lock();
     settings->setInt   ("imagewriter_paper",
                         static_cast<int>(imageWriter->paperSize()));
     settings->setInt   ("imagewriter_dpi",    imageWriter->dpi());
@@ -315,6 +320,7 @@ void MainWindow::persistSession(bool flushMedia)
                         static_cast<int>(imageWriter->autoFeedMode()));
     settings->setInt   ("imagewriter_speed",
                         static_cast<int>(imageWriter->speed()));
+    if (printerLock.owns_lock()) printerLock.unlock();   // before the machine's lock below
     // No-ops when no Grappler+ is plugged, so the keys keep their previous
     // values rather than being overwritten with a default.
     printerCoordinator_->persistGrappler(*settings, *controller);

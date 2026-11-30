@@ -393,7 +393,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         const double cyclesPerSample = replayHz / static_cast<double>(sr);
         // ── Cursor pacing: a JITTER BUFFER, not a chase ───────────────
         // The producer and the consumer move the same number of cycles
-        // per second by construction (17045 cycles x 60 Hz = 44100
+        // per second by construction (17030 cycles x 60.05 Hz = 44100
         // samples x 23.19 cycles), but NOT at the same granularity: the
         // CPU worker publishes one video frame's worth of writes in a
         // single burst every ~16.7 ms, while one audio callback only ever
@@ -1297,7 +1297,7 @@ void MockingboardCard::syncToCpuCycleAt(uint64_t now)
         // rewind, or `MachineSnapshot`'s `mem.setCycleCounter`. The
         // threshold only has to clear one instruction (7 cycles at most);
         // 1024 leaves three orders of magnitude of margin below the
-        // shallowest meaningful rewind (one video frame, 17045 cycles).
+        // shallowest meaningful rewind (one video frame, 17030 cycles).
         //
         // The card's own `loadSnapshotState` covers the restore path when
         // the card is in the blob; this covers the rest (a bare

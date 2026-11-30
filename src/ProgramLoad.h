@@ -79,6 +79,11 @@ bool storeProgramImage(EmulationController& emu, const ProgramImage& image,
 /// here" cannot mean "stay halted". Sets the controller Running.
 void startProgramAt(EmulationController& emu, std::uint16_t address);
 
+/// The same PC (and halt cleared) WITHOUT running: the machine stays as it
+/// is, stopped at `address` before its first instruction — `--run ADDR
+/// --stop`, `POST /program/load` with `"stopped": true`.
+void pointProgramAt(EmulationController& emu, std::uint16_t address);
+
 /// Keeps the CPU worker parked across a scripted sequence — a session or
 /// snapshot load, then a program store, then a start — so the machine
 /// executes nothing in between. `engage()` parks it (once; a machine
@@ -100,7 +105,13 @@ public:
     void resume();
     /// The sequence decided the mode itself (a start, a step): forget it.
     void handOver() { engaged_ = false; }
+    /// The sequence decided how it ENDS, still held until then: running or
+    /// stopped at resume() / destruction, whatever the machine was doing
+    /// when it was engaged. A session's recorded run state, `--stop`.
+    void settle(bool running) { engage(); wasRunning_ = running; }
     bool engaged() const { return engaged_; }
+    /// The mode resume() will give back (meaningful while engaged).
+    bool resumesRunning() const { return wasRunning_; }
 
 private:
     EmulationController& emu_;

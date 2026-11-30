@@ -48,7 +48,7 @@
 #include <thread>
 #include <vector>
 
-namespace pom2 { class StateAccess; class SessionLoadQueue; struct MemoryHeatSink; }
+namespace pom2 { class StateAccess; class SessionLoadQueue; struct MemoryHeatSink; class MachineTimeDevice; }
 
 class EmulationController
 {
@@ -431,6 +431,18 @@ public:
     /// Library paths used to claim success on that fallback.
     bool bootFromSlot(int slot);
     void requestStep(int n = 1);   // queue n single-instruction steps
+    /// Run until the CPU cycle counter reaches `target` — the first
+    /// instruction boundary at or after it — through the chunk funnel a
+    /// worker tick uses (the same accelerator grid, the same machine-time
+    /// devices), ignoring the host's pacing. The machine must be Running;
+    /// returns at a debugger stop. For tests and tools that compare two runs
+    /// of one program at the same emulated instant (`pacing_invisible`).
+    void runToCycle(uint64_t target);
+    /// A host-side peripheral that lives in the machine's time
+    /// (MachineTimeDevice.h: the printer's mechanism); null removes it. It
+    /// is advanced from every CPU slice and from the printer cards' strobes
+    /// (SlotBus::syncPrinter). Takes stateMutex: the caller must not hold it.
+    void setMachineTimeDevice(pom2::MachineTimeDevice* device);
 
     void setMode(Mode m);
     Mode getMode() const { return mode.load(); }
@@ -499,9 +511,11 @@ public:
     /// True once the worker has parked at the Stopped idle wait (test hook).
     bool   rewindIsParked() const { return workerParked_.load(); }
 
-    // 6502 cycles per ImGui frame (CPU-pacing budget). Default = ~17 045
-    // cycles/frame = 1.0227 MHz emulated. Setting it higher than the real
-    // clock turbo-runs the CPU; UI uses this for the "MAX" button.
+    // Base cycles per worker tick: the HOST's pacing of the whole machine
+    // (the speed menu, --speed, slow motion, MAX's 1 000 000). One video
+    // frame is x1: 17 030 NTSC / 20 280 PAL. Above it the whole universe —
+    // CPU, cards, drives, printer, sound — runs faster in the host's time,
+    // below it slower; the guest cannot tell (HostPacing.h).
     /// Set the machine's BASE budget (profile default, speed menu, CLI
     /// --speed, AI /speed). While a turbo override is engaged this records
     /// the new base without disturbing the override; the override's exit
@@ -885,6 +899,19 @@ private:
     std::chrono::steady_clock::time_point lastTickWall_{};
     std::atomic<VideoStandard> videoStandard_{VideoStandard::NTSC};
     std::atomic<int>  stepsPending{0};   // queued single-step count (Step mode)
+    /// The machine-time device (setMachineTimeDevice). stateMtx.
+    pom2::MachineTimeDevice* timeDevice_ = nullptr;
+    /// A chunk is at most this many CPU cycles and ends on that grid of the
+    /// absolute counter (the IWM's drive-disable pulse, runCpuSlice). The
+    /// accelerator's multiplier is read at every slice start, and every
+    /// change of speed ends a slice where it happens (Memory::
+    /// requestSliceEnd, cyclesToAcceleratorChange): until 2026-11-30 a slow
+    /// window that opened mid-chunk took effect where the host's pacing had
+    /// cut the tick, so the beam and bus clocks mapped the same CPU cycles
+    /// differently at x1 and x2 (`pacing_invisible`). stateMtx.
+    static constexpr int kClockSampleCycles = 4096;
+    double   chunkMultiplierLocked();
+    int      chunkCyclesLocked(double remainCpu) const;
     std::atomic<bool> exitRequested{false};
     // True while the worker is idling in the Stopped CV wait. The rewind
     // transport and stop() wait on this so a UI-thread restore / profile

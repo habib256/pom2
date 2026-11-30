@@ -143,17 +143,60 @@ the running picture. The old pixels have a little depth now.
 ### Arrange the workspace
 
 Drag panel tabs to dock them together or move them into another part of the
-window. **View → Layout** offers four arrangements. **Emulation** gives the
+window. **View → Layout** offers three arrangements. **Emulation** gives the
 screen the most room, with the storage panels on the right. **Mini-Apple II**
 places the screen above the keyboard on the left and Drives, Disk Library and
 Slot Configuration on the right. **Basic Dev** puts the Apple II screen on
-the left and the Debugger on the right, with the Watch window under it.
-**French Touch Dev** puts the Apple II screen (the Beam Inspector a tab behind
-it) over two video pages side by side (the Page Monitor),
-and beside them the Debugger (the Memory Heatmap a tab behind it) over the
-Watch window. Mini-Apple II also resizes the window to the size it is drawn
-for and is the only layout with the Monitor II frame; the others adapt to the
-window as it is.
+the left and the Debugger on the right, with the Watch window under it; the
+tools you open from there (Beam Inspector, Page Monitor, Memory Viewers)
+come up as tabs behind the screen. Mini-Apple II also resizes the window to
+the size it is drawn for and is the only layout with the Monitor II frame;
+the others adapt to the window as it is. Beyond that, arrange the panels your
+own way and keep the arrangement with **View → Layout → Save current layout
+as…**; **Previous layout** undoes the last layout you chose.
+
+**Tools → Memory viewer** shows memory as hex: every row starts with its
+address and the bank it is in, as the Debugger names it (`main:$0800`,
+`aux0:$0400`, `lc1:$D000`, `rom0:$F800`, `slot6:$C600`), then the bytes, then
+the characters they are on the Apple II's text screen (inverse ones boxed,
+flashing ones in a dim box). Choose what it reads: the **CPU view** (what the
+6502 fetches at each address right now) or one bank (main RAM, an aux or
+RamWorks bank, a language-card bank, the ROM, a card's ROM). The wheel moves
+three lines a notch; the arrows, Page Up/Down, Home and End move too. Click a
+byte to select it, drag for a range (its start, end and length show at the
+bottom), double-click a byte to jump to the 16-bit address stored there
+(Alt+← and Alt+→, or the mouse's back and forward buttons, restore the
+address and bank). Fixed-width rows scroll horizontally if the window is
+too narrow. The status line shows the selected byte's bank and value. Type
+two hex digits (or press Enter) to change the selected byte: the CPU view
+only, and never in `$C000-$CFFF` — the I/O page shows `--` because reading a
+soft switch would flip it. Changed bytes are highlighted: while running, for
+a moment; stopped, everything that changed since the previous stop. Right-
+click a byte for its breakpoints (BP / BPMR / BPMW), Watch, *Show in the
+Debugger*, or *Show in a new Memory Viewer*. **Copy as hex** copies a byte
+or a range and uses `--` for unreadable bytes. **Code** turns the window into
+the Debugger's own listing, with its gutter and menus, which stays where you
+put it. Double-click an instruction to follow its operand, or press Right
+or Enter. Left returns to the instruction, and Tab goes to the PC.
+**Shift+double-click** opens the operand in a second Code window so you can
+keep the caller in sight. Use the horizontal scrollbar to read long labels
+in a narrow tab. **Tools → New Memory Viewer** opens another one (up to eight), each with
+its own place, bank and view. Its title shows Hex, Code or the physical
+bank so you can identify it among docked tabs. The windows return to their
+saved positions at the next launch.
+
+**Ctrl+G** focuses Go to. **Ctrl+F** opens Find, with **Find next** and
+**Find previous** for hex bytes or Apple II text. On macOS, use **Cmd**.
+Find searches the bank shown in Hex view and the CPU view in Code view.
+
+In **Hex**, open **Compare** and choose **Capture bank** or **Capture
+selection**. Run or step the program. The button shows how many bytes now
+differ from the reference. Blue highlights mark those bytes, and hovering
+shows their old and current values. The arrows jump to the previous or
+next difference. Each viewer keeps its own reference while you switch
+tabs. If you change banks, the comparison resumes when you return to the
+captured bank. To compare against a new snapshot, capture again. **Clear
+reference** returns to the ordinary change highlights.
 
 **Tools → Page Monitor** shows the video pages as the machine holds them,
 live and read-only: it never writes a byte or a soft switch. It opens with
@@ -932,6 +975,25 @@ to take the session's anyway, `--session-keep-debugger` (`"debugger":"keep"`)
 never to touch them. Files named with `--symbols` / `--source-map` always
 win over the session's.
 
+**Stopped or running, as you saved it.** A session you save also records
+whether the machine was running or stopped (the debugger's Stop, a
+breakpoint, a step). Loaded, a session saved **stopped comes back stopped at
+the PC where you saved it**, not one instruction run; one saved running comes
+back running. (A session saved by an older POM2 leaves the machine as it
+was.) To end any load stopped, whatever the session says, add `--stop`:
+
+```bash
+POM2 --session-load part4.pom2session --session-reopen-disks --load PART5#066000 --stop
+```
+
+stops at the session's PC with the Debugger open; with `--run 6000 --stop`
+the PC is set to `$6000` and the machine waits there, before its first
+instruction, without leaving a breakpoint behind (`--break 6000 --run 6000`
+stops at the same place through a breakpoint that stays). `--stop` may be
+written anywhere on the line. Over HTTP, `"stopped":true` (or `false`) on
+`/session/load` and `/program/load` decides the same, and the reply says
+`"stopped"`.
+
 With POM2 already open and `--ai-control` on, one request does the same
 without restarting the window:
 
@@ -1032,8 +1094,13 @@ endpoint rejects out-of-range values instead.
 Sound follows the speed menu like a tape played fast: at 2× every sound —
 the speaker, the Mockingboard, speech cards, DACs, even the drive's motor —
 plays twice as fast and an octave higher; at 50 % half as fast and an octave
-lower. The printer prints twice as fast at 2× and stops while the machine is
-paused. MAX, and the automatic burst of speed while a disk loads, cannot
+lower. The printer prints twice as fast at 2× (its noise too) and stops while
+the machine is paused; a program waiting on the printer sees it take each
+byte at the same moment of its own time at any speed. The cassette deck's
+audio files play twice as fast as well. A held key repeats at the keyboard's
+own rate, whatever the speed: after about two-thirds of a second on a //e
+(about a second on a //c), then 15 times a second; a ][ or ][+ keyboard does
+not repeat (it had a REPT key, which POM2 does not have). MAX, and the automatic burst of speed while a disk loads, cannot
 know how fast they run: under MAX sound keeps its normal pitch, during the
 burst the pitch of the speed you chose, and both skip what cannot be played
 in time. An accelerator changes neither pitch

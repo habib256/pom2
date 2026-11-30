@@ -2,6 +2,7 @@
 #pragma once
 #include "SessionDebugger.h"
 #include "SessionMedia.h"
+#include <optional>
 #include <string>
 #include <vector>
 class EmulationController;
@@ -23,8 +24,13 @@ struct SessionSaveOptions {
     /// The privacy choice — one option for both.
     bool recordPaths = false;
     /// The DEBUGGER section (SessionDebugger.h): the saves a person makes.
-    /// Off for input recordings (byte-stable) and tests.
+    /// Off for input recordings (byte-stable) and tests. With it goes the
+    /// RUNSTATE section: running or stopped.
     bool debugger = false;
+    /// The run state to record; empty = the controller's mode now (Step
+    /// counts as stopped). A scripted sequence that holds the machine still
+    /// (MachineHold) passes the mode it will give back instead.
+    std::optional<bool> stopped;
 };
 bool saveSessionFile(EmulationController& controller, const std::string& path, std::string& error,
                      const SessionSaveOptions& options);
@@ -39,6 +45,14 @@ struct SessionLoadOptions {
     /// A load a person asked for by name: quick-save slots go next to it
     /// (QuickSlots.h).
     bool anchorQuickSlots = false;
+    /// Running or stopped as saved (the RUNSTATE section). A session saved
+    /// STOPPED parks the machine before it is replaced, whoever loads it:
+    /// not one instruction of the restored machine runs. Then — null: the
+    /// load applies the rule itself (saved running comes back running);
+    /// non-null: it receives the state and the CALLER decides, because a
+    /// scripted sequence (a --load after, a "stopped" override) must not see
+    /// the machine start in the middle of it (ProgramLoad.h, MachineHold).
+    SessionRunState* runState = nullptr;
 };
 bool loadSessionFile(EmulationController& controller, const std::string& path, std::string& error,
                      const SessionLoadOptions& options);

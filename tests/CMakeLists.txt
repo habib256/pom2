@@ -9619,14 +9619,20 @@ add_test(NAME w5100_udp_recv COMMAND test_w5100_udp_recv)
 set_tests_properties(w5100_udp_recv PROPERTIES TIMEOUT 20)
 
 # ─── Memory viewer write-path locking contract ───────────────────────────
-# Pins the recursive-lock freeze: MemoryViewer_ImGui::render() runs under the
-# host's stateMutex, so a byte edit is only STAGED there and applied later by
-# flushPendingWrites() — the write sink re-takes that same non-recursive
-# std::mutex. Drives a real headless Dear ImGui frame (no backend, no GL)
-# through a double-click edit. NOTE: the first test here that links ImGui.
+# Pins the recursive-lock freeze: a byte typed into a Memory Viewer is only
+# STAGED while it draws, and applied later by flushPendingWrites() — the
+# write sink takes the non-recursive state mutex itself. Since 2026-11-30 the
+# viewers draw from a copy taken under the lock (captureMemoryViewerFrame);
+# the test drives a real headless Dear ImGui frame (no backend, no GL)
+# through a click, two typed digits, and the wheel (three rows a notch).
+# NOTE: the first test here that links ImGui.
 add_executable(test_memory_viewer_write_lock
     memory_viewer_write_lock_test.cpp
     ${CMAKE_SOURCE_DIR}/src/MemoryViewer_ImGui.cpp
+    ${CMAKE_SOURCE_DIR}/src/MemoryViewerPolicy.cpp
+    ${CMAKE_SOURCE_DIR}/src/DisasmListing.cpp
+    ${CMAKE_SOURCE_DIR}/src/DisasmNavigation.cpp
+    ${CMAKE_SOURCE_DIR}/src/TextScreenCapture.cpp
     ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
     ${CMAKE_SOURCE_DIR}/src/Disassembler6502.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -9653,6 +9659,21 @@ endif()
 
 add_test(NAME memory_viewer_write_lock COMMAND test_memory_viewer_write_lock)
 set_tests_properties(memory_viewer_write_lock PROPERTIES TIMEOUT 10)
+
+# ─── Memory Viewer policy (MemoryViewerPolicy.h) ─────────────────────────
+# Grouik's requests of 2026-11-30, the parts with no ImGui in them: rows
+# stepped by lines across the $FFFF wrap, "fit the width", the drag
+# selection, the pointer history, follow PC / SP / ($zp), which bank shows
+# which byte and which may be typed over, the text column's attributes, the
+# Watch window's "changed" rule over 64 KiB, the pool of eight viewers and
+# their settings text.
+add_executable(test_memory_viewer_policy
+    memory_viewer_policy_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/MemoryViewerPolicy.cpp
+)
+target_include_directories(test_memory_viewer_policy PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME memory_viewer_policy COMMAND test_memory_viewer_policy)
+set_tests_properties(memory_viewer_policy PROPERTIES TIMEOUT 5)
 
 
 # ─── Audio-source teardown inventory ─────────────────────────────────────
@@ -12954,6 +12975,21 @@ add_executable(test_session_catalog session_catalog_test.cpp)
 target_link_libraries(test_session_catalog PRIVATE pom2_core_test)
 add_test(NAME session_catalog COMMAND test_session_catalog)
 set_tests_properties(session_catalog PROPERTIES TIMEOUT 240 LABELS slow)
+
+# The host-pacing law as an invariant (owner's ruling 2026-11-30, "seen from
+# inside the machine, nothing distinguishes a x2 universe from a normal one"):
+# every catalog card on a //e and a ][+ (and a //c PAL's built-ins), built by
+# session_catalog's builder (SessionCatalogSupport.h), runs the same program
+# to the same emulated cycle at x1, x0.5, x2, x4, 10 % and MAX — byte-identical
+# session captures and identical guest output (printer spools, the SSC's
+# bytes, MIDI with its cycle stamps). Then an accelerator inside a x2
+# universe (the clocks multiply), the ImageWriter's BUSY / ACK handshake on
+# the machine's time (and nothing moving while paused), the keyboard's
+# auto-repeat per machine, and a recording made at x1 replayed at x2.
+add_executable(test_pacing_invisible pacing_invisible_test.cpp)
+target_link_libraries(test_pacing_invisible PRIVATE pom2_core_test)
+add_test(NAME pacing_invisible COMMAND test_pacing_invisible)
+set_tests_properties(pacing_invisible PROPERTIES TIMEOUT 300 LABELS slow)
 
 # The compressed session container (file version 8, ZlibStream.h): smaller,
 # deterministic, the records unchanged; version-7 files (written by the kept

@@ -25,6 +25,7 @@
 #include "FujiNetCard.h"
 #include "GrapplerCard.h"
 #include "PrinterCard.h"
+#include "PrinterMechanism.h"
 #include "Settings.h"
 #include "SlotBus.h"
 #include "SuperSerialCard.h"
@@ -242,28 +243,56 @@ void PrinterCoordinator::notePrinted(const FeedBatch& batch)
 }
 
 void PrinterCoordinator::prepareDrain(SourceIdentity identity,
-                                      std::size_t total)
+                                      std::size_t total, std::size_t fresh)
 {
     if (source_ != identity) {
         source_ = identity;
-        consumed_ = total; // cable handover adopts, never reprints backlog
+        // Cable handover adopts, never reprints backlog — except the bytes
+        // the access being served just spooled (drainLocked's justSpooled).
+        consumed_ = total - std::min(total, fresh);
     } else if (total < consumed_) {
         consumed_ = 0;     // panel cleared the current spool
     }
 }
 
+PrinterCoordinator::PrinterCoordinator() = default;
+
+PrinterCoordinator::~PrinterCoordinator()
+{
+    detachPrinter();
+}
+
+void PrinterCoordinator::attachPrinter(ImageWriter& printer, EmulationController& controller)
+{
+    detachPrinter();
+    mechanism_ = std::make_unique<PrinterMechanism>(printer, *this);
+    mechanismHost_ = &controller;
+    controller.setMachineTimeDevice(mechanism_.get());
+}
+
+void PrinterCoordinator::detachPrinter()
+{
+    if (mechanismHost_) mechanismHost_->setMachineTimeDevice(nullptr);
+    mechanismHost_ = nullptr;
+}
+
 PrinterCoordinator::FeedBatch
 PrinterCoordinator::drainImageWriter(EmulationController& controller)
 {
-    FeedBatch batch;
     auto state = controller.lockState();
-    auto& bus = state.memory().slotBus();
+    return drainLocked(state.memory().slotBus());
+}
+
+PrinterCoordinator::FeedBatch PrinterCoordinator::drainLocked(SlotBus& bus, int justSpooled)
+{
+    FeedBatch batch;
+    const std::size_t fresh = justSpooled > 0 ? static_cast<std::size_t>(justSpooled) : 0;
 
     if (auto* card = findFirst<PrinterCard>(bus)) {
         batch.source = SourceKind::PrinterCard;
         batch.sourceSlot = card->getSlot();
         prepareDrain({batch.source, reinterpret_cast<std::uintptr_t>(card)},
-                     card->bytesWritten());
+                     card->bytesWritten(), fresh);
         consumed_ = card->drainSpoolFrom(consumed_, batch.bytes);
         notePrinted(batch);
         return batch;
@@ -272,7 +301,7 @@ PrinterCoordinator::drainImageWriter(EmulationController& controller)
         batch.source = SourceKind::Grappler;
         batch.sourceSlot = card->getSlot();
         prepareDrain({batch.source, reinterpret_cast<std::uintptr_t>(card)},
-                     card->bytesWritten());
+                     card->bytesWritten(), fresh);
         consumed_ = card->drainSpoolFrom(consumed_, batch.bytes);
         notePrinted(batch);
         return batch;
@@ -284,7 +313,7 @@ PrinterCoordinator::drainImageWriter(EmulationController& controller)
         batch.source = SourceKind::Parallel;
         batch.sourceSlot = slot;
         prepareDrain({batch.source, reinterpret_cast<std::uintptr_t>(printer)},
-                     printer->bytesWritten());
+                     printer->bytesWritten(), fresh);
         consumed_ = printer->drainSpoolFrom(consumed_, batch.bytes);
         notePrinted(batch);
         return batch;
@@ -295,7 +324,7 @@ PrinterCoordinator::drainImageWriter(EmulationController& controller)
         batch.source = SourceKind::FujiNet;
         batch.sourceSlot = slot;
         prepareDrain({batch.source, reinterpret_cast<std::uintptr_t>(card)},
-                     card->bytesWritten());
+                     card->bytesWritten(), fresh);
         consumed_ = card->drainSpoolFrom(consumed_, batch.bytes);
         notePrinted(batch);
         return batch;
@@ -306,7 +335,7 @@ PrinterCoordinator::drainImageWriter(EmulationController& controller)
         batch.source = SourceKind::Serial6850;
         batch.sourceSlot = slot;
         prepareDrain({batch.source, reinterpret_cast<std::uintptr_t>(card)},
-                     card->bytesWritten());
+                     card->bytesWritten(), fresh);
         consumed_ = card->drainSpoolFrom(consumed_, batch.bytes);
         notePrinted(batch);
         return batch;
@@ -317,7 +346,7 @@ PrinterCoordinator::drainImageWriter(EmulationController& controller)
         batch.source = SourceKind::SuperSerial;
         batch.sourceSlot = slot;
         prepareDrain({batch.source, reinterpret_cast<std::uintptr_t>(card)},
-                     card->printerSpoolBytes());
+                     card->printerSpoolBytes(), fresh);
         consumed_ = card->drainPrinterSpoolFrom(consumed_, batch.bytes);
         notePrinted(batch);
         return batch;
@@ -343,9 +372,13 @@ bool PrinterCoordinator::setGrapplerPrinterType(
 PrinterCoordinator::BusyUpdate PrinterCoordinator::setGrapplerBusy(
     EmulationController& controller, bool busy)
 {
-    BusyUpdate result;
     auto state = controller.lockState();
-    auto& bus = state.memory().slotBus();
+    return setBusyLocked(state.memory().slotBus(), busy);
+}
+
+PrinterCoordinator::BusyUpdate PrinterCoordinator::setBusyLocked(SlotBus& bus, bool busy)
+{
+    BusyUpdate result;
 
     // The Apple Parallel Interface and the 1981 Grappler model BUSY on their
     // CentronicsPrinter, and only the Grappler+ used to hear this: those two

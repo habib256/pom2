@@ -89,7 +89,7 @@
 #include <string_view>
 #include <vector>
 
-namespace pom2 { class SuperSerialTransport; }
+namespace pom2 { class SuperSerialTransport; class SerialMachinePeer; }
 
 class SuperSerialCard : public SlotPeripheral
 {
@@ -480,6 +480,12 @@ public:
     // assertIrq() (which mutates non-atomic SlotPeripheral state) is only
     // ever called from the CPU thread. See raiseIrqSource()/pushIrqLine().
     void    advanceCycles(int cycles) override;
+    /// Hang (or, with nullptr, unhang) a peer that is part of the machine
+    /// (SerialMachinePeer, SuperSerialTransport.h): from then on the bytes
+    /// the guest transmits go to it at the line's rate in the machine's time,
+    /// and its answers come back at that rate. After the call returns with
+    /// nullptr the CPU thread no longer reaches the old peer.
+    void    attachMachinePeer(pom2::SerialMachinePeer* peer);
     /// The character time of the idle TDRE interrupt is counted in CPU
     /// cycles at the MACHINE clock (setMachineCpuClock, which follows this
     /// one in the controller's fan-out): the speed menu's pacing scales the
@@ -487,7 +493,9 @@ public:
     /// the guest's own time. Until 2026-11-30 it counted the PACED clock and
     /// at x2 a 9600-baud line ticked at 4800 in the guest's time. The bytes
     /// that leave over the socket keep their wall-clock pace
-    /// (drainTransportTx): the far end is the real world.
+    /// (drainTransportTx): the far end is the real world. A peer that is
+    /// part of the machine (VSDrive, attachMachinePeer) runs on these
+    /// MACHINE cycles both ways, since 2026-11-30.
     void    setCpuClock(double hz) override;
     void    setMachineCpuClock(double hz) override { setCpuClock(hz); }
 
@@ -659,6 +667,18 @@ private:
     /// `docs/audits/parite-mos6551-2026-11-01.md`, constat 2.
     double   cpuClockHz_     = 1022727.0;
     double   txIdleAcc_      = 0.0;     ///< cycles since the last idle TDRE
+    // The machine peer (attachMachinePeer), under bufferMtx; the flag is the
+    // CPU thread's lock-free test. The accumulators count MACHINE cycles of
+    // the character in flight each way; `peerRx_` is what the peer answered
+    // and has not yet sent down the line.
+    pom2::SerialMachinePeer* machinePeer_ = nullptr;
+    std::atomic<bool>        machinePeerArmed_{false};
+    double                   peerTxAcc_ = 0.0;
+    double                   peerRxAcc_ = 0.0;
+    std::deque<uint8_t>      peerRx_;
+    void serviceMachinePeer(int cycles);
+    /// deliverRxBytes' body, bufferMtx held (rxCount not counted).
+    void deliverRxBytesLocked(const uint8_t* data, size_t n);
     double   bytesPerSecond_ = 0.0;     // 0 until the control register is written
 
     // Persistent status flags (RDRF/TDRE/DCD/DSR computed dynamically at

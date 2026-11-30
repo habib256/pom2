@@ -1289,6 +1289,26 @@ void testSessionEndpoints(EmulationController& ctrl)
         ctrl.syncDebugHook();
         st.cpu().setProgramCounter(oldPc);
     }
+    // The run state (RUNSTATE): saved stopped comes back stopped, and the
+    // request's "stopped" decides when it is given; the reply says which.
+    {
+        const auto mode = ctrl.getMode();
+        ctrl.setMode(EmulationController::Mode::Stopped);
+        assert(post("/session/save", "{\"path\":\"" + name + "\"}").status == 200);
+        r = post("/session/load", "{\"path\":\"" + name + "\"}");
+        assert(r.status == 200 && contains(r.body, "\"stopped\":true"));
+        assert(ctrl.getMode() == EmulationController::Mode::Stopped && "saved stopped, back stopped");
+        r = post("/session/load", "{\"path\":\"" + name + "\",\"stopped\":false}");
+        assert(r.status == 200 && contains(r.body, "\"stopped\":false"));
+        assert(ctrl.getMode() == EmulationController::Mode::Running && "\"stopped\":false runs it");
+        r = post("/session/load", "{\"path\":\"" + name + "\",\"stopped\":true}");
+        assert(r.status == 200 && contains(r.body, "\"stopped\":true"));
+        assert(ctrl.getMode() == EmulationController::Mode::Stopped);
+        assert(post("/session/load", "{\"path\":\"" + name + "\",\"stopped\":\"yes\"}").status == 400);
+        if (mode == EmulationController::Mode::Running) ctrl.setMode(mode);
+        auto st = ctrl.lockState();
+        st.cpu().setProgramCounter(oldPc);
+    }
     r = post("/session/save", "{\"path\":\"wrong.pom2snap\"}");
     assert(r.status == 400);
     r = oneShot(kTestPort, "GET /session/save HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
@@ -1349,6 +1369,14 @@ void testProgramLoadEndpoint(EmulationController& ctrl)
     }
     assert(ctrl.getMode() == EmulationController::Mode::Running && "run starts the machine");
     ctrl.setMode(EmulationController::Mode::Stopped);
+
+    // "stopped": true with "run": the PC set, the machine left stopped
+    // there before the first instruction — the CLI's --run ADDR --stop.
+    r = post("/program/load", "{\"path\":\"" + raw + "\",\"addr\":768,\"run\":768,\"stopped\":true}");
+    assert(r.status == 200 && contains(r.body, "\"stopped\":true"));
+    assert(ctrl.getMode() == EmulationController::Mode::Stopped);
+    { auto st = ctrl.lockState(); assert(st.cpu().getProgramCounter() == 0x0300); }
+    assert(post("/program/load", "{\"path\":\"" + raw + "\",\"addr\":768,\"stopped\":1}").status == 400);
 
     // An explicit address and no run: stored, and the machine stays as it was.
     r = post("/program/load", "{\"path\":\"" + raw + "\",\"addr\":768}");

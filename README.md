@@ -159,7 +159,7 @@ ROMs that run the disks POM2 ships.
 | **CP/M** | Five Z80 cards: Microsoft SoftCard, SoftCard II and Premium SoftCard //e, PCPI Applicard, ALS CP/M Card (CP/M Plus) |
 | **Input and printing** | Mouse, paddles, gamepads, 4play, SNES MAX; serial and parallel cards feeding an ImageWriter II with PNG/PDF export |
 | **Connections** | Uthernet I/II, FujiNet relay, TNFS and VSDrive (desktop only; the browser has no host sockets) |
-| **Development** | Memory viewer, memory heatmap (every bank, AppleWin FT's), debugger with banks, symbols, conditional breakpoints and source correspondence, 6502/65C02 assembler, CPU profiling, OS-call trace, Disk II flux view, HGR/DHGR paint and sprite editors; the AY Keyboard, a piano and PT3 / VGM / YM player on the Mockingboard's sound chip |
+| **Development** | Memory viewers (up to eight: hex with banks and Apple text, or a code view that stays put), memory heatmap (every bank, AppleWin FT's), debugger with banks, symbols, conditional breakpoints and source correspondence, 6502/65C02 assembler, CPU profiling, OS-call trace, Disk II flux view, HGR/DHGR paint and sprite editors; the AY Keyboard, a piano and PT3 / VGM / YM player on the Mockingboard's sound chip |
 | **State** | Rewind, snapshots and resumable sessions that rebuild the machine, its cards and its media |
 | **Automation** | `pom2_headless`, a loopback [HTTP control API](DEV.md#ai-control-server-aicontrolserver), a [C++ SDK](docs/SDK.md); `pom2_cpm`, `pom2_dos33` and `pom2_prodos` to move files on and off disk images; `pom2_disk` to make a formatted empty disk, a disk that boots your own binary with no operating system, or a healthy copy of a damaged WOZ |
 
@@ -196,13 +196,21 @@ POM2 is also a workbench for people who still write Apple II software.
   counts, your symbols and your source lines (cc65 and ACME).
 - **Beam Inspector** — the picture as the tube shows it right now, the mode
   and page of every line, the byte under the mouse.
+- **Memory Viewers** (Tools → Memory viewer, then **New Memory Viewer** for
+  more — up to eight, each docked or tabbed where you like and back where it
+  was at the next launch): hex in a fixed font with the bank of every row
+  (`main:`, `aux0:`, `lc1:`, `rom0:`…), the Apple II text the bytes are, the
+  CPU's view or one physical bank; the wheel moves by lines, a drag selects a
+  range, a double-click follows a pointer (with back / forward), a byte is
+  typed over in place. Or a **code view**: the Debugger's own listing, which
+  stays where you put it while the Debugger follows the PC.
 - **Page Monitor** (Tools) — the video pages live and read-only, two side
   by side: the page on screen and the page not displayed (where a
   double-buffered program draws its next frame), or any HGR, GR, DHGR, DLGR
   or TEXT page, with the byte under the mouse.
-- **View → Layout** has two developer arrangements, **Basic Dev** and
-  **French Touch Dev**. Choosing a layout keeps yours: **Previous layout**
-  brings it back, and **Save current layout as…** adds your own
+- **View → Layout** has a developer arrangement, **Basic Dev**; everyone
+  docks the rest his own way. Choosing a layout keeps yours: **Previous
+  layout** brings it back, and **Save current layout as…** adds your own
   arrangements to the list, kept from one launch to the next.
 - **Cross-development from your IDE** — one command line restores a saved
   session (say, the moment part 4 of a demo has loaded), drops the part you
@@ -212,6 +220,9 @@ POM2 is also a workbench for people who still write Apple II software.
   — `--session-reopen-disks` puts the rebuilt disk images back in their
   drives (a session records their paths; it can be saved without them), and
   the session brings your breakpoints and watches back with it.
+  A session saved stopped (at a breakpoint, after a step) comes back
+  stopped at that PC; add `--stop` to end any such line stopped, with the
+  Debugger open, instead of running.
   An open POM2 takes the same thing over HTTP (`POST /program/load`).
   See [the command line](docs/USER-GUIDE.md#command-line).
 - **Quick save / quick load** — `Ctrl+Alt+Shift+1…9` saves a slot,

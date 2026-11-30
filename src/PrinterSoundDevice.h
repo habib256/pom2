@@ -102,13 +102,16 @@ public:
     void  setMuted(bool m) { muted_.store(m, std::memory_order_relaxed); }
     bool  muted() const { return muted_.load(std::memory_order_relaxed); }
 
-    // ── PrinterSoundSink (UI thread) ──────────────────────────────────────
+    // ── PrinterSoundSink (the CPU thread: PrinterMechanism.h) ────────────
     void strike(int pins) override;
     void carriageReturn(double inches) override;
     void paperFeed(double inches) override;
     void power(bool on) override;
     void printQuality(int tier) override;
     void tearOff() override;
+    /// The speed menu's pacing k (PrinterSoundSink.h, HostPacing.h).
+    void setHostPacing(double k) override;
+    double hostPacing() const { return pacing_.load(std::memory_order_relaxed); }
 
     /// Scott Lawrence's ImageWriter II recordings, from `dir` (typically
     /// `roms/printer_samples`). True when the three carriage loops and at
@@ -233,6 +236,9 @@ private:
     std::atomic<uint64_t> loopUntil_{0};
 
     uint32_t sampleRate_ = 44100;
+    /// k, and the rate every timing in here renders at: sampleRate_ / k.
+    std::atomic<double> pacing_{1.0};
+    uint32_t renderRate() const;
 
     mutable std::mutex mtx_;          ///< guards the pool and the cursor
     Grain    grains_[kMaxGrains];

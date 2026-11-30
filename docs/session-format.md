@@ -356,10 +356,22 @@ the `--session-load`, the *Session breakpoints replace mine* tick, or
 `"debugger":"replace"`; to never touch the debugger:
 `--session-keep-debugger` or `"debugger":"keep"`.
 
-Input recordings (`.pom2rec`) carry no debugger state, so they stay
-byte-stable; window layout is never in a session. A machine whose debugger
-holds nothing writes no section, so its session is byte-identical to one
-saved before the record existed.
+**Running or stopped** *(2026-11-30)*. A session saved by a person also
+records whether the machine was running or stopped (the `RUNSTATE` section).
+A session saved **stopped comes back stopped** at its PC — the CPU is parked
+before the machine is replaced, so not one instruction of it runs — and one
+saved **running comes back running**, whichever way it is loaded (File >
+Open session…, `--session-load`, `/session/load`, `/program/load`, quick
+load). In a scripted load the state applies at the END of the sequence, so
+a `--load` or `--mount` after the session still lands on a machine standing
+still. A session with no record (an older one) leaves the machine's mode as
+it was. `--stop` on the command line, or `"stopped":true|false` over HTTP,
+decides instead.
+
+Input recordings (`.pom2rec`) carry no debugger state and no run state, so
+they stay byte-stable; window layout is never in a session. A machine whose
+debugger holds nothing writes no `DEBUGGER` section (the `RUNSTATE` section
+is written with every save a person makes).
 
 ### Quick save / quick load (desktop)
 
@@ -506,7 +518,7 @@ older than the container refuses a version-8 file with "unsupported session
 version" — it checks the version before anything else, so it never misreads
 compressed bytes as records; a POM2 that meets a version above 8 says the file
 was "saved by a newer POM2". The records inside are version 7's — kinds,
-identities, states and the optional core sections `BUSCLOCK`, `HOSTPATH` and `DEBUGGER`,
+identities, states and the optional core sections `BUSCLOCK`, `HOSTPATH`, `DEBUGGER` and `RUNSTATE`,
 which ride inside the compressed core exactly as before (an older reader's
 "skip a section it does not know" no longer matters: it refuses the whole
 file).
@@ -568,7 +580,7 @@ kept it once (2026-11-30, below).
 | Field | Encoding |
 |---|---|
 | Controller configuration | u32 length + bytes (up to 64) |
-| Core snapshot | u32 length + existing ENV/CPU/MEM/MEX snapshot, plus a 1-byte NMI section while an /NMI edge is pending, plus the optional `BUSCLOCK` section, plus the optional `HOSTPATH` section (up to 17 MiB), plus the optional `DEBUGGER` section |
+| Core snapshot | u32 length + existing ENV/CPU/MEM/MEX snapshot, plus a 1-byte NMI section while an /NMI edge is pending, plus the optional `BUSCLOCK` section, plus the optional `HOSTPATH` section (up to 17 MiB), plus the optional `DEBUGGER` section, plus the optional `RUNSTATE` section |
 | Cassette (v7+) | u32 length + CTS state (magic `CTS` + byte 1) (up to 9 MiB); empty means no tape |
 | Eight slot records | u8 kind + length-prefixed identity (up to 16 KiB) + state (within the 32 MiB content limit; 1 MiB in v1) |
 
@@ -725,6 +737,18 @@ session when it is malformed (another version, a bank qualifier the debugger
 cannot write — its text form must round-trip — a register, compare, access or
 flag out of range, a NUL in the Watch text, an invalid path, a length past
 the end, a byte after the last field), before any state is replaced.
+
+The `RUNSTATE` section (`SessionDebugger.h`) follows `DEBUGGER` when there is
+one, written with every `DEBUGGER`-enabled save (the saves a person makes:
+File > Save session, `--session-save`, `/session/save`, quick saves, the
+browser's checkpoints), whether or not the debugger holds anything. Payload:
+u8 version (1), u8 state (0 running, 1 stopped). Its own section rather than
+a field of `DEBUGGER`, because that record is refused whole when its length
+changes. **Compatibility:** an older POM2 skips it and keeps its own run
+state; a reader that knows it refuses the whole session when it is malformed
+(empty, version 1 with a length other than 2, a state above 1); a later
+version (first byte above 1) is read as "not recorded", its state not
+guessed.
 
 Version 2 adds `DWO1` followed by the original canonical WOZ bytes, bounded
 at 16 MiB per WOZ payload. The normal WOZ decoder validates these in memory,

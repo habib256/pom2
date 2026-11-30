@@ -152,6 +152,14 @@ void startProgramAt(EmulationController& emu, std::uint16_t address)
     emu.setMode(EmulationController::Mode::Running);
 }
 
+void pointProgramAt(EmulationController& emu, std::uint16_t address)
+{
+    auto st = emu.lockState();
+    st.cpu().setProgramCounter(address);
+    st.cpu().setHalted(false);
+    emu.noteChangedByHand();
+}
+
 void MachineHold::engage()
 {
     if (engaged_) return;

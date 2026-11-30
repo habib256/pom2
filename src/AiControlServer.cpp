@@ -1697,6 +1697,14 @@ void AiControlServer::handleSnapshotLoad(socket_t fd, const Request& req)
         if (!parseDebuggerRestore(req.body, debugger)) {
             sendJsonError(fd, 400, "debugger must be \"auto\", \"keep\" or \"replace\""); return;
         }
+        // "stopped": true / false decides how the load ends; absent, the
+        // session's recorded run state does (saved stopped comes back
+        // stopped), and an older session leaves the machine as it was.
+        bool stopped = false;
+        const bool stoppedGiven = jsonFindValueAt(req.body, "stopped") != std::string::npos;
+        if (!jsonOptionalBoolOk(req.body, "stopped", stopped)) {
+            sendJsonError(fd, 400, "stopped must be true or false"); return;
+        }
         std::string error;
         std::vector<SessionHostPath> recorded;
         std::vector<std::string> notes;
@@ -1705,13 +1713,19 @@ void AiControlServer::handleSnapshotLoad(socket_t fd, const Request& req)
         load.debugger = debugger;
         load.notes = &notes;
         load.anchorQuickSlots = true;
+        SessionRunState saved = SessionRunState::NotRecorded;
+        load.runState = &saved;
         // Restore and reopen are one gesture when asked: held (ProgramLoad.h).
         MachineHold hold(*ctrl_);
-        if (reopen) hold.engage();
+        if (reopen || stoppedGiven) hold.engage();
         if (!pom2::loadSessionFile(*ctrl_, *safe, error, load)) { sendJsonError(fd, 400, error); return; }
         const std::string reopened = reopen ? "," + reopenRecordedDisks(recorded, {}) : std::string();
-        sendJsonOk(fd, "{\"path\":\"" + jsonEscape(*safe) + "\"" + reopened + "," +
-                       notesJson(notes) + "}");
+        if (stoppedGiven) hold.settle(!stopped);
+        else if (saved != SessionRunState::NotRecorded) hold.settle(saved == SessionRunState::Running);
+        hold.resume();
+        const bool endsStopped = ctrl_->getMode() != EmulationController::Mode::Running;
+        sendJsonOk(fd, "{\"path\":\"" + jsonEscape(*safe) + "\"" + reopened + ",\"stopped\":" +
+                       (endsStopped ? "true" : "false") + "," + notesJson(notes) + "}");
         return;
     }
     // Read the whole file BEFORE taking the lock, then parse from memory. The
@@ -1803,8 +1817,9 @@ void AiControlServer::handleSpeed(socket_t fd, const Request& req)
         ctrl_->setCyclesPerFrame(static_cast<int>(cpf));
     } else {
         const std::string preset = jsonGetString(req.body, "preset");
-        // 1× follows the active video standard (17045 NTSC / 20313 PAL) —
-        // same rule as the toolbar buckets.
+        // 1× follows the active video standard (17030 NTSC / 20280 PAL) —
+        // same rule as the toolbar buckets. Host pacing of the whole machine,
+        // never a CPU frequency (the host-pacing law).
         const int base =
             pom2VideoTiming(ctrl_->getVideoStandard()).cyclesPerFrame;
         if      (preset == "1x")  ctrl_->setCyclesPerFrame(base);

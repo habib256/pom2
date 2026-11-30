@@ -93,11 +93,11 @@ std::string whenText(const Debugger::Condition* condition, const Debugger::Gate*
 
 void Debugger_ImGui::showInListing(uint16_t addr, DebugBank bank)
 {
-    viewAddr_ = addr;
-    cursorAddr_ = addr;
-    cursorBank_ = {};
-    cursorValid_ = true;
-    lookingAround_ = true;
+    listing_.viewAddr = addr;
+    listing_.cursorAddr = addr;
+    listing_.cursorBank = {};
+    listing_.cursorValid = true;
+    listing_.lookingAround = true;
     showRequest_ = true;            // asked from another window, perhaps:
     showPending_ = true;            // render() re-applies it once it draws
     showAddr_ = addr;
@@ -466,6 +466,10 @@ void Debugger_ImGui::applyAddressAction(EmulationController& ctrl, DebugAddressA
         case DebugAddressAction::Watch:         watch(WatchEntry::Format::Byte); break;
         case DebugAddressAction::WatchWord:     watch(WatchEntry::Format::Word); break;
         case DebugAddressAction::ShowInListing: showInListing(addr); break;
+        case DebugAddressAction::ShowInMemoryViewer:   // MainWindow hands it to the viewers
+            memViewerRequest_ = true;
+            memViewerAddr_ = addr;
+            break;
         case DebugAddressAction::None:          break;
     }
 }

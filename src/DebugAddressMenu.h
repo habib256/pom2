@@ -18,10 +18,10 @@
 // when it is read or written, watch it, show it in the listing.
 //
 // Two panels offer them, the Debugger's listing (on an instruction's operand)
-// and the Memory viewer (on a byte). The viewer draws under the machine's
-// state lock, and arming a breakpoint takes that non-recursive lock: so the
-// menu only REPORTS what was picked, and the caller applies it once the lock
-// is gone (`Debugger_ImGui::applyAddressAction`).
+// and the Memory Viewers (on a byte, on a line of the code view). The menu
+// only REPORTS what was picked, and the caller applies it with no lock held
+// (`Debugger_ImGui::applyAddressAction`): arming a breakpoint takes the
+// machine's non-recursive state lock.
 
 #ifndef POM2_DEBUG_ADDRESS_MENU_H
 #define POM2_DEBUG_ADDRESS_MENU_H
@@ -35,6 +35,7 @@ namespace pom2 {
 
 enum class DebugAddressAction : uint8_t {
     None, BreakAtPc, BreakOnRead, BreakOnWrite, BreakOnAccess, Watch, WatchWord, ShowInListing,
+    ShowInMemoryViewer,
 };
 
 /// Call inside an open popup. Returns the item picked this frame.
@@ -56,6 +57,7 @@ inline DebugAddressAction debugAddressMenuItems(uint16_t addr)
     offer("Watch $%04X",                          DebugAddressAction::Watch);
     offer("Watch $%04X as a 16-bit word",         DebugAddressAction::WatchWord);
     offer("Show $%04X in the Debugger's listing", DebugAddressAction::ShowInListing);
+    offer("Show $%04X in the Memory Viewer",      DebugAddressAction::ShowInMemoryViewer);
     return picked;
 }
 

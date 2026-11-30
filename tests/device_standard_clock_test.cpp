@@ -178,6 +178,10 @@ int main()
             expect(controller.floppySound525().hostPacing() == multiplier &&
                    controller.floppySound35().hostPacing() == multiplier,
                    "drive sounds handed the pacing k");
+            // The audio-file deck too: a peripheral of the machine
+            // (CassetteDevice::setHostPacing, 2026-11-30).
+            expect(controller.cassette().hostPacing() == multiplier,
+                   "cassette deck handed the pacing k");
             for (auto* probe : witnesses) {
                 expect(probe->cpu == expected, "slot/aux paced clock retuned");
                 expect(probe->machine == controller.machineCpuClockHz(), "slot/aux machine clock retuned");

@@ -481,6 +481,11 @@ protected:
     /// Read-only; nullptr when the card is not plugged or its bus has no
     /// Memory behind it. Stable for the Memory's lifetime.
     const uint8_t* busAuxRam() const;
+    /// A printer interface's access: bring the host printer's mechanism to
+    /// this emulated instant (SlotBus::syncPrinter, MachineTimeDevice.h) —
+    /// `newBytes` the bytes the access just spooled, -1 for a status read.
+    /// No-op unplugged.
+    void syncHostPrinter(int newBytes) const;
 
 private:
     friend class SlotBus;

@@ -313,6 +313,7 @@ media_write_default
 mem_paging_latch_snapshot
 memory_cpu_view
 memory_heatmap
+memory_viewer_policy
 memory_viewer_write_lock
 mixed_band_beam_split
 mockingboard_4am_detect_smoke
@@ -341,6 +342,7 @@ no_slot_clock_prodos_driver
 no_slot_clock_smoke
 oe_demod_gpu_cpu_parity
 os_call_trace
+pacing_invisible
 page_monitor_policy
 pal_timing
 panel_registry
