@@ -480,7 +480,16 @@ public:
     // assertIrq() (which mutates non-atomic SlotPeripheral state) is only
     // ever called from the CPU thread. See raiseIrqSource()/pushIrqLine().
     void    advanceCycles(int cycles) override;
+    /// The character time of the idle TDRE interrupt is counted in CPU
+    /// cycles at the MACHINE clock (setMachineCpuClock, which follows this
+    /// one in the controller's fan-out): the speed menu's pacing scales the
+    /// whole universe, so the guest's line runs at its programmed baud in
+    /// the guest's own time. Until 2026-11-30 it counted the PACED clock and
+    /// at x2 a 9600-baud line ticked at 4800 in the guest's time. The bytes
+    /// that leave over the socket keep their wall-clock pace
+    /// (drainTransportTx): the far end is the real world.
     void    setCpuClock(double hz) override;
+    void    setMachineCpuClock(double hz) override { setCpuClock(hz); }
 
     /// Snapshot/rewind: 'SSC1'-tagged blob with the guest-visible ACIA
     /// register state (command/control decode + sticky status errors).

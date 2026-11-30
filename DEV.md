@@ -3394,8 +3394,9 @@ The AY tick rate derives from the **unaccelerated slot bus** clock,
 not an accelerator's CPU clock — pin 22 is the phase-0 line, so PAL runs at
 1 015 625 Hz (12 cents below NTSC). Three clocks reach the card:
 `setCpuClock` (accelerated, fanned out by `applyAcceleratorClock` and
-`setVideoStandard`) drives only what is counted in CPU cycles — the
-audio replay pacing and the SSI263's phoneme timer — while
+`setVideoStandard`) drives only the conversion of emulated time to host
+samples — the audio replay pacing (the SSI263's phoneme timer moved to the
+machine clock on 2026-11-30, below) — while
 `setStandardClock` (the un-multiplied standard clock, from
 `setVideoStandard` and Slot Config Apply, never from the accelerator path)
 feeds `SlotBusClock` (`SlotBusClock.h`): the AY `ticksPerSample` derives
@@ -3406,9 +3407,14 @@ Before 2026-09-29 a TransWarp made every note 3.5× sharp and every T1-paced
 tune 3.5× fast. Since 2026-11-09 the Mockingboard and Phasor also consume
 `setMachineCpuClock`: their VIA dividers use the machine's CPU clock without
 menu pacing, so x2/x4 fast-forward both VIAs along with the machine while a
-hardware accelerator still leaves phase 0 alone. AY event replay and its
-jitter-buffer lag scale by `setCpuClock / setMachineCpuClock`; the tone
-generators retain their nominal clock and pitch. The timer matrix in
+hardware accelerator still leaves phase 0 alone. AY event replay, its
+jitter-buffer lag and — since 2026-11-30 — the tone generators all run on
+`replayClockHz()`, the bus clock times the pacing k (`setCpuClock /
+setMachineCpuClock`, `HostPacing.h`): x2 is twice the tempo AND an octave up,
+the SSI263 of a Sound II likewise (§ Clock & threading, the host-pacing law).
+Until then the generators kept their nominal clock, so x2 doubled the tempo
+and kept the pitch (the 2026-11-09 choice, reversed by the owner's ruling).
+At x1 k is exactly 1.0 and every sample is what it was. The timer matrix in
 `accelerator_clock_chunk` covers PAL/NTSC, x1/x2/x4, half speed, MAX and a
 TransWarp; `mockingboard_audio_quality` covers dense replay at x4 on desktop
 and browser buffer sizes, also combined with a hardware accelerator.
@@ -3417,15 +3423,19 @@ VDP, SNES MAX's seven-tick latch and Echo+ TMS5220's VIA — and, since
 2026-11-30, the speech chips: the TMS5220's 8 kHz steps, the SSI263s'
 phoneme timers (Sound II, Echo, Phasor) and the Porte Parole's MEA8000
 quartz (§ Clock sources). Echo+ keeps its host PCM conversion (output) on
-the paced CPU clock. `snesmax_card` and
+the paced CPU clock; its AYs advance k times as many ticks per host sample
+since 2026-11-30 (the host-pacing law). `snesmax_card` and
 `echoplus_tms5220` cover speed transitions; Phasor PWM replay is covered by
 `phasor_timeline`. SoftCard Z80, SoftCard II, Premium SoftCard, Applicard,
 ALS CP/M, Liron and Workstation Card now use the machine clock for their
 guest-cycle budgets too. ClockCard and MouseCardAppleWin preserve pending
 timer phases across menu changes and rescale them on hardware-clock changes.
-ClockCard's calendar still uses host civil time. Remaining CPU-1 work concerns
-SSI263 guest timing, hybrid speech/PCM timelines and the Super Serial Card's
-guest-timer versus external-transport contract.
+ClockCard's calendar uses host civil time — an exception by design, the real
+date lying outside the machine (§ Clock & threading, the host-pacing law).
+The CPU-1 parts left open here on 2026-11-09 — SSI263 guest timing, hybrid
+speech/PCM timelines and the Super Serial Card's guest timer against its
+external transport — were addressed on 2026-11-30 (§ Clock & threading,
+§ Super Serial Card); TODO.md keeps the reproduction gate.
 Handing the cards the speed-scaled clock instead was tried and
 withdrawn on 2026-11-06: `setStandardClock` carries two meanings a speed must
 treat differently. As a RATIO against the CPU clock (`SlotBusClock`: the VIAs,
@@ -4145,6 +4155,18 @@ RATEINF acknowledgements preserve the repeat phase. Skipped complete
 periods are folded with integer arithmetic rather than an unbounded loop.
 The period length follows the native PCM frame count above.
 
+**Under the speed menu** *(2026-11-30)*. `fillAudio` and `fillAudioTimed`
+take the pacing k (`HostPacing.h`; the card derives it from its two clocks):
+each voice renders emulated time at the host rate over k — the recorded
+phonemes step `22050 · k / host rate` native frames a sample, the native
+voice clocks `XCK · k / host rate` ticks, the formant voice runs its filters
+at that rate — so x2 is the x1 voice twice as fast and an octave up, as the
+speaker is. For k > 1 a host sample spans more than the x1 render puts in
+one, and the recorded and native voices average what it spans (a box)
+instead of picking one value; at x1 neither path is reached and every
+sample is what it was. The phoneme timer itself counts the machine clock
+(§ Clock & threading), so the guest's timing never sees k.
+
 With IRQ disabled, D7 status still reports completion, but Sound II's
 VIA2.CA1 does not latch. To poll VIA IFR, enable SSI IRQ and leave VIA
 IER.CA1 disabled. This follows AppleWin's `SetSpeechIRQ()`; the old claim
@@ -4252,7 +4274,13 @@ Both AYs use the shared band-limited synthesis core. CPU-cycle stamps drive
 sample production; AY1 is left, AY2 right, with speech centered. The bounded
 PCM backlog drops its oldest samples during turbo; callbacks only consume
 samples and never advance hardware. VIA and AY clocks stay at the standard
-slot clock under acceleration. Mixer volume/mute settings are per slot.
+slot clock under acceleration. Under the speed menu's pacing k the host
+samples stay one per `1 / host rate` of paced time, so each spans k times
+the machine's time: the AYs advance k times as many ticks per sample and,
+for k > 1, the TMS5220's 8 kHz steps are averaged over the sample instead
+of picked — the whole card is the x1 card played k times faster (pitch and
+tempo; the AYs kept their pitch until 2026-11-30). Mixer volume/mute
+settings are per slot.
 Each PSG side goes through MAME's default 20 Hz speaker high-pass
 (`ay::DcBlocker`, as on the Mockingboard and the Phasor); the TMS5220 output
 does not. Only an AY READ drives VIA port A; any other strobe floats it high.
@@ -4459,6 +4487,18 @@ wall-clock. Device defers audible transition by `kMotorOffHoldMs`
 (default 800 ms) in **audio output frames** not cycles; fresh
 `motor(true)` cancels.
 
+**Under the speed menu** *(2026-11-30)*. The drive is part of the machine,
+so its noise obeys the host-pacing law (§ Clock & threading):
+`setHostPacing(k)`, handed by the controller's clock fan-out beside
+`setCpuClock`, makes every sample play k times faster (motor hum, spin-up,
+seek, click, the extras and the Virtual ][ bank — an octave up at x2) and
+classifies the step cadence in the MACHINE's milliseconds (the paced-clock
+gap times k), so a seek at x2 is the x1 seek played fast, not another seek
+class. The seek timeout is `kSeekTimeoutMs / k` of audio frames. The motor-off
+hold-off stays 800 ms of host audio: it exists for the disk turbo, whose k
+is 1. At x1 nothing moves. Pinned by `floppy_sound_smoke`
+(`testHostPacingSpeedsTheDriveUp`).
+
 **CPU ↔ audio**: mutex-guarded `std::vector<Cmd>` queue, capped at
 `kMaxCommands` (4096). CPU pushes `MotorOn/MotorOff/Step/Click/Latch/
 IoError/Chassis/Door/Bump`; audio thread drains at top of `fillAudioBuffer` (into a
@@ -4531,6 +4571,12 @@ port, so the card's fidelity is the write timing.
   `sam_slotN_volume` / `_muted`, shown as "S.A.M." in the mixer.
 - **Snapshot** — none on purpose: nothing a program can read back, and the
   next sample restores the level.
+- **Under the speed menu** — the stock axis is emulated time: its slope is
+  the standard over the MACHINE clock (`setMachineCpuClock`) and the DACs
+  replay it at the standard times the pacing k (`HostPacing.h`), so x2 is
+  the x1 speech twice as fast and an octave up. Until 2026-11-30 the slope
+  was taken against the paced clock, which made the S.A.M. right by accident
+  (a DAC level has no pitch of its own) and the A.L.F. wrong.
 - **Stock timeline** — writes are stamped on the unaccelerated bus clock's
   axis, `StockTimeline.h` (extracted 2026-11-29 so the A.L.F. stamps by the
   same rules).
@@ -4633,7 +4679,12 @@ sub-sample position; each chip is box-integrated across the ~2.9 chip ticks
 an output sample spans (the `AyPsgSynth.h` argument), and each side goes
 through the AY's 2-pole DC blocker. Clock changes come through the usual
 fan-out: Q3 is the bus's, so PAL lowers the pitch by the PAL ratio and an
-accelerator does not raise it. **Snapshot / session**: blob `ALF1` + version
+accelerator does not raise it. The stock axis is emulated time (its slope
+against the MACHINE clock) and the output replays it at the standard times
+the speed menu's pacing k: x2 is twice the tempo and an octave up, and the
+latch-collision count no longer depends on the host's pacing (until
+2026-11-30 the slope was against the paced clock: x2 doubled the tempo and
+kept the pitch). **Snapshot / session**: blob `ALF1` + version
 + the three register files and their latched register (56 bytes); session
 kind 45, no identity. A restore re-primes the audio side from the registers
 and lets the generators run on, as the AY's do. ALF software for a manual
@@ -4665,6 +4716,13 @@ POM2 pitch correction, 8 ms startup wait or DAC quantisation.
 `PorteParoleCard` converts CPU cycles to quartz clocks independently of the
 host audio rate and linearly resamples the 48 kHz stream for the mixer.
 At 48 kHz its queued PCM agrees sample for sample with the reference.
+Under the speed menu's pacing k the stream is resampled to the host rate
+over k (`pushSample`, `HostPacing.h`; k from the card's paced and machine
+clocks): x2 is the x1 voice twice as fast and an octave up. For k > 1 a host
+sample spans more than one 48 kHz step and is their average (a box) rather
+than an interpolation between two; at x1 the path is unchanged. Until
+2026-11-30 x2 kept the pitch and the backlog rule below dropped half of the
+voice.
 Temporary and host queues are bounded, and silence still advances the core
 so that resonators settle between utterances.
 
@@ -4726,8 +4784,10 @@ initial I/O error itself was not reproduced identically. Release hardening
 now treats the 1,000,000-cycle MAX bucket as fast-forward at the nominal
 clock (times any installed accelerator), preserving the Disk II bus/CPU ratio.
 `device_clock_fanout` verifies MAX under NTSC/PAL and boots an actual Disk II
-PROM from a synthetic marker disk. Custom 2x/4x clock settings retain their
-previous semantics. `porte_parole_probe --disk2 PATH` mounts a copied
+PROM from a synthetic marker disk. Custom 2x/4x clock settings retained their
+previous semantics until STORAGE-015 (2026-11-08) gave every budget the same
+split: the machine clock for what keeps the machine's time, the paced clock
+only for host samples (§ Clock & threading). `porte_parole_probe --disk2 PATH` mounts a copied
 second disk for these multi-disk exercises and logs screens before input.
 
 **Release 1.2 hardening.** Invalid integer fields are checked before calling
@@ -4789,7 +4849,11 @@ divider's own carry travels in the session's `BUSCLOCK` core section
 (docs/session-format.md). The 6840 counts whole E clocks and saves timer 3's
 prescaler phase: no remainder to lose. Both chips follow the MACHINE clock
 (`setMachineCpuClock`), not the speed menu's pacing: at x2 they ran at half
-the machine's rate until 2026-11-30.
+the machine's rate until 2026-11-30. Under the host-pacing law (§ Clock &
+threading) the notes go to a HOST synthesiser: their tempo is k times the
+x1 tempo by construction (the scheduler converts cycles at the paced clock),
+their pitch cannot move — a note number is a note number. The `.mid` file
+is timed from the cycles at the machine's rate and plays at x1 whatever k.
 
 **Host side.** The card keeps every byte that finishes leaving, stamped with
 its CPU cycle (`drainMidiOut`). `MainWindow::pumpMidiOut` drains it each
@@ -4884,11 +4948,15 @@ uncorrelated with it is an unbiased estimator of it, so the average speed
 converges. What it reproduces only to chunk resolution is WHERE inside a
 frame the slow cycles fall; finer would put a branch on the bus hot path.
 
-**POM2 does not need the slowdowns to keep peripherals correct**, and this is
-worth being explicit about: its whole time base is CPU cycles, so a Disk II
-at 3.5× spins 3.5× faster in wall-clock and the nibble pacing per CPU cycle
-is unchanged — the same reason the //c Plus profile runs at 4× with a working
-drive. They are modelled because they are what the board does.
+**The peripherals keep their own time under the card** — an accelerator
+speeds the 6502 only (§ Clock & threading, the host-pacing law). The Disk
+II's platter, sequencer and 556 count bus-clock time (`setMachineCpuClock`
+against `setStandardClock`, STORAGE-015 and the 556 fix), so at 3.5× the
+drive turns at its real rate and the 6502 meets it 3.5 times as often.
+Until then this paragraph said the opposite — a Disk II at 3.5× spun 3.5×
+faster in wall-clock, so POM2 needed no slowdowns. The slowdowns are
+modelled because they are what the board does; which disk code now depends
+on them (a cycle-counted write loop, say) is not pinned by a test.
 
 **ROM shadow**, ROM-gated on `roms/ae_transwarp_1.4.bin` (4096 B, CRC32
 `afe37f55`, MAME `ROM_START(warprom)`; in the ROM catalogue since
@@ -9077,6 +9145,13 @@ TDRE (set unless CTS is inactive and a byte is held in TDR), bit 3 = RDRF
 (RX queue), bits 5/6 = DCD/DSR, active-low (set when the line is
 inactive; `deviceAttached()` = telnet peer or armed printer tap). `$C0A8`
 is the RDR latch: the last byte received, `$00` after a hardware reset.
+With the transmit interrupt armed and nothing to send, TDRE re-interrupts
+once per character time ([B] R6551 fig. 7), counted in CPU cycles at the
+MACHINE clock (`setMachineCpuClock`) since 2026-11-30: before, it counted the
+paced clock, and at x2 a 9600-baud line ticked at 4800 in the guest's own
+time (the host-pacing law, § Clock & threading; `host_pacing_law`). The
+bytes that leave over the socket keep their wall-clock credit
+(`drainTransportTx`): the far end is the real world.
 
 Hand-assembled slot ROM (used when the EPROM is absent), `$C200-$C2FF`: autodetect bytes (`$Cn05=$38`,
 `$Cn07=$18`, `$Cn0B=$01`, `$Cn0C=$31`); `$Cn00` jumps over them to a
@@ -9780,8 +9855,9 @@ Add `-H 'X-POM2-Token: YOUR_TOKEN'` when configured. `/disk` and `/eject`
 use zero-based Disk II drive numbers (0/1); they do not provide generic
 Sony/SmartPort bay mounting. `/disk/sync` does cover mounted block and floppy
 image persistence, but does not enable host-folder synchronization or write
-detached session disks to files. `/speed` changes the cycle budget; it does
-not expose the CLI's unpaced `--cpu-max` switch. No HTTP run/pause/single-step
+detached session disks to files. `/speed` changes the cycle budget (host
+pacing); its `max` preset is the same 1 000 000-cycle budget as the CLI's
+`--cpu-max`. No HTTP run/pause/single-step
 route is currently registered.
 
 `/keyboard` accepts nonempty `text`, `raw`, or both (text is queued first).
@@ -11586,10 +11662,13 @@ rattling long after the page is finished. With the cap the burst simply THINS.
 **No `emuCycles` here, unlike the floppy** — and the printer plan's § 9 was
 wrong to say otherwise. `FloppySoundSink::step` carries a cycle stamp because
 the guest drives the stepper directly and disk turbo collapses the wall-clock
-gaps. `ImageWriter` consumes its queue on its own wall-clock pacing
-(`tick(double dt)` at the head's cps), so a job fired in at any speed still
-prints at the head's own rate (250 cps draft / 45 cps NLQ on the
-ImageWriter II) and these events are already in real time.
+gaps. The printer's events come out of the mechanism instead: `ImageWriter`
+consumes its queue at the head's own rate (250 cps draft / 45 cps NLQ on
+the ImageWriter II), so a job fired in at any speed still prints at that
+rate, and the grains are emitted as the head lays the bytes down. That rate
+is in the machine's time (§ ImageWriter II printer, the host-pacing law):
+under pacing k the grains come k times faster and higher, as every source
+does, and stop while the machine is paused.
 
 **The grain cursor is strictly increasing** *(2026-09-09, bug hunt #13)*:
 `schedule()` drops a grain once the cursor sits *on* the `kMaxAheadSeconds`
@@ -11927,10 +12006,16 @@ Letter at the default 144 dpi is 1224×1584.
 bus speed — a `PRINT` loop spools a page in a millisecond of emulated
 time — so `queueBytes()` parks them in the printer's input buffer and
 `tick(dt)` releases them at the rate the head can actually lay them
-down, driven by the host frame time (`ImGui::GetIO().DeltaTime`), not by
-`emuCycles`: the paper keeps moving while the guest is paused, turbo'd or
-rewound, exactly like the real desk. Speeds are Apple's published figures
-(*ImageWriter II Owner's Manual*, "Specifications"): **250 cps draft**,
+down, in the MACHINE's time (§ Clock & threading, the host-pacing law): at
+x2 a page prints twice as fast, in slow motion it crawls, and while the
+machine is paused the head and the paper stop; an accelerator changes
+nothing — the printer is a peripheral, not the 6502. A head paced in host
+time would let a program tell x2 from x1: the BUSY / ACK handshake below
+would release its bytes at another rate in the guest's own time. Until
+2026-11-30 `dt` was the host frame time (`ImGui::GetIO().DeltaTime`) and the
+paper kept moving while the guest was paused or turbo'd. A printout is
+irreversible: it drops the rewind ring (CLAUDE.md, the rewind rule).
+Speeds are Apple's published figures (*ImageWriter II Owner's Manual*, "Specifications"): **250 cps draft**,
 **45 cps NLQ**, both quoted at the 12 cpi default pitch, so the carriage
 crosses `cps/12` inches per second. `byteCost()` charges per byte from
 that: one character = `1/cps`; a bit-image byte = one dot column at the
@@ -14940,6 +15025,14 @@ across an audio-buffer tick). Canonical example:
 `FloppySoundDevice::drainCommands` uses the cycle stamp passed by
 `DiskIICard::seekPhaseW`.
 
+**Disk turbo** is neither of the two terms below (host pacing, accelerator):
+a transient override of the worker's budget (`setTurboOverride`, ~60×
+while a drive streams) that the device clocks never see — `applyAcceleratorClock`
+reads the speed menu's base budget, not the override. Like any pacing it is
+invisible to the guest, whose every time base is emulated cycles; what one
+hears keeps the speed menu's k, and each source drops what the host cannot
+play in time (its backlog rule).
+
 **Run-control fixes** *(2026-09-08, bug hunt #11)*. `workerAlive_` tells a
 live worker from a dead-but-joinable one, so `start()` after the barrier
 caught a throw reaps the corpse and spawns a replacement instead of
@@ -14984,12 +15077,10 @@ keep real time; under the HOST's pacing the whole emulated machine is scaled
 together, so they keep the guest's time — the machine clock, not the paced
 one. Until then they counted the paced clock: at x2 a phoneme or an LPC frame
 lasted half as long in the guest's time as its program expects, and a record
-saved at one pacing was another timeline at the next. What one hears at x2:
-the SSI263s and the Porte Parole keep their pitch and play the phonemes at
-the machine's pace (the Porte Parole drops what the host cannot play in time,
-its existing backlog rule, as under disk turbo); the TMS5220's samples are
-picked at the host rate from a chip running twice as fast — pitch and pace
-x2, like the speaker. At x1 nothing moves (the two clocks are one number).
+saved at one pacing was another timeline at the next. What one hears at x2
+is the next paragraph's law (until it, the same day: the SSI263s and the
+Porte Parole kept their pitch while the TMS5220 rose like the speaker). At
+x1 nothing moves (the two clocks are one number).
 Not moved, and why: the AYs and 6522s already count the bus clock; the
 speaker, the cassette and the DACs (S.A.M., MEGA Audio) are driven by the
 6502 and follow it; the A.L.F.'s SN76489s have no machine-visible timing
@@ -15001,6 +15092,85 @@ times its current phoneme in the machine's clock. Pinned by
 `porte_parole_card` (§ 9), `echoplus_card_smoke`, `echoplus_tms5220` and
 `session_catalog` (a machine with every speech chip loads in place at x2, 50 %,
 0.1 % and MAX byte for byte).
+
+**The host-pacing law: seen from inside the machine, nothing distinguishes
+a x2 universe from a normal one** *(2026-11-30, owner's ruling: "the time of
+the WHOLE universe of the machine and its peripherals is modified by the
+time multiplier or reducer")*. Two terms, used in this sense throughout:
+
+- **Host pacing** — the speed menu (x2, x4), `--speed`, slow motion
+  (50 %-0.1 %), MAX / `--cpu-max`, and pause (`setMode(Stopped)`, which also
+  suspends the audio bus). It scales, or stops, the time of the whole
+  emulated universe together: the 6502, every card, timer and crystal, the
+  drives, the beam, the cassette, the printer, every sound source in tempo
+  AND pitch. It is invisible to the guest — the same program reaches the
+  same state after the same number of emulated cycles at any pacing; only
+  the wall clock differs — and it is never saved.
+- **Accelerator** — the Zip Chip, the FASTChip //e, the TransWarp, the
+  //c Plus's 4x. Machine state, saved: only the 6502 runs faster; the sound
+  chips, timers, crystals, drives and the printer keep their rate, pitch
+  and tempo.
+
+The two multiply, because they act on different things: an accelerator at
+x4 inside a x2 universe is a 6502 at x8 of real time with every card, timer,
+sound and peripheral at x2 — and from inside, the guest still sees a CPU
+four times faster than its peripherals, exactly as at x1 (`setCpuClock` =
+standard x pacing x multiplier, `setMachineCpuClock` = standard x
+multiplier, k their ratio). The test for any time base is "could a program
+tell x2 from x1 with it?"; if so it breaks the law, unless it lies outside
+the machine — the real calendar date of a clock card (ThunderClock+,
+No-Slot Clock), a real network or serial peer (the SSC's socket, the
+Uthernets, FujiNet), the pitch of a host MIDI synthesiser — or is host-side
+plumbing that no program can read (below). Disk turbo is neither term
+(above).
+
+What one hears under pacing k is the x1 machine played k times faster — a
+tape played fast. One mechanism (`HostPacing.h`): every source renders in
+EMULATED time — its chip on the machine's own clock, its events stamped in emulated cycles — and
+k enters only where emulated time becomes host samples, as the replay rate
+(a cursor advancing k emulated sample periods per host sample) or,
+equivalently, as a render rate of `host rate / k` (`pacedRenderRate`). k is
+`hostPacing(setCpuClock, setMachineCpuClock)`, the ratio of the two clocks
+`applyClockLocked` fans out, computed by that one function everywhere; the
+controller hands the drive sounds the same ratio (`setHostPacing`). Per
+source: the speaker and the cassette monitor already converted at the paced
+clock; the Mockingboard, Phasor and MEGA Audio AYs and the Echo+'s now clock
+their generators at k times the bus clock like their replay cursor; the
+SSI263s, the formant and native voices included, render at the host rate
+over k; the Porte Parole resamples its 48 kHz stream to the host rate over
+k; the S.A.M. and A.L.F. stamp on a stock axis counted at the machine clock
+and replay it at the standard times k (`StockTimeline.h`); the drive noise
+plays its samples k times faster and classifies steps in machine time. What
+stays in HOST time on purpose: the DC blockers (the host's coupling: in
+emulated time a slow-motion step would hold its level for minutes), the
+mute/volume ramps, the backlog leads and the level meters. Nothing stored in
+a card's state or a session record depends on k. Within 1 % of x1 and
+under MAX the two clocks are one number, k is exactly 1.0, and every source
+is bit for bit what it was; the disk turbo never reaches the clocks, so k
+stays the speed menu's. MAX and the turbo are uncapped, so the real factor
+is unknown there and the one rule is each source's backlog rule — the one
+place where what one hears departs from the law (the guest still cannot
+tell: its time bases are cycles): it plays at the pitch of k and drops what
+the host cannot play in time (the speaker purges past its lead, the AY cursors re-anchor when starved,
+the Porte Parole and the Echo+ trim to 50 ms, the S.A.M. and A.L.F. snap
+forward past two leads). Quality at the ends: for k > 1 a host sample spans
+k times the emulated time, and every source integrates it (the AYs' and
+SN76489s' box over their ticks, the DACs' box over the cycles, the speaker's
+oversampled sinc; the SSI263 recorded/native voices, the TMS5220 and the
+MEA8000 average where they picked at x1), so a note keeps the purity it has
+at x1 one or two octaves up — what x4 pushes past the host's Nyquist (an AY
+note above ~5.5 kHz at x1) aliases at about the level an x1 note above
+22 kHz does, about -10 dB. At 0.1 % slow motion everything is ten octaves
+down: inaudible, finite, no level held (host-time DC blockers). Outside
+the law: the AY Keyboard and SFX tools (not the machine) and Passport MIDI's
+pitch (a host synthesiser; its tempo follows k). The ImageWriter is inside
+it: its mechanism and its noise run on the machine's time — k times faster
+under pacing k, stopped while the machine is paused, unchanged by an
+accelerator (§ ImageWriter II printer). Open, for the owner: the cassette's
+audio-file deck (a host media player playing a file the machine does not
+read) still plays in host time. Pinned by `host_pacing_law` (every source
+at x0.5/x1/x2, an accelerator, x1 with one clock against two, 0.1 %), `floppy_sound_smoke`
+and `mockingboard_audio_quality` (purity at x4).
 
 ### Debugger (`Debugger.h/.cpp`, `Debugger_ImGui.*`)
 
@@ -15245,6 +15415,8 @@ itself is UI and has no test.
 - **Slow motion** (`SlowMotion.h`): 50 %, 25 %, 10 %, 1 %, 0.25 %, 0.1 % in
   the toolbar's speed menu and the palette. A speed is a cycle budget per
   worker tick, so these are the 1x budget scaled, never below one cycle.
+  Slow motion is host pacing: the whole machine slows, sound included
+  (§ Clock & threading, the host-pacing law).
   **POM2 is cycle-exact per instruction, not cycle-stepped**: each
   instruction costs its exact cycles and a video soft-switch access lands on
   its own cycle inside the instruction, but the machine advances by whole

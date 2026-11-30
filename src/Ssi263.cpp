@@ -17,6 +17,7 @@
 // Ssi263 — see header for register layout + protocol notes.
 
 #include "Ssi263.h"
+#include "HostPacing.h"
 #include "Ssi263PhonemeData.h"
 
 #include <algorithm>
@@ -430,7 +431,7 @@ void Ssi263::forwardNative(uint8_t reg, uint8_t val)
     native_.write(r, val);
 }
 
-void Ssi263::renderNative(float* output, int frameCount, uint32_t sampleRate)
+void Ssi263::renderNative(float* output, int frameCount, uint32_t sampleRate, bool squeeze)
 {
     // An inactive chip is not clocked: it has never been asked to speak since
     // power-on (or since a rebuild found it powered down), and its output is
@@ -450,9 +451,24 @@ void Ssi263::renderNative(float* output, int frameCount, uint32_t sampleRate)
         }
         // The XCK ticks this host sample spans, carried exactly (no drift).
         const uint64_t acc = nativeTickPhase_ + xck;
-        native_.advance(static_cast<uint32_t>(acc / sampleRate));
+        const uint32_t ticks = static_cast<uint32_t>(acc / sampleRate);
         nativeTickPhase_ = static_cast<uint32_t>(acc % sampleRate);
-        const int16_t v = native_.sample();
+        int16_t v;
+        if (squeeze && ticks > 1) {
+            // Faster than x1 (HostPacing.h): one host sample spans k times
+            // the ticks it spans at x1, and picking the last one would fold
+            // what the x1 render keeps under the host's Nyquist into it.
+            // Average them instead (a box over the sample).
+            int64_t sum = 0;
+            for (uint32_t t = 0; t < ticks; ++t) {
+                native_.advance(1);
+                sum += native_.sample();
+            }
+            v = static_cast<int16_t>(sum / static_cast<int64_t>(ticks));
+        } else {
+            native_.advance(ticks);
+            v = native_.sample();
+        }
         if (poweredDown)
             nativeQuiet_ = v == nativeHeld_ && native_.glideSettled() ? nativeQuiet_ + 1 : 0;
         nativeHeld_ = v;
@@ -557,14 +573,21 @@ void Ssi263::applyPlaybackEvent(uint8_t reg, uint8_t val)
 }
 
 void Ssi263::fillAudioTimed(float* output, int frameCount, uint32_t sampleRate,
-                            double startCycle, double cyclesPerSample)
+                            double startCycle, double cyclesPerSample, double pacing)
 {
     if (frameCount <= 0 || sampleRate == 0) return;
     if (!(cyclesPerSample > 0.0)) {           // no timeline: render as-is
-        fillAudio(output, frameCount, sampleRate);
+        fillAudio(output, frameCount, sampleRate, pacing);
         return;
     }
     primeShadow();                            // first buffer, or after a drop
+    // The speed menu's pacing k (HostPacing.h): the cursor already walks k
+    // times the emulated cycles per host sample (`cyclesPerSample` is the
+    // card's paced one); the voices render that emulated time at the host
+    // rate over k, so the phonemes are k times higher as well as k times
+    // shorter. The rate is the host's own at x1.
+    const uint32_t rate    = pom2::pacedRenderRate(sampleRate, pacing);
+    const bool     squeeze = pacing > 1.0;
 
     int    i     = 0;
     double cycle = startCycle;
@@ -585,17 +608,18 @@ void Ssi263::fillAudioTimed(float* output, int frameCount, uint32_t sampleRate,
             if (ahead < static_cast<double>(n))
                 n = std::max(1, static_cast<int>(ahead));
         }
-        renderSamples(output + i, n, sampleRate, aCttrAmp_, aFilFreq_, aDurPhon_, aMode_,
-                      aInflect_, aRateInf_);
+        renderSamples(output + i, n, rate, aCttrAmp_, aFilFreq_, aDurPhon_, aMode_,
+                      aInflect_, aRateInf_, squeeze);
         i     += n;
         cycle += static_cast<double>(n) * cyclesPerSample;
     }
 }
 
-void Ssi263::fillAudio(float* output, int frameCount, uint32_t sampleRate)
+void Ssi263::fillAudio(float* output, int frameCount, uint32_t sampleRate, double pacing)
 {
-    renderSamples(output, frameCount, sampleRate, cttrAmp_, filFreq_, durPhon_, mode_,
-                  inflect_, rateInf_);
+    // Emulated time at the host rate over the pacing k (fillAudioTimed).
+    renderSamples(output, frameCount, pom2::pacedRenderRate(sampleRate, pacing),
+                  cttrAmp_, filFreq_, durPhon_, mode_, inflect_, rateInf_, pacing > 1.0);
 }
 
 std::atomic<uint8_t> Ssi263::voice_{static_cast<uint8_t>(Ssi263::Voice::Recorded)};
@@ -618,7 +642,7 @@ Ssi263::RomRefresh Ssi263::refreshVoice(const std::string& romPath,
 void Ssi263::renderSamples(float* output, int frameCount, uint32_t sampleRate,
                            uint8_t cttrAmp, uint8_t filFreq,
                            uint8_t durPhon, SsiMode mode,
-                           uint8_t inflect, uint8_t rateInf)
+                           uint8_t inflect, uint8_t rateInf, bool squeeze)
 {
     if (frameCount <= 0 || sampleRate == 0) return;
     const Voice v = effectiveVoice();
@@ -646,7 +670,7 @@ void Ssi263::renderSamples(float* output, int frameCount, uint32_t sampleRate,
                 forwardNative(untimed_[k].reg, untimed_[k].val);
         }
         untimedCount_ = 0;
-        renderNative(output, frameCount, sampleRate);
+        renderNative(output, frameCount, sampleRate, squeeze);
         return;
     }
     if (v == Voice::Formant) {
@@ -711,34 +735,72 @@ void Ssi263::renderSamples(float* output, int frameCount, uint32_t sampleRate,
     const float step = static_cast<float>(ssi263_data::kPhonemeSampleRateHz)
                      / static_cast<float>(sampleRate);
 
-    for (int i = 0; i < frameCount; ++i) {
-        // AppleWin Update(): scale/truncate each source sample, then
-        // average groups of 1/2/4. A partial final group produces silence.
-        const size_t idx = info.offset + playbackOffset_;
-        if (idx >= ssi263_data::kPhonemeDataLen) break;
+    // One native output frame: DUR's group of 1/2/4 source samples, averaged.
+    // AppleWin Update(): scale/truncate each source sample, then average
+    // groups of 1/2/4. A partial final group produces silence.
+    const auto frameValue = [&](size_t idx) {
         int sum = 0;
         if (playbackOffset_ + group <= info.length) {
             for (unsigned n = 0; n < group; ++n)
                 sum += static_cast<int>(
                     static_cast<int16_t>(ssi263_data::kPhonemeData[idx + n]) * gain);
         }
-        output[i] += static_cast<float>(sum / static_cast<int>(group)) / 32768.0f;
+        return static_cast<float>(sum / static_cast<int>(group)) / 32768.0f;
+    };
+    // Move the source cursor on by one native frame.
+    const auto nextFrame = [&]() {
+        playbackOffset_ += dur == 1 && playbackOffset_ % 5 == 2 ? 2 : group;
+        // Phoneme ran out of samples: loop it back to start (see below).
+        if (playbackOffset_ >= info.length) playbackOffset_ = 0;
+    };
+
+    if (squeeze && step > 1.0f) {
+        // Faster than x1 (HostPacing.h) and more than one native frame per
+        // host sample: a sample-and-hold would pick one frame in `step` and
+        // fold the rest of the phoneme's band into the audible one. Average
+        // the frames the sample spans instead, each weighted by the part of
+        // it the sample covers (a box, like the AY's). Never reached at x1:
+        // a host at 22.05 kHz or above has step <= 1.
+        for (int i = 0; i < frameCount; ++i) {
+            float acc = 0.0f;
+            float remaining = step;
+            bool  ended = false;
+            while (remaining > 0.0f) {
+                const size_t idx = info.offset + playbackOffset_;
+                if (idx >= ssi263_data::kPhonemeDataLen) { ended = true; break; }
+                const float avail = 1.0f - resampleAccum_;
+                if (remaining < avail) {
+                    acc += frameValue(idx) * remaining;
+                    resampleAccum_ += remaining;
+                    remaining = 0.0f;
+                } else {
+                    acc += frameValue(idx) * avail;
+                    remaining -= avail;
+                    resampleAccum_ = 0.0f;
+                    nextFrame();
+                }
+            }
+            if (ended) break;
+            output[i] += acc / step;
+        }
+        return;
+    }
+
+    for (int i = 0; i < frameCount; ++i) {
+        const size_t idx = info.offset + playbackOffset_;
+        if (idx >= ssi263_data::kPhonemeDataLen) break;
+        output[i] += frameValue(idx);
 
         // Advance the source cursor by `step` (typically < 1 at host
-        // rates ≥ source rate).
+        // rates ≥ source rate). A phoneme that runs out of samples loops
+        // back to its start (nextFrame): the aRequest/phonemeRemainingCycles
+        // state machine on the CPU thread decides when to stop calling
+        // fillAudio for this phoneme (by writing a new DURPHON or going
+        // power-down); audio-side just keeps the chip "voiced" until then.
         resampleAccum_ += step;
         while (resampleAccum_ >= 1.0f) {
             resampleAccum_ -= 1.0f;
-            playbackOffset_ += dur == 1 && playbackOffset_ % 5 == 2 ? 2 : group;
-            if (playbackOffset_ >= info.length) {
-                // Phoneme ran out of samples — loop it back to start.
-                // The aRequest/phonemeRemainingCycles state machine on
-                // the CPU thread decides when to stop calling fillAudio
-                // for this phoneme (by writing a new DURPHON or going
-                // power-down); audio-side just keeps the chip "voiced"
-                // until then.
-                playbackOffset_ = 0;
-            }
+            nextFrame();
         }
     }
 }

@@ -20,6 +20,7 @@
 #include "Block512Backing.h"   // pom2::mediaWriteEpoch
 #include "Logger.h"
 #include "HostIoEpoch.h"
+#include "HostPacing.h"
 #include "ThreadGuard.h"
 #include "ThreadPriority.h"
 #include "BlockWriteBackExecutor.h"   // pom2::drainMediaCommits
@@ -82,6 +83,10 @@ void EmulationController::setVideoStandard(VideoStandard s)
         hz);
     if (floppy35) floppy35->setCpuClock(
         hz);
+    // ...and the speed menu's pacing k, the ratio every card derives from
+    // the two clocks below (HostPacing.h, applyClockLocked).
+    if (floppy525) floppy525->setHostPacing(pom2::hostPacing(hz, machineHz));
+    if (floppy35)  floppy35->setHostPacing(pom2::hostPacing(hz, machineHz));
     // The Mockingboard's emuCycles replay cursor (audio thread) needs the
     // same retune: it maps a queued AY register write's CPU-cycle stamp to
     // a sample offset inside the buffer, so a cursor left at the NTSC rate

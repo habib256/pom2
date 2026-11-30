@@ -488,8 +488,13 @@ should not be judged on this axis. Listed so the taxonomy is exhaustive:
   deltas at frame boundaries. Notable for how much *hardware* state it has to
   reach into to stay coherent: VIA + AY + SSI263 so music and speech survive a
   rewind, `DiskIICard` nibble track buffers so disk writes are undone.
-- **Disk turbo (~60×) and the MAX speed button** — pure host pacing. This is
-  precisely why the codebase mandates `emuCycles` stamping everywhere: turbo
+- **Host pacing (speed menu, slow motion, MAX, pause) and disk turbo
+  (~60× while a drive streams)** — no hardware referent: host pacing scales
+  the time of the whole emulated machine together, invisibly to the guest
+  ([DEV § Clock & threading](../DEV.md#clock--threading), the host-pacing
+  law; an accelerator, by contrast, is machine state), and disk turbo is a
+  transient budget override the device clocks never see. This is precisely
+  why the codebase mandates `emuCycles` stamping everywhere: turbo
   collapses wall-clock gaps to zero across an audio-buffer tick, so any device
   that reasoned in wall-clock would break.
 - **AI Control HTTP API** (`AiControlServer`, `127.0.0.1:6503`) — out-of-band

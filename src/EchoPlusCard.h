@@ -98,7 +98,9 @@ public:
     /// duration of its own XCK in CPU cycles: the MACHINE clock (an
     /// accelerator's, never the speed menu's pacing) once setMachineCpuClock
     /// has given it — the chip keeps the guest's time under x2 or slow
-    /// motion, and its record does not depend on the host's pacing.
+    /// motion, and its record does not depend on the host's pacing. The two
+    /// clocks' ratio is the pacing k the chip's audio is rendered at
+    /// (HostPacing.h): x2 is twice the tempo and an octave up.
     void    setCpuClock(double hz) override;
     void    setMachineCpuClock(double hz) override;
     void    setStandardClock(double hz) override;

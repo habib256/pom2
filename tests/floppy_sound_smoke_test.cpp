@@ -29,6 +29,7 @@
 #include "FloppySoundDevice.h"
 #include "CpuClock.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -606,6 +607,51 @@ void testStepCadenceUsesLiveCpuClock(const std::string& dir)
     std::puts("OK step_cadence_uses_live_cpu_clock");
 }
 
+// The speed menu's pacing k (HostPacing.h): the drive is part of the machine,
+// so its noise is the x1 noise played k times faster. Inside the spin-up
+// one-shot the sample positions coincide exactly — sample i at x2 is sample
+// 2i at x1 — and the cadence of the steps is classified in the machine's
+// own milliseconds: a seek at x2 is the x1 seek, an octave up.
+void testHostPacingSpeedsTheDriveUp(const std::string& dir)
+{
+    FloppySoundDevice x1, x2;
+    for (FloppySoundDevice* d : {&x1, &x2}) {
+        assert(d->loadSamples(dir));
+        d->setSampleRate(44100);
+        d->setVolume(1.0f);
+        d->motor(true, true);
+    }
+    x2.setHostPacing(2.0);
+    std::vector<float> a(4096, 0.0f), b(2048, 0.0f);
+    x1.fillAudioBuffer(a.data(), 4096);       // ~93 ms: inside the spin-up
+    x2.fillAudioBuffer(b.data(), 2048);
+    double worst = 0.0;
+    for (size_t i = 0; i < b.size(); ++i)
+        worst = std::max(worst, static_cast<double>(std::fabs(b[i] - a[2 * i])));
+    std::printf("  host pacing x2: spin-up = the x1 spin-up compressed (worst %.2e)\n", worst);
+    assert(bufferEnergy(b) > 0.01f);
+    assert(worst < 1e-4 && "x2 plays the motor twice as fast: tempo and pitch");
+
+    // Steps 40 ms apart in the machine's time: a seek at x1 (under the 50 ms
+    // ceiling), and still one at x0.5, where the paced clock makes them 80 ms
+    // apart on the wall clock — a single click each until 2026-11-30.
+    const auto seeking = [&](double k) {
+        FloppySoundDevice d;
+        assert(d.loadSamples(dir));
+        d.setSampleRate(44100);
+        d.setCpuClock(POM2_CPU_CLOCK_HZ * k);  // the controller's paced clock
+        d.setHostPacing(k);
+        std::vector<float> buf(256, 0.0f);
+        const uint64_t gap = static_cast<uint64_t>(40.0 * POM2_CPU_CLOCK_HZ / 1000.0);
+        uint64_t cyc = gap * 4;
+        for (int i = 0; i < 4; ++i) { d.step(i, cyc); cyc += gap; }
+        d.fillAudioBuffer(buf.data(), 256);
+        return d.audioInSeek();
+    };
+    assert(seeking(1.0) && seeking(2.0) && seeking(0.5));
+    std::puts("OK host_pacing_speeds_the_drive_up");
+}
+
 }  // namespace
 
 // The debugger's Step Back re-executes history with the drive sounds
@@ -663,6 +709,7 @@ int main()
     testDrainConsumesEachCommandOnce(dir);
     testCommandQueueIsBounded(dir);
     testStepCadenceUsesLiveCpuClock(dir);
+    testHostPacingSpeedsTheDriveUp(dir);
     testDoorAndHeadStopExtras(dir);
     testSuspendedForAReplay(dir);
 

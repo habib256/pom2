@@ -198,9 +198,12 @@ public:
     /// Render `frameCount` samples, applying the queued playback events at
     /// their own cycle positions. `startCycle` is the CPU cycle the first
     /// sample begins at, `cyclesPerSample` the width of one sample. Mixes
-    /// additively, like `fillAudio`.
+    /// additively, like `fillAudio`. `pacing` is the speed menu's k
+    /// (HostPacing.h): the chip renders emulated time at `sampleRate / k`,
+    /// so x2 is twice the tempo AND an octave up; 1 changes nothing.
     void fillAudioTimed(float* output, int frameCount, uint32_t sampleRate,
-                        double startCycle, double cyclesPerSample);
+                        double startCycle, double cyclesPerSample,
+                        double pacing = 1.0);
 
     // ─── Readable state ──────────────────────────────────────────────────
     bool    aRequest()       const { return aRequest_; }
@@ -398,14 +401,21 @@ public:
     /// members so the call signature stays simple; the host card's
     /// mutex serialises both audio-thread reads and CPU-thread
     /// register writes.
-    void fillAudio(float* output, int frameCount, uint32_t sampleRate);
+    ///
+    /// `pacing` is the speed menu's k, as for `fillAudioTimed`.
+    void fillAudio(float* output, int frameCount, uint32_t sampleRate,
+                   double pacing = 1.0);
 
 private:
     /// Render with an EXPLICIT register pair, so the timed path can render
     /// the chip as it was at a past cycle rather than as it is now.
+    /// `sampleRate` is the rate EMULATED time is rendered at (the host rate
+    /// over the pacing k); `squeeze` is k > 1, where one host sample spans
+    /// more of the chip's output than at x1 and the recorded and native
+    /// voices average what it spans instead of picking one value of it.
     void renderSamples(float* output, int frameCount, uint32_t sampleRate,
                        uint8_t cttrAmp, uint8_t filFreq, uint8_t durPhon, SsiMode mode,
-                       uint8_t inflect, uint8_t rateInf);
+                       uint8_t inflect, uint8_t rateInf, bool squeeze = false);
     /// Apply one queued event to the audio-side shadow state.
     void applyPlaybackEvent(uint8_t reg, uint8_t val);
     static std::atomic<uint8_t> voice_;
@@ -454,7 +464,7 @@ private:
     void primeNative(uint8_t durPhon, uint8_t inflect, uint8_t rateInf,
                      uint8_t cttrAmp, uint8_t filFreq, SsiMode mode);
     void forwardNative(uint8_t reg, uint8_t val);
-    void renderNative(float* output, int frameCount, uint32_t sampleRate);
+    void renderNative(float* output, int frameCount, uint32_t sampleRate, bool squeeze);
     uint8_t aInflect_ = 0;      ///< audio-side shadows, as aCttrAmp_ below
     uint8_t aRateInf_ = 0;
 

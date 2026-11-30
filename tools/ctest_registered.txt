@@ -239,6 +239,7 @@ horizontal_split_composite
 host_file_import
 host_file_tag
 host_folder_one_bay
+host_pacing_law
 iic_acia_idle
 iic_boot_trace_smoke
 iic_diskii_after_smartport

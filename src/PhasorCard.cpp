@@ -22,6 +22,7 @@
 
 #include "ByteIO.h"
 #include "CpuClock.h"
+#include "HostPacing.h"
 #include "M6502.h"
 
 #include <algorithm>
@@ -108,11 +109,18 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
         return bus > 0.0 ? bus : cpuClockHz.load(std::memory_order_relaxed);
     }
 
+    /// The speed menu's factor k (HostPacing.h), 1 until a host gives both
+    /// clocks. Same as MockingboardCard::AudioSrc::pacing.
+    double pacing() const
+    {
+        return pom2::hostPacing(cpuClockHz.load(std::memory_order_relaxed),
+                                machineCpuClockHz.load(std::memory_order_relaxed));
+    }
+    /// k times the bus clock: the replay cursor and the four AYs' generators
+    /// both run on it (HostPacing.h), exactly `ayClockHz()` at x1.
     double replayClockHz() const
     {
-        const double machine = machineCpuClockHz.load(std::memory_order_relaxed);
-        return ayClockHz() * (machine > 0.0
-            ? cpuClockHz.load(std::memory_order_relaxed) / machine : 1.0);
+        return ayClockHz() * pacing();
     }
 
     void setSampleRate(uint32_t hz) override
@@ -350,8 +358,10 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
         const auto deriveTicks = [&]() {
             // Phase 0, not the CPU clock: a TransWarp speeds the 6502 up
             // and leaves the AYs' CLOCK pin alone (MockingboardCard note).
+            // Times the speed menu's pacing k, as the replay cursor is: x2
+            // is an octave up as well as twice the tempo (HostPacing.h).
             ticksPerSample = static_cast<float>(
-                ayClockHz() / 8.0
+                replayClockHz() / 8.0
                 * static_cast<double>(liveClockScale)
                 / static_cast<double>(sr));
             invTicksPerSample =
@@ -379,7 +389,8 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
             std::lock_guard<std::mutex> lk(parent->mtx_);
             for (auto& speech : parent->ssi_)
                 speech.fillAudioTimed(speechScratch.data(), frameCount, sr,
-                    static_cast<double>(audioCursor) + cursorFrac, cyclesPerSample);
+                    static_cast<double>(audioCursor) + cursorFrac, cyclesPerSample,
+                    pacing());
         }
 
         for (int i = 0; i < frameCount; ++i) {

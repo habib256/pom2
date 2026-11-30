@@ -65,9 +65,13 @@ private:
     pom2::ay::DcBlocker psgDc_[2];
     std::deque<std::array<float, 2>> pcm_;
     double cpuHz_ = 1022727, busHz_ = 1022727;
-    double machineCpuHz_ = 0; // VIA divider only; zero keeps standalone hosts' clock
+    double machineCpuHz_ = 0; // VIA divider, speech, pacing k; zero keeps standalone hosts' clock
     bool busClockSet_ = false;
     double viaPhase_ = 0, speechPhase_ = 0, samplePhase_ = 0;
+    /// Faster than x1 (HostPacing.h): the speech level averaged over the
+    /// host sample being built, and the part of it covered. Host side only:
+    /// not in the snapshot (a restore starts the sample's average afresh).
+    double speechAcc_ = 0, speechWeight_ = 0;
     uint32_t rate_ = kAudioSampleRate;
     int16_t lastSpeech_ = -1;
     uint8_t lastWrite_ = 0;

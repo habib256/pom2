@@ -19,7 +19,9 @@ dropping its cards and disks.
   II's four PROM images and configuration, Slinky's 4 KB firmware, and the
   clock card's slot/expansion ROM bytes are embedded. Empty slots are
   reconstructed as well. Slinky's sparse 1 MB RAM and the clock's in-progress serial and
-  timer state are included; host wall-clock time continues advancing. The
+  timer state are included; host wall-clock time continues advancing (the
+  calendar is the real date, the one part of the card outside the machine's
+  time — DEV.md § Clock & threading, the host-pacing law). The
   clock counts its TP and DATA_OUT phases on the video standard's clock, never
   an accelerator's (the uPD1990AC has its own crystal), so its record is the
   same with a Zip Chip, a FASTChip or a TransWarp running; under one, the

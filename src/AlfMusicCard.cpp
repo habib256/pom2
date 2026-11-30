@@ -74,6 +74,13 @@ void AlfMusicCard::setCpuClock(double hz)
                         std::memory_order_relaxed);
 }
 
+void AlfMusicCard::setMachineCpuClock(double hz)
+{
+    if (!(hz > 0.0)) return;
+    out_.replayHz.store(timeline_.setMachineCpuClock(hz, busNow(busCycleCounter())),
+                        std::memory_order_relaxed);
+}
+
 void AlfMusicCard::setStandardClock(double hz)
 {
     if (!(hz > 0.0)) return;

@@ -322,7 +322,8 @@ does not alter the adjacent stick's response. Modes and speeds are saved;
 velocity positions start centred on launch. A source/controller/mode/inversion
 change or disconnect resets the affected position. Pause, menus, loss of focus
 and keyboard/mouse overrides stop velocity accumulation. Updates use host
-elapsed time, independent of emulation turbo; gaps over 100 ms are discarded
+elapsed time — the time of your hand, not the machine's — independent of the
+speed menu and of the disk-loading burst; gaps over 100 ms are discarded
 instead of producing a catch-up movement. These modes apply to physical
 controller sources; keyboard and mouse retain their existing direct mapping.
 
@@ -378,7 +379,9 @@ which the host keyboard normally uses for clipboard paste.
 
 And yes, you can print. Open **Devices → ImageWriter II (printout)**, connect
 a printer interface, and watch the dots appear on the page. The printer handles
-text, graphics and colour, with PNG and multi-page PDF export.
+text, graphics and colour, with PNG and multi-page PDF export. It prints at
+its real speed in the machine's time: faster under the speed menu, stopped
+while the machine is paused ([Speed, slow motion and pause](#speed-slow-motion-and-pause)).
 
 ### Load and record a cassette
 
@@ -1002,11 +1005,42 @@ address box, say), and the Windows AltGr key never triggers them — AltGr+3
 still types `#` on a French keyboard. They are the keys' positions, so on
 AZERTY they are the top-row keys whatever they print.
 
+### Speed, slow motion and pause
+
+Seen from inside the machine, nothing distinguishes a 2× universe from a
+normal one. Two different things change speed:
+
+- **The speed menu** (2×, 4×, MAX, slow motion from 50 % down to 0.1 %),
+  `--speed`, `--cpu-max` and **pause** change how fast the *whole* machine
+  runs against your clock — the processor, every card, the drives, the
+  picture, the cassette, the printer, every sound. The Apple II cannot tell:
+  a program does exactly what it does at 1×, only sooner or later.
+- **An accelerator** (Zip Chip, FASTChip //e, TransWarp, the //c Plus's
+  4 MHz) is part of the machine: it speeds up only the processor. Music,
+  speech, timers, drives and the printer keep their own pace, as on the
+  real card, and a session saves it.
+
+The two multiply: a Zip Chip at 4× in a 2× universe is a processor eight
+times faster than a real Apple II, with everything else at 2×.
+
 `--speed` sets a cycles-per-frame budget: normal
 speed is one video frame: 17030 for NTSC or 20280 for PAL. `--cpu-max` fast-forwards emulated time while keeping the machine’s device clocks consistent;
 the achievable emulation speed depends on the host.
 CLI speed values above 2000000 are clamped with a warning; the HTTP `/speed`
 endpoint rejects out-of-range values instead.
+
+Sound follows the speed menu like a tape played fast: at 2× every sound —
+the speaker, the Mockingboard, speech cards, DACs, even the drive's motor —
+plays twice as fast and an octave higher; at 50 % half as fast and an octave
+lower. The printer prints twice as fast at 2× and stops while the machine is
+paused. MAX, and the automatic burst of speed while a disk loads, cannot
+know how fast they run: under MAX sound keeps its normal pitch, during the
+burst the pitch of the speed you chose, and both skip what cannot be played
+in time. An accelerator changes neither pitch
+nor pace. What lies outside the Apple II keeps your time: a clock card reads
+the real date, a network or serial connection talks to the real world, and
+MIDI notes sent to the computer's synthesiser follow the tempo but not the
+pitch.
 
 For the //c+, `--35-disk1`, `--35-disk2` and `--35-disk3` mount GCR
 400/800 KiB media in the internal Sony, first external Sony and second

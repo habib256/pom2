@@ -18,6 +18,8 @@
 
 #include "EchoPlusCard.h"
 
+#include "HostPacing.h"
+
 #include "M6502.h"
 
 #include <algorithm>
@@ -33,6 +35,10 @@ struct EchoPlusCard::AudioSrc : public AudioSource, public RateAware
     std::atomic<uint32_t> sampleRate { kAudioSampleRate };
     std::atomic<float>    volume     { 0.7f };
     std::atomic<bool>     muted      { false };
+    /// The paced and the machine clock (setCpuClock / setMachineCpuClock):
+    /// their ratio is the speed menu's k (HostPacing.h). 0 = not given.
+    std::atomic<double>   pacedHz    { 0.0 };
+    std::atomic<double>   machineHz  { 0.0 };
 
     // Host gain only: muting must never pause the chip's playback cursor.
     // Audio-thread-only, with the same 5 ms ramp as the Mockingboard.
@@ -61,7 +67,9 @@ struct EchoPlusCard::AudioSrc : public AudioSource, public RateAware
         // source of truth for chip-side scaling).
         {
             std::lock_guard<std::mutex> lk(parent->mtx_);
-            parent->ssi_.fillAudio(output, frameCount, sr);
+            parent->ssi_.fillAudio(output, frameCount, sr,
+                pom2::hostPacing(pacedHz.load(std::memory_order_relaxed),
+                                 machineHz.load(std::memory_order_relaxed)));
         }
         for (int i = 0; i < frameCount; ++i) {
             if (gainRamp < target) gainRamp = std::min(target, gainRamp + step);
@@ -167,6 +175,7 @@ void EchoPlusCard::slotRomWrite(uint8_t low8, uint8_t v)
 
 void EchoPlusCard::setCpuClock(double hz)
 {
+    if (hz > 0.0) audio_->pacedHz.store(hz, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lk(mtx_);
     if (!machineClockSet_) ssi_.setCpuClockHz(hz);
 }
@@ -174,6 +183,7 @@ void EchoPlusCard::setCpuClock(double hz)
 void EchoPlusCard::setMachineCpuClock(double hz)
 {
     if (!(hz > 0.0)) return;
+    audio_->machineHz.store(hz, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lk(mtx_);
     machineClockSet_ = true;
     ssi_.setCpuClockHz(hz);

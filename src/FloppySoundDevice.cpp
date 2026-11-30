@@ -301,6 +301,11 @@ void FloppySoundDevice::setCpuClock(double hz)
     if (hz > 0.0) cpuClockHz_.store(hz, std::memory_order_relaxed);
 }
 
+void FloppySoundDevice::setHostPacing(double k)
+{
+    if (k > 0.0 && std::isfinite(k)) hostPacing_.store(k, std::memory_order_relaxed);
+}
+
 void FloppySoundDevice::setMotorPitch(float p)
 {
     if (p < 0.5f) p = 0.5f;
@@ -510,8 +515,12 @@ void FloppySoundDevice::drainCommands()
                     // stamps come from the emulated CPU and a PAL profile
                     // runs it at 1.0156 MHz. setVideoStandard pushes the
                     // value, the same fan-out the speaker and cassette get.
+                    // The clock is the PACED one (the controller's
+                    // fan-out), so this is host time; times k it is the
+                    // machine's own (setHostPacing): the cadence a drive at
+                    // x1 would show, the sample then played k times faster.
                     gapMs = static_cast<double>(dc) * 1000.0 /
-                            cpuClockHz_.load(std::memory_order_relaxed);
+                            cpuClockHz_.load(std::memory_order_relaxed) * pacing_;
                 } else if (c.emuCycles == lastStepCycle_) {
                     // Two events at the same emulated cycle — a real burst.
                     // The floor below clamps to 1 ms → SEEK_2MS @ pitch 2.0,
@@ -557,7 +566,7 @@ void FloppySoundDevice::drainCommands()
                     // keeps the seek loop musical.
                     if (!(stepPitch_ > 0.0) || stepPitch_ > 4.0) stepPitch_ = 1.0;
                     seekTimeoutFrame_ =
-                        now + static_cast<uint64_t>(kSeekTimeoutMs * sr / 1000.0);
+                        now + static_cast<uint64_t>(kSeekTimeoutMs * sr / 1000.0 / pacing_);
                     break;
                 }
                 // Fall through to single-step on out-of-range rate.
@@ -632,7 +641,7 @@ void FloppySoundDevice::mixOneShot(int sampleIdx, double& pos, double pitch,
     const Sample& s = samples_[sampleIdx];
     if (s.data.empty()) return;
     const double rate = pitch * static_cast<double>(s.sourceRate)
-                              / static_cast<double>(hostSampleRate());
+                              / static_cast<double>(hostSampleRate()) * pacing_;
     // Defensive: a non-finite rate (NaN/INF) from pathological pitch
     // values would hang the wrap-loop in mixLoop. Bail silently — the
     // caller's state machine will recover on its next event.
@@ -658,7 +667,7 @@ void FloppySoundDevice::mixLoop(int sampleIdx, double& pos, double pitch,
     const Sample& s = samples_[sampleIdx];
     if (s.data.size() < 2) return;
     const double rate = pitch * static_cast<double>(s.sourceRate)
-                              / static_cast<double>(hostSampleRate());
+                              / static_cast<double>(hostSampleRate()) * pacing_;
     // Defensive: see mixOneShot. INF rate would make the wrap-loop spin
     // forever (INF - len == INF in IEEE 754).
     if (!(rate > 0.0) || rate > 1e6) return;
@@ -758,7 +767,7 @@ void FloppySoundDevice::drainVirtualII(const Cmd& c)
         if (anyStepSeen_) {
             if (c.emuCycles > lastStepCycle_) {
                 gapMs = static_cast<double>(c.emuCycles - lastStepCycle_) * 1000.0 /
-                        cpuClockHz_.load(std::memory_order_relaxed);
+                        cpuClockHz_.load(std::memory_order_relaxed) * pacing_;
             } else if (c.emuCycles == lastStepCycle_) {
                 gapMs = 0.0;
             }
@@ -826,7 +835,7 @@ void FloppySoundDevice::mixVii(int idx, double& pos, double pitch, bool loop,
     const Sample& s = vii_[idx];
     if (s.data.size() < 2) return;
     const double rate = pitch * static_cast<double>(s.sourceRate)
-                              / static_cast<double>(hostSampleRate());
+                              / static_cast<double>(hostSampleRate()) * pacing_;
     if (!(rate > 0.0) || rate > 1e6) {
         if (!loop) pos = static_cast<double>(s.data.size());
         return;
@@ -924,6 +933,9 @@ void FloppySoundDevice::fillVirtualII(float* output, int frameCount)
 void FloppySoundDevice::fillAudioBuffer(float* output, int frameCount)
 {
     if (frameCount <= 0) return;
+    // The speed menu's pacing k, once per buffer, for every voice and for
+    // the cadence of the steps drained below (setHostPacing).
+    pacing_ = hostPacing_.load(std::memory_order_relaxed);
     // AudioDevice::mixSources zeroes the temp buffer before calling each
     // source, so we mix additively into a zero-initialised window.
 
@@ -1111,7 +1123,7 @@ void FloppySoundDevice::mixExtra(float* out, int frames, float gain)
         const Sample& s = extras_[static_cast<size_t>(extraIdx_)];
         const size_t  n = s.data.size();
         const double rate = static_cast<double>(s.sourceRate) /
-                            static_cast<double>(hostSampleRate());
+                            static_cast<double>(hostSampleRate()) * pacing_;
         if (n < 2 || !(rate > 0.0) || rate > 1e6) { extraIdx_ = -1; break; }
         for (; done < frames; ++done) {
             if (extraPos_ >= static_cast<double>(n - 1)) break;

@@ -24,6 +24,7 @@
 
 #include "CpuClock.h"
 #include "Debugger.h"
+#include "HostPacing.h"
 
 #include <mutex>
 
@@ -110,6 +111,12 @@ void EmulationController::applyClockLocked(double hz, double stockHz, double mac
     if (tape)      tape->setCpuClock(hz);
     if (floppy525) floppy525->setCpuClock(stockHz);   // the Disk II stamps stock time
     if (floppy35)  floppy35->setCpuClock(hz);
+    // The speed menu's pacing k (HostPacing.h): the drive noise follows the
+    // universe's time like every other sound. The cards derive the same k
+    // from the two clocks below.
+    const double pacing = pom2::hostPacing(hz, machineHz);
+    if (floppy525) floppy525->setHostPacing(pacing);
+    if (floppy35)  floppy35->setHostPacing(pacing);
     for (int slot = 0; slot < SlotBus::kSlotCount; ++slot)   // 0: the aux slot
         if (SlotPeripheral* card = mem.slotBus().peripheral(slot)) {
             card->setCpuClock(hz);

@@ -20,6 +20,7 @@
 #include "PorteParoleCard.h"
 
 #include "ByteIO.h"
+#include "HostPacing.h"
 #include "M6502.h"
 
 #include <algorithm>
@@ -80,7 +81,16 @@ void PorteParoleCard::setCpu(M6502* cpu)
 void PorteParoleCard::setCpuClock(double hz)
 {
     std::lock_guard<std::mutex> lock(mtx_);
+    // The paced clock is kept for the host conversion only (pushSample).
+    if (std::isfinite(hz) && hz > 0.0) pacedHz_ = hz;
     if (!machineClockSet_) applyClock(hz);
+}
+
+double PorteParoleCard::pacing() const
+{
+    // k is the paced clock over the machine's (HostPacing.h); 1 until the
+    // machine clock has been given, as for a hand-built card.
+    return machineClockSet_ ? pom2::hostPacing(pacedHz_, cpuHz_) : 1.0;
 }
 
 void PorteParoleCard::setMachineCpuClock(double hz)
@@ -107,6 +117,7 @@ void PorteParoleCard::setSampleRate(uint32_t hz)
     if (hz < 8000 || hz > 192000 || hz == rate_) return;
     rate_ = hz;
     samplePhase_ = 0;
+    boxAcc_ = 0.0;
     previousSample_ = 0;
     pcm_.clear();
 }
@@ -127,6 +138,7 @@ void PorteParoleCard::onPowerCycle()
     pcm_.clear();
     clockRemainder_ = 0.0;
     samplePhase_ = 0;
+    boxAcc_ = 0.0;
     previousSample_ = 0;
     lastCycle_ = cpu_ ? boundaryCycle(cpu_) : lastCycle_;
 }
@@ -140,6 +152,7 @@ void PorteParoleCard::onTimeJump()
     std::lock_guard<std::mutex> lock(mtx_);
     pcm_.clear();
     samplePhase_ = 0;
+    boxAcc_ = 0.0;
     previousSample_ = 0;
     if (cpu_) lastCycle_ = boundaryCycle(cpu_);
 }
@@ -161,6 +174,7 @@ void PorteParoleCard::syncAt(uint64_t now)
         // the host resampler from here.
         pcm_.clear();
         samplePhase_ = 0;
+        boxAcc_ = 0.0;
         previousSample_ = 0;
     }
     lastCycle_ = now;
@@ -190,23 +204,52 @@ void PorteParoleCard::advance(uint64_t cycles)
     const double exact = clockRemainder_ + double(cycles) * kChipClockHz;
     const auto clocks = static_cast<uint64_t>(std::floor(exact / cpuHz_));
     clockRemainder_ = exact - double(clocks) * cpuHz_;
+    // The host rate the chip's output is rendered at: the speed menu's
+    // pacing k enters here and nowhere else (pushSample, HostPacing.h).
+    const uint32_t rate = pom2::pacedRenderRate(rate_, pacing());
     // Bound temporary PCM storage even for large headless/turbo advances.
     uint64_t left = clocks;
     while (left) {
         const uint64_t count = std::min<uint64_t>(left, 40000);
         scratch_.clear();
         chip_.advanceClocks(count, &scratch_);
-        for (int16_t sample : scratch_) pushSample(sample);
+        for (int16_t sample : scratch_) pushSample(sample, rate);
         left -= count;
     }
 }
 
-void PorteParoleCard::pushSample(int16_t level)
+void PorteParoleCard::pushSample(int16_t level, uint32_t rate)
 {
-    samplePhase_ += rate_;
+    // The chip's 48 kHz output is EMULATED time. Under the speed menu's
+    // pacing k it is rendered at `rate`, the host rate over k (HostPacing.h),
+    // so x2 plays the voice twice as fast AND an octave up, as the speaker
+    // does; until 2026-11-30 it was resampled at the host rate whatever k
+    // was, and x2 kept the pitch while the backlog rule (AudioSrc) dropped
+    // half of the words. At x1 `rate` is `rate_` and nothing moves.
+    if (rate < rate_) {
+        // Faster than x1: a host sample now spans more of the chip's output
+        // than one 48 kHz step, and interpolating between two of them would
+        // fold the rest into the audible band. Average what it spans (a box):
+        // a native sample lasts `rate` units, a host sample kNativeRate.
+        uint32_t left = rate;
+        while (samplePhase_ + left >= kNativeRate) {
+            const uint32_t take = kNativeRate - samplePhase_;
+            boxAcc_ += double(level) * take;
+            left -= take;
+            pcm_.push_back(float(boxAcc_ / kNativeRate) / 32768.0f);
+            if (pcm_.size() > kMaxQueue) pcm_.pop_front();
+            boxAcc_ = 0.0;
+            samplePhase_ = 0;
+        }
+        boxAcc_ += double(level) * left;
+        samplePhase_ += left;
+        previousSample_ = level;
+        return;
+    }
+    samplePhase_ += rate;
     while (samplePhase_ >= kNativeRate) {
         samplePhase_ -= kNativeRate;
-        const double t = 1.0 - double(samplePhase_) / rate_;
+        const double t = 1.0 - double(samplePhase_) / rate;
         pcm_.push_back(float(previousSample_ + (level - previousSample_) * t) / 32768.0f);
         if (pcm_.size() > kMaxQueue) pcm_.pop_front();
     }
@@ -294,6 +337,7 @@ void PorteParoleCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     if (cpu_) lastCycle_ = boundaryCycle(cpu_);
     pcm_.clear();
     samplePhase_ = 0;
+    boxAcc_ = 0.0;
     previousSample_ = 0;
 }
 

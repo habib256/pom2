@@ -10,6 +10,69 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-11-30 — The speed menu speeds up the whole universe: tempo AND pitch, every card
+
+The owner's ruling, for all cards: "at x2 it is the time of POM2's WHOLE
+universe that speeds up, so speech and the SSI263 must be x2 as well". The
+speed menu (x2, x4), `--speed`, slow motion and MAX are host pacing: the guest
+cannot tell, so what one hears under pacing k is the x1 machine played k
+times faster, like a tape. An accelerator (Zip Chip, FASTChip, TransWarp, the
+//c Plus's 4x) is machine state and moves nothing. This **reverses** the
+2026-11-09 choice ("Audio event replay and its buffer lag follow the menu
+too, with AY tone pitch preserved"; v1.2.1's notes: "Music keeps its
+pitch").
+
+- **The sources disagreed.** At x2 the speaker, the cassette monitor, the
+  S.A.M. and the Echo+'s TMS5220 rose an octave; the Mockingboard, Phasor,
+  MEGA Audio and Echo+ AYs, the A.L.F.'s SN76489s, the SSI263s (Sound II,
+  Echo, Phasor) and the Porte Parole kept their pitch while their tempo
+  doubled — the Porte Parole by dropping half of each word to its backlog
+  rule, the Echo's SSI263 by cutting each phoneme short — and the drive's
+  motor hummed at x1 while its seeks changed sample class.
+- **One mechanism** (`HostPacing.h`). Every source renders EMULATED time, and
+  k enters only at the conversion to host samples: k =
+  `hostPacing(setCpuClock, setMachineCpuClock)`, the ratio of the two clocks
+  the controller already fans out, computed by that one function. The AYs
+  clock their generators on the replay clock (`replayClockHz`, k x the bus);
+  the SSI263 renders its three voices at the host rate over k; the Porte
+  Parole resamples to it; the Echo+ AYs advance k times the ticks a sample;
+  `StockTimeline` (S.A.M., A.L.F.) stamps against the MACHINE clock and
+  replays at the standard times k — the S.A.M. was right by accident (a DAC
+  level has no pitch), the A.L.F.'s latch-collision count no longer depends
+  on the pacing; the drive sounds get `setHostPacing(k)`, play every sample
+  k times faster and classify steps in the machine's milliseconds. DC
+  blockers, ramps and backlog leads stay in host time (slow motion holds no
+  level). Nothing in a card record depends on k.
+- **x1 is bit for bit what it was**, and so are MAX and the disk turbo,
+  where the two clocks are one number and k is exactly 1.0; there each source
+  keeps its backlog rule (x1 pitch, what cannot be played in time dropped).
+- **Faster than x1, each source averages what a host sample spans** where it
+  picked one value at x1 (the SSI263 recorded and native voices, the
+  TMS5220, the MEA8000), as the AYs, SN76489s and DACs already did; an AY
+  note that x4 pushes past the host's Nyquist aliases at about the level an
+  x1 note above 22 kHz does.
+- **The Super Serial Card's idle transmit interrupt counted the paced
+  clock**: at x2 a 9600-baud line ticked at 4800 in the guest's time. It now
+  counts the machine clock; the socket keeps its wall-clock pace.
+- Not covered, by design: the AY Keyboard and SFX tools, MIDI notes' pitch
+  (a host synth: their tempo follows k). Not covered by this change: the
+  cassette's audio-file deck (a host player the machine cannot read; whether
+  the law reaches it is open) and the printer, still host-paced here
+  (`PrinterSoundSink.h`) — the owner ruled the same day that it follows the
+  machine's time too: k times faster, stopped on pause (its own entry).
+- **The rule, in one sentence** (owner, 2026-11-30): seen from inside the
+  machine, nothing distinguishes a x2 universe from a normal one. An
+  accelerator inside a paced universe multiplies with it (x4 in x2: a 6502
+  at x8, everything else at x2).
+- **Pinned.** `host_pacing_law` (new): the Mockingboard, Phasor, speaker,
+  S.A.M., A.L.F., Echo SSI263, Porte Parole and Echo+ at x0.5/x1/x2 (pitch k,
+  tempo k), under an accelerator (nothing moves), at x1 with one clock and
+  with two (identical), slow motion 0.1 % (finite, no stuck level), and the
+  SSC at x2. `floppy_sound_smoke` (the spin-up at x2 is the x1 one
+  compressed; a 40 ms seek stays a seek at x0.5), `device_standard_clock`
+  (the drives are handed k), `mockingboard_audio_quality` (purity at x4 now
+  measured an octave and two up).
+
 ## 2026-11-30 — The ThunderClock+ saves under an accelerator; a MIDI byte restores to the cycle
 
 Two defects found by reading during the session ratchet work, then a pass of
@@ -68,8 +131,9 @@ the ratchet with an accelerator engaged, which found more.
   and frames ran off the guest's time, and a session saved at one pacing
   was another timeline at the next. They now count the machine clock (an
   accelerator's, never the pacing); at x1 nothing moves. At x2 the SSI263s
-  and the Porte Parole keep their pitch at the machine's pace, the TMS5220
-  speeds up like the speaker. `CLAUDE.md`'s line on SSI263 phoneme lengths
+  and the Porte Parole then kept their pitch at the machine's pace while the
+  TMS5220 sped up like the speaker — reversed the same day: every source
+  now rises with the speed menu (entry above). `CLAUDE.md`'s line on SSI263 phoneme lengths
   says which clock.
 - **A load keeps the host's pacing.** A rebuild reset the speed menu, slow
   motion and MAX to the profile's 1x; it now keeps them as the factor of a

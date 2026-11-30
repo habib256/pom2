@@ -859,6 +859,7 @@ set(POM2_FOUNDATION_HEADERS
     src/Logger.h
     src/HostIoEpoch.h
     src/HostClock.h
+    src/HostPacing.h
     src/InputEvent.h
     src/NetworkBackend.h
     src/NetworkValues.h
@@ -1534,6 +1535,7 @@ set(HEADERS
     src/Logger.h
     src/HostIoEpoch.h
     src/HostClock.h
+    src/HostPacing.h
     src/InputEvent.h
     src/Settings.h
     src/SessionSettings.h

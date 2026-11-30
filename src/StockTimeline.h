@@ -32,11 +32,24 @@
 // dropping its 52 ms slot slow-down after the last write played the tail of
 // every S.A.M. utterance ~4x fast).
 //
+// The stock axis is EMULATED time (2026-11-30). `ratio` is the stock clock
+// over the MACHINE clock (setMachineCpuClock: the standard times any
+// accelerator, never the speed menu's pacing), and `replayHz()` is the stock
+// clock times the pacing k (HostPacing.h): the conversion to host samples is
+// the one place the speed menu acts. Until then the ratio was taken against
+// the PACED clock, so a stamp was host time: the S.A.M. came out right by
+// accident (a DAC level has no pitch of its own), the A.L.F. kept its pitch
+// at x2 while its tempo doubled (its chips count stamps), and its latch-
+// collision count depended on the host's pacing. A host that never gives
+// the machine clock (a hand-built card) keeps the paced one, as before.
+//
 // Not thread-safe: CPU thread only (the card's bus accesses and the clock
 // fan-out both run under stateMutex).
 
 #ifndef POM2_STOCK_TIMELINE_H
 #define POM2_STOCK_TIMELINE_H
+
+#include "HostPacing.h"
 
 #include <cstdint>
 
@@ -56,14 +69,24 @@ public:
         return static_cast<uint64_t>(toStock(cycle) + 0.5);
     }
 
-    /// The CPU clock changed (an accelerator, the speed menu, PAL/NTSC).
-    /// `now` is the bus counter. Returns the replay rate to hand the audio
-    /// side.
+    /// The PACED CPU clock changed (an accelerator, the speed menu,
+    /// PAL/NTSC). `now` is the bus counter. Returns the replay rate to hand
+    /// the audio side. It sets the axis's slope only while no machine clock
+    /// has been given.
     double setCpuClock(double hz, uint64_t now)
     {
         if (!(hz > 0.0)) return replayHz();
-        cpuHz_ = hz;
-        rebase(cpuHz_, now);
+        pacedHz_ = hz;
+        if (!(machineHz_ > 0.0)) rebase(pacedHz_, now);
+        return replayHz();
+    }
+    /// The MACHINE clock changed (an accelerator, PAL/NTSC — never the speed
+    /// menu): the slope of the axis from `now` on.
+    double setMachineCpuClock(double hz, uint64_t now)
+    {
+        if (!(hz > 0.0)) return replayHz();
+        machineHz_ = hz;
+        rebase(machineHz_, now);
         return replayHz();
     }
     /// The video standard's nominal clock: the stock axis.
@@ -71,7 +94,8 @@ public:
     {
         if (!(hz > 0.0)) return replayHz();
         stockHz_ = hz;
-        rebase(cpuHz_ > 0.0 ? cpuHz_ : hz, now);
+        const double clock = stampClockHz();
+        rebase(clock > 0.0 ? clock : hz, now);
         return replayHz();
     }
 
@@ -83,13 +107,23 @@ public:
         offset_ = static_cast<double>(now) * (1.0 - ratio_);
     }
 
-    /// The rate stamps are replayed at: the stock clock once given, else
-    /// the CPU clock, else 0 (never given — the caller keeps its default).
-    double replayHz() const { return stockHz_ > 0.0 ? stockHz_ : cpuHz_; }
+    /// The rate stamps are replayed at, in stamps per HOST second: the stock
+    /// clock once given (else the CPU clock, else 0 — never given, the
+    /// caller keeps its default), times the speed menu's pacing k. Exactly
+    /// the stock clock at x1.
+    double replayHz() const
+    {
+        const double base = stockHz_ > 0.0 ? stockHz_ : stampClockHz();
+        return base * pom2::hostPacing(pacedHz_, machineHz_);
+    }
     /// Stock cycles per CPU cycle (1 on a stock machine).
     double ratio() const { return ratio_; }
 
 private:
+    /// The clock the CPU cycles are counted at: the machine's once given,
+    /// else the paced one, else 0.
+    double stampClockHz() const { return machineHz_ > 0.0 ? machineHz_ : pacedHz_; }
+
     void rebase(double cpuHz, uint64_t now)
     {
         const double newHz = stockHz_ > 0.0 ? stockHz_ : cpuHz;
@@ -101,8 +135,9 @@ private:
         }
     }
 
-    double cpuHz_   = 0.0;   // 0 = never given
-    double stockHz_ = 0.0;   // 0 = never given: follow the CPU clock
+    double pacedHz_   = 0.0;   // 0 = never given
+    double machineHz_ = 0.0;   // 0 = never given: the paced clock stamps
+    double stockHz_   = 0.0;   // 0 = never given: follow the CPU clock
     double ratio_   = 1.0;
     double offset_  = 0.0;
 };

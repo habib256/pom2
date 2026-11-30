@@ -2,6 +2,7 @@
 #include "EchoPlusTMS5220Card.h"
 #include "M6502.h"
 #include "ByteIO.h"
+#include "HostPacing.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -66,7 +67,7 @@ void EchoPlusTMS5220Card::resetCard(bool powerCycle) {
     // cut an utterance mid-word and clear its FIFO and status.
     if (powerCycle) {
         speech_.reset();
-        pcm_.clear(); speechPhase_ = samplePhase_ = 0;
+        pcm_.clear(); speechPhase_ = samplePhase_ = 0; speechAcc_ = speechWeight_ = 0;
         lastSpeech_ = -1; lastWrite_ = 0;
         for (auto& dc : psgDc_) { dc.setRate(rate_); dc.reset(); }
     }
@@ -123,7 +124,7 @@ void EchoPlusTMS5220Card::setStandardClock(double hz) {
 void EchoPlusTMS5220Card::setSampleRate(uint32_t hz) {
     std::lock_guard<std::mutex> lock(mtx_);
     if (hz < 8000 || hz > 192000 || hz == rate_) return;
-    rate_ = hz; samplePhase_ = 0; pcm_.clear();
+    rate_ = hz; samplePhase_ = 0; speechAcc_ = speechWeight_ = 0; pcm_.clear();
     for (auto& dc : psgDc_) { dc.setRate(rate_); dc.reset(); }
 }
 void EchoPlusTMS5220Card::setVolume(float v) { std::lock_guard<std::mutex> l(mtx_); volume_ = std::isfinite(v) ? std::clamp(v, 0.0f, 2.0f) : 0; }
@@ -167,10 +168,24 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
     // guest's time, and a session saved at one pacing was another timeline at
     // the next). The host samples stay on the paced clock: they are output.
     const double speechHz = machineCpuHz_ > 0 ? machineCpuHz_ : cpuHz_;
+    // The speed menu's pacing k (HostPacing.h): a host sample spans k times
+    // the emulated time it spans at x1, so the AYs advance k times as many
+    // ticks per sample and the TMS5220's 8 kHz steps are averaged over it
+    // rather than picked (one pick in k would fold the steps' images into
+    // the audible band). x2 is then twice the tempo and an octave up for
+    // the whole card — the TMS5220 already was, the AYs kept their pitch
+    // until 2026-11-30. At x1 (k exactly 1) every sample is what it was.
+    const double pacing = pom2::hostPacing(cpuHz_, machineCpuHz_);
+    const bool squeeze = pacing > 1.0;
     double left = double(cycles);
     while (left > 0) {
         const double delta = std::min({left, (1 - speechPhase_) * speechHz / 8000,
                                             (1 - samplePhase_) * cpuHz_ / rate_});
+        if (squeeze) {
+            const double w = delta * rate_ / cpuHz_;
+            speechAcc_ += (lastSpeech_ == -1 ? 0.0 : double(lastSpeech_)) * w;
+            speechWeight_ += w;
+        }
         speechPhase_ += delta * 8000 / speechHz;
         samplePhase_ += delta * rate_ / cpuHz_;
         left -= delta;
@@ -180,12 +195,14 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
         }
         if (samplePhase_ >= 1 - 1e-10) {
             samplePhase_ = std::max(0.0, samplePhase_ - 1);
-            const float step = float(busHz_ / (8 * rate_));
+            const float step = float(busHz_ * pacing / (8 * rate_));
             // AY-3-8910 or -8913 counters: the process-wide choice (AUDIO-014).
             const pom2::ay::Voicing voicing = pom2::ay::voicing();
             const float psgLeft = pom2::ay::renderChipSample(synth_[0], ay_[0].regs, step, 1 / step, voicing);
             const float psgRight = pom2::ay::renderChipSample(synth_[1], ay_[1].regs, step, 1 / step, voicing);
-            const float speech = lastSpeech_ == -1 ? 0 : float(lastSpeech_) / 32768;
+            float speech = lastSpeech_ == -1 ? 0 : float(lastSpeech_) / 32768;
+            if (squeeze && speechWeight_ > 0) speech = float(speechAcc_ / speechWeight_ / 32768);
+            speechAcc_ = speechWeight_ = 0;
             // The PSG side only: the TMS5220's own output is already bipolar.
             const float acLeft  = psgDc_[0].process(psgLeft / 6);
             const float acRight = psgDc_[1].process(psgRight / 6);

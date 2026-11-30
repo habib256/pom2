@@ -211,7 +211,9 @@ void testTonalPurity(int pacing = 1, int accelerator = 1)
     src->fillAudioBuffer(buf.data(), static_cast<int>(N));
     src->fillAudioBuffer(buf.data(), static_cast<int>(N));
 
-    const double f0 = (1022727.0 / 8.0) / (2.0 * kPeriod);   // 3995.0 Hz
+    // 3995.0 Hz at x1; the speed menu's pacing raises it with the tempo
+    // (HostPacing.h — at x4 it is 15 980 Hz), an accelerator does not.
+    const double f0 = (1022727.0 / 8.0) / (2.0 * kPeriod) * pacing;
     const double frac = inharmonicFraction(buf, f0, kSr);
     std::printf("  tone TP=%d (%.0f Hz): inharmonic energy = %.2f %% (%.1f dB)\n",
                 kPeriod, f0, frac * 100.0, 10.0 * std::log10(frac));

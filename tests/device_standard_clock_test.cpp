@@ -173,6 +173,11 @@ int main()
             expect(controller.cassette().realtimeClockHz() == expected, "cassette monitor retuned");
             expect(controller.floppySound525().cpuClockHz() == expected, "5.25-inch sound retuned");
             expect(controller.floppySound35().cpuClockHz() == expected, "3.5-inch sound retuned");
+            // ...and handed the speed menu's pacing k, the ratio every card
+            // derives from its two clocks (HostPacing.h).
+            expect(controller.floppySound525().hostPacing() == multiplier &&
+                   controller.floppySound35().hostPacing() == multiplier,
+                   "drive sounds handed the pacing k");
             for (auto* probe : witnesses) {
                 expect(probe->cpu == expected, "slot/aux paced clock retuned");
                 expect(probe->machine == controller.machineCpuClockHz(), "slot/aux machine clock retuned");

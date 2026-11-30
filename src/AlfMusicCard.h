@@ -131,7 +131,12 @@ public:
     void deviceSelectWrite(uint8_t low4, uint8_t v) override;
     // deviceSelectRead: not overridden — the floating bus ([B] no driver).
 
+    /// Bytes are stamped on the STOCK timeline (StockTimeline.h: emulated
+    /// time, counted at the machine clock); the chips count stamps and the
+    /// output replays them at the stock rate times the speed menu's pacing
+    /// k (HostPacing.h) — x2 is twice the tempo and an octave up.
     void setCpuClock(double hz) override;
+    void setMachineCpuClock(double hz) override;
     void setStandardClock(double hz) override;
     /// Apple RESET does not reach the chips (no reset pin).
     void onReset() override {}

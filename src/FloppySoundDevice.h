@@ -160,6 +160,14 @@ public:
     /// other cycle-stamped audio consumer. Defaults to the NTSC nominal.
     void setCpuClock(double hz);
     double cpuClockHz() const { return cpuClockHz_.load(std::memory_order_relaxed); }
+    /// The speed menu's pacing k (HostPacing.h), from the controller's clock
+    /// fan-out beside setCpuClock. The drive is part of the machine, so its
+    /// noise obeys the same law as every sound source: the step cadence is
+    /// classified in EMULATED milliseconds and every sample plays k times
+    /// faster — at x2 the motor hums and a seek buzzes an octave up, a tape
+    /// played fast. 1 (the default, x1, MAX, the disk turbo) changes nothing.
+    void setHostPacing(double k);
+    double hostPacing() const { return hostPacing_.load(std::memory_order_relaxed); }
 
     // ─── CPU-thread API ─────────────────────────────────────────────────
     /// Motor state changed. `withDisk` chooses the loaded vs empty
@@ -361,7 +369,8 @@ private:
     // MAME-compatible emulated time. `seekTimeoutFrame_` stays in
     // wall-clock audio frames because the seek loop's timeout marks
     // when the audio thread should stop the seek sample, which is a
-    // real-time event.
+    // real-time event — its LENGTH is emulated time, kSeekTimeoutMs / k
+    // of the host's (setHostPacing).
     int      stepSampleIdx_ = -1;
     double   stepPos_  = 0.0;
     double   stepPitch_ = 1.0;
@@ -440,6 +449,10 @@ private:
     /// Emulated CPU clock the step-cadence classifier divides by. UI/worker
     /// thread writes (setCpuClock), audio thread reads (drainCommands).
     std::atomic<double> cpuClockHz_{ static_cast<double>(POM2_CPU_CLOCK_HZ) };
+    /// setHostPacing's k; `pacing_` is the audio thread's copy, read once per
+    /// buffer at the top of fillAudioBuffer.
+    std::atomic<double> hostPacing_{ 1.0 };
+    double              pacing_ = 1.0;
 
     // ─── Helpers ────────────────────────────────────────────────────────
     static bool loadOneWav(const std::string& path, Sample& out);

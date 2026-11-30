@@ -78,6 +78,13 @@ void SamCard::setCpuClock(double hz)
     for (auto& d : dacs_) d.setCpuClock(replay);
 }
 
+void SamCard::setMachineCpuClock(double hz)
+{
+    if (!(hz > 0.0)) return;
+    const double replay = timeline_.setMachineCpuClock(hz, busNow(busCycleCounter()));
+    for (auto& d : dacs_) d.setCpuClock(replay);
+}
+
 void SamCard::setStandardClock(double hz)
 {
     if (!(hz > 0.0)) return;

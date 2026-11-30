@@ -19,6 +19,7 @@
 #include "AyPsgSynth.h"
 #include "ByteIO.h"
 #include "CpuClock.h"
+#include "HostPacing.h"
 #include "M6502.h"
 
 #include <algorithm>
@@ -130,11 +131,21 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         const double bus = busClockHz.load(std::memory_order_relaxed);
         return bus > 0.0 ? bus : cpuClockHz.load(std::memory_order_relaxed);
     }
+    /// The speed menu's factor k (HostPacing.h): the paced clock over the
+    /// machine clock, 1 until a host gives both.
+    double pacing() const
+    {
+        return pom2::hostPacing(cpuClockHz.load(std::memory_order_relaxed),
+                                machineCpuClockHz.load(std::memory_order_relaxed));
+    }
+    /// The AY clock as the host hears it: k times the bus clock. The replay
+    /// cursor AND the generators run on it (HostPacing.h), so under the
+    /// speed menu the music speeds up like a tape played fast — tempo and
+    /// pitch x k — while an accelerator, which moves neither clock, changes
+    /// nothing. At x1 it is `ayClockHz()` exactly (k is exactly 1.0).
     double replayClockHz() const
     {
-        const double machine = machineCpuClockHz.load(std::memory_order_relaxed);
-        return ayClockHz() * (machine > 0.0
-            ? cpuClockHz.load(std::memory_order_relaxed) / machine : 1.0);
+        return ayClockHz() * pacing();
     }
 
     // SSI263 mix scratch — member, not a per-callback local: this runs on
@@ -562,10 +573,15 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
         // Phase 0, NOT the CPU clock: an accelerator (TransWarp 3.5x, the
         // //c+ 4x) speeds the 6502 and leaves phase 0 alone. Deriving this
         // from `cpuClockHz` put every note 3.5x sharp under a TransWarp.
-        // The replay cursor above follows the speed menu; the generators
-        // retain the AY clock, preserving tone pitch during fast-forward.
+        // The speed menu's pacing k is another matter: it scales the whole
+        // universe, so the generators run on the SAME paced clock as the
+        // replay cursor above — x2 is an octave up as well as twice the
+        // tempo (owner's ruling 2026-11-30, HostPacing.h). Until then they
+        // kept the bare AY clock: the tempo doubled and the pitch did not.
+        // At x4 a sample spans ~11.6 base ticks; the box integration below
+        // band-limits it exactly as it does the ~2.9 of x1.
         const float ticksPerSample = static_cast<float>(
-            ayClockHz() / 8.0 / static_cast<double>(sr));
+            replayHz / 8.0 / static_cast<double>(sr));
         const float invTicksPerSample =
             (ticksPerSample > 0.0f) ? (1.0f / ticksPerSample) : 0.0f;
         // AY-3-8910 or -8913 counters (AUDIO-014), read once a buffer.
@@ -605,7 +621,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
             parent->ssi_->fillAudioTimed(
                 speechScratch.data(), frameCount, sr,
                 static_cast<double>(audioCursor) + cursorFrac,
-                cyclesPerSample);
+                cyclesPerSample, pacing());
             speechBuf = speechScratch.data();
         }
 

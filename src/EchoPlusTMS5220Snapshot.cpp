@@ -122,6 +122,7 @@ void EchoPlusTMS5220Card::loadSnapshotState(const uint8_t* data, size_t size) {
     for (int i = 0; i < 2; ++i) { ay_[i] = ay[i]; synth_[i] = synth[i]; }
     viaPhase_ = viaPhase; speechPhase_ = speechPhase;
     samplePhase_ = rate_ == rate ? samplePhase : 0;
+    speechAcc_ = speechWeight_ = 0;   // host side (EchoPlusTMS5220Card.h)
     lastSpeech_ = lastSpeech; lastWrite_ = lastWrite;
     pcm_.clear();
     // The boundary, not getCycleCountNow(): that still counts the live

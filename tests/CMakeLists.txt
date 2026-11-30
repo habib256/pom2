@@ -10760,6 +10760,17 @@ pom2_add_headless_test(test_porte_parole_card
     SOURCES porte_parole_card_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
+# The host-pacing law (HostPacing.h, owner's ruling 2026-11-30): under the
+# speed menu's k every sound source is its x1 output played k times faster —
+# pitch AND tempo — the Mockingboard, the Phasor, the speaker, the S.A.M.,
+# the A.L.F., the Echo's SSI263, the Porte Parole and the Echo+; under an
+# accelerator nothing moves; at x1 two clocks render what one renders. And
+# the SSC's idle transmit interrupt keeps the guest's baud at x2.
+pom2_add_headless_test(test_host_pacing_law
+    NAME host_pacing_law TIMEOUT 60
+    SOURCES host_pacing_law_test.cpp
+    LINK_LIBRARIES pom2_core_test)
+
 # Manual check: boot Ediciel's own Porte Parole disk (not in the repository)
 # with the card in slot 4, type, and write the card's audio to a WAV.
 add_executable(porte_parole_probe EXCLUDE_FROM_ALL porte_parole_probe.cpp)

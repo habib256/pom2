@@ -106,9 +106,11 @@ public:
     void setCpu(M6502* cpu) { cpu_ = cpu; }
 
     void deviceSelectWrite(uint8_t low4, uint8_t v) override;
-    /// Writes are stamped on the STOCK timeline (StockTimeline.h) and the
-    /// DACs replay at the stock rate.
+    /// Writes are stamped on the STOCK timeline (StockTimeline.h: emulated
+    /// time, counted at the machine clock) and the DACs replay at the stock
+    /// rate times the speed menu's pacing k (HostPacing.h).
     void setCpuClock(double hz) override;
+    void setMachineCpuClock(double hz) override;
     void setStandardClock(double hz) override;
     void onReset() override {}
     void onTimeJump() override;

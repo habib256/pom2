@@ -109,6 +109,9 @@ public:
     /// no longer depends on the host's pacing (2026-11-30: a session saved at
     /// one speed-menu setting and loaded at another rescaled the remainder).
     /// setCpuClock alone (a hand-built card, a session validator) still sets it.
+    /// The paced clock it is handed is kept for the host side: the two
+    /// clocks' ratio is the pacing k the voice is rendered at (HostPacing.h,
+    /// pushSample) — x2 is twice the tempo and an octave up.
     void setCpuClock(double hz) override;
     void setMachineCpuClock(double hz) override;
     void advanceCycles(int cycles) override;
@@ -137,7 +140,7 @@ private:
     void sync();
     void syncAt(uint64_t now);
     void advance(uint64_t cycles);
-    void pushSample(int16_t level);
+    void pushSample(int16_t level, uint32_t rate);
 
     std::unique_ptr<AudioSrc> audio_;
     int slot_;
@@ -146,10 +149,13 @@ private:
     uint64_t lastCycle_ = 0;
     Mea8000 chip_;
     double cpuHz_ = 1022727.0;
+    double pacedHz_ = 0.0;        ///< setCpuClock's paced clock (0 = not given): host side only
     bool machineClockSet_ = false;
     void applyClock(double hz);   ///< under mtx_
+    double pacing() const;        ///< the speed menu's k (HostPacing.h); under mtx_
     double clockRemainder_ = 0.0; ///< cycles * 4 MHz remainder, modulo cpuHz_
     uint32_t samplePhase_ = 0;   ///< host resampling phase, modulo 48000
+    double boxAcc_ = 0.0;        ///< faster than x1: the host sample being averaged
     int16_t previousSample_ = 0;
     std::vector<int16_t> scratch_;
     std::deque<float> pcm_;
