@@ -261,6 +261,17 @@ inline bool jsonOptionalIntOk(const std::string& body, const std::string& key, l
     return true;
 }
 
+/// An optional boolean key: absent is fine (`out` untouched); present, it
+/// must be the JSON literal true or false — anything else is a 400.
+inline bool jsonOptionalBoolOk(const std::string& body, const std::string& key, bool& out)
+{
+    if (jsonFindValueAt(body, key) == std::string::npos) return true;
+    const std::string v = jsonGetString(body, key);
+    if (v == "true")  { out = true;  return true; }
+    if (v == "false") { out = false; return true; }
+    return false;
+}
+
 /// A query-string number: decimal, or hex with `0x`. The whole token, no
 /// sign, no whitespace. `std::stol(..., 0)` read a leading 0 as OCTAL and
 /// dropped trailing garbage, so `/mem?addr=0800` read $0000 and `addr=0300`

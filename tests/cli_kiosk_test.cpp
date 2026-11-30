@@ -124,7 +124,8 @@ void checkEnvironmentDocumented()
     const auto env = usage.find("Environment (", from);
     assert(from != std::string::npos && env != std::string::npos);
     const std::string section = usage.substr(env, usage.find("\n}", env) - env);
-    const std::regex getenvCall(R"(getenv\s*\(\s*"(POM2_[A-Z0-9_]+)\")");
+    // getenv, or Utf8Path.h's envPath / envUtf8 for a variable naming a file.
+    const std::regex getenvCall(R"((?:getenv|envPath|envUtf8)\s*\(\s*"(POM2_[A-Z0-9_]+)\")");
     std::set<std::string> read;
     const fs::path srcDir = fs::path(POM2_TEST_SOURCE_DIR) / "src";
     assert(fs::is_directory(srcDir) && "POM2_TEST_SOURCE_DIR/src exists");
@@ -315,6 +316,89 @@ void testAddrParsingRejectsGarbage()
     assert(!parse({"POM2", "--run",  "3G"},   help).has_value());
     assert(!parse({"POM2", "--run",  "10000"},help).has_value());  // > $FFFF
     assert(!parse({"POM2", "--load", "ZZ:dummy.bin"}, help).has_value());
+}
+
+// The cross-development line (2026-11-29): `--load PATH` with the address in
+// the file name's #06AAAA tag, a Windows drive path that is not an address,
+// and the debugger's three flags. The tag itself is read when the action
+// runs (cli_runner pins that half).
+void testLoadWithoutAddressAndDebuggerFlags()
+{
+    using K = pom2::CliAction::Kind;
+    bool help = false;
+    auto p = parse({"POM2", "--session-load", "part4.pom2session",
+                    "--load", "PART5#066000", "--break", "6000", "--run", "6000",
+                    "--symbols", "part5.lbl", "--source-map", "part5.rep"}, help);
+    assert(p && !help);
+    assert(p->deferredActions.size() == 4);
+    assert(p->deferredActions[0].kind == K::SessionLoad);
+    assert(p->deferredActions[1].kind == K::Load);
+    assert(p->deferredActions[1].addressI == -1 && "no address: the name's tag gives it");
+    assert(p->deferredActions[1].pathS == "PART5#066000");
+    assert(p->deferredActions[2].kind == K::Break && p->deferredActions[2].addressI == 0x6000);
+    assert(p->deferredActions[3].kind == K::Run && p->deferredActions[3].addressI == 0x6000);
+    assert(p->symbolsPath == "part5.lbl" && p->sourceMapPath == "part5.rep");
+
+    // A drive letter is a path, not $000C; ADDR: before it still splits.
+    auto win = parse({"POM2", "--load", "C:\\demo\\PART5#066000"}, help);
+    assert(win && win->deferredActions[0].addressI == -1);
+    assert(win->deferredActions[0].pathS == "C:\\demo\\PART5#066000");
+    auto both = parse({"POM2", "--load", "6000:C:/demo/part5.bin"}, help);
+    assert(both && both->deferredActions[0].addressI == 0x6000);
+    assert(both->deferredActions[0].pathS == "C:/demo/part5.bin");
+
+    // --mount BEFORE any --session-load stays a startup mount; AFTER one it
+    // is an ordered action — the disk swapped into the restored drive.
+    auto swap = parse({"POM2", "--mount", "s6d2:other.dsk", "--session-load", "part4.pom2session",
+                       "--mount", "s6d1:megademo.dsk", "--load", "PART5#066000", "--run", "6000"}, help);
+    assert(swap && swap->mounts.size() == 1 && swap->mounts[0].drive == 2 &&
+           "a --mount before the session load keeps today's behaviour");
+    assert(swap->deferredActions.size() == 4);
+    assert(swap->deferredActions[0].kind == K::SessionLoad);
+    assert(swap->deferredActions[1].kind == K::Mount);
+    assert(swap->deferredActions[1].slotI == 6 && swap->deferredActions[1].driveI == 1);
+    assert(swap->deferredActions[1].pathS == "megademo.dsk");
+    assert(swap->deferredActions[2].kind == K::Load && swap->deferredActions[3].kind == K::Run);
+    assert(!parse({"POM2", "--session-load", "s.pom2session", "--mount", "s6d0:x.dsk"}, help) &&
+           "the same shape rules after a session load");
+
+    // --session-reopen-disks modifies the --session-load before it; the
+    // //c+ drives after a session load are ordered swaps (slot 0); a save
+    // records paths unless --session-save-no-paths.
+    auto reopen = parse({"POM2", "--35-disk1", "boot.po", "--session-load", "part4.pom2session",
+                         "--session-reopen-disks", "--35-disk2", "data.po",
+                         "--session-save", "a.pom2session", "--session-save-no-paths", "b.pom2session"}, help);
+    assert(reopen && reopen->disk35Internal == "boot.po" && "before the load: a startup mount");
+    assert(reopen->deferredActions.size() == 4);
+    assert(reopen->deferredActions[0].kind == K::SessionLoad && reopen->deferredActions[0].reopenDisks);
+    assert(reopen->deferredActions[1].kind == K::Mount && reopen->deferredActions[1].slotI == 0 &&
+           reopen->deferredActions[1].driveI == 2 && reopen->deferredActions[1].pathS == "data.po");
+    assert(reopen->deferredActions[2].kind == K::SessionSave && reopen->deferredActions[2].recordPaths);
+    assert(reopen->deferredActions[3].kind == K::SessionSave && !reopen->deferredActions[3].recordPaths);
+    assert(reopen->disk35External.empty());
+    assert(!parse({"POM2", "--session-reopen-disks", "--session-load", "s.pom2session"}, help) &&
+           "it needs a --session-load before it");
+    assert(!parse({"POM2", "--session-save-no-paths"}, help));
+    auto plain = parse({"POM2", "--session-load", "s.pom2session"}, help);
+    assert(plain && !plain->deferredActions[0].reopenDisks && "off by default");
+    // The debugger's state in the session: auto unless told (SessionDebugger.h).
+    assert(plain->deferredActions[0].debuggerMode == 0 && "auto: an empty debugger takes it");
+    auto keep = parse({"POM2", "--session-load", "a.pom2session", "--session-load", "b.pom2session",
+                       "--session-keep-debugger"}, help);
+    assert(keep && keep->deferredActions[0].debuggerMode == 0 &&
+           keep->deferredActions[1].debuggerMode == 1 && "the latest --session-load");
+    auto replace = parse({"POM2", "--session-load", "a.pom2session", "--session-replace-debugger"}, help);
+    assert(replace && replace->deferredActions[0].debuggerMode == 2);
+    assert(!parse({"POM2", "--session-keep-debugger", "--session-load", "s.pom2session"}, help) &&
+           "it needs a --session-load before it");
+    assert(!parse({"POM2", "--session-load", "s.pom2session", "--session-keep-debugger",
+                   "--session-replace-debugger"}, help) && "one or the other");
+
+    assert(!parse({"POM2", "--load", "6000:"}, help) && "an address with no path");
+    assert(!parse({"POM2", "--break", "12ZZ"}, help));
+    assert(!parse({"POM2", "--break"}, help));
+    assert(!parse({"POM2", "--symbols"}, help));
+    assert(!parse({"POM2", "--source-map"}, help));
 }
 
 void testPresetIieUnenhanced()
@@ -764,6 +848,8 @@ int main()
     std::printf("parseCli --load/--run hex addresses: OK\n");
     testAddrParsingRejectsGarbage();
     std::printf("parseCli rejects garbage/out-of-range addresses: OK\n");
+    testLoadWithoutAddressAndDebuggerFlags();
+    std::printf("parseCli --load PATH#06AAAA, --break, --symbols, --source-map: OK\n");
     testPresetIieUnenhanced();
     std::printf("parseCli --preset iie-u family: OK\n");
     testIntArgOverflowRejected();

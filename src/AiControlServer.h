@@ -62,6 +62,10 @@
 //   POST /session/save        → body {"path":"....pom2session"}; atomic bundle save
 //   POST /session/load        → body {"path":"..."}; reconstruct supported machine
 //                                and detached media; see docs/session-format.md.
+//   POST /program/load        → body {"path":"...", "addr":?, "session":"...",
+//                                "run":?} — [session load,] program store, [jump]
+//                                with the CPU held between them (ProgramLoad.h);
+//                                no addr = the name's #06AAAA tag.
 //   Printer/slot-log routes and full response shapes are listed in DEV.md.
 //   POST /speed               → body {"cycles_per_frame":N} OR {"preset":"1x|2x|max"}
 //   GET  /screen/text         → JSON Apple text RAM, columns/rows/first_row/page
@@ -107,14 +111,18 @@
 #define POM2_AI_CONTROL_SERVER_H
 
 #include "SocketCompat.h"   // socket_t / kInvalidSocket for the listener fd
+#include "SessionMedia.h"    // SessionHostPath (reopenRecordedDisks)
+#include "SessionDebugger.h" // DebuggerRestore (parseDebuggerRestore)
 
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 class EmulationController;
@@ -148,6 +156,13 @@ public:
     /// "Generate" button calls so nobody has to invent one — the previous UI
     /// offered an empty text box, and an empty box is open mode.
     static std::string generateToken();
+    /// The path fence every file-naming route goes through (safeCwdRelativePath
+    /// in AiControlServer.cpp): the canonical path when `in` resolves under
+    /// the working directory (unless that is $HOME or above), the user data
+    /// directory, or — reading only — the install tree; nullopt otherwise.
+    /// Public for the handlers in sibling files and for the tests that pin
+    /// it with Windows spellings (session_machine).
+    static std::optional<std::string> fencedPath(const std::string& in, bool mustExist);
 
     AiControlServer() = default;
     ~AiControlServer();
@@ -328,6 +343,17 @@ private:
     void handleScreenText(socket_t fd, const Request& req);
     void handleScreen  (socket_t fd, const Request& req);
     void handleMouse   (socket_t fd, const Request& req);
+    // AiControlServer_Program.cpp — a session, a program and a jump, held.
+    void handleProgramLoad(socket_t fd, const Request& req);
+    /// `"reopen_disks":true` (/session/load, /program/load): the recorded
+    /// source files back into their drives, as swaps. Returns the reply's
+    /// `"reopened":N,"kept":[…]` fields (each kept drive and why).
+    std::string reopenRecordedDisks(const std::vector<SessionHostPath>& recorded,
+                                    const std::vector<std::pair<int, int>>& explicitDrives);
+    /// `"debugger":"auto|keep|replace"` (absent: auto). False: another value.
+    static bool parseDebuggerRestore(const std::string& body, DebuggerRestore& out);
+    /// `"notes":[…]` — what a session load did besides the machine.
+    static std::string notesJson(const std::vector<std::string>& notes);
     // AiControlServer_Printer.cpp — docs/printer-detection.md.
     void handlePrinterPort (socket_t fd, const Request& req);
     void handleSlotLog     (socket_t fd, const Request& req);

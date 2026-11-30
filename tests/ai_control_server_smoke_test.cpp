@@ -43,6 +43,8 @@
 #include "MouseCard.h"
 #include "SlotBus.h"
 #include "SnapshotIO.h"
+#include "SessionArchive.h"
+#include "SessionMedia.h"
 #include "SystemProfile.h"
 #include "ProDOSHardDiskCard.h"
 #include "GrapplerCard.h"
@@ -1257,6 +1259,36 @@ void testSessionEndpoints(EmulationController& ctrl)
     r = post("/session/load", "{\"path\":\"" + name + "\"}");
     assert(r.status == 200);
     { auto st = ctrl.lockState(); assert(st.cpu().getProgramCounter() == 0x1234); st.cpu().setProgramCounter(oldPc); }
+    // The debugger's breakpoints travel with the session (SessionDebugger.h):
+    // an occupied debugger is kept unless the request says "replace".
+    {
+        auto st = ctrl.lockState(); (void)st;
+        ctrl.debugger().addBreakpoint(0xBEEF);
+        ctrl.syncDebugHook();
+    }
+    r = post("/session/save", "{\"path\":\"" + name + "\"}");
+    assert(r.status == 200);
+    {
+        auto st = ctrl.lockState(); (void)st;
+        ctrl.debugger().clearBreakpoints();
+        ctrl.debugger().addBreakpoint(0xCAFE);
+        ctrl.syncDebugHook();
+    }
+    r = post("/session/load", "{\"path\":\"" + name + "\"}");
+    assert(r.status == 200 && contains(r.body, "\"notes\":[") && contains(r.body, "kept its own"));
+    { auto st = ctrl.lockState(); (void)st; assert(ctrl.debugger().hasBreakpoint(0xCAFE) &&
+                                                  !ctrl.debugger().hasBreakpoint(0xBEEF)); }
+    r = post("/session/load", "{\"path\":\"" + name + "\",\"debugger\":\"replace\"}");
+    assert(r.status == 200 && contains(r.body, "restored"));
+    { auto st = ctrl.lockState(); (void)st; assert(ctrl.debugger().hasBreakpoint(0xBEEF) &&
+                                                  !ctrl.debugger().hasBreakpoint(0xCAFE)); }
+    assert(post("/session/load", "{\"path\":\"" + name + "\",\"debugger\":\"maybe\"}").status == 400);
+    {
+        auto st = ctrl.lockState();
+        ctrl.debugger().clearBreakpoints();
+        ctrl.syncDebugHook();
+        st.cpu().setProgramCounter(oldPc);
+    }
     r = post("/session/save", "{\"path\":\"wrong.pom2snap\"}");
     assert(r.status == 400);
     r = oneShot(kTestPort, "GET /session/save HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
@@ -1264,6 +1296,151 @@ void testSessionEndpoints(EmulationController& ctrl)
     std::filesystem::remove(name);
     ctrl.setMachineId(oldId);
     std::puts("  session save/load and suffix/method gates: OK");
+}
+
+// POST /program/load — the cross-development route (AiControlServer_Program.cpp):
+// a session restored, a program stored over it, the PC pointed at it, in one
+// request with the CPU held between the steps. The address comes from the
+// body or from the file name's #06AAAA tag; the file and the session go
+// through the path fence like every other route.
+void testProgramLoadEndpoint(EmulationController& ctrl)
+{
+    const std::string pid = std::to_string(::getpid());
+    const std::string session = "test_program_" + pid + ".pom2session";
+    const std::string tagged  = "PROG" + pid + "#066000";      // BIN at $6000
+    const std::string raw     = "prog_" + pid + ".bin";
+    const std::string text    = "NOTE" + pid + "#040010";      // TXT: aux is no address
+    auto writeFile = [](const std::string& name, std::vector<uint8_t> bytes) {
+        std::ofstream f(name, std::ios::binary | std::ios::trunc);
+        f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    writeFile(tagged, {0xA9, 0xBB});
+    writeFile(raw, {0xEA});
+    writeFile(text, {0x41});
+    const auto oldId = ctrl.machineId();
+    ctrl.setMachineId(pom2::snapshotMachineId(pom2::SystemProfile::AppleIIPlus));
+    uint16_t oldPc;
+    {
+        auto st = ctrl.lockState();
+        oldPc = st.cpu().getProgramCounter();
+        st.cpu().setProgramCounter(0x1234);
+        st.memory().writeRamUnchecked(0x6000, 0x00);
+    }
+    auto post = [&](const std::string& path, const std::string& body) {
+        return oneShot(kTestPort, "POST " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: " +
+                       std::to_string(body.size()) + "\r\n\r\n" + body);
+    };
+    HttpResponse r = post("/session/save", "{\"path\":\"" + session + "\"}");
+    assert(r.status == 200);
+    {
+        auto st = ctrl.lockState();
+        st.cpu().setProgramCounter(0x5678);
+        st.memory().writeRamUnchecked(0x6000, 0x11);
+    }
+    r = post("/program/load", "{\"path\":\"" + tagged + "\",\"session\":\"" + session +
+                              "\",\"run\":24576}");
+    if (r.status != 200) std::fprintf(stderr, "program/load: %s\n", r.body.c_str());
+    assert(r.status == 200 && contains(r.body, "\"addr\":24576"));
+    {
+        auto st = ctrl.lockState();
+        assert(st.cpu().getProgramCounter() == 0x6000 && "the run took the PC");
+        assert(st.memory().peekMainRam(0x6000) == 0xA9 && st.memory().peekMainRam(0x6001) == 0xBB &&
+               "the program landed over the restored session, at its name's address");
+    }
+    assert(ctrl.getMode() == EmulationController::Mode::Running && "run starts the machine");
+    ctrl.setMode(EmulationController::Mode::Stopped);
+
+    // An explicit address and no run: stored, and the machine stays as it was.
+    r = post("/program/load", "{\"path\":\"" + raw + "\",\"addr\":768}");
+    assert(r.status == 200);
+    { auto st = ctrl.lockState(); assert(st.memory().peekMainRam(0x0300) == 0xEA); }
+    assert(ctrl.getMode() == EmulationController::Mode::Stopped);
+    // Refusals, each before anything is touched.
+    assert(post("/program/load", "{\"path\":\"" + raw + "\"}").status == 400 &&
+           "no address and no #06AAAA tag");
+    assert(post("/program/load", "{\"path\":\"" + text + "\"}").status == 400 &&
+           "a TXT tag's aux is not a load address");
+    assert(post("/program/load", "{\"path\":\"" + raw + "\",\"addr\":49152}").status == 400 &&
+           "the I/O page is not memory");
+    assert(post("/program/load", "{\"path\":\"" + raw + "\",\"run\":70000}").status == 400);
+    assert(post("/program/load", "{\"path\":\"/etc/hosts\",\"addr\":768}").status == 403);
+    assert(post("/program/load", "{}").status == 400);
+
+    // "mount" — /disk's shape, drive 0-based: the image swapped into that
+    // drive before the program is stored. With no UI owner (this test) the
+    // controller-level path serves a Disk II. The request's own "path" is
+    // found at the top level even when "mount" carries one too.
+    const std::string disk = "swap_" + pid + ".dsk";
+    writeFile(disk, std::vector<uint8_t>(143360, 0x00));
+    DiskIICard* card = nullptr;
+    {
+        auto st = ctrl.lockState();
+        auto plugged = std::make_unique<DiskIICard>(6);
+        plugged->setIwmHost(false);
+        card = plugged.get();
+        st.memory().slotBus().plug(6, std::move(plugged));
+    }
+    r = post("/program/load", "{\"mount\":{\"slot\":6,\"drive\":0,\"path\":\"" + disk +
+                              "\"},\"path\":\"" + raw + "\",\"addr\":768}");
+    if (r.status != 200) std::fprintf(stderr, "program/load mount: %s\n", r.body.c_str());
+    assert(r.status == 200 && contains(r.body, "\"mount\":true"));
+    {
+        auto st = ctrl.lockState();
+        assert(card->isDiskLoaded(0) &&
+               std::filesystem::path(card->getDiskPath(0)).filename() == disk);
+    }
+    assert(post("/program/load", "{\"path\":\"" + raw + "\",\"addr\":768,\"mount\":{\"slot\":5,\"path\":\"" +
+                disk + "\"}}").status == 400 && "no Disk II in slot 5");
+    assert(post("/program/load", "{\"path\":\"" + raw + "\",\"addr\":768,\"mount\":{\"slot\":6,\"drive\":0,"
+                "\"path\":\"/etc/hosts\"}}").status == 403);
+    assert(post("/program/load", "{\"path\":\"" + raw + "\",\"addr\":768,\"mount\":\"" + disk + "\"}").status == 400 &&
+           "mount must be an object");
+    assert(post("/program/load", "{\"path\":\"" + raw + "\",\"addr\":768,\"mount\":{\"path\":\"" + disk +
+                "\"}}").status == 400 && "mount needs its slot");
+
+    // The source-path record and the reopen: /session/save records the disk
+    // image's path unless {"omit_paths":true}; /session/load and
+    // /program/load put it back with {"reopen_disks":true}, and say which
+    // drive kept the session's copy when the file is gone.
+    const std::string withPaths = "paths_" + pid + ".pom2session";
+    const std::string noPaths   = "nopaths_" + pid + ".pom2session";
+    assert(post("/session/save", "{\"path\":\"" + withPaths + "\"}").status == 200);
+    assert(post("/session/save", "{\"path\":\"" + noPaths + "\",\"omit_paths\":true}").status == 200);
+    assert(post("/session/save", "{\"path\":\"" + noPaths + "\",\"omit_paths\":\"yes\"}").status == 400);
+    auto recordOf = [](const std::string& file) {
+        std::vector<uint8_t> bytes; pom2::SessionArchive archive; std::string e;
+        std::vector<pom2::SessionHostPath> paths;
+        assert(pom2::readSnapshotFileBytes(file, bytes, e) && pom2::decodeSessionArchive(bytes, archive, e));
+        assert(pom2::readSessionHostPaths(archive.core, paths, e));
+        return paths;
+    };
+    const auto recorded = recordOf(withPaths);
+    assert(recorded.size() == 1 && recorded[0].slot == 6 && recorded[0].drive == 0 &&
+           std::filesystem::path(recorded[0].path).filename() == disk);
+    assert(recordOf(noPaths).empty());
+    r = post("/session/load", "{\"path\":\"" + withPaths + "\"}");
+    assert(r.status == 200);
+    { auto st = ctrl.lockState(); assert(card->getDiskPath(0) == "(session disk)"); }
+    r = post("/session/load", "{\"path\":\"" + withPaths + "\",\"reopen_disks\":true}");
+    assert(r.status == 200 && contains(r.body, "\"reopened\":1") && contains(r.body, "\"kept\":[]"));
+    { auto st = ctrl.lockState(); assert(std::filesystem::path(card->getDiskPath(0)).filename() == disk); }
+    r = post("/program/load", "{\"session\":\"" + withPaths + "\",\"reopen_disks\":true,\"path\":\"" +
+                              raw + "\",\"addr\":768}");
+    assert(r.status == 200 && contains(r.body, "\"reopened\":1"));
+    assert(post("/program/load", "{\"reopen_disks\":true,\"path\":\"" + raw + "\",\"addr\":768}").status == 400 &&
+           "reopen_disks needs a session");
+    std::filesystem::remove(disk);
+    r = post("/session/load", "{\"path\":\"" + withPaths + "\",\"reopen_disks\":true}");
+    assert(r.status == 200 && contains(r.body, "\"reopened\":0") &&
+           contains(r.body, "kept the session's copy"));
+    { auto st = ctrl.lockState(); assert(card->getDiskPath(0) == "(session disk)"); }
+    std::filesystem::remove(withPaths); std::filesystem::remove(noPaths);
+    { auto st = ctrl.lockState(); st.memory().slotBus().unplug(6); }
+
+    { auto st = ctrl.lockState(); st.cpu().setProgramCounter(oldPc); }
+    for (const auto& f : {session, tagged, raw, text, disk}) std::filesystem::remove(f);
+    ctrl.setMachineId(oldId);
+    std::puts("  program/load (session + store + run, tag address, refusals): OK");
 }
 
 } // namespace
@@ -1284,6 +1461,7 @@ int main()
     assert(started && "AiControlServer failed to bind its ephemeral test port");
 
     testSessionEndpoints(ctrl);
+    testProgramLoadEndpoint(ctrl);
     testStatusEndpoint   (ctrl, srv);
     testDiskSync         (ctrl, srv);
     testDuplicateDiskInsertRefused(ctrl, srv, display);

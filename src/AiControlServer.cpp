@@ -31,6 +31,7 @@
 #include "M6502.h"
 #include "MachineSnapshot.h"
 #include "SessionFiles.h"
+#include "ProgramLoad.h"
 #include "Memory.h"
 #include "SocketUtil.h"
 #include "MouseCard.h"
@@ -66,6 +67,7 @@
 // Host socket stack for both families — POSIX and Winsock. SocketUtil.h
 // (included above) is built on it and carries the accept/SIGPIPE idioms.
 #include "SocketCompat.h"
+#include "Utf8Path.h"
 #endif
 
 namespace pom2 {
@@ -130,7 +132,7 @@ std::optional<std::string> safeCwdRelativePath(const std::string& in,
     // even when the file lives right inside cwd. fs::absolute promotes
     // relative inputs to <cwd>/<in> first so weakly_canonical then has a
     // stable root to lexically normalise against.
-    const fs::path full = fs::weakly_canonical(fs::absolute(fs::path(in), ec), ec);
+    const fs::path full = fs::weakly_canonical(fs::absolute(pom2::fsPath(in), ec), ec);
     if (ec) return std::nullopt;
     // Reject a symlink as the resolved target. weakly_canonical can return a
     // final-component symlink LEXICALLY (so the path looks inside cwd) while
@@ -155,15 +157,18 @@ std::optional<std::string> safeCwdRelativePath(const std::string& in,
     // /snapshot/save reach ~/.ssh and any file the user can write. The
     // per-user data directory always counts; the install tree (bundled
     // disks) only for reading.
+    // The WIDE environment on Windows (Utf8Path.h): a narrow getenv spells
+    // C:\Users\Jérôme in the ANSI code page, and the fence would compare
+    // that against a canonical path it can never equal.
 #ifdef _WIN32
-    const char* homeEnv = std::getenv("USERPROFILE");
+    const fs::path homeEnv = pom2::envPath("USERPROFILE");
 #else
-    const char* homeEnv = std::getenv("HOME");
+    const fs::path homeEnv = pom2::envPath("HOME");
 #endif
-    const fs::path home = homeEnv && *homeEnv ? fs::weakly_canonical(homeEnv, ec) : fs::path();
+    const fs::path home = !homeEnv.empty() ? fs::weakly_canonical(homeEnv, ec) : fs::path();
     if (!(home.empty() ? cwd == cwd.root_path() : under(cwd, home)) && under(cwd, full))
-        return full.string();
-    if (under(fs::weakly_canonical(pom2::userDataDir(), ec), full)) return full.string();
+        return pom2::utf8(full);
+    if (under(fs::weakly_canonical(pom2::userDataDir(), ec), full)) return pom2::utf8(full);
     if (mustExist) {
         // The install tree, for reading — its ASSET folders, not the whole
         // parent of the binary: on an FHS install that parent is /usr, on
@@ -172,10 +177,10 @@ std::optional<std::string> safeCwdRelativePath(const std::string& in,
         // Contents/Resources, the FHS share/POM2 and a source tree's disk
         // folders remain.
         const fs::path exe = fs::weakly_canonical(pom2::executableDir(), ec);
-        if (under(exe, full)) return full.string();
+        if (under(exe, full)) return pom2::utf8(full);
         for (const char* sub : { "Resources", "share/POM2", "bundled_disks",
                                  "disks_5.4", "disks_3.5", "hdv" })
-            if (under(exe.parent_path() / sub, full)) return full.string();
+            if (under(exe.parent_path() / pom2::fsPath(sub), full)) return pom2::utf8(full);
     }
     return std::nullopt;
 }
@@ -247,6 +252,13 @@ std::string runModeName(EmulationController::Mode m)
 #endif // POM2_HAS_SOCKETS
 
 } // namespace
+
+#if POM2_HAS_SOCKETS
+std::optional<std::string> AiControlServer::fencedPath(const std::string& in, bool mustExist)
+{
+    return safeCwdRelativePath(in, mustExist);
+}
+#endif
 
 // ─── Request helpers ──────────────────────────────────────────────────────
 
@@ -889,6 +901,7 @@ void AiControlServer::handleClient(socket_t fd)
     if (req.path == "/snapshot/load")        return handleSnapshotLoad(fd, req);
     if (req.path == "/session/save")         return handleSnapshotSave(fd, req);
     if (req.path == "/session/load")         return handleSnapshotLoad(fd, req);
+    if (req.path == "/program/load")         return handleProgramLoad(fd, req);
     if (req.path == "/speed")                return handleSpeed(fd, req);
     if (req.path == "/screen/text")          return handleScreenText(fd, req);
     if (req.path == "/screen.ppm")           return handleScreen(fd, req);
@@ -1619,8 +1632,17 @@ void AiControlServer::handleSnapshotSave(socket_t fd, const Request& req)
     }
 
     if (session) {
+        // Each drive's source path is recorded unless {"omit_paths":true}:
+        // an absolute host path, which a session handed to someone discloses.
+        bool omitPaths = false;
+        if (!jsonOptionalBoolOk(req.body, "omit_paths", omitPaths)) {
+            sendJsonError(fd, 400, "omit_paths must be true or false"); return;
+        }
         std::string error;
-        if (!pom2::saveSessionFile(*ctrl_, *safe, error)) { sendJsonError(fd, 400, error); return; }
+        SessionSaveOptions save;
+        save.recordPaths = !omitPaths;
+        save.debugger    = true;
+        if (!pom2::saveSessionFile(*ctrl_, *safe, error, save)) { sendJsonError(fd, 400, error); return; }
         sendJsonOk(fd, "{\"path\":\"" + jsonEscape(*safe) + "\"}");
         return;
     }
@@ -1645,7 +1667,7 @@ void AiControlServer::handleSnapshotSave(socket_t fd, const Request& req)
         return;
     }
     std::error_code ec;
-    if (!pom2::writeFileAtomic(*safe, blob.data(), blob.size(), ec)) {
+    if (!pom2::writeFileAtomic(pom2::fsPath(*safe), blob.data(), blob.size(), ec)) {
         sendJsonError(fd, 500,
             "snapshot write failed for " + *safe + ": " + ec.message());
         return;
@@ -1667,9 +1689,29 @@ void AiControlServer::handleSnapshotLoad(socket_t fd, const Request& req)
     }
 
     if (req.path == "/session/load") {
+        bool reopen = false;
+        if (!jsonOptionalBoolOk(req.body, "reopen_disks", reopen)) {
+            sendJsonError(fd, 400, "reopen_disks must be true or false"); return;
+        }
+        DebuggerRestore debugger = DebuggerRestore::Auto;
+        if (!parseDebuggerRestore(req.body, debugger)) {
+            sendJsonError(fd, 400, "debugger must be \"auto\", \"keep\" or \"replace\""); return;
+        }
         std::string error;
-        if (!pom2::loadSessionFile(*ctrl_, *safe, error)) { sendJsonError(fd, 400, error); return; }
-        sendJsonOk(fd, "{\"path\":\"" + jsonEscape(*safe) + "\"}");
+        std::vector<SessionHostPath> recorded;
+        std::vector<std::string> notes;
+        SessionLoadOptions load;
+        load.recordedPaths = &recorded;
+        load.debugger = debugger;
+        load.notes = &notes;
+        load.anchorQuickSlots = true;
+        // Restore and reopen are one gesture when asked: held (ProgramLoad.h).
+        MachineHold hold(*ctrl_);
+        if (reopen) hold.engage();
+        if (!pom2::loadSessionFile(*ctrl_, *safe, error, load)) { sendJsonError(fd, 400, error); return; }
+        const std::string reopened = reopen ? "," + reopenRecordedDisks(recorded, {}) : std::string();
+        sendJsonOk(fd, "{\"path\":\"" + jsonEscape(*safe) + "\"" + reopened + "," +
+                       notesJson(notes) + "}");
         return;
     }
     // Read the whole file BEFORE taking the lock, then parse from memory. The

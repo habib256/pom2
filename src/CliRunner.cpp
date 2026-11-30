@@ -24,11 +24,14 @@
 
 #include "AtomicFileReplace.h"
 #include "EmulationController.h"
+#include "Debugger.h"
 #include "MachineSnapshot.h"
+#include "ProgramLoad.h"
 #include "SessionFiles.h"
 #include "SnapshotIO.h"
 #include "SystemProfile.h"
 #include "Logger.h"
+#include "Utf8Path.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -38,6 +41,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace pom2 {
@@ -48,7 +52,7 @@ namespace {
 /// queue (one byte per $C010 clear). Capped at Memory::kPasteMaxChars.
 bool runPasteFile(const std::string& path, EmulationController& emu)
 {
-    std::ifstream f(path);
+    std::ifstream f(pom2::fsPath(path));
     if (!f) {
         pom2::log().error("CLI", "--paste cannot open " + path);
         return false;
@@ -69,95 +73,23 @@ bool runPasteFile(const std::string& path, EmulationController& emu)
     return true;
 }
 
+// `--load [addr:]file` — the rules live in ProgramLoad (shared with the AI
+// server's POST /program/load); this arm only reports. addressI is -1 when
+// the command line gave no address: the file name's #06AAAA tag gives it.
 bool runLoad(const CliAction& a, EmulationController& emu)
 {
-    std::ifstream f(a.pathS, std::ios::binary);
-    if (!f) {
-        pom2::log().error("CLI", "--load cannot open " + a.pathS);
+    ProgramImage image;
+    std::string error;
+    if (!readProgramImage(a.pathS, a.addressI, image, error) ||
+        !storeProgramImage(emu, image, error)) {
+        pom2::log().error("CLI", "--load refused: " + error);
         return false;
     }
-    // Reject oversized sources before allocating, so an unbounded file (e.g.
-    // /dev/zero) or a multi-GB file can't exhaust memory. A 6502 image can be
-    // at most 64 KiB; the address+size>0x10000 check below still applies.
-    std::vector<uint8_t> bytes(0x10001);
-    f.read(reinterpret_cast<char*>(bytes.data()),
-           static_cast<std::streamsize>(bytes.size()));
-    bytes.resize(static_cast<size_t>(f.gcount()));
-    if (bytes.size() > 0x10000) {
-        pom2::log().error("CLI", "--load file exceeds 64 KiB: " + a.pathS);
-        return false;
-    }
-    if (bytes.empty()) {
-        pom2::log().error("CLI", "--load file is empty: " + a.pathS);
-        return false;
-    }
-    const size_t first = static_cast<size_t>(a.addressI);
-    const size_t last  = first + bytes.size();          // exclusive
-    if (last > 0x10000) {
-        pom2::log().error("CLI", "--load overflows $FFFF");
-        return false;
-    }
-    // ── $C000-$CFFF is the I/O page, not memory ─────────────────────────
-    // This used to store every byte through memWrite(), which is the CPU BUS.
-    // A span crossing the I/O page therefore EXECUTED soft switches on its
-    // way past: `--load 0:image` of a 64 KiB dump flipped RAMRD/RAMWRT/
-    // 80STORE/ALTZP, spun up the Disk II motor and stepped its head, and
-    // then wrote the rest of the file through whatever memory map it had
-    // just built. There is no honest way to "load" a byte into a soft
-    // switch, so refuse the span instead of half-doing it.
-    if (first < 0xD000 && last > 0xC000) {
-        char why[160];
-        std::snprintf(why, sizeof(why),
-                      "--load refused: $%04X-$%04X crosses the $C000-$CFFF I/O "
-                      "page (writing there executes soft switches, it does not "
-                      "store bytes)",
-                      static_cast<unsigned>(first),
-                      static_cast<unsigned>(last - 1));
-        pom2::log().error("CLI", why);
-        return false;
-    }
-    bool     landed = true;
-    uint16_t lostAt = 0;
-    {
-        auto st = emu.lockState();
-        for (size_t i = 0; i < bytes.size(); ++i) {
-            const uint16_t addr = static_cast<uint16_t>(first + i);
-            // Below $C000 the store must bypass the bus too — memWrite there
-            // routes to aux under 80STORE/RAMWRT, so `--load` landed in the
-            // wrong bank depending on what the guest happened to have set.
-            // Above $CFFF the bus write is the right one: it is the language
-            // card's own paging, which is what a --load at $D000 means.
-            if (addr < 0xC000) { st.memory().writeRamUnchecked(addr, bytes[i]); continue; }
-            st.memory().memWrite(addr, bytes[i]);
-            // …but the language card powers up reading ROM and WRITE
-            // PROTECTED, so at Phase-C time every byte of a `--load D000:`
-            // evaporated while the log line below still said "wrote N bytes"
-            // — and a following `--run D000` then jumped into Applesoft, or
-            // into a BRK storm on a machine with no ROM. Read it back and
-            // refuse rather than lie. (A guest that left the LC at $C081 —
-            // write RAM, read ROM — trips this too; the answer there is
-            // $C083, and a false refusal beats a silent one.)
-            if (st.memory().memRead(addr) != bytes[i]) {
-                landed = false;
-                lostAt = addr;
-                break;
-            }
-        }
-    }
-    if (!landed) {
-        char why[176];
-        std::snprintf(why, sizeof(why),
-                      "--load refused: the byte at $%04X does not read back — "
-                      "the language card is not mapped as readable RAM there "
-                      "(bank it in with $C083 before loading)",
-                      static_cast<unsigned>(lostAt));
-        pom2::log().error("CLI", why);
-        return false;
-    }
-    char buf[128];
-    std::snprintf(buf, sizeof(buf),
-                  "--load wrote %zu bytes at $%04X (from %s)",
-                  bytes.size(), a.addressI, a.pathS.c_str());
+    char buf[160];
+    std::snprintf(buf, sizeof(buf), "--load wrote %zu bytes at $%04X%s (from %s)",
+                  image.bytes.size(), static_cast<unsigned>(image.address),
+                  image.addressFromName ? ", the address its name carries" : "",
+                  a.pathS.c_str());
     pom2::log().info("CLI", buf);
     return true;
 }
@@ -174,8 +106,20 @@ void runDeferredActions(const std::vector<CliAction>& actions,
     // $2000 — on a cold machine, zeroed RAM, i.e. a BRK storm — while the
     // user is looking at a window that shows a running Apple II. Every arm
     // below reports its own outcome; `ok` is what stops the loop.
+    //
+    // ── And nothing runs between the actions that rebuild the machine ───
+    // `--session-load s --load 6000:part5.bin --run 6000` is one gesture,
+    // not three: restore, overwrite, jump. The worker used to run between
+    // each of them — the restored code went on executing until the new bytes
+    // landed, and the half-written code at the old PC until the jump
+    // (ProgramLoad.h has the measurement). From the first action that
+    // replaces machine state to the --run / --step that hands it back, the
+    // machine is held; a sequence that ends (or fails) without one gives it
+    // back the way it was.
+    MachineHold hold(emu);
     bool ok = true;
-    for (const CliAction& a : actions) {
+    for (std::size_t index = 0; index < actions.size(); ++index) {
+        const CliAction& a = actions[index];
         if (!ok) {
             pom2::log().warn("CLI",
                 "skipping the remaining deferred action(s) after a failure");
@@ -183,14 +127,49 @@ void runDeferredActions(const std::vector<CliAction>& actions,
         }
         switch (a.kind) {
             case CliAction::Kind::Load:
+                hold.engage();
                 ok = runLoad(a, emu);
                 break;
             case CliAction::Kind::Run: {
-                auto st = emu.lockState();
-                st.cpu().setProgramCounter(static_cast<uint16_t>(a.addressI));
-                emu.setMode(EmulationController::Mode::Running);
+                // The PC only — A/X/Y/P/SP and the stack stay the machine's,
+                // as a JMP from its own loader would leave them.
+                startProgramAt(emu, static_cast<uint16_t>(a.addressI));
+                hold.handOver();
                 char buf[64];
                 std::snprintf(buf, sizeof(buf), "--run jumped to $%04X", a.addressI);
+                pom2::log().info("CLI", buf);
+                break;
+            }
+            case CliAction::Kind::Mount: {
+                // `--session-load s --mount s6d1:demo.dsk`: the freshly built
+                // disk swapped into the restored drive — its head, motor,
+                // phases and sequencer as the session left them, only the
+                // medium new. On the UI owner, through the drive rack's own
+                // mount, like the session load before it.
+                hold.engage();
+                std::string error;
+                const std::string where = a.slotI == 0
+                    ? "--35-disk" + std::to_string(a.driveI)
+                    : "--mount s" + std::to_string(a.slotI) + "d" + std::to_string(a.driveI);
+                if (!mountSessionDrive(emu, a.slotI, a.driveI - 1, a.pathS, error)) {
+                    pom2::log().error("CLI", where + " refused: " + error);
+                    ok = false;
+                } else {
+                    pom2::log().info("CLI", where + ": " + a.pathS +
+                                            " swapped into the restored drive");
+                }
+                break;
+            }
+            case CliAction::Kind::Break: {
+                // Any bank, as the Debugger's breakpoint field without a
+                // qualifier. Before a --run to the same address, the machine
+                // stops on the program's first instruction.
+                auto st = emu.lockState();
+                (void)st;   // the debugger's tables are read by the worker under it
+                emu.debugger().addBreakpoint(static_cast<uint16_t>(a.addressI));
+                emu.syncDebugHook();
+                char buf[64];
+                std::snprintf(buf, sizeof(buf), "--break: breakpoint at $%04X", a.addressI);
                 pom2::log().info("CLI", buf);
                 break;
             }
@@ -200,6 +179,7 @@ void runDeferredActions(const std::vector<CliAction>& actions,
             case CliAction::Kind::Step: {
                 emu.setMode(EmulationController::Mode::Stopped);
                 emu.requestStep(a.countI);   // queues N steps (counter, not coalesced)
+                hold.handOver();             // the steps own the mode now
                 pom2::log().info("CLI", "--step requested " + std::to_string(a.countI));
                 break;
             }
@@ -241,14 +221,56 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                 emu.rewindTape();
                 pom2::log().info("CLI", "--rewind: tape rewound");
                 break;
-            case CliAction::Kind::SessionSave:
+            case CliAction::Kind::SessionSave: {
+                // --session-save records each drive's source path (SessionMedia.h);
+                // --session-save-no-paths does not.
+                std::string error;
+                SessionSaveOptions save;
+                save.recordPaths = a.recordPaths;
+                save.debugger    = true;      // breakpoints, watches (SessionDebugger.h)
+                if (!saveSessionFile(emu, a.pathS, error, save)) {
+                    pom2::log().error("Session", error); ok = false;
+                } else {
+                    pom2::log().info("Session", "saved " + a.pathS +
+                                     (a.recordPaths ? "" : " (no disk paths recorded)"));
+                }
+                break;
+            }
             case CliAction::Kind::SessionLoad: {
                 std::string error;
-                const bool save = a.kind == CliAction::Kind::SessionSave;
-                const bool success = save ? saveSessionFile(emu, a.pathS, error)
-                                          : loadSessionFile(emu, a.pathS, error);
-                if (!success) { pom2::log().error("Session", error); ok = false; }
-                else pom2::log().info("Session", std::string(save ? "saved " : "loaded ") + a.pathS);
+                hold.engage();
+                std::vector<SessionHostPath> recorded;
+                std::vector<std::string> notes;
+                SessionLoadOptions load;
+                load.recordedPaths    = &recorded;
+                load.debugger         = a.debuggerMode == 1 ? DebuggerRestore::Keep
+                                      : a.debuggerMode == 2 ? DebuggerRestore::Replace
+                                                            : DebuggerRestore::Auto;
+                load.notes            = &notes;
+                load.anchorQuickSlots = true;
+                if (!loadSessionFile(emu, a.pathS, error, load)) {
+                    pom2::log().error("Session", error); ok = false;
+                    break;
+                }
+                pom2::log().info("Session", "loaded " + a.pathS);
+                for (const auto& note : notes) pom2::log().info("Session", note);
+                if (!a.reopenDisks) break;
+                // --session-reopen-disks: the recorded source files back into
+                // their drives, as swaps, still held. A drive a later --mount
+                // (or --35-diskN) of this sequence names is left to it.
+                std::vector<std::pair<int, int>> explicitDrives;
+                for (std::size_t later = index + 1; later < actions.size(); ++later) {
+                    if (actions[later].kind == CliAction::Kind::SessionLoad) break;
+                    if (actions[later].kind == CliAction::Kind::Mount)
+                        explicitDrives.emplace_back(actions[later].slotI, actions[later].driveI - 1);
+                }
+                std::vector<std::string> kept;
+                const int reopened = reopenSessionDisks(emu, recorded, explicitDrives, kept);
+                for (const auto& note : kept) pom2::log().warn("Session", note);
+                pom2::log().info("Session", recorded.empty()
+                    ? std::string("--session-reopen-disks: the session records no source disk")
+                    : "--session-reopen-disks: " + std::to_string(reopened) + " of " +
+                      std::to_string(recorded.size()) + " recorded disk(s) reopened");
                 break;
             }
             case CliAction::Kind::SnapshotSave: {
@@ -278,7 +300,7 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                     break;
                 }
                 std::error_code ec;
-                if (!pom2::writeFileAtomic(a.pathS, blob.data(), blob.size(),
+                if (!pom2::writeFileAtomic(pom2::fsPath(a.pathS), blob.data(), blob.size(),
                                            ec)) {
                     pom2::log().error("CLI",
                         "--snapshot-save: write failed for " + a.pathS +
@@ -290,6 +312,7 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                 break;
             }
             case CliAction::Kind::SnapshotLoad: {
+                hold.engage();
                 // Read the whole file BEFORE taking the lock, then parse from
                 // memory. The file-backed reader pulls its bytes lazily from
                 // inside restoreMachineState(), so constructing it here and

@@ -32,18 +32,27 @@
 //       CPU into zero RAM and left the window showing a "running" Apple II.
 
 #include "CliDispatcher.h"
+#include "CpuClock.h"
+#include "Debugger.h"
+#include "DiskIICard.h"
+#include "DiskImage.h"
 #include "EmulationController.h"
+#include "MediaAutosave.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "SystemProfile.h"
 #include "TestTempPath.h"
 
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -279,6 +288,364 @@ void testTraceBrkEnablesTheCpuTrace()
     check(st.cpu().getDebugBrkTrace(), "--trace-brk turns the CPU's BRK trace on");
 }
 
+// ── The cross-development gesture: restore, overwrite, jump — held ──────
+// `--session-load part4 --load 6000:part5.bin --run 6000`. The worker used to
+// run between the three: the restored part kept executing until the new
+// bytes landed (measured with --cpu-max: hundreds of iterations, 3 runs out
+// of 3). Pinned deterministically by saving a SECOND session inside the held
+// sequence: it must be the first one to the instruction — same PC, same
+// counter — with only the new program's bytes changed.
+void poke(EmulationController& ctrl, uint16_t at, const std::vector<uint8_t>& bytes)
+{
+    auto st = ctrl.lockState();
+    for (std::size_t i = 0; i < bytes.size(); ++i)
+        st.memory().writeRamUnchecked(static_cast<uint16_t>(at + i), bytes[i]);
+}
+
+void testSessionLoadRunIsOneGesture()
+{
+    // Part 4, resident at $6000: LDA #$AA / STA $0300 / INC $0301 / JMP $6005.
+    // Part 5, freshly assembled:  LDA #$BB / STA $0300 / INC $0302 / JMP $6005.
+    const std::vector<uint8_t> part4{0xA9,0xAA,0x8D,0x00,0x03,0xEE,0x01,0x03,0x4C,0x05,0x60};
+    const std::vector<uint8_t> part5{0xA9,0xBB,0x8D,0x00,0x03,0xEE,0x02,0x03,0x4C,0x05,0x60};
+    const auto id = pom2::snapshotMachineId(pom2::SystemProfile::AppleIIPlus);
+    const std::string first  = pom2test::tempPath("pom2-cli-hold-part4.pom2session");
+    const std::string second = pom2test::tempPath("pom2-cli-hold-check.pom2session");
+    const auto bin = writeBlob("pom2_cli_hold_part5.bin", part5);
+    {
+        EmulationController ctrl;
+        ctrl.setMachineId(id);
+        poke(ctrl, 0x6000, part4);
+        poke(ctrl, 0x0300, {0x00, 0x40, 0x00});
+        { auto st = ctrl.lockState(); st.cpu().setProgramCounter(0x6000); }
+        pom2::CliAction save{}; save.kind = pom2::CliAction::Kind::SessionSave; save.pathS = first;
+        pom2::runDeferredActions({save}, ctrl);
+        check(fs::exists(first), "part 4's session is saved");
+    }
+    EmulationController ctrl;
+    ctrl.setMachineId(id);
+    ctrl.setCyclesPerFrame(POM2_MAX_CYCLES_PER_FRAME);   // a greedy worker, as disk turbo is
+    poke(ctrl, 0x6000, part4);
+    { auto st = ctrl.lockState(); st.cpu().setProgramCounter(0x6000); }
+    ctrl.start();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    std::vector<pom2::CliAction> acts;
+    pom2::CliAction load{}; load.kind = pom2::CliAction::Kind::SessionLoad; load.pathS = first;
+    acts.push_back(load);
+    acts.push_back(loadAction(0x6000, bin));
+    pom2::CliAction save{}; save.kind = pom2::CliAction::Kind::SessionSave; save.pathS = second;
+    acts.push_back(save);
+    pom2::CliAction run{}; run.kind = pom2::CliAction::Kind::Run; run.addressI = 0x6000;
+    acts.push_back(run);
+    pom2::runDeferredActions(acts, ctrl);
+    check(ctrl.getMode() == EmulationController::Mode::Running, "--run hands the machine back running");
+    bool ran = false;
+    for (int i = 0; i < 100 && !ran; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        auto st = ctrl.lockState();
+        ran = st.memory().peekMainRam(0x0300) == 0xBB;
+    }
+    ctrl.stop();
+    check(ran, "and part 5 runs");
+
+    EmulationController seen;
+    seen.setMachineId(id);
+    pom2::CliAction reload{}; reload.kind = pom2::CliAction::Kind::SessionLoad; reload.pathS = second;
+    pom2::runDeferredActions({reload}, seen);
+    {
+        auto st = seen.lockState();
+        check(st.cpu().getProgramCounter() == 0x6000,
+              "between the restore and the jump, not one instruction ran (PC)");
+        check(st.memory().peekMainRam(0x0301) == 0x40 && st.memory().peekMainRam(0x0300) == 0x00,
+              "nor did part 4's loop (its counter and its marker are the saved ones)");
+        check(st.memory().peekMainRam(0x6001) == 0xBB && st.memory().peekMainRam(0x6006) == 0x02,
+              "and part 5 sits where part 4 was");
+    }
+    std::error_code ec;
+    fs::remove(first, ec); fs::remove(second, ec); fs::remove(bin, ec);
+}
+
+// A sequence that ends without a --run gives the machine back running, and
+// one that fails does too: the hold never leaves a machine parked.
+void testHoldGivesTheMachineBack()
+{
+    EmulationController ctrl;
+    poke(ctrl, 0x0800, {0x4C, 0x00, 0x08});                // JMP $0800
+    { auto st = ctrl.lockState(); st.cpu().setProgramCounter(0x0800); }
+    ctrl.start();
+    const auto blob = writeBlob("pom2_cli_hold_back.bin", std::vector<uint8_t>{0xEA});
+    pom2::runDeferredActions({loadAction(0x0300, blob)}, ctrl);
+    check(ctrl.getMode() == EmulationController::Mode::Running,
+          "a --load alone leaves a running machine running");
+    std::vector<pom2::CliAction> failing{
+        loadAction(0x0300, fs::temp_directory_path() / "pom2_no_such_part.bin")};
+    pom2::CliAction run{}; run.kind = pom2::CliAction::Kind::Run; run.addressI = 0x0300;
+    failing.push_back(run);
+    pom2::runDeferredActions(failing, ctrl);
+    check(ctrl.getMode() == EmulationController::Mode::Running,
+          "a failed --load gives the machine back as it was");
+    {
+        auto st = ctrl.lockState();
+        const uint16_t pc = st.cpu().getProgramCounter();
+        check(pc >= 0x0800 && pc <= 0x0802, "and its --run never jumped");
+    }
+    ctrl.stop();
+    std::error_code ec;
+    fs::remove(blob, ec);
+}
+
+// `--load PATH` with no address: the name's #06AAAA tag (HostFileTag.h)
+// gives it. A name with no tag, or a tag whose type has no load address, is
+// refused and stops the sequence.
+void testLoadTakesTheAddressFromTheName()
+{
+    const fs::path dir = fs::temp_directory_path() / "pom2_cli_tagged";
+    fs::create_directories(dir);
+    const fs::path tagged = dir / "PART5#066000";
+    const fs::path plain  = dir / "part5.bin";
+    const fs::path text   = dir / "NOTES#040010";
+    for (const auto& p : {tagged, plain, text}) {
+        std::ofstream f(p, std::ios::binary | std::ios::trunc);
+        f.put(static_cast<char>(0x60));
+    }
+    EmulationController ctrl;
+    pom2::CliAction load{}; load.kind = pom2::CliAction::Kind::Load;
+    load.addressI = -1; load.pathS = tagged.string();
+    pom2::runDeferredActions({load}, ctrl);
+    { auto st = ctrl.lockState(); check(st.memory().peekMainRam(0x6000) == 0x60,
+                                        "PART5#066000 lands at $6000"); }
+    for (const auto& p : {plain, text}) {
+        { auto st = ctrl.lockState(); st.cpu().setProgramCounter(0x1234); }
+        load.pathS = p.string();
+        pom2::CliAction run{}; run.kind = pom2::CliAction::Kind::Run; run.addressI = 0x6000;
+        pom2::runDeferredActions({load, run}, ctrl);
+        auto st = ctrl.lockState();
+        check(st.cpu().getProgramCounter() == 0x1234,
+              "no tag, or a TXT tag, is refused and the --run after it never jumps");
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+// ── `--session-load s --mount s6d1:new.dsk --load … --run …` ──────────────
+// The disk a session embeds is the one it was saved with; the megademo's
+// author has rebuilt his since. A --mount after the --session-load swaps the
+// new image into the RESTORED drive, in order: restore, swap, load, run.
+// Proven by the guest itself: its program counts consecutive $96 nibbles off
+// the track under the head. A sector of zeros 6-and-2 encodes to 343 of them
+// in a row; the rebuilt disk holds no such run. So the program finds the run
+// on the session's disk, and never on the swapped one.
+std::vector<uint8_t> sectorImage(bool zeros)
+{
+    std::vector<uint8_t> bytes(DiskImage::kBytesPerImage, 0);
+    if (!zeros)
+        for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<uint8_t>(i * 7 + 3);
+    return bytes;
+}
+
+DiskIICard* plugDiskII(EmulationController& ctrl)
+{
+    auto card = std::make_unique<DiskIICard>(6);
+    card->setIwmHost(false);                 // a //e-style card, no IWM hooks
+    DiskIICard* raw = card.get();
+    auto st = ctrl.lockState();
+    st.memory().slotBus().plug(6, std::move(card));
+    raw->setCpu(&st.cpu());
+    return raw;
+}
+
+void testMountAfterSessionSwapsTheRestoredDrive()
+{
+    // Motor on, drive 1, read mode; then count $96 nibbles in a row, and at
+    // 200 of them INC $0300 and spin.
+    const std::vector<uint8_t> program{
+        0xAD,0xE9,0xC0, 0xAD,0xEA,0xC0, 0xAD,0xEE,0xC0, 0xAD,0xEC,0xC0, // $6000
+        0xA2,0x00,                                                       // $600C LDX #0
+        0xAD,0xEC,0xC0, 0x10,0xFB,                                       // $600E LDA $C0EC / BPL
+        0xC9,0x96, 0xD0,0x0B,                                            // $6013 CMP #$96 / BNE $6022
+        0xE8, 0xE0,0xC8, 0xD0,0xF2,                                      // $6017 INX / CPX #200 / BNE
+        0xEE,0x00,0x03, 0x4C,0x1F,0x60,                                  // $601C INC $0300 / JMP *
+        0xA2,0x00, 0xF0,0xE8,                                            // $6022 LDX #0 / BEQ $600E
+    };
+    const auto id = pom2::snapshotMachineId(pom2::SystemProfile::AppleIIPlus);
+    const fs::path zeros   = writeBlob("pom2_cli_swap_zeros.dsk", sectorImage(true));
+    const fs::path rebuilt = writeBlob("pom2_cli_swap_rebuilt.dsk", sectorImage(false));
+    const fs::path bin     = writeBlob("pom2_cli_swap_prog.bin", program);
+    const std::string session = pom2test::tempPath("pom2-cli-swap.pom2session");
+    {
+        EmulationController ctrl;
+        ctrl.setMachineId(id);
+        DiskIICard* disk = plugDiskII(ctrl);
+        check(disk->insertDisk(zeros.string()), "the session's disk mounts");
+        poke(ctrl, 0x0300, {0x00});
+        pom2::CliAction save{}; save.kind = pom2::CliAction::Kind::SessionSave; save.pathS = session;
+        pom2::runDeferredActions({save}, ctrl);
+        check(fs::exists(session), "the session embedding it is saved");
+    }
+    auto play = [&](bool swap, std::string& inDrive) {
+        EmulationController ctrl;
+        ctrl.setMachineId(id);
+        ctrl.setCyclesPerFrame(POM2_MAX_CYCLES_PER_FRAME);
+        DiskIICard* disk = plugDiskII(ctrl);
+        poke(ctrl, 0x0800, {0x4C, 0x00, 0x08});                 // JMP $0800 meanwhile
+        { auto st = ctrl.lockState(); st.cpu().setProgramCounter(0x0800); }
+        ctrl.start();
+        std::vector<pom2::CliAction> acts;
+        pom2::CliAction load{}; load.kind = pom2::CliAction::Kind::SessionLoad; load.pathS = session;
+        acts.push_back(load);
+        if (swap) {
+            pom2::CliAction swapIn{}; swapIn.kind = pom2::CliAction::Kind::Mount;
+            swapIn.slotI = 6; swapIn.driveI = 1; swapIn.pathS = rebuilt.string();
+            acts.push_back(swapIn);
+        }
+        acts.push_back(loadAction(0x6000, bin));
+        pom2::CliAction run{}; run.kind = pom2::CliAction::Kind::Run; run.addressI = 0x6000;
+        acts.push_back(run);
+        pom2::runDeferredActions(acts, ctrl);
+        uint64_t from = 0;
+        { auto st = ctrl.lockState(); from = st.memory().getCycleCounter(); }
+        uint8_t marker = 0;
+        for (int i = 0; i < 400 && !marker; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            auto st = ctrl.lockState();
+            marker = st.memory().peekMainRam(0x0300);
+            // ~20 revolutions of the platter: a run that exists has passed.
+            if (st.memory().getCycleCounter() - from > 4000000) break;
+        }
+        ctrl.stop();
+        { auto st = ctrl.lockState(); inDrive = disk->getDiskPath(0); }
+        return marker;
+    };
+    std::string inDrive;
+    check(play(false, inDrive) == 1, "without --mount the guest reads the session's own disk");
+    check(inDrive == "(session disk)", "which is the detached copy the session restored");
+    check(play(true, inDrive) == 0, "after --mount it reads the rebuilt disk, under the restored head");
+    check(fs::path(inDrive) == rebuilt, "and the drive now holds the rebuilt image file");
+    // The detached copy it replaced had no file and got none.
+    check(!fs::exists("(session disk)"), "the replaced session disk wrote no file");
+    std::ifstream in(rebuilt, std::ios::binary);
+    const std::vector<uint8_t> after((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    check(after == sectorImage(false), "and the rebuilt image is byte-for-byte untouched");
+    std::error_code ec;
+    for (const auto& p : {zeros, rebuilt, bin, fs::path(session)}) fs::remove(p, ec);
+}
+
+// ── `--session-load s --session-reopen-disks`: the source file, rebuilt ────
+// A session saved with its Disk II reading part4.dsk records that path. The
+// assembler rebuilds part4.dsk; the reopen puts the REBUILT file in the drive
+// (the guest finds no run of $96, the zero sectors are gone), and as an
+// ordinary mount: its baseline is the file as rebuilt, so no external-change
+// diversion. A file gone keeps the session's copy and the load still
+// succeeds; an explicit --mount for the drive wins; a session saved with
+// --session-save-no-paths reopens nothing.
+void testReopenDisksPutsTheRebuiltFileBack()
+{
+    const std::vector<uint8_t> program{
+        0xAD,0xE9,0xC0, 0xAD,0xEA,0xC0, 0xAD,0xEE,0xC0, 0xAD,0xEC,0xC0, 0xA2,0x00,
+        0xAD,0xEC,0xC0, 0x10,0xFB, 0xC9,0x96, 0xD0,0x0B, 0xE8, 0xE0,0xC8, 0xD0,0xF2,
+        0xEE,0x00,0x03, 0x4C,0x1F,0x60, 0xA2,0x00, 0xF0,0xE8,
+    };
+    const auto id = pom2::snapshotMachineId(pom2::SystemProfile::AppleIIPlus);
+    const fs::path source = writeBlob("pom2_cli_reopen_part4.dsk", sectorImage(true));
+    const fs::path other  = writeBlob("pom2_cli_reopen_other.dsk", sectorImage(true));
+    const fs::path bin    = writeBlob("pom2_cli_reopen_prog.bin", program);
+    const std::string withPaths = pom2test::tempPath("pom2-cli-reopen.pom2session");
+    const std::string noPaths   = pom2test::tempPath("pom2-cli-reopen-nopaths.pom2session");
+    {
+        EmulationController ctrl;
+        ctrl.setMachineId(id);
+        DiskIICard* disk = plugDiskII(ctrl);
+        check(disk->insertDisk(source.string()), "part4.dsk mounts from its file");
+        poke(ctrl, 0x0300, {0x00});
+        pom2::CliAction save{}; save.kind = pom2::CliAction::Kind::SessionSave; save.pathS = withPaths;
+        pom2::CliAction bare = save; bare.pathS = noPaths; bare.recordPaths = false;
+        pom2::runDeferredActions({save, bare}, ctrl);
+    }
+    // The assembler rebuilds the disk: the zero sectors are gone.
+    writeBlob("pom2_cli_reopen_part4.dsk", sectorImage(false));
+    struct Seen { uint8_t marker = 0; std::string path; bool ours = false; std::string state; };
+    auto play = [&](const std::string& session, bool reopen, const fs::path* mountOver) {
+        EmulationController ctrl;
+        ctrl.setMachineId(id);
+        ctrl.setCyclesPerFrame(POM2_MAX_CYCLES_PER_FRAME);
+        DiskIICard* disk = plugDiskII(ctrl);
+        poke(ctrl, 0x0800, {0x4C, 0x00, 0x08});
+        { auto st = ctrl.lockState(); st.cpu().setProgramCounter(0x0800); }
+        ctrl.start();
+        std::vector<pom2::CliAction> acts;
+        pom2::CliAction load{}; load.kind = pom2::CliAction::Kind::SessionLoad;
+        load.pathS = session; load.reopenDisks = reopen;
+        acts.push_back(load);
+        if (mountOver) {
+            pom2::CliAction swapIn{}; swapIn.kind = pom2::CliAction::Kind::Mount;
+            swapIn.slotI = 6; swapIn.driveI = 1; swapIn.pathS = mountOver->string();
+            acts.push_back(swapIn);
+        }
+        acts.push_back(loadAction(0x6000, bin));
+        pom2::CliAction run{}; run.kind = pom2::CliAction::Kind::Run; run.addressI = 0x6000;
+        acts.push_back(run);
+        pom2::runDeferredActions(acts, ctrl);
+        uint64_t from = 0;
+        { auto st = ctrl.lockState(); from = st.memory().getCycleCounter(); }
+        Seen seen;
+        for (int i = 0; i < 400 && !seen.marker; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            auto st = ctrl.lockState();
+            seen.marker = st.memory().peekMainRam(0x0300);
+            if (st.memory().getCycleCounter() - from > 4000000) break;
+        }
+        ctrl.stop();
+        auto st = ctrl.lockState();
+        const DiskImage& image = disk->driveImage(0);
+        seen.path  = disk->getDiskPath(0);
+        seen.ours  = image.fileStamp().known && pom2::mediaFileIsOurs(seen.path, image.fileStamp());
+        seen.state = image.persistence().state;
+        return seen;
+    };
+    Seen seen = play(withPaths, true, nullptr);
+    check(seen.marker == 0, "--session-reopen-disks: the guest reads the rebuilt part4.dsk");
+    check(fs::path(seen.path) == fs::absolute(source).lexically_normal(), "from its own file");
+    check(seen.ours && seen.state != "diverted",
+          "read fresh: the rebuilt file is the baseline, nothing diverted");
+    seen = play(withPaths, false, nullptr);
+    check(seen.marker == 1 && seen.path == "(session disk)", "without the flag, the session's own copy");
+    seen = play(withPaths, true, &other);
+    check(fs::path(seen.path) == other && seen.marker == 1, "an explicit --mount for the drive wins");
+    seen = play(noPaths, true, nullptr);
+    check(seen.path == "(session disk)", "a session saved without paths reopens nothing");
+    fs::remove(source);
+    seen = play(withPaths, true, nullptr);
+    check(seen.path == "(session disk)" && seen.marker == 1,
+          "the file gone: the drive keeps the session's copy and the load succeeds");
+    // The guard the loop meets while POM2 stays open: the file rewritten
+    // under a mounted disk is no longer "ours" — a guest write then goes to
+    // a .guest-<time> sibling, never over the rebuilt file.
+    writeBlob("pom2_cli_reopen_part4.dsk", sectorImage(false));
+    {
+        EmulationController ctrl;
+        DiskIICard* disk = plugDiskII(ctrl);
+        check(disk->insertDisk(source.string()), "mounted");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));   // a new mtime
+        writeBlob("pom2_cli_reopen_part4.dsk", sectorImage(true));
+        auto st = ctrl.lockState();
+        check(!pom2::mediaFileIsOurs(source.string(), disk->driveImage(0).fileStamp()),
+              "rebuilt under a mounted disk: the external-change guard sees it");
+    }
+    std::error_code ec;
+    for (const auto& p : {source, other, bin, fs::path(withPaths), fs::path(noPaths)}) fs::remove(p, ec);
+}
+
+void testBreakSetsABreakpoint()
+{
+    EmulationController ctrl;
+    pom2::CliAction brk{}; brk.kind = pom2::CliAction::Kind::Break; brk.addressI = 0x6000;
+    pom2::runDeferredActions({brk}, ctrl);
+    auto st = ctrl.lockState();
+    (void)st;
+    check(ctrl.debugger().hasBreakpoint(0x6000), "--break 6000 sets a breakpoint at $6000");
+}
+
 }  // namespace
 
 int main()
@@ -291,6 +658,12 @@ int main()
     testResolveSaveTapePath();
     testSessionActions();
     testTraceBrkEnablesTheCpuTrace();
+    testLoadTakesTheAddressFromTheName();
+    testBreakSetsABreakpoint();
+    testHoldGivesTheMachineBack();
+    testSessionLoadRunIsOneGesture();
+    testMountAfterSessionSwapsTheRestoredDrive();
+    testReopenDisksPutsTheRebuiltFileBack();
 
     if (failures) {
         std::printf("cli_runner: %d failure(s)\n", failures);
