@@ -16,7 +16,7 @@
 
 // HgrPaintEditor_Layout.cpp — the Paint editor's window: what goes where.
 //
-//   ┌─ page row ─ Monitor · HGR HGR2 GR GR2 DHGR … ─────────────────────────┐
+//   ┌─ page row ─ HGR HGR2 GR GR2 DHGR DHGR2 DLGR DLGR2 ────────────────────┐
 //   │  toolbar ── Load Import Save PNG · undo redo clear · zoom · View · ?  │
 //   ├───────┬───────────────────────────────────────────────────────────────┤
 //   │ tools │                 drawing canvas                                │
@@ -40,6 +40,7 @@
 
 #include "HgrPaintEditor.h"
 #include "HgrPaintEditorTables.h"
+#include "PageMonitor.h"   // kVideoPages: the page list the Page Monitor shares
 #include "PaintLayout.h"
 
 #include "imgui.h"
@@ -107,12 +108,48 @@ const char* const kHelp =
 
 // ── Top: the page row, then the toolbar, in ONE wrapping flow ─────────────
 
+// The pages this editor paints: the shared list (PageMonitor.h) less TEXT,
+// which the Page Monitor shows and nothing paints. Picking one drives the
+// machine's display so the screen follows the canvas.
+void hgrpaint::HgrPaintEditor::renderPageButtons(Flow& row)
+{
+    const bool dbl = host && host->supportsDhgr();
+    // The pages are one group: together on a line when they fit.
+    float w = 0.0f;
+    int n = 0;
+    for (const VideoPageEntry& b : kVideoPages)
+        if (videoPageOffered(b, dbl, /*text=*/false)) { w += buttonWidth(b.label); ++n; }
+    row.keep(w + ImGui::GetStyle().ItemSpacing.x * static_cast<float>(n - 1));
+    const int curMode = dlgrMode ? 3 : dhgrMode ? 2 : grMode ? 1 : 0;
+    for (const VideoPageEntry& b : kVideoPages) {
+        if (!videoPageOffered(b, dbl, /*text=*/false)) continue;
+        row.next(buttonWidth(b.label));
+        const bool sel = (curMode == b.mode && page2 == b.page2);
+        if (sel) ImGui::PushStyleColor(ImGuiCol_Button, kSelTint);
+        if (ImGui::Button(b.label)) {
+            switchPage(b.mode, b.page2);
+            // Drive the live machine's soft switches to the picked page/mode
+            // so the screen follows the editor. Done on every click (even
+            // re-picking the current page) so it also re-asserts the display
+            // if a program had left the machine in text/another page.
+            if (host) {
+                if (b.mode == 2)      host->setDisplayModeDhgr(b.page2);
+                else if (b.mode == 3) host->setDisplayModeDlgr(b.page2);
+                else host->setDisplayMode(b.mode == 1, b.page2);
+            }
+        }
+        if (sel) ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s \xE2\x80\x94 switch page/mode (clears undo history)", b.tip);
+    }
+}
+
 void hgrpaint::HgrPaintEditor::renderTopBar()
 {
     // One flow: on a wide window the pages and the toolbar share a line;
     // narrower, each group wraps as a whole.
     Flow row;
-    renderPageButtons(row);   // the pages + Monitor (HgrPaintEditor_Monitor.cpp)
+    renderPageButtons(row);
     renderFileRow(row);
 
     // Edit: undo, redo, clear page (undoable too).
@@ -596,8 +633,6 @@ void hgrpaint::HgrPaintEditor::renderStatusBar(layout::Flow& row, int lx, int ly
 void hgrpaint::HgrPaintEditor::render(const std::vector<uint8_t>& memory,
                                       const std::vector<uint8_t>* aux)
 {
-    // The monitor writes nothing, so it runs before the shortcuts (undo pokes).
-    if (monitor) { renderMonitor(memory, aux); return; }
     handleShortcuts();
 
     renderTopBar();

@@ -23,7 +23,6 @@
 #include "AtomicFileReplace.h"
 #include "EmulationController.h"
 #include "HgrPaintModel.h"        // hgrpaint:: geometry constants
-#include "PageMonitor.h"          // DisplayedLine, noteDisplayed
 #include "LeChatMauveCard.h"
 #include "Logger.h"
 #include "Memory.h"
@@ -52,10 +51,15 @@
 #  pragma GCC diagnostic ignored "-Wmissing-field-initializers"
 #  pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #endif
+// UTF-8 file names on Windows too (Utf8Path.h): stb converts them to UTF-16.
+#define STBI_WINDOWS_UTF8
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
+// UTF-8 file names on Windows too (Utf8Path.h): stb converts them to UTF-16.
+#define STBIW_WINDOWS_UTF8
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
+#include "Utf8Path.h"
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic pop
 #endif
@@ -86,7 +90,7 @@ bool publishBytes(const std::string& path, const uint8_t* data, size_t size,
     // EVERY POM2 picks, and prepareTempPath lets a plain file there through on
     // purpose — so two instances saving one picture truncated each other's
     // temp and the later rename published the splice. See tempSiblingPath().
-    const fs::path target(path), tmp = pom2::tempSiblingPath(target);
+    const fs::path target(pom2::fsPath(path)), tmp = pom2::tempSiblingPath(target);
     std::error_code permEc;
     const auto perms = fs::status(target, permEc).permissions();
     const bool havePerms = !permEc;
@@ -95,17 +99,17 @@ bool publishBytes(const std::string& path, const uint8_t* data, size_t size,
     // AtomicFileReplace.h). ofstream(trunc) follows a symlink like any open.
     std::error_code tmpEc;
     if (!pom2::prepareTempPath(tmp, tmpEc)) {
-        err = "cannot use temp file " + tmp.string() + ": " + tmpEc.message();
+        err = "cannot use temp file " + pom2::utf8(tmp) + ": " + tmpEc.message();
         return false;
     }
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    if (!out) { err = "cannot create " + tmp.string(); return false; }
+    if (!out) { err = "cannot create " + pom2::utf8(tmp); return false; }
     out.write(reinterpret_cast<const char*>(data),
               static_cast<std::streamsize>(size));
     out.flush();
     out.close();
     if (!out) {
-        err = "write failed (disk full?): " + tmp.string();
+        err = "write failed (disk full?): " + pom2::utf8(tmp);
         fs::remove(tmp, permEc);
         return false;
     }
@@ -242,9 +246,9 @@ std::string Pom2HgrPaintHost::browseDir() const
     namespace fs = std::filesystem;
     std::error_code ec;
     for (const char* c : {"prodos_folder", "../prodos_folder", "../../prodos_folder"}) {
-        if (!fs::is_directory(c, ec)) continue;
-        fs::path canon = fs::canonical(c, ec);
-        return ec ? std::string(c) : canon.string();
+        if (!fs::is_directory(pom2::fsPath(c), ec)) continue;
+        fs::path canon = fs::canonical(pom2::fsPath(c), ec);
+        return ec ? std::string(c) : pom2::utf8(canon);
     }
     return {};
 }
@@ -430,45 +434,6 @@ bool Pom2HgrPaintHost::liveVideo(LiveVideo& out) const
     return true;
 }
 
-// What the beam displayed, line by line, for the split monitor's rail. The
-// same record the Beam Inspector draws its band from: Memory::displayFrame —
-// the switches at the last complete frame's start and every throw during it
-// (the beam view's composite while that is on). Copied under the lock, read
-// with it released. A line is described at its first byte and at each byte a
-// switch is thrown on, so a mid-line change of mode or page is seen; a throw
-// that changes neither (ALTCHAR, MIXED above the text band) splits nothing.
-bool Pom2HgrPaintHost::displayedLines(
-    std::array<hgrpaint::DisplayedLine, hgrpaint::kHiresHeight>& out) const
-{
-    if (!emu_) return false;
-    Memory::DisplayFrame frame;
-    bool iie = false;
-    {
-        auto st = emu_->lockState();
-        Memory& mem = st.memory();
-        frame = mem.displayFrame();
-        iie = mem.isIIE();
-    }
-    for (int y = 0; y < hgrpaint::kHiresHeight; ++y) {
-        hgrpaint::DisplayedLine line;
-        const auto note = [&](const Memory::DisplayState& s) {
-            const bool mixedText = !s.textMode && s.mixedMode && y >= 160;
-            const bool text = s.textMode || mixedText;
-            const hgrpaint::VideoPage p = hgrpaint::scannedVideoPage(
-                text, s.hiRes, s.page2, s.eightyCol, s.dhgr, s.eightyStore, iie);
-            hgrpaint::noteDisplayed(line, p, iie && text && s.eightyCol, mixedText);
-        };
-        note(frame.at(y, 0));
-        if (frame.splitInside(y)) {
-            const std::array<bool, 40> cols = frame.splitColumns(y);
-            for (int c = 1; c < 40; ++c)
-                if (cols[static_cast<std::size_t>(c)]) note(frame.at(y, c));
-        }
-        out[static_cast<std::size_t>(y)] = line;
-    }
-    return true;
-}
-
 void Pom2HgrPaintHost::renderTextPage(const uint8_t* main1k, const uint8_t* aux1k,
                                       bool col80, bool altChar, uint32_t* outRgba,
                                       bool mono)
@@ -510,7 +475,7 @@ bool Pom2HgrPaintHost::loadImage(const std::string& path, uint16_t baseAddr,
     // `0xC000 - baseAddr` is unsigned: a base at or above the I/O page wraps to
     // a ~4 GB allocation instead of a rejection. No video page lives there.
     if (baseAddr >= 0xC000) { err = "load address is not RAM"; return false; }
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(pom2::fsPath(path), std::ios::binary);
     if (!in) { err = "cannot open " + path; return false; }
     const size_t maxBytes = static_cast<size_t>(0xC000 - baseAddr);
     std::vector<char> bytes(maxBytes);
@@ -549,7 +514,7 @@ bool Pom2HgrPaintHost::loadDhgrImage(const std::string& path, uint16_t baseAddr,
     if (baseAddr > 0xC000 - hgrpaint::kHiresSize) {
         err = "load address is not RAM"; return false;
     }
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(pom2::fsPath(path), std::ios::binary);
     if (!in) { err = "cannot open " + path; return false; }
     const size_t required = 2 * static_cast<size_t>(hgrpaint::kHiresSize);
     std::vector<char> bytes(required);
@@ -592,14 +557,14 @@ bool Pom2HgrPaintHost::savePng(const std::string& path, const uint32_t* rgba,
     // rgba is top-down RGBA8, exactly what stbi_write_png expects with
     // stride = w*4.
     namespace fs = std::filesystem;
-    const fs::path tmp = pom2::tempSiblingPath(fs::path(path));   // see publishBytes
+    const fs::path tmp = pom2::tempSiblingPath(pom2::fsPath(path));   // see publishBytes
     // Same rule as publishBytes: clear the temp name before writing through it.
     std::error_code tmpEc;
     if (!pom2::prepareTempPath(tmp, tmpEc)) {
-        err = "cannot use temp file " + tmp.string() + ": " + tmpEc.message();
+        err = "cannot use temp file " + pom2::utf8(tmp) + ": " + tmpEc.message();
         return false;
     }
-    if (stbi_write_png(tmp.string().c_str(), w, h, 4, rgba, w * 4) == 0) {
+    if (stbi_write_png(pom2::utf8(tmp).c_str(), w, h, 4, rgba, w * 4) == 0) {
         err = "stbi_write_png failed (directory writable?)";
         std::error_code removeEc;
         fs::remove(tmp, removeEc);
@@ -607,10 +572,10 @@ bool Pom2HgrPaintHost::savePng(const std::string& path, const uint32_t* rgba,
     }
     std::error_code ec;
     std::error_code permEc;
-    const auto perms = fs::status(fs::path(path), permEc).permissions();
+    const auto perms = fs::status(pom2::fsPath(path), permEc).permissions();
     if (!permEc) fs::permissions(tmp, perms, ec);
     ec.clear();
-    if (!pom2::replaceFileAtomic(tmp, fs::path(path), ec)) {
+    if (!pom2::replaceFileAtomic(tmp, pom2::fsPath(path), ec)) {
         err = "cannot replace " + path + ": " + ec.message();
         fs::remove(tmp, ec);
         return false;
@@ -622,7 +587,7 @@ bool Pom2HgrPaintHost::saveBytes(const std::string& path, const void* data,
                                  std::size_t size, std::string& err)
 {
     std::error_code ec;
-    if (!pom2::writeFileAtomic(std::filesystem::path(path), data, size, ec)) {
+    if (!pom2::writeFileAtomic(pom2::fsPath(path), data, size, ec)) {
         err = ec.message().empty() ? std::string("write failed") : ec.message();
         return false;
     }

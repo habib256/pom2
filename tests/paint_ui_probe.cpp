@@ -25,10 +25,15 @@
 // 1.5 — Pom2Theme's zoom, fonts AND geometry) it draws the editor in every
 // state that changes the layout: the Pencil, Select (with a clip), Text and
 // Palette-shift tools, DHGR with flipbook + ghost + onion skin, GR with its
-// 16-colour bar, the page monitor on TEXT, the split monitor (HGR page 1 next
-// to TEXT page 1, with and without the mouse over A: g3_monitor_split,
-// g4_monitor_split_hover), a long status line, and the two modals (file
-// browser, import preview).
+// 16-colour bar, a long status line, and the two modals (file browser,
+// import preview).
+//
+// Then the PAGE MONITOR (hgrpaint/PageMonitorView, same host — a window of
+// its own since 2026-11-29, the editor's old Monitor / Split boxes) at the
+// same sizes and scales: one pane on TEXT page 1, one following the page on
+// screen, the split (HGR page 1 next to TEXT page 1, with and without the
+// mouse over A — its tooltip), and the split at 2x, scrolled — PNGs
+// `monitor_<W>x<H>_s10|s15_<step>.png`.
 //
 // After each frame it walks the editor's ImGui windows and reports any whose
 // content is wider or taller than what it shows: "CUT" when there is no
@@ -56,6 +61,7 @@
 #include "ProbeOutDir.h"
 #include "UiFonts.h"
 #include "hgrpaint/HgrPaintEditor.h"
+#include "hgrpaint/PageMonitorView.h"
 #include "hgrsprite/HgrSpriteEditor.h"
 
 #include "imgui.h"
@@ -98,23 +104,6 @@ struct HgrPaintEditorTestAccess {
         e.onionTex = onion; e.onionShow = true;
     }
     static void flip(E& e) { e.flipShow = true; }
-    static void monitor(E& e, bool on, int mode, int follow)
-    {
-        e.monitor = on; e.monMode = mode; e.monFollow = follow;
-    }
-    // The split monitor: A and B each on a page picked by hand.
-    static void split(E& e, int aMode, bool aP2, int bMode, bool bP2)
-    {
-        e.monitor = true; e.monSplit = true; e.monSplitSeeded = true;
-        e.monFollow = 0;  e.monMode = aMode;  e.monPage2 = aP2;
-        e.monBFollow = 0; e.monBMode = bMode; e.monBPage2 = bP2;
-    }
-    // The centre of a split view's picture, last frame (screen coordinates).
-    static ImVec2 splitViewCentre(const E& e, int view)
-    {
-        return ImVec2(e.monViewAt[view].x + e.monViewSize.x * 0.5f,
-                      e.monViewAt[view].y + e.monViewSize.y * 0.5f);
-    }
     static void zoom(E& e, int idx) { e.zoomIdx = idx; }
     static void fit(E& e) { e.wantFit = true; }
     static void status(E& e, const std::string& s) { e.status = s; }
@@ -131,7 +120,27 @@ struct HgrPaintEditorTestAccess {
         e.flipShow = e.ghostOther = e.onionShow = false;
         e.onionTex = nullptr;   // the probe owns that texture
         e.clip = {}; e.hasSel = false; e.textPlaced = false; e.status.clear();
-        e.monitor = false; e.monSplit = false;
+    }
+};
+
+// The Page Monitor's state, set directly (its friend, as above).
+struct PageMonitorViewTestAccess {
+    using V = PageMonitorView;
+    // One pane, or two, each on a page picked by hand (follow() then
+    // makes a pane follow the screen instead).
+    static void panes(V& v, bool split, int aMode, bool aP2, int bMode = 0, bool bP2 = true)
+    {
+        v.split_ = split;
+        pickPage(v.panes_[0].choice, aMode, aP2);
+        pickPage(v.panes_[1].choice, bMode, bP2);
+    }
+    static void follow(V& v, int pane, PaneFollow f) { v.panes_[pane].choice.follow = f; }
+    static void zoom(V& v, int z) { v.zoom_ = z; }
+    // The centre of a pane's picture, last frame (screen coordinates).
+    static ImVec2 paneCentre(const V& v, int pane)
+    {
+        return ImVec2(v.panes_[pane].at.x + v.panes_[pane].size.x * 0.5f,
+                      v.panes_[pane].at.y + v.panes_[pane].size.y * 0.5f);
     }
 };
 
@@ -179,8 +188,13 @@ constexpr int kMaxW = 1500, kMaxH = 900;
 constexpr const char* kWindowTitle = "Paint Editor###HGR Paint Editor";
 // The sprite editor's window, as the app titles it.
 constexpr const char* kSpriteTitle = "HGR Sprite Editor";
+// The Page Monitor's, as MainWindow_PageMonitor.cpp builds it.
+constexpr const char* kMonitorTitle = "Page Monitor###PageMonitor";
 
 struct Overflow { std::string window; float overX, overY; bool sbX, sbY; };
+
+// Set while the Page Monitor is zoomed past Fit: its panes scroll then.
+bool panesMayScroll = false;
 
 // Every window of the editor titled `title` whose content does not fit what
 // it shows.
@@ -207,8 +221,10 @@ std::vector<Overflow> overflows(const char* title)
              w->Pos.x + w->Size.x > d.x + 0.5f || w->Pos.y + w->Size.y > d.y + 0.5f))
             out.push_back({name + " (off screen)", std::max(0.0f, w->Pos.x + w->Size.x - d.x),
                            std::max(0.0f, w->Pos.y + w->Size.y - d.y), false, false});
-        // The canvas child scrolls by design (zoom).
+        // The canvas child scrolls by design (zoom), and so do the Page
+        // Monitor's panes at a zoom factor (at Fit they must fit).
         if (name.find("/hgrcanvas_") != std::string::npos) continue;
+        if (panesMayScroll && name.find("/##pmpanes_") != std::string::npos) continue;
         const float visW = w->InnerRect.GetWidth() - 2.0f * w->WindowPadding.x;
         const float visH = w->InnerRect.GetHeight() - 2.0f * w->WindowPadding.y;
         const float ox = w->ContentSize.x - visW, oy = w->ContentSize.y - visH;
@@ -322,7 +338,9 @@ int main(int argc, char** argv)
     };
 
     hgrsprite::HgrSpriteEditor sed(&host);
+    hgrpaint::PageMonitorView mon(&host);
     bool sprite = false;   // frames draw the sprite editor instead of the paint one
+    bool monitor = false;  // … or the Page Monitor
 
     bool closeAll = false, openView = false;
     // Where the mouse is for the next frames: nowhere, or (the split's
@@ -340,7 +358,9 @@ int main(int argc, char** argv)
         ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(static_cast<float>(W), static_cast<float>(H)), ImGuiCond_Always);
         bool open = true;
-        if (sprite) {
+        if (monitor) {
+            if (ImGui::Begin(kMonitorTitle, &open)) mon.render(memSnap, &auxSnap);
+        } else if (sprite) {
             if (ImGui::Begin(kSpriteTitle, &open)) sed.render(memSnap, &auxSnap);
         } else if (ImGui::Begin(kWindowTitle, &open)) {
             // The toolbar's View menu, opened as its button does (same ID scope).
@@ -356,7 +376,7 @@ int main(int argc, char** argv)
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         ++frames;
         if (!shot) return;
-        for (const Overflow& o : overflows(sprite ? kSpriteTitle : kWindowTitle)) {
+        for (const Overflow& o : overflows(monitor ? kMonitorTitle : sprite ? kSpriteTitle : kWindowTitle)) {
             const bool cut = (o.overX > 1.5f && !o.sbX) || (o.overY > 1.5f && !o.sbY);
             const bool hscroll = o.overX > 1.5f && o.sbX;
             char line[512];
@@ -375,8 +395,8 @@ int main(int argc, char** argv)
         const std::string path = out + "/" + shot + ".png";
         stbi_write_png(path.c_str(), W, H, 4, flipped.data(), W * 4);
     };
-    // The machine's display for the split's rails: HGR page 1 + MIXED, or
-    // back to the text screen the other shots were taken on.
+    // The machine's display for the Page Monitor's "page on screen": HGR
+    // page 1 + MIXED, or back to the text screen the other shots were taken on.
     auto setScreen = [&](bool hgrMixed) {
         auto st = ctrl.lockState();
         Memory& mem = st.memory();
@@ -450,27 +470,6 @@ int main(int argc, char** argv)
             settle(W, H, name("f_gr2_fill"));
 
             TA::reset(ed);
-            TA::monitor(ed, true, 4, 0);
-            settle(W, H, name("g_monitor_text"));
-            TA::monitor(ed, true, 0, 1);
-            settle(W, H, name("g2_monitor_follow"));
-
-            // The split: A = HGR page 1 (the two-colour disc), B = TEXT
-            // page 1 (the probe's line of text). The screen is put on HGR
-            // page 1 with MIXED on, so the rails differ too: A's lit on
-            // lines 0-159, B's on 160-191 (the four text rows).
-            setScreen(true);
-            TA::reset(ed);
-            TA::split(ed, 0, false, 4, false);
-            settle(W, H, name("g3_monitor_split"));
-            // The shared crosshair: the mouse over the middle of A marks the
-            // same point in B, and both status lines give their cell.
-            mouseAt = TA::splitViewCentre(ed, 0);
-            settle(W, H, name("g4_monitor_split_hover"));
-            mouseAt = ImVec2(-1.0f, -1.0f);
-            setScreen(false);
-
-            TA::reset(ed);
             TA::page(ed, 0, false);
             TA::browser(ed, files, true);
             settle(W, H, name("h_browser_save"));
@@ -484,6 +483,47 @@ int main(int argc, char** argv)
             TA::page(ed, 0, false);
         }
     }
+
+    // The Page Monitor, at the editor's sizes and scales.
+    monitor = true;
+    using MA = hgrpaint::PageMonitorViewTestAccess;
+    for (float sc : scales) {
+        pom2::applyTheme(pom2::UiAccent::Amber, sc, 1.0f);
+        for (const Size& s : sizes) {
+            const int W = s.w, H = s.h;
+            char pre[64];
+            std::snprintf(pre, sizeof pre, "monitor_%dx%d_s%02d_", W, H,
+                          static_cast<int>(sc * 10 + 0.5f));
+            auto name = [&](const char* what) { return std::string(pre) + what; };
+
+            MA::zoom(mon, 0);
+            MA::panes(mon, false, 4, false);
+            settle(W, H, name("a_text"));
+            MA::follow(mon, 0, hgrpaint::PaneFollow::OnScreen);
+            settle(W, H, name("b_follow"));
+
+            // The split: A = HGR page 1 (the two-colour disc), B = TEXT
+            // page 1 (the probe's line of text), the screen on HGR page 1
+            // with MIXED on (the status line says so).
+            setScreen(true);
+            MA::panes(mon, true, 0, false, 4, false);
+            settle(W, H, name("c_split"));
+            // The mouse over the middle of A: the byte under it, in a tooltip.
+            mouseAt = MA::paneCentre(mon, 0);
+            settle(W, H, name("d_split_hover"));
+            mouseAt = ImVec2(-1.0f, -1.0f);
+            // The default pair (on screen | not displayed) at 2x: scrolled.
+            MA::follow(mon, 0, hgrpaint::PaneFollow::OnScreen);
+            MA::follow(mon, 1, hgrpaint::PaneFollow::NotDisplayed);
+            MA::zoom(mon, 2);
+            panesMayScroll = true;
+            settle(W, H, name("e_split_2x"));
+            panesMayScroll = false;
+            MA::zoom(mon, 0);
+            setScreen(false);
+        }
+    }
+    monitor = false;
 
     // The sprite editor, from a docked column up. Its canvas pane is not
     // exempt: with Fit, the canvases must fit it (no scroll bar of its own).
@@ -522,6 +562,7 @@ int main(int argc, char** argv)
     host.destroyTexture(onionTex);
     ed.releaseGL();
     sed.releaseGL();
+    mon.releaseGL();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui::DestroyContext();
     glfwDestroyWindow(win);

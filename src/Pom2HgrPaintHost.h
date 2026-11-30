@@ -102,12 +102,9 @@ public:
     void renderDlgrPage(const uint8_t* aux1k, const uint8_t* main1k,
                         uint32_t* outRgba, bool mono) override;
     void setDisplayModeDlgr(bool page2) override;
-    // Page monitor: the video switches read under the state lock, and the
+    // Page Monitor: the video switches read under the state lock, and the
     // text pages through the scratch display with the machine's own font.
     bool liveVideo(LiveVideo& out) const override;
-    // The split monitor's rail: Memory's record of the last complete frame
-    // (displayFrame — the Beam Inspector's band), copied under the state lock.
-    bool displayedLines(std::array<hgrpaint::DisplayedLine, hgrpaint::kHiresHeight>& out) const override;
     bool takePinch(const ImVec2& min, const ImVec2& max, Pinch& out) override;
     bool supportsTextPages() const override { return true; }
     void renderTextPage(const uint8_t* main1k, const uint8_t* aux1k, bool col80,

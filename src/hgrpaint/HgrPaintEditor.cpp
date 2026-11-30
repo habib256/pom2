@@ -27,6 +27,7 @@
 
 #include "imgui.h"
 #include "IconsFontAwesome6.h"   // FA-solid glyphs (merged into the UI font, like bench/)
+#include "Utf8Path.h"
 // No GL/GLFW include: all texture work goes through IHgrPaintHost::uploadTexture/
 // destroyTexture so this portable module stays backend-agnostic (see the header).
 
@@ -139,11 +140,9 @@ void hgrpaint::HgrPaintEditor::releaseGL()
         if (onionTex)         host->destroyTexture(onionTex);
         if (flipTex)          host->destroyTexture(flipTex);
         if (pasteTex)         host->destroyTexture(pasteTex);
-        if (monTex)           host->destroyTexture(monTex);
-        if (monBTex)          host->destroyTexture(monBTex);
     }
     texture = importPreviewTex = importSrcTex = onionTex = flipTex = nullptr;
-    pasteTex = monTex = monBTex = nullptr;
+    pasteTex = nullptr;
 }
 
 void hgrpaint::HgrPaintEditor::renderShadow(uint32_t* out, bool mono)
@@ -1356,14 +1355,14 @@ void hgrpaint::HgrPaintEditor::openFileBrowser(bool forSave, int saveKind, bool 
         if (host) browserDir = host->browseDir();
         if (browserDir.empty()) {
             std::error_code ec;
-            browserDir = std::filesystem::current_path(ec).string();
+            browserDir = pom2::utf8(std::filesystem::current_path(ec));
             if (ec || browserDir.empty()) browserDir = ".";
         }
     }
     // Seed a default filename for Save from the current path's basename.
     std::string defName;
     if (forSave) {
-        std::string base = std::filesystem::path(filePath).filename().string();
+        std::string base = pom2::utf8(pom2::fsPath(filePath).filename());
         if (saveKind == 1) {                          // PNG export
             if (base.empty()) base = "image.png";
         } else {                                      // raw HGR page → SD-card tag
@@ -1394,8 +1393,8 @@ void hgrpaint::HgrPaintEditor::openFileBrowser(bool forSave, int saveKind, bool 
             // Track where the user went so the next pick + the ImGui fallback
             // start there too.
             std::error_code ec;
-            std::filesystem::path pp(picked);
-            std::string dir = pp.parent_path().string();
+            std::filesystem::path pp(pom2::fsPath(picked));
+            std::string dir = pom2::utf8(pp.parent_path());
             if (!dir.empty()) browserDir = dir;
             // The OS dialog asked "replace?" about the name the user TYPED. A
             // raw page save retargets an untagged name to NAME#06xxxx, so the
@@ -1404,7 +1403,7 @@ void hgrpaint::HgrPaintEditor::openFileBrowser(bool forSave, int saveKind, bool 
             // target, with the same question the ImGui browser asks.
             if (forSave) {
                 const std::string target = resolvedSaveTarget(picked);
-                if (target != picked && std::filesystem::exists(target, ec)) {
+                if (target != picked && std::filesystem::exists(pom2::fsPath(target), ec)) {
                     browserOverwritePath = picked;
                     nativeOverwriteOpen = true;
                     return;
@@ -1426,7 +1425,7 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
                                                  const std::string& fullPath)
 {
     namespace fs = std::filesystem;
-    const std::string name = fs::path(fullPath).filename().string();
+    const std::string name = pom2::utf8(pom2::fsPath(fullPath).filename());
 
     if (!forSave && importMode) {
         // Don't touch filePath: openImportPreview takes the path directly, and a
@@ -1437,7 +1436,7 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
     if (!forSave) {                                       // Load raw page
         std::string err;
         std::vector<uint8_t> bytes;
-        std::ifstream in(fullPath, std::ios::binary);
+        std::ifstream in(pom2::fsPath(fullPath), std::ios::binary);
         if (!in) {
             err = "cannot open " + fullPath;
         } else {
@@ -1514,12 +1513,12 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
         // "#06AAAA" (type 06 = binary, AAAA = page load address) so the file is
         // directly `@L NAME` / `LOAD NAME`-able at its page address on the
         // Apple-1. Operates on the basename only; the directory is preserved.
-        fs::path outP(fullPath);
-        if (outP.filename().string().find('#') == std::string::npos) {
+        fs::path outP(pom2::fsPath(fullPath));
+        if (pom2::utf8(outP.filename()).find('#') == std::string::npos) {
             outP = outP.parent_path() /
-                   sdCardDefaultName(outP.filename().string(), baseAddr());
+                   pom2::fsPath(sdCardDefaultName(pom2::utf8(outP.filename()), baseAddr()));
         }
-        const std::string outPath = outP.string();
+        const std::string outPath = pom2::utf8(outP);
         std::snprintf(filePath, sizeof(filePath), "%s", outPath.c_str());
 
         // 280-HIRES only: bake the POM1HGR tag into the unused screen-hole bytes
@@ -1565,7 +1564,7 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
                 }
             }
         }
-        const std::string outName = fs::path(outPath).filename().string();
+        const std::string outName = pom2::utf8(pom2::fsPath(outPath).filename());
         status = ok ? (dhgrMode ? ("Saved 16 KB DHGR (A2FC, aux+main): " + outName)
                      : dlgrMode ? ("Saved 2 KB DLGR pair (aux+main): " + outName)
                      : grMode   ? ("Saved 1 KB lo-res GR page: " + outName)
@@ -1582,10 +1581,10 @@ std::string hgrpaint::HgrPaintEditor::resolvedSaveTarget(const std::string& full
 {
     namespace fs = std::filesystem;
     if (browserSaveKind != 0 || full.empty()) return full;
-    fs::path outP(full);
-    if (outP.filename().string().find('#') != std::string::npos) return full;
-    return (outP.parent_path() /
-            sdCardDefaultName(outP.filename().string(), baseAddr())).string();
+    fs::path outP(pom2::fsPath(full));
+    if (pom2::utf8(outP.filename()).find('#') != std::string::npos) return full;
+    return pom2::utf8(outP.parent_path() /
+            pom2::fsPath(sdCardDefaultName(pom2::utf8(outP.filename()), baseAddr())));
 }
 
 void hgrpaint::HgrPaintEditor::handleShortcuts()
