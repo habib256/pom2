@@ -80,9 +80,22 @@ void PorteParoleCard::setCpu(M6502* cpu)
 void PorteParoleCard::setCpuClock(double hz)
 {
     std::lock_guard<std::mutex> lock(mtx_);
+    if (!machineClockSet_) applyClock(hz);
+}
+
+void PorteParoleCard::setMachineCpuClock(double hz)
+{
+    std::lock_guard<std::mutex> lock(mtx_);
+    if (!(std::isfinite(hz) && hz >= 100000 && hz <= 1000000000)) return;
+    machineClockSet_ = true;
+    applyClock(hz);
+}
+
+void PorteParoleCard::applyClock(double hz)
+{
     // No sync() here, for the Echo+'s reason: the setters run between
     // instructions, after advanceCycles has brought the card to the boundary.
-    if (std::isfinite(hz) && hz >= 100000 && hz <= 1000000000) {
+    if (std::isfinite(hz) && hz >= 100000 && hz <= 1000000000 && hz != cpuHz_) {
         clockRemainder_ *= hz / cpuHz_;
         cpuHz_ = hz;
     }

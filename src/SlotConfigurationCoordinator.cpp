@@ -43,6 +43,7 @@
 #include "Settings.h"
 #include "SlotBus.h"
 #include "SamCard.h"
+#include "AlfMusicCard.h"
 #include "PorteParoleCard.h"
 #include "PassportMidiCard.h"
 #include "SlinkyCard.h"
@@ -117,8 +118,12 @@ std::string liveCardKey(const SlotPeripheral& peripheral)
     if (dynamic_cast<const IIcMouse*>(&peripheral)) return "iicmouse";
     if (dynamic_cast<const MouseCardAppleWin*>(&peripheral)) return "mouseaw";
     if (const auto* card = dynamic_cast<const MockingboardCard*>(&peripheral)) {
-        return card->getVariant() == MockingboardCard::Variant::SoundII
-            ? "mockingboard_c" : "mockingboard";
+        switch (card->getVariant()) {
+        case MockingboardCard::Variant::SoundII:   return "mockingboard_c";
+        case MockingboardCard::Variant::MegaAudio: return "megaaudio";
+        case MockingboardCard::Variant::AC:        break;
+        }
+        return "mockingboard";
     }
     if (dynamic_cast<const PhasorCard*>(&peripheral)) return "phasor";
     if (dynamic_cast<const EchoPlusCard*>(&peripheral)) return "echoplus";
@@ -140,7 +145,9 @@ std::string liveCardKey(const SlotPeripheral& peripheral)
     if (dynamic_cast<const pom2::TranswarpCard*>(&peripheral))
         return "transwarp";
     if (dynamic_cast<const pom2::SlinkyCard*>(&peripheral)) return "slinky";
-    if (dynamic_cast<const pom2::SamCard*>(&peripheral)) return "sam";
+    if (const auto* sam = dynamic_cast<const pom2::SamCard*>(&peripheral))
+        return sam->getVariant() == pom2::SamCard::Variant::MegaAudio ? "megaaudio_sam" : "sam";
+    if (dynamic_cast<const pom2::AlfMusicCard*>(&peripheral)) return "alf";
     if (dynamic_cast<const pom2::PorteParoleCard*>(&peripheral))
         return "porteparole";
     if (dynamic_cast<const pom2::PassportMidiCard*>(&peripheral))
@@ -167,7 +174,10 @@ bool SlotConfigurationCoordinator::isMultiInstance(
     // first one the demo RAN — playing half its voices. These cards carry no
     // media, and `AudioCoordinator::persist` already writes a per-slot
     // volume key for each live card, so nothing else stood in the way.
+    // The MEGA Audio emulates TWO Mockingboards, each in a slot of its own
+    // ([B] MEGA Audio User's Guide v0.01, p. 13): two POM2 cards.
     return cardKey == "mockingboard" || cardKey == "mockingboard_c" ||
+           cardKey == "megaaudio" ||
            cardKey == "phasor" || cardKey == "echoplus";
 }
 

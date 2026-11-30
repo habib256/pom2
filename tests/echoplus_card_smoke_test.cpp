@@ -221,9 +221,40 @@ void testDevselFloatingBus()
 
 } // namespace
 
+// 2026-11-30. The phoneme timer counts the SSI263's XCK (phase 0) in the
+// MACHINE clock, never the speed menu's pacing: a card handed the paced
+// clock (x2, slow motion) and then the machine clock times its phonemes —
+// A/!R and the slot IRQ — exactly as a card at the machine clock alone, and
+// a later paced notification does not move them. At x1 nothing changes.
+void testPhonemesKeepTheMachineTime()
+{
+    constexpr double kStock = 1022727.0;
+    for (const double pacing : {1.0, 2.0, 0.5}) {
+        EchoPlusCard paced(4), plain(4);
+        for (auto* c : {&paced, &plain}) c->setStandardClock(kStock);
+        paced.setCpuClock(kStock * pacing);
+        paced.setMachineCpuClock(kStock);
+        plain.setCpuClock(kStock);
+        for (auto* c : {&paced, &plain}) {
+            c->slotRomWrite(0x3, 0x0F);     // exit power-down
+            c->slotRomWrite(0x2, 0xF0);     // rate 15
+            c->slotRomWrite(0x0, 0xC1);     // mode 11, phoneme 1
+        }
+        paced.setCpuClock(kStock * pacing);   // the next chunk's pacing: ignored
+        for (int step = 0; step < 400; ++step) {
+            paced.advanceCycles(251); plain.advanceCycles(251);
+            assert(paced.snapshotChip().phonemeRemainingCycles == plain.snapshotChip().phonemeRemainingCycles);
+            assert(paced.isIrqAsserted() == plain.isIrqAsserted());
+        }
+        assert(plain.isIrqAsserted());       // the phoneme ended inside the window
+    }
+    std::printf("  ok: phonemes keep the machine's time under the menu's pacing\n");
+}
+
 int main()
 {
     std::printf("EchoPlusCard smoke test\n");
+    testPhonemesKeepTheMachineTime();
     testRegisterDecode();
     testIrqWiring();
     testReadAcknowledgement();

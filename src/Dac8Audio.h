@@ -81,6 +81,12 @@ public:
 
     /// Drop every queued write; the audio thread re-anchors on the next one.
     void reset();
+    /// The same, but the DAC goes on HOLDING `code` — a restored latch —
+    /// with the DC blocker already settled on it, so a restore neither
+    /// steps the level to $00 nor clicks. The four-DAC S.A.M. of the MEGA
+    /// Audio restores its latches this way (SamCard::Variant::MegaAudio);
+    /// `reset()` keeps the original S.A.M.'s behaviour, code $00.
+    void resetHolding(uint8_t code);
 
     uint8_t lastCode() const { return lastCode_.load(std::memory_order_relaxed); }
     std::size_t queuedWrites() const;
@@ -96,6 +102,8 @@ private:
     uint32_t           gen_ = 0;
     std::atomic<uint64_t> latest_{0};
     std::atomic<bool>     resetPending_{false};
+    std::atomic<uint8_t>  resetCode_{0};       // the level a reset holds
+    std::atomic<bool>     resetSettled_{false}; // ... with the DC blocker settled on it
 
     // Audio thread only.
     std::vector<Event> window_;

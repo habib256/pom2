@@ -219,6 +219,7 @@ int main(int argc, char** argv)
         d2->setIWM(&iwm);
         mem.slotBus().plug(6, std::move(d2));
         auto mb = std::make_unique<MockingboardCard>(3);
+        mb->setMockingboard4c(true);   // one 6522 behind $C400 and $C480
         mb->setCpu(&cpu); mb->setCpuClock(hz); mb->setStandardClock(hz);
         mem.slotBus().plug(3, std::move(mb));
         mem.slotBus().plug(5, std::move(sp));

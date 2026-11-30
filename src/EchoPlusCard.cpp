@@ -168,6 +168,14 @@ void EchoPlusCard::slotRomWrite(uint8_t low8, uint8_t v)
 void EchoPlusCard::setCpuClock(double hz)
 {
     std::lock_guard<std::mutex> lk(mtx_);
+    if (!machineClockSet_) ssi_.setCpuClockHz(hz);
+}
+
+void EchoPlusCard::setMachineCpuClock(double hz)
+{
+    if (!(hz > 0.0)) return;
+    std::lock_guard<std::mutex> lk(mtx_);
+    machineClockSet_ = true;
     ssi_.setCpuClockHz(hz);
 }
 

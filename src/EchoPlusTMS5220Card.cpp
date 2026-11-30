@@ -159,11 +159,19 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
         via_.advance(batch); left -= uint64_t(batch);
     }
     assertIrq(via_.irqOut());
+    // The TSP5220C keeps its own time: [D] MAME a2mockingboard.cpp @ a2b6ba2d
+    // clocks it at a fixed 640 kHz (8 kHz samples), not from the bus or the
+    // 6502 ([F] crystal or RC on the board: settled by the Echo+ schematic).
+    // So its 8 kHz steps count the MACHINE clock — an accelerator's, never
+    // the speed menu's pacing (2026-11-30: under x2 the chip ran at half the
+    // guest's time, and a session saved at one pacing was another timeline at
+    // the next). The host samples stay on the paced clock: they are output.
+    const double speechHz = machineCpuHz_ > 0 ? machineCpuHz_ : cpuHz_;
     double left = double(cycles);
     while (left > 0) {
-        const double delta = std::min({left, (1 - speechPhase_) * cpuHz_ / 8000,
+        const double delta = std::min({left, (1 - speechPhase_) * speechHz / 8000,
                                             (1 - samplePhase_) * cpuHz_ / rate_});
-        speechPhase_ += delta * 8000 / cpuHz_;
+        speechPhase_ += delta * 8000 / speechHz;
         samplePhase_ += delta * rate_ / cpuHz_;
         left -= delta;
         if (speechPhase_ >= 1 - 1e-10) {

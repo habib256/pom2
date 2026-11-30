@@ -46,6 +46,7 @@
 #include "SpeakerDevice.h"
 
 #include "imgui.h"
+#include "Utf8Path.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -312,6 +313,7 @@ void MainWindow::renderAudioMixerWindow()
             case AC::CardKind::EchoPlusTms5220: name = "Echo+ TMS"; idTag = "echotms";break;
             case AC::CardKind::Sam:             name = "S.A.M.";    idTag = "sam";    break;
             case AC::CardKind::PorteParole:     name = "Porte Parole"; idTag = "pparole"; break;
+            case AC::CardKind::Alf:             name = "A.L.F.";    idTag = "alf";    break;
         }
         const std::string lbl =
             std::string(name) + " (S" + std::to_string(card.slot) + ")";
@@ -398,7 +400,7 @@ void MainWindow::renderAudioMixerWindow()
                 const auto absolute = std::filesystem::absolute(soundFolder, ec);
                 if (ec) soundImportStatus = "Cannot resolve this folder.";
                 else {
-                    settings->setString("mechanical_sound_path", absolute.string());
+                    settings->setString("mechanical_sound_path", pom2::utf8(absolute));
                     settings->setString("mechanical_sound_bank", "auto");
                     settings->setBool("mechanical_sound_import_pending", true);
                     soundImportStatus = settings->save()

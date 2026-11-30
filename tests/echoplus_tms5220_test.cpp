@@ -6,6 +6,8 @@
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -39,12 +41,15 @@ void checkMachineClock() {
             }
         }
 
-    // Only VIA conversion changes. At the same paced CPU rate, speech and
-    // PCM must match a standalone host that supplies setCpuClock alone.
-    EchoPlusTMS5220Card paced, reference;
-    for (auto* card : {&paced, &reference}) {
+    // The speech chip keeps its own time (2026-11-30): its 8 kHz steps count
+    // the MACHINE clock, so under the menu's x2 it stays in step with a card
+    // that runs at the machine clock alone — its FIFO and talk status, read
+    // where the guest reads them — while the host samples, which are output,
+    // stay on the paced clock (twice as many per CPU cycle here).
+    EchoPlusTMS5220Card paced, speech;
+    for (auto* card : {&paced, &speech}) {
         card->setStandardClock(1000000);
-        card->setCpuClock(8000000);
+        card->setCpuClock(card == &paced ? 8000000 : 4000000);
         card->slotRomWrite(3, 0xFF); card->slotRomWrite(2, 0xFF);
         writeAy(*card, 0, 0, 64); writeAy(*card, 0, 7, 0x3E); writeAy(*card, 0, 8, 15);
         const std::array<uint8_t, 16> voice = {69,9,33,34,34,146,84,165,42,85,169,74,85,170,82,149};
@@ -52,15 +57,18 @@ void checkMachineClock() {
         for (auto byte : voice) card->deviceSelectWrite(0, byte);
     }
     paced.setMachineCpuClock(4000000);
+    std::vector<uint8_t> statuses;
     for (int block = 0; block < 8; ++block) {
-        paced.advanceCycles(80000); reference.advanceCycles(80000);
-        std::array<float, 441> actual{}, expected{};
-        paced.audioSource()->fillAudioBuffer(actual.data(), int(actual.size()));
-        reference.audioSource()->fillAudioBuffer(expected.data(), int(expected.size()));
-        assert(actual == expected && "the machine clock must not retime speech or PCM");
-        assert(std::any_of(actual.begin(), actual.end(), [](float v) { return std::abs(v) > 0.001f; }));
-        assert(paced.deviceSelectRead(0) == reference.deviceSelectRead(0));
+        paced.advanceCycles(80000); speech.advanceCycles(80000);
+        std::vector<float> sound(8192);
+        paced.audioSource()->fillAudioBuffer(sound.data(), int(sound.size()));
+        assert(std::any_of(sound.begin(), sound.end(), [](float v) { return std::abs(v) > 0.001f; }));
+        const uint8_t status = paced.deviceSelectRead(0);
+        assert(status == speech.deviceSelectRead(0) && "the menu's pacing must not retime the speech chip");
+        statuses.push_back(status);
     }
+    // The utterance moves on (its FIFO drains) inside the eight blocks.
+    assert(std::adjacent_find(statuses.begin(), statuses.end(), std::not_equal_to<uint8_t>()) != statuses.end());
 }
 int main() {
     checkMachineClock();

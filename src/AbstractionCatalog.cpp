@@ -225,7 +225,19 @@ const std::vector<AbsEntry>& abstractionCatalog()
       "MAME a2sam: any $C0nX write drives the DAC, stamped with the exact "
       "CPU cycle it lands on; the speech is S.A.M.'s own 6502 code",
       "Complete: no ROM, no readable state — the card's fidelity is the "
-      "write timing.", "SamCard.h/.cpp, Dac8Audio.h/.cpp" },
+      "write timing. The MEGA Audio's four-DAC S.A.M. (megaaudio_sam) is the "
+      "same DAC four times at $C0n0-$C0n3, L/R/L/R as Drum8's author describes "
+      "the card; its $C0n4-$C0nF mirror is taken from his emulator, not documented.",
+      "SamCard.h/.cpp, Dac8Audio.h/.cpp" },
+    { "alf", "Audio", "A.L.F. Apple Music II (3x SN76489)", AbsLevel::L1,
+      "Three SN76489Ns at $C0n0 left, $C0n1 right, $C0n2 middle, clocked by "
+      "Q3 as the card's schematic wires them: the latch/data protocol, 10-bit "
+      "dividers, 2 dB attenuators and the 15-bit noise register, every write "
+      "stamped with its CPU cycle",
+      "A write inside a chip's 32-clock load is counted, not modelled: what "
+      "the shared data latch then delivers is unknown. The analogue level is "
+      "unmeasured.",
+      "AlfMusicCard.*, Sn76489.h, Sn76489Synth.h" },
     { "porteparole", "Audio", "Porte Parole (Ediciel, MEA8000 French speech)", AbsLevel::L1,
       "The card's $C0n0 data/status and $C0n1 command from its manual; the "
       "unmodified MEA8000 engine by Sébastien Pourcel (PorteParole-MEA8000), "
@@ -484,6 +496,8 @@ const AbsEntry* abstractionEntryForCardKey(std::string_view key)
     if      (key == "smartport35" || key == "superdrive") id = "smartportcard";
     else if (key == "printer")        id = "printercard";
     else if (key == "mockingboard_c") id = "mockingboard";
+    else if (key == "megaaudio")      id = "mockingboard";
+    else if (key == "megaaudio_sam")  id = "sam";
     else if (key == "phasor")         id = "mockingboard";
     else if (key == "echoplus")       id = "ssi263";
     else if (key == "echoplus_tms")   id = "tms5220";

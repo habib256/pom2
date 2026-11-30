@@ -323,6 +323,35 @@ int main()
         card->appendSnapshotState(a); expected.appendSnapshotState(b);
         expect(a == b, "time jump does not synthesize the skipped timeline");
     }
+    // ── 9. The quartz counts the machine's time, not the host's pacing ───
+    // (2026-11-30) The menu's x2 / slow motion hand the card a paced clock
+    // first and the machine clock after (EmulationController). Given both,
+    // the chip goes on exactly as a card at the machine clock alone: the
+    // same REQ cadence, the same record — so a session saved at x1 loads
+    // exactly at x2. At x1 (the two clocks one) nothing moves.
+    {
+        for (const double pacing : {1.0, 2.0, 0.5, 0.001}) {
+            PorteParoleCard paced(4), plain(4);
+            paced.setCpuClock(kCpuHz * pacing);
+            paced.setMachineCpuClock(kCpuHz);
+            paced.setCpuClock(kCpuHz * pacing);   // the next chunk's pacing: ignored
+            plain.setCpuClock(kCpuHz);
+            for (auto* c : {&paced, &plain}) {
+                c->setSampleRate(44100);
+                c->deviceSelectWrite(0, 55);
+                frame(*c, 1, 3);
+                frame(*c, 2, -4);
+            }
+            for (int step = 0; step < 40; ++step) {
+                paced.advanceCycles(997); plain.advanceCycles(997);
+                expect(req(paced) == req(plain), "REQ keeps the machine's time under the menu's pacing");
+            }
+            std::vector<uint8_t> a, b;
+            paced.appendSnapshotState(a); plain.appendSnapshotState(b);
+            expect(a == b, "the record does not depend on the menu's pacing");
+        }
+    }
+
     std::printf("porte_parole_card: %d failure(s)\n", failures);
     return failures ? 1 : 0;
 }

@@ -361,9 +361,14 @@ std::string_view profileKey(SystemProfile p)
     return profileConfig(p).key;
 }
 
+bool isIicExpansionConnector(const ProfileConfig& cfg, int slot)
+{
+    return cfg.noPhysicalSlots && slot == 3;
+}
+
 std::string slotCardSettingKey(const ProfileConfig& cfg, int slot)
 {
-    if (cfg.noPhysicalSlots && slot == 3) return "iic_expansion_card";
+    if (isIicExpansionConnector(cfg, slot)) return "iic_expansion_card";
     // The //c's rear DB-15 RGB adapter is not the //e's slot 7: sharing the
     // key made adding the adapter on a //c overwrite the //e's slot-7 card
     // (and removing it erase the //e's Chat Mauve) — the same clobber the

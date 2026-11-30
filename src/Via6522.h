@@ -134,6 +134,88 @@ struct Via6522
     /// IFR.CA1 is still set — MAME `6522via.cpp:662-700` + `:1107-1110`.
     uint8_t latchA = 0xFF;
 
+    /// How THIS instance departs from a real 6522 — configuration, not
+    /// state (never reset, never in a snapshot). Every field's default is
+    /// the neutral value a WDC/Rockwell/Synertek part has, and each is
+    /// applied as arithmetic or a mask, never as a branch on the card: a card with
+    /// a real 6522 runs exactly the code it ran before the fields existed
+    /// (PERFORMANCE.md §§ 8.2/8.5; `tools/check_bench_identity.sh`).
+    /// The one non-neutral set is the MEGA Audio's FPGA 6522
+    /// (`setMegaAudio`, where the evidence and its grades are).
+    struct Quirks {
+        /// Cycles the T1 counter spends past $FFFF before it reloads and
+        /// raises IFR.T1: 0 on a 6522 (IFR on $FFFF, reload next cycle,
+        /// period latch + 2), 1 on the MEGA Audio ($FFFE, latch + 3).
+        uint8_t  t1ExtraCycles = 0;
+        /// A T1 latch of $0000 counts as this latch instead (0 = as $0000).
+        uint16_t t1ZeroLatchAs = 0;
+        /// ANDed into reads of IRB / IRA / ORANH.
+        uint8_t  portReadMask  = 0xFF;
+        /// ORed into reads of IER: bit 7 reads 1 on a 6522.
+        uint8_t  ierReadBit7   = 0x80;
+        /// T2 counter read-back: low byte ORed, high byte ANDed.
+        uint8_t  t2ReadLoOr    = 0x00;
+        uint8_t  t2ReadHiAnd   = 0xFF;
+    };
+    Quirks quirks;
+
+    /// The MEGA Audio (a2heaven) FPGA's 6522, as measured on real cards.
+    /// The modelled firmware is the one on Andrew Roughan's card, measured
+    /// with mb-audit 1.4A-1.4D in April 2023 (tomcw/mb-audit issue #9; the
+    /// firmware revision is not recorded there, and the card can only be
+    /// re-flashed with a JTAG programmer — Plamen Vaysilov, a2heaven, in
+    /// AppleWin #796). Its 2021-09-05 observations on the same card agree
+    /// with every item below where they overlap.
+    ///  * T1 interrupt one cycle late. [A] AppleWin #796, tomcw's
+    ///    TestMegaAudio (2020-07-04, Archange427's card): T1 one-shot at 1,
+    ///    CLI, LDA #1, LDA #2 — a real 6522 interrupts with A = 1, the MEGA
+    ///    Audio with A = 2. [A] mb-audit `DetectMegaAudioCard` @ 3b6eb43f
+    ///    relies on it.
+    ///  * T1 counts $FFFE before it reloads. [A] mb-audit #9 (2023-04-09):
+    ///    T1 = $0004 read 7 cycles after the arm gives $FE where a 6522
+    ///    gives $04 (`T6522_A_MA`); the reads before the underflow match a
+    ///    6522 (its sub-tests 0-2 pass). [D] AppleWin @ d3c98bae `6522.cpp`
+    ///    `kExtraMegaAudioTimerCycles = kExtraTimerCycles + 1` ("MegaAudio
+    ///    asserts IRQ 1 cycle late!"): period latch + 3, one-shot AND
+    ///    continuous. [F] The continuous period was never measured on the
+    ///    card (mb-audit runs no continuous test on it); POM2 follows
+    ///    AppleWin. Settled by: mb-audit `T6522_9`/continuous tests on the
+    ///    card, or a free-running T1 raster on it.
+    ///  * T1 latch $0000 counts as $FFFF. [A] mb-audit #9 (2023-04-09,
+    ///    `T6522_B_MA`): after ~$9301 cycles T1CH reads $6C where a 6522
+    ///    reads $00/$FF — "$10000 (or $FFFF)"; [D] AppleWin @ d3c98bae
+    ///    uses $FFFF, which POM2 takes (the session bound on a counter is
+    ///    65537).
+    ///  * IER bit 7 reads 0. [A] mb-audit #9 (2021-09-05).
+    ///  * T2 reads $00FF. [A] mb-audit #9 (2021-09-05: "Timer2 seems to
+    ///    always read as $00FF"); [D] AppleWin @ d3c98bae. Its IFR.T2 is
+    ///    set as on a 6522 ([A] mb-audit #9, 2023-04-10).
+    ///  * IRA reads $00 — the AY read-back never arrives: [A] mb-audit #9
+    ///    (2023-04-10, "AY READ doesn't work and just returns 00"). IRB reads
+    ///    $00 too: [D] AppleWin @ d3c98bae only.
+    /// Not modelled: [F] whether T2's interrupt is also a cycle late
+    /// (AppleWin @ d3c98bae makes it so; nothing measured it, as T2 cannot
+    /// be read back on the card); the T6522_C / T6522_10 results mb-audit
+    /// skips on it. Settled by: the firmware revision of a given card and an
+    /// mb-audit v1.61 run on it.
+    inline void setMegaAudio(bool on)
+    {
+        quirks = Quirks{};
+        if (!on) return;
+        quirks.t1ExtraCycles = 1;
+        quirks.t1ZeroLatchAs = 0xFFFF;
+        quirks.portReadMask  = 0x00;
+        quirks.ierReadBit7   = 0x00;
+        quirks.t2ReadLoOr    = 0xFF;
+        quirks.t2ReadHiAnd   = 0x00;
+    }
+    /// The latch T1 actually counts from (`t1ZeroLatchAs` for $0000).
+    inline int32_t t1EffectiveLatch() const
+    {
+        return static_cast<int32_t>(t1Latch) +
+               (t1Latch == 0 ? static_cast<int32_t>(quirks.t1ZeroLatchAs) : 0);
+    }
+
     /// RES clears every register EXCEPT the T1/T2 latches and counters and
     /// SR ([B] WDC W65C22 data sheet § 3.9 "Reset (RESB)", p. 36: "Reset
     /// clears all internal registers (except T1 and T2 counters and latches,
@@ -304,14 +386,14 @@ struct Via6522
     inline uint8_t read(uint8_t reg)
     {
         switch (reg & 0x0F) {
-        case VIA_ORB:    return readPortB();
+        case VIA_ORB:    return static_cast<uint8_t>(readPortB() & quirks.portReadMask);
         case VIA_ORA: {
             // Reading ORA clears IFR.CA1 (+ CA2 unless independent) —
             // MAME 6522via.cpp:662-688 (CLR_PA_INT() at :676). CA2
             // pulse/handshake *output* modes stay unmodelled.
             const uint8_t v = latchedPortA();
             clearPaInt();
-            return v;
+            return static_cast<uint8_t>(v & quirks.portReadMask);
         }
         case VIA_DDRB:   return ddrB;
         case VIA_DDRA:   return ddrA;
@@ -345,6 +427,16 @@ struct Via6522
         // disarmed (one-shot fired, counter free-running) so the line
         // is continuous through the underflow. Pinned by
         // `via_t1_rearm_chain`.
+        // [A] Grouik (French Touch), e-mail of 2026-11-29: their code is
+        // timed on REAL Mockingboards (8910/8913), so this chain is real-
+        // 6522 timing; it agrees with [B] WDC § 2.6 and [A] mb-audit. (His
+        // first card, a MegaAudio, interrupts one cycle late — AppleWin
+        // #796, fixed in his code in June 2020; POM2 models that card apart,
+        // `setMegaAudio`.) Cite the build: the re-arm reads
+        // are commented out in the DIX repository's TRIBU (main.a
+        // @ b7a6f233, `;ADC $CF08`); the chain transcribed in the test is
+        // the standalone 2020 disk's. DEV.md § Mockingboard ▸ Which card
+        // French Touch timed on.
         case VIA_T1CL: {
             ifr &= ~IFR_T1;
             const int32_t rb = t1Counter - 1;
@@ -375,18 +467,18 @@ struct Via6522
             // continues the same line). Pinned by `via_t2_timing`.
             ifr &= ~IFR_T2;
             const int32_t rb = t2Counter - 1;
-            return static_cast<uint8_t>(rb & 0xFF);
+            return static_cast<uint8_t>((rb & 0xFF) | quirks.t2ReadLoOr);
         }
         case VIA_T2CH: {
             const int32_t rb = t2Counter - 1;
-            return static_cast<uint8_t>((rb >> 8) & 0xFF);
+            return static_cast<uint8_t>(((rb >> 8) & 0xFF) & quirks.t2ReadHiAnd);
         }
         case VIA_SR:     return sr;
         case VIA_ACR:    return acr;
         case VIA_PCR:    return pcr;
         case VIA_IFR:    return computedIfr();
-        case VIA_IER:    return static_cast<uint8_t>(ier | 0x80);
-        case VIA_ORANH:  return latchedPortA();
+        case VIA_IER:    return static_cast<uint8_t>(ier | quirks.ierReadBit7);
+        case VIA_ORANH:  return static_cast<uint8_t>(latchedPortA() & quirks.portReadMask);
         default:         return 0xFF;
         }
     }
@@ -475,7 +567,7 @@ struct Via6522
             // the T2CH case — see the DIX beam-racing rationale there.
             // Counter readback DELTAS are unaffected (pinned by
             // mockingboard_4am_detect).
-            t1Counter = static_cast<int32_t>(t1Latch) + 2;
+            t1Counter = t1EffectiveLatch() + 2;
             t1FireArmed = true;
             ifr &= ~IFR_T1;
             // A T1CH write clears the PB7 flip-flop — but only when ACR.7
@@ -618,8 +710,13 @@ struct Via6522
         // underflow. A counter already sitting on 0 had its underflow
         // counted by the call that put it there.
         {
-            const int64_t period = static_cast<int64_t>(t1Latch) + 2;
-            const int64_t before = t1Counter;
+            // `extra` is `quirks.t1ExtraCycles` (0 on a 6522): the line is
+            // counted shifted by it, so IFR rises and the counter reloads
+            // that many cycles past $FFFF. At 0 every expression below is
+            // the one a real 6522 has always run.
+            const int64_t extra  = quirks.t1ExtraCycles;
+            const int64_t period = static_cast<int64_t>(t1EffectiveLatch()) + 2 + extra;
+            const int64_t before = t1Counter + extra;
             const int64_t lin    = before - cycles;
             int64_t underflows = 0;
             if (lin <= 0) {
@@ -658,12 +755,12 @@ struct Via6522
             // already counted — rather than swallowing a period (bug hunt #8).
             if (lin < 0) {
                 const int64_t reloads = (-lin + period - 1) / period;
-                t1Counter = static_cast<int32_t>(lin + reloads * period);
+                t1Counter = static_cast<int32_t>(lin + reloads * period - extra);
             } else {
-                t1Counter = static_cast<int32_t>(lin);
+                t1Counter = static_cast<int32_t>(lin - extra);
             }
             // Counter on 0 now = the underflow was this advance's last cycle.
-            if (t1Counter == 0 && (ifr & IFR_T1) && !(ifrBefore & IFR_T1))
+            if (t1Counter + extra == 0 && (ifr & IFR_T1) && !(ifrBefore & IFR_T1))
                 ifrFresh_ |= IFR_T1;
         }
         // T2 advance — phase-2 mode only.

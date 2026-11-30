@@ -748,6 +748,10 @@ MockingboardCard::MockingboardCard(int slotNum, Variant variant)
 {
     via_[0] = std::make_unique<Via6522>();
     via_[1] = std::make_unique<Via6522>();
+    // The MEGA Audio's FPGA 6522s: configuration of the two instances, the
+    // timer code itself does not look at the variant (Via6522::Quirks).
+    if (variant_ == Variant::MegaAudio)
+        for (auto& via : via_) via->setMegaAudio(true);
     ay_[0]  = std::make_unique<Ay3_8910>();
     ay_[1]  = std::make_unique<Ay3_8910>();
     if (variant_ == Variant::SoundII) {
@@ -763,6 +767,18 @@ void MockingboardCard::setAyChip(pom2::Ay3_8910::Chip chip)
 {
     std::lock_guard<std::mutex> lk(mtx);
     for (auto& ay : ay_) if (ay) ay->chip = chip;
+}
+
+void MockingboardCard::setMockingboard4c(bool on)
+{
+    std::lock_guard<std::mutex> lk(mtx);
+    // The 4c carries no speech chip, and a MEGA Audio is a slot card.
+    if (ssi_ || variant_ == Variant::MegaAudio) on = false;
+    mb4c_ = on;
+    // [A] tomcw, mb-audit issue #22 (2026-07-26): two Microchip AY38912A/P
+    // pulled from a Mockingboard 4c. Slot cards carry 8913s.
+    const auto part = on ? Ay3_8910::Chip::Ay8912 : Ay3_8910::Chip::Ay8913;
+    for (auto& ay : ay_) if (ay) ay->chip = part;
 }
 
 void MockingboardCard::setAyVoicing(int chip, pom2::ay::Voicing voicing)
@@ -1142,9 +1158,12 @@ void MockingboardCard::setCpuClock(double hz)
     if (audio_) audio_->cpuClockHz.store(hz, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lk(mtx);
     busClock_.setCpuClock(hz);
-    // The SSI263's phoneme timer is its own oscillator (real time), counted
-    // down in CPU cycles — so it converts with the clock actually elapsing.
-    if (ssi_) ssi_->setCpuClockHz(hz);
+    // The SSI263's phoneme timer counts its XCK (phase 0) in CPU cycles: in
+    // the MACHINE clock once one is given (setMachineCpuClock), so the speed
+    // menu's pacing neither stretches a phoneme in the guest's time nor
+    // reaches the record. A host that gives only this clock keeps it here.
+    if (ssi_ && !(audio_ && audio_->machineCpuClockHz.load(std::memory_order_relaxed) > 0.0))
+        ssi_->setCpuClockHz(hz);
 }
 
 void MockingboardCard::setMachineCpuClock(double hz)
@@ -1153,6 +1172,7 @@ void MockingboardCard::setMachineCpuClock(double hz)
     std::lock_guard<std::mutex> lk(mtx);
     busClock_.setCpuClock(hz);
     if (audio_) audio_->machineCpuClockHz.store(hz, std::memory_order_relaxed);
+    if (ssi_) ssi_->setCpuClockHz(hz);   // see setCpuClock
 }
 
 // Phase 0 of the slot bus: the AYs' CLOCK pin and the 6522s' timer clock.
@@ -1182,7 +1202,7 @@ void MockingboardCard::advanceVias(uint64_t cpuCycles)
                                            : static_cast<int>(ticks);
     if (step <= 0) return;
     via_[0]->advance(step);
-    via_[1]->advance(step);
+    if (!mb4c_) via_[1]->advance(step);   // a 4c has one 6522: via_[1] is inert
 }
 
 void MockingboardCard::setMuted(bool m)
@@ -1297,7 +1317,9 @@ uint8_t MockingboardCard::slotRomRead(uint8_t low8)
     //                      slotRomWrite.
     std::lock_guard<std::mutex> lk(mtx);
     syncToCpuCycle();     // make T1/T2/IFR cycle-accurate at "now"
-    const int chip = (low8 & 0x80) ? 1 : 0;
+    // A Mockingboard 4c has ONE 6522, behind both halves of the page
+    // ([A] mb-audit's DDR mirror test on a real MB4c+, setMockingboard4c).
+    const int chip = mb4c_ ? 0 : ((low8 & 0x80) ? 1 : 0);
     const uint8_t out = via_[chip]->read(low8 & 0x0F);
     updateIrq();          // T1CL clears IFR.T1, may drop IRQ
     return out;
@@ -1356,9 +1378,61 @@ void MockingboardCard::slotRomWrite(uint8_t low8, uint8_t v)
     }
     const int chip = (low8 & 0x80) ? 1 : 0;
     ++viaWriteCount_[chip];
+    if (mb4c_) {
+        // One 6522 takes every store; A7 only says which AY it is meant for.
+        const uint8_t reg = static_cast<uint8_t>(low8 & 0x0F);
+        const uint8_t events = via_[0]->write(reg, v);
+        mb4cAfterWrite(chip, reg, events);
+        updateIrq();
+        return;
+    }
     const uint8_t events = via_[chip]->write(low8 & 0x0F, v);
     if (events) onViaPortBChange(chip);
     updateIrq();
+}
+
+// The Mockingboard 4c's two AYs on one 6522 (grades: setMockingboard4c).
+//
+//   * The 6522's port A is the ONE data bus both AYs see. A store that moves
+//     it reaches whichever AY holds a function open (LATCH, WRITE or READ) —
+//     the same level-sensitive reading the two-VIA card applies to its own
+//     AY (`Ay3_8910::applyControl`, [F] there).
+//   * A store to ORB or DDRB through half `half` hands the 6522's PB0-PB2
+//     pins to AY `half` and holds the other AY INACTIVE, out of reset. [F]:
+//     the CPLD's steering is undocumented; this is the reading that
+//     reproduces French Touch's grade-A observations (sequential programming
+//     works; "open both, send both, close both" leaves both AYs with the LAST
+//     byte written — "mono") with no state beyond each AY's `prevCommand`,
+//     which the snapshot already carries.
+//   * The AY sees an edge only when ITS lines move: a repeated store of the
+//     same function does not re-strobe it (the pin-edge rule, AppleWin GH#320
+//     — measured on a real Mockingboard — applied per AY). An ORB store
+//     through the other half with the same byte moves no 6522 pin, but it
+//     does move the steering, so it is handled here and not by the 6522's
+//     own `events`.
+void MockingboardCard::mb4cAfterWrite(int half, uint8_t reg, uint8_t events)
+{
+    const uint8_t pa = via_[0]->readPortA();
+    const uint8_t pb = via_[0]->readPortB();
+    if (reg == VIA_ORB || reg == VIA_DDRB) {
+        const int other = 1 - half;
+        if (ay_[other]->prevCommand != 0)
+            applyAyLines(other, pa, Ay3_8910::kPbBitReset);   // INACTIVE, /RESET high
+        const uint8_t cmd = static_cast<uint8_t>(
+            ((pb & Ay3_8910::kPbBitBdir) ? 0x02 : 0) |
+            ((pb & Ay3_8910::kPbBitBc1)  ? 0x01 : 0));
+        // /RESET low is always delivered (the queue stamps its falling edge
+        // once, `ayResetHeld_`); otherwise only a change of function is.
+        if ((pb & Ay3_8910::kPbBitReset) == 0 || cmd != ay_[half]->prevCommand)
+            applyAyLines(half, pa, pb);
+        return;
+    }
+    if (events & 0x02) {                  // the shared data bus moved
+        for (int c = 0; c < 2; ++c)
+            if (ay_[c]->prevCommand != 0) applyAyLines(c, pa, pb);
+    }
+    // PB-only pin events from other registers (PB7 under ACR.7, a T1C-H
+    // store) leave PB0-PB2 alone: no AY line moves.
 }
 
 uint32_t MockingboardCard::getAyCommandCount(int chip, int cmd) const
@@ -1401,6 +1475,14 @@ void MockingboardCard::onViaPortBChange(int chip)
     // and leaves /RESET to the board's pull-up had the AY wiped on every
     // single strobe: no register store ever landed and the card was silent.
     const uint8_t pb = via_[chip]->readPortB();
+    applyAyLines(chip, pa, pb);
+}
+
+void MockingboardCard::applyAyLines(int chip, uint8_t pa, uint8_t pb)
+{
+    // The 6522 whose port A this AY's data bus is: its own on a two-VIA
+    // card, the single one on a Mockingboard 4c.
+    Via6522& bus = *via_[mb4c_ ? 0 : chip];
     const auto res = ay_[chip]->applyControl(pa, pb);
     // Any result other than ResetOnly means PB2 (AY /RESET) is high, so
     // the strobe's falling edge can arm again.
@@ -1426,13 +1508,16 @@ void MockingboardCard::onViaPortBChange(int chip)
         // latches it onto VIA port A (MAME's `m_porta` shadow). Latched
         // until the next port-A write, so a driver's presence check
         // (write a register, read it back) actually sees the chip.
-        via_[chip]->setPortAInput(ay_[chip]->busOut);
+        bus.setPortAInput(ay_[chip]->busOut);
+    } else if (mb4c_ && ay_[1 - chip]->prevCommand == 0b01) {
+        // A 4c's two AYs share the bus: the other one is still driving it.
+        bus.setPortAInput(ay_[1 - chip]->busOut);
     } else {
         // Any other function leaves the AY's bus undriven and it floats
         // back high at once — mb-audit TestAYReadHiZ (test 21:14), which
         // AppleWin passes. A WDC 65C22 can hold the last value instead;
         // mb-audit only warns there, so the pulled-up bus is the reference.
-        via_[chip]->setPortAInput(0xFF);
+        bus.setPortAInput(0xFF);
     }
     if (res == Ay3_8910::ApplyResult::ResetOnly) {
         ++ayResetCount_[chip];              // UI telemetry, every strobe
@@ -1604,7 +1689,9 @@ void MockingboardCard::advanceCycles(int cycles)
 
 void MockingboardCard::updateIrq()
 {
-    const bool combined = via_[0]->irqOut() || via_[1]->irqOut();
+    // A 4c's one 6522 is the only IRQ source; its inert via_[1] (which a
+    // snapshot from a two-VIA card may have loaded armed) must not fire.
+    const bool combined = via_[0]->irqOut() || (!mb4c_ && via_[1]->irqOut());
     // `assertIrq()` debounces against the base-class cache and fans out
     // through the SlotBus IRQ router (installed by Memory::setCpu).
     // Wire-OR semantics on the CPU side mean another card on a different
@@ -1664,24 +1751,25 @@ uint8_t MockingboardCard::peekViaRegister(int chip, int reg) const
 uint8_t MockingboardCard::peekViaRegisterLocked(int chip, int reg) const
 {
     // Read-only peek: replicate the read() switch but skip side effects.
-    auto& v = *via_[chip];
+    // A 4c shows its one 6522 in both columns, as the guest reads it.
+    auto& v = *via_[mb4c_ ? 0 : chip];
     switch (reg & 0x0F) {
-    case VIA_ORB:    return v.readPortB();
-    case VIA_ORA:    return v.readPortA();
+    case VIA_ORB:    return static_cast<uint8_t>(v.readPortB() & v.quirks.portReadMask);
+    case VIA_ORA:    return static_cast<uint8_t>(v.readPortA() & v.quirks.portReadMask);
     case VIA_DDRB:   return v.ddrB;
     case VIA_DDRA:   return v.ddrA;
     case VIA_T1CL:   return v.counterReadback(false, false);
     case VIA_T1CH:   return v.counterReadback(false, true);
     case VIA_T1LL:   return static_cast<uint8_t>(v.t1Latch & 0xFF);
     case VIA_T1LH:   return static_cast<uint8_t>((v.t1Latch >> 8) & 0xFF);
-    case VIA_T2CL:   return v.counterReadback(true, false);
-    case VIA_T2CH:   return v.counterReadback(true, true);
+    case VIA_T2CL:   return static_cast<uint8_t>(v.counterReadback(true, false) | v.quirks.t2ReadLoOr);
+    case VIA_T2CH:   return static_cast<uint8_t>(v.counterReadback(true, true) & v.quirks.t2ReadHiAnd);
     case VIA_SR:     return v.sr;
     case VIA_ACR:    return v.acr;
     case VIA_PCR:    return v.pcr;
     case VIA_IFR:    return v.computedIfr();
-    case VIA_IER:    return static_cast<uint8_t>(v.ier | 0x80);
-    case VIA_ORANH:  return v.readPortA();
+    case VIA_IER:    return static_cast<uint8_t>(v.ier | v.quirks.ierReadBit7);
+    case VIA_ORANH:  return static_cast<uint8_t>(v.readPortA() & v.quirks.portReadMask);
     default:         return 0xFF;
     }
 }

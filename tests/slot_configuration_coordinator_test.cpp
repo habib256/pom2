@@ -61,6 +61,7 @@
 #include "TranswarpCard.h"
 #include "SlinkyCard.h"
 #include "SamCard.h"
+#include "AlfMusicCard.h"
 #include "PorteParoleCard.h"
 #include "PassportMidiCard.h"
 #include "UthernetCard.h"
@@ -188,6 +189,8 @@ int main()
     assert(pom2::SlotConfigurationCoordinator::isMultiInstance("diskii"));
     assert(pom2::SlotConfigurationCoordinator::isMultiInstance("mockingboard"));
     assert(pom2::SlotConfigurationCoordinator::isMultiInstance("phasor"));
+    // The MEGA Audio emulates two Mockingboards, each in its own slot.
+    assert(pom2::SlotConfigurationCoordinator::isMultiInstance("megaaudio"));
     assert(!pom2::SlotConfigurationCoordinator::isMultiInstance("ssc"));
 
     // Live topology is copied from SlotBus, independently of the effective
@@ -235,6 +238,8 @@ int main()
         3, MockingboardCard::Variant::AC), "mockingboard");
     expectLiveKey(std::make_unique<MockingboardCard>(
         3, MockingboardCard::Variant::SoundII), "mockingboard_c");
+    expectLiveKey(std::make_unique<MockingboardCard>(
+        3, MockingboardCard::Variant::MegaAudio), "megaaudio");
     expectLiveKey(std::make_unique<PhasorCard>(3), "phasor");
     expectLiveKey(std::make_unique<EchoPlusCard>(3), "echoplus");
     expectLiveKey(std::make_unique<EchoPlusTMS5220Card>(3), "echoplus_tms");
@@ -250,6 +255,9 @@ int main()
     expectLiveKey(std::make_unique<pom2::TranswarpCard>(3), "transwarp");
     expectLiveKey(std::make_unique<pom2::SlinkyCard>(3), "slinky");
     expectLiveKey(std::make_unique<pom2::SamCard>(3), "sam");
+    expectLiveKey(std::make_unique<pom2::SamCard>(3, pom2::SamCard::Variant::MegaAudio),
+                  "megaaudio_sam");
+    expectLiveKey(std::make_unique<pom2::AlfMusicCard>(3), "alf");
     expectLiveKey(std::make_unique<pom2::PorteParoleCard>(4), "porteparole");
     expectLiveKey(std::make_unique<pom2::PassportMidiCard>(2), "passportmidi");
     expectLiveKey(std::make_unique<pom2::LironCard>(3), "liron");
