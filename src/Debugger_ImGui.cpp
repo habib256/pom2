@@ -36,9 +36,11 @@
 #include "AtomicFileReplace.h"
 #include "ProfileExport.h"
 #include "ResourcePaths.h"
+#include "SessionMedia.h"
 
 #include "imgui.h"
 #include "imgui_internal.h"     // NavWindow: is the Apple II Screen the focused window?
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cmath>
@@ -47,6 +49,7 @@
 #include <cstring>
 #include <fstream>
 #include <filesystem>
+#include <functional>
 
 namespace pom2 {
 
@@ -265,10 +268,14 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
     // The refusal is about ONE attempt: gone as soon as the machine moves.
     if (snap.running || snap.cycles != backStatusCycles_) backStatus_.clear();
     if (!backStatus_.empty()) ImGui::TextColored(kBreakColour, "%s", backStatus_.c_str());
-    ImGui::Separator();
-    drawRegisters(snap);
-    drawBeamAndCycles(snap);
-    ImGui::Separator();
+    // No separator lines: the listing's own frame is the boundary, and each
+    // one cost a line of code on a laptop screen.
+    if (headerDetailed_) {
+        drawRegisters(snap);
+        drawBeamAndCycles(snap);
+    } else {
+        drawStateRow(snap);
+    }
     // The listing is what the panel is FOR: it comes first, across the whole
     // width (an operand's note needs the room) and takes ALL the height the
     // sections under it leave — measured for THIS frame: a folded header is
@@ -283,13 +290,17 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
     const float rowH       = ImGui::GetFrameHeightWithSpacing();
     const float lineH      = ImGui::GetTextLineHeightWithSpacing();
     const float listingMin = 10.0f * lineH;          // 8 lines of code + the child's padding
-    const bool  bpOpen     = ImGui::TreeNodeGetOpen(ImGui::GetID("###bpwatch"));
     const int   toolShown  = toolTab_;
     const float avail      = ImGui::GetContentRegionAvail().y;
-    float below = 2.0f * rowH + (bpOpen ? kBreakpointListHeight + style.ItemSpacing.y : 0.0f);
+    float below = rowH;                              // the one tab strip
     float toolH = 0.0f;
     if (toolShown >= 0) {
-        const float want = toolHeight_[toolShown] > 0.0f ? toolHeight_[toolShown] : 14.0f * lineH;
+        // The breakpoint list takes what it drew, up to its cap: three
+        // breakpoints should not hold eleven lines of listing.
+        const float drawn = toolHeight_[toolShown];
+        const float want = toolShown == kBreakpointsTab
+                         ? (drawn > 0.0f ? std::min(drawn, kBreakpointListHeight) : kBreakpointListHeight)
+                         : drawn > 0.0f ? drawn : 14.0f * lineH;
         toolH = std::min(want, std::max(6.0f * lineH, avail - below - listingMin - style.ItemSpacing.y));
         below += toolH + style.ItemSpacing.y;
     }
@@ -308,22 +319,6 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
     }
     ImGui::EndChild();
 
-    // Breakpoints fold under the listing: the gutter of the listing sets
-    // one and a right click sets the others, so the list is for reviewing
-    // them and giving them conditions. One list, three kinds — on the PC
-    // (BP), on a read (BPMR), on a write (BPMW) — named as AppleWin names
-    // them. Values that are only LOOKED at live in the Watch window.
-    {
-        char title[96];
-        std::snprintf(title, sizeof title, "Breakpoints (%zu on the PC, %zu on memory)###bpwatch",
-                      snap.breakpoints.size(), snap.watchpoints.size());
-        if (ImGui::CollapsingHeader(title) && bpOpen) {
-            ScopedMonoFont mono;
-            ImGui::BeginChild("##bpcol", ImVec2(0, kBreakpointListHeight), true);
-            drawBreakpointList(ctrl, snap);
-            ImGui::EndChild();
-        }
-    }
     drawGateEditor(ctrl);
     drawTools(ctrl, snap, toolShown, toolH);
 
@@ -335,7 +330,17 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
 void Debugger_ImGui::drawTools(EmulationController& ctrl, Snapshot& snap, int shown, float height)
 {
     struct Tool { const char* tab; const char* what; };
-    static const Tool kTools[kToolCount] = {
+    // The breakpoint list is the first tab: the listing's gutter sets a
+    // breakpoint and a right click sets the others, so the list is for
+    // reviewing them and giving them conditions. One list, three kinds — on
+    // the PC (BP), on a read (BPMR), on a write (BPMW) — named as AppleWin
+    // names them. Values that are only LOOKED at live in the Watch window.
+    char bpTab[48];
+    std::snprintf(bpTab, sizeof bpTab, "Breakpoints (%zu)###bptab",
+                  snap.breakpoints.size() + snap.watchpoints.size());
+    const Tool kTools[kToolCount] = {
+        {bpTab,      "Breakpoints: the list of them — on the PC (BP), on a read (BPMR),\n"
+                     "on a write (BPMW) — with their conditions."},
         {"Assemble", "Assemble: write one instruction into RAM, at the cursor, the PC\n"
                      "or any address (the CPU stopped)."},
         {"Symbols",  "Symbols: YOUR program's labels, from an optional file (AppleWin .sym,\n"
@@ -372,10 +377,15 @@ void Debugger_ImGui::drawTools(EmulationController& ctrl, Snapshot& snap, int sh
     if (shown < 0 || shown >= kToolCount) return;
     ImGui::BeginChild("##tool", ImVec2(0, height), true);
     switch (shown) {
-        case 0: drawAssembler(ctrl, snap); break;
-        case 1: drawSymbols(); break;
-        case 2: drawSource(ctrl, snap); break;
-        case 3: drawProfiler(ctrl, snap); break;
+        case kBreakpointsTab: {
+            ScopedMonoFont mono;
+            drawBreakpointList(ctrl, snap);
+            break;
+        }
+        case 1: drawAssembler(ctrl, snap); break;
+        case 2: drawSymbols(); break;
+        case 3: drawSource(ctrl, snap); break;
+        case 4: drawProfiler(ctrl, snap); break;
         default: drawOsCalls(ctrl, snap); break;
     }
     // Its own height, for the next frame's layout: what it drew, scrolled
@@ -408,32 +418,94 @@ void Debugger_ImGui::drawSymbols()
             }
             ImGui::SameLine();
         }
-        if (ImGui::Button("Load symbols")) {
-            // File I/O stays outside stateMutex. Bound allocation before read.
-            std::ifstream input(std::filesystem::u8path(symbolPath_), std::ios::binary | std::ios::ate);
-            const auto size = input ? input.tellg() : std::streampos{-1};
-            const bool cc65 = cc65dbg::isDebugFilePath(symbolPath_);
-            if (size < 0 || size > (cc65 ? kCc65DebugFileLimit : 4 * 1024 * 1024)) {
-                symbolStatus_ = cc65 ? "Cannot read cc65 debug file (maximum 16 MiB)."
-                                     : "Cannot read symbol file (maximum 4 MiB).";
-            } else {
-                std::string text(static_cast<size_t>(size), '\0');
-                input.seekg(0);
-                if (!text.empty()) input.read(text.data(), static_cast<std::streamsize>(text.size()));
-                cc65dbg::Conversion converted;
-                if (!input) symbolStatus_ = "Symbol file read failed.";
-                else if (cc65 && !cc65dbg::toSymbols(text, converted, symbolStatus_)) {}
-                else if (symbols_.load(cc65 ? converted.text : text, symbolStatus_)) {
-                    symbolStatus_ = std::to_string(symbols_.size()) + " symbols loaded";
-                    if (cc65) symbolStatus_ += " from cc65 debug info (" +
-                        std::to_string(converted.skipped) + " skipped)";
-                    symbolStatus_ += ".";
-                }
-            }
-        }
+        if (ImGui::Button("Load symbols")) (void)loadSymbolFile(symbolPath_);
         ImGui::TextWrapped("AppleWin .sym, VICE/cc65 labels, cc65 .dbg (labels) and NAME = $address. Bank-qualified symbols are supported (entry = aux1:$0800). Use labels in the breakpoint field.");
         ImGui::TextWrapped("%s", symbolStatus_.c_str());
     }
+}
+
+bool Debugger_ImGui::loadSymbolFile(const std::string& path)
+{
+    // The tab shows what was loaded, whoever asked (the button or the CLI).
+    if (path.size() < sizeof(symbolPath_))
+        std::snprintf(symbolPath_, sizeof(symbolPath_), "%s", path.c_str());
+    // File I/O stays outside stateMutex. Bound allocation before read.
+    std::ifstream input(std::filesystem::u8path(path), std::ios::binary | std::ios::ate);
+    const auto size = input ? input.tellg() : std::streampos{-1};
+    const bool cc65 = cc65dbg::isDebugFilePath(path);
+    if (size < 0 || size > (cc65 ? kCc65DebugFileLimit : 4 * 1024 * 1024)) {
+        symbolStatus_ = cc65 ? "Cannot read cc65 debug file (maximum 16 MiB)."
+                             : "Cannot read symbol file (maximum 4 MiB).";
+        return false;
+    }
+    std::string text(static_cast<size_t>(size), '\0');
+    input.seekg(0);
+    if (!text.empty()) input.read(text.data(), static_cast<std::streamsize>(text.size()));
+    cc65dbg::Conversion converted;
+    if (!input) { symbolStatus_ = "Symbol file read failed."; return false; }
+    if (cc65 && !cc65dbg::toSymbols(text, converted, symbolStatus_)) return false;
+    if (!symbols_.load(cc65 ? converted.text : text, symbolStatus_)) return false;
+    symbolStatus_ = std::to_string(symbols_.size()) + " symbols loaded";
+    if (cc65) symbolStatus_ += " from cc65 debug info (" +
+        std::to_string(converted.skipped) + " skipped)";
+    symbolStatus_ += ".";
+    loadedSymbolsPath_ = path;
+    return true;
+}
+
+SessionDebuggerUi Debugger_ImGui::sessionUi(bool withPaths) const
+{
+    SessionDebuggerUi ui;
+    ui.watchList = watches_.text();
+    ui.hasMark   = cycleMark_ != 0;
+    ui.cycleMark = cycleMark_;
+    if (withPaths) {
+        // Absolute, as the disk paths are: the session may be opened from
+        // another working directory.
+        const auto absolute = [](const std::string& p) {
+            if (p.empty()) return std::string();
+            std::error_code ec;
+            const auto a = std::filesystem::absolute(std::filesystem::u8path(p), ec);
+            return ec ? std::string() : a.lexically_normal().u8string();
+        };
+        if (symbols_.size()) ui.symbolsPath = absolute(loadedSymbolsPath_);
+        if (sourceMap_.size()) ui.sourceMapPath = absolute(loadedSourceMapPath_);
+    }
+    return ui;
+}
+
+void Debugger_ImGui::applySessionUi(const SessionDebuggerUi& ui, bool replace,
+                                    std::vector<std::string>& notes)
+{
+    if (replace) {
+        setWatchListText(ui.watchList);
+        cycleMark_ = ui.hasMark ? ui.cycleMark : 0;
+    }
+    // Re-read, never embedded: the assembler rewrote these at its last build.
+    const auto symbolsFrom = [&](const std::string& path) {
+        if (path.empty() || pinnedSymbols_ || (symbols_.size() && !replace)) return;
+        if (hostPathShapeHere(path) != HostPathShape::Native) {
+            notes.push_back("symbols: " + path + " is not a path on this computer"); return;
+        }
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(std::filesystem::u8path(path), ec)) {
+            notes.push_back("symbols: " + path + " is missing; none loaded"); return;
+        }
+        if (!loadSymbolFile(path)) notes.push_back("symbols: " + symbolStatus_);
+    };
+    const auto sourceMapFrom = [&](const std::string& path) {
+        if (path.empty() || pinnedSourceMap_ || (sourceMap_.size() && !replace)) return;
+        if (hostPathShapeHere(path) != HostPathShape::Native) {
+            notes.push_back("source map: " + path + " is not a path on this computer"); return;
+        }
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(std::filesystem::u8path(path), ec)) {
+            notes.push_back("source map: " + path + " is missing; none loaded"); return;
+        }
+        if (!loadSourceMapFile(path)) notes.push_back("source map: " + sourceStatus_);
+    };
+    symbolsFrom(ui.symbolsPath);       // first: an ACME !pseudopc may name a label
+    sourceMapFrom(ui.sourceMapPath);
 }
 
 // ── Profiler and execution history ──────────────────────────────────────
@@ -756,6 +828,16 @@ void Debugger_ImGui::drawControls(EmulationController& ctrl, const Snapshot& sna
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("%s", cursorValid_ ? "Run until the PC reaches the selected line (Ctrl+Down)"
                                              : "Click a line in the disassembly first (then Ctrl+Down)");
+    // Stopped where a part has just loaded is exactly when the state is worth
+    // keeping: a new session file, with these breakpoints (QuickSlots.h).
+    sameLineOrWrap(buttonWidth("Save state here"));
+    ImGui::BeginDisabled(snap.running);
+    if (ImGui::Button("Save state here")) saveStateRequested_ = true;
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Save the machine as it stands, with the debugger's breakpoints\n"
+                          "and watches, to a new session file named by the time\n"
+                          "(beside the session you loaded last). Ctrl+Alt+Shift+0 does the same.");
     sameLineOrWrap(checkboxWidth("Follow PC"));
     // Following suspended by a scroll or a Go to: the box shows a dash, and
     // the note says so where the row has room for it AND for the rest of
@@ -900,7 +982,7 @@ void Debugger_ImGui::drawRegisters(const Snapshot& snap)
 // French Touch's request (2026-11-25): where the beam is at instant T, and a
 // counter to read the cycles spent between two points of the code.
 
-void Debugger_ImGui::drawBeamAndCycles(const Snapshot& snap)
+void Debugger_ImGui::trackLastRun(const Snapshot& snap)
 {
     // The last run or step. Measured only while stopped: the counter where
     // the machine stands is compared with where it stood the previous time.
@@ -916,7 +998,93 @@ void Debugger_ImGui::drawBeamAndCycles(const Snapshot& snap)
         stopCycles_ = snap.cycles;
         haveStop_ = true;
     }
+}
 
+// ── The state in TWO rows (the default) ──────────────────────────────────
+// Registers, the beam and the cycles since the mark, then the video switches
+// (owner, 2026-11-29: they stay visible). The banks and the rest are a hover
+// away, and "more" brings the five detailed rows back. Grouik (French Touch), 2026-11-29: "the more
+// code is visible, the better" — on a laptop each row here is a line of
+// listing.
+
+void Debugger_ImGui::drawStateRow(const Snapshot& snap)
+{
+    trackLastRun(snap);
+    ScopedMonoFont mono;
+    const BeamPosition b = beamPositionAt(snap.videoCycle, snap.standard);
+    const ImVec4 beamColour = (b.vbl || b.hbl) ? kNote : kOn;
+    g_rowIndent = ImGui::GetCursorPosX();
+    ImGui::BeginGroup();
+    token(kValue, "PC $%04X ", snap.pc);
+    token(kValue, "A $%02X ", snap.a);
+    token(kValue, "X $%02X ", snap.x);
+    token(kValue, "Y $%02X ", snap.y);
+    token(kValue, "SP $%02X ", snap.sp);
+    token(kValue, "%s  ", flagsText(snap.p).c_str());
+    token(beamColour, "V %3d ", b.line);
+    token(beamColour, "H %2d  ", b.h);
+    if (snap.cycles < cycleMark_) token(kValue, "mark --  ");
+    else token(kValue, "mark +%llu  ", static_cast<unsigned long long>(snap.cycles - cycleMark_));
+    ImGui::EndGroup();
+    if (ImGui::IsItemHovered()) {
+        const Memory::DisplayState& v = snap.video;
+        const auto bank = [&](uint16_t at) { return snap.banks[at].text(); };
+        char last[40];
+        if (haveLastRun_) std::snprintf(last, sizeof last, "%llu", static_cast<unsigned long long>(lastRunCycles_));
+        else              std::snprintf(last, sizeof last, "--");
+        ImGui::SetTooltip(
+            "CPU     P $%02X  %s\n"
+            "Video   %s %s %s%s%s%s%s%s\n"
+            "Memory  ZP %s  $0200 %s  $0400 %s  $2000 %s  $C300 %s  $D000 %s  $E000 %s\n"
+            "Beam    V %d ($%03X)  H %d ($%02X)  %s  cycle %u of the %s frame\n"
+            "Cycles  last run or step %s  total %llu\n\n"
+            "V = line in the frame, H = cycle in the 65-cycle line (0-24 horizontal\n"
+            "blanking), numbered like AppleWin's v: and h:. Green while the beam\n"
+            "draws, yellow in blanking. \"more\" shows these rows above the listing.",
+            snap.p,
+            snap.isa == Cpu6502Set::Ncr65C02      ? "65C02 (NCR)" :
+            snap.isa == Cpu6502Set::Superset65C02 ? "65C02 (Rockwell/WDC)" : "6502 (NMOS)",
+            v.textMode ? "TEXT" : "GRAPHICS", v.hiRes ? "HIRES" : "LORES", v.page2 ? "PAGE2" : "PAGE1",
+            v.mixedMode ? " MIXED" : "", v.eightyCol ? " 80COL" : "", v.dhgr ? " DHGR" : "",
+            v.eightyStore ? " 80STORE" : "", v.altChar ? " ALTCHAR" : "",
+            bank(0x0000).c_str(), bank(0x0200).c_str(), bank(0x0400).c_str(), bank(0x2000).c_str(),
+            bank(0xC300).c_str(), bank(0xD000).c_str(), bank(0xE000).c_str(),
+            b.line, b.line, b.h, b.h,
+            b.vbl ? "vertical blanking" : b.hbl ? "horizontal blanking" : "drawing",
+            b.frameCycle, snap.standard == VideoStandard::PAL ? "PAL" : "NTSC",
+            last, static_cast<unsigned long long>(snap.cycles));
+    }
+    ImGui::SameLine(0.0f, 0.0f);
+    flowTo(ImGui::CalcTextSize("Reset").x + ImGui::CalcTextSize("more").x + 28.0f);
+    if (ImGui::SmallButton("Reset##mark")) cycleMark_ = snap.cycles;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Reset the cycle mark: stop at the start of the code to time,\n"
+                          "Reset, then run to its end and read \"mark +N\".");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("more##state")) headerDetailed_ = true;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Show the five detailed rows: CPU, Video, Memory, Beam, Cycles.");
+
+    // The video switches stay in sight: mode and page changes are what a
+    // beam-synchronised program is about. Bright = on; every name keeps its
+    // width, so the row does not move when the program flips one.
+    const Memory::DisplayState& v = snap.video;
+    // (No NewLine: "more" ended the row above; one here left a blank line.)
+    g_rowIndent = ImGui::GetCursorPosX();
+    token(kOn, "%-9s", v.textMode ? "TEXT" : "GRAPHICS");
+    token(v.textMode ? kDimColour : kOn, "%-6s", v.hiRes ? "HIRES" : "LORES");
+    token(kOn, "%-6s", v.page2 ? "PAGE2" : "PAGE1");
+    token(v.mixedMode ? kOn : kDimColour, "MIXED ");
+    token(v.eightyCol ? kOn : kDimColour, "80COL ");
+    token(v.dhgr ? kOn : kDimColour, "DHGR ");
+    token(v.eightyStore ? kOn : kDimColour, "80STORE ");
+    token(v.altChar ? kOn : kDimColour, "ALTCHAR");
+    endRow();
+}
+
+void Debugger_ImGui::drawBeamAndCycles(const Snapshot& snap)
+{
+    trackLastRun(snap);
     ScopedMonoFont mono;
     const BeamPosition b = beamPositionAt(snap.videoCycle, snap.standard);
     // Green while the beam draws, yellow in blanking — AppleWin's colours.
@@ -948,7 +1116,11 @@ void Debugger_ImGui::drawBeamAndCycles(const Snapshot& snap)
     ImGui::SameLine(0.0f, 0.0f);
     if (haveLastRun_) token(kValue, "  last run or step %llu", static_cast<unsigned long long>(lastRunCycles_));
     else              token(kDimColour, "  last run or step --");
-    token(kDimColour, "  total %llu", static_cast<unsigned long long>(snap.cycles));
+    token(kDimColour, "  total %llu  ", static_cast<unsigned long long>(snap.cycles));
+    flowTo(ImGui::CalcTextSize("less").x + 12.0f);
+    if (ImGui::SmallButton("less##state")) headerDetailed_ = false;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Fold these rows into one, and give their lines to the listing.");
     endRow();
 }
 
@@ -1235,6 +1407,62 @@ std::string Debugger_ImGui::operandNote(const Snapshot& snap, uint16_t addr, int
     return text;
 }
 
+bool Debugger_ImGui::loadSourceMapFile(const std::string& path)
+{
+    if (path.size() < sizeof(sourceMapPath_))
+        std::snprintf(sourceMapPath_, sizeof(sourceMapPath_), "%s", path.c_str());
+    // A cc65 .dbg or an ACME report (acme -r) is converted to .p2map
+    // text and fed to the same importer (Cc65DebugInfo.h, AcmeReport.h);
+    // the paths they name are relative to the directory the tool ran
+    // in, normally the file's own. Told apart by their content (the
+    // report's "; ******** Source:" banner, the .dbg's version record),
+    // the .dbg also by its extension. Read up to the larger bound: a
+    // plain map still meets the importer's own 4 MiB.
+    std::string text;
+    {
+        std::ifstream file(std::filesystem::u8path(path), std::ios::binary | std::ios::ate);
+        const auto size = file ? file.tellg() : std::streampos{-1};
+        if (size < 0 || size > kCc65DebugFileLimit) {
+            sourceStatus_ = "Cannot read the map file (maximum 16 MiB).";
+            return false;
+        }
+        text.assign(static_cast<size_t>(size), '\0');
+        file.seekg(0);
+        if (!text.empty()) file.read(text.data(), static_cast<std::streamsize>(text.size()));
+        if (!file) { sourceStatus_ = "Cannot read the map file (maximum 16 MiB)."; return false; }
+    }
+    cc65dbg::Conversion converted;
+    acme::Conversion report;
+    const bool isAcme=acme::looksLikeReport(text);
+    const bool cc65=!isAcme && (cc65dbg::isDebugFilePath(path) ||
+                                text.compare(0,14,"version\tmajor=")==0);
+    // A !pseudopc address may name a label: the ones loaded in Symbols.
+    auto label = [this](std::string_view name, long long& value) {
+        uint16_t addr=0, literal=0;
+        if (!symbols_.resolve(name,addr)) return false;
+        // resolve() also reads bare hex: "BEEF" must be a loaded name.
+        if (DebuggerSymbols::address(name,literal) && symbols_.label(addr)!=name) return false;
+        value=addr; return true;
+    };
+    if (cc65 && !cc65dbg::toSourceMap(text,converted,sourceStatus_)) return false;
+    if (isAcme && !acme::toSourceMap(text,report,sourceStatus_,{},label)) return false;
+    if (!sourceMap_.load(cc65 ? converted.text : isAcme ? report.text : text,sourceStatus_)) return false;
+    sourceRoot_=std::filesystem::u8path(path).parent_path().u8string();
+    sourceStatus_=std::to_string(sourceMap_.size())+" source ranges loaded"+
+        (cc65 ? " from cc65 debug info." : isAcme ? " from an ACME report." : ".");
+    if (report.unresolved)
+        sourceStatus_+=" "+std::to_string(report.unresolved)+" line(s) in !pseudopc blocks"
+            " left out: their address names a label. Load the label file (acme -l) in"
+            " Symbols, then load the report again.";
+    if (report.skipped)
+        sourceStatus_+=" "+std::to_string(report.skipped)+" line(s) not fully mapped"
+            " (past $FFFF, or on bytes an earlier line maps).";
+    sourceReportText_=std::move(report.sourceText);
+    sourceFile_.clear(); sourceLoaded_=false;
+    loadedSourceMapPath_ = path;
+    return true;
+}
+
 // Source files are read on the UI thread, after the machine snapshot lock.
 void Debugger_ImGui::drawSource(EmulationController& ctrl, const Snapshot& snap)
 {
@@ -1260,49 +1488,7 @@ void Debugger_ImGui::drawSource(EmulationController& ctrl, const Snapshot& snap)
         if (!file) return false;
         text=std::move(value); return true;
     };
-    if (ImGui::Button("Load source map")) {
-        // A cc65 .dbg or an ACME report (acme -r) is converted to .p2map
-        // text and fed to the same importer (Cc65DebugInfo.h, AcmeReport.h);
-        // the paths they name are relative to the directory the tool ran
-        // in, normally the file's own. Told apart by their content (the
-        // report's "; ******** Source:" banner, the .dbg's version record),
-        // the .dbg also by its extension. Read up to the larger bound: a
-        // plain map still meets the importer's own 4 MiB.
-        std::string text;
-        cc65dbg::Conversion converted;
-        acme::Conversion report;
-        if (!readBounded(std::filesystem::u8path(sourceMapPath_),text,kCc65DebugFileLimit)) {
-            sourceStatus_="Cannot read the map file (maximum 16 MiB).";
-        } else {
-            const bool isAcme=acme::looksLikeReport(text);
-            const bool cc65=!isAcme && (cc65dbg::isDebugFilePath(sourceMapPath_) ||
-                                        text.compare(0,14,"version\tmajor=")==0);
-            // A !pseudopc address may name a label: the ones loaded in Symbols.
-            auto label = [this](std::string_view name, long long& value) {
-                uint16_t addr=0, literal=0;
-                if (!symbols_.resolve(name,addr)) return false;
-                // resolve() also reads bare hex: "BEEF" must be a loaded name.
-                if (DebuggerSymbols::address(name,literal) && symbols_.label(addr)!=name) return false;
-                value=addr; return true;
-            };
-            if (cc65 && !cc65dbg::toSourceMap(text,converted,sourceStatus_)) {}
-            else if (isAcme && !acme::toSourceMap(text,report,sourceStatus_,{},label)) {}
-            else if (sourceMap_.load(cc65 ? converted.text : isAcme ? report.text : text,sourceStatus_)) {
-                sourceRoot_=std::filesystem::u8path(sourceMapPath_).parent_path().u8string();
-                sourceStatus_=std::to_string(sourceMap_.size())+" source ranges loaded"+
-                    (cc65 ? " from cc65 debug info." : isAcme ? " from an ACME report." : ".");
-                if (report.unresolved)
-                    sourceStatus_+=" "+std::to_string(report.unresolved)+" line(s) in !pseudopc blocks"
-                        " left out: their address names a label. Load the label file (acme -l) in"
-                        " Symbols, then load the report again.";
-                if (report.skipped)
-                    sourceStatus_+=" "+std::to_string(report.skipped)+" line(s) not fully mapped"
-                        " (past $FFFF, or on bytes an earlier line maps).";
-                sourceReportText_=std::move(report.sourceText);
-                sourceFile_.clear(); sourceLoaded_=false;
-            }
-        }
-    }
+    if (ImGui::Button("Load source map")) (void)loadSourceMapFile(sourceMapPath_);
     ImGui::TextWrapped("A .p2map, a cc65 .dbg (ld65 --dbgfile, assembled with -g) or an ACME report (acme -r). Map rows: aux0:$0800-$0802 \"src/main.s\" 42. Paths are relative to the map. Ranges use inclusive hexadecimal addresses; lines start at 1.");
     ImGui::TextWrapped("%s",sourceStatus_.c_str());
     const DebugAddress location{following() || !cursorValid_ ? snap.pc : cursorAddr_,
@@ -1378,7 +1564,7 @@ void Debugger_ImGui::drawTraceAndExport(EmulationController& ctrl)
         const auto r = nativeFileDialogAvailable()
             ? nativeFileDialog(true, title, ext, "", name, path) : FileDialogResult::Unavailable;
         if (r == FileDialogResult::Cancelled) return std::string();
-        if (r == FileDialogResult::Unavailable) path = (userDataDir() / name).u8string();
+        if (r == FileDialogResult::Unavailable) path = (userDataDir() / pom2::fsPath(name)).u8string();
         return path;
 #endif
     };
