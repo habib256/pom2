@@ -2,6 +2,9 @@
 #pragma once
 #include "SessionArchive.h"
 
+#include <functional>
+#include <string>
+
 class M6502;
 class Memory;
 class SlotPeripheral;
@@ -10,10 +13,28 @@ namespace pom2 {
 // adapter checks cassette eligibility (SessionFiles). No I/O.
 bool captureSession(SessionArchive& out, M6502& cpu, Memory& memory,
                     uint32_t machineId, std::string& error);
+/// The clock a restore puts the cards on before any of them takes its
+/// record (docs/session-format.md, "The clock a load starts at"): every
+/// record is counted in the clock its card ran at. `machineHz` is the
+/// machine clock the cards will have there, for the records checked against
+/// it before anything is replaced (the Workstation Card's remainders); 0
+/// keeps the live card's. `apply` puts the machine on it, called once the
+/// core is restored — the last step that can refuse, so a refused load never
+/// reaches it — and before the first card record.
+struct SessionClock {
+    double machineHz = 0.0;
+    std::function<void()> apply;
+};
 bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
-                    uint32_t machineId, std::string& error);
-/// The refusal for a card in the //e AUXILIARY slot (SlotBus slot 0 — the
-/// Premium SoftCard //e is the only one). Shared with SessionMachine's
+                    uint32_t machineId, std::string& error, const SessionClock& clock = {});
+/// The accelerator multiplier the saved machine's cards last ran at (the
+/// core's `BUSCLOCK` section); 1 when it has none — a stock machine, or a
+/// file from a POM2 older than the section — or when the section is
+/// malformed (restoreSession then refuses the session).
+double sessionClockMultiplier(const SessionArchive& session);
+/// The refusal for a card in the //e AUXILIARY slot (SlotBus slot 0) that a
+/// session cannot carry — every one but the Premium SoftCard //e, which is
+/// kind 37 since 2026-11-29 (SessionCardsCpu.h). Shared with SessionMachine's
 /// outgoing check, which has to refuse BEFORE the teardown: `SlotBus::clear()`
 /// empties slot 0 too, so `restoreSession`'s own guard ran on a bus the card
 /// had already been destroyed on and passed — the documented "no unsupported

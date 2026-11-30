@@ -16,6 +16,7 @@
 
 #include "CffaCard.h"
 #include "Logger.h"
+#include "Utf8Path.h"
 
 #include <cstring>
 
@@ -25,7 +26,7 @@ namespace pom2 {
 
 bool CffaCard::loadRom(const std::string& path)
 {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) {
         lastError_ = "Cannot open CFFA ROM: " + path;
         pom2::log().warn("CFFA", lastError_);

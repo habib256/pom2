@@ -24,6 +24,7 @@
 #include "ByteIO.h"
 #include "HostIoEpoch.h"
 #include "Logger.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <atomic>
@@ -124,7 +125,7 @@ bool MouseCard::loadRoms(const std::string& slotRomPath,
 {
     // ── Slot EPROM (341-0270-c.4b) ────────────────────────────────────
     {
-        std::ifstream f(slotRomPath, std::ios::binary);
+        std::ifstream f(pom2::fsPath(slotRomPath), std::ios::binary);
         if (!f) {
             pom2::log().warn("Mouse",
                 "Cannot open slot ROM: " + slotRomPath);
@@ -139,11 +140,13 @@ bool MouseCard::loadRoms(const std::string& slotRomPath,
                 " bytes, expected 2048): " + slotRomPath);
             return false;
         }
-        f.read(reinterpret_cast<char*>(slotRom.data()), 0x800);
+        std::array<uint8_t, 0x800> bytes{};
+        f.read(reinterpret_cast<char*>(bytes.data()), 0x800);
         if (!f) {
             pom2::log().warn("Mouse", "Short read on slot ROM: " + slotRomPath);
             return false;
         }
+        slotRom = bytes;
         slotRomLoaded = true;
         pom2::log().debug("Mouse",
             "Loaded slot ROM " + slotRomPath + " (2048 bytes)");
@@ -154,8 +157,43 @@ bool MouseCard::loadRoms(const std::string& slotRomPath,
         slotRomLoaded = false;     // refuse to plug if MCU ROM missing
         return false;
     }
+    // Keep the whole 2 KB image as read: the 68705 drops its first $80 bytes
+    // (they overlap its I/O and RAM), and a session embeds the dump verbatim.
+    // loadRomFile has just checked the size; a second read that comes up
+    // short (the file replaced in between) refuses the card.
+    {
+        std::ifstream f(pom2::fsPath(mcuRomPath), std::ios::binary);
+        if (!f.read(reinterpret_cast<char*>(mcuRomImage_.data()), 0x800)) {
+            slotRomLoaded = false;
+            return false;
+        }
+    }
 
     return true;
+}
+
+bool MouseCard::installRoms(const uint8_t* slotBytes, std::size_t slotLen,
+                            const uint8_t* mcuBytes, std::size_t mcuLen)
+{
+    if (!slotBytes || !mcuBytes || slotLen != slotRom.size() ||
+        mcuLen != mcuRomImage_.size() || !mcu.loadRomBytes(mcuBytes, mcuLen))
+        return false;
+    std::memcpy(slotRom.data(), slotBytes, slotLen);
+    std::memcpy(mcuRomImage_.data(), mcuBytes, mcuLen);
+    slotRomLoaded = true;
+    return true;
+}
+
+void MouseCard::seedHostMouse(uint8_t x, uint8_t y, bool button)
+{
+    // The MCU reads the button live off PB7 at its next port-B read, as the
+    // real card wires it: nothing to re-apply. Only the counters' baseline.
+    hostSetX_ = x; hostSetY_ = y;
+    hostX.store(x, std::memory_order_relaxed);
+    hostY.store(y, std::memory_order_relaxed);
+    hostButton.store(button, std::memory_order_relaxed);
+    hostAcc_[0].store(0, std::memory_order_relaxed);
+    hostAcc_[1].store(0, std::memory_order_relaxed);
 }
 
 void MouseCard::setHostMouse(uint8_t rawX, uint8_t rawY, bool button)
@@ -459,6 +497,8 @@ void MouseCard::appendSnapshotState(std::vector<uint8_t>& out) const
 void MouseCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
     constexpr size_t kFixed = 4 + 2 + 3 + 8 + 4;
+    static_assert(kSnapshotBytes == kFixed + M68705P3::kSnapshotBytes + MC6821::kSnapshotBytes,
+                  "MouseCard::kSnapshotBytes is the blob appendSnapshotState writes");
     if (data == nullptr ||
         len < kFixed + M68705P3::kSnapshotBytes + MC6821::kSnapshotBytes ||
         std::memcmp(data, kMouseSnapMagic, 4) != 0)

@@ -358,8 +358,10 @@ public:
     // the hardware: [A] on real //c adapters Dragon Wars' title shows in B&W
     // (nicolho, AppleWin #633; fenarinarsa, #764). Off = strict patent
     // semantics (default). Not applied to the HGR bank bit.
-    /// The Video-7's text colour outside F/B — DIP switches on the board, so
-    /// a user setting (`chatmauve_video7_text`), not machine state. [D]
+    /// The Video-7's text colour outside F/B — DIP switches on the board: a
+    /// setting (`chatmauve_video7_text`) and, like every card's switches, in
+    /// the session identity (SessionIIc.cpp, 2026-11-30), not in the rewind
+    /// blob. [D]
     /// AppleWin `RGB_SetVideocard` @ 7fd7fd7c: blue, amber, green or white =
     /// lo-res 6, 9, 12, 15 on black. Any other value is taken as white.
     void    setVideo7TextColour(uint8_t loresIndex) {

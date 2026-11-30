@@ -100,6 +100,12 @@ public:
     bool booting() const { return booting_; }
     uint8_t cardRam(uint16_t a) const { return ram_[a]; }
 
+    /// Session (SessionCardsCpu.cpp): the Z80's T-states owed to or by the
+    /// elapsed CPU time, which the rewind blob leaves out (its loader
+    /// restarts it at zero). Set it AFTER loadSnapshotState.
+    double sessionTOwed() const { return tOwed_; }
+    void   setSessionTOwed(double v) { tOwed_ = v; }
+
 private:
     uint8_t z80MemRead(uint16_t addr) override;
     uint8_t z80Peek(uint16_t addr) override;

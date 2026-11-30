@@ -69,7 +69,11 @@ namespace pom2 {
 class UthernetIICard final : public SlotPeripheral
 {
 public:
-    bool sessionReplacementReady() const override { return false; }
+    /// No host worker to join: the resolver's and the NAT's lookups run on
+    /// detached threads, the backend is polled on the CPU thread, and closing
+    /// the host sockets is what Slot Config's rebuild already does under the
+    /// lock. So a session may replace the card (sessions, kind 43).
+    bool sessionReplacementReady() const override { return true; }
     /// Only A0/A1 are decoded (`W5100.h:6`).
     static constexpr uint8_t kRegisterMask = 0x03;
     static constexpr uint8_t kRegMode    = 0x04 & kRegisterMask;   // 0
@@ -104,6 +108,10 @@ public:
 
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// Session form (kind 43, SessionCardsNet.cpp): the chip's session
+    /// state, then the host-service poll phase (u16, < kPollIntervalCycles).
+    void appendSessionState(std::vector<uint8_t>& out) const;
+    bool loadSessionState(const uint8_t* data, std::size_t len);
 
     int getSlot() const { return slot_; }
 

@@ -90,6 +90,13 @@ public:
     pom2::Z80&       z80()       { return z80_; }
     bool romOn() const { return romOn_; }
 
+    /// Session (SessionCardsCpu.cpp): the boot ROM the card runs, and the
+    /// Z80's T-state debt the rewind blob leaves out (set it AFTER
+    /// loadSnapshotState, which clears it).
+    const std::array<uint8_t, kRomBytes>& rom() const { return rom_; }
+    double sessionTOwed() const { return tOwed_; }
+    void   setSessionTOwed(double v) { tOwed_ = v; }
+
 private:
     uint8_t z80MemRead(uint16_t addr) override;
     void    z80MemWrite(uint16_t addr, uint8_t v) override;

@@ -1,0 +1,260 @@
+// POM2 — GPL-3.0-or-later
+// SessionDebugger — see the header.
+#include "SessionDebugger.h"
+
+#include "SessionMedia.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace pom2 {
+namespace {
+
+// Layout (v1), little-endian:
+//   u8  version (1)
+//   u16 breakpoints; each: u16 addr, u8 bank kind, u8 index, u8 segment,
+//       u8 flags (bit 0 condition, bit 1 gate), [condition: u8 register,
+//       u8 compare, u16 value, u16 mask], [gate]
+//   u16 watchpoints; each: u16 addr, u8 bank kind, u8 index, u8 segment,
+//       u8 access (1 read, 2 write, 3 both), u8 flags (bit 1 gate), [gate]
+//   u32 watch-list text length + text (the Watch window's own form)
+//   u8  has mark, u64 cycle mark
+//   u16 symbol-file path length + UTF-8, u16 source-map path length + UTF-8
+// gate: u8 beam, u16 vMin, u16 vMax, u8 hMin, u8 hMax, u8 value on,
+//       u8 compare, u8 value, u32 passes to let go by
+constexpr uint8_t     kVersion        = 1;
+constexpr std::size_t kMaxWatchText   = 64 * 1024;
+constexpr std::size_t kMaxSectionBytes =
+    1 + 2 + 65535u * (7 + 6 + 14) + 2 + 65535u * (7 + 14) + 4 + kMaxWatchText + 9 +
+    2 * (2 + kMaxSessionHostPathBytes);
+
+void put16(std::vector<uint8_t>& o, uint16_t v) { o.push_back(uint8_t(v)); o.push_back(uint8_t(v >> 8)); }
+void put32(std::vector<uint8_t>& o, uint32_t v) { for (int i = 0; i < 4; ++i) o.push_back(uint8_t(v >> (8 * i))); }
+void put64(std::vector<uint8_t>& o, uint64_t v) { for (int i = 0; i < 8; ++i) o.push_back(uint8_t(v >> (8 * i))); }
+
+void putBank(std::vector<uint8_t>& o, const DebugAddress& at)
+{
+    put16(o, at.addr);
+    o.push_back(uint8_t(at.bank.kind));
+    o.push_back(at.bank.index);
+    o.push_back(at.bank.segment);
+}
+
+void putGate(std::vector<uint8_t>& o, const Debugger::Gate& g)
+{
+    o.push_back(g.beam ? 1 : 0);
+    put16(o, g.vMin); put16(o, g.vMax);
+    o.push_back(g.hMin); o.push_back(g.hMax);
+    o.push_back(g.valueOn ? 1 : 0);
+    o.push_back(uint8_t(g.valueCompare));
+    o.push_back(g.value);
+    put32(o, g.ignore);
+}
+
+void putText(std::vector<uint8_t>& o, const std::string& text)
+{
+    put16(o, uint16_t(text.size()));
+    o.insert(o.end(), text.begin(), text.end());
+}
+
+struct In {
+    const std::vector<uint8_t>& b;
+    std::size_t pos = 0;
+    bool ok = true;
+    bool need(std::size_t n) { if (!ok || b.size() - pos < n) ok = false; return ok; }
+    uint8_t  u8()  { return need(1) ? b[pos++] : 0; }
+    uint16_t u16() { if (!need(2)) return 0; const uint16_t v = uint16_t(b[pos] | (b[pos + 1] << 8)); pos += 2; return v; }
+    uint32_t u32() { uint32_t v = 0; if (!need(4)) return 0; for (int i = 0; i < 4; ++i) v |= uint32_t(b[pos++]) << (8 * i); return v; }
+    uint64_t u64() { uint64_t v = 0; if (!need(8)) return 0; for (int i = 0; i < 8; ++i) v |= uint64_t(b[pos++]) << (8 * i); return v; }
+    std::string text(std::size_t n) {
+        if (!need(n)) return {};
+        std::string s(reinterpret_cast<const char*>(b.data() + pos), n); pos += n; return s;
+    }
+};
+
+bool readBank(In& in, DebugAddress& at)
+{
+    at.addr = in.u16();
+    const uint8_t kind = in.u8();
+    at.bank.index   = in.u8();
+    at.bank.segment = in.u8();
+    if (!in.ok || kind > uint8_t(DebugBank::Ignored)) return false;
+    at.bank.kind = DebugBank::Kind(kind);
+    // The qualifier must be one the debugger itself writes and reads back:
+    // its text form round-trips (docs/debugger-banks.md).
+    DebugBank check;
+    return DebugBank::parse(at.bank.text(), check) && check == at.bank;
+}
+
+bool readGate(In& in, Debugger::Gate& g)
+{
+    const uint8_t beam = in.u8();
+    g.vMin = in.u16(); g.vMax = in.u16();
+    g.hMin = in.u8();  g.hMax = in.u8();
+    const uint8_t valueOn = in.u8(), compare = in.u8();
+    g.value  = in.u8();
+    g.ignore = in.u32();
+    if (!in.ok || beam > 1 || valueOn > 1 || compare > uint8_t(Debugger::Compare::GreaterEqual)) return false;
+    g.beam = beam != 0; g.valueOn = valueOn != 0;
+    g.valueCompare = Debugger::Compare(compare);
+    return true;
+}
+
+bool readPath(In& in, std::string& out)
+{
+    const uint16_t n = in.u16();
+    out = in.text(n);
+    return in.ok && (out.empty() || validSessionHostPathText(out));
+}
+
+}  // namespace
+
+bool debuggerHoldsBreakpoints(const Debugger& debugger)
+{
+    return debugger.breakpointCount() != 0 || debugger.watchpointCount() != 0;
+}
+
+void captureSessionDebugger(const Debugger& debugger, SessionDebuggerRecord& out)
+{
+    out.breakpoints.clear();
+    out.watchpoints.clear();
+    for (const DebugAddress& at : debugger.bankBreakpoints()) {
+        SessionDebuggerRecord::Breakpoint bp;
+        bp.at = at;
+        if (at.bank.kind == DebugBank::Any) {
+            const auto c = debugger.conditions().find(at.addr);
+            if (c != debugger.conditions().end()) { bp.hasCondition = true; bp.condition = c->second; }
+        } else {
+            const auto c = debugger.bankConditions().find(at);
+            if (c != debugger.bankConditions().end()) { bp.hasCondition = true; bp.condition = c->second; }
+        }
+        const auto g = debugger.breakpointGates().find(at);
+        if (g != debugger.breakpointGates().end()) { bp.hasGate = true; bp.gate = g->second.gate; }
+        out.breakpoints.push_back(bp);
+    }
+    for (const Debugger::Watch& w : debugger.watchpoints()) {
+        SessionDebuggerRecord::Watchpoint wp;
+        wp.at = DebugAddress{w.addr, w.bank};
+        wp.access = w.access;
+        const auto g = debugger.watchGates().find(wp.at);
+        if (g != debugger.watchGates().end()) { wp.hasGate = true; wp.gate = g->second.gate; }
+        out.watchpoints.push_back(wp);
+    }
+}
+
+void appendSessionDebugger(std::vector<uint8_t>& core, const SessionDebuggerRecord& record)
+{
+    if (record.empty()) return;
+    const std::size_t bps = std::min<std::size_t>(record.breakpoints.size(), 65535);
+    const std::size_t wps = std::min<std::size_t>(record.watchpoints.size(), 65535);
+    std::vector<uint8_t> o{kVersion};
+    put16(o, uint16_t(bps));
+    for (std::size_t i = 0; i < bps; ++i) {
+        const auto& bp = record.breakpoints[i];
+        putBank(o, bp.at);
+        o.push_back(uint8_t((bp.hasCondition ? 1 : 0) | (bp.hasGate ? 2 : 0)));
+        if (bp.hasCondition) {
+            o.push_back(uint8_t(bp.condition.reg));
+            o.push_back(uint8_t(bp.condition.compare));
+            put16(o, bp.condition.value);
+            put16(o, bp.condition.mask);
+        }
+        if (bp.hasGate) putGate(o, bp.gate);
+    }
+    put16(o, uint16_t(wps));
+    for (std::size_t i = 0; i < wps; ++i) {
+        const auto& wp = record.watchpoints[i];
+        putBank(o, wp.at);
+        o.push_back(uint8_t(wp.access));
+        o.push_back(uint8_t(wp.hasGate ? 2 : 0));
+        if (wp.hasGate) putGate(o, wp.gate);
+    }
+    const std::string watch = record.ui.watchList.size() <= kMaxWatchText ? record.ui.watchList : std::string();
+    put32(o, uint32_t(watch.size()));
+    o.insert(o.end(), watch.begin(), watch.end());
+    o.push_back(record.ui.hasMark ? 1 : 0);
+    put64(o, record.ui.cycleMark);
+    // A path that is not plain text is not written (the HOSTPATH rule).
+    putText(o, validSessionHostPathText(record.ui.symbolsPath) ? record.ui.symbolsPath : std::string());
+    putText(o, validSessionHostPathText(record.ui.sourceMapPath) ? record.ui.sourceMapPath : std::string());
+    appendSessionCoreSection(core, kSessionDebuggerSection, o);
+}
+
+bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
+                         SessionDebuggerRecord& out, std::string& error)
+{
+    present = false;
+    out = SessionDebuggerRecord{};
+    std::vector<uint8_t> bytes;
+    if (!findSessionCoreSection(core, kSessionDebuggerSection, kMaxSectionBytes, bytes, present, error)) {
+        error = "invalid session debugger record"; return false;
+    }
+    if (!present) return true;
+    const auto bad = [&] { error = "invalid session debugger record"; present = false; out = {}; return false; };
+    In in{bytes};
+    if (in.u8() != kVersion) return bad();
+    SessionDebuggerRecord staged;
+    const uint16_t bps = in.u16();
+    for (unsigned i = 0; in.ok && i < bps; ++i) {
+        SessionDebuggerRecord::Breakpoint bp;
+        if (!readBank(in, bp.at)) return bad();
+        const uint8_t flags = in.u8();
+        if (flags & ~3u) return bad();
+        if (flags & 1) {
+            const uint8_t reg = in.u8(), compare = in.u8();
+            bp.condition.value = in.u16(); bp.condition.mask = in.u16();
+            if (reg > uint8_t(Debugger::Register::PC) || compare > uint8_t(Debugger::Compare::GreaterEqual))
+                return bad();
+            bp.hasCondition = true;
+            bp.condition.reg = Debugger::Register(reg);
+            bp.condition.compare = Debugger::Compare(compare);
+        }
+        if (flags & 2) { if (!readGate(in, bp.gate)) return bad(); bp.hasGate = true; }
+        staged.breakpoints.push_back(bp);
+    }
+    const uint16_t wps = in.u16();
+    for (unsigned i = 0; in.ok && i < wps; ++i) {
+        SessionDebuggerRecord::Watchpoint wp;
+        if (!readBank(in, wp.at)) return bad();
+        const uint8_t access = in.u8(), flags = in.u8();
+        if (access < 1 || access > 3 || (flags & ~2u)) return bad();
+        wp.access = Debugger::Access(access);
+        if (flags & 2) { if (!readGate(in, wp.gate)) return bad(); wp.hasGate = true; }
+        staged.watchpoints.push_back(wp);
+    }
+    const uint32_t watchBytes = in.u32();
+    if (!in.ok || watchBytes > kMaxWatchText) return bad();
+    staged.ui.watchList = in.text(watchBytes);
+    if (staged.ui.watchList.find('\0') != std::string::npos) return bad();
+    const uint8_t hasMark = in.u8();
+    staged.ui.cycleMark = in.u64();
+    if (hasMark > 1) return bad();
+    staged.ui.hasMark = hasMark != 0;
+    if (!readPath(in, staged.ui.symbolsPath) || !readPath(in, staged.ui.sourceMapPath)) return bad();
+    if (!in.ok || in.pos != bytes.size()) return bad();
+    out = std::move(staged);
+    return true;
+}
+
+void applySessionDebuggerBreakpoints(Debugger& debugger, const M6502& cpu,
+                                     const SessionDebuggerRecord& record)
+{
+    debugger.clearBreakpoints();
+    debugger.clearWatchpoints();
+    for (const auto& bp : record.breakpoints) {
+        if (bp.hasCondition) debugger.addConditionalBreakpoint(bp.at.addr, bp.condition, cpu, bp.at.bank);
+        else                 debugger.addBreakpoint(bp.at.addr, bp.at.bank);
+        // A gate starts its pass count at zero: see the header.
+        if (bp.hasGate) debugger.setBreakpointGate(bp.at, bp.gate);
+    }
+    for (const auto& wp : record.watchpoints) {
+        debugger.setWatchpoint(wp.at.addr, wp.access, wp.at.bank);
+        if (wp.hasGate) debugger.setWatchGate(wp.at, wp.gate);
+    }
+}
+
+}

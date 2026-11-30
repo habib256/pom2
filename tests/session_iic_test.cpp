@@ -7,6 +7,7 @@
 #include "Mockingboard.h"
 #include "SessionSnapshot.h"
 #include "SessionFiles.h"
+#include "SessionMedia.h"
 #include "SessionMachine.h"
 #include "SmartPort35Unit.h"
 #include "SmartPortCard.h"
@@ -20,6 +21,8 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <string>
+#include <vector>
 
 namespace {
 using Blob = std::vector<uint8_t>;
@@ -221,8 +224,67 @@ void captureMedia() {
     assert(restored.isFileWriteProtected() && !restored.writeBlock(0, block));
 }
 }
+// The //c built-in drives after a session load: the Disk II (s6d1), the
+// built-in slot-5 SmartPort the rear port serves (s5d1), and — a //c Plus
+// only — the on-board Sony mechanisms (slot 0). Each swapped as a disk
+// change, then the recorded sources reopened. A plain //c refuses the Sony
+// swap by name rather than writing into a hub its firmware never reads.
+void builtInSwaps(pom2::SystemProfile profile)
+{
+    const bool plus = profile == pom2::SystemProfile::AppleIIcPlus;
+    auto f = std::make_unique<Fixture>(profile);
+    const std::string floppy2 = pom2test::tempPath("pom2-iic-swap.dsk");
+    const std::string volume2 = pom2test::tempPath("pom2-iic-swap.po");
+    {
+        Blob bytes(DiskImage::kBytesPerImage, 0x55);
+        std::ofstream(floppy2, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        bytes.assign(pom2::Disk35Image::kBytesPerImage, 0x33);
+        std::ofstream(volume2, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    assert(pom2::saveSessionFile(f->ctrl, f->session, f->error, /*recordPaths=*/true));
+    std::vector<pom2::SessionHostPath> recorded;
+    assert(pom2::loadSessionFile(f->ctrl, f->session, f->error, &recorded));
+    auto has = [&](int slot, int drive) {
+        for (const auto& r : recorded) if (r.slot == slot && r.drive == drive) return true;
+        return false;
+    };
+    assert(has(6, 0) && has(5, 0) && has(0, 0) && "the Disk II, the slot-5 unit and the Sony recorded");
+    {
+        auto st = f->ctrl.lockState();
+        assert(f->disk->getDiskPath(0) == "(session disk)");
+    }
+    assert(pom2::mountSessionDrive(f->ctrl, 6, 0, floppy2, f->error));
+    assert(pom2::mountSessionDrive(f->ctrl, 5, 0, volume2, f->error));
+    {
+        auto st = f->ctrl.lockState();
+        assert(f->disk->getDiskPath(0) == floppy2);
+        assert(f->port->bayInfo(0).path == volume2);
+    }
+    // A 140 KB disk is not a 3.5" medium: refused, the unit keeps its disk.
+    assert(!pom2::mountSessionDrive(f->ctrl, 5, 0, floppy2, f->error));
+    if (plus) {
+        assert(pom2::mountSessionDrive(f->ctrl, 0, 0, volume2, f->error));
+        auto st = f->ctrl.lockState();
+        assert(f->ctrl.disk35(0).path() == volume2 && !f->ctrl.disk35(0).isSessionMedia());
+    } else {
+        assert(!pom2::mountSessionDrive(f->ctrl, 0, 0, volume2, f->error));
+        assert(f->error.find("//c Plus") != std::string::npos);
+    }
+    // And back to the recorded sources.
+    std::vector<std::string> kept;
+    const int reopened = pom2::reopenSessionDisks(f->ctrl, recorded, {}, kept);
+    assert(reopened == (plus ? 3 : 2) && kept.size() == (plus ? 0u : 1u));
+    {
+        auto st = f->ctrl.lockState();
+        assert(f->disk->getDiskPath(0) == std::filesystem::absolute(f->floppy).lexically_normal().string());
+        assert(f->port->bayInfo(0).path == std::filesystem::absolute(f->volume).lexically_normal().string());
+    }
+    std::filesystem::remove(floppy2); std::filesystem::remove(volume2);
+}
+
 int main() {
     for (auto profile : {pom2::SystemProfile::AppleIIc, pom2::SystemProfile::AppleIIcPAL, pom2::SystemProfile::AppleIIcPlus}) roundtrip(profile);
+    for (auto profile : {pom2::SystemProfile::AppleIIc, pom2::SystemProfile::AppleIIcPAL, pom2::SystemProfile::AppleIIcPlus}) builtInSwaps(profile);
     writableRoundtrip();
     captureMedia();
     std::puts("//c sessions: all passed");

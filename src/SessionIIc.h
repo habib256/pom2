@@ -10,7 +10,8 @@ namespace pom2 {
 bool describeIIcSessionDevice(SlotPeripheral* card, SessionArchive::Slot& out, std::string& error);
 bool captureIIcSessionDevice(SlotPeripheral* card, std::vector<uint8_t>& out, size_t& mediaBytes, std::string& error);
 bool prepareIIcSessionDevice(SlotPeripheral* card, const SessionArchive::Slot& record, int slot,
-                             std::unique_ptr<SlotPeripheral>& out, size_t& mediaBytes, std::string& error, bool allowWritable, bool allowBlocks);
+                             std::unique_ptr<SlotPeripheral>& out, size_t& mediaBytes, std::string& error, bool allowWritable, bool allowBlocks,
+                             double machineHz = 0.0);
 void applyIIcSessionDevice(SlotPeripheral* card, SlotPeripheral* prepared);
 struct SessionSonyMedia {
     std::array<std::unique_ptr<Disk35Image>, 3> images;

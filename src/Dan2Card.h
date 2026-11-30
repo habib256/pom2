@@ -67,6 +67,20 @@ public:
     void useOwnFirmware();
     bool romLayoutError() const { return romLayoutError_; }
     int  romPage() const { return portC_ & 1; }
+    /// The page(s) the card serves: the EPROM's 512 bytes, or POM2's 256.
+    const std::vector<uint8_t>& rom() const { return rom_; }
+
+    /// A WRITE whose 512 bytes are still streaming into `bay`: its offset
+    /// (1-511; 1 while none has arrived), 0 otherwise. A READ's reply is the
+    /// ATmega's buffer, read off the old disk before it was sent, so it is
+    /// never "in flight" against the medium.
+    int  transferInFlight(int bay) const override;
+    /// The disk under that WRITE was swapped (pom2::mountSessionDrive): the
+    /// rest of the block is taken and dropped — it reaches neither disk.
+    /// [C] The protocol answers a WRITE's status BEFORE its data
+    /// (Apple2Arduino.ino do_command, as izapple2 models it), so there is no
+    /// later status byte the driver could find an error in.
+    void failInterruptedTransfer(int bay, int offset) override;
 
     // ─── MountableMediaCard: SD slot A and B ────────────────────────────
     int  bayCount() const override { return 2; }
@@ -111,7 +125,8 @@ private:
     uint8_t portC_ = 0;                  // the bit set/reset latch (page = bit 0)
     bool    inCommand_ = false;          // $AC seen
     std::vector<uint8_t> cmd_;           // the six bytes after it
-    int     writeUnit_ = -1;             // a write in flight: its bay
+    int     writeUnit_ = -1;             // a write in flight: its bay (kDiscardWrite: dropped)
+    static constexpr int kDiscardWrite = 2;
     uint16_t writeBlock_ = 0;
     std::vector<uint8_t> writeBuf_;
     std::deque<uint8_t> out_;            // bytes for the 6502

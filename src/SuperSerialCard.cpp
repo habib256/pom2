@@ -714,12 +714,19 @@ void SuperSerialCard::onConnectionEdge(bool nowConnected)
     std::lock_guard<std::mutex> lk(bufferMtx);
     if (prevConnected_ == nowConnected) return;
     prevConnected_ = nowConnected;
+    if (const uint8_t sources = connectionEdgeSourcesLocked(nowConnected))
+        raiseIrqSource(sources);
+}
+
+uint8_t SuperSerialCard::connectionEdgeSourcesLocked(bool nowConnected) const
+{
+    uint8_t sources = 0;
     // A paced peer that filled the ring held TDRE low, with the transmit
     // interrupt deferred to drainTransportTx. If the peer hangs up instead,
     // no drain comes, but TDRE reads 1 again (the gate needs `connected`):
     // the bit going high is the interrupt, or a driver in WFI never wakes.
     if (!nowConnected && txIrqEnable_ && !tdrHeld_ && txBuf.size() >= kBufCap)
-        raiseIrqSource(IRQ_TDRE);
+        sources = static_cast<uint8_t>(sources | IRQ_TDRE);
     // MAME `mos6551.cpp:443-461`: a DCD or DSR pin change toggles the
     // matching status bit and raises IRQ_DCD/IRQ_DSR — but only when DTR
     // is asserted. ProTERM, MODEM.MGR and similar carrier-aware drivers
@@ -743,9 +750,9 @@ void SuperSerialCard::onConnectionEdge(bool nowConnected)
     // RESTART SYSTEM - $01. That failure was blamed on the cable in
     // 2026-09-08 and worked around on both sides; the datasheet says the
     // cable was innocent. `docs/audits/parite-mos6551-2026-11-01.md`.
-    if (!rxIrqEnable_) return;
+    if (!rxIrqEnable_) return sources;
     if (cable_ == Cable::Modem) {
-        raiseIrqSource(IRQ_DCD);
+        sources = static_cast<uint8_t>(sources | IRQ_DCD);
     } else if (cable_ == Cable::Auto &&
                !modemLinesTied_.load(std::memory_order_relaxed) &&
                !printerTap_) {
@@ -753,8 +760,9 @@ void SuperSerialCard::onConnectionEdge(bool nowConnected)
         // Auto cable already holds DCD/DSR up (`inputLinesLocked`), so a peer
         // coming or going changes neither pin — the //c printer port's
         // default, which used to take a DCD|DSR interrupt per connection.
-        raiseIrqSource(IRQ_DCD | IRQ_DSR);
+        sources = static_cast<uint8_t>(sources | IRQ_DCD | IRQ_DSR);
     }
+    return sources;
 }
 
 void SuperSerialCard::raiseIrqSource(uint8_t mask)
@@ -1526,6 +1534,11 @@ constexpr uint8_t kSscSnapMagic[4] = { 'S', 'S', 'C', '1' };
 void SuperSerialCard::appendSnapshotState(std::vector<uint8_t>& out) const
 {
     std::lock_guard<std::mutex> lk(bufferMtx);
+    appendSnapshotStateLocked(out);
+}
+
+void SuperSerialCard::appendSnapshotStateLocked(std::vector<uint8_t>& out) const
+{
     out.insert(out.end(), kSscSnapMagic, kSscSnapMagic + 4);
     out.push_back(cmdReg);
     out.push_back(ctlReg);
@@ -1545,13 +1558,6 @@ void SuperSerialCard::appendSnapshotState(std::vector<uint8_t>& out) const
     // told the guest a byte had gone out that never would (or re-sent one).
     out.push_back(tdrHeld_ ? 1 : 0);
     out.push_back(tdrHeldByte_);
-}
-
-bool SuperSerialCard::sessionIdle() const
-{
-    if (isListening() || clientConnected() || vsDriveActive()) return false;
-    std::lock_guard<std::mutex> lk(bufferMtx);
-    return rxBuf.empty() && txBuf.empty() && telnetReply_.empty();
 }
 
 void SuperSerialCard::loadSnapshotState(const uint8_t* data, std::size_t len)

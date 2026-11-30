@@ -314,6 +314,12 @@ public:
     /// input): the three mouse devices override both.
     virtual bool takesHostMouse() const { return false; }
     virtual void routeHostMouse(uint8_t x, uint8_t y, bool button) { (void)x; (void)y; (void)button; }
+    /// After a session load: take `x`/`y` as the host's running counters
+    /// WITHOUT turning the difference into motion, and `button` as the host
+    /// button. The counters are host state, never in a session; a card the
+    /// load built new starts them at 0, so the next routeHostMouse banked the
+    /// whole counter as one cursor jump (reconstructSession calls this).
+    virtual void seedHostMouse(uint8_t x, uint8_t y, bool button) { (void)x; (void)y; (void)button; }
 
     /// Reads the host's game pads itself, outside Memory's input path (the
     /// 4play, the SNES MAX): a recording of host input cannot keep what it

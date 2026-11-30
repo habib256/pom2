@@ -108,6 +108,13 @@ public:
     pom2::Z80&       z80()       { return z80_; }
     bool firstBootPending() const { return firstZ80Boot_; }
 
+    /// Session (SessionCardsCpu.cpp): the fraction of an accelerated CPU
+    /// cycle owed between two Z80 instructions, which the rewind blob leaves
+    /// out (it is non-zero only under an accelerator). Set it AFTER
+    /// loadSnapshotState, which clears it.
+    double sessionBusCarry() const { return busCarry_; }
+    void   setSessionBusCarry(double v) { busCarry_ = v; }
+
     /// MAME dma_r/dma_w window arithmetic — exposed for the smoke test.
     static uint16_t xlate(uint16_t z80Addr);
 

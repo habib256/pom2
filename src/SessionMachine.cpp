@@ -3,6 +3,7 @@
 #include "EmulationController.h"
 #include "SessionSnapshot.h"
 #include "SessionCards.h"
+#include "SessionCardsCpu.h"
 #include "SnapshotIO.h"
 #include "MachineSnapshot.h"
 #include "DiskIICard.h"
@@ -15,9 +16,11 @@
 #include "SlinkyCard.h"
 #include "SnesMaxCard.h"
 #include "SmartPortCard.h"
+#include "Cffa3000Card.h"
 #include "SmartPort35Unit.h"
 #include "SmartPortHdvUnit.h"
 #include "SuperSerialCard.h"
+#include "FujiNetCard.h"
 #include <algorithm>
 #include <array>
 #include <utility>
@@ -96,9 +99,26 @@ std::unique_ptr<SlotPeripheral> makeCard(const SessionArchive::Slot& r, int slot
         if (card->installSessionIdentity(id)) return card;
         break;
     }
-    case Card::Mockingboard: case Card::SoundII:
-        return std::make_unique<MockingboardCard>(slot, r.kind == Card::SoundII ?
-            MockingboardCard::Variant::SoundII : MockingboardCard::Variant::AC);
+    case Card::Mockingboard: case Card::SoundII: {
+        auto variant = r.kind == Card::SoundII ? MockingboardCard::Variant::SoundII
+                                               : MockingboardCard::Variant::AC;
+        // A MEGA Audio rides kind 2 with identity {2} (its Variant value);
+        // an A/C or a Sound II has none. A build older than the MEGA Audio
+        // builds an A/C here and then refuses the record on the identity
+        // compare ("session card type/firmware differs").
+        if (!id.empty()) {
+            if (r.kind != Card::Mockingboard || id.size() != 1 ||
+                id[0] != uint8_t(MockingboardCard::Variant::MegaAudio)) break;
+            variant = MockingboardCard::Variant::MegaAudio;
+        }
+        auto card = std::make_unique<MockingboardCard>(slot, variant);
+        // The //c's internal connector (virtual slot 3) holds the 4c: one
+        // 6522, AY-3-8912s. Configuration, derived from the seating, as Slot
+        // Config does it (MainWindow_SlotConfig.cpp) — not in the blob.
+        if (isIicExpansionConnector(profileConfig(profile), slot))
+            card->setMockingboard4c(true);
+        return card;
+    }
     case Card::SnesMax: return std::make_unique<SnesMaxCard>(slot);
     case Card::Slinky: {
         auto card = std::make_unique<SlinkyCard>(slot);
@@ -117,21 +137,48 @@ std::unique_ptr<SlotPeripheral> makeCard(const SessionArchive::Slot& r, int slot
     }
     case Card::HardDisk: return std::make_unique<ProDOSHardDiskCard>(slot);
     case Card::IIcMouse: return std::make_unique<IIcMouse>(profile == SystemProfile::AppleIIcPlus ? 7 : 4);
-    case Card::ChatMauve:
-        if (id.size() == 1 && id[0] < LeChatMauveCard::kVariantCount)
-            return std::make_unique<LeChatMauveCard>(slot, LeChatMauveCard::Variant(id[0]));
+    case Card::ChatMauve: {
+        // {variant}, or a Video-7 off white: {variant, its text colour} — the
+        // lo-res index its DIP switches select (6, 9 or 12; SessionIIc.cpp).
+        const bool video7 = id.size() == 2 && id[0] == uint8_t(LeChatMauveCard::Variant::Video7) &&
+                            (id[1] == 6 || id[1] == 9 || id[1] == 12);
+        if ((id.size() == 1 && id[0] < LeChatMauveCard::kVariantCount) || video7) {
+            auto card = std::make_unique<LeChatMauveCard>(slot, LeChatMauveCard::Variant(id[0]));
+            if (video7) card->setVideo7TextColour(id[1]);
+            return card;
+        }
         break;
+    }
     case Card::Serial: {
-        if (id.size() != 8 || id[0] != 1 || id[1] > uint8_t(SuperSerialCard::Cable::NullModem) || id[4] > 1 || id[5] > 1 || id[6] > 1 || id[7] > 1) break;
+        // Identity 1: a //c built-in port; 2: the expansion card + firmware.
+        const bool expansion = id.size() >= 9 && id[0] == 2 && id[8] <= 1 &&
+            id.size() == 9 + (id[8] ? SuperSerialCard::kFirmwareBytes : 0) &&
+            !profileConfig(profile).noPhysicalSlots;
+        if ((!expansion && (id.size() != 8 || id[0] != 1)) ||
+            id[1] > uint8_t(SuperSerialCard::Cable::NullModem) || id[4] > 1 || id[5] > 1 || id[6] > 1 || id[7] > 1) break;
         auto card = std::make_unique<SuperSerialCard>(slot);
-        card->setBuiltInPort(true); card->setCable(SuperSerialCard::Cable(id[1]));
+        if (expansion && id[8] &&
+            !card->loadFirmware(std::vector<uint8_t>(id.begin() + 9, id.end()))) break;
+        card->setBuiltInPort(!expansion); card->setCable(SuperSerialCard::Cable(id[1]));
         card->setDipSwitches(id[2], id[3]); card->setPrinterTap(id[4]);
         card->setModemLinesTied(id[5]); card->setIrqDipEnabled(id[6]); card->setRawMode(id[7]);
         return card;
     }
     case Card::SmartPort: {
-        if (id.size() != 3 + SmartPortCard::kMaxUnits || id[0] != 1 || id[2] > 1) break;
-        auto card = std::make_unique<SmartPortCard>(slot);
+        // Identity 2 carries the Liron dump the card ran (SessionIIc.cpp).
+        // The factory seats it only on a slotted machine and never in
+        // SuperDrive mode, so neither does a restore.
+        constexpr size_t kBase = 3 + SmartPortCard::kMaxUnits;
+        // Identity 3 is the CFFA3000 (POM2's firmware, fixed bays).
+        const bool liron = !id.empty() && id[0] == 2;
+        const bool cffa3 = !id.empty() && id[0] == 3;
+        if ((!liron && (id.size() != kBase || (id[0] != 1 && id[0] != 3))) ||
+            (liron && (id.size() != kBase + 4096 || profileConfig(profile).noPhysicalSlots)) ||
+            id[2] > 1 || ((liron || cffa3) && id[2])) break;
+        std::unique_ptr<SmartPortCard> card;
+        if (cffa3) card = std::make_unique<Cffa3000Card>(slot);
+        else       card = std::make_unique<SmartPortCard>(slot);
+        if (liron && !card->installLironRom(std::vector<uint8_t>(id.begin() + static_cast<std::ptrdiff_t>(kBase), id.end()))) break;
         card->setUnitCount(id[1]); card->setSuperDriveMode(id[2]);
         if (card->unitCount() != id[1]) break;
         for (size_t i = 0; i < SmartPortCard::kMaxUnits; ++i) {
@@ -143,6 +190,9 @@ std::unique_ptr<SlotPeripheral> makeCard(const SessionArchive::Slot& r, int slot
         return card;
     }
     default:
+        // Kinds 33-41, the cards with their own processor: refused on a
+        // //c-class machine (SessionCardsCpu.cpp).
+        if (isCpuSessionKind(r.kind)) return makeCpuSessionCard(r, slot, profile, error);
         if (uint8_t(r.kind) >= uint8_t(Card::Transwarp)) return makeAdditionalSessionCard(r, slot, error);
         break;
     }
@@ -160,9 +210,18 @@ void wire(EmulationController& c, SlotPeripheral* card, int slot)
     if (auto* rgb = dynamic_cast<LeChatMauveCard*>(card)) rgb->setMemory(&c.memory());
     if (auto* port = dynamic_cast<SmartPortCard*>(card)) port->setFloppySound(&c.floppySound35());
     wireAdditionalSessionCard(c, card);
+    wireCpuSessionCard(c, card);
 }
 
-bool outgoingSafe(EmulationController& c, std::string& error)
+// A card whose host worker a session load joins itself, with no lock held
+// (stopOutgoingHostWorkers): an SSC's listener / VSDrive host, a FujiNet link.
+bool hostWorkerCard(SlotPeripheral* card)
+{
+    return dynamic_cast<SuperSerialCard*>(card) || dynamic_cast<FujiNetCard*>(card);
+}
+// `workersToStop`: the pre-check before stopOutgoingHostWorkers — those
+// cards' workers are about to be joined, so they do not refuse yet.
+bool outgoingSafe(EmulationController& c, std::string& error, bool workersToStop = false)
 {
     if (!c.cassette().sessionReplaceable()) {
         error = "eject/clear the outgoing cassette before replacing the machine"; return false;
@@ -172,21 +231,26 @@ bool outgoingSafe(EmulationController& c, std::string& error)
             error = "outgoing 3.5-inch medium has unsaved changes or pending writes"; return false;
         }
     // Slot 0 FIRST, and from here rather than from restoreSession: the //e
-    // auxiliary slot can hold a Premium SoftCard, `SlotBus::clear()` empties
-    // slot 0 along with the rest, and restoreSession's own slot-0 guard runs
-    // AFTER that clear — so it found an empty slot, passed, and the card (with
-    // its Z80, its $C07E register and its live CP/M) was destroyed without a
-    // word. docs/session-format.md: "No unsupported device is silently
-    // omitted", and the refusal table says this one is named.
-    if (auto* aux = c.memory().slotBus().peripheral(0)) {
+    // auxiliary slot can hold a card, `SlotBus::clear()` empties slot 0 along
+    // with the rest, and restoreSession's own slot-0 guard runs AFTER that
+    // clear — so it found an empty slot, passed, and the card was destroyed
+    // without a word. docs/session-format.md: "No unsupported device is
+    // silently omitted". The Premium SoftCard //e is a session card since
+    // 2026-11-29 (kind 37): it is replaced like any card, and anything else
+    // there is still refused by name.
+    if (auto* aux = c.memory().slotBus().peripheral(0); aux && !isAuxSlotSessionCard(aux)) {
         error = slotZeroRefusal(aux); return false;
     }
     for (int i = 1; i <= 7; ++i) if (auto* card = c.memory().slotBus().peripheral(i)) {
-        // A live network worker cannot be joined while holding stateMutex.
+        // A live network worker cannot be joined while holding stateMutex:
+        // stopOutgoingHostWorkers joined it before this lock was taken. (Queued
+        // bytes no longer matter: nothing on a card that is going is saved.)
         if (auto* serial = dynamic_cast<SuperSerialCard*>(card)) {
-            if (!serial->sessionIdle()) { error = "stop the outgoing serial transport first"; return false; }
+            if (!workersToStop && (serial->isListening() || serial->clientConnected() || serial->vsDriveActive())) {
+                error = "stop the outgoing serial transport first"; return false;
+            }
         }
-        if (!card->sessionReplacementReady()) {
+        if (!card->sessionReplacementReady() && !(workersToStop && hostWorkerCard(card))) {
             error = "outgoing card is busy or requires removal before session replacement: " + std::string(card->name()); return false;
         }
         for (auto* medium : card->autosavedMedia()) if (medium) {
@@ -211,6 +275,79 @@ bool outgoingSafe(EmulationController& c, std::string& error)
     }
     return true;
 }
+// Joins the outgoing machine's host workers on this (the owner) thread, with
+// no lock held — the shape of Slot Config's rebuild (MainWindow::
+// stopSlotNetworkWorkers) and of the FujiNet panel's Stop: a join under
+// stateMutex would freeze the CPU worker and the window for its duration.
+// Only called once everything else the replacement checks has passed.
+void stopOutgoingHostWorkers(EmulationController& c)
+{
+    for (int i = 1; i <= 7; ++i) {
+        auto* card = c.memory().slotBus().peripheral(i);   // owner thread: topology read
+        if (auto* serial = dynamic_cast<SuperSerialCard*>(card)) serial->stopListening();
+        if (auto* fujinet = dynamic_cast<FujiNetCard*>(card)) fujinet->transportLink().stop();
+    }
+}
+// The host pointer is not machine state: a session carries none of it. A
+// mouse the load built has its host counters at 0 while the GUI's and the
+// AI server's run on, so their next update would land as one jump of up to
+// 128 units on a guest whose mouse is ON. Every mouse takes the counters the
+// host last routed as its baseline — no motion — and the button as the host
+// holds it now (SlotPeripheral::seedHostMouse).
+void seedHostMice(EmulationController& c)
+{
+    (void)c.seedHostMiceLocked(c.lastHostMouseLocked());
+}
+// The clock every card record is counted in: the accelerator multiplier the
+// saved machine's cards last ran at (the BUSCLOCK section). A machine taking a
+// session — rebuilt or the running one — goes on it once its core is
+// restored and before any card takes its record (SessionClock): it used to
+// start on the stock clock, or on whatever the running machine's accelerator
+// was doing, so a card that rescales a remainder to its clock (the Porte
+// Parole) or checks one against it (the Workstation Card) lost the record's
+// exactness or refused it (session_catalog's accelerated passes,
+// 2026-11-30). Only the accelerator comes from the session: the speed menu,
+// slow motion and MAX are the host's pacing and stay as the user has them —
+// machineClockHzAt/applyAcceleratorClock combine the two as every chunk does.
+SessionClock sessionClockFor(EmulationController& target, double multiplier)
+{
+    SessionClock clock;
+    clock.machineHz = target.machineClockHzAt(multiplier);
+    clock.apply = [&target, multiplier] {
+        // The machine already stands elsewhere in time (its core is in): a
+        // recording or a playback ends here, as noteTimeJump — which the load
+        // calls after — would end it. Before the clock moves: a playback pins
+        // the clock to its recording's (applyAcceleratorClock does nothing
+        // while one plays), and a recording would log this clock change at a
+        // cycle that may lie before its last entry.
+        target.endInputJournalLocked("the machine jumped in time (a rewind, a snapshot, a session)",
+                                     /*machineAlreadyChanged=*/true);
+        target.applyAcceleratorClock(multiplier);
+    };
+    return clock;
+}
+// The host's pacing — the speed menu, slow motion, MAX — is the user's, not
+// the session's: a load that rebuilds the machine keeps it, as the factor of
+// a video frame it is (x2 stays x2 when a PAL session replaces an NTSC
+// machine). `configure` used to reset it to the profile's 1x. MAX is a fixed
+// budget and stays one.
+int pacedBudget(int liveBase, int liveFrame, int frame)
+{
+    if (liveBase <= 0 || liveFrame <= 0 || liveBase == liveFrame) return frame;
+    if (liveBase == 1'000'000) return liveBase;
+    const double n = static_cast<double>(liveBase) / liveFrame * frame;
+    return std::max(1, static_cast<int>(n + 0.5));
+}
+}
+
+void wireSessionCard(EmulationController& c, SlotPeripheral* card, int slot)
+{
+    wire(c, card, slot);
+}
+
+namespace {
+bool rebuildFromSession(EmulationController& c, const SessionArchive& session, double multiplier,
+                        std::string& error, const SessionMachineHooks& hooks);
 }
 
 bool reconstructSession(EmulationController& c, const SessionArchive& session,
@@ -220,15 +357,33 @@ bool reconstructSession(EmulationController& c, const SessionArchive& session,
         error = "cassette sessions require format version 7"; return false;
     }
     if (!c.cassette().loadSessionState(session.cassette, error, false)) return false;
+    const double multiplier = sessionClockMultiplier(session);
+    std::string inPlace;   // why the running machine could not take it
     {
         auto state = c.lockState();
-        std::string reason;
-        if (c.cassette().sessionReplaceable() &&
-            restoreSession(session, state.cpu(), state.memory(), c.machineId(), reason)) {
+        if (!c.cassette().sessionReplaceable()) {
+            inPlace = "eject/clear the outgoing cassette before replacing the machine";
+        } else if (restoreSession(session, state.cpu(), state.memory(), c.machineId(), inPlace,
+                                  sessionClockFor(c, multiplier))) {
+            seedHostMice(c);
             c.noteTimeJump(); c.rewind().clear();
+            c.noteSessionLoadPath(true);
             return c.cassette().loadSessionState(session.cassette, error);
         }
     }
+    if (rebuildFromSession(c, session, multiplier, error, hooks)) return true;
+    // Both ways refused: say both, the in-place one first, when the session
+    // is this machine's (otherwise the in-place refusal only says so).
+    if (session.machineId == c.machineId() && !inPlace.empty() && inPlace != error)
+        error = "it could not load in place (" + inPlace + "), nor by rebuilding the machine (" + error + ")";
+    return false;
+}
+
+namespace {
+// The load that replaces the running machine with one built from the session.
+bool rebuildFromSession(EmulationController& c, const SessionArchive& session, double multiplier,
+                        std::string& error, const SessionMachineHooks& hooks)
+{
     Blob env;
     M6502::CpuMode mode = M6502::CpuMode::NMOS;   // set by coreConfiguration; GCC -O2 cannot see it
     SystemProfile profile;
@@ -241,6 +396,8 @@ bool reconstructSession(EmulationController& c, const SessionArchive& session,
         error = "invalid session clock configuration"; return false;
     }
     auto candidate = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
+    const int liveBase = c.getBaseCyclesPerFrame();
+    const int liveFrame = pom2VideoTiming(c.getVideoStandard()).cyclesPerFrame;
     auto configure = [&](EmulationController& target, const StateAccess& state) {
         if (!target.memory().installSessionEnvironment(env, error)) return false;
         target.cpu().setCpuMode(mode);
@@ -259,7 +416,7 @@ bool reconstructSession(EmulationController& c, const SessionArchive& session,
         }
         target.memory().setNoSlotClock(config[1] ? &target.noSlotClock() : nullptr);
         target.noSlotClock().setEnabled(config[2]); target.noSlotClock().setSlot(config[3]);
-        target.setCyclesPerFrame(profileConfig(profile).defaultCyclesPerFrame);
+        target.setCyclesPerFrame(pacedBudget(liveBase, liveFrame, profileConfig(profile).defaultCyclesPerFrame));
         target.setVideoStandard(profileConfig(profile).videoStandard);
         target.setMachineId(session.machineId);
         if (target.memory().isIIcClass()) {
@@ -283,10 +440,30 @@ bool reconstructSession(EmulationController& c, const SessionArchive& session,
         wire(*candidate, card.get(), i);
         candidate->memory().slotBus().plug(i, std::move(card));
     }
+    // The //e auxiliary slot (SlotBus slot 0; on a //c-class machine slot 0
+    // is the on-board Sony record): the Premium SoftCard //e, wired before
+    // the plug — its onPlug seats it on this machine's aux RAM.
+    if (!profileConfig(profile).noPhysicalSlots) {
+        auto aux = makeAuxSlotSessionCard(session.slots[0], profile, error);
+        if (!aux && session.slots[0].kind != Card::Empty) return false;
+        if (aux) {
+            wire(*candidate, aux.get(), 0);
+            candidate->memory().slotBus().plug(0, std::move(aux));
+        }
+    }
     candidate->setVideoStandard(profileConfig(profile).videoStandard);
-    if (!restoreSession(session, candidate->cpu(), candidate->memory(), session.machineId, error)) return false;
+    if (!restoreSession(session, candidate->cpu(), candidate->memory(), session.machineId, error,
+                        sessionClockFor(*candidate, multiplier))) return false;
     // The entire incoming machine is now proven, without touching the running
-    // controller. Serialize the final eligibility check and replacement.
+    // controller. The outgoing cards' host workers (an SSC listener, a FujiNet
+    // link) are joined with no lock held — only once everything else the
+    // final check refuses has passed — then the final check and the
+    // replacement are serialised.
+    {
+        auto pre = c.lockState();
+        if (!outgoingSafe(c, error, /*workersToStop=*/true)) return false;
+    }
+    stopOutgoingHostWorkers(c);
     auto state = c.lockState();
     if (!outgoingSafe(c, error)) return false;
     if (hooks.detach) hooks.detach(state);
@@ -301,11 +478,19 @@ bool reconstructSession(EmulationController& c, const SessionArchive& session,
         wire(c, card.get(), i);
         c.memory().slotBus().plug(i, std::move(card));
     }
+    if (auto aux = candidate->memory().slotBus().unplug(0)) {
+        wire(c, aux.get(), 0);
+        c.memory().slotBus().plug(0, std::move(aux));
+    }
     c.setVideoStandard(profileConfig(profile).videoStandard);
-    if (!restoreSession(session, state.cpu(), state.memory(), session.machineId, error)) return false;
+    if (!restoreSession(session, state.cpu(), state.memory(), session.machineId, error,
+                        sessionClockFor(c, multiplier))) return false;
+    seedHostMice(c);
     c.noteTimeJump(); c.rewind().clear();
+    c.noteSessionLoadPath(false);
     if (!c.cassette().loadSessionState(session.cassette, error)) return false;
     if (hooks.publish) hooks.publish(state, profile);
     return true;
+}
 }
 }

@@ -122,6 +122,7 @@ public:
     static constexpr std::size_t kFirmwareBytes = 2048;
     bool loadFirmware(const std::vector<uint8_t>& bytes);
     bool firmwareLoaded() const { return firmwareLoaded_; }
+    const std::array<uint8_t, kFirmwareBytes>& firmware() const { return firmware_; }   // a session embeds it
 
     /// SW1:5-6, the mode switches: DSW1 bits $03 at $C0n1, MAME
     /// `a2ssc.cpp:118-122`. Only the Apple firmware acts on them; the
@@ -490,10 +491,24 @@ public:
     /// had drifted to.
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
-    /// Archival sessions cannot replay an external connection or queued I/O.
-    bool sessionIdle() const;
+    /// Session form (serial kind 7, defined in SessionCardsNet.cpp): the
+    /// rewind blob, then — while a received byte waits for the guest — 1
+    /// and that byte (the RDR's; what the host ring holds behind it was
+    /// still on the wire). Taken as the guest would find the card with its
+    /// cable pulled: a peer that was connected raises the edge
+    /// onTransportDisconnected would, and the transmit ring (bytes already
+    /// "sent") is not kept. The transport is the host's and is not in it.
+    void appendSessionState(std::vector<uint8_t>& out) const;
+    /// Strict: 17 bytes, or 19 with [17] = 1. Replaces both rings.
+    bool loadSessionState(const uint8_t* data, std::size_t len);
 
 private:
+    /// The rewind blob's body, `bufferMtx` held (appendSnapshotState is the
+    /// locked wrapper): the session form reads the rings in the same hold.
+    void appendSnapshotStateLocked(std::vector<uint8_t>& out) const;
+    /// The IRQ sources a connection edge raises (onConnectionEdge), as a
+    /// mask, `bufferMtx` held — shared with the session capture's unplug.
+    uint8_t connectionEdgeSourcesLocked(bool nowConnected) const;
     int slot;
     std::array<uint8_t, 256> rom{};
     std::array<uint8_t, kFirmwareBytes> firmware_{};

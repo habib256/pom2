@@ -212,6 +212,17 @@ public:
     /// The host pointer, to every mouse device on the bus (MouseCoordinator,
     /// the AI server). Caller holds `stateMutex`. Returns how many took it.
     int routeHostMouseLocked(uint8_t x, uint8_t y, bool button);
+    /// The last LIVE host pointer routed (counters + button), whether a mouse
+    /// took it, a recording deferred it or a playback dropped it: what a
+    /// session load and the end of a playback seed the mice with. Caller
+    /// holds `stateMutex`.
+    struct HostMouseInput { uint8_t x = 0, y = 0; bool button = false; };
+    HostMouseInput lastHostMouseLocked() const { return lastHostMouse_; }
+    /// Every mouse on the bus takes `in` as its host baseline, no motion
+    /// (SlotPeripheral::seedHostMouse). Returns how many took it. Also how a
+    /// recording pins the baseline its Mouse entries are relative to, and how
+    /// its playback puts it back. Caller holds `stateMutex`.
+    int seedHostMiceLocked(const HostMouseInput& in);
     /// The session a recording started from, encoded — kept here between
     /// startInputRecording and saveInputRecording (InputRecording.cpp).
     std::vector<uint8_t>& inputRecordingSession() { return inputRecordingSession_; }
@@ -527,6 +538,20 @@ public:
     /// when nothing moved, which is every chunk on every machine without an
     /// accelerator and all but the two transition chunks with one.
     void applyAcceleratorClock(double mul);
+    /// The machine clock (`setMachineCpuClock`) applyAcceleratorClock(mul)
+    /// would hand the cards under the host's current pacing — computed, not
+    /// applied. A session load checks clock-bound card records against it
+    /// before anything is replaced.
+    double machineClockHzAt(double mul) const;
+    /// How the last session load that succeeded took the machine
+    /// (SessionMachine.cpp): IN PLACE — the running machine, its cards' host
+    /// side kept — or REBUILT around it. For the tests and the log.
+    enum class SessionLoadPath : uint8_t { None, InPlace, Rebuilt };
+    void noteSessionLoadPath(bool inPlace)
+    {
+        lastSessionLoad_.store(inPlace ? SessionLoadPath::InPlace : SessionLoadPath::Rebuilt);
+    }
+    SessionLoadPath lastSessionLoadPath() const { return lastSessionLoad_.load(); }
     /// The worker's next tick budget, cut to end on a video-frame boundary
     /// (EmulationController_Clock.cpp). Takes stateMtx briefly.
     int64_t alignedTickBudget();
@@ -786,6 +811,7 @@ private:
     std::atomic<bool> inputRecordingWaiting_{false};
     std::vector<uint8_t> inputRecordingSession_;
     std::atomic<bool> inputPlaybackDiverged_{false};
+    HostMouseInput lastHostMouse_;   // under stateMutex: lastHostMouseLocked
     /// At the start of every CPU slice and step: a recording applies the
     /// inputs that waited and stamps them; a playback applies what falls on
     /// this cycle, checks the fingerprints and returns the slice cut to the
@@ -847,6 +873,7 @@ private:
     /// with `cyclesPerFrame` by setCyclesPerFrame; see setTurboOverride.
     std::atomic<int>  baseCyclesPerFrame_{POM2_TIMING_NTSC.cyclesPerFrame};
     std::atomic<bool> turboActive_{false};
+    std::atomic<SessionLoadPath> lastSessionLoad_{SessionLoadPath::None};
     // Worker tick interval (ns): one video frame at the standard's clock,
     // 19 968 000 PAL / 16 651 560 NTSC (pom2FrameIntervalNs, CpuClock.h).
     std::atomic<int64_t> frameIntervalNs{pom2FrameIntervalNs(POM2_TIMING_NTSC)};

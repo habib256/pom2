@@ -93,6 +93,11 @@ public:
                       const std::vector<uint8_t>& alternate);
     bool firmwareLoaded() const { return firmwareLoaded_; }
     bool alternateIsDerived() const { return altDerived_; }
+    /// A session's identity (kind 30): 1, the derived-alternate flag, the
+    /// 2 KB firmware, the normal set, the alternate set unless derived. The
+    /// install is all-or-nothing on size and flags, then the two loaders.
+    void appendSessionIdentity(std::vector<uint8_t>& out) const;
+    bool installSessionIdentity(const std::vector<uint8_t>& id);
 
     // ── Read-only views (display, tests, debug panels) ──────────────────
     const pom2::Hd6845Crtc& crtc() const { return crtc_; }

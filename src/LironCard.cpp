@@ -20,6 +20,7 @@
 #include "FloppySoundSink.h"
 #include "Logger.h"
 #include "ResourcePaths.h"
+#include "Utf8Path.h"
 
 #include <cstdio>
 #include <array>
@@ -71,7 +72,7 @@ LironCard::LironCard(int slot)
         pom2::log().warn("Liron", lastError_ + " — card is inert");
         return;
     }
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) {
         lastError_ = "cannot open " + path;
         pom2::log().warn("Liron", lastError_);
@@ -516,13 +517,13 @@ namespace {
 /// an arbitrarily long trailer. Other images past 1 MiB are hard disks.
 bool looksLike35(const std::string& path)
 {
-    std::string ext = std::filesystem::path(path).extension().string();
+    std::string ext = pom2::utf8(pom2::fsPath(path).extension());
     for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (ext == ".hdv") return false;
     if (ext == ".woz" || ext == ".moof") return true;
     if (ext == ".2mg") return classifyDiskForSlot(path) == DiskSlotClass::Sony35;
     std::error_code ec;
-    const auto size = std::filesystem::file_size(path, ec);
+    const auto size = std::filesystem::file_size(pom2::fsPath(path), ec);
     return !ec && size <= 1024u * 1024u;
 }
 }  // namespace
@@ -630,7 +631,7 @@ bool LironCard::mountBay(int bay, const std::string& path, std::string& errOut)
             // Small but not an 800K 3.5" (a 140K or 400K ProDOS volume, say):
             // a block device takes any whole number of blocks.
             errOut = img.lastError();
-            std::string ext = std::filesystem::path(path).extension().string();
+            std::string ext = pom2::utf8(pom2::fsPath(path).extension());
             for (char& c : ext)
                 c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (ext == ".moof" || ext == ".woz") return false;

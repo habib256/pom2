@@ -1,6 +1,9 @@
 // POM2 — GPL-3.0-or-later
 #include "SessionArchive.h"
 #include "SessionFiles.h"
+#include "SessionMedia.h"
+#include "SessionMachine.h"
+#include "SessionIO.h"
 #include "SessionSnapshot.h"
 #include "DiskIICard.h"
 #include "ClockCard.h"
@@ -579,6 +582,143 @@ void writableWozSessions()
     }
 }
 
+// The Disk II record keeps a writable surface ONCE (2026-11-30): the media
+// record carries the tracks, the runtime blob only flag 2 and the identity.
+// A save taken MID-READ and MID-WRITE, on a .dsk (both drives), a .nib and
+// a WOZ, is loaded into a fresh machine; the original and the restored card
+// then do the same accesses and must read the same bytes, write the same
+// tracks and recapture the same record. A record in the released form (both
+// copies) still loads to the same prepared state; one whose copies disagree
+// is refused, as it always was; a flag 2 on a drive with no writable surface
+// is refused.
+void diskIIMidTransfer()
+{
+    for (int kind = 0; kind < 3; ++kind) {
+        for (bool writing : {false, true}) {
+            auto fixture = std::make_unique<Fixture>(MockingboardCard::Variant::AC, false);
+            auto& f = *fixture;
+            const char* leaf = kind == 0 ? "pom2-midtransfer.dsk" : kind == 1 ? "pom2-midtransfer.nib" : "pom2-midtransfer.woz";
+            const std::string path = pom2test::tempPath(leaf), second = pom2test::tempPath("pom2-midtransfer-2.dsk");
+            Blob bytes;
+            if (kind == 2) { bytes = sessionWoz(true, false, 32); bytes[22] = 0; }
+            else {
+                bytes.resize(kind == 1 ? size_t(DiskImage::kTracks) * DiskImage::kNibblesPerTrack : DiskImage::kBytesPerImage);
+                for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = uint8_t(kind == 1 ? (0x96 + (i % 105)) | 0x80 : i * 29 + i / 256);
+            }
+            { std::ofstream o(path, std::ios::binary); o.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size())); }
+            { Blob b(DiskImage::kBytesPerImage, 0x5C); std::ofstream o(second, std::ios::binary); o.write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size())); }
+            int writableDrives = 0;
+            {
+                auto state = f.ctrl.lockState();
+                state.cpu().setCpuMode(M6502::CpuMode::CMOS);   // the enhanced //e's soldered 65C02
+                assert(f.disk->insertDisk(0, path));
+                f.disk->driveImage(0).setHostWriteProtected(false);
+                if (kind == 0) { assert(f.disk->insertDisk(1, second)); f.disk->driveImage(1).setHostWriteProtected(false); }
+                f.disk->setWriteBackEnabled(true);
+                writableDrives = kind == 2 ? 0 : kind == 0 ? 2 : 1;   // a WOZ keeps its writes elsewhere
+                f.disk->deviceSelectRead(0xA); f.disk->deviceSelectRead(9); f.disk->advanceCycles(1000);
+                if (!writing) {
+                    for (int i = 0; i < 300; ++i) { f.disk->advanceCycles(7); (void)f.disk->deviceSelectRead(0xC); }
+                } else {
+                    (void)f.disk->deviceSelectRead(0xD); f.disk->deviceSelectWrite(0xF, 0xFF);
+                    for (int i = 0; i < 40; ++i) {
+                        f.disk->deviceSelectWrite(0xD, uint8_t(0x96 + i)); f.disk->advanceCycles(4);
+                        (void)f.disk->deviceSelectRead(0xC); f.disk->advanceCycles(28);
+                    }
+                }
+            }
+            const auto saved = f.capture();
+            Blob compact, full;
+            {
+                auto state = f.ctrl.lockState();
+                assert(f.disk->appendSessionState(compact, f.error));
+                assert(f.disk->appendSessionState(full, f.error, false));
+            }
+            assert(compact == saved.slots[6].state);
+            assert(full.size() - compact.size() == size_t(writableDrives) * DiskImage::kMediaSnapshotBytes);
+            auto restoredCtrl = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
+            restoredCtrl->setMachineId(pom2::snapshotMachineId(pom2::SystemProfile::AppleIIPlus));
+            if (!pom2::reconstructSession(*restoredCtrl, saved, f.error)) {
+                std::fprintf(stderr, "mid-transfer load (kind %d): %s\n", kind, f.error.c_str()); assert(false);
+            }
+            auto* other = dynamic_cast<DiskIICard*>(restoredCtrl->memory().slotBus().peripheral(6));
+            assert(other);
+            // The same accesses on both: the rest of the burst (then read
+            // mode), or the rest of the read — and what the guest sees.
+            auto proceed = [&](EmulationController& c, DiskIICard& card) {
+                Blob seen;
+                auto state = c.lockState();
+                if (writing) {
+                    for (int i = 40; i < 120; ++i) {
+                        card.deviceSelectWrite(0xD, uint8_t(0x96 + i)); card.advanceCycles(4);
+                        (void)card.deviceSelectRead(0xC); card.advanceCycles(28);
+                    }
+                    (void)card.deviceSelectRead(0xE);   // Q7L: read again
+                }
+                for (int i = 0; i < 700; ++i) { card.advanceCycles(7); seen.push_back(card.deviceSelectRead(0xC)); }
+                return seen;
+            };
+            assert(proceed(f.ctrl, *f.disk) == proceed(*restoredCtrl, *other));
+            SessionArchive a = f.capture(), b;
+            {
+                auto state = restoredCtrl->lockState();
+                assert(pom2::captureSession(b, state.cpu(), state.memory(), restoredCtrl->machineId(), f.error));
+            }
+            Blob ea, eb;
+            assert(pom2::encodeSessionArchive(a, ea, f.error) && pom2::encodeSessionArchive(b, eb, f.error) && ea == eb);
+            if (kind != 2)
+                for (int t = 0; t < DiskImage::kTracks; ++t)
+                    for (int i = 0; i < DiskImage::kNibblesPerTrack; ++i)
+                        assert(f.disk->driveImage(0).nibbleAt(t, i) == other->driveImage(0).nibbleAt(t, i));
+            // The released form still loads, to the same prepared state.
+            DiskIICard validator(6);
+            Blob identity; f.disk->appendSessionIdentity(identity);
+            assert(validator.installSessionIdentity(identity));
+            DiskIICard::SessionRestore fromCompact, fromFull;
+            {
+                auto state = f.ctrl.lockState();
+                Blob c2, f2;
+                assert(f.disk->appendSessionState(c2, f.error) && f.disk->appendSessionState(f2, f.error, false));
+                assert(validator.prepareSessionState(c2.data(), c2.size(), fromCompact, f.error, true, true));
+                assert(validator.prepareSessionState(f2.data(), f2.size(), fromFull, f.error, true, true));
+                assert(fromCompact.runtime == fromFull.runtime);
+                if (writableDrives) {
+                    // Copies that disagree, in the released form: the
+                    // runtime's copy is applied over the media record's, the
+                    // track it changes becomes owed, and the canonical
+                    // round trip then refuses the record — as it always did.
+                    Blob odd = f2;
+                    const size_t at = 4 + DiskIICard::kSnapFixedBytes + 1 + 8;   // drive 0, track 0, nibble 0
+                    assert(odd[4 + DiskIICard::kSnapFixedBytes] == 1);
+                    odd[at] = uint8_t(odd[at] ^ 0x40);
+                    DiskIICard::SessionRestore fromOdd;
+                    assert(!validator.prepareSessionState(odd.data(), odd.size(), fromOdd, f.error, true, true));
+                    // Flag 2 where the media record holds no writable surface.
+                    pom2::sessionio::Reader r(c2.data(), c2.size());
+                    Blob runtime, m0, m1;
+                    assert(r.blob(runtime, 1u << 20) && r.blob(m0, 32u << 20) && r.blob(m1, 32u << 20));
+                    Blob forged;
+                    pom2::sessionio::blob(forged, runtime);
+                    pom2::sessionio::blob(forged, Blob{'D','R','O','1',0});
+                    pom2::sessionio::blob(forged, m1);
+                    DiskIICard::SessionRestore refused;
+                    assert(!validator.prepareSessionState(forged.data(), forged.size(), refused, f.error, true, true));
+                    assert(f.error == "invalid session Disk II surface reference");
+                }
+            }
+            // This test's writes reach no host file: drop them unsaved.
+            {
+                auto state = f.ctrl.lockState();
+                f.disk->driveImage(0).eject(); f.disk->driveImage(1).eject();
+            }
+            std::error_code ec;
+            std::filesystem::remove(path, ec); std::filesystem::remove(second, ec);
+            std::printf("  ok: Disk II mid-%s on a %s: compact record %zu bytes (both copies: %zu)\n",
+                        writing ? "write" : "read", leaf + 17, compact.size(), full.size());
+        }
+    }
+}
+
 void diskFormats()
 {
     for (bool nib : {false, true}) {
@@ -605,8 +745,10 @@ void diskFormats()
     }
 }
 }
-// The Premium SoftCard sits on slot 0 (the //e auxiliary slot), which no
-// Slot Config row shows: the refusal names the card, not "slot 0".
+// Slot 0 is the //e auxiliary slot, which no Slot Config row shows. The
+// Premium SoftCard //e saves there since 2026-11-29 (kind 37,
+// session_cards_cpu); any other card there is refused, and the refusal
+// names the card, not "slot 0".
 void premiumSoftCardRefusal()
 {
     auto fixture = std::make_unique<Fixture>(MockingboardCard::Variant::AC, false);
@@ -618,15 +760,121 @@ void premiumSoftCardRefusal()
         state.memory().slotBus().plug(PremiumSoftCard::kAuxSlot, std::move(psc));
         SessionArchive out;
         std::string error;
+        assert(pom2::captureSession(out, state.cpu(), state.memory(), f.ctrl.machineId(), error));
+        assert(out.slots[0].kind == SessionArchive::Card::PremiumSoftCard);
+        state.memory().slotBus().plug(PremiumSoftCard::kAuxSlot, std::make_unique<Unsupported>());
+        error.clear();
         assert(!pom2::captureSession(out, state.cpu(), state.memory(), f.ctrl.machineId(), error));
-        assert(error.find("Premium SoftCard") != std::string::npos);
+        assert(error.find("unsupported session card") != std::string::npos);
         assert(error.find("slot 0") == std::string::npos);
         state.memory().slotBus().plug(PremiumSoftCard::kAuxSlot, nullptr);
     }
 }
 
+// The HOSTPATH record (SessionMedia.h): written by the saves a person makes
+// unless refused, absent from everything else, ignored by a reader that does
+// not know it, and refused — the whole session — when malformed, before any
+// byte of a path reaches a file call.
+Blob withRecord(const Blob& cleanCore, const Blob& payload)
+{
+    // Framed by SnapshotWriter itself, minus its 16-byte file header.
+    Blob header, framed, core = cleanCore;
+    { pom2::SnapshotWriter w(header, 0); (void)w.finish(); }
+    { pom2::SnapshotWriter w(framed, 0); w.writeSection("HOSTPATH", payload.data(), payload.size()); (void)w.finish(); }
+    core.insert(core.end(), framed.begin() + static_cast<std::ptrdiff_t>(header.size()), framed.end());
+    return core;
+}
+
+Blob entry(uint8_t slot, uint8_t drive, const std::string& path)
+{
+    Blob e{slot, drive, uint8_t(path.size()), uint8_t(path.size() >> 8)};
+    e.insert(e.end(), path.begin(), path.end());
+    return e;
+}
+
+void hostPathRecord()
+{
+    auto fixture = std::make_unique<Fixture>();
+    auto& f = *fixture;
+    // Saved with the record: the Disk II's source, as an absolute path.
+    assert(pom2::saveSessionFile(f.ctrl, f.bundle, f.error, /*recordPaths=*/true));
+    Blob bytes; SessionArchive saved;
+    assert(pom2::readSnapshotFileBytes(f.bundle, bytes, f.error) &&
+           pom2::decodeSessionArchive(bytes, saved, f.error));
+    std::vector<pom2::SessionHostPath> paths;
+    assert(pom2::readSessionHostPaths(saved.core, paths, f.error));
+    const auto expected = std::filesystem::absolute(std::filesystem::u8path(f.source)).lexically_normal();
+    assert(paths.size() == 1 && paths[0].slot == 6 && paths[0].drive == 0 &&
+           std::filesystem::u8path(paths[0].path) == expected);
+    // Loaded with it: the record comes back, the machine is the session's.
+    std::vector<pom2::SessionHostPath> back;
+    assert(pom2::loadSessionFile(f.ctrl, f.bundle, f.error, &back) && back.size() == 1);
+    // An older reader skips the section: the strict restore underneath every
+    // version takes the archive as it is.
+    {
+        auto state = f.ctrl.lockState();
+        assert(pom2::restoreSession(saved, state.cpu(), state.memory(), f.ctrl.machineId(), f.error));
+    }
+    // Refused at the save: no record at all, and it reads back empty.
+    assert(pom2::saveSessionFile(f.ctrl, f.bundle, f.error, /*recordPaths=*/false));
+    SessionArchive clean;
+    assert(pom2::readSnapshotFileBytes(f.bundle, bytes, f.error) &&
+           pom2::decodeSessionArchive(bytes, clean, f.error));
+    assert(pom2::readSessionHostPaths(clean.core, paths, f.error) && paths.empty());
+    assert(clean.core.size() < saved.core.size());
+    // And the default of saveSessionFile (checkpoints, recordings) records none.
+    assert(pom2::saveSessionFile(f.ctrl, f.bundle, f.error));
+    assert(pom2::readSnapshotFileBytes(f.bundle, bytes, f.error) &&
+           pom2::decodeSessionArchive(bytes, saved, f.error) && saved.core == clean.core);
+
+    // Malformed records: each refuses the whole session, nothing replaced.
+    const std::string good = "/tmp/a.dsk";
+    std::string overlong(4097, 'a'); overlong[0] = '/';
+    const std::vector<std::pair<const char*, Blob>> bad = {
+        {"version", [&] { Blob b{2, 1}; auto e = entry(6, 0, good); b.insert(b.end(), e.begin(), e.end()); return b; }()},
+        {"count 0", Blob{1, 0}},
+        {"NUL in the path", [&] { Blob b{1, 1}; auto e = entry(6, 0, std::string("/tmp/a\0b.dsk", 12)); b.insert(b.end(), e.begin(), e.end()); return b; }()},
+        {"not UTF-8", [&] { Blob b{1, 1}; auto e = entry(6, 0, "/tmp/\xC3\x28.dsk"); b.insert(b.end(), e.begin(), e.end()); return b; }()},
+        {"overlong", [&] { Blob b{1, 1}; auto e = entry(6, 0, overlong); b.insert(b.end(), e.begin(), e.end()); return b; }()},
+        {"empty path", [&] { Blob b{1, 1}; auto e = entry(6, 0, ""); b.insert(b.end(), e.begin(), e.end()); return b; }()},
+        {"slot 8", [&] { Blob b{1, 1}; auto e = entry(8, 0, good); b.insert(b.end(), e.begin(), e.end()); return b; }()},
+        {"Sony 3", [&] { Blob b{1, 1}; auto e = entry(0, 3, good); b.insert(b.end(), e.begin(), e.end()); return b; }()},
+        {"duplicate drive", [&] { Blob b{1, 2}; for (int i = 0; i < 2; ++i) { auto e = entry(6, 0, good); b.insert(b.end(), e.begin(), e.end()); } return b; }()},
+        {"length past the end", [&] { Blob b{1, 1}; auto e = entry(6, 0, good); e[2] = 200; b.insert(b.end(), e.begin(), e.end()); return b; }()},
+        {"trailing byte", [&] { Blob b{1, 1}; auto e = entry(6, 0, good); b.insert(b.end(), e.begin(), e.end()); b.push_back(0); return b; }()},
+    };
+    const uint16_t pc = [&] { auto st = f.ctrl.lockState(); return st.cpu().getProgramCounter(); }();
+    for (const auto& [what, payload] : bad) {
+        SessionArchive forged = clean;
+        forged.core = withRecord(clean.core, payload);
+        Blob encoded;
+        assert(pom2::encodeSessionArchive(forged, encoded, f.error));
+        { std::ofstream o(f.bundle, std::ios::binary | std::ios::trunc);
+          o.write(reinterpret_cast<const char*>(encoded.data()), static_cast<std::streamsize>(encoded.size())); }
+        { auto st = f.ctrl.lockState(); st.cpu().setProgramCounter(0x4321); }
+        f.error.clear();
+        if (pom2::loadSessionFile(f.ctrl, f.bundle, f.error)) {
+            std::fprintf(stderr, "malformed host-path record accepted: %s\n", what);
+            assert(false);
+        }
+        assert(f.error.find("host-path") != std::string::npos);
+        auto st = f.ctrl.lockState();
+        assert(st.cpu().getProgramCounter() == 0x4321 && "nothing was replaced");
+    }
+    { auto st = f.ctrl.lockState(); st.cpu().setProgramCounter(pc); }
+    // Two records in one core: refused too.
+    {
+        SessionArchive forged = clean;
+        Blob one{1, 1}; auto e = entry(6, 0, good); one.insert(one.end(), e.begin(), e.end());
+        forged.core = withRecord(withRecord(clean.core, one), one);
+        assert(!pom2::readSessionHostPaths(forged.core, paths, f.error));
+    }
+    std::puts("session host-path record: saved, omitted, ignored when absent, refused when malformed");
+}
+
 int main()
 {
+    hostPathRecord();
     for (bool bitLss : {false, true}) {
         roundtrip(MockingboardCard::Variant::AC, bitLss);
         roundtrip(MockingboardCard::Variant::SoundII, bitLss);
@@ -639,5 +887,6 @@ int main()
     wozSessions();
     writableWozSessions();
     premiumSoftCardRefusal();
+    diskIIMidTransfer();
     std::puts("session_snapshot: all ok");
 }

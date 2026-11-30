@@ -22,6 +22,7 @@
 #include "IWMDevice.h"
 #include "Logger.h"
 #include "M6502.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -67,8 +68,8 @@ const bool g_debugDisk = []{
     return v && *v && *v != '0';
 }();
 FILE* const g_lssTraceFile = [] {
-    const char* p = std::getenv("POM2_TRACE_LSS");
-    return p ? std::fopen(p, "w") : static_cast<FILE*>(nullptr);
+    const std::string p = pom2::envUtf8("POM2_TRACE_LSS");
+    return !p.empty() ? pom2::fopenUtf8(p, "w") : static_cast<FILE*>(nullptr);
 }();
 long g_lssTraceCalls = 0, g_lssTraceKept = 0;
 
@@ -107,7 +108,7 @@ bool DiskIICard::usingPom2BootRom() const
 
 bool DiskIICard::loadBootRom(const std::string& path)
 {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) {
         pom2::log().warn("Disk II", "Cannot open boot PROM: " + path);
         return false;
@@ -132,7 +133,7 @@ bool DiskIICard::loadBootRom(const std::string& path)
 
 bool DiskIICard::loadLssRom(const std::string& path, bool selectBitLss)
 {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) {
         pom2::log().info("Disk II",
             "P6 LSS PROM not found at " + path +
@@ -162,7 +163,7 @@ bool DiskIICard::loadLssRom(const std::string& path, bool selectBitLss)
 
 bool DiskIICard::loadBootRom13(const std::string& path)
 {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) return false;                      // optional — silent when absent
     f.seekg(0, std::ios::end);
     const auto size = static_cast<size_t>(f.tellg());
@@ -181,7 +182,7 @@ bool DiskIICard::loadBootRom13(const std::string& path)
 
 bool DiskIICard::loadLssRom13(const std::string& path)
 {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) return false;                      // optional — silent when absent
     f.seekg(0, std::ios::end);
     const auto size = static_cast<size_t>(f.tellg());
@@ -1967,9 +1968,9 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
             // CPU. Lifetime tied to process exit (FILE leaked
             // intentionally — flush-on-exit via stdio shutdown handler).
             static FILE* g_streamLog = []() -> FILE* {
-                const char* path = std::getenv("POM2_DEBUG_DISK_STREAM");
-                if (!path) return nullptr;
-                FILE* f = std::fopen(path, "w");
+                const std::string path = pom2::envUtf8("POM2_DEBUG_DISK_STREAM");
+                if (path.empty()) return nullptr;
+                FILE* f = pom2::fopenUtf8(path, "w");
                 if (f) std::fprintf(f, "cycle,qt,data\n");
                 return f;
             }();

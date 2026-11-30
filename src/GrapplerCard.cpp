@@ -22,6 +22,7 @@
 #include "SlotRomAsm.h"
 
 #include "Logger.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <fstream>
@@ -35,7 +36,7 @@ GrapplerCard::GrapplerCard(int slot) : slot_(slot)
 
 bool GrapplerCard::loadRom(const std::string& path)
 {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) {
         pom2::log().warn("Grappler", "Cannot open Grappler+ ROM: " + path);
         return false;
@@ -51,10 +52,17 @@ bool GrapplerCard::loadRom(const std::string& path)
             " B (expected 4096) — using stub ROM");
         return false;
     }
-    std::copy(bytes.begin(), bytes.end(), rom_.begin());
-    romLoaded_ = true;
+    (void)installRom(bytes);
     romSource_ = path;
     pom2::log().debug("Grappler", "Loaded Grappler+ ROM: " + path);
+    return true;
+}
+
+bool GrapplerCard::installRom(const std::vector<uint8_t>& bytes)
+{
+    if (bytes.size() != kRomBytes) return false;
+    std::copy(bytes.begin(), bytes.end(), rom_.begin());
+    romLoaded_ = true;
     return true;
 }
 
@@ -291,10 +299,15 @@ void GrapplerCard::updateIrq()
     // A byte still sitting in a full printer buffer hasn't been acked, so
     // it can't raise the interrupt either (`ackEffective`).
     const bool want = ackEffective() && !irqDisable_;
-    if (want != irqAsserted_) {
-        irqAsserted_ = want;
-        assertIrq(want);
-    }
+    irqAsserted_ = want;
+    // Published against the LINE the bus holds for this card, not against
+    // `irqAsserted_`: unplugging releases the line (SlotPeripheral::
+    // detachFromBus) but cannot clear this flip-flop, so a card moved from
+    // one bus to another — a session reconstruct restores the card on a
+    // candidate machine, then moves it to the live one — kept `true` here,
+    // the re-derive saw no change, and the IRQ it owed was never raised
+    // (session_cards, 2026-11-29). assertIrq is idempotent.
+    if (want != slotIrqAsserted()) assertIrq(want);
 }
 
 std::vector<uint8_t> GrapplerCard::spoolBytes() const

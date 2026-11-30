@@ -96,8 +96,12 @@ public:
     /// in for it; POM2 does not model the decay.
     void onPowerCycle() override { ram_.fill(0); onReset(); }
     /// The 60 Hz deadline is an absolute cycle: after a jump to a LOWER
-    /// counter no tick came until it climbed back. clockTicks re-arms from 0.
-    void onTimeJump() override { nextTick_ = 0; }
+    /// counter no tick came until it climbed back. clockTicks re-arms from 0
+    /// — but only a deadline the counter can no longer be heading for (more
+    /// than one period ahead). A restore that brought its own deadline back
+    /// with the counter (a session, a rewind frame) keeps it: zeroing it
+    /// moved the next tick by up to a period on every session load.
+    void onTimeJump() override;
 
     bool dmaActive() const override { return enabled_; }
     int  dmaRun(int cycles6502) override;
@@ -119,6 +123,13 @@ public:
     uint8_t cardRam(uint16_t a) const { return ram_[a]; }
     void pokeCardRam(uint16_t a, uint8_t v) { ram_[a] = v; }
 
+    /// Session (SessionCardsCpu.cpp): where in the Apple bus cycle the Z80
+    /// stands and the accelerated-cycle carry, both left out of the rewind
+    /// blob (its loader zeroes them). Set them AFTER loadSnapshotState.
+    double sessionBusPos() const { return busPos_; }
+    double sessionBusCarry() const { return busCarry_; }
+    void   setSessionBusPhase(double pos, double carry) { busPos_ = pos; busCarry_ = carry; }
+
 private:
     uint8_t z80MemRead(uint16_t addr) override;
     uint8_t z80Peek(uint16_t addr) override;
@@ -127,6 +138,7 @@ private:
 
     bool appleWindow(uint16_t addr) const { return bank_ == 0 && addr < 0xE000; }
     void clockTicks();
+    uint64_t tickPeriod() const;
     void setTickCpuClock(double hz);
 
     Memory* mem_ = nullptr;

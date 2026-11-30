@@ -221,6 +221,11 @@ public:
     /// Returns the bytes consumed, 0 when the blob is absent or malformed
     /// (state is left reset in that case).
     std::size_t loadSnapshotState(const uint8_t* data, std::size_t n);
+    /// The medium a pending WRITE was addressed to — the LAST eight bytes of
+    /// the blob above. A session rebases it onto its own copy of that disk
+    /// (LironCard::appendSessionRuntime), whose mount id is new.
+    uint64_t pendingMediaIdentity() const { return pendingMedia_; }
+    void     setPendingMediaIdentity(uint64_t id) { pendingMedia_ = id; }
 
     static bool trace();
 

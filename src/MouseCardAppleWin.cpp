@@ -23,6 +23,7 @@
 #include "MouseCardAppleWin.h"
 #include "ByteIO.h"
 #include "Logger.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cstring>
@@ -90,7 +91,7 @@ MouseCardAppleWin::MouseCardAppleWin(int slot)
 
 bool MouseCardAppleWin::loadRom(const std::string& slotRomPath)
 {
-    std::ifstream f(slotRomPath, std::ios::binary);
+    std::ifstream f(pom2::fsPath(slotRomPath), std::ios::binary);
     if (!f) {
         pom2::log().warn("MouseAW", "Cannot open slot ROM: " + slotRomPath);
         return false;
@@ -104,11 +105,22 @@ bool MouseCardAppleWin::loadRom(const std::string& slotRomPath)
             " bytes, expected 2048): " + slotRomPath);
         return false;
     }
-    f.read(reinterpret_cast<char*>(slotRom.data()), 0x800);
+    std::array<uint8_t, 0x800> bytes{};
+    f.read(reinterpret_cast<char*>(bytes.data()), 0x800);
     if (!f) {
         pom2::log().warn("MouseAW", "Short read on slot ROM: " + slotRomPath);
         return false;
     }
+    (void)installRom(bytes.data(), bytes.size());
+    pom2::log().debug("MouseAW",
+        "Loaded slot ROM " + slotRomPath + " (2048 bytes)");
+    return true;
+}
+
+bool MouseCardAppleWin::installRom(const uint8_t* data, std::size_t len)
+{
+    if (!data || len != slotRom.size()) return false;
+    std::memcpy(slotRom.data(), data, len);
     slotRomLoaded = true;
     // Identify the 341-0270-C calibration loop before adapting any bytes.
     constexpr uint8_t calibration[] = {
@@ -118,8 +130,6 @@ bool MouseCardAppleWin::loadRom(const std::string& slotRomPath)
     };
     hasVblCalibration_ = std::memcmp(slotRom.data() + 0x226, calibration,
                                      sizeof(calibration)) == 0;
-    pom2::log().debug("MouseAW",
-        "Loaded slot ROM " + slotRomPath + " (2048 bytes)");
     return true;
 }
 
@@ -674,11 +684,23 @@ void MouseCardAppleWin::pollHostInput()
     if (!hostPrimed) {
         lastHostX = hx;
         lastHostY = hy;
-        lastHostButton = hb;
         hostPrimed = true;
-        hostAccX_.store(0, std::memory_order_relaxed);   // priming: no motion
-        hostAccY_.store(0, std::memory_order_relaxed);
-        return;
+        if (!resyncButton_) {
+            // A restore or a reset: whatever was banked belongs to before it.
+            lastHostButton = hb;
+            hostAccX_.store(0, std::memory_order_relaxed);   // priming: no motion
+            hostAccY_.store(0, std::memory_order_relaxed);
+            return;
+        }
+        // Seeded (seedHostMouse: a session load, a recording's start or its
+        // playback). The baseline is exact, so motion banked since is real —
+        // a recording's first Mouse entry must move the guest here as it did
+        // when recorded. And the button the MCU reports is the one the host
+        // holds NOW (the LLE card and the //c IOU read it live anyway): a
+        // capture taken mid-drag would otherwise keep the guest dragging
+        // until the next click. Applied below as a change.
+        resyncButton_ = false;
+        lastHostButton = bButtons[0];
     }
 
     // The motion setHostMouse banked since the last poll — exact however
@@ -817,6 +839,56 @@ void MouseCardAppleWin::loadSnapshotState(const uint8_t* data, std::size_t len)
     // Re-publish the slot IRQ: the wire-OR bookkeeping lives in
     // SlotPeripheral, not in any serialized member.
     assertIrq(irq);
+}
+
+static_assert(MouseCardAppleWin::kSessionStateBytes ==
+              kMouseAwFixedBytes + MC6821::kSnapshotBytes + 8,
+              "session form = the MAW1 blob + an 8-byte VBL stamp");
+
+void MouseCardAppleWin::appendSessionState(std::vector<uint8_t>& out) const
+{
+    appendSnapshotState(out);
+    pom2::byteio::putU64(out, nextVblCycle_);
+}
+
+bool MouseCardAppleWin::loadSessionState(const uint8_t* data, std::size_t len)
+{
+    if (!data || len != kSessionStateBytes ||
+        std::memcmp(data, kMouseAwSnapMagic, 4) != 0)
+        return false;
+    auto i32 = [&](size_t p) {
+        uint32_t v = 0;
+        for (int i = 0; i < 4; ++i) v |= static_cast<uint32_t>(data[p + i]) << (8 * i);
+        return static_cast<int32_t>(v);
+    };
+    // iX, iY, nX, nY (offsets 24-39). A live card holds them in 0..$FFFF:
+    // POSMOUSE takes 16 bits, a relative move clamps into a 16-bit window.
+    // A wild value would overflow `iX += dx` on the next host motion.
+    for (size_t p = 24; p < 40; p += 4)
+        if (i32(p) < 0 || i32(p) > 0xFFFF) return false;
+    pom2::byteio::Reader r(data + len - 8, 8);
+    const uint64_t next = r.u64();
+    // The SDK input blob's bound: a stamp no session can reach is refused.
+    // A stamp behind the restored counter is caught up or re-phased by
+    // advanceCycles, as after any clock move.
+    if (next != kVblUnphased && next >= (uint64_t{1} << 61)) return false;
+    loadSnapshotState(data, len - 8);
+    nextVblCycle_ = next;
+    return true;
+}
+
+void MouseCardAppleWin::seedHostMouse(uint8_t x, uint8_t y, bool button)
+{
+    hostSetX_ = x; hostSetY_ = y;
+    hostX.store(x, std::memory_order_relaxed);
+    hostY.store(y, std::memory_order_relaxed);
+    hostButton.store(button, std::memory_order_relaxed);
+    hostAccX_.store(0, std::memory_order_relaxed);
+    hostAccY_.store(0, std::memory_order_relaxed);
+    hostPrimed = false;      // the next poll primes from these (nothing banked
+    resyncButton_ = true;    // before is motion; what comes after is), and
+                             // applies the button as the host holds it
+    hostGen.fetch_add(1, std::memory_order_relaxed);
 }
 
 void MouseCardAppleWin::appendSdkInput(std::vector<uint8_t>& out) const

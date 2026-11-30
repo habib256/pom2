@@ -143,6 +143,10 @@ public:
     {
         return (reg_ & kRunOutOfReset) && (reg_ & kRun) && !callPending_;
     }
+    /// Session (SessionCardsCpu.cpp): the Z80's T-state debt, which the
+    /// rewind blob leaves out. Set it AFTER loadSnapshotState.
+    double sessionTOwed() const { return tOwed_; }
+    void   setSessionTOwed(double v) { tOwed_ = v; }
 
 private:
     uint8_t z80MemRead(uint16_t addr) override { return mem_ ? mem_->auxPhysical(addr) : 0xFF; }

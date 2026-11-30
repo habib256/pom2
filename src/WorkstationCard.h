@@ -179,7 +179,9 @@ namespace pom2 {
 class WorkstationCard : public SlotPeripheral
 {
 public:
-    bool sessionReplacementReady() const override { return false; }
+    // No sessionReplacementReady() override (2026-11-29): the card holds no
+    // host worker and no host link (POM2 attaches no LocalTalk network), so
+    // a session load may replace it under the lock like any card.
     /// The card's crystal, derived rather than assumed: the firmware ends up
     /// with WR12/WR13 = 6 and WR4's x1 clock, and 3686400 / (6 + 2) / 2 is
     /// exactly 230400 — the LocalTalk bit rate.
@@ -215,7 +217,28 @@ public:
     /// Without it the card CPU has nothing to run, so `plug` sites should
     /// treat a false return as "do not plug".
     bool loadRom(const std::string& path);
+    /// The same from memory — what a session rebuilds the card from, with no
+    /// roms/ folder (SessionCardsCpu.cpp). False unless exactly 64 KiB.
+    bool installRom(std::vector<uint8_t> image);
     bool romLoaded() const { return romLoaded_; }
+    const std::vector<uint8_t>& rom() const { return rom_; }
+    uint64_t cpuClockHz() const { return cpuClockHz_; }
+    uint64_t standardClockHz() const { return standardClockHz_; }
+
+    /// What the rewind blob leaves out and a session's exact resume needs:
+    /// the card CPU's debt against the next slice (`cpuDebt_`), the host →
+    /// card clock remainder (`cardAcc_`) and the card bus's own cycle
+    /// counter. SessionCardsCpu.cpp; apply AFTER loadSnapshotState.
+    struct SessionPacing { int cpuDebt = 0; uint64_t cardAcc = 0; uint64_t cardCycles = 0; };
+    SessionPacing sessionPacing() const
+    {
+        return { cpuDebt_, cardAcc_, cardMem_ ? cardMem_->getCycleCounter() : 0 };
+    }
+    void setSessionPacing(const SessionPacing& p)
+    {
+        cpuDebt_ = p.cpuDebt; cardAcc_ = p.cardAcc;
+        if (cardMem_) cardMem_->setCycleCounter(p.cardCycles);
+    }
 
     // ─── SlotPeripheral ──────────────────────────────────────────────────
     std::string_view name() const override { return "Apple II Workstation Card"; }

@@ -65,6 +65,7 @@
 // on every build, so it cannot go stale the way a configure-time value does.
 #if __has_include("Pom2CoreBuildId.h")
 #include "Pom2CoreBuildId.h"
+#include "Utf8Path.h"
 #else
 #define POM2_CORE_COMMIT "unknown"
 #endif
@@ -679,7 +680,7 @@ pom2::MountableMediaCard* hardDiskBay(pom2::MountableMediaCard* card, int unit,
 // header reads there as a raw file, and the block count goes unread.
 bool hardDiskHeaderAcceptable(const std::string& path, std::string& error)
 {
-    std::ifstream file(path, std::ios::binary);
+    std::ifstream file(pom2::fsPath(path), std::ios::binary);
     if (!file) return true;                  // the mount names this failure
     std::uint8_t header[64] = {};
     file.read(reinterpret_cast<char*>(header), sizeof(header));
@@ -744,7 +745,7 @@ bool Core::setHardDiskStateBase(std::string_view basePath)
         return false;
     }
     auto& backing = card->backing(0);
-    std::ifstream base{std::string(basePath), std::ios::binary};
+    std::ifstream base{pom2::fsPath(std::string(basePath)), std::ios::binary};
     std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(base)), {});
     const std::size_t offset = backing.imageDataOffset();
     const std::size_t blocks = backing.blockCount();
@@ -1201,10 +1202,15 @@ void Core::setCassetteVolume(float volume)
 
 bool Core::attachMockingboard(int slot, MockingboardModel model)
 {
-    // The //c has no slots: its Mockingboard is the 4c on the internal
-    // expansion connector, which POM2 hosts on virtual slot 3 and Memory
-    // maps at $C400-$C4FF once a write there wakes it (iicExpansionAwake).
-    if (impl_->iicClass()) slot = 3;
+    // The //c has no slots: its Mockingboard is the 4c (the 4c+ on a //c
+    // Plus) on the internal expansion connector, which POM2 hosts on virtual
+    // slot 3 and Memory maps at $C400-$C4FF once a write there wakes it
+    // (iicExpansionAwake). That connector takes that board and nothing else
+    // — no speech chip, no MEGA Audio (a slot card) — so the model is
+    // ignored there as the slot is: Slot Config offers the //c header only
+    // "mockingboard" (SlotConnectors.h), and a session restore seats the 4c
+    // by the same rule (pom2::isIicExpansionConnector).
+    if (impl_->iicClass()) { slot = 3; model = MockingboardModel::AC; }
     if (slot < 1 || slot > 7) {
         impl_->error = "Mockingboard slot must be between 1 and 7";
         return false;
@@ -1214,9 +1220,11 @@ bool Core::attachMockingboard(int slot, MockingboardModel model)
         return false;
     }
     auto card = std::make_unique<MockingboardCard>(
-        slot, model == MockingboardModel::SoundII
-            ? MockingboardCard::Variant::SoundII
-            : MockingboardCard::Variant::AC);
+        slot, model == MockingboardModel::SoundII   ? MockingboardCard::Variant::SoundII
+            : model == MockingboardModel::MegaAudio ? MockingboardCard::Variant::MegaAudio
+                                                    : MockingboardCard::Variant::AC);
+    // On the //c it is the 4c: one 6522 for both AYs (setMockingboard4c).
+    if (impl_->iicClass()) card->setMockingboard4c(true);
     card->setCpu(&impl_->cpu);
     card->setCpuClock(impl_->cpuClockHz);
     card->setStandardClock(impl_->cpuClockHz);   // no accelerator here
@@ -1736,7 +1744,7 @@ std::string Core::sha256(const std::uint8_t* data, std::size_t length)
 
 std::string Core::sha256File(std::string_view path)
 {
-    std::ifstream file(std::string(path), std::ios::binary);
+    std::ifstream file(pom2::fsPath(std::string(path)), std::ios::binary);
     if (!file) return {};
     const std::vector<char> bytes((std::istreambuf_iterator<char>(file)), {});
     if (file.bad()) return {};

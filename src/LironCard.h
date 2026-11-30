@@ -276,6 +276,29 @@ public:
     const IWMDevice&   iwm()      const { return iwm_; }
     const Sony35Drive& drive(int i) const { return drives_[i]; }
 
+    // ── Session (defined in SessionCardsCpu.cpp) ─────────────────────────
+    /// The 4 KB dump from memory, for a card a session rebuilds with no
+    /// roms/ folder. False (card unchanged) unless exactly 4096 bytes.
+    bool installRom(const std::vector<uint8_t>& bytes);
+    const std::vector<uint8_t>& rom() const { return rom_; }
+    Disk35Image&           sessionImage(int bay)        { return images_[static_cast<std::size_t>(bay)]; }
+    const Disk35Image&     sessionImage(int bay) const  { return images_[static_cast<std::size_t>(bay)]; }
+    Block512Backing&       sessionBlocks(int bay)       { return blocks_[static_cast<std::size_t>(bay)]; }
+    const Block512Backing& sessionBlocks(int bay) const { return blocks_[static_cast<std::size_t>(bay)]; }
+    Sony35Drive&           sessionDrive(int i)          { return drives_[static_cast<std::size_t>(i)]; }
+    const Sony35Drive&     sessionDrive(int i) const    { return drives_[static_cast<std::size_t>(i)]; }
+    /// The LIR2 rewind blob with the pending WRITE's medium written as the
+    /// bay that holds it (1-14; 0 none; all ones = a medium that has left),
+    /// not as its process-local mount id — a session's media get new ids.
+    void appendSessionRuntime(std::vector<uint8_t>& out) const;
+    /// The reverse, once the bays hold the session's media: false when the
+    /// marker names an empty bay or is no marker at all.
+    bool loadSessionRuntime(const std::vector<uint8_t>& runtime);
+    /// Which empty bays still answer as a UniDisk 3.5 (bit = bay), the type
+    /// a STATUS on an empty bay reports from its last medium.
+    uint16_t sessionUnidiskMask() const;
+    void     setSessionUnidiskMask(uint16_t mask);
+
 private:
     int  slot_       = kDefaultSlot;
     bool romLoaded_  = false;
@@ -375,6 +398,9 @@ private:
             if (hard()) { lastUnidisk_ = false; return false; }
             return lastUnidisk_;
         }
+        /// The remembered type alone, for a session (no medium consulted).
+        bool lastWasUnidisk() const { return lastUnidisk_; }
+        void setLastWasUnidisk(bool v) { lastUnidisk_ = v; }
     private:
         // A disk the guest ejected is out of the drive from its side until
         // the UI thread takes it out (MountableMediaCard::requestGuestEject).

@@ -186,7 +186,15 @@ public:
     }
     bool installSessionIdentity(const std::vector<uint8_t>& bytes);
     void appendSessionIdentity(std::vector<uint8_t>& out) const;
-    bool appendSessionState(std::vector<uint8_t>& out, std::string& error) const;
+    /// The session form: the runtime blob, then each drive's media record.
+    /// `compactSurfaces` (every session since 2026-11-30): a drive whose
+    /// runtime blob carries its writable nibble surface — the rewind's copy —
+    /// marks it 2 and leaves the surface out, because the media record right
+    /// after holds the same tracks; `prepareSessionState` puts it back from
+    /// there. False writes both copies, the form released POM2s wrote and
+    /// the SDK state keeps (Pom2Core_Snapshot.cpp).
+    bool appendSessionState(std::vector<uint8_t>& out, std::string& error,
+                            bool compactSurfaces = true) const;
     void appendSdkTiming(std::vector<uint8_t>& out) const;
     bool loadSdkTiming(const uint8_t* data, size_t size, bool apply);
     bool prepareSessionState(const uint8_t* data, size_t len,

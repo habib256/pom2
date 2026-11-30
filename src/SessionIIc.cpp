@@ -2,7 +2,9 @@
 #include "SessionIIc.h"
 #include "IIcMouse.h"
 #include "CffaCard.h"
+#include "Cffa3000Card.h"
 #include "SessionCards.h"
+#include "SessionCardsCpu.h"
 #include "LeChatMauveCard.h"
 #include "Memory.h"
 #include "SessionIO.h"
@@ -65,23 +67,51 @@ bool describeIIcSessionDevice(SlotPeripheral* card, SessionArchive::Slot& out, s
     if (auto* cffa = dynamic_cast<CffaCard*>(card)) {
         out.kind = Card::Cffa; cffa->appendSessionIdentity(out.identity);
     } else if (auto* serial = dynamic_cast<SuperSerialCard*>(card)) {
-        if (!serial->builtInPort() || !serial->sessionIdle()) {
-            error = "sessions require idle built-in serial ports"; return false;
-        }
+        // A live listener, connection or VSDrive host no longer refuses the
+        // save (2026-11-29): the runtime record is the card as the guest
+        // finds it with the cable pulled (SuperSerialCard::appendSessionState).
+        // Identity 1: a //c built-in port. Identity 2 (2026-11-29): the
+        // expansion card, followed by its firmware flag and Apple's EPROM
+        // when it runs it (an older build refuses 2: "invalid session card
+        // identity").
+        const bool builtIn = serial->builtInPort();
         out.kind = Card::Serial;
-        out.identity = {1, uint8_t(serial->cable()), serial->dipSwitch1(), serial->dipSwitch2(),
+        out.identity = {uint8_t(builtIn ? 1 : 2), uint8_t(serial->cable()), serial->dipSwitch1(), serial->dipSwitch2(),
                         uint8_t(serial->printerTap()), uint8_t(serial->modemLinesTied()),
                         uint8_t(serial->irqDipEnabled()), uint8_t(serial->rawMode())};
+        if (!builtIn) {
+            out.identity.push_back(uint8_t(serial->firmwareLoaded()));
+            if (serial->firmwareLoaded())
+                out.identity.insert(out.identity.end(), serial->firmware().begin(), serial->firmware().end());
+        }
     } else if (auto* hdv = dynamic_cast<ProDOSHardDiskCard*>(card)) {
         out.kind = Card::HardDisk;
         for (int i = 0; i < 256; ++i) out.identity.push_back(hdv->slotRomRead(uint8_t(i)));
     } else if (dynamic_cast<IIcMouse*>(card)) out.kind = Card::IIcMouse;
     else if (auto* rgb = dynamic_cast<LeChatMauveCard*>(card)) {
         out.kind = Card::ChatMauve; out.identity = {uint8_t(rgb->variant())};
+        // The Video-7's DIP switches (its text colour, `chatmauve_video7_text`)
+        // are the board's configuration, like the Grappler's and the SSC's
+        // (2026-11-30, found by session_catalog). Written only when they are
+        // off white, the factory default, so every session saved before
+        // reads the same; a build older than it refuses the 2-byte identity
+        // ("invalid session card identity").
+        if (rgb->variant() == LeChatMauveCard::Variant::Video7 && rgb->video7TextColour() != 15)
+            out.identity.push_back(rgb->video7TextColour());
     } else if (auto* port = dynamic_cast<SmartPortCard*>(card)) {
-        if (port->isLironRomLoaded()) { error = "sessions require the built-in SmartPort firmware"; return false; }
+        // Identity 1: POM2's own firmware. Identity 2 (2026-11-29): the same
+        // HLE card on Apple's Liron dump, which only supplies the slot page's
+        // identity bytes and the $C800 bank under POM2's service overlays —
+        // its runtime state is the same record. The 4 KB dump rides in the
+        // identity, so a restore needs no roms/liron.rom; a build older than
+        // this refuses identity 2 ("invalid session card identity").
+        // Identity 3 (also 2026-11-29): the CFFA3000, POM2's firmware on
+        // fixed bays (no chain compaction) — rebuilt as itself, not as a
+        // SmartPort card that would renumber its devices.
+        const bool liron = port->isLironRomLoaded();
+        const bool cffa3 = dynamic_cast<Cffa3000Card*>(card) != nullptr;
         out.kind = Card::SmartPort;
-        out.identity = {1, uint8_t(port->unitCount()), uint8_t(port->isSuperDriveMode())};
+        out.identity = {uint8_t(liron ? 2 : cffa3 ? 3 : 1), uint8_t(port->unitCount()), uint8_t(port->isSuperDriveMode())};
         for (size_t i = 0; i < SmartPortCard::kMaxUnits; ++i) {
             auto* unit = port->unit(i);
             const bool isHdv = dynamic_cast<SmartPortHdvUnit*>(unit) != nullptr;
@@ -90,11 +120,16 @@ bool describeIIcSessionDevice(SlotPeripheral* card, SessionArchive::Slot& out, s
             }
             out.identity.push_back(isHdv ? 2 : unit ? 1 : 0);
         }
+        if (liron) out.identity.insert(out.identity.end(), port->lironRom().begin(), port->lironRom().end());
+    } else if (isCpuSessionCard(card)) {
+        // Kinds 33-41: the cards with their own processor (SessionCardsCpu.cpp).
+        if (!describeCpuSessionCard(card, out, error)) return false;
     } else if (describeAdditionalSessionCard(card, out)) {
     } else { error = "sessions do not support card: " + std::string(card->name()); return false; }
     return true;
 }
 bool captureIIcSessionDevice(SlotPeripheral* card, Blob& out, size_t& mediaBytes, std::string& error) {
+    if (isCpuSessionCard(card)) return captureCpuSessionCard(card, out, mediaBytes, error);
     if (auto* cffa = dynamic_cast<CffaCard*>(card)) {
         return budget(mediaBytes, *cffa->blockBacking(), error) && cffa->appendSessionState(out, error);
     }
@@ -108,7 +143,7 @@ bool captureIIcSessionDevice(SlotPeripheral* card, Blob& out, size_t& mediaBytes
         return true;
     }
     auto* port = dynamic_cast<SmartPortCard*>(card);
-    if (!port) { card->appendSnapshotState(out); return true; }
+    if (!port) return captureAdditionalSessionCard(card, out, error);
     Blob runtime;
     port->appendSnapshotState(runtime);
     sessionIdentities(*port, runtime);
@@ -126,8 +161,13 @@ bool captureIIcSessionDevice(SlotPeripheral* card, Blob& out, size_t& mediaBytes
     return true;
 }
 bool prepareIIcSessionDevice(SlotPeripheral* card, const SessionArchive::Slot& record, int slot,
-                             std::unique_ptr<SlotPeripheral>& out, size_t& mediaBytes, std::string& error, bool allowWritable, bool allowBlocks) {
+                             std::unique_ptr<SlotPeripheral>& out, size_t& mediaBytes, std::string& error, bool allowWritable, bool allowBlocks,
+                             double machineHz) {
     Blob runtime = record.state;
+    if (isCpuSessionKind(record.kind)) {
+        out = prepareCpuSessionCard(record, slot, card, mediaBytes, error, machineHz);
+        return bool(out);
+    }
     if (uint8_t(record.kind) >= uint8_t(Card::Transwarp)) {
         out = prepareAdditionalSessionCard(record, slot, card, error);
         return bool(out);
@@ -140,12 +180,13 @@ bool prepareIIcSessionDevice(SlotPeripheral* card, const SessionArchive::Slot& r
         out = std::move(prepared); return true;
     } else if (record.kind == Card::Serial) {
         auto serial = std::make_unique<SuperSerialCard>(slot);
-        serial->setBuiltInPort(true);
-        // The SSC loader clamps masks but trusts this derived word width.
-        if (runtime.size() != 17 || runtime[10] < 5 || runtime[10] > 8) {
-            error = "invalid session serial register state"; return false;
-        }
+        serial->setBuiltInPort(static_cast<SuperSerialCard*>(card)->builtInPort());
+        // Its session form (the rewind blob, then the RDR's waiting byte):
+        // checked and round-tripped in SessionCardsNet.cpp, applied by
+        // applyAdditionalSessionCard.
+        if (!prepareSerialSessionState(*serial, runtime, error)) return false;
         out = std::move(serial);
+        return true;
     } else if (record.kind == Card::HardDisk) {
         if (!allowBlocks) { error = "HDV sessions require format version 6"; return false; }
         auto* live = static_cast<ProDOSHardDiskCard*>(card);
@@ -212,9 +253,11 @@ bool prepareIIcSessionDevice(SlotPeripheral* card, const SessionArchive::Slot& r
     return true;
 }
 void applyIIcSessionDevice(SlotPeripheral* card, SlotPeripheral* prepared) {
+    if (isCpuSessionCard(card)) { applyCpuSessionCard(card, prepared); return; }
     if (auto* cffa = dynamic_cast<CffaCard*>(card)) {
         cffa->applySessionState(*static_cast<CffaCard*>(prepared)); return;
     }
+    if (applyAdditionalSessionCard(card, prepared)) return;
     Blob runtime;
     prepared->appendSnapshotState(runtime);
     if (auto* hdv = dynamic_cast<ProDOSHardDiskCard*>(card)) {

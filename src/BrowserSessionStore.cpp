@@ -4,6 +4,7 @@
 #include "EmulationController.h"
 #include "PersistentFs.h"
 #include "SessionFiles.h"
+#include "Utf8Path.h"
 #include <filesystem>
 #include <fstream>
 #include <utility>
@@ -11,16 +12,16 @@
 namespace pom2 {
 BrowserSessionStore::BrowserSessionStore(std::string directory)
 {
-    sessionPaths_[0] = (std::filesystem::path(directory) / "browser-resume.pom2session").string();
-    sessionPaths_[1] = (std::filesystem::path(directory) / "browser-resume-next.pom2session").string();
-    markerPath_ = (std::filesystem::path(directory) / "browser-resume.enabled").string();
+    sessionPaths_[0] = pom2::utf8(pom2::fsPath(directory) / "browser-resume.pom2session");
+    sessionPaths_[1] = pom2::utf8(pom2::fsPath(directory) / "browser-resume-next.pom2session");
+    markerPath_ = pom2::utf8(pom2::fsPath(directory) / "browser-resume.enabled");
 }
 void BrowserSessionStore::initializeWithoutRestore()
 {
     if (initialized_) return;
     initialized_ = true;
     std::error_code ec;
-    if (!std::filesystem::exists(markerPath_, ec) || ec) return;
+    if (!std::filesystem::exists(pom2::fsPath(markerPath_), ec) || ec) return;
     enabled_ = true;
     suspended_ = true;
     error_ = "this visit was opened from a link or embedded, so it is not saved; "
@@ -32,9 +33,9 @@ void BrowserSessionStore::initialize(EmulationController& ctrl)
     if (initialized_) return;
     initialized_ = true;
     std::error_code ec;
-    if (!std::filesystem::exists(markerPath_, ec) && !ec) return;
+    if (!std::filesystem::exists(pom2::fsPath(markerPath_), ec) && !ec) return;
     enabled_ = true;
-    std::ifstream marker(markerPath_, std::ios::binary);
+    std::ifstream marker(pom2::fsPath(markerPath_), std::ios::binary);
     std::array<char, 16> data{};
     marker.read(data.data(), data.size());
     const std::string text(data.data(), size_t(marker.gcount()));
@@ -54,7 +55,7 @@ void BrowserSessionStore::initialize(EmulationController& ctrl)
         const int other = active_ == 0 ? 1 : 0;
         std::string olderError;
         std::error_code oec;
-        if (std::filesystem::exists(sessionPaths_[other], oec) &&
+        if (std::filesystem::exists(pom2::fsPath(sessionPaths_[other]), oec) &&
             loadSessionFile(ctrl, sessionPaths_[other], olderError)) {
             active_ = other;
             error_.clear();
@@ -77,12 +78,12 @@ bool BrowserSessionStore::setEnabled(EmulationController& ctrl, bool enabled)
     initialized_ = true;
     if (!enabled) {
         std::error_code ec;
-        std::filesystem::remove(markerPath_, ec);
+        std::filesystem::remove(pom2::fsPath(markerPath_), ec);
         if (ec) { error_ = "Cannot disable browser resume: " + ec.message(); return false; }
         // Both generations go too: without the marker nothing reads them
         // again, and each is up to 32 MiB of IndexedDB quota holding the
         // user's disk images. Best effort — the marker is what disables.
-        for (const auto& path : sessionPaths_) std::filesystem::remove(path, ec);
+        for (const auto& path : sessionPaths_) std::filesystem::remove(pom2::fsPath(path), ec);
         enabled_ = false; suspended_ = false; error_.clear(); active_ = -1;
         markPersistentStateDirty();
         return true;
@@ -104,10 +105,14 @@ void BrowserSessionStore::checkpoint(EmulationController& ctrl, bool running)
     // automatic resume for good. Twice: a poll may start a capture as well.
     ctrl.pollMediaWriteBacks();
     ctrl.pollMediaWriteBacks();
-    if (!saveSessionFile(ctrl, sessionPaths_[next], error_)) { suspended_ = true; return; }
+    // The debugger's breakpoints and watches ride along (SessionDebugger.h);
+    // no host path — this machine's MEMFS paths name nothing worth reopening.
+    SessionSaveOptions save;
+    save.debugger = true;
+    if (!saveSessionFile(ctrl, sessionPaths_[next], error_, save)) { suspended_ = true; return; }
     const std::string mode = std::string(running ? "running\n" : "stopped\n") + char('0' + next) + '\n';
     std::error_code ec;
-    if (!writeFileAtomic(markerPath_, reinterpret_cast<const uint8_t*>(mode.data()), mode.size(), ec)) {
+    if (!writeFileAtomic(pom2::fsPath(markerPath_), reinterpret_cast<const uint8_t*>(mode.data()), mode.size(), ec)) {
         error_ = "Cannot store browser resume marker: " + ec.message();
         suspended_ = true;
     } else active_ = next;

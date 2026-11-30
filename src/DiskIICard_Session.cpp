@@ -94,7 +94,8 @@ bool DiskIICard::installSessionIdentity(const std::vector<uint8_t>& bytes)
     return ok;
 }
 
-bool DiskIICard::appendSessionState(std::vector<uint8_t>& out, std::string& error) const
+bool DiskIICard::appendSessionState(std::vector<uint8_t>& out, std::string& error,
+                                    bool compactSurfaces) const
 {
     if (!sessionWriteSpanSafe(writePosition, writeStartTime, lssCycle)) {
         error = "Disk II pending write burst exceeds session budget"; return false;
@@ -103,23 +104,32 @@ bool DiskIICard::appendSessionState(std::vector<uint8_t>& out, std::string& erro
     appendSnapshotState(runtime);
     // D2S1 v4's fixed controller header is followed by two optional nibble
     // captures. Bind their path hashes to the private session medium name.
+    std::vector<uint8_t> session(runtime.begin(), runtime.begin() + std::ptrdiff_t(kSnapFixedBytes));
     size_t pos = kSnapFixedBytes;   // never a literal: see the header
     for (int d = 0; d < kDriveCount; ++d) {
-        if (runtime[pos++]) {
-            setSnapshotPath(runtime, pos, "(session disk)");
-            // The per-track "owed to the file" flags are this host's
-            // bookkeeping (when it last saved, whether it restored since):
-            // out of a state two machines compare. A restore works them out
-            // again against its own file (bindSnapshotBacking), and a
-            // session's media are detached (bug hunt 2026-11-25: a netplay
-            // mismatch once a game had written to its disk).
-            const std::size_t flags = pos + 8 + DiskImage::kMediaSnapshotBytes - DiskImage::kTracks;
-            std::fill(runtime.begin() + static_cast<std::ptrdiff_t>(flags),
-                      runtime.begin() + static_cast<std::ptrdiff_t>(flags + DiskImage::kTracks), std::uint8_t{0});
-            pos += 8 + DiskImage::kMediaSnapshotBytes;
-        }
+        if (!runtime[pos++]) { session.push_back(0); continue; }
+        setSnapshotPath(runtime, pos, "(session disk)");
+        // The per-track "owed to the file" flags are this host's
+        // bookkeeping (when it last saved, whether it restored since):
+        // out of a state two machines compare. A restore works them out
+        // again against its own file (bindSnapshotBacking), and a
+        // session's media are detached (bug hunt 2026-11-25: a netplay
+        // mismatch once a game had written to its disk).
+        const std::size_t flags = pos + 8 + DiskImage::kMediaSnapshotBytes - DiskImage::kTracks;
+        std::fill(runtime.begin() + static_cast<std::ptrdiff_t>(flags),
+                  runtime.begin() + static_cast<std::ptrdiff_t>(flags + DiskImage::kTracks), std::uint8_t{0});
+        // The surface is the rewind's copy of the tracks — what a rewind
+        // rolls a nibble write back with. A session's media record (below)
+        // carries the very same tracks, so the session keeps it once: flag
+        // 2 and the identity, no surface (2026-11-30: 234 KB a mounted
+        // writable floppy, beyond DEFLATE's window from its twin).
+        const std::size_t end = pos + 8 + (compactSurfaces ? 0 : DiskImage::kMediaSnapshotBytes);
+        session.push_back(compactSurfaces ? 2 : 1);
+        session.insert(session.end(), runtime.begin() + std::ptrdiff_t(pos), runtime.begin() + std::ptrdiff_t(end));
+        pos += 8 + DiskImage::kMediaSnapshotBytes;
     }
-    pom2::sessionio::blob(b, runtime);
+    session.insert(session.end(), runtime.begin() + std::ptrdiff_t(pos), runtime.end());
+    pom2::sessionio::blob(b, session);
     for (int d = 0; d < kDriveCount; ++d) {
         std::vector<uint8_t> media;
         if (!images[d].appendSessionMedia(media, error)) return false;
@@ -130,6 +140,48 @@ bool DiskIICard::appendSessionState(std::vector<uint8_t>& out, std::string& erro
     }
     out.insert(out.end(), b.begin(), b.end());
     return true;
+}
+
+namespace {
+// A compact runtime (flag 2: "the surface is the media record's") back to the
+// form the rewind loader and every check after it read: flag 1, the identity,
+// the drive's tracks as its media record restored them, owed flags clear.
+// Flags 0 and 1 pass through — files written before 2026-11-30 carry both
+// copies, and today's rule for them stands: the runtime's copy is applied
+// last and wins, a track it changes is owed to the file. False on a flag 2
+// whose drive holds no writable nibble surface (an empty drive, a WOZ, a
+// protected disk: capture never writes one there) or a malformed layout.
+bool expandSessionSurfaces(std::vector<uint8_t>& runtime, const DiskImage* const images[2],
+                           std::size_t fixedBytes, std::string& error)
+{
+    if (runtime.size() < fixedBytes || runtime[0] != 'D' || runtime[1] != '2' ||
+        runtime[2] != 'S' || runtime[3] != '1' || runtime[4] < 3) return true;   // the loader judges it
+    std::vector<uint8_t> full(runtime.begin(), runtime.begin() + std::ptrdiff_t(fixedBytes));
+    std::size_t q = fixedBytes;
+    bool compact = false;
+    for (int d = 0; d < 2; ++d) {
+        if (q >= runtime.size()) return true;
+        const uint8_t cap = runtime[q++];
+        full.push_back(cap == 2 ? 1 : cap);
+        if (cap == 0) continue;
+        const std::size_t body = cap == 1 ? 8 + DiskImage::kMediaSnapshotBytes : 8;
+        if (cap > 2 || runtime.size() - q < body) return true;
+        full.insert(full.end(), runtime.begin() + std::ptrdiff_t(q), runtime.begin() + std::ptrdiff_t(q + body));
+        q += body;
+        if (cap == 1) continue;
+        const DiskImage& image = *images[d];
+        if (!image.isLoaded() || image.isWoz() || image.isFileWriteProtected()) {
+            error = "invalid session Disk II surface reference"; return false;
+        }
+        image.appendMediaSnapshot(full);
+        std::fill(full.end() - DiskImage::kTracks, full.end(), std::uint8_t{0});
+        compact = true;
+    }
+    if (!compact) return true;
+    full.insert(full.end(), runtime.begin() + std::ptrdiff_t(q), runtime.end());
+    runtime = std::move(full);
+    return true;
+}
 }
 
 bool DiskIICard::prepareSessionState(const uint8_t* data, size_t len,
@@ -170,6 +222,8 @@ bool DiskIICard::prepareSessionState(const uint8_t* data, size_t len,
         }
     }
     if (!r.done()) { error = "trailing session Disk II data"; return false; }
+    const DiskImage* const restored[2] = { &validator->images[0], &validator->images[1] };
+    if (!expandSessionSurfaces(staged.runtime, restored, kSnapFixedBytes, error)) return false;
     validator->loadSnapshotState(staged.runtime.data(), staged.runtime.size());
     // Rewind blobs originate in-process; sessions are file input. A canonical
     // layout alone does not prove its clocks are safe: an active LSS with a

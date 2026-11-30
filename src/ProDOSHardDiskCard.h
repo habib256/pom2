@@ -178,6 +178,8 @@ public:
     // ── MountableMediaCard: two bays, one per drive ─────────────────────
     int          bayCount() const override { return kDrives; }
     pom2::MediaBayInfo bayInfo(int bay) const override;
+    int  transferInFlight(int bay) const override;
+    void failInterruptedTransfer(int bay, int offset) override;
     bool mountBay(int bay, const std::string& path, std::string& errOut) override;
     bool adoptBay(int bay, pom2::Block512Backing::PreparedImage&& prepared,
                   std::string& errOut) override;
@@ -228,6 +230,12 @@ private:
     /// a notch flipped mid-loop protects the NEXT block and never tears this
     /// one. Cleared by any block/drive select, a media change and the wrap.
     bool     blockWriteLatched_ = false;
+    /// The block in flight was begun on a medium swapped out since
+    /// (failInterruptedTransfer): its remaining bytes read $FF and writes
+    /// are dropped until it wraps; the status keeps bit 5 ("this block is
+    /// not on the medium") until the next block or drive select.
+    bool     abortStream_   = false;
+    bool     abortFailed_   = false;
 
     static bool validDrive(int d) { return d >= 0 && d < kDrives; }
     /// The drive the firmware is talking to — every hardware path goes here.

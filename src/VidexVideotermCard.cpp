@@ -46,6 +46,29 @@ bool VidexVideotermCard::loadFirmware(const std::vector<uint8_t>& bytes)
     return true;
 }
 
+void VidexVideotermCard::appendSessionIdentity(std::vector<uint8_t>& out) const
+{
+    out.push_back(1);
+    out.push_back(altDerived_ ? 1 : 0);
+    out.insert(out.end(), rom_.begin(), rom_.end());
+    out.insert(out.end(), charNormal_.begin(), charNormal_.end());
+    if (!altDerived_) out.insert(out.end(), charAlt_.begin(), charAlt_.end());
+}
+
+bool VidexVideotermCard::installSessionIdentity(const std::vector<uint8_t>& id)
+{
+    if (id.size() < 2 || id[0] != 1 || id[1] > 1 ||
+        id.size() != 2 + kRomBytes + kCharSetBytes * (id[1] ? 1u : 2u)) return false;
+    auto part = [&](std::size_t off, std::size_t n) {
+        return std::vector<uint8_t>(id.begin() + static_cast<std::ptrdiff_t>(off),
+                                    id.begin() + static_cast<std::ptrdiff_t>(off + n));
+    };
+    const std::size_t charsAt = 2 + kRomBytes;
+    return loadFirmware(part(2, kRomBytes)) &&
+           loadCharRoms(part(charsAt, kCharSetBytes),
+                        id[1] ? std::vector<uint8_t>{} : part(charsAt + kCharSetBytes, kCharSetBytes));
+}
+
 bool VidexVideotermCard::loadCharRoms(const std::vector<uint8_t>& normal,
                                       const std::vector<uint8_t>& alternate)
 {

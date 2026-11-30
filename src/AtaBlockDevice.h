@@ -116,6 +116,22 @@ public:
     /// phase + sector word buffer + CHS geometry). Backing media is
     /// host-side and NOT serialized — same policy as every other card.
     /// Raw layout, no magic: the owning card wraps it.
+    /// A PIO READ or WRITE is in flight (DRQ phase).
+    bool transferInFlight() const { return phase_ != Phase::Idle; }
+    /// The medium under an in-flight command was swapped
+    /// (pom2::mountSessionDrive): the command ends ABORTED — ERR with ABRT,
+    /// no DRQ, the data port reading $FFFF, nothing more written. [F] What a
+    /// CompactFlash card pulled mid-command answers is not measured (it
+    /// loses power); ABRT is the error a driver already handles. Settled by:
+    /// a CFFA with a card pulled during a read loop.
+    void failForMediaChange()
+    {
+        phase_       = Phase::Idle;
+        sectorsLeft_ = 0;
+        wordIdx_     = 0;
+        error_       = kErrABRT;
+        status_      = kStDRDY | kStDSC | kStERR;
+    }
     bool sessionAdvancesTaskFile() const { return advanceRegs_; }
     void setSessionAdvancesTaskFile(bool advance) { advanceRegs_ = advance; }
     void appendSnapshotState(std::vector<uint8_t>& out) const;

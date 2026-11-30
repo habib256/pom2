@@ -106,6 +106,10 @@ public:
 
     /// Both 4 KB; false (and nothing loaded) otherwise.
     bool loadRoms(const std::vector<uint8_t>& firmware, const std::vector<uint8_t>& chars);
+    /// A session's identity (kind 31): 1, the 4 KB firmware, the 4 KB
+    /// character ROM; the install is loadRoms.
+    void appendSessionIdentity(std::vector<uint8_t>& out) const;
+    bool installSessionIdentity(const std::vector<uint8_t>& id);
 
     // ── Read-only views (display, tests) ────────────────────────────────
     const pom2::Hd6845Crtc& crtc() const { return crtc_; }

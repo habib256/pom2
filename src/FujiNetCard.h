@@ -105,7 +105,10 @@ namespace pom2 {
 class FujiNetCard : public SlotPeripheral
 {
 public:
-    bool sessionReplacementReady() const override { return false; }
+    /// Its link's worker is joined by `stop()`, never under the state lock:
+    /// a session load stops it first (SessionMachine.cpp), as Slot Config's
+    /// rebuild does. The helper process is stopped detached either way.
+    bool sessionReplacementReady() const override { return !transport_->isRunning(); }
     /// Slot 7 by default: the //e autostart scans it BEFORE the Disk II in
     /// slot 6, so a machine with a FujiNet attached boots straight into its
     /// CONFIG program — the arrangement fujinet-go-apple2-desktop ships.
@@ -172,6 +175,8 @@ public:
     // FujiNet board over USB has a working N:; leave this OFF for one.
     void setBuiltInNetwork(bool on) { builtInNetwork_ = on; }
     bool builtInNetwork() const     { return builtInNetwork_; }
+    /// The built-in N: itself, for the host's settings (its loopback fence).
+    FujiNetNetwork& network() { return *net_; }
 
     // ── Printer tap (phase 2) ─────────────────────────────────────────────
     //
@@ -237,6 +242,16 @@ public:
 
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// Session form (kind 44, SessionCardsNet.cpp): `FNS` + version 1. The
+    /// card keeps nothing the guest can read between two calls — each call
+    /// is a whole round trip inside one bus write, on the CPU thread under
+    /// the state lock, so no SmartPort packet is ever in flight at a
+    /// capture. The relay, its device list and the built-in N:'s open
+    /// channel are host side: a load closes the channel and resynchronises
+    /// the link, and until a transport answers, every call gets the "no
+    /// device" a dropped link already gives.
+    void appendSessionState(std::vector<uint8_t>& out) const;
+    bool loadSessionState(const uint8_t* data, std::size_t len);
 
     // ── Exposed for the smoke test ────────────────────────────────────────
     /// Number of SmartPort calls the card has serviced, and how many were

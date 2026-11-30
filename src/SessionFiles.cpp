@@ -5,13 +5,46 @@
 #include "SessionSnapshot.h"
 #include "SessionMachine.h"
 #include "SessionLoadQueue.h"
+#include "QuickSlots.h"
+#include "RewindBuffer.h"
 #include "SnapshotIO.h"
+#include "Memory.h"
 
 #include <filesystem>
+#include <memory>
+#include <string>
 #include <system_error>
 
 namespace pom2 {
 namespace {
+// The rule (SessionDebugger.h): replace when asked, or when the running
+// debugger holds nothing — otherwise keep it, and say so.
+void restoreSessionDebugger(EmulationController& ctrl, const SessionDebuggerRecord& record,
+                            DebuggerRestore mode, std::vector<std::string>* notes)
+{
+    auto queue = ctrl.sessionLoadQueue();
+    bool engineHolds = false, windowHolds = false;
+    { auto state = ctrl.lockState(); (void)state; engineHolds = debuggerHoldsBreakpoints(ctrl.debugger()); }
+    std::string ignored;
+    if (queue) (void)queue->debuggerUiHoldsState(windowHolds, ignored);
+    const bool replace = mode == DebuggerRestore::Replace || (!engineHolds && !windowHolds);
+    if (replace) {
+        auto state = ctrl.lockState();
+        applySessionDebuggerBreakpoints(ctrl.debugger(), state.cpu(), record);
+        ctrl.syncDebugHook();
+    }
+    std::vector<std::string> windowNotes;
+    if (queue) (void)queue->applyDebuggerUi(record.ui, replace, windowNotes, ignored);
+    if (!notes) return;
+    const std::string counts = std::to_string(record.breakpoints.size()) + " breakpoint(s), " +
+                               std::to_string(record.watchpoints.size()) + " watchpoint(s)";
+    if (replace)
+        notes->push_back("debugger restored from the session: " + counts);
+    else
+        notes->push_back("the debugger kept its own breakpoints and watches; the session's " + counts +
+                         " were not applied (replace them with --session-replace-debugger)");
+    notes->insert(notes->end(), windowNotes.begin(), windowNotes.end());
+}
 bool controllerDevicesSupported(EmulationController& ctrl, bool iic, std::string& error)
 {
     if (!iic) for (int drive = 0; drive < 3; ++drive)
@@ -22,37 +55,84 @@ bool controllerDevicesSupported(EmulationController& ctrl, bool iic, std::string
     return true;
 }
 }
-bool saveSessionFile(EmulationController& ctrl, const std::string& path, std::string& error)
+bool saveSessionFile(EmulationController& ctrl, const std::string& path, std::string& error,
+                     bool recordPaths)
 {
+    SessionSaveOptions options;
+    options.recordPaths = recordPaths;
+    return saveSessionFile(ctrl, path, error, options);
+}
+bool saveSessionFile(EmulationController& ctrl, const std::string& path, std::string& error,
+                     const SessionSaveOptions& options)
+{
+    const bool recordPaths = options.recordPaths;
     for (unsigned char c : path)
         if (c < 32 || c == 127) { error = "session path contains a control byte"; return false; }
     // Check the canonical destination, not a symlink's reassuring suffix.
     std::error_code ec;
-    const auto target = std::filesystem::weakly_canonical(path, ec);
+    // u8path: the path is UTF-8 everywhere POM2 makes one (a picker, the
+    // command line through the UTF-8 code page, JSON), Windows included.
+    const auto target = std::filesystem::weakly_canonical(std::filesystem::u8path(path), ec);
     if (ec || target.extension() != ".pom2session") {
         error = "session path must resolve to a .pom2session file"; return false;
     }
     SessionArchive captured;
+    std::vector<SessionHostPath> hostPaths;
+    SessionDebuggerRecord debugger;
     {
         auto state = ctrl.lockState();
         if (!controllerDevicesSupported(ctrl, state.memory().isIIcClass(), error) ||
             !captureSession(captured, state.cpu(), state.memory(), ctrl.machineId(), error) ||
             !ctrl.cassette().appendSessionState(captured.cassette, error)) return false;
+        if (recordPaths) collectSessionHostPaths(ctrl, state.memory(), hostPaths);
+        if (options.debugger) captureSessionDebugger(ctrl.debugger(), debugger);
+    }
+    // Unlocked: the paths are made absolute and checked against the disk.
+    if (recordPaths) appendSessionHostPaths(captured.core, std::move(hostPaths));
+    if (options.debugger) {
+        // The Debugger window's half, on its own thread; none without a window.
+        if (auto queue = ctrl.sessionLoadQueue()) {
+            std::string ignored;
+            (void)queue->captureDebuggerUi(recordPaths, debugger.ui, ignored);
+        }
+        appendSessionDebugger(captured.core, debugger);
     }
     std::vector<uint8_t> bytes;
     if (!encodeSessionArchive(captured, bytes, error)) return false;
-    if (!writeFileAtomic(target.string(), bytes.data(), bytes.size(), ec)) {
+    if (!writeFileAtomic(target, bytes.data(), bytes.size(), ec)) {
         error = "session write failed: " + ec.message(); return false;
     }
     return true;
 }
-bool loadSessionFile(EmulationController& ctrl, const std::string& path, std::string& error)
+bool loadSessionFile(EmulationController& ctrl, const std::string& path, std::string& error,
+                     std::vector<SessionHostPath>* recorded)
+{
+    SessionLoadOptions options;
+    options.recordedPaths = recorded;
+    return loadSessionFile(ctrl, path, error, options);
+}
+bool loadSessionFile(EmulationController& ctrl, const std::string& path, std::string& error,
+                     const SessionLoadOptions& options)
 {
     std::vector<uint8_t> bytes;
     SessionArchive prepared;
     if (!readSnapshotFileBytes(path, bytes, error) || !decodeSessionArchive(bytes, prepared, error)) return false;
-    if (auto queue = ctrl.sessionLoadQueue()) return queue->load(prepared, error);
-    return reconstructSession(ctrl, prepared, error);
+    // The optional records are validated on every file load, used or not: a
+    // malformed one refuses the session before any state is replaced.
+    std::vector<SessionHostPath> hostPaths;
+    if (!readSessionHostPaths(prepared.core, hostPaths, error)) return false;
+    bool haveDebugger = false;
+    SessionDebuggerRecord debugger;
+    if (!readSessionDebugger(prepared.core, haveDebugger, debugger, error)) return false;
+    auto queue = ctrl.sessionLoadQueue();
+    if (!(queue ? queue->load(prepared, error) : reconstructSession(ctrl, prepared, error))) return false;
+    if (options.recordedPaths) *options.recordedPaths = std::move(hostPaths);
+    if (options.anchorQuickSlots) QuickSlots::anchorOn(path);
+    if (haveDebugger && options.debugger != DebuggerRestore::Keep)
+        restoreSessionDebugger(ctrl, debugger, options.debugger, options.notes);
+    else if (haveDebugger && options.notes)
+        options.notes->push_back("the debugger was kept as it is (the session's breakpoints were not applied)");
+    return true;
 }
 }
 
