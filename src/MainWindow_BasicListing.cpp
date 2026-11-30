@@ -46,6 +46,7 @@
 #include "ResourcePaths.h"
 
 #include "imgui.h"
+#include "Utf8Path.h"
 
 #include <cstddef>
 #include <ctime>
@@ -94,11 +95,11 @@ void MainWindow::saveBasicListing()
     const std::filesystem::path dir = pom2::userDataDir() / "listings";
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
-    const std::filesystem::path file = dir / (std::string("listing-") + stamp + ".txt");
+    const std::filesystem::path file = dir / pom2::fsPath(std::string("listing-") + stamp + ".txt");
     std::ofstream f(file, std::ios::binary | std::ios::trunc);
     f << text;
     if (!f) {
-        basicListingStatus_ = "Could not write " + file.string();
+        basicListingStatus_ = "Could not write " + pom2::utf8(file);
         return;
     }
 #ifdef __EMSCRIPTEN__
@@ -107,14 +108,14 @@ void MainWindow::saveBasicListing()
     // things that did not happen (WASM-4). Download it instead.
     {
         std::string derr;
-        basicListingStatus_ = pom2::downloadBrowserFile(file.string(), file.filename().string(), derr)
-            ? std::string("Downloaded ") + which + " listing as " + file.filename().string()
+        basicListingStatus_ = pom2::downloadBrowserFile(pom2::utf8(file), pom2::utf8(file.filename()), derr)
+            ? std::string("Downloaded ") + which + " listing as " + pom2::utf8(file.filename())
             : std::string("Could not download the listing: ") + derr;
     }
 #else
     ImGui::SetClipboardText(text.c_str());
     basicListingStatus_ = std::string("Saved ") + which + " listing to " +
-                          file.string() + " (and copied)";
+                          pom2::utf8(file) + " (and copied)";
 #endif
     // Bytes text cannot hold (ApplesoftListing.h): say so, or the file
     // passes for a copy of the program.

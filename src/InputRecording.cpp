@@ -9,6 +9,7 @@
 #include "SessionMachine.h"
 #include "SessionSnapshot.h"
 #include "SnapshotIO.h"
+#include "Utf8Path.h"
 
 #include <cstring>
 #include <ctime>
@@ -19,7 +20,11 @@ namespace pom2 {
 namespace {
 
 constexpr char kMagic[8] = {'P', 'O', 'M', '2', 'I', 'N', 'P', 'T'};
-constexpr uint32_t kVersion = 1;
+// One format, no older reading path: a file of another version is refused.
+// 2 (2026-11-29) is the first that left the machine — the Start entry always
+// carries its game port and keyboard levels and the mouse baseline. (1 was
+// the same layout without them, never in users' hands.)
+constexpr uint32_t kVersion = 2;
 constexpr uint32_t kMaxEntries = 50u * 1000u * 1000u;
 constexpr uint32_t kMaxText = 1u << 20;
 
@@ -73,7 +78,12 @@ bool decodeInputRecording(const std::vector<uint8_t>& bytes, InputRecordingFile&
         error = "not a POM2 input recording"; return false;
     }
     Reader r{bytes, 8};
-    if (r.u32() != kVersion) { error = "an input recording of a version this POM2 does not read"; return false; }
+    if (const uint32_t version = r.u32(); version != kVersion) {
+        error = "an input recording of format version " + std::to_string(version) +
+                ", which this POM2 does not read (it reads version " + std::to_string(kVersion) +
+                ") — record it again";
+        return false;
+    }
     const uint32_t sessionLen = r.u32();
     if (!r.need(sessionLen) || sessionLen > kMaxSessionBytes) { error = "truncated recording (session)"; return false; }
     out.session.assign(bytes.begin() + static_cast<std::ptrdiff_t>(r.at),
@@ -109,6 +119,10 @@ bool decodeInputRecording(const std::vector<uint8_t>& bytes, InputRecordingFile&
             error = "an input recording with an entry this POM2 does not know"; return false;
         }
         e.kind = static_cast<InputEvent::Kind>(kind);
+        if (e.kind == InputEvent::Kind::Start &&
+            (e.b < 0 || e.b > 0xFFFF || e.c < 0 || e.c > 1 || e.text.empty())) {
+            error = "an input recording whose start (mouse baseline, levels) is damaged"; return false;
+        }
         if (t.cycle < lastCycle) { error = "an input recording whose entries go back in time"; return false; }
         lastCycle = t.cycle;
         out.entries.push_back(std::move(t));
@@ -160,7 +174,7 @@ bool saveInputRecording(EmulationController& controller, const std::string& path
     std::vector<uint8_t> bytes;
     encodeInputRecording(file, bytes);
     std::error_code ec;
-    if (!writeFileAtomic(std::filesystem::path(path), bytes.data(), bytes.size(), ec)) {
+    if (!writeFileAtomic(pom2::fsPath(path), bytes.data(), bytes.size(), ec)) {
         error = "the recording could not be written: " + ec.message();
         return false;
     }

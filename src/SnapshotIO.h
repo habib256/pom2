@@ -63,6 +63,7 @@
 #ifndef POM2_SNAPSHOT_IO_H
 #define POM2_SNAPSHOT_IO_H
 
+#include "Utf8Path.h"
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -90,17 +91,17 @@ inline bool readSnapshotFileBytes(const std::string& path,
                                   std::string& error)
 {
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(path, ec)) {
+    if (!std::filesystem::is_regular_file(pom2::fsPath(path), ec)) {
         error = "not a regular file: " + path;
         return false;
     }
-    const std::uintmax_t size = std::filesystem::file_size(path, ec);
+    const std::uintmax_t size = std::filesystem::file_size(pom2::fsPath(path), ec);
     if (ec || size > kMaxSnapshotFileBytes) {
         error = ec ? "cannot size " + path
                    : path + " is larger than any POM2 snapshot";
         return false;
     }
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(pom2::fsPath(path), std::ios::binary);
     if (!in) { error = "cannot open " + path; return false; }
     out.resize(static_cast<std::size_t>(size));
     if (size > 0 && !in.read(reinterpret_cast<char*>(out.data()),

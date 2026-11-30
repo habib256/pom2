@@ -12,6 +12,7 @@
 #include "Settings.h"
 #include "StorageCoordinator.h"
 #include "SystemProfile.h"
+#include "Utf8Path.h"
 #include <algorithm>
 #include <cfloat>
 #include <filesystem>
@@ -164,7 +165,7 @@ void MainWindow::renderFileMenuDrives() {
                 runDriveRackAction(drive, pom2::DriveRackAction::Type::Insert);
             continue;
         }
-        const std::string name = std::filesystem::path(drive.path).filename().string();
+        const std::string name = pom2::utf8(pom2::fsPath(drive.path).filename());
         const std::string label = std::string(icon) + "  " + drive.label + "  —  " +
                                   name + id;
         if (ImGui::BeginMenu(label.c_str())) {
@@ -285,7 +286,7 @@ void MainWindow::showDiskRefusal(const std::string& path, const std::string& why
 {
     diskRefusalAlternative_.reset();
     diskRefusalPath_.clear();
-    diskRefusalFile_ = std::filesystem::path(path).filename().string();
+    diskRefusalFile_ = pom2::utf8(pom2::fsPath(path).filename());
     diskRefusalText_ = why;
     diskRefusalPending_ = true;
 }

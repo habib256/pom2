@@ -25,6 +25,7 @@
 
 #include "imgui.h"
 #include "IconsFontAwesome6.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -492,7 +493,7 @@ void HgrSpriteEditor::openFileBrowser(FileAction a)
     browserAction = a;
     if (browserDir.empty()) {
         std::error_code ec;
-        browserDir = std::filesystem::current_path(ec).string();
+        browserDir = pom2::utf8(std::filesystem::current_path(ec));
         if (ec || browserDir.empty()) browserDir = ".";
     }
     const bool forSave = (a != FileAction::LoadSprite);
@@ -514,7 +515,7 @@ void HgrSpriteEditor::openFileBrowser(FileAction a)
         std::string picked;
         if (host->pickFilePath(forSave, title, desc, browserExts, browserDir, defName, picked)) {
             // Track where the user went so the next pick starts there too.
-            const std::string dir = std::filesystem::path(picked).parent_path().string();
+            const std::string dir = pom2::utf8(pom2::fsPath(picked).parent_path());
             if (!dir.empty()) browserDir = dir;
             performFileAction(a, picked);
             return;
@@ -534,7 +535,7 @@ bool HgrSpriteEditor::performFileAction(FileAction a, const std::string& fullPat
 {
     switch (a) {
     case FileAction::LoadSprite: {
-        std::FILE* f = std::fopen(fullPath.c_str(), "rb");
+        std::FILE* f = pom2::fopenUtf8(fullPath, "rb");
         if (!f) { status = "Cannot open file"; return true; }
         std::vector<uint8_t> spr(static_cast<size_t>(wBytes_) * hRows_, 0);
         // Short files zero-pad, so the count is not checked; ferror() is.
@@ -706,12 +707,12 @@ void HgrSpriteEditor::renderFileBrowser()
     // ── Directory + file listing ─────────────────────────────────────────────
     ImGui::BeginChild("##fblist", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() * 2.0f), true);
     if (ImGui::Selectable("../", false)) {
-        fs::path up = fs::path(browserDir).parent_path();
-        if (!up.empty()) browserDir = up.string();
+        fs::path up = pom2::fsPath(browserDir).parent_path();
+        if (!up.empty()) browserDir = pom2::utf8(up);
     }
     std::vector<fs::directory_entry> dirs, files;
     try {
-        for (const auto& e : fs::directory_iterator(browserDir,
+        for (const auto& e : fs::directory_iterator(pom2::fsPath(browserDir),
                  fs::directory_options::skip_permission_denied)) {
             std::error_code ec;
             if (e.is_directory(ec)) dirs.push_back(e);
@@ -721,15 +722,15 @@ void HgrSpriteEditor::renderFileBrowser()
         ImGui::TextDisabled("(cannot read this directory)");
     }
     auto byName = [](const fs::directory_entry& a, const fs::directory_entry& b) {
-        return a.path().filename().string() < b.path().filename().string();
+        return pom2::utf8(a.path().filename()) < pom2::utf8(b.path().filename());
     };
     std::sort(dirs.begin(), dirs.end(), byName);
     std::sort(files.begin(), files.end(), byName);
 
     for (const auto& d : dirs) {
-        const std::string name = d.path().filename().string();
+        const std::string name = pom2::utf8(d.path().filename());
         if (ImGui::Selectable((name + "/").c_str(), false))
-            browserDir = d.path().string();
+            browserDir = pom2::utf8(d.path());
     }
     // Highlight files whose extension matches the pending action's filter.
     auto extRelevant = [this](std::string ext) {
@@ -748,8 +749,8 @@ void HgrSpriteEditor::renderFileBrowser()
     for (const auto& f : files) {
         std::error_code ec;
         const std::uintmax_t sz = f.file_size(ec);
-        const std::string name = f.path().filename().string();
-        const bool relevant = extRelevant(f.path().extension().string());
+        const std::string name = pom2::utf8(f.path().filename());
+        const bool relevant = extRelevant(pom2::utf8(f.path().extension()));
         char label[320];
         std::snprintf(label, sizeof(label), "%-28s %8llu B", name.c_str(),
                       static_cast<unsigned long long>(sz));
@@ -758,7 +759,7 @@ void HgrSpriteEditor::renderFileBrowser()
             if (forSave) {
                 std::snprintf(browserSaveName, sizeof(browserSaveName), "%s", name.c_str());
             } else {                       // Load: act immediately
-                performFileAction(browserAction, f.path().string());
+                performFileAction(browserAction, pom2::utf8(f.path()));
                 ImGui::CloseCurrentPopup();
             }
         }
@@ -772,14 +773,14 @@ void HgrSpriteEditor::renderFileBrowser()
         ImGui::InputText("##fbname", browserSaveName, sizeof(browserSaveName));
         ImGui::SameLine();
         if (ImGui::Button("Save", ImVec2(70, 0)) && browserSaveName[0]) {
-            const std::string full = (fs::path(browserDir) / browserSaveName).string();
+            const std::string full = pom2::utf8(pom2::fsPath(browserDir) / pom2::fsPath(browserSaveName));
             // Ask before replacing somebody's file. The native dialog asks by
             // itself; this browser is the only picker in the browser build and
             // on a Linux box with no zenity/kdialog, and it wrote straight over
             // an existing sprite, PNG or .asm. (No name is retargeted here,
             // unlike the paint editor's NAME#06xxxx: what is typed is written.)
             std::error_code ec;
-            if (fs::exists(full, ec)) {
+            if (fs::exists(pom2::fsPath(full), ec)) {
                 browserOverwritePath = full;
                 ImGui::OpenPopup("Overwrite?##sproverwrite");
             } else if (performFileAction(browserAction, full)) {
@@ -798,7 +799,7 @@ void HgrSpriteEditor::renderFileBrowser()
                                ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("This file already exists:");
         ImGui::TextDisabled("%s",
-            fs::path(browserOverwritePath).filename().string().c_str());
+            pom2::utf8(pom2::fsPath(browserOverwritePath).filename()).c_str());
         ImGui::TextUnformatted("Replace its contents?");
         ImGui::Separator();
         if (ImGui::Button("Overwrite", ImVec2(100, 0))) {

@@ -156,13 +156,29 @@ void AlsCpmCard::setTickCpuClock(double hz)
     cpuHz_ = hz;
 }
 
+uint64_t AlsCpmCard::tickPeriod() const
+{
+    const double hz = cpuHz_ > 0.0 ? cpuHz_ : (stockHz_ > 0.0 ? stockHz_ : kStockHz);
+    return static_cast<uint64_t>(hz / kTickHz);
+}
+
+// A deadline armed by clockTicks is at most one period ahead of the counter,
+// plus the one cycle setTickCpuClock's rounding up can add on a clock
+// change. Anything further is a deadline from a timeline the machine left.
+void AlsCpmCard::onTimeJump()
+{
+    if (!mem_) { nextTick_ = 0; return; }
+    const uint64_t now = mem_->getCycleCounter();
+    const uint64_t period = tickPeriod();
+    if (nextTick_ > now && nextTick_ - now > period + 1) nextTick_ = 0;
+}
+
 // 60 Hz from the emulated clock. While the 6502 has the bus the Z80 cannot
 // take the interrupt, so ticks then collapse into one pending request.
 void AlsCpmCard::clockTicks()
 {
     if (!mem_) return;
-    const double hz = cpuHz_ > 0.0 ? cpuHz_ : (stockHz_ > 0.0 ? stockHz_ : kStockHz);
-    const uint64_t period = static_cast<uint64_t>(hz / kTickHz);
+    const uint64_t period = tickPeriod();
     const uint64_t now = mem_->getCycleCounter();
     if (nextTick_ == 0) nextTick_ = now + period;
     if (now >= nextTick_) {

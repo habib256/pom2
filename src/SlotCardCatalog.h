@@ -179,6 +179,11 @@ inline constexpr CardType kCardTypes[] = {
     // Sound II variant). A/!R wired to VIA2.CA1 → IRQ-driven phoneme
     // dequeue. Phoneme PCM ported from AppleWin (GPL3 compat).
     { "mockingboard_c", "Mockingboard C (Sound II)" },
+    // MEGA Audio (a2heaven) — one of the two Mockingboards the card emulates
+    // in the slots its control panel assigns; plug it in a second slot for
+    // the other. Its FPGA 6522 interrupts a cycle late and reads back
+    // differently (MockingboardCard::Variant::MegaAudio, Via6522::setMegaAudio).
+    { "megaaudio",    "MEGA Audio — Mockingboard (a2heaven, FPGA 6522)" },
     // Phasor (Applied Engineering) — dual-mode successor to Mockingboard.
     // Starts in MB-compat mode (2 active AYs), software-switchable to
     // native (4 AYs, 12 voices, doubled chip clock), with stamped PSG audio.
@@ -217,6 +222,15 @@ inline constexpr CardType kCardTypes[] = {
     // the S.A.M. software synthesises speech on the 6502 and streams the
     // samples. No ROM. MAME `bus/a2bus/a2sam.cpp` port.
     { "sam",          "SAM (8-bit DAC speech)" },
+    // MEGA Audio (a2heaven) — the S.A.M. as that card emulates it: FOUR DACs
+    // at $C0n0-$C0n3 ("4 channels of S.A.M.", its User's Guide p. 6). A key
+    // of its own, not a setting of `sam`: it changes what the bus does, the
+    // rule `megaaudio` follows (SamCard::Variant::MegaAudio).
+    { "megaaudio_sam", "MEGA Audio — S.A.M. (4 DACs, a2heaven)" },
+    // ALF Products' Apple Music II ("Music Card MC1") — three TI SN76489
+    // PSGs, nine voices, no ROM; the third card a MEGA Audio emulates.
+    // AlfMusicCard.h, MAME a2alfam2.cpp.
+    { "alf",          "A.L.F. Apple Music II (3x SN76489)" },
     // Ediciel "Porte Parole" (Matra & Hachette, 1983) — French text-to-speech
     // on an MEA8000: data / status at $C0n0, command at $C0n1, no ROM (the
     // driver is on its disks), slot 4 by default. PorteParoleCard.h.

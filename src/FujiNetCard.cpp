@@ -28,6 +28,7 @@
 #include "M6502.h"
 #include "Memory.h"
 #include "SlotRomAsm.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -120,13 +121,13 @@ bool FujiNetCard::startHelper(const std::string& exePath, std::string& errOut)
     // FujiNet-PC's fnconfig.ini, data/autorun.po and SD/ are beside its
     // executable. Inheriting POM2's working directory makes a stock release
     // start without its CONFIG disk (or fail before it connects at all).
-    const std::filesystem::path absolute = std::filesystem::absolute(exe);
+    const std::filesystem::path absolute = std::filesystem::absolute(pom2::fsPath(exe));
     const auto parent = absolute.parent_path();
     const bool bundledRuntime =
         std::filesystem::exists(parent / "fnconfig.ini") &&
         std::filesystem::exists(parent / "data" / "autorun.po");
-    return helper_.start(absolute.string(), {},
-                         bundledRuntime ? parent.string() : std::string{}, errOut);
+    return helper_.start(pom2::utf8(absolute), {},
+                         bundledRuntime ? pom2::utf8(parent) : std::string{}, errOut);
 }
 
 // ─────────────────────────────────────────────────────────────────────────

@@ -45,7 +45,7 @@
 #include <vector>
 
 #include "imgui.h"   // ImTextureID for textureToImTexture()
-#include "PageMonitor.h" // DisplayedLine for displayedLines()
+#include "Utf8Path.h"
 
 namespace hgrpaint {
 
@@ -126,17 +126,17 @@ public:
                            std::size_t size, std::string& err)
     {
         namespace fs = std::filesystem;
-        const fs::path target(path), tmp(path + ".hgrtmp");
+        const fs::path target(pom2::fsPath(path)), tmp(pom2::fsPath(path + ".hgrtmp"));
         std::error_code ec;
         fs::remove(tmp, ec);            // our own name; clear any leftover
         {
             std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-            if (!f) { err = "cannot create " + tmp.string(); return false; }
+            if (!f) { err = "cannot create " + pom2::utf8(tmp); return false; }
             if (size) f.write(static_cast<const char*>(data),
                               static_cast<std::streamsize>(size));
             f.close();
             if (!f) {
-                err = "write failed (disk full?): " + tmp.string();
+                err = "write failed (disk full?): " + pom2::utf8(tmp);
                 fs::remove(tmp, ec);
                 return false;
             }
@@ -274,22 +274,15 @@ public:
     { (void)aux1k; (void)main1k; (void)outRgba; (void)mono; }
     virtual void setDisplayModeDlgr(bool page2) { (void)page2; }
 
-    // ── Page monitor (read-only) ─────────────────────────────────────────
-    // The machine's video switches, read with no side effect, so the
-    // editor's monitor can follow the page on screen or the one behind it.
+    // ── Page Monitor (read-only, PageMonitorView) ─────────────────────────
+    // The machine's video switches, read with no side effect, so a pane can
+    // follow the page on screen or the page not displayed.
     struct LiveVideo {
         bool text = true, mixed = false, hires = false, page2 = false;
         bool col80 = false, an3Off = false, store80 = false, altChar = false;
         bool iie = false;
     };
     virtual bool liveVideo(LiveVideo& out) const { (void)out; return false; }
-    // What the beam DISPLAYED on each scanline 0-191 of the last complete
-    // frame — mode, page, MIXED's text band, and whether the mode or page
-    // changed inside the line (DisplayedLine, PageMonitor.h). Feeds the rail
-    // along each view of the split monitor. Read-only, no side effect; a
-    // host with no per-line video record keeps the default: no rail.
-    virtual bool displayedLines(std::array<DisplayedLine, kHiresHeight>& out) const
-    { (void)out; return false; }
     // Render a 1 KB text page (+ its aux half in 80 columns) through the
     // host's own text pipeline: 280 wide in 40 columns, 560 in 80.
     virtual bool supportsTextPages() const { return false; }

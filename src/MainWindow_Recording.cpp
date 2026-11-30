@@ -40,6 +40,7 @@
 #include "WavRecorder.h"
 
 #include "imgui.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <ctime>
@@ -61,7 +62,7 @@ std::filesystem::path scratchFile(const std::string& name)
 #ifdef __EMSCRIPTEN__
     return std::filesystem::path("/tmp") / name;
 #else
-    return pom2::userDataDir() / name;
+    return pom2::userDataDir() / pom2::fsPath(name);
 #endif
 }
 
@@ -111,7 +112,7 @@ std::string askSavePath(const char* title, const char* ext)
         ? pom2::nativeFileDialog(true, title, ext, "", name, path)
         : pom2::FileDialogResult::Unavailable;
     if (r == pom2::FileDialogResult::Cancelled) return {};
-    if (r == pom2::FileDialogResult::Unavailable) path = (pom2::userDataDir() / name).u8string();
+    if (r == pom2::FileDialogResult::Unavailable) path = (pom2::userDataDir() / pom2::fsPath(name)).u8string();
     return pom2::withDefaultExtension(path, ext);
 }
 

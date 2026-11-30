@@ -22,7 +22,9 @@
 // The window owns the UI, the tune loading and the keyboard's instrument.
 // The host owns three things the window cannot know: where the sound goes
 // (it registers the engine on its mixer), the Apple bus clock of the
-// machine it emulates (for "as on a Mockingboard"), and the file system's
+// machine it emulates (the "Mockingboard" target clock, the default; Atari
+// ST and Spectrum are fixed — AyTimeline.h — and "As written" is the
+// tune's own), and the file system's
 // native picker and gzip inflater.
 
 #ifndef AYKEYS_I_AY_KEYS_HOST_H

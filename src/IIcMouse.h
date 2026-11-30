@@ -22,6 +22,8 @@ public:
         hostY_ = y;
         button_ = button;
     }
+    /// The host side only: queued edges (countX_/countY_) are machine state.
+    void seedHostMouse(uint8_t x, uint8_t y, bool button) override { restoreSdkInput(x, y, button); }
     bool iicMouseAccess(uint8_t low, bool write, bool ioudis,
                         uint8_t bus, uint8_t& out) override;
     void advanceCycles(int cycles) override;

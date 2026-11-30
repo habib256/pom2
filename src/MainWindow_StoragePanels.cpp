@@ -67,6 +67,7 @@
 #include "WozCompat.h"
 
 #include "imgui.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -93,16 +94,16 @@ std::string freePoNameFor(const std::string& wozPath)
 {
     if (wozPath.empty()) return {};
     namespace fs = std::filesystem;
-    const fs::path src(wozPath);
+    const fs::path src(pom2::fsPath(wozPath));
     const fs::path dir  = src.parent_path();
-    const std::string stem = src.stem().string();
+    const std::string stem = pom2::utf8(src.stem());
     std::error_code ec;
     for (int n = 1; n <= 99; ++n) {
         const std::string name =
             (n == 1) ? stem + ".po"
                      : stem + " (" + std::to_string(n) + ").po";
-        const fs::path cand = dir / name;
-        if (!fs::exists(cand, ec)) return cand.string();
+        const fs::path cand = dir / pom2::fsPath(name);
+        if (!fs::exists(cand, ec)) return pom2::utf8(cand);
     }
     return {};
 }
@@ -129,8 +130,8 @@ void MainWindow::renderDiskPanelWindow()
         std::error_code ec;
         const char* dirCandidates[] = { "disks_5.4", "../disks_5.4", "../../disks_5.4" };
         for (const char* dir : dirCandidates) {
-            if (!fs::is_directory(dir, ec)) continue;
-            const fs::path root(dir);
+            if (!fs::is_directory(pom2::fsPath(dir), ec)) continue;
+            const fs::path root(pom2::fsPath(dir));
             for (auto it = fs::recursive_directory_iterator(root,
                      fs::directory_options::skip_permission_denied, ec);
                  it != fs::recursive_directory_iterator(); it.increment(ec))
@@ -139,19 +140,19 @@ void MainWindow::renderDiskPanelWindow()
                 // Skip dotfiles AND dotdirs (.git, .DS_Store, …). On a
                 // dotdir we disable_recursion_pending so we don't walk
                 // into it on the next ++.
-                const std::string name = entry.path().filename().string();
+                const std::string name = pom2::utf8(entry.path().filename());
                 if (!name.empty() && name.front() == '.') {
                     if (entry.is_directory(ec)) it.disable_recursion_pending();
                     continue;
                 }
                 if (!entry.is_regular_file(ec)) continue;
-                const std::string ext = entry.path().extension().string();
+                const std::string ext = pom2::utf8(entry.path().extension());
                 if (ext != ".dsk" && ext != ".do" && ext != ".po" &&
                     ext != ".nib" && ext != ".nb2" && ext != ".woz") continue;
                 pom2::DiskController_ImGui::LibraryEntry e;
-                e.displayName = fs::relative(entry.path(), root, ec).string();
+                e.displayName = pom2::utf8(fs::relative(entry.path(), root, ec));
                 if (e.displayName.empty()) e.displayName = name;
-                e.fullPath    = entry.path().string();
+                e.fullPath    = pom2::utf8(entry.path());
                 sharedLibrary.push_back(std::move(e));
             }
             break;     // first existing candidate dir wins
@@ -228,7 +229,7 @@ void MainWindow::renderDiskPanelWindow()
         if (snap.sectorOrderChoosable) {   // a 2IMG or odd size cannot be re-read raw
             std::error_code ec;
             snap.sectorOrderChoosable =
-                std::filesystem::file_size(snap.diskPath, ec) == 143360 && !ec;
+                std::filesystem::file_size(pom2::fsPath(snap.diskPath), ec) == 143360 && !ec;
         }
         snap.turboWhileMotor = diskTurboWhileMotor;
         snap.turboActive     = diskTurboActive;
@@ -755,7 +756,7 @@ void MainWindow::renderDiskLibraryWindow()
             *controller, r.toggleNotchPath, r.toggleNotchProtect);
         if (n.ok) diskLibrary->noteNotch(r.toggleNotchPath, r.toggleNotchProtect);
         const std::string name =
-            std::filesystem::path(r.toggleNotchPath).filename().string();
+            pom2::utf8(pom2::fsPath(r.toggleNotchPath).filename());
         tapeStatusMessage = "Library: " + name +
             (n.ok ? (r.toggleNotchProtect ? " WRITE-PROTECTED" : " WRITABLE")
                   : ": " + n.error);
@@ -846,7 +847,7 @@ void MainWindow::renderFloppyEmuWindow()
     const Mode mode = floppyEmu->mode();
 
     auto baseName = [](const std::string& p) {
-        return fs::path(p).filename().string();
+        return pom2::utf8(pom2::fsPath(p).filename());
     };
     auto human = [](uint64_t b) -> std::string {
         if (b == 0)              return std::string();
@@ -1097,7 +1098,7 @@ const MainWindow::MediaDirListing& MainWindow::mediaDirListing(
     // a path the walk found a moment ago and that can be gone by now.
     std::error_code ec;
     for (const char* dir : candidates) {
-        if (!fs::is_directory(dir, ec)) { ec.clear(); continue; }
+        if (!fs::is_directory(pom2::fsPath(dir), ec)) { ec.clear(); continue; }
         cache.dir = dir;
         break;
     }
@@ -1105,13 +1106,13 @@ const MainWindow::MediaDirListing& MainWindow::mediaDirListing(
 
     const auto matches = [&](const fs::path& file) {
         if (extensions.size() == 0) return true;
-        const std::string ext = file.extension().string();
+        const std::string ext = pom2::utf8(file.extension());
         for (const char* candidate : extensions)
             if (ext == candidate) return true;
         return false;
     };
 
-    const fs::path root(cache.dir);
+    const fs::path root(pom2::fsPath(cache.dir));
     if (recursive) {
         // Users shelve images by collection / OS / target machine, so the
         // deep walk is what makes one-click mount usable; dot-directories are
@@ -1122,7 +1123,7 @@ const MainWindow::MediaDirListing& MainWindow::mediaDirListing(
              it != fs::recursive_directory_iterator(); it.increment(ec)) {
             if (ec) { ec.clear(); continue; }
             const auto& entry = *it;
-            const std::string name = entry.path().filename().string();
+            const std::string name = pom2::utf8(entry.path().filename());
             if (!name.empty() && name.front() == '.') {
                 if (entry.is_directory(ec)) it.disable_recursion_pending();
                 ec.clear();
@@ -1132,10 +1133,10 @@ const MainWindow::MediaDirListing& MainWindow::mediaDirListing(
             ec.clear();
             if (!regular || !matches(entry.path())) continue;
             MediaDirEntry row;
-            row.name = fs::relative(entry.path(), root, ec).string();
+            row.name = pom2::utf8(fs::relative(entry.path(), root, ec));
             ec.clear();
             if (row.name.empty()) row.name = name;
-            row.path = entry.path().string();
+            row.path = pom2::utf8(entry.path());
             cache.entries.push_back(std::move(row));
         }
     } else {
@@ -1145,8 +1146,8 @@ const MainWindow::MediaDirListing& MainWindow::mediaDirListing(
             ec.clear();
             if (!regular || !matches(entry.path())) continue;
             MediaDirEntry row;
-            row.name = entry.path().filename().string();
-            row.path = entry.path().string();
+            row.name = pom2::utf8(entry.path().filename());
+            row.path = pom2::utf8(entry.path());
             cache.entries.push_back(std::move(row));
         }
         ec.clear();
@@ -1684,20 +1685,20 @@ void MainWindow::renderDisk35PanelWindow()
         std::error_code ec;
         for (const char* dir : { "disks_3.5", "../disks_3.5", "../../disks_3.5",
                                  "disks_5.4",   "../disks_5.4",   "../../disks_5.4" }) {
-            if (!fs::is_directory(dir, ec)) continue;
-            const fs::path root(dir);
+            if (!fs::is_directory(pom2::fsPath(dir), ec)) continue;
+            const fs::path root(pom2::fsPath(dir));
             for (auto it = fs::recursive_directory_iterator(root,
                      fs::directory_options::skip_permission_denied, ec);
                  it != fs::recursive_directory_iterator(); it.increment(ec))
             {
                 const auto& entry = *it;
-                const std::string name = entry.path().filename().string();
+                const std::string name = pom2::utf8(entry.path().filename());
                 if (!name.empty() && name.front() == '.') {
                     if (entry.is_directory(ec)) it.disable_recursion_pending();
                     continue;
                 }
                 if (!entry.is_regular_file(ec)) continue;
-                const std::string ext = entry.path().extension().string();
+                const std::string ext = pom2::utf8(entry.path().extension());
                 if (ext != ".po" && ext != ".2mg" && ext != ".woz" && ext != ".moof") continue;
                 const auto sz = entry.file_size(ec);
                 if (ec) continue;
@@ -1712,9 +1713,9 @@ void MainWindow::renderDisk35PanelWindow()
                     sz != 1474560 && sz != 1474560 + 64 &&
                     !(sz > 1474560 && sz < 1474560 + 4096)) continue;
                 pom2::Disk35Controller_ImGui::LibraryEntry e;
-                e.displayName = fs::relative(entry.path(), root, ec).string();
+                e.displayName = pom2::utf8(fs::relative(entry.path(), root, ec));
                 if (e.displayName.empty()) e.displayName = name;
-                e.fullPath = entry.path().string();
+                e.fullPath = pom2::utf8(entry.path());
                 snap.library.push_back(std::move(e));
             }
             if (!snap.library.empty()) break;

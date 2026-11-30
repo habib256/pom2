@@ -100,7 +100,17 @@ public:
 
     AudioSource* audioSource() override;
     void setCpu(M6502* cpu);
+    /// The CPU cycles the quartz is counted against. The MEA8000 runs off
+    /// the card's own 4 MHz crystal ([B] manual Annexe 5), so a CPU cycle is
+    /// worth 4 MHz / the MACHINE clock of quartz clocks: the standard's
+    /// crystal times an accelerator, never the speed menu's pacing
+    /// (setMachineCpuClock, which wins once given). Under x2 or slow motion
+    /// the chip keeps the guest's own time, as the 6522s do, and its record
+    /// no longer depends on the host's pacing (2026-11-30: a session saved at
+    /// one speed-menu setting and loaded at another rescaled the remainder).
+    /// setCpuClock alone (a hand-built card, a session validator) still sets it.
     void setCpuClock(double hz) override;
+    void setMachineCpuClock(double hz) override;
     void advanceCycles(int cycles) override;
     void onPowerCycle() override;
     void onUnplug() override;
@@ -136,6 +146,8 @@ private:
     uint64_t lastCycle_ = 0;
     Mea8000 chip_;
     double cpuHz_ = 1022727.0;
+    bool machineClockSet_ = false;
+    void applyClock(double hz);   ///< under mtx_
     double clockRemainder_ = 0.0; ///< cycles * 4 MHz remainder, modulo cpuHz_
     uint32_t samplePhase_ = 0;   ///< host resampling phase, modulo 48000
     int16_t previousSample_ = 0;

@@ -19,6 +19,7 @@
 #include "WavRecorder.h"
 
 #include "AtomicFileReplace.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cmath>
@@ -61,11 +62,7 @@ bool WavFileWriter::open(const std::filesystem::path& path, uint32_t sampleRate,
     temp_   = tempSiblingPath(path);
     std::error_code ec;
     if (!prepareTempPath(temp_, ec)) { error = "cannot prepare " + temp_.u8string() + ": " + ec.message(); return false; }
-#if defined(_WIN32)
-    file_ = _wfopen(temp_.c_str(), L"wb");
-#else
-    file_ = std::fopen(temp_.c_str(), "wb");
-#endif
+    file_ = pom2::fopenUtf8(pom2::utf8(temp_), "wb");
     if (!file_) { error = "cannot create " + temp_.u8string(); return false; }
     rate_ = sampleRate; channels_ = channels; frames_ = 0; writeFailed_ = false;
     uint8_t h[44];
@@ -120,9 +117,9 @@ bool WavFileWriter::close(std::string& error, const std::filesystem::path& publi
     // Kept under a real .wav name beside the temp (same volume, so this
     // rename cannot fail the way the first did): a *.pom2tmp is swept at
     // a later launch (main.cpp), which would delete the take after all.
-    std::filesystem::path keep = temp_.parent_path() / (target_.stem().u8string() + ".kept.wav");
+    std::filesystem::path keep = temp_.parent_path() / pom2::fsPath(target_.stem().u8string() + ".kept.wav");
     for (int n = 2; std::filesystem::exists(keep, cec) && n < 1000; ++n)
-        keep = temp_.parent_path() / (target_.stem().u8string() + ".kept-" + std::to_string(n) + ".wav");
+        keep = temp_.parent_path() / pom2::fsPath(target_.stem().u8string() + ".kept-" + std::to_string(n) + ".wav");
     std::filesystem::rename(temp_, keep, cec);
     error = "cannot publish " + target_.u8string() + " (" + renameError +
             "); the recording is kept as " + (cec ? temp_ : keep).u8string();

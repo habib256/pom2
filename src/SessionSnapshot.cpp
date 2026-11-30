@@ -1,6 +1,7 @@
 // POM2 — GPL-3.0-or-later
 #include "SessionSnapshot.h"
 #include "SessionIIc.h"
+#include "SessionCardsCpu.h"
 #include "DiskIICard.h"
 #include "ClockCard.h"
 #include "Ay3_8910.h"
@@ -12,23 +13,29 @@
 #include "ZipChip.h"
 #include "SnesMaxCard.h"
 #include "SlinkyCard.h"
+#include "SessionMedia.h"
+#include "SlotBus.h"
 #include "SnapshotIO.h"
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
+#include <cstring>
 #include <memory>
+#include <string>
 #include <utility>
 
 namespace pom2 {
 namespace {
 using Card = SessionArchive::Card;
 using Blob = std::vector<uint8_t>;
-bool safeMockingboardState(const Blob& bytes, bool speech)
+bool safeMockingboardState(const Blob& bytes, bool speech, bool megaAudio = false)
 {
     // Current MBS3 layout. Canonical replay below checks all other fields.
     const size_t size = 6 + 2 * Via6522::kSnapshotBytes + 2 * Ay3_8910::kSnapshotBytes +
                         (speech ? Ssi263::kSnapshotBytes : 0);
-    if (bytes.size() != size || bytes[3] != (speech ? 3 : 2) || bytes[4] != (speech ? 1 : 0) ||
+    const uint8_t variant = speech ? 1 : megaAudio ? 2 : 0;   // MockingboardCard::Variant
+    if (bytes.size() != size || bytes[3] != (speech ? 3 : 2) || bytes[4] != variant ||
         bytes[5] != (speech ? 0x1F : 0x0F)) return false;
     auto u32 = [&](size_t p) {
         uint32_t v = 0;
@@ -39,7 +46,10 @@ bool safeMockingboardState(const Blob& bytes, bool speech)
         const size_t p = 6 + chip * Via6522::kSnapshotBytes;
         // Armed counters carry at most the 16-bit latch plus two cycles.
         // Negative/wild values would overflow signed subtraction on advance.
-        if (u32(p + 9) > 65537 || u32(p + 17) > 65537) return false;
+        // The MEGA Audio's T1 also sits one cycle on -1 ($FFFE shown) before
+        // it reloads (Via6522::Quirks::t1ExtraCycles).
+        const bool t1MegaAudioPast = megaAudio && u32(p + 9) == 0xFFFFFFFFu;
+        if ((u32(p + 9) > 65537 && !t1MegaAudioPast) || u32(p + 17) > 65537) return false;
     }
     for (int chip = 0; chip < 2; ++chip) {
         const size_t p = 6 + 2 * Via6522::kSnapshotBytes + chip * Ay3_8910::kSnapshotBytes;
@@ -52,15 +62,18 @@ bool safeClockState(const Blob& bytes)
     // CLK1: six shift bytes, edge/mode latches, offset, three timer words,
     // and three boolean lines — plus, since 2026-11-01, an optional 9-byte
     // tail: a Time Set's counter hold (flag + held instant, ClockCard.cpp),
-    // and since 2026-11-07 a second one: DATA_OUT's pulse (level + cycles).
+    // and since 2026-11-07 a second one: DATA_OUT's pulse (level + cycles);
+    // since 2026-11-30 a third, only under an accelerator: the fraction of a
+    // standard-clock cycle not yet counted (ClockCard.h, an IEEE double that
+    // the canonical round trip checks).
     // The card's rewind loader accepts larger blobs and clamps invalid
     // timers; a session requires exact state.
-    if ((bytes.size() != 36 && bytes.size() != 45 && bytes.size() != 54) ||
+    if ((bytes.size() != 36 && bytes.size() != 45 && bytes.size() != 54 && bytes.size() != 62) ||
         bytes[0] != 'C' ||
         bytes[1] != 'L' || bytes[2] != 'K' || bytes[3] != '1' ||
         bytes[11] > 7 || bytes[12] > 1 || bytes[33] > 1 || bytes[34] > 1 ||
         bytes[35] > 1 || (bytes.size() >= 45 && bytes[36] > 1) ||
-        (bytes.size() == 54 && bytes[45] > 1))
+        (bytes.size() >= 54 && bytes[45] > 1))
         return false;
     uint64_t offset = 0;
     for (int i = 0; i < 8; ++i) offset |= uint64_t(bytes[13 + i]) << (8 * i);
@@ -69,6 +82,78 @@ bool safeClockState(const Blob& bytes)
     uint32_t rate = 0;
     for (int i = 0; i < 4; ++i) rate |= uint32_t(bytes[21 + i]) << (8 * i);
     return rate == 0 || rate == 32 || rate == 64 || rate == 256 || rate == 2048;
+}
+
+// The clock the cards ran at, which no card record states whole: the
+// accelerator multiplier they were last fanned out at (SlotBus::
+// cardClockMultiplier), then the sub-tick each card's slot-bus divider
+// carries (SlotBusClock.h) — machine state under an accelerator, where a CPU
+// cycle is a fraction of a bus tick, and nothing on a stock machine. A load
+// puts the multiplier back before any card takes its record (SessionClock)
+// and the carries after; left out, a restored machine started on the stock
+// clock (a Porte Parole recaptured differently, a Workstation Card refused
+// its own pacing) and a 6522, a 6840, the 68705 or the VDP ran one tick off
+// the timeline (session_catalog's accelerated pass, 2026-11-30). An optional
+// core section, written only when one of them is not the stock value: an
+// older build skips it.
+constexpr char kBusClockSection[] = "BUSCLOCK";
+constexpr std::size_t kBusClockBytes = 8 + 8 * SlotBus::kSlotCount;
+constexpr double kMaxMultiplier = 64.0;   // the FASTChip's 16.6 MHz is 16.6x
+struct BusClock {
+    double multiplier = 1.0;
+    std::array<double, SlotBus::kSlotCount> fractions{};
+};
+void putDouble(Blob& out, double v)
+{
+    uint64_t bits = 0;
+    std::memcpy(&bits, &v, sizeof bits);
+    for (int i = 0; i < 8; ++i) out.push_back(uint8_t(bits >> (8 * i)));
+}
+void appendBusClock(Memory& memory, Blob& core)
+{
+    const double multiplier = memory.slotBus().cardClockMultiplier();
+    Blob payload;
+    putDouble(payload, multiplier);
+    bool any = multiplier != 1.0;
+    for (int slot = 0; slot < SlotBus::kSlotCount; ++slot) {
+        const auto* card = memory.slotBus().peripheral(slot);
+        const double f = card ? card->busClockFraction() : 0.0;
+        any = any || f != 0.0;
+        putDouble(payload, f);
+    }
+    if (any) appendSessionCoreSection(core, kBusClockSection, payload);
+}
+bool readBusClock(const Blob& core, BusClock& out, std::string& error)
+{
+    out = BusClock{};
+    Blob payload;
+    bool found = false;
+    if (!findSessionCoreSection(core, kBusClockSection, kBusClockBytes, payload, found, error)) return false;
+    if (!found) return true;
+    auto getDouble = [&](std::size_t at) {
+        uint64_t bits = 0;
+        for (int i = 0; i < 8; ++i) bits |= uint64_t(payload[at + std::size_t(i)]) << (8 * i);
+        double v = 0.0;
+        std::memcpy(&v, &bits, sizeof v);
+        return v;
+    };
+    // Written only when one value is not the stock one, the multiplier in
+    // (0, 64], each carry in [0, 1): anything else is not ours (a NaN fails
+    // every range test).
+    bool sane = payload.size() == kBusClockBytes;
+    if (sane) {
+        out.multiplier = getDouble(0);
+        sane = out.multiplier > 0.0 && out.multiplier <= kMaxMultiplier;
+    }
+    bool any = out.multiplier != 1.0;
+    for (int slot = 0; sane && slot < SlotBus::kSlotCount; ++slot) {
+        const double f = getDouble(8 + 8 * std::size_t(slot));
+        sane = f >= 0.0 && f < 1.0;
+        any = any || f != 0.0;
+        out.fractions[std::size_t(slot)] = f;
+    }
+    if (!sane || !any) { out = BusClock{}; error = "invalid session bus clock section"; return false; }
+    return true;
 }
 }  // namespace (anonymous)
 
@@ -111,7 +196,12 @@ bool describe(SlotPeripheral* card, SessionArchive::Slot& out, std::string& erro
         out.kind = Card::DiskII;
         disk->appendSessionIdentity(out.identity);
     } else if (auto* mb = dynamic_cast<MockingboardCard*>(card)) {
-        out.kind = mb->getVariant() == MockingboardCard::Variant::AC ? Card::Mockingboard : Card::SoundII;
+        out.kind = mb->getVariant() == MockingboardCard::Variant::SoundII ? Card::SoundII : Card::Mockingboard;
+        // The MEGA Audio is kind 2 with identity {2}, its Variant value
+        // (docs/session-format.md); the A/C keeps an empty identity, so
+        // every session saved before it reads the same.
+        if (mb->getVariant() == MockingboardCard::Variant::MegaAudio)
+            out.identity = {uint8_t(MockingboardCard::Variant::MegaAudio)};
     } else if (dynamic_cast<SnesMaxCard*>(card)) out.kind = Card::SnesMax;
     else if (auto* slinky = dynamic_cast<SlinkyCard*>(card)) {
         if (!slinky->romLoaded()) { error = "sessions require the Slinky firmware"; return false; }
@@ -145,7 +235,13 @@ bool captureSession(SessionArchive& out, M6502& cpu, Memory& memory,
     if (!machineId) { error = "session requires a configured machine profile"; return false; }
     if (!configuration(memory, staged.configuration, error)) return false;
     size_t mediaBytes = 0;
-    if (auto* p0 = memory.slotBus().peripheral(0)) { error = slotZeroRefusal(p0); return false; }
+    // Slot 0: the //c-class on-board Sony record, or on a slotted machine
+    // the //e auxiliary slot — the Premium SoftCard //e (kind 37,
+    // SessionCardsCpu.cpp); any other card there is refused by name.
+    if (auto* p0 = memory.slotBus().peripheral(0)) {
+        if (memory.isIIcClass()) { error = slotZeroRefusal(p0); return false; }
+        if (!captureAuxSlotSessionCard(p0, memory.isIIE(), staged.slots[0], error)) return false;
+    }
     if (memory.isIIcClass() && !captureSessionSonyMedia(memory, staged.slots[0], mediaBytes, error)) return false;
     for (int slot = 1; slot <= 7; ++slot) {
         auto* card = memory.slotBus().peripheral(slot);
@@ -166,12 +262,13 @@ bool captureSession(SessionArchive& out, M6502& cpu, Memory& memory,
     SnapshotWriter writer(staged.core, machineId);
     captureMachineState(writer, cpu, memory);
     if (!writer.finish()) { error = "session core capture failed"; return false; }
+    appendBusClock(memory, staged.core);
     out = std::move(staged);
     return true;
 }
 
 bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
-                    uint32_t machineId, std::string& error)
+                    uint32_t machineId, std::string& error, const SessionClock& clock)
 {
     Blob config;
     if (session.version < 1 || session.version > 7) {
@@ -195,7 +292,9 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
         error = "session machine/clock configuration differs; select the matching configuration first";
         return false;
     }
-    if (auto* p0 = memory.slotBus().peripheral(0)) { error = slotZeroRefusal(p0); return false; }
+    SlotPeripheral* const p0 = memory.slotBus().peripheral(0);
+    if (p0 && memory.isIIcClass()) { error = slotZeroRefusal(p0); return false; }
+    std::unique_ptr<SlotPeripheral> auxCard;   // the //e auxiliary slot's, kind 37
     std::array<std::unique_ptr<DiskIICard::SessionRestore>, 8> disks;
     std::array<std::unique_ptr<SlotPeripheral>, 8> devices;
     SessionSonyMedia sonyMedia;
@@ -203,8 +302,11 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
     if (memory.isIIcClass()) {
         if (session.version < 4) { error = "//c sessions require format version 4"; return false; }
         if (!prepareSessionSonyMedia(memory, session.slots[0], sonyMedia, mediaBytes, error, session.version >= 5)) return false;
-    } else if (session.slots[0].kind != Card::Empty || !session.slots[0].identity.empty() || !session.slots[0].state.empty()) {
-        error = "sessions require an empty slot 0"; return false;
+    } else {
+        if (session.version < 7 && session.slots[0].kind != Card::Empty) {
+            error = "this card requires session format version 7"; return false;
+        }
+        if (!prepareAuxSlotSessionCard(p0, memory.isIIE(), session.slots[0], auxCard, error)) return false;
     }
     for (int slot = 1; slot <= 7; ++slot) {
         auto* card = memory.slotBus().peripheral(slot);
@@ -241,14 +343,16 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
                 error = "session media expansion exceeds 128 MiB"; return false;
             }
         } else if (uint8_t(record.kind) > uint8_t(Card::Clock)) {
-            if (!prepareIIcSessionDevice(card, record, slot, devices[slot], mediaBytes, error, session.version >= 5, session.version >= 6)) return false;
+            if (!prepareIIcSessionDevice(card, record, slot, devices[slot], mediaBytes, error, session.version >= 5,
+                                         session.version >= 6, clock.machineHz)) return false;
         } else {
             if (record.kind == Card::Clock && !safeClockState(record.state)) {
                 error = "invalid session clock state"; return false;
             }
             if (record.kind != Card::SnesMax && record.kind != Card::Slinky &&
                 record.kind != Card::Clock &&
-                !safeMockingboardState(record.state, record.kind == Card::SoundII)) {
+                !safeMockingboardState(record.state, record.kind == Card::SoundII,
+                                       record.kind == Card::Mockingboard && !record.identity.empty())) {
                 error = "invalid session Mockingboard register/timer state"; return false;
             }
             // A detached device validates the exact current wire format.
@@ -259,7 +363,9 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
             else if (record.kind == Card::Slinky) validator = std::make_unique<SlinkyCard>(slot);
             else if (record.kind == Card::Clock) validator = std::make_unique<ClockCard>(slot);
             else validator = std::make_unique<MockingboardCard>(slot,
-                record.kind == Card::SoundII ? MockingboardCard::Variant::SoundII : MockingboardCard::Variant::AC);
+                record.kind == Card::SoundII ? MockingboardCard::Variant::SoundII
+                : record.identity.empty()    ? MockingboardCard::Variant::AC
+                                             : MockingboardCard::Variant::MegaAudio);
             const double hz = pom2VideoTiming(memory.videoStandard()).cpuClockHz;
             validator->setCpuClock(hz); validator->setStandardClock(hz);
             validator->loadSnapshotState(record.state.data(), record.state.size());
@@ -280,12 +386,18 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
         core.skipCurrentSection();
     }
     if (!haveEnv || !core.good()) { error = "session core lacks valid environment metadata"; return false; }
+    BusClock busClock;
+    if (!readBusClock(session.core, busClock, error)) return false;
     // Core preflight is the final fallible step. All card/media payloads
     // above are validated and prepared; no host-backed card is admitted.
     SnapshotReader reader(session.core.data(), session.core.size());
     const auto result = restoreMachineState(reader, cpu, memory);
     if (!result.ok) { error = result.error; return false; }
+    // Nothing refuses from here on: the cards go on the saved clock, then
+    // take their records (SessionClock).
+    if (clock.apply) clock.apply();
     applySessionSonyMedia(memory, sonyMedia);
+    if (auxCard) applyCpuSessionCard(p0, auxCard.get());
     for (int slot = 1; slot <= 7; ++slot) {
         auto* card = memory.slotBus().peripheral(slot);
         if (!card) continue;
@@ -296,6 +408,19 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
             card->loadSnapshotState(state.data(), state.size());
         }
     }
+    // Last, over whatever the cards' own loads left (Pom2Core_Snapshot.cpp
+    // does the same). A divider at ratio 1 keeps none (SlotBusClock::
+    // setFraction): `clock.apply` has put the saved clock back first.
+    for (int slot = 0; slot < SlotBus::kSlotCount; ++slot)
+        if (auto* card = memory.slotBus().peripheral(slot))
+            card->setBusClockFraction(busClock.fractions[std::size_t(slot)]);
     return true;
+}
+
+double sessionClockMultiplier(const SessionArchive& session)
+{
+    BusClock busClock;
+    std::string ignored;   // a malformed section: restoreSession refuses it
+    return readBusClock(session.core, busClock, ignored) ? busClock.multiplier : 1.0;
 }
 }

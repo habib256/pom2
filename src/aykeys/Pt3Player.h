@@ -91,10 +91,14 @@
 // lists "1.7734 MHz (ZX Spectrum)" and "1.75 MHz (Pentagon 128K)" among its
 // chip frequencies, and its own AY.pas default is 1 750 000 Hz (with
 // 1 773 400 commented out beside it). POM2 assumes the Spectrum's
-// 1 773 400 Hz (`kSpectrumClockHz`).
+// 1 773 400 Hz (`kSpectrumClockHz`, AyTimeline.h — [B] Leonard's YM format
+// page gives the same figure, "1773400 for ZX-SPECTRUM"), and says in the
+// window that it is an assumption (ClockSource::Convention).
 // [F] Which of the two a given tune was written for is not in the file.
 //     Settled by: the tune's Vortex text module (`ChipFreq=` line), or its
-//     author. At 1.75 MHz a tune plays 1.3 % (23 cents) flat of 1.7734.
+//     author. At 1.75 MHz a tune plays 1.3 % (23 cents) flat of 1.7734 —
+//     so a tune WRITTEN on a Pentagon plays 23 cents sharp under POM2's
+//     assumption, before any rescale to the target chip.
 // The frame rate is 50 Hz — the Spectrum's interrupt, which is what a PT3
 // player is called from. [F] 50 exactly: the Spectrum's real frame rate is
 // near 50 Hz but not 50, and POM2 does not model the difference. Settled by:
@@ -113,8 +117,9 @@
 
 namespace aykeys {
 
-/// The Spectrum 128's AY clock POM2 assumes for a PT3 (see the header).
-inline constexpr double kSpectrumClockHz = 1773400.0;
+// The Spectrum 128's AY clock POM2 assumes for a PT3 (see the header) is
+// `kSpectrumClockHz`, in AyTimeline.h beside the other clocks a tune can be
+// written for; renderPt3 marks it ClockSource::Convention.
 /// The PT3 frame rate (see the header).
 inline constexpr uint32_t kPt3FrameRate = 50;
 

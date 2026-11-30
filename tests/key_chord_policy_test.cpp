@@ -475,6 +475,55 @@ void testNoEmscriptenAbortStubs()
                 g_linesInspected);
 }
 
+// Quick save / load: Ctrl+Alt+1…9 load, Ctrl+Alt+Shift+1…9 save,
+// Ctrl+Alt+0 undo, Ctrl+Alt+Shift+0 a new file — on the top row's positions,
+// never AltGr, never Super, never while a text field is being typed in, and
+// never stealing what the Apple types with Ctrl and a digit.
+void testQuickSlotChords()
+{
+    const int ctrlAlt = kModControl | kModAlt;
+    for (int n = 1; n <= 9; ++n) {
+        const auto load = quickSlotChord(kKey0 + n, ctrlAlt, false, false, false);
+        const auto save = quickSlotChord(kKey0 + n, ctrlAlt | kModShift, false, false, false);
+        if (load.action != QuickSlotKey::Load || load.slot != n ||
+            save.action != QuickSlotKey::Save || save.slot != n) {
+            check(false, "Ctrl+Alt+N loads, Ctrl+Alt+Shift+N saves");
+            return;
+        }
+    }
+    check(true, "Ctrl+Alt+1-9 load slot N, Ctrl+Alt+Shift+1-9 save it");
+    check(quickSlotChord(kKey0, ctrlAlt, false, false, false).action == QuickSlotKey::UndoLoad,
+          "Ctrl+Alt+0 undoes the last load");
+    check(quickSlotChord(kKey0, ctrlAlt | kModShift, false, false, false).action == QuickSlotKey::SaveNew,
+          "Ctrl+Alt+Shift+0 saves to a new file");
+    // The Apple's own Ctrl+digit (Ctrl+2 = NUL, Ctrl+6 = RS; Ctrl+Shift+2 is
+    // a //e's Ctrl-@) stays the Apple's: no Alt, no chord.
+    check(quickSlotChord(kKey2, kModControl, false, false, false).action == QuickSlotKey::None &&
+          quickSlotChord(kKey6, kModControl | kModShift, false, false, false).action == QuickSlotKey::None,
+          "Ctrl+digit and Ctrl+Shift+digit are the Apple's");
+    check(quickSlotChord(kKey0 + 3, kModAlt, false, false, false).action == QuickSlotKey::None,
+          "Alt+digit alone (Open-Apple + digit) is the Apple's");
+    // Windows AltGr is CONTROL|ALT on the right Alt: AltGr+digit types @ # {
+    // on AZERTY, and must never save or load.
+    check(quickSlotChord(kKey0 + 3, ctrlAlt, /*rightAlt=*/true, /*windows=*/true, false).action ==
+              QuickSlotKey::None,
+          "Windows AltGr+digit is a character, not a chord");
+    check(quickSlotChord(kKey0 + 3, ctrlAlt, /*rightAlt=*/false, /*windows=*/true, false).action ==
+              QuickSlotKey::Load,
+          "left Ctrl + left Alt on Windows is the chord");
+    check(quickSlotChord(kKey0 + 3, ctrlAlt, /*rightAlt=*/true, /*windows=*/false, false).action ==
+              QuickSlotKey::Load,
+          "right Alt off Windows is no AltGr: the chord");
+    check(quickSlotChord(kKey0 + 3, ctrlAlt | kModSuper, false, false, false).action == QuickSlotKey::None,
+          "with Super (Cmd / Win) it is the system's");
+    check(quickSlotChord(kKey0 + 3, ctrlAlt, false, false, /*typingText=*/true).action == QuickSlotKey::None,
+          "a text field being typed in keeps its keys");
+    check(quickSlotChord(65 /* GLFW_KEY_A */, ctrlAlt, false, false, false).action == QuickSlotKey::None &&
+          quickSlotChord(kKeyF, ctrlAlt, false, false, false).action == QuickSlotKey::None &&
+          quickSlotChord(320 /* GLFW_KEY_KP_0 */, ctrlAlt, false, false, false).action == QuickSlotKey::None,
+          "letters (Ctrl+Alt+F / G stay theirs) and the numeric pad are not slots");
+}
+
 }  // namespace
 
 int main()
@@ -491,6 +540,7 @@ int main()
     testLinuxAltGr();
     testScannerSeesWhatItShould();
     testNoEmscriptenAbortStubs();
+    testQuickSlotChords();
 
     if (failures) {
         std::printf("key_chord_policy: %d failure(s)\n", failures);

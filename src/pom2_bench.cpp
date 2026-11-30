@@ -51,6 +51,8 @@
 #include "M6502.h"
 #include "Memory.h"
 #include "MemoryHeatmap.h"
+#include "Utf8Path.h"
+#include "Utf8Args.h"
 
 #include <chrono>
 #include <cstdint>
@@ -67,7 +69,7 @@ namespace {
 bool fileExists(const std::string& p)
 {
     std::error_code ec;
-    return std::filesystem::is_regular_file(p, ec);
+    return std::filesystem::is_regular_file(pom2::fsPath(p), ec);
 }
 
 // Probe the conventional in-repo locations so the bench works whether it is
@@ -165,6 +167,7 @@ void usage(const char* prog)
 
 int main(int argc, char** argv)
 {
+    pom2::Utf8Args utf8Args(argc, argv);   // UTF-8 on Windows too (Utf8Args.h)
     std::string romArg, promArg, diskArg, modeArg = "ntsc";
     int  frames         = 300;
     int  cyclesPerFrame = 0;      // 0 = derive from the video standard

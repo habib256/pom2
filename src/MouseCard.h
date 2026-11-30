@@ -109,8 +109,22 @@ public:
     /// ROMs the card refuses to plug — MainWindow's
     /// `plugSlotsFromSettings()` checks the result.
     bool loadRoms(const std::string& slotRomPath, const std::string& mcuRomPath);
+    /// The same two dumps from memory (a session carries them): 2048 bytes
+    /// each, the MCU image as its file is (chip $0000 first).
+    bool installRoms(const uint8_t* slotBytes, std::size_t slotLen,
+                     const uint8_t* mcuBytes, std::size_t mcuLen);
+    const std::array<uint8_t, 0x800>& slotRomImage() const { return slotRom; }
+    const std::array<uint8_t, 0x800>& mcuRomImage() const { return mcuRomImage_; }
 
     bool isReady() const { return slotRomLoaded && mcu.isRomLoaded(); }
+
+    /// The 'MSE1' blob's exact size — a session record (kind 23) is that
+    /// blob, which carries no cycle stamp: the MCU is paced by the cycles it
+    /// is handed, and its whole state (registers, RAM, ports, timer,
+    /// interrupt latches) is inside.
+    static constexpr std::size_t kSnapshotBytes =
+        21 + M68705P3::kSnapshotBytes + MC6821::kSnapshotBytes;
+    void seedHostMouse(uint8_t x, uint8_t y, bool button) override;
 
     /// Host-mouse position update. `rawX` and `rawY` are running
     /// counters in Apple II screen-coordinate units (0..0xFF wrap is
@@ -189,6 +203,7 @@ private:
     M68705P3 mcu;
     MC6821   pia;
     std::array<uint8_t, 0x800> slotRom{};
+    std::array<uint8_t, 0x800> mcuRomImage_{};   // the 341-0269 file, verbatim
     bool     slotRomLoaded = false;
 
     // EPROM bank-select: 0..0x700 in steps of 0x100 (8 banks of 256 B).

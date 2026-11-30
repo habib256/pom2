@@ -1,0 +1,251 @@
+// POM2 Apple II Emulator
+// Copyright (C) 2026 VERHILLE Arnaud
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+// AI control server — the cross-development route:
+//
+//   POST /program/load   {"path":"PART5#066000"}                 store it
+//                        {"path":"part5.bin","addr":24576}       at an address
+//                        {..., "session":"part4.pom2session"}    restore first
+//                        {..., "run":24576}                      then jump
+//                        {..., "mount":{"slot":6,"drive":0,"path":"demo.dsk"}}
+//                                    swap that drive's disk after the restore
+//
+// `mount` has /disk's shape: slot 1-7, drive 0-based (0 = drive 1). It runs
+// between the session restore and the store, through the same owner-thread
+// mount as `--session-load s --mount s6d1:demo.dsk` (SessionFiles.h).
+//
+// The command line's `--session-load s --load a:f --run a` for a POM2 that is
+// already open: the assembler's post-build step calls it, and the window, the
+// panels and the debugger's breakpoints stay where they are. The three steps
+// existed as /session/load, /mem and /cpu; what they could not give is the
+// machine standing still between them (ProgramLoad.h has the measurement of
+// what ran in the gap), nor a file read by path, nor the language card.
+//
+// Same perimeter as every route: the token / Host fence ahead of the
+// dispatch, and both paths through the working-directory fence.
+
+#include "AiControlJson.h"
+#include "AiControlServer.h"
+#include "Pom2Build.h"
+
+#if POM2_HAS_SOCKETS
+
+#include "EmulationController.h"
+#include "Logger.h"
+#include "ProgramLoad.h"
+#include "SessionFiles.h"
+
+#include <cctype>
+#include <cstdio>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace pom2 {
+
+using namespace aijson;
+
+namespace {
+
+/// The value of `key` when it is an object: its text into `object`, and the
+/// body with that value replaced by `null` into `rest`. AiControlJson reads
+/// FLAT objects — a key scan walks into a nested one, so the request's own
+/// "path" could be found inside "mount" — hence the top level is read from
+/// `rest`. Absent key: true, `object` empty. Not an object: false.
+bool takeObjectField(const std::string& body, const std::string& key,
+                     std::string& object, std::string& rest)
+{
+    object.clear();
+    rest = body;
+    const size_t at = jsonFindValueAt(body, key);
+    if (at == std::string::npos) return true;
+    size_t i = at;
+    while (i < body.size() && std::isspace(static_cast<unsigned char>(body[i]))) ++i;
+    if (i >= body.size() || body[i] != '{') return false;
+    int depth = 0;
+    bool inString = false;
+    for (size_t j = i; j < body.size(); ++j) {
+        const char c = body[j];
+        if (inString) {
+            if (c == '\\') ++j;
+            else if (c == '"') inString = false;
+            continue;
+        }
+        if (c == '"') inString = true;
+        else if (c == '{') ++depth;
+        else if (c == '}' && --depth == 0) {
+            object = body.substr(i, j - i + 1);
+            rest   = body.substr(0, i) + "null" + body.substr(j + 1);
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+void AiControlServer::handleProgramLoad(socket_t fd, const Request& req)
+{
+    if (req.method != "POST") { sendJsonError(fd, 405, "POST only"); return; }
+    if (!ctrl_)               { sendJsonError(fd, 503, "no controller"); return; }
+
+    // Every field validated before anything is read or parked.
+    std::string mountBody, top;
+    if (!takeObjectField(req.body, "mount", mountBody, top)) {
+        sendJsonError(fd, 400, "mount must be an object {\"slot\":N,\"drive\":N,\"path\":\"...\"}");
+        return;
+    }
+    const std::string path    = jsonGetString(top, "path");
+    const std::string session = jsonGetString(top, "session");
+    if (path.empty()) { sendJsonError(fd, 400, "missing \"path\""); return; }
+    bool reopen = false;
+    if (!jsonOptionalBoolOk(top, "reopen_disks", reopen)) {
+        sendJsonError(fd, 400, "reopen_disks must be true or false"); return;
+    }
+    if (reopen && session.empty()) {
+        sendJsonError(fd, 400, "reopen_disks needs the \"session\" it reopens"); return;
+    }
+    DebuggerRestore debugger = DebuggerRestore::Auto;
+    if (!parseDebuggerRestore(top, debugger)) {
+        sendJsonError(fd, 400, "debugger must be \"auto\", \"keep\" or \"replace\""); return;
+    }
+    long addr = -1, run = -1;
+    if (!jsonOptionalIntOk(top, "addr", addr) || addr < -1 || addr > 0xFFFF) {
+        sendJsonError(fd, 400, "addr must be an integer 0..65535"); return;
+    }
+    if (!jsonOptionalIntOk(top, "run", run) || run < -1 || run > 0xFFFF) {
+        sendJsonError(fd, 400, "run must be an integer 0..65535"); return;
+    }
+    long mountSlot = -1, mountDrive = 0;
+    std::optional<std::string> safeMount;
+    if (!mountBody.empty()) {
+        if (!jsonOptionalIntOk(mountBody, "slot", mountSlot) || mountSlot < 1 || mountSlot > 7) {
+            sendJsonError(fd, 400, "mount.slot must be 1..7"); return;
+        }
+        if (!jsonOptionalIntOk(mountBody, "drive", mountDrive) || mountDrive < 0 || mountDrive > 13) {
+            sendJsonError(fd, 400, "mount.drive must be 0..13 (0 = drive 1, as /disk)"); return;
+        }
+        const std::string mountPath = jsonGetString(mountBody, "path");
+        if (mountPath.empty()) { sendJsonError(fd, 400, "missing mount.path"); return; }
+        safeMount = fencedPath(mountPath, /*mustExist=*/true);
+        if (!safeMount) {
+            sendJsonError(fd, 403, "mount.path rejected: must resolve to a file under the "
+                                   "emulator working directory (received \"" + mountPath + "\")");
+            return;
+        }
+    }
+    const auto safe = fencedPath(path, /*mustExist=*/true);
+    if (!safe) {
+        sendJsonError(fd, 403, "path rejected: must resolve to a file under the "
+                               "emulator working directory (received \"" + path + "\")");
+        return;
+    }
+    std::optional<std::string> safeSession;
+    if (!session.empty()) {
+        safeSession = fencedPath(session, /*mustExist=*/true);
+        if (!safeSession) {
+            sendJsonError(fd, 403, "session rejected: must resolve to a file under the "
+                                   "emulator working directory (received \"" + session + "\")");
+            return;
+        }
+    }
+    // The file is read before the machine is touched: a bad path, a missing
+    // tag or a span across the I/O page is a 400 with nothing changed.
+    ProgramImage image;
+    std::string error;
+    if (!readProgramImage(*safe, static_cast<int>(addr), image, error)) {
+        sendJsonError(fd, 400, error); return;
+    }
+
+    // From here the CPU stands still until the jump, or until this scope
+    // ends: a failure puts the machine back the way it was found.
+    MachineHold hold(*ctrl_);
+    hold.engage();
+    std::vector<SessionHostPath> recorded;
+    std::vector<std::string> notes;
+    SessionLoadOptions load;
+    load.recordedPaths = &recorded;
+    load.debugger = debugger;
+    load.notes = &notes;
+    load.anchorQuickSlots = true;
+    if (safeSession && !loadSessionFile(*ctrl_, *safeSession, error, load)) {
+        sendJsonError(fd, 400, "session: " + error); return;
+    }
+    // The recorded source disks back in their drives — all but the one
+    // "mount" names, which wins.
+    std::string reopened;
+    if (reopen) {
+        std::vector<std::pair<int, int>> explicitDrives;
+        if (safeMount) explicitDrives.emplace_back(static_cast<int>(mountSlot), static_cast<int>(mountDrive));
+        reopened = "," + reopenRecordedDisks(recorded, explicitDrives);
+    }
+    if (safeMount && !mountSessionDrive(*ctrl_, static_cast<int>(mountSlot),
+                                        static_cast<int>(mountDrive), *safeMount, error)) {
+        sendJsonError(fd, 400, "mount: " + error); return;
+    }
+    if (!storeProgramImage(*ctrl_, image, error)) { sendJsonError(fd, 400, error); return; }
+    if (run >= 0) {
+        startProgramAt(*ctrl_, static_cast<uint16_t>(run));
+        hold.handOver();
+    } else {
+        hold.resume();
+    }
+    char body[128];
+    std::snprintf(body, sizeof body,
+                  "{\"addr\":%u,\"len\":%zu,\"session\":%s,\"mount\":%s,\"run\":%ld",
+                  static_cast<unsigned>(image.address), image.bytes.size(),
+                  safeSession ? "true" : "false", safeMount ? "true" : "false", run);
+    sendJsonOk(fd, std::string(body) + reopened + "," + notesJson(notes) + "}");
+}
+
+bool AiControlServer::parseDebuggerRestore(const std::string& body, DebuggerRestore& out)
+{
+    if (jsonFindValueAt(body, "debugger") == std::string::npos) return true;
+    const std::string v = jsonGetString(body, "debugger");
+    if (v == "auto")    { out = DebuggerRestore::Auto;    return true; }
+    if (v == "keep")    { out = DebuggerRestore::Keep;    return true; }
+    if (v == "replace") { out = DebuggerRestore::Replace; return true; }
+    return false;
+}
+
+std::string AiControlServer::notesJson(const std::vector<std::string>& notes)
+{
+    std::string out = "\"notes\":[";
+    for (std::size_t i = 0; i < notes.size(); ++i) {
+        if (i) out += ",";
+        out += "\"" + jsonEscape(notes[i]) + "\"";
+    }
+    return out + "]";
+}
+
+std::string AiControlServer::reopenRecordedDisks(const std::vector<SessionHostPath>& recorded,
+                                                 const std::vector<std::pair<int, int>>& explicitDrives)
+{
+    std::vector<std::string> kept;
+    const int count = reopenSessionDisks(*ctrl_, recorded, explicitDrives, kept);
+    std::string out = "\"reopened\":" + std::to_string(count) + ",\"kept\":[";
+    for (std::size_t i = 0; i < kept.size(); ++i) {
+        if (i) out += ",";
+        out += "\"" + jsonEscape(kept[i]) + "\"";
+        log().warn("AICtrl", kept[i]);
+    }
+    return out + "]";
+}
+
+}  // namespace pom2
+
+#endif // POM2_HAS_SOCKETS

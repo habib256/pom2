@@ -29,6 +29,7 @@
 #include "VirtualIISoundLoader.h"
 
 #include "third_party/miniaudio.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cmath>
@@ -95,7 +96,11 @@ bool decodePrinterSample(const std::string& path, std::vector<float>& data,
     if (!pom2::virtualIIContainerComplete(path)) return false;
     ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 1, 0);
     ma_decoder dec;
+#ifdef _WIN32   // miniaudio's narrow opener reads the ANSI code page (Utf8Path.h)
+    if (ma_decoder_init_file_w(pom2::fsPath(path).c_str(), &cfg, &dec) != MA_SUCCESS)
+#else
     if (ma_decoder_init_file(path.c_str(), &cfg, &dec) != MA_SUCCESS)
+#endif
         return decodeVirtualIIOriginal(path, data, rate, 20ull * 192000ull) && data.size() >= 8;
     rate = dec.outputSampleRate;
     ma_uint64 total = 0;
@@ -396,7 +401,7 @@ bool PrinterSoundDevice::loadRecordedBank(const std::string& dir)
     const auto load = [&dir](const char* name, Take& out, bool loop) {
         std::vector<float> data;
         uint32_t rate = 0;
-        const std::string path = (fs::path(dir) / name).string();
+        const std::string path = pom2::utf8(pom2::fsPath(dir) / pom2::fsPath(name));
         if (!decodePrinterSample(path, data, rate)) return false;
         if (loop) {
             // An MP3 carries encoder padding at both ends: a few dozen

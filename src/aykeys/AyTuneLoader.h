@@ -23,9 +23,13 @@
 //   gzip   ($1F $8B)          — a .vgz: inflated through the caller's
 //                               `Gunzip`, then detected again. Without one,
 //                               refused by name.
-//   LHA    ("-lh?-" at 2)     — the wrapper most YM files in the wild come
-//                               in. No decoder here: refused BY NAME, with
-//                               what to do, so it never reads as "corrupt".
+//   LHA    ("-l??-" at 2)     — the wrapper most YM files in the wild come
+//                               in: a one-member -lh5- or -lh0- archive is
+//                               unpacked (LhaArchive.h, CRC-checked), then
+//                               detected again; the tune's clock origin then
+//                               ends ", LHA-packed (lh5)". Any other method,
+//                               several members, a nested wrapper: refused
+//                               by name.
 //   VGM    ("Vgm ")           — AyRegisterStream.h
 //   YM     ("YM2!"..."YM6!")  — AyRegisterStream.h
 //   PT3    ("ProTracker 3." / "Vortex Tracker II", or the header text

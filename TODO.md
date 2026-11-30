@@ -62,6 +62,14 @@ expression conditions / access counters / code-data log, and
 | [UI-009](docs/backlog/ui-debugger.md#ui-009) | Decided 2026-11-25: hover preview from libretro's Apple II thumbnails. First the woz-a-day DAT (libretro-database), then the thumbnail set; a disk with no picture shows nothing (no fallback capture). |
 | [CARDS-017](docs/backlog/cards.md#cards-017) | Hayes AT layer on the SSC for ProTERM BBS dialling. |
 
+**A new `pom2_firm` item is due on archive.org** (owner, 2026-11-29), for the
+Mockingboard speech chip's ROM: the SSI-263A parameter ROM that `RomCatalog.h`
+lists (`Ssi263NativeVoice::kRomPath`, 2 KiB) is not in the archive, so no
+user can download it and the speech chip's synthesised voice stays out of
+reach. Rebuild `pom2_firm.zip` from the current catalogue, upload it as a NEW item, and move
+`kPom2RomArchiveUrl` to it in the same commit
+([how](docs/backlog/release.md#archiveorg-media--not-a-per-release-chore-ci-says-when)).
+
 **ROMs MAME has and POM2 lacks** ([audit](docs/audits/rom-gaps-vs-mame-2026-11-23.md)), each from
 RetroBIOS at the pinned commit; a new catalogue entry also goes into `pom2_firm.zip`:
 

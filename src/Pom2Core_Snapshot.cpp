@@ -34,6 +34,7 @@
 #include "SmartPort35Unit.h"
 #include "SmartPortCard.h"
 #include "SnapshotIO.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <array>
@@ -93,7 +94,9 @@ bool Core::saveState(std::vector<std::uint8_t>& out)
     if (state.diskII) {
         state.diskII->appendSessionIdentity(diskIdentity);
         state.diskII->appendSdkTiming(diskTiming);
-        if (!state.diskII->appendSessionState(disk, state.error)) return false;
+        // The SDK state keeps the Disk II record as it always was: both
+        // copies of a writable surface (a netplay peer may be older).
+        if (!state.diskII->appendSessionState(disk, state.error, /*compactSurfaces=*/false)) return false;
     }
     if (state.smartPort) {
         smartPort.push_back(static_cast<uint8_t>(state.smartPort->getSlot()));
@@ -507,7 +510,7 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
         }
         if (!hr.blob(diskRegisters, 64) || !hr.done()) return fail("Invalid SDK hard disk state");
         const auto& live = trackedDisk->changedBlocks();
-        std::ifstream base(state.hardDiskBasePath, std::ios::binary);
+        std::ifstream base(pom2::fsPath(state.hardDiskBasePath), std::ios::binary);
         for (uint32_t b = 0; b < live.size(); ++b) {
             if (!live[b] || diskChanged[b]) continue;
             std::pair<uint32_t, std::array<uint8_t, 512>> entry{b, {}};

@@ -40,6 +40,8 @@
 #include "MediaNotch.h"
 #include "ProDOSDiskFs.h"
 #include "ProDOSImageFile.h"
+#include "Utf8Path.h"
+#include "Utf8Args.h"
 
 #include <cctype>
 #include <cstdint>
@@ -91,7 +93,7 @@ void usage()
 
 bool readHostFile(const std::string& path, std::vector<uint8_t>& out)
 {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) return false;
     out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
     return !f.bad();
@@ -99,14 +101,14 @@ bool readHostFile(const std::string& path, std::vector<uint8_t>& out)
 
 bool writeHostFile(const std::string& path, const std::vector<uint8_t>& data)
 {
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    std::ofstream f(pom2::fsPath(path), std::ios::binary | std::ios::trunc);
     f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
     return bool(f);
 }
 
 std::string lowerExtension(const std::string& path)
 {
-    std::string ext = std::filesystem::path(path).extension().string();
+    std::string ext = pom2::utf8(pom2::fsPath(path).extension());
     for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return ext;
 }
@@ -180,6 +182,7 @@ std::string dateText(uint16_t date)
 
 int main(int argc, char** argv)
 {
+    pom2::Utf8Args utf8Args(argc, argv);   // UTF-8 on Windows too (Utf8Args.h)
     bool raw = false, tokenize = true, typeGiven = false, auxGiven = false;
     bool dataForkOnly = false;
     uint8_t typeArg = 0;
@@ -274,16 +277,16 @@ int main(int argc, char** argv)
             std::fprintf(stderr, "%s: the volume changed size; not written\n", imagePath.c_str());
             return 1;
         }
-        const std::filesystem::path target(imagePath);
+        const std::filesystem::path target(pom2::fsPath(imagePath));
         const std::filesystem::path tmp = pom2::tempSiblingPath(target);
         std::error_code ec;
         if (!pom2::prepareTempPath(tmp, ec)) {
-            std::fprintf(stderr, "%s: %s\n", tmp.string().c_str(), ec.message().c_str());
+            std::fprintf(stderr, "%s: %s\n", pom2::utf8(tmp).c_str(), ec.message().c_str());
             return 1;
         }
-        if (!writeHostFile(tmp.string(), out)) {
+        if (!writeHostFile(pom2::utf8(tmp), out)) {
             std::filesystem::remove(tmp, ec);
-            std::fprintf(stderr, "%s: write failed\n", tmp.string().c_str());
+            std::fprintf(stderr, "%s: write failed\n", pom2::utf8(tmp).c_str());
             return 1;
         }
         if (!pom2::replaceMediaFileAtomic(tmp, target, ec)) {

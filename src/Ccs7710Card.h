@@ -70,6 +70,9 @@ public:
     /// `ccs7710_firmware` = "pom2").
     void useOwnFirmware();
     bool romLayoutError() const { return romLayoutError_; }
+    /// The 256-byte page the card serves (the PROMs' nibbles combined, or
+    /// POM2's page) — what a session's identity carries.
+    const std::array<uint8_t, 256>& rom() const { return rom_; }
 
     /// A byte from the far end of the line.
     void receive(uint8_t b);

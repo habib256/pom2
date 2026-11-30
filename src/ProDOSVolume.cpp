@@ -19,6 +19,7 @@
 #include "ProDOSHostNameMap.h"
 #include "AtomicFileReplace.h"
 #include "Logger.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <array>
@@ -208,8 +209,8 @@ std::string sanitiseProDOSName(const std::string& hostName,
                                bool stripKnownExt = true,
                                bool leadingDot = false)
 {
-    fs::path p(hostName);
-    std::string raw = p.filename().string();
+    fs::path p(pom2::fsPath(hostName));
+    std::string raw = pom2::utf8(p.filename());
 
     // Strip well-known extensions so they don't eat into the 15-char ProDOS
     // name budget (e.g. "HELLO.BAS" → "HELLO" with file_type=BAS). Other
@@ -460,7 +461,7 @@ std::vector<HostEntry> nameHostDir(const fs::path& hostPath, const fs::path& roo
     for (const auto& entry : fs::directory_iterator(hostPath, ec)) {
         // Skip dotfiles (e.g. .DS_Store) — they pollute the synth volume
         // with platform metadata the guest can't make sense of.
-        const std::string nm = entry.path().filename().string();
+        const std::string nm = pom2::utf8(entry.path().filename());
         if (!nm.empty() && nm.front() == '.') continue;
         std::error_code lec;
         if (entry.is_symlink(lec)) {
@@ -498,7 +499,7 @@ std::vector<HostEntry> nameHostDir(const fs::path& hostPath, const fs::path& roo
         he.path = path;
         if (fs::is_directory(path, ec)) {
             he.isDir      = true;
-            std::string dirName = path.filename().string();
+            std::string dirName = pom2::utf8(path.filename());
             const bool dotted = stripHostLeadingDotEscape(dirName);
             he.prodosName = uniqueName(sanitiseProDOSName(dirName, true, dotted),
                                        usedNames);
@@ -519,8 +520,8 @@ std::vector<HostEntry> nameHostDir(const fs::path& hostPath, const fs::path& roo
         }
         // A `NAME#TTAAAA` tag (stripHostFileTag) overrides both; without
         // one, the extension picks the type.
-        std::string hostName = path.filename().string();
-        he.fileType = prodosTypeFromExtension(path.extension().string());
+        std::string hostName = pom2::utf8(path.filename());
+        he.fileType = prodosTypeFromExtension(pom2::utf8(path.extension()));
         // BASIC.SYSTEM writes every Applesoft program with aux_type $0801 —
         // the load address — and re-SAVEs one it LOADed the same way. With
         // aux 0 here, the guest's re-SAVE of `hello.bas` changed the entry's
@@ -559,7 +560,7 @@ void scanHostFolder(const fs::path& hostPath, PreparedDir& dir,
 {
     if (depth > kMaxRecursionDepth) {
         pom2::log().warn("ProDOSVol",
-            "skipping subtree, recursion depth exceeded: " + hostPath.string());
+            "skipping subtree, recursion depth exceeded: " + pom2::utf8(hostPath));
         return;
     }
 
@@ -569,11 +570,11 @@ void scanHostFolder(const fs::path& hostPath, PreparedDir& dir,
     {
         std::error_code cec;
         const fs::path canon = fs::weakly_canonical(hostPath, cec);
-        const std::string key = cec ? hostPath.string() : canon.string();
+        const std::string key = cec ? pom2::utf8(hostPath) : pom2::utf8(canon);
         if (!visited.insert(key).second) {
             pom2::log().warn("ProDOSVol",
                 "skipping already-visited directory (link cycle): " +
-                hostPath.string());
+                pom2::utf8(hostPath));
             return;
         }
     }
@@ -586,13 +587,13 @@ void scanHostFolder(const fs::path& hostPath, PreparedDir& dir,
     if (rec) {
         rec->clear();
         for (const HostEntry& he : entries)
-            rec->push_back({he.path.filename().string(), he.prodosName, he.isDir,
+            rec->push_back({pom2::utf8(he.path.filename()), he.prodosName, he.isDir,
                             he.skipReason != nullptr, false, he.fileType, he.auxType, 0, 0xE3});
     }
 
     for (std::size_t ei = 0; ei < entries.size(); ++ei) {
         const HostEntry& he = entries[ei];
-        const std::string leaf = he.path.filename().string();
+        const std::string leaf = pom2::utf8(he.path.filename());
         if (he.skipReason) {
             pom2::log().warn("ProDOSVol",
                 std::string("skipping ") + he.skipReason + ": " + leaf);
@@ -919,12 +920,12 @@ ProDOSBuildResult buildVolumeFromFolder(const std::string& hostFolder,
     PreparedDir root;
     {
         std::error_code cec;
-        fs::path served = fs::weakly_canonical(fs::path(hostFolder), cec);
-        if (cec) served = fs::path(hostFolder);
+        fs::path served = fs::weakly_canonical(pom2::fsPath(hostFolder), cec);
+        if (cec) served = pom2::fsPath(hostFolder);
         std::unordered_set<std::string> visited;
         std::size_t stagedBytes = 0;
         auto names = std::make_shared<HostNameMap>();
-        scanHostFolder(hostFolder, root, /*depth=*/0, result, served, visited,
+        scanHostFolder(pom2::fsPath(hostFolder), root, /*depth=*/0, result, served, visited,
                        stagedBytes, convertText, names.get());
         if (result.error.empty()) recordFolderNameMap(hostFolder, std::move(names));
     }
@@ -1052,20 +1053,20 @@ FileWriteResult writeFileAtomic(const fs::path& dest,
         if (hostFileHolds(dest, bytes)) return FileWriteResult::Unchanged;
         if (createOnly) return FileWriteResult::Exists;
     }
-    if (ec) { err = "cannot inspect " + dest.string() + ": " + ec.message(); return FileWriteResult::Error; }
+    if (ec) { err = "cannot inspect " + pom2::utf8(dest) + ": " + ec.message(); return FileWriteResult::Error; }
     // Unique per process + per call — a fixed `<dest>.tmp` is the name every
     // POM2 instance picks, and two flushing the same host folder truncated
     // each other's in-flight write. See tempSiblingPath().
     const fs::path tmp = tempSiblingPath(dest);
     std::error_code tmpEc;
     if (!prepareTempPath(tmp, tmpEc)) {
-        err = "cannot prepare " + tmp.string() + ": " + tmpEc.message();
+        err = "cannot prepare " + pom2::utf8(tmp) + ": " + tmpEc.message();
         return FileWriteResult::Error;
     }
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         if (!out) {
-            err = "cannot open " + tmp.string() + " for write";
+            err = "cannot open " + pom2::utf8(tmp) + " for write";
             fs::remove(tmp, ec);
             return FileWriteResult::Error;
         }
@@ -1077,7 +1078,7 @@ FileWriteResult writeFileAtomic(const fs::path& dest,
         out.close();
         if (!out) {
             fs::remove(tmp, ec);
-            err = "write failed on " + tmp.string();
+            err = "write failed on " + pom2::utf8(tmp);
             return FileWriteResult::Error;
         }
     }
@@ -1106,7 +1107,7 @@ FileWriteResult writeFileAtomic(const fs::path& dest,
                            fs::exists(dest, existsEc)))
             return FileWriteResult::Exists;
         err = std::string(createOnly ? "cannot publish " : "cannot replace ") +
-              dest.string() + ": " + ec.message();
+              pom2::utf8(dest) + ": " + ec.message();
         return FileWriteResult::Error;
     }
     return FileWriteResult::Written;
@@ -1154,7 +1155,7 @@ void applyAccessByteToHost(const fs::path& dest, std::uint8_t access)
     }
     if (sec) {
         pom2::log().warn("ProDOSVol", "decode: cannot set the read-only bit on " +
-                         dest.string() + " (" + sec.message() + ")");
+                         pom2::utf8(dest) + " (" + sec.message() + ")");
     }
 }
 
@@ -1380,7 +1381,7 @@ void decodeOneDir(DecodeWalk& w,
         }
         if (live) {
             pom2::log().warn("ProDOSVol", "decode: too deep to save under " + hostFolder);
-            noteUnsaved(r, fs::path(hostFolder).filename().string() + "/... (too deep)");
+            noteUnsaved(r, pom2::utf8(pom2::fsPath(hostFolder).filename()) + "/... (too deep)");
         }
         return;
     }
@@ -1411,8 +1412,8 @@ void decodeOneDir(DecodeWalk& w,
     };
     {
         std::error_code lec;
-        for (const auto& de : fs::directory_iterator(hostFolder, lec)) {
-            std::string actual = de.path().filename().string();
+        for (const auto& de : fs::directory_iterator(pom2::fsPath(hostFolder), lec)) {
+            std::string actual = pom2::utf8(de.path().filename());
             existingHostNames.emplace(foldCase(actual), std::move(actual));
         }
     }
@@ -1427,7 +1428,7 @@ void decodeOneDir(DecodeWalk& w,
     // to touch it.
     std::size_t symlinksIgnored = 0;
     std::vector<HostEntry> named;
-    const auto mapped = w.mountNames ? w.mountNames->dirs.find(hostNameMapKey(hostFolder))
+    const auto mapped = w.mountNames ? w.mountNames->dirs.find(hostNameMapKey(pom2::fsPath(hostFolder)))
                                      : decltype(w.mountNames->dirs.end()){};
     if (w.mountNames && mapped != w.mountNames->dirs.end()) {
         // The names this directory was SERVED under, not a replay of what is
@@ -1435,7 +1436,7 @@ void decodeOneDir(DecodeWalk& w,
         // shift a collision suffix onto a neighbour (STORAGE-014 #1).
         for (const auto& e : mapped->second) {
             HostEntry he;
-            he.path = fs::path(hostFolder) / e.leaf;
+            he.path = pom2::fsPath(hostFolder) / pom2::fsPath(e.leaf);
             he.isDir = e.isDir; he.prodosName = e.prodosName;
             he.fileType = e.fileType; he.auxType = e.auxType;
             he.skipReason = e.skipped ? "skipped at mount" : nullptr;
@@ -1443,7 +1444,7 @@ void decodeOneDir(DecodeWalk& w,
             named.push_back(std::move(he));
         }
     } else {
-        named = nameHostDir(hostFolder, w.rootReal, symlinksIgnored);
+        named = nameHostDir(pom2::fsPath(hostFolder), w.rootReal, symlinksIgnored);
     }
     std::unordered_map<std::string, const HostEntry*> sources;
     // The same for the served SUBDIRECTORIES. Only files used to be matched,
@@ -1473,8 +1474,8 @@ void decodeOneDir(DecodeWalk& w,
                 else ++served;
             }
             if (hidden) {
-                usedHostNames.insert(he.path.filename().string());
-                hiddenFolded.insert(foldCase(he.path.filename().string()));
+                usedHostNames.insert(pom2::utf8(he.path.filename()));
+                hiddenFolded.insert(foldCase(pom2::utf8(he.path.filename())));
             } else if (!he.isDir)
                 sources.emplace(he.prodosName, &he);
             else
@@ -1487,7 +1488,7 @@ void decodeOneDir(DecodeWalk& w,
     auto reuseExistingSpelling = [&](const std::string& wanted, bool& found) {
         found = true;
         std::error_code xec;
-        if (fs::exists(fs::path(hostFolder) / wanted, xec)) return wanted;
+        if (fs::exists(pom2::fsPath(hostFolder) / pom2::fsPath(wanted), xec)) return wanted;
         const auto it = existingHostNames.find(foldCase(wanted));
         if (it != existingHostNames.end()) return it->second;
         found = false;
@@ -1575,21 +1576,21 @@ void decodeOneDir(DecodeWalk& w,
                 std::string dirHost;
                 bool ownSource = false;
                 if (const auto d = dirSources.find(rawDirName); d != dirSources.end()) {
-                    const std::string src = d->second->path.filename().string();
+                    const std::string src = pom2::utf8(d->second->path.filename());
                     if (usedHostNames.count(src) == 0) { dirHost = src; ownSource = true; }
                 }
                 if (dirHost.empty()) {
                     bool onDisk = false;
                     const std::string sp = reuseExistingSpelling(hostDirStem, onDisk);
                     std::error_code dec;
-                    dirHost = (onDisk && fs::is_directory(fs::path(hostFolder) / sp, dec))
+                    dirHost = (onDisk && fs::is_directory(pom2::fsPath(hostFolder) / pom2::fsPath(sp), dec))
                         ? sp : hostDirStem;
                 }
-                const fs::path subDest = fs::path(hostFolder) /
-                    reserveHostName(usedHostNames, dirHost, &usedFolded, ownSource);
+                const fs::path subDest = pom2::fsPath(hostFolder) /
+                    pom2::fsPath(reserveHostName(usedHostNames, dirHost, &usedFolded, ownSource));
                 if (!destStaysInsideRoot(w, subDest)) {
                     pom2::log().warn("ProDOSVol",
-                        "decode: refusing subdir " + subDest.string() +
+                        "decode: refusing subdir " + pom2::utf8(subDest) +
                         " — it resolves outside the served folder");
                     ++r.filesSkipped;
                     ++r.dirsSkipped;
@@ -1600,7 +1601,7 @@ void decodeOneDir(DecodeWalk& w,
                 ensureDirectory(subDest, ec);
                 if (ec) {
                     pom2::log().warn("ProDOSVol",
-                        "cannot create subdir " + subDest.string() + ": " + ec.message());
+                        "cannot create subdir " + pom2::utf8(subDest) + ": " + ec.message());
                     ++r.filesSkipped;
                     ++r.dirsSkipped;
                     // The directory and every file in it are the guest's data
@@ -1613,7 +1614,7 @@ void decodeOneDir(DecodeWalk& w,
                 }
                 --w.dirsLeft;
                 ++r.dirsCreated;
-                decodeOneDir(w, keyPtr, subDest.string(), depth + 1);
+                decodeOneDir(w, keyPtr, pom2::utf8(subDest), depth + 1);
                 if (w.ioFailed) return;
                 continue;
             }
@@ -1788,7 +1789,7 @@ void decodeOneDir(DecodeWalk& w,
             // `chmod`. Only the metadata it changed lands on such a file.
             const HostEntry* const source =
                 (src != sources.end() && src->second->mountHashed) ? src->second : nullptr;
-            const std::string syncId = hostNameMapKey(hostFolder) + "/" + rawName;
+            const std::string syncId = hostNameMapKey(pom2::fsPath(hostFolder)) + "/" + rawName;
             const SyncedState synced = source ? readSynced(w.sticky, syncId) : SyncedState{};
             const bool guestUnchanged =
                 source && (synced.known ? synced.hash : source->mountHash) == guestHash;
@@ -1806,7 +1807,7 @@ void decodeOneDir(DecodeWalk& w,
                 if (!fs::exists(source->path, xec) && !xec) continue;
             }
             if (src != sources.end()) {
-                const std::string srcName = src->second->path.filename().string();
+                const std::string srcName = pom2::utf8(src->second->path.filename());
                 if (usedHostNames.count(srcName) == 0) {
                     if (src->second->fileType == fileType &&
                         src->second->auxType  == auxType) {
@@ -1814,7 +1815,7 @@ void decodeOneDir(DecodeWalk& w,
                         onDisk    = true;
                         ownSource = true;
                     } else if (!onDisk) {
-                        renameFrom = fs::path(hostFolder) / srcName;
+                        renameFrom = pom2::fsPath(hostFolder) / pom2::fsPath(srcName);
                     }
                 }
             }
@@ -1827,7 +1828,7 @@ void decodeOneDir(DecodeWalk& w,
             const std::string hostName =
                 reserveHostName(usedHostNames, spelled, &usedFolded, ownSource);
             if (hostName != spelled) renameFrom.clear();  // suffixed: a fresh file
-            const fs::path dest = fs::path(hostFolder) / hostName;
+            const fs::path dest = pom2::fsPath(hostFolder) / pom2::fsPath(hostName);
             // Unchanged bytes, and the entry is still that host file: keep it.
             if (guestUnchanged && ((ownSource && hostName == spelled) || !renameFrom.empty())) {
                 if (renameFrom.empty()) {
@@ -1839,7 +1840,7 @@ void decodeOneDir(DecodeWalk& w,
                     fs::rename(renameFrom, dest, rec);
                     if (!rec) {
                         ++r.filesWritten;
-                        existingHostNames.erase(foldCase(renameFrom.filename().string()));
+                        existingHostNames.erase(foldCase(pom2::utf8(renameFrom.filename())));
                         existingHostNames[foldCase(hostName)] = hostName;
                         applyLock(dest);
                         continue;
@@ -1894,7 +1895,7 @@ void decodeOneDir(DecodeWalk& w,
             }
             if (!destStaysInsideRoot(w, dest)) {
                 pom2::log().warn("ProDOSVol",
-                    "decode: refusing " + dest.string() +
+                    "decode: refusing " + pom2::utf8(dest) +
                     " — it resolves outside the served folder");
                 ++r.filesSkipped;
                 noteUnsaved(r, name);
@@ -1910,7 +1911,7 @@ void decodeOneDir(DecodeWalk& w,
                 std::error_code mec;
                 const fs::path& probe = renameFrom.empty() ? dest : renameFrom;
                 const auto mtime = fs::last_write_time(probe, mec);
-                const std::string key = probe.lexically_normal().string();
+                const std::string key = pom2::utf8(probe.lexically_normal());
                 const bool sticky = w.sticky && w.sticky->count(key) != 0;
                 if (sticky || (!mec && mtime > *w.newerThan)) {
                     if (w.sticky) w.sticky->insert(key);
@@ -1927,9 +1928,9 @@ void decodeOneDir(DecodeWalk& w,
                     // The next folder scan skips the hidden tree of guest copies.
                     std::error_code relEc;
                     const fs::path relative = fs::relative(
-                        fs::path(hostFolder), w.rootReal, relEc);
+                        pom2::fsPath(hostFolder), w.rootReal, relEc);
                     const fs::path baseCopy = w.rootReal / ".pom2-conflicts" /
-                        relative / hostName;
+                        relative / pom2::fsPath(hostName);
                     if (relEc || !destStaysInsideRoot(w, baseCopy)) {
                         noteUnsaved(r, name);
                         ++r.filesSkipped;
@@ -1953,7 +1954,7 @@ void decodeOneDir(DecodeWalk& w,
                     std::string conflictError;
                     for (unsigned suffix = 0; suffix < 10000; ++suffix) {
                         const fs::path candidate = suffix == 0 ? baseCopy :
-                            fs::path(baseCopy.string() + "." + std::to_string(suffix));
+                            pom2::fsPath(pom2::utf8(baseCopy) + "." + std::to_string(suffix));
                         if (!destStaysInsideRoot(w, candidate)) break;
                         const auto saved = writeFileAtomic(
                             candidate, data, conflictError, true);
@@ -1977,8 +1978,8 @@ void decodeOneDir(DecodeWalk& w,
                     if (r.conflictNames.size() < 4)
                         r.conflictNames.push_back(name);
                     pom2::log().warn("ProDOSVol", "host kept " +
-                        probe.string() + "; guest copy stored at " +
-                        copy.string());
+                        pom2::utf8(probe) + "; guest copy stored at " +
+                        pom2::utf8(copy));
                     ++r.filesSkipped;
                     continue;
                 }
@@ -2002,16 +2003,16 @@ void decodeOneDir(DecodeWalk& w,
                 fs::rename(renameFrom, dest, rec);
                 if (rec) {
                     pom2::log().warn("ProDOSVol",
-                        "decode: cannot rename " + renameFrom.string() +
+                        "decode: cannot rename " + pom2::utf8(renameFrom) +
                         " to " + hostName + " (" + rec.message() +
                         "); writing a new file beside it");
                 } else {
                     renamed = true;
                     pom2::log().info("ProDOSVol",
-                        "decode: " + renameFrom.filename().string() +
+                        "decode: " + pom2::utf8(renameFrom.filename()) +
                         " → " + hostName + " (type/aux changed by the guest)");
                     existingHostNames.erase(
-                        foldCase(renameFrom.filename().string()));
+                        foldCase(pom2::utf8(renameFrom.filename())));
                     existingHostNames[foldCase(hostName)] = hostName;
                 }
             }
@@ -2120,7 +2121,7 @@ ProDOSDecodeResult decodeVolumeToFolder(
     const std::size_t totalBlocks = image.size() / kBlockBytes;
 
     std::error_code ec;
-    ensureDirectory(hostFolder, ec);
+    ensureDirectory(pom2::fsPath(hostFolder), ec);
     if (ec) {
         r.error = "cannot create host folder '" + hostFolder + "': " + ec.message();
         return r;
@@ -2133,7 +2134,7 @@ ProDOSDecodeResult decodeVolumeToFolder(
                      fs::file_time_type::clock::now(), {} };
     // Resolve the existing root once for all destination checks.
     walk.mountNames = mountNames;
-    walk.rootReal = fs::weakly_canonical(hostFolder, ec);
+    walk.rootReal = fs::weakly_canonical(pom2::fsPath(hostFolder), ec);
     if (ec || walk.rootReal.empty()) {
         r.error = "cannot resolve host folder '" + hostFolder + "'";
         return r;

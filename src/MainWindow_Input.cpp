@@ -62,6 +62,7 @@
 #include "Settings.h"
 
 #include "imgui.h"
+#include "Utf8Path.h"
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
@@ -97,6 +98,8 @@ static_assert(pom2::mousepaddle::kMiddle == ImGuiMouseButton_Middle);
 static_assert(pom2::keychord::kKeyA        == GLFW_KEY_A);
 static_assert(pom2::keychord::kKeyZ        == GLFW_KEY_Z);
 static_assert(pom2::keychord::kKeyF        == GLFW_KEY_F);
+static_assert(pom2::keychord::kKey0        == GLFW_KEY_0 && GLFW_KEY_9 == GLFW_KEY_0 + 9);
+static_assert(pom2::keychord::kModSuper    == GLFW_MOD_SUPER);
 static_assert(pom2::keychord::kKeyP        == GLFW_KEY_P);
 static_assert(pom2::keychord::kKeyLeftAlt  == GLFW_KEY_LEFT_ALT);
 static_assert(pom2::keychord::kKeyRightAlt == GLFW_KEY_RIGHT_ALT);
@@ -134,6 +137,7 @@ void MainWindow::onChar(unsigned int codepoint)
     // not also land in the $C000 latch.
     if (kioskMenuOpen_) return;
     if (keyboardJoystick_.suppressCharacter()) return;
+    if (quickSlotSwallowChar_) { quickSlotSwallowChar_ = false; return; }   // see onKey
     // K used to be swallowed in kiosk for the Select fallback, gated on
     // `kiosk_` rather than on the menu — so K simply never reached the guest
     // in kiosk mode. The fallback is F2 now (MainWindow_Kiosk.cpp), which no
@@ -335,6 +339,34 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
         return;
     }
 
+    // Quick save / load: Ctrl+Alt(+Shift)+digit (KeyChord.h quickSlotChord —
+    // never AltGr, never while a text field is being typed in). Consumed, so
+    // the digit and Ctrl never reach the guest; PRESS only.
+    {
+        using QK = pom2::keychord::QuickSlotKey;
+        // Windows makes left Ctrl + left Alt an AltGr for the CHARACTER: on
+        // AZERTY the chord's digit also arrives in onChar as @ # { [ … — the
+        // one after a consumed chord is dropped. Any other key clears it
+        // (macOS and Linux send no character with Ctrl held).
+        if (action != GLFW_RELEASE &&
+            !(key >= GLFW_KEY_LEFT_SHIFT && key <= GLFW_KEY_RIGHT_SUPER))
+            quickSlotSwallowChar_ = false;
+        const auto quick = pom2::keychord::quickSlotChord(
+            key, mods, rightAltDown_, pom2::keychord::hostIsWindows(),
+            ImGui::GetIO().WantTextInput);
+        if (quick.action != QK::None) {
+            if (action == GLFW_PRESS) {
+                const auto what = quick.action == QK::Save     ? pom2::QuickSlots::Action::Save
+                                : quick.action == QK::Load     ? pom2::QuickSlots::Action::Load
+                                : quick.action == QK::SaveNew  ? pom2::QuickSlots::Action::SaveNew
+                                                               : pom2::QuickSlots::Action::UndoLoad;
+                quickSlotSwallowChar_ = true;
+                runQuickSlot(what, quick.slot);
+            }
+            return;
+        }
+    }
+
     // Kiosk menu open: its arrows/Enter/Esc fallbacks are polled with
     // ImGui::IsKeyPressed and the menu window never captures the keyboard,
     // so everything below would double-deliver — Enter on the key band
@@ -515,7 +547,7 @@ void MainWindow::pasteFromClipboard()
 
 void MainWindow::pasteFromFile(const std::string& path)
 {
-    std::ifstream f(path);
+    std::ifstream f(pom2::fsPath(path));
     if (!f) {
         tapeStatusMessage = "Paste: cannot open " + path;
         tapeStatusUntil   = lastFrameTime + 4.0;
@@ -1264,7 +1296,7 @@ void MainWindow::onFileDrop(int count, const char** paths, bool atPointer)
         std::string err;
         if (insertAndBootImage(path, err)) {
             tapeStatusMessage = "Dropped + booted: " +
-                std::filesystem::path(path).filename().string();
+                pom2::utf8(pom2::fsPath(path).filename());
             pom2::log().info("Drop", "booted dropped image: " + path);
         } else {
             tapeStatusMessage = "Drop failed: " + err;
@@ -1281,7 +1313,7 @@ void MainWindow::onFileDrop(int count, const char** paths, bool atPointer)
     {
         std::vector<std::filesystem::path> roms;
         for (int i = 0; i < count; ++i)
-            if (paths[i] && pom2::romImportCandidate(paths[i])) roms.emplace_back(paths[i]);
+            if (paths[i] && pom2::romImportCandidate(pom2::fsPath(paths[i]))) roms.emplace_back(paths[i]);
         if (!roms.empty()) {
             const pom2::RomImportResult r =
                 pom2::importRoms(roms, pom2::writableRomsDir());

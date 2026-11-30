@@ -94,9 +94,13 @@ public:
     uint8_t slotRomRead  (uint8_t low8) override;
     void    slotRomWrite (uint8_t low8, uint8_t v) override;
     void    advanceCycles(int cycles) override;
-    /// Forwards the (possibly accelerated) CPU clock to the SSI263's
-    /// phoneme timer, which counts a real-time duration in CPU cycles.
+    /// Forwards the CPU clock to the SSI263's phoneme timer, which counts a
+    /// duration of its own XCK in CPU cycles: the MACHINE clock (an
+    /// accelerator's, never the speed menu's pacing) once setMachineCpuClock
+    /// has given it — the chip keeps the guest's time under x2 or slow
+    /// motion, and its record does not depend on the host's pacing.
     void    setCpuClock(double hz) override;
+    void    setMachineCpuClock(double hz) override;
     void    setStandardClock(double hz) override;
     void    onReset()  override;
     void    onPowerCycle() override;
@@ -135,6 +139,7 @@ private:
     M6502* cpu_ = nullptr;
 
     pom2::Ssi263                ssi_;
+    bool                        machineClockSet_ = false;   // see setCpuClock
     std::unique_ptr<AudioSrc>   audio_;
 
     mutable std::mutex mtx_;

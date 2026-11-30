@@ -66,6 +66,11 @@ public:
     /// Image management — forwarded to the ATA device's block backing so the
     /// HDV Library can mount .hdv/.2mg into the CFFA exactly like the HDV card.
     bool loadImage(const std::string& path) override;
+    /// A swap under a restored machine mid-command (MountableMediaCard):
+    /// the ATA command in flight ends aborted, not continued on the new card.
+    int  transferInFlight(int bay) const override { return bay == 0 && ata_.transferInFlight() ? 1 : 0; }
+    void failInterruptedTransfer(int bay, int offset) override
+    { if (bay == 0 && offset > 0) ata_.failForMediaChange(); }
     /// Two-phase mount, phase 2. Out-of-line and NOT a bare forward to the
     /// backing store: this is the PRIMARY mount path (pom2::mountBlockCard),
     /// so it owes the `ata_.reset()` `loadImage` does. Without it the ATA

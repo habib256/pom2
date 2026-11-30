@@ -98,6 +98,10 @@ Outcome boot(const std::string& rom, const fs::path& dsk, bool withCard)
     if (withCard) {
         auto card = std::make_unique<MockingboardCard>(3);
         mb = card.get();
+        // The real board: one 6522 behind both halves (setMockingboard4c).
+        // DIGIDREAM's //c branch runs T1 + T2 of that one 6522 and programs
+        // the two AYs one after the other, so it must still play.
+        card->setMockingboard4c(true);
         card->setCpu(&cpu);
         mem.slotBus().plug(3, std::move(card));
     }
@@ -144,6 +148,7 @@ void testTheWindowCarriesBothDirections(const std::string& rom)
     // and slot 4 on this machine is the IOU mouse.
     auto card = std::make_unique<MockingboardCard>(3);
     MockingboardCard* mb = card.get();
+    card->setMockingboard4c(true);
     card->setCpu(&cpu);
     mem.slotBus().plug(3, std::move(card));
 

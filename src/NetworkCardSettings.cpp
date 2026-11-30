@@ -1,0 +1,141 @@
+// POM2 — GPL-3.0-or-later
+// NetworkCardSettings — see the header. Moved out of plugSlotsFromSettings
+// (MainWindow_SlotConfig.cpp) unchanged, so Slot Config and a session load
+// cannot drift apart: a restored card used to come back with no backend, no
+// socket factory and no transport at all.
+
+#include "NetworkCardSettings.h"
+
+#include "BuiltinNatBackend.h"
+#include "FujiNetCard.h"
+#include "FujiNetNetDevice.h"
+#include "Logger.h"
+#include "NetworkBackend.h"
+#include "SerialPort.h"
+#include "Settings.h"
+#include "SlirpNetworkBackend.h"
+#include "SpTransport.h"
+#include "SuperSerialCard.h"
+#include "UthernetCard.h"
+#include "UthernetIICard.h"
+#include "W5100HostSockets.h"
+#include "W5100NameResolver.h"
+
+#include <string>
+
+namespace pom2 {
+
+std::unique_ptr<NetworkBackend> makeEthernetBackend(const Settings& settings, const char* who)
+{
+    // Settings key `ethernet_backend`: "slirp" (default) | "builtin" |
+    // "loopback" | "none". "slirp" means "the NAT": libslirp where it is
+    // compiled in, POM2's built-in network where it is not (Windows) —
+    // `resolveEthernetBackend`. Loopback is a self-test mode — everything
+    // the guest transmits comes straight back.
+    const std::string backend = resolveEthernetBackend(
+        settings.getString("ethernet_backend", "slirp"),
+        slirpAvailable(), builtinNatAvailable());
+    if (backend == "loopback")
+        return std::make_unique<LoopbackNetworkBackend>();
+    if (backend == "none")
+        return std::make_unique<NullNetworkBackend>();
+
+    // ONE fence for both NATs and for the W5100's own sockets (S2): the
+    // guest does not reach the host's loopback unless the user opts in.
+    const bool allowLoopback = settings.getBool("uthernet_allow_loopback", false);
+    const bool restricted    = settings.getBool("uthernet_slirp_restricted", false);
+
+    const auto forwardRules = settings.getString("uthernet_nat_forwards", "");
+    if (backend == "slirp" && forwardRules.empty()) {
+        SlirpOptions slirpOpts;
+        slirpOpts.allowHostLoopback = allowLoopback;
+        slirpOpts.restricted        = restricted;
+        if (auto slirp = makeSlirpBackend("pom2", slirpOpts)) return slirp;
+        log().warn(who, "libslirp failed to start — using the "
+                        "built-in virtual network instead");
+    }
+    BuiltinNatOptions natOpts;
+    natOpts.allowHostLoopback = allowLoopback;
+    natOpts.restricted        = restricted;
+    if (!parseNatForwards(forwardRules, natOpts.forwards))
+        log().warn(who, "Invalid uthernet_nat_forwards: expected tcp|udp:bind-ip:host-port:guest-port");
+    if (auto nat = makeBuiltinNatBackend(natOpts)) return nat;
+    log().warn(who, "no host Ethernet transport in this build. "
+                    "Uthernet II TCP/UDP sockets still work.");
+    return std::make_unique<NullNetworkBackend>();
+}
+
+void configureUthernet(UthernetCard& card, const Settings& settings)
+{
+    // a2RetroSystems Uthernet I — CS8900A NIC, raw Ethernet only. Without a
+    // working transport the card still plugs and probes (drivers detect it
+    // via the PacketPage ProductID), it just never sees a frame — which is a
+    // better failure mode than hiding it.
+    card.setBackend(makeEthernetBackend(settings, "Uthernet"));
+}
+
+void configureUthernetII(UthernetIICard& card, const Settings& settings)
+{
+    // a2RetroSystems Uthernet II — W5100 hardware TCP/IP. Its TCP and UDP
+    // sockets are host sockets, so this card is fully functional with no
+    // backend at all; the backend only serves MACRAW/IPRAW.
+    // Inject the host socket factory: the W5100 cannot build one itself, and
+    // without it its TCP/UDP modes stay CLOSED.
+    card.chip().setSocketFactory(makeHostW5100SocketFactory());
+    card.chip().setNameResolver(std::make_unique<W5100NameResolver>());
+    card.setBackend(makeEthernetBackend(settings, "UthernetII"));
+    // Virtual DNS is an emulator extension (not on real silicon) that lets a
+    // guest connect by hostname without carrying a resolver. On by default,
+    // matching AppleWin, and detectable by software as PTIMER == 0.
+    card.chip().setVirtualDnsEnabled(settings.getBool("uthernet2_virtual_dns", true));
+    // Guest-to-host SSRF fence (bug hunt #3 S1): the W5100's sockets are HOST
+    // sockets, so a guest could CONNECT to 127.0.0.1:6503 and drive the AI
+    // control server. Loopback is refused unless the user opts in here.
+    card.chip().setAllowLoopback(settings.getBool("uthernet_allow_loopback", false));
+}
+
+bool configureFujiNet(FujiNetCard& card, const Settings& settings, int slot)
+{
+    const std::string sk = "_slot" + std::to_string(slot);
+    // Same key as the Uthernet II's fence: the built-in N: is the third
+    // host-socket door out of the guest, so it opens and closes with them.
+    if (auto* net = dynamic_cast<FujiNetNetDevice*>(&card.network()))
+        net->setAllowLoopback(settings.getBool("uthernet_allow_loopback", false));
+
+    auto& link = card.transportLink();
+    link.setTimeoutMs(settings.getInt("fujinet_timeout_ms" + sk,
+                                      FujiNetTransport::kDefaultTimeoutMs));
+
+    // Built-in N:, on by default. The FujiNet desktop build's own network
+    // device answers the guest's open with success and then never opens a
+    // socket, so relaying faithfully to it means the guest can never fetch
+    // anything; POM2 serving N: itself is the difference between a machine
+    // that browses and one that does not. Everything else still goes to the
+    // peer. Set `fujinet_builtin_network<slot> = false` for a real FujiNet
+    // board over USB, whose N: works and does far more than plain HTTP.
+    card.setBuiltInNetwork(settings.getBool("fujinet_builtin_network" + sk, true));
+
+    const std::string transport = settings.getString("fujinet_transport" + sk, "tcp");
+    if (transport == "serial") {
+        link.setSerialMode(settings.getString("fujinet_serial_path" + sk, ""),
+                           settings.getInt("fujinet_serial_baud" + sk, SerialPort::kDefaultBaud));
+    } else {
+        link.setTcpMode(static_cast<uint16_t>(
+            settings.getInt("fujinet_port" + sk, SpTcpTransport::kDefaultPort)));
+    }
+    return settings.getBool("fujinet_enabled" + sk, true);
+}
+
+std::optional<uint16_t> superSerialListener(const Settings& settings, int slot, bool legacyPrimary)
+{
+    const std::string sk = "_slot" + std::to_string(slot);
+    if (settings.getBool("vsdrive_enabled" + sk, false)) return uint16_t{0};   // the VSDrive host
+    const bool listenDefault = legacyPrimary ? settings.getBool("ssc_listening", false) : false;
+    if (!settings.getBool("ssc_listening" + sk, listenDefault)) return std::nullopt;
+    const int portDefault = legacyPrimary
+        ? settings.getInt("ssc_port", SuperSerialCard::kDefaultPort)
+        : SuperSerialCard::kDefaultPort;
+    return static_cast<uint16_t>(settings.getInt("ssc_port" + sk, portDefault));
+}
+
+} // namespace pom2

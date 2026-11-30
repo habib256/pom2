@@ -182,6 +182,7 @@ public:
         else if (key == "mockingboard" || key == "mb4c") {
             auto mb = std::make_unique<MockingboardCard>(slot);
             mb->setCpu(&cpu_);
+            if (key == "mb4c") mb->setMockingboard4c(true);   // one 6522, 8912s
             card = std::move(mb);
         } else if (key == "ssc") {
             auto ssc = std::make_unique<SuperSerialCard>(slot);

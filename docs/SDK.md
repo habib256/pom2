@@ -300,10 +300,13 @@ about one VBL interrupt per frame) on both models.
 `moveMouse`/`setMouse` drive it with no `attachMouse`, which refuses on a
 //c. The ROM's IRQ handler integrates the motion, so it moves while the
 guest runs with interrupts enabled. `attachMockingboard()` on a //c is the
-Mockingboard 4c on the internal connector, whatever slot is passed: dormant
+Mockingboard 4c on the internal connector, whatever slot and model are passed: dormant
 until the guest writes into `$C400-$C4FF`, then answering that page — over
 the mouse firmware, entry table included — until a power cycle (a Ctrl-Reset
-leaves it awake, as MAME's `reset_w` does). Pinned with the 32 KiB rev-0
+leaves it awake, as MAME's `reset_w` does). Like the real board it has ONE
+6522, seen at `$C400` and `$C480`, with both AYs on its port A: program one
+AY completely (open, write, close) before the other (DEV.md § Mockingboard
+4c). Pinned with the 32 KiB rev-0
 and 16 KiB rev-255 ROMs. The //c's serial ports are not part of the facade, and
 its external SmartPort chain is reached only through `attachHardDisk`.
 
@@ -503,8 +506,11 @@ kinds of card.
 
 `attachMockingboard` accepts multiple cards in different empty slots. The
 complete audio pull mixes all attached cards; `setMockingboardVolume` applies
-to every attached card, not only the last one. The public models are A/C and
-Sound II; the desktop card catalogue is not the facade's attachment API.
+to every attached card, not only the last one. The public models are A/C,
+Sound II and `MegaAudio` — one of the two Mockingboards a2heaven's MEGA Audio
+emulates, whose FPGA 6522 interrupts a cycle late and reads IER, T2 and the
+ports differently (DEV.md § MEGA Audio; attach it in two slots for both); the
+desktop card catalogue is not the facade's attachment API.
 
 `saveCassette` passes its path directly to the cassette device: `.wav` selects
 WAV and other suffixes select ACI. It does not append a suffix as the desktop

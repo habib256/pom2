@@ -20,6 +20,7 @@
 #define POM2_ATOMIC_FILE_REPLACE_H
 
 #include "MediaNotch.h"
+#include "Utf8Path.h"
 
 #include <atomic>
 #include <chrono>
@@ -323,7 +324,7 @@ inline std::size_t sweepStaleTempSiblings(const std::filesystem::path& dir,
     for (; it != end; it.increment(ec)) {
         if (ec) break;
         const fs::path p = it->path();
-        if (p.extension() != kTempSiblingSuffix) continue;
+        if (p.extension() != pom2::fsPath(kTempSiblingSuffix)) continue;
         // symlink_status: a planted symlink named `*.pom2tmp` is not a
         // regular file, and unlinking the LINK (never its target) is exactly
         // what remove() does — but a directory or a device node with that

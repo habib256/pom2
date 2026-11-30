@@ -31,6 +31,7 @@
 
 #include "imgui.h"
 #include "Pom2GL.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <array>
@@ -348,7 +349,7 @@ void ScreenInspector_ImGui::render(EmulationController& ctrl, Apple2Display& dis
         const auto written = saveFetchedPages(*pages, dir, base, error);
         status_ = !error.empty() ? "Save failed: " + error
                                  : "Saved " + std::to_string(written.size()) + " page(s) as " +
-                                   base + "-* in " + dir.string();
+                                   base + "-* in " + pom2::utf8(dir);
         statusUntil_ = ImGui::GetTime() + 10.0;
     }
     ImGui::EndDisabled();

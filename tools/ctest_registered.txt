@@ -27,6 +27,7 @@ ai_control_json
 ai_control_mem_bank
 ai_control_server_smoke
 ai_mouse_hle_probe
+alf_music_card
 als_cpm_card
 apple_key_latch
 apple_single
@@ -314,10 +315,12 @@ memory_heatmap
 memory_viewer_write_lock
 mixed_band_beam_split
 mockingboard_4am_detect_smoke
+mockingboard_4c_bus
 mockingboard_audio_quality
 mockingboard_bus_edges
 mockingboard_iie_irq_smoke
 mockingboard_irq_delivery_smoke
+mockingboard_megaaudio
 mockingboard_smoke
 mockingboard_sync_smoke
 mockingboard_t1_irq_phase
@@ -337,6 +340,7 @@ no_slot_clock_prodos_driver
 no_slot_clock_smoke
 oe_demod_gpu_cpu_parity
 os_call_trace
+page_monitor_policy
 pal_timing
 panel_registry
 parallel_cards
@@ -361,6 +365,7 @@ pom2_libretro_formats
 pom2_libretro_keyboard
 pom2_libretro_media
 pom2_libretro_netplay
+pom2_libretro_utf8
 porte_parole_card
 porte_parole_reference
 postscript_render
@@ -399,6 +404,7 @@ rom_fetch_archive_down
 rom_import
 rom_path_taken
 sam_card
+sam_megaaudio
 saturn_card
 scc8530_sdlc_recovery
 scc8530_smoke
@@ -409,6 +415,11 @@ sector_order_smoke
 serial_panel_boundary
 serial_port
 session_block_media
+session_cards
+session_cards_cpu
+session_cards_net
+session_catalog
+session_container
 session_file_picker
 file_path_picker
 session_iic
@@ -505,6 +516,8 @@ transwarp_chunk_sampling
 two_phase_block_mount
 two_phase_mount
 ui_worker_contention
+user_layouts
+utf8_paths
 uthernet_cs8900_smoke
 uthernet2_gopher_integration
 uthernet2_ip65_integration

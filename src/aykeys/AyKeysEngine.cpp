@@ -109,24 +109,13 @@ void AyKeysEngine::publish(int chip)
 }
 
 // The tune's registers as the chip receives them: copied, or with the three
-// periods re-expressed for the chip's clock (AyKeysVoice.h says what that
-// cannot do exactly).
+// periods re-expressed from the tune's clock to the chip's (AyKeysVoice.h
+// rescaleRegisters, which says what that cannot do exactly). When the chip
+// runs at the tune's own clock the copy is byte for byte.
 void AyKeysEngine::rescaleChip(int chip)
 {
-    uint8_t* out = regs_[chip];
-    const uint8_t* in = written_[chip];
-    for (int r = 0; r < 14; ++r) out[r] = in[r];
-    if (!rescale_ || !tune_) return;
-    const double from = tune_->clockHz;
-    for (int ch = 0; ch < 3; ++ch) {
-        const int tp = rescalePeriod(in[ch * 2] | (in[ch * 2 + 1] & 0x0F) << 8, from, chipClock_, 4095);
-        out[ch * 2]     = static_cast<uint8_t>(tp & 0xFF);
-        out[ch * 2 + 1] = static_cast<uint8_t>(tp >> 8);
-    }
-    out[6] = static_cast<uint8_t>(rescalePeriod(in[6] & 0x1F, from, chipClock_, 31));
-    const int ep = rescalePeriod(in[11] | in[12] << 8, from, chipClock_, 65535);
-    out[11] = static_cast<uint8_t>(ep & 0xFF);
-    out[12] = static_cast<uint8_t>(ep >> 8);
+    const double from = (rescale_ && tune_) ? tune_->clockHz : chipClock_;
+    rescaleRegisters(written_[chip], from, chipClock_, regs_[chip]);
 }
 
 void AyKeysEngine::applyTuneWrite(int chip, uint8_t reg, uint8_t val)

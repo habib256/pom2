@@ -19,6 +19,7 @@
 #include "AtomicFileReplace.h"
 #include "Logger.h"
 #include "TnfsClient.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -74,7 +75,7 @@ std::string currentStamp(const fs::path& image)
 
 std::string savedStamp(const fs::path& image)
 {
-    std::ifstream f(image.string() + kStampSuffix, std::ios::binary);
+    std::ifstream f(pom2::fsPath(pom2::utf8(image) + kStampSuffix), std::ios::binary);
     if (!f) return {};
     std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     return text;
@@ -135,10 +136,10 @@ std::string cacheNameFor(const std::string& host, std::uint16_t port,
 
 bool markTnfsCachePristine(const std::string& image)
 {
-    const std::string stamp = currentStamp(image);
+    const std::string stamp = currentStamp(pom2::fsPath(image));
     if (stamp.empty()) return false;
     std::error_code ec;
-    return writeFileAtomic(image + kStampSuffix, stamp.data(), stamp.size(), ec);
+    return writeFileAtomic(pom2::fsPath(image + kStampSuffix), stamp.data(), stamp.size(), ec);
 }
 
 std::uint64_t pruneTnfsCache(const std::string& cacheDir,
@@ -157,13 +158,13 @@ std::uint64_t pruneTnfsCache(const std::string& cacheDir,
     std::uint64_t total = 0;
 
     std::error_code ec;
-    fs::directory_iterator it(cacheDir, ec), end;
+    fs::directory_iterator it(pom2::fsPath(cacheDir), ec), end;
     if (ec) return 0;
     for (; it != end; it.increment(ec)) {
         if (ec) break;
         std::error_code entryEc;
         if (!it->is_regular_file(entryEc) || entryEc) continue;
-        const std::string name = it->path().filename().string();
+        const std::string name = pom2::utf8(it->path().filename());
         const std::size_t sl = std::char_traits<char>::length(kStampSuffix);
         if (name.size() > sl && name.compare(name.size() - sl, sl, kStampSuffix) == 0)
             continue;                                  // a stamp, not an image
@@ -187,21 +188,21 @@ std::uint64_t pruneTnfsCache(const std::string& cacheDir,
         // Never the file the caller just fetched: it is the one thing the
         // user is about to mount, and it is also the NEWEST, so this only
         // ever fires when the budget is smaller than a single image.
-        if (!keep.empty() && e.path.string() == keep) continue;
+        if (!keep.empty() && pom2::utf8(e.path) == keep) continue;
         // Only a download still as it was fetched; see "Pristine stamps".
         const std::string saved = savedStamp(e.path);
         if (saved.empty() || saved != currentStamp(e.path)) {
-            log().info("TNFS", "cache prune: kept " + e.path.filename().string() +
+            log().info("TNFS", "cache prune: kept " + pom2::utf8(e.path.filename()) +
                                " — written since it was fetched (guest saves)");
             continue;
         }
         std::error_code rmEc;
         if (!fs::remove(e.path, rmEc) || rmEc) continue;
-        fs::remove(e.path.string() + kStampSuffix, rmEc);
+        fs::remove(pom2::fsPath(pom2::utf8(e.path) + kStampSuffix), rmEc);
         total -= static_cast<std::uint64_t>(e.bytes);
         freed += static_cast<std::uint64_t>(e.bytes);
         log().info("TNFS", "cache prune: dropped " +
-                           e.path.filename().string() + " (" +
+                           pom2::utf8(e.path.filename()) + " (" +
                            std::to_string(e.bytes) + " bytes)");
     }
     return freed;
@@ -299,8 +300,8 @@ TnfsFetchResult tnfsFetchImage(const std::string& url,
     // ETag and no cheap content hash, so the alternative is re-reading the
     // whole file to find out — which costs exactly what the cache saves.
     std::error_code ec;
-    fs::create_directories(cacheDir, ec);
-    const fs::path dest = fs::path(cacheDir) / cacheNameFor(host, port, path);
+    fs::create_directories(pom2::fsPath(cacheDir), ec);
+    const fs::path dest = pom2::fsPath(cacheDir) / pom2::fsPath(cacheNameFor(host, port, path));
     if (fs::exists(dest, ec)) {
         const auto sz = fs::file_size(dest, ec);
         if (!ec && sz > 0) {
@@ -320,9 +321,9 @@ TnfsFetchResult tnfsFetchImage(const std::string& url,
             fs::last_write_time(dest, fs::file_time_type::clock::now(), touchEc);
             r.ok        = true;
             r.fromCache = true;
-            r.localPath = dest.string();
+            r.localPath = pom2::utf8(dest);
             r.bytes     = static_cast<std::uint32_t>(sz);
-            log().info("TNFS", "cached " + dest.filename().string() + " (" +
+            log().info("TNFS", "cached " + pom2::utf8(dest.filename()) + " (" +
                                std::to_string(sz) + " bytes) — no fetch");
             return r;
         }
@@ -439,7 +440,7 @@ TnfsFetchResult tnfsFetchImage(const std::string& url,
     // that survives a crash would be mounted as a truncated disk next time,
     // and a truncated disk is the failure nobody diagnoses.
     if (!writeFileAtomic(dest, bytes.data(), bytes.size(), ec)) {
-        r.error = "cannot write " + dest.string() + ": " + ec.message();
+        r.error = "cannot write " + pom2::utf8(dest) + ": " + ec.message();
         return r;
     }
 
@@ -447,13 +448,13 @@ TnfsFetchResult tnfsFetchImage(const std::string& url,
         Fnv fnv; fnv.add(bytes.data(), bytes.size());
         const std::string stamp = stampText(bytes.size(), fnv.h);
         // Without its stamp the image is merely never evicted: not fatal.
-        (void)writeFileAtomic(dest.string() + kStampSuffix,
+        (void)writeFileAtomic(pom2::fsPath(pom2::utf8(dest) + kStampSuffix),
                               stamp.data(), stamp.size(), ec);
     }
 
     r.ok        = true;
-    r.localPath = dest.string();
-    log().info("TNFS", "fetched " + dest.filename().string() + " (" +
+    r.localPath = pom2::utf8(dest);
+    log().info("TNFS", "fetched " + pom2::utf8(dest.filename()) + " (" +
                        std::to_string(size) + " bytes)");
     // The cache key is a hash of host+port+path: a server that re-publishes
     // an image under a new name, or a user who fetches a library one disk at

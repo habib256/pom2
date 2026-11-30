@@ -91,11 +91,28 @@ public:
     /// needed — the MCU side is HLE'd. Returns false on size mismatch or
     /// open failure.
     bool loadRom(const std::string& slotRomPath);
+    /// The same EPROM from memory (a session carries it): exactly 2048 bytes.
+    bool installRom(const uint8_t* data, std::size_t len);
+    const std::array<uint8_t, 0x800>& rom() const { return slotRom; }
     bool isReady() const { return slotRomLoaded; }
 
     /// The //c uses this card as an on-board firmware substitute. Its
     /// $C019 is VBLINT, so the IIe EPROM's VBLBAR calibration cannot run.
     void setIicHost(bool enabled) { iicHost_ = enabled; }
+    bool iicHost() const { return iicHost_; }
+
+    /// Session form (docs/session-format.md, kind 22): the 'MAW1' rewind
+    /// blob followed by the next VBL edge as an absolute CPU cycle (u64,
+    /// all ones = not phased). A session restores the cycle counter, so the
+    /// stamp stays valid — and the 68705's own 60 Hz timer (the default on a
+    /// PAL machine) is not on the beam: without it a restore restarted its
+    /// period. The rewind blob is unchanged (the SDK state embeds it).
+    static constexpr std::size_t kSessionStateBytes = 69 + MC6821::kSnapshotBytes + 8;
+    void appendSessionState(std::vector<uint8_t>& out) const;
+    /// Strict: the exact length, positions a live card can hold, a sane
+    /// stamp. False = refused, nothing applied.
+    bool loadSessionState(const uint8_t* data, std::size_t len);
+    void seedHostMouse(uint8_t x, uint8_t y, bool button) override;
 
     /// Host-mouse position update — same signature as MouseCard so the UI
     /// layer in MainWindow can drive either variant. `rawX`/`rawY` are
@@ -301,6 +318,9 @@ private:
     uint8_t  lastHostY = 0;
     bool     lastHostButton = false;
     bool     hostPrimed = false;
+    /// Set by seedHostMouse: the priming poll applies the host button as it
+    /// is now (the button is a physical input), not only on its next change.
+    bool     resyncButton_ = false;
 
     // ── VBL pacing. Frame length in cycles, profile-plumbed via
     //    setVblCycles to the beam geometry, 17030 NTSC (262×65) / 20280 PAL

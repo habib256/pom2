@@ -25,6 +25,7 @@
 #include "Logger.h"
 #include "PersistentFs.h"
 #include "TwoImg.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -678,7 +679,7 @@ bool DiskImage::loadFileUnchecked(const std::string& imgPath)
     pom2::MediaFileStamp stamp = pom2::stampMediaFile(imgPath, /*withHash=*/false);
     // Slurp the whole file once; detectFormat needs the magic bytes and
     // size, and each per-format loader takes a buffer slice.
-    std::ifstream f(imgPath, std::ios::binary);
+    std::ifstream f(pom2::fsPath(imgPath), std::ios::binary);
     if (!f) {
         lastError = "Cannot open " + imgPath;
         loaded = false;
@@ -842,7 +843,7 @@ bool DiskImage::loadFileUnchecked(const std::string& imgPath, SectorOrder order)
     // of what `detectFormat` would have concluded. Useful for a future
     // "Force DOS / Force ProDOS" UI option when the auto-detect mis-fires.
     pom2::MediaFileStamp stamp = pom2::stampMediaFile(imgPath, /*withHash=*/false);
-    std::ifstream f(imgPath, std::ios::binary);
+    std::ifstream f(pom2::fsPath(imgPath), std::ios::binary);
     if (!f) {
         lastError = "Cannot open " + imgPath;
         loaded = false;
@@ -1580,11 +1581,11 @@ bool DiskImage::createBlankFile(const std::string& path, std::string& error)
     error.clear();
     namespace fs = std::filesystem;
     std::error_code ec;
-    const fs::path p(path);
+    const fs::path p(pom2::fsPath(path));
     if (p.has_parent_path()) {
         fs::create_directories(p.parent_path(), ec);
         if (ec) {
-            error = "cannot create " + p.parent_path().string() + ": " + ec.message();
+            error = "cannot create " + pom2::utf8(p.parent_path()) + ": " + ec.message();
             return false;
         }
     }
@@ -3135,7 +3136,7 @@ void DiskImage::writeDataField(uint8_t*& dst, const uint8_t* src)
 // parse in Block512Backing::loadImage.
 static std::optional<uint64_t> read2mgPayloadLength(const std::string& path)
 {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) return std::nullopt;
     unsigned char hdr[32] = {0};
     f.read(reinterpret_cast<char*>(hdr), sizeof(hdr));
@@ -3152,7 +3153,7 @@ static std::optional<uint64_t> read2mgPayloadLength(const std::string& path)
     const uint64_t len = pom2::twoImgDataLength(hdr);
     std::error_code ec;
     const uint64_t total =
-        static_cast<uint64_t>(std::filesystem::file_size(path, ec));
+        static_cast<uint64_t>(std::filesystem::file_size(pom2::fsPath(path), ec));
     if (ec) return std::nullopt;
     // A declared window that runs past the end of the file is a malformed
     // envelope — let the size heuristics have it rather than trusting it.
@@ -3165,12 +3166,12 @@ DiskSlotClass classifyDiskForSlot(const std::string& path)
 {
     namespace fs = std::filesystem;
     std::error_code ec;
-    if (!fs::is_regular_file(path, ec)) return DiskSlotClass::Unknown;
-    const std::uintmax_t szRaw = fs::file_size(path, ec);
+    if (!fs::is_regular_file(pom2::fsPath(path), ec)) return DiskSlotClass::Unknown;
+    const std::uintmax_t szRaw = fs::file_size(pom2::fsPath(path), ec);
     if (ec) return DiskSlotClass::Unknown;
     const uint64_t sz = static_cast<uint64_t>(szRaw);
 
-    std::string ext = fs::path(path).extension().string();
+    std::string ext = pom2::utf8(pom2::fsPath(path).extension());
     for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
     // A WOZ says which drive it came off, so ask it rather than guessing:
@@ -3181,7 +3182,7 @@ DiskSlotClass classifyDiskForSlot(const std::string& path)
     // error about the wrong drive.
     if (ext == ".moof") return DiskSlotClass::Sony35;
     if (ext == ".woz") {
-        std::ifstream f(path, std::ios::binary);
+        std::ifstream f(pom2::fsPath(path), std::ios::binary);
         char hdr[12] = {};
         if (f && f.read(hdr, sizeof(hdr)) &&
             hdr[0] == 'W' && hdr[1] == 'O' && hdr[2] == 'Z')

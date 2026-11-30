@@ -20,8 +20,11 @@
 #  pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #endif
 #define STB_IMAGE_WRITE_STATIC
+// UTF-8 file names on Windows too (Utf8Path.h): stb converts them to UTF-16.
+#define STBIW_WINDOWS_UTF8
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
+#include "Utf8Path.h"
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic pop
 #endif
@@ -113,12 +116,12 @@ bool saveScreenshotPng(const std::filesystem::path& directory,
     namespace fs = std::filesystem;
     std::error_code ec;
     fs::create_directories(directory, ec);
-    if (ec) { error = "cannot create " + directory.string() + ": " + ec.message(); return false; }
+    if (ec) { error = "cannot create " + pom2::utf8(directory) + ": " + ec.message(); return false; }
     uint64_t next = 0;
     fs::directory_iterator it(directory, ec), end;
     for (; !ec && it != end; it.increment(ec)) {
-        const auto name = it->path().filename().string();
-        const auto ext = it->path().extension().string();
+        const auto name = pom2::utf8(it->path().filename());
+        const auto ext = pom2::utf8(it->path().extension());
         if (name.rfind("screenshot_", 0) != 0 || (ext != ".png" && ext != ".ppm")) continue;
         const auto digits = name.substr(11, name.size() - 11 - ext.size());
         if (digits.empty() || digits.find_first_not_of("0123456789") != std::string::npos) continue;
@@ -129,12 +132,12 @@ bool saveScreenshotPng(const std::filesystem::path& directory,
         }
         next = std::max(next, index + 1);
     }
-    if (ec) { error = "cannot list " + directory.string() + ": " + ec.message(); return false; }
+    if (ec) { error = "cannot list " + pom2::utf8(directory) + ": " + ec.message(); return false; }
     auto digits = std::to_string(next);
     if (digits.size() < 3) digits.insert(0, 3 - digits.size(), '0');
-    const auto path = directory / ("screenshot_" + digits + ".png");
+    const auto path = directory / pom2::fsPath("screenshot_" + digits + ".png");
     if (!writeFileAtomic(path, png.data(), png.size(), ec)) {
-        error = "cannot write " + path.string() + ": " + ec.message(); return false;
+        error = "cannot write " + pom2::utf8(path) + ": " + ec.message(); return false;
     }
     savedPath = path;
     return true;

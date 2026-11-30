@@ -68,8 +68,12 @@
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #endif
+// UTF-8 file names on Windows too (Utf8Path.h): stb converts them to UTF-16.
+#define STBIW_WINDOWS_UTF8
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
+#include "Utf8Path.h"
+#include "Utf8Args.h"
 #if defined(__clang__) || defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif
@@ -145,7 +149,7 @@ struct Firmware {
     std::vector<std::string> names;
     void add(const std::string& path, const std::vector<std::uint8_t>& bytes)
     {
-        const std::string name = fs::path(path).filename().string();
+        const std::string name = pom2::utf8(pom2::fsPath(path).filename());
         names.push_back(name);
         concatenated += name + "=" + pom2::sha256Hex(bytes.data(), bytes.size()) + ";";
     }
@@ -162,7 +166,7 @@ std::string firstResource(const std::vector<std::string>& probes,
 {
     for (const std::string& rel : probes) {
         const std::string p = pom2::findResource(rel);
-        if (!p.empty() && readFile(p, bytes)) return p;
+        if (!p.empty() && readFile(pom2::fsPath(p), bytes)) return p;
     }
     return {};
 }
@@ -223,7 +227,7 @@ fs::path scratchDir()
 #else
     const long pid = static_cast<long>(getpid());
 #endif
-    return base / ("pom2_corpus_" + std::to_string(pid));
+    return base / pom2::fsPath("pom2_corpus_" + std::to_string(pid));
 }
 
 TitleResult runTitle(const Title& t, const Options& opt,
@@ -248,10 +252,10 @@ TitleResult runTitle(const Title& t, const Options& opt,
     // nothing to find out before the firmware is read.
     struct Mount { const Device* device; fs::path copy; };
     std::vector<Mount> mounts;
-    const fs::path titleScratch = scratch / t.id;
+    const fs::path titleScratch = scratch / pom2::fsPath(t.id);
     for (const Device& d : t.devices) {
         if (d.media.empty()) continue;
-        const fs::path src = opt.root / d.media;
+        const fs::path src = opt.root / pom2::fsPath(d.media);
         std::vector<std::uint8_t> bytes;
         if (!readFile(src, bytes))
             return skip("media not present: " + d.media +
@@ -261,11 +265,11 @@ TitleResult runTitle(const Title& t, const Options& opt,
         std::error_code ec;
         fs::create_directories(titleScratch, ec);
         const fs::path copy = titleScratch /
-            (std::to_string(mounts.size()) + "_" + d.kind + std::to_string(d.unit) + "_" + src.filename().string());
+            pom2::fsPath(std::to_string(mounts.size()) + "_" + d.kind + std::to_string(d.unit) + "_" + pom2::utf8(src.filename()));
         std::ofstream out(copy, std::ios::binary | std::ios::trunc);
         out.write(reinterpret_cast<const char*>(bytes.data()),
                   static_cast<std::streamsize>(bytes.size()));
-        if (!out) return fail("cannot copy " + d.media + " to " + copy.string());
+        if (!out) return fail("cannot copy " + d.media + " to " + pom2::utf8(copy));
         mounts.push_back({&d, copy});
     }
 
@@ -310,8 +314,9 @@ TitleResult runTitle(const Title& t, const Options& opt,
         return fail("attachHardDisk: " + core.lastError());
     for (const Device& d : t.devices) {
         if (d.kind == "mockingboard") {
-            const auto model = d.model == "soundii" ? pom2::MockingboardModel::SoundII
-                                                    : pom2::MockingboardModel::AC;
+            const auto model = d.model == "soundii"   ? pom2::MockingboardModel::SoundII
+                             : d.model == "megaaudio" ? pom2::MockingboardModel::MegaAudio
+                                                      : pom2::MockingboardModel::AC;
             if (!core.attachMockingboard(d.slot, model))
                 return fail("attachMockingboard: " + core.lastError());
         } else if (d.kind == "mouse") {
@@ -327,7 +332,7 @@ TitleResult runTitle(const Title& t, const Options& opt,
             }
             const auto model = appleWin ? pom2::MouseModel::AppleMouseAppleWin
                                         : pom2::MouseModel::AppleMouse;
-            if (!core.attachMouse(d.slot, model, fs::path(ep).parent_path().string()))
+            if (!core.attachMouse(d.slot, model, pom2::utf8(pom2::fsPath(ep).parent_path())))
                 return fail("attachMouse: " + core.lastError());
         } else if (d.kind == "rgb") {
             const auto model = d.model == "iic" ? pom2::RgbCardModel::LeChatMauveIIcAdapter
@@ -356,9 +361,9 @@ TitleResult runTitle(const Title& t, const Options& opt,
         if (m.device->deferred) continue;
         const int unit = m.device->unit - 1;
         bool ok = false;
-        if (m.device->kind == "diskii") ok = core.insertDisk(unit, m.copy.string());
-        else if (m.device->kind == "smartport") ok = core.insertSmartPortDisk(unit, m.copy.string());
-        else if (m.device->kind == "hdd") ok = core.insertHardDisk(unit, m.copy.string());
+        if (m.device->kind == "diskii") ok = core.insertDisk(unit, pom2::utf8(m.copy));
+        else if (m.device->kind == "smartport") ok = core.insertSmartPortDisk(unit, pom2::utf8(m.copy));
+        else if (m.device->kind == "hdd") ok = core.insertHardDisk(unit, pom2::utf8(m.copy));
         if (!ok) return fail("mounting " + m.device->media + ": " + core.lastError());
     }
 
@@ -371,7 +376,7 @@ TitleResult runTitle(const Title& t, const Options& opt,
     // --video: one PNG per finished video frame. Run slices (4096 cycles)
     // are shorter than a frame, so polling the frame's start after each one
     // sees every frame once — the emulated frame, not the host's refresh.
-    const fs::path videoDir = opt.video.empty() ? fs::path() : opt.video / t.id;
+    const fs::path videoDir = opt.video.empty() ? fs::path() : opt.video / pom2::fsPath(t.id);
     std::ofstream videoIndex;
     std::uint64_t videoStart = core.lastVideoFrameStart();
     int videoFrames = 0;
@@ -381,7 +386,7 @@ TitleResult runTitle(const Title& t, const Options& opt,
         fs::remove_all(videoDir, ec);
         fs::create_directories(videoDir, ec);
         videoIndex.open(videoDir / "frames.txt");
-        if (!videoIndex) return fail("--video: cannot write " + (videoDir / "frames.txt").string());
+        if (!videoIndex) return fail("--video: cannot write " + pom2::utf8(videoDir / "frames.txt"));
     }
     auto captureVideo = [&] {
         if (videoDir.empty() || core.lastVideoFrameStart() == videoStart) return;
@@ -391,7 +396,7 @@ TitleResult runTitle(const Title& t, const Options& opt,
         videoLastHash = pom2::corpus::hashHex(pom2::corpus::frameHash(f.pixels, f.width, f.height));
         char name[16];
         std::snprintf(name, sizeof name, "%05d.png", videoFrames);
-        stbi_write_png((videoDir / name).string().c_str(), f.width, f.height, 4, f.pixels, f.width * 4);
+        stbi_write_png(pom2::utf8(videoDir / name).c_str(), f.width, f.height, 4, f.pixels, f.width * 4);
         videoIndex << videoFrames << ' ' << videoLastHash << '\n';
         ++videoFrames;
     };
@@ -413,7 +418,7 @@ TitleResult runTitle(const Title& t, const Options& opt,
             const Device* device = &t.devices.at(s.deviceIndex);
             const auto mount = std::find_if(mounts.begin(), mounts.end(),
                 [device](const Mount& m) { return m.device == device; });
-            if (mount == mounts.end() || !core.insertDisk(device->unit - 1, mount->copy.string()))
+            if (mount == mounts.end() || !core.insertDisk(device->unit - 1, pom2::utf8(mount->copy)))
                 return fail("swapping " + device->media + ": " + core.lastError());
             break;
         }
@@ -446,8 +451,8 @@ TitleResult runTitle(const Title& t, const Options& opt,
             if (!opt.frames.empty() && f.pixels) {
                 std::error_code ec;
                 fs::create_directories(opt.frames, ec);
-                const fs::path png = opt.frames / (t.id + "__" + s.text + ".png");
-                stbi_write_png(png.string().c_str(), f.width, f.height, 4, f.pixels, f.width * 4);
+                const fs::path png = opt.frames / pom2::fsPath(t.id + "__" + s.text + ".png");
+                stbi_write_png(pom2::utf8(png).c_str(), f.width, f.height, 4, f.pixels, f.width * 4);
             }
             r.checks.push_back(std::move(c));
             break;
@@ -465,7 +470,7 @@ TitleResult runTitle(const Title& t, const Options& opt,
         const auto& vt = pom2VideoTiming(cfg.videoStandard);
         const std::string rate = std::to_string(static_cast<long long>(vt.cpuClockHz)) + "/" +
                                  std::to_string(vt.cyclesPerFrame);
-        const std::string mp4 = (opt.video / (t.id + ".mp4")).string();
+        const std::string mp4 = pom2::utf8(opt.video / pom2::fsPath(t.id + ".mp4"));
         // Each path quoted for the shell that std::system runs: POSIX single
         // quotes (a ' closes, escapes, reopens) — a --video directory holding
         // " $ or ` broke or expanded the command (bug hunt 2026-11-19);
@@ -480,7 +485,7 @@ TitleResult runTitle(const Title& t, const Options& opt,
 #endif
         };
         const std::string cmd = "ffmpeg -loglevel error -y -framerate " + rate + " -i " +
-            quote((videoDir / "%05d.png").string()) + " -vf scale=560:384:flags=neighbor "
+            quote(pom2::utf8(videoDir / "%05d.png")) + " -vf scale=560:384:flags=neighbor "
             "-pix_fmt yuv420p " + quote(mp4);
 #if defined(_WIN32)
         const char* probe = "ffmpeg -version > NUL 2>&1";
@@ -523,6 +528,7 @@ std::string today()
 
 int main(int argc, char** argv)
 {
+    pom2::Utf8Args utf8Args(argc, argv);   // UTF-8 on Windows too (Utf8Args.h)
     Options opt;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -530,15 +536,15 @@ int main(int argc, char** argv)
             if (i + 1 >= argc) { std::fprintf(stderr, "%s needs a value\n", a.c_str()); std::exit(2); }
             return argv[++i];
         };
-        if (a == "--manifest") opt.manifest = value();
-        else if (a == "--expected") opt.expected = value();
-        else if (a == "--root") opt.root = value();
+        if (a == "--manifest") opt.manifest = pom2::fsPath(value());
+        else if (a == "--expected") opt.expected = pom2::fsPath(value());
+        else if (a == "--root") opt.root = pom2::fsPath(value());
         else if (a == "--tag") opt.tag = value();
         else if (a == "--title") opt.only.push_back(value());
         else if (a == "--bless") opt.bless = true;
-        else if (a == "--report") opt.report = value();
-        else if (a == "--frames") opt.frames = value();
-        else if (a == "--video") opt.video = value();
+        else if (a == "--report") opt.report = pom2::fsPath(value());
+        else if (a == "--frames") opt.frames = pom2::fsPath(value());
+        else if (a == "--video") opt.video = pom2::fsPath(value());
         else if (a == "--list") opt.list = true;
         else if (a == "-h" || a == "--help") { usage(); return 0; }
         else { std::fprintf(stderr, "unknown option %s\n", a.c_str()); usage(); return 2; }
@@ -547,10 +553,10 @@ int main(int argc, char** argv)
     pom2::corpus::Manifest manifest;
     {
         std::ifstream in(opt.manifest);
-        if (!in) { std::fprintf(stderr, "cannot read %s\n", opt.manifest.string().c_str()); return 2; }
+        if (!in) { std::fprintf(stderr, "cannot read %s\n", pom2::utf8(opt.manifest).c_str()); return 2; }
         std::string error;
         if (!pom2::corpus::parseManifest(in, manifest, error)) {
-            std::fprintf(stderr, "%s: %s\n", opt.manifest.string().c_str(), error.c_str());
+            std::fprintf(stderr, "%s: %s\n", pom2::utf8(opt.manifest).c_str(), error.c_str());
             return 2;
         }
     }
@@ -558,7 +564,7 @@ int main(int argc, char** argv)
         if (!profileFor(t.profile)) {
             std::fprintf(stderr, "%s:%d: unknown profile '%s' (canonical keys: ii, ii+, "
                          "iie-u, iie, iic, iic+, iie-u-pal, iie-pal, iic-pal)\n",
-                         opt.manifest.string().c_str(), t.line, t.profile.c_str());
+                         pom2::utf8(opt.manifest).c_str(), t.line, t.profile.c_str());
             return 2;
         }
     }
@@ -567,7 +573,7 @@ int main(int argc, char** argv)
         std::ifstream in(opt.expected);
         std::string error;
         if (in && !pom2::corpus::parseExpectations(in, expected, error)) {
-            std::fprintf(stderr, "%s: %s\n", opt.expected.string().c_str(), error.c_str());
+            std::fprintf(stderr, "%s: %s\n", pom2::utf8(opt.expected).c_str(), error.c_str());
             return 2;
         }
     }
@@ -594,14 +600,14 @@ int main(int argc, char** argv)
 
     const pom2::SdkInfo sdk = pom2::Core::sdkInfo();
     std::printf("pom2_corpus — POM2 %s (%s), %zu title(s) from %s\n", sdk.version.c_str(),
-                sdk.commit.c_str(), selected.size(), opt.manifest.string().c_str());
+                sdk.commit.c_str(), selected.size(), pom2::utf8(opt.manifest).c_str());
 
     const fs::path scratch = scratchDir();
     std::vector<TitleResult> results;
     for (const Title* t : selected) {
         TitleResult r = runTitle(*t, opt, expected, scratch);
         std::error_code ec;
-        fs::remove_all(scratch / t->id, ec);
+        fs::remove_all(scratch / pom2::fsPath(t->id), ec);
         std::string line = std::string("  ") + outcomeName(r.outcome) + "  " + t->id +
                            "  [" + t->profile + "]";
         if (r.outcome != Outcome::Skip) {
@@ -674,11 +680,11 @@ int main(int argc, char** argv)
             if (mvEc) {
                 std::error_code rmEc;
                 std::filesystem::remove(tmp, rmEc);
-                std::fprintf(stderr, "cannot write %s\n", opt.expected.string().c_str());
+                std::fprintf(stderr, "cannot write %s\n", pom2::utf8(opt.expected).c_str());
                 return 2;
             }
         }
-        std::printf("Blessed: %d check(s) recorded into %s\n", recorded, opt.expected.string().c_str());
+        std::printf("Blessed: %d check(s) recorded into %s\n", recorded, pom2::utf8(opt.expected).c_str());
         if (executionFailed) {
             std::fprintf(stderr, "%d title(s) did not complete and kept their old lines\n",
                          executionFailed);
@@ -692,7 +698,7 @@ int main(int argc, char** argv)
         std::ofstream md(opt.report, std::ios::binary | std::ios::trunc);
         md << "# Compatibility corpus — " << today() << "\n\n"
            << "POM2 " << sdk.version << " (`" << sdk.commit << "`), `pom2_corpus --manifest "
-           << opt.manifest.generic_string() << (opt.tag.empty() ? "" : " --tag " + opt.tag)
+           << opt.manifest.generic_u8string() << (opt.tag.empty() ? "" : " --tag " + opt.tag)
            << "`.\n\n**" << rate << ".**\n\n"
            << "| Title | Profile | Result | Checks | Firmware | Note |\n"
            << "|---|---|---|---|---|---|\n";
@@ -705,7 +711,7 @@ int main(int argc, char** argv)
                << (r.firmware.empty() ? std::string("—") : "`" + r.firmware + "` (" + files + ")")
                << " | " << r.reason << " |\n";
         }
-        std::printf("Report: %s\n", opt.report.string().c_str());
+        std::printf("Report: %s\n", pom2::utf8(opt.report).c_str());
     }
 
     if (ran == 0) {

@@ -52,7 +52,53 @@ std::optional<SessionFileSelection> SessionFilePicker::submit(bool replace)
         replacing_ = true;
         return {};
     }
-    return SessionFileSelection{save_, path.u8string()};
+    SessionFileSelection selection{save_, path.u8string()};
+    selection.recordPaths = recordPaths_;
+    selection.reopenDisks = reopenDisks_;
+    selection.replaceDebugger = replaceDebugger_;
+    return selection;
+}
+
+namespace {
+const char* kRecordPathsTip =
+    "Write in the session the path of each disk image the drives hold,\n"
+    "so that \"Reopen the source disks\" can put the files back later.\n"
+    "A path is a full path on this computer - your user name and your\n"
+    "folders: untick it for a session you will give to someone.";
+const char* kReplaceDebuggerTip =
+    "Opening a session restores its breakpoints, watches and symbol files\n"
+    "when the debugger holds none. Tick this to let them replace the ones\n"
+    "you have now (otherwise yours are kept, and the status line says so).";
+const char* kReopenDisksTip =
+    "Put back in each drive the disk image file the session was saved\n"
+    "with, as if you changed the disk: a rebuilt image is read as it is\n"
+    "now, and the guest's writes go to that file. A file that is missing\n"
+    "leaves the session's own copy in the drive. Unticked, a session always\n"
+    "gives the same machine.";
+}
+
+void SessionFilePicker::renderMenuOptions()
+{
+    ImGui::MenuItem("  Record disk paths in saved sessions", nullptr, &recordPaths_);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kRecordPathsTip);
+    ImGui::MenuItem("  Reopen the source disks when opening one", nullptr, &reopenDisks_);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kReopenDisksTip);
+    ImGui::MenuItem("  Session breakpoints replace mine", nullptr, &replaceDebugger_);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kReplaceDebuggerTip);
+}
+
+void SessionFilePicker::renderTick()
+{
+    if (save_) {
+        ImGui::Checkbox("Record the disk image paths", &recordPaths_);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kRecordPathsTip);
+    } else {
+        ImGui::Checkbox("Reopen the source disks", &reopenDisks_);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kReopenDisksTip);
+        ImGui::SameLine();
+        ImGui::Checkbox("Its breakpoints replace mine", &replaceDebugger_);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kReplaceDebuggerTip);
+    }
 }
 std::optional<SessionFileSelection> SessionFilePicker::render()
 {
@@ -98,10 +144,11 @@ std::optional<SessionFileSelection> SessionFilePicker::render()
     }
     ImGui::TextUnformatted(save_ ? "Save session" : "Open session");
     ImGui::TextWrapped("Supported II/II+/IIe and //c-class machines, cards, floppy/block media "
-        "and program tapes. Built-in serial ports must be idle. "
+        "and program tapes. Network and serial cards come back with their cable unplugged. "
         "Opening restores the recorded profile, embedded firmware and supported cards automatically.");
     ImGui::TextWrapped("Restored writable disks keep changes in RAM; save a session to retain them.");
     if (!save_) ImGui::TextWrapped("Loading replaces the current CPU, memory and supported device state.");
+    renderTick();
     std::optional<SessionFileSelection> selection;
     if (submitPicked) selection = submit();
     ImGui::BeginDisabled(replacing_);

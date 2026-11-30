@@ -46,6 +46,7 @@
 #include "DebuggerSymbols.h"
 #include "DebuggerSourceMap.h"
 #include "DebuggerWatchList.h"
+#include "SessionDebugger.h"
 #include "InstructionTrace.h"
 #include "Opcode6502.h"
 #include "CpuClock.h"
@@ -77,6 +78,12 @@ public:
     /// The watch list as one settings value (`debugger_watch_list`).
     std::string watchListText() const { return watches_.text(); }
     void setWatchListText(std::string_view text) { watches_.parse(text); watchRefs_ = {}; }
+    /// The state rows above the listing: TWO rows (registers, beam, cycles
+    /// since the mark; then the video switches) or the five detailed ones
+    /// (settings key `debugger_header_detailed`). Two by default: the listing is what
+    /// the panel is for, and every row above it is a line of code not shown.
+    bool headerDetailed() const { return headerDetailed_; }
+    void setHeaderDetailed(bool on) { headerDetailed_ = on; }
 
     /// Do what a DebugAddressMenu item asked. Takes `stateMutex` itself:
     /// the caller must NOT hold it (the Memory viewer draws its menu under
@@ -96,6 +103,34 @@ public:
     /// A label, an address or "bank:$addr", as the listing's Go to reads it.
     bool resolveLocation(std::string_view text, DebugAddress& out) const
     { return symbols_.resolveLocation(text, out); }
+    /// Load a symbol file — the Symbols tab's button, and `--symbols` from
+    /// the command line. File I/O, no lock: UI thread only. False when the
+    /// file cannot be read or parsed; the reason is `symbolStatus()`.
+    bool loadSymbolFile(const std::string& path);
+    /// Load a source map — a .p2map, a cc65 .dbg or an ACME report — the
+    /// Source tab's button, and `--source-map`. Same rules; load the symbols
+    /// first when an ACME `!pseudopc` names a label.
+    bool loadSourceMapFile(const std::string& path);
+    const std::string& symbolStatus() const { return symbolStatus_; }
+    const std::string& sourceStatus() const { return sourceStatus_; }
+
+    /// This window's half of a session (SessionDebugger.h): the Watch list,
+    /// the cycle mark, and — `withPaths`, the privacy choice — the paths of
+    /// the symbol file and source map loaded. UI thread.
+    SessionDebuggerUi sessionUi(bool withPaths) const;
+    /// Whether the window holds work a session load must not take away.
+    bool sessionUiHoldsState() const { return !watches_.text().empty(); }
+    /// `replace`: the Watch list and the mark become the session's. The files
+    /// are re-read FRESH from the recorded paths when the window has none
+    /// loaded (or `replace`) — never over a file named on the command line.
+    /// Each file it could not read is said in `notes`.
+    void applySessionUi(const SessionDebuggerUi& ui, bool replace, std::vector<std::string>& notes);
+    /// `--symbols` / `--source-map`: a session's files never replace these.
+    void pinCommandLineFiles(bool symbols, bool sourceMap)
+    { pinnedSymbols_ = pinnedSymbols_ || symbols; pinnedSourceMap_ = pinnedSourceMap_ || sourceMap; }
+    /// The "Save state here" button (stopped): MainWindow takes the request
+    /// and saves a new state file (QuickSlots.h).
+    bool takeSaveStateRequest() { const bool r = saveStateRequested_; saveStateRequested_ = false; return r; }
 
 private:
     /// A value snapshot of everything the panel draws, taken under the lock
@@ -215,12 +250,17 @@ private:
     void drawSymbols();
     void drawProfiler(EmulationController& ctrl, Snapshot& snap);
 
-    /// The rarely used tools (Assemble, Symbols, Source, Profiler, OS calls)
-    /// share ONE tab strip under the breakpoints: at most one is open, none
-    /// by default, and clicking the open one folds it. `shown` is the tool
-    /// as it stood when the frame began — the listing was sized for it, so a
+    /// Everything under the listing shares ONE tab strip — the breakpoint
+    /// list first, then the rarely used tools (Assemble, Symbols, Source,
+    /// Profiler, OS calls): at most one is open, none by default, and
+    /// clicking the open one folds it. One row under the listing, where the
+    /// breakpoints' own header used to take a second. `shown` is the tab as
+    /// it stood when the frame began — the listing was sized for it, so a
     /// click takes effect on the next frame instead of overflowing this one.
-    enum { kToolCount = 5 };
+    enum { kToolCount = 6, kBreakpointsTab = 0 };
+    bool  headerDetailed_ = false;
+    void drawStateRow(const Snapshot& snap);
+    void trackLastRun(const Snapshot& snap);
     int   toolTab_ = -1;                     ///< the open tool, -1 none
     float toolHeight_[kToolCount] = {};      ///< each one's content, measured as last drawn
     void drawTools(EmulationController& ctrl, Snapshot& snap, int shown, float height);
@@ -282,6 +322,10 @@ private:
     std::map<std::string, std::map<unsigned, std::string>> sourceReportText_;
     bool sourceFromReport_ = false;
     std::string symbolStatus_;
+    /// The files the tables were last loaded from (for a session), and
+    /// whether the command line named them.
+    std::string loadedSymbolsPath_, loadedSourceMapPath_;
+    bool pinnedSymbols_ = false, pinnedSourceMap_ = false, saveStateRequested_ = false;
     /// UI-017: the instruction trace this panel attached (null = none) and
     /// what the last trace / callgrind export said.
     std::unique_ptr<InstructionTrace> trace_;

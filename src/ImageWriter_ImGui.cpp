@@ -38,6 +38,7 @@
 // Declarations only — the single non-static stb_image_write implementation
 // lives in Pom2HgrPaintHost.cpp (see the note at the top of that file).
 #include "stb_image_write.h"
+#include "Utf8Path.h"
 
 namespace pom2 {
 
@@ -87,7 +88,7 @@ std::string uniqueStem(const std::string& dir, const char* prefix,
     for (int n = 0; n < 1000; ++n) {
         const std::string stem =
             n ? base + "-" + std::to_string(n) : base;
-        if (!fs::exists(fs::path(dir) / (stem + probeSuffix), ec)) return stem;
+        if (!fs::exists(pom2::fsPath(dir) / pom2::fsPath(stem + probeSuffix), ec)) return stem;
     }
     return base;                       // pathological — 1000 in one second
 }
@@ -281,7 +282,7 @@ bool ImageWriter_ImGui::savePagePng(const ImageWriter::Page& p,
 {
     namespace fs = std::filesystem;
     std::error_code ec;
-    const fs::path out(path);
+    const fs::path out(pom2::fsPath(path));
     if (out.has_parent_path()) fs::create_directories(out.parent_path(), ec);
 
     std::vector<uint8_t> rgba;
@@ -294,12 +295,12 @@ bool ImageWriter_ImGui::savePagePng(const ImageWriter::Page& p,
     // guard every other write-back path in POM2 runs. See prepareTempPath.
     std::error_code prepEc;
     if (!prepareTempPath(tmp, prepEc)) {
-        err = "temp path unusable " + tmp.string() + ": " + prepEc.message();
+        err = "temp path unusable " + pom2::utf8(tmp) + ": " + prepEc.message();
         return false;
     }
-    if (stbi_write_png(tmp.string().c_str(), p.w, p.h, 4,
+    if (stbi_write_png(pom2::utf8(tmp).c_str(), p.w, p.h, 4,
                        rgba.data(), p.w * 4) == 0) {
-        err = "stbi_write_png failed (is " + out.string() + " writable?)";
+        err = "stbi_write_png failed (is " + pom2::utf8(out) + " writable?)";
         fs::remove(tmp, ec);
         return false;
     }
@@ -308,7 +309,7 @@ bool ImageWriter_ImGui::savePagePng(const ImageWriter::Page& p,
     if (!permEc) fs::permissions(tmp, perms, ec);
     ec.clear();
     if (!replaceFileAtomic(tmp, out, ec)) {
-        err = "cannot replace " + out.string() + ": " + ec.message();
+        err = "cannot replace " + pom2::utf8(out) + ": " + ec.message();
         fs::remove(tmp, ec);
         return false;
     }
@@ -752,7 +753,7 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
             if (tracing) {
                 namespace fs = std::filesystem;
                 const std::string path =
-                    (fs::path(host.saveDir) / "imagewriter_trace.log").string();
+                    pom2::utf8(pom2::fsPath(host.saveDir) / "imagewriter_trace.log");
                 std::string err;
                 status_ = iw.startTrace(path, err)
                         ? "Tracing to " + path
@@ -781,12 +782,12 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
         if (ImGui::Button(ICON_FA_FLOPPY_DISK " Save raw stream…")) {
             namespace fs = std::filesystem;
             std::error_code ec;
-            fs::create_directories(host.saveDir, ec);
+            fs::create_directories(pom2::fsPath(host.saveDir), ec);
             const std::string path =
-                (fs::path(host.saveDir) /
-                 (uniqueStem(host.saveDir, "imagewriter-stream-", ".bin") +
-                  ".bin")).string();
-            std::ofstream f(path, std::ios::binary);
+                pom2::utf8(pom2::fsPath(host.saveDir) /
+                 pom2::fsPath(uniqueStem(host.saveDir, "imagewriter-stream-", ".bin") +
+                  ".bin"));
+            std::ofstream f(pom2::fsPath(path), std::ios::binary);
             const auto& raw = iw.rawStream();
             f.write(reinterpret_cast<const char*>(raw.data()),
                     static_cast<std::streamsize>(raw.size()));
@@ -844,9 +845,9 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
         namespace fs = std::filesystem;
         if (ImGui::Button(ICON_FA_FLOPPY_DISK " Save sheet as PNG")) {
             std::string path =
-                (fs::path(host.saveDir) /
-                 (uniqueStem(host.saveDir, "imagewriter-", ".png") +
-                  ".png")).string();
+                pom2::utf8(pom2::fsPath(host.saveDir) /
+                 pom2::fsPath(uniqueStem(host.saveDir, "imagewriter-", ".png") +
+                  ".png"));
             if (pickFilePath(true, "Save sheet as PNG", "png", path) != FileDialogResult::Cancelled) {
                 std::string err;
                 status_ = savePagePng(sheet(sel), path, err)
@@ -865,7 +866,7 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
                 char suffix[16];
                 std::snprintf(suffix, sizeof(suffix), "-p%02zu.png", i + 1);
                 const std::string path =
-                    (fs::path(host.saveDir) / (base + suffix)).string();
+                    pom2::utf8(pom2::fsPath(host.saveDir) / pom2::fsPath(base + suffix));
                 if (savePagePng(iw.completedPage(i), path, err)) ++ok;
             }
             status_ = "Saved " + std::to_string(ok) + " / " +
@@ -888,9 +889,9 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
                 status_ = "Nothing to export — the paper is blank.";
             } else {
                 std::string path =
-                    (fs::path(host.saveDir) /
-                     (uniqueStem(host.saveDir, "imagewriter-", ".pdf") +
-                      ".pdf")).string();
+                    pom2::utf8(pom2::fsPath(host.saveDir) /
+                     pom2::fsPath(uniqueStem(host.saveDir, "imagewriter-", ".pdf") +
+                      ".pdf"));
                 if (pickFilePath(true, "Save printer PDF", "pdf", path) != FileDialogResult::Cancelled) {
                     std::string err;
                     status_ = writeImageWriterPdf(sheets, path, err)

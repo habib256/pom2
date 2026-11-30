@@ -42,9 +42,11 @@
 #include "PanelRegistry.h"  // pom2::PanelRegistry member (the panel table)
 #include "SlotConnectors.h" // pom2::ConnectorSection member (Slot Config)
 #include "CardShortcutMenu.h" // pom2::CardShortcutPlan member (card shortcut menus)
+#include "UserLayouts.h"    // pom2::layouts::State member (View ▸ Layout)
 #include "RetroArtwork.h"
 #include "DriveRackFilePicker.h"
 #include "SessionFilePicker.h"
+#include "QuickSlots.h"       // pom2::QuickSlots member (quick save / load)
 
 #include "imgui.h"  // ImU32 / ImVec2 used in struct MemRegion + member types
 
@@ -147,7 +149,7 @@ class Pom2SfxHost;
 namespace sfxbeep { class SfxEditor; }
 class Pom2AyKeysHost;
 namespace aykeys { class AyKeysEditor; }
-namespace hgrpaint { class HgrPaintEditor; }
+namespace hgrpaint { class HgrPaintEditor; class PageMonitorView; }
 namespace hgrsprite { class HgrSpriteEditor; }
 
 class MainWindow
@@ -193,6 +195,10 @@ public:
     /// slot N the way Slot Config's Apply does — settings key, save, rebuild.
     /// Refused on a machine with no physical slots and for an unknown key.
     bool setSlotCardFromCli(int slot, const std::string& key, std::string& error);
+    /// `--symbols` / `--source-map` / `--break`: load the debugger's files and
+    /// open its window (MainWindow_SessionFiles.cpp). UI thread, no lock.
+    bool prepareDebuggerFromCli(const std::string& symbols, const std::string& sourceMap,
+                                bool openPanel, std::string& error);
 
     void setGlfwWindow(GLFWwindow* w);
 
@@ -472,6 +478,7 @@ private:
     // + its POM2 host seam (pokes / offscreen NTSC render / file I/O).
     std::unique_ptr<Pom2HgrPaintHost>             hgrPaintHost;
     std::unique_ptr<hgrpaint::HgrPaintEditor>     hgrPaintEditor;
+    std::unique_ptr<hgrpaint::PageMonitorView>    pageMonitor_;   // lazy: pageMonitorView()
     /// Tools > Speaker SFX editor: POM1's beeper editor (src/sfxbeep/) and
     /// POM2's host for it (Pom2SfxHost.h). MainWindow_Thanks.cpp draws it.
     std::unique_ptr<Pom2SfxHost>                  sfxHost_;
@@ -658,6 +665,8 @@ private:
     pom2::RetroArtwork retroArtwork_;
     pom2::DriveRackFilePicker driveRackFilePicker_;
     pom2::SessionFilePicker sessionFilePicker_;
+    pom2::QuickSlots quickSlots_;   // runQuickSlot (MainWindow_SessionFiles.cpp)
+    bool quickSlotSwallowChar_ = false;   // onKey/onChar: Windows Ctrl+Alt+digit also types
     std::vector<pom2::DriveRackHit> driveRackHits_;
     int driveRackHitFrame_ = -1;
     pom2::SystemProfile driveRackPickerProfile_{};
@@ -710,6 +719,18 @@ private:
     /// layout and throw away whatever the user had docked.
     bool       dockSeeded_         = false;
     bool       focusDefaultDrives_ = false;
+    // "Previous layout" + personal layouts (MainWindow_Layouts.cpp, policy
+    // in UserLayouts.h): every chosen layout first keeps what was on screen.
+    pom2::layouts::State layouts_;
+    void requestDockLayout(DockLayout preset);   ///< menu + palette: keep, then queue
+    pom2::layouts::Snapshot captureLayout();
+    void applyLayoutSnapshot(const pom2::layouts::Snapshot& s);
+    void startLayouts();
+    void layoutMenuRows();                        ///< View ▸ Layout, below the presets
+    bool runLayoutCommand(const std::string& id); ///< false = not a layout id
+    void forEachLayoutCommand(const std::function<void(const std::string& id,
+                              const std::string& label, bool enabled)>& add);
+    void renderLayoutDialogs();
     // ── Disk Library favourites / recents ────────────────────────────────
     // Host-owned because the panel has no Settings access. Persisted as
     // newline-free, '\n'-unsafe paths joined by '\x1f' (unit separator) under
@@ -792,6 +813,9 @@ public:
     /// Start the machine now if it has not started yet. main.cpp calls it
     /// before running command-line actions that drive the machine.
     void powerOnNow();
+    /// main.cpp, between two frames (before ImGui::NewFrame): the one point
+    /// where a restored layout's ImGui settings may be loaded.
+    void beforeNewFrame();
 private:
     /// The layout about to be applied was CHOSEN (menu, palette) and not
     /// applied by POM2 itself on a first run: only a chosen layout opens
@@ -825,8 +849,8 @@ private:
     bool hostCapsLock_ = false;
     // Default desktop: screen above the machine keyboard on the left;
     // Drives, Disk Library and Slot Configuration tabbed on the right.
-    // Per-frame 64 KB main-RAM (+ aux) snapshots handed to the HGR Paint
-    // editor as its canvas/shadow read source (see renderHgrPaintWindow).
+    // Per-frame 64 KB main-RAM (+ aux) snapshots: the Paint / sprite editors'
+    // and the Page Monitor's read source, refilled by each before it draws.
     std::vector<uint8_t> hgrPaintMem_;
     std::vector<uint8_t> hgrPaintAux_;
     bool         rewindHeldPrev_  = false;   // hold-to-rewind edge tracker (F6 + toolbar)
@@ -1111,8 +1135,9 @@ private:
     int      aboutImageW_   = 0;
     int      aboutImageH_   = 0;
     bool     aboutImageTried_ = false;
-    // French Touch's logo, in the Thank you window (pic/french_touch_logo.png,
-    // theirs, from DIX, GPL v3). Same lazy loading; freed in ~MainWindow.
+    // French Touch's logo, in the Thank you window (pic/french_touch_logo.png:
+    // theirs, the group's original logo, sent by Grouik for this use on
+    // 2026-11-29). Same lazy loading; freed in ~MainWindow.
     unsigned ftLogoTex_   = 0;
     int      ftLogoW_     = 0;
     int      ftLogoH_     = 0;
@@ -1574,6 +1599,8 @@ private:
     void renderCassetteDeckWindow(float deltaSeconds);
     void renderHgrPaintWindow();
     void renderHgrSpriteWindow();
+    void renderPageMonitorWindow();   // MainWindow_PageMonitor.cpp, with the three below
+    hgrpaint::PageMonitorView& pageMonitorView(); void restorePageMonitorSettings(); void savePageMonitorSettings();
     void renderRewindWindow(float deltaSeconds);
     // Drive hold-to-rewind from the combined input sources (F6 key + toolbar
     // button). Edge-detected against rewindHeldPrev_ — call once per frame.
@@ -1597,6 +1624,7 @@ private:
     void renderPasteFileDialog();
     bool sessionMachineActive_ = false;
     void initializeSessionLoader();
+    void runQuickSlot(pom2::QuickSlots::Action action, int slot);   // keys, menu, palette
     bool reconstructSessionMachine(const pom2::SessionArchive& session, std::string& error);
     void renderSessionFileDialog();
     void renderBrowserSessionMenu();

@@ -35,6 +35,7 @@
 
 #include "MediaAutosave.h"
 #include "MediaWritePolicy.h"
+#include "Utf8Path.h"
 
 #include <atomic>
 #include <cstdint>
@@ -138,7 +139,7 @@ public:
         if (a.empty() || b.empty()) return false;
         if (a == b) return true;
         std::error_code ec;
-        const bool same = std::filesystem::equivalent(a, b, ec);
+        const bool same = std::filesystem::equivalent(pom2::fsPath(a), pom2::fsPath(b), ec);
         return !ec && same;
     }
 

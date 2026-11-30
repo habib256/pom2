@@ -73,7 +73,10 @@ namespace pom2 {
 class UthernetCard final : public SlotPeripheral
 {
 public:
-    bool sessionReplacementReady() const override { return false; }
+    /// No host worker to join (the backend is polled on the CPU thread), so
+    /// a session may replace the card, as Slot Config's rebuild does under
+    /// the lock (sessions, kind 42).
+    bool sessionReplacementReady() const override { return true; }
     /// Locally-administered default MAC (the 0x02 in the first octet says
     /// "not globally unique"), with 'U1' baked in so it is recognisable in
     /// a packet capture.
@@ -106,6 +109,10 @@ public:
 
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// Session form (kind 42, SessionCardsNet.cpp): the chip's session
+    /// state, then the host-service poll phase (u16, < kPollIntervalCycles).
+    void appendSessionState(std::vector<uint8_t>& out) const;
+    bool loadSessionState(const uint8_t* data, std::size_t len);
 
     int getSlot() const { return slot_; }
 

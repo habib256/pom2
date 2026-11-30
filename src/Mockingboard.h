@@ -29,6 +29,9 @@
 //   $Cn80..$Cn8F   VIA #2  (16 registers, partial decode — mirrors across
 //                           $Cn90..$CnFF)
 //
+//   The //c's Mockingboard 4c / 4c+ has ONE 6522 behind both halves, its two
+//   AYs on that 6522's port A — `setMockingboard4c`, where the evidence is.
+//
 // 6522 → AY wiring (Sweet Microsystems Mockingboard A/C schematic;
 // [D] AppleWin Mockingboard.cpp:350-353 (BDIR = b1, BC1 = b0, BC2 = +5 V)
 // and :253 (b2 = /RESET) @ 6c579da5; MAME a2mockingboard.cpp:391-410,
@@ -126,7 +129,23 @@ public:
     ///             the host) drives the slot IRQ. Stock Sound II software
     ///             configures PCR.0 = 0 (negative-edge active) to match
     ///             the inverted wiring.
-    enum class Variant { AC, SoundII };
+    ///   MegaAudio = one Mockingboard as a2heaven's MEGA Audio emulates it:
+    ///             an A/C (two 6522s, two AY-3-8913s, no speech) whose
+    ///             6522s are the card's FPGA ones — T1 interrupt a cycle
+    ///             late, and the read-back differences
+    ///             `Via6522::setMegaAudio` lists with their evidence.
+    ///             [B] *MEGA Audio User's Guide* v0.01 (a2heaven,
+    ///             2017-11-26), pp. 4-5 and 13: the card "Emulate[s] 2 x
+    ///             Mockingboard-cards (no support for SSI-263)", each placed
+    ///             in a slot of its own by the card's control panel
+    ///             ("#4 Mockingboard 1 (M), #5 Mockingboard 2 (m)") —
+    ///             whichever slot the MEGA Audio itself sits in. So one POM2
+    ///             card of this variant is ONE of those two emulated
+    ///             Mockingboards, in the slot the panel gave it; a second is
+    ///             another card of this variant in another slot. The board's
+    ///             own slot (its control panel at $C800), its A.L.F. and its
+    ///             four S.A.M. DACs are not modelled.
+    enum class Variant { AC, SoundII, MegaAudio };
 
     explicit MockingboardCard(int slot = kDefaultSlot, Variant variant = Variant::AC);
     ~MockingboardCard() override;
@@ -210,6 +229,54 @@ public:
     /// 2026-07-26: two Microchip AY38912A/P pulled from a 4c). Read-back differs per part —
     /// `Ay3_8910.h`. Set by whoever seats the card as a 4c.
     void setAyChip(pom2::Ay3_8910::Chip chip);
+
+    /// Seat this card as the Mockingboard 4c / 4c+ (Ian Kim), the //c-class
+    /// build in the 65C02 socket — ONE 6522 behind both halves of the page,
+    /// and AY-3-8912s. Configuration, not state: whoever seats the card on a
+    /// //c's internal connector calls it (Slot Config, `Pom2Core`, a session
+    /// restore), and it is not in the snapshot. A Sound II (speech) card
+    /// ignores it: the 4c has no speech chip.
+    ///
+    /// What is established, and how well:
+    ///  * [A] One 6522, seen at $C400-$C47F AND $C480-$C4FF: tomcw/mb-audit
+    ///    `DetectMB4CorEchoPlusorSDM` writes DDRB/DDRA through $C480 and reads
+    ///    them back through $C400; a real MB4c+ (Jeff Mazur, mb-audit issue
+    ///    #39, 2025-08-10) takes that single-6522 branch, and Tom Charlesworth
+    ///    there: "the real MB4c only has 1" (MAME's two-VIA 4c identifies as a
+    ///    "C"). French Touch's DIGIDREAM v0.06 (03/2020) runs its //c player
+    ///    on "Timer1 and Timer2 from the first (and only on the MB4C) 6522"
+    ///    (AppleWin issue #770, 2020-03-08). So one T1, one T2, one IFR/IER,
+    ///    one IRQ, one port A, one port B.
+    ///  * [A] The two AYs share that one port A as their data bus, and are
+    ///    told apart by A7 of the ORB store ($C400 = AY1, $C480 = AY2):
+    ///    DIGIDREAM v0.06 programs each AY through its own half "sequentially
+    ///    because there's only one 6522"; French Touch's DIX
+    ///    `MENU/player_fym.a` (fenarinarsa): poking $CF0x then $CF8x "works on
+    ///    the original Mockingboard and emulators but does not on Mockingboard
+    ///    4c ... only one AY is actually set up with the right data,
+    ///    resulting in a mono sound"; and Grouik (French Touch), e-mail of
+    ///    2026-11-29: players that open both AYs' ports, send the data to
+    ///    both, then close both, do not work on an MB4c — one AY must be
+    ///    opened, written and closed before the other.
+    ///  * [B] Mockingboard 4c User Manual (Ian Kim): a write anywhere in
+    ///    $C400-$C4FF makes the CPLD take slot 4 from the mouse firmware —
+    ///    `Memory::iicExpansionAwake_`, not this class.
+    ///  * [F] HOW the CPLD steers the AY control lines is not documented
+    ///    (Ian Kim speaks of an "additional PIO"; no schematic or equations
+    ///    are published). POM2 routes the 6522's PB0-PB2 to the AY named by
+    ///    A7 of the latest ORB/DDRB store and holds the other AY INACTIVE
+    ///    (and out of reset) — the smallest model that reproduces every
+    ///    grade-A observation above with this file's level-sensitive AY, and
+    ///    one that needs no state beyond each AY's own `prevCommand`.
+    ///    [D] AppleWin @ d3c98bae (`CT_SDMusic`, Ian Kim's other single-6522
+    ///    card) keeps BOTH AYs' functions open independently and executes a
+    ///    function only on its entry from INACTIVE — that also yields the
+    ///    "mono" FT describe. The two differ only for a sequence that leaves
+    ///    one AY open while it drives the other; settled by the read-back
+    ///    test written up in DEV.md § Mockingboard 4c. Whether the 4c+ (//c
+    ///    Plus) behaves the same is also [F] — POM2 seats the same model.
+    void setMockingboard4c(bool on);
+    bool isMockingboard4c() const { std::lock_guard<std::mutex> lk(mtx); return mb4c_; }
     /// How socket `chip` (0 left, 1 right) SOUNDS: an AY-3-8910's counters
     /// or an AY-3-8913's (AUDIO-014, `AyPsgSynth.h`). Unset, a socket
     /// follows the process-wide `pom2::ay::voicing()` (the setting). A
@@ -330,6 +397,9 @@ private:
     int     slot_;
     Variant variant_ = Variant::AC;
     M6502*  cpu_ = nullptr;
+    /// Seated as a Mockingboard 4c (`setMockingboard4c`): `via_[0]` answers
+    /// both halves of the page and `via_[1]` is inert. Guarded by `mtx`.
+    bool    mb4c_ = false;
 
     // VIAs and AYs — each VIA drives the AY at the same index. Held by
     // unique_ptr so the inner types can stay opaque in this header.
@@ -497,6 +567,14 @@ private:
 
     // Updates AY[i] in response to a VIA[i] Port B / Port A change.
     void onViaPortBChange(int chip);
+    /// Hand AY `chip` the data bus `pa` and the control lines `pb` (BC1,
+    /// BDIR, /RESET), and do everything a store/read/reset implies (event
+    /// queue, telemetry, the port-A input the AY drives). Caller holds `mtx`.
+    void applyAyLines(int chip, uint8_t pa, uint8_t pb);
+    /// The Mockingboard 4c's AY steering after a store through the half
+    /// `half` (A7 of the address) to register `reg` of the single 6522,
+    /// which reported pin `events`. Caller holds `mtx`.
+    void mb4cAfterWrite(int half, uint8_t reg, uint8_t events);
 
     // Re-evaluates slot IRQ (OR of both VIAs) and forwards to the CPU.
     void updateIrq();

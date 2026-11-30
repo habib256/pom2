@@ -6,6 +6,7 @@
 #include "host_path.hpp"
 
 #include "WozCompat.h"
+#include "Utf8Path.h"
 
 #include <array>
 #include <string>
@@ -60,7 +61,7 @@ std::filesystem::path firstPresent(const std::filesystem::path& directory,
     std::error_code error;
     for (const char* name : names) {
         if (!name) continue;
-        const auto path = directory / name;
+        const auto path = directory / pom2::fsPath(name);
         if (std::filesystem::is_regular_file(path, error)) return path;
     }
     return {};

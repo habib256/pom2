@@ -34,6 +34,8 @@ class SuperSerialCard;
 
 namespace pom2 {
 
+class Settings;
+
 class SlotCardFactory final
 {
 public:
@@ -45,6 +47,11 @@ public:
         int slot = -1;
         bool cpuIsCmos = false;
         SystemProfile profile = SystemProfile::AppleIIe;
+        /// The card's own configuration — a variant, DIP switches, a jumper,
+        /// a firmware choice — is read from here, so every caller (Slot
+        /// Config, the session ratchet `session_catalog`) gets the card the
+        /// same settings make. Null = every key at its default.
+        const Settings* settings = nullptr;
     };
 
     struct Result {
@@ -63,8 +70,13 @@ public:
     /// An empty locator selects the production ResourcePaths adapter.
     explicit SlotCardFactory(ResourceLocator locator = {});
 
-    /// Handles the factory-owned subset of the slot catalog. Unknown or
-    /// deliberately composer-owned keys return an empty Result with no warning.
+    /// Builds every key of the slot catalog (`kCardTypes`, SlotCardCatalog.h)
+    /// with its ROMs and its configuration from `Request::settings`. What
+    /// stays with the composer is runtime wiring: the CPU and Memory
+    /// pointers, audio rate and mixer level, host transports and network
+    /// backends, the display seams. An unknown key returns an empty Result
+    /// with no warning; a ROM-gated card without its dump, an empty Result
+    /// with one.
     Result create(const Request& request) const;
 
     /// The Super Serial Card is composed by its caller (transport, keyboard
@@ -77,6 +89,9 @@ public:
 
 private:
     Result createMouse(const Request& request) const;
+    /// The catalog keys with no ROM to look up, and the ones whose
+    /// configuration lives in settings (create's second half).
+    Result createConfigured(const Request& request, const Settings& settings) const;
     ResourceLocator locate_;
 };
 

@@ -693,16 +693,21 @@ void PhasorCard::setMachineCpuClock(double hz)
     std::lock_guard<std::mutex> lk(mtx_);
     busClock_.setCpuClock(hz);
     if (audio_) audio_->machineCpuClockHz.store(hz, std::memory_order_relaxed);
+    for (auto& chip : ssi_) chip.setCpuClockHz(hz);   // see setCpuClock
 }
 
-// Paced CPU time remains the conversion used by audio and speech.
+// Paced CPU time remains the conversion used by audio. The SSI263s' phoneme
+// timers count their XCK (phase 0) in the MACHINE clock once one is given,
+// as MockingboardCard's does: the speed menu's pacing reaches neither the
+// guest's time nor the record.
 void PhasorCard::setCpuClock(double hz)
 {
     if (!(hz > 0.0)) return;
     if (audio_) audio_->cpuClockHz.store(hz, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lk(mtx_);
     busClock_.setCpuClock(hz);
-    for (auto& chip : ssi_) chip.setCpuClockHz(hz);
+    if (!(audio_ && audio_->machineCpuClockHz.load(std::memory_order_relaxed) > 0.0))
+        for (auto& chip : ssi_) chip.setCpuClockHz(hz);
 }
 
 // Slot phase 0: the AYs' CLOCK pin and the 6522s' timer clock, which an

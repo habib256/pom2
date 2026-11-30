@@ -175,6 +175,19 @@ public:
     /// Snapshot of bay `bay` (0-based). Out-of-range → default-constructed.
     virtual MediaBayInfo bayInfo(int bay) const = 0;
 
+    /// A transfer the guest has in flight on `bay` — a block READ or WRITE
+    /// begun on the register interface and not finished: its byte offset
+    /// inside the 512-byte block (1-511), or 0 for none. Asked, with the
+    /// machine held, before a medium is swapped under a restored session
+    /// (`pom2::mountSessionDrive`).
+    virtual int transferInFlight(int /*bay*/) const { return 0; }
+    /// After that swap: the transfer begun on the medium that left FAILS,
+    /// as pulling a disk mid-read does — the bytes still to come read $FF,
+    /// the bytes still to be written go nowhere, and the card raises the
+    /// error its driver checks. Never the new medium's bytes spliced into a
+    /// block begun on the old one. `offset` is what transferInFlight said.
+    virtual void failInterruptedTransfer(int /*bay*/, int /*offset*/) {}
+
     /// Mount `path` into `bay`. On failure returns false and fills `errOut`.
     ///
     /// This is the ONE-PHASE form: it reads the file itself, so a caller

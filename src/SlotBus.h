@@ -268,6 +268,14 @@ public:
     /// ordinary machine: it rides the snooper cache instead of scanning.
     bool acceleratorHoldsCpu() const { return busSnooper_ && busSnooper_->holdsHostCpu(); }
 
+    /// The accelerator multiplier the cards' clocks were last fanned out at
+    /// (EmulationController::applyClockLocked; 1 after setVideoStandard). A
+    /// session records it, and a load puts the cards back on it before any
+    /// of them takes its record (SessionSnapshot.h, `SessionClock`). In no
+    /// snapshot: it is the controller's, and follows the controller.
+    void   setCardClockMultiplier(double m) { cardClockMultiplier_ = m; }
+    double cardClockMultiplier() const { return cardClockMultiplier_; }
+
     /// The card claiming `page` ($Cn00) of a //c-class machine's window
     /// from its INTERNAL EXPANSION CONNECTOR, or nullptr. See
     /// `SlotPeripheral::iicRomWindowPage` — the Mockingboard 4c is the
@@ -415,6 +423,7 @@ private:
     CycleSourceFn   accessCycle_;
     const uint64_t* cycleCounterRef_ = nullptr;
     const uint8_t*  auxRamRef_ = nullptr;
+    double          cardClockMultiplier_ = 1.0;
     void logAccess(int slot, uint16_t addr, uint8_t value, bool write)
     {
         if ((accessLogMask_ >> slot) & 1u) recordAccess(slot, addr, value, write);

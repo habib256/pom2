@@ -21,6 +21,7 @@
 #include "EchoPlusCard.h"
 #include "EchoPlusTMS5220Card.h"
 #include "SamCard.h"
+#include "AlfMusicCard.h"
 #include "PorteParoleCard.h"
 #include "EmulationController.h"
 #include "FloppySoundDevice.h"
@@ -71,6 +72,7 @@ const char* settingsStem(AudioCoordinator::CardKind kind)
         case AudioCoordinator::CardKind::EchoPlusTms5220: return "echoplus_tms";
         case AudioCoordinator::CardKind::Sam: return "sam";
         case AudioCoordinator::CardKind::PorteParole: return "porteparole";
+        case AudioCoordinator::CardKind::Alf: return "alf";
     }
     return "audio_card";
 }
@@ -206,6 +208,11 @@ AudioCoordinator::captureMixerCards() const
             snapshot.volume = pp->getVolume();
             snapshot.muted = pp->isMuted();
             source = pp->audioSource();
+        } else if (auto* alf = cardAt<AlfMusicCard>(bus, slot)) {
+            snapshot.kind = CardKind::Alf;
+            snapshot.volume = alf->getVolume();
+            snapshot.muted = alf->isMuted();
+            source = alf->audioSource();
         } else {
             continue;
         }
@@ -263,6 +270,13 @@ bool AudioCoordinator::applyMixerCard(const MixerCardCommand& command)
             break;
         case CardKind::PorteParole:
             if (auto* card = cardAt<PorteParoleCard>(bus, command.slot)) {
+                card->setVolume(command.volume);
+                card->setMuted(command.muted);
+                return true;
+            }
+            break;
+        case CardKind::Alf:
+            if (auto* card = cardAt<AlfMusicCard>(bus, command.slot)) {
                 card->setVolume(command.volume);
                 card->setMuted(command.muted);
                 return true;

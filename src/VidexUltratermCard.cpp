@@ -49,6 +49,20 @@ bool VidexUltratermCard::loadRoms(const std::vector<uint8_t>& firmware,
     return true;
 }
 
+void VidexUltratermCard::appendSessionIdentity(std::vector<uint8_t>& out) const
+{
+    out.push_back(1);
+    out.insert(out.end(), rom_.begin(), rom_.end());
+    out.insert(out.end(), chars_.begin(), chars_.end());
+}
+
+bool VidexUltratermCard::installSessionIdentity(const std::vector<uint8_t>& id)
+{
+    if (id.size() != 1 + kRomBytes + kCharBytes || id[0] != 1) return false;
+    const auto romEnd = id.begin() + static_cast<std::ptrdiff_t>(1 + kRomBytes);
+    return loadRoms(std::vector<uint8_t>(id.begin() + 1, romEnd), std::vector<uint8_t>(romEnd, id.end()));
+}
+
 uint8_t VidexUltratermCard::deviceSelectRead(uint8_t low4)
 {
     selectBlock(low4);

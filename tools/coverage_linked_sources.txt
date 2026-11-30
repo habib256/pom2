@@ -16,6 +16,8 @@
 # (2026-09-15) failed on exactly those three.
 src/AbstractionCatalog.cpp
 src/AiControlServer.cpp
+src/AiControlServer_Program.cpp
+src/AlfMusicCard.cpp
 src/Apple2Display.cpp
 src/Apple2Display_Beam.cpp
 src/Apple2Display_Burst.cpp
@@ -112,6 +114,8 @@ src/ProDOSImageFile.cpp
 src/ProDOSVolume.cpp
 src/ProfileExport.cpp
 src/ProfileSwitch.cpp
+src/ProgramLoad.cpp
+src/QuickSlots.cpp
 src/ResourcePaths.cpp
 src/RewindBuffer.cpp
 src/RomFetch.cpp
@@ -119,6 +123,10 @@ src/RomImport.cpp
 src/Scc8530Device.cpp
 src/ScreenProbe.cpp
 src/SerialPort.cpp
+src/SessionCardsCpu.cpp
+src/SessionCardsNet.cpp
+src/SessionDebugger.cpp
+src/SessionMedia.cpp
 src/Settings.cpp
 src/SevenZipArchive.cpp
 src/SlirpNetworkBackend.cpp
@@ -152,6 +160,7 @@ src/TextScreenCapture.cpp
 src/TnfsClient.cpp
 src/TnfsMedia.cpp
 src/TranswarpCard.cpp
+src/UserLayouts.cpp
 src/UthernetCard.cpp
 src/UthernetIICard.cpp
 src/VidHDCard.cpp
@@ -163,9 +172,11 @@ src/WavRecorder.cpp
 src/WorkstationCard.cpp
 src/Z80.cpp
 src/ZipMember.cpp
+src/ZlibStream.cpp
 src/aykeys/AyKeysEngine.cpp
 src/aykeys/AyRegisterStream.cpp
 src/aykeys/AyTuneLoader.cpp
+src/aykeys/LhaArchive.cpp
 src/aykeys/Pt3Player.cpp
 src/aykeys/Pt3Tables.cpp
 src/hgrpaint/Cam16.cpp

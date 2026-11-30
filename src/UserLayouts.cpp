@@ -1,0 +1,553 @@
+// POM2 Apple II Emulator
+// Copyright (C) 2026 VERHILLE Arnaud
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+// UserLayouts — see UserLayouts.h for what and why.
+
+#include "UserLayouts.h"
+
+#include "AtomicFileReplace.h"
+#include "Utf8Path.h"
+
+#include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <set>
+#include <sstream>
+#include <system_error>
+#include <utility>
+
+namespace pom2::layouts {
+
+namespace {
+
+/// The line that ends the header; everything after it is ImGui's text.
+/// ImGui's own section headers are "[Type][Name]", two bracket pairs, so a
+/// one-pair marker cannot be mistaken for one of them.
+constexpr const char* kIniMarker = "[imgui.ini]";
+constexpr const char* kMagicKey  = "pom2_layout";
+constexpr int         kFormat    = 1;
+
+char asciiLower(char c)
+{
+    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+}
+
+bool isAsciiAlnum(unsigned char c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+/// Byte length of the UTF-8 sequence starting at s[i], or 0 when it is not
+/// a valid one (stray continuation byte, truncated sequence, overlong lead).
+std::size_t utf8Length(const std::string& s, std::size_t i)
+{
+    const auto b = static_cast<unsigned char>(s[i]);
+    std::size_t n = 0;
+    if (b < 0x80)                n = 1;
+    else if (b >= 0xC2 && b <= 0xDF) n = 2;
+    else if (b >= 0xE0 && b <= 0xEF) n = 3;
+    else if (b >= 0xF0 && b <= 0xF4) n = 4;
+    else return 0;
+    if (i + n > s.size()) return 0;
+    for (std::size_t k = 1; k < n; ++k)
+        if ((static_cast<unsigned char>(s[i + k]) & 0xC0) != 0x80) return 0;
+    return n;
+}
+
+/// U+00C0..U+00FF folded to ASCII for a slug; "" = not a letter (× and ÷),
+/// which becomes a separator like any other punctuation.
+const char* const kLatin1Fold[64] = {
+    "a", "a", "a", "a", "a", "a", "ae", "c", "e", "e", "e", "e", "i", "i", "i", "i",
+    "d", "n", "o", "o", "o", "o", "o", "",  "o", "u", "u", "u", "u", "y", "th", "ss",
+    "a", "a", "a", "a", "a", "a", "ae", "c", "e", "e", "e", "e", "i", "i", "i", "i",
+    "d", "n", "o", "o", "o", "o", "o", "",  "o", "u", "u", "u", "u", "y", "th", "y",
+};
+
+bool isWindowsReservedStem(const std::string& s)
+{
+    // Reserved on Windows whatever the extension: "con.pom2layout" cannot be
+    // created there.
+    static const char* const kReserved[] = {
+        "con", "prn", "aux", "nul",
+        "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+        "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    };
+    for (const char* r : kReserved)
+        if (s == r) return true;
+    return false;
+}
+
+std::string trimSpaces(const std::string& s)
+{
+    std::size_t b = 0, e = s.size();
+    while (b < e && s[b] == ' ') ++b;
+    while (e > b && s[e - 1] == ' ') --e;
+    return s.substr(b, e - b);
+}
+
+/// The key names are compared and sorted by: ASCII lower-cased, Latin-1
+/// letters folded to their base ("Écran" → "ecran"), anything else as is.
+/// A byte comparison would put every accented initial after 'z' (std::string
+/// compares as unsigned char) and make "Écran" and "écran" two layouts.
+std::string foldKey(const std::string& s)
+{
+    std::string out;
+    out.reserve(s.size());
+    for (std::size_t i = 0; i < s.size();) {
+        const std::size_t n = utf8Length(s, i);
+        const auto b = static_cast<unsigned char>(s[i]);
+        if (n == 2 && b == 0xC3 && *kLatin1Fold[static_cast<unsigned char>(s[i + 1]) - 0x80]) {
+            out += kLatin1Fold[static_cast<unsigned char>(s[i + 1]) - 0x80];
+        } else if (n == 2 && b == 0xC5 &&
+                   (static_cast<unsigned char>(s[i + 1]) == 0x92 ||
+                    static_cast<unsigned char>(s[i + 1]) == 0x93)) {
+            out += "oe";
+        } else if (n <= 1) {
+            out.push_back(asciiLower(s[i]));
+        } else {
+            out.append(s, i, n);
+        }
+        i += n ? n : 1;
+    }
+    return out;
+}
+
+bool parseHexId(const std::string& s, std::size_t pos, unsigned long& id)
+{
+    if (pos >= s.size()) return false;
+    const char* begin = s.c_str() + pos;
+    char* end = nullptr;
+    id = std::strtoul(begin, &end, 16);
+    return end != begin;
+}
+
+} // namespace
+
+std::string sanitizeName(const std::string& raw)
+{
+    std::string clean;
+    clean.reserve(raw.size());
+    for (std::size_t i = 0; i < raw.size();) {
+        const std::size_t n = utf8Length(raw, i);
+        if (n == 0) { ++i; continue; }                 // invalid UTF-8: dropped
+        const auto b = static_cast<unsigned char>(raw[i]);
+        if (n == 1 && (b < 0x20 || b == 0x7F)) {       // control: a space
+            clean.push_back(' ');
+        } else if (n == 1 && b == '#' && !clean.empty() && clean.back() == '#') {
+            // "##" would make ImGui show only what precedes it.
+        } else {
+            clean.append(raw, i, n);
+        }
+        i += n;
+    }
+    clean = trimSpaces(clean);
+    // Cut on a code-point boundary. `clean` is valid UTF-8 by now, so the
+    // walk only has to stop before the sequence that would overflow.
+    std::string out;
+    for (std::size_t i = 0; i < clean.size();) {
+        const std::size_t n = utf8Length(clean, i);
+        if (n == 0 || out.size() + n > kMaxNameBytes) break;
+        out.append(clean, i, n);
+        i += n;
+    }
+    return trimSpaces(out);
+}
+
+bool sameName(const std::string& a, const std::string& b)
+{
+    const std::string sa = sanitizeName(a), sb = sanitizeName(b);
+    return !sa.empty() && foldKey(sa) == foldKey(sb);
+}
+
+std::string slugFor(const std::string& name)
+{
+    std::string out;
+    bool pendingDash = false;
+    auto emit = [&](const char* letters) {
+        if (pendingDash && !out.empty()) out.push_back('-');
+        pendingDash = false;
+        out += letters;
+    };
+    for (std::size_t i = 0; i < name.size() && out.size() < kMaxSlugBytes;) {
+        const auto b = static_cast<unsigned char>(name[i]);
+        const std::size_t n = utf8Length(name, i);
+        if (n == 1 && isAsciiAlnum(b)) {
+            const char one[2] = { asciiLower(static_cast<char>(b)), '\0' };
+            emit(one);
+        } else if (n == 2 && b == 0xC3) {
+            // C3 80..BF is U+00C0..U+00FF: the continuation byte indexes the table.
+            const auto cont = static_cast<unsigned char>(name[i + 1]);
+            const char* fold = kLatin1Fold[cont - 0x80];
+            if (*fold) emit(fold); else pendingDash = true;
+        } else if (n == 2 && b == 0xC5 &&
+                   (static_cast<unsigned char>(name[i + 1]) == 0x92 ||
+                    static_cast<unsigned char>(name[i + 1]) == 0x93)) {
+            emit("oe");                                 // Œ / œ ("cœur")
+        } else {
+            pendingDash = true;
+        }
+        i += n ? n : 1;
+    }
+    if (out.size() > kMaxSlugBytes) out.resize(kMaxSlugBytes);
+    while (!out.empty() && out.back() == '-') out.pop_back();
+    if (out.empty()) out = "layout";
+    if (isWindowsReservedStem(out)) out += "-layout";
+    return out;
+}
+
+bool isValidSlug(const std::string& slug)
+{
+    if (slug.empty() || slug.size() > kMaxSlugBytes + 12) return false;
+    if (slug.front() == '-' || slug.front() == '_') return false;
+    for (const char c : slug)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false;
+    return !isWindowsReservedStem(slug);
+}
+
+std::string serialize(const Snapshot& s)
+{
+    std::ostringstream o;
+    o << "# POM2 layout (View > Layout). Written by POM2; safe to delete.\n";
+    o << kMagicKey << '=' << kFormat << '\n';
+    o << "name=" << sanitizeName(s.name) << '\n';
+    o << "panels=";
+    for (std::size_t i = 0; i < s.openPanels.size(); ++i)
+        o << (i ? " " : "") << s.openPanels[i];
+    o << '\n';
+    o << "monitor_frame=" << (s.monitorFrame ? 1 : 0) << '\n';
+    o << "page_monitor_split=" << (s.pageMonitorSplit ? 1 : 0) << '\n';
+    if (s.windowW > 0 && s.windowH > 0)
+        o << "window=" << s.windowW << 'x' << s.windowH << '\n';
+    o << kIniMarker << '\n';
+    o << s.imguiIni;
+    return o.str();
+}
+
+bool parse(const std::string& text, Snapshot& out, std::string& err)
+{
+    Snapshot s;
+    bool magic = false, marker = false;
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        std::size_t eol = text.find('\n', pos);
+        const std::size_t next = (eol == std::string::npos) ? text.size() : eol + 1;
+        std::string line = text.substr(pos, (eol == std::string::npos ? text.size() : eol) - pos);
+        pos = next;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line == kIniMarker) { marker = true; break; }
+        if (line.empty() || line[0] == '#') continue;
+        const std::size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string key = line.substr(0, eq), value = line.substr(eq + 1);
+        if (key == kMagicKey) {
+            const int v = std::atoi(value.c_str());
+            if (v < 1) { err = "not a POM2 layout file"; return false; }
+            if (v > kFormat) { err = "made by a newer POM2"; return false; }
+            magic = true;
+        } else if (key == "name") {
+            s.name = sanitizeName(value);
+        } else if (key == "panels") {
+            std::istringstream in(value);
+            std::string id;
+            while (in >> id) s.openPanels.push_back(id);
+        } else if (key == "monitor_frame") {
+            s.monitorFrame = value == "1";
+        } else if (key == "page_monitor_split") {
+            s.pageMonitorSplit = value == "1";
+        } else if (key == "window") {
+            const std::size_t x = value.find('x');
+            if (x != std::string::npos) {
+                const int w = std::atoi(value.substr(0, x).c_str());
+                const int h = std::atoi(value.substr(x + 1).c_str());
+                // A size no window manager would honour is not a size.
+                if (w >= 200 && h >= 150 && w <= 16384 && h <= 16384) {
+                    s.windowW = w;
+                    s.windowH = h;
+                }
+            }
+        }
+    }
+    if (!magic)  { err = "not a POM2 layout file"; return false; }
+    if (!marker) { err = "the file holds no window arrangement"; return false; }
+    s.imguiIni = text.substr(pos);
+    if (s.imguiIni.find('[') == std::string::npos) {
+        err = "the file holds no window arrangement";
+        return false;
+    }
+    out = std::move(s);
+    return true;
+}
+
+std::string dropDanglingDockIds(const std::string& ini)
+{
+    std::vector<std::string> lines;
+    {
+        std::size_t pos = 0;
+        while (pos <= ini.size()) {
+            const std::size_t eol = ini.find('\n', pos);
+            if (eol == std::string::npos) {
+                if (pos < ini.size()) lines.push_back(ini.substr(pos));
+                break;
+            }
+            lines.push_back(ini.substr(pos, eol - pos));
+            pos = eol + 1;
+        }
+    }
+    auto isHeader = [](const std::string& l) {
+        return !l.empty() && l[0] == '[' && l.back() == ']';
+    };
+    auto stripCr = [](std::string l) {
+        if (!l.empty() && l.back() == '\r') l.pop_back();
+        return l;
+    };
+
+    // Pass 1: the nodes the text defines. ImGui writes each as
+    // "DockNode  ID=0x…" / "DockSpace ID=0x…", indented by depth, " ID=" always
+    // preceded by a space (DockSettingsHandler_WriteAll).
+    std::set<unsigned long> nodes;
+    bool inDocking = false;
+    for (const std::string& raw : lines) {
+        const std::string l = stripCr(raw);
+        if (isHeader(l)) { inDocking = (l == "[Docking][Data]"); continue; }
+        if (!inDocking) continue;
+        const std::size_t at = l.find(" ID=0x");
+        unsigned long id = 0;
+        if (at != std::string::npos && parseHexId(l, at + 6, id)) nodes.insert(id);
+    }
+
+    // Pass 2: drop a window's DockId when its node is not among them.
+    std::string out;
+    out.reserve(ini.size());
+    bool inWindow = false;
+    for (const std::string& raw : lines) {
+        const std::string l = stripCr(raw);
+        if (isHeader(l)) {
+            inWindow = l.rfind("[Window][", 0) == 0;
+        } else if (inWindow && l.rfind("DockId=0x", 0) == 0) {
+            unsigned long id = 0;
+            if (!parseHexId(l, 9, id) || nodes.count(id) == 0) continue;
+        }
+        out += raw;
+        out += '\n';
+    }
+    return out;
+}
+
+void sortEntries(std::vector<Entry>& entries)
+{
+    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+        const std::string la = foldKey(a.name), lb = foldKey(b.name);
+        if (la != lb) return la < lb;
+        return a.slug < b.slug;
+    });
+}
+
+std::string uniqueSlug(const std::string& name, const std::vector<Entry>& existing)
+{
+    const std::string base = slugFor(name);
+    std::string candidate = base;
+    for (int n = 2; findBySlug(existing, candidate) != nullptr; ++n)
+        candidate = base + "-" + std::to_string(n);
+    return candidate;
+}
+
+const Entry* findByName(const std::vector<Entry>& entries, const std::string& name)
+{
+    for (const Entry& e : entries)
+        if (sameName(e.name, name)) return &e;
+    return nullptr;
+}
+
+const Entry* findBySlug(const std::vector<Entry>& entries, const std::string& slug)
+{
+    for (const Entry& e : entries)
+        if (e.slug == slug) return &e;
+    return nullptr;
+}
+
+NameCheck checkName(const std::vector<Entry>& entries, const std::string& candidate,
+                    const std::string& selfSlug)
+{
+    if (sanitizeName(candidate).empty()) return NameCheck::Empty;
+    const Entry* same = findByName(entries, candidate);
+    if (!same || same->slug == selfSlug) return NameCheck::Ok;
+    return selfSlug.empty() ? NameCheck::Replaces : NameCheck::TakenByOther;
+}
+
+// ── Store ────────────────────────────────────────────────────────────────
+
+std::filesystem::path Store::pathFor(const std::string& stem) const
+{
+    return dir_ / pom2::fsPath(stem + kExtension);
+}
+
+bool Store::readFile(const std::filesystem::path& p, std::string& text,
+                     std::string& err) const
+{
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(p, ec);
+    if (ec) { err = "cannot read " + pom2::utf8(p.filename()); return false; }
+    if (size > kMaxFileBytes) { err = pom2::utf8(p.filename()) + " is too large to be a layout"; return false; }
+    std::ifstream in(p, std::ios::binary);
+    if (!in) { err = "cannot open " + pom2::utf8(p.filename()); return false; }
+    std::ostringstream buf;
+    buf << in.rdbuf();
+    text = buf.str();
+    return true;
+}
+
+bool Store::writeText(const std::filesystem::path& p, const std::string& text,
+                      std::string& err)
+{
+    std::error_code ec;
+    std::filesystem::create_directories(dir_, ec);
+    if (ec) { err = "cannot create " + pom2::utf8(dir_) + ": " + ec.message(); return false; }
+    if (!writeFileAtomic(p, text.data(), text.size(), ec)) {
+        err = "cannot write " + pom2::utf8(p) + ": " + ec.message();
+        return false;
+    }
+    return true;
+}
+
+std::vector<Entry> Store::list() const
+{
+    std::vector<Entry> out;
+    if (!usable()) return out;
+    std::error_code ec;
+    std::filesystem::directory_iterator it(dir_, ec), end;
+    for (; !ec && it != end; it.increment(ec)) {
+        const std::filesystem::path& p = it->path();
+        if (p.extension() != pom2::fsPath(kExtension)) continue;
+        const std::string stem = pom2::utf8(p.stem());
+        if (!isValidSlug(stem)) continue;             // "_previous", junk, a hand-made name
+        std::error_code tec;
+        if (!it->is_regular_file(tec) || tec) continue;
+        // The header only: a menu does not need every file's ImGui text.
+        std::ifstream in(p, std::ios::binary);
+        if (!in) continue;
+        std::string line, name;
+        bool magic = false;
+        for (int n = 0; n < 64 && std::getline(in, line); ++n) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line == kIniMarker) break;
+            if (line.rfind(std::string(kMagicKey) + "=", 0) == 0) {
+                const int v = std::atoi(line.c_str() + std::char_traits<char>::length(kMagicKey) + 1);
+                magic = v >= 1 && v <= kFormat;
+            } else if (line.rfind("name=", 0) == 0) {
+                name = sanitizeName(line.substr(5));
+            }
+        }
+        if (!magic) continue;
+        out.push_back({name.empty() ? stem : name, stem});
+    }
+    sortEntries(out);
+    return out;
+}
+
+bool Store::load(const std::string& slug, Snapshot& out, std::string& err) const
+{
+    if (!usable()) { err = "no configuration directory"; return false; }
+    if (!isValidSlug(slug)) { err = "no layout called \"" + slug + "\""; return false; }
+    std::string text;
+    if (!readFile(pathFor(slug), text, err)) return false;
+    if (!parse(text, out, err)) return false;
+    if (out.name.empty()) out.name = slug;
+    return true;
+}
+
+bool Store::save(const Snapshot& s, std::string& slugOut, std::string& err)
+{
+    if (!usable()) { err = "no configuration directory"; return false; }
+    Snapshot copy = s;
+    copy.name = sanitizeName(s.name);
+    if (copy.name.empty()) { err = "a layout needs a name"; return false; }
+    const std::vector<Entry> entries = list();
+    const Entry* same = findByName(entries, copy.name);
+    const std::string slug = same ? same->slug : uniqueSlug(copy.name, entries);
+    if (!writeText(pathFor(slug), serialize(copy), err)) return false;
+    slugOut = slug;
+    return true;
+}
+
+bool Store::rename(const std::string& slug, const std::string& newName,
+                   std::string& newSlugOut, std::string& err)
+{
+    Snapshot s;
+    if (!load(slug, s, err)) return false;
+    const std::string name = sanitizeName(newName);
+    std::vector<Entry> entries = list();
+    switch (checkName(entries, name, slug)) {
+        case NameCheck::Empty:        err = "a layout needs a name"; return false;
+        case NameCheck::TakenByOther: err = "another layout is already called \"" + name + "\"";
+                                      return false;
+        case NameCheck::Ok:
+        case NameCheck::Replaces:     break;
+    }
+    s.name = name;
+    // The file follows the name, unless the new name makes the same slug
+    // ("laptop" → "Laptop"): then it is rewritten in place.
+    entries.erase(std::remove_if(entries.begin(), entries.end(),
+                                 [&](const Entry& e) { return e.slug == slug; }),
+                  entries.end());
+    std::string target = slugFor(name);
+    if (target != slug) target = uniqueSlug(name, entries);
+    if (!writeText(pathFor(target), serialize(s), err)) return false;
+    if (target != slug) {
+        std::error_code ec;
+        std::filesystem::remove(pathFor(slug), ec);   // the new file is safe already
+    }
+    newSlugOut = target;
+    return true;
+}
+
+bool Store::remove(const std::string& slug, std::string& err)
+{
+    if (!usable()) { err = "no configuration directory"; return false; }
+    if (!isValidSlug(slug)) { err = "no layout called \"" + slug + "\""; return false; }
+    std::error_code ec;
+    if (!std::filesystem::remove(pathFor(slug), ec) || ec) {
+        err = ec ? ec.message() : "the layout file was already gone";
+        return false;
+    }
+    return true;
+}
+
+bool Store::saveUndo(const Snapshot& s, std::string& err)
+{
+    if (!usable()) { err = "no configuration directory"; return false; }
+    return writeText(pathFor(kUndoStem), serialize(s), err);
+}
+
+bool Store::loadUndo(Snapshot& out) const
+{
+    if (!usable()) return false;
+    std::error_code ec;
+    if (!std::filesystem::exists(pathFor(kUndoStem), ec) || ec) return false;
+    std::string text, err;
+    return readFile(pathFor(kUndoStem), text, err) && parse(text, out, err);
+}
+
+// ── UndoSlot ─────────────────────────────────────────────────────────────
+
+std::optional<Snapshot> UndoSlot::swap(Snapshot current)
+{
+    if (!previous_) return std::nullopt;
+    std::optional<Snapshot> next = std::move(previous_);
+    previous_ = std::move(current);
+    return next;
+}
+
+} // namespace pom2::layouts

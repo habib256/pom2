@@ -30,6 +30,7 @@
 // is NON-RECURSIVE. The handle is the caller's proof of ownership.
 
 #include "MainWindow.h"
+#include "NetworkCardSettings.h"
 #include "Ccs7710Card.h"
 #include "Dan2Card.h"
 #include "EzColorCard.h"
@@ -55,6 +56,7 @@
 #include "EchoPlusCard.h"
 #include "EchoPlusTMS5220Card.h"
 #include "SamCard.h"
+#include "AlfMusicCard.h"
 #include "PorteParoleCard.h"
 #include "EmulationController.h"
 #include "FujiNetCard.h"
@@ -101,6 +103,7 @@
 #include "UthernetIICard.h"
 #include "W5100HostSockets.h"
 #include "W5100NameResolver.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -313,6 +316,17 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
     // an NMOS and a 65C02 variant and the factory picks by this.
     const bool cpuIsCmosForSlots =
         st.cpu().getCpuMode() == M6502::CpuMode::CMOS;
+    // Every card is built by the factory with the configuration its settings
+    // give it (SlotCardFactory::create); what stays here is wiring — the CPU
+    // and Memory, audio, host transports, display seams. The session ratchet
+    // (`session_catalog`) builds the same cards the same way.
+    auto makeCard = [&](const std::string& kind, int s) {
+        auto made = slotCardFactory_->create(
+            { kind, s, cpuIsCmosForSlots, activeProfile, settings.get() });
+        if (!made.warning.empty())
+            pom2::log().warn(made.warningCategory.c_str(), made.warning);
+        return made;
+    };
 
     auto plugDiskII = [&](int s) {
         // Construction + every ROM lookup belongs to the factory: four
@@ -320,7 +334,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         // own hand-rolled {roms/, ../roms/, ../../roms/} candidate loop here,
         // which is what `pom2::findResource` already does.
         auto made = slotCardFactory_->create(
-            { "diskii", s, cpuIsCmosForSlots, activeProfile });
+            { "diskii", s, cpuIsCmosForSlots, activeProfile, settings.get() });
         if (!made) return;
         auto* card = static_cast<DiskIICard*>(made.card.get());
 
@@ -353,10 +367,10 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         // re-mounted a hard disk the user had just ejected.
         const std::string saved = settings->getString("hdv_path", "");
         std::error_code ec;
-        if (!saved.empty() && fs::is_regular_file(saved, ec)) hdvPath = saved;
+        if (!saved.empty() && fs::is_regular_file(pom2::fsPath(saved), ec)) hdvPath = saved;
 
         auto made = slotCardFactory_->create(
-            { "hdv", s, cpuIsCmosForSlots, activeProfile });
+            { "hdv", s, cpuIsCmosForSlots, activeProfile, settings.get() });
         if (!made) return;
         st.memory().slotBus().plug(s, std::move(made.card));
     };
@@ -367,7 +381,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         // only one is present. A missing or unloadable ROM clears the slot:
         // a CFFA with no firmware is not a card, it is a hole at $Cn00.
         auto made = slotCardFactory_->create(
-            { "cffa", s, cpuIsCmosForSlots, activeProfile });
+            { "cffa", s, cpuIsCmosForSlots, activeProfile, settings.get() });
         if (!made) {
             if (!made.warning.empty())
                 pom2::log().warn(made.warningCategory.c_str(), made.warning);
@@ -383,58 +397,29 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
     };
 
     auto plugChatMauve = [&](int s) {
-        // Which Chat Mauve: a //c-class machine has the rear DB-15 adapter,
-        // a slotted machine defaults to the Féline; `chatmauve_variant`
-        // (feline | iic | eve | rvb | video7) chooses on a slotted machine; a
-        // //c-class one is forced to the adapter (below).
-        using Variant = LeChatMauveCard::Variant;
-        // A //c-class machine has no aux slot: its DB-15 takes the
-        // Adaptateur IIc and nothing else — there the model is hardware,
-        // not a setting. Slotted profiles read `chatmauve_variant` (the
-        // Slot Config window's "model" combo, or the Chat Mauve panel).
-        Variant variant = Variant::Feline;
-        if (pom2::profileConfig(activeProfile).noPhysicalSlots) {
-            variant = Variant::IIcAdapter;
-        } else if (settings) {
-            Variant parsed;
-            if (LeChatMauveCard::parseVariant(
-                    settings->getString("chatmauve_variant", ""), parsed))
-                variant = parsed;
-        }
-        // The RVB Graph works in slot 7 only; a saved one elsewhere is built
-        // as the Féline, said in the log, and the setting kept (see
-        // LeChatMauveCard::variantForSlot).
-        if (const Variant fit = LeChatMauveCard::variantForSlot(variant, s);
-            fit != variant) {
-            pom2::log().warn("Slots",
-                "Slot " + std::to_string(s) + ": the " +
-                LeChatMauveCard::variantLabel(variant) + " works in slot " +
-                std::to_string(LeChatMauveCard::kRvbGraphSlot) +
-                " only (SYNC and COLOR REF reach no other slot); plugged as the " +
-                LeChatMauveCard::variantLabel(fit) +
-                ". The saved model is kept: move the card to slot 7 to get it back.");
-            variant = fit;
-        }
-        auto card = std::make_unique<LeChatMauveCard>(s, variant);
+        // The model (`chatmauve_variant`, the //c's adapter, the RVB Graph's
+        // slot-7 rule), the invert-bit-7 option and the Video-7's switches:
+        // the factory's, from the settings.
+        auto made = makeCard("chatmauve", s);
+        if (!made) return;
         // Local, not a retained alias: the display genuinely needs the card
         // for its RGB decode path and is re-pointed on every rebuild.
-        LeChatMauveCard* plugged = card.get();
-        if (settings) {
-            plugged->setInvertBit7(
-                settings->getBool("chatmauve_invert_bit7", false));
-            plugged->setVideo7TextColour(LeChatMauveCard::parseVideo7TextColour(
-                settings->getString("chatmauve_video7_text", "white")));
-        }
+        auto* plugged = static_cast<LeChatMauveCard*>(made.card.get());
         // The Eve writes aux memory behind the CPU (CPREG auto-write): the
         // card programs Memory's aux shadow from its switches.
         plugged->setMemory(&st.memory());
-        st.memory().slotBus().plug(s, std::move(card));
+        st.memory().slotBus().plug(s, std::move(made.card));
         display->setChatMauveCard(plugged);
     };
 
     auto plugSsc = [&](int s) {
-        auto card = std::make_unique<SuperSerialCard>(s);
-        SuperSerialCard* raw = card.get();
+        // Firmware, mode and DIP switches, cable, printer tap: the factory's.
+        auto made = makeCard("ssc", s);
+        if (!made) return;
+        if (!made.resourcePath.empty())
+            pom2::log().info("SSC", "slot " + std::to_string(s) +
+                             ": Apple firmware " + made.resourcePath);
+        auto* raw = static_cast<SuperSerialCard*>(made.card.get());
         // pasteKeyStream, not queueKey and not pasteText. queueKey is
         // newest-wins, so a burst from telnet would clobber characters BASIC
         // has not picked up yet. pasteText has the FIFO but applies the
@@ -449,7 +434,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
             });
         // IRQ routing is auto-wired by SlotBus's installed router (see
         // Memory::setCpu) — no per-card setup needed.
-        st.memory().slotBus().plug(s, std::move(card));
+        st.memory().slotBus().plug(s, std::move(made.card));
         // No alias list: serialCards() reads the bus, slot-ascending, so the
         // lowest-slot card is the primary exactly as before. The card is
         // already plugged above, so it is visible to that read.
@@ -460,38 +445,6 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         raw->setRawMode(settings->getBool(
             "ssc_raw_mode" + sk,
             legacyPrimary ? settings->getBool("ssc_raw_mode", false) : false));
-        // A slotted machine gets the real card: Apple's EPROM when roms/ has
-        // it, and the SW1:5-6 mode switches, which default to printer mode in
-        // slot 1 (the printer-port convention) and communications elsewhere.
-        // A //c's ports are built in — system-ROM firmware, no switches.
-        const bool builtIn = pom2::profileConfig(activeProfile).noPhysicalSlots;
-        raw->setBuiltInPort(builtIn);
-        if (!builtIn) {
-            const std::string fw =
-                slotCardFactory_->loadSuperSerialFirmware(*raw, activeProfile);
-            if (!fw.empty())
-                pom2::log().info("SSC", "slot " + std::to_string(s) +
-                                 ": Apple firmware " + fw);
-            raw->setMode((s == 1) ? SuperSerialCard::Mode::Printer
-                                  : SuperSerialCard::Mode::Communications);
-            // The whole banks, once the user (or --ssc-dips) has set them.
-            const int dsw1 = settings->getInt("ssc_dsw1" + sk, -1);
-            const int dsw2 = settings->getInt("ssc_dsw2" + sk, -1);
-            if (dsw1 >= 0 && dsw1 <= 0xFF && dsw2 >= 0 && dsw2 <= 0xFF)
-                raw->setDipSwitches(static_cast<uint8_t>(dsw1),
-                                    static_cast<uint8_t>(dsw2));
-        }
-        SuperSerialCard::Cable cable = SuperSerialCard::Cable::Auto;
-        if (SuperSerialCard::parseCableKey(
-                settings->getString("ssc_cable" + sk, "auto"), cable))
-            raw->setCable(cable);
-        // Printer tap: defaults ON for a card in printer mode — on a //c,
-        // for slot 1, the port it hard-wires to the printer — so PR#n lands
-        // on the ImageWriter with zero configuration.
-        const bool tapDefault = builtIn
-            ? (s == 1)
-            : (raw->mode() == SuperSerialCard::Mode::Printer);
-        raw->setPrinterTap(settings->getBool("ssc_printer_tap" + sk, tapDefault));
         // Give the card its host transport at plug time, listening or not.
         // The card cannot build one itself — that would be a device reaching
         // into runtime — and `startListening` refuses outright without one,
@@ -501,143 +454,64 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         // never created). Constructing the transport opens nothing; the
         // socket and its worker thread appear on start().
         raw->setTransport(pom2::makeSuperSerialTcpTransport(*raw, s));
-        const bool listenDefault = legacyPrimary
-            ? settings->getBool("ssc_listening", false) : false;
         // The listener is STARTED after this function returns, not here:
         // start() binds a socket and spawns the worker (and joins a
         // previous one first), and this whole function runs inside the
         // caller's `stateMutex` scope. Same shape as the FujiNet link just
         // above — see `startDeferredSscListeners`, which the three callers
         // run once the lock is released and while the worker is still
-        // stopped.
-        if (settings->getBool("vsdrive_enabled" + sk, false)) {
-            pendingSscListeners_.push_back({s, 0}); // 0 = internal VSDrive host
-        } else if (settings->getBool("ssc_listening" + sk, listenDefault)) {
-            const int portDefault = legacyPrimary
-                ? settings->getInt("ssc_port", SuperSerialCard::kDefaultPort)
-                : SuperSerialCard::kDefaultPort;
-            const int p = settings->getInt("ssc_port" + sk, portDefault);
-            pendingSscListeners_.push_back({s, static_cast<uint16_t>(p)});
+        // stopped. Port 0 = the internal VSDrive host (NetworkCardSettings.h,
+        // shared with a session load).
+        if (const auto port = pom2::superSerialListener(*settings, s, legacyPrimary))
+            pendingSscListeners_.push_back({s, *port});
+    };
+
+    // Construction only (the factory's), then the wiring each needs.
+    auto plugPlain = [&](const std::string& kind, int s) {
+        auto made = makeCard(kind, s);
+        if (made) st.memory().slotBus().plug(s, std::move(made.card));
+    };
+
+    auto plugSoftCard = [&](const std::string& kind, int s) {
+        // Microsoft SoftCard / ALS CP/M Card (Z80 DMA bus masters). They need
+        // the real bus (soft-switch side effects, LC paging) and the 6502 so
+        // their $CnXX toggle can halt the in-flight run() chunk at an
+        // instruction boundary.
+        auto made = makeCard(kind, s);
+        if (!made) return;
+        if (auto* z80 = dynamic_cast<SoftCardZ80*>(made.card.get())) {
+            z80->setMemory(&st.memory());
+            z80->setCpu(&st.cpu());
+        } else if (auto* als = dynamic_cast<AlsCpmCard*>(made.card.get())) {
+            als->setMemory(&st.memory());
+            als->setCpu(&st.cpu());
         }
-    };
-
-    auto plugClock = [&](int s) {
-        auto card = std::make_unique<ClockCard>(s);
-        st.memory().slotBus().plug(s, std::move(card));
-    };
-
-    auto plugSoftCard = [&](int s) {
-        // Microsoft SoftCard (Z80 DMA bus master). No ROM to probe — the
-        // hardware has none. The card needs the real bus (soft-switch
-        // side effects, LC paging) and the 6502 so its $CnXX toggle can
-        // halt the in-flight run() chunk at an instruction boundary.
-        auto card = std::make_unique<SoftCardZ80>();
-        card->setMemory(&st.memory());
-        card->setCpu(&st.cpu());
-        st.memory().slotBus().plug(s, std::move(card));
-    };
-
-    auto plugAlsCpm = [&](int s) {
-        // ALS CP/M Card: a bus master like the SoftCard, same wiring.
-        auto card = std::make_unique<AlsCpmCard>();
-        card->setMemory(&st.memory());
-        card->setCpu(&st.cpu());
-        st.memory().slotBus().plug(s, std::move(card));
-    };
-
-    auto plugSoftCard2 = [&](int s) {
-        // SoftCard II: its Z80 runs on its own RAM and only meets the Apple
-        // at the card's DEVSEL latch, so it needs neither bus nor 6502.
-        st.memory().slotBus().plug(s, std::make_unique<SoftCardIICard>());
+        st.memory().slotBus().plug(s, std::move(made.card));
     };
 
     auto plugSaturn = [&](int s) {
         // Saturn 128K: drives the bus INH line, so it needs the Memory.
-        auto card = std::make_unique<SaturnCard>();
-        card->setMemory(&st.memory());
-        st.memory().slotBus().plug(s, std::move(card));
+        auto made = makeCard("saturn", s);
+        if (!made) return;
+        static_cast<SaturnCard*>(made.card.get())->setMemory(&st.memory());
+        st.memory().slotBus().plug(s, std::move(made.card));
     };
 
-    auto plugPrinter = [&](int s) {
-        auto card = std::make_unique<PrinterCard>(s);
-        st.memory().slotBus().plug(s, std::move(card));
-    };
-
-    // Both Ethernet cards share one host-transport decision, so the
-    // backend factory lives here rather than in either plug lambda.
-    // Settings key `ethernet_backend`: "slirp" (default) | "builtin" |
-    // "loopback" | "none". "slirp" means "the NAT": libslirp where it is
-    // compiled in, POM2's built-in network where it is not (Windows) —
-    // `resolveEthernetBackend`. Loopback is a self-test mode — everything
-    // the guest transmits comes straight back.
-    auto makeEthernetBackend = [&](const char* who)
-        -> std::unique_ptr<pom2::NetworkBackend> {
-        const std::string backend = pom2::resolveEthernetBackend(
-            settings->getString("ethernet_backend", "slirp"),
-            pom2::slirpAvailable(), pom2::builtinNatAvailable());
-        if (backend == "loopback")
-            return std::make_unique<pom2::LoopbackNetworkBackend>();
-        if (backend == "none")
-            return std::make_unique<pom2::NullNetworkBackend>();
-
-        // ONE fence for both NATs and for the W5100's own sockets (S2): the
-        // guest does not reach the host's loopback unless the user opts in.
-        const bool allowLoopback = settings->getBool("uthernet_allow_loopback", false);
-        const bool restricted    = settings->getBool("uthernet_slirp_restricted", false);
-
-        const auto forwardRules = settings->getString("uthernet_nat_forwards", "");
-        if (backend == "slirp" && forwardRules.empty()) {
-            pom2::SlirpOptions slirpOpts;
-            slirpOpts.allowHostLoopback = allowLoopback;
-            slirpOpts.restricted        = restricted;
-            if (auto slirp = pom2::makeSlirpBackend("pom2", slirpOpts)) return slirp;
-            pom2::log().warn(who, "libslirp failed to start — using the "
-                                  "built-in virtual network instead");
-        }
-        pom2::BuiltinNatOptions natOpts;
-        natOpts.allowHostLoopback = allowLoopback;
-        natOpts.restricted        = restricted;
-        if (!pom2::parseNatForwards(forwardRules, natOpts.forwards))
-            pom2::log().warn(who, "Invalid uthernet_nat_forwards: expected tcp|udp:bind-ip:host-port:guest-port");
-        if (auto nat = pom2::makeBuiltinNatBackend(natOpts)) return nat;
-        pom2::log().warn(who, "no host Ethernet transport in this build. "
-                              "Uthernet II TCP/UDP sockets still work.");
-        return std::make_unique<pom2::NullNetworkBackend>();
-    };
-
+    // Both Ethernet cards, and the FujiNet, take their host configuration
+    // from NetworkCardSettings.h — shared with a session load, which rebuilds
+    // these cards without Slot Config (MainWindow_SessionFiles.cpp).
     auto plugUthernet = [&](int s) {
-        // a2RetroSystems Uthernet I — CS8900A NIC, raw Ethernet only.
-        // Without a working transport the card still plugs and probes
-        // (drivers detect it via the PacketPage ProductID), it just never
-        // sees a frame — which is a better failure mode than hiding it.
-        auto card = std::make_unique<pom2::UthernetCard>(s);
-        card->setBackend(makeEthernetBackend("Uthernet"));
-        st.memory().slotBus().plug(s, std::move(card));
+        auto made = makeCard("uthernet", s);
+        if (!made) return;
+        pom2::configureUthernet(*static_cast<pom2::UthernetCard*>(made.card.get()), *settings);
+        st.memory().slotBus().plug(s, std::move(made.card));
     };
 
     auto plugUthernetII = [&](int s) {
-        // a2RetroSystems Uthernet II — W5100 hardware TCP/IP. Its TCP and
-        // UDP sockets are host sockets, so this card is fully functional
-        // with no backend at all; the backend only serves MACRAW/IPRAW.
-        auto card = std::make_unique<pom2::UthernetIICard>(s);
-        // Inject the host socket factory: the W5100 cannot build one itself,
-        // and without it its TCP/UDP modes stay CLOSED.
-        card->chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
-        card->chip().setNameResolver(
-            std::make_unique<pom2::W5100NameResolver>());
-        card->setBackend(makeEthernetBackend("UthernetII"));
-        // Virtual DNS is an emulator extension (not on real silicon) that
-        // lets a guest connect by hostname without carrying a resolver.
-        // On by default, matching AppleWin, and detectable by software as
-        // PTIMER == 0.
-        card->chip().setVirtualDnsEnabled(
-            settings->getBool("uthernet2_virtual_dns", true));
-        // Guest-to-host SSRF fence (bug hunt #3 S1): the W5100's sockets are
-        // HOST sockets, so a guest could CONNECT to 127.0.0.1:6503 and drive the
-        // AI control server. Loopback is refused unless the user opts in here.
-        card->chip().setAllowLoopback(
-            settings->getBool("uthernet_allow_loopback", false));
-        st.memory().slotBus().plug(s, std::move(card));
+        auto made = makeCard("uthernet2", s);
+        if (!made) return;
+        pom2::configureUthernetII(*static_cast<pom2::UthernetIICard*>(made.card.get()), *settings);
+        st.memory().slotBus().plug(s, std::move(made.card));
     };
 
     auto plugFujiNet = [&](int s) {
@@ -645,41 +519,14 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         // peer, and finding one is asynchronous, so plugging always succeeds
         // — a machine with this card and no FujiNet running behaves like a
         // machine with an empty drive, not a broken one.
-        // Same key as the Uthernet II's fence: the built-in N: is the third
-        // host-socket door out of the guest, so it opens and closes with them.
-        auto card = pom2::makeFujiNetCard(
-            s, settings->getBool("uthernet_allow_loopback", false));
+        auto made = makeCard("fujinet", s);
+        if (!made) return;
+        std::unique_ptr<pom2::FujiNetCard> card(
+            static_cast<pom2::FujiNetCard*>(made.card.release()));
         card->setMemory(&st.memory());
         card->setCpu(&st.cpu());
-
         const std::string sk = "_slot" + std::to_string(s);
-        auto& link = card->transportLink();
-        link.setTimeoutMs(settings->getInt("fujinet_timeout_ms" + sk,
-                                           pom2::FujiNetTransport::kDefaultTimeoutMs));
-
-        // Built-in N:, on by default. The FujiNet desktop build's own network
-        // device answers the guest's open with success and then never opens a
-        // socket, so relaying faithfully to it means the guest can never
-        // fetch anything; POM2 serving N: itself is the difference between a
-        // machine that browses and one that does not. Everything else still
-        // goes to the peer. Set `fujinet_builtin_network<slot> = false` for a
-        // real FujiNet board over USB, whose N: works and does far more than
-        // plain HTTP.
-        card->setBuiltInNetwork(
-            settings->getBool("fujinet_builtin_network" + sk, true));
-
-        const std::string transport =
-            settings->getString("fujinet_transport" + sk, "tcp");
-        if (transport == "serial") {
-            link.setSerialMode(
-                settings->getString("fujinet_serial_path" + sk, ""),
-                settings->getInt("fujinet_serial_baud" + sk,
-                                 pom2::SerialPort::kDefaultBaud));
-        } else {
-            link.setTcpMode(static_cast<uint16_t>(
-                settings->getInt("fujinet_port" + sk,
-                                 pom2::SpTcpTransport::kDefaultPort)));
-        }
+        const bool startLink = pom2::configureFujiNet(*card, *settings, s);
 
         // The link is STARTED after this function returns, not here: start()
         // opens a TCP listener or a serial tty — syscalls that can block —
@@ -689,8 +536,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         // Slot Config Apply. See `startDeferredFujiNetLinks`, which the three
         // callers run once the lock is released and while the worker is still
         // stopped.
-        if (settings->getBool("fujinet_enabled" + sk, true))
-            pendingFujiNetSlots_.push_back(s);
+        if (startLink) pendingFujiNetSlots_.push_back(s);
 
         st.memory().slotBus().plug(s, std::move(card));
 
@@ -707,7 +553,9 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         // = 4 chips, 12 voices). Audio synth is a v1 placeholder — the
         // card detects + responds to MMIO correctly but emits silence
         // until the 4-AY mix lands (TODO 🟡 [Phasor] audio synth).
-        auto card = std::make_unique<PhasorCard>(s);
+        auto made = makeCard("phasor", s);
+        if (!made) return;
+        auto* card = static_cast<PhasorCard*>(made.card.get());
         card->setSampleRate(controller->audio().getActualSampleRate());
         card->setCpu(&st.cpu());
         // Per-slot keys first, legacy type-wide as the fallback — the same
@@ -719,7 +567,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         card->setVolume(mix.volume);
         card->setMuted (mix.muted);
         registerAudioSource(card->audioSource());
-        st.memory().slotBus().plug(s, std::move(card));
+        st.memory().slotBus().plug(s, std::move(made.card));
     };
 
     auto plugEchoPlus = [&](int s) {
@@ -727,7 +575,9 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         // No PROM, no ROM dependency, audio is silent in v1 (chip
         // model complete but phoneme PCM blob deferred to a separate
         // commit pending license review of AppleWin's data).
-        auto card = std::make_unique<EchoPlusCard>(s);
+        auto made = makeCard("echoplus", s);
+        if (!made) return;
+        auto* card = static_cast<EchoPlusCard*>(made.card.get());
         card->setSampleRate(controller->audio().getActualSampleRate());
         card->setCpu(&st.cpu());
         // Per-slot key with the legacy type-wide fallback (see plugPhasor).
@@ -736,13 +586,15 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         card->setVolume(mix.volume);
         card->setMuted (mix.muted);
         registerAudioSource(card->audioSource());
-        st.memory().slotBus().plug(s, std::move(card));
+        st.memory().slotBus().plug(s, std::move(made.card));
     };
 
-    auto plugSam = [&](int s) {
+    auto plugSam = [&](const std::string& kind, int s) {
         // S.A.M. 8-bit DAC: no ROM. The CPU pointer gives each DAC write its
-        // sub-instruction cycle stamp (SamCard.h).
-        auto card = std::make_unique<pom2::SamCard>(s);
+        // sub-instruction cycle stamp (SamCard.h). The MEGA Audio's has four.
+        auto made = makeCard(kind, s);
+        if (!made) return;
+        auto* card = static_cast<pom2::SamCard*>(made.card.get());
         card->setSampleRate(controller->audio().getActualSampleRate());
         card->setCpu(&st.cpu());
         const auto mix = audioCoordinator_->restoreCardSettings(
@@ -750,13 +602,31 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         card->setVolume(mix.volume);
         card->setMuted (mix.muted);
         registerAudioSource(card->audioSource());
-        st.memory().slotBus().plug(s, std::move(card));
+        st.memory().slotBus().plug(s, std::move(made.card));
+    };
+
+    auto plugAlf = [&](int s) {
+        // A.L.F. Apple Music II: three SN76489s at $C0n0-$C0n2, no ROM. The
+        // CPU pointer places each chip write on its cycle (AlfMusicCard.h).
+        auto made = makeCard("alf", s);
+        if (!made) return;
+        auto* card = static_cast<pom2::AlfMusicCard*>(made.card.get());
+        card->setSampleRate(controller->audio().getActualSampleRate());
+        card->setCpu(&st.cpu());
+        const auto mix = audioCoordinator_->restoreCardSettings(
+            *settings, pom2::AudioCoordinator::CardKind::Alf, s, 0.5f);
+        card->setVolume(mix.volume);
+        card->setMuted (mix.muted);
+        registerAudioSource(card->audioSource());
+        st.memory().slotBus().plug(s, std::move(made.card));
     };
 
     auto plugPorteParole = [&](int s) {
         // Ediciel Porte Parole: an MEA8000 on $C0n0/$C0n1, no ROM. The CPU
         // pointer places each access on its cycle (PorteParoleCard.h).
-        auto card = std::make_unique<pom2::PorteParoleCard>(s);
+        auto made = makeCard("porteparole", s);
+        if (!made) return;
+        auto* card = static_cast<pom2::PorteParoleCard*>(made.card.get());
         card->setSampleRate(controller->audio().getActualSampleRate());
         card->setCpu(&st.cpu());
         const auto mix = audioCoordinator_->restoreCardSettings(
@@ -764,40 +634,30 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         card->setVolume(mix.volume);
         card->setMuted (mix.muted);
         registerAudioSource(card->audioSource());
-        st.memory().slotBus().plug(s, std::move(card));
+        st.memory().slotBus().plug(s, std::move(made.card));
     };
 
     auto plugEchoPlusTms = [&](int s) {
-        auto card = std::make_unique<EchoPlusTMS5220Card>(s);
+        auto made = makeCard("echoplus_tms", s);
+        if (!made) return;
+        auto* card = static_cast<EchoPlusTMS5220Card*>(made.card.get());
         card->setCpu(&st.cpu());
         card->setSampleRate(controller->audio().getActualSampleRate());
         const auto mix = audioCoordinator_->restoreCardSettings(
             *settings, pom2::AudioCoordinator::CardKind::EchoPlusTms5220, s, 0.7f);
         card->setVolume(mix.volume); card->setMuted(mix.muted);
         registerAudioSource(card->audioSource());
-        st.memory().slotBus().plug(s, std::move(card));
+        st.memory().slotBus().plug(s, std::move(made.card));
     };
 
     auto plugTranswarp = [&](int s) {
-        // TransWarp accelerator. Its ROM shadow needs Memory (a 4 KB swap
-        // in the $F000 mirror) and is ROM-gated; the acceleration itself
-        // works without the dump, so a missing ROM is a warning, not a
-        // refusal to plug.
-        auto card = std::make_unique<pom2::TranswarpCard>(s);
-        card->setMemory(&st.memory());
-        card->setDsw1(static_cast<uint8_t>(settings->getInt(
-            "transwarp_dsw1", pom2::TranswarpCard::kDsw1Default)));
-        card->setDsw2(static_cast<uint8_t>(settings->getInt(
-            "transwarp_dsw2", pom2::TranswarpCard::kDsw2Default)));
-        const std::string why = card->loadRomFromDisk();
-        if (!why.empty()) pom2::log().warn("TransWarp", why);
-        st.memory().slotBus().plug(s, std::move(card));
-    };
-
-    auto plugFourPlay = [&](int s) {
-        // 4play — four digital joysticks. No ROM, no state; the host pads
-        // are pushed in from pollJoystickAndPushToMemory().
-        st.memory().slotBus().plug(s, std::make_unique<pom2::FourPlayCard>(s));
+        // TransWarp accelerator: its DIP banks and ROM are the factory's
+        // (a missing ROM is a warning: the card still accelerates). Its ROM
+        // shadow needs Memory (a 4 KB swap in the $F000 mirror).
+        auto made = makeCard("transwarp", s);
+        if (!made) return;
+        static_cast<pom2::TranswarpCard*>(made.card.get())->setMemory(&st.memory());
+        st.memory().slotBus().plug(s, std::move(made.card));
     };
 
     auto plugWorkstation = [&](int s) {
@@ -806,7 +666,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         // rate, so plugging it roughly doubles the emulation work — that is
         // what a coprocessor board costs, not a defect.
         auto made = slotCardFactory_->create(
-            { "workstation", s, cpuIsCmosForSlots, activeProfile });
+            { "workstation", s, cpuIsCmosForSlots, activeProfile, settings.get() });
         if (!made.warning.empty())
             pom2::log().warn(made.warningCategory.c_str(), made.warning);
         if (!made) return;
@@ -818,25 +678,15 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         // roms/grappler_plus.bin if present; falls back to a synthetic
         // stub ROM (PR#n trampoline only) so the card always plugs.
         auto made = slotCardFactory_->create(
-            { "grappler", s, cpuIsCmosForSlots, activeProfile });
+            { "grappler", s, cpuIsCmosForSlots, activeProfile, settings.get() });
         if (!made) return;
         if (!made.warning.empty())
             pom2::log().warn(made.warningCategory.c_str(), made.warning);
-        auto* card = static_cast<GrapplerCard*>(made.card.get());
-        // S1 printer-type DIP. Default = Apple Dot Matrix / ImageWriter:
-        // POM2's printer IS an ImageWriter II, and MAME's Epson default
-        // makes the firmware emit Epson escape codes that this printer
-        // renders as garbage (same as flipping the switches wrong on a
-        // real desk).
-        card->setPrinterType(static_cast<GrapplerCard::PrinterType>(
-            settings->getInt("grappler_printer_type",
-                static_cast<int>(GrapplerCard::PrinterType::AppleDotMatrix))));
-        card->setMsbSoftwareControl(
-            settings->getBool("grappler_msb_software", true));
+        // Its S1 printer-type DIPs come from the settings, in the factory.
         st.memory().slotBus().plug(s, std::move(made.card));
     };
 
-    auto plugMockingboard = [&](int s, MockingboardCard::Variant variant) {
+    auto plugMockingboard = [&](const std::string& kind, int s) {
         // Mockingboard A/C — 6522×2 + AY-3-8910×2. No ROM dependency, no
         // image to mount: software detects it by writing to the VIA at
         // $C(s)00 and observing the read-back. We always-plug when
@@ -849,14 +699,11 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         // $C(s)40-$C(s)44 with A/!R wired to VIA1.CA1 → IFR.CA1 →
         // (gated by IER.CA1) slot IRQ. Drivers configure PCR.0=0 for
         // negative-edge detection on the inverted A/!R wiring.
-        auto card = std::make_unique<MockingboardCard>(s, variant);
-        // Seated on a //c's internal expansion connector (virtual slot 3 of
-        // a slotless profile) this is the Mockingboard 4c, which carries an
-        // AY-3-8912 — [A] tomcw, mb-audit issue #22 (2026-07-26),
-        // measured two AY38912A/P pulled from one. Every slot Mockingboard carries 8913s (the default).
-        // Read-back differs per part: `Ay3_8910.h`.
-        if (s == 3 && pom2::profileConfig(activeProfile).noPhysicalSlots)
-            card->setAyChip(pom2::Ay3_8910::Chip::Ay8912);
+        // The variant, and the 4c seating on a //c's internal connector
+        // (one 6522, AY-3-8912s), are the factory's.
+        auto made = makeCard(kind, s);
+        if (!made) return;
+        auto* card = static_cast<MockingboardCard*>(made.card.get());
         card->setSampleRate(controller->audio().getActualSampleRate());
         // The emulated CPU clock (for the audio thread's emuCycles replay
         // cursor) is applied to EVERY plugged card at the end of this
@@ -876,7 +723,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         card->setVolume(mix.volume);
         card->setMuted(mix.muted);
         registerAudioSource(card->audioSource());
-        st.memory().slotBus().plug(s, std::move(card));
+        st.memory().slotBus().plug(s, std::move(made.card));
     };
 
     auto plugSmartPort35 = [&](int s, const std::string& kind) {
@@ -893,7 +740,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         // (project_iic_smartport_boot). That is why Request carries the
         // profile.
         auto made = slotCardFactory_->create(
-            { kind, s, cpuIsCmosForSlots, activeProfile });
+            { kind, s, cpuIsCmosForSlots, activeProfile, settings.get() });
         if (!made) return;
         auto* card = static_cast<pom2::SmartPortCard*>(made.card.get());
         // Mechanical sound: route to the dedicated 3.5" sound bank. Block-level
@@ -918,7 +765,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         // answered as intelligent devices on the SmartPort bus. The factory
         // gates it on roms/liron.rom and leaves the slot empty otherwise.
         auto made = slotCardFactory_->create(
-            { "liron", s, cpuIsCmosForSlots, activeProfile });
+            { "liron", s, cpuIsCmosForSlots, activeProfile, settings.get() });
         if (!made) {
             if (!made.warning.empty())
                 pom2::log().warn(made.warningCategory.c_str(), made.warning);
@@ -934,7 +781,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         // without them the card has no firmware and refuses to plug, which is
         // why the slot is left empty rather than half-built.
         auto made = slotCardFactory_->create(
-            { "mouse", s, cpuIsCmosForSlots, activeProfile });
+            { "mouse", s, cpuIsCmosForSlots, activeProfile, settings.get() });
         mouseRomStatus = made.status;
         if (!made) {
             if (!made.warning.empty())
@@ -955,51 +802,31 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         else if (kind == "hdv")         plugHdv(s);
         else if (kind == "cffa")        plugCffa(s);
         else if (kind == "ssc")         plugSsc(s);
-        else if (kind == "printer")     plugPrinter(s);
-        else if (kind == "clock")       plugClock(s);
-        else if (kind == "softcard")    plugSoftCard(s);
-        else if (kind == "alscpm")      plugAlsCpm(s);
-        else if (kind == "softcard2")   plugSoftCard2(s);
+        else if (kind == "printer" || kind == "clock" || kind == "softcard2" ||
+                 kind == "4play")       plugPlain(kind, s);
+        else if (kind == "softcard" || kind == "alscpm") plugSoftCard(kind, s);
         else if (kind == "saturn")      plugSaturn(s);
         else if (kind == "ezcolor") {
             // Its own monitor: the picture goes to the card-video seam,
             // shown by Display ▸ Card Monitor (never taking the Apple's
-            // screen by itself).
-            auto card = std::make_unique<EzColorCard>();
-            card->setCpu(&st.cpu());
-            // Jumper JP2: where /INT goes (irq | nmi | open; EzColorCard.h).
-            card->setInterruptWiring(EzColorCard::parseInterruptWiring(
-                settings->getString("ezcolor_interrupt", "nmi")));
-            EzColorCard* ez = card.get();
-            st.memory().slotBus().plug(s, std::move(card));
-            plugCardVideoSource(ez, s, "ezcolor");
+            // screen by itself). Jumper JP2 (`ezcolor_interrupt`) is set by
+            // the factory.
+            auto made = makeCard(kind, s);
+            if (made) {
+                auto* ez = static_cast<EzColorCard*>(made.card.get());
+                ez->setCpu(&st.cpu());
+                st.memory().slotBus().plug(s, std::move(made.card));
+                plugCardVideoSource(ez, s, "ezcolor");
+            }
         }
-        else if (kind == "ccs7710") {
-            // The factory loads CCS's PROMs when they are there (the LLE
-            // reference); `ccs7710_firmware` = "pom2" keeps POM2's page.
-            auto made = slotCardFactory_->create({ kind, s, cpuIsCmosForSlots, activeProfile });
-            if (made && settings->getString("ccs7710_firmware", "ccs") == "pom2")
-                static_cast<Ccs7710Card*>(made.card.get())->useOwnFirmware();
-            if (made) st.memory().slotBus().plug(s, std::move(made.card));
-        }
-        else if (kind == "dan2") {
-            // The factory loads the card's EPROM when it is there;
-            // `dan2_firmware` = "pom2" keeps POM2's page.
-            auto made = slotCardFactory_->create({ kind, s, cpuIsCmosForSlots, activeProfile });
-            if (made && settings->getString("dan2_firmware", "eprom") == "pom2")
-                static_cast<Dan2Card*>(made.card.get())->useOwnFirmware();
-            if (made) st.memory().slotBus().plug(s, std::move(made.card));
-        }
-        else if (kind == "applicard") {
-            auto made = slotCardFactory_->create({ kind, s, cpuIsCmosForSlots, activeProfile });
-            if (!made.warning.empty())
-                pom2::log().warn(made.warningCategory.c_str(), made.warning);
-            if (made) st.memory().slotBus().plug(s, std::move(made.card));
-        }
+        // CCS's PROMs / the DAN ]['s EPROM when they are there, and the
+        // `ccs7710_firmware` / `dan2_firmware` choice: the factory's.
+        else if (kind == "ccs7710" || kind == "dan2" || kind == "applicard")
+            plugPlain(kind, s);
         else if (kind == "ultraterm") {
             // ROM-gated in the factory; the display gets its picture through
             // the same seam as the Videoterm, cleared before every rebuild.
-            auto made = slotCardFactory_->create({ kind, s, cpuIsCmosForSlots, activeProfile });
+            auto made = slotCardFactory_->create({ kind, s, cpuIsCmosForSlots, activeProfile, settings.get() });
             if (!made.warning.empty())
                 pom2::log().warn(made.warningCategory.c_str(), made.warning);
             if (made) {
@@ -1019,7 +846,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
             // (17030 NTSC / 20280 PAL), not the worker's cyclesPerFrame
             // budget — which is why the Request carries the profile.
             auto made = slotCardFactory_->create(
-                { kind, s, cpuIsCmosForSlots, activeProfile });
+                { kind, s, cpuIsCmosForSlots, activeProfile, settings.get() });
             mouseRomStatus = made.status;
             if (!made.warning.empty())
                 pom2::log().warn(made.warningCategory.c_str(), made.warning);
@@ -1030,17 +857,18 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
             // actually plugged.
             st.memory().slotBus().plug(s, std::move(made.card));
         }
-        else if (kind == "mockingboard")   plugMockingboard(s, MockingboardCard::Variant::AC);
-        else if (kind == "mockingboard_c") plugMockingboard(s, MockingboardCard::Variant::SoundII);
+        else if (kind == "mockingboard" || kind == "mockingboard_c" || kind == "megaaudio")
+            plugMockingboard(kind, s);
         else if (kind == "phasor")      plugPhasor(s);
         else if (kind == "echoplus")    plugEchoPlus(s);
         else if (kind == "echoplus_tms") plugEchoPlusTms(s);
-        else if (kind == "sam")         plugSam(s);
+        else if (kind == "sam" || kind == "megaaudio_sam") plugSam(kind, s);
+        else if (kind == "alf")         plugAlf(s);
         else if (kind == "porteparole") plugPorteParole(s);
         else if (kind == "grappler")    plugGrappler(s);
         else if (kind == "grappler1" || kind == "pic" || kind == "slinky") {
             auto made = slotCardFactory_->create(
-                { kind, s, cpuIsCmosForSlots, activeProfile });
+                { kind, s, cpuIsCmosForSlots, activeProfile, settings.get() });
             if (!made.warning.empty())
                 pom2::log().warn(made.warningCategory.c_str(), made.warning);
             if (made) st.memory().slotBus().plug(s, std::move(made.card));
@@ -1051,7 +879,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
             // the card's picture on the monitor); the pre-rebuild hook in
             // MainWindow.cpp clears it before the bus drops the card.
             auto made = slotCardFactory_->create(
-                { kind, s, cpuIsCmosForSlots, activeProfile });
+                { kind, s, cpuIsCmosForSlots, activeProfile, settings.get() });
             if (!made.warning.empty())
                 pom2::log().warn(made.warningCategory.c_str(), made.warning);
             if (made) {
@@ -1065,7 +893,7 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
             // keeps it off every non-//e plan, so the two never meet). The
             // card reads aux RAM through the bus it is plugged into.
             auto made = slotCardFactory_->create(
-                { kind, s, cpuIsCmosForSlots, activeProfile });
+                { kind, s, cpuIsCmosForSlots, activeProfile, settings.get() });
             if (made) {
                 auto* vidhd = static_cast<VidHDCard*>(made.card.get());
                 st.memory().slotBus().plug(s, std::move(made.card));
@@ -1074,10 +902,9 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
         }
         else if (kind == "workstation") plugWorkstation(s);
         else if (kind == "snesmax" || kind == "passportmidi") {
-            auto made = slotCardFactory_->create({kind, s, cpuIsCmosForSlots, activeProfile});
+            auto made = slotCardFactory_->create({kind, s, cpuIsCmosForSlots, activeProfile, settings.get() });
             if (made) st.memory().slotBus().plug(s, std::move(made.card));
         }
-        else if (kind == "4play")       plugFourPlay(s);
         else if (kind == "transwarp")   plugTranswarp(s);
         else if (kind == "uthernet")    plugUthernet(s);
         else if (kind == "uthernet2")   plugUthernetII(s);

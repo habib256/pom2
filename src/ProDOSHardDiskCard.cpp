@@ -255,7 +255,28 @@ void ProDOSHardDiskCard::onReset()
     selectedBlock = 0;
     streamOffset = 0;
     blockWriteLatched_ = false;
+    abortStream_ = abortFailed_ = false;
     drive_ = 0;
+}
+
+// A swap under a restored machine (pom2::mountSessionDrive) in the middle of
+// a block: the bytes the guest has left get $FF / go nowhere — never the new
+// disk's — and the status reports bit 5 so the driver's error tail can fail
+// the call. [F] A real hard disk does not change medium; this is POM2's
+// choice for an event only its swap can make, the same as the SmartPort
+// card's. Settled by: nothing on the iron — it is a policy.
+int ProDOSHardDiskCard::transferInFlight(int bay) const
+{
+    return (bay == drive_ && streamOffset != 0) ? static_cast<int>(streamOffset) : 0;
+}
+
+void ProDOSHardDiskCard::failInterruptedTransfer(int bay, int offset)
+{
+    if (bay != drive_ || offset <= 0) return;
+    streamOffset = static_cast<size_t>(offset) % kBlockBytes;
+    abortStream_ = streamOffset != 0;
+    abortFailed_ = true;
+    blockWriteLatched_ = false;
 }
 
 uint8_t ProDOSHardDiskCard::slotRomRead(uint8_t low8)
@@ -272,7 +293,10 @@ void ProDOSHardDiskCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     //   $C0D2 write = next byte INTO selected block (write-back enabled)
     //   $C0D3 read  = bit-7 = imageLoaded, bit-6 = isWriteProtected
     //   $C0D6 write = drive select, bit 7 (ProDOS's unit byte, verbatim)
-    if (low4 == 0x0 || low4 == 0x1 || low4 == 0x6) blockWriteLatched_ = false;
+    if (low4 == 0x0 || low4 == 0x1 || low4 == 0x6) {
+        blockWriteLatched_ = false;
+        abortStream_ = abortFailed_ = false;   // a new transfer
+    }
     if (low4 == 0x6) {
         drive_ = (v & 0x80) ? 1 : 0;
         if (hdvTraceOn())
@@ -318,6 +342,7 @@ uint8_t ProDOSHardDiskCard::deviceSelectRead(uint8_t low4)
         // "bit 5 clear" as "the bay is empty", so an empty bay must not set it.
         if (!cur().isLoaded()) return 0x80;
         uint8_t s = 0x00;
+        if (abortFailed_) s |= 0x20;      // failInterruptedTransfer
         if (cur().isWriteProtected()) s |= 0x40;
         if (static_cast<size_t>(selectedBlock) >= cur().blockCount())
             s |= 0x20;
@@ -341,6 +366,11 @@ uint8_t ProDOSHardDiskCard::deviceSelectRead(uint8_t low4)
 
 uint8_t ProDOSHardDiskCard::readDataByte()
 {
+    if (abortStream_) {                   // failInterruptedTransfer
+        streamOffset = (streamOffset + 1) % kBlockBytes;
+        if (streamOffset == 0) abortStream_ = false;
+        return 0xFF;
+    }
     if (!cur().isLoaded()) return 0xFF;
 
     if (hdvTraceOn() && streamOffset == 0) {
@@ -364,6 +394,11 @@ void ProDOSHardDiskCard::writeDataByte(uint8_t v)
     // the real medium WP flag (2MG header) blocks the write. Persisting those
     // RAM changes to the host .hdv/.2mg file is a SEPARATE opt-in handled by
     // writeBackEnabled in saveDirty()/ejectImage().
+    if (abortStream_) {                   // failInterruptedTransfer: dropped
+        streamOffset = (streamOffset + 1) % kBlockBytes;
+        if (streamOffset == 0) abortStream_ = false;
+        return;
+    }
     if (!cur().isLoaded()) return;
     // Decided per block, as the ROM decides it (blockWriteLatched_): once a
     // block has begun writable, a notch flipped mid-loop no longer stops it.

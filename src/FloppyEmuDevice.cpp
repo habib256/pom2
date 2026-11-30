@@ -17,6 +17,7 @@
 // FloppyEmuDevice — see header. Pure model: mode, SD browser, favorites.
 
 #include "FloppyEmuDevice.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -114,23 +115,23 @@ void FloppyEmuDevice::setSdRoot(const std::string& path)
     // would then mismatch that empty component against a real subdir name and
     // snap any deeply-nested directory straight back to root. Strip it so a
     // user-entered path with a trailing '/' navigates one level at a time.
-    fs::path p = fs::path(path).lexically_normal();
+    fs::path p = pom2::fsPath(path).lexically_normal();
     if (!p.has_filename()) p = p.parent_path();   // drop empty trailing component
-    sdRoot_     = p.string();
+    sdRoot_     = pom2::utf8(p);
     currentDir_ = sdRoot_;
 }
 
 bool FloppyEmuDevice::sdPresent() const
 {
     std::error_code ec;
-    return !sdRoot_.empty() && fs::is_directory(sdRoot_, ec);
+    return !sdRoot_.empty() && fs::is_directory(pom2::fsPath(sdRoot_), ec);
 }
 
 bool FloppyEmuDevice::atRoot() const
 {
     if (currentDir_.empty()) return true;
-    return fs::path(currentDir_).lexically_normal() ==
-           fs::path(sdRoot_).lexically_normal();
+    return pom2::fsPath(currentDir_).lexically_normal() ==
+           pom2::fsPath(sdRoot_).lexically_normal();
 }
 
 bool FloppyEmuDevice::acceptsFile(const std::string& filename) const
@@ -154,7 +155,7 @@ std::vector<FloppyEmuDevice::Entry> FloppyEmuDevice::listing() const
 {
     std::vector<Entry> dirs, files;
     std::error_code ec;
-    if (fs::is_directory(currentDir_, ec)) {
+    if (fs::is_directory(pom2::fsPath(currentDir_), ec)) {
         // Explicit increment(ec), not a range-for. The CONSTRUCTOR takes an
         // error_code, but `operator++` on a range-for does not: it throws
         // filesystem_error, and this runs on the UI thread with no handler
@@ -162,10 +163,10 @@ std::vector<FloppyEmuDevice::Entry> FloppyEmuDevice::listing() const
         // browser is open is enough). Same shape everything else in this file
         // already uses — every stat here is the (ec) overload.
         std::error_code iterEc;
-        fs::directory_iterator it(currentDir_, iterEc), last;
+        fs::directory_iterator it(pom2::fsPath(currentDir_), iterEc), last;
         for (; !iterEc && it != last; it.increment(iterEc)) {
             const fs::directory_entry& de = *it;
-            const std::string name = de.path().filename().string();
+            const std::string name = pom2::utf8(de.path().filename());
             if (name.empty() || name.front() == '.') continue;  // skip hidden
             // Never follow a symlink: directory_iterator + is_directory()
             // dereference links, which would let an in-root symlink browse
@@ -180,14 +181,14 @@ std::vector<FloppyEmuDevice::Entry> FloppyEmuDevice::listing() const
             if (isDir) {
                 Entry e;
                 e.name     = name;
-                e.fullPath = de.path().string();
+                e.fullPath = pom2::utf8(de.path());
                 e.isDir    = true;
                 dirs.push_back(std::move(e));
             } else if ((ec.clear(), de.is_regular_file(ec)) && !ec &&
                        acceptsFile(name)) {
                 Entry e;
                 e.name      = name;
-                e.fullPath  = de.path().string();
+                e.fullPath  = pom2::utf8(de.path());
                 // Same rule as parseFavorites below: file_size(ec) returns
                 // (uintmax_t)-1 and sets ec when the file vanished between
                 // the iterator step and the stat — honor ec → 0, not a
@@ -208,7 +209,7 @@ std::vector<FloppyEmuDevice::Entry> FloppyEmuDevice::listing() const
     if (!atRoot()) {
         Entry up;
         up.name     = "..";
-        up.fullPath = fs::path(currentDir_).parent_path().string();
+        up.fullPath = pom2::utf8(pom2::fsPath(currentDir_).parent_path());
         up.isDir    = true;
         up.isUp     = true;
         out.push_back(std::move(up));
@@ -227,8 +228,8 @@ void FloppyEmuDevice::enterDir(const Entry& e)
 void FloppyEmuDevice::goUp()
 {
     if (atRoot()) return;
-    const fs::path root   = fs::path(sdRoot_).lexically_normal();
-    const fs::path parent = fs::path(currentDir_).parent_path().lexically_normal();
+    const fs::path root   = pom2::fsPath(sdRoot_).lexically_normal();
+    const fs::path parent = pom2::fsPath(currentDir_).parent_path().lexically_normal();
     // Clamp to root unless `parent` is root or a descendant of root. Use a
     // COMPONENT-wise prefix check, not a string-length test — a sibling like
     // "/sdcard" is longer than root "/sd" but is NOT under it.
@@ -238,7 +239,7 @@ void FloppyEmuDevice::goUp()
     for (; rIt != rEnd; ++rIt, ++pIt) {
         if (pIt == pEnd || *pIt != *rIt) { under = false; break; }
     }
-    currentDir_ = under ? parent.string() : root.string();
+    currentDir_ = under ? pom2::utf8(parent) : pom2::utf8(root);
 }
 
 FloppyEmuDevice::Favorites
@@ -265,9 +266,9 @@ FloppyEmuDevice::parseFavorites(const std::string& content,
             }
         }
         // Resolve a favorite image path relative to the SD root.
-        fs::path p(t);
+        fs::path p(pom2::fsPath(t));
         if (p.is_relative() && !resolveBase.empty())
-            p = fs::path(resolveBase) / p;
+            p = pom2::fsPath(resolveBase) / p;
         p = p.lexically_normal();
         // Then clamp to the sandbox, which the listing has always enforced
         // and this path never did: `favdisks.txt` is a plain text file inside
@@ -278,7 +279,7 @@ FloppyEmuDevice::parseFavorites(const std::string& content,
         // Drop the entry rather than silently rewriting it: a favourite that
         // does not name something on the card is not a favourite.
         if (!resolveBase.empty()) {
-            const fs::path root = fs::path(resolveBase).lexically_normal();
+            const fs::path root = pom2::fsPath(resolveBase).lexically_normal();
             if (!pathIsUnder(root, p)) continue;
             // The lexical clamp above only proves the SPELLING stays inside
             // the card. It says nothing about what the components resolve to,
@@ -300,10 +301,10 @@ FloppyEmuDevice::parseFavorites(const std::string& content,
             if (!pathIsUnder(realRoot, realP)) continue;
         }
         Entry e;
-        e.name      = p.filename().string();
-        e.fullPath  = p.string();
+        e.name      = pom2::utf8(p.filename());
+        e.fullPath  = pom2::utf8(p);
         std::error_code ec;
-        const auto sz = fs::file_size(e.fullPath, ec);
+        const auto sz = fs::file_size(pom2::fsPath(e.fullPath), ec);
         // A favorite whose file is gone: file_size returns (uintmax_t)-1 and
         // sets ec. Honor ec → report 0 instead of "17592186044415M".
         e.sizeBytes = ec ? 0u : static_cast<uint64_t>(sz);
@@ -316,10 +317,10 @@ FloppyEmuDevice::Favorites FloppyEmuDevice::favorites() const
 {
     Favorites fav;
     if (sdRoot_.empty()) return fav;
-    const std::string favPath = (fs::path(sdRoot_) / "favdisks.txt").string();
+    const std::string favPath = pom2::utf8(pom2::fsPath(sdRoot_) / "favdisks.txt");
     std::error_code ec;
-    if (!fs::is_regular_file(favPath, ec)) return fav;  // present=false
-    std::ifstream f(favPath, std::ios::binary);
+    if (!fs::is_regular_file(pom2::fsPath(favPath), ec)) return fav;  // present=false
+    std::ifstream f(pom2::fsPath(favPath), std::ios::binary);
     if (!f) return fav;
     std::ostringstream ss; ss << f.rdbuf();
     return parseFavorites(ss.str(), sdRoot_);

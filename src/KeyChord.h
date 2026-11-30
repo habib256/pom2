@@ -286,6 +286,50 @@ inline bool rightAltIsLevel3(int key, int mods, bool rightAltHeld, bool hostIsWi
            !(key >= kKeyFirstModifier && key <= kKeyLastModifier);
 }
 
+// ── Quick save / quick load (QuickSlots.h) ─────────────────────────────
+//
+//   Ctrl+Alt+1…9        load slot N          Ctrl+Alt+0        undo the last load
+//   Ctrl+Alt+Shift+1…9  save to slot N       Ctrl+Alt+Shift+0  save to a new file
+//
+// Why this family:
+//   * every F key already means something (F8-F12, and Ctrl+Alt+F1…F7 is the
+//     Linux console switch), and a laptop reaches its F keys through Fn;
+//   * Ctrl+digit is the Apple's — Ctrl+2 is NUL, Ctrl+6 is RS (ctrlPunctCode)
+//     — and Ctrl+Shift+2 is how a //e types Ctrl-@;
+//   * Ctrl+Alt+digit is free on Windows, macOS (Mission Control takes
+//     Ctrl+digit, not Ctrl+Option+digit) and the GNOME / KDE / Xfce defaults,
+//     on the top row every laptop has. It is the Ctrl+Alt+F / Ctrl+Alt+G
+//     family POM2 already owns; like them it holds Open-Apple down for the
+//     length of the press, which no program reads as a command with Ctrl and
+//     a digit.
+// The keys are GLFW's POSITIONS (the US top row): on AZERTY the same keys,
+// whatever they print. Never Windows AltGr (Ctrl+Alt there IS AltGr, and
+// AltGr+digit types @ # { [ on AZERTY), never with Super, never on repeat.
+// And never while a text field is being edited (`typingText`, ImGui's
+// WantTextInput): there the keys are the user's, so a debugger field that
+// takes an AltGr character keeps it. Anywhere else — the Apple II screen, a
+// focused debugger listing — it works.
+inline constexpr int kKey0     = 48;      // GLFW_KEY_0 (GLFW_KEY_9 = 57)
+inline constexpr int kModSuper = 0x0008;  // GLFW_MOD_SUPER
+
+enum class QuickSlotKey { None, Load, Save, UndoLoad, SaveNew };
+struct QuickSlotChord {
+    QuickSlotKey action = QuickSlotKey::None;
+    int          slot   = 0;    ///< 1-9 for Load / Save
+};
+
+inline QuickSlotChord quickSlotChord(int key, int mods, bool rightAltHeld,
+                                     bool hostIsWindows, bool typingText)
+{
+    if (typingText || key < kKey0 || key > kKey0 + 9) return {};
+    if ((mods & kModControl) == 0 || (mods & kModAlt) == 0 || (mods & kModSuper) != 0) return {};
+    if (isAltGr(mods, rightAltHeld, hostIsWindows)) return {};
+    const int digit = key - kKey0;
+    const bool shift = (mods & kModShift) != 0;
+    if (digit == 0) return {shift ? QuickSlotKey::SaveNew : QuickSlotKey::UndoLoad, 0};
+    return {shift ? QuickSlotKey::Save : QuickSlotKey::Load, digit};
+}
+
 }  // namespace keychord
 }  // namespace pom2
 

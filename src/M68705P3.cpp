@@ -47,6 +47,7 @@
 
 #include "M68705P3.h"
 #include "Logger.h"
+#include "Utf8Path.h"
 
 #include <cstdio>
 #include <cstring>
@@ -83,7 +84,7 @@ M68705P3::M68705P3()
 
 bool M68705P3::loadRomFile(const std::string& path)
 {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) {
         pom2::log().warn("M68705",
             "Cannot open EPROM file: " + path);

@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🍏 POM2 v1.2.7 — Apple II Family Emulator
+# 🍏 POM2 v1.3.0 — Apple II Family Emulator
 
 [![Try POM2 directly in your Browser](https://img.shields.io/badge/Try%20POM2%20directly%20in%20your%20Browser-Play%20now-blue?style=for-the-badge)](https://habib256.github.io/pom2/wasm/)
 [![Download POM2](https://img.shields.io/badge/Download-POM2-2ea44f?style=for-the-badge)](https://github.com/habib256/pom2/releases/latest)
@@ -21,7 +21,7 @@ Linux · macOS · Windows · Raspberry Pi · WebAssembly · GPL-3.0
 [Bundled disks](#bundled-disks) · [Controls](#handy-controls) · [Build it](#build-it) ·
 [Documentation](#documentation)**
 
-> **v1.2.7:** [What's new](docs/releases/v1.2.7.md) ·
+> **v1.3.0:** [What's new](docs/releases/v1.3.0.md) ·
 > [Downloads and checksums](https://github.com/habib256/pom2/releases/latest)
 
 Untagged changes on `main` after a release are described in [CHANGELOG.md](CHANGELOG.md);
@@ -95,8 +95,8 @@ it and launch POM2. Keep the executable and its accompanying folders together.
   unavailable, add `--appimage-extract-and-run`.
 
   ```bash
-  chmod +x POM2-v1.2.7-x86_64.AppImage
-  ./POM2-v1.2.7-x86_64.AppImage
+  chmod +x POM2-v1.3.0-x86_64.AppImage
+  ./POM2-v1.3.0-x86_64.AppImage
   ```
 
 - **macOS:** open the `.dmg` and drag **POM2** into *Applications*.
@@ -154,7 +154,7 @@ ROMs that run the disks POM2 ships.
 | **Machines** | Nine profiles: ][, ][+, unenhanced and enhanced //e, //c, //c Plus, and PAL versions of the unenhanced //e, the enhanced //e and the //c |
 | **Memory and speed** | Language Card, //e auxiliary memory, RamWorks III, Saturn 128K, Slinky; TransWarp, Zip Chip, FASTChip and the //c Plus's 4 MHz |
 | **Video** | Text 40/80, lo-res, hi-res and their double-resolution modes; composite NTSC, AppleWin, monochrome and CRT rendering ([compared](docs/graphics_modes_comparison.md)); Le Chat Mauve/Video-7 RGB, Videx Videoterm and UltraTerm, VidHD Super Hi-Res, E-Z Color; a 3D voxel view |
-| **Sound** | Speaker, cassette, drive and printer sounds; stereo Mockingboard A/C, Sound II and //c Mockingboard 4c, Phasor; SSI263 and Echo+ TMS5220C speech, S.A.M. DAC, Ediciel Porte Parole (MEA8000 French speech) |
+| **Sound** | Speaker, cassette, drive and printer sounds; stereo Mockingboard A/C, Sound II, the MEGA Audio's emulated Mockingboard and //c Mockingboard 4c, Phasor; the A.L.F. Apple Music II (three SN76489, nine voices in stereo); SSI263 and Echo+ TMS5220C speech, S.A.M. DAC and the MEGA Audio's four-DAC S.A.M., Ediciel Porte Parole (MEA8000 French speech) |
 | **Storage** | Disk II, Sony 3½-inch, SmartPort, Liron, HDV, CFFA 2.0, CFFA3000, SuperDrive, DAN ][, Floppy Emu; writable WOZ and MOOF captures; a host folder served as a ProDOS volume |
 | **CP/M** | Five Z80 cards: Microsoft SoftCard, SoftCard II and Premium SoftCard //e, PCPI Applicard, ALS CP/M Card (CP/M Plus) |
 | **Input and printing** | Mouse, paddles, gamepads, 4play, SNES MAX; serial and parallel cards feeding an ImageWriter II with PNG/PDF export |
@@ -196,10 +196,29 @@ POM2 is also a workbench for people who still write Apple II software.
   counts, your symbols and your source lines (cc65 and ACME).
 - **Beam Inspector** — the picture as the tube shows it right now, the mode
   and page of every line, the byte under the mouse.
-- **Paint Editor as a monitor** — any video page, read-only while the
-  program runs, or two of them side by side.
+- **Page Monitor** (Tools) — the video pages live and read-only, two side
+  by side: the page on screen and the page not displayed (where a
+  double-buffered program draws its next frame), or any HGR, GR, DHGR, DLGR
+  or TEXT page, with the byte under the mouse.
 - **View → Layout** has two developer arrangements, **Basic Dev** and
-  **French Touch Dev**.
+  **French Touch Dev**. Choosing a layout keeps yours: **Previous layout**
+  brings it back, and **Save current layout as…** adds your own
+  arrangements to the list, kept from one launch to the next.
+- **Cross-development from your IDE** — one command line restores a saved
+  session (say, the moment part 4 of a demo has loaded), drops the part you
+  just assembled over it and jumps to it, with your labels and source map in
+  the Debugger:
+  `POM2 --session-load part4.pom2session --session-reopen-disks --load PART5#066000 --run 6000`
+  — `--session-reopen-disks` puts the rebuilt disk images back in their
+  drives (a session records their paths; it can be saved without them), and
+  the session brings your breakpoints and watches back with it.
+  An open POM2 takes the same thing over HTTP (`POST /program/load`).
+  See [the command line](docs/USER-GUIDE.md#command-line).
+- **Quick save / quick load** — `Ctrl+Alt+Shift+1…9` saves a slot,
+  `Ctrl+Alt+1…9` loads it, `Ctrl+Alt+0` undoes the load, `Ctrl+Alt+Shift+0`
+  saves to a new file (also in File → Quick save / load and the Debugger's
+  *Save state here*). The slots sit next to the session you opened, one set
+  per project. See [Quick save](docs/USER-GUIDE.md#quick-save--quick-load).
 
 Details: [the debugger guide](docs/debugger-banks.md).
 

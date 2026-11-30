@@ -178,6 +178,7 @@ const std::vector<Option>& options()
          "jusqu'à ce qu'un programme la bascule (pas sur un //c).",
          {{"ac", "Mockingboard A/C", "Mockingboard A/C"},
           {"sound2", "Mockingboard with speech (SSI263)", "Mockingboard avec voix (SSI263)"},
+          {"megaaudio", "MEGA Audio (FPGA 6522, IRQ one cycle late)", "MEGA Audio (6522 FPGA, IRQ en retard d'un cycle)"},
           {"phasor", "Phasor (Applied Engineering)", "Phasor (Applied Engineering)"},
           {"disabled", "Absent", "Absent"}}},
         {"pom2_mockingboard_slot", "audio", "Mockingboard slot (restart)", "Slot du Mockingboard (redémarrage)",

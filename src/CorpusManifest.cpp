@@ -222,7 +222,7 @@ bool parseManifest(std::istream& in, Manifest& out, std::string& error)
             if (!parseInt(w[1], 1, 7, d.slot)) return fail("slot must be 1-7");
             if (w.size() == 3) d.model = w[2];
             static const std::map<std::string, std::set<std::string>> kModels = {
-                {"mockingboard", {"ac", "soundii"}},
+                {"mockingboard", {"ac", "soundii", "megaaudio"}},
                 {"mouse", {"apple", "applewin"}},
                 {"rgb", {"feline", "iic"}},
             };

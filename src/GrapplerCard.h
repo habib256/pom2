@@ -84,8 +84,15 @@ public:
     /// Without it the card falls back to a minimal synthetic slot ROM
     /// that supports PR#n but lacks the graphics dump entry points.
     bool loadRom(const std::string& path);
+    /// The same dump from memory (a session carries it): exactly 4096 bytes.
+    bool installRom(const std::vector<uint8_t>& bytes);
     bool isRomLoaded() const { return romLoaded_; }
+    const std::array<uint8_t, kRomBytes>& rom() const { return rom_; }
     const std::string& romSource() const { return romSource_; }
+    /// A byte strobed while the printer could not take it (offline, out of
+    /// paper, no printer), still waiting for its /ACK. A session refuses to
+    /// capture one: delivering it is host output (setOnline).
+    bool holdsUnacceptedByte() const { return pendingByte_; }
 
     // ─── SlotPeripheral overrides ────────────────────────────────────────
     std::string_view name() const override { return "Grappler+ (Orange Micro)"; }

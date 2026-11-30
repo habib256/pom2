@@ -451,6 +451,11 @@ void testIIcMachine(const std::string& sourceDir)
         assert(sig == 0xD6 && "dormant: $C4xx is the mouse firmware");
         c.write(0xC403, 0x00);                   // the wake
         assert(c.read(0xC4FB) != 0xD6 && "awake: the 4c answers $C400-$C4FF");
+        // The real 4c has ONE 6522 behind both halves (mb-audit #39;
+        // MockingboardCard::setMockingboard4c): DDRB written at $C402 reads
+        // back at $C482.
+        c.write(0xC402, 0x07);
+        assert(c.read(0xC482) == 0x07 && "the 4c: one 6522 behind $C400 and $C480");
         c.hardReset();
         assert(c.read(0xC4FB) != 0xD6 && "Ctrl-Reset: still awake");
         c.coldBoot();
@@ -850,6 +855,26 @@ void writeBlocks140K(const std::string& path)
 // Sony behind the SmartPort calls, and boots it from slot 5; and its slot-6
 // ProDOS block driver at $C64E — the slot-5 SmartPort code called as slot 6
 // (M.G., "Apple IIc Plus: SmartPort Secrets", 2018) — reads the 5.25" disk.
+// The //c Plus seats the 4c+ the same way: one 6522 behind both halves —
+// mb-audit #39 measured a real MB4c+ — and whatever model is asked for,
+// since the internal connector takes that board only (as Slot Config's
+// //c+ header offers "mockingboard" only and a session restore applies
+// pom2::isIicExpansionConnector).
+void testIIcPlusMockingboard4c(const std::string& sourceDir)
+{
+    pom2::CoreConfig cfg;
+    cfg.machine = pom2::Machine::AppleIIcPlus;
+    pom2::Core core(cfg);
+    assert(core.loadRom(sourceDir + "/roms/apple2cp.rom"));
+    assert(core.attachMockingboard(2, pom2::MockingboardModel::SoundII));
+    assert(core.mockingboardAttached());
+    core.coldBoot();
+    core.write(0xC403, 0x00);                        // the wake
+    core.write(0xC402, 0x07);
+    assert(core.read(0xC482) == 0x07 && "//c+: the 4c+, one 6522 behind $C400 and $C480");
+    std::printf("  ok: Machine::AppleIIcPlus — the Mockingboard is the 4c+\n");
+}
+
 void testIIcPlus(const std::string& sourceDir)
 {
     pom2::CoreConfig cfg;
@@ -940,6 +965,7 @@ int main()
     testEzColor(POM2_TEST_SOURCE_DIR);
     testColdBootPowerCyclesTheCards(POM2_TEST_SOURCE_DIR);
     testUnenhancedIIe(POM2_TEST_SOURCE_DIR);
+    testIIcPlusMockingboard4c(POM2_TEST_SOURCE_DIR);
     testIIcPlus(POM2_TEST_SOURCE_DIR);
 
     pom2::Core core;

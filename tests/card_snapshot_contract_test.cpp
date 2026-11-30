@@ -75,6 +75,7 @@
 #include "TranswarpCard.h"
 #include "SlinkyCard.h"
 #include "SamCard.h"
+#include "AlfMusicCard.h"
 #include "PorteParoleCard.h"
 #include "PassportMidiCard.h"
 #include "UthernetCard.h"
@@ -406,6 +407,7 @@ int main()
         { "LironCard",         [] { return std::unique_ptr<SlotPeripheral>(new LironCard(5)); } },
         { "MockingboardAC",    [] { return std::unique_ptr<SlotPeripheral>(new MockingboardCard(4)); } },
         { "MockingboardSndII", [] { return std::unique_ptr<SlotPeripheral>(new MockingboardCard(4, MockingboardCard::Variant::SoundII)); } },
+        { "MegaAudio",         [] { return std::unique_ptr<SlotPeripheral>(new MockingboardCard(4, MockingboardCard::Variant::MegaAudio)); } },
         { "PhasorCard",        [] { return std::unique_ptr<SlotPeripheral>(new PhasorCard(4)); } },
         { "EchoPlusCard",      [] { return std::unique_ptr<SlotPeripheral>(new EchoPlusCard(3)); } },
         { "EchoPlusTMS",       [] { return std::unique_ptr<SlotPeripheral>(new EchoPlusTMS5220Card(3)); } },
@@ -421,6 +423,8 @@ int main()
         { "TranswarpCard",     [] { return std::unique_ptr<SlotPeripheral>(new TranswarpCard(3)); } },
         { "SlinkyCard",        [] { return std::unique_ptr<SlotPeripheral>(new SlinkyCard(4)); } },
         { "SamCard",           [] { return std::unique_ptr<SlotPeripheral>(new SamCard(4)); } },
+        { "SamMegaAudio",      [] { return std::unique_ptr<SlotPeripheral>(new SamCard(4, SamCard::Variant::MegaAudio)); } },
+        { "AlfMusicCard",      [] { return std::unique_ptr<SlotPeripheral>(new pom2::AlfMusicCard(4)); } },
         { "PorteParole",       [] { return std::unique_ptr<SlotPeripheral>(new PorteParoleCard(4)); } },
         { "PassportMidi",      [] { return std::unique_ptr<SlotPeripheral>(new pom2::PassportMidiCard(2)); } },
         { "GrapplerCard",      [] { return std::unique_ptr<SlotPeripheral>(new GrapplerCard(1)); } },
@@ -493,12 +497,14 @@ int main()
         {"applicard", "ApplicardCard"}, {"saturn", "SaturnCard"}, {"ccs7710", "Ccs7710Card"}, {"dan2", "Dan2Card"}, {"ezcolor", "EzColorCard"}, {"ultraterm", "VidexUltraterm"}, {"chatmauve", "LeChatMauveFeline"},
         {"mouse", "MouseCard"}, {"mouseaw", "MouseCardAppleWin"},
         {"mockingboard", "MockingboardAC"}, {"mockingboard_c", "MockingboardSndII"},
+        {"megaaudio", "MegaAudio"},
         {"phasor", "PhasorCard"}, {"echoplus", "EchoPlusCard"},
         {"echoplus_tms", "EchoPlusTMS"},
         {"workstation", "WorkstationCard"}, {"4play", "FourPlayCard"},
         {"snesmax", "SnesMaxCard"},
         {"transwarp", "TranswarpCard"},
-        {"slinky", "SlinkyCard"}, {"sam", "SamCard"},
+        {"slinky", "SlinkyCard"}, {"sam", "SamCard"}, {"megaaudio_sam", "SamMegaAudio"},
+        {"alf", "AlfMusicCard"},
         {"porteparole", "PorteParole"}, {"passportmidi", "PassportMidi"},
         {"grappler1", "GrapplerClassic"}, {"pic", "AppleParallel"},
         {"videoterm", "VidexVideoterm"}, {"vidhd", "VidHD"},

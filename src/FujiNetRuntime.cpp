@@ -2,6 +2,7 @@
 
 #include "AtomicFileReplace.h"
 #include "ResourcePaths.h"
+#include "Utf8Path.h"
 
 #include <filesystem>
 #include <system_error>
@@ -38,7 +39,7 @@ const char* exeName()
 bool complete(const fs::path& root)
 {
     std::error_code ec;
-    return fs::is_regular_file(root / exeName(), ec) &&
+    return fs::is_regular_file(root / pom2::fsPath(exeName()), ec) &&
            fs::is_regular_file(root / "fnconfig.ini", ec) &&
            fs::is_regular_file(root / "data" / "autorun.po", ec);
 }
@@ -49,14 +50,14 @@ std::string bundledFujiNetExecutable()
 {
     const char* tag = platformTag();
     if (!*tag) return {};
-    const fs::path rel = fs::path("fujinet-pc-APPLE") / tag / exeName();
+    const fs::path rel = fs::path("fujinet-pc-APPLE") / pom2::fsPath(tag) / pom2::fsPath(exeName());
     const fs::path dir = executableDir();
     if (dir.empty()) return {};
     // Probe only executable-relative package roots. A writable ROM override
     // directory must not be able to replace a program we execute.
     for (const fs::path& base : {dir, dir / ".." / "share" / "POM2", dir / ".."}) {
         const fs::path exe = base / rel;
-        if (complete(exe.parent_path())) return fs::absolute(exe).string();
+        if (complete(exe.parent_path())) return pom2::utf8(fs::absolute(exe));
     }
     return {};
 }
@@ -68,11 +69,11 @@ bool prepareBundledFujiNet(std::string& executable, std::string& error)
     const std::string sourceExe = bundledFujiNetExecutable();
     if (sourceExe.empty()) return false;
 
-    const fs::path source = fs::path(sourceExe).parent_path();
+    const fs::path source = pom2::fsPath(sourceExe).parent_path();
     const fs::path root = userDataDir() / "fujinet-pc-APPLE" / "v1.5.2";
-    const fs::path target = root / platformTag();
+    const fs::path target = root / pom2::fsPath(platformTag());
     if (complete(target)) {
-        executable = (target / exeName()).string();
+        executable = pom2::utf8(target / pom2::fsPath(exeName()));
         return true;
     }
 
@@ -81,7 +82,7 @@ bool prepareBundledFujiNet(std::string& executable, std::string& error)
     // staging tree or colliding with another POM2 process.
     std::error_code ec;
     if (fs::exists(target, ec)) {
-        error = "Incomplete FujiNet runtime at " + target.string();
+        error = "Incomplete FujiNet runtime at " + pom2::utf8(target);
         return false;
     }
     fs::create_directories(root, ec);
@@ -118,7 +119,7 @@ bool prepareBundledFujiNet(std::string& executable, std::string& error)
             return false;
         }
     }
-    executable = (target / exeName()).string();
+    executable = pom2::utf8(target / pom2::fsPath(exeName()));
     return true;
 }
 

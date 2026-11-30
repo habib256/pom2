@@ -35,6 +35,10 @@ enum class VideoTiming : std::uint8_t {
 enum class MockingboardModel : std::uint8_t {
     AC,
     SoundII,
+    /// One of the two Mockingboards a2heaven's MEGA Audio emulates: an A/C
+    /// whose FPGA 6522s interrupt a cycle late and read back differently
+    /// (DEV.md § Mockingboard ▸ MEGA Audio). Attach it twice for both.
+    MegaAudio,
 };
 
 /// The Apple Mouse Interface Card. AppleMouse runs Apple's own firmware on
@@ -457,9 +461,10 @@ public:
     void setCassetteVolume(float volume);
 
     /// Install a stereo Mockingboard in an empty expansion slot (slot 4 by
-    /// convention). SoundII adds the SSI263 speech synthesizer. On a
-    /// Machine::AppleIIc it is the Mockingboard 4c on the internal connector
-    /// (`slot` is ignored): dormant until the guest writes into $C400-$C4FF,
+    /// convention). SoundII adds the SSI263 speech synthesizer; MegaAudio is
+    /// the MEGA Audio's emulated Mockingboard. On a Machine::AppleIIc it is
+    /// the Mockingboard 4c on the internal connector (`slot` and `model` are
+    /// ignored; one 6522 behind $C400 and $C480): dormant until the guest writes into $C400-$C4FF,
     /// then answering that page — over the mouse firmware — until a power
     /// cycle. On AppleIIcPlus it is the 4c+, the same way, over the ROM's
     /// memory-expansion firmware.

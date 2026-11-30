@@ -29,6 +29,7 @@
 // the host must put stb_image.h on the include path (POM1 adds
 // src/third_party/stb in CMakeLists.txt). decl only — impl linked from the app.
 #include "stb_image.h"
+#include "Utf8Path.h"
 
 #include <filesystem>
 
@@ -41,7 +42,7 @@ bool decodeImageFile(const std::string& path, int& w, int& h,
     namespace fs = std::filesystem;
     std::error_code ec;
     constexpr std::uintmax_t kMaxSourceBytes = 64u * 1024u * 1024u;
-    const auto fileBytes = fs::file_size(path, ec);
+    const auto fileBytes = fs::file_size(pom2::fsPath(path), ec);
     if (ec || fileBytes > kMaxSourceBytes) {
         err = "image source is not a regular file or exceeds 64 MiB";
         return false;

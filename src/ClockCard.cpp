@@ -21,6 +21,7 @@
 #include "Logger.h"
 #include "ResourcePaths.h"
 #include "SlotRomAsm.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cstring>
@@ -518,7 +519,7 @@ void ClockCard::setTpRate(int hz)
 int ClockCard::tpHalfPeriodQ8For(int hz) const
 {
     if (hz <= 0) return 0;
-    const double q8 = cpuClockHz_ * 256.0 / (2.0 * hz);
+    const double q8 = timebaseHz() * 256.0 / (2.0 * hz);
     // Never zero: a 0 period would make advanceCycles' `while` never end.
     return q8 < 1.0 ? 1 : static_cast<int>(q8 + 0.5);
 }
@@ -538,12 +539,34 @@ void ClockCard::setMachineCpuClock(double hz)
 void ClockCard::applyMachineClock(double hz)
 {
     if (!(hz > 0.0) || hz == cpuClockHz_) return;
-    // Keep the oscillator's elapsed phase across a hardware clock change.
     // A menu pacing notification never reaches here once machine time is set.
-    dataOutCycles_ = static_cast<uint64_t>(
-        static_cast<long double>(dataOutCycles_) * hz / cpuClockHz_ + 0.5L);
-    const int oldHalfPeriod = tpHalfPeriodQ8_;
+    const double oldTimebase = timebaseHz();
     cpuClockHz_ = hz;
+    retime(oldTimebase);
+}
+
+void ClockCard::setStandardClock(double hz)
+{
+    if (!(hz > 0.0) || hz == standardClockHz_) return;
+    const double oldTimebase = timebaseHz();
+    standardClockHz_ = hz;
+    retime(oldTimebase);
+}
+
+void ClockCard::retime(double oldTimebase)
+{
+    // An accelerator only changes how many standard cycles a CPU cycle is
+    // worth: the phases, counted in standard cycles, stand. 1.0 exactly when
+    // the two clocks are one — a stock machine converts nothing.
+    const double timebase = timebaseHz();
+    toStandard_ = timebase / cpuClockHz_;
+    if (toStandard_ == 1.0) standardCarry_ = 0.0;
+    if (timebase == oldTimebase) return;
+    // The timebase itself moved (a standard change, or the CPU clock of a
+    // card no standard clock was given): keep the oscillators' elapsed phase.
+    dataOutCycles_ = static_cast<uint64_t>(
+        static_cast<long double>(dataOutCycles_) * timebase / oldTimebase + 0.5L);
+    const int oldHalfPeriod = tpHalfPeriodQ8_;
     // Re-derive DIRECTLY from the cached rate, not by replaying
     // programTpTimer(lastMode): that function's `default:` leaves the rate
     // untouched, so if the last latched mode was SHIFT / TIME_SET /
@@ -577,9 +600,9 @@ bool ClockCard::dataOut() const
     // a 0.5 Hz one on a uPD1990A (512 Hz in test mode). Any other mode
     // leaves the pin where the previous one put it: the register's LSB.
     double halfPeriod = 0.0;
-    if (lastMode == kModeRegisterHold)  halfPeriod = cpuClockHz_ / 2.0;
-    else if (lastMode == kModeTimeRead) halfPeriod = testMode_ ? cpuClockHz_ / 1024.0
-                                                               : cpuClockHz_;
+    if (lastMode == kModeRegisterHold)  halfPeriod = timebaseHz() / 2.0;
+    else if (lastMode == kModeTimeRead) halfPeriod = testMode_ ? timebaseHz() / 1024.0
+                                                               : timebaseHz();
     if (halfPeriod <= 0.0) return (shiftReg[0] & 0x01) != 0;
     const auto toggles = static_cast<uint64_t>(static_cast<double>(dataOutCycles_) / halfPeriod);
     return dataOutStart_ != ((toggles & 1) != 0);
@@ -587,14 +610,23 @@ bool ClockCard::dataOut() const
 
 void ClockCard::advanceCycles(int cycles)
 {
-    if (cycles > 0) dataOutCycles_ += static_cast<uint64_t>(cycles);
-    if (cycles <= 0 || tpHalfPeriodQ8_ <= 0) return;
+    if (cycles <= 0) return;
+    // CPU cycles to the timebase's (identity on a stock machine; under an
+    // accelerator the carried fraction keeps the sum exact).
+    uint64_t standard = static_cast<uint64_t>(cycles);
+    if (toStandard_ != 1.0) {
+        const double t = static_cast<double>(cycles) * toStandard_ + standardCarry_;
+        standard = static_cast<uint64_t>(t);
+        standardCarry_ = t - static_cast<double>(standard);
+    }
+    dataOutCycles_ += standard;
+    if (tpHalfPeriodQ8_ <= 0) return;
     // int64 for the running sum only: `cycles` can be a whole emulated second
     // in a test harness, and 1022727 × 256 already needs 28 bits before the
     // accumulator is added. The residue left after the loop is < one
     // half-period (≤ ~4.1 M in Q8, at 32 Hz), so the int32 member is safe.
     long long acc = static_cast<long long>(tpAccumQ8_) +
-                    static_cast<long long>(cycles) * 256;
+                    static_cast<long long>(standard) * 256;
     while (acc >= tpHalfPeriodQ8_) {
         acc -= tpHalfPeriodQ8_;
         const bool rising = !tpLevel_;     // level is about to go 0 → 1
@@ -755,7 +787,7 @@ void ClockCard::tryLoadDump()
     }
     if (resolved.empty()) return;
 
-    std::ifstream f(resolved, std::ios::binary);
+    std::ifstream f(pom2::fsPath(resolved), std::ios::binary);
     if (!f) return;
     std::vector<uint8_t> bytes(0x801);
     f.read(reinterpret_cast<char*>(bytes.data()),
@@ -856,6 +888,14 @@ void ClockCard::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back(dataOutStart_ ? 1 : 0);
     for (int i = 0; i < 8; ++i)
         out.push_back(static_cast<uint8_t>(dataOutCycles_ >> (8 * i)));
+    // Third optional tail (2026-11-30), only while it is not zero — under an
+    // accelerator: the fraction of a timebase cycle not yet counted (an IEEE
+    // double, 0 <= x < 1). Every record of a stock machine keeps its length.
+    if (standardCarry_ != 0.0) {
+        uint64_t bits = 0;
+        std::memcpy(&bits, &standardCarry_, sizeof bits);
+        for (int i = 0; i < 8; ++i) out.push_back(static_cast<uint8_t>(bits >> (8 * i)));
+    }
 }
 
 void ClockCard::loadSnapshotState(const uint8_t* data, std::size_t len)
@@ -863,10 +903,11 @@ void ClockCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     if (data == nullptr || len < kClkSnapBytes ||
         std::memcmp(data, kClkSnapMagic, 4) != 0)
         return;   // foreign blob — a different card sat in this slot
-    // Three formats, by exact length: 36, 45 (+hold tail), 54 (+DATA_OUT
-    // phase); longer is a 54 with junk behind. A length between two of them
-    // is a torn blob, refused whole — read as the shorter format it mixed
-    // its head with the live tail (card_snapshot_contract P3).
+    // Four formats, by exact length: 36, 45 (+hold tail), 54 (+DATA_OUT
+    // phase), 62 (+the timebase carry); a length between 54 and 62, or past
+    // 62, is a 54 or a 62 with junk behind. A length between 36 and 54 that
+    // is not 45 is a torn blob, refused whole — read as the shorter format
+    // it mixed its head with the live tail (card_snapshot_contract P3).
     if (len != kClkSnapBytes && len != kClkSnapBytes + 9 && len < kClkSnapBytes + 18)
         return;
     size_t p = 4;
@@ -901,7 +942,7 @@ void ClockCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // ThunderClock+ firmware, which never writes code 7 at all.
     testMode_ = (lastMode == kModeTest);
     if (tpHalfPeriodQ8_ < 0) tpHalfPeriodQ8_ = 0;
-    // The half-period is DERIVED (rate + the machine's CPU clock), not
+    // The half-period is DERIVED (rate + the timebase clock), not
     // independent state — `setCpuClock` re-derives it for exactly this
     // reason. Taking the blob's value verbatim imported the period of the
     // machine the snapshot came from: a snapshot saved on an NTSC profile
@@ -931,6 +972,16 @@ void ClockCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         uint64_t cyc = 0;
         for (int i = 0; i < 8; ++i) cyc |= static_cast<uint64_t>(data[p++]) << (8 * i);
         dataOutCycles_ = cyc;
+    }
+    standardCarry_ = 0.0;
+    if (len >= kClkSnapBytes + 26) {          // optional timebase carry tail
+        uint64_t bits = 0;
+        for (int i = 0; i < 8; ++i) bits |= static_cast<uint64_t>(data[p++]) << (8 * i);
+        double carry = 0.0;
+        std::memcpy(&carry, &bits, sizeof carry);
+        // Out of range (a NaN too) is not a carry this card makes: none, and
+        // a session's canonical round trip then refuses the record.
+        if (carry > 0.0 && carry < 1.0) standardCarry_ = carry;
     }
     // Re-drive the slot IRQ line from the restored request flip-flop:
     // assertIrq() owns the wire-OR bookkeeping in SlotPeripheral.

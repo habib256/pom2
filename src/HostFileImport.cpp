@@ -9,6 +9,7 @@
 #include "AppleSingle.h"
 #include "ApplesoftTokenizer.h"
 #include "HostFileTag.h"
+#include "Utf8Path.h"
 
 #include <cstddef>
 #include <cstdio>
@@ -46,8 +47,8 @@ bool importHostFile(const std::string& hostPath, const std::vector<std::uint8_t>
                     bool dropResourceFork)
 {
     ImportedFile file;
-    const std::filesystem::path host(hostPath);
-    std::string base = host.filename().string();
+    const std::filesystem::path host(pom2::fsPath(hostPath));
+    std::string base = pom2::utf8(host.filename());
 
     // The name first: it gives the Apple name in every case, and the type
     // when nothing better does. A tagged name keeps its extension —
@@ -60,7 +61,7 @@ bool importHostFile(const std::string& hostPath, const std::vector<std::uint8_t>
     // (The strip takes the whole `%2e` off; the period goes back here.)
     if (tagged && stripHostLeadingDotEscape(base)) base.insert(0, 1, '.');
     if (!tagged) {
-        namedType = prodosTypeFromExtension(host.extension().string());
+        namedType = prodosTypeFromExtension(pom2::utf8(host.extension()));
         base.resize(base.size() - strippedExtensionLength(base));
     }
     file.name      = base;
@@ -101,7 +102,7 @@ bool importHostFile(const std::string& hostPath, const std::vector<std::uint8_t>
         }
         // `prog.as` / `PROG.AS` is the wrapper's own extension, not part of
         // the Apple name.
-        const std::string ext = host.extension().string();
+        const std::string ext = pom2::utf8(host.extension());
         if (!tagged && (ext == ".as" || ext == ".AS") && file.name.size() > 3)
             file.name.resize(file.name.size() - 3);
     }

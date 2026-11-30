@@ -54,6 +54,9 @@ void UthernetIICard::setBackend(std::unique_ptr<NetworkBackend> backend)
 // `Uthernet2.cpp:1439-1456` — read path.
 uint8_t UthernetIICard::deviceSelectRead(uint8_t low4)
 {
+    // A session just loaded: its UDP / INIT / LISTEN sockets get their host
+    // side now, on the CPU thread, as a guest OPEN would (W5100Device.h).
+    if (chip_.sessionReattachPending()) chip_.reattachSessionSockets();
     switch (low4 & kRegisterMask) {
     case kRegMode:   return chip_.modeRegister();
     case kRegAddrHi: return static_cast<uint8_t>((chip_.dataAddress() >> 8) & 0xFF);
@@ -66,6 +69,7 @@ uint8_t UthernetIICard::deviceSelectRead(uint8_t low4)
 // `Uthernet2.cpp:1421-1437` — write path.
 void UthernetIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
+    if (chip_.sessionReattachPending()) chip_.reattachSessionSockets();
     switch (low4 & kRegisterMask) {
     case kRegMode:   chip_.setModeRegister(v);      break;
     case kRegAddrHi: chip_.setDataAddressHigh(v);   break;
@@ -113,6 +117,7 @@ void UthernetIICard::resetChip(bool powerCycle)
 
 void UthernetIICard::advanceCycles(int cycles)
 {
+    if (chip_.sessionReattachPending()) chip_.reattachSessionSockets();
     cyclesSincePoll_ += cycles;
     if (cyclesSincePoll_ < kPollIntervalCycles) return;
     cyclesSincePoll_ = 0;

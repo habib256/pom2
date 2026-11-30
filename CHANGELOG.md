@@ -10,6 +10,770 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-11-30 — The ThunderClock+ saves under an accelerator; a MIDI byte restores to the cycle
+
+Two defects found by reading during the session ratchet work, then a pass of
+the ratchet with an accelerator engaged, which found more.
+
+- **A ThunderClock+ session saved with an accelerator running was refused
+  by its own loader.** The card counted TP in the machine's (accelerated)
+  CPU cycles: the right rate in real time, but a record holding a
+  half-period no validator — a detached card at the standard clock — could
+  reproduce ("invalid session card state"). The uPD1990AC runs off its own
+  32.768 kHz crystal ([B] NEC 1983 p. 792), so TP and DATA_OUT are now
+  counted in cycles of the video standard's clock, converted from CPU
+  cycles at the machine's rate with the fraction carried: the same record
+  under any accelerator, the carry its third optional tail (62 bytes).
+  Stock machines convert nothing and write the same 54 bytes as before.
+- **A Passport MIDI character could end one tick early after a load.** The
+  MC6850's record held the time left on the character in 1/16 bus tick,
+  truncated, and its clock restarted at 0: a character ending less than
+  1/16 tick past a whole tick (NTSC, from the 334th back-to-back MIDI byte;
+  PAL ÷1 8N2 from the third) lost a tick. The chip's bus time and the
+  character's end now follow as IEEE doubles, restored bit for bit; a record
+  without them loads as before and stays canonical. The CCS 7710 does not
+  share the chip: its 6850 is untimed (`Ccs7710Card`), with nothing to lose.
+  The 6840 counts whole clocks. A session load's MIDI silence now empties
+  the sender's queue at once instead of when the sender wakes, which could
+  have dropped the restored character with the old ones.
+- **The Passport followed the speed menu's pacing.** It had no
+  `setMachineCpuClock`: at x2 its 6840 and its line ran at half the
+  machine's rate.
+- **A loaded machine started on the wrong clock.** Every card record is
+  counted in the clock its card ran at, but a rebuilt machine took them on
+  the stock clock until its first chunk, and a machine loaded in place on
+  whatever its own accelerator was doing (a Zip Chip, FASTChip or TransWarp
+  slowed or sped up since the save, the //c Plus's 4x in a slot slow-down):
+  the Porte Parole recaptured differently, the Workstation Card refused its
+  own pacing (an in-place load then fell back to a rebuild, dropping the
+  host links of every other card), and the ALS CP/M Card, the AppleWin mouse
+  and the SSI263s (Sound II, Echo) ran off the saved timeline. A session now
+  records the accelerator multiplier the cards last ran at, and
+  `restoreSession` puts it back once the core is restored and before the
+  first card record (`SessionClock`) — one order for both paths; the
+  Workstation's remainders are checked against that clock, not the live
+  card's. Only the accelerator is the session's: the speed menu, slow motion
+  and MAX are the host's pacing and stay as they are. A refused load never
+  reaches that step, so the running machine keeps its clock.
+- **The slot-bus dividers' carries were not saved.** Under an accelerator a
+  CPU cycle is a fraction of a bus tick; the Mockingboards, the Passport,
+  the 68705 mouse, the E-Z Color and the Disk II's motor clock carry the
+  remainder (`SlotBusClock`). A new optional core section, `BUSCLOCK` (the
+  multiplier, then the eight carries), written only when they are not the
+  stock values, puts them back; an older POM2 skips it.
+- **The speech chips count the machine's time, not the speed menu's.** The
+  Porte Parole's MEA8000 (its own 4 MHz quartz), the SSI263s of the Sound
+  II, the Echo and the Phasor (XCK = phase 0) and the Echo+'s TSP5220C
+  (640 kHz) counted the paced clock: under x2 or slow motion their phonemes
+  and frames ran off the guest's time, and a session saved at one pacing
+  was another timeline at the next. They now count the machine clock (an
+  accelerator's, never the pacing); at x1 nothing moves. At x2 the SSI263s
+  and the Porte Parole keep their pitch at the machine's pace, the TMS5220
+  speeds up like the speaker. `CLAUDE.md`'s line on SSI263 phoneme lengths
+  says which clock.
+- **A load keeps the host's pacing.** A rebuild reset the speed menu, slow
+  motion and MAX to the profile's 1x; it now keeps them as the factor of a
+  frame they are (x2 stays x2 from NTSC to PAL).
+- **A load during a recording or a playback of host input** ends it first
+  ("the machine jumped in time"), as it always did after the load: a
+  playback pinned the clock to its recording's and left the load inexact,
+  and a recording would have logged the load's clock change before its last
+  entry.
+- **Both refusals.** When the running machine could not take a session in
+  place and the rebuild refused too, only the rebuild's reason showed; both
+  are now named, the in-place one first. A guest that touches $C020 starts a
+  cassette recording, which a load still refuses to discard: the SoftCard's
+  Z80, running whatever the RAM holds once it has the bus, reached $C02x
+  through its window on the Apple's I/O page in one of the in-place walks,
+  which now clears the recording as the user is told to.
+- **Pinned.** `session_catalog` walks the ThunderClock+ (TP armed) under each
+  accelerator on an NTSC //e, a PAL //e and a ][+, and every media-less card
+  on an accelerated //e and ][+, each capture asserted fast; the Passport's
+  stimulus keeps a character in the shifter at the capture. `clock_card_smoke`
+  checks 2048 pulses a second from 0.4x to 3.9x and the stock card's record;
+  `passport_midi` captures at every cycle of the target characters and
+  restores to the cycle on NTSC, PAL and under an accelerator, the old form
+  still loading. In place: every media-less card on the Zip Chip //e and the
+  TransWarp ][+ is saved fast and loaded into the same machine running slow,
+  and the other way round — the load in place, the recapture the saved bytes,
+  in step with a rebuilt machine; the speed menu x2, slow motion 50 % and
+  0.1 % and MAX survive such a load byte for byte on a machine with every
+  speech chip, and a rebuild from NTSC to PAL; a recording and a playback
+  end at the load; a malformed `BUSCLOCK` is refused with the machine's bytes
+  and clock unchanged. `porte_parole_card`, `echoplus_card_smoke` and
+  `echoplus_tms5220` pin the speech chips' clock.
+
+## 2026-11-30 — Every card saves, and a session takes a ninth of the room
+
+The owner's ruling: a session can be saved with ANY card in the slots of a
+][, a ][+ or a //e, rebuilds the right machine, and keeps only what the
+cards need, without wasting memory.
+
+- **A ratchet, not a list.** `session_catalog` walks every key of the slot
+  catalog (`kCardTypes`) on every profile, built the way the application
+  builds it — `SlotConfigurationCoordinator::resolve` and `buildResolvedPlan`,
+  `SlotCardFactory::create`, `restoreMediaFromSettings` — runs a few frames,
+  saves, loads into a fresh machine of another profile, recaptures
+  byte-for-byte and runs both side by side. Plus every Chat Mauve model,
+  configured cards, write-back opt-ins flipped away from the default, the
+  No-Slot Clock, Zip Chip, FASTChip, RamWorks to 8 MB, the Premium SoftCard
+  and the fresh-install maps; the media cards under both write policies in
+  one process (a test seam, `ScopedMediaWriteDefault`).
+  A refusal fails with the card's name. A card added to the catalog is walked
+  with no edit to the test, and one no profile can round-trip fails it.
+- **Why the factory builds every card now.** Slot Config constructed twenty
+  cards by hand inside `MainWindow_SlotConfig.cpp`, where no test could reach
+  them — a test building "the same" card would have been a copy free to
+  drift. `SlotCardFactory::create` takes the settings (`Request::settings`)
+  and does the construction and configuration for every key; Slot Config
+  keeps only the wiring. The Liron and TransWarp dumps now come through the
+  factory's resource locator, like every other card's.
+- **Found by the walk's design: the Video-7's switches.** Its text colour is
+  DIP switches on the board, like the Grappler+'s and the SSC's, but it was a
+  setting the session did not carry — a Video-7 set to green came back white
+  on another computer. Chat Mauve identity byte 2 since (written only off
+  white, so older sessions read the same; an older build refuses it), and the
+  desktop's session publish no longer overwrites it from the settings.
+- **Compressed, file version 8.** A session was stored whole: 684 KB for the
+  fresh-install //e with a DOS 3.3 disk, 11 MB with RamWorks 8 MB — mostly
+  zeros and the power-on `00 FF` fill. The version-7 records now travel as one
+  zlib stream: 110 KB and 125 KB. POM2's own DEFLATE (`ZlibStream.h`): the
+  core library — SDK, libretro core, browser — had no inflater, and a file
+  format should not hang on stb's image code. Deterministic (the round-trip
+  tests compare bytes), bounded before it allocates (the 32 MiB content
+  budget, the stated length, Adler-32 and the file CRC), outside
+  `stateMutex` like the encoding always was; the rewind ring never uses it.
+  Version-7 files still load; a POM2 older than this refuses a version-8 file
+  as "unsupported session version" instead of misreading it.
+- **A floppy stored once.** A writable nibble disk was in a Disk II record
+  twice — the runtime blob's capture (the rewind's copy) and the media
+  record — 32 KB each compressed, too far apart for DEFLATE to notice. The
+  session now writes a flag and the identity in place of the first copy and
+  rebuilds it from the second at load, before any check: the restore reads
+  what it read before. The rewind and the SDK state are unchanged; files
+  saved before load as they did. Fresh install 110 KB → 78 KB, both drives
+  full 175 KB → 110 KB.
+- **Found by the ratchet on its first run: the Porte Parole on PAL.** Its
+  record states the CPU frequency its quartz remainder counts in; the
+  loader's detached validator ran at the NTSC nominal, rescaled the record
+  and rewrote it at another clock, and refused every Porte Parole session
+  saved on a PAL //e as "invalid session expansion card state". It is now
+  checked at the clock it states. The walk now starts every sound engine
+  before saving — an idle chip could hide the same kind of bug.
+
+## 2026-11-29 — Paths are UTF-8 in every binary: the libretro core, the host tools, the tests
+
+A path such as `C:\Users\Jérôme\demo\part5.bin` opened in POM2.exe only
+because its manifest makes the process code page UTF-8 (Windows 10 1903+).
+Everywhere else on Windows — the libretro core inside RetroArch's process,
+`pom2_headless`, `pom2_corpus`, `pom2_disk` / `pom2_prodos` / `pom2_dos33` /
+`pom2_cpm`, the test programs, and POM2.exe itself on an older Windows — a
+narrow `std::filesystem::path(std::string)`, `path::string()`, `fopen`,
+`std::ifstream(std::string)` or `getenv` read the ANSI code page: a name
+outside it opened `?`, and MSVC's `path::string()` threw.
+
+- **One rule, one helper** (`src/Utf8Path.h`, DEV.md § Paths are UTF-8): a
+  path held as text is UTF-8 everywhere; `pom2::fsPath` turns it into an OS
+  path, `pom2::utf8` turns one back, `pom2::fopenUtf8` opens a `FILE*`,
+  `pom2::envPath` reads a path from the WIDE environment. Identity on POSIX.
+- **The sweep was found by the compiler, not by grep**: a syntax-only pass
+  over every translation unit with a patched `<filesystem>` and `<fstream>`
+  that refuse a narrow path (and mark `path::string()`), iterated to zero —
+  about 950 sites in 118 files, implicit conversions included
+  (`fs::exists(str)`, `dir / str`, `const fs::path p = str`), then the
+  Windows-only and browser-only branches by hand. Third-party openers:
+  stb_image / stb_image_write built with `STBI_WINDOWS_UTF8` /
+  `STBIW_WINDOWS_UTF8`, miniaudio through `ma_decoder_init_file_w`.
+- **Every `main` reads its arguments as UTF-8** (`src/Utf8Args.h`:
+  `GetCommandLineW` + `CommandLineToArgvW`), rather than giving every
+  executable a manifest: it works with MSVC and MinGW, on every Windows, with
+  or without a manifest, and needs no resource step per target.
+- **The libretro core** needed no 8.3 short-name fallback any more:
+  `sdkPath` is `pom2::utf8` (libretro hands cores UTF-8, `libretro.h`
+  `retro_game_info::path`).
+- **The AI-control path fence** reads `USERPROFILE` from the wide
+  environment and compares canonical OS paths, never ANSI text.
+- **Proven where Windows runs**: new `utf8_paths` (portable, so in the
+  Windows CI job, under the runner's own legacy ANSI code page — a test
+  binary has no manifest) works in a folder named `é ü ø Ж 日本`: atomic
+  write, read back, list, rename, remove, `fopenUtf8`, the environment, a
+  disk image mounted, a session saved and loaded, a PNG written, the fence.
+  `pom2_libretro_utf8` drives the real core through ctypes with its system,
+  save and content folders so named. `key_chord_policy` and `cli_kiosk` joined
+  the Windows job too (16 portable tests).
+- **It cannot rot quietly**: `tools/check_utf8_paths.sh` (Linux CI job, with
+  a `--self-test`) refuses a new `.string()`, `fopen(`, `fs::path(text)`,
+  stream on `.c_str()` or `getenv` of a path outside the helper.
+- Not covered: paths longer than 260 characters on Windows (they need the
+  longPathAware manifest AND the system switch; POM2.exe has the first only).
+
+## 2026-11-29 — The rest of the MEGA Audio: the A.L.F. Apple Music II and a four-DAC S.A.M.
+
+**What a MEGA Audio owner has is now all in POM2.** a2heaven's card emulates
+two Mockingboards (`megaaudio`, earlier today), an A.L.F. and four S.A.M.
+DACs; the last two are now catalog cards, `alf` and `megaaudio_sam`. The
+guide's own example is `--slot 1=megaaudio_sam --slot 2=alf --slot 4=megaaudio
+--slot 5=megaaudio` (DEV § MEGA Audio). The board's control panel, its
+speaker pass-through and its LEDs stay unmodelled.
+
+**The A.L.F. Apple Music II / Music Card MC1** (`AlfMusicCard`, the chip split
+like the AY's: `Sn76489.h` registers on the CPU thread, `Sn76489Synth.h`
+generators on the audio thread, the AY's DC blocker, the S.A.M.'s stamping).
+Three SN76489N, nine voices. Built from ALF's 1983 manual and the card's
+schematic (Apple II Documentation Project), which **overrule MAME's
+a2alfam2.cpp @ mame0289 three times**: the chips are clocked by Q3, twice
+phase 0 — MAME's 1 020 484 Hz plays the card an octave low and reaches a C1
+the manual says it has not (ALF's own formula: 63920/D Hz, lowest note C2);
+`$C0n1` is the RIGHT chip and `$C0n2` the MIDDLE one — MAME swaps them; and a
+read is the floating bus — the card has no driver, MAME returns the last
+byte. A3 is not decoded (`$C0n8-$C0nF` mirror), no ROM, Apple RESET does not
+reach the chips, and power-on is the drone ALF's manual warns about (full
+volume until a program silences it). The chips' READY never stalls the 6502
+(it is not on RDY): ALF's software spaces its writes by 18 cycles, and a
+write inside a chip's 16-cycle load is counted, not modelled ([F]: what the
+shared 74LS75 latch then delivers is unknown) — which also shows that ALF's
+spacing is too short under a TransWarp. Session kind 45. Pinned by
+`alf_music_card`: the noise register bit for bit against the SN76489's
+measured taps, pitch on NTSC, PAL and under an accelerator, the attenuator,
+stereo, the protocol's edge cases, snapshot and session.
+
+**The MEGA Audio's S.A.M. has four DACs** (`SamCard::Variant::MegaAudio`):
+`$C0n0-$C0n3`, as the guide says. Where it is silent, Drum8 — the drum machine
+the guide names — decided: its author describes the card's DACs as "mixed in
+hardware to left/right/left/right", and the AppleWin fork he wrote Drum8 on
+mirrors `$C0n4-$C0nF` by `addr & 3` ([D] @ d69d7832), so a program written
+for the original S.A.M. still sounds (on DAC 0, the left). The guide's "S.A.M.
+outputs only in right channel" is left as an open [F] for a MEGA Audio owner
+to settle. Its four latches are saved (session kind 17, identity `01`) and
+restored HELD (`Dac8Audio::resetHolding`, the DC blocker settled on the level)
+rather than dropped to `$00`; the original S.A.M. keeps its documented
+audio-only contract. The stock-timeline stamping both cards share moved out of
+`SamCard` into `StockTimeline.h`. Pinned by `sam_megaaudio`.
+
+Not exposed in the SDK or the libretro core, like the original S.A.M.: the SDK
+snapshot format names each card it carries, and these two would need a section
+of their own.
+
+## 2026-11-29 — The fresh-install machine saves as a session
+
+**The default //e could not be saved.** Its slot 1 (Grappler+) and slot 4
+(Mouse Card) had no session record, and slot 5 joined them as soon as the
+ROM download fetched `roms/liron.rom`, because a SmartPort card on Apple's
+Liron dump was refused. A demo writer's first `--session-save` failed.
+
+Five kinds join v7, appended after Passport MIDI: 22 the AppleWin-model
+Mouse Card, 23 the 68705 Mouse Card, 24 the Grappler+, 25 the Grappler of
+1981, 26 the Apple Parallel Interface. A build older than this refuses them
+with "invalid session card record" (its kind bound), so the version stays 7,
+as for Porte Parole and Passport MIDI. Each identity embeds the card's
+firmware, so a restore needs none of `roms/`. The SmartPort card's identity
+gains a first-byte 2 carrying the 4 KB Liron dump: the dump was never more
+than the slot page's identity bytes and the `$C800` bank under POM2's HLE
+overlays, so the runtime record is the same and nothing else had kept it out.
+
+Two things the rewind blobs did not settle. The AppleWin mouse's own 60 Hz
+timer (the default, and not on the PAL beam) restarted its period on a
+restore, moving the VBL interrupt: its session form appends the next edge as
+a CPU-cycle stamp, which the restored cycle counter keeps valid; the rewind
+blob is unchanged, because the SDK state embeds it. And the host pointer is
+not machine state, but a mouse the load BUILT started its host counters at 0
+while the GUI's ran on: the next motion jumped the cursor by up to 128 units.
+`reconstructSession` now seeds every mouse with the counters the host last
+routed, no motion, and the button the host holds (the //c IOU mouse had the
+same jump and is seeded too). The parallel cards refuse a capture while a byte
+waits for an offline or busy printer — printing it on load would be host
+output from a session, dropping it would hang the guest on its /ACK — and
+the printer side of the cable (paper, buffer, escape parser, line levels)
+stays the host's. Pinned by `session_cards` (no ROM needed; real dumps used
+when present). Its first run found a Grappler+ bug: the card derived its IRQ
+line against a private copy of the level, and unplugging releases the bus
+line without touching that copy — so a card moved between machines (a
+session reconstruct restores it on a candidate machine first) came back with
+its status byte saying IRQ and the line down. `updateIrq` now compares
+against the line the bus holds.
+
+**Six more cards, and two rebuilt as themselves.** POM2's synthetic printer
+card, VidHD, Saturn 128K, the Videx Videoterm and UltraTerm and the E-Z Color
+(kinds 27-32) save too: their rewind blobs were already the whole bus state,
+and the identity now carries what rebuilds them (the Videx firmware and
+character sets, the E-Z Color's interrupt jumper). The expansion Super Serial
+Card saves with Apple's EPROM when it runs it (serial identity 2). The
+CFFA3000 used to come back as a plain SmartPort card, which numbers its
+devices as a cable chain: it is rebuilt as a CFFA3000 now (SmartPort identity
+3). The desktop puts a restored card with its own picture back on the
+display, as Slot Config does.
+
+**The cards wired to the outside world, and the cable unplugged.** The
+Uthernet I (kind 42), the Uthernet II (43) and the FujiNet relay (44) save,
+and a Super Serial Card no longer refuses a save while a listener, a telnet
+peer or a VSDrive host is live (owner's ruling). The card's bus-visible state
+round-trips; the host side of its cable — connections, listening sockets, the
+NAT's flows, the relay — is never put back as though nothing had happened: a
+loaded card is what the guest would find had the cable been pulled at the
+save and plugged back in at the load, and "pulled" is what each device
+already shows when its link goes. A W5100 connection comes back SOCK_CLOSED
++ Sn_IR TIMEOUT (the datasheet's lost-peer answer) with the bytes already in
+its RX ring still readable; its UDP, INIT and LISTEN sockets get a host
+socket back through the guest's own OPEN / LISTEN path on the card's first
+access, so the LOADING host's loopback fence decides — no record can carry a
+connection, and none can be "already connected" to 127.0.0.1. The CS8900A
+keeps the frames in its 4 KB buffer, the SSC its RDR byte and the DCD/DSR
+edge a hang-up raises, the FujiNet answers "no device" until a transport
+reconnects. The transform is applied at capture, so a recapture is
+byte-identical. Why at capture and not at load: the file is then exactly the
+machine a load gives, and the decoder can refuse any state no unplugged card
+can be in rather than trust a loader to demote it.
+
+Two bugs went with it. A restored Super Serial Card (the //c ports included)
+came back with no keyboard bridge and no transport, so its "Start listener"
+could never work; network cards had no backend, socket factory or settings at
+all. The runtime now gives every rebuilt card what any plug site does, and
+the desktop applies its settings on top through `NetworkCardSettings.h` —
+moved out of Slot Config unchanged, so the two cannot drift — then starts
+links and listeners with the lock released. And a load that replaced a
+machine with a live SSC listener or FujiNet link was refused ("stop the
+outgoing serial transport first"): it now joins those workers first, with no
+lock held, once every other check has passed; the Uthernet cards, which have
+no worker to join, no longer block a replacement either. Pinned by
+`session_cards_net` (no real network: a fake W5100 socket factory, loopback
+backends, a fake SSC transport).
+
+**The cards with their own processor.** The Microsoft SoftCard (kind 33),
+SoftCard II (34), ALS CP/M Card (35), PCPI Applicard (36), the Premium
+SoftCard //e in the //e auxiliary slot (37), the Workstation Card (38), the
+`liron` card at silicon level (39), the DAN ][ (40) and the CCS 7710 (41)
+save. The second processor resumes on the instruction and the cycle it was at:
+the record is each card's rewind blob — the full Z80 or 65C02 register file,
+the card's own RAM (64 KB per Z80 card, stored once; the Premium SoftCard's
+is the //e's aux RAM, already in the core) — plus what a rewind could afford
+to restart and a session cannot: the Z80's T-state debt to the CPU clock, the
+SoftCard's and ALS's fraction of an accelerated cycle and the ALS's place in
+the Apple bus cycle, the Workstation 65C02's debt to its next slice and its
+clock remainder. Firmware rides in the record (the Workstation's 64 KiB dump
+in its state, over the identity's 16 KiB bound). A Liron bus transaction in
+flight resumes: its pending WRITE names its disk as a bay rather than a mount
+id, so the data packet that arrives after the load lands on the session's
+copy of that disk; an empty bay's write-back opt-in travels too, because the
+empty 3.5" image behind a Sony mechanism sets its write-protect sense — left
+to the process default, a bay set otherwise (found running under ctest's
+`POM2_MEDIA_WRITE_DEFAULT=protected`) produced a session its own loader
+refused. The CCS 7710 keeps its 6850 and loses the bytes still on
+the line (the cable is unplugged at a load, as for the network cards); POM2
+attaches no LocalTalk network to the Workstation Card, so it has no link to
+drop. Three fixes went with it. The ALS card's 60 Hz deadline was dropped on
+every time jump, so a session load — and a rewind — moved its next tick by up
+to a period; it is now dropped only when it lies more than a period ahead of
+the counter. A disk swapped under a DAN ][ WRITE after a load (`--mount`,
+reopened source disks) let the rest of the block land on the new disk; it
+now goes nowhere, as the interrupted-transfer rule says. And the Workstation
+Card blocked a machine replacement for a host worker it never had. Pinned by
+`session_cards_cpu` (synthetic ROMs, each card's processor running a loop the
+6502 reads, the restored machine side by side with the original).
+
+**A recording made with a mouse now plays back the mouse it recorded.** A
+`.pom2rec` Mouse entry is the host's running counters, which a mouse turns
+into motion as a difference from the last ones — and at playback the first
+entry was measured from the PLAYING host's pointer, so the guest's cursor
+jumped and the recording failed its next fingerprint. The Start entry now
+keeps the baseline the mice were seeded with when recording began (counters
+and button: a recording started mid-drag replays the drag), and the playback
+seeds the same one; the live pointer, dropped while it plays, is handed back
+to the mice at the end without a jump. Delta entries were the other option;
+absolute counters plus one baseline are exact and keep the entries what every
+feeder sends. `.pom2rec` has one format, version 2, with no older reading
+path (nobody had used the feature yet): the Start entry always carries its
+levels and the baseline, and a file of another version is refused with a
+message asking for a new recording. The AppleWin card's priming poll also
+stopped discarding motion banked after a seed. Pinned by `input_recording` (a
+guest polling the card through its PIA, played under a different, moving
+pointer on every fingerprint, and off the recording once its baseline is the
+playing host's; the 68705 and //c IOU mice seeded at both ends).
+
+## 2026-11-29 — The Mockingboard 4c has one 6522; the MEGA Audio as a card; which card French Touch timed on
+
+**The //c's Mockingboard 4c was a two-VIA Mockingboard A/C on another
+connector. The real board has ONE 6522.** mb-audit's single-6522 test
+(DDRB/DDRA written through `$C48x`, read back through `$C40x`) takes that
+branch on a real MB4c+ (issue #39, 2025-08-10), and Tom Charlesworth notes
+there that MAME's two-VIA 4c identifies as a "C". French Touch say what it
+costs: DIGIDREAM's //c player (03/2020) programs the two AYs "sequentially
+because there's only one 6522"; DIX's `MENU/player_fym.a` comments that both
+AYs opened at once give "a mono sound" on a 4c; and Grouik (French Touch),
+e-mail of 2026-11-29: players that open both AYs' ports, send to both, then
+close both do not work on an MB4c.
+
+`MockingboardCard::setMockingboard4c(true)` now seats the 4c / 4c+: one 6522
+behind both halves (one T1, one T2, one IRQ), the two AYs on its port A,
+A7 of the ORB/DDRB store naming the AY (the other held inactive), AY-3-8912s.
+Slot Config, `Pom2Core::attachMockingboard` on a //c and a session restore
+onto the //c's connector apply it; nothing is added to the snapshot (the
+steering is each AY's `prevCommand`). How the CPLD steers the AYs is not
+documented — the model is graded F, chosen as the smallest one that
+reproduces every French Touch observation; DEV.md § Mockingboard 4c has the
+two read-back sequences a real card would settle it with. **What changes for
+users of the browser's //c**: nothing for DIX (its menu player writes the
+same byte to both AYs, and only DIGIDREAM's //e branch uses the second
+6522's timers); a player that sends two different bytes with both AYs open
+now plays mono, as on the card. Session restores onto the //c's connector
+also get the 8912 read-back, which they had been missing. Pinned by
+`mockingboard_4c_bus` (new); `iic_mockingboard_4c` boots DIGIDREAM on it.
+
+**Which card French Touch timed on: a real Mockingboard.** Grouik's own
+statement (e-mail of 2026-11-29): their code is timed on real Mockingboards
+(8910 or 8913). His first card was a MegaAudio, whose 6522 interrupts one
+cycle late; that was found and fixed in June 2020 (AppleWin #796). So
+nothing moves in POM2's 6522 — it stands on the WDC data sheet, mb-audit on
+real 6522s and French Touch's code — and the rule is practical: calibrate on
+the current build of a title, not on a disk image dated before that fix.
+The comments say so (`Via6522.h`, DEV.md § Mockingboard, § beam history),
+and that the DIX repository's TRIBU no longer reads the counter. The DIX
+loader's "IRL" ranges were read on a real 6522: a MEGA Audio's T2 always
+reads `$00FF`.
+
+**The MEGA Audio, with its one-cycle bug** (owner's decision). Catalog key
+`megaaudio` (`--slot N=megaaudio`, `MockingboardModel::MegaAudio` in the
+SDK, `megaaudio` in a corpus manifest and the libretro sound-card option):
+one of the two Mockingboards a2heaven's MEGA Audio emulates, each in a slot
+of its own as the card's control panel places them ([B] *MEGA Audio User's
+Guide* v0.01, 2017-11-26) — plug it in two slots for both. Its FPGA 6522,
+as measured on one card (mb-audit #9, Andrew Roughan's, April 2023; firmware
+revision not recorded): the T1 interrupt and reload one cycle late (`$FE`
+where a 6522 reads `$04`; AppleWin #796's A = 2), a `$0000` latch counted as
+`$FFFF`, IER bit 7 reading 0, T2 reading `$00FF`, IRA (and, per AppleWin
+@ d3c98bae, IRB) reading `$00`, so an AY register read gives `$00`. The
+continuous period and T2's interrupt timing were never measured and follow
+AppleWin, graded F. The differences are DATA of each 6522
+(`Via6522::Quirks`, neutral defaults), not a branch in the timer code: every
+other card runs the same arithmetic with the same results. A session saves
+it as Mockingboard kind 2 with identity `02`; an older build refuses it.
+Pinned by `mockingboard_megaaudio`: mb-audit's `DetectMegaAudioCard` and
+its `T6522_A`/`T6522_B` MEGA Audio values against the 6522's on the A/C, the
+read-backs, and a T1-interrupt handler that de-jitters from the counter (as
+DIX's loader does) throwing PAGE2 exactly one beam column later — what
+French Touch saw on a real Mockingboard.
+
+**The //c Plus** seats the 4c+ the same way as the //c: Slot Config, a
+session restore (`pom2::isIicExpansionConnector`, one rule now) and the SDK
+(`Machine::AppleIIcPlus`) agree, and the SDK ignores the model there as it
+ignores the slot — a //c's connector takes that board only, so asking for a
+Sound II or a MEGA Audio on a //c no longer builds a two-VIA speech card in
+it. Pinned by `mockingboard_4c_bus` (profiles) and `pom2_core_api` (//c and
+//c Plus, one 6522 behind `$C400` and `$C480`).
+
+## 2026-11-29 — The Page Monitor: a window of its own, apart from the Paint Editor
+
+The Paint Editor's **Monitor** and **Split** boxes (1.2.7) made one window two
+tools: an editor that writes video RAM and drives the soft switches so the
+screen follows the canvas, and a monitor that must write neither, or it breaks
+the double buffering it is there to watch. The owner split them.
+
+- **Tools ▸ Page Monitor** (Debugging, under the Beam Inspector; palette
+  `panel.pagemonitor`): the video pages live and read-only. It opens **split**
+  — the page on screen beside the page not displayed (the same mode on the
+  other page), the pair French Touch Dev showed — and each pane picks either
+  of those or any HGR / GR / DHGR / DLGR / TEXT page, page 1 or 2. New since
+  it was the editor's: it **keeps its settings** (`page_monitor_split`,
+  `page_monitor_a` / `_b`, `page_monitor_zoom`, `page_monitor_colour`; a user
+  who unticks Split keeps it unticked), a **zoom** (Fit, 1x-4x), and the
+  **byte under the mouse in either pane** (address, main or aux, value, x / y
+  in that mode's grid) — the editor's single view had it, its split had lost
+  it. Nothing is drawn on the pictures. Each frame it is visible it copies
+  main RAM (+ aux) under one `lockState()` and renders from the copy.
+- **The Paint Editor edits, nothing else**: the Monitor and Split boxes are
+  gone (`HgrPaintEditor_Monitor.cpp` deleted, the page row moved to
+  `HgrPaintEditor_Layout.cpp`), and so is `setMonitorSplit` / `monitorOn` /
+  `monitorSplitOn`. There is no bridge either way — no "open in the editor",
+  no menu row or call passing a page from one window to the other. The two
+  share only what is underneath: the page list (`hgrpaint::kVideoPages`, so
+  a label or a tooltip cannot drift) and the host's render pipelines. The
+  Monitor and Split boxes were never saved, so nothing is migrated.
+- **French Touch Dev** docks the Page Monitor, split, where the Paint Editor
+  sat as a monitor; the Paint Editor gets a side-group home in every layout.
+- **The name is one string**: the `PanelCatalog.h` row's title. The window is
+  `<title>###PageMonitor` and the layouts dock it as `PageMonitor`, so a
+  rename keeps the docked place.
+- Rules in `hgrpaint/PageMonitor.h` (portable, header-only): the page list,
+  `PaneChoice` / `followPane`, the defaults, the settings form with its
+  fallbacks. Pinned by the new `page_monitor_policy` (defaults, the page not
+  displayed for TEXT and under 80STORE, a picked page that stays put, every
+  pane round-tripping, a page the host cannot draw falling back);
+  `paint_ui_probe` now draws the Page Monitor at every size and scale it
+  walks (`monitor_*`: one pane, split, hovered, 2x).
+
+## 2026-11-29 — Cross-development from the command line: restore, overwrite, jump — held
+
+Asked by Grouik (French Touch), who assembles with ACME from an IDE: on a
+megademo, save a session once the parts before the one being written have
+loaded, then after each assembly restore it, drop the new part over it and
+run it — `POM2 --session-load part4.pom2session --mount s6d1:megademo.dsk --load 6000:part5.bin --run 6000`.
+The flags existed; the gesture was not safe.
+
+- **The machine ran between the three actions.** Each took the state lock
+  on its own and the CPU worker took it in between: the restored code kept
+  running until `--load` landed, and the half-overwritten code at the old PC
+  until `--run`. Measured with `--cpu-max` on a //e: hundreds of iterations
+  of the restored loop, 3 runs out of 3, one capture with the old code still
+  running after the restore (0 out of 5 at normal speed: a narrow window,
+  which disk turbo widens whenever a drive spins). Now `MachineHold` (`ProgramLoad.h`) parks the worker from
+  the first `--session-load` / `--snapshot-load` / `--load` to the `--run`
+  or `--step` after it, and gives a running machine back on any other end,
+  failure included. Pinned in `cli_runner`: a second session saved inside
+  the held sequence equals the first to the instruction.
+- **Startup mounts raced the actions.** With no positional disk the actions
+  were released at 250 ms while `--mount`, `--blank-disk` and
+  `--prodos-folder` ran at frame 30 — after a `--session-load` at 60 Hz,
+  before it at 144 Hz. They now gate the actions like a positional disk.
+- **`--load PATH`** takes the address from the name's `#06AAAA` tag
+  (`HostFileTag.h`, the CiderPress convention `pom2_dos33 get` already
+  writes): ACME's `!to "PART5#066000", plain` loads at `$6000`. `C:\…` is a
+  path, not `$000C`. The store rules moved unchanged to `ProgramLoad.cpp`.
+- **`--run`** clears a WAI/STP halt (it set the PC of a CPU that then stayed
+  halted) and marks the machine changed by hand.
+- **`--symbols FILE`, `--source-map FILE`, `--break ADDR`**: the Debugger's
+  labels and source map (ACME label file and report, cc65 `.dbg`, …) loaded
+  before the first frame, and a breakpoint as an ordered action that also
+  opens the Debugger — `--break 6000 --run 6000` stops on the part's first
+  instruction.
+- **`POST /program/load`** — the same gesture for a POM2 already open with
+  `--ai-control`: `{"session":…,"path":…,"addr":…,"run":…}`, validated and
+  read before the machine is touched, held throughout
+  (`AiControlServer_Program.cpp`). Pinned in `ai_control_server_smoke`.
+- **`--mount` after `--session-load` swaps the disk into the restored
+  drive.** A session embeds its disks and never reopens a file, so a part
+  that read the disk after the restore read it as it was at save time, not
+  the image just rebuilt. Written after the `--session-load`, `--mount
+  sNdM:path` is now an ordered action — restore, swap, load, run, held — and
+  a floppy swap: head, motor, phases and sequencer stay the session's, the
+  medium and its write-protect are the new file's. `SessionLoadQueue` became
+  the UI owner's generic queue (a task posted, run on the owner, the caller
+  blocking) so the swap goes through the drive rack's own mount
+  (`MainWindow::mountIntoDrive`, StorageCoordinator: two-phase read, notch,
+  write policy) for every drive kind it serves; with no UI owner,
+  `mountSessionDrive` swaps a Disk II in two phases. The detached copy it
+  replaces is dropped unwritten — every eject path returns early on a
+  session medium. `POST /program/load` takes the same as `"mount":
+  {"slot","drive","path"}` (the `/disk` shape). Pinned in `cli_runner` by
+  the guest: a program counting `$96` nibbles under the head finds the
+  session disk's zero sectors, and not the rebuilt disk's, once swapped; and
+  in `cli_kiosk`, `session_machine`, `ai_control_server_smoke`. A `--mount`
+  before the `--session-load` keeps its old meaning.
+- **A session records its disks' source paths; `--session-reopen-disks`
+  puts them back.** The shortest loop is now `POM2 --session-load
+  part4.pom2session --session-reopen-disks --load PART5#066000 --run 6000`.
+  The path is the optional `HOSTPATH` section of the session's core
+  (`SessionMedia.h`): an older POM2 skips it and loads the session as
+  before, the disks still embedded; a malformed one refuses the session
+  before any path reaches a file call. Recorded by default by the saves a
+  person makes, with a way out at each — `--session-save-no-paths`, the File
+  menu's *Record disk paths in saved sessions*, `"omit_paths":true` — since
+  an absolute path discloses a user name and a folder tree; never by browser
+  checkpoints, input recordings or tests. Reopening is on request only
+  (`--session-reopen-disks`, `"reopen_disks":true` on `/session/load` and
+  `/program/load`, a File-menu tick): each file swapped back like a
+  `--mount`, held; a missing, foreign or wrong-kind file leaves the
+  embedded copy and is named in the log, the status line and the HTTP reply;
+  an explicit `--mount` wins. A reopened disk is an ordinary mount — writes
+  reach the file under the normal policy — and its external-change baseline
+  is the file as read then, so a rebuilt image is never "diverted" (pinned).
+- **The //c Plus's 3.5" drives**: `--35-disk1/2/3` after a `--session-load`
+  are ordered swaps too (`mount35`, the disk-change line pulsed as by a GUI
+  swap). The //c's built-in Disk II and slot-5 SmartPort swap through the
+  same path (`session_iic`, on all three //c profiles); a plain //c refuses
+  the on-board Sony by name.
+- **A swap during a block transfer fails that transfer.** A session restored
+  mid-READ, then the drive swapped, used to finish the block from the NEW
+  disk on the HDV card (cursor reset to block 0) and would have spliced it on
+  the SmartPort card after a restore (its read cache is not saved). Now the
+  rest of the block reads `$FF`, a streaming write goes nowhere, and the
+  card's error is raised (SmartPort `$C0n4` bit 0, HDV status bit 5, CFFA
+  ERR+ABRT) — `MountableMediaCard::failInterruptedTransfer`, pinned in
+  `session_machine`.
+- **The debugger's working state travels with a session.** Every breakpoint
+  (BP, BPMR, BPMW) with its bank qualifier, condition and gate, the
+  watchpoints, the Watch list, the cycle mark and the symbol / source-map
+  PATHS: the optional `DEBUGGER` core section (`SessionDebugger.h`), skipped
+  by an older POM2, refused whole when malformed, written only when the
+  debugger holds something (an untouched one's session is byte-identical).
+  Why paths and not tables: the assembler rewrites them at every build, so
+  they are re-read at the restore, under the disk-path privacy option; a
+  `--symbols` / `--source-map` file is never replaced. Why the pass counter
+  of a gate restarts at zero: it counted a timeline the session leaves. The
+  rule that never destroys work: the session's state replaces the debugger's
+  only when asked (`--session-replace-debugger`, a tick, `"debugger":
+  "replace"`) or when it holds nothing; otherwise it is kept and the load
+  says so (status line, log, HTTP `"notes"`). `--session-keep-debugger` /
+  `"keep"` never touch it. Browser checkpoints carry it; `.pom2rec`
+  recordings do not (byte-stable). Pinned in `session_machine` (every bank
+  kind, condition, gate; auto / keep / replace; malformed; old reader;
+  byte-identical when empty), `cli_kiosk`, `ai_control_server_smoke`.
+- **Quick save / quick load.** Ctrl+Alt+Shift+1…9 saves slot N, Ctrl+Alt+1…9
+  loads it, Ctrl+Alt+Shift+0 saves to a new file named by the time,
+  Ctrl+Alt+0 undoes the last load (again: redoes). File ▸ Quick save / load,
+  palette `session.quicksave.N` / `session.quickload.N` /
+  `session.quicksave.new` / `session.undoload`, and the Debugger's *Save
+  state here* while stopped. Why this chord family: every F key already has a
+  meaning (and Linux's Ctrl+Alt+F1…F7 switch consoles), laptops reach F keys
+  through Fn, Ctrl+digit is the Apple's own (Ctrl+2 = NUL, Ctrl+6 = RS), and
+  Ctrl+Alt+digit is unbound by default on Windows, macOS and the GNOME / KDE
+  / Xfce desktops. Never Windows AltGr (AltGr+3 is `#` on AZERTY), never
+  while a text field is being typed in (`KeyChord.h` `quickSlotChord`,
+  pinned in `key_chord_policy`). Slots are ordinary sessions beside the one
+  last loaded by name (`part4-slot1.pom2session`), else in
+  `<user data>/quicksaves/`. The undo is a hidden session, because a session
+  load clears the rewind ring. Pinned in `session_machine`.
+- **Windows paths, tested where Windows runs.** `session_machine` (a test the
+  Windows CI job runs) now parses `--load C:\dev\demo\PART5#066000`,
+  `6000:C:\dev\part5.bin`, lower-case drives, UNC, `..\`, `C0\x.bin`,
+  `BEEF:file`, `C:x` (an address: `$000C`), accented names and spaces, the
+  Windows-shaped `--mount`, `--35-diskN`, `--symbols`, `--source-map` and
+  `--session-save-no-paths`; tells a recorded path of the other OS from its
+  text and never opens it; reads a real file named `Jérôme ü #066000`; runs
+  the AI path fence against `..\`, mixed separators, another drive, UNC and
+  `\\?\` spellings (and, on Windows, a different letter case); and checks that
+  an atomic replace of a file another process holds open either lands or
+  leaves the old file whole with no temporary behind. Session saves now name
+  their file through `u8path`.
+
+## 2026-11-29 — View ▸ Layout: Previous layout, and layouts of your own
+
+Asked by Grouik (French Touch), who works on a laptop's small screen and
+docks his panels by hand: trying French Touch Dev threw his arrangement
+away, and nothing brought it back. A preset rebuilds the dock tree and opens
+and closes panels; it was a one-way door.
+
+- **Previous layout.** Every layout chosen from View ▸ Layout or the palette
+  first keeps the arrangement on screen — the dock tree, the open panels,
+  the Monitor II frame and the window size, which presets change — and
+  View ▸ Layout ▸ Previous layout puts it back. It is itself undoable: the
+  replaced arrangement is kept in turn, so the item flips between two. The
+  kept one is a file (`_previous.pom2layout`), so it survives a quit.
+- **Your layouts.** Save current layout as… names the arrangement; it joins
+  the menu under the presets and the command palette (`layout.user.<name>`),
+  and Manage your layouts updates, renames or deletes each. One file per
+  layout in `layouts/` beside state.cfg — not in state.cfg, which is a flat
+  key=value file and an ImGui layout is several KB of text — written
+  atomically; in the browser, the IDBFS folder, so they persist there too. A
+  session launched with `--kiosk` can apply them but not save.
+- **Loaded between two frames.** ImGui's half of a layout is loaded in
+  `MainWindow::beforeNewFrame()`, called by `main.cpp` after a frame is
+  swapped and before `NewFrame` — where ImGui rebuilds its own docks — and
+  never mid-frame.
+- **A stale DockId would have crashed it.** Loading settings over live
+  windows rebinds each to its saved dock node, with an assert that the node
+  exists — compiled out in a release build, which then dereferences null. A
+  kept layout is older than the windows (a panel closed when it was taken
+  keeps the id of a node gone since, and a preset may have opened it), so
+  the text is filtered first: a window whose node is not in the layout
+  floats instead. Pinned by `user_layouts`, with the names, file names (no
+  path separator, accents folded, no Windows device names), the format, the
+  undo swap and the store.
+
+## 2026-11-29 — AY Keyboard: four clocks, the Mockingboard first; every tune rescaled from its own; LHA-packed YM files open
+
+Asked by Grouik (French Touch): a third clock, the Atari ST's 2 MHz, and
+the rescale must go from what the OPENED FILE was written for to the clock
+chosen — a YM is usually 2 MHz, a PT3 a Spectrum's.
+
+- **Four targets: Mockingboard (the default), Atari ST, Spectrum, As
+  written.** The tool's purpose, as the owner put it: load a tune written
+  for a Spectrum or an Atari ST and hear what it gives on an Apple II's
+  Mockingboard, to judge whether it is worth taking — so the Mockingboard
+  comes first and is where a fresh start and a newly opened tune play (the
+  choice is kept for the session, not saved). "As written" runs the chips
+  at the tune's own clock, whatever it is — a 1 MHz Amstrad CPC YM, an
+  unknown header value — byte for byte: the reference to compare the
+  conversion with; greyed out until a tune is loaded (the piano then has
+  the Mockingboard's clock). No Pentagon choice: 23 cents is not worth a
+  control. Before, the first button ran the chips at the tune's own clock
+  (labelled "Spectrum" for a PT3, "As written" for a VGM or YM) and only
+  "Mockingboard" rescaled; a YM could not be heard on a Spectrum's clock,
+  nor a PT3 on an Atari's. Now the chips run at the chosen target and the
+  tune is rescaled from its source to it, in every combination; when the
+  two are equal the registers pass through byte for byte (before, the
+  rescale path rewrote R1/R3/R5/R6 even then, dropping the bits a period
+  does not use).
+- **The source clock is shown, with where it came from.** Under the title:
+  "Written for 2.0000 MHz, Atari ST — stated by the file: YM5 header,
+  offset 22", or "— by convention: no clock in a PT3..." — and "Played at
+  ... : periods × 0.5114, rounded" or "its own clock". Each target's
+  tooltip says what it would do to the tune loaded. The loaders already
+  read the YM5/YM6 header clock (offset 22) and the VGM's (`$74`, halved by
+  the YM2149's pin 26); a YM2/YM3/YM3b is 2 MHz by convention only (an
+  Amstrad CPC rip in YM3 wants 1 MHz, and the file cannot say), a PT3 a
+  Spectrum by convention ([F], Vortex Tracker's own default is a
+  Pentagon's 1.75 MHz).
+- **Rescale rules in one place** (`AyKeysVoice.h` `rescaleRegisters`):
+  tone 12-bit, noise 5-bit, envelope 16-bit, rounded, never below 1, clamped
+  at the top (which a FASTER target now reaches: a Mockingboard tune on
+  2 MHz is × 1.96); 0 stays 0, for the target chip's own rule. Pinned by
+  `ay_keys`: each source clock read from a hand-built YM5, YM3, YM3b, VGM
+  and PT3; A4 on 5 × 5 clocks within one period step; identity bit-exact;
+  the clamps; the piano in tune on every target; the default target; "As
+  written" byte for byte on a 1.234567 MHz tune; the piano with no tune.
+- **LHA-packed YM files open** — nearly all of them are ("for AY Emulator
+  any YM file is LHA archive", Ay_Emul's help). POM2's own decoder
+  (`LhaArchive.h/.cpp`), written from Okumura's ar002 (the -lh5- coder) and
+  Yoshizaki's header table, lhasa read for three details: -lh5- and -lh0-,
+  header levels 0-2, header checksum and CRC-16 verified, anything else
+  refused by name, 8 MiB cap checked before allocating. The origin line
+  says "LHA-packed (lh5)". Checked against lhasa 0.6.0 on 5 126 real YM
+  files: 5 053 byte-identical, 0 different, the 73 others raw YM5 (read
+  directly), damaged headers or truncated; 648 288 truncations and 59 600
+  bit flips under ASan / UBSan, no fault, every truncation refused, 2 flips
+  through a matching CRC-16 (its 1-in-65 536). The test carries its own
+  tiny -lh5- encoder for its fixtures, whose output lhasa also extracts.
+
+## 2026-11-29 — The Uthernet I reports its link; a session load silences MIDI
+
+- **LineST on the CS8900A follows the cable.** The register read its reset
+  value whatever the backend, so LinkOK was 0 for ever — a program that
+  tests the link before sending saw a dead one. It is now derived at each
+  read ([B] DS271PP4 § 4.4.17, re-read from a mirror: Cirrus no longer
+  serves the file): a backend that moves frames gives LinkOK, 10BT and
+  PolarityOK (`$1294`), no backend or "none" gives the reset value
+  (`$0014`), AUIonly reports the AUI. [F] the delays (link pulses, the 50 ms
+  time-out), CRS, and LinkOK on the AUI port. A card restored from a session
+  therefore reads "link failed" until the host attaches a backend: the
+  cable out, then back in. Pinned in `uthernet_cs8900_smoke`.
+- **Loading a session sends all-notes-off** to the host MIDI port and drops
+  what the Passport card had sent and the port had not played: a held note
+  no longer hangs, and a SysEx or a running status cut by the load is not
+  completed with bytes of another moment (`MidiOutputCoordinator::silence`).
+
+## 2026-11-29 — A lighter Debugger: two state rows, one strip under the listing
+
+- **More code on screen** (Grouik: "the more code is visible, the better" —
+  he works on a laptop). The five rows above the listing (CPU, Video,
+  Memory, Beam, Cycles) are TWO by default: PC A X Y SP, the flags, the
+  beam's V and H, the cycles since the mark with its Reset; then the video
+  switches, always in sight. Hovering the first row
+  shows everything the five rows showed; "more" brings them back and "less"
+  folds them (setting `debugger_header_detailed`).
+- **One row under the listing instead of two**: the breakpoint list is the
+  first tab of the tool strip ("Breakpoints (n)") instead of a header of its
+  own, and it takes the height of what it lists, up to its old 200 px —
+  three breakpoints no longer hold eleven lines of listing.
+- **No separator lines**: the listing's frame is the boundary.
+
+## 2026-11-29 — French Touch's original logo in the credits
+
+- **The logo that opens Help ▸ Thank you is now the group's original one** —
+  the one the French Touch adventure started with — sent by Grouik for this
+  use, in place of the 280x64 hi-res logo taken from the DIX repository.
+  `pic/french_touch_logo.png` is his file less a one-pixel black edge at the
+  top and left: 560x150 dots, each stored as 2x4 texels (1120x600, 1-bit).
+- **Drawn 560 points wide**, one point by two a dot, so every dot lands on
+  whole screen pixels at 1x and at 2x. The texture filters NEAREST when
+  enlarged and LINEAR when reduced: at 1x the picture is reduced 2:1, and
+  NEAREST sampled exactly on the seam between two texels; averaging the two
+  texels of one dot is exact. A window narrower than the logo shrinks it.
+- **Layouts remember the Page Monitor's split.** French Touch Dev turns the
+  split on, so Previous layout puts the user's own choice back.
+- **One unit measured, not one model** (`docs/backlog/display.md`): the PAL
+  decoder's constants are fitted to one monitor as it is today; its owner
+  warns that another set of the same model may behave differently, so no
+  preset is named after the model.
+
 **v1.2.7 marker** — 2026-11-29. Release notes: [v1.2.7](docs/releases/v1.2.7.md). No libretro release with it: the core builds from `main`.
 
 ## 2026-11-29 — Layouts as the owner drew them; the monitor frame is Mini-Apple II's; two logos in the credits

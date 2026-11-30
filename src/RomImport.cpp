@@ -19,6 +19,7 @@
 
 #include "Logger.h"
 #include "ResourcePaths.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -55,7 +56,7 @@ bool readBounded(const fs::path& path, std::size_t cap,
 
 bool hasZipExtension(const fs::path& p)
 {
-    std::string ext = p.extension().string();
+    std::string ext = pom2::utf8(p.extension());
     std::transform(ext.begin(), ext.end(), ext.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return ext == ".zip";
@@ -132,7 +133,7 @@ void install(const Found& f, const fs::path& destRoot, RomImportItem& item)
     if (!resolved.empty()) {
         std::vector<std::uint8_t> cur;
         std::string readErr;
-        if (readBounded(resolved, kMaxRomImportFileBytes, cur, readErr) &&
+        if (readBounded(pom2::fsPath(resolved), kMaxRomImportFileBytes, cur, readErr) &&
             cur == f.bytes) {
             item.alreadyPresent = true;
             item.installedAt    = resolved;
@@ -140,7 +141,7 @@ void install(const Found& f, const fs::path& destRoot, RomImportItem& item)
         }
     }
 
-    const fs::path dest = destRoot / fs::path(f.entry->destRel).filename();
+    const fs::path dest = destRoot / pom2::fsPath(f.entry->destRel).filename();
     std::string err;
     if (!installFetchedRom(dest, *f.entry, f.bytes, err, item.backup)) {
         item.error = err;
@@ -150,12 +151,12 @@ void install(const Found& f, const fs::path& destRoot, RomImportItem& item)
     // destination still wins findResource (the same check the fetch makes).
     const std::string now = findResource(f.entry->destRel);
     std::error_code eqEc;
-    if (!now.empty() && !fs::equivalent(now, dest, eqEc)) {
-        item.error = "saved " + dest.string() + ", but " + now +
+    if (!now.empty() && !fs::equivalent(pom2::fsPath(now), dest, eqEc)) {
+        item.error = "saved " + pom2::utf8(dest) + ", but " + now +
                      " is found first — remove or replace it";
         return;
     }
-    item.installedAt = dest.string();
+    item.installedAt = pom2::utf8(dest);
 }
 
 }  // namespace
@@ -190,7 +191,7 @@ RomImportResult importRoms(const std::vector<fs::path>& inputs,
     std::vector<Found> found;
 
     for (const auto& in : inputs) {
-        const std::string name = in.filename().string();
+        const std::string name = pom2::utf8(in.filename());
         const std::size_t before = found.size();
         std::vector<std::uint8_t> bytes;
         std::string err;
@@ -232,7 +233,7 @@ RomImportResult importRoms(const std::vector<fs::path>& inputs,
 
     if (r.items.empty()) {
         r.summary = "No known ROM dump in " +
-                    (inputs.size() == 1 ? inputs.front().filename().string()
+                    (inputs.size() == 1 ? pom2::utf8(inputs.front().filename())
                                         : std::to_string(inputs.size()) + " files") +
                     " — POM2 only installs dumps it can identify.";
     } else {

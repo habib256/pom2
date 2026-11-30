@@ -41,6 +41,8 @@
 // nowhere else. STB_IMAGE_STATIC keeps the unused entry points internal; the
 // resulting -Wunused-function noise is suppressed locally rather than by
 // tagging the third-party header.
+// UTF-8 file names on Windows too (Utf8Path.h): stb converts them to UTF-16.
+#define STBI_WINDOWS_UTF8
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_STATIC
 #if defined(__GNUC__) || defined(__clang__)
@@ -80,6 +82,7 @@
 #include "Settings.h"
 
 #include "imgui.h"
+#include "Utf8Path.h"
 #include <array>
 #include <cstddef>
 #include <fstream>
@@ -360,6 +363,7 @@ void MainWindow::renderAbstractionPanel()
 
     // ── Audio, network, CPU ─────────────────────────────────────────────
     row("mockingboard", (plugged("mockingboard") || plugged("mockingboard_c") ||
+                         plugged("megaaudio") ||
                          plugged("phasor")) ? Live::Active : Live::NotPlugged);
     row("ssi263", (plugged("echoplus") || plugged("mockingboard_c"))
                       ? Live::Active : Live::NotPlugged);
@@ -404,10 +408,11 @@ void MainWindow::renderAbstractionPanel()
     // (slinky, videoterm, grappler1, pic, workstation) refuse the slot when
     // their dump is missing — `plugged` sees the empty slot — so a plugged
     // one is always at its level.
-    for (const char* id : {"slinky", "transwarp", "videoterm", "vidhd", "sam", "porteparole",
+    for (const char* id : {"slinky", "transwarp", "videoterm", "vidhd", "porteparole",
                            "workstation", "grappler1", "pic", "4play", "snesmax",
-                           "passportmidi"})
+                           "passportmidi", "alf"})
         row(id, plugged(id) ? Live::Active : Live::NotPlugged);
+    row("sam", (plugged("sam") || plugged("megaaudio_sam")) ? Live::Active : Live::NotPlugged);
     // The socket accelerators sit under the CPU, not in a slot.
     row("zipchip",  controller->zipChipInstalled()  ? Live::Active : Live::NotPlugged);
     row("fastchip", controller->fastChipInstalled() ? Live::Active : Live::NotPlugged);
@@ -851,8 +856,11 @@ void MainWindow::ensureFrenchTouchLogoLoaded()
     GLuint tex = 0;
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);
-    // NEAREST: hi-res dots, enlarged by a whole factor (the Thanks window).
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    // NEAREST when enlarged: the dots stay square-edged. LINEAR when
+    // reduced: every dot is 2x4 identical texels, so the 2:1 reduction of a
+    // 1x display averages texels of ONE dot and is exact, where NEAREST
+    // would sample on the seam between two texels (the Thanks window).
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
@@ -953,7 +961,7 @@ void MainWindow::renderWelcomePanelWindow()
         ImGui::Spacing();
         ImGui::TextUnformatted("POM2 searches these folders (first hit wins):");
         for (const auto& dir : pom2::resourceSearchDirs())
-            ImGui::BulletText("%s", dir.string().c_str());
+            ImGui::BulletText("%s", pom2::utf8(dir).c_str());
 
         ImGui::Spacing();
 #ifndef __EMSCRIPTEN__

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 VERHILLE Arnaud
 #pragma once
 
+#include "Utf8Path.h"
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -17,8 +18,8 @@ namespace pom2 {
 // truncated AIFF. Validate its declared container before either decoder.
 inline bool virtualIIContainerComplete(const std::string& path)
 {
-    if (std::filesystem::path(path).extension() != ".aiff") return true;
-    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    if (pom2::fsPath(path).extension() != ".aiff") return true;
+    std::ifstream input(pom2::fsPath(path), std::ios::binary | std::ios::ate);
     if (!input) return false;
     const auto bytes = input.tellg();
     if (bytes < 12) return false;
@@ -38,9 +39,9 @@ inline bool decodeVirtualIIOriginal(const std::string& path,
                                     std::vector<float>& data, uint32_t& rate,
                                     uint64_t maxFrames)
 {
-    const auto extension = std::filesystem::path(path).extension();
+    const auto extension = pom2::fsPath(path).extension();
     if (extension == ".raw") {
-        std::ifstream file(path, std::ios::binary | std::ios::ate);
+        std::ifstream file(pom2::fsPath(path), std::ios::binary | std::ios::ate);
         if (!file) return false;
         const auto bytes = file.tellg();
         if (bytes <= 0 || bytes % 2 != 0 ||

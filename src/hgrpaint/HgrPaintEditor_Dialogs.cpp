@@ -32,6 +32,7 @@
 #include "PaintLayout.h"
 
 #include "imgui.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -57,7 +58,7 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
                                ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("The picture is saved under its tagged name, which already exists:");
         ImGui::TextDisabled("%s",
-            fs::path(resolvedSaveTarget(browserOverwritePath)).filename().string().c_str());
+            pom2::utf8(pom2::fsPath(resolvedSaveTarget(browserOverwritePath)).filename()).c_str());
         ImGui::TextUnformatted("Replace its contents?");
         ImGui::Separator();
         if (ImGui::Button("Overwrite")) {
@@ -107,13 +108,13 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
                                  ImGui::GetFontSize() * 4.0f);
     if (ImGui::Selectable("../", false)) {
         std::error_code ec;
-        fs::path up = fs::path(browserDir).parent_path();
-        if (!up.empty()) browserDir = up.string();
+        fs::path up = pom2::fsPath(browserDir).parent_path();
+        if (!up.empty()) browserDir = pom2::utf8(up);
         (void)ec;
     }
     std::vector<fs::directory_entry> dirs, files;
     try {
-        for (const auto& e : fs::directory_iterator(browserDir,
+        for (const auto& e : fs::directory_iterator(pom2::fsPath(browserDir),
                  fs::directory_options::skip_permission_denied)) {
             std::error_code ec;
             if (e.is_directory(ec)) dirs.push_back(e);
@@ -123,25 +124,25 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
         ImGui::TextDisabled("(cannot read this directory)");
     }
     auto byName = [](const fs::directory_entry& a, const fs::directory_entry& b) {
-        return a.path().filename().string() < b.path().filename().string();
+        return pom2::utf8(a.path().filename()) < pom2::utf8(b.path().filename());
     };
     std::sort(dirs.begin(), dirs.end(), byName);
     std::sort(files.begin(), files.end(), byName);
 
     for (const auto& d : dirs) {
-        const std::string name = d.path().filename().string() + "/";
+        const std::string name = pom2::utf8(d.path().filename()) + "/";
         const std::string shown = layout::elideMiddle(name, nameW + sizeColW);
         if (ImGui::Selectable((shown + "##" + name).c_str(), false))
-            browserDir = d.path().string();
+            browserDir = pom2::utf8(d.path());
         if (shown != name && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", name.c_str());
     }
     for (const auto& f : files) {
         std::error_code ec;
         const std::uintmax_t sz = f.file_size(ec);
-        const std::string name = f.path().filename().string();
+        const std::string name = pom2::utf8(f.path().filename());
         // Highlight the files that suit the current mode: 8 KB raw pages for
         // Load/Save, image files for Import.
-        std::string ext = f.path().extension().string();
+        std::string ext = pom2::utf8(f.path().extension());
         for (char& c : ext) c = static_cast<char>(std::tolower(c));
         const bool isImg = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" ||
                             ext == ".bmp" || ext == ".gif" || ext == ".tga");
@@ -162,10 +163,10 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
         ImGui::TextUnformatted(sizeText);
         if (picked) {
             if (browserForSave) {
-                std::snprintf(filePath, sizeof(filePath), "%s", f.path().string().c_str());
+                std::snprintf(filePath, sizeof(filePath), "%s", pom2::utf8(f.path()).c_str());
                 std::snprintf(browserSaveName, sizeof(browserSaveName), "%s", name.c_str());
             } else {                       // Load or Import: act immediately
-                performFileAction(false, browserSaveKind, browserImport, f.path().string());
+                performFileAction(false, browserSaveKind, browserImport, pom2::utf8(f.path()));
                 ImGui::CloseCurrentPopup();
             }
         }
@@ -189,13 +190,13 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
         ImGui::InputText("##fbname", browserSaveName, sizeof(browserSaveName));
         ImGui::SameLine();
         if (ImGui::Button("Save") && browserSaveName[0]) {
-            const std::string full = (fs::path(browserDir) / browserSaveName).string();
+            const std::string full = pom2::utf8(pom2::fsPath(browserDir) / pom2::fsPath(browserSaveName));
             // Ask before destroying somebody's picture. A raw page save may
             // retarget the basename to "NAME#06xxxx", so the file the user
             // would lose is the one performFileAction will actually write —
             // resolve the same name here rather than testing what was typed.
             std::error_code ec;
-            if (fs::exists(resolvedSaveTarget(full), ec)) {
+            if (fs::exists(pom2::fsPath(resolvedSaveTarget(full)), ec)) {
                 browserOverwritePath = full;
                 ImGui::OpenPopup("Overwrite?##fboverwrite");
             } else if (performFileAction(true, browserSaveKind, false, full)) {
@@ -215,7 +216,7 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
                                ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::TextUnformatted("This file already exists:");
         ImGui::TextDisabled("%s",
-            fs::path(resolvedSaveTarget(browserOverwritePath)).filename().string().c_str());
+            pom2::utf8(pom2::fsPath(resolvedSaveTarget(browserOverwritePath)).filename()).c_str());
         ImGui::TextUnformatted("Replace its contents?");
         ImGui::Separator();
         if (ImGui::Button("Overwrite")) {
@@ -247,7 +248,7 @@ void hgrpaint::HgrPaintEditor::openImportPreview(const std::string& path)
     }
     importSrcRgba = std::move(rgba);
     importSrcW = w; importSrcH = h;
-    importSrcName = std::filesystem::path(path).filename().string();
+    importSrcName = pom2::utf8(pom2::fsPath(path).filename());
     importCropActive = false;          // fresh image → import the whole frame
     importCropDragging = false;
     importDirty = true;

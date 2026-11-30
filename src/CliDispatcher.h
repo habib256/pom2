@@ -21,8 +21,10 @@
 //                          save-tape path.
 //   Phase B (first frame): apply the speed override + tape path inside
 //                          MainWindow's first render() call.
-//   Phase C (deferred)   : --load addr:file, --run addr, --paste, --step,
-//                          --trace-brk, --play/--rec/--rewind,
+//   Phase C (deferred)   : --load [addr:]file, --run addr, --break addr,
+//                          a --mount written after a --session-load (a disk
+//                          swapped into the restored drive),
+//                          --paste, --step, --trace-brk, --play/--rec/--rewind,
 //                          snapshot/session save and load. Fires after a
 //                          short settling period, in COMMAND-LINE ORDER — so
 //                          a `--snapshot-load x --run 300` does the restore
@@ -32,6 +34,11 @@
 //                          pushed it as a deferred action like the others.)
 //                          --step queues work; the runner does not wait for
 //                          its completion before submitting the next action.
+//                          From the first --session-load / --snapshot-load /
+//                          --load to the --run or --step after it, the CPU
+//                          worker is parked (ProgramLoad.h, MachineHold): the
+//                          restored machine runs nothing before the new
+//                          program lands and the jump is taken.
 //
 // Every parser is dependency-free for unit testing — pass argv,
 // receive std::optional<CliPlan>.
@@ -86,8 +93,10 @@ enum class CliPreset {
 /// One deferred action consumed in Phase C, in CLI order.
 struct CliAction {
     enum class Kind {
-        Load,          // addressI + pathS  : memWrite the file at addressI
+        Load,          // addressI + pathS  : store the file at addressI (-1: the
+                       //                     address its name's #06AAAA tag gives)
         Run,           // addressI          : setProgramCounter + start running
+        Break,         // addressI          : debugger breakpoint (any bank)
         Paste,         // pathS             : feed file content as keystrokes (≤ 4096)
         Step,          // countI            : single-step countI times
         TraceBrk,      // (no args)         : enable BRK trace dump
@@ -99,11 +108,21 @@ struct CliAction {
         SnapshotLoad,  // pathS             : restore from .snap
         SessionSave,   // pathS             : save supported machine/cards/media
         SessionLoad,   // pathS             : restore a .pom2session bundle
+        Mount,         // slotI driveI pathS: a `--mount` (or `--35-diskN`, slot 0)
+                       //                     AFTER a --session-load: swap the
+                       //                     restored drive's medium
     };
 
     Kind        kind;
     int         addressI = 0;
     int         countI   = 0;
+    int         slotI    = 0;   // Mount: 1-7, or 0 = the //c+ on-board 3.5" drives
+    int         driveI   = 0;   // Mount: 1-based, as in sNdM / --35-diskN
+    bool        recordPaths = true;   // SessionSave: false = --session-save-no-paths
+    bool        reopenDisks = false;  // SessionLoad: --session-reopen-disks
+    /// SessionLoad: 0 auto (an empty debugger takes the session's, else it is
+    /// kept), 1 --session-keep-debugger, 2 --session-replace-debugger.
+    int         debuggerMode = 0;
     std::string pathS;
 };
 
@@ -219,6 +238,9 @@ struct CliPlan {
     /// drive M — Apple2TS's drive naming, the browser's per-drive link
     /// parameters — AFTER the positional disk booted, without booting it.
     /// Drive 1-2 on a Disk II, 1-14 on a SmartPort chain.
+    /// A `--mount` written AFTER a `--session-load` is not here: it becomes a
+    /// deferred CliAction::Kind::Mount, run in order once the session is
+    /// restored (the disk swapped under the restored drive).
     struct Mount { int slot = 0; int drive = 0; std::string path; };
     std::vector<Mount>              mounts;
 
@@ -229,6 +251,12 @@ struct CliPlan {
     /// the opposite polarity. Mirrors AppleWin's flag of the same name.
     /// `std::nullopt` = leave the persisted value alone.
     std::optional<bool>             rgbCardInvertBit7;
+
+    /// `--symbols <file>` / `--source-map <file>`: the Debugger's label file
+    /// and source map (an ACME label file and report, a cc65 .dbg, ...),
+    /// loaded before the first frame by MainWindow::prepareDebuggerFromCli.
+    std::string                     symbolsPath;
+    std::string                     sourceMapPath;
 
     // Phase C.
     std::vector<CliAction>          deferredActions;

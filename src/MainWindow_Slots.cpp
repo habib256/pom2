@@ -613,7 +613,8 @@ void MainWindow::renderSlotConfigPanel()
                 // on its T1 IRQ, so elsewhere it waits forever after the
                 // loader. DIX scans $C7→$C1 and is fine in any slot.
                 if (s != 4 && (draft[s] == "mockingboard" ||
-                               draft[s] == "mockingboard_c" || draft[s] == "phasor")) {
+                               draft[s] == "mockingboard_c" || draft[s] == "megaaudio" ||
+                               draft[s] == "phasor")) {
                     ImGui::SameLine();
                     ImGui::TextColored(ImVec4(0.95f, 0.6f, 0.4f, 1.0f),
                                        "(some demos want it in slot 4)");

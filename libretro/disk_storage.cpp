@@ -7,6 +7,7 @@
 #include "AtomicFileReplace.h"
 #include "portable_name.hpp"
 #include "pom2/core.hpp"
+#include "Utf8Path.h"
 
 #include <cerrno>
 #include <chrono>
@@ -275,7 +276,7 @@ fs::path legacyBacking(const fs::path& disks, const fs::path& content, const fs:
     const auto& wasContent = names.legacyContent.empty() ? content : names.legacyContent;
     const auto title = wasContent.empty() ? std::string{} : fs::weakly_canonical(wasContent, status).u8string();
     if (status) return {};
-    return disks / digest(title) / (digest(sourceIdentity + "\n" + sourceHash) + was.extension().u8string());
+    return disks / pom2::fsPath(digest(title)) / pom2::fsPath(digest(sourceIdentity + "\n" + sourceHash) + was.extension().u8string());
 }
 
 } // namespace

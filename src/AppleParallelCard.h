@@ -66,6 +66,7 @@ public:
     /// The 341-0057 PROM, exactly 512 bytes. The caller reads the file.
     bool loadProm(const std::vector<uint8_t>& bytes);
     bool promLoaded() const { return promLoaded_; }
+    const std::array<uint8_t, kPromBytes>& prom() const { return prom_; }   // a session embeds it
 
     /// SW1:6 — true = "Parallel Printer" firmware (PROM $100-$1FF, MAME's
     /// default), false = "Centronics" ($000-$0FF). Takes effect on reset, as

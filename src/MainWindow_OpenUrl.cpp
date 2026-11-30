@@ -25,6 +25,7 @@
 #include "ThreadGuard.h"
 
 #include "imgui.h"
+#include "Utf8Path.h"
 
 #include <filesystem>
 
@@ -36,7 +37,7 @@ void MainWindow::renderOpenUrlPopup()
         std::string err = urlFetch_->error;
         if (err.empty() && insertAndBootImage(urlFetch_->localPath, err)) {
             tapeStatusMessage = "Opened from URL: " +
-                std::filesystem::path(urlFetch_->localPath).filename().string();
+                pom2::utf8(pom2::fsPath(urlFetch_->localPath).filename());
             pom2::log().info("URL", urlFetch_->url + " -> " + urlFetch_->localPath);
         } else {
             tapeStatusMessage = "URL failed: " + err;

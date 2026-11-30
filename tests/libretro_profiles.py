@@ -539,11 +539,54 @@ def applesoft_tape():
     return b"POM1ACI1" + bytes([1, 0, 0, 0]) + struct.pack("<I", len(halves)) + struct.pack(f"<{len(halves)}I", *halves)
 
 
+def check_utf8(module, roms, source_roms, disk):
+    """Paths outside any single ANSI code page (src/Utf8Path.h): the system
+    directory, the save directory and the content all live in folders named
+    in four scripts, and the content file's own name is not ASCII. The core
+    is handed UTF-8 (the libretro convention, libretro.h `retro_game_info::
+    path`; RetroArch does the same for its directories) and must open,
+    unpack and persist through it whatever the process's code page — on
+    Windows a ctypes host is python.exe, whose ANSI page is the runner's."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "pom2 \u00e9 \u00fc \u00f8 \u0416 \u65e5\u672c"
+        folder = root / "syst\u00e8me \u0416" / "pom2"
+        folder.mkdir(parents=True)
+        for rom in roms:
+            shutil.copyfile(source_roms / rom, folder / rom)
+        content = root / "contenu \u65e5\u672c"
+        content.mkdir()
+        game = content / "Dirtbike \u00e9t\u00e9 \u0416.dsk"
+        shutil.copyfile(disk, game)
+        # A zip too: its disk is unpacked into the save directory, so the
+        # core both reads and WRITES under the non-ASCII names.
+        import zipfile
+        packed = content / "Jeu \u65e5\u672c.zip"
+        with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(disk, "Disque \u00e9t\u00e9 \u0416.dsk")
+        saves = root / "sauvegardes \u00f8"
+        for name in (game, packed):
+            host = Host(module, folder.parent, saves, {"pom2_clock": "disabled"})
+            try:
+                host.load(name)
+                host.frame(300)
+                _, text = text_page(host)
+                require("DIRTBIKE" in text, f"{name.name} in a non-ASCII folder did not boot")
+                require(host.disk.get_num_images() == 1, f"the disk list lost {name.name}")
+            finally:
+                host.close()
+        # The core's own files land under the non-ASCII save directory, named
+        # as UTF-8 (not as the ANSI page's spelling of it).
+        made = [p for p in saves.rglob("*") if p.is_file()]
+        require(made, "nothing was written under the non-ASCII save directory")
+        require(all(p.resolve().is_relative_to(saves.resolve()) for p in made),
+                f"a file escaped the save directory: {made}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("module", type=Path)
     parser.add_argument("roms", type=Path)
-    parser.add_argument("scenario", choices=("dix", "desktop", "keyboard", "formats"))
+    parser.add_argument("scenario", choices=("dix", "desktop", "keyboard", "formats", "utf8"))
     parser.add_argument("disk", type=Path, nargs="?")
     parser.add_argument("--full", action="store_true")
     args = parser.parse_args()
@@ -553,6 +596,10 @@ def main():
     if any(not (args.roms / rom).is_file() for rom in roms) or (args.disk and not args.disk.is_file()):
         print("SKIP: required firmware or scenario disk unavailable")
         return 77
+    if args.scenario == "utf8":
+        check_utf8(args.module.resolve(), roms, args.roms, args.disk.resolve())
+        print("PASS utf8")
+        return 0
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         folder = root / "system" / "pom2"

@@ -1,0 +1,113 @@
+// POM2 Apple II Emulator
+// Copyright (C) 2026 VERHILLE Arnaud
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+// ProgramLoad — put a freshly assembled program into a machine from outside
+// it: read the file, find its address, store it in RAM, start it, and keep
+// the machine still while all of that happens.
+//
+// Two callers, one set of rules: the command line (`--load`, `--run`,
+// CliRunner.cpp) and the AI control server (`POST /program/load`,
+// AiControlServer_Program.cpp). The store rules below were learned one bug at
+// a time in CliRunner and copied by hand into `/mem`; a third copy is how
+// they would drift, so they live here.
+//
+// The hold is the part that was missing everywhere. A cross-development loop
+// restores a session saved at "part 5 is loaded" and writes the new part 5
+// over it — and the CPU worker kept running between the two. Measured with
+// `--cpu-max` on the build of 2026-11-29: the restored code ran for
+// hundreds of iterations before `--load` landed, three runs out of three,
+// and once it was caught mid-way (the restored code still running after the
+// restore). At normal speed 0 runs out of 5 showed it; disk turbo, engaged
+// while a drive spins, pushes the worker towards --cpu-max. Nothing
+// the guest did in that window — a soft switch, a zero-page pointer, a write
+// into the area being loaded — was undone by the load.
+
+#ifndef POM2_PROGRAM_LOAD_H
+#define POM2_PROGRAM_LOAD_H
+
+#include "EmulationController.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace pom2 {
+
+/// A program file read and placed, not yet stored.
+struct ProgramImage {
+    std::vector<std::uint8_t> bytes;
+    std::uint16_t address = 0;
+    /// True when the address came from the file name's `#TTAAAA` tag.
+    bool addressFromName = false;
+};
+
+/// Read `path` — a raw binary, at most 64 KiB. `explicitAddress` >= 0 is
+/// where it goes; -1 takes the address from the name's `#06AAAA` tag
+/// (HostFileTag.h — the project's one convention, CiderPress's; the tag
+/// ends the name: `PART5#066000`, `DEMO.BIN#060800`). Only a BIN ($06) or
+/// SYS ($FF) tag is an address: a TXT's aux is a record length. Refuses a
+/// span that crosses `$C000-$CFFF` or runs past `$FFFF`, before anything is
+/// touched. No lock taken.
+bool readProgramImage(const std::string& path, int explicitAddress,
+                      ProgramImage& out, std::string& error);
+
+/// Store `image` (takes `stateMutex`). Below `$C000` it lands in MAIN RAM
+/// whatever the guest's RAMWRT / 80STORE say — never through the CPU bus,
+/// which would route it to aux. Above `$CFFF` it goes through the language
+/// card's own paging, as a `$D000` load means, and every byte must read
+/// back: an LC that is ROM or write-protected there is a refusal, not a
+/// silent no-op. Marks the machine as changed by hand.
+bool storeProgramImage(EmulationController& emu, const ProgramImage& image,
+                       std::string& error);
+
+/// Point the CPU at `address` and let it run: the PC and nothing else — A,
+/// X, Y, P, SP and the stack keep what the machine holds, as a JMP from the
+/// guest's own loader would — plus a WAI/STP halt cleared, since "run from
+/// here" cannot mean "stay halted". Sets the controller Running.
+void startProgramAt(EmulationController& emu, std::uint16_t address);
+
+/// Keeps the CPU worker parked across a scripted sequence — a session or
+/// snapshot load, then a program store, then a start — so the machine
+/// executes nothing in between. `engage()` parks it (once; a machine
+/// already stopped stays as it is). A start hands control over
+/// (`handOver()`: the start set the mode). Otherwise the hold puts the
+/// machine back the way it found it, at `resume()` or at destruction —
+/// a failed sequence included.
+class MachineHold {
+public:
+    explicit MachineHold(EmulationController& emu) : emu_(emu) {}
+    ~MachineHold() { resume(); }
+    MachineHold(const MachineHold&) = delete;
+    MachineHold& operator=(const MachineHold&) = delete;
+
+    /// Park the worker (blocks until it has parked; never call it with
+    /// `stateMutex` held). Idempotent.
+    void engage();
+    /// Restart the machine if it was running when engaged.
+    void resume();
+    /// The sequence decided the mode itself (a start, a step): forget it.
+    void handOver() { engaged_ = false; }
+    bool engaged() const { return engaged_; }
+
+private:
+    EmulationController& emu_;
+    bool engaged_    = false;
+    bool wasRunning_ = false;
+};
+
+} // namespace pom2
+
+#endif // POM2_PROGRAM_LOAD_H

@@ -67,6 +67,7 @@
 #include "StorageCoordinator.h"
 #include "SuperSerialCard.h"
 #include "SystemProfile.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -482,7 +483,7 @@ bool MainWindow::insertBlankDiskette(int drive, const std::string& path,
         // user finds later: another tool rejects the "WOZ", a `.d13` comes
         // up 16-sector, a `.hdv` is routed to the hard-disk card by every
         // classifier (bug hunt 2026-09-16). Only the names that ARE this.
-        std::string ext = std::filesystem::path(file).extension().string();
+        std::string ext = pom2::utf8(pom2::fsPath(file).extension());
         for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (ext != ".dsk" && ext != ".do" && ext != ".po") {
             errOut = file + ": a blank diskette is a 16-sector image — name it "
@@ -501,7 +502,7 @@ bool MainWindow::insertBlankDiskette(int drive, const std::string& path,
         std::error_code ec;
         std::string root = "disks_5.4";
         for (const char* r : { "disks_5.4", "../disks_5.4", "../../disks_5.4" })
-            if (fs::is_directory(r, ec)) { root = r; break; }
+            if (fs::is_directory(pom2::fsPath(r), ec)) { root = r; break; }
         const std::time_t now = std::time(nullptr);
         std::tm tmv{};
 #if defined(_WIN32)
@@ -519,7 +520,7 @@ bool MainWindow::insertBlankDiskette(int drive, const std::string& path,
                 (n ? ("-" + std::to_string(n)) : std::string()) + ".dsk";
             std::string err;
             if (DiskImage::createBlankFile(cand, err)) { file = cand; break; }
-            if (!fs::exists(cand, ec)) { errOut = err; return false; }   // a real failure
+            if (!fs::exists(pom2::fsPath(cand), ec)) { errOut = err; return false; }   // a real failure
         }
         if (file.empty()) { errOut = "could not find a free name in " + root; return false; }
     }
@@ -529,7 +530,7 @@ bool MainWindow::insertBlankDiskette(int drive, const std::string& path,
         // The file was created moments ago and nothing has used it, so the
         // failed mount leaves no orphan behind.
         std::error_code ec;
-        std::filesystem::remove(file, ec);
+        std::filesystem::remove(pom2::fsPath(file), ec);
         return false;
     }
     pathUsed = file;
@@ -574,7 +575,7 @@ bool MainWindow::insertFormattedDiskette(int drive, int format,
     std::error_code ec;
     std::string root = "disks_5.4";
     for (const char* r : { "disks_5.4", "../disks_5.4", "../../disks_5.4" })
-        if (fs::is_directory(r, ec)) { root = r; break; }
+        if (fs::is_directory(pom2::fsPath(r), ec)) { root = r; break; }
     const std::time_t now = std::time(nullptr);
     std::tm tmv{};
 #if defined(_WIN32)
@@ -590,27 +591,27 @@ bool MainWindow::insertFormattedDiskette(int drive, int format,
             (n ? ("-" + std::to_string(n)) : std::string()) + (prodos ? ".po" : ".dsk");
         std::string err;
         if (DiskImage::createBlankFile(cand, err)) { file = cand; break; }
-        if (!fs::exists(cand, ec)) { errOut = err; return false; }   // a real failure
+        if (!fs::exists(pom2::fsPath(cand), ec)) { errOut = err; return false; }   // a real failure
     }
     if (file.empty()) { errOut = "could not find a free name in " + root; return false; }
 
     bool written = false;
     {
-        std::fstream f(file, std::ios::binary | std::ios::in | std::ios::out);
+        std::fstream f(pom2::fsPath(file), std::ios::binary | std::ios::in | std::ios::out);
         f.write(reinterpret_cast<const char*>(bytes.data()),
                 static_cast<std::streamsize>(bytes.size()));
         f.flush();
         written = static_cast<bool>(f);
     }
     if (!written) {
-        fs::remove(file, ec);
+        fs::remove(pom2::fsPath(file), ec);
         errOut = "cannot write " + file;
         return false;
     }
     const auto mounted = storageCoordinator_->mountDiskII(
         *controller, *settings, target->getSlot(), bay, file, /*seekTrackZero=*/false);
     if (!mounted.ok) {
-        fs::remove(file, ec);                 // made moments ago, used by nothing
+        fs::remove(pom2::fsPath(file), ec);                 // made moments ago, used by nothing
         errOut = mounted.error;
         return false;
     }
@@ -669,7 +670,7 @@ bool MainWindow::insertAndBootImage(const std::string& source, std::string& errO
             for (auto* c : diskIICards()) if (c && c->getSlot() == 6) { target = c; break; }
             if (!target) target = primaryDiskII();
             if (!target) {
-                errOut = "\"" + std::filesystem::path(path).filename().string() +
+                errOut = "\"" + pom2::utf8(pom2::fsPath(path).filename()) +
                          "\" is a 5.25-inch floppy disk, but this machine has no "
                          "5.25-inch drive (no Disk II card is plugged in).\n\nAdd a "
                          "Disk II card in Machine > Slot Configuration, or pick another machine.";
@@ -713,7 +714,7 @@ bool MainWindow::insertAndBootImage(const std::string& source, std::string& errO
                     controller->memory().slotBus());
                 if (!onboard && !primarySmartPortCard() && liron < 0 &&
                     ensureSmartPortCardForBoot() < 0) {
-                    errOut = "\"" + std::filesystem::path(path).filename().string() +
+                    errOut = "\"" + pom2::utf8(pom2::fsPath(path).filename()) +
                              "\" is a 3.5-inch disk, but this machine has no 3.5-inch "
                              "drive and no free slot to add one.\n\nFree a slot in Machine > "
                              "Slot Configuration for a SmartPort card, or pick the Apple //c "
@@ -733,7 +734,7 @@ bool MainWindow::insertAndBootImage(const std::string& source, std::string& errO
             // Make sure a card exists to host the HDV (auto-plug one if the
             // saved config has none), then route + boot.
             if (ensureHdvCardForBoot() < 0) {
-                errOut = "\"" + std::filesystem::path(path).filename().string() +
+                errOut = "\"" + pom2::utf8(pom2::fsPath(path).filename()) +
                          "\" is a hard disk, but this machine has no hard-disk "
                          "controller and no free slot to add one.\n\nFree a slot in "
                          "Machine > Slot Configuration: POM2 then adds the controller itself.";

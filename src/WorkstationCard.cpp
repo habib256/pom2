@@ -22,6 +22,7 @@
 #include "ByteIO.h"
 #include "CpuClock.h"
 #include "Logger.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cstring>
@@ -59,7 +60,7 @@ WorkstationCard::~WorkstationCard()
 
 bool WorkstationCard::loadRom(const std::string& path)
 {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f.good()) return false;
 
     // One byte over, so an OVERSIZED file is refused as well as a short
@@ -75,7 +76,12 @@ bool WorkstationCard::loadRom(const std::string& path)
         return false;
     }
     image.resize(kRomBytes);
+    return installRom(std::move(image));
+}
 
+bool WorkstationCard::installRom(std::vector<uint8_t> image)
+{
+    if (image.size() != kRomBytes) return false;
     rom_ = std::move(image);
     romLoaded_ = true;
     startCardCpu();

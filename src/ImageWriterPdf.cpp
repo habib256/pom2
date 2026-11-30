@@ -41,6 +41,7 @@ extern "C" unsigned char* stbi_zlib_compress(unsigned char* data,
                                              int quality);
 
 #include "AtomicFileReplace.h"
+#include "Utf8Path.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -187,7 +188,7 @@ bool writeImageWriterPdf(const std::vector<const ImageWriter::Page*>& pages,
 
     namespace fs = std::filesystem;
     std::error_code ec;
-    const fs::path out(path);
+    const fs::path out(pom2::fsPath(path));
     if (out.has_parent_path()) fs::create_directories(out.parent_path(), ec);
     // The durable temp + rename commit every other write-back in POM2 uses,
     // rather than a bare ofstream(trunc). A plain truncating open destroys the
@@ -196,7 +197,7 @@ bool writeImageWriterPdf(const std::vector<const ImageWriter::Page*>& pages,
     // publishes bytes still in page cache. The whole PDF is already assembled
     // in `pdf`, so there is nothing to stream and no reason not to.
     if (!pom2::writeFileAtomic(out, pdf.data(), pdf.size(), ec)) {
-        err = "cannot write " + out.string() +
+        err = "cannot write " + pom2::utf8(out) +
               (ec ? (": " + ec.message()) : std::string());
         return false;
     }

@@ -48,15 +48,19 @@ void MainWindow::renderThanksWindow()
     const ImVec2 area   = ImGui::GetContentRegionAvail();
     const float  base   = ImGui::GetFontSize();
     // Line heights by kind: a name, a title, a note, a blank.
-    // French Touch's logo (kind 4): 280x64 Apple II hi-res dots, drawn at a
-    // whole number of screen pixels a dot so it stays the pixel art it is.
+    // French Touch's logo (kind 4): the group's original one, 560x150 dots,
+    // each stored as 2x4 texels (1120x600). Drawn 560 points wide, so a dot
+    // is one point by two — whole screen pixels at 1x and at 2x, and it
+    // stays the pixel art it is. A window too narrow for that shrinks it
+    // (the texture minifies smoothly, see ensureFrenchTouchLogoLoaded).
     ensureFrenchTouchLogoLoaded();
     const bool  hasLogo  = ftLogoTex_ && ftLogoW_ > 0 && ftLogoH_ > 0;
-    const float logoZoom = hasLogo
-        ? std::max(1.0f, std::floor(std::min(area.x * 0.85f, 560.0f) / static_cast<float>(ftLogoW_)))
+    const float logoW = hasLogo
+        ? std::floor(std::min(area.x * 0.85f, static_cast<float>(ftLogoW_) * 0.5f))
         : 0.0f;
-    const float logoW = hasLogo ? static_cast<float>(ftLogoW_) * logoZoom : 0.0f;
-    const float logoH = hasLogo ? static_cast<float>(ftLogoH_) * logoZoom : 0.0f;
+    const float logoH = hasLogo
+        ? std::floor(logoW * static_cast<float>(ftLogoH_) / static_cast<float>(ftLogoW_))
+        : 0.0f;
     // The Apple II logo (kind 4, "apple2"): a smooth picture, at most its own
     // size, never wider than 60 % of the window.
     const bool  hasApple = appleLogoTex_ && appleLogoW_ > 0 && appleLogoH_ > 0;

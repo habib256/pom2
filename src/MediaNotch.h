@@ -15,6 +15,7 @@
 // Both helpers are file I/O: call them with `stateMutex` RELEASED.
 #pragma once
 
+#include "Utf8Path.h"
 #include <filesystem>
 #include <mutex>
 #include <fstream>
@@ -29,7 +30,7 @@ namespace pom2 {
 /// answer here is what the mounted image will report.
 inline bool mediaFileIsReadOnly(const std::string& path)
 {
-    std::ofstream probe(path, std::ios::in | std::ios::out | std::ios::binary);
+    std::ofstream probe(pom2::fsPath(path), std::ios::in | std::ios::out | std::ios::binary);
     return !probe;
 }
 
@@ -55,7 +56,7 @@ inline bool setMediaNotch(const std::string& path, bool protect, std::string& er
 {
     namespace fs = std::filesystem;
     std::error_code ec;
-    if (!fs::is_regular_file(path, ec)) {
+    if (!fs::is_regular_file(pom2::fsPath(path), ec)) {
         error = "not a file: " + path;
         return false;
     }
@@ -63,7 +64,7 @@ inline bool setMediaNotch(const std::string& path, bool protect, std::string& er
     const fs::perms bits = protect
         ? (fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write)
         : fs::perms::owner_write;
-    fs::permissions(path, bits,
+    fs::permissions(pom2::fsPath(path), bits,
                     protect ? fs::perm_options::remove : fs::perm_options::add, ec);
     if (ec) {
         error = "cannot " + std::string(protect ? "write-protect " : "write-enable ") +

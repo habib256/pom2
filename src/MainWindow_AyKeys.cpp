@@ -24,6 +24,7 @@
 #include "aykeys/AyKeysEditor.h"
 #include "aykeys/AyTuneLoader.h"
 #include "imgui.h"
+#include "Utf8Path.h"
 
 #include <filesystem>
 #include <string>
@@ -62,7 +63,7 @@ bool MainWindow::routeAyTuneDrop(int count, const char** paths)
         show(pom2::PanelId::AyKeys) = true;
         ayKeysEditor_->loadFile(paths[i]);
         tapeStatusMessage = "AY Keyboard: " +
-                            std::filesystem::u8path(paths[i]).filename().string();
+                            pom2::utf8(std::filesystem::u8path(paths[i]).filename());
         tapeStatusUntil = lastFrameTime + 4.0;
         return true;
     }

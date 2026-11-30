@@ -79,6 +79,7 @@
 
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
 #include "ChildProcess.h"
+#include "Utf8Path.h"
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -210,6 +211,24 @@ void MainWindow::renderCommandPalette()
 #ifndef __EMSCRIPTEN__
     add("session.save", "File", "Save session...");
     add("session.open", "File", "Open session...");
+    // Quick save / load (QuickSlots.h, chords in KeyChord.h).
+    for (int n = 1; n <= 9; ++n) {
+        static const char* kSave[] = {"", "Ctrl+Alt+Shift+1", "Ctrl+Alt+Shift+2", "Ctrl+Alt+Shift+3",
+            "Ctrl+Alt+Shift+4", "Ctrl+Alt+Shift+5", "Ctrl+Alt+Shift+6", "Ctrl+Alt+Shift+7",
+            "Ctrl+Alt+Shift+8", "Ctrl+Alt+Shift+9"};
+        static const char* kLoad[] = {"", "Ctrl+Alt+1", "Ctrl+Alt+2", "Ctrl+Alt+3", "Ctrl+Alt+4",
+            "Ctrl+Alt+5", "Ctrl+Alt+6", "Ctrl+Alt+7", "Ctrl+Alt+8", "Ctrl+Alt+9"};
+        static const char* kSaveId[] = {"", "session.quicksave.1", "session.quicksave.2",
+            "session.quicksave.3", "session.quicksave.4", "session.quicksave.5",
+            "session.quicksave.6", "session.quicksave.7", "session.quicksave.8", "session.quicksave.9"};
+        static const char* kLoadId[] = {"", "session.quickload.1", "session.quickload.2",
+            "session.quickload.3", "session.quickload.4", "session.quickload.5",
+            "session.quickload.6", "session.quickload.7", "session.quickload.8", "session.quickload.9"};
+        add(kSaveId[n], "File", "Quick save to slot " + std::to_string(n), kSave[n]);
+        add(kLoadId[n], "File", "Quick load slot " + std::to_string(n), kLoad[n]);
+    }
+    add("session.quicksave.new", "File", "Save the state to a new file", "Ctrl+Alt+Shift+0");
+    add("session.undoload", "File", "Undo the last quick load", "Ctrl+Alt+0");
 #endif
 
     // ── Machine ──────────────────────────────────────────────────────────
@@ -303,6 +322,9 @@ void MainWindow::renderCommandPalette()
     add("layout.reset",     "Layout", "Mini-Apple II layout");
     add("layout.debug",     "Layout", "Basic Dev layout (screen, Debugger, Watch)");
     add("layout.frenchtouch", "Layout", "French Touch Dev layout (four panes)");
+    forEachLayoutCommand([&add](const std::string& id, const std::string& label, bool enabled) {
+        add(id.c_str(), "Layout", label, "", enabled);
+    });
     {
         std::size_t n = 0;
         const pom2::UiAccent* accents = pom2::allAccents(n);
@@ -351,6 +373,14 @@ void MainWindow::runCommand(const std::string& id)
 #ifndef __EMSCRIPTEN__
     if (id == "session.save") { sessionFilePicker_.open(true); return; }
     if (id == "session.open") { sessionFilePicker_.open(false); return; }
+    if (id == "session.quicksave.new") { runQuickSlot(pom2::QuickSlots::Action::SaveNew, 0); return; }
+    if (id == "session.undoload")      { runQuickSlot(pom2::QuickSlots::Action::UndoLoad, 0); return; }
+    if (id.size() == 19 && id.compare(0, 18, "session.quicksave.") == 0 && id[18] >= '1' && id[18] <= '9') {
+        runQuickSlot(pom2::QuickSlots::Action::Save, id[18] - '0'); return;
+    }
+    if (id.size() == 19 && id.compare(0, 18, "session.quickload.") == 0 && id[18] >= '1' && id[18] <= '9') {
+        runQuickSlot(pom2::QuickSlots::Action::Load, id[18] - '0'); return;
+    }
 #endif
 
     // Machine
@@ -412,10 +442,13 @@ void MainWindow::runCommand(const std::string& id)
     if (id == "help.about")  { showAbout = true; return; }
     if (id == "help.thanks") { showThanks_ = true; return; }
     if (id == "help.bug")    { openBugReport(); return; }
-    if (id == "layout.reset")     { pendingDockLayout_ = DockLayout::Reset;     dockLayoutRequested_ = true; dockLayoutByUser_ = true; return; }
-    if (id == "layout.emulation") { pendingDockLayout_ = DockLayout::Emulation; dockLayoutRequested_ = true; dockLayoutByUser_ = true; return; }
-    if (id == "layout.debug")     { pendingDockLayout_ = DockLayout::Debug;     dockLayoutRequested_ = true; dockLayoutByUser_ = true; return; }
-    if (id == "layout.frenchtouch") { pendingDockLayout_ = DockLayout::FrenchTouch; dockLayoutRequested_ = true; dockLayoutByUser_ = true; return; }
+    // Through requestDockLayout, like the menu: the arrangement on screen is
+    // kept first, so "Previous layout" can bring it back.
+    if (id == "layout.reset")       { requestDockLayout(DockLayout::Reset);       return; }
+    if (id == "layout.emulation")   { requestDockLayout(DockLayout::Emulation);   return; }
+    if (id == "layout.debug")       { requestDockLayout(DockLayout::Debug);       return; }
+    if (id == "layout.frenchtouch") { requestDockLayout(DockLayout::FrenchTouch); return; }
+    if (runLayoutCommand(id)) return;   // previous, save as, personal layouts
     if (id.rfind("accent.", 0) == 0) {
         uiAccent_ = pom2::accentFromKey(id.c_str() + 7);
         applyUiTheme();
@@ -554,6 +587,29 @@ void MainWindow::renderMenuBar()
         pom2::menuHeading("Session");
         if (ImGui::MenuItem(ICON_FA_FLOPPY_DISK "  Save session...")) sessionFilePicker_.open(true);
         if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN "  Open session...")) sessionFilePicker_.open(false);
+        sessionFilePicker_.renderMenuOptions();   // record paths / reopen disks
+        if (ImGui::BeginMenu(ICON_FA_BOLT "  Quick save / load")) {
+            for (int n = 1; n <= 9; ++n) {
+                const std::string label = "Save to slot " + std::to_string(n);
+                const std::string keys = "Ctrl+Alt+Shift+" + std::to_string(n);
+                if (ImGui::MenuItem(label.c_str(), keys.c_str()))
+                    runQuickSlot(pom2::QuickSlots::Action::Save, n);
+            }
+            ImGui::Separator();
+            for (int n = 1; n <= 9; ++n) {
+                const std::string label = "Load slot " + std::to_string(n);
+                const std::string keys = "Ctrl+Alt+" + std::to_string(n);
+                if (ImGui::MenuItem(label.c_str(), keys.c_str()))
+                    runQuickSlot(pom2::QuickSlots::Action::Load, n);
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Save the state to a new file", "Ctrl+Alt+Shift+0"))
+                runQuickSlot(pom2::QuickSlots::Action::SaveNew, 0);
+            if (ImGui::MenuItem("Undo the last quick load", "Ctrl+Alt+0"))
+                runQuickSlot(pom2::QuickSlots::Action::UndoLoad, 0);
+            ImGui::TextDisabled("Slots: %s", quickSlots_.directory().u8string().c_str());
+            ImGui::EndMenu();
+        }
         renderBrowserSessionMenu();
         pom2::menuHeading("Record & play");
         renderInputRecordingMenu();
@@ -1055,11 +1111,7 @@ void MainWindow::renderMenuBar()
         if (ImGui::BeginMenu(ICON_FA_TABLE_COLUMNS " Layout")) {
             auto layoutItem = [&](const char* label, DockLayout p,
                                   const char* tip) {
-                if (ImGui::MenuItem(label)) {
-                    pendingDockLayout_   = p;
-                    dockLayoutRequested_ = true;
-                    dockLayoutByUser_    = true;
-                }
+                if (ImGui::MenuItem(label)) requestDockLayout(p);
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
             };
             layoutItem(ICON_FA_DESKTOP "  Emulation", DockLayout::Emulation,
@@ -1073,9 +1125,11 @@ void MainWindow::renderMenuBar()
                        "The Apple II screen on the left, the Debugger on the right\n"
                        "with the Watch window under it.");
             layoutItem(ICON_FA_BORDER_ALL "  French Touch Dev", DockLayout::FrenchTouch,
-                       "Four panes, as in French Touch's AppleWin (SHOW4): the Beam\n"
-                       "Inspector and the Debugger on top; under them a video page of\n"
-                       "your choice (the Paint Editor's Monitor) and the Memory Heatmap.");
+                       "Four panes, as in French Touch's AppleWin (SHOW4): the Apple II\n"
+                       "screen and the Debugger on top; under them the Page Monitor (the\n"
+                       "page on screen beside the page not displayed) and the Watch window.");
+            // Previous layout, the user's own layouts, Save as / Manage.
+            layoutMenuRows();
             ImGui::Separator();
             ImGui::TextDisabled("Drag any tab to re-dock; layout is saved.");
             if (ImGui::IsItemHovered())
@@ -1174,6 +1228,7 @@ void MainWindow::renderMenuBar()
         panelMenuItem(pom2::PanelId::Debugger);
         panelMenuItem(pom2::PanelId::Watch);
         panelMenuItem(pom2::PanelId::ScreenInspector);
+        panelMenuItem(pom2::PanelId::PageMonitor);   // the pages, read-only
         // Two views of memory in the menu: the heatmap (where, live) and
         // the viewer (the bytes). The Memory Map Bar, its horizontal twin
         // and the Memory Map Grid answer the heatmap's question with less —
@@ -1391,7 +1446,7 @@ void MainWindow::renderStatusBar()
             };
             std::vector<MediaRow> mediaRows;
             auto baseName = [](const std::string& p) {
-                return std::filesystem::path(p).filename().string();
+                return pom2::utf8(pom2::fsPath(p).filename());
             };
             // The //c+'s Sony mechanisms (internal, then the connected
             // externals) lead, as they do in the Drives rack: they are not

@@ -3,6 +3,7 @@
 #include "ResourcePaths.h"
 #include "NativeFileDialog.h"
 #include "imgui.h"
+#include "Utf8Path.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -15,7 +16,7 @@ namespace pom2 {
 namespace fs = std::filesystem;
 void DriveRackFilePicker::browse(const std::string& directory) {
     std::error_code ec;
-    auto dir = fs::absolute(directory, ec);
+    auto dir = fs::absolute(pom2::fsPath(directory), ec);
     if (ec || !fs::is_directory(dir, ec)) { error_ = "This folder could not be opened."; return; }
     std::vector<Entry> entries;
     fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
@@ -25,24 +26,24 @@ void DriveRackFilePicker::browse(const std::string& directory) {
         const auto& item = *it;
         const bool folder = item.is_directory(ec);
         if (ec) { ec.clear(); continue; }
-        const auto name = item.path().filename().string();
+        const auto name = pom2::utf8(item.path().filename());
         if (name.empty() || (!showHidden_ && name[0] == '.')) continue;
         if (!folder) {
             if (!item.is_regular_file(ec) || ec) { ec.clear(); continue; }
-            auto ext = item.path().extension().string();
+            auto ext = pom2::utf8(item.path().extension());
             std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
             if (ext != ".dsk" && ext != ".do" && ext != ".po" && ext != ".nib" && ext != ".nb2" &&
                 ext != ".woz" && ext != ".moof" && ext != ".2mg" && ext != ".hdv" && ext != ".d13" && ext != ".image" &&
                 ext != ".zip" && ext != ".7z" && ext != ".gz" && ext != ".shk" && ext != ".sdk" && ext != ".bxy" &&
                 ext != ".sea" && ext != ".dc" && ext != ".dc42" && ext != ".a2r") continue;
         }
-        entries.push_back({name, item.path().string(), folder});
+        entries.push_back({name, pom2::utf8(item.path()), folder});
     }
     std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
         if (a.directory != b.directory) return a.directory;
         return a.name < b.name;
     });
-    directory_ = dir.lexically_normal().string(); entries_ = std::move(entries); error_.clear();
+    directory_ = pom2::utf8(dir.lexically_normal()); entries_ = std::move(entries); error_.clear();
     std::snprintf(folder_.data(), folder_.size(), "%s", directory_.c_str());
     path_[0] = 0;
 }
@@ -74,7 +75,7 @@ std::optional<DriveRackSelection> DriveRackFilePicker::render() {
             if (status == FileDialogResult::Cancelled) return {};
             ImGui::OpenPopup("Insert disk into drive");
             if (status == FileDialogResult::Selected) {
-                browse(fs::path(picked).parent_path().string());
+                browse(pom2::utf8(pom2::fsPath(picked).parent_path()));
                 return DriveRackSelection{target_, picked, boot_};
             }
         } else ImGui::OpenPopup("Insert disk into drive");
@@ -87,20 +88,20 @@ std::optional<DriveRackSelection> DriveRackFilePicker::render() {
         ImGui::TextDisabled("Any disk image: 5.25-inch, 3.5-inch or ProDOS hard disk");
     else ImGui::TextDisabled("%s", target_.kind == DrivePictureKind::DiskII ? "5.25-inch disk image" :
                               target_.kind == DrivePictureKind::Floppy35 ? "3.5-inch disk image (1.44 MB requires SuperDrive)" : "ProDOS hard-disk image");
-    const auto current = fs::path(directory_);
+    const auto current = pom2::fsPath(directory_);
     ImGui::BeginDisabled(current == current.root_path());
-    if (ImGui::Button("Up")) browse(current.parent_path().string());
+    if (ImGui::Button("Up")) browse(pom2::utf8(current.parent_path()));
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button("Root")) browse(current.root_path().string());
+    if (ImGui::Button("Root")) browse(pom2::utf8(current.root_path()));
     ImGui::SameLine();
 #ifdef _WIN32
-    const char* home = std::getenv("USERPROFILE");
+    const std::string home = pom2::envUtf8("USERPROFILE");
 #else
-    const char* home = std::getenv("HOME");
+    const std::string home = pom2::envUtf8("HOME");
 #endif
-    ImGui::BeginDisabled(!home || !*home);
-    if (ImGui::Button("Home") && home && *home) browse(home);
+    ImGui::BeginDisabled(home.empty());
+    if (ImGui::Button("Home") && !home.empty()) browse(home);
     ImGui::EndDisabled();
     ImGui::SameLine();
 #ifdef _WIN32
@@ -109,7 +110,7 @@ std::optional<DriveRackSelection> DriveRackFilePicker::render() {
         for (char letter = 'A'; letter <= 'Z'; ++letter) {
             const std::string root = std::string(1, letter) + ":\\";
             std::error_code ec;
-            if (fs::is_directory(root, ec) && ImGui::Selectable(root.c_str())) browse(root);
+            if (fs::is_directory(pom2::fsPath(root), ec) && ImGui::Selectable(root.c_str())) browse(root);
         }
         ImGui::EndPopup();
     }
@@ -126,9 +127,9 @@ std::optional<DriveRackSelection> DriveRackFilePicker::render() {
     bool go = ImGui::InputText("##Folder", folder_.data(), folder_.size(), ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SameLine(); go |= ImGui::Button("Go");
     if (go && folder_[0]) {
-        auto destination = fs::path(folder_.data());
-        if (destination.is_relative()) destination = fs::path(directory_) / destination;
-        browse(destination.string());
+        auto destination = pom2::fsPath(folder_.data());
+        if (destination.is_relative()) destination = pom2::fsPath(directory_) / destination;
+        browse(pom2::utf8(destination));
     }
     if (ImGui::Checkbox("Show hidden folders and files", &showHidden_)) browse(directory_);
     std::string nextDirectory;
@@ -156,10 +157,10 @@ std::optional<DriveRackSelection> DriveRackFilePicker::render() {
     std::optional<DriveRackSelection> result;
     if (insert && path_[0]) {
         std::error_code ec;
-        auto path = fs::path(path_.data());
-        if (path.is_relative()) path = fs::path(directory_) / path;
-        if (fs::is_directory(path, ec)) { browse(path.string()); path_[0] = 0; }
-        else result = DriveRackSelection{target_, path.string(), boot_};
+        auto path = pom2::fsPath(path_.data());
+        if (path.is_relative()) path = pom2::fsPath(directory_) / path;
+        if (fs::is_directory(path, ec)) { browse(pom2::utf8(path)); path_[0] = 0; }
+        else result = DriveRackSelection{target_, pom2::utf8(path), boot_};
     }
     ImGui::EndPopup();
     return result;

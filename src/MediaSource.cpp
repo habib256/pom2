@@ -26,6 +26,7 @@
 #include "SevenZipArchive.h"
 #include "Sha256.h"
 #include "ZipMember.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -113,11 +114,11 @@ bool readFile(const fs::path& p, std::vector<uint8_t>& out, std::string& err)
 {
     std::error_code ec;
     const auto size = fs::file_size(p, ec);
-    if (ec) { err = p.string() + ": " + ec.message(); return false; }
-    if (size > 4 * kMaxImageBytes) { err = p.string() + ": too large to be a disk"; return false; }
+    if (ec) { err = pom2::utf8(p) + ": " + ec.message(); return false; }
+    if (size > 4 * kMaxImageBytes) { err = pom2::utf8(p) + ": too large to be a disk"; return false; }
     std::ifstream f(p, std::ios::binary);
     out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-    if (!f && !f.eof()) { err = p.string() + ": read failed"; return false; }
+    if (!f && !f.eof()) { err = pom2::utf8(p) + ": read failed"; return false; }
     return true;
 }
 
@@ -126,13 +127,13 @@ bool writeFile(const fs::path& p, const std::vector<uint8_t>& data, std::string&
     std::error_code ec;
     fs::create_directories(p.parent_path(), ec);
     const fs::path tmp = tempSiblingPath(p);
-    if (!prepareTempPath(tmp, ec)) { err = tmp.string() + ": " + ec.message(); return false; }
+    if (!prepareTempPath(tmp, ec)) { err = pom2::utf8(tmp) + ": " + ec.message(); return false; }
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
-        if (!f) { fs::remove(tmp, ec); err = tmp.string() + ": write failed"; return false; }
+        if (!f) { fs::remove(tmp, ec); err = pom2::utf8(tmp) + ": write failed"; return false; }
     }
-    if (!replaceMediaFileAtomic(tmp, p, ec)) { fs::remove(tmp, ec); err = p.string() + ": " + ec.message(); return false; }
+    if (!replaceMediaFileAtomic(tmp, p, ec)) { fs::remove(tmp, ec); err = pom2::utf8(p) + ": " + ec.message(); return false; }
     return true;
 }
 
@@ -175,7 +176,7 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
     // `{a,b}` fetched two URLs, the second onto POM2's stdout (2026-11-17).
     if (!p.start(curl, { "-fsLg", "--proto", "=http,https", "--proto-redir", "=http,https",
                          "--max-filesize", std::to_string(kMaxImageBytes),
-                         "--retry", "2", "--max-time", "120", "-o", tmp.string(), url },
+                         "--retry", "2", "--max-time", "120", "-o", pom2::utf8(tmp), url },
                  "", err))
         return false;
     while (p.isRunning()) {
@@ -206,10 +207,10 @@ bool download(const std::string& url, const fs::path& dest, std::string& err,
     // A link with no archive extension (".../download?id=12") serving a zip,
     // a 7z or a gzip: name the copy so step 2 unpacks it.
     fs::path to = dest;
-    const std::string low = lower(dest.filename().string());
+    const std::string low = lower(pom2::utf8(dest.filename()));
     if (const char* ext = mediaArchiveExtension(h); ext && !endsWith(low, ext))
         to += ext;
-    if (!replaceMediaFileAtomic(tmp, to, ec)) { fs::remove(tmp, ec); err = to.string() + ": " + ec.message(); return false; }
+    if (!replaceMediaFileAtomic(tmp, to, ec)) { fs::remove(tmp, ec); err = pom2::utf8(to) + ": " + ec.message(); return false; }
     published = to;
     return true;
 #endif
@@ -267,7 +268,7 @@ std::string trimmed(const std::string& text)
 // so no member's copy can be named so.
 fs::path playlistCachePath(const fs::path& cacheDir, const std::string& key)
 {
-    return cacheDir / (key + ".m3u");
+    return cacheDir / pom2::fsPath(key + ".m3u");
 }
 
 // The disks of a .zip or a .7z: their names, and how to read the i-th. In
@@ -390,7 +391,7 @@ bool isExchangeMedia(const std::string& source)
     if (exchange::hasExchangeExtension(source)) return true;
     std::string l = lower(source);
     if (!endsWith(l, ".image")) return false;
-    return exchange::isExchangeFile(source, head(source));
+    return exchange::isExchangeFile(source, head(pom2::fsPath(source)));
 }
 
 bool isCompressedImage(const std::string& source)
@@ -402,7 +403,7 @@ bool isCompressedImage(const std::string& source)
 
 fs::path mediaUrlCachePath(const std::string& url, const fs::path& cacheDir)
 {
-    return cacheDir / (key(url) + "-" + safeName(url, /*url=*/true));
+    return cacheDir / pom2::fsPath(key(url) + "-" + safeName(url, /*url=*/true));
 }
 
 bool mediaBodyIsWebPage(const std::vector<uint8_t>& h)
@@ -428,7 +429,7 @@ const char* mediaArchiveExtension(const std::vector<uint8_t>& h)
 std::string explainMediaSourceRefusal(const std::string& archive, const std::string& error)
 {
     const std::string name = isHttpUrl(archive) ? archive
-                                                : fs::path(archive).filename().string();
+                                                : pom2::utf8(pom2::fsPath(archive).filename());
     return "\"" + name + "\" could not be opened as a disk: " + error + ".\n\n"
            "POM2 opens a .zip (stored or deflated members), a .7z (LZMA, LZMA2 or PPMd) "
            "and a .gz itself, and takes "
@@ -500,14 +501,14 @@ namespace {
 std::string fileKey(const std::string& path)
 {
     std::error_code ec;
-    const auto size = fs::file_size(path, ec);
-    const long long when = static_cast<long long>(fs::last_write_time(path, ec).time_since_epoch().count());
+    const auto size = fs::file_size(pom2::fsPath(path), ec);
+    const long long when = static_cast<long long>(fs::last_write_time(pom2::fsPath(path), ec).time_since_epoch().count());
     // The FILE, not the spelling: through a symlinked folder (macOS's
     // /tmp is /private/tmp) or another case, `absolute` named a second
     // cache copy and the guest's writes seemed gone.
-    fs::path canon = fs::weakly_canonical(path, ec);
-    if (ec || canon.empty()) { ec.clear(); canon = fs::absolute(path, ec).lexically_normal(); }
-    return canon.string() + "|" + std::to_string(size) + "|" + std::to_string(when);
+    fs::path canon = fs::weakly_canonical(pom2::fsPath(path), ec);
+    if (ec || canon.empty()) { ec.clear(); canon = fs::absolute(pom2::fsPath(path), ec).lexically_normal(); }
+    return pom2::utf8(canon) + "|" + std::to_string(size) + "|" + std::to_string(when);
 }
 
 // A ShrinkIt archive or a DiskCopy image: its disks into the cache, once per
@@ -517,22 +518,22 @@ void resolveExchange(MediaSourceResult& r, const fs::path& cacheDir)
     const std::string path = r.localPath;
     const std::string k = key(fileKey(path));
     std::vector<uint8_t> bytes;
-    if (!readFile(path, bytes, r.error)) { r.ok = false; return; }
+    if (!readFile(pom2::fsPath(path), bytes, r.error)) { r.ok = false; return; }
     std::vector<exchange::Image> images;
     std::string note;
-    if (!exchange::convert(fs::path(path).filename().string(), bytes, images, note, r.error)) {
+    if (!exchange::convert(pom2::utf8(pom2::fsPath(path).filename()), bytes, images, note, r.error)) {
         r.ok = false;
         return;
     }
     std::error_code ec;
     for (std::size_t i = 0; i < images.size(); ++i) {
-        const fs::path dest = cacheDir / (k + "-" + safeName(images[i].name));
+        const fs::path dest = cacheDir / pom2::fsPath(k + "-" + safeName(images[i].name));
         // An image already unpacked holds the guest's writes: keep it.
         if (!fs::is_regular_file(dest, ec) && !writeFile(dest, images[i].bytes, r.error)) {
             r.ok = false;
             return;
         }
-        if (i == 0) r.localPath = dest.string();
+        if (i == 0) r.localPath = pom2::utf8(dest);
     }
     if (images.size() > 1)
         note += "; the first of " + std::to_string(images.size())
@@ -606,7 +607,7 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
         } else if (!download(source, dest, r.error, abort, got)) {
             return r;
         }
-        path = got.string();
+        path = pom2::utf8(got);
         r.note = r.fromCache ? "from the download cache" : "downloaded";
     }
 
@@ -618,7 +619,7 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
         const std::string id = fileKey(path);
         const std::string k = key(id);
         std::vector<uint8_t> packed, image;
-        if (!readFile(path, packed, r.error)) return r;
+        if (!readFile(pom2::fsPath(path), packed, r.error)) return r;
         std::string member;
         if (const bool sevenZip = endsWith(lower(path), ".7z"); sevenZip || endsWith(lower(path), ".zip")) {
             ArchiveImages members;
@@ -641,14 +642,14 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
             }
             // The first disk is read first: a .7z decodes its block once and
             // the others come out of that block's cache.
-            const fs::path dest = cacheDir / (k + "-" + safeName(member));
-            adoptLegacyCopy(cacheDir / (legacyKey(id) + "-" + safeName(member)), dest);
+            const fs::path dest = cacheDir / pom2::fsPath(k + "-" + safeName(member));
+            adoptLegacyCopy(cacheDir / pom2::fsPath(legacyKey(id) + "-" + safeName(member)), dest);
             const bool cached = fs::is_regular_file(dest, ec);
             if (!cached && !members.read(packed, 0, image, r.error)) return r;
             // The other disks of the set land beside the first, under the same
             // key, so mediaSetOf() finds them and the drive can change to them.
             for (std::size_t i = 1; i < members.names.size(); ++i) {
-                const fs::path other = cacheDir / (k + "-" + safeName(members.names[i]));
+                const fs::path other = cacheDir / pom2::fsPath(k + "-" + safeName(members.names[i]));
                 std::vector<uint8_t> bytes;
                 std::string ignored;
                 if (!fs::is_regular_file(other, ec) && members.read(packed, i, bytes, ignored))
@@ -660,31 +661,31 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
                         + (members.playlist.empty() ? std::string() : "'s playlist " + members.playlist)
                         + ": change disk from the drive's menu";
             if (cached) {
-                r.ok = true; r.fromCache = true; r.localPath = dest.string();
+                r.ok = true; r.fromCache = true; r.localPath = pom2::utf8(dest);
                 r.note += std::string(r.note.empty() ? "" : ", ") + safeName(member) + from + " (cached copy)";
                 return r;
             }
             if (!writeFile(dest, image, r.error)) return r;
-            r.localPath = dest.string();
+            r.localPath = pom2::utf8(dest);
             r.note += std::string(r.note.empty() ? "" : ", ") + safeName(member) + from;
         } else {
             std::string inner;
             if (!gunzip(packed, image, r.error, kMaxImageBytes, &inner)) return r;
             std::string name = safeName(inner);
             if (inner.empty()) {
-                name = safeName(fs::path(path).filename().string());
+                name = safeName(pom2::utf8(pom2::fsPath(path).filename()));
                 if (name.size() > 3 && endsWith(lower(name), ".gz"))
                     name.erase(name.size() - 3);              // drop ".gz"
             }
-            const fs::path dest = cacheDir / (k + "-" + name);
-            adoptLegacyCopy(cacheDir / (legacyKey(id) + "-" + name), dest);
+            const fs::path dest = cacheDir / pom2::fsPath(k + "-" + name);
+            adoptLegacyCopy(cacheDir / pom2::fsPath(legacyKey(id) + "-" + name), dest);
             if (fs::is_regular_file(dest, ec)) {
-                r.ok = true; r.fromCache = true; r.localPath = dest.string();
+                r.ok = true; r.fromCache = true; r.localPath = pom2::utf8(dest);
                 r.note += std::string(r.note.empty() ? "" : ", ") + "ungzipped (cached copy)";
                 return r;
             }
             if (!writeFile(dest, image, r.error)) return r;
-            r.localPath = dest.string();
+            r.localPath = pom2::utf8(dest);
             r.note += std::string(r.note.empty() ? "" : ", ") + "ungzipped";
         }
         r.ok = true;

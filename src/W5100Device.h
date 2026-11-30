@@ -432,7 +432,59 @@ public:
         for (const Socket& s : sockets_) if (s.host != nullptr) return true;
         return false;
     }
+
+    // ── Session (docs/session-format.md, kind 43) ─────────────────────
+    // Defined in SessionCardsNet.cpp (this file's .cpp is at its line
+    // ceiling, tools/file_size_budget.txt). Unlike the rewind blob, the
+    // session form keeps Sn_IR and every byte staged in the RX ring, and it
+    // is the chip AS THE GUEST FINDS IT WITH THE CABLE PULLED: a socket
+    // that had a peer (SYN_SENT, ESTABLISHED, CLOSE_WAIT, FIN_WAIT,
+    // LAST_ACK) is written SOCK_CLOSED with Sn_IR TIMEOUT; one with none
+    // (INIT, LISTEN, UDP, IPRAW, MACRAW) goes on. Sources at the definition.
+    static constexpr std::size_t kSessionStateBytes =
+        4 + 1 + 2 + (kW5100Uport1 + 1) + (kW5100S3Max + 1 - kW5100S0Base) +
+        (kW5100MemSize - kW5100TxBase) + kSocketCount * 6;
+    void appendSessionState(std::vector<uint8_t>& out) const;
+    /// Strict: the exact length, only the statuses a session can carry,
+    /// ring cursors inside the geometry RMSR gives. False = refused; the
+    /// chip is then memory-safe but unspecified, so validate on a detached
+    /// device first (SessionCardsNet.cpp does). Host sockets are closed.
+    bool loadSessionState(const uint8_t* data, std::size_t len);
+    /// After a load, the sockets that need a host side (UDP, INIT, LISTEN)
+    /// get it back the way a guest OPEN / LISTEN would — the same factory,
+    /// local-port and loopback fences — on the card's first access or
+    /// poll, on the CPU thread, once the host has configured the card.
+    /// Inline because UthernetIICard.cpp calls it and several tests link
+    /// that file without the session layer.
+    bool sessionReattachPending() const { return reattachPending_; }
+    void reattachSessionSockets()
+    {
+        reattachPending_ = false;
+        for (size_t i = 0; i < kSocketCount; ++i) {
+            const uint8_t st = sockets_[i].status;
+            if (st != kW5100SnSrUdp && st != kW5100SnSrInit && st != kW5100SnSrListen) continue;
+            // openSystemSocket starts from clearSocket, which zeroes Sn_IR:
+            // the bits the guest has not acknowledged are its own, keep them.
+            const uint8_t pending = sockets_[i].interrupt;
+            openSystemSocket(i, st == kW5100SnSrUdp ? W5100SocketKind::Udp : W5100SocketKind::Tcp,
+                             st == kW5100SnSrUdp ? kW5100SnSrUdp : kW5100SnSrInit);
+            bool ok = sockets_[i].host != nullptr;
+            // LISTEN through the guest's own path: loopback opt-in, local
+            // port fence, one listener per port. Its refusal, or no host
+            // socket at all, is the one LISTEN already answers: SOCK_CLOSED
+            // + TIMEOUT. A UDP / INIT socket the host cannot reopen reads
+            // SOCK_CLOSED, as an OPEN the host refused does.
+            if (ok && st == kW5100SnSrListen) {
+                listenSocket(i);
+                ok = sockets_[i].status == kW5100SnSrListen;
+            }
+            if (!ok && sockets_[i].status != kW5100SnSrClosed) clearSocket(i);
+            sockets_[i].interrupt = static_cast<uint8_t>(
+                pending | (!ok && st == kW5100SnSrListen ? kW5100SnIrTimeout : 0));
+        }
+    }
 private:
+    bool reattachPending_ = false;
 
     // Buffer geometry (`Uthernet2.cpp:441-547`).
     void     setTxSizes(uint8_t value);

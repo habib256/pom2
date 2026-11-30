@@ -17,6 +17,18 @@
 #include "SamCard.h"
 #include "FourPlayCard.h"
 #include "ProDOSHardDiskCard.h"
+#include "AtaBlockDevice.h"
+#include "AiControlServer.h"
+#include "AtomicFileReplace.h"
+#include "CliDispatcher.h"
+#include "HostFileTag.h"
+#include "ProgramLoad.h"
+#include "QuickSlots.h"
+#include "SessionDebugger.h"
+#include "SessionMedia.h"
+#include "SnapshotIO.h"
+#include "SmartPortCard.h"
+#include "SmartPortHdvUnit.h"
 #include <array>
 #include "DiskIICard.h"
 #include "Mockingboard.h"
@@ -30,6 +42,10 @@
 #include <mutex>
 #include <fstream>
 #include <filesystem>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <vector>
 
 using namespace pom2;
 namespace {
@@ -301,14 +317,20 @@ void tapeRewindSession()
 }
 }
 
-// A session load must REFUSE a live Premium SoftCard, not destroy it.
+// A session load must REFUSE a live card in slot 0 it cannot carry, not
+// destroy it.
 //
 // `SlotBus::clear()` empties slot 0 — the //e auxiliary slot — along with the
 // rest, and `restoreSession`'s own slot-0 guard runs AFTER that clear. So it
-// found an empty slot, passed, and the card (its Z80, its $C07E register, its
-// live CP/M) was gone with the UI reporting "Session loaded". The outgoing
-// check now refuses first, which is what docs/session-format.md promises:
-// "No unsupported device is silently omitted", and the refusal names it.
+// found an empty slot, passed, and the card was gone with the UI reporting
+// "Session loaded". The outgoing check refuses first, which is what
+// docs/session-format.md promises: "No unsupported device is silently
+// omitted", and the refusal names it. The Premium SoftCard //e is a session
+// card since 2026-11-29 (kind 37): it is replaced as the session says, like
+// any card.
+struct AuxSlotStranger final : SlotPeripheral {
+    std::string_view name() const override { return "aux-slot stranger"; }
+};
 void premiumSoftCardSurvivesARefusedLoad()
 {
     auto source = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
@@ -321,9 +343,7 @@ void premiumSoftCardSurvivesARefusedLoad()
     target->setMachineId(snapshotMachineId(SystemProfile::AppleIIePAL));
     target->setVideoStandard(VideoStandard::PAL);
     target->memory().setIIEMode(true);
-    target->memory().slotBus().plug(
-        PremiumSoftCard::kAuxSlot,
-        std::make_unique<PremiumSoftCard>());
+    target->memory().slotBus().plug(PremiumSoftCard::kAuxSlot, std::make_unique<AuxSlotStranger>());
     assert(target->memory().slotBus().peripheral(PremiumSoftCard::kAuxSlot));
 
     std::string error;
@@ -331,11 +351,22 @@ void premiumSoftCardSurvivesARefusedLoad()
     // The refusal NAMES the card — not "slot 0", which no Slot Config row
     // shows and which would send the user looking for a slot the //e has not
     // got.
-    assert(error.find("Premium SoftCard") != std::string::npos);
+    assert(error.find("aux-slot stranger") != std::string::npos);
     assert(error.find("Machine menu") != std::string::npos);
     // And the card is still there: a refused load leaves the machine intact.
     assert(target->memory().slotBus().peripheral(PremiumSoftCard::kAuxSlot));
-    std::printf("  ok: a session load refuses a Premium SoftCard and keeps it\n");
+    std::printf("  ok: a session load refuses an unknown aux-slot card and keeps it\n");
+
+    // A Premium SoftCard there is a card the session replaces: this session
+    // has an empty aux slot, so the machine comes back without one.
+    auto psc = std::make_unique<PremiumSoftCard>();
+    psc->setMemory(&target->memory());
+    target->memory().slotBus().plug(PremiumSoftCard::kAuxSlot, std::move(psc));
+    error.clear();
+    if (!reconstructSession(*target, session, error)) { std::fprintf(stderr, "load: %s\n", error.c_str()); assert(false); }
+    assert(!target->memory().slotBus().peripheral(PremiumSoftCard::kAuxSlot));
+    assert(!target->memory().auxSlotPort());
+    std::printf("  ok: a session load replaces a Premium SoftCard like any card\n");
 }
 
 // Quitting with a loaded session's machine must not write its serial ports
@@ -368,8 +399,442 @@ void sessionMachineKeepsUserSerialAndClockSettings()
     std::printf("  ok: a session's machine leaves the serial and clock settings alone\n");
 }
 
+namespace {
+// ── A swap while a block transfer is in flight ─────────────────────────────
+// A session restored mid-call (a READ BLOCK half streamed), then the drive's
+// disk swapped (`--session-load s --mount s5d1:x`): the call begun on the old
+// disk FAILS — the bytes still to come read $FF, a write still streaming goes
+// nowhere, the card's error is raised — and the next call reads the new disk.
+// Never the new disk's bytes spliced into a block begun on the old one.
+std::string writeHdv(const std::string& leaf, uint8_t seed)
+{
+    // Over 800 KB: classifyDiskForSlot calls it a hard disk.
+    const std::string path = pom2test::tempPath(leaf);
+    std::vector<uint8_t> bytes(2048 * 512);
+    for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<uint8_t>(i * 7 + seed);
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),
+                                                static_cast<std::streamsize>(bytes.size()));
+    return path;
+}
+
+uint8_t hdvByte(uint8_t seed, std::size_t block, std::size_t offset)
+{
+    return static_cast<uint8_t>((block * 512 + offset) * 7 + seed);
+}
+
+void swapFailsTheTransferInFlight()
+{
+    std::puts("a swap mid-transfer fails the call, never splices");
+    const std::string oldDisk = writeHdv("pom2-inflight-old.hdv", 1);
+    const std::string newDisk = writeHdv("pom2-inflight-new.hdv", 99);
+    EmulationController ctrl;
+    auto port = std::make_unique<SmartPortCard>(5);
+    auto unit = std::make_unique<SmartPortHdvUnit>();
+    assert(unit->loadImage(oldDisk));
+    port->setUnit(0, std::move(unit));
+    SmartPortCard* sp = port.get();
+    auto hdv = std::make_unique<ProDOSHardDiskCard>(7);
+    assert(hdv->loadImage(oldDisk));
+    ProDOSHardDiskCard* hd = hdv.get();
+    { auto st = ctrl.lockState();
+      st.memory().slotBus().plug(5, std::move(port)); st.memory().slotBus().plug(7, std::move(hdv)); }
+
+    // SmartPort card: READ BLOCK 3, 100 bytes in.
+    sp->deviceSelectWrite(0, 0); sp->deviceSelectWrite(1, 3); sp->deviceSelectWrite(2, 0);
+    for (int i = 0; i < 100; ++i) assert(sp->deviceSelectRead(3) == hdvByte(1, 3, size_t(i)));
+    assert(sp->transferInFlight(0) == 100);
+    std::string error;
+    assert(mountSessionDrive(ctrl, 5, 0, newDisk, error));
+    for (int i = 100; i < 512; ++i) assert(sp->deviceSelectRead(3) == 0xFF);
+    assert((sp->deviceSelectRead(4) & 0x01) && "the I/O error the ROM driver tests");
+    sp->deviceSelectWrite(0, 0); sp->deviceSelectWrite(1, 3); sp->deviceSelectWrite(2, 0);
+    for (int i = 0; i < 512; ++i) assert(sp->deviceSelectRead(3) == hdvByte(99, 3, size_t(i)));
+    assert((sp->deviceSelectRead(4) & 0x01) == 0);
+    // A WRITE streaming when the disk changes: nothing reaches the new disk.
+    sp->deviceSelectWrite(0, 0); sp->deviceSelectWrite(1, 4); sp->deviceSelectWrite(2, 0);
+    for (int i = 0; i < 200; ++i) sp->deviceSelectWrite(3, 0x5A);
+    assert(mountSessionDrive(ctrl, 5, 0, oldDisk, error));
+    for (int i = 200; i < 512; ++i) sp->deviceSelectWrite(3, 0x5A);
+    assert(sp->deviceSelectRead(4) & 0x01);
+    uint8_t block[512];
+    assert(sp->unit(0)->readBlock(4, block) && block[0] == hdvByte(1, 4, 0) && block[300] == hdvByte(1, 4, 300));
+
+    // HDV card: READ block 3, 100 bytes in, then the swap.
+    hd->deviceSelectWrite(0x6, 0x00); hd->deviceSelectWrite(0x0, 3); hd->deviceSelectWrite(0x1, 0);
+    for (int i = 0; i < 100; ++i) assert(hd->deviceSelectRead(0x2) == hdvByte(1, 3, size_t(i)));
+    assert(hd->transferInFlight(0) == 100);
+    assert(mountSessionDrive(ctrl, 7, 0, newDisk, error));
+    for (int i = 100; i < 512; ++i) assert(hd->deviceSelectRead(0x2) == 0xFF);
+    assert((hd->deviceSelectRead(0x3) & 0x20) && "status bit 5: this block is not on the medium");
+    hd->deviceSelectWrite(0x0, 3); hd->deviceSelectWrite(0x1, 0);
+    assert((hd->deviceSelectRead(0x3) & 0x20) == 0);
+    for (int i = 0; i < 512; ++i) assert(hd->deviceSelectRead(0x2) == hdvByte(99, 3, size_t(i)));
+
+    // The CFFA's ATA device: a READ SECTOR in its DRQ phase ends ABORTED.
+    AtaBlockDevice ata;
+    std::vector<uint8_t> sectors(16 * 512, 0x42);
+    assert(ata.backing().loadFromBytes(sectors, "ata.hdv", ""));
+    ata.cs0_w(6, 0xE0); ata.cs0_w(2, 1); ata.cs0_w(3, 2); ata.cs0_w(4, 0); ata.cs0_w(5, 0);
+    ata.cs0_w(7, AtaBlockDevice::kCmdRead);
+    assert(ata.transferInFlight());
+    (void)ata.cs0_r(0);
+    ata.failForMediaChange();
+    assert(!ata.transferInFlight());
+    assert(ata.cs0_r(0) == 0xFFFF);
+    assert((ata.cs0_r(7) & AtaBlockDevice::kStERR) && ata.cs0_r(1) == AtaBlockDevice::kErrABRT);
+
+    std::filesystem::remove(oldDisk); std::filesystem::remove(newDisk);
+}
+// ── The debugger's working state in a session (SessionDebugger.h) ──────────
+bool sameBreakpoints(const SessionDebuggerRecord& a, const SessionDebuggerRecord& b)
+{
+    if (a.breakpoints.size() != b.breakpoints.size() || a.watchpoints.size() != b.watchpoints.size())
+        return false;
+    const auto sameGate = [](const Debugger::Gate& x, const Debugger::Gate& y) {
+        return x.beam == y.beam && x.vMin == y.vMin && x.vMax == y.vMax && x.hMin == y.hMin &&
+               x.hMax == y.hMax && x.valueOn == y.valueOn && x.valueCompare == y.valueCompare &&
+               x.value == y.value && x.ignore == y.ignore;
+    };
+    for (std::size_t i = 0; i < a.breakpoints.size(); ++i) {
+        const auto& x = a.breakpoints[i]; const auto& y = b.breakpoints[i];
+        if (!(x.at == y.at) || x.hasCondition != y.hasCondition || x.hasGate != y.hasGate) return false;
+        if (x.hasCondition && (x.condition.reg != y.condition.reg || x.condition.compare != y.condition.compare ||
+                               x.condition.value != y.condition.value || x.condition.mask != y.condition.mask))
+            return false;
+        if (x.hasGate && !sameGate(x.gate, y.gate)) return false;
+    }
+    for (std::size_t i = 0; i < a.watchpoints.size(); ++i) {
+        const auto& x = a.watchpoints[i]; const auto& y = b.watchpoints[i];
+        if (!(x.at == y.at) || x.access != y.access || x.hasGate != y.hasGate) return false;
+        if (x.hasGate && !sameGate(x.gate, y.gate)) return false;
+    }
+    return true;
+}
+
+SessionDebuggerRecord breakpointsOf(EmulationController& c)
+{
+    SessionDebuggerRecord r;
+    auto state = c.lockState();
+    (void)state;
+    captureSessionDebugger(c.debugger(), r);
+    return r;
+}
+
+void debuggerTravelsWithTheSession()
+{
+    std::puts("the debugger's breakpoints and watches in a session");
+    const auto id = snapshotMachineId(SystemProfile::AppleIIPlus);
+    auto source = std::make_unique<EmulationController>();
+    source->setMachineId(id);
+    {
+        auto state = source->lockState();
+        Debugger& d = source->debugger();
+        // Every physical bank qualifier docs/debugger-banks.md names.
+        d.addBreakpoint(0x6000);
+        d.addBreakpoint(0x6100, DebugBank{DebugBank::Aux, 1, 0});
+        d.addBreakpoint(0xD000, DebugBank{DebugBank::Language, 0, 2});
+        d.addBreakpoint(0xD100, DebugBank{DebugBank::AuxLanguage, 3, 1});
+        d.addBreakpoint(0xF800, DebugBank{DebugBank::Rom, 1, 0});
+        d.addBreakpoint(0xC600, DebugBank{DebugBank::Slot, 6, 0});
+        Debugger::Condition c; c.reg = Debugger::Register::A; c.compare = Debugger::Compare::GreaterEqual;
+        c.value = 0x42; c.mask = 0xF0;
+        d.addConditionalBreakpoint(0x6200, c, state.cpu(), DebugBank{DebugBank::Main, 0, 0});
+        Debugger::Gate g; g.beam = true; g.vMin = 10; g.vMax = 200; g.hMin = 5; g.hMax = 60; g.ignore = 3;
+        d.setBreakpointGate(DebugAddress{0x6000, {}}, g);
+        d.setWatchpoint(0x0300, Debugger::Write);
+        d.setWatchpoint(0x0400, Debugger::ReadWrite, DebugBank{DebugBank::Aux, 0, 0});
+        Debugger::Gate w; w.valueOn = true; w.valueCompare = Debugger::Compare::NotEqual; w.value = 7;
+        d.setWatchGate(DebugAddress{0x0300, {}}, w);
+        source->syncDebugHook();
+    }
+    const auto saved = breakpointsOf(*source);
+    assert(saved.breakpoints.size() == 7 && saved.watchpoints.size() == 2);
+    const std::string bundle = pom2test::tempPath("pom2-debugger.pom2session");
+    std::string error;
+    SessionSaveOptions save; save.debugger = true;
+    assert(saveSessionFile(*source, bundle, error, save));
+
+    // A fresh debugger takes the session's, exactly.
+    {
+        auto target = std::make_unique<EmulationController>();
+        target->setMachineId(id);
+        std::vector<std::string> notes;
+        SessionLoadOptions load; load.notes = &notes;
+        assert(loadSessionFile(*target, bundle, error, load));
+        assert(sameBreakpoints(breakpointsOf(*target), saved) && "every qualifier, condition and gate");
+        assert(!notes.empty() && notes[0].find("restored") != std::string::npos);
+    }
+    // An occupied one is KEPT, and the load says so (the default never
+    // destroys work); asked, it is replaced; told to keep, untouched.
+    {
+        auto target = std::make_unique<EmulationController>();
+        target->setMachineId(id);
+        { auto state = target->lockState(); (void)state; target->debugger().addBreakpoint(0x1234); }
+        std::vector<std::string> notes;
+        SessionLoadOptions load; load.notes = &notes;
+        assert(loadSessionFile(*target, bundle, error, load));
+        const auto mine = breakpointsOf(*target);
+        assert(mine.breakpoints.size() == 1 && mine.breakpoints[0].at.addr == 0x1234 &&
+               mine.watchpoints.empty() && "the running debugger's own stops survive");
+        assert(!notes.empty() && notes[0].find("kept") != std::string::npos);
+        load.debugger = DebuggerRestore::Replace;
+        assert(loadSessionFile(*target, bundle, error, load));
+        assert(sameBreakpoints(breakpointsOf(*target), saved));
+    }
+    {
+        auto target = std::make_unique<EmulationController>();
+        target->setMachineId(id);
+        SessionLoadOptions load; load.debugger = DebuggerRestore::Keep;
+        assert(loadSessionFile(*target, bundle, error, load));
+        assert(breakpointsOf(*target).breakpoints.empty() && "--session-keep-debugger: never touched");
+    }
+    // An older reader skips the section: the machine restores as before.
+    {
+        std::vector<uint8_t> bytes; SessionArchive archive;
+        assert(readSnapshotFileBytes(bundle, bytes, error) && decodeSessionArchive(bytes, archive, error));
+        bool present = false; SessionDebuggerRecord record;
+        assert(readSessionDebugger(archive.core, present, record, error) && present);
+        auto target = std::make_unique<EmulationController>();
+        target->setMachineId(id);
+        auto state = target->lockState();
+        assert(restoreSession(archive, state.cpu(), state.memory(), id, error));
+        // A malformed record refuses the whole session, nothing replaced.
+        SessionArchive forged = capture(*source);
+        appendSessionCoreSection(forged.core, kSessionDebuggerSection, {1, 1, 0, 0x60, 99, 0, 0, 0});
+        std::vector<uint8_t> encoded;
+        assert(encodeSessionArchive(forged, encoded, error));
+        std::ofstream(bundle, std::ios::binary | std::ios::trunc)
+            .write(reinterpret_cast<const char*>(encoded.data()), static_cast<std::streamsize>(encoded.size()));
+    }
+    {
+        auto target = std::make_unique<EmulationController>();
+        target->setMachineId(id);
+        { auto state = target->lockState(); state.cpu().setProgramCounter(0x4321); }
+        assert(!loadSessionFile(*target, bundle, error) && error.find("debugger") != std::string::npos);
+        auto state = target->lockState();
+        assert(state.cpu().getProgramCounter() == 0x4321);
+    }
+    // A machine with no breakpoints writes no section at all: byte-identical
+    // to a session saved before the record existed.
+    {
+        auto plain = std::make_unique<EmulationController>();
+        plain->setMachineId(id);
+        assert(saveSessionFile(*plain, bundle, error, save));
+        std::vector<uint8_t> bytes; SessionArchive archive;
+        assert(readSnapshotFileBytes(bundle, bytes, error) && decodeSessionArchive(bytes, archive, error));
+        bool present = true; SessionDebuggerRecord record;
+        assert(readSessionDebugger(archive.core, present, record, error) && !present);
+    }
+    std::filesystem::remove(bundle);
+}
+
+// ── Quick save / quick load (QuickSlots.h) ──────────────────────────────────
+void quickSlots()
+{
+    std::puts("quick save slots, an empty slot, the undo of a load");
+    const auto dir = std::filesystem::u8path(pom2test::tempPath("pom2-quickslots"));
+    std::filesystem::remove_all(dir);
+    QuickSlots slots;
+    slots.setDefaultDirectory(dir);
+    auto ctrl = std::make_unique<EmulationController>();
+    ctrl->setMachineId(snapshotMachineId(SystemProfile::AppleIIPlus));
+    { auto state = ctrl->lockState(); state.cpu().setProgramCounter(0x1111); }
+    auto saved = slots.run(*ctrl, QuickSlots::Action::Save, 1, false);
+    assert(saved.ok && std::filesystem::exists(dir / "slot1.pom2session"));
+    assert(saved.message.find("slot 1") != std::string::npos);
+    auto empty = slots.run(*ctrl, QuickSlots::Action::Load, 2, false);
+    assert(!empty.ok && empty.message.find("empty") != std::string::npos && "an empty slot does nothing");
+    { auto state = ctrl->lockState(); state.cpu().setProgramCounter(0x2222); }
+    auto loaded = slots.run(*ctrl, QuickSlots::Action::Load, 1, false);
+    assert(loaded.ok);
+    { auto state = ctrl->lockState(); assert(state.cpu().getProgramCounter() == 0x1111); }
+    assert(std::filesystem::exists(slots.undoPath()) && "the state before the load is kept");
+    auto undone = slots.run(*ctrl, QuickSlots::Action::UndoLoad, 0, false);
+    assert(undone.ok);
+    { auto state = ctrl->lockState(); assert(state.cpu().getProgramCounter() == 0x2222); }
+    auto redone = slots.run(*ctrl, QuickSlots::Action::UndoLoad, 0, false);
+    assert(redone.ok && "a second undo redoes");
+    { auto state = ctrl->lockState(); assert(state.cpu().getProgramCounter() == 0x1111); }
+    assert(!slots.run(*ctrl, QuickSlots::Action::Save, 10, false).ok);
+    // Next to the session loaded by name: per project, plain files.
+    QuickSlots::anchorOn((dir / "part4.pom2session").u8string());
+    assert(slots.slotPath(3) == std::filesystem::absolute(dir / "part4-slot3.pom2session").lexically_normal());
+    auto fresh = slots.run(*ctrl, QuickSlots::Action::SaveNew, 0, false);
+    assert(fresh.ok);
+    bool found = false;
+    for (const auto& entry : std::filesystem::directory_iterator(dir))
+        found = found || entry.path().filename().u8string().rfind("part4-", 0) == 0;
+    assert(found && "the timestamped file, named after the session");
+    std::filesystem::remove_all(dir);
+}
+
+// ── Windows-shaped paths, on every platform ─────────────────────────────────
+// This suite runs in the Windows CI job (tests/cmake/Pom2PortableTests.cmake):
+// the pure-logic cases below are proven there AND here, the file cases each
+// on its own system.
+std::optional<CliPlan> parseLine(std::vector<std::string> words)
+{
+    words.insert(words.begin(), "POM2");
+    std::vector<char*> argv;
+    for (auto& w : words) argv.push_back(w.data());
+    bool help = false;
+    return parseCli(static_cast<int>(argv.size()), argv.data(), help);
+}
+
+void windowsShapedPaths()
+{
+    std::puts("Windows-shaped paths: parsing, recorded paths, the fence");
+    using K = CliAction::Kind;
+    // --load: a drive letter is a path, ADDR: before it still splits.
+    struct LoadCase { const char* arg; int addr; const char* path; };
+    const LoadCase loads[] = {
+        {"C:\\dev\\demo\\PART5#066000",       -1,     "C:\\dev\\demo\\PART5#066000"},
+        {"c:\\dev\\demo\\part5#066000",       -1,     "c:\\dev\\demo\\part5#066000"},
+        {"C:/dev/x.bin",                      -1,     "C:/dev/x.bin"},
+        {"6000:C:\\dev\\part5.bin",           0x6000, "C:\\dev\\part5.bin"},
+        {"6000:c:/dev/part5.bin",             0x6000, "c:/dev/part5.bin"},
+        {"\\\\server\\share\\x.bin",          -1,     "\\\\server\\share\\x.bin"},
+        {"..\\build\\x.bin",                  -1,     "..\\build\\x.bin"},
+        {"C0\\x.bin",                         -1,     "C0\\x.bin"},
+        {"BEEF:file",                         0xBEEF, "file"},
+        // One letter, a colon and no separator: ADDR:PATH — $000C, "x".
+        // (Write .\x or C:\…\x for a file.)
+        {"C:x",                               0x000C, "x"},
+        {"C:\\Users\\J\xC3\xA9r\xC3\xB4me\\demo\\PART5 final#066000", -1,
+         "C:\\Users\\J\xC3\xA9r\xC3\xB4me\\demo\\PART5 final#066000"},
+    };
+    for (const auto& c : loads) {
+        const auto plan = parseLine({"--load", c.arg});
+        assert(plan && plan->deferredActions.size() == 1 && plan->deferredActions[0].kind == K::Load);
+        if (plan->deferredActions[0].addressI != c.addr || plan->deferredActions[0].pathS != c.path) {
+            std::fprintf(stderr, "--load %s -> %d %s\n", c.arg, plan->deferredActions[0].addressI,
+                         plan->deferredActions[0].pathS.c_str());
+            assert(false);
+        }
+    }
+    auto plan = parseLine({"--session-load", "C:\\dev\\part4.pom2session", "--session-reopen-disks",
+                           "--mount", "s6d1:C:\\dev\\megademo.dsk", "--35-disk2", "D:\\disks\\data.po",
+                           "--session-save-no-paths", "C:\\dev\\shared.pom2session",
+                           "--symbols", "C:\\dev\\part5.lbl", "--source-map", "C:\\dev\\part5.rep"});
+    assert(plan && plan->deferredActions.size() == 4);
+    assert(plan->deferredActions[0].pathS == "C:\\dev\\part4.pom2session" && plan->deferredActions[0].reopenDisks);
+    assert(plan->deferredActions[1].kind == K::Mount && plan->deferredActions[1].slotI == 6 &&
+           plan->deferredActions[1].pathS == "C:\\dev\\megademo.dsk");
+    assert(plan->deferredActions[2].kind == K::Mount && plan->deferredActions[2].slotI == 0 &&
+           plan->deferredActions[2].driveI == 2 && plan->deferredActions[2].pathS == "D:\\disks\\data.po");
+    assert(plan->deferredActions[3].kind == K::SessionSave && !plan->deferredActions[3].recordPaths &&
+           plan->deferredActions[3].pathS == "C:\\dev\\shared.pom2session");
+    assert(plan->symbolsPath == "C:\\dev\\part5.lbl" && plan->sourceMapPath == "C:\\dev\\part5.rep");
+    // The #TTAAAA tag ends the NAME, backslashes before it or not.
+    {
+        std::string name = "C:\\dev\\PART5#066000";
+        std::uint8_t type = 0; std::uint16_t aux = 0;
+        assert(stripHostFileTag(name, type, aux) && type == 0x06 && aux == 0x6000);
+    }
+    // A recorded path, from its text alone: native, foreign or relative.
+    assert(hostPathShape("C:\\dev\\x.dsk", true) == HostPathShape::Native);
+    assert(hostPathShape("c:/dev/x.dsk", true) == HostPathShape::Native);
+    assert(hostPathShape("\\\\server\\share\\x.dsk", true) == HostPathShape::Native);
+    assert(hostPathShape("/home/u/x.dsk", true) == HostPathShape::Foreign);
+    assert(hostPathShape("C:x.dsk", true) == HostPathShape::Relative);
+    assert(hostPathShape("x.dsk", true) == HostPathShape::Relative);
+    assert(hostPathShape("/home/u/x.dsk", false) == HostPathShape::Native);
+    assert(hostPathShape("C:\\dev\\x.dsk", false) == HostPathShape::Foreign);
+    assert(hostPathShape("\\\\server\\share\\x.dsk", false) == HostPathShape::Foreign);
+    assert(hostPathShape("..\\x.dsk", false) == HostPathShape::Relative);
+#ifdef _WIN32
+    const char* foreign = "/home/u/demo/megademo.dsk";
+#else
+    const char* foreign = "C:\\Users\\u\\demo\\megademo.dsk";
+#endif
+    // A path saved on the other system: the drive keeps its copy, and no
+    // file call is made on it (the note says why).
+    {
+        auto ctrl = std::make_unique<EmulationController>();
+        std::vector<std::string> kept;
+        const std::vector<SessionHostPath> recorded{{6, 0, foreign}};
+        assert(reopenSessionDisks(*ctrl, recorded, {}, kept) == 0);
+        assert(kept.size() == 1 && kept[0].find("not a path on this computer") != std::string::npos);
+    }
+    // A real file whose name is not ASCII, has spaces and a '#': read through
+    // u8path (the convention every file this weekend added opens with).
+    {
+        const auto dir = std::filesystem::temp_directory_path() / "pom2-paths";
+        std::filesystem::create_directories(dir);
+        const auto file = dir / std::filesystem::u8path("J\xC3\xA9r\xC3\xB4me \xC3\xBC #066000");
+        { std::ofstream out(file, std::ios::binary); out.put(char(0x60)); }
+        ProgramImage image; std::string error;
+        assert(readProgramImage(file.u8string(), -1, image, error) && image.address == 0x6000 &&
+               image.bytes.size() == 1);
+        // The fence (AiControlServer, a security boundary): an escape is
+        // refused however it is spelt; what it accepts stays inside.
+        const auto previous = std::filesystem::current_path();
+        const auto inside = dir / "project";
+        std::filesystem::create_directories(inside / "sub");
+        { std::ofstream(inside / "x.bin", std::ios::binary).put(1); }
+        { std::ofstream(dir / "outside.bin", std::ios::binary).put(1); }
+        std::filesystem::current_path(inside);
+        const auto root = std::filesystem::weakly_canonical(inside);
+        const auto within = [&](const std::optional<std::string>& got) {
+            if (!got) return true;                                     // refused: fine
+            const auto p = std::filesystem::u8path(*got);
+            auto r = root.begin(), q = p.begin();
+            for (; r != root.end(); ++r, ++q) if (q == p.end() || *r != *q) return false;
+            return true;
+        };
+        assert(AiControlServer::fencedPath("x.bin", true) && "a file in the working directory");
+        assert(!AiControlServer::fencedPath("../outside.bin", true));
+        assert(!AiControlServer::fencedPath("sub/../../outside.bin", true));
+        for (const char* spelt : {"..\\outside.bin", "sub\\..\\..\\outside.bin", "sub/..\\..\\outside.bin",
+                                  "Z:\\outside.bin", "\\\\?\\C:\\Windows\\win.ini", "C:\\Windows\\win.ini",
+                                  "/etc/hosts", "..\\..\\..\\..\\..\\..\\..\\Windows\\win.ini"}) {
+            if (!within(AiControlServer::fencedPath(spelt, false)) ||
+                !within(AiControlServer::fencedPath(spelt, true))) {
+                std::fprintf(stderr, "the fence let %s out\n", spelt);
+                assert(false);
+            }
+        }
+#ifdef _WIN32
+        // Windows: the case of a spelling and the separators do not matter.
+        std::string upper = (inside / "x.bin").u8string();
+        for (auto& ch : upper) if (ch >= 'a' && ch <= 'z') ch = char(ch - 'a' + 'A');
+        assert(AiControlServer::fencedPath(upper, true) && "C:\\DEV vs c:\\dev: one folder");
+        assert(AiControlServer::fencedPath("sub\\..\\x.bin", true));
+        assert(!AiControlServer::fencedPath("..\\outside.bin", true));
+#endif
+        std::filesystem::current_path(previous);
+        std::filesystem::remove_all(dir);
+    }
+    // The atomic replace with the target held open (an IDE, an assembler):
+    // it lands, or it fails and leaves the old file whole — never half.
+    {
+        const auto dir = std::filesystem::temp_directory_path() / "pom2-atomic-open";
+        std::filesystem::create_directories(dir);
+        const auto target = dir / "held.pom2session";
+        { std::ofstream(target, std::ios::binary) << "old"; }
+        std::ifstream held(target, std::ios::binary);
+        std::error_code ec;
+        const char fresh[] = "new contents";
+        const bool landed = writeFileAtomic(target.u8string(), fresh, sizeof fresh - 1, ec);
+        held.close();
+        std::ifstream back(target, std::ios::binary);
+        const std::string now((std::istreambuf_iterator<char>(back)), std::istreambuf_iterator<char>());
+        assert(landed ? now == "new contents" : (now == "old" && ec));
+        back.close();
+        std::size_t files = 0;
+        for (const auto& e : std::filesystem::directory_iterator(dir)) { (void)e; ++files; }
+        assert(files == 1 && "no temporary sibling left behind");
+        std::filesystem::remove_all(dir);
+    }
+}
+}  // namespace
+
 int main()
 {
+    windowsShapedPaths();
+    debuggerTravelsWithTheSession();
+    quickSlots();
+    swapFailsTheTransferInFlight();
     sessionMachineKeepsUserSerialAndClockSettings();
     profiles(); legacyBundles(); zipAndExpansions(); transwarp(); cffaAndFolder(); outgoingDurability(); tapes();
     tapeRewindSession();
@@ -457,6 +922,22 @@ int main()
         });
         std::string e;
         assert(!throwing.load(session, e) && e == "out of memory");
+    }
+    // A drive swap after a session load (`--session-load s --mount s6d1:x`)
+    // goes through the same queue: posted from another thread, run on the
+    // owner, in order. A queue given no mounter refuses one.
+    {
+        std::thread::id ranOn;
+        SessionLoadQueue swaps([](const SessionArchive&, std::string&) { return true; },
+            [&ranOn](int slot, int drive, const std::string& path, std::string&) {
+                ranOn = std::this_thread::get_id();
+                return slot == 6 && drive == 0 && path == "new.dsk";
+            });
+        auto posted = std::async(std::launch::async, [&] { std::string e; return swaps.mount(6, 0, "new.dsk", e); });
+        while (posted.wait_for(std::chrono::milliseconds(1)) != std::future_status::ready) swaps.process();
+        assert(posted.get() && ranOn == owner);
+        std::string e;
+        assert(!queue->mount(6, 0, "new.dsk", e) && !e.empty());
     }
     auto blocked = std::async(std::launch::async, [&] { std::string e; return queue->load(session, e); });
     queue->close(); assert(!blocked.get());

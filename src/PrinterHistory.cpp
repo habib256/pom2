@@ -28,6 +28,7 @@
 // Pom2HgrPaintHost.cpp, the same arrangement ImageWriterPdf.cpp documents.
 #include "stb_image.h"
 #include "stb_image_write.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <chrono>
@@ -190,7 +191,7 @@ public:
     {
 #ifndef __EMSCRIPTEN__      // one tab, one thread: nobody to exclude
         if (dir.empty()) return;
-        const fs::path path = fs::path(dir) / kLockName;
+        const fs::path path = pom2::fsPath(dir) / pom2::fsPath(kLockName);
         constexpr int kWaitMs = 2000;
         constexpr int kStepMs = 2;
         for (int waited = 0; ; waited += kStepMs) {
@@ -219,7 +220,7 @@ public:
         static std::atomic<bool> warned{false};
         if (!warned.exchange(true))
             pom2::log().warn("PrinterHistory",
-                "cannot lock " + path.string() + " — continuing without; two "
+                "cannot lock " + pom2::utf8(path) + " — continuing without; two "
                 "POM2s printing at the same moment may lose a history page");
 #else
         (void)dir;
@@ -258,8 +259,8 @@ uint64_t PrinterHistory::highestPageFileNumber() const
     // evidence of what is taken, so read it.
     uint64_t highest = 0;
     std::error_code ec;
-    for (const auto& entry : fs::directory_iterator(dir_, ec)) {
-        const std::string file = entry.path().filename().string();
+    for (const auto& entry : fs::directory_iterator(pom2::fsPath(dir_), ec)) {
+        const std::string file = pom2::utf8(entry.path().filename());
         std::error_code typeEc;
         if (!entry.is_regular_file(typeEc) || !validPageFile(file)) continue;
         try {
@@ -298,7 +299,7 @@ bool PrinterHistory::open(const std::string& dir, std::string& err)
     pendingDeletes_.clear(); // pending names belong to the previous `dir_`
 
     std::error_code ec;
-    fs::create_directories(dir, ec);
+    fs::create_directories(pom2::fsPath(dir), ec);
     if (ec) {
         err = "cannot create " + dir + ": " + ec.message();
         return false;
@@ -331,7 +332,7 @@ bool PrinterHistory::open(const std::string& dir, std::string& err)
     pages_.erase(std::remove_if(pages_.begin(), pages_.end(),
                                 [&](const HistoryPage& p) {
                                     std::error_code pageEc;
-                                    return !fs::exists(fs::path(dir_) / p.file,
+                                    return !fs::exists(pom2::fsPath(dir_) / pom2::fsPath(p.file),
                                                        pageEc);
                                 }),
                  pages_.end());
@@ -349,10 +350,10 @@ bool PrinterHistory::open(const std::string& dir, std::string& err)
         // Both no-sweep paths leave PNGs on disk that no index accounts for,
         // so the filename counter has to come from the directory instead.
         resumeCountersFromDirectory();
-        const fs::path bad = fs::path(dir_) / kIndexName;
+        const fs::path bad = pom2::fsPath(dir_) / pom2::fsPath(kIndexName);
         std::error_code mvEc;
-        fs::rename(bad, fs::path(dir_) /
-                            (std::string(kIndexName) + ".bad-" + fileStamp()),
+        fs::rename(bad, pom2::fsPath(dir_) /
+                            pom2::fsPath(std::string(kIndexName) + ".bad-" + fileStamp()),
                    mvEc);
         pom2::log().warn("PrinterHistory",
             mvEc ? "unreadable index kept in place (" + mvEc.message() +
@@ -371,8 +372,8 @@ bool PrinterHistory::open(const std::string& dir, std::string& err)
 
     // Clean safe, unreferenced page files left by a prior locked-file delete
     // or a process killed between PNG creation and index repair.
-    for (const auto& entry : fs::directory_iterator(dir_, ec)) {
-        const std::string file = entry.path().filename().string();
+    for (const auto& entry : fs::directory_iterator(pom2::fsPath(dir_), ec)) {
+        const std::string file = pom2::utf8(entry.path().filename());
         std::error_code typeEc;
         if (entry.is_regular_file(typeEc) && validPageFile(file) &&
             std::find(live.begin(), live.end(), file) == live.end())
@@ -383,7 +384,7 @@ bool PrinterHistory::open(const std::string& dir, std::string& err)
 
 PrinterHistory::IndexState PrinterHistory::readIndex(bool keepMissing)
 {
-    const fs::path path = fs::path(dir_) / kIndexName;
+    const fs::path path = pom2::fsPath(dir_) / pom2::fsPath(kIndexName);
     std::error_code ec;
     constexpr std::uintmax_t kMaxIndexBytes = 1024u * 1024u;
     const auto bytes = fs::file_size(path, ec);
@@ -441,7 +442,7 @@ PrinterHistory::IndexState PrinterHistory::readIndex(bool keepMissing)
         // Drop entries whose PNG has gone — a user who deleted files by hand
         // should not get a history full of dead rows.
         std::error_code pageEc;
-        if (!keepMissing && !fs::exists(fs::path(dir_) / p.file, pageEc)) continue;
+        if (!keepMissing && !fs::exists(pom2::fsPath(dir_) / pom2::fsPath(p.file), pageEc)) continue;
 
         nextJob_ = std::max(nextJob_, p.job + 1);
         // File names are pNNNNNN.png; recover the counter so a new page never
@@ -510,7 +511,7 @@ void PrinterHistory::mergeForeignPages()
                         [&](const HistoryPage& d) { return d.file == p.file; }))
                     return false;
                 std::error_code ec;
-                return !fs::exists(fs::path(dir_) / p.file, ec);
+                return !fs::exists(pom2::fsPath(dir_) / pom2::fsPath(p.file), ec);
             }), pages_.end());
     }
     bool added = false;
@@ -522,7 +523,7 @@ void PrinterHistory::mergeForeignPages()
         // (A foreign row still being written does — or will, and is kept.)
         if (number(d) < nextFileAtLastMerge_) {
             std::error_code ec;
-            if (!fs::exists(fs::path(dir_) / d.file, ec)) continue;
+            if (!fs::exists(pom2::fsPath(dir_) / pom2::fsPath(d.file), ec)) continue;
         }
         pages_.push_back(std::move(d));
         added = true;
@@ -547,7 +548,7 @@ void PrinterHistory::trimToCap(std::vector<std::string>& evicted)
 
 bool PrinterHistory::writeIndex(std::string& err) const
 {
-    const fs::path final = fs::path(dir_) / kIndexName;
+    const fs::path final = pom2::fsPath(dir_) / pom2::fsPath(kIndexName);
     // Unique per process + per call: two POM2 instances printing into one
     // per-user history both wrote `index.txt.tmp`. See tempSiblingPath().
     const fs::path tmp   = tempSiblingPath(final);
@@ -557,7 +558,7 @@ bool PrinterHistory::writeIndex(std::string& err) const
     // prepareTempPath().
     std::error_code tmpEc;
     if (!prepareTempPath(tmp, tmpEc)) {
-        err = "cannot prepare " + tmp.string() + ": " + tmpEc.message();
+        err = "cannot prepare " + pom2::utf8(tmp) + ": " + tmpEc.message();
         return false;
     }
     // The temp name is unique per call, so every failure path must remove it
@@ -568,7 +569,7 @@ bool PrinterHistory::writeIndex(std::string& err) const
     };
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!out) { err = "cannot write " + tmp.string(); return false; }
+        if (!out) { err = "cannot write " + pom2::utf8(tmp); return false; }
         out << kIndexMagic << "\n";
         // Oldest first on disk: appending is then the natural order, and a
         // reader that stops early still has the oldest records intact.
@@ -581,7 +582,7 @@ bool PrinterHistory::writeIndex(std::string& err) const
         out.flush();
         out.close();
         if (!out) {
-            err = "write failed: " + tmp.string();
+            err = "write failed: " + pom2::utf8(tmp);
             discardTemp();
             return false;
         }
@@ -730,14 +731,14 @@ void PrinterHistory::writerLoop()
 
         std::vector<uint8_t> rgba;
         ImageWriter::pageToRgba(job.page, rgba);
-        const fs::path out = fs::path(dir) / job.file;
+        const fs::path out = pom2::fsPath(dir) / pom2::fsPath(job.file);
         const fs::path tmp = tempSiblingPath(out);
         std::error_code tmpEc;
         const bool tmpOk = prepareTempPath(tmp, tmpEc);
         bool written = tmpOk &&
                        rgba.size() >= static_cast<size_t>(job.page.w) *
                                       static_cast<size_t>(job.page.h) * 4 &&
-                       stbi_write_png(tmp.string().c_str(), job.page.w,
+                       stbi_write_png(pom2::utf8(tmp).c_str(), job.page.w,
                                       job.page.h, 4, rgba.data(),
                                       job.page.w * 4);
         std::error_code commitEc;
@@ -746,7 +747,7 @@ void PrinterHistory::writerLoop()
             std::error_code ignored;
             fs::remove(tmp, ignored);
             pom2::log().warn("PrinterHistory",
-                             "cannot write " + out.string() +
+                             "cannot write " + pom2::utf8(out) +
                              (commitEc ? ": " + commitEc.message() : ""));
         }
 
@@ -951,7 +952,7 @@ void PrinterHistory::removeOrQueue(const std::string& file)
                                   });
     }
     std::error_code ec;
-    const bool removed = fs::remove(fs::path(dir_) / file, ec);
+    const bool removed = fs::remove(pom2::fsPath(dir_) / pom2::fsPath(file), ec);
     if ((ec || stillQueued) &&
         std::find(pendingDeletes_.begin(), pendingDeletes_.end(), file) ==
             pendingDeletes_.end()) {
@@ -995,16 +996,16 @@ bool PrinterHistory::loadRgba(const HistoryPage& p, std::vector<uint8_t>& rgba,
         }
     }
 
-    const fs::path full = fs::path(dir_) / p.file;
+    const fs::path full = pom2::fsPath(dir_) / pom2::fsPath(p.file);
     std::error_code ec;
     const uintmax_t fileBytes = fs::file_size(full, ec);
     if (ec || fileBytes > kMaxPagePngBytes) {
-        err = ec ? "cannot stat " + full.string()
+        err = ec ? "cannot stat " + pom2::utf8(full)
                  : "history page exceeds the encoded-size limit";
         return false;
     }
     int infoW = 0, infoH = 0, infoComp = 0;
-    if (!stbi_info(full.string().c_str(), &infoW, &infoH, &infoComp) ||
+    if (!stbi_info(pom2::utf8(full).c_str(), &infoW, &infoH, &infoComp) ||
         infoW <= 0 || infoH <= 0 || infoW > kMaxPageDimension ||
         infoH > kMaxPageDimension ||
         static_cast<uint64_t>(infoW) * static_cast<uint64_t>(infoH) >
@@ -1013,9 +1014,9 @@ bool PrinterHistory::loadRgba(const HistoryPage& p, std::vector<uint8_t>& rgba,
         return false;
     }
     int comp = 0;
-    unsigned char* data = stbi_load(full.string().c_str(), &w, &h, &comp, 4);
+    unsigned char* data = stbi_load(pom2::utf8(full).c_str(), &w, &h, &comp, 4);
     if (!data) {
-        err = "cannot read " + full.string();
+        err = "cannot read " + pom2::utf8(full);
         return false;
     }
     if (w <= 0 || h <= 0 || w > kMaxPageDimension ||

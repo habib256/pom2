@@ -34,6 +34,7 @@
 #include "VirtualIISoundCatalog.h"
 
 #include "imgui.h"
+#include "Utf8Path.h"
 
 #include <array>
 #include <cstdio>
@@ -83,7 +84,7 @@ std::string humanSize(std::uint64_t n)
 bool virtualIIFileDecodes(const fs::path& root, const std::string& path)
 {
     for (const auto& file : virtualIISoundFiles(path))
-        if (FloppySoundDevice::canDecodeSample((root / file).string())) return true;
+        if (FloppySoundDevice::canDecodeSample(pom2::utf8(root / pom2::fsPath(file)))) return true;
     return false;
 }
 
@@ -170,7 +171,7 @@ std::uint32_t RomStatus_ImGui::crc32File(const std::string& path,
                                          std::uint64_t& sizeOut)
 {
     sizeOut = 0;
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) return 0;
     const auto& tbl = crcTable();
     std::uint32_t c = 0xFFFFFFFFu;
@@ -191,7 +192,7 @@ void RomStatus_ImGui::scanProbe(Probe& p, bool decodeAudio)
         FileState& fsx = p.files[i];
         fsx.resolved = pom2::findResource(p.baseDir.empty()
             ? fsx.candidate
-            : (fs::path(p.baseDir) / fsx.candidate).string());
+            : pom2::utf8(pom2::fsPath(p.baseDir) / pom2::fsPath(fsx.candidate)));
         fsx.found    = !fsx.resolved.empty();
         fsx.unreadableAudio = false;
         fsx.size     = 0;
@@ -245,13 +246,13 @@ void RomStatus_ImGui::rescan()
     missingImportOnly_ = 0;
 
     for (const auto& d : pom2::resourceSearchDirs()) {
-        searchRoots_.push_back(d.string());
+        searchRoots_.push_back(pom2::utf8(d));
         std::error_code ec;
         if (romDir_.empty() && fs::is_directory(d / "roms", ec)) {
             // Absolute: with several search roots (CWD, exe dir, install
             // prefix) "roms" alone does not say which one won.
             const fs::path abs = fs::absolute(d / "roms", ec);
-            romDir_ = ec ? (d / "roms").string() : abs.lexically_normal().string();
+            romDir_ = ec ? pom2::utf8(d / "roms") : pom2::utf8(abs.lexically_normal());
         }
     }
 
@@ -349,12 +350,12 @@ void RomStatus_ImGui::rescan()
         if (candidate.empty()) continue;
         const std::string resolved = pom2::findResource(candidate);
         std::error_code ec;
-        if (resolved.empty() || !fs::is_directory(resolved, ec)) continue;
+        if (resolved.empty() || !fs::is_directory(pom2::fsPath(resolved), ec)) continue;
         inspectedVirtualDirs.push_back(resolved);
         if (firstExisting.empty()) firstExisting = resolved;
         bool complete = true;
         for (const auto& asset : kVirtualIISoundAssets)
-            if (asset.required && !virtualIIFileDecodes(resolved, asset.path))
+            if (asset.required && !virtualIIFileDecodes(pom2::fsPath(resolved), asset.path))
                 complete = false;
         if (complete) { virtualIIRoot_ = resolved; break; }
     }
@@ -365,7 +366,7 @@ void RomStatus_ImGui::rescan()
     for (const auto& asset : kVirtualIISoundAssets) {
         Probe p;
         p.group = "Virtual II recordings";
-        p.name = fs::path(asset.path).stem().string();
+        p.name = pom2::utf8(pom2::fsPath(asset.path).stem());
         p.note = asset.required
             ? "The Virtual II drive bank needs this recording; POM2 uses "
               "MAME drive sounds when the required set is incomplete."
@@ -390,10 +391,10 @@ void RomStatus_ImGui::rescan()
     for (auto it = inspectedVirtualDirs.rbegin();
          it != inspectedVirtualDirs.rend(); ++it)
         for (const auto& file : virtualIISoundFiles(kVirtualIIPrinterSound))
-            printer.files.emplace_back((fs::path(*it) / file).string());
+            printer.files.emplace_back(pom2::utf8(pom2::fsPath(*it) / pom2::fsPath(file)));
     if (printer.files.empty())
         printer.files.emplace_back(
-            (fs::path(virtualIIRoot_) / kVirtualIIPrinterSound).string());
+            pom2::utf8(pom2::fsPath(virtualIIRoot_) / pom2::fsPath(kVirtualIIPrinterSound)));
     scanProbe(printer);
     printer.usedIndex = -1;
     for (std::size_t i = 0; i < printer.files.size(); ++i) {
@@ -728,7 +729,7 @@ void RomStatus_ImGui::render(bool* open, const std::string& activeProfileName,
                                        "", "", "", picked) ==
                 pom2::FileDialogResult::Selected) {
                 const pom2::RomImportResult r =
-                    pom2::importRoms({ std::filesystem::path(picked) },
+                    pom2::importRoms({ pom2::fsPath(picked) },
                                      pom2::writableRomsDir());
                 if (r.installed) pom2::markPersistentStateDirty();
                 noteImport(r.summary);

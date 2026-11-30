@@ -16,8 +16,10 @@
 
 // AyKeysEditor — see the header. Layout, top to bottom:
 //   1. transport: Load, Play/Pause, Stop, Loop, position / length, title,
-//      [8910 | 8913], [Spectrum | Mockingboard] clock ("As written" in place
-//      of "Spectrum" for a VGM or YM)
+//      [8910 | 8913], [Mockingboard | Atari ST | Spectrum | As written]
+//      clock ("As written" greyed until a tune is loaded); under the
+//      title, the clock the tune was written for and where that came from
+//      (its header, or a convention), and the rescale in effect
 //   2. the registers, one row per chip, then each chip decoded
 //   3. the keyboard's instrument
 //   4. the piano, the full width of the window
@@ -28,6 +30,7 @@
 #include "aykeys/Pt3Player.h"
 
 #include "imgui.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cmath>
@@ -122,21 +125,39 @@ void flow(float width, float gap = -1.0f)
     if (ImGui::GetContentRegionAvail().x < width) ImGui::NewLine();
 }
 
-/// Segmented two-choice button pair; returns the choice (0/1).
-int segmented(const char* id, const char* a, const char* b, int value, const char* tipA, const char* tipB)
+/// Segmented row of `n` buttons, one lit; returns the choice (0..n-1).
+/// `disabled`, when given, greys the buttons it marks (their tooltips still
+/// show, to say why).
+int segmented(const char* id, const char* const* labels, const std::string* tips, int n, int value,
+              const bool* disabled = nullptr)
 {
     ImGui::PushID(id);
     int out = value;
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < n; ++i) {
         if (i) ImGui::SameLine(0.0f, 1.0f);
         const bool on = value == i;
+        const bool off = disabled && disabled[i];
         if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        if (ImGui::SmallButton(i ? b : a)) out = i;
+        ImGui::BeginDisabled(off);
+        if (ImGui::SmallButton(labels[i])) out = i;
+        ImGui::EndDisabled();
         if (on) ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i ? tipB : tipA);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tips[i].c_str());
     }
     ImGui::PopID();
     return out;
+}
+
+/// The targets, in ChipTarget order (the buttons' order).
+const char* const kTargetLabels[kChipTargetCount] = { "Mockingboard", "Atari ST", "Spectrum", "As written" };
+
+/// What a tune written for `fromHz` becomes on a chip at `toHz`.
+std::string rescaleText(double fromHz, double toHz)
+{
+    if (fromHz == toHz) return "its own clock: the registers play exactly as written";
+    char b[96];
+    std::snprintf(b, sizeof b, "tone, noise and envelope periods x%.4f, rounded", toHz / fromHz);
+    return b;
 }
 
 }  // namespace
@@ -151,20 +172,21 @@ AyKeysEditor::AyKeysEditor(IAyKeysHost* host)
 
 double AyKeysEditor::chipClock() const
 {
-    if (mockingboardClock_) return host_->mockingboardClockHz();
     const AyTimeline* t = engine_.tune();
-    return t ? t->clockHz : kSpectrumClockHz;
+    return targetClockHz(target_, host_->mockingboardClockHz(), t ? t->clockHz : 0.0);
 }
 
-// The chips' clock follows the choice, the tune, and the host's machine (a
-// profile switch moves the Mockingboard clock between NTSC and PAL).
+// The chips' clock is the target the user chose, the host's machine for the
+// Mockingboard (a profile switch moves it between NTSC and PAL), the tune's
+// own for "As written" (a new tune moves it). The tune is always rescaled
+// from its own clock to the chips' — the engine reads the tune's clock at
+// every write — and a tune on its own clock passes through byte for byte.
 void AyKeysEditor::applyClock()
 {
     const double clock = chipClock();
-    if (clock == appliedClock_ && mockingboardClock_ == appliedRescale_) return;
+    if (clock == appliedClock_) return;
     appliedClock_ = clock;
-    appliedRescale_ = mockingboardClock_;
-    engine_.setClock(clock, mockingboardClock_);
+    engine_.setClock(clock, true);
     if (heldNote_ >= 0) sendKeyRegisters(false);   // same note, new period
 }
 
@@ -234,30 +256,46 @@ void AyKeysEditor::renderTransport()
     if (t) ImGui::TextUnformatted(pos); else ImGui::TextDisabled("%s", pos);
 
     flow(buttonWidth("8910", true) + buttonWidth("8913", true) + 1.0f, em(1.0f));
-    const int v = segmented("voicing", "8910", "8913", voicing8913_ ? 1 : 0,
-                            "AY-3-8910: a counter fires at or past its period (POM2's default)",
-                            "AY-3-8913: a counter fires on equality only, as measured on real\n"
-                            "8913s (AyPsgSynth.h)");
+    static const char* const kVoicingLabels[2] = { "8910", "8913" };
+    static const std::string kVoicingTips[2] = {
+        "AY-3-8910: a counter fires at or past its period (POM2's default)",
+        "AY-3-8913: a counter fires on equality only, as measured on real\n8913s (AyPsgSynth.h)",
+    };
+    const int v = segmented("voicing", kVoicingLabels, kVoicingTips, 2, voicing8913_ ? 1 : 0);
     if ((v == 1) != voicing8913_) {
         voicing8913_ = v == 1;
         engine_.setVoicing(voicing8913_ ? pom2::ay::Voicing::Ay8913 : pom2::ay::Voicing::Ay8910);
     }
+
+    // The target clock: four choices, each tooltip saying what it does to
+    // the tune loaded now (or that the piano is in tune on it).
     const double mb = host_->mockingboardClockHz();
-    const double tuneClock = t ? t->clockHz : kSpectrumClockHz;
-    const std::string tipA = "The chip runs at the clock the tune was written for: " + clockText(tuneClock) +
-                             (t ? "" : "\n(a Spectrum's, until a tune says otherwise)");
-    const std::string tipB = "The chip runs at the Apple bus clock, " + clockText(mb) +
-                             ",\nthe tune's periods rescaled by " +
-                             std::to_string(mb / tuneClock).substr(0, 6) +
-                             " (rounded: high notes, noise and\nenvelope cannot follow exactly)";
-    // "Spectrum" for a PT3 (and before any tune: the keyboard's default
-    // clock); "As written" for a VGM or YM, whose clock is the file's own.
-    const char* writtenLabel = (!t || !t->clockName.empty()) ? "Spectrum" : "As written";
-    flow(buttonWidth(writtenLabel, true) + buttonWidth("Mockingboard", true) + 1.0f, em(0.8f));
-    const int c = segmented("clock", writtenLabel, "Mockingboard", mockingboardClock_ ? 1 : 0,
-                            tipA.c_str(), tipB.c_str());
-    if ((c == 1) != mockingboardClock_) {
-        mockingboardClock_ = c == 1;
+    std::string tips[kChipTargetCount] = {
+        "What this tune gives on an Apple II: the chips run at the Apple bus clock,\n" + clockText(mb) +
+            ", as a Mockingboard's AY does (it follows the profile's video\n"
+            "standard, NTSC or PAL). Load a Spectrum or Atari ST tune and judge\n"
+            "whether it is worth taking for the Apple II. The default.",
+        "The chips run at the Atari ST's YM2149 clock, " + clockText(kAtariStClockHz) + ".",
+        "The chips run at a ZX Spectrum 128's AY clock, " + clockText(kSpectrumClockHz) + ".",
+        t ? "The chips run at the clock the tune was written for, " + clockText(t->clockHz) +
+                ":\nthe reference to compare a conversion with."
+          : std::string("The chips run at the clock the tune was written for: the\n"
+                        "reference to compare a conversion with. Load a tune first."),
+    };
+    const bool disabled[kChipTargetCount] = { false, false, false, t == nullptr };
+    for (int i = 0; i < kChipTargetCount; ++i) {
+        if (disabled[i]) continue;
+        const double to = targetClockHz(static_cast<ChipTarget>(i), mb, t ? t->clockHz : 0.0);
+        tips[i] += t ? "\nThis tune, written for " + clockText(t->clockHz) + ": " + rescaleText(t->clockHz, to) +
+                           (t->clockHz == to ? "" : "\n(high notes, noise and the envelope cannot follow exactly)")
+                     : std::string("\nThe piano plays in tune on it: a key's period is worked out for this clock.");
+    }
+    float targetsWidth = 2.0f;
+    for (const char* l : kTargetLabels) targetsWidth += buttonWidth(l, true);
+    flow(targetsWidth, em(0.8f));
+    const int c = segmented("clock", kTargetLabels, tips, kChipTargetCount, static_cast<int>(target_), disabled);
+    if (c != static_cast<int>(target_)) {
+        target_ = static_cast<ChipTarget>(c);
         applyClock();
     }
 
@@ -265,8 +303,20 @@ void AyKeysEditor::renderTransport()
         std::string line = t->title.empty() ? tuneName_ : t->title;
         if (!t->author.empty()) line += "  -  " + t->author;
         line += "   [" + t->format + ", " + std::to_string(t->chips) + " AY, " +
-                clockText(t->clockHz) + ", " + std::to_string(t->tickRate) + " Hz]";
+                std::to_string(t->tickRate) + " Hz]";
         ImGui::TextWrapped("%s", line.c_str());
+        // The clock, never silently: what the tune was written for, who says
+        // so, and what the chips do with it.
+        std::string written = "Written for " + clockText(t->clockHz);
+        if (!t->clockName.empty()) written += ", " + t->clockName;
+        written += std::string(t->clockSource == ClockSource::Header ? "  -  stated by the file: "
+                                                                     : "  -  by convention: ") +
+                   t->clockOrigin;
+        ImGui::TextWrapped("%s", written.c_str());
+        const double to = chipClock();
+        const std::string played = "Played at " + clockText(to) + " (" +
+                                   kTargetLabels[static_cast<int>(target_)] + "): " + rescaleText(t->clockHz, to);
+        ImGui::TextWrapped("%s", played.c_str());
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.75f, 0.3f, 1.0f));
         for (const std::string& n : t->notes) ImGui::TextWrapped("%s", n.c_str());
         ImGui::PopStyleColor();
@@ -652,7 +702,7 @@ void AyKeysEditor::renderKeyboard()
 
 bool AyKeysEditor::loadFile(const std::string& path)
 {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(pom2::fsPath(path), std::ios::binary);
     if (!in) { status_ = "Cannot open " + path; return false; }
     in.seekg(0, std::ios::end);
     const std::streamoff len = in.tellg();

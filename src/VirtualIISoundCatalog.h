@@ -2,6 +2,7 @@
 // Copyright (C) 2026 VERHILLE Arnaud
 #pragma once
 
+#include "Utf8Path.h"
 #include <array>
 #include <cstdlib>
 #include <filesystem>
@@ -38,9 +39,9 @@ inline std::vector<std::string> virtualIISoundDirectories(const std::string& con
         "../roms/virtual_ii_sons", "../../roms/virtual_ii_sons"};
 #ifdef __APPLE__
     dirs.emplace_back("/Applications/Virtual ][.app/Contents/Resources");
-    if (const char* home = std::getenv("HOME"); home && *home)
-        dirs.emplace_back((std::filesystem::path(home) /
-            "Applications/Virtual ][.app/Contents/Resources").string());
+    if (const std::filesystem::path home = pom2::envPath("HOME"); !home.empty())
+        dirs.emplace_back(pom2::utf8(home /
+            "Applications/Virtual ][.app/Contents/Resources"));
 #endif
     return dirs;
 }
@@ -48,20 +49,20 @@ inline std::vector<std::string> virtualIISoundDirectories(const std::string& con
 inline std::vector<std::string> virtualIISoundFiles(const std::string& relative)
 {
     std::vector<std::string> paths{relative};
-    auto wav = std::filesystem::path(relative);
+    auto wav = pom2::fsPath(relative);
     if (wav.extension() == ".aiff") {
         wav.replace_extension(".wav");
-        paths.push_back(wav.string());
+        paths.push_back(pom2::utf8(wav));
     }
     // Virtual ][ stores its original recordings flat in Contents/Resources.
-    auto flat = std::filesystem::path(relative).filename();
-    paths.push_back(flat.string());
+    auto flat = pom2::fsPath(relative).filename();
+    paths.push_back(pom2::utf8(flat));
     if (flat.extension() == ".aiff") {
         flat.replace_extension(".wav");
-        paths.push_back(flat.string());
+        paths.push_back(pom2::utf8(flat));
     } else if (flat.extension() == ".wav") {
         flat.replace_extension(".raw");
-        paths.push_back(flat.string());
+        paths.push_back(pom2::utf8(flat));
     }
     return paths;
 }

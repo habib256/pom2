@@ -14,16 +14,17 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// PageMonitor.h — the page monitor's split view, as pure rules (no ImGui):
+// PageMonitor.h — the Page Monitor's rules, as pure functions (no ImGui):
 //
+//   * the video pages a window can offer (kVideoPages — the Paint editor's
+//     page row takes the eight it can paint, the Page Monitor all ten);
+//   * what one pane of the Page Monitor shows (PaneChoice): a page picked
+//     from that list, the page on screen, or the page NOT displayed — the
+//     same mode on the other page, where a double-buffered program draws its
+//     next frame — its defaults, and how it is kept in the settings;
 //   * the CELL a point of the picture falls in, in each mode's own grid —
 //     280 x 192 HGR, 40 x 48 GR, 560 x 192 DHGR, 80 x 48 DLGR, 40 / 80 x 24
-//     TEXT — with its byte's address and bank, so a point hovered in one view
-//     is marked at the same beam position in the other;
-//   * what the beam DISPLAYED on each scanline (DisplayedLine, filled by the
-//     host from its video log), and the rail each view draws from it: lit
-//     where that view's mode and page are what the line showed, a second tint
-//     where the line changed mode or page inside it.
+//     TEXT — with its byte's address and bank (the hover tooltip).
 //
 // Modes as the monitor numbers them: 0 HGR, 1 GR, 2 DHGR, 3 DLGR, 4 TEXT.
 //
@@ -33,7 +34,8 @@
 // byte left of the main one (Apple IIe Technical Reference).
 //
 // Portable like the rest of hgrpaint/ (no host header), header-only;
-// pinned by dhgr_paint_model.
+// pinned by dhgr_paint_model (the cells) and page_monitor_policy
+// (the page list, the panes, their defaults and their settings form).
 
 #ifndef HGRPAINT_PAGE_MONITOR_H
 #define HGRPAINT_PAGE_MONITOR_H
@@ -43,52 +45,6 @@
 #include "HgrPaintModel.h"   // hgrRowAddress, kHiresBase, VideoPage
 
 namespace hgrpaint {
-
-/// What the beam displayed on one scanline (0-191) of the last complete
-/// frame, as the monitor counts modes and pages.
-struct DisplayedLine {
-    uint8_t  mode  = 0xFF;      ///< at the line's first byte; 0xFF = not known
-    bool     page2 = false;     ///< the page the scanner read (80STORE pins page 1)
-    bool     col80 = false;     ///< TEXT in 80 columns
-    bool     mixedText = false; ///< MIXED's text band under a graphics mode
-    bool     split = false;     ///< the mode or the page changed inside the line
-    uint16_t seen  = 0;         ///< displayedBit() of every mode/page the line showed
-};
-
-/// The bit of `seen` for one mode and page.
-constexpr uint16_t displayedBit(int mode, bool page2)
-{
-    return (mode < 0 || mode > 4) ? 0
-                                  : static_cast<uint16_t>(1u << (mode * 2 + (page2 ? 1 : 0)));
-}
-
-/// Fold one stretch of a line into its description: the first one sets the
-/// line's mode and page, each one adds its bit, and a second, different bit
-/// makes the line split.
-inline void noteDisplayed(DisplayedLine& l, VideoPage p, bool col80, bool mixedText)
-{
-    if (l.seen == 0) {
-        l.mode = static_cast<uint8_t>(p.mode);
-        l.page2 = p.page2;
-        l.col80 = col80;
-        l.mixedText = mixedText;
-    }
-    l.seen = static_cast<uint16_t>(l.seen | displayedBit(p.mode, p.page2));
-    l.split = (l.seen & (l.seen - 1)) != 0;    // more than one bit
-}
-
-/// A view's rail on one line.
-enum class Rail : uint8_t {
-    Off,     ///< the beam showed something else there
-    Lit,     ///< the whole line came from this view's mode and page
-    Split,   ///< part of the line did: it changed mode or page inside it
-};
-
-inline Rail railAt(const DisplayedLine& l, int mode, bool page2)
-{
-    if (!(l.seen & displayedBit(mode, page2))) return Rail::Off;
-    return l.split ? Rail::Split : Rail::Lit;
-}
 
 /// The cell under a point of a view, in that view's own units.
 struct MonitorCell {
@@ -142,6 +98,126 @@ inline MonitorCell monitorCellAt(int mode, bool col80, bool page2, double fx, in
                                       ((row & 7) << 7) + (row >> 3) * 40 + c.byteColumn);
     return c;
 }
+
+// ── The video pages a window offers ──────────────────────────────────────
+// ONE list for the two windows that name pages, so a label or a tooltip
+// cannot drift between them: the Paint editor paints the first eight, the
+// Page Monitor shows all ten (TEXT is a page one reads, not one one paints).
+struct VideoPageEntry {
+    const char* label;
+    int         mode;           ///< 0 HGR, 1 GR, 2 DHGR, 3 DLGR, 4 TEXT
+    bool        page2;
+    const char* tip;
+};
+
+inline constexpr int kVideoPageCount = 10;
+inline constexpr VideoPageEntry kVideoPages[kVideoPageCount] = {
+    { "HGR",   0, false, "HIRES page 1 ($2000)" },
+    { "HGR2",  0, true,  "HIRES page 2 ($4000)" },
+    { "GR",    1, false, "Lo-res GR page 1 ($0400)" },
+    { "GR2",   1, true,  "Lo-res GR page 2 ($0800)" },
+    { "DHGR",  2, false, "Double hi-res page 1 (aux+main $2000)" },
+    { "DHGR2", 2, true,  "Double hi-res page 2 (aux+main $4000)" },
+    { "DLGR",  3, false, "Double lo-res page 1 (aux+main $0400)" },
+    { "DLGR2", 3, true,  "Double lo-res page 2 (aux+main $0800)" },
+    { "TEXT",  4, false, "Text page 1 ($0400; 80 columns when 80COL is on)" },
+    { "TEXT2", 4, true,  "Text page 2 ($0800)" },
+};
+
+/// Whether a window can offer this page: the double modes need an aux bank
+/// (`dbl`), TEXT a text pipeline (`text`).
+constexpr bool videoPageOffered(const VideoPageEntry& e, bool dbl, bool text)
+{
+    return !((e.mode == 2 || e.mode == 3) && !dbl) && !(e.mode == 4 && !text);
+}
+
+/// The list's label for a mode and page ("?" for none).
+inline const char* videoPageLabel(int mode, bool page2)
+{
+    for (const VideoPageEntry& e : kVideoPages)
+        if (e.mode == mode && e.page2 == page2) return e.label;
+    return "?";
+}
+
+// ── One pane of the Page Monitor ─────────────────────────────────────────
+// What a pane follows. The numbers are what the settings keep (encodePane):
+// never renumber them.
+enum class PaneFollow : int {
+    Picked       = 0,   ///< the page picked from the list, whatever is on screen
+    OnScreen     = 1,   ///< the page the machine displays now
+    NotDisplayed = 2,   ///< the same mode, the other page: the one behind it
+};
+
+struct PaneChoice {
+    PaneFollow follow = PaneFollow::OnScreen;
+    /// The page shown: the pick, or the last one followed — so a pane that
+    /// stops following stays on what it showed, and one that follows a host
+    /// that cannot report its switches keeps a sensible page.
+    int  mode  = 0;
+    bool page2 = false;
+};
+
+/// The Page Monitor opens SPLIT, the displayed page beside the page not
+/// displayed (owner, 2026-11-29) — the double-buffering pair a demo coder
+/// watches, as the French Touch Dev layout showed it. A user who turns the
+/// split off keeps it off (the window's settings).
+inline constexpr bool       kDefaultSplit = true;
+inline constexpr PaneChoice kDefaultPaneA{PaneFollow::OnScreen,     0, false};
+inline constexpr PaneChoice kDefaultPaneB{PaneFollow::NotDisplayed, 0, true};
+
+/// What a pane shows this frame, given the page on screen `on`: its pick,
+/// the page on screen, or the page not displayed (same mode, other page —
+/// 80STORE is already folded into `on`, scannedVideoPage). The pane keeps
+/// the result, so it still knows its page when the host stops reporting.
+inline VideoPage followPane(PaneChoice& c, VideoPage on)
+{
+    if (c.follow == PaneFollow::OnScreen) {
+        c.mode = on.mode;
+        c.page2 = on.page2;
+    } else if (c.follow == PaneFollow::NotDisplayed) {
+        c.mode = on.mode;
+        c.page2 = !on.page2;
+    }
+    return VideoPage{c.mode, c.page2};
+}
+
+/// A page picked from the list: the pane stops following and stays there.
+inline void pickPage(PaneChoice& c, int mode, bool page2)
+{
+    c.follow = PaneFollow::Picked;
+    c.mode = mode;
+    c.page2 = page2;
+}
+
+/// A pane as one settings integer, readable in state.cfg: follow x 100 +
+/// mode x 10 + page — 100 = the page on screen, 201 = the page not
+/// displayed (last seen on page 2), 41 = TEXT page 2 picked.
+constexpr int encodePane(const PaneChoice& c)
+{
+    return static_cast<int>(c.follow) * 100 + c.mode * 10 + (c.page2 ? 1 : 0);
+}
+
+/// Back from the settings. Anything this window cannot show — a number
+/// out of range, a hand edit, or a double-mode / TEXT page on a host that
+/// has none — gives `fallback`, never a pane stuck on a page it cannot draw.
+inline PaneChoice decodePane(int v, const PaneChoice& fallback, bool dbl, bool text)
+{
+    if (v < 0 || v > 299) return fallback;
+    const int follow = v / 100, mode = (v / 10) % 10, page = v % 10;
+    if (mode > 4 || page > 1) return fallback;
+    PaneChoice c;
+    c.follow = static_cast<PaneFollow>(follow);
+    c.mode = mode;
+    c.page2 = page == 1;
+    // A followed pane shows its kept page whenever the host cannot report
+    // its switches, so its page has to be drawable too, not only a pick's.
+    const VideoPageEntry e{nullptr, c.mode, c.page2, nullptr};
+    return videoPageOffered(e, dbl, text) ? c : fallback;
+}
+
+/// Zoom choices: 0 = fit the window, else a whole factor of 280 x 192.
+inline constexpr int kZoomMax = 4;
+constexpr int clampZoom(int z) { return z < 0 ? 0 : (z > kZoomMax ? kZoomMax : z); }
 
 } // namespace hgrpaint
 

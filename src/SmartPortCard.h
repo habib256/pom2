@@ -207,7 +207,11 @@ public:
     /// the //c boot scan never SmartPort-enumerates it (see
     /// project_iic_smartport_boot). Call before the first slotRomRead.
     bool loadLironRom(const std::string& path);
+    /// The same dump from memory (a session carries it): exactly 4096 bytes.
+    bool installLironRom(std::vector<uint8_t> bytes);
     bool isLironRomLoaded() const { return lironLoaded_; }
+    /// The 4 KB dump as loaded (empty without one).
+    const std::vector<uint8_t>& lironRom() const { return lironRom_; }
 
     // ── SlotPeripheral interface ────────────────────────────────────────
     std::string_view name() const override {
@@ -249,6 +253,8 @@ public:
     // host's (MainWindow's) job — these only touch in-memory unit state.
     int  bayCount() const override { return unitCount_; }
     MediaBayInfo bayInfo(int bay) const override;
+    int  transferInFlight(int bay) const override;
+    void failInterruptedTransfer(int bay, int offset) override;
     uint64_t bayMediaIdentity(int bay) const override;
     bool mountBay(int bay, const std::string& path, std::string& errOut) override;
     bool adoptBay(int bay, Block512Backing::PreparedImage&& prepared,
@@ -358,6 +364,10 @@ private:
     // rejected). Surfaced as $C0n4 bit 0; cleared at the start of each
     // transfer (unit-select / block-register write). See buildRom().
     std::array<bool,     kMaxUnits> ioError_{};
+    /// The block in flight was begun on a medium that has since been swapped
+    /// out (failInterruptedTransfer): until it wraps, reads give $FF, writes
+    /// go nowhere, and the I/O error stays latched. Any select clears it.
+    std::array<bool,     kMaxUnits> abortStream_{};
 
     // ── Sound state ─────────────────────────────────────────────────────
     FloppySoundSink* sound_           = nullptr;

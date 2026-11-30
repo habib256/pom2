@@ -7,6 +7,7 @@
 #include "Memory.h"
 #include "MountableMediaCard.h"
 #include "StorageCoordinator.h"
+#include "Utf8Path.h"
 #include <filesystem>
 
 namespace pom2 {
@@ -16,7 +17,7 @@ namespace {
 // the DRIVE takes, why that matters, and what to do instead.
 std::string quotedName(const std::string& path)
 {
-    return "\"" + std::filesystem::path(path).filename().string() + "\"";
+    return "\"" + pom2::utf8(pom2::fsPath(path).filename()) + "\"";
 }
 const char* whatTheFileIs(DiskSlotClass k)
 {
@@ -52,7 +53,7 @@ constexpr const char* kDropOnScreen =
 std::string explainUnknownDisk(const std::string& path)
 {
     std::error_code ec;
-    const auto bytes = std::filesystem::file_size(path, ec);
+    const auto bytes = std::filesystem::file_size(pom2::fsPath(path), ec);
     std::string size = ec ? std::string() : " (" + std::to_string(bytes / 1024) + " KB)";
     return quotedName(path) + size + " is not a disk image POM2 can read: its "
            "name and size match no Apple II disk format.\n\n"

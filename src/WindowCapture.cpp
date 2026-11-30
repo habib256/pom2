@@ -23,6 +23,7 @@
 #include "ScreenshotExport.h"
 
 #include "Pom2GL.h"
+#include "Utf8Path.h"
 
 #include <cstdint>
 #include <cstdlib>
@@ -37,11 +38,10 @@ namespace pom2 {
 void captureWindowIfRequested(int w, int h)
 {
     static const std::string target = [] {
-        const char* v = std::getenv("POM2_WINDOW_SHOT");
-        return std::string(v ? v : "");
+        return pom2::envUtf8("POM2_WINDOW_SHOT");   // a path: the wide environment
     }();
     if (target.empty() || w <= 0 || h <= 0) return;
-    const std::filesystem::path request = target + ".request";
+    const std::filesystem::path request = pom2::fsPath(target + ".request");
     std::error_code ec;
     if (!std::filesystem::exists(request, ec)) return;
 
@@ -64,7 +64,7 @@ void captureWindowIfRequested(int w, int h)
     metadata.software = "POM2 window capture";
     if (!encodeScreenshotPng(w, h, pixels, metadata, png, error))
         pom2::log().warn("WindowCapture", "encode failed: " + error);
-    else if (!writeFileAtomic(target, png.data(), png.size(), ec))
+    else if (!writeFileAtomic(pom2::fsPath(target), png.data(), png.size(), ec))
         pom2::log().warn("WindowCapture", "write failed: " + ec.message());
     // Removed even on failure: a request that stays would retry every frame.
     std::filesystem::remove(request, ec);

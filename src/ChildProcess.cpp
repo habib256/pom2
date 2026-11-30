@@ -18,6 +18,7 @@
 // terminate-is-not-a-request traps.
 
 #include "ChildProcess.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <chrono>
@@ -240,7 +241,7 @@ bool ChildProcess::start(const std::string& exePath,
     // Otherwise access() checks one file but execve() can launch another
     // (or fail) using the same relative spelling in the new working directory.
     std::error_code pathError;
-    const std::string executablePath = std::filesystem::absolute(exePath, pathError).string();
+    const std::string executablePath = pom2::utf8(std::filesystem::absolute(pom2::fsPath(exePath), pathError));
     if (pathError) {
         errOut = "cannot resolve helper path " + exePath + ": " + pathError.message();
         return false;
@@ -624,7 +625,8 @@ std::string ChildProcess::findOnPath(const std::string& name)
 
     // The places a FujiNet desktop build actually lands when it was not
     // installed to a PATH directory.
-    const char* home = std::getenv("HOME");
+    const std::string homeText = pom2::envUtf8("HOME");
+    const char* home = homeText.empty() ? nullptr : homeText.c_str();
     std::vector<std::string> extraDirs = {
         "/usr/local/bin",
         "/opt/" + name,

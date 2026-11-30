@@ -23,6 +23,7 @@
 #include "Logger.h"
 #include "SmartPort35Unit.h"
 #include "SmartPortHdvUnit.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cstring>
@@ -101,7 +102,7 @@ void SmartPortCard::setSuperDriveMode(bool enabled)
 
 bool SmartPortCard::loadLironRom(const std::string& path)
 {
-    std::ifstream f(path, std::ios::binary);
+    std::ifstream f(pom2::fsPath(path), std::ios::binary);
     if (!f) {
         pom2::log().warn("SmartPort", "Cannot open Liron ROM: " + path);
         return false;
@@ -110,19 +111,26 @@ bool SmartPortCard::loadLironRom(const std::string& path)
     f.read(reinterpret_cast<char*>(bytes.data()),
            static_cast<std::streamsize>(bytes.size()));
     bytes.resize(static_cast<size_t>(f.gcount()));
-    if (bytes.size() != 4096) {
+    const size_t size = bytes.size();
+    if (!installLironRom(std::move(bytes))) {
         pom2::log().warn("SmartPort",
             "Liron ROM " + path + " has unexpected size " +
-            std::to_string(bytes.size()) + " B (expected 4096) — ignored");
+            std::to_string(size) + " B (expected 4096) — ignored");
         return false;
     }
-    lironRom_    = std::move(bytes);
-    lironLoaded_ = true;
-    buildRom();   // re-base the slot page on the real dump
     pom2::log().debug("SmartPort",
         "Loaded real Liron controller ROM (" + path + ") — slot " +
         std::to_string(slot_) + " presents authentic identity ($Cn07=$00 "
         "SmartPort class, $CnFE=$BF, ProDOS entry $Cn0A)");
+    return true;
+}
+
+bool SmartPortCard::installLironRom(std::vector<uint8_t> bytes)
+{
+    if (bytes.size() != 4096) return false;
+    lironRom_    = std::move(bytes);
+    lironLoaded_ = true;
+    buildRom();   // re-base the slot page on the real dump
     return true;
 }
 
@@ -171,6 +179,7 @@ void SmartPortCard::onReset()
     readCacheBlock_.fill(0xFFFF);
     writeBufPrimed_.fill(false);
     ioError_.fill(false);
+    abortStream_.fill(false);
     if (audibleMotorOn_ && sound_) sound_->motor(false, true);
     audibleMotorOn_ = false;
     lastAccessCycle_ = 0;
@@ -601,6 +610,7 @@ void SmartPortCard::deviceSelectWrite(uint8_t low4, uint8_t v)
             writeBufPrimed_[u] = false;
             readCacheValid_[u] = false;
             ioError_[u]        = false;
+            abortStream_[u]    = false;
             break;
         }
         case 0x1: {                             // block LO of active unit
@@ -612,6 +622,7 @@ void SmartPortCard::deviceSelectWrite(uint8_t low4, uint8_t v)
             readCacheValid_[u] = false;
             writeBufPrimed_[u] = false;
             ioError_[u]        = false;
+            abortStream_[u]    = false;
             break;
         }
         case 0x2: {                             // block HI of active unit
@@ -624,6 +635,7 @@ void SmartPortCard::deviceSelectWrite(uint8_t low4, uint8_t v)
             readCacheValid_[u] = false;
             writeBufPrimed_[u] = false;
             ioError_[u]        = false;
+            abortStream_[u]    = false;
             break;
         }
         case 0x3:                               // streaming write
@@ -665,12 +677,43 @@ uint8_t SmartPortCard::statusByte() const
     return s;
 }
 
+// A swap under a restored machine (pom2::mountSessionDrive) while the
+// guest was part-way through a block. [F] What a UniDisk does when its disk
+// is pulled mid-transfer is not measured; POM2 chooses the failure a driver
+// can see — $C0n4 bit 0, so the ROM returns carry-set ($27) — over either
+// the old disk's bytes or the new disk's. Settled by: a real drive, a
+// READ BLOCK in a loop, the disk ejected by hand.
+int SmartPortCard::transferInFlight(int bay) const
+{
+    if (bay < 0 || bay >= static_cast<int>(kMaxUnits)) return 0;
+    const size_t u = static_cast<size_t>(bay);
+    if (streamOffset_[u] != 0) return static_cast<int>(streamOffset_[u]);
+    return writeBufPrimed_[u] ? 1 : 0;
+}
+
+void SmartPortCard::failInterruptedTransfer(int bay, int offset)
+{
+    if (bay < 0 || bay >= static_cast<int>(kMaxUnits) || offset <= 0) return;
+    const size_t u = static_cast<size_t>(bay);
+    streamOffset_[u]   = static_cast<size_t>(offset) % kBlockBytes;
+    abortStream_[u]    = streamOffset_[u] != 0;
+    readCacheValid_[u] = false;    // the cache is the old medium's block
+    writeBufPrimed_[u] = false;    // the old block plus the guest's bytes
+    ioError_[u]        = true;
+}
+
 uint8_t SmartPortCard::readDataByte()
 {
     if (activeAbsent_) { absentError_ = true; return 0xFF; }   // no drive there
     const size_t u = activeUnit_;
     if (u >= static_cast<size_t>(unitCount_)) {
         noteIoError(u);
+        return 0xFF;
+    }
+    if (abortStream_[u]) {             // failInterruptedTransfer: the rest of it
+        ioError_[u] = true;
+        streamOffset_[u] = (streamOffset_[u] + 1) % kBlockBytes;
+        if (streamOffset_[u] == 0) abortStream_[u] = false;
         return 0xFF;
     }
     SmartPortUnit* unit = units_[u].get();
@@ -717,6 +760,12 @@ void SmartPortCard::writeDataByte(uint8_t v)
     const size_t u = activeUnit_;
     if (u >= static_cast<size_t>(unitCount_)) {
         noteIoError(u);
+        return;
+    }
+    if (abortStream_[u]) {             // failInterruptedTransfer: dropped
+        ioError_[u] = true;
+        streamOffset_[u] = (streamOffset_[u] + 1) % kBlockBytes;
+        if (streamOffset_[u] == 0) abortStream_[u] = false;
         return;
     }
     SmartPortUnit* unit = units_[u].get();

@@ -28,7 +28,8 @@ namespace {
 constexpr uint8_t kMagic = 0xAC;
 constexpr uint8_t kOk = 0x00, kIoErr = 0x27, kNoDev = 0x28, kWriteProt = 0x2B;
 // Snapshot: "DAN1", port C, flags (b0 in command), the command bytes (count +
-// 6), the write in flight (unit + 1, block, count + bytes), the reply queue.
+// 6), the write in flight (unit + 1, block, count + bytes; unit + 1 = 3 is a
+// write whose disk left mid-block, taken and dropped), the reply queue.
 constexpr char kSnapMagic[4] = { 'D', 'A', 'N', '1' };
 } // namespace
 
@@ -170,7 +171,8 @@ void Dan2Card::command(uint8_t b)
     if (writeUnit_ >= 0) {                       // the 512 bytes of a write
         writeBuf_.push_back(b);
         if (writeBuf_.size() == 512) {
-            disks_.backing(writeUnit_).writeBlock(writeBlock_, writeBuf_.data());
+            if (writeUnit_ != kDiscardWrite)     // its disk left mid-block
+                disks_.backing(writeUnit_).writeBlock(writeBlock_, writeBuf_.data());
             writeUnit_ = -1;
             writeBuf_.clear();
         }
@@ -241,6 +243,18 @@ void Dan2Card::execute()
     }
 }
 
+int Dan2Card::transferInFlight(int bay) const
+{
+    if (bay < 0 || bay > 1 || writeUnit_ != bay) return 0;
+    const int n = static_cast<int>(writeBuf_.size());
+    return n < 1 ? 1 : (n > 511 ? 511 : n);
+}
+
+void Dan2Card::failInterruptedTransfer(int bay, int /*offset*/)
+{
+    if (bay >= 0 && bay <= 1 && writeUnit_ == bay) writeUnit_ = kDiscardWrite;
+}
+
 // The 8255's RESET is the bus's: every port an input, port C cleared — the
 // slot ROM back on page 0, which the EPROM boots from. A transfer in flight
 // is abandoned, as the firmware's resync expects.
@@ -280,7 +294,7 @@ void Dan2Card::loadSnapshotState(const uint8_t* d, std::size_t len)
     const uint16_t wb = uint16_t(d[p] | d[p + 1] << 8); p += 2;
     if (p + 2 > len) return;
     const std::size_t wn = std::size_t(d[p] | d[p + 1] << 8); p += 2;
-    if (wn > 512 || wu > 1 || p + wn + 2 > len) return;
+    if (wn > 512 || wu > kDiscardWrite || p + wn + 2 > len) return;
     const uint8_t* w = d + p; p += wn;
     const std::size_t on = std::size_t(d[p] | d[p + 1] << 8); p += 2;
     if (p + on > len) return;

@@ -25,7 +25,9 @@
 #include "CpuClock.h"
 #include "Logger.h"
 #include "Version.h"
+#include "Utf8Path.h"
 
+#include <algorithm>
 #include <cctype>
 #include <climits>
 #include <cstdio>
@@ -187,9 +189,13 @@ void printUsage()
         "  --35-disk2 <path>          Mount 400/800K GCR image in //c+ external drive 1\n"
         "  --35-disk3 <path>          Mount 400/800K GCR image in //c+ external drive 2\n"
         "                              Require the //c+ profile; mount without booting.\n"
+        "                              After a --session-load, a swap in that drive.\n"
         "  --mount sNdM:<path>        Put an image in slot N, drive M (s6d2 = Disk II\n"
         "                              drive 2; s5d1 = the first SmartPort unit) after\n"
-        "                              the disk-image above booted. Repeatable.\n"
+        "                              the disk-image above booted. Repeatable. After\n"
+        "                              a --session-load it is an action instead: the\n"
+        "                              disk is swapped into the restored drive, its\n"
+        "                              head, motor and phases kept.\n"
         "  --blank-disk [<drive>:]<path>\n"
         "                              Insert an UNFORMATTED 5.25\" diskette (no address\n"
         "                              fields) in Disk II drive 1 or 2 (default 2).\n"
@@ -202,10 +208,24 @@ void printUsage()
         "  --rgb-card-invert-bit7[=on|off]\n"
         "                              Le Chat Mauve / Video-7 Dragon-Wars compat:\n"
         "                              XOR bit 7 of DHGR-Mixed bytes at decode.\n"
+        "  --symbols <file>           Debugger labels: an ACME label file, AppleWin\n"
+        "                              .sym, VICE/cc65 labels or a cc65 .dbg.\n"
+        "  --source-map <file>        Debugger source map: an ACME report, a cc65\n"
+        "                              .dbg or a .p2map (after --symbols, whose\n"
+        "                              labels an ACME !pseudopc may name).\n"
         "\n"
-        "Actions (submitted in command-line order after startup settles):\n"
-        "  --load <addr>:<path>       Load raw binary at addr\n"
-        "  --run <addr>               Jump to addr\n"
+        "Actions (submitted in command-line order after startup settles; from the\n"
+        "first session/snapshot load or program load to the --run or --step after\n"
+        "it, the machine is held still, so nothing runs in between):\n"
+        "  --load <addr>:<path>       Load raw binary at addr (RAM below $C000 is\n"
+        "                              always MAIN; $D000 up goes through the\n"
+        "                              language card as banked)\n"
+        "  --load <path>              The same, at the address the file name carries:\n"
+        "                              NAME#06AAAA (ProDOS BIN, AAAA = load address)\n"
+        "  --run <addr>               Set the PC to addr and run (registers, stack\n"
+        "                              and the rest of the machine are untouched)\n"
+        "  --break <addr>             Debugger breakpoint at addr, any bank; opens\n"
+        "                              the Debugger window\n"
         "  --paste <file>             Feed file contents to keyboard (<=4096)\n"
         "  --step <N>                 Queue N single steps; does not wait before next action\n"
         "  --trace-brk                log CPU state + PC trace on every BRK\n"
@@ -215,8 +235,24 @@ void printUsage()
         "  --play / --rec / --rewind  Cassette transport\n"
         "  --snapshot-save <path>     Write snapshot\n"
         "  --snapshot-load <path>     Restore CPU/RAM on the matching machine\n"
-        "  --session-save <path>      Bundle supported machine, media and tapes (.pom2session)\n"
-        "  --session-load <path>      Rebuild machine and restore its session\n"
+        "  --session-save <path>      Bundle supported machine, media and tapes (.pom2session);\n"
+        "                              records each drive's source file path, so it\n"
+        "                              can be reopened (a host path: do not share it)\n"
+        "  --session-save-no-paths <path>\n"
+        "                              The same, recording no path\n"
+        "  --session-load <path>      Rebuild machine and restore its session (its\n"
+        "                              disks as embedded, never reopened by default)\n"
+        "  --session-reopen-disks     After the --session-load before it: put each\n"
+        "                              recorded source file back in its drive, as a\n"
+        "                              disk swap; a missing one keeps the session's\n"
+        "                              copy. A later --mount for a drive wins.\n"
+        "                              A session also carries the debugger's breakpoints,\n"
+        "                              watches and symbol/source-map paths: they are\n"
+        "                              restored into a debugger that has none, and an\n"
+        "                              occupied one is kept (and says so). After the\n"
+        "                              --session-load, these decide instead:\n"
+        "  --session-keep-debugger    Never touch the running debugger\n"
+        "  --session-replace-debugger The session's breakpoints replace the current ones\n"
         "\n"
         "  -h, --help                 Show this and exit\n"
         "  -v, --version              Print the version and exit\n"
@@ -279,11 +315,11 @@ void absolutizeCliPaths(CliPlan& plan)
     // here, so a name the resource search resolves later is left alone.
     auto anchor = [&](std::string& p, bool output) {
         if (p.empty() || p.find("://") != std::string::npos) return;
-        const fs::path rel(p);
+        const fs::path rel(pom2::fsPath(p));
         if (rel.is_absolute()) return;
         std::error_code e;
         if (!output && !fs::exists(cwd / rel, e)) return;
-        p = (cwd / rel).lexically_normal().string();
+        p = pom2::utf8((cwd / rel).lexically_normal());
     };
     anchor(plan.bootDiskPath, false);
     anchor(plan.prodosFolderPath, false);
@@ -293,13 +329,16 @@ void absolutizeCliPaths(CliPlan& plan)
     anchor(plan.disk35External, false);
     anchor(plan.disk35ExternalSecond, false);
     anchor(plan.blankDiskPath, true);
+    anchor(plan.symbolsPath, false);
+    anchor(plan.sourceMapPath, false);
     for (CliPlan::Mount& m : plan.mounts) anchor(m.path, false);
     for (CliAction& a : plan.deferredActions) {
         switch (a.kind) {
         case CliAction::Kind::Load:
         case CliAction::Kind::Paste:
         case CliAction::Kind::SnapshotLoad:
-        case CliAction::Kind::SessionLoad:  anchor(a.pathS, false); break;
+        case CliAction::Kind::SessionLoad:
+        case CliAction::Kind::Mount:        anchor(a.pathS, false); break;
         case CliAction::Kind::SnapshotSave:
         case CliAction::Kind::SessionSave:  anchor(a.pathS, true);  break;
         default: break;
@@ -311,6 +350,8 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
 {
     helpRequestedOut = false;
     CliPlan plan;
+    // A `--mount` after a `--session-load` is ordered with the actions.
+    bool sawSessionLoad = false;
 
     auto needArg = [&](int& i, const char* flag) -> const char* {
         if (i + 1 >= argc) {
@@ -581,15 +622,39 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
         }
         else if (a == "--35-disk1") {
             const char* v = needArg(i, "--35-disk1"); if (!v) return std::nullopt;
-            plan.disk35Internal = v;
+            if (sawSessionLoad) {
+                // After a --session-load: a swap in the restored drive, in order.
+                CliAction act{};
+                act.kind = CliAction::Kind::Mount;
+                act.slotI = 0; act.driveI = 1; act.pathS = v;
+                plan.deferredActions.push_back(std::move(act));
+            } else {
+                plan.disk35Internal = v;
+            }
         }
         else if (a == "--35-disk2") {
             const char* v = needArg(i, "--35-disk2"); if (!v) return std::nullopt;
-            plan.disk35External = v;
+            if (sawSessionLoad) {
+                // After a --session-load: a swap in the restored drive, in order.
+                CliAction act{};
+                act.kind = CliAction::Kind::Mount;
+                act.slotI = 0; act.driveI = 2; act.pathS = v;
+                plan.deferredActions.push_back(std::move(act));
+            } else {
+                plan.disk35External = v;
+            }
         }
         else if (a == "--35-disk3") {
             const char* v = needArg(i, "--35-disk3"); if (!v) return std::nullopt;
-            plan.disk35ExternalSecond = v;
+            if (sawSessionLoad) {
+                // After a --session-load: a swap in the restored drive, in order.
+                CliAction act{};
+                act.kind = CliAction::Kind::Mount;
+                act.slotI = 0; act.driveI = 3; act.pathS = v;
+                plan.deferredActions.push_back(std::move(act));
+            } else {
+                plan.disk35ExternalSecond = v;
+            }
         }
         else if (a == "--mount") {
             const char* v = needArg(i, "--mount"); if (!v) return std::nullopt;
@@ -614,7 +679,17 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
             }
             m.slot = key[1] - '0';
             m.path = spec.substr(colon + 1);
-            plan.mounts.push_back(std::move(m));
+            if (sawSessionLoad) {
+                // After a --session-load: the disk goes into the RESTORED
+                // machine, in order — a swap under the drive's restored head,
+                // run by the deferred runner (SessionFiles.h mountSessionDrive).
+                CliAction act{};
+                act.kind = CliAction::Kind::Mount;
+                act.slotI = m.slot; act.driveI = m.drive; act.pathS = m.path;
+                plan.deferredActions.push_back(std::move(act));
+            } else {
+                plan.mounts.push_back(std::move(m));
+            }
         }
         else if (a == "--blank-disk") {
             const char* v = needArg(i, "--blank-disk"); if (!v) return std::nullopt;
@@ -657,21 +732,54 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
         }
         else if (a == "--load") {
             const char* v = needArg(i, "--load"); if (!v) return std::nullopt;
-            std::string addrStr, path;
-            if (!splitOnColon(v, addrStr, path)) {
-                pom2::log().error("CLI", std::string("--load expects ADDR:PATH, got: ") + v);
-                return std::nullopt;
-            }
-            int addr;
-            if (!parseAddr16(addrStr, addr)) {
-                pom2::log().error("CLI", std::string("--load address parse failed: ") + addrStr);
-                return std::nullopt;
-            }
+            const std::string spec = v;
+            const auto colon = spec.find(':');
+            // `C:\demo\PART5#066000` is a Windows path with no address, not
+            // $000C: one letter, a colon, then a separator. `6000:C:\x.bin`
+            // still splits at its first colon.
+            const bool drivePath = colon == 1 && spec.size() > 2 &&
+                std::isalpha(static_cast<unsigned char>(spec[0])) &&
+                (spec[2] == '\\' || spec[2] == '/');
             CliAction act{};
             act.kind = CliAction::Kind::Load;
-            act.addressI = addr;
-            act.pathS = path;
+            if (colon == std::string::npos || drivePath) {
+                // No address: the file name's #06AAAA tag gives it, read when
+                // the action runs (ProgramLoad.h, HostFileTag.h).
+                act.addressI = -1;
+                act.pathS = spec;
+            } else {
+                std::string addrStr, path;
+                if (!splitOnColon(spec, addrStr, path)) {
+                    pom2::log().error("CLI", "--load expects ADDR:PATH or PATH, got: " + spec);
+                    return std::nullopt;
+                }
+                int addr;
+                if (!parseAddr16(addrStr, addr)) {
+                    pom2::log().error("CLI", std::string("--load address parse failed: ") + addrStr);
+                    return std::nullopt;
+                }
+                act.addressI = addr;
+                act.pathS = path;
+            }
             plan.deferredActions.push_back(std::move(act));
+        }
+        else if (a == "--break") {
+            const char* v = needArg(i, "--break"); if (!v) return std::nullopt;
+            int addr;
+            if (!parseAddr16(v, addr)) {
+                pom2::log().error("CLI", std::string("--break address parse failed: ") + v);
+                return std::nullopt;
+            }
+            CliAction act{}; act.kind = CliAction::Kind::Break; act.addressI = addr;
+            plan.deferredActions.push_back(std::move(act));
+        }
+        else if (a == "--symbols") {
+            const char* v = needArg(i, "--symbols"); if (!v) return std::nullopt;
+            plan.symbolsPath = v;
+        }
+        else if (a == "--source-map") {
+            const char* v = needArg(i, "--source-map"); if (!v) return std::nullopt;
+            plan.sourceMapPath = v;
         }
         else if (a == "--run") {
             const char* v = needArg(i, "--run"); if (!v) return std::nullopt;
@@ -728,12 +836,31 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
             CliAction act{}; act.kind = CliAction::Kind::SnapshotLoad; act.pathS = v;
             plan.deferredActions.push_back(std::move(act));
         }
-        else if (a == "--session-save" || a == "--session-load") {
+        else if (a == "--session-save" || a == "--session-save-no-paths" || a == "--session-load") {
             const char* v = needArg(i, a.c_str()); if (!v) return std::nullopt;
             CliAction act{};
-            act.kind = a == "--session-save" ? CliAction::Kind::SessionSave : CliAction::Kind::SessionLoad;
+            act.kind = a == "--session-load" ? CliAction::Kind::SessionLoad : CliAction::Kind::SessionSave;
+            act.recordPaths = a != "--session-save-no-paths";
             act.pathS = v;
+            if (act.kind == CliAction::Kind::SessionLoad) sawSessionLoad = true;
             plan.deferredActions.push_back(std::move(act));
+        }
+        else if (a == "--session-reopen-disks" || a == "--session-keep-debugger" ||
+                 a == "--session-replace-debugger") {
+            // Modifiers of the --session-load before them (the latest one).
+            auto it = std::find_if(plan.deferredActions.rbegin(), plan.deferredActions.rend(),
+                [](const CliAction& act) { return act.kind == CliAction::Kind::SessionLoad; });
+            if (it == plan.deferredActions.rend()) {
+                pom2::log().error("CLI", a + " applies to a --session-load written before it");
+                return std::nullopt;
+            }
+            if (a == "--session-reopen-disks") it->reopenDisks = true;
+            else if (it->debuggerMode != 0) {
+                pom2::log().error("CLI", "--session-keep-debugger and --session-replace-debugger "
+                                         "exclude each other");
+                return std::nullopt;
+            }
+            else it->debuggerMode = a == "--session-keep-debugger" ? 1 : 2;
         }
         else if (!a.empty() && a[0] != '-') {
             // First non-flag argument = positional disk image to mount +

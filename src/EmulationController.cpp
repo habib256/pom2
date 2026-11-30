@@ -60,6 +60,7 @@ void EmulationController::setVideoStandard(VideoStandard s)
     const double machineHz = machineCpuHz(vt, requestedBase, hz, 1.0);
     machineCpuClockHz_.store(machineHz);
     mem.setVideoStandard(s);
+    mem.slotBus().setCardClockMultiplier(1.0);   // the fan-out below is at 1x
     // The Zip's 4 MHz and its millisecond delays are against the stock clock.
     zipChip_.setStockClockHz(static_cast<double>(vt.cpuClockHz));
     fastChip_.setStockClockHz(static_cast<double>(vt.cpuClockHz));

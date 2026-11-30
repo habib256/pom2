@@ -17,12 +17,26 @@
 // `media_write_default` clears the variable and pins the production default.
 #pragma once
 
+#include <atomic>
 #include <cstdlib>
 
 namespace pom2 {
 
+/// TEST SEAM: -1 = the environment decides (always, in the product); 0 or 1
+/// = a test's pass under the other policy, inside ONE process that ctest
+/// still runs protected (`session_catalog` walks both). Set it only through
+/// `ScopedMediaWriteDefault`, around media of the test's own making: nothing
+/// tracked may be mounted while it says "writable".
+inline std::atomic<int>& mediaWriteDefaultOverride()
+{
+    static std::atomic<int> value{-1};
+    return value;
+}
+
 inline bool mediaWritableByDefault()
 {
+    if (const int forced = mediaWriteDefaultOverride().load(std::memory_order_relaxed); forced >= 0)
+        return forced != 0;
     static const bool writable = [] {
         const char* e = std::getenv("POM2_MEDIA_WRITE_DEFAULT");
         if (!e || !*e) return true;
@@ -43,5 +57,20 @@ inline bool persistedWriteBack(bool live)
 {
     return live || !mediaWritableByDefault();
 }
+
+/// The test seam's only door: the policy `writable` until the scope ends,
+/// then whatever it was.
+class ScopedMediaWriteDefault
+{
+public:
+    explicit ScopedMediaWriteDefault(bool writable)
+        : previous_(mediaWriteDefaultOverride().exchange(writable ? 1 : 0)) {}
+    ~ScopedMediaWriteDefault() { mediaWriteDefaultOverride().store(previous_); }
+    ScopedMediaWriteDefault(const ScopedMediaWriteDefault&) = delete;
+    ScopedMediaWriteDefault& operator=(const ScopedMediaWriteDefault&) = delete;
+
+private:
+    int previous_;
+};
 
 } // namespace pom2

@@ -6,7 +6,12 @@ set(_pom2_portable_cases
     # Every media write-back commits through AtomicFileReplace.h, and its six
     # _WIN32 branches (MoveFileExW, the read-only attribute, FlushFileBuffers)
     # ran in no CI job until this one (2026-11-01 round-2 audit, item 4).
-    atomic_file_replace)
+    atomic_file_replace
+    # Windows paths, proven where Windows runs (2026-11-29): UTF-8 names in
+    # non-ASCII folders through every helper of src/Utf8Path.h, with the
+    # runner's ANSI code page left as it is (no manifest on a test binary);
+    # the keyboard chord policy (AltGr) and the CLI parser's Windows paths.
+    utf8_paths key_chord_policy cli_kiosk)
 # tests/CMakeLists.txt returns before its directory-wide sweeps when only
 # this subset is configured, so the two properties the sweeps give every
 # other test are given here: 77 means SKIPPED (bus_fastpath and
@@ -27,6 +32,9 @@ foreach(_case IN LISTS _pom2_portable_cases)
 endforeach()
 # A failed discovery must not turn a green Windows build into zero tests.
 list(LENGTH _pom2_portable_cases _pom2_portable_count)
-if(NOT _pom2_portable_count EQUAL 13)
+# The two whose full-suite registration names the source tree.
+target_compile_definitions(test_key_chord_policy PRIVATE POM2_SOURCE_DIR=${CMAKE_SOURCE_DIR})
+target_compile_definitions(test_cli_kiosk PRIVATE POM2_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+if(NOT _pom2_portable_count EQUAL 16)
     message(FATAL_ERROR "Update the portable suite count with its case list")
 endif()

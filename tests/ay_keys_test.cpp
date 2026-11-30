@@ -18,7 +18,10 @@
 // YM readers, the pitch arithmetic and the audio engine's timing. No ROM, no
 // audio device, nothing copyrighted: every PT3 module here is built byte by
 // byte below, and every VGM / YM is made by POM2's own writer
-// (AyMusicExport) — the reader must give back what the writer put in.
+// (AyMusicExport) — the reader must give back what the writer put in —
+// except the minimal YM5 / YM3 / VGM headers of the clock tests, laid out
+// by hand from the format tables (AyTimeline.h, AyRegisterStream.h cite them)
+// so each source clock is read from exactly the field the format puts it in.
 //
 // The PT3 expectations are worked out by hand from the format's rules (the
 // header of Pt3Player.h names whose) and the note table in Pt3Tables.cpp.
@@ -28,6 +31,7 @@
 #include "aykeys/AyKeysVoice.h"
 #include "aykeys/AyRegisterStream.h"
 #include "aykeys/AyTuneLoader.h"
+#include "aykeys/LhaArchive.h"
 #include "aykeys/Pt3Player.h"
 #include "aykeys/Pt3Tables.h"
 
@@ -683,6 +687,672 @@ void testEngineTiming()
     std::printf("  engine: sample-counted frames, loop on time, handover, rescale\n");
 }
 
+// ── Source clock per file, target clock per choice, rescale in between ──
+
+void putBe32(std::vector<uint8_t>& m, uint32_t v)
+{
+    for (int s = 24; s >= 0; s -= 8) m.push_back(static_cast<uint8_t>((v >> s) & 0xFF));
+}
+
+void putBe16(std::vector<uint8_t>& m, uint16_t v)
+{
+    m.push_back(static_cast<uint8_t>(v >> 8));
+    m.push_back(static_cast<uint8_t>(v & 0xFF));
+}
+
+void putLe32At(std::vector<uint8_t>& m, std::size_t at, uint32_t v)
+{
+    for (int i = 0; i < 4; ++i) m[at + static_cast<std::size_t>(i)] = static_cast<uint8_t>((v >> (8 * i)) & 0xFF);
+}
+
+/// A one-frame YM5, header laid out as Leonard's table has it (offset 22 =
+/// the chip clock, 26 = the player rate), uncompressed, interleaved.
+std::vector<uint8_t> makeYm5(uint32_t clockHz, uint16_t rate)
+{
+    const char* head = "YM5!LeOnArD!";
+    std::vector<uint8_t> m(head, head + 12);
+    putBe32(m, 1);                   // 12: frames
+    putBe32(m, 1);                   // 16: attributes, interleaved
+    putBe16(m, 0);                   // 20: digidrums
+    putBe32(m, clockHz);             // 22: clock
+    putBe16(m, rate);                // 26: player rate
+    putBe32(m, 0);                   // 28: loop frame
+    putBe16(m, 0);                   // 32: extra data size
+    m.push_back(0); m.push_back(0); m.push_back(0);   // title, author, comment
+    const uint8_t frame[16] = { 252, 0, 0, 0, 0, 0, 0, 0x3E, 15, 0, 0, 0, 0, 0xFF, 0, 0 };
+    m.insert(m.end(), frame, frame + 16);
+    const char* end = "End!";
+    m.insert(m.end(), end, end + 4);
+    return m;
+}
+
+/// A minimal VGM 1.71: the AY clock field ($74), chip type ($78) and flags
+/// ($79) as given, one AY write, end of data.
+std::vector<uint8_t> makeVgm(uint32_t rawClock, uint8_t type, uint8_t flags)
+{
+    std::vector<uint8_t> v(0x100, 0);
+    v[0] = 'V'; v[1] = 'g'; v[2] = 'm'; v[3] = ' ';
+    putLe32At(v, 0x08, 0x171);
+    putLe32At(v, 0x34, 0x100 - 0x34);
+    putLe32At(v, 0x74, rawClock);
+    v[0x78] = type;
+    v[0x79] = flags;
+    for (uint8_t b : { uint8_t{0xA0}, uint8_t{0x00}, uint8_t{0xFC}, uint8_t{0x66} }) v.push_back(b);
+    putLe32At(v, 0x04, static_cast<uint32_t>(v.size() - 4));
+    return v;
+}
+
+void testClockSources()
+{
+    AyTimeline t;
+    std::string err;
+    // YM5: the header's clock, whatever machine it names; an unknown value
+    // is kept exactly, with no machine name.
+    struct { uint32_t hz; const char* name; } ym5[] = {
+        { 2000000, "Atari ST" }, { 1773400, "ZX Spectrum 128" }, { 1000000, "Amstrad CPC" },
+        { 1022727, "Apple II bus, NTSC" }, { 1234567, "" },
+    };
+    for (const auto& c : ym5) {
+        const std::vector<uint8_t> f = makeYm5(c.hz, 50);
+        assert(readYm(f.data(), f.size(), t, err));
+        assert(t.clockHz == c.hz && t.clockSource == ClockSource::Header && t.clockName == c.name);
+        assert(t.tickRate == 50 && t.clockOrigin.find("offset 22") != std::string::npos);
+    }
+    // YM3 and YM3b: no clock field, the Atari ST's by convention, 50 Hz.
+    for (const char* id : { "YM3!", "YM3b" }) {
+        std::vector<uint8_t> f(id, id + 4);
+        f.resize(4 + 14 + (id[3] == 'b' ? 4 : 0), 0);
+        assert(readYm(f.data(), f.size(), t, err));
+        assert(t.clockHz == kAtariStClockHz && t.clockSource == ClockSource::Convention);
+        assert(t.clockName == "Atari ST" && t.tickRate == 50);
+        assert(t.clockOrigin.find("no clock") != std::string::npos);
+    }
+    // VGM: $74, the dual-chip bit masked off; the YM2149's pin-26 divider
+    // halves it, and only for a YM2149-family chip type.
+    {
+        const std::vector<uint8_t> f = makeVgm(2000000u | 0x40000000u, 0x00, 0x01);
+        assert(readVgm(f.data(), f.size(), t, err));
+        assert(t.clockHz == 2000000.0 && t.chips == 2 && t.clockSource == ClockSource::Header);
+        assert(t.clockName == "Atari ST" && t.clockOrigin.find("$74") != std::string::npos);
+    }
+    {
+        const std::vector<uint8_t> f = makeVgm(4000000, 0x10, 0x11);
+        assert(readVgm(f.data(), f.size(), t, err));
+        assert(t.clockHz == 2000000.0 && t.clockOrigin.find("pin 26") != std::string::npos);
+    }
+    {
+        const std::vector<uint8_t> f = makeVgm(4000000, 0x00, 0x10);   // an AY8910 has no pin 26
+        assert(readVgm(f.data(), f.size(), t, err));
+        assert(t.clockHz == 4000000.0 && t.clockName.empty());
+    }
+    // PT3: no clock in the file, a Spectrum assumed.
+    const std::vector<uint8_t> m = mixedModule();
+    assert(renderPt3(m.data(), m.size(), t, err));
+    assert(t.clockHz == kSpectrumClockHz && t.clockSource == ClockSource::Convention);
+    assert(t.clockName == "ZX Spectrum 128" && t.clockOrigin.find("PT3") != std::string::npos);
+    std::printf("  clocks: YM5 / VGM from the header, YM3 / PT3 by convention\n");
+}
+
+void testRescaleMatrix()
+{
+    // The four targets, in the buttons' order, the Mockingboard first and by
+    // default (the tool's purpose: hear a tune as an Apple II would play it).
+    assert(kDefaultChipTarget == ChipTarget::Mockingboard && kChipTargetCount == 4);
+    assert(static_cast<int>(ChipTarget::Mockingboard) == 0 && static_cast<int>(ChipTarget::AtariSt) == 1);
+    assert(static_cast<int>(ChipTarget::Spectrum) == 2 && static_cast<int>(ChipTarget::AsWritten) == 3);
+    assert(targetClockHz(ChipTarget::Spectrum, 1022727.0) == kSpectrumClockHz);
+    assert(targetClockHz(ChipTarget::AtariSt, 1022727.0) == kAtariStClockHz);
+    assert(targetClockHz(ChipTarget::Mockingboard, 1015625.0) == 1015625.0);
+    // "As written" is the tune's own clock, whatever it is; with no tune the
+    // piano falls back to the Mockingboard's, and is in tune there.
+    assert(targetClockHz(ChipTarget::AsWritten, 1022727.0, 1234567.0) == 1234567.0);
+    assert(targetClockHz(ChipTarget::AsWritten, 1015625.0, kAmstradCpcClockHz) == kAmstradCpcClockHz);
+    assert(targetClockHz(ChipTarget::AsWritten, 1022727.0) == 1022727.0);
+    assert(periodForNote(kNoteA4, targetClockHz(ChipTarget::AsWritten, 1022727.0)) == 145);
+    assert(periodForNote(kNoteA4, targetClockHz(kDefaultChipTarget, 1022727.0)) == 145);
+
+    // A4 = 440 Hz written for each source clock, rescaled to each target:
+    // within one period step of the exact period, and a few cents of 440.
+    const double clocks[] = { kSpectrumClockHz, kAtariStClockHz, 1022727.0, 1015625.0, kAmstradCpcClockHz };
+    for (double from : clocks)
+        for (double to : clocks) {
+            const int p = periodForNote(kNoteA4, from);
+            const int q = rescalePeriod(p, from, to, 4095);
+            const double exact = to / (16.0 * 440.0);
+            assert(std::fabs(q - exact) <= 1.0);
+            assert(std::fabs(1200.0 * std::log2(to / (16.0 * q) / 440.0)) < 10.0);
+            if (from == to) assert(q == p);
+        }
+
+    // Identity is bit-exact: equal clocks pass every byte, the bits a period
+    // does not use included, for each of the three targets.
+    uint8_t in[14], out[14];
+    uint32_t seed = 99;
+    for (double clock : { kSpectrumClockHz, kAtariStClockHz, 1022727.0 })
+        for (int k = 0; k < 200; ++k) {
+            for (auto& b : in) { seed = seed * 1664525u + 1013904223u; b = static_cast<uint8_t>(seed >> 24); }
+            rescaleRegisters(in, clock, clock, out);
+            assert(std::memcmp(in, out, 14) == 0);
+        }
+
+    // The clamps. Tone 12 bits, noise 5 bits, envelope 16 bits; a non-zero
+    // period never becomes 0; 0 stays 0.
+    const double mb = 1022727.0;
+    assert(rescalePeriod(4000, mb, kAtariStClockHz, 4095) == 4095);       // 7822: ceiling
+    assert(rescalePeriod(20, mb, kAtariStClockHz, 31) == 31);             // 39: ceiling
+    assert(rescalePeriod(65535, mb, kAtariStClockHz, 65535) == 65535);
+    assert(rescalePeriod(1, kAtariStClockHz, mb, 4095) == 1);             // 0.51: floor
+    assert(rescalePeriod(1, kAtariStClockHz, mb, 31) == 1);
+    assert(rescalePeriod(1, kAtariStClockHz, mb, 65535) == 1);
+    assert(rescalePeriod(0, kAtariStClockHz, mb, 4095) == 0);
+    // Through rescaleRegisters: the bits above a period's width ride along.
+    const uint8_t hi[14] = { 0xFF, 0xFF, 0x01, 0x00, 0x00, 0x00, 0xFF, 0x38, 0, 0, 0, 0xFF, 0xFF, 0x0E };
+    rescaleRegisters(hi, mb, kAtariStClockHz, out);
+    assert(out[0] == 0xFF && out[1] == 0xFF);                             // $FFF x1.96: 4095
+    assert(out[2] == 2 && out[3] == 0x00);                                // 1 -> 1.96 -> 2
+    assert(out[4] == 0 && out[5] == 0);                                   // 0 stays 0
+    assert(out[6] == 0xFF);                                               // 31 -> 31, bits 5-7 kept
+    assert(out[11] == 0xFF && out[12] == 0xFF && out[7] == 0x38 && out[13] == 0x0E);
+
+    // The piano is in tune on every target: each key whose period fits the
+    // 12 bits comes back as the same note, A4 within a few cents.
+    for (double clock : { kSpectrumClockHz, kAtariStClockHz, 1022727.0, 1015625.0 }) {
+        for (int n = 0; n < kNoteCount; ++n) {
+            if (clock / (16.0 * noteFrequency(n)) > 4095.0) continue;     // below the chip's range
+            assert(std::lround(noteForPeriod(periodForNote(n, clock), clock)) == n);
+        }
+        assert(std::fabs(noteForPeriod(periodForNote(kNoteA4, clock), clock) - kNoteA4) < 0.05);
+    }
+
+    // The engine: a tune on its own clock plays byte for byte; on another
+    // target its periods are rescaled, the unused bits kept.
+    auto tune = std::make_unique<AyTimeline>();
+    tune->tickRate = 50;
+    tune->clockHz = kAtariStClockHz;
+    tune->clockSource = ClockSource::Header;
+    tune->events = { { 0, 0, 0, 0x1C }, { 0, 0, 1, 0xF3 }, { 0, 0, 6, 0xFF },
+                     { 0, 0, 11, 0x34 }, { 0, 0, 12, 0x12 } };
+    tune->lengthTicks = 1;
+    AyKeysEngine e;
+    e.setSampleRate(48000);
+    assert(e.loadTune(std::move(tune)));
+    e.setClock(kAtariStClockHz, true);
+    e.play();
+    render(e, 1);
+    AyKeysEngine::Status st = e.status();
+    assert(st.regs[0][0] == 0x1C && st.regs[0][1] == 0xF3 && st.regs[0][6] == 0xFF);
+    assert(st.regs[0][11] == 0x34 && st.regs[0][12] == 0x12);
+    e.setClock(mb, true);                                     // Atari ST -> Mockingboard
+    render(e, 1);
+    st = e.status();
+    assert((st.regs[0][0] | (st.regs[0][1] & 0x0F) << 8) == 407);         // $31C x0.5114
+    assert((st.regs[0][1] & 0xF0) == 0xF0);
+    assert(st.regs[0][6] == (0xE0 | 16));                                 // 31 x0.5114
+    assert((st.regs[0][11] | st.regs[0][12] << 8) == 2383);               // $1234 x0.5114
+    e.setClock(kAtariStClockHz, true);                        // back: as written again
+    render(e, 1);
+    st = e.status();
+    assert(st.regs[0][0] == 0x1C && st.regs[0][1] == 0xF3 && st.regs[0][6] == 0xFF);
+
+    // "As written" on a clock no button names: the chips take the tune's
+    // clock and every byte passes untouched.
+    auto odd = std::make_unique<AyTimeline>();
+    odd->tickRate = 50;
+    odd->clockHz = 1234567.0;
+    odd->events = { { 0, 0, 0, 0xAB }, { 0, 0, 1, 0xFE }, { 0, 0, 6, 0x7F }, { 0, 0, 11, 0x01 }, { 0, 0, 12, 0x80 } };
+    odd->lengthTicks = 1;
+    AyKeysEngine e2;
+    e2.setSampleRate(44100);
+    assert(e2.loadTune(std::move(odd)));
+    e2.setClock(targetClockHz(ChipTarget::AsWritten, mb, e2.tune()->clockHz), true);
+    e2.play();
+    render(e2, 1);
+    st = e2.status();
+    assert(st.regs[0][0] == 0xAB && st.regs[0][1] == 0xFE && st.regs[0][6] == 0x7F);
+    assert(st.regs[0][11] == 0x01 && st.regs[0][12] == 0x80);
+    std::printf("  rescale: A4 on 5 x 5 clocks, identity bit-exact, clamps, piano in tune, as written\n");
+}
+
+// ── A tiny -lh5- ENCODER, for fixtures only ─────────────────────────────
+// It takes the tokens it is given (no match search) and writes them as the
+// format says (LhaArchive.h names the rules): every table either a single
+// symbol (count 0) or a complete canonical code, "balanced" (lengths L-1
+// and L) or "skewed" (1, 2, 3, ... k-1, k-1: long lengths, the unary path).
+
+namespace lhafix {
+
+struct Tok {
+    int lit = -1;            // 0-255: a literal; -1: a match
+    int len = 0, dist = 0;   // match length 3-256, distance 1-8192
+};
+
+struct Bits {
+    std::vector<uint8_t> b;
+    long n = 0;
+    void put(unsigned v, int count)
+    {
+        for (int i = count - 1; i >= 0; --i) {
+            if (n % 8 == 0) b.push_back(0);
+            if ((v >> i) & 1u) b.back() = static_cast<uint8_t>(b.back() | (0x80u >> (n % 8)));
+            ++n;
+        }
+    }
+};
+
+/// A complete prefix code over the symbols `used` marks (2 or more).
+std::vector<uint8_t> codeLengths(const std::vector<bool>& used, bool skew)
+{
+    std::vector<int> syms;
+    for (std::size_t i = 0; i < used.size(); ++i)
+        if (used[i]) syms.push_back(static_cast<int>(i));
+    const int k = static_cast<int>(syms.size());
+    std::vector<uint8_t> len(used.size(), 0);
+    if (skew && k <= 17) {
+        for (int i = 0; i < k; ++i) len[static_cast<std::size_t>(syms[static_cast<std::size_t>(i)])] =
+            static_cast<uint8_t>(i + 1 < k ? i + 1 : k - 1);
+        return len;
+    }
+    int l = 0;
+    while ((1 << l) < k) ++l;
+    const int shortOnes = (1 << l) - k;                    // these get l-1 bits
+    for (int i = 0; i < k; ++i)
+        len[static_cast<std::size_t>(syms[static_cast<std::size_t>(i)])] = static_cast<uint8_t>(i < shortOnes ? l - 1 : l);
+    return len;
+}
+
+/// Canonical codes for `len`: shortest first, then by symbol (as ar002).
+std::vector<unsigned> canonical(const std::vector<uint8_t>& len)
+{
+    unsigned count[18] = {}, next[18] = {};
+    for (uint8_t l : len) ++count[l];
+    count[0] = 0;
+    unsigned code = 0;
+    for (int l = 1; l <= 16; ++l) { code = (code + count[l - 1]) << 1; next[l] = code; }
+    std::vector<unsigned> c(len.size(), 0);
+    for (std::size_t i = 0; i < len.size(); ++i)
+        if (len[i]) c[i] = next[len[i]]++;
+    return c;
+}
+
+struct Table {
+    bool single = false;
+    int sym = 0;
+    std::vector<uint8_t> len;
+    std::vector<unsigned> code;
+    void build(const std::vector<bool>& used, bool skew, int fallback = 0)
+    {
+        int k = 0, last = fallback;
+        for (std::size_t i = 0; i < used.size(); ++i)
+            if (used[i]) { ++k; last = static_cast<int>(i); }
+        single = k <= 1;
+        sym = last;
+        if (!single) { len = codeLengths(used, skew); code = canonical(len); }
+    }
+    void put(Bits& w, int s) const
+    {
+        if (!single) w.put(code[static_cast<std::size_t>(s)], len[static_cast<std::size_t>(s)]);
+    }
+};
+
+/// The temp / position table header (ar002 read_pt_len's input).
+void writePt(Bits& w, const Table& t, int nbit, int special)
+{
+    if (t.single) { w.put(0, nbit); w.put(static_cast<unsigned>(t.sym), nbit); return; }
+    int n = static_cast<int>(t.len.size());
+    while (n > 0 && t.len[static_cast<std::size_t>(n - 1)] == 0) --n;
+    w.put(static_cast<unsigned>(n), nbit);
+    for (int i = 0; i < n;) {
+        const int l = t.len[static_cast<std::size_t>(i)];
+        if (l < 7) w.put(static_cast<unsigned>(l), 3);
+        else { w.put(7, 3); for (int k = 7; k < l; ++k) w.put(1, 1); w.put(0, 1); }
+        ++i;
+        if (i == special) {
+            int z = 0;
+            while (z < 3 && i + z < n && t.len[static_cast<std::size_t>(i + z)] == 0) ++z;
+            w.put(static_cast<unsigned>(z), 2);
+            i += z;
+        }
+    }
+}
+
+int positionSymbol(int dist, unsigned& extra, int& extraBits)
+{
+    const unsigned v = static_cast<unsigned>(dist - 1);
+    int j = 0;
+    while ((v >> j) != 0) ++j;                             // bit length of v
+    extraBits = j > 1 ? j - 1 : 0;
+    extra = j > 1 ? v - (1u << (j - 1)) : 0;
+    return j;
+}
+
+/// One block: its tables, then its tokens.
+void writeBlock(Bits& w, const std::vector<Tok>& toks, bool skew)
+{
+    std::vector<bool> cUsed(510, false), pUsed(14, false);
+    for (const Tok& t : toks) {
+        if (t.lit >= 0) { cUsed[static_cast<std::size_t>(t.lit)] = true; continue; }
+        cUsed[static_cast<std::size_t>(t.len + 253)] = true;
+        unsigned e; int eb;
+        pUsed[static_cast<std::size_t>(positionSymbol(t.dist, e, eb))] = true;
+    }
+    Table c, p, tt;
+    c.build(cUsed, false);
+    p.build(pUsed, skew);
+    // The code-length list as temp-table symbols: 0 / 1+4 bits / 2+9 bits
+    // for runs of unused codes, length+2 otherwise.
+    struct TSym { int s; unsigned extra; int bits; };
+    std::vector<TSym> tl;
+    int n = 0;
+    if (!c.single) {
+        n = 510;
+        while (n > 0 && c.len[static_cast<std::size_t>(n - 1)] == 0) --n;
+        for (int i = 0; i < n;) {
+            if (c.len[static_cast<std::size_t>(i)]) { tl.push_back({ c.len[static_cast<std::size_t>(i)] + 2, 0, 0 }); ++i; continue; }
+            int run = 0;
+            while (i + run < n && c.len[static_cast<std::size_t>(i + run)] == 0) ++run;
+            i += run;
+            while (run > 0) {
+                if (run >= 20) { const int r = run > 531 ? 531 : run; tl.push_back({ 2, static_cast<unsigned>(r - 20), 9 }); run -= r; }
+                else if (run >= 3) { const int r = run > 18 ? 18 : run; tl.push_back({ 1, static_cast<unsigned>(r - 3), 4 }); run -= r; }
+                else { tl.push_back({ 0, 0, 0 }); --run; }
+            }
+        }
+    }
+    std::vector<bool> tUsed(19, false);
+    for (const TSym& s : tl) tUsed[static_cast<std::size_t>(s.s)] = true;
+    tt.build(tUsed, skew);
+
+    w.put(static_cast<unsigned>(toks.size()), 16);
+    writePt(w, tt, 5, 3);
+    if (c.single) { w.put(0, 9); w.put(static_cast<unsigned>(c.sym), 9); }
+    else {
+        w.put(static_cast<unsigned>(n), 9);
+        for (const TSym& s : tl) { tt.put(w, s.s); if (s.bits) w.put(s.extra, s.bits); }
+    }
+    writePt(w, p, 4, -1);
+    for (const Tok& t : toks) {
+        if (t.lit >= 0) { c.put(w, t.lit); continue; }
+        c.put(w, t.len + 253);
+        unsigned e; int eb;
+        p.put(w, positionSymbol(t.dist, e, eb));
+        if (eb) w.put(e, eb);
+    }
+}
+
+/// What the tokens decode to (history before the start reads as spaces,
+/// as LhaArchive.h says).
+std::vector<uint8_t> expand(const std::vector<std::vector<Tok>>& blocks)
+{
+    std::vector<uint8_t> out;
+    for (const auto& blk : blocks)
+        for (const Tok& t : blk) {
+            if (t.lit >= 0) { out.push_back(static_cast<uint8_t>(t.lit)); continue; }
+            for (int k = 0; k < t.len; ++k) {
+                const long src = static_cast<long>(out.size()) - t.dist;
+                out.push_back(src >= 0 ? out[static_cast<std::size_t>(src)] : uint8_t{0x20});
+            }
+        }
+    return out;
+}
+
+void le16(std::vector<uint8_t>& v, unsigned x) { v.push_back(x & 0xFF); v.push_back((x >> 8) & 0xFF); }
+void le32(std::vector<uint8_t>& v, uint32_t x) { for (int i = 0; i < 4; ++i) v.push_back((x >> (8 * i)) & 0xFF); }
+
+/// A one-member archive at header `level` (0, 1 or 2). Level 1 and 2 carry
+/// a filename extended header ($01).
+std::vector<uint8_t> archive(const char* method, const std::vector<uint8_t>& packed,
+                             const std::vector<uint8_t>& original, int level, const std::string& name = "TUNE.YM")
+{
+    const uint16_t crc = aykeys::lha::crc16(original.data(), original.size());
+    std::vector<uint8_t> h;
+    if (level == 2) {
+        std::vector<uint8_t> ext = { 0x01 };                // filename header: type, name, next size
+        ext.insert(ext.end(), name.begin(), name.end());
+        le16(ext, 0);
+        h.resize(2);                                        // total size, patched below
+        h.insert(h.end(), method, method + 5);
+        le32(h, static_cast<uint32_t>(packed.size()));
+        le32(h, static_cast<uint32_t>(original.size()));
+        le32(h, 0x5F000000u);                               // Unix time
+        h.push_back(0x20);
+        h.push_back(2);
+        le16(h, crc);
+        h.push_back('U');
+        le16(h, static_cast<unsigned>(ext.size()));
+        h.insert(h.end(), ext.begin(), ext.end());
+        h[0] = static_cast<uint8_t>(h.size() & 0xFF);
+        h[1] = static_cast<uint8_t>(h.size() >> 8);
+    } else {
+        std::vector<uint8_t> base;                          // from offset 2
+        base.insert(base.end(), method, method + 5);
+        std::vector<uint8_t> ext;
+        if (level == 1) {
+            ext = { 0x01 };
+            ext.insert(ext.end(), name.begin(), name.end());
+            le16(ext, 0);
+        }
+        le32(base, static_cast<uint32_t>(packed.size() + ext.size()));   // level 1: skip size
+        le32(base, static_cast<uint32_t>(original.size()));
+        le32(base, 0x5A215A21u);                           // DOS time
+        base.push_back(level == 1 ? 0x20 : 0x00);
+        base.push_back(static_cast<uint8_t>(level));
+        const std::string nm = level == 1 ? std::string() : name;
+        base.push_back(static_cast<uint8_t>(nm.size()));
+        base.insert(base.end(), nm.begin(), nm.end());
+        le16(base, crc);
+        if (level == 1) { base.push_back('U'); le16(base, static_cast<unsigned>(ext.size())); }
+        unsigned sum = 0;
+        for (uint8_t x : base) sum += x;
+        h.push_back(static_cast<uint8_t>(base.size()));
+        h.push_back(static_cast<uint8_t>(sum & 0xFF));
+        h.insert(h.end(), base.begin(), base.end());
+        h.insert(h.end(), ext.begin(), ext.end());
+    }
+    h.insert(h.end(), packed.begin(), packed.end());
+    h.push_back(0);                                         // end of archive
+    return h;
+}
+
+struct Fixture {
+    std::string what;
+    std::vector<uint8_t> original, file;
+};
+
+std::vector<uint8_t> pack(const std::vector<std::vector<Tok>>& blocks, bool skew)
+{
+    Bits w;
+    for (const auto& blk : blocks) writeBlock(w, blk, skew);
+    return w.b;
+}
+
+std::vector<Tok> literals(const std::string& s)
+{
+    std::vector<Tok> v;
+    for (unsigned char ch : s) { Tok t; t.lit = ch; v.push_back(t); }
+    return v;
+}
+
+Tok match(int len, int dist) { Tok t; t.len = len; t.dist = dist; return t; }
+
+/// The fixtures: each feature of the format once, at least.
+std::vector<Fixture> fixtures()
+{
+    std::vector<Fixture> f;
+    auto add = [&](const std::string& what, const std::vector<std::vector<Tok>>& blocks, bool skew, int level) {
+        Fixture x;
+        x.what = what;
+        x.original = expand(blocks);
+        x.file = archive("-lh5-", pack(blocks, skew), x.original, level);
+        f.push_back(x);
+    };
+    // Literals only: several codes, no position table in use (single).
+    add("literals", { literals("YM3! literal-only block, POM2") }, false, 0);
+    // Matches: one overlapping its own output (distance 3, length 60).
+    {
+        std::vector<Tok> b = literals("abc");
+        b.push_back(match(60, 3));
+        b.push_back(match(4, 7));
+        for (Tok t : literals("xyz")) b.push_back(t);
+        b.push_back(match(10, 33));
+        add("overlapping matches", { b }, false, 0);
+    }
+    // Two blocks, different tables; skewed lengths (the unary path).
+    {
+        std::vector<Tok> a = literals("first block, its own tables ");
+        a.push_back(match(5, 6));
+        std::vector<Tok> b = literals("SECOND BLOCK");
+        b.push_back(match(12, 12));
+        b.push_back(match(3, 1));
+        for (int d : { 1, 2, 3, 4, 8, 16, 32, 50, 200, 1000, 5000 }) b.push_back(match(3, d));
+        add("two blocks, skewed tables", { a, b }, true, 1);
+    }
+    // A single-symbol code table (and temp / position tables single too).
+    add("single-symbol tables", { std::vector<Tok>(1000, literals("Z")[0]) }, false, 0);
+    // Every byte once: 256 codes of 8 bits, so the temp table is single.
+    {
+        std::vector<Tok> b;
+        for (int i = 0; i < 256; ++i) { Tok t; t.lit = i; b.push_back(t); }
+        add("every byte, temp table single", { b }, false, 2);
+    }
+    // The longest match at the longest distance, over 8 KB of literals.
+    {
+        std::vector<Tok> b;
+        uint32_t s = 7;
+        for (int i = 0; i < 8192; ++i) { s = s * 1103515245u + 12345u; Tok t; t.lit = static_cast<int>((s >> 16) & 0xFF); b.push_back(t); }
+        b.push_back(match(256, 8192));
+        b.push_back(match(256, 1));
+        add("256 bytes from 8192 back", { b }, false, 0);
+    }
+    // A match reaching before the start reads spaces.
+    {
+        std::vector<Tok> b = { match(5, 1) };
+        for (Tok t : literals("<- spaces")) b.push_back(t);
+        add("history before the start", { b }, false, 0);
+    }
+    // Stored (-lh0-).
+    {
+        Fixture x;
+        x.what = "stored -lh0-";
+        const std::string s = "YM3!stored, not packed";
+        x.original.assign(s.begin(), s.end());
+        x.file = archive("-lh0-", x.original, x.original, 0);
+        f.push_back(x);
+    }
+    return f;
+}
+
+}  // namespace lhafix
+
+void testLhaArchive()
+{
+    using namespace aykeys::lha;
+    // [B] CRC-16/ARC's check value (poly $A001 reflected, initial 0).
+    const uint8_t check[] = { '1', '2', '3', '4', '5', '6', '7', '8', '9' };
+    assert(crc16(check, sizeof check) == 0xBB3D);
+
+    // Every fixture unpacks to what its tokens say. (Each was also checked
+    // with lhasa 0.6.0 when this test was written: identical.)
+    const std::vector<lhafix::Fixture> fx = lhafix::fixtures();
+    std::vector<uint8_t> out;
+    Member m;
+    std::string err;
+    for (const lhafix::Fixture& f : fx) {
+        const bool ok = unpack(f.file.data(), f.file.size(), out, m, err);
+        if (!ok) std::printf("    %s: %s\n", f.what.c_str(), err.c_str());
+        assert(ok && out == f.original);
+        assert(m.originalSize == f.original.size());
+    }
+    assert(fx.size() == 8);
+    // Header levels as built: 0, 0, 1, 0, 2, 0, 0, 0 (the stored one is 0).
+    assert(readHeader(fx[2].file.data(), fx[2].file.size(), m, err) && m.level == 1 && m.method == "-lh5-");
+    assert(readHeader(fx[4].file.data(), fx[4].file.size(), m, err) && m.level == 2);
+    assert(readHeader(fx[0].file.data(), fx[0].file.size(), m, err) && m.level == 0 && m.name == "TUNE.YM");
+
+    // A YM inside: unpacked transparently by the loader, and said so.
+    const std::vector<uint8_t> ym = makeYm5(2000000, 50);
+    std::vector<lhafix::Tok> toks;
+    for (uint8_t b : ym) { lhafix::Tok t; t.lit = b; toks.push_back(t); }
+    toks.push_back(lhafix::match(40, static_cast<int>(ym.size())));     // the file again, partly
+    const std::vector<uint8_t> ymBody = lhafix::expand({ toks });
+    const std::vector<uint8_t> packedYm = lhafix::archive("-lh5-", lhafix::pack({ toks }, false), ymBody, 0);
+    AyTimeline t;
+    assert(loadTune(packedYm, t, err));
+    assert(t.format == "YM5" && t.clockHz == 2000000.0 && t.clockSource == ClockSource::Header);
+    assert(t.clockOrigin.find("LHA-packed (lh5)") != std::string::npos);
+    std::vector<uint8_t> ym3(4 + 14, 0);
+    std::memcpy(ym3.data(), "YM3!", 4);
+    assert(loadTune(lhafix::archive("-lh0-", ym3, ym3, 2), t, err));
+    assert(t.format == "YM3" && t.clockOrigin.find("LHA-packed (lh0)") != std::string::npos);
+
+    // Negative controls. Each is refused, and says why.
+    auto refused = [&](const std::vector<uint8_t>& f, const char* why, std::size_t cap = kMaxOriginalBytes) {
+        const bool ok = unpack(f.data(), f.size(), out, m, err, cap);
+        if (ok || err.find(why) == std::string::npos) std::printf("    expected \"%s\", got \"%s\"\n", why, err.c_str());
+        assert(!ok && err.find(why) != std::string::npos && out.empty());
+    };
+    {   // the header checksum
+        std::vector<uint8_t> f = fx[0].file;
+        f[1] ^= 0x5A;
+        refused(f, "checksum");
+    }
+    {   // the member's CRC-16: one stored byte changed
+        std::vector<uint8_t> f = fx[7].file;
+        assert(readHeader(f.data(), f.size(), m, err));
+        f[m.dataOffset + 3] ^= 0x01;
+        refused(f, "CRC");
+    }
+    // Methods other than -lh5- / -lh0-, named.
+    refused(lhafix::archive("-lh6-", lhafix::pack({ lhafix::literals("x") }, false), { 'x' }, 0), "-lh6-");
+    refused(lhafix::archive("-lh7-", lhafix::pack({ lhafix::literals("x") }, false), { 'x' }, 1), "-lh7-");
+    refused(lhafix::archive("-lzs-", { 'x' }, { 'x' }, 0), "-lzs-");
+    // The original size past the cap (here a cap of 1000 bytes).
+    refused(fx[5].file, "cap", 1000);
+    {   // a header that claims 9 MiB: refused before anything is allocated
+        std::vector<uint8_t> f = fx[0].file;
+        const uint32_t big = 9u * 1024u * 1024u;
+        for (int i = 0; i < 4; ++i) f[11 + static_cast<std::size_t>(i)] = static_cast<uint8_t>(big >> (8 * i));
+        unsigned sum = 0;
+        for (std::size_t i = 2; i < static_cast<std::size_t>(f[0]) + 2; ++i) sum += f[i];
+        f[1] = static_cast<uint8_t>(sum & 0xFF);
+        refused(f, "cap");
+    }
+    // Truncated: the file cut inside the data, and a stream that runs out
+    // before the original size although the header agrees with it.
+    {
+        std::vector<uint8_t> f(fx[5].file.begin(), fx[5].file.begin() + 200);
+        refused(f, "truncated");
+        std::vector<lhafix::Tok> many;
+        for (int i = 0; i < 4000; ++i) { lhafix::Tok tk; tk.lit = (i * 7) & 0xFF; many.push_back(tk); }
+        std::vector<uint8_t> half = lhafix::pack({ many }, false);
+        const std::vector<uint8_t> whole = lhafix::expand({ many });
+        half.resize(half.size() / 2);
+        refused(lhafix::archive("-lh5-", half, whole, 0), "truncated -lh5- stream");
+    }
+    // Every truncation of a real archive is refused (all but its end mark).
+    for (std::size_t n = 0; n + 1 < fx[2].file.size(); ++n)
+        assert(!unpack(fx[2].file.data(), n, out, m, err));
+    {   // a table that is not a prefix code: one code of length 1
+        lhafix::Bits w;
+        w.put(1, 16);          // one symbol in the block
+        w.put(1, 5);           // temp table: one length...
+        w.put(1, 3);           // ...of 1 bit: half a code
+        w.put(0, 32);
+        refused(lhafix::archive("-lh5-", w.b, { 0 }, 0), "prefix code");
+    }
+    {   // two members: an archive, not one tune
+        std::vector<uint8_t> f(fx[0].file.begin(), fx[0].file.end() - 1);   // no end mark
+        f.insert(f.end(), fx[1].file.begin(), fx[1].file.end());
+        refused(f, "several");
+    }
+    {   // header level 3
+        std::vector<uint8_t> f = fx[0].file;
+        f[20] = 3;
+        refused(f, "level 3");
+    }
+    std::printf("  LHA: lh5 / lh0, header levels 0-2, %zu fixtures, CRC, cap, truncation, methods named\n",
+                fx.size());
+}
+
 }  // namespace
 
 int main()
@@ -700,6 +1370,9 @@ int main()
     testVgmRoundTrip();
     testYmRoundTrip();
     testEngineTiming();
+    testClockSources();
+    testRescaleMatrix();
+    testLhaArchive();
     std::printf("ay_keys: all passed\n");
     return 0;
 }

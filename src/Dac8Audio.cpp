@@ -40,6 +40,22 @@ void Dac8Audio::reset()
         ++gen_;
         latest_.store(0, std::memory_order_relaxed);
     }
+    resetCode_.store(0x00, std::memory_order_relaxed);
+    resetSettled_.store(false, std::memory_order_relaxed);
+    resetPending_.store(true, std::memory_order_release);
+}
+
+void Dac8Audio::resetHolding(uint8_t code)
+{
+    {
+        std::lock_guard<std::mutex> lk(mutex_);
+        events_.clear();
+        ++gen_;
+        latest_.store(0, std::memory_order_relaxed);
+    }
+    lastCode_.store(code, std::memory_order_relaxed);
+    resetCode_.store(code, std::memory_order_relaxed);
+    resetSettled_.store(true, std::memory_order_relaxed);
     resetPending_.store(true, std::memory_order_release);
 }
 
@@ -69,7 +85,11 @@ void Dac8Audio::fillAudioBuffer(float* output, int frameCount)
     if (frameCount <= 0) return;
     if (resetPending_.exchange(false, std::memory_order_acquire)) {
         cursor_ = 0; frac_ = 0.0; anchored_ = false;
-        level_ = levelFor(0x00); dcX_ = dcY_ = 0.0;
+        level_ = levelFor(resetCode_.load(std::memory_order_relaxed));
+        // Settled: the blocker's input history IS the held level, so it
+        // outputs 0 for it at once instead of ringing down from a step.
+        dcX_ = resetSettled_.load(std::memory_order_relaxed) ? level_ : 0.0;
+        dcY_ = 0.0;
     }
     const uint32_t sr = sampleRate_.load(std::memory_order_relaxed);
     const double   hz = cpuClockHz_.load(std::memory_order_relaxed);

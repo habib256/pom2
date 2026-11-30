@@ -21,6 +21,7 @@
 
 #include "ImageWriterRom.h"
 #include "hgrpaint/HgrFont.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1027,10 +1028,10 @@ bool ImageWriter::startTrace(const std::string& path, std::string& err)
 {
     stopTrace();
     std::error_code ec;
-    const std::filesystem::path p(path);
+    const std::filesystem::path p(pom2::fsPath(path));
     if (p.has_parent_path())
         std::filesystem::create_directories(p.parent_path(), ec);
-    trace_ = std::fopen(path.c_str(), "w");
+    trace_ = pom2::fopenUtf8(path, "w");
     if (!trace_) {
         err = "cannot open " + path + " for writing";
         return false;

@@ -38,8 +38,8 @@ struct InputEvent {
         End,              // text: why the recording ended
         Start,            // hash: the machine; when: the host's UTC second; a: its UTC offset (s);
                           // text: the game port and keyboard LEVELS at the start, as bytes —
-                          // Memory::sdkPaddleState (6) then appendSdkKeyboard; empty in a
-                          // recording made before 2026-11-29 (the playing host's levels then)
+                          // Memory::sdkPaddleState (6) then appendSdkKeyboard;
+                          // b, c: the mouse baseline (below)
     };
     Kind kind = Kind::Key;
     int32_t a = 0, b = 0, c = 0;
@@ -48,6 +48,14 @@ struct InputEvent {
     int64_t when = 0;
     std::string text;
 };
+
+/// The Start entry's mouse baseline. A Mouse entry carries the host's running
+/// counters, and a mouse turns the DIFFERENCE from the last ones it was given
+/// into motion, so the first entry means something only against the counters
+/// the mice held when the recording began. Start always keeps them — b = x |
+/// y << 8, c = the button (0/1) — and the playback seeds the mice with them.
+/// With no mouse on the bus they are the host pointer all the same, unused.
+inline int32_t packMouseBaseline(uint8_t x, uint8_t y) { return x | (y << 8); }
 
 /// An input and the CPU cycle it was applied at: one entry of a recording.
 struct TimedInput {

@@ -14,28 +14,68 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// SamCard — Don't Ask Software's S.A.M. ("Software Automatic Mouth") card.
+// SamCard — Don't Ask Software's S.A.M. ("Software Automatic Mouth") card,
+// and the four-DAC S.A.M. a2heaven's MEGA Audio emulates.
 // Port of MAME `src/devices/bus/a2bus/a2sam.cpp` (R. Belmont, BSD-3-Clause).
 //
-// The whole card, per MAME: ANY write to its $C0nX window drives an 8-bit
-// DAC (`write_c0nx(...) { m_dac->write(data); }`, a2sam.cpp:44), routed to
-// its own speaker at 0.5 (a2sam.cpp:55-56, `DAC_8BIT_R2R`, "unknown DAC").
-// No ROM, no reads (MAME defines no `read_c0nx`, so the bus sees the
-// default — POM2's open bus), nothing in $Cn00 or $C800. The speech itself
-// is software: S.A.M. computes the waveform on the 6502 and streams samples
-// to the port, so the card's fidelity is entirely the write timing — every
-// write is stamped with the exact CPU cycle it lands on (bus counter + the
-// in-flight instruction's cycle) and reconstructed by `Dac8Audio`.
+// Variant::Sam — the whole card, per MAME: ANY write to its $C0nX window
+// drives an 8-bit DAC (`write_c0nx(...) { m_dac->write(data); }`,
+// a2sam.cpp:44), routed to its own speaker at 0.5 (a2sam.cpp:55-56,
+// `DAC_8BIT_R2R`, "unknown DAC"). No ROM, no reads (MAME defines no
+// `read_c0nx`, so the bus sees the default — POM2's open bus), nothing in
+// $Cn00 or $C800. The speech itself is software: S.A.M. computes the
+// waveform on the 6502 and streams samples to the port, so the card's
+// fidelity is entirely the write timing — every write is stamped with the
+// exact CPU cycle it lands on (bus counter + the in-flight instruction's
+// cycle) and reconstructed by `Dac8Audio`. Its DAC level is not saved in
+// snapshots on purpose (docs/session-format.md: "its next CPU write
+// supplies the DAC level").
 //
-// The DAC level is not saved in snapshots on purpose: it is audio-only
-// output with no state a program can read back, and the next sample the
-// software writes restores it.
+// Variant::MegaAudio (catalog `megaaudio_sam`, 2026-11-29) — the S.A.M. as
+// the MEGA Audio emulates it. [B] MEGA Audio User's Guide v0.01 (a2heaven,
+// 2017-11-26) p. 6: "MEGA Audio have 4 DAC's independently assigned to
+// C0X0..C0X3 therefore you can make 4 audio shapes in same time – 4
+// channels of S.A.M."; p. 4: "4 x S.A.M.-cards (4 x DAC)". A card of its
+// own and not a setting of `sam`, by the rule `megaaudio` follows: it
+// changes what the bus does (four latches instead of one). What the guide
+// leaves open, each modelled and graded where it is decided. The best
+// evidence is the software written for the card: Drum8 (Riccardo Macri,
+// 2017-18), the program the guide itself names, and the AppleWin fork its
+// author built to develop it.
+//   * $C0n4-$C0nF — mirror the four DACs by A0-A1 (`dacFor`). [D] the
+//     Drum8 author's AppleWin fork, github.com/rmacri/applewin @ d69d7832
+//     (`SAM_4DAC`): `samdata[addr & 0x3] = d;`. [F] on the card itself;
+//     settled by a MEGA Audio owner storing a tone to $C0n4-$C0nF in turn.
+//   * Stereo — DACs 0 and 2 LEFT, 1 and 3 RIGHT, hard. [B] the author, on
+//     the card (blog.juicylizard.com, "Drum8 ... 8-bit drum machine"):
+//     "the DAC outputs are mixed in hardware to left/right/left/right so we
+//     have stereo", "the DACs are panned hard left/right"; [D] the same
+//     fork: `samsumL = samdata[0] + samdata[2]; samsumR = samdata[1] +
+//     samdata[3];`. [F] The guide (p. 13, OUTPUT) says that in one setting
+//     "S.A.M. outputs only in right channel" — a one-DAC S.A.M. program
+//     writes $C0n0, DAC 0, which the author puts LEFT. The two are not
+//     reconciled; settled by a store to $C0n0 alone and which speaker
+//     sounds. POM2 models the card in stereo; its mono setting (every
+//     channel mixed into one) is the control panel's, not modelled.
+//   * Level — each DAC at the original S.A.M.'s level (MAME's 0.5 route),
+//     two summed per side as the fork sums them ([D]); [F] the analogue
+//     mix on the card.
+//   * Centre — [D] MAME DAC_8BIT_R2R: code $80 is the centre, $00 idle.
+// Its four latches ARE saved (snapshot and session): with four voices, a
+// DAC holding a level while another plays is the ordinary case, and a
+// restore that dropped them to $00 stepped each one.
 
 #ifndef POM2_SAM_CARD_H
 #define POM2_SAM_CARD_H
 
+#include "AudioSource.h"
 #include "Dac8Audio.h"
 #include "SlotPeripheral.h"
+#include "StockTimeline.h"
+
+#include <atomic>
+#include <cstdint>
+#include <vector>
 
 class M6502;
 
@@ -44,46 +84,83 @@ namespace pom2 {
 class SamCard : public SlotPeripheral
 {
 public:
-    explicit SamCard(int slot);
+    /// The value is the session identity byte of the S.A.M. kind
+    /// (Sam = no identity, MegaAudio = {1}).
+    enum class Variant : uint8_t { Sam = 0, MegaAudio = 1 };
+    static constexpr int kMaxDacs = 4;
 
-    std::string_view name() const override { return "S.A.M. (8-bit DAC)"; }
+    explicit SamCard(int slot, Variant variant = Variant::Sam);
+
+    std::string_view name() const override
+    {
+        return variant_ == Variant::MegaAudio ? "MEGA Audio S.A.M. (4 DACs)"
+                                              : "S.A.M. (8-bit DAC)";
+    }
+    Variant getVariant() const { return variant_; }
+    int dacCount() const { return variant_ == Variant::MegaAudio ? kMaxDacs : 1; }
+    /// Which DAC a store to $C0n0+low4 drives.
+    int dacFor(uint8_t low4) const;
 
     /// For the sub-instruction cycle of a write. Optional: without it the
     /// stamp is the bus counter at the start of the instruction.
     void setCpu(M6502* cpu) { cpu_ = cpu; }
 
     void deviceSelectWrite(uint8_t low4, uint8_t v) override;
-    /// Writes are stamped on the STOCK timeline (cycles of the unaccelerated
-    /// clock), continuous across clock changes, and the DAC replays at the
-    /// stock rate. Handing the DAC the accelerated clock re-timed writes
-    /// already queued: a Zip dropping its 52 ms slot slow-down after the
-    /// last write played the tail of every utterance ~4x fast.
+    /// Writes are stamped on the STOCK timeline (StockTimeline.h) and the
+    /// DACs replay at the stock rate.
     void setCpuClock(double hz) override;
     void setStandardClock(double hz) override;
     void onReset() override {}
     void onTimeJump() override;
 
-    AudioSource* audioSource() override { return &dac_; }
-    Dac8Audio&   dac() { return dac_; }
+    void appendSnapshotState(std::vector<uint8_t>& out) const override;
+    void loadSnapshotState(const uint8_t* data, std::size_t len) override;
 
-    void  setSampleRate(uint32_t hz) { dac_.setSampleRate(hz); }
-    void  setVolume(float v) { dac_.setVolume(v); }
-    float getVolume() const  { return dac_.getVolume(); }
-    void  setMuted(bool m)   { dac_.setMuted(m); }
-    bool  isMuted() const    { return dac_.isMuted(); }
+    /// The original card: its one DAC is the source (centred). The four-DAC
+    /// card: a native-stereo source, DACs 0 + 2 left, 1 + 3 right.
+    AudioSource* audioSource() override
+    {
+        return variant_ == Variant::MegaAudio ? static_cast<AudioSource*>(&quad_)
+                                              : static_cast<AudioSource*>(&dacs_[0]);
+    }
+    Dac8Audio& dac(int i = 0) { return dacs_[i]; }
+    /// The CPU-side latch of DAC `i` (what a snapshot carries).
+    uint8_t code(int i) const { return codes_[i]; }
+
+    void  setSampleRate(uint32_t hz);
+    void  setVolume(float v);
+    float getVolume() const;
+    void  setMuted(bool m);
+    bool  isMuted() const;
 
 private:
-    /// stock(cycle) = cycle * stockRatio_ + stockOffset_, re-based at every
-    /// clock change so the axis never jumps. Identity on a stock machine.
-    double toStock(uint64_t cycle) const;
-    void   rebase(double cpuHz, double stockHz);
+    /// The four DACs as one stereo source: each rendered by its own
+    /// Dac8Audio (box filter, its own DC blocker), even DACs summed left and
+    /// odd ones right, then the card's volume. The mono path (a host that
+    /// asks for one channel) mixes all four, as the card's mono setting.
+    class QuadSource : public AudioSource, public RateAware
+    {
+    public:
+        explicit QuadSource(SamCard& owner);
+        void fillAudioBuffer(float* output, int frameCount) override;
+        bool fillAudioBufferStereo(float* left, float* right, int frameCount) override;
+        void setSampleRate(uint32_t hz) override;
+        void  setVolume(float v);
+        float getVolume() const { return volume_.load(std::memory_order_relaxed); }
+        void  setMuted(bool m)  { muted_.store(m, std::memory_order_relaxed); }
+        bool  isMuted() const   { return muted_.load(std::memory_order_relaxed); }
+    private:
+        SamCard&           owner_;
+        std::atomic<float> volume_{1.0f};
+        std::atomic<bool>  muted_{false};
+    };
 
-    M6502*    cpu_ = nullptr;
-    Dac8Audio dac_;
-    double    cpuHz_       = 0.0;   // 0 = never given
-    double    stockHz_     = 0.0;   // 0 = never given: follow the CPU clock
-    double    stockRatio_  = 1.0;
-    double    stockOffset_ = 0.0;
+    Variant       variant_;
+    M6502*        cpu_ = nullptr;
+    Dac8Audio     dacs_[kMaxDacs];
+    uint8_t       codes_[kMaxDacs] = { 0, 0, 0, 0 };
+    StockTimeline timeline_;
+    QuadSource    quad_{*this};
 };
 
 } // namespace pom2

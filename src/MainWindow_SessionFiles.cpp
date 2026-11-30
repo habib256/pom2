@@ -2,6 +2,8 @@
 #include "MainWindow.h"
 #include "Version.h"
 #include "SessionFiles.h"
+#include "ProgramLoad.h"
+#include "Logger.h"
 #include "InputRecording.h"
 #include "NativeFileDialog.h"
 #include "ResourcePaths.h"
@@ -12,22 +14,34 @@
 #include "DevicePanelCoordinator.h"
 #include "AiControlServer.h"
 #include "DiskController_ImGui.h"
+#include "Debugger_ImGui.h"
 #include "LeChatMauveCard.h"
+#include "CardVideoSource.h"
+#include "MidiOutputCoordinator.h"
 #include "Mockingboard.h"
+#include "PassportMidiCard.h"   // MidiOutByte: the bytes drained and not yet sent
 #include "PhasorCard.h"
 #include "EchoPlusCard.h"
 #include "EchoPlusTMS5220Card.h"
 #include "SamCard.h"
+#include "AlfMusicCard.h"
 #include "PorteParoleCard.h"
 #include "PrinterSoundDevice.h"
 #include "Settings.h"
 #include "Apple2Display.h"
 #include "AudioCoordinator.h"
+#include "FujiNetCard.h"
+#include "NetworkCardSettings.h"
+#include "NetworkCoordinator.h"
+#include "SuperSerialCard.h"
+#include "UthernetCard.h"
+#include "UthernetIICard.h"
 #include <GLFW/glfw3.h>
 #include "BrowserFiles.h"
 #include "EmulationController.h"
 #include "imgui.h"
 #include "IconsFontAwesome6.h"
+#include "Utf8Path.h"
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
@@ -63,7 +77,7 @@ void MainWindow::renderBrowserSessionMenu()
     bool enabled = browserSession_.enabled();
     if (ImGui::MenuItem(ICON_FA_ROTATE "  Resume this machine on reload", nullptr, &enabled))
         browserSession_.setEnabled(*controller, enabled);
-    ImGui::TextWrapped("Checkpoints every 10 seconds and when leaving the tab. Saves the supported machine configuration and media. Serial ports must be idle. Restored writable floppy changes stay in the session.");
+    ImGui::TextWrapped("Checkpoints every 10 seconds and when leaving the tab. Saves the supported machine configuration and media; network and serial cards resume unplugged. Restored writable floppy changes stay in the session.");
     if (browserSession_.suspended()) {
         ImGui::TextWrapped("Checkpointing suspended: %s", browserSession_.error().c_str());
         if (ImGui::MenuItem("Retry with current configuration")) browserSession_.setEnabled(*controller, true);
@@ -105,20 +119,43 @@ void MainWindow::renderSessionFileDialog()
                 const bool ok = pom2::loadSessionFile(*controller, file->path, error);
                 tapeStatusMessage = ok ? "Session imported." : "Session failed: " + error;
                 tapeStatusUntil = lastFrameTime + (ok ? 5.0 : 10.0);
-                std::remove(file->path.c_str());
+                std::error_code rmEc;
+                std::filesystem::remove(pom2::fsPath(file->path), rmEc);
             }
         }
     }
 #endif
     if (const auto picked = sessionFilePicker_.render()) {
         std::string error;
-        bool ok = picked->save
-            ? pom2::saveSessionFile(*controller, picked->path, error)
-            : pom2::loadSessionFile(*controller, picked->path, error);
+        std::vector<std::string> kept;
+        bool ok = false;
+        if (picked->save) {
+            pom2::SessionSaveOptions save;
+            save.debugger = true;              // breakpoints, watches, files
+#ifndef __EMSCRIPTEN__
+            // (A browser's paths are its own MEMFS: nothing to reopen there.)
+            save.recordPaths = picked->recordPaths;
+#endif
+            ok = pom2::saveSessionFile(*controller, picked->path, error, save);
+        } else {
+            // Restore and reopen are one gesture: the machine held between.
+            pom2::MachineHold hold(*controller);
+            if (picked->reopenDisks) hold.engage();
+            std::vector<pom2::SessionHostPath> recorded;
+            pom2::SessionLoadOptions load;
+            load.recordedPaths    = &recorded;
+            load.debugger         = picked->replaceDebugger ? pom2::DebuggerRestore::Replace
+                                                            : pom2::DebuggerRestore::Auto;
+            load.notes            = &kept;
+            load.anchorQuickSlots = true;
+            ok = pom2::loadSessionFile(*controller, picked->path, error, load);
+            if (ok && picked->reopenDisks)
+                (void)pom2::reopenSessionDisks(*controller, recorded, {}, kept);
+        }
 #ifdef __EMSCRIPTEN__
         if (ok && picked->save)
             ok = pom2::downloadBrowserFile(picked->path, "session.pom2session", error);
-        if (ok) std::remove(picked->path.c_str());
+        if (ok) { std::error_code rmEc; std::filesystem::remove(pom2::fsPath(picked->path), rmEc); }
 #endif
         sessionFilePicker_.complete(ok, error);
 #ifdef __EMSCRIPTEN__
@@ -127,7 +164,13 @@ void MainWindow::renderSessionFileDialog()
         tapeStatusMessage = ok ? (picked->save ? "Session saved: " : "Session loaded: ") + picked->path
                                : "Session failed: " + error;
 #endif
-        tapeStatusUntil = lastFrameTime + (ok ? 5.0 : 10.0);
+        // A recorded disk that could not be reopened (its drive kept the
+        // session's copy), the debugger kept or restored — said, not silently.
+        for (const auto& note : kept) {
+            pom2::log().warn("Session", note);
+            tapeStatusMessage += "\n" + note;
+        }
+        tapeStatusUntil = lastFrameTime + (ok && kept.empty() ? 5.0 : 10.0);
     }
 }
 
@@ -144,13 +187,60 @@ void MainWindow::chooseBrowserDisk(const pom2::DrivePicture* target)
 
 void MainWindow::initializeSessionLoader()
 {
-    controller->setSessionLoadQueue(std::make_shared<pom2::SessionLoadQueue>(
+    auto queue = std::make_shared<pom2::SessionLoadQueue>(
         [this](const pom2::SessionArchive& session, std::string& error) {
             return reconstructSessionMachine(session, error);
-        }));
+        },
+        // `--session-load s --mount sNdM:x` / POST /program/load's "mount": the
+        // drive rack's own mount (StorageCoordinator: two-phase read, notch,
+        // write policy), in command-line order after the restore. The medium
+        // it replaces is the session's detached copy, which every eject path
+        // drops without a write (DiskImage::saveDirty, Block512Backing /
+        // Disk35Image::takeWriteBack all return early on a session medium).
+        // Slot 0 is the //c Plus's on-board Sony drives: their own mount
+        // (StorageCoordinator::mountDisk35 → EmulationController::mount35,
+        // which pulses the disk-change line as a GUI swap does).
+        [this](int slot, int drive, const std::string& path, std::string& error) {
+            return slot == 0 ? mountOnboard35(drive, path, error)
+                             : mountIntoDrive(slot, drive, path, error);
+        });
+    // The Debugger window's half of a session (SessionDebugger.h).
+    pom2::SessionLoadQueue::DebuggerUi ui;
+    ui.capture    = [this](bool withPaths) { return debuggerPanel->sessionUi(withPaths); };
+    ui.holdsState = [this] { return debuggerPanel->sessionUiHoldsState(); };
+    ui.apply      = [this](const pom2::SessionDebuggerUi& state, bool replace,
+                           std::vector<std::string>& notes) {
+        debuggerPanel->applySessionUi(state, replace, notes);
+    };
+    queue->setDebuggerUi(std::move(ui));
+    controller->setSessionLoadQueue(std::move(queue));
+}
+
+// Quick save / quick load (QuickSlots.h): Ctrl+Alt(+Shift)+digit, the File
+// menu, the palette, the Debugger's "Save state here". The status line says
+// what happened — the slot, the time, the size, or why not.
+void MainWindow::runQuickSlot(pom2::QuickSlots::Action action, int slot)
+{
+#ifdef __EMSCRIPTEN__
+    (void)action; (void)slot;
+    tapeStatusMessage = "Quick save is a desktop feature; the browser has File > Automatic resume.";
+    tapeStatusUntil = lastFrameTime + 6.0;
+#else
+    const auto result = quickSlots_.run(*controller, action, slot, sessionFilePicker_.recordPaths());
+    if (result.ok) pom2::log().info("Session", result.message);
+    else           pom2::log().warn("Session", result.message);
+    tapeStatusMessage = result.message;
+    tapeStatusUntil = lastFrameTime + (result.ok ? 6.0 : 10.0);
+#endif
 }
 bool MainWindow::reconstructSessionMachine(const pom2::SessionArchive& session, std::string& error)
 {
+    // The host synth heard the timeline being left: a held note would hang
+    // for ever and a half-sent SysEx would be completed by bytes of another
+    // moment. All notes off, and what was drained and not yet sent is dropped
+    // (owner, 2026-11-29). Before the load, so it is done whichever way the
+    // load goes; a refused load costs a silence.
+    if (midiOut_) { midiBytes_.clear(); midiOut_->silence(); }
     const auto previousMix = audioCoordinator_->captureMixerCards();
     pom2::SessionMachineHooks hooks;
     hooks.detach = [this](const pom2::StateAccess&) {
@@ -182,21 +272,40 @@ bool MainWindow::reconstructSessionMachine(const pom2::SessionArchive& session, 
             if (auto* a = dynamic_cast<EchoPlusTMS5220Card*>(card)) mix(a, Kind::EchoPlusTms5220, 0.7f);
             if (auto* a = dynamic_cast<pom2::SamCard*>(card)) mix(a, Kind::Sam, 0.7f);
             if (auto* a = dynamic_cast<pom2::PorteParoleCard*>(card)) mix(a, Kind::PorteParole, 0.7f);
+            if (auto* a = dynamic_cast<pom2::AlfMusicCard*>(card)) mix(a, Kind::Alf, 0.5f);
             if (card->audioSource()) registerAudioSource(card->audioSource());
             if (live.keys[i] == "diskii") {
                 diskPanels.push_back(std::make_unique<pom2::DiskController_ImGui>());
                 if (!diskPanel) diskPanel = diskPanels.front().get();
             }
             if (auto* rgb = dynamic_cast<LeChatMauveCard*>(card)) {
-                // A user setting, not machine state: the session builds the
-                // card without it (bug hunt 2026-11-18).
-                if (settings) {
+                // A display preference, not machine state: the session builds
+                // the card without it (bug hunt 2026-11-18). The Video-7's
+                // text colour is its DIP switches, and travels in the
+                // session's identity since 2026-11-30.
+                if (settings)
                     rgb->setInvertBit7(settings->getBool("chatmauve_invert_bit7", false));
-                    rgb->setVideo7TextColour(LeChatMauveCard::parseVideo7TextColour(
-                        settings->getString("chatmauve_video7_text", "white")));
-                }
                 display->setChatMauveCard(rgb);
             }
+            // A card with a picture of its own (Videoterm, UltraTerm, VidHD,
+            // E-Z Color): the same display seam Slot Config wires.
+            if (auto* video = dynamic_cast<pom2::CardVideoSource*>(card))
+                plugCardVideoSource(video, i, live.keys[i].c_str());
+            // A network or serial card's host side, from the settings as Slot
+            // Config gives it (NetworkCardSettings.h) — never the session's,
+            // which carries none. Links and listeners start once the lock is
+            // released, below: the guest found the cable pulled, and this is
+            // the host plugging it back in.
+            if (auto* u1 = dynamic_cast<pom2::UthernetCard*>(card)) pom2::configureUthernet(*u1, *settings);
+            if (auto* u2 = dynamic_cast<pom2::UthernetIICard*>(card)) pom2::configureUthernetII(*u2, *settings);
+            if (auto* fn = dynamic_cast<pom2::FujiNetCard*>(card)) {
+                if (pom2::configureFujiNet(*fn, *settings, i)) pendingFujiNetSlots_.push_back(i);
+                networkCoordinator_->setHelperPath(
+                    settings->getString("fujinet_helper_path" + std::string("_slot") + std::to_string(i), ""));
+            }
+            if (auto* ssc = dynamic_cast<SuperSerialCard*>(card))
+                if (const auto port = pom2::superSerialListener(*settings, i, ssc == primarySerialCard()))
+                    pendingSscListeners_.push_back({i, *port});
         }
         registerAudioSource(printerSound.get());
         slotConfigCoordinator_->draft() = live.keys;
@@ -215,6 +324,33 @@ bool MainWindow::reconstructSessionMachine(const pom2::SessionArchive& session, 
     };
     const bool ok = pom2::reconstructSession(*controller, session, error, hooks);
     if (ok) sessionMachineActive_ = true;
+    // The publish hook queued them under the lock; a TCP listen, a tty open
+    // or a VSDrive host start may block, so never there.
+    (void)startDeferredFujiNetLinks();
+    startDeferredSscListeners();
+    return ok;
+}
+
+// The cross-development loop's debugger half (`--symbols`, `--source-map`,
+// `--break`): the files an assembler wrote next to the binary, loaded before
+// the first frame on the thread that draws the Debugger. Symbols first, so an
+// ACME report's `!pseudopc` blocks that name a label resolve.
+bool MainWindow::prepareDebuggerFromCli(const std::string& symbols, const std::string& sourceMap,
+                                        bool openPanel, std::string& error)
+{
+    bool ok = true;
+    if (!symbols.empty() && !debuggerPanel->loadSymbolFile(symbols)) {
+        error = "--symbols " + symbols + ": " + debuggerPanel->symbolStatus();
+        ok = false;
+    }
+    if (!sourceMap.empty() && !debuggerPanel->loadSourceMapFile(sourceMap)) {
+        if (!error.empty()) error += "; ";
+        error += "--source-map " + sourceMap + ": " + debuggerPanel->sourceStatus();
+        ok = false;
+    }
+    // A session's recorded files never replace the ones named here.
+    debuggerPanel->pinCommandLineFiles(!symbols.empty(), !sourceMap.empty());
+    if (openPanel) show(pom2::PanelId::Debugger) = true;
     return ok;
 }
 

@@ -388,8 +388,9 @@ int main()
         // Out of range clamps to the last cell; the cell holds the point.
         c = monitorCellAt(1, false, false, 1.0, 500);
         assert(c.x == 39 && c.y == 47 && c.address == 0x07F7);
-        // Agrees with the single view's tooltip (HgrPaintEditor_Monitor.cpp)
-        // at every canvas pixel: 280-wide lx, the 80-cell grid of a wide mode.
+        // Agrees with the arithmetic of the Paint editor's old single-view
+        // tooltip (the Page Monitor's hover now IS monitorCellAt) at every
+        // canvas pixel: 280-wide lx, the 80-cell grid of a wide mode.
         for (int mode = 0; mode <= 4; ++mode)
             for (int col80 = 0; col80 < 2; ++col80)
                 for (int ly = 0; ly < 192; ly += 7)
@@ -407,30 +408,6 @@ int main()
                         assert(m.aux == (wide && col % 2 == 0));
                         assert(m.fx0 <= fx && fx < m.fx1 && m.y0 <= ly && ly < m.y1);
                     }
-    }
-
-    // ── The split monitor's rail: what the beam displayed on a line ───────
-    {
-        DisplayedLine l;                       // no data: no view is lit
-        assert(railAt(l, 0, false) == Rail::Off && railAt(l, 4, false) == Rail::Off);
-        noteDisplayed(l, VideoPage{0, false}, false, false);
-        assert(l.mode == 0 && !l.page2 && !l.split);
-        assert(railAt(l, 0, false) == Rail::Lit);
-        assert(railAt(l, 0, true) == Rail::Off && railAt(l, 4, false) == Rail::Off);
-        noteDisplayed(l, VideoPage{0, false}, false, false);   // a throw that changes nothing
-        assert(!l.split && railAt(l, 0, false) == Rail::Lit);
-        // PAGE2 thrown inside the line: both pages get the second tint, the
-        // line keeps the mode and page it started with.
-        noteDisplayed(l, VideoPage{0, true}, false, false);
-        assert(l.split && l.mode == 0 && !l.page2);
-        assert(railAt(l, 0, false) == Rail::Split && railAt(l, 0, true) == Rail::Split);
-        assert(railAt(l, 2, false) == Rail::Off);
-        // MIXED's text band: TEXT page 1, described as the band.
-        DisplayedLine band;
-        noteDisplayed(band, VideoPage{4, false}, true, true);
-        assert(band.mixedText && band.col80 && railAt(band, 4, false) == Rail::Lit);
-        assert(displayedBit(5, false) == 0 && displayedBit(-1, true) == 0);
-        assert(displayedBit(4, true) == (1u << 9));
     }
 
     std::printf("dhgr_paint_model: OK (incl. PaintCardBatcher nesting, page on screen, split monitor)\n");

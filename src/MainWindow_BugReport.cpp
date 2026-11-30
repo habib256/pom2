@@ -41,6 +41,7 @@
 
 #include "imgui.h"
 #include "Pom2GL.h"
+#include "Utf8Path.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -108,7 +109,7 @@ std::vector<pom2::BugReportFact> MainWindow::bugReportFacts()
     std::string media;
     for (const pom2::DrivePicture& drive : collectDrivePictures()) {
         if (!drive.loaded) continue;
-        const std::string name = std::filesystem::path(drive.path).filename().string();
+        const std::string name = pom2::utf8(pom2::fsPath(drive.path).filename());
         std::snprintf(text, sizeof text, "%sS%dD%d %s%s", media.empty() ? "" : "; ", drive.slot,
                       drive.bay + 1, name.c_str(), drive.writeProtected ? " (write-protected)" : "");
         media += text;

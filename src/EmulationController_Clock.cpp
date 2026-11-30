@@ -80,6 +80,14 @@ void EmulationController::applyAcceleratorClock(double mul)
     applyClockLocked(hz, stockHz, machineHz, mul);
 }
 
+double EmulationController::machineClockHzAt(double mul) const
+{
+    // applyAcceleratorClock's own arithmetic, without applying anything: the
+    // machine clock a card would be handed at `mul` under the host's pacing.
+    const VideoTiming& vt = pom2VideoTiming(videoStandard_.load());
+    return machineCpuHz(vt, baseCyclesPerFrame_.load(), stockClockHz() * mul, mul);
+}
+
 double EmulationController::stockClockHz() const
 {
     // The clock with no accelerator, at the speed menu's base: what
@@ -94,6 +102,7 @@ double EmulationController::stockClockHz() const
 void EmulationController::applyClockLocked(double hz, double stockHz, double machineHz, double mul)
 {
     cpuClockHz_.store(hz); machineCpuClockHz_.store(machineHz); mem.setVideoClockRatio(1.0 / mul);   // the beam keeps the crystal's time
+    mem.slotBus().setCardClockMultiplier(mul);   // what a session records (SessionSnapshot.h)
     // The speaker stamps in stock time from THIS cycle on (setCpuClockAt):
     // its backlog then plays at the speed it was made at. The cards' AY
     // replays do the same through their bus clock (busNow_).

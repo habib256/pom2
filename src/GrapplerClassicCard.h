@@ -56,6 +56,7 @@ public:
     int getSlot() const { return slot_; }
     bool loadRom(const std::vector<uint8_t>& bytes);
     bool romLoaded() const { return romLoaded_; }
+    const std::array<uint8_t, kRomBytes>& rom() const { return rom_; }   // a session embeds it
 
     pom2::CentronicsPrinter* centronicsPrinter() override { return &printer_; }
     pom2::CentronicsPrinter& printer() { return printer_; }

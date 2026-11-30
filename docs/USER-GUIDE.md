@@ -149,14 +149,21 @@ places the screen above the keyboard on the left and Drives, Disk Library and
 Slot Configuration on the right. **Basic Dev** puts the Apple II screen on
 the left and the Debugger on the right, with the Watch window under it.
 **French Touch Dev** puts the Apple II screen (the Beam Inspector a tab behind
-it) over two video pages side by side (the Paint Editor as a split monitor),
+it) over two video pages side by side (the Page Monitor),
 and beside them the Debugger (the Memory Heatmap a tab behind it) over the
 Watch window. Mini-Apple II also resizes the window to the size it is drawn
 for and is the only layout with the Monitor II frame; the others adapt to the
-window as it is. The **Split** box next to the Paint Editor's
-**Monitor** box shows two pages side by side, each chosen above it (the page
-on screen, the page behind it, or any page): nothing
-is drawn over them.
+window as it is.
+
+**Tools → Page Monitor** shows the video pages as the machine holds them,
+live and read-only: it never writes a byte or a soft switch. It opens with
+two pages side by side, the page on screen and the page not displayed (the
+other page of the same mode, where a double-buffered program draws its next
+frame); each is chosen above it, from those two or any HGR, GR, DHGR, DLGR or
+TEXT page. Untick **Split** for one page; the choice is remembered. Hover a
+page for the address, bank and value of the byte under the mouse. **Zoom**
+fits the window or enlarges 1x to 4x. The Paint Editor is a separate tool:
+it edits pages and does not monitor them.
 These actions rearrange docking; open a hidden panel from its menu when needed.
 Slot-numbered device windows can be docked manually and retain that placement.
 
@@ -489,9 +496,11 @@ still needs a VSDrive driver, such as the one in A2 File Cmd. Writes go to
 the selected image files unless **Read only** is selected. Stop VSDrive before
 changing their paths. Ordinary desktop settings remember the selected paths
 and restart an enabled VSDrive host on the next launch. This is separate from
-`.pom2session`: active VSDrive prevents session capture or replacement, and
-expansion Super Serial Cards are unsupported even when stopped. Only idle
-//c built-in serial ports can be included in a session.
+`.pom2session`: a session saves every Super Serial Card, VSDrive running or
+not, but never the VSDrive host itself — the restored card comes back as if
+its cable had been pulled, and the host serves it again when its settings say
+so. A block request the guest had in flight then times out, as when the host
+goes away ([session format](session-format.md#the-cable-is-unplugged-kinds-42-44-serial-kind-7)).
 Some standalone French Touch programs, such as MAD EFFECT, address the
 Mockingboard in slot 4 directly. DIX's loader scans for the card; the
 slot-4 //e configuration is a recorded validation setup, rather than a
@@ -528,7 +537,7 @@ these machines so versatile.
 |---|---|
 | **Video** | Text, lo-res, hi-res, double hi-res and 80 columns; composite NTSC, AppleWin NTSC, monochrome, Video-7, Le Chat Mauve RGB, Videx Videoterm on a ][ or ][+, Videx UltraTerm, E-Z Color (TMS9918A) and VidHD Super Hi-Res on a //e |
 | **Memory** | Language Card, IIe auxiliary memory, RamWorks III up to 8 MB, Saturn 128K and Slinky 1 MB expansion |
-| **Sound** | Speaker, cassette, Mockingboard A/C, //c Mockingboard 4c, Sound II with SSI263 speech, Phasor with dual SSI263AP, Cricket / Echo, Echo+ TMS5220C, S.A.M. DAC and Ediciel Porte Parole (MEA8000, French speech, slot 4); stereo mixing and mono output |
+| **Sound** | Speaker, cassette, Mockingboard A/C, //c Mockingboard 4c (one 6522), Sound II with SSI263 speech, the MEGA Audio's Mockingboard (FPGA 6522, interrupt one cycle late), Phasor with dual SSI263AP, Cricket / Echo, Echo+ TMS5220C, the A.L.F. Apple Music II (`alf`, three SN76489: left, right and middle), S.A.M. DAC, the MEGA Audio's four-DAC S.A.M. (`megaaudio_sam`) and Ediciel Porte Parole (MEA8000, French speech, slot 4); stereo mixing and mono output |
 | **Storage** | Disk II, Sony 3½-inch mechanisms, SmartPort, Liron, ProDOS HDV, CFFA 2.0, CFFA3000 SmartPort HLE, SuperDrive, DAN ][ and Floppy Emu |
 | **Input and printing** | Mouse Card, joysticks/paddles, 4play, SNES MAX, Super Serial, CCS 7710 serial, parallel interfaces and ImageWriter II |
 | **Expansion** | Z80 cards for CP/M (Microsoft SoftCard, SoftCard II and Premium SoftCard //e, PCPI Applicard, ALS CP/M Card), TransWarp, Zip Chip and FASTChip socket accelerators, clocks and Apple II Workstation Card |
@@ -736,6 +745,12 @@ When the normal layout destination is missing, startup attempts to copy a
 legacy layout from `~/.config/POM2/imgui.ini` on Unix or the launch directory's
 `imgui.ini` on Windows.
 
+Layouts saved with **View → Layout → Save current layout as…** are files in
+the `layouts/` folder of the configuration directory, one `.pom2layout` file
+each, which can be copied to another machine; `_previous.pom2layout` there is
+the arrangement **Previous layout** brings back. Without a configuration
+directory, layouts cannot be saved and Previous layout lasts until POM2 quits.
+
 Close POM2 before hand-editing `state.cfg`: settings are loaded at startup,
 and a later save can overwrite edits made while it is running. The file is
 line-oriented `key=value`, not JSON. A line starting with `#` is a comment;
@@ -815,7 +830,177 @@ digits: `--run 2000` means `$2000`. Binary loads below `$C000` target main
 RAM regardless of guest paging; spans touching `$C000–$CFFF` are refused.
 Language Card loads at `$D000` and above require readable/writable RAM and
 are checked by reading back each byte. They are not transactional: a later
-failure can leave earlier bytes changed.
+failure can leave earlier bytes changed. `--load file` without an address
+takes it from the file name's `#06AAAA` tag (ProDOS type BIN, `AAAA` the load
+address — CiderPress's convention, the one `pom2_dos33 get` writes): name the
+assembler's output `PART5#066000` and it loads at `$6000`. A Windows path
+(`C:\demo\PART5#066000`) is a path, not an address. `--run addr` sets the PC
+and nothing else (A, X, Y, P, SP and the stack stay as the machine has them)
+and starts the machine.
+
+From the first `--session-load`, `--snapshot-load` or `--load` to the `--run`
+(or `--step`) after it, the machine is held still: the restored program runs
+nothing before the new bytes land and the jump is taken. A sequence that
+ends or fails without a `--run` gives the machine back the way it was.
+
+### A cross-development loop
+
+Load a long production once, up to the part you are working on, and save a
+session there (**File → Save session…**, or stop on a breakpoint first:
+`POM2 megademo.dsk --break 6000`). Then, after every assembly:
+
+```bash
+POM2 --session-load part4.pom2session --session-reopen-disks --load PART5#066000 --run 6000
+```
+
+`--load PART5#066000` takes the address from the file name (see above).
+`--symbols part5.lbl --source-map part5.rep` load an ACME label file and
+report (or AppleWin `.sym`, VICE/cc65 labels, a cc65 `.dbg`, a `.p2map`) into
+the Debugger before the first frame; `--break 6000` before `--run 6000` stops
+on the part's first instruction with the Debugger open.
+
+**The session's disks.** A session carries its disks, embedded as they were
+when it was saved; loading it never opens an image file, so the same session
+gives the same machine, on any computer. Two ways bring in the disk you have
+rebuilt since — both a disk *swap*, as you would change a floppy: the drive
+keeps the session's head position, motor, phases and sequencer, only the
+medium changes, and its write-protect is the new file's. Both run in order —
+restore, swap, load, run — with the machine held throughout, and both drop
+the embedded copy they replace without writing it anywhere.
+
+- `--session-reopen-disks`, after the `--session-load`: each drive gets back
+  the image FILE it was reading when the session was saved. A session saved
+  by a person (File → Save session, `--session-save`, HTTP `/session/save`)
+  records that path, per drive. A file that is missing, unreadable or of
+  another kind than the drive takes leaves that drive with the session's copy;
+  the load still succeeds and the log (and the status line, and the HTTP
+  reply) names the drive and the reason.
+- `--mount sNdM:image` after the `--session-load` puts that image in that
+  drive (it wins over the recorded path for that drive); for the //c Plus's
+  own 3.5" drives, `--35-disk1/2/3` after the `--session-load` do the same.
+
+Written *before* the `--session-load`, `--mount` and `--35-diskN` keep their
+usual meaning: mounted at startup, then replaced by the session's own disks.
+They serve every drive the drive rack mounts into — Disk II 5.25", SmartPort
+3.5" and HDV units, HDV and CFFA cards, the //c's built-in drives — and the
+//c Plus's on-board 3.5" drives. A drive swapped while the restored machine
+was in the middle of a block transfer fails that transfer, as pulling a disk
+mid-read does: the rest of the block reads `$FF`, a write still streaming
+reaches neither disk, and the card's error tells the driver; the next call
+reads the new disk.
+
+**Where the guest's writes go.** With the session's embedded copy, a write
+stays in memory and reaches no file: save another session to keep it. Once a
+source file is reopened or mounted, the drive is an ordinary mounted disk:
+writes go to that file under the normal policy — disks are writable by
+default, the write-protect notch is the file's read-only bit (tick
+*Write-protected* in the drive's panel, or make the file read-only, if the
+guest must not write your build output), and the file is saved about a second
+after the drive goes quiet. If another program rewrites the file while it is
+mounted, a later guest write does not overwrite it: it goes to
+`name.guest-<date-time>.dsk` beside it, and the log says so. In this loop
+that is the normal case to know about: every reopen or `--mount` reads the
+file as your assembler last wrote it, so a fresh launch never inherits that
+state; with POM2 left open, re-sending the request below re-reads the
+rebuilt file the same way.
+
+**A path is recorded by default — and it is yours.** It is the absolute path
+of the image on your computer (your user name, your folders). For a session
+you give to someone, save it without: untick *Record disk paths in saved
+sessions* in the File menu, or use `--session-save-no-paths file.pom2session`,
+or `"omit_paths":true` over HTTP. A POM2 older than this record loads such a
+session and ignores the paths. A path recorded on another system (a
+`C:\…` path opened on a Mac, a `/home/…` path opened on Windows) is not
+looked up at all: that drive keeps the session's copy and the note says
+"not a path on this computer".
+
+**Your breakpoints travel with the session.** A session you save carries the
+debugger's working state: every breakpoint (on the PC, on a read, on a
+write) with its bank qualifier, condition and gate, the Watch list, the
+cycle counter's mark, and the paths of the symbol file and source map you
+had loaded (the paths only, under the same privacy tick as the disks — the
+files are read again at the restore, as your assembler last wrote them). A
+gate's "passes to let go by" starts counting again from the restored point.
+When you load a session, its breakpoints are restored **only into a debugger
+that holds none**; if you have set some since, yours are kept and the status
+line says so. Add `--session-replace-debugger` after the `--session-load`
+(or tick *Session breakpoints replace mine*, or send `"debugger":"replace"`)
+to take the session's anyway, `--session-keep-debugger` (`"debugger":"keep"`)
+never to touch them. Files named with `--symbols` / `--source-map` always
+win over the session's.
+
+With POM2 already open and `--ai-control` on, one request does the same
+without restarting the window:
+
+```bash
+curl -X POST http://127.0.0.1:6503/program/load -H 'Content-Type: application/json' \
+  -d '{"session":"part4.pom2session","reopen_disks":true,"path":"PART5#066000","run":24576}'
+```
+
+`addr` and `run` are decimal (or `0x…`); without `addr` the name's tag gives
+the address. `"mount":{"slot":6,"drive":0,"path":"megademo.dsk"}` swaps one
+drive explicitly; it has the shape of `POST /disk` (`drive` counts from 0,
+`0` is drive 1). `POST /session/load` takes `"reopen_disks":true` too. Paths
+go through the server's working-directory fence: start POM2 from your
+project's folder (not your home folder) or keep the files in POM2's user
+data folder. The fence works on the resolved path: `..\`, `../`, mixed
+separators, another drive letter or a UNC path cannot leave that folder, and
+on Windows `C:\Dev` and `c:\dev` are the same folder. The reply's
+`"notes"` list says what the load did with the debugger.
+
+**On Windows.** Put the JSON in a file and send the file — one line that
+works the same in `cmd.exe`, Windows PowerShell 5.1 and PowerShell 7, with no
+quoting to get wrong (inline JSON has to be quoted differently in each, and
+PowerShell 5.1 strips the inner double quotes it passes to a program):
+
+```bat
+curl.exe -X POST http://127.0.0.1:6503/program/load -H "Content-Type: application/json" --data-binary "@body.json"
+```
+
+where `body.json` holds
+`{"session":"part4.pom2session","reopen_disks":true,"path":"PART5#066000","run":24576}`.
+Write `curl.exe`, not `curl`: in Windows PowerShell 5.1 `curl` is an alias
+of `Invoke-WebRequest`, which takes none of these options. In JSON a
+backslash is doubled: `"C:\\dev\\part5.bin"`, or write `C:/dev/part5.bin`,
+which Windows accepts too. On the command line, Windows paths work as
+written — `--load C:\dev\demo\PART5#066000` (a drive letter is not an
+address), `--load 6000:C:\dev\part5.bin`, `--mount s6d1:C:\dev\megademo.dsk`,
+a UNC path `\\server\share\x.bin`, names with spaces (quoted), accents or any
+script (`C:\Users\Jérôme\demo\part5.bin`, a folder in Japanese) — in POM2,
+the host tools (`pom2_disk`, `pom2_prodos`, `pom2_dos33`, `pom2_cpm`,
+`pom2_headless`) and the RetroArch core alike, whatever language Windows is
+set to. Paths over 260 characters are not supported. A `#` needs no quoting in `cmd.exe` and none
+in PowerShell inside a word (`PART5#066000`); PowerShell only reads `#` as
+a comment at the start of a word, so quote such a name: `'#066000.bin'`.
+One shape is an address: one letter, a colon and no separator — `C:x` is
+`$000C` and the file `x`; write `.\x` or the full `C:\…\x` for a file.
+
+### Quick save / quick load
+
+Desktop only, one key each, on the top row of every keyboard (laptops
+included):
+
+| Keys | Does |
+|---|---|
+| `Ctrl+Alt+Shift+1` … `9` | Save to slot 1 … 9 |
+| `Ctrl+Alt+1` … `9` | Load slot 1 … 9 |
+| `Ctrl+Alt+Shift+0` | Save to a new file, named by the time |
+| `Ctrl+Alt+0` | Undo the last load (again: redo it) |
+
+The same in **File → Quick save / load** (with the shortcuts shown) and in
+the command palette (`Ctrl+Shift+P`, "Quick save…"); the Debugger's
+**Save state here** button, while stopped, saves to a new file. A slot is an
+ordinary session file with your breakpoints in it. They live **beside the
+session you last opened by name** — after `--session-load part4.pom2session`,
+slot 1 is `part4-slot1.pom2session` next to it, so each project keeps its own
+— and before any such load in POM2's user data folder, `quicksaves/`. The
+status line names the file, the time and the size after each save; an empty
+slot does nothing and says so. A load first keeps the machine as it was, so
+`Ctrl+Alt+0` brings it back (loading a session clears the rewind history).
+The keys do nothing while you are typing in a text field (a Debugger
+address box, say), and the Windows AltGr key never triggers them — AltGr+3
+still types `#` on a French keyboard. They are the keys' positions, so on
+AZERTY they are the top-row keys whatever they print.
 
 `--speed` sets a cycles-per-frame budget: normal
 speed is one video frame: 17030 for NTSC or 20280 for PAL. `--cpu-max` fast-forwards emulated time while keeping the machine’s device clocks consistent;
