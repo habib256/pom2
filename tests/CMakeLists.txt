@@ -12975,6 +12975,11 @@ add_executable(test_session_catalog session_catalog_test.cpp)
 target_link_libraries(test_session_catalog PRIVATE pom2_core_test)
 add_test(NAME session_catalog COMMAND test_session_catalog)
 set_tests_properties(session_catalog PROPERTIES TIMEOUT 240 LABELS slow)
+# The full matrix makes progress past four minutes in instrumented Debug
+# builds on GitHub runners. Keep the regular timeout for uninstrumented CI.
+if(POM2_COVERAGE)
+    set_tests_properties(session_catalog PROPERTIES TIMEOUT 900)
+endif()
 
 # The host-pacing law as an invariant (owner's ruling 2026-11-30, "seen from
 # inside the machine, nothing distinguishes a x2 universe from a normal one"):

@@ -236,8 +236,10 @@ jobs:
       # guard was widened). Same rule as libslirp for slirp_loopback_fence.
       - name: Install build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get -o Acquire::Retries=3 update
+          # The runner's mirror returned HTTP 521 for libslirp-dev. Retry
+          # downloads while keeping every test dependency mandatory.
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
             cmake g++ pkg-config libglfw3-dev libgl1-mesa-dev \
             libslirp-dev libglib2.0-dev ccache ghostscript locales
           sudo locale-gen fr_FR.UTF-8
