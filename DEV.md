@@ -4211,9 +4211,12 @@ POM2's VIA does not model.
 
 Catalog key `mockingboard_c` selects this variant in Slot
 Configuration; `mockingboard` keeps the vanilla A/C decode (no
-SSI263, ssi_ stays null). The Mockingboard UI panel grows an
-SSI263 section at the bottom only when `hasSsi263()` returns
-true.
+SSI263, ssi_ stays null). In the Mockingboard inspector, selecting a Sound II
+slot exposes a Speech tab with the SSI263 request and VIA2 CA1 flags.
+The coordinator resolves the selected slot and captures both AY banks and all
+VIA registers under the same controller lock. A removed card falls back to
+the highest remaining Mockingboard slot. The 4c displays one mirrored VIA
+and keeps separate bus write counts for its two address ranges.
 
 Pinned by `mockingboard_smoke::testSoundIIVariantSSI263` —
 verifies no-SSI263 on the AC variant, the A6 decode (including the

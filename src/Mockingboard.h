@@ -379,6 +379,7 @@ public:
             uint32_t cmd[4]{};     ///< {BDIR,BC1}: INACTIVE/READ/WRITE/LATCH
         };
         Chip       chip[2]{};
+        bool       sharedVia = false;
         bool       irqAsserted = false;
         bool       hasSsi      = false;
         Ssi263Snap ssi{};

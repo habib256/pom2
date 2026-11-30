@@ -94,8 +94,7 @@ public:
     };
 
     struct ViaAySnapshot {
-        std::uint8_t t1cl = 0, t1ch = 0, t1ll = 0, t1lh = 0;
-        std::uint8_t sr = 0, acr = 0, pcr = 0, ifr = 0, ier = 0;
+        std::array<std::uint8_t, 16> registers{};
         std::array<std::uint8_t, 16> ay{};
         std::uint32_t viaWrites = 0, ayWrites = 0, ayResets = 0;
         std::uint32_t cmdInactive = 0, cmdRead = 0;
@@ -115,6 +114,8 @@ public:
 
     struct MockingboardSnapshot {
         bool plugged = false;
+        std::vector<int> slots;
+        bool sharedVia = false;
         int slot = -1;
         float volume = 1.0f;
         bool muted = false;
@@ -177,7 +178,7 @@ public:
     InventorySnapshot captureInventory() const;
     std::vector<MixerCardSnapshot> captureMixerCards() const;
     bool applyMixerCard(const MixerCardCommand& command);
-    MockingboardSnapshot captureMockingboard() const;
+    MockingboardSnapshot captureMockingboard(int preferredSlot = -1) const;
     PhasorSnapshot capturePhasor() const;
     EchoPlusSnapshot captureEchoPlus() const;
 

@@ -216,6 +216,14 @@ in addition to the monitor's display scaling. It does not change the guest's
 video mode or phosphor colour. Layout and appearance are saved on ordinary
 desktop launches; kiosk persistence follows the rules below.
 
+Open **Devices → Sound → Mockingboard (VIA + AY state)** to inspect a sound driver. If several
+cards are installed, choose the slot at the top. **Voices** shows the tone
+period, tone and noise switches, and volume for all six voices. **Env** means
+the AY envelope controls that voice's level. **VIA** shows the timers,
+interrupt flags and register addresses. The Mockingboard 4c shows one shared
+VIA for its two AYs. **AY registers** compares both chips, and **Bus** counts
+writes, resets and control strobes. Sound II cards also have a **Speech** tab.
+
 ### The chatter of the drive
 
 Open **Devices → Storage → Drives** for a vertical stack of your configured
