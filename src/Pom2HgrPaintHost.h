@@ -80,6 +80,7 @@ public:
     // Canvas colour pipeline: MAME-NTSC / composite-medium / 4-bit / Chat Mauve.
     std::vector<std::string> canvasPipelines() const override;
     void setCanvasPipeline(int idx) override;
+    int chatMauveCanvasPipeline() const override { return 3; }
     int  canvasPipeline() const override { return canvasPipe_; }
 
     // File browser home: the ProDOS host folder (prodos_folder/) when present,

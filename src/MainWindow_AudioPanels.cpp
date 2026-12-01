@@ -26,6 +26,7 @@
 #include "AudioCoordinator.h"
 #include "AppleIoNames.h"
 #include "Pom2Theme.h"
+#include "Via6522.h"
 #include "EmulationController.h"
 
 #include "AudioDevice.h"
@@ -650,6 +651,21 @@ using MockingboardView = pom2::AudioCoordinator::MockingboardSnapshot;
 constexpr ImGuiTableFlags kChipTable = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH
                                      | ImGuiTableFlags_SizingStretchProp;
 
+void drawAyVoiceRows(int chip, const std::array<uint8_t, 16>& regs)
+{
+    for (int ch = 0; ch < 3; ++ch) {
+        const int period = regs[2 * ch] | ((regs[2 * ch + 1] & 15) << 8);
+        const int level = regs[8 + ch];
+        ImGui::TableNextColumn(); ImGui::Text("AY%d %c", chip, 'A' + ch);
+        ImGui::TableNextColumn(); ImGui::Text("$%03X", period);
+        ImGui::TableNextColumn(); ImGui::TextUnformatted((regs[7] & (1 << ch)) ? "Off" : "On");
+        ImGui::TableNextColumn(); ImGui::TextUnformatted((regs[7] & (8 << ch)) ? "Off" : "On");
+        ImGui::TableNextColumn();
+        if (level & 0x10) ImGui::TextUnformatted("Env");
+        else ImGui::Text("%d", level & 15);
+    }
+}
+
 void drawMockingboardVoices(const MockingboardView& mb)
 {
     if (!ImGui::BeginTable("voices", 5, kChipTable)) return;
@@ -659,17 +675,7 @@ void drawMockingboardVoices(const MockingboardView& mb)
     pom2::ScopedMonoFont mono;
     for (int chip = 0; chip < 2; ++chip) {
         const auto& regs = mb.via[chip].ay;
-        for (int ch = 0; ch < 3; ++ch) {
-            const int period = regs[2 * ch] | ((regs[2 * ch + 1] & 15) << 8);
-            const int level = regs[8 + ch];
-            ImGui::TableNextColumn(); ImGui::Text("AY%d %c", chip, 'A' + ch);
-            ImGui::TableNextColumn(); ImGui::Text("$%03X", period);
-            ImGui::TableNextColumn(); ImGui::TextUnformatted((regs[7] & (1 << ch)) ? "Off" : "On");
-            ImGui::TableNextColumn(); ImGui::TextUnformatted((regs[7] & (8 << ch)) ? "Off" : "On");
-            ImGui::TableNextColumn();
-            if (level & 0x10) ImGui::TextUnformatted("Env");
-            else ImGui::Text("%d", level & 15);
-        }
+        drawAyVoiceRows(chip, regs);
     }
     ImGui::EndTable();
     if (!ImGui::BeginTable("generators", 4, kChipTable)) return;
@@ -686,15 +692,16 @@ void drawMockingboardVoices(const MockingboardView& mb)
     ImGui::EndTable();
 }
 
+constexpr const char* kAyRegisterNames[] = {
+    "Tone A fine", "Tone A coarse", "Tone B fine", "Tone B coarse",
+    "Tone C fine", "Tone C coarse", "Noise period", "Mixer",
+    "Level A", "Level B", "Level C", "Envelope fine", "Envelope coarse",
+    "Envelope shape", "Port A", "Port B"
+};
+
 // A register name and the corresponding value on each physical chip.
 void drawMockingboardRegisters(const MockingboardView& mb, bool via)
 {
-    static constexpr const char* ayNames[] = {
-        "Tone A fine", "Tone A coarse", "Tone B fine", "Tone B coarse",
-        "Tone C fine", "Tone C coarse", "Noise period", "Mixer",
-        "Level A", "Level B", "Level C", "Envelope fine", "Envelope coarse",
-        "Envelope shape", "Port A", "Port B"
-    };
     const int chips = via && mb.sharedVia ? 1 : 2;
     if (!ImGui::BeginTable("registers", chips + 1, kChipTable)) return;
     ImGui::TableSetupColumn("Register", ImGuiTableColumnFlags_WidthStretch, 2.5f);
@@ -709,15 +716,61 @@ void drawMockingboardRegisters(const MockingboardView& mb, bool via)
     for (int r = 0; r < 16; ++r) {
         ImGui::TableNextColumn();
         if (via) ImGui::Text("+%X  %s", r, pom2::via6522RegisterName(r));
-        else ImGui::Text("R%-2d %s", r, ayNames[r]);
+        else ImGui::Text("R%-2d %s", r, kAyRegisterNames[r]);
         for (int c = 0; c < chips; ++c) {
             ImGui::TableNextColumn();
             const int value = via ? mb.via[c].registers[r] : mb.via[c].ay[r];
+            const bool selected = !via && mb.via[c].selectedAyRegister == r;
+            if (selected)
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, ImGui::GetColorU32(ImGuiCol_Header));
             ImGui::Text("$%02X", value);
             if (ImGui::IsItemHovered()) {
                 if (via) ImGui::SetTooltip("$%04X = %d", 0xC000 + (mb.slot << 8) + c * 0x80 + r, value);
-                else ImGui::SetTooltip("R%d = %d", r, value);
+                else ImGui::SetTooltip("R%d = %d%s", r, value, selected ? " · Selected by AY" : "");
             }
+        }
+    }
+    ImGui::EndTable();
+}
+
+void drawViaInterrupts(const std::array<pom2::AudioCoordinator::ViaAySnapshot, 2>& via, int chips)
+{
+    using Via = pom2::Via6522;
+    for (int c = 0; c < chips; ++c) {
+        const auto& chip = via[c];
+        const auto& r = chip.registers;
+        const int acr = r[Via::VIA_ACR];
+        ImGui::TextWrapped("VIA%d  /IRQ %s", c + 1, chip.viaIrq ? "asserted" : "released");
+        ImGui::TextWrapped("T1 $%04X / latch $%04X · %s%s",
+                           r[Via::VIA_T1CL] | (r[Via::VIA_T1CH] << 8),
+                           r[Via::VIA_T1LL] | (r[Via::VIA_T1LH] << 8),
+                           (acr & 0x40) ? "Free run" : "One shot",
+                           (acr & 0x80) ? " · PB7 output" : "");
+        ImGui::TextWrapped("T2 $%04X · %s", r[Via::VIA_T2CL] | (r[Via::VIA_T2CH] << 8),
+                           (acr & 0x20) ? "PB6 pulse mode" : "Timed mode");
+        ImGui::Spacing();
+    }
+
+    if (!ImGui::BeginTable("irq_sources", chips + 1, kChipTable)) return;
+    ImGui::TableSetupColumn("IRQ source");
+    ImGui::TableSetupColumn("VIA1");
+    if (chips == 2) ImGui::TableSetupColumn("VIA2");
+    ImGui::TableHeadersRow();
+    constexpr const char* sources[] = {"T1", "T2", "CB1", "CB2", "Shift", "CA1", "CA2"};
+    for (int i = 0; i < 7; ++i) {
+        const int mask = 0x40 >> i;
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(sources[i]);
+        for (int c = 0; c < chips; ++c) {
+            const auto& r = via[c].registers;
+            const bool pending = (r[Via::VIA_IFR] & mask) != 0;
+            const bool enabled = (r[Via::VIA_IER] & mask) != 0;
+            const char* flag = pending ? "Pending" : "Clear";
+            const char* gate = enabled ? "Enabled" : "Masked";
+            ImGui::TableNextColumn();
+            if (pending && enabled) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.68f, 0.3f, 1.0f));
+            ImGui::TextWrapped("%s · %s", flag, gate);
+            if (pending && enabled) ImGui::PopStyleColor();
         }
     }
     ImGui::EndTable();
@@ -733,6 +786,20 @@ void drawMockingboardBus(const MockingboardView& mb)
         ImGui::TableSetupColumn(name);
     }
     ImGui::TableHeadersRow();
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted("Selected register");
+    for (const auto& chip : mb.via) {
+        ImGui::TableNextColumn();
+        if (chip.selectedAyRegister < 0) ImGui::TextDisabled("None");
+        else ImGui::Text("R%d", chip.selectedAyRegister);
+    }
+    constexpr const char* commands[] = {"Inactive", "Read", "Write", "Latch"};
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted("AY command");
+    for (const auto& chip : mb.via) {
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(chip.ayCommand < 4 ? commands[chip.ayCommand] : "Unknown");
+    }
     using Chip = pom2::AudioCoordinator::ViaAySnapshot;
     const auto row = [&](const char* label, uint32_t Chip::*field) {
         ImGui::TableNextColumn(); ImGui::TextUnformatted(label);
@@ -766,7 +833,7 @@ void MainWindow::renderMockingboardPanelWindow()
 
     const auto mb = audioCoordinator_->captureMockingboard(mockingboardPanelSlot_);
     if (!mb.plugged) {
-        ImGui::TextWrapped("No Mockingboard installed. Open Hardware → Slot Configuration to add one.");
+        ImGui::TextWrapped("No Mockingboard installed. Open Devices → Slot Configuration to add one.");
         ImGui::End();
         return;
     }
@@ -784,25 +851,27 @@ void MainWindow::renderMockingboardPanelWindow()
         }
     } else ImGui::TextUnformatted(slotLabel);
     ImGui::SameLine();
-    ImGui::Text("IRQ %s", mb.slotIrq ? "asserted" : "released");
+    if (mb.slotIrq) ImGui::TextColored(ImVec4(1.0f, 0.68f, 0.3f, 1.0f), "/IRQ asserted");
+    else ImGui::TextDisabled("/IRQ released");
     ImGui::SameLine();
     ImGui::TextDisabled("Volume %.0f%%%s", mb.volume * 100.0f, mb.muted ? " (muted)" : "");
 
-    if (ImGui::BeginTabBar("##mb_inspector")) {
+    if (ImGui::BeginTabBar("##mb_inspector", ImGuiTabBarFlags_FittingPolicyScroll)) {
         if (ImGui::BeginTabItem("Voices")) {
             drawMockingboardVoices(mb);
             drawAyVoicingCombo(*settings);
             ImGui::EndTabItem();
         }
+        if (ImGui::BeginTabItem("Envelope A/B")) {
+            ayTracePanel_.render(*controller, mb.slot);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("IRQ & timers")) {
+            drawViaInterrupts(mb.via, mb.sharedVia ? 1 : 2);
+            ImGui::EndTabItem();
+        }
         if (ImGui::BeginTabItem("VIA")) {
-            if (mb.sharedVia) ImGui::TextWrapped("Mockingboard 4c: both address ranges share VIA1.");
-            for (int c = 0; c < (mb.sharedVia ? 1 : 2); ++c) {
-                const auto& r = mb.via[c].registers;
-                ImGui::TextWrapped("VIA%d  T1 $%04X  latch $%04X  T2 $%04X", c + 1,
-                                   r[4] | (r[5] << 8), r[6] | (r[7] << 8), r[8] | (r[9] << 8));
-                ImGui::TextWrapped("T1 interrupt %s, flag %s", (r[14] & 0x40) ? "enabled" : "disabled",
-                                   (r[13] & 0x40) ? "pending" : "clear");
-            }
+            if (mb.sharedVia) ImGui::TextWrapped("Mockingboard 4c shares VIA1 at $C%d00 and $C%d80.", mb.slot, mb.slot);
             drawMockingboardRegisters(mb, true);
             ImGui::EndTabItem();
         }
@@ -868,117 +937,117 @@ void MainWindow::renderPhasorPanelWindow()
     // from the live SlotBus inside it.
     const auto ph = audioCoordinator_->capturePhasor();
     if (!ph.plugged) {
-        ImGui::TextDisabled("No Phasor plugged. Use Hardware → Slot "
-                            "Configuration to assign it to a slot.");
+        ImGui::TextWrapped("No Phasor installed. Open Devices → Slot Configuration.");
         ImGui::End();
         return;
     }
-    const auto& via = ph.via;
-    const auto& ay  = ph.ay;
     const auto mode = static_cast<PhasorCard::Mode>(ph.mode);
-    const int  clockScale = ph.clockScale;
-    const bool slotIrq    = ph.slotIrq;
+    const bool compatible = mode == PhasorCard::PH_Mockingboard;
+    const bool native = mode == PhasorCard::PH_Phasor;
+    const bool echo = mode == PhasorCard::PH_EchoPlus;
+    const auto accessible = [&](int chip) {
+        return chip < 4 && (native || (compatible && (chip == 0 || chip == 2)) || (echo && chip >= 2));
+    };
+    const int firstChip = echo ? 2 : 0;
+    const char* name = compatible ? "Mockingboard compatible" :
+        native ? "Phasor native" : echo ? "Echo+" : "Unmapped mode";
+    ImGui::TextWrapped("Slot %d · %s", ph.slot, name);
+    ImGui::TextWrapped("AY clock ×%d · %s · /IRQ %s", ph.clockScale,
+                       native ? "AY0–AY3 accessible" : compatible ? "AY0 and AY2 accessible" :
+                       echo ? "AY2 and AY3 accessible" : "No AY accessible",
+                       ph.slotIrq ? "asserted" : "released");
+    if (compatible) ImGui::TextDisabled("AY1 and AY3 are inaccessible in this mode.");
 
-    // ── Mode banner ─────────────────────────────────────────────────────
-    const char* modeLabel =
-        (mode == PhasorCard::PH_Phasor)       ? "PHASOR NATIVE"  :
-        (mode == PhasorCard::PH_EchoPlus)     ? "ECHO+"          :
-        (mode == PhasorCard::PH_Mockingboard) ? "MOCKINGBOARD"   :
-                                                "(unknown)";
-    const ImVec4 modeColor =
-        (mode == PhasorCard::PH_Phasor)       ? ImVec4(0.30f, 0.85f, 0.45f, 1.0f) :
-        (mode == PhasorCard::PH_EchoPlus)     ? ImVec4(0.40f, 0.65f, 0.95f, 1.0f) :
-                                                ImVec4(0.75f, 0.75f, 0.75f, 1.0f);
-    ImGui::TextColored(modeColor, "Mode: %s", modeLabel);
-    ImGui::SameLine();
-    ImGui::TextDisabled("  (clock ×%d, %d AYs active)",
-                        clockScale,
-                        (mode == PhasorCard::PH_Mockingboard) ? 2 : 4);
-    ImGui::Text("Slot IRQ line: %s", slotIrq ? "ASSERTED (low)" : "released");
-    ImGui::SameLine();
-    ImGui::TextDisabled(" | Volume: %.2f %s",
-                        ph.volume, ph.muted ? "(MUTED)" : "");
-    {
-        // Device-select page for this slot is $C0n0..$C0nF where
-        // n = 8 + slot (e.g. slot 4 → $C0C0..$C0CF). The mode soft-
-        // switch responds to read OR write of those 16 addresses.
-        const int devHi = 0x8 + ph.slot;
-        ImGui::TextDisabled(
-            "Mode soft-switch: read/write $C0%X8 → MB, $C0%XD → Phasor",
-            devHi, devHi);
-    }
-    ImGui::Separator();
-
-    // ── VIA telemetry (2 cols) ─────────────────────────────────────────
-    if (ImGui::BeginTable("##ph_vias", 2,
-                          ImGuiTableFlags_Borders
-                          | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("VIA #1 ($Cs00-$Cs0F) → AY0 / AY1");
-        ImGui::TableSetupColumn("VIA #2 ($Cs80-$Cs8F) → AY2 / AY3");
-        ImGui::TableHeadersRow();
-        ImGui::TableNextRow();
-        for (int c = 0; c < 2; ++c) {
-            ImGui::TableSetColumnIndex(c);
-            const auto& v = via[c];
-            ImGui::Text("VIA writes : %u", v.writes);
-            ImGui::Text("T1 ctr  $%02X%02X   latch $%02X%02X",
-                        v.t1ch, v.t1cl, v.t1lh, v.t1ll);
-            ImGui::Text("ACR=$%02X  PCR=$%02X  SR=$%02X",
-                        v.acr, v.pcr, v.sr);
-            ImGui::Text("IFR=$%02X  IER=$%02X  T1en=%s",
-                        v.ifr, v.ier, (v.ier & 0x40) ? "yes" : "no");
-            const bool t1Fired = (v.ifr & 0x40) != 0;
-            ImGui::TextColored(t1Fired
-                                 ? ImVec4(1.0f, 0.6f, 0.2f, 1.0f)
-                                 : ImVec4(0.5f, 0.5f, 0.5f, 1.0f),
-                               "IFR.T1: %s", t1Fired ? "PENDING" : "clear");
-        }
-        ImGui::EndTable();
-    }
-    ImGui::Separator();
-
-    // ── AY-3-8913 register banks (4 cols) ─────────────────────────────
-    if (ImGui::BeginTable("##ph_ays", 4,
-                          ImGuiTableFlags_Borders
-                          | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("AY0 (VIA1 pri)");
-        ImGui::TableSetupColumn("AY1 (VIA1 sec)");
-        ImGui::TableSetupColumn("AY2 (VIA2 pri)");
-        ImGui::TableSetupColumn("AY3 (VIA2 sec)");
-        ImGui::TableHeadersRow();
-        ImGui::TableNextRow();
-        for (int c = 0; c < 4; ++c) {
-            ImGui::TableSetColumnIndex(c);
-            const auto& a = ay[c];
-            // In MB-compat mode the secondary AYs (1, 3) are unreachable
-            // — flag the cell so the user understands why the bank
-            // stays at zero even with a music driver running.
-            const bool unreachableInMb =
-                (mode == PhasorCard::PH_Mockingboard) && ((c & 1) != 0);
-            if (unreachableInMb) {
-                ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.4f, 1.0f),
-                                   "(MB-compat: silent)");
+    if (ImGui::BeginTabBar("##phasor_views", ImGuiTabBarFlags_FittingPolicyScroll)) {
+        if (ImGui::BeginTabItem("Voices")) {
+            if (!native && !compatible && !echo) {
+                ImGui::TextDisabled("No AY registers mapped in this mode.");
+            } else if (ImGui::BeginTable("##phasor_voices", 5, kChipTable)) {
+                for (const char* heading : {"Voice", "Period", "Tone", "Noise", "Level"})
+                    ImGui::TableSetupColumn(heading);
+                ImGui::TableHeadersRow();
+                pom2::ScopedMonoFont mono;
+                for (int chip = 0; chip < 4; ++chip) {
+                    if (!accessible(chip)) continue;
+                    drawAyVoiceRows(chip, ph.ay[chip].regs);
+                }
+                ImGui::EndTable();
             }
-            ImGui::Text("writes %u", a.writes);
-            ImGui::Text("resets %u", a.resets);
-            ImGui::Separator();
-            // Compact reg dump: 8 rows × 2 regs per cell.
-            for (int row = 0; row < 8; ++row) {
-                const int r0 = row, r1 = row + 8;
-                ImGui::Text("R%-2d $%02X  R%-2d $%02X",
-                            r0, a.regs[r0], r1, a.regs[r1]);
-            }
-            ImGui::Separator();
-            const uint16_t periodA = a.regs[0] | ((a.regs[1] & 0x0F) << 8);
-            const uint16_t periodB = a.regs[2] | ((a.regs[3] & 0x0F) << 8);
-            const uint16_t periodC = a.regs[4] | ((a.regs[5] & 0x0F) << 8);
-            ImGui::Text("A $%03X v$%X", periodA, a.regs[8]  & 0x1F);
-            ImGui::Text("B $%03X v$%X", periodB, a.regs[9]  & 0x1F);
-            ImGui::Text("C $%03X v$%X", periodC, a.regs[10] & 0x1F);
+            ImGui::EndTabItem();
         }
-        ImGui::EndTable();
+        if (ImGui::BeginTabItem("IRQ & timers")) {
+            drawViaInterrupts(ph.via, 2);
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("VIA")) {
+            if (ImGui::BeginTable("##phasor_via", 3, kChipTable)) {
+                ImGui::TableSetupColumn("Register", ImGuiTableColumnFlags_WidthStretch, 2.5f);
+                ImGui::TableSetupColumn("VIA1");
+                ImGui::TableSetupColumn("VIA2");
+                ImGui::TableHeadersRow();
+                pom2::ScopedMonoFont mono;
+                for (int reg = 0; reg < 16; ++reg) {
+                    ImGui::TableNextColumn();
+                    ImGui::Text("+%X %s", reg, pom2::via6522RegisterName(reg));
+                    for (const auto& via : ph.via) {
+                        ImGui::TableNextColumn();
+                        ImGui::Text("$%02X", via.registers[reg]);
+                    }
+                }
+                ImGui::EndTable();
+            }
+            ImGui::EndTabItem();
+        }
+        if ((native || compatible || echo) && ImGui::BeginTabItem("Registers")) {
+            constexpr const char* chips[] = {"AY0", "AY1", "AY2", "AY3", "None"};
+            const auto choose = [&](const char* label, int& value, int& preference, int count, int excluded) {
+                ImGui::SetNextItemWidth(7.0f * ImGui::GetFontSize());
+                if (!ImGui::BeginCombo(label, chips[value])) return;
+                for (int i = 0; i < count; ++i) {
+                    ImGui::BeginDisabled(i == excluded || (i < 4 && !accessible(i)));
+                    if (ImGui::Selectable(chips[i], value == i)) preference = value = i;
+                    ImGui::EndDisabled();
+                }
+                ImGui::EndCombo();
+            };
+            int selected = accessible(phasorAy_) ? phasorAy_ : firstChip;
+            choose("Chip", selected, phasorAy_, 4, -1);
+            int compare = accessible(phasorCompareAy_) && phasorCompareAy_ != selected
+                ? phasorCompareAy_ : 4;
+            choose("Compare with", compare, phasorCompareAy_, 5, selected);
+            const bool comparing = compare < 4;
+            if (ImGui::BeginTable("##phasor_ay", comparing ? 3 : 2, kChipTable)) {
+                ImGui::TableSetupColumn("Register", ImGuiTableColumnFlags_WidthStretch, 2.5f);
+                ImGui::TableSetupColumn(chips[selected]);
+                if (comparing) ImGui::TableSetupColumn(chips[compare]);
+                ImGui::TableHeadersRow();
+                pom2::ScopedMonoFont mono;
+                for (int reg = 0; reg < 16; ++reg) {
+                    ImGui::TableNextColumn(); ImGui::Text("R%-2d %s", reg, kAyRegisterNames[reg]);
+                    ImGui::TableNextColumn(); ImGui::Text("$%02X", ph.ay[selected].regs[reg]);
+                    if (comparing) {
+                        ImGui::TableNextColumn();
+                        if (ph.ay[selected].regs[reg] != ph.ay[compare].regs[reg])
+                            ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, ImGui::GetColorU32(ImGuiCol_Header));
+                        ImGui::Text("$%02X", ph.ay[compare].regs[reg]);
+                    }
+                }
+                ImGui::EndTable();
+            }
+            ImGui::EndTabItem();
+        }
+        if (ImGui::BeginTabItem("Bus")) {
+            ImGui::Text("Volume %.0f%%%s", ph.volume * 100.0f, ph.muted ? " (muted)" : "");
+            for (int chip = 0; chip < 2; ++chip)
+                ImGui::TextWrapped("VIA%d · %u writes", chip + 1, ph.viaWrites[chip]);
+            for (int chip = 0; chip < 4; ++chip)
+                ImGui::TextWrapped("AY%d · %u writes · %u resets", chip, ph.ay[chip].writes, ph.ay[chip].resets);
+            const int ioPage = 8 + ph.slot;
+            ImGui::TextWrapped("Mode switches: $C0%X8 Mockingboard · $C0%XD Phasor", ioPage, ioPage);
+            ImGui::EndTabItem();
+        }
+        ImGui::EndTabBar();
     }
-
     ImGui::End();
 }
 

@@ -243,9 +243,7 @@ private:
     bool primed_ = false;
     bool running_ = false;
     uint64_t stopCycles_ = 0;
-    uint16_t frame_ = 0;
-    std::vector<uint8_t> previous_, before_, stopped_, now_;
-    std::vector<uint16_t> changedAt_;
+    std::vector<uint8_t> before_, stopped_, now_, highlightFrames_;
 };
 
 /// A reference captured from one viewer's bank and optional selection.

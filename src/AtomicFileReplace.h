@@ -486,7 +486,7 @@ inline bool replaceMediaFileAtomic(const std::filesystem::path& from,
 /// Returns false with `ec` set; the target is untouched on every failure path.
 inline bool writeFileAtomic(const std::filesystem::path& path,
                             const void* bytes, std::size_t length,
-                            std::error_code& ec)
+                            std::error_code& ec, bool replaceExisting = true)
 {
     ec.clear();
     const std::filesystem::path tmp = tempSiblingPath(path);
@@ -508,7 +508,9 @@ inline bool writeFileAtomic(const std::filesystem::path& path,
             return false;
         }
     }
-    if (!replaceFileAtomic(tmp, path, ec)) {
+    const bool published = replaceExisting ? replaceFileAtomic(tmp, path, ec)
+                                           : publishNewFileAtomic(tmp, path, ec);
+    if (!published) {
         std::error_code rm;
         std::filesystem::remove(tmp, rm);
         return false;

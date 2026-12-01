@@ -3752,7 +3752,7 @@ emulated cycles owe, so two runs give the same file
 
 ### AY Keyboard (`src/aykeys/`, `Pom2AyKeysHost`, `MainWindow_AyKeys.cpp`)
 
-Tools ▸ Sound ▸ **AY Keyboard** (panel `panel.aykeys`, settings key
+Tools ▸ **AY Keyboard** (panel `panel.aykeys`, settings key
 `show_ay_keys`). A piano that plays an AY-3-8910, and a player for **PT3**
 (ProTracker 3 / Vortex Tracker II), **VGM / VGZ** and **YM** tunes, both on
 three **private** AY chips — two for a tune, one for the keyboard — rendered
@@ -13876,7 +13876,7 @@ in the tree (A2FC's `.RLE` pages are decoded by A2FC itself).
 
 ### Page Monitor (`hgrpaint/PageMonitorView`, `MainWindow_PageMonitor.cpp`)
 
-Tools → *Page Monitor* (Debugging heading, under the Beam Inspector;
+Tools → Inspectors → *Page Monitor* (Debugging heading, under the Beam Inspector;
 palette `panel.pagemonitor`). A **read-only, live** view of the machine's
 video pages: it writes no byte and no soft switch — a monitor that drove the
 display would break the double buffering it is there to watch. Until
@@ -15651,7 +15651,7 @@ itself is UI and has no test.
   (`MainWindow::uploadScreenTexture`): with the inspector's tab in front
   the Apple II Screen window is hidden, and the picture froze. The
   inspector's picture fits its panel by default ("Fit").
-- **Speaker SFX editor** (Tools ▸ Sound; `src/sfxbeep/`, shared verbatim
+- **Speaker SFX editor** (Tools; `src/sfxbeep/`, shared verbatim
   with POM1; `Pom2SfxHost.*`). POM1's beeper editor: 50 built-in cues, a
   pitch / duration curve, and an assembler export of the table a program
   plays through `$C030`. The bank list fills the window's height. POM2's host previews it with its OWN audio source
@@ -16044,7 +16044,7 @@ same reason. Pinned in `debugger` (`testStepOverDecodesTheCpuView`,
 "Disasm" box made a real code view with the debugger's mouse navigation and
 a fixed font, and a wheel that moves by lines instead of whole blocks.)*
 
-- **Eight windows, a fixed pool.** Tools ▸ Memory viewer is viewer 1; Tools
+- **Eight windows, a fixed pool.** Tools ▸ Memory ▸ Memory viewer is viewer 1; Tools ▸ Memory
   ▸ New Memory Viewer (palette `memviewer.new`, the `+` of a viewer's
   toolbar, "Show in a new Memory Viewer" in its menus) opens the first one
   closed. Each is a catalog row — `PanelId::MemViewer` … `MemViewer8`,

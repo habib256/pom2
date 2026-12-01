@@ -49,6 +49,7 @@ public:
     struct Snapshot {
         bool        plugged   = false;
         int         slot      = 0;
+        uint32_t    topologyGeneration = 0;
         Transport   transport = Transport::Tcp;
         bool        running   = false;   ///< worker started
         bool        connected = false;   ///< a peer is actually attached
@@ -122,6 +123,14 @@ public:
     Result render(const char* title, bool& open, const Snapshot& snap);
 
 private:
+    std::array<float, 30> timeoutHistory_{};
+    int timeoutSamples_ = 0;
+    int timeoutCursor_ = 0;
+    int timeoutSlot_ = -1;
+    uint32_t timeoutGeneration_ = 0;
+    double lastTimeoutSample_ = 0.0;
+    int lastTimeoutFrame_ = -1;
+    uint64_t lastTimeoutCount_ = 0;
     // ImGui input buffers cannot live on the stack across frames.
     std::array<char, 256> serialPathBuf_{};
     bool                  serialPathPrimed_ = false;

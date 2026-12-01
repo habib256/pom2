@@ -155,7 +155,13 @@ the others adapt to the window as it is. Beyond that, arrange the panels your
 own way and keep the arrangement with **View → Layout → Save current layout
 as…**; **Previous layout** undoes the last layout you chose.
 
-**Tools → Memory viewer** shows memory as hex: every row starts with its
+In **Tools**, the Paint Editor, HGR Sprite Editor, Speaker SFX editor and AY
+Keyboard appear directly below the command palette. In the **Debugging** section,
+**Memory Heatmap** appears after Watch, directly above **Memory**. The other memory
+views are grouped under **Memory**. **Inspectors** contains the Beam Inspector,
+Page Monitor and Disk Inspector.
+
+**Tools → Memory → Memory viewer** shows memory as hex: every row starts with its
 address and the bank it is in, as the Debugger names it (`main:$0800`,
 `aux0:$0400`, `lc1:$D000`, `rom0:$F800`, `slot6:$C600`), then the bytes, then
 the characters they are on the Apple II's text screen (inverse ones boxed,
@@ -180,7 +186,7 @@ put it. Double-click an instruction to follow its operand, or press Right
 or Enter. Left returns to the instruction, and Tab goes to the PC.
 **Shift+double-click** opens the operand in a second Code window so you can
 keep the caller in sight. Use the horizontal scrollbar to read long labels
-in a narrow tab. **Tools → New Memory Viewer** opens another one (up to eight), each with
+in a narrow tab. **Tools → Memory → New Memory Viewer** opens another one (up to eight), each with
 its own place, bank and view. Its title shows Hex, Code or the physical
 bank so you can identify it among docked tabs. The windows return to their
 saved positions at the next launch.
@@ -198,14 +204,50 @@ tabs. If you change banks, the comparison resumes when you return to the
 captured bank. To compare against a new snapshot, capture again. **Clear
 reference** returns to the ordinary change highlights.
 
-**Tools → Page Monitor** shows the video pages as the machine holds them,
+**Tools → Memory → Bank Viewers** opens a grid, a horizontal bar or a vertical bar of
+the CPU address space. Each opens in **Regions** by default. Switch between **Read banks**, **Write banks** and
+**Regions** in each window. One grid cell represents a 256-byte page. A
+contrasting corner shows the other access direction when its colour differs.
+Hover for both bank names, or click to open the address in the Memory Viewer.
+The PC and SP buttons jump to the instruction and stack pointer addresses.
+
+**Tools → Inspectors → Disk Inspector** draws the mounted Disk II disk as concentric rings.
+Track 0 is at the rim. WOZ images show quarter-tracks, while sector and
+nibble images show the whole tracks reconstructed by the emulator. Each
+turn starts at the top and runs clockwise. Hover over a ring to read its
+track, angle and number of flux transitions in that slice. The colour scale
+runs from dark blue (zero) to pale gold (50 or more). Untick **Color** for
+grayscale. **Show head** marks the head track with a ring and its angular
+position with a coral dot. A tilde marks an angle estimated from the nibble
+cursor. The head updates live. **Refresh** captures writes to the surface.
+**Compare drives** stacks the disks in narrow windows.
+
+In **Devices → Internal Disks & Media**, expand a drive to browse for an
+image, mount it or eject it. **Show unassigned units** reveals empty SmartPort
+positions where you can choose a drive type. **Inspect** opens the selected Disk II drive in
+the Disk Inspector. The boot button names the drive or unit it starts from.
+
+In **Tools → Paint Editor**, choose **Import** and set **Output target**
+before applying the image. **Composite** offers the NTSC models. **Le Chat
+Mauve (PAL / RGB)** uses the adapter’s HGR dot colours or its 16-colour palette
+in GR, DLGR and DHGR. **Composite + Le Chat Mauve** scores both outputs for a
+single page. Switch **Preview** between the two to inspect the same bytes.
+DHGR uses 140 colour cells per line for the RGB and shared targets.
+**Apply to page** uses the displayed decoder for the editor canvas.
+
+**Tools → Inspectors → Page Monitor** shows the video pages as the machine holds them,
 live and read-only: it never writes a byte or a soft switch. It opens with
 two pages side by side, the page on screen and the page not displayed (the
 other page of the same mode, where a double-buffered program draws its next
-frame); each is chosen above it, from those two or any HGR, GR, DHGR, DLGR or
-TEXT page. Untick **Split** for one page; the choice is remembered. Hover a
-page for the address, bank and value of the byte under the mouse. **Zoom**
-fits the window or enlarges 1x to 4x. The Paint Editor is a separate tool:
+frame). Use the A and B selectors above their respective images to follow either page or
+choose any HGR, GR, DHGR, DLGR or TEXT page. With **Split** enabled, select
+**Stack vertically** to put A above B.
+The orientation is saved with personal layouts and between sessions. Untick **Split** for one page; the choice is remembered. Hover a
+page for the address, bank and value of the byte under the mouse. In split view,
+a cross marks the same screen position on both pages. The tooltip shows both
+memory locations and values, including the MAIN or AUX bank for each. **Zoom**
+fits each image to its column width or enlarges it 1x to 4x. Scroll down
+to reach the options in short windows. The Paint Editor is a separate tool:
 it edits pages and does not monitor them.
 These actions rearrange docking; open a hidden panel from its menu when needed.
 Slot-numbered device windows can be docked manually and retain that placement.
@@ -216,13 +258,43 @@ in addition to the monitor's display scaling. It does not change the guest's
 video mode or phosphor colour. Layout and appearance are saved on ordinary
 desktop launches; kiosk persistence follows the rules below.
 
+**Devices → Sound → MEGA Audio** lists its Mockingboard, four-DAC S.A.M.
+and A.L.F. Apple Music II functions. Each uses its own slot. An installed
+MEGA Audio Mockingboard can be inspected directly from that submenu.
+
 Open **Devices → Sound → Mockingboard (VIA + AY state)** to inspect a sound driver. If several
 cards are installed, choose the slot at the top. **Voices** shows the tone
 period, tone and noise switches, and volume for all six voices. **Env** means
-the AY envelope controls that voice's level. **VIA** shows the timers,
-interrupt flags and register addresses. The Mockingboard 4c shows one shared
-VIA for its two AYs. **AY registers** compares both chips, and **Bus** counts
-writes, resets and control strobes. Sound II cards also have a **Speech** tab.
+the AY envelope controls that voice's level. **IRQ & timers** shows each
+VIA's interrupt pin, timer modes, and which flags are pending or masked.
+**VIA** lists the register addresses and values. The Mockingboard 4c shows
+one shared VIA for its two AYs. **AY registers** compares both banks.
+**Bus** shows each AY's selected register and current command alongside the
+write, reset and strobe counters. Sound II cards also have a **Speech** tab.
+
+In **Envelope A/B**, click **Capture 3 s** while the music plays, or **Freeze now**
+to finish early. Select the socket, then click an R11, R12 or R13 write to place
+the cursor on its bus cycle. The upper curve shows the 8910 envelope, the
+lower curve the 8913 model. Zoom to inspect the length of the plateau at the
+cursor. **Play 8910** and **Play 8913** audition the same socket from that
+point to the end. Both models start from the captured registers with freshly
+initialised generators. The optional 20 Hz filter applies to both previews.
+Capture stops at three seconds of guest time or 65,536 writes, whichever comes first.
+For the hardware comparison that motivated this tool, see
+[Fenarinarsa and Grouik’s measurements on Digidream 2](https://www.fenarinarsa.com/?p=3183).
+
+**Mouse Inspector** shows where the host pointer is and, when a clamp range
+is known, where the Apple mouse cursor is. Open **Details** for raw counters,
+firmware fields and CSV logging. In **Phasor**, choose an AY under
+**Registers** and optionally compare it with another chip. Registers with
+different values are highlighted in the comparison column.
+
+**Super Serial** shows the configured baud, handshake lines and byte
+counters for each port. **Traffic** keeps the latest 256 bytes per direction
+and can freeze the view, filter RX or TX, and show text or raw hex.
+**Ethernet** shows active W5100 sockets with RX and TX queue occupancy.
+Expand a socket to see its endpoints. **FujiNet** shows the timeout total
+and a rolling rate while the panel is visible.
 
 ### The chatter of the drive
 
@@ -596,7 +668,7 @@ these machines so versatile.
 | **Input and printing** | Mouse Card, joysticks/paddles, 4play, SNES MAX, Super Serial, CCS 7710 serial, parallel interfaces and ImageWriter II |
 | **Expansion** | Z80 cards for CP/M (Microsoft SoftCard, SoftCard II and Premium SoftCard //e, PCPI Applicard, ALS CP/M Card), TransWarp, Zip Chip and FASTChip socket accelerators, clocks and Apple II Workstation Card |
 | **Connections** | Uthernet I/II, FujiNet relay, TNFS disk downloads and a ProDOS host-folder volume |
-| **Creative tools** | Paint Editor (HGR, DHGR, GR, DLGR), HGR Sprite Editor, AY Keyboard (a piano and PT3 / VGM / YM player on the Mockingboard's AY chip, Tools ▸ Sound), screenshots and print exports |
+| **Creative tools** | Paint Editor (HGR, DHGR, GR, DLGR), HGR Sprite Editor, AY Keyboard (a piano and PT3 / VGM / YM player on the Mockingboard's AY chip, Tools ▸ AY Keyboard), screenshots and print exports |
 | **Inspection** | Memory viewer, bank-aware debugger with symbols, conditional breakpoints, step over/out, source correspondence, profiling and history; OS-call trace; snapshots, resumable sessions and an optional AI-control HTTP API |
 
 For card keys, firmware details and implementation notes, see
@@ -961,7 +1033,7 @@ rebuilt file the same way.
 **A path is recorded by default — and it is yours.** It is the absolute path
 of the image on your computer (your user name, your folders). For a session
 you give to someone, save it without: untick *Record disk paths in saved
-sessions* in the File menu, or use `--session-save-no-paths file.pom2session`,
+sessions* under **File > Session options**, or use `--session-save-no-paths file.pom2session`,
 or `"omit_paths":true` over HTTP. A POM2 older than this record loads such a
 session and ignores the paths. A path recorded on another system (a
 `C:\…` path opened on a Mac, a `/home/…` path opened on Windows) is not

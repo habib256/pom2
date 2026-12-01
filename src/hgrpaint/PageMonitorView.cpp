@@ -138,6 +138,7 @@ hgrpaint::PageMonitorView::Session hgrpaint::PageMonitorView::session() const
 {
     Session s;
     s.split = split_;
+    s.vertical = vertical_;
     s.a = panes_[0].choice;
     s.b = panes_[1].choice;
     s.zoom = zoom_;
@@ -150,6 +151,7 @@ void hgrpaint::PageMonitorView::restoreSession(const Session& s)
     const bool dbl  = host_ && host_->supportsDhgr();
     const bool text = host_ && host_->supportsTextPages();
     split_ = s.split;
+    vertical_ = s.vertical;
     // Through the settings form and back: the one place that knows which
     // panes a host can draw.
     panes_[0].choice = decodePane(encodePane(s.a), kDefaultPaneA, dbl, text);
@@ -221,25 +223,45 @@ void hgrpaint::PageMonitorView::renderPage(Pane& p, const std::vector<uint8_t>& 
     p.tex = host_->uploadTexture(p.tex, p.rgba.data(), w, kHiresHeight, /*linear=*/false);
 }
 
-void hgrpaint::PageMonitorView::hoverTooltip(const Pane& p, const std::vector<uint8_t>& memory,
-                                             const std::vector<uint8_t>* aux) const
+void hgrpaint::PageMonitorView::drawCursor(int hovered, const std::vector<uint8_t>& memory,
+                                           const std::vector<uint8_t>* aux) const
 {
-    if (p.size.x <= 0.0f || p.size.y <= 0.0f) return;
-    const ImVec2 m = ImGui::GetIO().MousePos;
-    const double fx = (m.x - p.at.x) / p.size.x;
-    const int line = static_cast<int>((m.y - p.at.y) / p.size.y * kHiresHeight);
-    // The same rule for every mode and both panes (PageMonitor.h), pinned
-    // against the arithmetic the editor's single view used at every pixel.
-    const MonitorCell c = monitorCellAt(p.choice.mode, col80_, p.choice.page2, fx, line);
-    const std::vector<uint8_t>* src = c.aux ? aux : &memory;
-    if (!src || c.address >= src->size()) {
-        ImGui::SetTooltip("$%04X aux \xE2\x80\x94 no aux bank on this machine\n"
-                          "x %d, y %d of %d x %d", c.address, c.x, c.y, c.cols, c.rows);
-        return;
+    const Pane& source = panes_[hovered];
+    if (source.size.x <= 0 || source.size.y <= 0) return;
+    const ImVec2 mouse = ImGui::GetMousePos();
+    const float fx = (mouse.x - source.at.x) / source.size.x;
+    const float fy = (mouse.y - source.at.y) / source.size.y;
+    const int line = static_cast<int>(fy * kHiresHeight);
+    ImDrawList* images = ImGui::GetWindowDrawList();
+    const float radius = ImGui::GetFontSize() * 0.6f;
+    if (!ImGui::BeginTooltip()) return;
+    for (int i = 0; i < (split_ ? 2 : 1); ++i) {
+        const Pane& pane = panes_[i];
+        const MonitorCell cell = monitorCellAt(pane.choice.mode, col80_, pane.choice.page2, fx, line);
+        if (split_) {
+            const ImVec2 point(pane.at.x + pane.size.x * fx, pane.at.y + pane.size.y * fy);
+            images->PushClipRect(pane.at, ImVec2(pane.at.x + pane.size.x, pane.at.y + pane.size.y), true);
+            // Outline both strokes so the cross stays visible on text and patterned graphics.
+            for (int pass = 0; pass < 2; ++pass) {
+                const ImU32 ink = pass ? IM_COL32(255,255,255,255) : IM_COL32(0,0,0,255);
+                const float width = pass ? 1.f : 3.f;
+                images->AddLine(ImVec2(point.x - radius, point.y), ImVec2(point.x + radius, point.y), ink, width);
+                images->AddLine(ImVec2(point.x, point.y - radius), ImVec2(point.x, point.y + radius), ink, width);
+            }
+            images->PopClipRect();
+            if (i) ImGui::Separator();
+            ImGui::Text("%c  %s page %d", 'A' + i, modeName(pane.choice.mode, col80_), pane.choice.page2 ? 2 : 1);
+        }
+        const auto* bank = cell.aux ? aux : &memory;
+        const char* bankName = cell.aux ? "AUX" : "MAIN";
+        if (bank && cell.address < bank->size())
+            ImGui::Text("$%04X %s = $%02X", cell.address, bankName, (*bank)[cell.address]);
+        else
+            ImGui::Text("$%04X %s unavailable", cell.address, bankName);
+        ImGui::TextDisabled("x %d, y %d of %d x %d  ·  byte column %d",
+                            cell.x, cell.y, cell.cols, cell.rows, cell.byteColumn);
     }
-    ImGui::SetTooltip("$%04X %s = $%02X\nx %d, y %d of %d x %d  \xC2\xB7  byte column %d",
-                      c.address, c.aux ? "aux" : "main", (*src)[c.address],
-                      c.x, c.y, c.cols, c.rows, c.byteColumn);
+    ImGui::EndTooltip();
 }
 
 void hgrpaint::PageMonitorView::renderToolbar()
@@ -248,9 +270,13 @@ void hgrpaint::PageMonitorView::renderToolbar()
     row.next(layout::checkboxWidth("Split"));
     ImGui::Checkbox("Split", &split_);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Two pages side by side, each with its own choice, at the same\n"
+        ImGui::SetTooltip("Two pages, each with its own choice, at the same\n"
                           "scale \xE2\x80\x94 for a program that changes mode or page during\n"
                           "the frame, or draws into the page not displayed.");
+    if (split_) {
+        row.next(layout::checkboxWidth("Stack vertically"));
+        ImGui::Checkbox("Stack vertically", &vertical_);
+    }
     row.next(layout::checkboxWidth("Colour"));
     ImGui::Checkbox("Colour", &colour_);
     if (ImGui::IsItemHovered())
@@ -267,7 +293,7 @@ void hgrpaint::PageMonitorView::renderToolbar()
     ImGui::Combo("##pmzoom", &zoom_, kZoom, kZoomMax + 1);
     zoom_ = clampZoom(zoom_);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Fit: the page(s) fill the window. A factor: 280 x 192 times it,\n"
+        ImGui::SetTooltip("Fit: each page fills its column width. A factor: 280 x 192 times it,\n"
                           "scrolled when larger than the window.");
 }
 
@@ -276,10 +302,52 @@ void hgrpaint::PageMonitorView::render(const std::vector<uint8_t>& memory,
 {
     readLiveVideo();
     const int n = split_ ? 2 : 1;
-    if (onKnown_)
-        for (int i = 0; i < n; ++i) followPane(panes_[i].choice, on_);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float gap = std::floor(style.ItemSpacing.x * 2);
+    const bool sideBySide = split_ && !vertical_;
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float width = zoom_ ? float(kHiresWidth * zoom_) :
+        std::max(1.0f, std::floor(sideBySide ? (avail - gap) / 2 : avail));
+    const ImVec2 size(width, std::max(1.0f, std::floor(width * kHiresHeight / kHiresWidth)));
+    const float labelWidth = split_ ? std::max(ImGui::CalcTextSize("A").x,
+                                               ImGui::CalcTextSize("B").x) + style.ItemSpacing.x : 0;
+    const float comboWidth = std::min(followComboWidth(), std::max(1.0f, width - labelWidth));
 
-    renderToolbar();
+    // Fixed zoom can exceed the window horizontally. Keep the options in the
+    // parent window so they stay aligned while the pictures scroll sideways.
+    const bool horizontalScroll = zoom_ && (sideBySide ? 2 * width + gap : width) > avail;
+    const int rows = sideBySide ? 1 : n;
+    const float regionHeight = rows * (ImGui::GetFrameHeightWithSpacing() + size.y)
+                             + (rows - 1) * style.ItemSpacing.y + style.ScrollbarSize;
+    if (!horizontalScroll || ImGui::BeginChild("##pmpanes", {0, regionHeight}, ImGuiChildFlags_None,
+                                               ImGuiWindowFlags_HorizontalScrollbar)) {
+        int hovered = -1;
+        for (int i = 0; i < n; ++i) {
+            Pane& p = panes_[i];
+            if (i && sideBySide) ImGui::SameLine(0.0f, gap);
+            ImGui::BeginGroup();
+            ImGui::PushID(i);
+            if (split_) {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(i ? "B" : "A");
+                ImGui::SameLine();
+            }
+            paneCombo("##pane", comboWidth, p.choice, host_ && host_->supportsDhgr(),
+                      host_ && host_->supportsTextPages());
+            if (onKnown_) followPane(p.choice, on_);
+            renderPage(p, memory, aux);
+            if (host_ && p.tex) ImGui::Image(host_->textureToImTexture(p.tex), size);
+            else                ImGui::Dummy(size);
+            p.at = ImGui::GetItemRectMin();
+            p.size = size;
+            if (ImGui::IsItemHovered()) hovered = i;
+            ImGui::PopID();
+            ImGui::EndGroup();
+        }
+        if (hovered >= 0) drawCursor(hovered, memory, aux);
+    }
+    if (horizontalScroll) ImGui::EndChild();
+    ImGui::Separator();
     {   // What the machine shows and what each pane shows: wrapped, never cut.
         std::string line = screen_;
         char buf[96];
@@ -294,57 +362,5 @@ void hgrpaint::PageMonitorView::render(const std::vector<uint8_t>& memory,
         ImGui::TextWrapped("%s", line.c_str());
         ImGui::PopStyleColor();
     }
-    ImGui::Separator();
-
-    // At Fit the panes are sized to the region and nothing scrolls; a zoom
-    // factor may exceed it, and then the region scrolls both ways.
-    const ImGuiWindowFlags flags = zoom_ == 0
-        ? (ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
-        : ImGuiWindowFlags_HorizontalScrollbar;
-    if (ImGui::BeginChild("##pmpanes", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, flags)) {
-        const ImGuiStyle& st = ImGui::GetStyle();
-        const ImVec2 avail = ImGui::GetContentRegionAvail();
-        const bool dblOk  = host_ && host_->supportsDhgr();
-        const bool textOk = host_ && host_->supportsTextPages();
-        const float gap   = std::floor(st.ItemSpacing.x * 2.0f);
-        const float colW  = std::floor((avail.x - gap * static_cast<float>(n - 1)) /
-                                       static_cast<float>(n));
-        const float headH = ImGui::GetFrameHeight() + st.ItemSpacing.y;
-        const float k = zoom_ > 0
-            ? static_cast<float>(zoom_)
-            : std::max(0.25f, std::min(colW / kHiresWidth, (avail.y - headH) / kHiresHeight));
-        const ImVec2 size(std::floor(kHiresWidth * k), std::floor(kHiresHeight * k));
-        const float labelW = split_ ? std::max(ImGui::CalcTextSize("A").x,
-                                               ImGui::CalcTextSize("B").x) + st.ItemSpacing.x
-                                    : 0.0f;
-        // At Fit the choice shrinks before it would push its pane wider than
-        // its column; zoomed, the region scrolls, so it keeps its width.
-        const float comboW = zoom_ > 0
-            ? followComboWidth()
-            : std::min(followComboWidth(),
-                       std::max(ImGui::GetFrameHeight() * 2.0f, colW - labelW));
-
-        for (int i = 0; i < n; ++i) {
-            Pane& p = panes_[i];
-            if (i) ImGui::SameLine(0.0f, gap);
-            ImGui::BeginGroup();
-            ImGui::PushID(i);
-            if (split_) {
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted(i ? "B" : "A");
-                ImGui::SameLine();
-            }
-            paneCombo("##pane", comboW, p.choice, dblOk, textOk);
-            if (onKnown_) followPane(p.choice, on_);   // a choice changed this frame
-            renderPage(p, memory, aux);
-            if (host_ && p.tex) ImGui::Image(host_->textureToImTexture(p.tex), size);
-            else                ImGui::Dummy(size);
-            p.at = ImGui::GetItemRectMin();
-            p.size = size;
-            if (ImGui::IsItemHovered()) hoverTooltip(p, memory, aux);
-            ImGui::PopID();
-            ImGui::EndGroup();
-        }
-    }
-    ImGui::EndChild();
+    renderToolbar();
 }

@@ -93,6 +93,7 @@ lay::Snapshot MainWindow::captureLayout()
         if (layoutOwnsPanel(info.id) && show(info.id)) s.openPanels.emplace_back(info.command);
     s.monitorFrame = monitorArtworkEnabled;
     s.pageMonitorSplit = pageMonitorView().splitOn();
+    s.pageMonitorVertical = pageMonitorView().vertical();
 #ifndef __EMSCRIPTEN__
     // A maximised window reports the screen; giving that size back to a
     // window the user has since un-maximised would be wrong, so a maximised
@@ -183,6 +184,7 @@ void MainWindow::applyLayoutSnapshot(const lay::Snapshot& s)
     }
     monitorArtworkEnabled = s.monitorFrame;
     pageMonitorView().setSplit(s.pageMonitorSplit);
+    pageMonitorView().setVertical(s.pageMonitorVertical);
 }
 
 // ── Commands (menu and palette share them) ─────────────────────────────────

@@ -82,6 +82,9 @@ public:
     };
 
     FrameResult render(const char* title, bool& open, const Snapshot& snap);
+
+private:
+    bool showClosedSockets_ = false;
 };
 
 /// "02:55:31:00:00:01"

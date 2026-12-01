@@ -105,6 +105,20 @@ void AudioDevice::mixSources(float* output, int frameCount)
     p.sampleRate = actualSampleRate;
     pom2::mixSourcesInto(output, frameCount, sources, p, mix_);
     if (captureRing_) captureRing_->push(output, frameCount);
+    if (inspectorRate_ == actualSampleRate) {
+        for (int i = 0; i < frameCount && inspectorPosition_ < inspectorAudio_.size(); ++i) {
+            const float value = std::clamp(inspectorAudio_[inspectorPosition_++] * p.masterGain, -1.f, 1.f);
+            output[2 * i] = output[2 * i + 1] = value;
+        }
+    } else inspectorPosition_ = inspectorAudio_.size();
+}
+
+void AudioDevice::playInspectorAudio(std::vector<float> samples, uint32_t rate)
+{
+    std::lock_guard<std::mutex> lock(sourcesMutex);
+    samples.swap(inspectorAudio_);
+    inspectorRate_ = rate;
+    inspectorPosition_ = 0;
 }
 
 void AudioDevice::setCaptureRing(pom2::AudioCaptureRing* ring)

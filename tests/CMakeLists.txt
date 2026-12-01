@@ -7012,6 +7012,7 @@ set_tests_properties(key_chord_policy PROPERTIES TIMEOUT 15)
 
 add_executable(test_ay_music_export
     ay_music_export_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/AyTraceReplay.cpp
     ${CMAKE_SOURCE_DIR}/src/AyMusicExport.cpp
     ${CMAKE_SOURCE_DIR}/src/WavRecorder.cpp
     ${CMAKE_SOURCE_DIR}/src/Mockingboard.cpp

@@ -88,6 +88,7 @@ std::string slotWord(int slot)
 std::vector<pom2::CardShortcut> allShortcuts(const pom2::CardShortcutMachine& m)
 {
     std::vector<pom2::CardShortcut> all = pom2::graphicsCardChoices(m);
+    for (auto& c : pom2::megaAudioChoices(m)) all.push_back(std::move(c));
     for (auto& c : pom2::z80CardChoices(m)) all.push_back(std::move(c));
     return all;
 }
@@ -387,6 +388,24 @@ void MainWindow::renderGraphicsCardMenu()
     ImGui::EndMenu();
 }
 
+void MainWindow::renderMegaAudioMenu()
+{
+    if (!ImGui::BeginMenu("MEGA Audio")) return;
+    const auto machine = cardShortcutMachine();
+    for (const auto& c : pom2::megaAudioChoices(machine))
+        shortcutMenuItem(c, machine, [this](const std::string& id) { requestCardShortcut(id); });
+    for (int slot = 1; slot <= 7; ++slot) {
+        if (machine.plan[slot] != "megaaudio") continue;
+        const std::string label = "Inspect Mockingboard in " + slotWord(slot);
+        if (ImGui::MenuItem(label.c_str())) {
+            mockingboardPanelSlot_ = slot;
+            show(pom2::PanelId::Mockingboard) = true;
+            ImGui::SetWindowFocus("Mockingboard (VIA + AY state)");
+        }
+    }
+    ImGui::EndMenu();
+}
+
 void MainWindow::renderZ80CardMenu()
 {
     if (!ImGui::BeginMenu(ICON_FA_MICROCHIP "  Z80 / CP/M cards")) return;
@@ -561,6 +580,9 @@ void MainWindow::forEachCardShortcutCommand(
     fn("gfx.monitor.2", "Graphics card", "Card Monitor switch: main screen shows the card",
        own, sw == 2);
 
+    for (const auto& c : pom2::megaAudioChoices(m))
+        fn("mega." + c.id, "MEGA Audio", row(c, "MEGA Audio: "), c.unavailable.empty(), c.active);
+
     // "Z80 / CP/M card:" in every label, so "z80", "cpm" and the card's
     // own name ("softcard", "applicard") all find it.
     for (const auto& c : pom2::z80CardChoices(m))
@@ -581,6 +603,10 @@ bool MainWindow::runCardShortcutCommand(const std::string& id)
 {
     const bool gfx = id.rfind("gfx.", 0) == 0;
     const bool z80 = id.rfind("z80.", 0) == 0;
+    if (id.rfind("mega.", 0) == 0) {
+        requestCardShortcut(id.substr(5));
+        return true;
+    }
     if (!gfx && !z80) return false;
     const std::string rest = id.substr(4);
     if (rest.rfind("remove.", 0) == 0) {

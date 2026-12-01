@@ -794,17 +794,27 @@ void MainWindow::renderMediaPanel()
 
     const auto& profileCfg = pom2::profileConfig(activeProfile);
 
-    ImGui::BeginChild("##slotmedia", ImVec2(0, 0), ImGuiChildFlags_Borders);
+    ImGui::TextWrapped("%s  /  Drives in boot order", std::string(profileCfg.displayName).c_str());
+    ImGui::TextDisabled("Expand a drive to change its media.");
+    ImGui::BeginChild("##slotmedia", ImVec2(0, 0));
     {
-        ImGui::SeparatorText("Internal disks & mountable ports");
-        ImGui::TextDisabled("Mount / Insert / Eject take effect immediately.");
-        ImGui::TextDisabled("Which card sits in which slot: Machine \xe2\x86\x92 "
-                            "Slot Configuration.");
-        ImGui::Spacing();
+        auto bayHeader = [](const std::string& drive, const std::string& path, bool loaded,
+                            bool protectedMedia, const std::string& error) {
+            pom2::statusLed(loaded, protectedMedia, !error.empty(), error.empty() ? nullptr : error.c_str());
+            const auto file = path.substr(path.find_last_of("/\\") + 1);
+            const auto label = drive + "   " + (loaded ? (file.empty() ? "Session image" : file) : "Empty") +
+                               (loaded && protectedMedia ? "  (read-only)" : "") + "###bay";
+            const bool open = ImGui::CollapsingHeader(label.c_str());
+            if (ImGui::IsItemHovered() && !path.empty()) ImGui::SetTooltip("%s", path.c_str());
+            return open;
+        };
 
-        // Shared media status LED (grey/green/yellow/red). Kept as a local
-        // alias so the existing per-row call sites read unchanged.
-        auto dot = [](bool loaded, bool wp) { pom2::statusLed(loaded, wp); };
+        // Leave room for the native Browse button at any UI scale.
+        auto pathWidth = [] {
+            const float browse = pom2::nativeFileDialogAvailable() ? ImGui::CalcTextSize("Browse...").x +
+                2*ImGui::GetStyle().FramePadding.x + ImGui::GetStyle().ItemSpacing.x : 0;
+            ImGui::SetNextItemWidth(std::max(1.f, ImGui::GetContentRegionAvail().x - browse));
+        };
 
         // Persistent InputText buffers, keyed [slot][bay/drive]. Primed once
         // from the live path; re-primed (to the new live value) after eject.
@@ -820,6 +830,15 @@ void MainWindow::renderMediaPanel()
         // path shown against a rebuilt card (SmartPort → CFFA, or a profile
         // switch) is one enabled Mount button away from inserting the OLD
         // card's image into the NEW card.
+        static std::array<std::array<std::string,kPanelBays>,8> lastMediaPath;
+        static std::array<std::array<std::string,2>,8> lastDiskPath;
+        auto syncPath = [](auto& buf, bool& primed, std::string& previous, const std::string& live) {
+            if (!primed || (previous != live && previous == buf.data())) {
+                std::snprintf(buf.data(), buf.size(), "%s", live.c_str());
+                primed = true;
+            }
+            previous = live;
+        };
         static uint32_t seedGen = 0;
         if (seedGen != mediaPanelSeedGen_) {
             seedGen = mediaPanelSeedGen_;
@@ -864,15 +883,14 @@ void MainWindow::renderMediaPanel()
             if (auto* media = dynamic_cast<pom2::MountableMediaCard*>(p)) {
                 any = true;
                 ImGui::PushID(2000 + s);
-                ImGui::Text("Slot %d — %s%s", s,
-                            pom2::cardLabelForKey(liveSlots.keys[s]),
-                            builtIn ? " (built-in)" : "");
+                const std::string heading = "Slot " + std::to_string(s) + "  /  " +
+                    pom2::cardLabelForKey(liveSlots.keys[s]) + (builtIn ? "  (built-in)" : "");
+                ImGui::SeparatorText(heading.c_str());
 
                 // The chain length, on a card that lets the user pick it (the
                 // Liron: 2/4/6/8 units on its SmartPort bus). The SmartPort
                 // card has its own panel, with the same choice.
                 if (const auto choices = media->bayCountChoices(); !choices.empty()) {
-                    ImGui::SameLine();
                     const int cur = media->bayCount();
                     ImGui::SetNextItemWidth(70.0f);
                     if (ImGui::BeginCombo("units", std::to_string(cur).c_str())) {
@@ -904,6 +922,9 @@ void MainWindow::renderMediaPanel()
 
                 int nb = media->bayCount();
                 if (nb > kPanelBays) nb = kPanelBays;
+                const auto unassignedKey = ImGui::GetID("show_unassigned");
+                bool showUnassigned = ImGui::GetStateStorage()->GetBool(unassignedKey);
+                int unassigned = 0;
                 bool bootable = false;
                 for (int b = 0; b < nb; ++b) {
                     // Snapshot the bay state under the lock — the worker
@@ -917,21 +938,23 @@ void MainWindow::renderMediaPanel()
                         std::lock_guard<std::mutex> lk(controller->stateMutex());
                         info = media->bayInfo(b);
                     }
-                    ImGui::PushID(b);
-                    ImGui::Indent();
-
-                    dot(info.loaded, info.writeProtected);
-                    if (info.supportsTypeSelect || nb > 1) ImGui::Text("Unit %d", b);
-                    else                                   ImGui::TextUnformatted("Image");
-                    if (info.loaded) {
-                        ImGui::SameLine();
-                        ImGui::TextDisabled("(%s, %u blocks%s)",
-                            info.kindLabel.empty() ? "media" : info.kindLabel.c_str(),
-                            info.blockCount, info.writeProtected ? ", WP" : "");
-                    } else if (!info.kindLabel.empty()) {
-                        ImGui::SameLine();
-                        ImGui::TextDisabled("(%s)", info.kindLabel.c_str());
+                    if (!info.loaded && info.supportsTypeSelect && info.typeKey.empty() &&
+                        info.lastError.empty() && info.persistenceError.empty()) {
+                        ++unassigned;
+                        if (!showUnassigned) continue;
                     }
+                    ImGui::PushID(b);
+                    if (b == 0 && info.loaded) bootable = true;
+                    syncPath(mBuf[s][b], mPrimed[s][b], lastMediaPath[s][b], info.path);
+                    const std::string unit = "Unit " + std::to_string(b) +
+                        (info.kindLabel.empty() ? "" : "  " + info.kindLabel);
+                    if (!bayHeader(unit, info.path, info.loaded, info.writeProtected,
+                                   info.lastError.empty() ? info.persistenceError : info.lastError)) {
+                        ImGui::PopID();
+                        continue;
+                    }
+                    ImGui::Indent();
+                    if (info.loaded) ImGui::TextDisabled("%u blocks", info.blockCount);
 
                     // Type selector (SmartPort units only).
                     if (info.supportsTypeSelect) {
@@ -977,16 +1000,11 @@ void MainWindow::renderMediaPanel()
                         !info.supportsTypeSelect || !info.typeKey.empty();
 
                     char* buf = mBuf[s][b].data();
-                    if (!mPrimed[s][b]) {
-                        std::snprintf(buf, mBuf[s][b].size(), "%s", info.path.c_str());
-                        mPrimed[s][b] = true;
-                    }
-                    ImGui::SetNextItemWidth(300);
-                    ImGui::InputText("##path", buf, mBuf[s][b].size());
+                    pathWidth();
+                    ImGui::InputTextWithHint("##path", "Disk image path", buf, mBuf[s][b].size());
                     ImGui::BeginDisabled(!typeAllows);
                     pom2::browseFilePath(false, "Choose disk image", "po,hdv,2mg,woz,moof", mBuf[s][b]);
                     ImGui::EndDisabled();
-                    ImGui::SameLine();
                     ImGui::BeginDisabled(buf[0] == '\0' || !typeAllows);
                     if (ImGui::Button("Mount")) {
                         // Two-phase mount (the coordinator reads the image with
@@ -1034,7 +1052,7 @@ void MainWindow::renderMediaPanel()
                         // image rather than staying on the bay.
                         bool protect = info.writeProtected;
                         ImGui::BeginDisabled(!typeAllows || !info.loaded);
-                        if (ImGui::Checkbox("Write-protected (the notch on this medium)", &protect)) {
+                        if (ImGui::Checkbox("Write-protect image", &protect)) {
                             const auto r = storageCoordinator_->setMediaNotch(
                                 *controller, info.path, protect);
                             tapeStatusMessage = "Slot " + std::to_string(s) +
@@ -1056,15 +1074,13 @@ void MainWindow::renderMediaPanel()
                         // ProDOS"). The guest's save therefore SUCCEEDS, the
                         // file never changes, and nothing anywhere says so.
                         // That is the gap this line closes.
+                        ImGui::PushTextWrapPos(0);
                         if (info.loaded && !info.writeBackEnabled) {
                             ImGui::TextColored(
                                 ImVec4(0.95f, 0.6f, 0.4f, 1.0f),
                                 info.hasUnsavedChanges
-                                    ? "WRITE-PROTECTED — this volume has "
-                                      "already been written to, and none of "
-                                      "it will reach the file"
-                                    : "WRITE-PROTECTED — nothing written here "
-                                      "will reach the file");
+                                    ? "Changes are in memory only. Ejecting discards them."
+                                    : "Writes to this volume stay in memory.");
                             if (ImGui::IsItemHovered())
                                 ImGui::SetTooltip(
                                     "A block device still reports itself "
@@ -1073,12 +1089,14 @@ void MainWindow::renderMediaPanel()
                                     "in memory and are dropped on eject or "
                                     "quit.\nUntick Write-protected above to "
                                     "let them be saved.");
-                        } else if (info.loaded) {
+                        } else if (info.loaded && !info.writeProtected) {
                             ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.45f, 1.0f),
-                                               "WRITABLE — saved in the background");
+                                               "Changes are saved in the background.");
                         }
+                        ImGui::PopTextWrapPos();
                     }
 
+                    ImGui::PushTextWrapPos(0);
                     if (info.loaded && !info.persistenceState.empty())
                         ImGui::Text("Host file: %s", info.persistenceState.c_str());
                     if (!info.persistenceError.empty())
@@ -1088,13 +1106,18 @@ void MainWindow::renderMediaPanel()
                         ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.5f, 1.0f),
                                            "Error: %s", info.lastError.c_str());
 
-                    if (b == 0 && info.loaded) bootable = true;
+                    ImGui::PopTextWrapPos();
                     ImGui::Unindent();
                     ImGui::PopID();
                 }
 
+                if (unassigned) {
+                    const auto label = "Show unassigned units (" + std::to_string(unassigned) + ")";
+                    if (ImGui::Checkbox(label.c_str(), &showUnassigned))
+                        ImGui::GetStateStorage()->SetBool(unassignedKey, showUnassigned);
+                }
                 ImGui::BeginDisabled(!bootable);
-                if (ImGui::SmallButton("Boot slot")) {
+                if (ImGui::SmallButton("Boot from unit 0")) {
                     std::string error;
                     const bool booted = pom2::bootMountedMedia(*controller, s, 0, error);
                     tapeStatusMessage = booted ? "Booting slot " + std::to_string(s) : "Boot failed: " + error;
@@ -1102,44 +1125,44 @@ void MainWindow::renderMediaPanel()
                 }
                 ImGui::EndDisabled();
                 ImGui::PopID();
-                ImGui::Separator();
+                ImGui::Spacing();
             }
             // ── Internal Disk II drives (5.25") ───────────────────────────
             else if (auto* d2 = dynamic_cast<DiskIICard*>(p)) {
                 any = true;
                 ImGui::PushID(3000 + s);
-                ImGui::Text("Slot %d — %s%s", s,
-                            pom2::cardLabelForKey(liveSlots.keys[s]),
-                            builtIn ? " (built-in)" : "");
+                const std::string heading = "Slot " + std::to_string(s) + "  /  " +
+                    pom2::cardLabelForKey(liveSlots.keys[s]) + (builtIn ? "  (built-in)" : "");
+                ImGui::SeparatorText(heading.c_str());
 
                 bool bootable = false;
                 for (int drv = 0; drv < DiskIICard::kDriveCount; ++drv) {
                     // Snapshot under the lock (worker mutates load state /
                     // path during inserts from other panels); not held
                     // across rendering — the buttons lock themselves.
-                    bool loaded;
+                    bool loaded, protectedMedia;
+                    std::string error;
                     std::string path;
                     {
                         std::lock_guard<std::mutex> lk(controller->stateMutex());
                         loaded = d2->isDiskLoaded(drv);
-                        if (!dPrimed[s][drv]) path = d2->getDiskPath(drv);
+                        path = d2->getDiskPath(drv);
+                        protectedMedia = d2->isFileWriteProtected(drv) || !d2->isWriteBackEnabled();
+                        error = d2->getLastError(drv);
                     }
                     if (drv == 0 && loaded) bootable = true;
                     ImGui::PushID(drv);
-                    ImGui::Indent();
-                    dot(loaded, false);
-                    ImGui::Text("Drive %d", drv + 1);
-
-                    char* buf = dBuf[s][drv].data();
-                    if (!dPrimed[s][drv]) {
-                        std::snprintf(buf, dBuf[s][drv].size(), "%s",
-                                      path.c_str());
-                        dPrimed[s][drv] = true;
+                    syncPath(dBuf[s][drv], dPrimed[s][drv], lastDiskPath[s][drv], path);
+                    if (!bayHeader("Drive " + std::to_string(drv+1), path, loaded, protectedMedia, error)) {
+                        ImGui::PopID();
+                        continue;
                     }
-                    ImGui::SetNextItemWidth(300);
-                    ImGui::InputText("##d2path", buf, dBuf[s][drv].size());
+                    ImGui::Indent();
+                    if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
+                    char* buf = dBuf[s][drv].data();
+                    pathWidth();
+                    ImGui::InputTextWithHint("##d2path", "Disk image path", buf, dBuf[s][drv].size());
                     pom2::browseFilePath(false, "Choose disk image", "dsk,do,po,nib,nb2,woz,d13", dBuf[s][drv]);
-                    ImGui::SameLine();
                     ImGui::BeginDisabled(buf[0] == '\0');
                     if (ImGui::Button("Insert")) {
                         // Through the coordinator so this panel persists the
@@ -1183,12 +1206,21 @@ void MainWindow::renderMediaPanel()
                         tapeStatusUntil = lastFrameTime + 4.0;
                     }
                     ImGui::EndDisabled();
+                    ImGui::SameLine();
+                    ImGui::BeginDisabled(!loaded);
+                    if (ImGui::Button("Inspect")) {
+                        diskInspectorPanes_[0].drive = s * DiskIICard::kDriveCount + drv;
+                        diskInspectorPanes_[0].counts.clear();
+                        show(pom2::PanelId::DiskInspector) = true;
+                        focusDiskInspector_ = true;
+                    }
+                    ImGui::EndDisabled();
                     ImGui::Unindent();
                     ImGui::PopID();
                 }
 
                 ImGui::BeginDisabled(!bootable);
-                if (ImGui::SmallButton("Boot slot")) {
+                if (ImGui::SmallButton("Boot from drive 1")) {
                     std::string error;
                     const bool booted = pom2::bootMountedMedia(*controller, s, 0, error);
                     tapeStatusMessage = booted ? "Booting slot " + std::to_string(s) : "Boot failed: " + error;
@@ -1196,7 +1228,7 @@ void MainWindow::renderMediaPanel()
                 }
                 ImGui::EndDisabled();
                 ImGui::PopID();
-                ImGui::Separator();
+                ImGui::Spacing();
             }
         }
 

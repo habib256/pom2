@@ -96,6 +96,9 @@ public:
     struct ViaAySnapshot {
         std::array<std::uint8_t, 16> registers{};
         std::array<std::uint8_t, 16> ay{};
+        bool viaIrq = false;
+        int selectedAyRegister = -1;
+        std::uint8_t ayCommand = 0;
         std::uint32_t viaWrites = 0, ayWrites = 0, ayResets = 0;
         std::uint32_t cmdInactive = 0, cmdRead = 0;
         std::uint32_t cmdWrite = 0, cmdLatch = 0;
@@ -125,12 +128,6 @@ public:
         Ssi263Snapshot ssi;
     };
 
-    struct PhasorViaSnapshot {
-        std::uint8_t t1cl = 0, t1ch = 0, t1ll = 0, t1lh = 0;
-        std::uint8_t sr = 0, acr = 0, pcr = 0, ifr = 0, ier = 0;
-        std::uint32_t writes = 0;
-    };
-
     struct PhasorAySnapshot {
         std::array<std::uint8_t, 16> regs{};
         std::uint32_t writes = 0;
@@ -145,7 +142,8 @@ public:
         bool slotIrq = false;
         std::uint8_t mode = 0;
         int clockScale = 1;
-        std::array<PhasorViaSnapshot, 2> via{};
+        std::array<ViaAySnapshot, 2> via{};
+        std::array<uint32_t, 2> viaWrites{};
         std::array<PhasorAySnapshot, 4> ay{};
     };
 

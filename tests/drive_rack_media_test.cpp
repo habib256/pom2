@@ -56,6 +56,8 @@ int main()
     }
 
     pom2::SmartPortCard smart(5);
+    assert(smart.bayInfo(0).supportsTypeSelect && smart.bayInfo(0).typeKey.empty());
+    assert(!smart.bayInfo(-1).supportsTypeSelect);
     smart.setUnit(0, std::make_unique<pom2::SmartPort35Unit>());
     smart.setUnit(1, std::make_unique<pom2::SmartPortHdvUnit>());
     assert(smart.bayInfo(0).typeKey == "35");

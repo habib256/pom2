@@ -307,6 +307,9 @@ public:
     /// A card that was not recording returns an empty capture.
     pom2::aymusic::Capture stopAyCapture();
     bool ayCaptureActive() const;
+    void startInspectorTrace();
+    // False while gathering; an empty result means reset or removal.
+    bool takeInspectorTrace(bool freeze, pom2::aymusic::Capture& result);
 
     // ─── Test hooks ──────────────────────────────────────────────────────
     /// Direct read of an AY register (peeks the latched register bank).
@@ -375,6 +378,9 @@ public:
         struct Chip {
             uint8_t  via[16];      ///< indexed by VIA register number
             uint8_t  ay[16];
+            bool viaIrq = false;
+            int selectedAyRegister = -1;
+            uint8_t ayCommand = 0;
             uint32_t viaWrites = 0, ayWrites = 0, ayResets = 0;
             uint32_t cmd[4]{};     ///< {BDIR,BC1}: INACTIVE/READ/WRITE/LATCH
         };
@@ -532,6 +538,7 @@ private:
     /// The capture in progress, or null. Guarded by `mtx`; filled by
     /// `queueAyEvent`, the one place every AY event passes.
     std::unique_ptr<pom2::aymusic::Capture> ayCapture_;
+    std::unique_ptr<pom2::aymusic::Capture> inspectorTrace_;
     /// A capture's stamps must only go forward, but a rewind or a snapshot
     /// load moves `busNow_` back (bug hunt 2026-11-19): the offset absorbs
     /// each jump, so the file plays on from where it was. Guarded by `mtx`.

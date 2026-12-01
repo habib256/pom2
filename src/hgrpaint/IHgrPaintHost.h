@@ -228,6 +228,7 @@ public:
     virtual std::vector<std::string> canvasPipelines() const { return {"NTSC"}; }
     virtual void setCanvasPipeline(int idx) { (void)idx; }
     virtual int  canvasPipeline() const { return 0; }
+    virtual int chatMauveCanvasPipeline() const { return -1; }
 
     // ── DHGR extension (Apple IIe double hi-res) — POM2 addition ────────────
     // DHGR interleaves TWO 8 KB planes: the AUX byte supplies the left 7 dots

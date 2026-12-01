@@ -412,6 +412,8 @@ void testLoadWithoutAddressAndDebuggerFlags()
            first->deferredActions[1].kind == K::Run && "written first, it still parses");
 
     assert(!parse({"POM2", "--load", "6000:"}, help) && "an address with no path");
+    assert(!parse({"POM2", "--run", "$0x4000"}, help));
+    assert(!parse({"POM2", "--break", "0x0xC0"}, help));
     assert(!parse({"POM2", "--break", "12ZZ"}, help));
     assert(!parse({"POM2", "--break"}, help));
     assert(!parse({"POM2", "--symbols"}, help));

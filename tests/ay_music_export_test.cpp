@@ -23,11 +23,14 @@
 // positions. Then the YM5 frame view, the WAV writer and the capture ring.
 
 #include "AyMusicExport.h"
+#include "AyTraceReplay.h"
+#include "AudioDevice.h"
 #include "M6502.h"
 #include "Memory.h"
 #include "Mockingboard.h"
 #include "WavRecorder.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -115,6 +118,57 @@ void setupVias(MockingboardCard& c)
 uint64_t expectSample(uint64_t cyclesFromStart, double hz)
 {
     return static_cast<uint64_t>(std::floor(static_cast<double>(cyclesFromStart) * 44100.0 / hz));
+}
+
+void testInspectorTrace()
+{
+    MockingboardCard card(4);
+    card.setStandardClock(1000000);
+    card.setCpuClock(1000000);
+    setupVias(card);
+    ayWrite(card, 0, 7, 0x3f);
+    ayWrite(card, 0, 8, 0x10);
+    ayWrite(card, 0, 11, 120);
+    ayWrite(card, 0, 13, 8);
+    card.startAyCapture(20000);
+    card.startInspectorTrace();
+    card.advanceCycles(800);
+    ayWrite(card, 0, 11, 1);
+    card.advanceCycles(800);
+    ayWrite(card, 0, 13, 8);
+    ayWrite(card, 0, 13, 8);
+    aym::Capture trace;
+    assert(!card.takeInspectorTrace(false, trace));
+    card.advanceCycles(3000000);
+    assert(card.takeInspectorTrace(false, trace));
+    assert(card.ayCaptureActive());
+    assert(trace.endCycle - trace.startCycle == 3000000);
+    const auto replay = aym::replayTrace(trace, 0, 48000, false);
+    assert(replay.envelopeWrites.size() == 3);
+    assert(replay.envelopeWrites[2].reg == 13 && replay.envelopeWrites[1].val == replay.envelopeWrites[2].val);
+    const auto& a = replay.voices[0];
+    const auto& b = replay.voices[1];
+    assert(a.audio.size() == 144000 && a.audio != b.audio);
+    assert(a.envelope[1].cycle == 808 && b.envelope[1].cycle == 1048592);
+    const auto quiet = aym::replayTrace(trace, 1, 44100, true);
+    assert(quiet.envelopeWrites.empty() && quiet.voices[0].audio.size() == 132300);
+    assert(std::all_of(quiet.voices[0].audio.begin(), quiet.voices[0].audio.end(),
+                       [](float x) { return x == 0; }));
+    AudioDevice output(AudioDevice::OutputMode::Offline);
+    output.setSuspended(true);
+    output.setMasterVolume(1);
+    output.playInspectorAudio({0.25f, -0.5f}, output.getActualSampleRate());
+    float stereo[6]{};
+    output.mixSources(stereo, 3);
+    assert(stereo[0] == 0.25f && stereo[1] == stereo[0] &&
+           stereo[2] == -0.5f && stereo[3] == stereo[2] && stereo[4] == 0);
+    output.setMasterMuted(true);
+    output.playInspectorAudio({0.8f}, output.getActualSampleRate());
+    output.mixSources(stereo, 1);
+    assert(stereo[0] == 0 && stereo[1] == 0);
+    card.startInspectorTrace();
+    card.advanceCycles(800);
+    assert(card.takeInspectorTrace(true, trace) && trace.endCycle - trace.startCycle == 800);
 }
 
 void testVgmRoundTrip()
@@ -279,6 +333,10 @@ void testWav()
     pom2::WavFileWriter w;
     std::string err;
     assert(w.open(path, 44100, 2, err));
+    assert(!w.open(path, 44100, 0, err));
+    assert(!w.open(path, UINT32_MAX, 2, err));
+    assert(!w.open(path, 0, 1, err));
+    assert(w.isOpen());  // bad parameters leave the active take intact
     assert(!fs::exists(path) && "nothing under the real name until close()");
     const float frames[] = { 0.0f, 1.0f, -1.0f, 0.5f, 2.0f, -3.0f };
     w.write(frames, 3);
@@ -404,6 +462,7 @@ void testAy8913Voicing()
 int main()
 {
     std::printf("ay_music_export:\n");
+    testInspectorTrace();
     testVgmRoundTrip();
     testCaptureAcrossTimeJumps();
     testYm5();

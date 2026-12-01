@@ -111,6 +111,9 @@ bool isZ80CardKey(std::string_view cardKey);
 /// card)" on a ][+ teaches where it does go.
 std::vector<CardShortcut> graphicsCardChoices(const CardShortcutMachine& m);
 
+/// Sound functions provided by the MEGA Audio, individually mapped to slots.
+std::vector<CardShortcut> megaAudioChoices(const CardShortcutMachine& m);
+
 /// Devices ▸ Z80 / CP/M cards: the four Z80 slot cards. (The fifth, the
 /// Premium SoftCard //e, is an aux-slot card and a setting, not a slot
 /// choice: `premiumSoftCardUnavailable`.)

@@ -375,6 +375,17 @@ public:
         const int period = images[drive].trackPeriod(headQuarterTrack[drive]);
         return period > 0 ? int((lssCycle - uint64_t(revolutionStartLssCycle[drive])) % uint64_t(period)) : 0;
     }
+    /// Angular position for surface inspection (one turn, clockwise from index).
+    /// The nibble sequencer has only a byte cursor; its angle is approximate.
+    float headTurn(int drive) const {
+        if (!isDiskLoaded(drive)) return -1.f;
+        if (!useBitLss) return float(trackPos[drive]) / DiskImage::kNibblesPerTrack;
+        const int period = images[drive].trackPeriod(headQuarterTrack[drive]);
+        if (period <= 0) return -1.f;
+        const int position = revolutionStartLssCycle[drive] == kNeverRev
+            ? int(stoppedPosition[drive] % period) : getFluxPosition(drive);
+        return float(position) / period;
+    }
     bool hasUnsavedChanges(int drive = 0) const { return validDrive(drive) && images[drive].hasUnsavedChanges(); }
     /// Both drives, for the background autosave (MediaAutosave.h). A burst
     /// the controller has not folded into the image yet is simply picked up

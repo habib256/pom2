@@ -272,20 +272,20 @@ TextStyle appleTextStyle(uint8_t byte, bool altCharset)
 void ChangeTracker::observe(const uint8_t* view, bool running, uint64_t cycles)
 {
     constexpr std::size_t n = 0x10000;
-    ++frame_;
     if (!primed_) {
-        previous_.assign(view, view + n);
-        before_ = stopped_ = now_ = previous_;
-        changedAt_.assign(n, static_cast<uint16_t>(frame_ - kRunningFrames));
+        now_.assign(view, view + n);
+        before_ = stopped_ = now_;
+        highlightFrames_.assign(n, 0);
         stopCycles_ = cycles;
         running_ = running;
         primed_ = true;
         return;
     }
+    for (std::size_t i = 0; i < n; ++i) {
+        if (view[i] != now_[i]) highlightFrames_[i] = kRunningFrames;
+        else if (highlightFrames_[i]) --highlightFrames_[i];
+    }
     now_.assign(view, view + n);
-    for (std::size_t i = 0; i < n; ++i)
-        if (now_[i] != previous_[i]) changedAt_[i] = frame_;
-    previous_ = now_;
     running_ = running;
     if (!running && cycles != stopCycles_) {     // stopped somewhere new
         before_ = stopped_;
@@ -297,7 +297,7 @@ void ChangeTracker::observe(const uint8_t* view, bool running, uint64_t cycles)
 bool ChangeTracker::changed(uint16_t addr) const
 {
     if (!primed_) return false;
-    if (running_) return static_cast<uint16_t>(frame_ - changedAt_[addr]) < kRunningFrames;
+    if (running_) return highlightFrames_[addr] != 0;
     return now_[addr] != before_[addr];
 }
 

@@ -281,7 +281,7 @@ absolute path. It is the optional `HOSTPATH` record (below); the disks stay
 embedded exactly as before, so the session still loads alone when the files
 are gone or on another computer. **A path discloses the user name and the
 folder tree of the computer that saved it**: for a session given to someone,
-save without — untick *Record disk paths in saved sessions* (File menu, and
+save without — untick *Record disk paths in saved sessions* (**File > Session options**, and
 the session window), `--session-save-no-paths file.pom2session`, or
 `"omit_paths":true`. Nothing is recorded for a session's own detached copy, a
 ProDOS host-folder volume, or a medium whose file is gone; a disk opened

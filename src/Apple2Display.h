@@ -1031,10 +1031,6 @@ private:
     // Apple II lo-res palette (16 colours) — [D] MAME apple2_palette[] @
     // mame0287, from the "Apple II Video Display Theory" spreadsheet.
     static const uint32_t kLoResPalette[16];
-    // Le Chat Mauve / Video-7 lo-res palette — 16 distinct colours with
-    // visually distinct grays at indices 5 and 10 (the "Chat Mauve
-    // trademark" actually surfaces in lo-res, not HGR — see Apple2Display.cpp).
-    static const uint32_t kChatMauveLoResPalette[16];
     // The RVB Graph's own: its resistor DAC, not the Féline's capture.
     static const uint32_t kRvbGraphPalette[16];
     /// The Chat Mauve palette of the card plugged: the RVB Graph's DAC, or

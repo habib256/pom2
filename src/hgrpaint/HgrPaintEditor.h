@@ -283,6 +283,8 @@ private:
     // fast 140-px aligned block quantiser (Dazzle Draw-style, clean blocks);
     // 2 = 560×192 1-bit monochrome (ii-pix dhr_mono).
     int   importDhgrModel = 0;
+    int   importOutput = 0;            // Composite, Le Chat Mauve, or both
+    bool  previewChatMauve = false;    // decoder shown for the dual target
     bool  importPreviewOpen = false;   // OpenPopup requested this frame
     bool  importDirty = true;          // reconvert the preview
     bool  importSrcTexDirty = false;   // re-upload the source thumbnail texture

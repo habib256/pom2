@@ -480,15 +480,14 @@ void SuperSerialCard::onTransportDisconnected()
 void SuperSerialCard::deliverRxBytes(const uint8_t* data, size_t n)
 {
     if (n == 0) return;
-    {
-        std::lock_guard<std::mutex> lk(bufferMtx);
-        deliverRxBytesLocked(data, n);
-    }
+    std::lock_guard<std::mutex> lk(bufferMtx);
+    deliverRxBytesLocked(data, n);
     rxCount += n;
 }
 
 void SuperSerialCard::deliverRxBytesLocked(const uint8_t* data, size_t n)
 {
+    const auto now = std::chrono::steady_clock::now();
     bool armRxIrq = false;
     bool echoLoopback = false;
     {
@@ -504,7 +503,7 @@ void SuperSerialCard::deliverRxBytesLocked(const uint8_t* data, size_t n)
                 statusErrors_ |= SR_OVERRUN;
             }
             rxBuf.push_back(data[i]);
-            rxTail.push_back(data[i]);
+            rxTail.push_back({now, data[i]});
             if (rxTail.size() > kTailCap) rxTail.pop_front();
         }
         armRxIrq = rxIrqEnable_;
@@ -523,7 +522,7 @@ void SuperSerialCard::deliverRxBytesLocked(const uint8_t* data, size_t n)
             for (size_t i = 0; i < n; ++i) {
                 if (txBuf.size() >= kBufCap) txBuf.pop_front();
                 txBuf.push_back(data[i]);
-                txTail.push_back(data[i]);
+                txTail.push_back({now, data[i]});
                 if (txTail.size() > kTailCap) txTail.pop_front();
                 ++txCount;
             }
@@ -1290,7 +1289,7 @@ void SuperSerialCard::transmitByte(uint8_t v)
     pom2::noteHostIo();             // a byte leaves for the peer: no replay across it
     if (txBuf.size() >= kBufCap) txBuf.pop_front();
     txBuf.push_back(v);
-    txTail.push_back(v);
+    txTail.push_back({std::chrono::steady_clock::now(), v});
     if (txTail.size() > kTailCap) txTail.pop_front();
     ++txCount;
     // The byte is accepted and the transmitter is empty again the
@@ -1385,13 +1384,20 @@ void SuperSerialCard::clearPrinterSpool()
     printerSpoolBase_ = 0;
 }
 
+SuperSerialCard::SerialDiagnostics SuperSerialCard::captureSerialDiagnostics() const
+{
+    std::lock_guard<std::mutex> lk(bufferMtx);
+    return {inputLinesLocked(), bytesPerSecond_ * 10.0, rxCount.load(), txCount.load(),
+            {rxTail.begin(), rxTail.end()}, {txTail.begin(), txTail.end()}};
+}
+
 std::string SuperSerialCard::recentTxText() const
 {
     std::lock_guard<std::mutex> lk(bufferMtx);
     std::string out;
     out.reserve(txTail.size());
-    for (uint8_t b : txTail) {
-        const uint8_t c = b & 0x7F;
+    for (const auto& byte : txTail) {
+        const uint8_t c = byte.value & 0x7F;
         out.push_back((c >= 0x20 && c < 0x7F) ? static_cast<char>(c) :
                       (c == '\r' || c == '\n') ? '\n' : '.');
     }
@@ -1403,7 +1409,8 @@ std::string SuperSerialCard::recentRxText() const
     std::lock_guard<std::mutex> lk(bufferMtx);
     std::string out;
     out.reserve(rxTail.size());
-    for (uint8_t b : rxTail) {
+    for (const auto& byte : rxTail) {
+        const uint8_t b = byte.value;
         out.push_back((b >= 0x20 && b < 0x7F) ? static_cast<char>(b) :
                       (b == '\r' || b == '\n') ? '\n' : '.');
     }

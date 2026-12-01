@@ -314,6 +314,9 @@ AudioCoordinator::captureMockingboard(int preferredSlot) const
         const auto& src = d.chip[c];
         std::copy(std::begin(src.via), std::end(src.via), via.registers.begin());
         std::copy(std::begin(src.ay), std::end(src.ay), via.ay.begin());
+        via.viaIrq = src.viaIrq;
+        via.selectedAyRegister = src.selectedAyRegister;
+        via.ayCommand = src.ayCommand;
         via.viaWrites = src.viaWrites;
         via.ayWrites = src.ayWrites;
         via.ayResets = src.ayResets;
@@ -348,16 +351,9 @@ AudioCoordinator::PhasorSnapshot AudioCoordinator::capturePhasor() const
     snapshot.clockScale = d.clockScale;
     for (int c = 0; c < 2; ++c) {
         auto& via = snapshot.via[static_cast<std::size_t>(c)];
-        via.t1cl = d.via[c][0x04];
-        via.t1ch = d.via[c][0x05];
-        via.t1ll = d.via[c][0x06];
-        via.t1lh = d.via[c][0x07];
-        via.sr = d.via[c][0x0A];
-        via.acr = d.via[c][0x0B];
-        via.pcr = d.via[c][0x0C];
-        via.ifr = d.via[c][0x0D];
-        via.ier = d.via[c][0x0E];
-        via.writes = d.viaWrites[c];
+        std::copy(std::begin(d.via[c]), std::end(d.via[c]), via.registers.begin());
+        via.viaIrq = d.viaIrq[c];
+        snapshot.viaWrites[c] = d.viaWrites[c];
     }
     for (int c = 0; c < 4; ++c) {
         auto& ay = snapshot.ay[static_cast<std::size_t>(c)];

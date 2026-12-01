@@ -729,6 +729,15 @@ int main()
     testLoadTakesTheAddressFromTheName();
     testBreakSetsABreakpoint();
     testHoldGivesTheMachineBack();
+    {
+        EmulationController ctrl;
+        ctrl.requestStep(10);
+        pom2::CliAction stop{};
+        stop.kind = pom2::CliAction::Kind::Stop;
+        pom2::runDeferredActions({stop}, ctrl);
+        check(ctrl.getMode() == EmulationController::Mode::Stopped,
+              "--stop cancels steps already queued before the worker starts");
+    }
     testStopEndsTheSequenceStopped();
     testSessionLoadRunIsOneGesture();
     testMountAfterSessionSwapsTheRestoredDrive();

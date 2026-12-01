@@ -91,7 +91,7 @@ enum class PanelId : std::size_t {
     MemViewer8, Debugger, ScreenInspector, Watch, MemBar, MemBarH, MemGrid,
     MemHeatmap,
     HgrPaint, PageMonitor, HgrSprite, AyKeys, AiControl,
-    Welcome, RomStatus, Abstraction,
+    Welcome, RomStatus, Abstraction, DiskInspector,
     Count,
 };
 
@@ -137,7 +137,7 @@ struct PanelInfo {
 
 /// The tooltip of Memory Viewers 2-8 (shown wherever a list names them).
 inline constexpr const char* kMoreViewersTip =
-    "Another Memory Viewer: Tools > New Memory Viewer opens the next one free.";
+    "Another Memory Viewer: Tools > Memory > New Memory Viewer opens the next one free.";
 
 // clang-format off
 inline constexpr PanelInfo kPanelCatalog[] = {
@@ -262,7 +262,7 @@ inline constexpr PanelInfo kPanelCatalog[] = {
 { PanelId::MemViewer, "panel.memviewer", "Memory viewer", PanelGroup::Tools,
   "show_memviewer", nullptr,
   "Memory as hex and Apple II text, or as the Debugger's listing that stays\n"
-  "where you put it. The wheel moves it by lines; Tools > New Memory Viewer\n"
+  "where you put it. The wheel moves it by lines; Tools > Memory > New Memory Viewer\n"
   "opens another (up to eight)." },
 // Viewers 2-8: the same window, more of them (DebugCoordinator; why a pool of
 // eight: MemoryViewerPolicy.h). Rows like any panel so the dock, imgui.ini,
@@ -287,15 +287,15 @@ inline constexpr PanelInfo kPanelCatalog[] = {
   "show_watch", nullptr,
   "Addresses and the values they hold, live. Never stops the machine:\n"
   "for that, a memory breakpoint (BPMR / BPMW) in the Debugger." },
-{ PanelId::MemBar, "panel.membar", "Memory Map Bar", PanelGroup::Tools,
+{ PanelId::MemBar, "panel.membar", "Bank Viewer - Vertical bar", PanelGroup::Tools,
   "show_membar", nullptr,
-  "A one-strip map of what is paged where right now." },
-{ PanelId::MemBarH, "panel.membarh", "Memory Map Bar (Horizontal)", PanelGroup::Tools,
+  "Read and write banks across CPU memory, shown vertically." },
+{ PanelId::MemBarH, "panel.membarh", "Bank Viewer - Horizontal bar", PanelGroup::Tools,
   "show_membar_h", nullptr,
-  "The same map, laid out along the window's width." },
-{ PanelId::MemGrid, "panel.memgrid", "Memory Map Grid", PanelGroup::Tools,
+  "Read and write banks across CPU memory, shown horizontally." },
+{ PanelId::MemGrid, "panel.memgrid", "Bank Viewer - Grid", PanelGroup::Tools,
   "show_memgrid", nullptr,
-  "Page-per-cell grid: RAM, ROM, aux, language card, slot ROM." },
+  "One cell per CPU page. Inspect its read bank, write bank and address range." },
 { PanelId::MemHeatmap, "panel.memheatmap", "Memory Heatmap", PanelGroup::Tools,
   "show_memheatmap", nullptr,
   "One pixel per byte: red written, blue read, green executed, fading\n"
@@ -315,6 +315,8 @@ inline constexpr PanelInfo kPanelCatalog[] = {
   "The machine's video pages, live and read-only: two side by side, each\n"
   "the page on screen, the page not displayed, or any HGR / GR / DHGR /\n"
   "DLGR / TEXT page; the byte under the mouse in a tooltip." },
+{ PanelId::DiskInspector, "panel.diskinspector", "Disk Inspector", PanelGroup::Tools,
+  "show_disk_inspector", nullptr, "Inspect and compare the magnetic tracks of mounted Disk II images." },
 { PanelId::HgrSprite, "panel.hgrsprite", "HGR Sprite Editor", PanelGroup::Tools,
   "show_hgr_sprite", nullptr,
   "Draw HGR sprites on a scratch page, grab from / stamp to the live\n"

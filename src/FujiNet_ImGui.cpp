@@ -17,10 +17,13 @@
 #include "FujiNet_ImGui.h"
 
 #include "IconsFontAwesome6.h"
+#include "Pom2Build.h"
 #include "SpOverSlipLink.h"   // SpDeviceType — the DIB type bytes
 #include "StatusLed.h"
 #include "imgui.h"
 
+#include <algorithm>
+#include <cfloat>
 #include <cstdio>
 #include <cstring>
 
@@ -80,6 +83,8 @@ FujiNet_ImGui::Result FujiNet_ImGui::render(const char* title, bool& open,
     if (!ImGui::Begin(title, &open)) { ImGui::End(); return r; }
 
     if (!snap.plugged) {
+        timeoutSlot_ = -1;
+        serialPathPrimed_ = false;
         ImGui::TextWrapped(
             "No FujiNet card is plugged. Add \"FujiNet (SP over SLIP)\" to a "
             "slot in Slot Configuration — slot 7 is the usual choice, because "
@@ -99,12 +104,43 @@ FujiNet_ImGui::Result FujiNet_ImGui::render(const char* title, bool& open,
               snap.connected ? "FujiNet attached"
               : snap.running ? "listening — no FujiNet yet"
                              : "link stopped");
-    ImGui::TextUnformatted(snap.state.c_str());
+    ImGui::TextWrapped("%s", snap.state.c_str());
 
     if (!snap.lastError.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.55f, 0.35f, 1.0f));
         ImGui::TextWrapped("%s", snap.lastError.c_str());
         ImGui::PopStyleColor();
+    }
+
+    ImGui::Text("Timeouts %llu", static_cast<unsigned long long>(snap.timeouts));
+    const double now = ImGui::GetTime();
+    const double elapsed = now - lastTimeoutSample_;
+    const int frame = ImGui::GetFrameCount();
+    const bool resumed = lastTimeoutFrame_ != frame - 1;
+    lastTimeoutFrame_ = frame;
+    const bool differentCard = timeoutSlot_ != snap.slot || timeoutGeneration_ != snap.topologyGeneration;
+    if (differentCard) serialPathPrimed_ = false;
+    if (differentCard || resumed || snap.timeouts < lastTimeoutCount_) {
+        timeoutSlot_ = snap.slot;
+        timeoutGeneration_ = snap.topologyGeneration;
+        timeoutSamples_ = 0;
+        timeoutCursor_ = 0;
+        lastTimeoutSample_ = now;
+        lastTimeoutCount_ = snap.timeouts;
+    } else if (elapsed >= 1.0) {
+        timeoutHistory_[timeoutCursor_] = static_cast<float>((snap.timeouts - lastTimeoutCount_) / elapsed);
+        timeoutCursor_ = (timeoutCursor_ + 1) % static_cast<int>(timeoutHistory_.size());
+        if (timeoutSamples_ < static_cast<int>(timeoutHistory_.size())) ++timeoutSamples_;
+        lastTimeoutSample_ = now;
+        lastTimeoutCount_ = snap.timeouts;
+    }
+    if (timeoutSamples_ > 0) {
+        const int offset = timeoutSamples_ == static_cast<int>(timeoutHistory_.size()) ? timeoutCursor_ : 0;
+        const auto end = timeoutHistory_.begin() + timeoutSamples_;
+        const bool quiet = std::none_of(timeoutHistory_.begin(), end, [](float rate) { return rate > 0.0f; });
+        ImGui::PlotHistogram("##timeout_rate", timeoutHistory_.data(), timeoutSamples_, offset,
+                             quiet ? "No recent timeouts" : "Timeouts / s", 0.0f, quiet ? 1.0f : FLT_MAX,
+                             ImVec2(ImGui::GetContentRegionAvail().x, 3.5f * ImGui::GetFontSize()));
     }
 
     ImGui::Separator();
@@ -114,17 +150,12 @@ FujiNet_ImGui::Result FujiNet_ImGui::render(const char* title, bool& open,
     // number spaces to merge, which no real configuration needs.
     int mode = snap.transport == Transport::Serial ? 1
              : snap.transport == Transport::Tcp    ? 0 : 2;
+    constexpr const char* transports[] = {"TCP (FujiNet desktop)", "Serial (FujiNet board)", "Off"};
     ImGui::TextUnformatted("Transport");
-    if (ImGui::RadioButton("TCP (FujiNet desktop)", &mode, 0)) {
-        r.transportChanged = true; r.transportTo = Transport::Tcp;
-    }
-    ImGui::SameLine();
-    if (ImGui::RadioButton("Serial (FujiNet board)", &mode, 1)) {
-        r.transportChanged = true; r.transportTo = Transport::Serial;
-    }
-    ImGui::SameLine();
-    if (ImGui::RadioButton("Off", &mode, 2)) {
-        r.transportChanged = true; r.transportTo = Transport::Off;
+    ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, 20.0f * ImGui::GetFontSize()));
+    if (ImGui::Combo("##transport", &mode, transports, 3)) {
+        r.transportChanged = true;
+        r.transportTo = mode == 0 ? Transport::Tcp : mode == 1 ? Transport::Serial : Transport::Off;
     }
 
     if (snap.transport == Transport::Tcp) {
@@ -150,19 +181,19 @@ FujiNet_ImGui::Result FujiNet_ImGui::render(const char* title, bool& open,
                           snap.serialPath.c_str());
             serialPathPrimed_ = true;
         }
-        ImGui::SetNextItemWidth(280);
-        if (ImGui::InputText("Device", serialPathBuf_.data(), serialPathBuf_.size(),
+        ImGui::TextUnformatted("Serial device");
+        ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, 280.0f));
+        if (ImGui::InputText("##serial_device", serialPathBuf_.data(), serialPathBuf_.size(),
                              ImGuiInputTextFlags_EnterReturnsTrue)) {
             r.serialChanged = true;
             r.serialPathTo  = serialPathBuf_.data();
             r.serialBaudTo  = snap.serialBaud;
         }
-        ImGui::SameLine();
         if (ImGui::Button(ICON_FA_ROTATE "##rescan")) r.requestRescan = true;
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Rescan for serial devices");
 
         if (!snap.serialDevices.empty()) {
-            ImGui::SetNextItemWidth(280);
+            ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x * 0.62f, 280.0f));
             if (ImGui::BeginCombo("Detected", "select…")) {
                 for (const auto& d : snap.serialDevices) {
                     if (ImGui::Selectable(d.second.c_str())) {
@@ -227,7 +258,11 @@ FujiNet_ImGui::Result FujiNet_ImGui::render(const char* title, bool& open,
     if (snap.running) {
         if (ImGui::Button(ICON_FA_STOP " Stop")) r.requestStop = true;
     } else {
+        ImGui::BeginDisabled(!POM2_HAS_SOCKETS || snap.transport == Transport::Off);
         if (ImGui::Button(ICON_FA_PLAY " Start")) r.requestStart = true;
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && snap.transport == Transport::Off)
+            ImGui::SetTooltip("Select a transport to start the link.");
+        ImGui::EndDisabled();
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(!snap.connected);
@@ -245,20 +280,24 @@ FujiNet_ImGui::Result FujiNet_ImGui::render(const char* title, bool& open,
         ImGui::SetTooltip("The FujiNet web UI needs an IP; over serial there "
                           "is none. Use the board's own WiFi address.");
 
+    ImGui::BeginDisabled(!POM2_HAS_SOCKETS);
     if (ImGui::Button("Boot FujiNet / CONFIG")) r.requestBootConfig = true;
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Boot FujiNet drive 1 in slot %d. With CONFIG boot "
                           "enabled in FujiNet, this opens its Apple II menu. "
                           "The link starts and waits for FujiNet if needed.", snap.slot);
-    if (!snap.connected)
-        ImGui::TextDisabled("Boot will wait for the FujiNet program or USB board.");
+    ImGui::EndDisabled();
+    if (!POM2_HAS_SOCKETS)
+        ImGui::TextWrapped("FujiNet links require the desktop build.");
+    else if (!snap.connected)
+        ImGui::TextWrapped("Boot waits for the FujiNet program or USB board.");
 
     ImGui::Separator();
 
     // ── Helper process ────────────────────────────────────────────────────
     // Only meaningful over TCP: a serial FujiNet is a board on a cable, and
     // there is nothing on the host to launch.
-    if (snap.transport == Transport::Tcp) {
+    if (POM2_HAS_SOCKETS && snap.transport == Transport::Tcp) {
         ImGui::TextUnformatted("FujiNet program");
         if (!helperPathPrimed_ || helperPathMirrored_ != snap.helperPath) {
             std::snprintf(helperPathBuf_.data(), helperPathBuf_.size(), "%s",
@@ -266,7 +305,7 @@ FujiNet_ImGui::Result FujiNet_ImGui::render(const char* title, bool& open,
             helperPathPrimed_ = true;
             helperPathMirrored_ = snap.helperPath;
         }
-        ImGui::SetNextItemWidth(320);
+        ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, 320.0f));
         if (ImGui::InputTextWithHint("##helperPath",
                                      snap.helperResolved.empty()
                                          ? "path to a FujiNet desktop build"
@@ -276,7 +315,6 @@ FujiNet_ImGui::Result FujiNet_ImGui::render(const char* title, bool& open,
             r.helperPathTo      = helperPathBuf_.data();
             helperPathMirrored_ = r.helperPathTo;
         }
-        ImGui::SameLine();
         if (snap.helperRunning) {
             if (ImGui::Button("Stop program")) r.requestHelperStop = true;
             ImGui::SameLine();
@@ -301,8 +339,7 @@ FujiNet_ImGui::Result FujiNet_ImGui::render(const char* title, bool& open,
         } else if (snap.helperExitCode > 0) {
             ImGui::TextDisabled("Last run exited with code %d.", snap.helperExitCode);
         } else if (snap.helperPath.empty() && snap.helperResolved.empty()) {
-            ImGui::TextDisabled("No FujiNet program found. Set its path or "
-                                "connect a USB board.");
+            ImGui::TextWrapped("Set the path to the FujiNet program or connect a USB board.");
         }
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip(
@@ -369,9 +406,7 @@ FujiNet_ImGui::Result FujiNet_ImGui::render(const char* title, bool& open,
         ImGui::Text("Calls: %llu  (answered locally: %llu)",
                     (unsigned long long)snap.calls,
                     (unsigned long long)snap.localCalls);
-        ImGui::Text("Timeouts: %llu   Stale responses discarded: %llu",
-                    (unsigned long long)snap.timeouts,
-                    (unsigned long long)snap.stale);
+        ImGui::Text("Stale responses discarded: %llu", (unsigned long long)snap.stale);
         ImGui::Text("Sent: %s   Received: %s",
                     fmtBytes(snap.bytesOut).c_str(),
                     fmtBytes(snap.bytesIn).c_str());

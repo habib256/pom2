@@ -1194,6 +1194,8 @@ MainWindow::~MainWindow()
     // flush above already ran, under the lock.
     persistSession(false);
 
+    for (auto& pane : diskInspectorPanes_)
+        if (pane.texture) glDeleteTextures(1, &pane.texture);
     if (aboutImageTex_) {
         GLuint t = aboutImageTex_;
         glDeleteTextures(1, &t);

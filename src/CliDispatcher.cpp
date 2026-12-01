@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <climits>
 #include <cstdio>
 #include <cstring>
@@ -57,24 +58,17 @@ bool endsWithIcase(const std::string& s, std::string_view suffix)
 /// "--run 2000" means $2000, not 2000 decimal.)
 bool parseAddr16(const std::string& s, int& out)
 {
-    if (s.empty()) return false;
-    std::string v = s;
-    if (v.size() > 2 && v[0] == '0' && (v[1] == 'x' || v[1] == 'X')) {
-        v.erase(0, 2);
-    } else if (v[0] == '$') {
-        v.erase(0, 1);
-    }
-    // Require the first remaining char to be a hex digit so std::stol can't
-    // silently skip leading whitespace / accept a sign.
-    if (v.empty() || !std::isxdigit(static_cast<unsigned char>(v[0]))) return false;
-    try {
-        size_t idx = 0;
-        long n = std::stol(v, &idx, 16);
-        if (idx != v.size()) return false;     // reject trailing garbage
-        if (n < 0 || n > 0xFFFF) return false;
-        out = static_cast<int>(n);
-        return true;
-    } catch (...) { return false; }
+    std::string_view digits(s);
+    if (digits.substr(0, 2) == "0x" || digits.substr(0, 2) == "0X")
+        digits.remove_prefix(2);
+    else if (!digits.empty() && digits.front() == '$')
+        digits.remove_prefix(1);
+    uint16_t address = 0;
+    const auto end = digits.data() + digits.size();
+    const auto result = std::from_chars(digits.data(), end, address, 16);
+    if (result.ec != std::errc{} || result.ptr != end) return false;
+    out = address;
+    return true;
 }
 
 bool parseIntPositive(const std::string& s, int& out)

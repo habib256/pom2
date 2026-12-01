@@ -23,6 +23,7 @@
 // during dithering without reaching into the emulator.
 
 #include "HgrConvert.h"
+#include "../ChatMauvePalette.h"
 
 #include "Cam16.h"
 #include "DhgrNtsc8Palette.h"   // ii-pix NTSC 8-px chroma palette (BSD-2)
@@ -290,6 +291,44 @@ void hgrDecodeScanlineRgb(const uint8_t bytes[40], uint32_t out[280])
     }
 }
 
+namespace {
+struct SampleColour {
+    Cam16Ucs cam;
+    LinRgb linear;
+};
+
+SampleColour sampleColour(uint32_t rgb)
+{
+    const auto r = uint8_t(rgb), g = uint8_t(rgb >> 8), b = uint8_t(rgb >> 16);
+    return {srgb8ToCam16Ucs(r, g, b), {srgb8ToLinearF(r), srgb8ToLinearF(g), srgb8ToLinearF(b)}};
+}
+
+struct OutputPalette {
+    SampleColour composite[16], rgb[16];
+    LinRgb diffusion[16];
+    ImportOutput output;
+
+    explicit OutputPalette(ImportOutput target) : output(target)
+    {
+        for (int i = 0; i < 16; ++i) {
+            composite[i] = sampleColour(avgRgba(kPalette[i], kPalette[i]));
+            rgb[i] = sampleColour(pom2::video::kChatMauveLoResPalette[i]);
+            diffusion[i] = output == ImportOutput::Composite ? composite[i].linear :
+                           output == ImportOutput::ChatMauve ? rgb[i].linear :
+                           scale(composite[i].linear + rgb[i].linear, .5f);
+        }
+    }
+
+    float cost(int i, Cam16Ucs want, float weight) const
+    {
+        if (output == ImportOutput::Composite) return perceptualCost(composite[i].cam, want, weight);
+        const float rgbCost = perceptualCost(rgb[i].cam, want, weight);
+        if (output == ImportOutput::ChatMauve) return rgbCost;
+        return .5f * (rgbCost + perceptualCost(composite[i].cam, want, weight));
+    }
+};
+} // namespace
+
 void imageToGrPage(const uint8_t* rgba, int srcW, int srcH,
                    const ImportOptions& opt, uint8_t* outPage)
 {
@@ -306,13 +345,7 @@ void imageToGrPage(const uint8_t* rgba, int srcW, int srcH,
 
     // Per-palette CAM16 (scoring) + linear RGB (diffusion) — all 16 colours are
     // candidates (index 0 = black is a legal block, unlike TMS's transparent 0).
-    Cam16Ucs cam[16];
-    LinRgb   lin[16];
-    for (int i = 0; i < 16; ++i) {
-        cam[i] = srgb8ToCam16Ucs(kPalette[i].r, kPalette[i].g, kPalette[i].b);
-        lin[i] = {srgb8ToLinearF(kPalette[i].r), srgb8ToLinearF(kPalette[i].g),
-                  srgb8ToLinearF(kPalette[i].b)};
-    }
+    const OutputPalette palette(opt.output);
 
     std::vector<LinRgb> tlin;
     int ox0, oy0, ow, oh;
@@ -346,11 +379,11 @@ void imageToGrPage(const uint8_t* rgba, int srcW, int srcH,
             int best = 0;
             float bestCost = std::numeric_limits<float>::max();
             for (int i = 0; i < 16; ++i) {
-                const float c = perceptualCost(cam[i], wantCam, cw);
+                const float c = palette.cost(i, wantCam, cw);
                 if (c < bestCost) { bestCost = c; best = i; }
             }
             if (opt.dither) {
-                const LinRgb res = scale(want - lin[best], opt.diffusion);
+                const LinRgb res = scale(want - palette.diffusion[best], opt.diffusion);
                 for (int d = 1; d <= ker.fwdReach; ++d)
                     addErr(errRow[0], bx + d, scale(res, ker.fwd[d - 1]));
                 for (int r = 1; r <= ker.belowRows; ++r)
@@ -377,13 +410,7 @@ void imageToDhgrPage(const uint8_t* rgba, int srcW, int srcH,
     std::fill(outPair, outPair + static_cast<size_t>(kDhgrPairSize), uint8_t{0});
     if (!rgba || srcW <= 0 || srcH <= 0) return;
 
-    Cam16Ucs cam[16];
-    LinRgb   lin[16];
-    for (int i = 0; i < 16; ++i) {
-        cam[i] = srgb8ToCam16Ucs(kPalette[i].r, kPalette[i].g, kPalette[i].b);
-        lin[i] = {srgb8ToLinearF(kPalette[i].r), srgb8ToLinearF(kPalette[i].g),
-                  srgb8ToLinearF(kPalette[i].b)};
-    }
+    const OutputPalette palette(opt.output);
 
     std::vector<LinRgb> tlin;
     int ox0, oy0, ow, oh;
@@ -415,11 +442,11 @@ void imageToDhgrPage(const uint8_t* rgba, int srcW, int srcH,
             int best = 0;
             float bestCost = std::numeric_limits<float>::max();
             for (int i = 0; i < 16; ++i) {
-                const float c = perceptualCost(cam[i], wantCam, cw);
+                const float c = palette.cost(i, wantCam, cw);
                 if (c < bestCost) { bestCost = c; best = i; }
             }
             if (opt.dither) {
-                const LinRgb res = scale(want - lin[best], opt.diffusion);
+                const LinRgb res = scale(want - palette.diffusion[best], opt.diffusion);
                 for (int d = 1; d <= ker.fwdReach; ++d)
                     addErr(errRow[0], x + d, scale(res, ker.fwd[d - 1]));
                 for (int r = 1; r <= ker.belowRows; ++r)
@@ -444,13 +471,7 @@ void imageToDlgrPage(const uint8_t* rgba, int srcW, int srcH,
     std::fill(outPair, outPair + static_cast<size_t>(kDlgrPairSize), uint8_t{0});
     if (!rgba || srcW <= 0 || srcH <= 0) return;
 
-    Cam16Ucs cam[16];
-    LinRgb   lin[16];
-    for (int i = 0; i < 16; ++i) {
-        cam[i] = srgb8ToCam16Ucs(kPalette[i].r, kPalette[i].g, kPalette[i].b);
-        lin[i] = {srgb8ToLinearF(kPalette[i].r), srgb8ToLinearF(kPalette[i].g),
-                  srgb8ToLinearF(kPalette[i].b)};
-    }
+    const OutputPalette palette(opt.output);
 
     std::vector<LinRgb> tlin;
     int ox0, oy0, ow, oh;
@@ -484,11 +505,11 @@ void imageToDlgrPage(const uint8_t* rgba, int srcW, int srcH,
             int best = 0;
             float bestCost = std::numeric_limits<float>::max();
             for (int i = 0; i < 16; ++i) {
-                const float c = perceptualCost(cam[i], wantCam, cw);
+                const float c = palette.cost(i, wantCam, cw);
                 if (c < bestCost) { bestCost = c; best = i; }
             }
             if (opt.dither) {
-                const LinRgb res = scale(want - lin[best], opt.diffusion);
+                const LinRgb res = scale(want - palette.diffusion[best], opt.diffusion);
                 for (int d = 1; d <= ker.fwdReach; ++d)
                     addErr(errRow[0], bx + d, scale(res, ker.fwd[d - 1]));
                 for (int r = 1; r <= ker.belowRows; ++r)
@@ -1240,6 +1261,119 @@ void imageToDhgrPage560(const uint8_t* rgba, int srcW, int srcH,
     }
 }
 
+namespace {
+// Score the seven dots of an HGR byte as the RGB adapter sees them. Carry
+// the following dot into the next byte's search: both sides of that seam
+// must agree on the centre dot's neighbours, even across a palette change.
+void convertRgbHgr(const uint8_t* rgba, int srcW, int srcH,
+                   const ImportOptions& opt, uint8_t* page)
+{
+    constexpr int width = kHiresWidth;
+    const bool both = opt.output == ImportOutput::Both;
+    const OutputPalette palette(opt.output);
+    SampleColour composite[16][16];
+    if (both)
+        for (int a = 0; a < 16; ++a)
+            for (int b = 0; b < 16; ++b)
+                composite[a][b] = sampleColour(avgRgba(kPalette[a], kPalette[b]));
+
+    std::vector<LinRgb> target;
+    int x0, y0, w, h;
+    resampleToLinearRgb(rgba, srcW, srcH, width, kHiresHeight, opt, target, x0, y0, w, h);
+    const auto& kernel = kernelSpec(opt.kernel);
+    std::array<std::array<LinRgb, width>, 3> errors{};
+    for (int y = y0; y < y0 + h; ++y) {
+        uint8_t previous = 0;
+        uint16_t previousWord = 0;
+        int firstBit = -1;
+        for (int col = x0 / 7; col <= (x0 + w - 1) / 7; ++col) {
+            const int x = col * 7;
+            LinRgb wants[7];
+            Cam16Ucs cams[7];
+            const Cam16Jac* jac[7];
+            int allowed = 0;
+            for (int k = 0; k < 7; ++k) {
+                if (x + k >= x0 && x + k < x0 + w) allowed |= 1 << k;
+                wants[k] = clamp01(target[y * width + x + k] + errors[0][x + k]);
+                cams[k] = linearSrgbToCam16Ucs(wants[k].r, wants[k].g, wants[k].b);
+                jac[k] = &cam16JacobianAt(wants[k].r, wants[k].g, wants[k].b);
+            }
+            float best = std::numeric_limits<float>::max();
+            int winner = 0, following = 0;
+            LinRgb winningResidual[7]{};
+            for (int byte = 0; byte < 256; ++byte) {
+                if ((byte & 127 & ~allowed) || (firstBit >= 0 && (byte & 1) != firstBit)) continue;
+                const uint16_t word = buildWord(byte, previousWord >> 13);
+                for (int next = 0; next <= int(x + 7 < x0 + w); ++next) {
+                    const unsigned bits = (previous >> 6 & 1) | ((byte & 127) << 1) | (next << 8);
+                    uint8_t idx[7][2];
+                    if (both) decodeBytePixels(previousWord, word, buildWord(next, word >> 13), col, idx);
+                    float cost = 0;
+                    LinRgb forward[7]{}, residual[7]{};
+                    for (int k = 0; k < 7; ++k) {
+                        const int triplet = (bits >> k) & 7;
+                        const int middle = (triplet >> 1) & 1;
+                        int color = middle ? 15 : 0;
+                        if (triplet == 2 || triplet == 5) {
+                            const bool evenDotSet = middle != ((x+k) & 1);
+                            color = pom2::video::hgrPaletteIndex[byte >> 7][evenDotSet ? 1 : 2];
+                        }
+                        const auto& rgb = palette.rgb[color];
+                        const LinRgb want = clamp01(wants[k] + forward[k]);
+                        const LinRgb delta = want - wants[k];
+                        const float* m = jac[k]->m;
+                        const Cam16Ucs cam{
+                            cams[k].J + m[0]*delta.r + m[1]*delta.g + m[2]*delta.b,
+                            cams[k].a + m[3]*delta.r + m[4]*delta.g + m[5]*delta.b,
+                            cams[k].b + m[6]*delta.r + m[7]*delta.g + m[8]*delta.b};
+                        cost += perceptualCost(rgb.cam, cam, opt.chromaWeight);
+                        LinRgb actual = rgb.linear;
+                        if (both) {
+                            const auto& ntsc = composite[idx[k][0]][idx[k][1]];
+                            cost += perceptualCost(ntsc.cam, cam, opt.chromaWeight);
+                            actual = scale(actual + ntsc.linear, .5f);
+                        }
+                        if (cost >= best) break;
+                        if (opt.dither && (allowed & (1 << k))) {
+                            residual[k] = scale(want - actual, opt.diffusion);
+                            for (int d = 1; d <= kernel.fwdReach && k+d < 7; ++d)
+                                forward[k+d] = forward[k+d] + scale(residual[k], kernel.fwd[d-1]);
+                        }
+                    }
+                    if (cost < best) {
+                        best = cost;
+                        winner = byte;
+                        following = next;
+                        std::copy_n(residual, 7, winningResidual);
+                    }
+                }
+            }
+            page[hgrByteOffset(col * 7, y)] = static_cast<uint8_t>(winner);
+            previous = static_cast<uint8_t>(winner);
+            previousWord = buildWord(previous, previousWord >> 13);
+            firstBit = following;
+            if (opt.dither) {
+                for (int k = 0; k < 7; ++k) {
+                    for (int d = 1; d <= kernel.fwdReach; ++d) {
+                        const int dest = x+k+d;
+                        if (k+d >= 7 && dest < x0+w)
+                            errors[0][dest] = errors[0][dest] + scale(winningResidual[k], kernel.fwd[d-1]);
+                    }
+                    for (int row = 1; row <= kernel.belowRows; ++row)
+                        for (int d = -2; d <= 4; ++d) {
+                            const int dest = x+k+d;
+                            if (dest >= x0 && dest < x0+w)
+                                errors[row][dest] = errors[row][dest] + scale(winningResidual[k], kernel.below[row-1][d+2]);
+                        }
+                }
+            }
+        }
+        std::rotate(errors.begin(), errors.begin()+1, errors.end());
+        errors[2].fill({});
+    }
+}
+} // namespace
+
 void imageToHgrPage(const uint8_t* rgba, int srcW, int srcH,
                     const ImportOptions& opt, uint8_t* outPage, ImportStats* stats)
 {
@@ -1247,6 +1381,11 @@ void imageToHgrPage(const uint8_t* rgba, int srcW, int srcH,
     std::fill(outPage, outPage + kHiresSize, uint8_t{0});
     if (stats) *stats = ImportStats{};
     if (!rgba || srcW <= 0 || srcH <= 0) return;
+
+    if (opt.output != ImportOutput::Composite) {
+        convertRgbHgr(rgba, srcW, srcH, opt, outPage);
+        return;
+    }
 
     // ── 1. Resample to W×H in LINEAR RGB (shared resampler, ImportCommon.h) ───
     // ii-pix rationale: the bilinear average and the error diffusion both happen

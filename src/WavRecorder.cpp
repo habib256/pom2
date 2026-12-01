@@ -57,6 +57,11 @@ WavFileWriter::~WavFileWriter() { discard(); }
 bool WavFileWriter::open(const std::filesystem::path& path, uint32_t sampleRate,
                          int channels, std::string& error)
 {
+    if (channels <= 0 || channels > UINT16_MAX / 2 || sampleRate == 0 ||
+        sampleRate > UINT32_MAX / (2u * channels)) {
+        error = "invalid PCM sample rate or channel count";
+        return false;
+    }
     discard();
     target_ = path;
     temp_   = tempSiblingPath(path);
@@ -75,7 +80,7 @@ void WavFileWriter::write(const float* interleaved, std::size_t frames)
 {
     if (!file_ || frames == 0) return;
     const std::size_t n = frames * static_cast<std::size_t>(channels_);
-    scratch_.resize(n * 2);
+    scratch_.resize(n);
     uint8_t* out = reinterpret_cast<uint8_t*>(scratch_.data());
     for (std::size_t i = 0; i < n; ++i) {
         const float v = std::clamp(interleaved[i], -1.0f, 1.0f);
@@ -122,19 +127,19 @@ bool WavFileWriter::close(std::string& error, const std::filesystem::path& publi
     for (uint64_t n = 1;; ++n) {
         keep = temp_.parent_path() / pom2::fsPath(target_.stem().u8string() +
             (n == 1 ? std::string(".kept.wav") : ".kept-" + std::to_string(n) + ".wav"));
-        if (publishNewFileAtomic(temp_, keep, cec) || cec != std::errc::file_exists) break;
-    }
-    // A volume with neither an exclusive rename nor hard links (exFAT, FAT,
-    // SMB) fails the publish with another error than "exists". Fall back,
-    // once, to a plain rename onto a name seen free: racy against another
-    // instance, but the alternative is a take left as a *.pom2tmp, which the
-    // launch sweep deletes a day later.
-    if (cec && cec != std::errc::file_exists) {
-        std::error_code plain;
-        if (!std::filesystem::exists(keep, plain)) {
-            std::filesystem::rename(temp_, keep, plain);
-            if (!plain) cec.clear();
+        if (publishNewFileAtomic(temp_, keep, cec)) break;
+        if (cec == std::errc::file_exists) continue;
+        // A filesystem without exclusive rename or hard links can still
+        // copy into a new file. Keep the original until the copy is durable.
+        if (std::filesystem::copy_file(temp_, keep, std::filesystem::copy_options::none, cec)) {
+            if (syncFileContents(keep, cec)) {
+                syncParentDirectory(keep);
+                std::error_code ignored;
+                std::filesystem::remove(temp_, ignored);
+            }
+            break;
         }
+        if (cec != std::errc::file_exists) break;
     }
     error = "cannot publish " + target_.u8string() + " (" + renameError +
             "); the recording is kept as " + (cec ? temp_ : keep).u8string();
