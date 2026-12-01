@@ -13329,7 +13329,7 @@ Presets: **Reset** (screen above the machine keyboard on the left;
 **Drives / Disk Library / Slot Configuration** tabbed on the right),
 **Emulation** (widest screen, one storage column, no debug
 tools), **Basic Dev** (`DockLayout::Debug`: the screen left, the Debugger
-right, the Watch window under it; the Beam Inspector, the Page Monitor and
+right, the Watch window under it; the Beam Inspector, the Page Inspector and
 the Memory Viewers dock as tabs behind the screen, so the Debugger stays in
 view beside the one in front). **French Touch Dev** was removed on
 2026-11-30 (Grouik: "everyone will make their own" — Previous layout and the
@@ -13648,7 +13648,7 @@ POM2's side is `Pom2HgrPaintHost`:
 
 - **No monitor any more** *(2026-11-29)* — the **Monitor** and **Split**
   boxes the page row carried for two days (1.2.7) left the editor for a
-  window of their own, the [Page Monitor](#page-monitor-hgrpaintpagemonitorview-mainwindow_pagemonitorcpp):
+  window of their own, the [Page Inspector](#page-inspector-hgrpaintpagemonitorview-mainwindow_pagemonitorcpp):
   one window was two tools, one that writes video RAM and soft switches and
   one that must write neither (owner). The editor keeps its page row — the
   eight pages it paints, from the list both windows share
@@ -13672,7 +13672,7 @@ POM2's side is `Pom2HgrPaintHost`:
   patterns, tool icons). **Probe** `paint_ui_probe` (`make probes`): the
   editor with POM2's real host at 1500x900 / 1180x760 / 960x640 / 800x560,
   UI zoom 1.0 and 1.5, in every layout state (tools, DHGR + flipbook +
-  ghost + onion, GR, the View menu, both dialogs), then the Page Monitor at
+  ghost + onion, GR, the View menu, both dialogs), then the Page Inspector at
   the same sizes (`monitor_*`: one pane on TEXT, one following the screen,
   the split with and without the mouse over pane A, the split at 2x); PNGs
   under `probeOutDir()/paint_ui`, and it fails when one of the editor's windows
@@ -13874,9 +13874,9 @@ compile-verified only, since the editor is constructed inside an ImGui TU.
 Noted, not changed: the importers ignore alpha; there is no `HgrRle` module
 in the tree (A2FC's `.RLE` pages are decoded by A2FC itself).
 
-### Page Monitor (`hgrpaint/PageMonitorView`, `MainWindow_PageMonitor.cpp`)
+### Page Inspector (`hgrpaint/PageMonitorView`, `MainWindow_PageMonitor.cpp`)
 
-Tools → Inspectors → *Page Monitor* (Debugging heading, under the Beam Inspector;
+Tools → Inspectors → *Page Inspector* (Debugging heading, under the Beam Inspector;
 palette `panel.pagemonitor`). A **read-only, live** view of the machine's
 video pages: it writes no byte and no soft switch — a monitor that drove the
 display would break the double buffering it is there to watch. Until
@@ -16244,7 +16244,7 @@ while FT's IRQ bar shows only the last span a program brackets.
 | Monitor frame | `NTSC_GetCyclesPerFrame()` (17030) on every machine | the machine's frame (17030 NTSC, 20280 PAL), in **video** cycles so an accelerator does not inflate the share |
 | Stop with no start | measured from a stale start | counted apart, not measured |
 | IRQ "total" | `elapsedInterruptCyclesTotal`, reset by each IRQ START — always the last span | the IRQ cycles closed inside the last section |
-| Split view ("SHOW3/SHOW4", an extra pane on TEXT1 / HGR2 / DHGRX…) | the heatmap shares a 4-pane split view | not here: the same job is the Page Monitor (TEXT / GR / HGR / DHGR / DLGR, page 1 / 2, the page on screen or the page not displayed — FT's "X" pages — two side by side) and the Beam Inspector's "hi-res page as fetched" |
+| Split view ("SHOW3/SHOW4", an extra pane on TEXT1 / HGR2 / DHGRX…) | the heatmap shares a 4-pane split view | not here: the same job is the Page Inspector (TEXT / GR / HGR / DHGR / DLGR, page 1 / 2, the page on screen or the page not displayed — FT's "X" pages — two side by side) and the Beam Inspector's "hi-res page as fetched" |
 
 **Recording** (`MemoryHeatmap.h`). Per physical byte of each plane: the stamp
 and the count of its last read, write, execution and DMA access, and for

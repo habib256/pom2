@@ -310,7 +310,7 @@ inline constexpr PanelInfo kPanelCatalog[] = {
 // menus and the palette read it (MainWindow_PageMonitor.cpp), and the window
 // is identified by "###PageMonitor", so renaming it is a one-line change that
 // keeps the docked place.
-{ PanelId::PageMonitor, "panel.pagemonitor", "Page Monitor", PanelGroup::Tools,
+{ PanelId::PageMonitor, "panel.pagemonitor", "Page Inspector", PanelGroup::Tools,
   "show_page_monitor", nullptr,
   "The machine's video pages, live and read-only: two side by side, each\n"
   "the page on screen, the page not displayed, or any HGR / GR / DHGR /\n"

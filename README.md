@@ -182,7 +182,7 @@ rules and setup.
 
 ## For Apple II developers
 
-![POM2 running Dirt Bike on a PAL Apple //c, with the Memory Heatmap, stacked HGR pages in the Page Monitor, and the disk surface in the Disk Inspector](pic/POM2-heatmap.png)
+![POM2 running Dirt Bike on a PAL Apple //c, with the Memory Heatmap, stacked HGR pages in the Page Inspector, and the disk surface in the Disk Inspector](pic/POM2-heatmap.png)
 
 POM2 is also a workbench for people who still write Apple II software.
 
@@ -204,7 +204,7 @@ POM2 is also a workbench for people who still write Apple II software.
   range, a double-click follows a pointer (with back / forward), a byte is
   typed over in place. Or a **code view**: the Debugger's own listing, which
   stays where you put it while the Debugger follows the PC.
-- **Page Monitor** (Tools) — the video pages live and read-only, two side
+- **Page Inspector** (Tools) — the video pages live and read-only, two side
   by side: the page on screen and the page not displayed (where a
   double-buffered program draws its next frame), or any HGR, GR, DHGR, DLGR
   or TEXT page, with the byte under the mouse.

@@ -148,7 +148,7 @@ screen the most room, with the storage panels on the right. **Mini-Apple II**
 places the screen above the keyboard on the left and Drives, Disk Library and
 Slot Configuration on the right. **Basic Dev** puts the Apple II screen on
 the left and the Debugger on the right, with the Watch window under it; the
-tools you open from there (Beam Inspector, Page Monitor, Memory Viewers)
+tools you open from there (Beam Inspector, Page Inspector, Memory Viewers)
 come up as tabs behind the screen. Mini-Apple II also resizes the window to
 the size it is drawn for and is the only layout with the Monitor II frame;
 the others adapt to the window as it is. Beyond that, arrange the panels your
@@ -159,7 +159,7 @@ In **Tools**, the Paint Editor, HGR Sprite Editor, Speaker SFX editor and AY
 Keyboard appear directly below the command palette. In the **Debugging** section,
 **Memory Heatmap** appears after Watch, directly above **Memory**. The other memory
 views are grouped under **Memory**. **Inspectors** contains the Beam Inspector,
-Page Monitor and Disk Inspector.
+Page Inspector and Disk Inspector.
 
 **Tools → Memory → Memory viewer** shows memory as hex: every row starts with its
 address and the bank it is in, as the Debugger names it (`main:$0800`,
@@ -235,7 +235,7 @@ single page. Switch **Preview** between the two to inspect the same bytes.
 DHGR uses 140 colour cells per line for the RGB and shared targets.
 **Apply to page** uses the displayed decoder for the editor canvas.
 
-**Tools → Inspectors → Page Monitor** shows the video pages as the machine holds them,
+**Tools → Inspectors → Page Inspector** shows the video pages as the machine holds them,
 live and read-only: it never writes a byte or a soft switch. It opens with
 two pages side by side, the page on screen and the page not displayed (the
 other page of the same mode, where a double-buffered program draws its next

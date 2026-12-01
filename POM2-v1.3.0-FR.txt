@@ -13,7 +13,7 @@ DÉVELOPPEMENT ET DÉBOGAGE
 
 - Une seule commande peut restaurer une session, remplacer ses images disque, charger un binaire et lancer le programme. Ajoutez --stop pour ouvrir le débogueur avant la première instruction. L’API HTTP permet aussi de charger un programme dans une instance déjà ouverte.
 - Ouvrez jusqu’à huit Memory Viewers indépendants, chacun avec sa banque, son adresse et son mode Hex ou Code. La molette avance de quelques lignes. En mode Code, un double-clic suit l’opérande et Maj+double-clic ouvre la cible dans une autre vue, en gardant l’appelant à sa place. En mode Hex, Compare aide à retrouver les octets modifiés après une exécution ou un pas à pas.
-- Le Page Monitor dispose de sa propre fenêtre. Les pages peuvent être affichées côte à côte ou empilées, avec un sélecteur au-dessus de chacune. Le curseur commun indique l’adresse, la banque et la valeur au même emplacement sur les deux pages.
+- Le Page Inspector dispose de sa propre fenêtre. Les pages peuvent être affichées côte à côte ou empilées, avec un sélecteur au-dessus de chacune. Le curseur commun indique l’adresse, la banque et la valeur au même emplacement sur les deux pages.
 - Le Disk Inspector affiche les pistes, leur densité et la position de la tête. Deux disques peuvent être comparés, y compris dans une fenêtre étroite.
 - Les Bank Viewers proposent une grille et deux barres, horizontale et verticale. La Memory Heatmap reste accessible directement depuis Tools.
 - Le Paint Editor adapte l’import aux sorties composite et Le Chat Mauve (PAL/RGB). La cible commune permet de comparer le rendu des mêmes octets sur les deux sorties avant d’appliquer l’image.

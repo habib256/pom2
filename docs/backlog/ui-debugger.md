@@ -397,7 +397,7 @@ toolbar row + a View popup, a status line with the screen position of a
 byte, Go to / hottest jumps that zoom to readable with Back / Forward, the
 debugger's labels on the map, a minimap, F / C keys. Left open: the map
 across the rewind history (a rewind clears it). FT's split-view page pane is
-not here: the Page Monitor (Tools, since 2026-11-29; the Paint editor's Monitor box before it) does that job. Built from the source itself: github.com/Fr3nchT0uch/AppleWin,
+not here: the Page Inspector (Tools, since 2026-11-29; the Paint editor's Monitor box before it) does that job. Built from the source itself: github.com/Fr3nchT0uch/AppleWin,
 branch `extended_debugger`, `source/Debugger/Debugger_Heatmap.cpp` and
 `source/CPU/cpu_heatmap.inl` (Cyril Lambin / fenarinarsa, 2020) — upstream
 AppleWin carries only the empty stubs of `cpu_heatmap.inl`, not the tool.

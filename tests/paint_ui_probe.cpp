@@ -28,7 +28,7 @@
 // 16-colour bar, a long status line, and the two modals (file browser,
 // import preview).
 //
-// Then the PAGE MONITOR (hgrpaint/PageMonitorView, same host — a window of
+// Then the PAGE INSPECTOR (hgrpaint/PageMonitorView, same host — a window of
 // its own since 2026-11-29, the editor's old Monitor / Split boxes) at the
 // same sizes and scales: one pane on TEXT page 1, one following the page on
 // screen, the split (HGR page 1 next to TEXT page 1, with and without the
@@ -130,7 +130,7 @@ struct HgrPaintEditorTestAccess {
     }
 };
 
-// The Page Monitor's state, set directly (its friend, as above).
+// The Page Inspector's state, set directly (its friend, as above).
 struct PageMonitorViewTestAccess {
     using V = PageMonitorView;
     // One pane, or two, each on a page picked by hand (follow() then
@@ -196,12 +196,12 @@ constexpr int kMaxW = 1500, kMaxH = 900;
 constexpr const char* kWindowTitle = "Paint Editor###HGR Paint Editor";
 // The sprite editor's window, as the app titles it.
 constexpr const char* kSpriteTitle = "HGR Sprite Editor";
-// The Page Monitor's, as MainWindow_PageMonitor.cpp builds it.
-constexpr const char* kMonitorTitle = "Page Monitor###PageMonitor";
+// The Page Inspector's, as MainWindow_PageMonitor.cpp builds it.
+constexpr const char* kMonitorTitle = "Page Inspector###PageMonitor";
 
 struct Overflow { std::string window; float overX, overY; bool sbX, sbY; };
 
-// Set while the Page Monitor is zoomed past Fit: its panes scroll then.
+// Set while the Page Inspector is zoomed past Fit: its panes scroll then.
 bool panesMayScroll = false;
 
 // Every window of the editor titled `title` whose content does not fit what
@@ -348,7 +348,7 @@ int main(int argc, char** argv)
     hgrsprite::HgrSpriteEditor sed(&host);
     hgrpaint::PageMonitorView mon(&host);
     bool sprite = false;   // frames draw the sprite editor instead of the paint one
-    bool monitor = false;  // … or the Page Monitor
+    bool monitor = false;  // … or the Page Inspector
 
     bool closeAll = false, openView = false;
     // Where the mouse is for the next frames: nowhere, or (the split's
@@ -403,7 +403,7 @@ int main(int argc, char** argv)
         const std::string path = out + "/" + shot + ".png";
         stbi_write_png(path.c_str(), W, H, 4, flipped.data(), W * 4);
     };
-    // The machine's display for the Page Monitor's "page on screen": HGR
+    // The machine's display for the Page Inspector's "page on screen": HGR
     // page 1 + MIXED, or back to the text screen the other shots were taken on.
     auto setScreen = [&](bool hgrMixed) {
         auto st = ctrl.lockState();
@@ -508,7 +508,7 @@ int main(int argc, char** argv)
         }
     }
 
-    // The Page Monitor, at the editor's sizes and scales.
+    // The Page Inspector, at the editor's sizes and scales.
     monitor = true;
     using MA = hgrpaint::PageMonitorViewTestAccess;
     for (float sc : scales) {
