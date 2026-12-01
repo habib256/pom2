@@ -1527,6 +1527,8 @@ uint8_t SmartPortCard::spExecute()
 MediaBayInfo SmartPortCard::bayInfo(int bay) const
 {
     MediaBayInfo info;
+    if (bay < 0 || bay >= bayCount()) return info;
+    info.supportsTypeSelect = true;  // Empty units still offer the drive type selector.
     const SmartPortUnit* u = unit(static_cast<size_t>(bay));
     if (!u) return info;  // empty bay → "(empty)" type, no media
     info.kindLabel         = std::string(u->kindLabel());
@@ -1553,7 +1555,6 @@ MediaBayInfo SmartPortCard::bayInfo(int bay) const
         info.persistenceError = p.error;
     }
     info.supportsWriteBack = true;
-    info.supportsTypeSelect = true;
     return info;
 }
 

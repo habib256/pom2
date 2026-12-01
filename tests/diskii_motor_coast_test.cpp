@@ -319,6 +319,12 @@ int main()
         assert(stoppedAt > 0 && "the angle was readable while it turned");
         assert(c->getFluxPosition(0) == 0 && "stopped: no anchor, position reads 0");
 
+        const int period = c->driveImage(0).trackPeriod(c->getQuarterTrack(0));
+        assert(std::abs(c->headTurn(0) * period - stoppedAt) <= 4);
+        const float parked = c->headTurn(0);
+        c->advanceCycles(100);
+        assert(c->headTurn(0) == parked);
+
         c->deviceSelectRead(0x9); c->advanceCycles(100);      // restart, 100 cycles = 200 LSS
         const int resumed = c->getFluxPosition(0);
         // Old model: ~200 (index + 100 cycles). New: the stopped angle + 200.

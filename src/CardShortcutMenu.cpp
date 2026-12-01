@@ -299,6 +299,18 @@ std::vector<CardShortcut> graphicsCardChoices(const CardShortcutMachine& m)
     return out;
 }
 
+std::vector<CardShortcut> megaAudioChoices(const CardShortcutMachine& m)
+{
+    if (!m.cfg) return {};
+    std::vector<CardShortcut> choices = {
+        slotCard(m, "megaaudio", 4, {}, CardPicture::None, "Mockingboard with the MEGA Audio FPGA timer timing."),
+        slotCard(m, "megaaudio_sam", 0, {}, CardPicture::None, "S.A.M. speech and sample playback through four DACs."),
+        slotCard(m, "alf", 0, {}, CardPicture::None, "Apple Music II synthesis with three SN76489 chips.")
+    };
+    for (auto& choice : choices) finish(choice, m);
+    return choices;
+}
+
 std::vector<CardShortcut> z80CardChoices(const CardShortcutMachine& m)
 {
     std::vector<CardShortcut> out;
@@ -439,6 +451,7 @@ bool cardShortcutPlanStillHolds(std::string_view id, const CardShortcutPlan& pla
 {
     if (!now.cfg) return false;
     std::vector<CardShortcut> all = graphicsCardChoices(now);
+    for (auto& c : megaAudioChoices(now)) all.push_back(std::move(c));
     for (auto& c : z80CardChoices(now)) all.push_back(std::move(c));
     const CardShortcut* c = findCardShortcut(all, id);
     if (!c) return false;

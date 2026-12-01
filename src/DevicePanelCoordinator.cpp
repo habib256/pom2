@@ -297,10 +297,7 @@ DevicePanelCoordinator::captureSerialCards() const
         snapshot.cable = static_cast<std::uint8_t>(card->cable());
         snapshot.builtInPort = card->builtInPort();
         snapshot.firmwareLoaded = card->firmwareLoaded();
-        snapshot.bytesRx = card->bytesRx();
-        snapshot.bytesTx = card->bytesTx();
-        snapshot.recentRxText = card->recentRxText();
-        snapshot.recentTxText = card->recentTxText();
+        snapshot.diagnostics = card->captureSerialDiagnostics();
         snapshots.push_back(std::move(snapshot));
     }
     return snapshots;

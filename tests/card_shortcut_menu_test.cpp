@@ -310,6 +310,7 @@ void testAgreesWithResolve()
                 m.plan[static_cast<std::size_t>(s)].clear();
         std::vector<CardShortcut> all = pom2::graphicsCardChoices(m);
         for (auto& c : pom2::z80CardChoices(m)) all.push_back(c);
+        for (auto& c : pom2::megaAudioChoices(m)) all.push_back(c);
         for (const auto& c : all) {
             const auto plan = pom2::planCardShortcut(c, m);
             if (plan.step != CardShortcutStep::Plug) continue;

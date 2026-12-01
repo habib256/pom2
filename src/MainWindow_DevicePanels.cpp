@@ -95,6 +95,20 @@ void MainWindow::renderSscPanelWindow()
         return;
     }
 
+    struct TrafficView {
+        bool frozen = false;
+        int direction = 0;
+        int encoding = 0;
+        SuperSerialCard::SerialDiagnostics held;
+        std::chrono::steady_clock::time_point heldAt{};
+    };
+    static std::map<int, TrafficView> trafficViews;
+    static uint32_t trafficGeneration = mediaPanelSeedGen_;
+    if (trafficGeneration != mediaPanelSeedGen_) {
+        trafficGeneration = mediaPanelSeedGen_;
+        trafficViews.clear();
+    }
+
     // One panel hosts every plugged SSC under a tab bar. //c boots with
     // two (printer + modem); other profiles typically run zero or one.
     // Per-slot port-input state lives in a static map so each tab keeps
@@ -131,225 +145,281 @@ void MainWindow::renderSscPanelWindow()
 
         const bool listening = ssc.listening;
         const bool connected = ssc.connected;
+        auto& traffic = trafficViews[slot];
+        const auto& counters = traffic.frozen ? traffic.held : ssc.diagnostics;
 
-        ImGui::Text("Status: %s%s",
-            ssc.vsDriveActive ? "VSDrive active" : (listening ? "listening" : "stopped"),
-            connected && !ssc.vsDriveActive ? " — client connected" : "");
-        ImGui::SameLine();
-        ImGui::TextDisabled("(slot %d)", slot);
-
-        ImGui::Separator();
         ImGui::PushID(slot);
+        ImGui::TextWrapped("Slot %d · %s", slot, ssc.vsDriveActive ? "VSDrive active" :
+                           connected ? "Client connected" : listening ? "Waiting for client" : "Listener stopped");
+        const auto& lines = ssc.diagnostics.lines;
+        if (ssc.diagnostics.baud > 0)
+            ImGui::Text("%.1f baud", ssc.diagnostics.baud);
+        else ImGui::TextDisabled("Baud not configured");
+        ImGui::TextWrapped("CTS %s · DSR %s · DCD %s",
+                           lines.cts ? "on" : "off", lines.dsr ? "on" : "off",
+                           lines.dcd ? "on" : "off");
+        ImGui::TextWrapped("RX %llu B · TX %llu B%s",
+                           static_cast<unsigned long long>(counters.bytesRx),
+                           static_cast<unsigned long long>(counters.bytesTx),
+                           traffic.frozen ? " (frozen)" : "");
+        if (ImGui::BeginTabBar("##serial_views")) {
+            if (ImGui::BeginTabItem("Traffic")) {
+                auto& view = traffic;
+                const auto now = std::chrono::steady_clock::now();
+                if (ImGui::Checkbox("Freeze traffic", &view.frozen)) {
+                    if (view.frozen) {
+                        view.held = ssc.diagnostics;
+                        view.heldAt = now;
+                    } else {
+                        view.held = {};
+                    }
+                }
+                ImGui::SetNextItemWidth(8.0f * ImGui::GetFontSize());
+                ImGui::Combo("Direction", &view.direction, "Both\0RX to Apple\0TX from Apple\0");
+                ImGui::SetNextItemWidth(8.0f * ImGui::GetFontSize());
+                ImGui::Combo("Display", &view.encoding, "Text\0Hex\0");
+                const auto& sample = view.frozen ? view.held : ssc.diagnostics;
+                const auto reference = view.frozen ? view.heldAt : now;
+                const bool noRx = sample.rx.empty() || view.direction == 2;
+                const bool noTx = sample.tx.empty() || view.direction == 1;
+                if (noRx && noTx) ImGui::TextDisabled("No traffic for this direction.");
+                else if (ImGui::BeginTable("##serial_traffic", 3,
+                                           ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg,
+                                           ImVec2(0, std::max(ImGui::GetContentRegionAvail().y,
+                                                             3 * ImGui::GetTextLineHeightWithSpacing())))) {
+                    ImGui::TableSetupColumn("Ago (s)");
+                    ImGui::TableSetupColumn("Direction");
+                    ImGui::TableSetupColumn("Byte");
+                    ImGui::TableSetupScrollFreeze(0, 1);
+                    ImGui::TableHeadersRow();
+                    auto rx = sample.rx.rbegin();
+                    auto tx = sample.tx.rbegin();
+                    if (view.direction == 1) tx = sample.tx.rend();
+                    if (view.direction == 2) rx = sample.rx.rend();
+                    while (rx != sample.rx.rend() || tx != sample.tx.rend()) {
+                        const bool incoming = tx == sample.tx.rend() ||
+                            (rx != sample.rx.rend() && rx->time > tx->time);
+                        const auto& byte = incoming ? *rx++ : *tx++;
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%.3f", std::chrono::duration<double>(reference - byte.time).count());
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(incoming ? "RX" : "TX");
+                        ImGui::TableNextColumn();
+                        if (view.encoding == 1) ImGui::Text("$%02X", byte.value);
+                        else {
+                            const int printable = byte.value;
+                            if (printable >= 32 && printable <= 126) ImGui::Text("%c", printable);
+                            else if (printable == '\r') ImGui::TextUnformatted("CR");
+                            else if (printable == '\n') ImGui::TextUnformatted("LF");
+                            else ImGui::TextDisabled("$%02X", byte.value);
+                        }
+                    }
+                    ImGui::EndTable();
+                }
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Configuration")) {
 #ifdef __EMSCRIPTEN__
-        // The host telnet bridge is compiled out under WASM
-        // (SuperSerialCard::startListening() is a no-op — no TCP sockets in
-        // the browser sandbox, see SuperSerialCard.cpp). The ACIA itself is
-        // still emulated, so PR#n output still flows into the TX counter /
-        // recent traffic below. Grey out the listener controls rather than
-        // hide them, so the panel reads honestly.
-        (void)listening; (void)connected;
-        ImGui::BeginDisabled();
-        ImGui::SetNextItemWidth(120);
-        ImGui::InputInt("TCP port", &portDraft, 0, 0);
-        ImGui::SameLine();
-        ImGui::Button("Start listener");
-        ImGui::EndDisabled();
-        ImGui::TextDisabled("Telnet bridge unavailable in the browser build.");
+                // The host telnet bridge is compiled out under WASM
+                // (SuperSerialCard::startListening() is a no-op — no TCP sockets in
+                // the browser sandbox, see SuperSerialCard.cpp). The ACIA itself is
+                // still emulated, so PR#n output still flows into the TX counter /
+                // recent traffic below. Grey out the listener controls rather than
+                // hide them, so the panel reads honestly.
+                (void)listening; (void)connected;
+                ImGui::BeginDisabled();
+                ImGui::SetNextItemWidth(120);
+                ImGui::InputInt("TCP port", &portDraft, 0, 0);
+                ImGui::SameLine();
+                ImGui::Button("Start listener");
+                ImGui::EndDisabled();
+                ImGui::TextDisabled("Telnet bridge unavailable in the browser build.");
 #else
-        if (ssc.vsDriveActive) ImGui::BeginDisabled();
-        ImGui::SetNextItemWidth(120);
-        ImGui::InputInt("TCP port", &portDraft, 0, 0);
-        if (portDraft < 1)     portDraft = 1;
-        if (portDraft > 65535) portDraft = 65535;
+                if (ssc.vsDriveActive) ImGui::BeginDisabled();
+                ImGui::SetNextItemWidth(120);
+                ImGui::InputInt("TCP port", &portDraft, 0, 0);
+                if (portDraft < 1)     portDraft = 1;
+                if (portDraft > 65535) portDraft = 65535;
 
-        ImGui::SameLine();
-        if (!listening) {
-            if (ImGui::Button("Start listener")) {
-                // Whether the bind succeeded is not known here — the
-                // coordinator reports it back after applying.
-                cmd.requestStart = true;
-                cmd.port = static_cast<uint16_t>(portDraft);
-            }
-        } else {
-            if (ImGui::Button("Stop listener")) cmd.requestStop = true;
-        }
-
-        if (ssc.vsDriveActive) ImGui::EndDisabled();
-        if (ssc.vsDriveActive) {
-            ImGui::TextWrapped("Internal VSDrive host is using this serial port.");
-        } else if (listening) {
-            ImGui::TextWrapped("Connect from a host terminal:");
-            ImGui::TextWrapped("  telnet 127.0.0.1 %d", ssc.port);
-            ImGui::TextWrapped("In the Apple II:  PR#%d  (or IN#%d for input)",
-                slot, slot);
-        } else {
-            ImGui::TextDisabled("Click Start, then telnet to the port to "
-                                "bridge I/O between your host shell and "
-                                "the Apple II.");
-        }
-#endif
-
-        ImGui::Separator();
-        bool raw = ssc.rawMode;
-        if (ssc.vsDriveActive) ImGui::BeginDisabled();
-        if (ImGui::Checkbox("Raw mode (8-bit binary)", &raw)) {
-            cmd.requestRawMode = true;
-            cmd.rawMode = raw;
-        }
-        if (ssc.vsDriveActive) ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::TextDisabled("(?)");
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Off: stock telnet — IAC ($FF) negotiation\n"
-                              "swallowed + CR/LF normalised to CR.\n"
-                              "On: every byte forwarded verbatim. Use for\n"
-                              "XMODEM / Kermit / ADTPro / any binary protocol.");
-        }
-
-        // ADTPro VSDrive protocol, served locally by the emulated serial
-        // port. The guest still needs its VDrive driver (A2FileCommander
-        // installs one); this panel selects the host's two ProDOS images.
-        {
-            using PathBuffers = std::array<std::array<char, 1024>, 2>;
-            static std::map<int, PathBuffers> pathDrafts;
-            static std::map<int, std::array<bool, 2>> readOnlyDrafts;
-            static uint32_t pathSeedGen = 0;
-            if (pathSeedGen != mediaPanelSeedGen_) {
-                pathSeedGen = mediaPanelSeedGen_;
-                pathDrafts.clear();
-                readOnlyDrafts.clear();
-            }
-            auto [pathIt, inserted] = pathDrafts.try_emplace(slot);
-            if (inserted) {
-                for (int drive = 0; drive < 2; ++drive) {
-                    const std::string key = "vsdrive_path" +
-                        std::to_string(drive + 1) + "_slot" + std::to_string(slot);
-                    const std::string path = ssc.vsDriveActive
-                        ? ssc.vsDrivePaths[drive]
-                        : (settings ? settings->getString(key, "") : "");
-                    std::strncpy(pathIt->second[drive].data(), path.c_str(),
-                                 pathIt->second[drive].size() - 1);
-                    readOnlyDrafts[slot][drive] = ssc.vsDriveActive
-                        ? ssc.vsDriveReadOnly[drive]
-                        : (settings && settings->getBool(
-                            "vsdrive_read_only" + std::to_string(drive + 1) +
-                            "_slot" + std::to_string(slot), false));
-                }
-            }
-            ImGui::Separator();
-            ImGui::Text("VSDrive (ADTPro protocol, two ProDOS volumes)");
-            for (int drive = 0; drive < 2; ++drive) {
-                ImGui::SetNextItemWidth(260.0f);
-                const std::string label = "Drive " + std::to_string(drive + 1);
-                ImGui::InputText(label.c_str(), pathIt->second[drive].data(),
-                                 pathIt->second[drive].size());
                 ImGui::SameLine();
-                ImGui::PushID(drive);
-                pom2::browseFilePath(false, "Choose VSDrive volume", "po,hdv,2mg", pathIt->second[drive]);
-                ImGui::SameLine();
-                ImGui::Checkbox("Read only", &readOnlyDrafts[slot][drive]);
-                ImGui::PopID();
-            }
-#ifdef __EMSCRIPTEN__
-            ImGui::BeginDisabled();
-#endif
-            if (ssc.vsDriveActive) {
-                if (ImGui::Button("Stop VSDrive")) cmd.requestStopVsDrive = true;
-            } else if (ImGui::Button("Start VSDrive")) {
-                cmd.requestStartVsDrive = true;
-                for (int drive = 0; drive < 2; ++drive) {
-                    cmd.vsDrivePaths[drive] = pathIt->second[drive].data();
-                    cmd.vsDriveReadOnly[drive] = readOnlyDrafts[slot][drive];
+                if (!listening) {
+                    if (ImGui::Button("Start listener")) {
+                        // Whether the bind succeeded is not known here — the
+                        // coordinator reports it back after applying.
+                        cmd.requestStart = true;
+                        cmd.port = static_cast<uint16_t>(portDraft);
+                    }
+                } else {
+                    if (ImGui::Button("Stop listener")) cmd.requestStop = true;
                 }
-            }
-#ifdef __EMSCRIPTEN__
-            ImGui::EndDisabled();
-            ImGui::TextDisabled("VSDrive host unavailable in the browser build.");
+
+                if (ssc.vsDriveActive) ImGui::EndDisabled();
+                if (ssc.vsDriveActive) {
+                    ImGui::TextWrapped("Internal VSDrive host is using this serial port.");
+                } else if (listening) {
+                    ImGui::TextWrapped("Connect from a host terminal:");
+                    ImGui::TextWrapped("  telnet 127.0.0.1 %d", ssc.port);
+                    ImGui::TextWrapped("In the Apple II:  PR#%d  (or IN#%d for input)",
+                        slot, slot);
+                } else {
+                    ImGui::TextDisabled("Click Start, then telnet to the port to "
+                                        "bridge I/O between your host shell and "
+                                        "the Apple II.");
+                }
 #endif
-            ImGui::SameLine();
-            ImGui::TextDisabled("Uses the serial port in raw communications mode.");
-        }
 
-        if (ssc.vsDriveActive) ImGui::BeginDisabled();
-        bool tap = ssc.printerTap;
-        if (ImGui::Checkbox("Feed ImageWriter printer", &tap)) {
-            cmd.requestPrinterTap = true;
-            cmd.printerTap = tap;
-        }
-        ImGui::SameLine();
-        ImGui::TextDisabled("(?)");
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Mirror every transmitted byte into the\n"
-                              "host-side ImageWriter II (the //c's real\n"
-                              "printer port is this serial card — slot 1\n"
-                              "taps by default). A plugged parallel\n"
-                              "Printer card or Grappler+ takes priority.");
-        }
+                ImGui::Separator();
+                bool raw = ssc.rawMode;
+                if (ssc.vsDriveActive) ImGui::BeginDisabled();
+                if (ImGui::Checkbox("Raw mode (8-bit binary)", &raw)) {
+                    cmd.requestRawMode = true;
+                    cmd.rawMode = raw;
+                }
+                if (ssc.vsDriveActive) ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::TextDisabled("(?)");
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Off: stock telnet — IAC ($FF) negotiation\n"
+                                      "swallowed + CR/LF normalised to CR.\n"
+                                      "On: every byte forwarded verbatim. Use for\n"
+                                      "XMODEM / Kermit / ADTPro / any binary protocol.");
+                }
 
-        if (!ssc.builtInPort) {
-            // SW1:5-6 (MAME a2ssc.cpp:118-122), in the order of their values.
-            static const char* kModes[] = {
-                "Communications", "SIC P8 emulation", "Printer",
-                "SIC P8A emulation" };
-            int mode = ssc.mode & 0x03;
-            ImGui::SetNextItemWidth(180);
-            if (ImGui::Combo("Mode (SW1-5/6)", &mode, kModes, 4)) {
-                cmd.requestMode = true;
-                cmd.mode = static_cast<std::uint8_t>(mode);
+                // ADTPro VSDrive protocol, served locally by the emulated serial
+                // port. The guest still needs its VDrive driver (A2FileCommander
+                // installs one); this panel selects the host's two ProDOS images.
+                {
+                    using PathBuffers = std::array<std::array<char, 1024>, 2>;
+                    static std::map<int, PathBuffers> pathDrafts;
+                    static std::map<int, std::array<bool, 2>> readOnlyDrafts;
+                    static uint32_t pathSeedGen = 0;
+                    if (pathSeedGen != mediaPanelSeedGen_) {
+                        pathSeedGen = mediaPanelSeedGen_;
+                        pathDrafts.clear();
+                        readOnlyDrafts.clear();
+                    }
+                    auto [pathIt, inserted] = pathDrafts.try_emplace(slot);
+                    if (inserted) {
+                        for (int drive = 0; drive < 2; ++drive) {
+                            const std::string key = "vsdrive_path" +
+                                std::to_string(drive + 1) + "_slot" + std::to_string(slot);
+                            const std::string path = ssc.vsDriveActive
+                                ? ssc.vsDrivePaths[drive]
+                                : (settings ? settings->getString(key, "") : "");
+                            std::strncpy(pathIt->second[drive].data(), path.c_str(),
+                                         pathIt->second[drive].size() - 1);
+                            readOnlyDrafts[slot][drive] = ssc.vsDriveActive
+                                ? ssc.vsDriveReadOnly[drive]
+                                : (settings && settings->getBool(
+                                    "vsdrive_read_only" + std::to_string(drive + 1) +
+                                    "_slot" + std::to_string(slot), false));
+                        }
+                    }
+                    ImGui::Separator();
+                    ImGui::TextUnformatted("VSDrive");
+                    for (int drive = 0; drive < 2; ++drive) {
+                        ImGui::PushID(drive);
+                        ImGui::Text("Drive %d", drive + 1);
+                        const float browseWidth = pom2::nativeFileDialogAvailable()
+                            ? ImGui::CalcTextSize("Browse...").x + 2 * ImGui::GetStyle().FramePadding.x +
+                                ImGui::GetStyle().ItemSpacing.x
+                            : 0.0f;
+                        ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - browseWidth));
+                        ImGui::InputText("##drive_path", pathIt->second[drive].data(),
+                                         pathIt->second[drive].size());
+                        pom2::browseFilePath(false, "Choose VSDrive volume", "po,hdv,2mg", pathIt->second[drive]);
+                        ImGui::SameLine();
+                        ImGui::Checkbox("Read only", &readOnlyDrafts[slot][drive]);
+                        ImGui::PopID();
+                    }
+#ifdef __EMSCRIPTEN__
+                    ImGui::BeginDisabled();
+#endif
+                    if (ssc.vsDriveActive) {
+                        if (ImGui::Button("Stop VSDrive")) cmd.requestStopVsDrive = true;
+                    } else if (ImGui::Button("Start VSDrive")) {
+                        cmd.requestStartVsDrive = true;
+                        for (int drive = 0; drive < 2; ++drive) {
+                            cmd.vsDrivePaths[drive] = pathIt->second[drive].data();
+                            cmd.vsDriveReadOnly[drive] = readOnlyDrafts[slot][drive];
+                        }
+                    }
+#ifdef __EMSCRIPTEN__
+                    ImGui::EndDisabled();
+                    ImGui::TextDisabled("VSDrive host unavailable in the browser build.");
+#endif
+                }
+
+                if (ssc.vsDriveActive) ImGui::BeginDisabled();
+                bool tap = ssc.printerTap;
+                if (ImGui::Checkbox("Feed ImageWriter printer", &tap)) {
+                    cmd.requestPrinterTap = true;
+                    cmd.printerTap = tap;
+                }
+                ImGui::SameLine();
+                ImGui::TextDisabled("(?)");
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Mirror every transmitted byte into the\n"
+                                      "host-side ImageWriter II (the //c's real\n"
+                                      "printer port is this serial card — slot 1\n"
+                                      "taps by default). A plugged parallel\n"
+                                      "Printer card or Grappler+ takes priority.");
+                }
+
+                if (!ssc.builtInPort) {
+                    // SW1:5-6 (MAME a2ssc.cpp:118-122), in the order of their values.
+                    static const char* kModes[] = {
+                        "Communications", "SIC P8 emulation", "Printer",
+                        "SIC P8A emulation" };
+                    int mode = ssc.mode & 0x03;
+                    ImGui::SetNextItemWidth(180);
+                    if (ImGui::Combo("Mode (SW1-5/6)", &mode, kModes, 4)) {
+                        cmd.requestMode = true;
+                        cmd.mode = static_cast<std::uint8_t>(mode);
+                    }
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("(?)");
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip(ssc.firmwareLoaded
+                            ? "The card's mode switches, read by the Apple\n"
+                              "firmware on PR#n. Printer mode also feeds the\n"
+                              "ImageWriter; the other modes stop feeding it."
+                            : "The card's mode switches. POM2's own slot ROM\n"
+                              "ignores them (roms/ssc_341-0065-a.bin is missing),\n"
+                              "but Printer mode still feeds the ImageWriter.");
+                    }
+                    ImGui::TextWrapped("DIP switches: DSW1 $%02X · DSW2 $%02X "
+                                       "($C0%X1 / $C0%X2)", ssc.dsw1, ssc.dsw2,
+                                       8 + slot, 8 + slot);
+                }
+
+                {
+                    // SuperSerialCard::Cable, in enum order.
+                    static const char* kCables[] = {
+                        "Auto (telnet peer or printer tap)", "Nothing plugged in",
+                        "Printer, ready", "Printer, offline", "Modem",
+                        "Null-modem (computer)" };
+                    int cable = ssc.cable < 6 ? ssc.cable : 0;
+                    ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x * 0.70f, 240.0f));
+                    if (ImGui::Combo("Cable", &cable, kCables, 6)) {
+                        cmd.requestCable = true;
+                        cmd.cable = static_cast<std::uint8_t>(cable);
+                    }
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("(?)");
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("What the 6551's DCD, DSR and CTS inputs see.\n"
+                                          "A printer drives DCD and DSR from its DTR:\n"
+                                          "offline, it drops them and the firmware\n"
+                                          "waits. With nothing plugged in, CTS is\n"
+                                          "inactive too and no byte leaves the card.");
+                    }
+                }
+                if (ssc.vsDriveActive) ImGui::EndDisabled();
+
+                ImGui::EndTabItem();
             }
-            ImGui::SameLine();
-            ImGui::TextDisabled("(?)");
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip(ssc.firmwareLoaded
-                    ? "The card's mode switches, read by the Apple\n"
-                      "firmware on PR#n. Printer mode also feeds the\n"
-                      "ImageWriter; the other modes stop feeding it."
-                    : "The card's mode switches. POM2's own slot ROM\n"
-                      "ignores them (roms/ssc_341-0065-a.bin is missing),\n"
-                      "but Printer mode still feeds the ImageWriter.");
-            }
-            ImGui::TextDisabled("DIP switches: DSW1 $%02X  DSW2 $%02X "
-                                "($C0%X1 / $C0%X2)", ssc.dsw1, ssc.dsw2,
-                                8 + slot, 8 + slot);
-        }
-
-        {
-            // SuperSerialCard::Cable, in enum order.
-            static const char* kCables[] = {
-                "Auto (telnet peer or printer tap)", "Nothing plugged in",
-                "Printer, ready", "Printer, offline", "Modem",
-                "Null-modem (computer)" };
-            int cable = ssc.cable < 6 ? ssc.cable : 0;
-            ImGui::SetNextItemWidth(240);
-            if (ImGui::Combo("Cable", &cable, kCables, 6)) {
-                cmd.requestCable = true;
-                cmd.cable = static_cast<std::uint8_t>(cable);
-            }
-            ImGui::SameLine();
-            ImGui::TextDisabled("(?)");
-            if (ImGui::IsItemHovered()) {
-                ImGui::SetTooltip("What the 6551's DCD, DSR and CTS inputs see.\n"
-                                  "A printer drives DCD and DSR from its DTR:\n"
-                                  "offline, it drops them and the firmware\n"
-                                  "waits. With nothing plugged in, CTS is\n"
-                                  "inactive too and no byte leaves the card.");
-            }
-        }
-        if (ssc.vsDriveActive) ImGui::EndDisabled();
-
-        ImGui::Separator();
-        ImGui::Text("RX (host → A2): %llu B",
-            static_cast<unsigned long long>(ssc.bytesRx));
-        ImGui::Text("TX (A2 → host): %llu B",
-            static_cast<unsigned long long>(ssc.bytesTx));
-
-        if (ImGui::CollapsingHeader("Recent traffic")) {
-            ImGui::TextDisabled("Last bytes the Apple II printed via PR#%d:",
-                                slot);
-            ImGui::TextWrapped("%s", ssc.recentTxText.c_str());
-            ImGui::Spacing();
-            ImGui::TextDisabled("Last bytes the host typed:");
-            ImGui::TextWrapped("%s", ssc.recentRxText.c_str());
+            ImGui::EndTabBar();
         }
         ImGui::PopID();
         // Falling off the end of a value-returning lambda is UB. It has been
@@ -363,21 +433,21 @@ void MainWindow::renderSscPanelWindow()
     // One acquisition for every tab's data, taken before any of them render.
     const auto ports = devicePanelCoordinator_->captureSerialCards();
     pom2::DevicePanelCoordinator::SerialCommand cmd;
-    if (ports.size() == 1) {
+    if (ports.empty()) {
+        ImGui::TextWrapped("No serial card installed. Open Devices → Slot Configuration.");
+    } else if (ports.size() == 1) {
         cmd = renderOne(ports[0]);
-    } else if (ImGui::BeginTabBar("##sscTabs")) {
+    } else if (ImGui::BeginTabBar("##sscTabs", ImGuiTabBarFlags_FittingPolicyScroll)) {
         // //c convention: sl1 = printer port, sl2 = modem port. Other
         // profiles just label by slot number.
-        const bool isIIcLayout = (ports.size() == 2) &&
-            (ports[0].slot == 1) && (ports[1].slot == 2);
-        for (size_t i = 0; i < ports.size(); ++i) {
-            const int slot = ports[i].slot;
+        for (const Serial& port : ports) {
+            const int slot = port.slot;
             std::string tab;
-            if (isIIcLayout) tab = (i == 0) ? "Printer port (sl1)"
-                                            : "Modem port (sl2)";
-            else             tab = "Slot " + std::to_string(slot);
+            if (port.builtInPort && slot == 1) tab = "Printer port (slot 1)";
+            else if (port.builtInPort && slot == 2) tab = "Modem port (slot 2)";
+            else tab = "Slot " + std::to_string(slot);
             if (ImGui::BeginTabItem(tab.c_str())) {
-                cmd = renderOne(ports[i]);
+                cmd = renderOne(port);
                 ImGui::EndTabItem();
             }
         }
@@ -1264,6 +1334,7 @@ void MainWindow::renderFujiNetPanelWindow()
     // writing to a freed link — and applied the timeout change with no lock at
     // all.
     auto snap = networkCoordinator_->captureFujiNetPanel(*controller);
+    snap.topologyGeneration = mediaPanelSeedGen_;
 
     // Both of these take the machine lock themselves, so they must stay
     // outside any guard: stateMutex is non-recursive.
@@ -1284,6 +1355,7 @@ void MainWindow::renderFujiNetPanelWindow()
     auto command = r;
     if (r.requestBootConfig) {
         pendingFujiNetBootSlot_ = snap.slot;
+        pendingFujiNetBootGeneration_ = snap.topologyGeneration;
         pendingFujiNetBootUntil_ = lastFrameTime + 15.0;
         if (!snap.connected) {
             if (snap.transport == pom2::FujiNet_ImGui::Transport::Off &&
@@ -1309,8 +1381,9 @@ void MainWindow::servicePendingFujiNetBoot()
     if (!pendingFujiNetBootSlot_) return;
 
     const auto snap = networkCoordinator_->captureFujiNetPanel(*controller);
-    if (!snap.plugged || snap.slot != pendingFujiNetBootSlot_) {
-        tapeStatusMessage = "FujiNet boot cancelled: card was removed.";
+    if (!snap.plugged || snap.slot != pendingFujiNetBootSlot_ ||
+        mediaPanelSeedGen_ != pendingFujiNetBootGeneration_) {
+        tapeStatusMessage = "FujiNet boot cancelled: slot configuration changed.";
     } else if (snap.connected) {
         const bool booted = controller->bootFromSlot(snap.slot);
         tapeStatusMessage = booted

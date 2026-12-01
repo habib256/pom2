@@ -92,6 +92,7 @@ struct Snapshot {
     /// layout file keeps it; the presets leave it alone since French Touch
     /// Dev, the one preset that set it, was removed on 2026-11-30).
     bool pageMonitorSplit = true;
+    bool pageMonitorVertical = false;
     /// Main window size in screen coordinates; 0 = leave the window alone
     /// (unknown, maximised, or the browser, whose canvas follows the page).
     int windowW = 0;
@@ -207,7 +208,7 @@ private:
     bool readFile(const std::filesystem::path& p, std::string& text,
                   std::string& err) const;
     bool writeText(const std::filesystem::path& p, const std::string& text,
-                   std::string& err);
+                   std::string& err, bool replaceExisting = true);
 
     std::filesystem::path dir_;
 };

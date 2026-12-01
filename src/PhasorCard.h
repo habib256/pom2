@@ -240,6 +240,7 @@ public:
     ///     reading a composite that never existed.
     struct Diagnostics {
         uint8_t  via[2][16]{};     ///< indexed by VIA register number
+        bool viaIrq[2]{};
         uint32_t viaWrites[2]{};
         uint8_t  ay[4][16]{};
         uint32_t ayWrites[4]{}, ayResets[4]{};

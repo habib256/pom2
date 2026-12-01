@@ -588,7 +588,10 @@ void MainWindow::renderMenuBar()
         pom2::menuHeading("Session");
         if (ImGui::MenuItem(ICON_FA_FLOPPY_DISK "  Save session...")) sessionFilePicker_.open(true);
         if (ImGui::MenuItem(ICON_FA_FOLDER_OPEN "  Open session...")) sessionFilePicker_.open(false);
-        sessionFilePicker_.renderMenuOptions();   // record paths / reopen disks
+        if (ImGui::BeginMenu("Session options")) {
+            sessionFilePicker_.renderMenuOptions();
+            ImGui::EndMenu();
+        }
         if (ImGui::BeginMenu(ICON_FA_BOLT "  Quick save / load")) {
             for (int n = 1; n <= 9; ++n) {
                 const std::string label = "Save to slot " + std::to_string(n);
@@ -904,6 +907,7 @@ void MainWindow::renderMenuBar()
             if (ImGui::BeginMenu(title)) {
                 for (const pom2::PanelInfo& info : pom2::kPanelCatalog)
                     if (info.group == g && info.id != pom2::PanelId::Drives) panelMenuItem(info.id);
+                if (g == pom2::PanelGroup::DevSound) renderMegaAudioMenu();
                 ImGui::EndMenu();
             }
         };
@@ -994,6 +998,7 @@ void MainWindow::renderMenuBar()
 
     pom2::openMenuIfAsked("Display");
     if (ImGui::BeginMenu("Display")) {
+        ImGui::MenuItem(ICON_FA_TV "  Monitor II frame", nullptr, &monitorArtworkEnabled);
         // No "Graphics card" submenu HERE (removed 2026-11-29; it is now
         // Devices > Graphics cards, MainWindow_CardShortcuts.cpp):
         // the cards are chosen in Slot Configuration, or by name in the
@@ -1041,10 +1046,6 @@ void MainWindow::renderMenuBar()
         // sharpness / BCS). The shared effect stack runs on every pipeline,
         // so this one panel governs the CRT look across all modes.
         panelMenuItem(pom2::PanelId::Crt);
-        // The Monitor II artwork around the screen, right after the CRT
-        // settings it goes with (out of Extras, owner 2026-11-29). The
-        // Mini-Apple II layout turns it on; the other layouts turn it off.
-        ImGui::MenuItem(ICON_FA_TV "  Monitor II frame", nullptr, &monitorArtworkEnabled);
 
         // The decorative view, one small "Extras" submenu (owner,
         // 2026-11-29): the 3D
@@ -1217,49 +1218,43 @@ void MainWindow::renderMenuBar()
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Fuzzy-search every menu item, panel and machine\n"
                               "action. Type \"mock\", \"amber\", \"eject\"...");
-        // Four families, each under its own heading, in the order a developer
-        // reaches for them: what looks INTO the machine (they used to sit in
-        // View, which is now only about the window), what draws for it, what
-        // makes its sounds, and — apart, last — what drives it from OUTSIDE.
-        pom2::menuHeading("Debugging");
-        panelMenuItem(pom2::PanelId::Debugger);
-        panelMenuItem(pom2::PanelId::Watch);
-        panelMenuItem(pom2::PanelId::ScreenInspector);
-        panelMenuItem(pom2::PanelId::PageMonitor);   // the pages, read-only
-        // Two views of memory in the menu: the heatmap (where, live) and
-        // the viewer (the bytes). The Memory Map Bar, its horizontal twin
-        // and the Memory Map Grid answer the heatmap's question with less —
-        // regions, labels, rails and every bank are on the heatmap — so they
-        // left the menu on 2026-11-29 (owner: no useless options in the
-        // developer interface). They still exist: command palette, "memory
-        // map".
-        panelMenuItem(pom2::PanelId::MemHeatmap);
-        panelMenuItem(pom2::PanelId::MemViewer);
-        if (ImGui::MenuItem(ICON_FA_PLUS "  New Memory Viewer"))
-            (void)debugCoordinator_->openNewViewer();
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Another Memory Viewer window (up to eight): its own address,\n"
-                              "bank, view and width; dock it as a tab anywhere.");
-        pom2::menuHeading("Graphics");
+        pom2::menuHeading("Creative tools");
         panelMenuItem(pom2::PanelId::HgrPaint);
         panelMenuItem(pom2::PanelId::HgrSprite);
-        pom2::menuHeading("Sound");
         ImGui::MenuItem(ICON_FA_VOLUME_HIGH "  Speaker SFX editor", nullptr, &showSfxEditor_);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Design sound effects for the Apple II's 1-bit speaker: 50 built-in\n"
                               "cues, a pitch and duration curve, live preview, and an assembler\n"
                               "export of the table your program plays through $C030.");
-        // The AY Keyboard: a piano and a tune player on private AY chips —
-        // the Mockingboard's sound with no card and no running machine.
         panelMenuItem(pom2::PanelId::AyKeys);
-        // AI control is not a tool like the others — it opens the machine to
-        // a program outside POM2 — so it gets its own section, set apart.
-        // The row hides itself under WASM (AiControlServer cannot open a
-        // listening socket in the browser sandbox, registerPanels()): no
-        // heading over a row that is not there.
+
+        pom2::menuHeading("Debugging");
+        panelMenuItem(pom2::PanelId::Debugger);
+        panelMenuItem(pom2::PanelId::Watch);
+        panelMenuItem(pom2::PanelId::MemHeatmap);
+        if (ImGui::BeginMenu("Memory")) {
+            panelMenuItem(pom2::PanelId::MemViewer);
+            if (ImGui::MenuItem(ICON_FA_PLUS "  New Memory Viewer"))
+                (void)debugCoordinator_->openNewViewer();
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Another Memory Viewer window (up to eight): its own address,\n"
+                                  "bank, view and width; dock it as a tab anywhere.");
+            if (ImGui::BeginMenu("Bank Viewers")) {
+                panelMenuItem(pom2::PanelId::MemGrid, "Grid");
+                panelMenuItem(pom2::PanelId::MemBarH, "Horizontal bar");
+                panelMenuItem(pom2::PanelId::MemBar, "Vertical bar");
+                ImGui::EndMenu();
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Inspectors")) {
+            panelMenuItem(pom2::PanelId::ScreenInspector);
+            panelMenuItem(pom2::PanelId::PageMonitor);
+            panelMenuItem(pom2::PanelId::DiskInspector);
+            ImGui::EndMenu();
+        }
         if (!panels_.hidden(pom2::PanelId::AiControl)) {
-            ImGui::Spacing();
-            pom2::menuHeading("AI");
+            pom2::menuHeading("External control");
             panelMenuItem(pom2::PanelId::AiControl);
         }
         ImGui::EndMenu();

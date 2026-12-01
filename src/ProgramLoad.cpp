@@ -39,6 +39,7 @@ bool readProgramImage(const std::string& path, int explicitAddress,
     std::vector<std::uint8_t> bytes(0x10001);
     f.read(reinterpret_cast<char*>(bytes.data()),
            static_cast<std::streamsize>(bytes.size()));
+    if (f.bad()) { error = "cannot read " + path; return false; }
     bytes.resize(static_cast<std::size_t>(f.gcount()));
     if (bytes.size() > 0x10000) { error = "file exceeds 64 KiB: " + path; return false; }
     if (bytes.empty())          { error = "file is empty: " + path;      return false; }
@@ -166,11 +167,12 @@ void MachineHold::engage()
     engaged_    = true;
     // Running only: a Step burst in flight is cancelled by the park, and
     // resuming it as a free run would be a mode nobody asked for.
-    wasRunning_ = emu_.getMode() == EmulationController::Mode::Running;
+    const auto mode = emu_.getMode();
+    wasRunning_ = mode == EmulationController::Mode::Running;
     // stop(), not setMode(Stopped): it returns once the worker has PARKED,
     // so not one more instruction runs after this line — setMode alone lets
     // the chunk in flight finish whenever the lock next frees.
-    if (wasRunning_) emu_.stop();
+    if (mode != EmulationController::Mode::Stopped) emu_.stop();
 }
 
 void MachineHold::resume()

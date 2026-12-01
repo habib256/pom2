@@ -1,0 +1,41 @@
+POM2 1.3.0 — Nouveautés depuis la 1.2.7
+
+POM2 reprend vos sessions au même point, avec leurs cartes, leurs disques et leur état d’exécution. Cette version facilite aussi le développement Apple II depuis la ligne de commande et permet de déboguer avec plusieurs vues mémoire ouvertes.
+
+SESSIONS ET SAUVEGARDES
+
+- Les fichiers .pom2session prennent en charge toutes les cartes du catalogue. Une session enregistrée à l’arrêt se rouvre à la même adresse, avant l’exécution de la prochaine instruction. Une session enregistrée en cours d’exécution reprend automatiquement.
+- Les sessions sont compressées. Lors de nos essais, une configuration //e avec une disquette est passée de 684 Ko à 78 Ko. Les sessions des versions précédentes restent lisibles.
+- Les sessions embarquent aussi la liste Watch, les points d’arrêt et les références aux fichiers de symboles et aux rapports ACME. Neuf emplacements de sauvegarde rapide par projet sont disponibles, avec une commande pour annuler le dernier chargement.
+- Les connexions réseau et série repartent d’une liaison fermée au chargement. POM2 ne réimprime pas les données déjà envoyées et coupe les notes MIDI encore actives.
+
+DÉVELOPPEMENT ET DÉBOGAGE
+
+- Une seule commande peut restaurer une session, remplacer ses images disque, charger un binaire et lancer le programme. Ajoutez --stop pour ouvrir le débogueur avant la première instruction. L’API HTTP permet aussi de charger un programme dans une instance déjà ouverte.
+- Ouvrez jusqu’à huit Memory Viewers indépendants, chacun avec sa banque, son adresse et son mode Hex ou Code. La molette avance de quelques lignes. En mode Code, un double-clic suit l’opérande et Maj+double-clic ouvre la cible dans une autre vue, en gardant l’appelant à sa place. En mode Hex, Compare aide à retrouver les octets modifiés après une exécution ou un pas à pas.
+- Le Page Monitor dispose de sa propre fenêtre. Les pages peuvent être affichées côte à côte ou empilées, avec un sélecteur au-dessus de chacune. Le curseur commun indique l’adresse, la banque et la valeur au même emplacement sur les deux pages.
+- Le Disk Inspector affiche les pistes, leur densité et la position de la tête. Deux disques peuvent être comparés, y compris dans une fenêtre étroite.
+- Les Bank Viewers proposent une grille et deux barres, horizontale et verticale. La Memory Heatmap reste accessible directement depuis Tools.
+- Le Paint Editor adapte l’import aux sorties composite et Le Chat Mauve (PAL/RGB). La cible commune permet de comparer le rendu des mêmes octets sur les deux sorties avant d’appliquer l’image.
+- Enregistrez vos dispositions de fenêtres sous un nom, rechargez-les par projet et retrouvez la disposition précédente après avoir essayé un préréglage. Les outils de Basic Dev s’ouvrent en onglets. Le débogueur réduit la place occupée par ses contrôles pour afficher davantage de code.
+- Sous Windows, les chemins avec accents, caractères non latins, lettres de lecteur et chemins réseau UNC fonctionnent dans l’émulateur, les outils disque et le cœur libretro.
+
+SON ET PÉRIPHÉRIQUES
+
+- La vitesse d’émulation agit sur le tempo et la hauteur de tous les sons. À 2×, le son joue deux fois plus vite et monte d’une octave. Les accélérateurs matériels continuent d’agir sur le processeur.
+- La Mockingboard 4c des Apple //c et //c Plus utilise désormais un seul VIA 6522 partagé par les deux AY. L’inspecteur Mockingboard permet de choisir le slot et de voir les six voix, les timers, les interruptions, les registres et l’activité du bus. Sur Sound II, l’onglet Speech affiche le SSI263 et les drapeaux d’interruption CA1 de VIA2.
+- La capture AY enregistre jusqu’à trois secondes d’écritures. Comparez les enveloppes des AY-3-8910 et AY-3-8913 et écoutez les deux rendus.
+- Trois cartes audio rejoignent le catalogue. La Mockingboard de la MEGA Audio reproduit son comportement de temporisation. L’A.L.F. Apple Music II apporte trois SN76489 et la S.A.M. de la MEGA Audio quatre DAC.
+- L’AY Keyboard offre quatre réglages d’horloge. On peut choisir la Mockingboard, l’Atari ST, le ZX Spectrum ou l’horloge du morceau. Les fichiers YM compressés au format LHA s’ouvrent directement.
+
+CORRECTIFS
+
+- La Grappler+ conserve son interruption en attente si la carte est débranchée puis rebranchée. L’Uthernet I signale correctement l’état de la liaison et la carte ALS CP/M conserve la phase de son signal à 60 Hz lors du retour arrière.
+- Les sessions restaurent la CFFA3000 avec le bon type de carte. Le remplacement d’une image en cours de transfert HDV ou SmartPort évite de mélanger les données de deux disques dans un même bloc.
+- La lecture d’un enregistrement de souris restitue les mouvements enregistrés quelle que soit la position du pointeur hôte. La récupération d’un WAV conserve les prises précédentes.
+
+Merci à Grouik et à French Touch pour leurs retours sur le débogage et la Mockingboard. Le logo original de French Touch rejoint les crédits. Merci également à fenarinarsa pour la carte thermique mémoire.
+
+PREMIER LANCEMENT
+
+Sur macOS, si Gatekeeper bloque POM2, essayez une première fois de lancer l’application depuis Applications, puis ouvrez Réglages Système → Confidentialité et sécurité et choisissez Ouvrir quand même. Sous Windows, si SmartScreen s’affiche, choisissez Informations complémentaires, puis Exécuter quand même.

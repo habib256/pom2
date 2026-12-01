@@ -31,6 +31,7 @@
 
 #include "LeChatMauve_ImGui.h"
 #include "SystemProfile.h"
+#include "SuperSerialCard.h"
 #include "Uthernet_ImGui.h"
 
 #include <cstdint>
@@ -88,10 +89,7 @@ public:
         std::uint8_t cable = 0;
         bool builtInPort = false;
         bool firmwareLoaded = false;
-        std::uint64_t bytesRx = 0;
-        std::uint64_t bytesTx = 0;
-        std::string recentRxText;
-        std::string recentTxText;
+        SuperSerialCard::SerialDiagnostics diagnostics;
     };
 
     struct SerialCommand {

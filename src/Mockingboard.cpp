@@ -1199,6 +1199,7 @@ void MockingboardCard::setStandardClock(double hz)
     if (!(hz > 0.0)) return;
     if (audio_) audio_->busClockHz.store(hz, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lk(mtx);
+    if (hz != busClock_.busHz()) inspectorTrace_.reset();
     busClock_.setBusClock(hz);
     if (ssi_) ssi_->setXckHz(hz);   // the SSI263's XCK is phase 0 too
 }
@@ -1304,6 +1305,7 @@ void MockingboardCard::syncToCpuCycleAt(uint64_t now)
         // `setCycleCounter`, a card plugged after the snapshot was taken).
         constexpr uint64_t kTimelineBreakCycles = 1024;
         if (lastSyncCycle_ - now > kTimelineBreakCycles) {
+            inspectorTrace_.reset();
             invalidateAyTimeline();
             if (ssi_) ssi_->invalidateTimeline();   // its queue too
         }
@@ -1564,6 +1566,14 @@ void MockingboardCard::queueAyEvent(int chip, uint8_t reg, uint8_t val)
     if (ayCapture_)
         ayCapture_->writes.push_back(pom2::aymusic::Write{
             ayCaptureStamp(), static_cast<uint8_t>(chip), reg, val });
+    if (inspectorTrace_ && busNow_ < inspectorTrace_->endCycle) {
+        auto& trace = *inspectorTrace_;
+        // The instruction-boundary correction can step back a few cycles.
+        const auto last = trace.writes.empty() ? trace.startCycle : trace.writes.back().cycle;
+        const auto stamp = std::max(last, busNow_);
+        if (trace.writes.size() == 65536) trace.endCycle = stamp;
+        else trace.writes.push_back({stamp, static_cast<uint8_t>(chip), reg, val});
+    }
     latestAyEventCycle_.store(busNow_, std::memory_order_relaxed);
 }
 
@@ -1590,6 +1600,7 @@ uint64_t MockingboardCard::ayCaptureStamp()
 
 void MockingboardCard::ayCaptureResync(bool timeJump)
 {
+    inspectorTrace_.reset();
     if (!ayCapture_) return;
     // A load from ANOTHER moment may be far ahead too (a session from a
     // longer run): left to ayCaptureStamp, that became hours of silence in
@@ -1631,6 +1642,31 @@ pom2::aymusic::Capture MockingboardCard::stopAyCapture()
     ayCapture_.reset();
     out.endCycle = std::max(end, out.startCycle);
     return out;
+}
+
+void MockingboardCard::startInspectorTrace()
+{
+    std::lock_guard<std::mutex> lk(mtx);
+    const auto start = syncedBusNow();
+    inspectorTrace_ = std::make_unique<pom2::aymusic::Capture>();
+    auto& trace = *inspectorTrace_;
+    trace.busHz = busClock_.busHz();
+    trace.startCycle = start;
+    trace.endCycle = trace.startCycle + static_cast<uint64_t>(3 * trace.busHz);
+    for (int chip = 0; chip < 2; ++chip)
+        std::copy_n(ay_[chip]->regs, 16, trace.initial[chip]);
+}
+
+bool MockingboardCard::takeInspectorTrace(bool freeze, pom2::aymusic::Capture& result)
+{
+    std::lock_guard<std::mutex> lk(mtx);
+    const auto now = syncedBusNow();
+    if (!inspectorTrace_) { result = {}; return true; }
+    if (!freeze && now < inspectorTrace_->endCycle) return false;
+    inspectorTrace_->endCycle = std::min(inspectorTrace_->endCycle, now);
+    result = std::move(*inspectorTrace_);
+    inspectorTrace_.reset();
+    return true;
 }
 
 bool MockingboardCard::ayCaptureActive() const
@@ -1726,10 +1762,14 @@ MockingboardCard::Diagnostics MockingboardCard::captureDiagnostics() const
         for (int r = 0; r < 16; ++r)
             out.via[r] = peekViaRegisterLocked(c, r);
         std::memcpy(out.ay, ay_[c]->regs, sizeof(out.ay));
+        out.viaIrq = (!mb4c_ || c == 0) && via_[c]->irqOut();
         out.viaWrites = viaWriteCount_[c];
         out.ayWrites  = ayWriteCount_[c];
         out.ayResets  = ayResetCount_[c];
         const auto& ay = *ay_[c];
+        if (!(ay.latchedAddr & Ay3_8910::kDeselected))
+            out.selectedAyRegister = ay.latchedAddr & 0x0F;
+        out.ayCommand = ay.prevCommand;
         out.cmd[0] = ay.inactiveCount;
         out.cmd[1] = ay.readStrobeCount;
         out.cmd[2] = ay.writeStrobeCount;

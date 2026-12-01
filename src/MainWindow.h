@@ -28,6 +28,8 @@
 // declared. `SystemProfile` is reachable via an opaque enum-class
 // forward decl, no SystemProfile.h needed here.
 
+#include "AyTracePanel.h"
+#include "DiskInspectorPane.h"
 #include "BrowserSessionStore.h"
 #include "M6502.h"
 #include "Apple2Display.h"  // HiResMode (toolbar color/mono toggle remembers submode)
@@ -48,7 +50,7 @@
 #include "SessionFilePicker.h"
 #include "QuickSlots.h"       // pom2::QuickSlots member (quick save / load)
 
-#include "imgui.h"  // ImU32 / ImVec2 used in struct MemRegion + member types
+#include "imgui.h"
 
 #include <optional>
 #include <array>
@@ -407,11 +409,6 @@ public:
     /// Explicit form of the above.
     void setKioskModeRuntime(bool k);
 
-    // Apple II memory map region — used by the bar / grid widgets in
-    // MainWindow_MemoryMaps.cpp. Public so file-local helpers in that TU
-    // can take a `const std::vector<MemRegion>&`.
-    struct MemRegion { uint16_t start, end; ImU32 color; const char* label; };
-
 private:
     // Owning members held by unique_ptr so the include of each subsystem
     // header stays in MainWindow.cpp. Constructor / destructor defined
@@ -521,9 +518,12 @@ private:
     bool midiPortsListed_ = false;
     std::string midiRecordStatus_;
     int mockingboardPanelSlot_ = -1;
+    int phasorAy_ = 0;
+    int phasorCompareAy_ = 4;
     // AUDIO-013 (MainWindow_Recording.cpp): the Mockingboard whose AY
     // writes are being recorded (by slot, never by pointer — a profile
     // switch can replace the card), and the mixed-bus WAV take.
+    pom2::AyTracePanel ayTracePanel_;
     int ayCaptureSlot_ = 0;
     std::unique_ptr<pom2::AudioCaptureRing> wavRing_;
     std::unique_ptr<pom2::WavFileWriter> wavWriter_;
@@ -772,7 +772,7 @@ private:
     void registerPanelDraws();
     /// One menu row for `id`: label (dynamic when the panel carries a slot),
     /// shortcut, tooltip, greyed when its card is not plugged.
-    void panelMenuItem(pom2::PanelId id);
+    void panelMenuItem(pom2::PanelId id, const char* menuLabel = nullptr);
     /// Draw every visible panel. Was ~43 `if (showXxx) renderXxxWindow()`
     /// calls whose order was the order somebody happened to add them in.
     void renderPanels(float deltaSeconds);
@@ -1005,6 +1005,7 @@ private:
     bool        toolbarClockKept_ = false;   ///< the label stays once shown on this machine
     double      diskRefusalShownAt_ = 0.0;   ///< when the refusal dialog appeared (Enter waits)
     int         pendingFujiNetBootSlot_ = 0;
+    uint32_t    pendingFujiNetBootGeneration_ = 0;
     double      pendingFujiNetBootUntil_ = 0.0;
 
     // Paste-from-file dialog state.
@@ -1592,13 +1593,17 @@ private:
     void renderKiosk();
     void renderMemoryViewerWindow();
     // Memory map visualisations — implemented in MainWindow_MemoryMaps.cpp.
-    std::vector<MemRegion> buildMemoryRegions();
+    void renderBankViewer(pom2::PanelId id);
     void renderMemoryBarWindow();
     void renderMemoryBarHorizontalWindow();
     void renderMemoryGridWindow();
     void renderCassetteDeckWindow(float deltaSeconds);
     void renderHgrPaintWindow();
     void renderHgrSpriteWindow();
+    pom2::DiskInspectorPane diskInspectorPanes_[2];
+    bool compareDiskSurfaces_ = false;
+    bool focusDiskInspector_ = false;
+    void renderDiskInspectorWindow();
     void renderPageMonitorWindow();   // MainWindow_PageMonitor.cpp, with the three below
     hgrpaint::PageMonitorView& pageMonitorView(); void restorePageMonitorSettings(); void savePageMonitorSettings();
     void renderRewindWindow(float deltaSeconds);
@@ -1817,6 +1822,7 @@ private:
     int  stagedSlotChangeCount() const;
     void renderGraphicsCardMenu();
     void renderZ80CardMenu();
+    void renderMegaAudioMenu();
     /// The "which slot / discard staged edits?" confirmation. Called every
     /// frame after the palette, outside any menu (a popup opened inside a
     /// closing menu dies with it).

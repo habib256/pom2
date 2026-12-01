@@ -23,6 +23,7 @@
 // selects these is renderInternalBandImpl in Apple2Display.cpp.
 
 #include "Apple2Display.h"
+#include "ChatMauvePalette.h"
 #include "Apple2Display_Internal.h"
 #include "LeChatMauveCard.h"
 #include "Memory.h"
@@ -32,8 +33,6 @@
 #include <cstdint>
 
 using namespace pom2::a2disp;
-
-namespace {
 
 // Le Chat Mauve / Video-7 AppleColor RGB — 6-color HGR palette, applied
 // per-pixel-pair with the byte's MSB selecting the bank. ABGR-in-uint32
@@ -66,31 +65,12 @@ namespace {
 // The 16-color palette with two distinct grays (the famous Chat Mauve /
 // French Touch trademark) ONLY applies in DHGR mode (4-bit windows over
 // the aux+main interleaved stream) — that path IS modelled, in renderDhgr()
-// (the rmode 0/1/2/3 Video-7 decode against kChatMauveLoResPalette); this
-// kChatMauveHGR table is the standard-HGR (non-DHGR) 6-colour decode only.
+// (the rmode 0/1/2/3 Video-7 decode against pom2::video::kChatMauveLoResPalette); this
+// HGR table is the standard-HGR (non-DHGR) 6-colour decode only.
 // On standard HGR the $5 / $A bit patterns that NTSC reads as "gray"
 // actually decode to VIOLET / GREEN (or BLUE / ORANGE with MSB=1) under
 // Chat Mauve too — they're never grays on plain HGR.
 //
-// Indexing convention: kChatMauveHGR[msb][bit_pair]. Colour values from
-// [D] AppleWin `RGBMonitor.cpp::PaletteRGB_Feline` @ 3e8054b462 (same capture
-// of a real Le Chat Mauve "Feline" board used by kChatMauveLoResPalette
-// — kept in sync so HGR and lo-res share the same visual identity).
-constexpr std::array<std::array<uint32_t, 4>, 2> kChatMauveHGR = {{
-    // MSB = 0 → "violet bank"
-    { 0xFF000000,   //  00  black
-      0xFFD11AAA,   //  01  magenta  rgb(0xaa, 0x1a, 0xd1) (Feline MAGENTA)
-      0xFF2CE66F,   //  10  green    rgb(0x6f, 0xe6, 0x2c) (Feline GREEN)
-      0xFFFFFFFF }, //  11  white
-    // MSB = 1 → "blue bank"
-    { 0xFF000000,   //  00  black
-      0xFFB58A00,   //  01  blue     rgb(0x00, 0x8a, 0xb5) (Feline BLUE)
-      0xFF4772FF,   //  10  orange   rgb(0xff, 0x72, 0x47) (Feline ORANGE)
-      0xFFFFFFFF }, //  11  white
-}};
-
-} // namespace
-
 // Single HGR under a Le Chat Mauve / Video-7 card — docs/chatmauve_plan.md
 // § 3.2. [A] fenarinarsa, every bit combination on the //c adapter
 // (AppleWin #764, 2020-02-24) and a Féline (PR #837); [D] pixel for pixel
@@ -177,7 +157,8 @@ void Apple2Display::renderHiResChatMauve80(Memory& mem,
             if (colour) {
                 const int      pair = i & ~1;
                 const unsigned code = px[pair] | (px[pair + 1] << 1);
-                rgb = kChatMauveHGR[msbHigh[i / 7]][code];
+                rgb = pom2::video::kChatMauveLoResPalette[
+                    pom2::video::hgrPaletteIndex[msbHigh[i / 7]][code]];
             } else {
                 rgb = ctr ? 0xFFFFFFFFu : 0xFF000000u;
             }
@@ -242,7 +223,7 @@ const uint32_t Apple2Display::kRvbGraphPalette[16] = {
 const uint32_t* Apple2Display::chatMauvePalette() const
 {
     return (chatMauve && chatMauve->variant() == LeChatMauveCard::Variant::RvbGraph)
-        ? kRvbGraphPalette : kChatMauveLoResPalette;
+        ? kRvbGraphPalette : pom2::video::kChatMauveLoResPalette;
 }
 
 void Apple2Display::renderHiResRvbGraph(Memory& mem, const Memory::DisplayState& state,
@@ -323,8 +304,8 @@ void Apple2Display::renderHgrDuochrome(Memory& mem,
         for (int col = 0; col < 40; ++col) {
             const uint8_t  pix  = main_[rowAddr + col];
             const uint8_t  attr = aux_ [rowAddr + col];
-            const uint32_t hi = kChatMauveLoResPalette[(attr >> 4) & 0x0Fu];
-            const uint32_t lo = kChatMauveLoResPalette[ attr       & 0x0Fu];
+            const uint32_t hi = pom2::video::kChatMauveLoResPalette[(attr >> 4) & 0x0Fu];
+            const uint32_t lo = pom2::video::kChatMauveLoResPalette[ attr       & 0x0Fu];
             const uint32_t fg = auxHiIsForeground ? hi : lo;
             const uint32_t bg = auxHiIsForeground ? lo : hi;
             for (int b = 0; b < 7; ++b) {
@@ -352,10 +333,10 @@ void Apple2Display::renderDhgrCol280(Memory& mem, const Memory::DisplayState& st
 {
     const uint8_t* main_ = mem.data();
     const uint8_t* aux_  = auxRam ? auxRam : main_;
-    const uint32_t palA[4] = { kChatMauveLoResPalette[0], kChatMauveLoResPalette[9],
-                               kChatMauveLoResPalette[12], kChatMauveLoResPalette[15] };
-    const uint32_t palB[4] = { kChatMauveLoResPalette[0], kChatMauveLoResPalette[7],
-                               kChatMauveLoResPalette[11], kChatMauveLoResPalette[13] };
+    const uint32_t palA[4] = { pom2::video::kChatMauveLoResPalette[0], pom2::video::kChatMauveLoResPalette[9],
+                               pom2::video::kChatMauveLoResPalette[12], pom2::video::kChatMauveLoResPalette[15] };
+    const uint32_t palB[4] = { pom2::video::kChatMauveLoResPalette[0], pom2::video::kChatMauveLoResPalette[7],
+                               pom2::video::kChatMauveLoResPalette[11], pom2::video::kChatMauveLoResPalette[13] };
     const uint32_t* pal = paletteB ? palB : palA;
 
     uint8_t dots[kWidth80];

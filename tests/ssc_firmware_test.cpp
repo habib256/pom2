@@ -194,6 +194,7 @@ void testCableLines()
         SuperSerialCard card(2);
         card.setCable(Cable::NullModem);
         card.setInputLinesForTest(true, true, false);
+        card.deviceSelectWrite(0xB, 0x0E);          // 9600 baud
         card.deviceSelectWrite(0xA, 0x0B);          // DTR on, no IRQs
         card.deviceSelectWrite(0x8, 'A');
         card.deviceSelectWrite(0x8, 'B');           // replaces A in TDR
@@ -203,7 +204,20 @@ void testCableLines()
         card.clearInputLinesForTest();              // CTS back
         expect(card.recentTxText() == "B",
                "CTS back: the byte left in TDR is sent, once");
+        const auto diagnostic = card.captureSerialDiagnostics();
+        expect(diagnostic.lines.cts && diagnostic.baud == 9600 &&
+               diagnostic.bytesTx == 1 && diagnostic.tx.size() == 1 &&
+               diagnostic.tx.front().value == 'B',
+               "serial diagnostics agree with the baud, CTS and delivered byte");
         expect((card.deviceSelectRead(0x9) & 0x10) != 0, "CTS back: TDRE");
+        for (int i = 0; i < 260; ++i) card.deviceSelectWrite(0x8, 0xE2);
+        const auto tail = card.captureSerialDiagnostics();
+        expect(tail.bytesTx == 261 && tail.tx.size() == 256 &&
+               tail.tx.front().value == 0xE2 && tail.tx.back().value == 0xE2 &&
+               tail.tx.front().time <= tail.tx.back().time,
+               "traffic snapshot retains a bounded chronological tail with raw high bits");
+        expect(diagnostic.tx.size() == 1 && diagnostic.tx.front().value == 'B',
+               "a captured traffic snapshot is independent of later writes");
     }
     {   // A DCD/DSR change interrupts with DTR asserted, not without.
         SuperSerialCard card(2);

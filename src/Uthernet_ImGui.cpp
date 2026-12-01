@@ -18,9 +18,11 @@
 // locking, no side effects beyond the returned FrameResult.
 
 #include "Uthernet_ImGui.h"
+#include "Pom2Build.h"
 
 #include "imgui.h"
 
+#include <algorithm>
 #include <cstdio>
 
 namespace pom2 {
@@ -62,7 +64,13 @@ const char* w5100StatusName(uint8_t status)
     case kW5100SnSrInit:        return "INIT";
     case kW5100SnSrListen:      return "LISTEN";
     case kW5100SnSrSynSent:     return "SYNSENT";
+    case kW5100SnSrSynRecv:     return "SYNRECV";
     case kW5100SnSrEstablished: return "ESTABLISHED";
+    case kW5100SnSrFinWait:     return "FIN_WAIT";
+    case kW5100SnSrClosing:     return "CLOSING";
+    case kW5100SnSrTimeWait:    return "TIME_WAIT";
+    case kW5100SnSrCloseWait:   return "CLOSE_WAIT";
+    case kW5100SnSrLastAck:     return "LAST_ACK";
     case kW5100SnSrUdp:         return "UDP";
     case kW5100SnSrIpRaw:       return "IPRAW";
     case kW5100SnSrMacRaw:      return "MACRAW";
@@ -96,7 +104,7 @@ Uthernet_ImGui::render(const char* title, bool& open, const Snapshot& snap)
 
     if (!snap.u1Plugged && !snap.u2Plugged) {
         ImGui::TextDisabled(
-            "No Ethernet card plugged. Use Hardware → Slot Configuration to "
+            "No Ethernet card plugged. Use Devices → Slot Configuration to "
             "assign\n\"Uthernet I (CS8900A)\" or \"Uthernet II (W5100)\" to a slot.");
         ImGui::Separator();
         ImGui::TextDisabled(
@@ -112,13 +120,16 @@ Uthernet_ImGui::render(const char* title, bool& open, const Snapshot& snap)
         // ── Uthernet II ───────────────────────────────────────────────
         if (snap.u2Plugged && ImGui::BeginTabItem("Uthernet II (W5100)")) {
             ImGui::Text("Slot %d", snap.u2Slot);
-            ImGui::Text("MAC %s   IP %s",
+            ImGui::TextWrapped("MAC %s · IP %s",
                         formatMac(snap.u2Mac).c_str(),
                         formatIpv4(snap.u2Ip).c_str());
 
             // TCP/UDP never touch the backend, so a "none" transport here
             // is not the failure it looks like. Say so.
-            ImGui::TextColored(kGreen, "TCP / UDP: host sockets (no backend needed)");
+            if (POM2_HAS_SOCKETS)
+                ImGui::TextColored(kGreen, "TCP / UDP: host sockets");
+            else
+                ImGui::TextColored(kAmber, "TCP / UDP unavailable in the browser");
             ImGui::TextUnformatted("MACRAW / IPRAW:");
             ImGui::SameLine();
             ImGui::TextColored(snap.u2BackendValid ? kGreen : kAmber,
@@ -129,11 +140,15 @@ Uthernet_ImGui::render(const char* title, bool& open, const Snapshot& snap)
                         static_cast<unsigned long long>(snap.u2BytesReceived));
 
             bool virtualDns = snap.u2VirtualDns;
+            ImGui::BeginDisabled(!POM2_HAS_SOCKETS);
             if (ImGui::Checkbox("Virtual DNS", &virtualDns)) {
                 result.requestVirtualDns = true;
                 result.virtualDnsTo = virtualDns;
             }
-            if (ImGui::IsItemHovered()) {
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && !POM2_HAS_SOCKETS) {
+                ImGui::SetTooltip("Virtual DNS requires host sockets.");
+            } else if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip(
                     "Emulator extension (not on real silicon): a socket opened with\n"
                     "protocol bit 3 set takes a hostname instead of an IP address.\n"
@@ -142,61 +157,44 @@ Uthernet_ImGui::render(const char* title, bool& open, const Snapshot& snap)
             }
 
             ImGui::Separator();
-            ImGui::TextDisabled("Sockets");
-
-            if (ImGui::BeginTable("##w5100_sockets", 7,
-                                  ImGuiTableFlags_Borders |
-                                  ImGuiTableFlags_RowBg |
-                                  ImGuiTableFlags_SizingStretchProp)) {
-                ImGui::TableSetupColumn("#",      ImGuiTableColumnFlags_WidthFixed, 24.0f);
-                ImGui::TableSetupColumn("Proto",  ImGuiTableColumnFlags_WidthFixed, 60.0f);
-                ImGui::TableSetupColumn("State");
-                ImGui::TableSetupColumn("Local",  ImGuiTableColumnFlags_WidthFixed, 56.0f);
-                ImGui::TableSetupColumn("Remote");
-                ImGui::TableSetupColumn("RX");
-                ImGui::TableSetupColumn("TX");
-                ImGui::TableHeadersRow();
-
-                for (size_t i = 0; i < snap.u2Sockets.size(); ++i) {
-                    const W5100Device::SocketInfo& s = snap.u2Sockets[i];
-                    ImGui::TableNextRow();
-
-                    ImGui::TableNextColumn();
-                    ImGui::Text("%zu", i);
-
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(w5100ProtocolName(s.mode));
-
-                    ImGui::TableNextColumn();
-                    const bool live = s.status != kW5100SnSrClosed;
-                    ImGui::TextColored(live ? kGreen : kGrey, "%s",
-                                       w5100StatusName(s.status));
-
-                    ImGui::TableNextColumn();
-                    if (s.localPort) ImGui::Text("%u", s.localPort);
-                    else             ImGui::TextDisabled("—");
-
-                    ImGui::TableNextColumn();
-                    if (s.remoteIp || s.remotePort) {
-                        ImGui::Text("%s:%u", formatIpv4(s.remoteIp).c_str(),
-                                    s.remotePort);
-                    } else {
-                        ImGui::TextDisabled("—");
-                    }
-
-                    ImGui::TableNextColumn();
-                    ImGui::Text("%u/%u", s.rxPending, s.rxCapacity);
-
-                    ImGui::TableNextColumn();
-                    ImGui::Text("%u/%u", s.txPending, s.txCapacity);
+            const auto active = std::count_if(snap.u2Sockets.begin(), snap.u2Sockets.end(),
+                [](const auto& socket) { return socket.status != kW5100SnSrClosed; });
+            ImGui::Text("%d of %zu sockets active", static_cast<int>(active), snap.u2Sockets.size());
+            ImGui::Checkbox("Show closed sockets", &showClosedSockets_);
+            for (size_t i = 0; i < snap.u2Sockets.size(); ++i) {
+                const auto& socket = snap.u2Sockets[i];
+                const bool live = socket.status != kW5100SnSrClosed;
+                if (!live && !showClosedSockets_) continue;
+                ImGui::PushID(static_cast<int>(i));
+                char heading[64];
+                std::snprintf(heading, sizeof heading, "Socket %zu · %s · %s###socket",
+                              i, w5100ProtocolName(socket.mode), w5100StatusName(socket.status));
+                const bool expanded = ImGui::TreeNode(heading);
+                const auto queue = [](const char* label, unsigned pending, unsigned capacity) {
+                    ImGui::Text("%s %u / %u B", label, pending, capacity);
+                    if (capacity != 0)
+                        ImGui::ProgressBar(static_cast<float>(pending) / capacity, ImVec2(-1, 4), "");
+                };
+                if (!expanded) ImGui::Indent();
+                if (live || expanded) {
+                    queue("RX", socket.rxPending, socket.rxCapacity);
+                    queue("TX", socket.txPending, socket.txCapacity);
                 }
-                ImGui::EndTable();
+                if (expanded) {
+                    if (socket.localPort) ImGui::Text("Local port %u", socket.localPort);
+                    else ImGui::TextDisabled("No local port");
+                    if (socket.remoteIp || socket.remotePort)
+                        ImGui::TextWrapped("Remote %s:%u", formatIpv4(socket.remoteIp).c_str(), socket.remotePort);
+                    else ImGui::TextDisabled("No remote endpoint");
+                }
+                if (!expanded) ImGui::Unindent();
+                if (expanded) ImGui::TreePop();
+                ImGui::PopID();
             }
 
             ImGui::Separator();
             if (ImGui::Button("Reset card")) result.requestResetU2 = true;
-            ImGui::SameLine();
-            ImGui::TextDisabled("(closes every socket, clears both rings)");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Close every socket and clear both queues.");
 
             ImGui::EndTabItem();
         }
@@ -218,7 +216,6 @@ Uthernet_ImGui::render(const char* title, bool& open, const Snapshot& snap)
             ImGui::Separator();
             ImGui::TextColored(snap.u1RxEnabled ? kGreen : kGrey,
                                "Receiver: %s", snap.u1RxEnabled ? "enabled" : "off");
-            ImGui::SameLine(220.0f);
             ImGui::TextColored(snap.u1TxEnabled ? kGreen : kGrey,
                                "Transmitter: %s", snap.u1TxEnabled ? "enabled" : "off");
             ImGui::Text("Promiscuous: %s", snap.u1Promiscuous ? "yes" : "no");
@@ -237,8 +234,7 @@ Uthernet_ImGui::render(const char* title, bool& open, const Snapshot& snap)
 
             ImGui::Separator();
             if (ImGui::Button("Reset card")) result.requestResetU1 = true;
-            ImGui::SameLine();
-            ImGui::TextDisabled("(same as the CS8900A SelfCTL reset bit)");
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Same as the CS8900A SelfCTL reset bit.");
 
             ImGui::EndTabItem();
         }
@@ -247,9 +243,8 @@ Uthernet_ImGui::render(const char* title, bool& open, const Snapshot& snap)
     }
 
     ImGui::Separator();
-    ImGui::TextDisabled("Backend: %s%s", snap.backendChoice.c_str(),
-                        snap.slirpCompiledIn ? "" : "  (libslirp not in this build —"
-                                                    " the built-in network serves)");
+    ImGui::TextWrapped("Raw backend: %s%s", snap.backendChoice.c_str(),
+                       !snap.slirpCompiledIn && snap.backendChoice == "slirp" ? " (built-in fallback)" : "");
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip(
             "Set with the `ethernet_backend` setting:\n"

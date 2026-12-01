@@ -137,6 +137,9 @@ void testOneIrqSource()
     c->slotRomWrite(0x05, 0x00);
     c->advanceCycles(40);
     check(c->isIrqAsserted(), "4c: T1 armed at $C404 with IER set at $C48E must interrupt");
+    const auto diagnostics = c->captureDiagnostics();
+    check(diagnostics.chip[0].viaIrq && !diagnostics.chip[1].viaIrq,
+          "4c diagnostics must report the IRQ on the one physical VIA");
     check((c->slotRomRead(0x8D) & 0xC0) == 0xC0, "4c: IFR read through $C48D must show T1");
     (void)c->slotRomRead(0x84);                      // T1CL through $C484 clears it
     c->advanceCycles(1);
@@ -165,6 +168,12 @@ void testSequentialProgrammingReachesEachAy()
           "4c: AY1 / AY2 programmed one after the other must each keep their own R7");
     check(c->getAyWriteCount(0) == 2 && c->getAyWriteCount(1) == 2,
           "4c: one store per register and per AY, no stray strobe");
+    c->slotRomWrite(ora(1), 9);
+    c->slotRomWrite(orb(1), kLatch);
+    const auto diagnostics = c->captureDiagnostics();
+    check(diagnostics.chip[0].selectedAyRegister == 7 && diagnostics.chip[0].ayCommand == 0 &&
+          diagnostics.chip[1].selectedAyRegister == 9 && diagnostics.chip[1].ayCommand == 3,
+          "4c diagnostics must keep the register latch and command of each AY separate");
     if (g_failures == 0) std::printf("  ok: open-send-close per AY reaches each AY\n");
 }
 

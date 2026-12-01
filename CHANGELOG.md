@@ -10,6 +10,17 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-01 — Inspectors, bank views and image import
+
+- Compare video pages with a linked cursor, side by side or stacked. Each
+  page has its own selector and scales to the available column width.
+- Inspect a disk surface, track density and head position, or compare drives.
+  Bank Viewers show memory regions in a grid or a horizontal or vertical bar.
+- Import artwork for composite, Le Chat Mauve PAL/RGB or both, and preview
+  the resulting Apple II bytes before applying them to the page.
+- Capture AY register writes in the Mockingboard inspector and compare the
+  AY-3-8910 and AY-3-8913 envelope and audio from the same capture.
+
 ## 2026-11-30 — Mockingboard inspector and Memory Viewer navigation
 
 - Choose a Mockingboard slot and inspect six AY voices, VIA timers and

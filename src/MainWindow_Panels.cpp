@@ -315,6 +315,7 @@ void MainWindow::registerPanelDraws()
     draw(P::MemBarH,      [this] { renderMemoryBarHorizontalWindow(); });
     draw(P::MemGrid,      [this] { renderMemoryGridWindow(); });
     draw(P::HgrPaint,     [this] { renderHgrPaintWindow(); });
+    draw(P::DiskInspector, [this] { renderDiskInspectorWindow(); });
     draw(P::PageMonitor,  [this] { renderPageMonitorWindow(); });
     draw(P::HgrSprite,    [this] { renderHgrSpriteWindow(); });
     // Always drawn: the frame it is closed drops the keyboard grab and pauses
@@ -350,6 +351,7 @@ const char* panelIcon(pom2::PanelId id)
     case P::Rewind:        return ICON_FA_CLOCK_ROTATE_LEFT;
     case P::Drives:        return ICON_FA_FLOPPY_DISK;
     case P::Media:         return ICON_FA_LAYER_GROUP;
+    case P::DiskInspector:
     case P::DiskII:        return ICON_FA_FLOPPY_DISK;
     case P::Disk35:        return ICON_FA_FLOPPY_DISK;
     case P::Hdv:           return ICON_FA_HARD_DRIVE;
@@ -400,14 +402,14 @@ const char* panelIcon(pom2::PanelId id)
 
 }  // namespace
 
-void MainWindow::panelMenuItem(pom2::PanelId id)
+void MainWindow::panelMenuItem(pom2::PanelId id, const char* menuLabel)
 {
     if (panels_.hidden(id)) return;
     const pom2::PanelInfo& info = pom2::panelInfo(id);
     const bool enabled = panels_.available(id);
     // The icon prefix leaves the ImGui ID stable per panel (it is part of a
     // label that was already unique), and a missing glyph font shows '?'.
-    const std::string label = std::string(panelIcon(id)) + "  " + panels_.title(id);
+    const std::string label = std::string(panelIcon(id)) + "  " + (menuLabel ? menuLabel : panels_.title(id));
 
     if (!enabled) ImGui::BeginDisabled();
     ImGui::MenuItem(label.c_str(), info.shortcut, &panels_.visible(id));

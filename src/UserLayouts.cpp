@@ -22,7 +22,9 @@
 #include "Utf8Path.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdlib>
+#include <string_view>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -64,6 +66,11 @@ std::size_t utf8Length(const std::string& s, std::size_t i)
     if (i + n > s.size()) return 0;
     for (std::size_t k = 1; k < n; ++k)
         if ((static_cast<unsigned char>(s[i + k]) & 0xC0) != 0x80) return 0;
+    if (n >= 3) {
+        const auto second = static_cast<unsigned char>(s[i + 1]);
+        if ((b == 0xE0 && second < 0xA0) || (b == 0xED && second >= 0xA0) ||
+            (b == 0xF0 && second < 0x90) || (b == 0xF4 && second >= 0x90)) return 0;
+    }
     return n;
 }
 
@@ -123,6 +130,14 @@ std::string foldKey(const std::string& s)
         i += n ? n : 1;
     }
     return out;
+}
+
+int decimalField(std::string_view text)
+{
+    int value = 0;
+    const auto end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, value);
+    return result.ec == std::errc{} && result.ptr == end ? value : 0;
 }
 
 bool parseHexId(const std::string& s, std::size_t pos, unsigned long& id)
@@ -229,6 +244,7 @@ std::string serialize(const Snapshot& s)
     o << '\n';
     o << "monitor_frame=" << (s.monitorFrame ? 1 : 0) << '\n';
     o << "page_monitor_split=" << (s.pageMonitorSplit ? 1 : 0) << '\n';
+    o << "page_monitor_vertical=" << (s.pageMonitorVertical ? 1 : 0) << '\n';
     if (s.windowW > 0 && s.windowH > 0)
         o << "window=" << s.windowW << 'x' << s.windowH << '\n';
     o << kIniMarker << '\n';
@@ -253,7 +269,7 @@ bool parse(const std::string& text, Snapshot& out, std::string& err)
         if (eq == std::string::npos) continue;
         const std::string key = line.substr(0, eq), value = line.substr(eq + 1);
         if (key == kMagicKey) {
-            const int v = std::atoi(value.c_str());
+            const int v = decimalField(value);
             if (v < 1) { err = "not a POM2 layout file"; return false; }
             if (v > kFormat) { err = "made by a newer POM2"; return false; }
             magic = true;
@@ -267,11 +283,13 @@ bool parse(const std::string& text, Snapshot& out, std::string& err)
             s.monitorFrame = value == "1";
         } else if (key == "page_monitor_split") {
             s.pageMonitorSplit = value == "1";
+        } else if (key == "page_monitor_vertical") {
+            s.pageMonitorVertical = value == "1";
         } else if (key == "window") {
             const std::size_t x = value.find('x');
             if (x != std::string::npos) {
-                const int w = std::atoi(value.substr(0, x).c_str());
-                const int h = std::atoi(value.substr(x + 1).c_str());
+                const int w = decimalField(std::string_view(value).substr(0, x));
+                const int h = decimalField(std::string_view(value).substr(x + 1));
                 // A size no window manager would honour is not a size.
                 if (w >= 200 && h >= 150 && w <= 16384 && h <= 16384) {
                     s.windowW = w;
@@ -410,12 +428,13 @@ bool Store::readFile(const std::filesystem::path& p, std::string& text,
 }
 
 bool Store::writeText(const std::filesystem::path& p, const std::string& text,
-                      std::string& err)
+                      std::string& err, bool replaceExisting)
 {
     std::error_code ec;
+    if (text.size() > kMaxFileBytes) { err = "layout exceeds the maximum file size"; return false; }
     std::filesystem::create_directories(dir_, ec);
     if (ec) { err = "cannot create " + pom2::utf8(dir_) + ": " + ec.message(); return false; }
-    if (!writeFileAtomic(p, text.data(), text.size(), ec)) {
+    if (!writeFileAtomic(p, text.data(), text.size(), ec, replaceExisting)) {
         err = "cannot write " + pom2::utf8(p) + ": " + ec.message();
         return false;
     }
@@ -435,22 +454,28 @@ std::vector<Entry> Store::list() const
         if (!isValidSlug(stem)) continue;             // "_previous", junk, a hand-made name
         std::error_code tec;
         if (!it->is_regular_file(tec) || tec) continue;
+        if (it->file_size(tec) > kMaxFileBytes || tec) continue;
         // The header only: a menu does not need every file's ImGui text.
         std::ifstream in(p, std::ios::binary);
         if (!in) continue;
         std::string line, name;
-        bool magic = false;
-        for (int n = 0; n < 64 && std::getline(in, line); ++n) {
+        bool magic = false, marker = false;
+        while (std::getline(in, line)) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
-            if (line == kIniMarker) break;
+            if (line == kIniMarker) { marker = true; break; }
             if (line.rfind(std::string(kMagicKey) + "=", 0) == 0) {
-                const int v = std::atoi(line.c_str() + std::char_traits<char>::length(kMagicKey) + 1);
-                magic = v >= 1 && v <= kFormat;
+                const int v = decimalField(std::string_view(line).substr(std::char_traits<char>::length(kMagicKey) + 1));
+                if (v < 1 || v > kFormat) break;
+                magic = true;
             } else if (line.rfind("name=", 0) == 0) {
                 name = sanitizeName(line.substr(5));
             }
         }
-        if (!magic) continue;
+        if (!magic || !marker) continue;
+        // parse() requires a section in the saved ImGui arrangement.
+        char c;
+        while (in.get(c) && c != '[') {}
+        if (!in) continue;
         out.push_back({name.empty() ? stem : name, stem});
     }
     sortEntries(out);
@@ -477,7 +502,7 @@ bool Store::save(const Snapshot& s, std::string& slugOut, std::string& err)
     const std::vector<Entry> entries = list();
     const Entry* same = findByName(entries, copy.name);
     const std::string slug = same ? same->slug : uniqueSlug(copy.name, entries);
-    if (!writeText(pathFor(slug), serialize(copy), err)) return false;
+    if (!writeText(pathFor(slug), serialize(copy), err, same != nullptr)) return false;
     slugOut = slug;
     return true;
 }
@@ -504,7 +529,7 @@ bool Store::rename(const std::string& slug, const std::string& newName,
                   entries.end());
     std::string target = slugFor(name);
     if (target != slug) target = uniqueSlug(name, entries);
-    if (!writeText(pathFor(target), serialize(s), err)) return false;
+    if (!writeText(pathFor(target), serialize(s), err, target == slug)) return false;
     if (target != slug) {
         std::error_code ec;
         std::filesystem::remove(pathFor(slug), ec);   // the new file is safe already

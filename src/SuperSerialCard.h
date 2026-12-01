@@ -432,6 +432,19 @@ public:
     /// Snapshot of "what the Apple II most recently received" (RX) and
     /// "most recently sent over TCP" (TX). Cheap circular ring of the last
     /// ~256 bytes; used by the status panel as a debug peephole.
+    struct TrafficByte {
+        std::chrono::steady_clock::time_point time;
+        uint8_t value;
+    };
+    struct SerialDiagnostics {
+        InputLines lines{};
+        double baud = 0;
+        uint64_t bytesRx = 0;
+        uint64_t bytesTx = 0;
+        std::vector<TrafficByte> rx;
+        std::vector<TrafficByte> tx;
+    };
+    SerialDiagnostics captureSerialDiagnostics() const;
     std::string recentTxText() const;     // Apple II → telnet
     std::string recentRxText() const;     // telnet  → Apple II
 
@@ -790,8 +803,8 @@ private:
     std::atomic<uint64_t> rxCount { 0 };
     std::atomic<uint64_t> txCount { 0 };
     // Recent-bytes peephole (latest ~256 bytes in each direction).
-    std::deque<uint8_t> rxTail;
-    std::deque<uint8_t> txTail;
+    std::deque<TrafficByte> rxTail;
+    std::deque<TrafficByte> txTail;
     // Optional keyboard injection: each TCP RX byte is also handed to
     // this callback so a telnet session lands characters in BASIC's
     // keyboard latch even when IN#n hasn't been run yet.

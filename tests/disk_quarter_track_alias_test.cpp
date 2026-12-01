@@ -13,6 +13,7 @@
 // is the expected track's) and for writes (a write at 4k+3 lands on k+1).
 
 #include "DiskImage.h"
+#include "DiskSurfaceMap.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -61,6 +62,22 @@ int main()
            DiskImage::wholeTrackOf(0) == 0 && DiskImage::wholeTrackOf(139) == 35,
            "wholeTrackOf follows AppleWin's PhaseToTrack");
     expect(img.trackBitLength(159) >= 0, "the last quarter-track stays in range");
+
+    for (int qt = 0; qt < DiskImage::kQuarterTracks; ++qt) {
+        const float radius = 1 - (qt + .5f) * (1 - pom2::surface::hub) / DiskImage::kQuarterTracks;
+        const int row = DiskImage::wholeTrackOf(qt);
+        expect(pom2::surface::index(0, -radius, DiskImage::kTracks) ==
+               (row < DiskImage::kTracks ? row * pom2::surface::bins : -1),
+               "surface under the head matches the sector-image track");
+        expect(pom2::surface::index(0, -radius, DiskImage::kQuarterTracks) == qt * pom2::surface::bins,
+               "WOZ keeps its quarter-track resolution");
+    }
+    for (unsigned density : {0u, 10u, 20u, 30u, 40u, 50u, 60u}) {
+        const std::vector<unsigned> ring(pom2::surface::bins, density);
+        const auto pixels = pom2::surface::raster(ring, 20, false);
+        expect(pixels[4 * (2 * 20 + 10)] == std::min(density, 50u) * 255 / 50,
+               "monochrome surface matches the density legend");
+    }
 
     // A write at qt 7 lands on track 2: compare against an untouched copy.
     DiskImage before;

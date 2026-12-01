@@ -72,6 +72,7 @@ public:
         PaneChoice a = kDefaultPaneA;
         PaneChoice b = kDefaultPaneB;
         int  zoom = 0;          ///< 0 = fit, else a whole factor (clampZoom)
+        bool vertical = false;
         bool colour = true;     ///< false = monochrome render
     };
     Session session() const;
@@ -83,6 +84,8 @@ public:
     /// The Split box, for a host layout that shows the pair (French Touch
     /// Dev). Leaves each pane's choice as the user left it.
     void setSplit(bool on) { split_ = on; }
+    void setVertical(bool on) { vertical_ = on; }
+    bool vertical() const { return vertical_; }
     bool splitOn() const { return split_; }
 
     /// Destroy the textures via the host, BEFORE the GL context goes (the
@@ -105,6 +108,7 @@ private:
     IHgrPaintHost* host_;
     Pane panes_[2];
     bool split_ = kDefaultSplit;
+    bool vertical_ = false;
     int  zoom_ = 0;
     bool colour_ = true;
 
@@ -122,7 +126,7 @@ private:
     void renderPage(Pane& p, const std::vector<uint8_t>& memory,
                     const std::vector<uint8_t>* aux);
     // The byte under the mouse over a pane's picture, in a tooltip.
-    void hoverTooltip(const Pane& p, const std::vector<uint8_t>& memory,
+    void drawCursor(int hovered, const std::vector<uint8_t>& memory,
                       const std::vector<uint8_t>* aux) const;
 };
 

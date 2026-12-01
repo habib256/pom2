@@ -214,14 +214,7 @@ void hgrpaint::HgrPaintEditor::renderFileRow(layout::Flow& row)
             ? "Open a file picker and load a raw 16 KB DHGR (A2FC) image"
             : "Open a file picker and load a raw 8 KB HGR image"))
         openFileBrowser(false);
-    if (flowButton(row, kImport, dhgrMode
-            ? "Import a PNG/JPG picture and convert it to DHGR\n"
-              "(140x192, quantised to the 16 Apple II colours with CAM16-UCS dithering)"
-            : grMode
-            ? "Import a PNG/JPG picture and convert it to GR (lo-res)\n"
-              "(40x48 blocks, quantised to the 16 lo-res colours with CAM16-UCS dithering)"
-            : "Import a PNG/JPG picture and convert it to HGR\n"
-              "(ii-pix-style: CAM16-UCS perceptual dithering vs the true NTSC colours)"))
+    if (flowButton(row, kImport, "Convert an image for composite, Le Chat Mauve RGB or both."))
         openFileBrowser(false, 0, /*importMode=*/true);
     if (flowButton(row, kSave, "Save the page as a raw dump (NAME#06AAAA, BLOAD-able)"))
         openFileBrowser(true, /*kind=*/0);
@@ -248,7 +241,7 @@ void hgrpaint::HgrPaintEditor::renderViewPopup()
     ImGui::Checkbox("4:3", &aspect43);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Aspect-correct display (the Apple II filled a 4:3 CRT).");
-    ImGui::Checkbox("NTSC colour", &ntscColor);
+    ImGui::Checkbox("Colour", &ntscColor);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Colour through the pipeline below; untick for the monochrome preview.");
     // Colour pipeline (when the host offers a choice). The mono preview
@@ -270,8 +263,7 @@ void hgrpaint::HgrPaintEditor::renderViewPopup()
             }
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("Colour decode pipeline the canvas (and the\n"
-                                  "import preview) renders through.");
+                ImGui::SetTooltip("Colour decode pipeline used to display the canvas.");
         }
     }
 

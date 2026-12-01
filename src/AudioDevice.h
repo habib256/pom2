@@ -147,6 +147,8 @@ public:
     /// speakers get — to a capture ring as well (WavRecorder.h). Null stops.
     /// Takes the sources lock, so once this returns no push is in flight and
     /// the previous ring may be destroyed.
+    /// Audition mono samples on host output at their recorded rate.
+    void playInspectorAudio(std::vector<float> samples, uint32_t rate);
     void setCaptureRing(pom2::AudioCaptureRing* ring);
 
     // ── Device buffer (AudioBufferPolicy.h) ────────────────────────────
@@ -223,6 +225,9 @@ private:
 
     std::vector<AudioSource*> sources;
     pom2::AudioCaptureRing* captureRing_ = nullptr;   // guarded by sourcesMutex
+    std::vector<float> inspectorAudio_;
+    std::size_t inspectorPosition_ = 0;
+    uint32_t inspectorRate_ = 0;
     mutable std::mutex sourcesMutex;
     /// Scratch + ramp + meters for the shared mix law (`AudioMix.h`).
     pom2::MixBusState mix_;

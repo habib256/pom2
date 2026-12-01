@@ -402,6 +402,7 @@ set(SOURCES
     src/DriveRackMount.cpp
     src/CardShortcutMenu.cpp
     src/MainWindow_DriveRack.cpp
+    src/MainWindow_DiskInspector.cpp
     src/DiskIICard.cpp
     src/DiskIICard_Cycles.cpp
     src/DiskIICard_Sequencer.cpp
@@ -470,6 +471,8 @@ set(SOURCES
     src/MainWindow_MemoryMaps.cpp
     src/MainWindow_Panels.cpp
     src/MainWindow_AudioPanels.cpp
+    src/AyTracePanel.cpp
+    src/AyTraceReplay.cpp
     src/MainWindow_Midi.cpp
     src/MainWindow_Recording.cpp
     src/MainWindow_DevicePanels.cpp
@@ -883,6 +886,10 @@ set(POM2_FRONTEND_HEADERS
     src/DebuggerWatchList.h
     src/DebugAddressMenu.h
     src/DisasmNavigation.h
+    src/AyTracePanel.h
+    src/AyTraceReplay.h
+    src/DiskInspectorPane.h
+    src/DiskSurfaceMap.h
     src/DisasmListing.h
     src/BeamPosition.h
     src/ScreenInspector_ImGui.h
@@ -983,6 +990,8 @@ set(POM2_FRONTEND_SOURCES
     src/FetchedPagesFile.cpp
     src/PanelRegistry.cpp
     src/MainWindow_AudioPanels.cpp
+    src/AyTracePanel.cpp
+    src/AyTraceReplay.cpp
     src/MainWindow_Midi.cpp
     src/MainWindow_Recording.cpp
     src/MainWindow_MiscPanels.cpp
@@ -1054,6 +1063,7 @@ set(POM2_FRONTEND_SOURCES
     src/DriveRackMount.cpp
     src/CardShortcutMenu.cpp
     src/MainWindow_DriveRack.cpp
+    src/MainWindow_DiskInspector.cpp
     src/DiskLibrary_ImGui.cpp
     src/HdvController_ImGui.cpp
     src/JoystickInput.cpp
@@ -1123,6 +1133,7 @@ set(POM2_MACHINE_HEADERS
     src/Z80StateBlob.h
     src/DebugAddress.h
     src/Opcode6502.h
+    src/ChatMauvePalette.h
     src/Apple2VideoDecode.h
     src/AppleKeyLatch.h
     src/CpuClock.h
@@ -1423,6 +1434,10 @@ set(HEADERS
     src/DebuggerWatchList.h
     src/DebugAddressMenu.h
     src/DisasmNavigation.h
+    src/AyTracePanel.h
+    src/AyTraceReplay.h
+    src/DiskInspectorPane.h
+    src/DiskSurfaceMap.h
     src/DisasmListing.h
     src/BeamPosition.h
     src/ScreenInspector_ImGui.h

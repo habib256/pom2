@@ -114,7 +114,14 @@ struct HgrPaintEditorTestAccess {
         e.browserOpen = true;
     }
     static void importPreview(E& e, const std::string& path) { e.openImportPreview(path); }
-    static void dhgrModel(E& e, int m) { e.importDhgrModel = m; }
+    static const auto& importBytes(const E& e) { return e.importPage; }
+    static const auto& previewPixels(const E& e) { return e.importPreview; }
+    static void dualPreview(E& e, bool rgb) {
+        e.importOutput = 2;
+        e.previewChatMauve = rgb;
+        e.importDirty = true;
+    }
+    static void dhgrModel(E& e, int m) { e.importOutput = 0; e.importDhgrModel = m; }
     static void reset(E& e)
     {
         e.flipShow = e.ghostOther = e.onionShow = false;
@@ -137,6 +144,7 @@ struct PageMonitorViewTestAccess {
     static void follow(V& v, int pane, PaneFollow f) { v.panes_[pane].choice.follow = f; }
     static void zoom(V& v, int z) { v.zoom_ = z; }
     // The centre of a pane's picture, last frame (screen coordinates).
+    static float paneWidth(const V& v, int pane) { return v.panes_[pane].size.x; }
     static ImVec2 paneCentre(const V& v, int pane)
     {
         return ImVec2(v.panes_[pane].at.x + v.panes_[pane].size.x * 0.5f,
@@ -479,6 +487,22 @@ int main(int argc, char** argv)
             TA::dhgrModel(ed, 3);
             TA::importPreview(ed, files + "/sunset.png");
             settle(W, H, name("i_import_dhgr"));
+            if (W == 960 && sc == 1.f) {
+                TA::dualPreview(ed, false);
+                settle(W, H, name("i_dual_composite"));
+                const auto bytes = TA::importBytes(ed);
+                const auto compositePixels = TA::previewPixels(ed);
+                const int canvas = host.canvasPipeline();
+                auto* dialog = ImGui::FindWindowByName("Import preview##hgr");
+                if (!dialog) return 1;
+                ImGui::ActivateItemByID(dialog->GetID("Le Chat Mauve"));
+                settle(W, H, name("i_dual_chat_mauve"));
+                if (bytes != TA::importBytes(ed) || compositePixels == TA::previewPixels(ed) ||
+                    host.canvasPipeline() != canvas) {
+                    std::fprintf(stderr, "Dual output preview failed to switch decoders independently.\n");
+                    return 1;
+                }
+            }
             closePopups(W, H);
             TA::page(ed, 0, false);
         }
@@ -512,6 +536,11 @@ int main(int argc, char** argv)
             mouseAt = MA::paneCentre(mon, 0);
             settle(W, H, name("d_split_hover"));
             mouseAt = ImVec2(-1.0f, -1.0f);
+            mon.setVertical(true);
+            settle(W, H, name("split_vertical"));
+            const auto upper = MA::paneCentre(mon, 0), lower = MA::paneCentre(mon, 1);
+            if (upper.x != lower.x || upper.y >= lower.y || !mon.session().vertical) ++failures;
+            mon.setVertical(false);
             // The default pair (on screen | not displayed) at 2x: scrolled.
             MA::follow(mon, 0, hgrpaint::PaneFollow::OnScreen);
             MA::follow(mon, 1, hgrpaint::PaneFollow::NotDisplayed);
@@ -523,6 +552,36 @@ int main(int argc, char** argv)
             setScreen(false);
         }
     }
+    // At Fit in a short dock, each stacked page fills the available width.
+    // Scroll through both pages to the last toolbar control.
+    MA::panes(mon, true, 0, false, 4, false);
+    mon.setVertical(true);
+    settle(700, 300, "monitor_short_stacked_fit");
+    auto* monitorWindow = ImGui::FindWindowByName(kMonitorTitle);
+    const float pageWidth = MA::paneWidth(mon, 0);
+    if (!monitorWindow || monitorWindow->ScrollMax.y <= 0 ||
+        std::abs(pageWidth - monitorWindow->WorkRect.GetWidth()) > 2.0f) ++failures;
+    if (monitorWindow) {
+        ImGui::SetScrollY(monitorWindow, monitorWindow->ScrollMax.y);
+        settle(700, 300, "monitor_short_stacked_options");
+        if (monitorWindow->Scroll.y < monitorWindow->ScrollMax.y - 1) ++failures;
+        ImGui::SetScrollY(monitorWindow, 0);
+    }
+    MA::panes(mon, true, 0, false, 4, false);
+    mon.setVertical(true);
+    const auto savedMonitor = mon.session();
+    mon.setVertical(false);
+    mon.restoreSession(savedMonitor);
+    settle(460, 840, "monitor_portrait_vertical_fit");
+    if (MA::paneCentre(mon, 0).y >= MA::paneCentre(mon, 1).y) ++failures;
+    MA::panes(mon, true, 0, false, 2, true);
+    mouseAt = MA::paneCentre(mon, 1);
+    settle(460, 840, "monitor_portrait_linked_cursor");
+    mouseAt = ImVec2(-1.0f, -1.0f);
+    MA::zoom(mon, 2);
+    panesMayScroll = true;
+    settle(460, 840, "monitor_portrait_vertical_2x");
+    panesMayScroll = false;
     monitor = false;
 
     // The sprite editor, from a docked column up. Its canvas pane is not

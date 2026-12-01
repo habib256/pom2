@@ -246,6 +246,8 @@ void hgrpaint::HgrPaintEditor::openImportPreview(const std::string& path)
         status = "Import failed: " + err;
         return;
     }
+    if (importOutput != 2)
+        importOutput = host && host->canvasPipeline() == host->chatMauveCanvasPipeline() ? 1 : 0;
     importSrcRgba = std::move(rgba);
     importSrcW = w; importSrcH = h;
     importSrcName = pom2::utf8(pom2::fsPath(path).filename());
@@ -287,19 +289,29 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
     if (!ImGui::BeginPopupModal("Import preview##hgr", nullptr, ImGuiWindowFlags_NoCollapse))
         return;
 
-    ImGui::TextWrapped("%s", dhgrMode
-        ? (importDhgrModel == 0
-           ? "Image \xE2\x86\x92 DHGR  (560 dots, NTSC sliding window, CAM16-UCS dithering)"
-           : importDhgrModel == 1
-           ? "Image \xE2\x86\x92 DHGR  (140x192 blocks, 16 colours, CAM16-UCS dithering)"
-           : importDhgrModel == 2
-           ? "Image \xE2\x86\x92 DHGR mono  (560x192 1-bit, luma dithering)"
-           : "Image \xE2\x86\x92 DHGR NTSC  (8-px chroma, 86 colours, composite targets)")
-        : dlgrMode
-        ? "Image \xE2\x86\x92 DLGR  (80x48 blocks, 16 colours, CAM16-UCS dithering)"
-        : grMode
-        ? "Image \xE2\x86\x92 GR lo-res  (40x48 blocks, CAM16-UCS perceptual dithering)"
-        : "Image \xE2\x86\x92 HGR  (ii-pix: CAM16-UCS perceptual dithering)");
+    const int rgbPipe = host ? host->chatMauveCanvasPipeline() : -1;
+    if (rgbPipe >= 0) {
+        ImGui::SetNextItemWidth(-ImGui::CalcTextSize("Output target").x - ImGui::GetStyle().ItemInnerSpacing.x);
+        importDirty |= ImGui::Combo("Output target", &importOutput,
+            "Composite\0Le Chat Mauve (PAL / RGB)\0Composite + Le Chat Mauve\0");
+    }
+    const auto output = rgbPipe >= 0 ? static_cast<ImportOutput>(importOutput) : ImportOutput::Composite;
+    const bool rgbTarget = output != ImportOutput::Composite;
+    const int model = rgbTarget ? 1 : importDhgrModel;
+    const int currentPipe = host ? host->canvasPipeline() : 0;
+    const int compositePipe = rgbPipe < 0 ? currentPipe :
+        (dhgrMode && model == 3 ? (currentPipe == 5 ? 5 : 4) : 0);
+    bool redraw = false;
+    if (output == ImportOutput::Both) {
+        ImGui::TextUnformatted("Preview");
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Composite", !previewChatMauve)) { previewChatMauve = false; redraw = true; }
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Le Chat Mauve", previewChatMauve)) { previewChatMauve = true; redraw = true; }
+    }
+    const bool rgbPreview = output == ImportOutput::ChatMauve ||
+                            (output == ImportOutput::Both && previewChatMauve);
+    const int previewPipe = rgbPreview ? rgbPipe : compositePipe;
     {
         char src[64];
         std::snprintf(src, sizeof src, "  \xE2\x80\x94  %d x %d source", importSrcW, importSrcH);
@@ -347,6 +359,7 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
     if (importDirty && !importSrcRgba.empty()) {
         importDirty = false;
         hgrpaint::ImportOptions opt;
+        opt.output = output;
         opt.stretch    = importStretch;
         opt.dither     = importDither;
         // HGR conversion follows the NTSC decode from left to right;
@@ -369,11 +382,11 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
         // grids of 16-colour cells — so they use the simple CAM16-UCS block
         // quantisers. 280-HIRES keeps the ii-pix analysis-by-synthesis path.
         importPage.assign(static_cast<size_t>(pageBytes()), 0);
-        if (dhgrMode && importDhgrModel == 0)
+        if (dhgrMode && model == 0)
             hgrpaint::imageToDhgrPage560(importSrcRgba.data(), importSrcW, importSrcH, opt, importPage.data());
-        else if (dhgrMode && importDhgrModel == 2)
+        else if (dhgrMode && model == 2)
             hgrpaint::imageToDhgrMonoPage(importSrcRgba.data(), importSrcW, importSrcH, opt, importPage.data());
-        else if (dhgrMode && importDhgrModel == 3)
+        else if (dhgrMode && model == 3)
             hgrpaint::imageToDhgrPage560Ntsc(importSrcRgba.data(), importSrcW, importSrcH, opt, importPage.data());
         else if (dhgrMode)
             hgrpaint::imageToDhgrPage(importSrcRgba.data(), importSrcW, importSrcH, opt, importPage.data());
@@ -383,19 +396,24 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
             hgrpaint::imageToGrPage(importSrcRgba.data(), importSrcW, importSrcH, opt, importPage.data());
         else
             hgrpaint::imageToHgrPage(importSrcRgba.data(), importSrcW, importSrcH, opt, importPage.data());
+        redraw = true;
+    }
+    if (redraw && !importPage.empty()) {
         importPreview.assign(static_cast<size_t>(texW()) * kHiresHeight, 0);
         if (host) {
+            host->setCanvasPipeline(previewPipe);
             if (dhgrMode)
                 // The mono model previews through the mono pipeline — its
                 // dither patterns would read as artifact-colour confetti in
                 // colour.
                 host->renderDhgrPage(importPage.data(), importPage.data() + kHiresSize,
-                                     importPreview.data(), importDhgrModel == 2);
+                                     importPreview.data(), model == 2);
             else if (dlgrMode)
                 host->renderDlgrPage(importPage.data(), importPage.data() + 0x400,
                                      importPreview.data(), false);
             else
                 host->renderHgrPage(importPage.data(), importPreview.data(), false, grMode);
+            host->setCanvasPipeline(currentPipe);
             importPreviewTex = host->uploadTexture(importPreviewTex, importPreview.data(),
                                                    texW(), kHiresHeight, /*linear=*/false);
         }
@@ -532,7 +550,9 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
                               "reach as an NTSC sliding-window transition (ii-pix's HGR\n"
                               "choice, smoother). Floyd-Steinberg is the classic grain.");
     }
-    if (dhgrMode) {
+    if (dhgrMode && rgbTarget)
+        ImGui::TextDisabled("DHGR: 140 x 192 RGB colour cells");
+    if (dhgrMode && !rgbTarget) {
         static const char* kDhgrModels[] = {
             "560 dots (lookahead)", "140 px blocks (Dazzle Draw)",
             "560 mono (1-bit)", "560 NTSC 8-px (composite)" };
@@ -549,15 +569,8 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
                 "resolution and fringing at colour seams.\n"
                 "560 mono: 1-bit luma dither for monochrome displays.\n"
                 "560 NTSC 8-px: scores against the 86 colours the 8-dot chroma\n"
-                "bleed produces - pick a composite canvas pipeline (View\n"
-                "menu) to preview it faithfully.");
-        if (importDhgrModel == 3 && host && host->canvasPipeline() < 4) {
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-            ImGui::TextWrapped("NTSC 8-px targets composite displays - switch the "
-                               "canvas pipeline (View menu) to AppleWin NTSC or "
-                               "OE composite so this preview shows the real colours.");
-            ImGui::PopStyleColor();
-        }
+                "bleed produces, previewed on a composite monitor.");
+
     }
     layout::Flow opts;
     opts.next(layout::checkboxWidth("Dither"));
@@ -621,6 +634,7 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
         ImGui::SetTooltip("Keep this source as a tracing overlay on the canvas\n"
                           "(show / hide + opacity in the View menu).");
     footer.next(layout::buttonWidth("Apply to page"));
+    ImGui::BeginDisabled(importDirty);
     if (ImGui::Button("Apply to page") && !importPage.empty()) {
         beginStroke(true);
         // Bound by pageBytes(), not shadow.size(): in GR mode baseAddr() is $0400
@@ -638,9 +652,12 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
             emitShadowEdit(off, old);
         }
         commitStroke();
+        if (host) host->setCanvasPipeline(previewPipe);
+        ntscColor = !(dhgrMode && model == 2);
         status = "Imported " + importSrcName;
         ImGui::CloseCurrentPopup();
     }
+    ImGui::EndDisabled();
     footer.next(layout::buttonWidth("Cancel"));
     if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();

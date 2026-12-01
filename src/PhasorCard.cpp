@@ -1108,6 +1108,7 @@ PhasorCard::Diagnostics PhasorCard::captureDiagnostics() const
     for (int c = 0; c < 2; ++c) {
         for (int r = 0; r < 16; ++r) d.via[c][r] = peekViaRegisterLocked(c, r);
         d.viaWrites[c] = viaWriteCount_[c];
+        d.viaIrq[c] = via_[c]->irqOut();
     }
     for (int c = 0; c < 4; ++c) {
         std::memcpy(d.ay[c], ay_[c]->regs, sizeof(d.ay[c]));

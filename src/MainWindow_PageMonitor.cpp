@@ -83,6 +83,7 @@ void MainWindow::restorePageMonitorSettings()
 {
     hgrpaint::PageMonitorView::Session s;
     s.split  = settings->getBool("page_monitor_split", hgrpaint::kDefaultSplit);
+    s.vertical = settings->getBool("page_monitor_vertical", false);
     s.a      = hgrpaint::decodePane(
         settings->getInt("page_monitor_a", hgrpaint::encodePane(hgrpaint::kDefaultPaneA)),
         hgrpaint::kDefaultPaneA, true, true);
@@ -101,6 +102,7 @@ void MainWindow::savePageMonitorSettings()
     if (!pageMonitor_) return;
     const auto s = pageMonitor_->session();
     settings->setBool("page_monitor_split",  s.split);
+    settings->setBool("page_monitor_vertical", s.vertical);
     settings->setInt ("page_monitor_a",      hgrpaint::encodePane(s.a));
     settings->setInt ("page_monitor_b",      hgrpaint::encodePane(s.b));
     settings->setInt ("page_monitor_zoom",   s.zoom);

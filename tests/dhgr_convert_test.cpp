@@ -36,6 +36,7 @@
 
 #include "Apple2Display.h"
 #include "Memory.h"
+#include "LeChatMauveCard.h"
 #include "hgrpaint/DhgrNtsc8Palette.h"
 #include "hgrpaint/HgrConvert.h"
 #include "hgrpaint/HgrPaintModel.h"
@@ -295,6 +296,48 @@ int main()
             return 1;
         }
         std::printf("  import keeps a 4:3 source at 4:3 on GR and DHGR: OK\n");
+    }
+
+    // A real RGB render distinguishes both Feline greys. The composite palette
+    // collapses them, so a preview-only tint cannot pass this test.
+    {
+        LeChatMauveCard card;
+        disp.setChatMauveCard(&card);
+        disp.setHiResMode(Apple2Display::HiResMode::ChatMauveRGB);
+        ImportOptions opt;
+        opt.stretch = true;
+        opt.dither = false;
+        opt.output = ImportOutput::ChatMauve;
+        const uint8_t greys[] = {159,151,126,255, 120,104,127,255};
+        std::vector<uint8_t> pair(kDhgrPairSize);
+        imageToDhgrPage(greys, 2, 1, opt, pair.data());
+        stageAndRender(pair.data(), mem, disp);
+        assert(disp.pixels()[96*560+70] == 0xff7e979fu);
+        assert(disp.pixels()[96*560+490] == 0xff7f6878u);
+        std::vector<uint8_t> gr(0x400), dlgr(0x800);
+        imageToGrPage(greys, 2, 1, opt, gr.data());
+        imageToDlgrPage(greys, 2, 1, opt, dlgr.data());
+        assert(grBlockColorAt(gr.data(), 3, 20) == 5 && grBlockColorAt(gr.data(), 36, 20) == 10);
+        assert(dlgrBlockColorAt(dlgr.data(), 3, 20) == 5 && dlgrBlockColorAt(dlgr.data(), 76, 20) == 10);
+
+        // Saturated HGR colours exercise both high-bit banks and both dot phases.
+        const uint8_t stripes[] = {170,26,209,255, 111,230,44,255, 0,138,181,255, 255,114,71,255};
+        const uint32_t expected[] = {0xffd11aaau,0xff2ce66fu,0xffb58a00u,0xff4772ffu};
+        std::vector<uint8_t> bands(280 * 4);
+        for (int x = 0; x < 280; ++x) std::copy_n(stripes + (x/70)*4, 4, bands.data()+x*4);
+        mem.memWrite(0xc00c, 0);
+        mem.memWrite(0xc05f, 0);
+        for (auto target : {ImportOutput::ChatMauve, ImportOutput::Both}) {
+            opt.output = target;
+            imageToHgrPage(bands.data(), 280, 1, opt, pair.data());
+            for (int i = 0; i < kHiresSize; ++i) mem.writeRamUnchecked(0x2000+i, pair[i]);
+            disp.render(mem);
+            assert(disp.width() == 560);
+            for (int c = 0; c < 4; ++c)
+                for (int x = 25; x < 40; ++x)
+                    assert(disp.pixels()[96*560+c*140+x] == expected[c]);
+        }
+        disp.setChatMauveCard(nullptr);
     }
 
     std::printf("dhgr_convert: OK\n");

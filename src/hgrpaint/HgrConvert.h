@@ -47,6 +47,8 @@
 
 namespace hgrpaint {
 
+enum class ImportOutput { Composite, ChatMauve, Both };
+
 struct ImportOptions {
     bool  stretch = false;     // false = fit + letterbox (keep aspect), true = stretch
     bool  dither  = true;      // error diffusion (kernel selectable below)
@@ -74,6 +76,7 @@ struct ImportOptions {
     // sub-region is resampled into the HGR page (its aspect drives fit/letterbox).
     // Degenerate (x1<=x0 or y1<=y0) → use the whole image.
     int cropX0 = 0, cropY0 = 0, cropX1 = 0, cropY1 = 0;
+    ImportOutput output = ImportOutput::Composite;
 };
 
 // Optional conversion telemetry (pinned by the smoke test).

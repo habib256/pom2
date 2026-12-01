@@ -89,6 +89,7 @@ lay::Snapshot sample(const std::string& name)
     s.openPanels = {"panel.debugger", "panel.watch"};
     s.monitorFrame = false;
     s.pageMonitorSplit = false;
+    s.pageMonitorVertical = true;
     s.windowW = 1280;
     s.windowH = 800;
     s.imguiIni = kIni;
@@ -103,6 +104,8 @@ void testNames()
     check(lay::sanitizeName("C## demo") == "C# demo", "\"##\" cannot hide the rest of a menu label");
     check(lay::sanitizeName("###x") == "#x", "\"###\" cannot change an ImGui id");
     check(lay::sanitizeName("\xFF\xFE ok") == "ok", "invalid UTF-8 dropped");
+    check(lay::sanitizeName("a\xE0\x80\x80\xED\xA0\x80\xF4\x90\x80\x80z") == "az",
+          "overlong, surrogate and out-of-range UTF-8 dropped");
     check(lay::sanitizeName("   ").empty(), "blank is empty");
     {
         std::string longName;
@@ -168,7 +171,7 @@ void testFormat()
     check(lay::parse(lay::serialize(s), back, err), "round trip parses");
     check(back.name == s.name && back.openPanels == s.openPanels &&
           back.monitorFrame == s.monitorFrame &&
-          back.pageMonitorSplit == s.pageMonitorSplit && back.windowW == 1280 && back.windowH == 800,
+          back.pageMonitorSplit == s.pageMonitorSplit && back.pageMonitorVertical && back.windowW == 1280 && back.windowH == 800,
           "header fields round trip");
     check(back.imguiIni == s.imguiIni, "ImGui text round trips byte for byte");
 
@@ -180,6 +183,10 @@ void testFormat()
         check(lay::parse(conv, b2, err) && b2.name == s.name, "CRLF header (a file edited on Windows)");
     }
     lay::Snapshot junk;
+    check(!lay::parse("pom2_layout=1beta\n[imgui.ini]\n[Window][a]\n", junk, err),
+          "partial version number refused");
+    check(lay::parse("pom2_layout=1\nwindow=800x600oops\n[imgui.ini]\n[Window][a]\n", junk, err)
+          && junk.windowH == 0, "partial window dimensions ignored");
     check(!lay::parse("hello\n", junk, err), "a stray file is not a layout");
     check(!lay::parse("pom2_layout=2\nname=x\n[imgui.ini]\n[Window][a]\n", junk, err),
           "a newer format is refused");
@@ -297,6 +304,20 @@ void testStore()
     check(st.load("laptop", got, err) && got.openPanels.size() == 1 && got.name == "LAPTOP",
           "the replacement is what loads, under its new spelling");
 
+    const auto future = dir / "future.pom2layout";
+    const std::string futureText = "pom2_layout=2\nname=Future\n";
+    std::ofstream(future) << futureText;
+    check(!st.save(sample("Future"), slug, err) && !st.rename("laptop", "Future", slug, err),
+          "new saves and renames preserve unsupported layouts");
+    std::ifstream retained(future);
+    check(std::string(std::istreambuf_iterator<char>(retained), {}) == futureText,
+          "future layout bytes preserved");
+    retained.close();
+    lay::Snapshot oversized = sample("Laptop");
+    oversized.imguiIni.resize(lay::kMaxFileBytes, ' ');
+    check(!st.save(oversized, slug, err) && st.load("laptop", got, err) && got.name == "LAPTOP",
+          "oversized replacement preserves the readable original");
+
     lay::Snapshot blank = sample("   ");
     check(!st.save(blank, slug, err), "a blank name is refused");
 
@@ -314,6 +335,8 @@ void testStore()
 
     {   // junk in the folder: not ours, skipped
         std::ofstream(dir / "notes.txt") << "x";
+        std::ofstream(dir / "empty-body.pom2layout") << "pom2_layout=1\n[imgui.ini]\n";
+        std::ofstream(dir / "truncated.pom2layout") << "pom2_layout=1\nname=Truncated\n";
         std::ofstream(dir / "broken.pom2layout") << "not a layout\n";
         std::ofstream(dir / "Bad Name.pom2layout") << lay::serialize(sample("x"));
     }
