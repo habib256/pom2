@@ -398,6 +398,12 @@ public:
     /// now DEADLOCKS (loudly, with the warn log) instead of silently
     /// degrading to a race.
     void stop();
+    /// The rebuild owner's own stop, right after it raised the gate: stop(),
+    /// except that a run deferred by the gate in between (a MachineHold
+    /// resuming just then) stays recorded for endMachineRebuild. A plain
+    /// stop() there erased it, and a refused rebuild then left the machine
+    /// parked although the hold that owned it had asked for a run.
+    void stopForRebuild();
 
     // Reset API — POM2 exposes 4 verbs. The MAME equivalents are only 2
     // (per Agent F audit, gap F-1-4): `machine_start` runs once at
@@ -441,7 +447,10 @@ public:
     /// report "booted <image>" to the user MUST honour it — the drop / CLI /
     /// Library paths used to claim success on that fallback.
     bool bootFromSlot(int slot);
-    void requestStep(int n = 1);   // queue n single-instruction steps
+    /// Queue n single-instruction steps. False — the steps dropped, nothing
+    /// queued — while a machine rebuild is under way (beginMachineRebuild),
+    /// so a caller that reports the steps can say they were not taken.
+    bool requestStep(int n = 1);
     /// Run until the CPU cycle counter reaches `target` — the first
     /// instruction boundary at or after it — through the chunk funnel a
     /// worker tick uses (the same accelerator grid, the same machine-time
@@ -478,8 +487,9 @@ public:
     /// before the rebuild or during it. The program-load helpers
     /// (ProgramLoad.h) refuse with an error instead, because a PC set
     /// mid-rebuild is reset away. Not recursive: one rebuild at a time (the
-    /// UI thread owns them). Raise the gate BEFORE stop(), so no resume
-    /// slips in between; use pom2::MachineRebuildGate.
+    /// UI thread owns them). Raise the gate BEFORE stopping, so no resume
+    /// slips in between, and stop with stopForRebuild(), which keeps a run
+    /// deferred in between; use pom2::MachineRebuildGate.
     void beginMachineRebuild();
     /// Lower the gate; true when a run was asked for while it was up.
     bool endMachineRebuild();
@@ -929,17 +939,19 @@ private:
     std::atomic<double> machineCpuClockHz_{ static_cast<double>(POM2_CPU_CLOCK_HZ) };
     /// The machine's own CPU clock for a requested budget (STORAGE-015):
     /// `pacedHz` with the speed menu's pacing taken out. MAX is already
-    /// unpaced (1.2); a budget within 1 % of a video frame is a profile's
-    /// legacy 1x (17045 / 20313 against 17030 / 20280) and keeps `pacedHz`
-    /// bit for bit; anything else — x2, x4, a --speed or AI budget, faster
-    /// or slower — is a fast-forward of the whole machine, whose CPU is then
-    /// the standard's crystal times the accelerator `mul`.
+    /// unpaced (1.2); every other budget — x1, x2, x4, slow motion, a
+    /// --speed or AI budget, a headless run's last short slice — is host
+    /// pacing, and the machine's CPU is the standard's crystal times the
+    /// accelerator `mul`. At exactly one video frame that is `pacedHz` bit
+    /// for bit (the budget ratio is 1.0), so k is exactly 1 there. Until
+    /// 2026-12-02 a budget within 1 % of a frame also kept `pacedHz`, for
+    /// the legacy 17045 / 20313 defaults gone since 2026-11-07: a budget of
+    /// 17 100 then moved every card's machine clock 0.4 % off the beam, the
+    /// 6522s and the platter included, which the guest could measure.
     static double machineCpuHz(const VideoTiming& vt, int requestedBase,
                                double pacedHz, double mul)
     {
         if (requestedBase <= 0 || requestedBase == 1'000'000) return pacedHz;
-        const double pacing = static_cast<double>(requestedBase) / vt.cyclesPerFrame;
-        if (pacing > 0.99 && pacing < 1.01) return pacedHz;
         return static_cast<double>(vt.cpuClockHz) * mul;
     }
     /// Budget to fall back to when the turbo override lifts. Kept in step
@@ -967,7 +979,11 @@ private:
     bool              runOwedToHolds_ = false;         ///< under rebuildMtx_
     /// setMode's body; `refuseRun` makes a Running asked during a rebuild a
     /// refusal (false) instead of a deferral (trySetRunning).
-    bool setModeGated(Mode m, bool refuseRun);
+    /// `keepDeferredRun`: a Stopped that leaves a deferred run standing
+    /// (stopForRebuild).
+    bool setModeGated(Mode m, bool refuseRun, bool keepDeferredRun = false);
+    /// stop()'s wait: block until the worker has parked.
+    void waitUntilParkedHard();
     std::atomic<SessionLoadPath> lastSessionLoad_{SessionLoadPath::None};
     // Worker tick interval (ns): one video frame at the standard's clock,
     // 19 968 000 PAL / 16 651 560 NTSC (pom2FrameIntervalNs, CpuClock.h).
@@ -1045,6 +1061,9 @@ private:
     void flushAudioForRewind();  // → flushAudioForTimeJump (rewind callers)
     // The cassette recording follows the restored frame (CASSETTE-002).
     void rewindTapeTo(size_t index);   // stateMtx held, after flushAudioForRewind
+    /// A transport verb about to change what the guest reads at $C060 ends
+    /// a host input recording or playback (none can replay it). stateMtx held.
+    void noteTapeOperatedLocked();
 };
 
 namespace pom2 {

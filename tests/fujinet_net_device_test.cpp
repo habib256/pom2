@@ -43,6 +43,7 @@
 
 #include "FujiNetNetDevice.h"
 #include "FujiNetNetwork.h"   // the kNetErr* bytes are contract, not detail
+#include "Logger.h"           // the refusal loop counts log lines
 #include "SocketUtil.h"
 
 #include <algorithm>
@@ -495,6 +496,36 @@ int main()
         check(openAndSettle(net, spec),  "the opt-in lets it through");
         net.close();
         stub.stop();
+    }
+
+    // ── A refusal loop is logged once, not once per OPEN ───────────────────
+    // A refused fetch ends in microseconds, so the worker cap never slows a
+    // guest that re-OPENs a fenced URL; every lap used to write a WARN from
+    // the worker and an INFO on the CPU thread, under the machine lock.
+    {
+        struct Counts { std::atomic<int> refusing{0}, failed{0}; };
+        static Counts counts;
+        pom2::log().setSink(
+            [](void*, pom2::LogLevel, const char*, const char* msg) {
+                if (std::strstr(msg, "built-in N: refusing")) ++counts.refusing;
+                if (std::strstr(msg, "built-in N: failed"))   ++counts.failed;
+            },
+            nullptr);
+        pom2::FujiNetNetDevice net;                 // default: no loopback
+        for (int lap = 0; lap < 8; ++lap)
+            check(!openAndSettle(net, "N:HTTP://127.0.0.1:9/x"),
+                  "every lap is still refused");
+        // Re-OPEN without polling STATUS: the cancelled fetch still counts.
+        for (int lap = 0; lap < 8; ++lap) (void)net.open("N:HTTP://127.0.0.1:9/y");
+        while (net.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        while (pom2::FujiNetNetDevice::inFlightFetches().load() != 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        pom2::log().setSink(nullptr, nullptr);
+        check(counts.refusing.load() == 1, "the refusal is said once per device");
+        check(counts.failed.load() == 1,   "and so is the failed fetch");
+        if (counts.refusing.load() != 1 || counts.failed.load() != 1)
+            std::printf("      (refusing %d, failed %d)\n",
+                        counts.refusing.load(), counts.failed.load());
     }
 
     // ── No request splitting: CR/LF/space in the devicespec is refused ──────

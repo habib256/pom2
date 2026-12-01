@@ -35,6 +35,7 @@
 #include "SlinkyCard.h"
 #include "SnesMaxCard.h"
 #include "TestTempPath.h"
+#include "Utf8Path.h"
 #include <cassert>
 #include <future>
 #include <stdexcept>
@@ -243,6 +244,50 @@ void outgoingDurability()
     auto pending = card->backing(0).takeWriteBack(); assert(pending.valid);
     assert(!reconstructSession(*live, archive, error, hooks)); assert(!detached);
     pending = {}; card->backing(0).setWriteBackEnabled(false); std::filesystem::remove(path);
+}
+// A session saved while DOS writes a sector (motor on, Q7 high), loaded on a
+// machine it has to rebuild: the second restore, onto cards already carrying
+// the session, found the SAVED write and refused — after the running machine
+// had been taken apart, half replaced and never published. The running
+// machine's own write is still refused, before anything is touched, until
+// the write ends or a RESET drops Q7.
+void sessionSavedMidWrite()
+{
+    auto source = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
+    source->setMachineId(snapshotMachineId(SystemProfile::AppleIIPlus));
+    auto disk = std::make_unique<DiskIICard>(6); disk->setIwmHost(false); auto* writing = disk.get();
+    source->memory().slotBus().plug(6, std::move(disk));
+    (void)writing->deviceSelectRead(0x9);   // motor on
+    (void)writing->deviceSelectRead(0xF);   // Q7 high: write mode
+    assert(writing->writeSessionOpen(0));
+    const auto session = capture(*source);
+    auto target = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
+    target->setMachineId(snapshotMachineId(SystemProfile::AppleIIe)); target->memory().setIIEMode(true);
+    target->memory().slotBus().plug(4, std::make_unique<SnesMaxCard>(4));
+    int published = 0; SessionMachineHooks hooks;
+    hooks.publish = [&](const StateAccess&, SystemProfile) { ++published; };
+    requireLoad(*target, session, hooks);
+    assert(published == 1 && target->machineId() == session.machineId);
+    assert(!target->memory().slotBus().peripheral(4));
+    auto* restored = dynamic_cast<DiskIICard*>(target->memory().slotBus().peripheral(6));
+    assert(restored && restored->writeSessionOpen(0));
+    // That write is now the running machine's: another load is refused and
+    // leaves it as it is.
+    auto plain = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
+    plain->setMachineId(snapshotMachineId(SystemProfile::AppleIIPlus));
+    const auto other = capture(*plain);
+    const auto before = capture(*target).core;
+    std::string error;
+    assert(!reconstructSession(*target, other, error, hooks));
+    assert(error.find("being written") != std::string::npos);
+    assert(published == 1 && target->memory().slotBus().peripheral(6) == restored);
+    assert(restored->writeSessionOpen(0) && capture(*target).core == before);
+    // RESET drops Q7 (and the motor): the way out of a write a crashed
+    // program never finishes.
+    static_cast<SlotPeripheral*>(restored)->onReset();
+    assert(!restored->writeSessionOpen(0));
+    requireLoad(*target, other, hooks);
+    assert(published == 2 && !target->memory().slotBus().peripheral(6));
 }
 
 void tapes()
@@ -966,6 +1011,51 @@ void windowsShapedPaths()
         assert(kept.size() == 1 && kept[0].find("network path") == std::string::npos &&
                kept[0].find("missing") != std::string::npos);
     }
+    // A path whose TEXT is local but whose symlinks reach /net: "up" is a
+    // link to "/", so <dir>/up/../net/h/x folds LEXICALLY to <dir>/net/h/x
+    // (native) while the kernel walks it to /net/h/x. Refused before any
+    // lookup under /net, so this test dials no one even where autofs runs.
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::u8path(pom2test::tempPath("pom2-automount-walk"));
+        std::error_code ec;
+        fs::remove(dir / "up", ec);          // the link itself, never "/"
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir / "sub", ec);
+        ec.clear();
+        fs::create_symlink("/", dir / "up", ec);
+        assert(!ec);
+        const std::string climbs = pom2::utf8(dir / "up" / ".." / "net" / "pom2-no-host" / "x.dsk");
+        const std::string through = pom2::utf8(dir / "up" / "net" / "pom2-no-host" / "x.dsk");
+        for (const std::string& p : {climbs, through}) {
+            assert(hostPathShape(p, false) == HostPathShape::Native);
+            assert(physicallyReachesAutomount(p));
+            assert(unfollowedHostPathReason(p).find("network path") != std::string::npos);
+            auto ctrl = std::make_unique<EmulationController>();
+            std::vector<std::string> kept;
+            const std::vector<SessionHostPath> recorded{{6, 0, p}};
+            assert(reopenSessionDisks(*ctrl, recorded, {}, kept) == 0);
+            assert(kept.size() == 1 && kept[0].find("network path") != std::string::npos);
+        }
+        // A link that stays local, a missing file and a plain folder pass.
+        assert(!physicallyReachesAutomount(pom2::utf8(dir / "up" / pom2::utf8(dir).substr(1) / "sub")));
+        assert(!physicallyReachesAutomount(pom2::utf8(dir / "sub" / "missing" / "x.dsk")));
+        assert(unfollowedHostPathReason(pom2::utf8(dir / "sub")).empty());
+        // /net itself names no host: a working directory there allows nothing.
+        assert(physicallyReachesAutomount("/net/pom2-no-host/x.dsk", "/net"));
+        assert(!physicallyReachesAutomount("x.dsk") && "relative: the caller resolves it first");
+        fs::remove(dir / "up", ec);
+        fs::remove_all(dir, ec);
+    }
+    // A fence hands back the caller's spelling when its canonical form reads
+    // as a share and the spelling does not (a Windows mapped drive letter
+    // canonicalises to UNC; "//x" stands in for it here, and is "/x" to a
+    // POSIX kernel): recorded as UNC, the next session load refused it.
+    assert(approvedHostPathSpelling("/pom2-no-such-dir/x.dsk", "//pom2-no-such-dir/x.dsk") ==
+           "/pom2-no-such-dir/x.dsk");
+    assert(approvedHostPathSpelling("/pom2-no-such-dir/y.dsk", "//pom2-no-such-dir/x.dsk") ==
+           "//pom2-no-such-dir/x.dsk" && "another file: the canonical form stays");
+    assert(approvedHostPathSpelling("/pom2-no-such-dir/../x.dsk", "/x.dsk") == "/x.dsk");
 #endif
     // The debugger's files a session names: a share is never opened, on any
     // load; nor a RELATIVE spelling — "../../net/host/x" is not a share by
@@ -1097,7 +1187,7 @@ int main()
     quickSlots();
     swapFailsTheTransferInFlight();
     sessionMachineKeepsUserSerialAndClockSettings();
-    profiles(); legacyBundles(); zipAndExpansions(); transwarp(); cffaAndFolder(); outgoingDurability(); tapes();
+    profiles(); legacyBundles(); zipAndExpansions(); transwarp(); cffaAndFolder(); outgoingDurability(); sessionSavedMidWrite(); tapes();
     tapeRewindSession();
     premiumSoftCardSurvivesARefusedLoad();
     auto source = std::make_unique<EmulationController>();

@@ -133,10 +133,11 @@ std::optional<std::string> safeCwdRelativePath(const std::string& in,
     if (hostPathShapeHere(in) == HostPathShape::Network) return std::nullopt;
     std::error_code ec;
     // ...and a RELATIVE spelling that climbs to one ("../../../net/host/x"
-    // reads as Relative): decided on the lexical absolute form, from the
-    // working directory as the kernel reports it — no stat on the input yet.
+    // reads as Relative), or links that do ("/var/run/../net/h"): from the
+    // kernel's working directory, then walked with lstat/readlink (no mount).
     const fs::path here = fs::current_path(ec);
-    if (ec || reachesNetworkFrom(in, here)) return std::nullopt;
+    if (ec || reachesNetworkFrom(in, here) ||
+        physicallyReachesAutomount(pom2::utf8(here / pom2::fsPath(in)), here)) return std::nullopt;
     const fs::path cwd = fs::weakly_canonical(here, ec);
     if (ec) return std::nullopt;
     // `weakly_canonical` only resolves the existing prefix of its argument;
@@ -164,6 +165,8 @@ std::optional<std::string> safeCwdRelativePath(const std::string& in,
             if (q == p.end() || *r != *q) return false;
         return true;
     };
+    // A mapped drive letter keeps its spelling, not its UNC form (SessionMedia.h).
+    const auto approved = [&] { return approvedHostPathSpelling(in, full); };
     // The launch directory is a jail only when it is not above the user's
     // files: a Finder launch runs from `/`, an AppImage desktop launch from
     // $HOME, and nothing chdirs — so "under cwd" let /disk and
@@ -180,8 +183,8 @@ std::optional<std::string> safeCwdRelativePath(const std::string& in,
 #endif
     const fs::path home = !homeEnv.empty() ? fs::weakly_canonical(homeEnv, ec) : fs::path();
     if (!(home.empty() ? cwd == cwd.root_path() : under(cwd, home)) && under(cwd, full))
-        return pom2::utf8(full);
-    if (under(fs::weakly_canonical(pom2::userDataDir(), ec), full)) return pom2::utf8(full);
+        return approved();
+    if (under(fs::weakly_canonical(pom2::userDataDir(), ec), full)) return approved();
     if (mustExist) {
         // The install tree, for reading — its ASSET folders, not the whole
         // parent of the binary: on an FHS install that parent is /usr, on
@@ -190,10 +193,10 @@ std::optional<std::string> safeCwdRelativePath(const std::string& in,
         // Contents/Resources, the FHS share/POM2 and a source tree's disk
         // folders remain.
         const fs::path exe = fs::weakly_canonical(pom2::executableDir(), ec);
-        if (under(exe, full)) return pom2::utf8(full);
+        if (under(exe, full)) return approved();
         for (const char* sub : { "Resources", "share/POM2", "bundled_disks",
                                  "disks_5.4", "disks_3.5", "hdv" })
-            if (under(exe.parent_path() / pom2::fsPath(sub), full)) return pom2::utf8(full);
+            if (under(exe.parent_path() / pom2::fsPath(sub), full)) return approved();
     }
     return std::nullopt;
 }
@@ -343,20 +346,19 @@ void AiControlServer::setAuthToken(const std::string& token)
 {
     // The same trim the header gets in readRequest (SP / HTAB), plus the line
     // breaks and form feeds a token pasted into a config file can carry.
-    const char* const kSpace = " \t\r\n\f\v";
-    const std::size_t first = token.find_first_not_of(kSpace);
-    const std::string trimmed = first == std::string::npos
-        ? std::string()
-        : token.substr(first, token.find_last_not_of(kSpace) - first + 1);
+    const std::string trimmed = normalizeToken(token);
+    const bool hadSpace = trimmed.size() != token.size();
     bool changed = false;
     {
         std::lock_guard<std::mutex> lk(mtx_);
-        changed = authToken_ != trimmed;
+        changed = authToken_ != trimmed || authTokenHadSpace_ != hadSpace;
         authToken_ = trimmed;
+        authTokenHadSpace_ = hadSpace;
     }
-    // Said once per change, never the secret itself (the panel calls this on
+    // Said once per change of the RAW input ("   " after "" leaves the token
+    // empty both times), never the secret itself (the panel calls this on
     // every keystroke).
-    if (changed && trimmed.size() != token.size()) {
+    if (changed && hadSpace) {
         if (trimmed.empty())
             pom2::log().warn("AICtrl",
                 "the configured token is only whitespace: it counts as NO token, and the "
@@ -396,7 +398,6 @@ void AiControlServer::attach(EmulationController* ctrl,
     // in the null-check that precedes it.
     disk6_.store(disk6, std::memory_order_release);
     hdv5_ .store(hdv5,  std::memory_order_release);
-    machineEpoch_.fetch_add(1, std::memory_order_acq_rel);   // a new machine: see slotLog_
 }
 
 void AiControlServer::detach()
@@ -413,7 +414,6 @@ void AiControlServer::detach()
     // need clearing.
     disk6_.store(nullptr, std::memory_order_release);
     hdv5_ .store(nullptr, std::memory_order_release);
-    machineEpoch_.fetch_add(1, std::memory_order_acq_rel);
 }
 
 bool AiControlServer::start(uint16_t port)
@@ -715,12 +715,15 @@ bool AiControlServer::readRequest(socket_t fd, Request& req)
     } else if (req.method == "POST" || req.method == "PUT" || req.method == "PATCH") {
         // A body with no Content-Length: read as empty, it changed the
         // request — `POST /reset {"kind":"soft"}` became the default HARD
-        // reset and answered 200. Refused when the bytes are already here
-        // (a stray CRLF after the headers is tolerated); bytes still in
-        // flight cannot be told from no body without waiting for them.
+        // reset and answered 200. Refused when the bytes are here, or come
+        // in a second write within 50 ms (a stray CRLF is tolerated).
         // Not when the bytes begin a request line: a PIPELINED second
         // request (unread: one per connection) — the first gets its answer.
-        const size_t extra = buffer.find_first_not_of("\r\n", bodyStart);
+        size_t extra = buffer.find_first_not_of("\r\n", bodyStart);
+        if (extra == std::string::npos) {
+            aictl::appendLateBytes(fd, buffer, 50);
+            extra = buffer.find_first_not_of("\r\n", bodyStart);
+        }
         if (extra != std::string::npos && !aictl::beginsRequestLine(buffer, extra)) {
             req.framingError = "a request body needs a Content-Length header";
             return false;
@@ -1812,8 +1815,8 @@ void AiControlServer::handleSnapshotLoad(socket_t fd, const Request& req)
         const std::string reopened = reopen ? "," + reopenRecordedDisks(recorded, {}) : std::string();
         if (stoppedGiven) hold.settle(!stopped);
         else if (saved != SessionRunState::NotRecorded) hold.settle(saved == SessionRunState::Running);
-        hold.resume();
-        const bool endsStopped = ctrl_->getMode() != EmulationController::Mode::Running;
+        const bool runAsked = hold.resume();   // a run deferred by a rebuild counts
+        const bool endsStopped = !runAsked && ctrl_->getMode() != EmulationController::Mode::Running;
         sendJsonOk(fd, "{\"path\":\"" + jsonEscape(*safe) + "\"" + reopened + ",\"stopped\":" +
                        (endsStopped ? "true" : "false") + "," + notesJson(notes) + "}");
         return;

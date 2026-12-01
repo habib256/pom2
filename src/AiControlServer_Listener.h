@@ -220,6 +220,20 @@ inline bool beginsRequestLine(const std::string& buf, std::size_t at)
            buf[i + 1] != '\r' && buf[i + 1] != '\n';
 }
 
+/// What arrives within `waitMs` after the header block, appended to `buf`:
+/// one recv, only once the socket is readable, so it never blocks. A client
+/// that writes the headers and then the body in a second send() leaves the
+/// body out of the header loop's last recv, and a POST with no
+/// Content-Length must still see it to refuse it. The wait is paid only by
+/// such a POST that really has nothing after its headers.
+inline void appendLateBytes(pom2::socket_t fd, std::string& buf, int waitMs)
+{
+    if (pom2::waitSocket(fd, pom2::SocketWait::Read, waitMs) != pom2::WaitResult::Ready) return;
+    char chunk[2048];
+    const pom2::iolen_t got = pom2::recvSocket(fd, chunk, sizeof(chunk));
+    if (got > 0) buf.append(chunk, chunk + got);
+}
+
 }  // namespace pom2::aictl
 
 #endif // POM2_HAS_SOCKETS

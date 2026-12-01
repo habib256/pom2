@@ -214,6 +214,16 @@ inline bool startsWithNoCase(std::string_view s, std::string_view prefix)
     return true;
 }
 
+/// True when `code` from `at` on, past its blanks, is `=` and not `==`.
+/// Forward only: it runs once per `*` of a line, so a trim (which also eats
+/// the blanks at the END of the line) would make a row of `* * * …` followed
+/// by a long run of blanks cost the square of its length.
+inline bool startsAssignment(std::string_view code, std::size_t at)
+{
+    while (at < code.size() && (code[at] == ' ' || code[at] == '\t')) ++at;
+    return at < code.size() && code[at] == '=' && !(at + 1 < code.size() && code[at + 1] == '=');
+}
+
 /// A small evaluator for `!pseudopc` addresses. Anything it does not know —
 /// `*`, functions, comparisons, ACME's keyword operators — makes the
 /// expression unresolved, never a guess.
@@ -387,6 +397,11 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
     std::vector<Context> contexts;
     std::vector<Block> blocks;
     std::vector<long> open;                 // indices into blocks, -1 for a plain block
+    // The !pseudopc blocks of `open` alone, outermost first: the innermost
+    // one is the back, and walking `open` for it (or settling every entry)
+    // on every row cost the nesting depth per row — 4095 plain braces then
+    // two million rows was billions of steps.
+    std::vector<long> pseudoOpen;
     std::vector<Placed> placed;
     std::map<std::string, long long, std::less<>> assigned;
     std::size_t pos = 0, number = 0;
@@ -460,9 +475,7 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
         if (contexts.empty()) return fail("Row outside any source file");
         const Context ctx = contexts.back();
 
-        long active = -1;
-        for (auto k = open.size(); k-- > 0;)
-            if (open[k] >= 0) { active = open[k]; break; }
+        long active = pseudoOpen.empty() ? -1 : pseudoOpen.back();
 
         // Braces, assignments and buffer jumps — in the lines read from a
         // file only; a reported macro body is a copy of its definition.
@@ -498,9 +511,7 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
                 } else if (c == '!' && statementStart && startsWithNoCase(code.substr(k), "!skip") &&
                            (k + 5 >= code.size() || !isNameChar(code[k + 5]))) {
                     jumped = true;
-                } else if (c == '*' && statementStart &&
-                           trim(code.substr(k + 1)).substr(0, 1) == "=" &&
-                           trim(code.substr(k + 1)).substr(0, 2) != "==") {
+                } else if (c == '*' && statementStart && startsAssignment(code, k + 1)) {
                     jumped = true;
                 } else if (c == '{') {
                     if (open.size() >= 4096) return fail("Blocks nested too deep");
@@ -511,12 +522,16 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
                         blocks.push_back(b);
                         active = static_cast<long>(blocks.size() - 1);
                         open.push_back(active);
+                        pseudoOpen.push_back(active);
                         pseudoAt = std::string_view::npos;
                     } else {
                         open.push_back(-1);
                     }
                 } else if (c == '}') {
-                    if (!open.empty()) open.pop_back();
+                    if (!open.empty()) {
+                        if (open.back() >= 0) pseudoOpen.pop_back();
+                        open.pop_back();
+                    }
                 }
             }
         }
@@ -536,7 +551,13 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
                 block.offset = block.value - static_cast<long long>(row.address);
             }
         };
-        for (long b : open) settle(b);
+        // A block is settled together with every block open around it, so
+        // the settled ones are the outermost: from the innermost out, the
+        // first one already settled ends the walk (each is settled once).
+        for (auto k = pseudoOpen.size(); k-- > 0;) {
+            if (blocks[static_cast<std::size_t>(pseudoOpen[k])].offsetKnown) break;
+            settle(pseudoOpen[k]);
+        }
         settle(active);
         // A previous "..." row runs on to here, unless the buffer jumped.
         if (lastMore >= 0) {

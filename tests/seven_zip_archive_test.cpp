@@ -141,6 +141,14 @@ int main()
         CHECK(!z.extract(1, out, err, 1000));
         CHECK(err.find("too large") != std::string::npos);
         CHECK(z.extract(0, out, err, 1000) && out.size() == 5);
+        // Each member names the block reading it decodes, and that block's
+        // whole size: the three files share the one solid block, the
+        // folder has none.
+        const auto& e = z.entries();
+        CHECK(e.size() == 4);
+        for (std::size_t i = 0; i < 3 && i < e.size(); ++i)
+            CHECK(e[i].block == 0 && e[i].blockBytes == 286725);
+        CHECK(e.size() == 4 && e[3].block == pom2::SevenZipArchive::kNoBlock && e[3].blockBytes == 0);
     }
 
     // 4. Damage. A flip in the packed data, the header or the signature

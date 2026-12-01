@@ -407,6 +407,13 @@ bool EmulationController::beginInputPlaybackLocked(std::vector<pom2::TimedInput>
         error = "This recording's game port and keyboard levels are damaged.";
         return false;
     }
+    // The clocks too (InputEvent.h, clockEntryIsSane): a ratio of 0 would
+    // reach the beam as an infinite clock ratio.
+    for (const pom2::TimedInput& t : entries)
+        if (t.event.kind == pom2::InputEvent::Kind::Clock && !pom2::clockEntryIsSane(t.event)) {
+            error = "This recording's changes of speed are damaged.";
+            return false;
+        }
     if (entries[0].cycle != now) {
         error = "The machine does not stand where the recording starts (its session did not\n"
                 "load the same machine).";

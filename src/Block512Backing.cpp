@@ -539,10 +539,21 @@ Block512Backing::takeWriteBack(std::vector<uint8_t> scratch)
                 path_ = pom2::utf8(was.parent_path() / pom2::fsPath(pom2::utf8(was.stem()) + ".guest-" + std::to_string(now) + "-" +
                                               std::to_string(mountId_) + again + ext));
                 diverted_ = true;
+                // A new target, a new verdict: a commit still in flight for
+                // the old one (two captures can be, through a sync or an
+                // eject during a background save) reports into the old
+                // token, which nobody reads. Sharing one, its late verdict
+                // re-armed the whole-volume capture over a copy that already
+                // existed — so the flag that ends it was never set again, and
+                // every later autosave copied up to 32 MiB under the machine
+                // lock — or abandoned a fresh, complete copy for another.
+                fileVerdict_ = std::make_shared<std::atomic<int>>(0);
+                mountStamp_ = {};
+                awaitingDivert_ = true;
+                copyCreated_ = std::make_shared<std::atomic<bool>>(false);
             }
-            mountStamp_ = {};
-            awaitingDivert_ = true;
-            copyCreated_ = std::make_shared<std::atomic<bool>>(false);
+            // Otherwise a verdict about the image from a capture taken before
+            // the diversion: the copy stands, and so does its state.
         }
         if (awaitingDivert_ && copyCreated_ && copyCreated_->load()) awaitingDivert_ = false;
     }
@@ -776,6 +787,24 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
     // only image half-updated when a later write/flush failed.
     std::ifstream source(pom2::fsPath(pending.path), std::ios::binary | std::ios::ate);
     if (!source) {
+        // A diverted mount's copy deleted from a folder that is still there
+        // (it looks like junk beside the image) never comes back, and only
+        // the dirty blocks travel: no retry could rebuild it, every later
+        // save failed, and the quit lost the guest's writes. The next take
+        // starts a fresh copy and sends the whole volume.
+        std::error_code gone;
+        const auto copyPath = pom2::fsPath(pending.path);
+        const auto folder = copyPath.has_parent_path() ? copyPath.parent_path()
+                                                       : std::filesystem::path(".");
+        if (pending.diverted && pending.verdict && pending.wholeVolume.empty() &&
+            !std::filesystem::exists(std::filesystem::symlink_status(copyPath, gone)) &&
+            std::filesystem::is_directory(folder, gone)) {
+            pending.verdict->store(2);
+            error = pending.path + " was removed; your disk goes, whole, to a new copy "
+                    "beside it at the next save (repeat the command).";
+            pom2::log().warn("HDV", error);
+            return false;
+        }
         // A file that is gone is not replaced: an unplugged stick comes back,
         // and the save lands when it does (pinned by block_autosave).
         error = "Cannot open " + pending.path + " for read";

@@ -10,6 +10,100 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-02 — Ten adversarial hunts over the fixes of 2026-12-01
+
+Each of the ten areas below was read again with one aim: prove the fix of
+the day before wrong, incomplete, or harmful to the code beside it. What
+held is not listed. Nothing here changes what a program sees at x1 with no
+accelerator.
+
+**Sessions and drives**
+
+- A session saved while DOS or ProDOS was writing a sector loads on another
+  machine (another profile or card set). The load refused half-way, leaving
+  the running machine with the session's cards and its own memory. A drive
+  being written to on the RUNNING machine is still refused, before anything
+  is touched, and the message says that RESET ends a write the program never
+  finishes.
+- A floppy whose image another program changed comes back as the copy POM2
+  was saving it to after a Slot Config Apply, a machine switch, a relaunch or
+  a session reopen. It came back as the other program's file, and the guest's
+  next saves went into it. Disk II and //c+ 3.5" drives; 3.5" units on
+  SmartPort and Liron cards still reopen the original file.
+- Write-protecting a `.guest-…` copy or a `.recovered.woz` is respected: the
+  disk carries on in a fresh copy and the protected file is not written again.
+- HDV: a diverted copy that was deleted is made again, whole (every later
+  save failed, and the writes were lost at quit). A late verdict from a save
+  taken before the diversion no longer makes every autosave copy the whole
+  volume under the machine lock. A SmartPort card's 3.5" unit reports a
+  diversion made by a flush, as the Liron did.
+
+**Archives**
+
+- A ShrinkIt archive with two disks named alike (`ULTIMA.V.1`, `ULTIMA.V.2`)
+  gives both; a member name that is not UTF-8 mounts (the bytes become `_`;
+  on Windows it could end POM2); a name over 200 bytes mounts, cut to 160
+  with its extension kept.
+- A cache move that fails is reported and tried again at the next open,
+  instead of being recorded as done. A crafted `.7z` cannot make POM2 decode
+  gigabytes for a few kilobytes: the set stops at 256 MiB of solid blocks.
+- Not closed: the one-time move of an old shared cache copy can rename a file
+  a drive is using. It needs the list of mounted paths, which the media
+  source does not have.
+
+**Paths and the control server**
+
+- A recorded path that reaches `/net/…` only through a symlink
+  (`/var/run/../net/host/x`, `/proc/self/root/net/host/x`) is refused like a
+  plain `/net` path. POM2 walks the links itself with calls that mount
+  nothing; the control server's fence does the same, and the Debugger's
+  Source tab no longer opens a source-map row placed on another machine.
+- Windows: a file opened through the control server from a mapped drive
+  keeps its drive-letter spelling (recorded as UNC, the next session load
+  refused it).
+- A token of only spaces no longer opens the server while the log and the
+  panel say a secret is set; an environment variable of only whitespace
+  counts as unset. `GET /slot-log` keeps a half-read log across a machine
+  change. A `POST` whose body arrives in a second write with no
+  `Content-Length` is a 400 (it ran the default hard reset).
+- Uthernet II: the guest's own chip reset no longer re-arms the "said once"
+  warnings, and each reason for a refusal has its line, so the one naming
+  `uthernet_allow_loopback` is not hidden by an earlier refusal. FujiNet N::
+  one line per device for a refused or unresolvable URL.
+
+**Time**
+
+- A speed budget within 1 % of x1 (an AI `/speed` of 17 100) no longer puts
+  the cards' machine clock on the paced clock: timers and the platter ran up
+  to 1 % off the beam, measurably, and it went into saved sessions.
+- Slow motion with the disk turbo no longer freezes the machine with an Echo+
+  or a Porte Parole plugged in: a full sound queue takes nothing more until
+  it is played.
+- Passport MIDI: a `.mid` recording survives a rebuild of the machine (every
+  later note landed on one instant) and the host synth is silenced then;
+  under MAX or the disk turbo the live port catches up instead of dropping
+  note-offs; the pacing factor is read in one piece.
+- A `.pom2rec` whose clock entry is zero, infinite or NaN is refused.
+
+**Threads and gates**
+
+- Using the cassette deck during an input recording ends the recording (it
+  was saved as valid and never played back). `--step` during a rebuild is
+  refused and logged. A run asked for as a rebuild began is no longer
+  forgotten when the rebuild is refused. `/program/load` and `/session/load`
+  replies say what happened when a switch overlaps them.
+
+**Debugger**
+
+- A crafted ACME report or cc65 `.dbg` (the symbol import this time) no
+  longer hangs the UI.
+- Premium SoftCard //e: with the A15 flip and ALTZP, the heatmap records
+  `$D000-$FFFF` on the aux RAM the CPU reaches; a Memory Viewer on aux shows
+  the text page at `$0400-$07FF`, not the card's DRAM. Not closed: the debug
+  bank and breakpoints there, the magnified zero-page and stack grids, and a
+  Step Back while a card's Z80 runs (the cards drop their pacing remainder
+  when a frame is restored, so the replay runs the Z80 slightly ahead).
+
 ## 2026-12-01 — Ten bug hunts: data safety, session paths, time, the new inspectors
 
 Ten read-through hunts, one area each, then the fixes. Nothing here changes

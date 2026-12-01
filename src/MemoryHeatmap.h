@@ -243,7 +243,9 @@ private:
     /// The cell an access reaches: locate(), except for an aux access while
     /// the aux-slot card inverts A15 (the Premium SoftCard //e), which
     /// reaches addr ^ $8000 — something the bank alone cannot say below
-    /// $C000 (Memory::debugBank). `flipped` is the card's state at the access.
+    /// $C000 (Memory::debugBank) — and, for the aux language card under
+    /// ALTZP, its physical cell ^ $8000. `flipped` is the card's state at the
+    /// access.
     static Cell cellOf(uint16_t addr, DebugBank bank, bool flipped);
     bool auxFlipped() const;
     const Memory& mem_;

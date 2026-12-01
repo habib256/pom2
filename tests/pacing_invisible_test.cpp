@@ -160,7 +160,11 @@ std::string guestOutputs(EmulationController& c)
             std::vector<MidiOutByte> m;
             midi->drainMidiOut(m);
             out += "midi" + std::to_string(s) + ":";
-            for (const auto& e : m) out += std::to_string(e.cycle) + "/" + std::to_string(e.byte) + ",";
+            // The bus tick too: it is the stamp the .mid and the live port
+            // time by, so a pacing that moved it is a guest-visible change.
+            for (const auto& e : m)
+                out += std::to_string(e.cycle) + "/" + std::to_string(e.byte) + "/" +
+                       std::to_string(e.busTick) + ",";
             out += ";";
         }
     }

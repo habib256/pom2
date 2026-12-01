@@ -31,6 +31,10 @@ namespace pom2 {
 const char* const kRebuildingRefusal =
     "the machine is being switched to another model: nothing was loaded or "
     "started; retry once the switch is done";
+const char* const kRebuildingStartRefusal =
+    "the machine began switching to another model after the program was "
+    "stored: it was not started (what was already loaded stays in memory "
+    "until the switch resets it); retry once the switch is done";
 
 bool readProgramImage(const std::string& path, int explicitAddress,
                       ProgramImage& out, std::string& error)
@@ -225,16 +229,17 @@ void MachineHold::settle(bool running)
     decided_    = true;
 }
 
-void MachineHold::resume()
+bool MachineHold::resume()
 {
-    if (!engaged_) return;
+    if (!engaged_) return false;
     engaged_ = false;
     // A start() owed to the holds (a rebuild that ended while this one was
     // engaged) runs the machine as the rebuild meant to — unless the
     // sequence decided how it ends (settle).
     const bool owed = emu_.releaseMachineHold();
-    if (decided_ ? wasRunning_ : (wasRunning_ || owed))
-        emu_.setMode(EmulationController::Mode::Running);
+    const bool run = decided_ ? wasRunning_ : (wasRunning_ || owed);
+    if (run) emu_.setMode(EmulationController::Mode::Running);
+    return run;
 }
 
 } // namespace pom2

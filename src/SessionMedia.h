@@ -83,11 +83,36 @@ enum class HostPathShape { Native, Foreign, Relative, Network };
 HostPathShape hostPathShape(const std::string& utf8, bool hostIsWindows);
 /// hostPathShape for this build's host.
 HostPathShape hostPathShapeHere(const std::string& utf8);
-/// Why a RECORDED path is not followed here, from its text alone: "is a
-/// network path; it was not opened", "is not a path on this computer"
-/// (foreign or relative — a save records absolute paths), or empty for a
-/// native one. The one wording for disks and debugger files alike.
+/// Why a RECORDED path is not followed here: "is a network path; it was not
+/// opened", "is not a path on this computer" (foreign or relative — a save
+/// records absolute paths), or empty for a native one. The one wording for
+/// disks and debugger files alike. Judged from the text, then — for a
+/// native POSIX path — by physicallyReachesAutomount, whose lstat/readlink
+/// calls mount nothing.
 std::string unfollowedHostPathReason(const std::string& utf8);
+/// True when the absolute POSIX path `utf8`, walked the way the kernel walks
+/// it, reaches the automounter's /net although its text does not:
+/// "/var/run/../net/host/x" where /var/run is a link to /run, or
+/// "/proc/self/root/net/host/x". A lexical test cannot see a symlink, so
+/// each one is followed by hand (lstat + readlink, which never trigger an
+/// automount), ".." is taken from the physical directory, and the walk stops
+/// BEFORE the first lookup under /net. Past a missing component the rest is
+/// folded lexically, as weakly_canonical folds it. `inside`: a canonical
+/// directory already on /net (a working directory on a share) — its
+/// ancestors and the paths under it are the user's own choice. Always false
+/// on Windows and for a relative path.
+bool physicallyReachesAutomount(const std::string& utf8,
+                                const std::filesystem::path& inside = {});
+/// What a path fence hands back for `given` once it approved its canonical
+/// form `canonical` (weakly_canonical of its absolute form). Usually
+/// `canonical`. But a mapped drive letter (Z: on \\nas\dev) canonicalises to
+/// its UNC form, which every later screen reads as a share: a disk mounted
+/// through the fence was recorded as "\\nas\dev\…" and refused at the next
+/// session load, and a debugger file the same. So when `canonical` reads as
+/// a share while the caller's own absolute spelling does not, and that
+/// spelling resolves to the very same place, the spelling is returned.
+std::string approvedHostPathSpelling(const std::string& given,
+                                     const std::filesystem::path& canonical);
 /// True when `utf8`, resolved LEXICALLY against `base` (an absolute
 /// directory, the working directory), lands on another machine that `base`
 /// is not already inside: "../../../net/host/x" from a local folder. The

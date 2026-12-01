@@ -114,8 +114,10 @@ StorageCoordinator::captureRebuildSnapshot(const SlotBus& bus) const
         for (std::size_t drive = 0; drive < disk.drives.size(); ++drive) {
             auto& medium = disk.drives[drive];
             medium.loaded = card->isDiskLoaded(static_cast<int>(drive));
+            // The guest's disk: a diverted mount's sibling, not the image
+            // another program rewrote (DiskImage::persistedPath).
             if (medium.loaded)
-                medium.path = card->getDiskPath(static_cast<int>(drive));
+                medium.path = card->driveImage(static_cast<int>(drive)).persistedPath();
         }
         snapshot.diskII.push_back(std::move(disk));
     }
@@ -237,7 +239,7 @@ bool StorageCoordinator::persistDiskIIDrive(
     if (!card) return false;
 
     const std::string path = card->isDiskLoaded(drive)
-        ? std::string(card->getDiskPath(drive)) : std::string();
+        ? std::string(card->driveImage(drive).persistedPath()) : std::string();
     settings.setString(
         diskIIPathSettingKey(slot, static_cast<std::size_t>(drive)), path);
     settings.setBool("disk_writeback_slot" + std::to_string(slot),

@@ -58,6 +58,7 @@
 #define POM2_MEDIA_AUTOSAVE_H
 
 #include "Logger.h"
+#include "MediaNotch.h"
 #include "Utf8Path.h"
 
 #include <algorithm>
@@ -383,6 +384,12 @@ inline MediaSideFileState mediaSideFileStateLocked(const std::string& path, uint
     if (!now.known || it == order.sideFiles.end() || it->second.lineage != lineage ||
         !it->second.stamp.known)
         return MediaSideFileState::Stranger;
+    // Write-protected since this mount wrote it (the Disk Library's notch,
+    // a chmod): the notch is the disk's, so the file is not ours to replace
+    // either. A chmod moves neither the time nor the size, so the test below
+    // read it as untouched, and the atomic replace carried the read-only
+    // mode over onto new contents (a rename does not ask the target).
+    if (pom2::mediaFileIsReadOnly(path)) return MediaSideFileState::Stranger;
     const MediaFileStamp& mine = it->second.stamp;
     if (!now.sameTimeAndSize(mine)) {
         now = stampMediaFile(path, /*withHash=*/true);
@@ -500,9 +507,9 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
             // write): no longer this mount's, so no longer held by it.
             unholdMediaSideFile(mount.divertedTo, holder);
             target = detail::divertedSiblingFor(path);
-            log().warn("Media", mount.divertedTo + " was changed by another program; it "
-                       "was left as that program wrote it, and the disk as the guest "
-                       "sees it is saved to " + target + " from now on.");
+            log().warn("Media", mount.divertedTo + " was changed by another program "
+                       "or write-protected; it was left as it is, and the disk as "
+                       "the guest sees it is saved to " + target + " from now on.");
         }
     } else if (mounted.known) {
         // Cheap test first; the file is only read when its time or size

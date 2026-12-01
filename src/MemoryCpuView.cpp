@@ -263,6 +263,10 @@ pom2::DebugBank Memory::debugBank(uint16_t addr, bool write) const
         }
         if (write ? lcWriteEnable : lcReadRam) {
             const uint8_t segment = addr >= 0xE000 ? 0 : lcBank2Active ? 2 : 1;
+            // Under an aux-slot card's A15 flip the aux trio is reached at
+            // its physical cell ^ $8000 — aux RAM at $4000-$7FFF — which no
+            // bank at this CPU address can name; it stays AuxLanguage here,
+            // and MemoryHeatmap re-derives the cell from the card's flip.
             const bool auxiliary = iieMode && (iieMemMode & MF_ALTZP);
             return auxiliary ? B{B::AuxLanguage, ramWorksBank_, segment} : B{B::Language,0,segment};
         }

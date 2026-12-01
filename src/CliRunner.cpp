@@ -197,7 +197,17 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                 break;
             case CliAction::Kind::Step: {
                 emu.setMode(EmulationController::Mode::Stopped);
-                emu.requestStep(a.countI);   // queues N steps (counter, not coalesced)
+                // Queues N steps (counter, not coalesced). Refused while a
+                // profile switch or a slot rebuild is under way: no step is
+                // taken, so the sequence stops here and the hold keeps the
+                // mode — handing it over would leave the machine to the
+                // rebuild's restart, running free.
+                if (!emu.requestStep(a.countI)) {
+                    pom2::log().warn("CLI", "--step: the machine is being switched to another "
+                                            "model: no step was taken; retry once the switch is done");
+                    ok = false;
+                    break;
+                }
                 hold.handOver();             // the steps own the mode now
                 stepped = true;
                 pom2::log().info("CLI", "--step requested " + std::to_string(a.countI));

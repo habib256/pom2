@@ -121,6 +121,12 @@ public:
 
     bool        isLoaded()         const { return loaded_; }
     const std::string& path()      const { return path_; }
+    /// As `DiskImage::persistedPath`: the image, or the sibling this mount
+    /// saves to since another program changed it — the file a remount must
+    /// open.
+    const std::string& persistedPath() const {
+        return autosave_.divertedTo().empty() ? path_ : autosave_.divertedTo();
+    }
     const std::string& lastError() const { return lastError_; }
     ImageKind   kind()             const { return kind_; }
     bool isBitstream() const {

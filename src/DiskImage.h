@@ -163,6 +163,16 @@ public:
 
     bool        isLoaded()       const { return loaded; }
     const std::string& getPath() const { return path; }
+    /// The file that holds the disk as the guest sees it: the image, or the
+    /// sibling this mount saves to since another program changed the image
+    /// (MediaAutosave.h, "External change"). What a remount must open — a
+    /// slot rebuild, the next launch, a session's reopen. Remounting
+    /// `getPath()` there put the other program's file back in the drive and
+    /// the guest's next saves into it, while a diverted hard disk already
+    /// came back as its copy.
+    const std::string& persistedPath() const {
+        return autosave_.divertedTo().empty() ? path : autosave_.divertedTo();
+    }
     const std::string& getLastError() const { return lastError; }
 
     /// Read one nibble from `track` at buffer index `index`. `index` is

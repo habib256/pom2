@@ -258,6 +258,15 @@ HeatData::Cell MemoryHeatmap::cellOf(uint16_t addr, DebugBank bank, bool flipped
         (bank.kind == DebugBank::Aux || bank.kind == DebugBank::AuxLanguage) &&
         bank.index < kMaxAuxBanks)
         return {auxPlane(bank.index), static_cast<uint16_t>(addr ^ 0x8000)};
+    // At $D000 and up, the aux language card (ALTZP) is flipped as well: the
+    // access reaches the physical cell of its bank, A15 inverted — aux RAM at
+    // $4000-$7FFF, not the language card's own RAM that debugBank names
+    // (MemoryLanguageCard.cpp, languageCardRamPeek / languageCardWrite).
+    if (flipped && addr >= 0xD000 && bank.kind == DebugBank::AuxLanguage &&
+        bank.index < kMaxAuxBanks) {
+        const int p = lcPhysical(addr, bank.segment);
+        if (p >= 0) return {auxPlane(bank.index), static_cast<uint16_t>(p ^ 0x8000)};
+    }
     return locate(addr, bank);
 }
 
@@ -275,9 +284,9 @@ bool MemoryHeatmap::auxFlipped() const
 
 void MemoryHeatmap::note(Kind kind, uint16_t addr, DebugBank bank)
 {
-    const bool auxBelowC000 = addr < 0xC000 &&
-        (bank.kind == DebugBank::Aux || bank.kind == DebugBank::AuxLanguage);
-    const Cell c = cellOf(addr, bank, auxBelowC000 && auxFlipped());
+    // Any aux access may be flipped: below $C000, and the aux language card.
+    const bool auxAccess = bank.kind == DebugBank::Aux || bank.kind == DebugBank::AuxLanguage;
+    const Cell c = cellOf(addr, bank, auxAccess && auxFlipped());
     if (c.plane < 0) return;
     const uint32_t t = stamp();
     PlaneData& d = planeForWrite(c.plane);

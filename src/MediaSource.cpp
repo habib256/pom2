@@ -94,20 +94,54 @@ void adoptLegacyCopy(const fs::path& legacy, const fs::path& dest)
         fs::rename(legacy, dest, ec);
 }
 
+// The length of the well-formed UTF-8 sequence at `s[i]`, or 0 when the
+// bytes there are not one (a stray continuation byte, a truncated or
+// overlong sequence, a surrogate, a code point past U+10FFFF).
+std::size_t utf8SequenceAt(const std::string& s, std::size_t i)
+{
+    const auto at = [&](std::size_t k) { return static_cast<unsigned char>(s[k]); };
+    const unsigned char b = at(i);
+    if (b < 0x80) return 1;
+    std::size_t n = 0;
+    unsigned char lo = 0x80, hi = 0xBF;   // the second byte's range
+    if (b >= 0xC2 && b <= 0xDF) n = 2;
+    else if (b >= 0xE0 && b <= 0xEF) { n = 3; if (b == 0xE0) lo = 0xA0; if (b == 0xED) hi = 0x9F; }
+    else if (b >= 0xF0 && b <= 0xF4) { n = 4; if (b == 0xF0) lo = 0x90; if (b == 0xF4) hi = 0x8F; }
+    else return 0;
+    if (i + n > s.size() || at(i + 1) < lo || at(i + 1) > hi) return 0;
+    for (std::size_t k = 2; k < n; ++k)
+        if ((at(i + k) & 0xC0) != 0x80) return 0;
+    return n;
+}
+
 // A file name safe on every host, from the last segment of a URL, a path or
 // a member. Only a URL has a query or a fragment to drop: in a local path,
 // a zip member or a gzip name, '#' and '?' are part of the name (cut there,
 // "a#b.dsk.gz" became "a" and the ".gz" erase below ran off its end).
+//
+// The name goes to the OS as UTF-8 (Utf8Path.h), and a zip written without
+// its UTF-8 flag spells "Énigme.dsk" in CP437, a gzip in ISO 8859-1: bytes
+// that are not UTF-8. Windows' conversion throws on them, which ended the
+// process from a drop, and APFS refuses them ("Illegal byte sequence"). Each
+// such byte becomes '_'; a name that is already UTF-8 is unchanged.
 std::string safeName(std::string s, bool url = false)
 {
     if (url)
         if (const auto q = s.find_first_of("?#"); q != std::string::npos) s.erase(q);
     if (const auto slash = s.find_last_of("/\\"); slash != std::string::npos) s.erase(0, slash + 1);
     std::string out;
-    for (char c : s) {
+    for (std::size_t i = 0; i < s.size();) {
+        const char c = s[i];
         const unsigned char u = static_cast<unsigned char>(c);
+        if (u >= 0x80) {
+            const std::size_t n = utf8SequenceAt(s, i);
+            if (n == 0) { out.push_back('_'); ++i; }
+            else { out.append(s, i, n); i += n; }
+            continue;
+        }
         if (u == '%' || u < 0x20 || std::string("<>:\"|?*").find(c) != std::string::npos) out.push_back('_');
         else out.push_back(c);
+        ++i;
     }
     return out.empty() ? std::string("image") : out;
 }
@@ -308,6 +342,25 @@ std::string withTag(const std::string& name, std::size_t tag)
     return dot == std::string::npos || dot == 0 ? name + t : name.substr(0, dot) + t + name.substr(dot);
 }
 
+// The longest leaf a member's cache copy takes. A host's name limit is 255
+// bytes, and the copy's name adds the key and '-' (33), a write's temporary
+// ".<pid>-<n>.pom2tmp" and a diverted save's ".guest-<date>-<time>": a
+// member named longer than about 200 bytes could not be unpacked at all.
+constexpr std::size_t kMaxLeafBytes = 160;
+
+// `name` cut to kMaxLeafBytes, its extension kept (it picks the drive) and
+// the cut made on a UTF-8 character boundary.
+std::string boundedLeaf(const std::string& name)
+{
+    if (name.size() <= kMaxLeafBytes) return name;
+    const auto dot = name.find_last_of('.');
+    const std::string ext = dot == std::string::npos || dot == 0 || name.size() - dot > 16
+                                ? std::string() : name.substr(dot);
+    std::size_t keep = kMaxLeafBytes - ext.size();
+    while (keep > 0 && (static_cast<unsigned char>(name[keep]) & 0xC0) == 0x80) --keep;
+    return name.substr(0, keep) + ext;
+}
+
 // The disks of a .zip or a .7z: their names, and how to read the i-th. In
 // the archive's order — or in its playlist's, when it holds an .m3u that
 // names disks it holds.
@@ -382,19 +435,50 @@ struct ArchiveImages {
     /// playlist's disks when it names some, else every disk of the archive —
     /// on the sizes the archive declares, before anything is unpacked (each
     /// reader holds a member to its declared size). Returns how many disks
-    /// were left out; `bytes` says whether the size cap stopped the set.
-    std::size_t capSet(bool& bytes)
+    /// were left out; `limit` names the cap that stopped the set.
+    ///
+    /// A .7z has a third bound, on the work: reading a member decodes its
+    /// whole solid block, so a hundred tiny disks each beside 256 MiB of
+    /// zeros in its own block — a few MB of archive — wrote almost nothing
+    /// and decoded 25 GiB on the UI thread. The distinct blocks the set
+    /// reads, the mounted disk's included, stop at kMaxSolidBlockBytes: one
+    /// solid block holding a whole set always fits.
+    std::size_t capSet(std::string& limit)
     {
-        bytes = false;
+        limit.clear();
         // Each term clamped: a .7z states 64-bit sizes, and a hundred of them
         // near 2^64 would wrap the sum back under the cap.
         auto clamp = [](std::uint64_t s) { return std::min<std::uint64_t>(s, kMaxSetBytes + 1); };
         std::uint64_t total = clamp(sizes.front());
+        std::unordered_set<std::uint32_t> blocks;
+        // The bytes reading disk `i` decodes that the set does not already.
+        auto newBlockBytes = [&](std::size_t i) -> std::uint64_t {
+            if (!isSevenZipKind) return 0;
+            const auto& e = sevenZip.entries()[indices[i]];
+            if (e.block == SevenZipArchive::kNoBlock || blocks.count(e.block) != 0) return 0;
+            return std::min<std::uint64_t>(e.blockBytes, kMaxSolidBlockBytes + 1);
+        };
+        auto noteBlock = [&](std::size_t i) {
+            if (isSevenZipKind) blocks.insert(sevenZip.entries()[indices[i]].block);
+        };
+        std::uint64_t decoded = newBlockBytes(0);
+        noteBlock(0);
         std::size_t keep = 1;
         for (; keep < names.size() && keep < kMaxSetImages; ++keep) {
-            if (total + clamp(sizes[keep]) > kMaxSetBytes) { bytes = true; break; }
+            if (total + clamp(sizes[keep]) > kMaxSetBytes) {
+                limit = std::to_string(kMaxSetBytes / (1024u * 1024u)) + " MiB";
+                break;
+            }
+            const std::uint64_t more = newBlockBytes(keep);
+            if (decoded + more > kMaxSolidBlockBytes) {
+                limit = std::to_string(kMaxSolidBlockBytes / (1024u * 1024u)) + " MiB of solid blocks";
+                break;
+            }
             total += clamp(sizes[keep]);
+            decoded += more;
+            noteBlock(keep);
         }
+        if (limit.empty() && keep < names.size()) limit = std::to_string(kMaxSetImages) + " disks";
         const std::size_t left = names.size() - keep;
         names.resize(keep);
         indices.resize(keep);
@@ -433,7 +517,13 @@ struct ArchiveImages {
     // bare-name file found later is the new layout's own, and moving it
     // would hand one member's saves to another. A target already there is
     // never replaced, and in doubt a file stays where it is.
-    void adoptSharedLeafCopies(const fs::path& cacheDir, const std::string& k) const
+    //
+    // False, with `stuck` naming the file, when a move to a free name failed
+    // (Windows refuses to rename a file another program holds open: an
+    // antivirus, a backup tool). The caller then writes neither the marker
+    // nor any file, so the next mount tries again: marked as done, the move
+    // never happened and the member's saves stayed under another's name.
+    bool adoptSharedLeafCopies(const fs::path& cacheDir, const std::string& k, std::string& stuck) const
     {
         std::error_code ec;
         auto cached = [&](const std::string& leaf) { return cacheDir / pom2::fsPath(k + "-" + leaf); };
@@ -469,6 +559,15 @@ struct ArchiveImages {
                 if (!ec) { m.from.clear(); progress = true; }
             }
         }
+        // A move left with its target taken waits on a file that stays where
+        // it is (on purpose, or behind a move that failed: that one is met
+        // here too). One left with its target free is a rename that failed.
+        for (const auto& m : moves) {
+            if (m.from.empty()) continue;
+            const bool taken = fs::exists(m.to, ec);
+            if (ec || !taken) { stuck = pom2::utf8(m.from); return false; }
+        }
+        return true;
     }
 
 private:
@@ -480,14 +579,16 @@ private:
     // cache copies made before keep the guest's writes; the others take
     // their folder into the name ("side1_game.dsk"), and a name still taken
     // a "~N" before its extension. Settled by the archive alone, so the next
-    // mount finds the same names.
+    // mount finds the same names. A name too long for the cache is cut
+    // (`boundedLeaf`) before it is compared, so two cut to one leaf are told
+    // apart like any other pair.
     void assignLeaves()
     {
         const std::size_t n = names.size();
         std::vector<std::string> base(n);
         std::unordered_map<std::string, std::size_t> count;
         for (std::size_t i = 0; i < n; ++i) {
-            base[i] = safeName(names[i]);
+            base[i] = boundedLeaf(safeName(names[i]));
             ++count[lower(base[i])];
         }
         leaves.assign(n, std::string());
@@ -502,7 +603,7 @@ private:
             std::string flat = memberKey(names[i], false);
             std::replace(flat.begin(), flat.end(), '/', '_');
             flat = safeName(flat);
-            if (flat.size() > 160) flat = base[i];      // a host's name limit is 255
+            if (flat.size() > kMaxLeafBytes) flat = base[i];
             std::string leaf = flat;
             for (std::size_t tag = i + 1; used.count(lower(leaf)) != 0; tag += n) leaf = withTag(flat, tag);
             used.insert(lower(leaf));
@@ -720,9 +821,32 @@ void resolveExchange(MediaSourceResult& r, const fs::path& cacheDir)
         r.ok = false;
         return;
     }
+    // One cache file per disk. Two disk records "ULTIMA.V.1" and "ULTIMA.V.2"
+    // both name "ULTIMA.V.po" (the stem stops at the last period), and so do
+    // a GAME.shk's disk "GAME" and its files' volume: the second landed on
+    // the first's file and could never be mounted. The FIRST image of a name
+    // keeps it — the one a cache made before holds — and a later one takes a
+    // "~N" no other image has, whatever its case.
+    std::vector<std::string> leaves(images.size());
+    {
+        std::unordered_set<std::string> used;
+        for (std::size_t i = 0; i < images.size(); ++i) {
+            leaves[i] = safeName(images[i].name);
+            if (!used.insert(lower(leaves[i])).second) leaves[i].clear();
+        }
+        for (std::size_t i = 0; i < images.size(); ++i) {
+            if (!leaves[i].empty()) continue;
+            const std::string name = safeName(images[i].name);
+            std::string leaf = name;   // taken: the first pass tags it
+            for (std::size_t tag = i + 1; used.count(lower(leaf)) != 0; tag += images.size())
+                leaf = withTag(name, tag);
+            used.insert(lower(leaf));
+            leaves[i] = leaf;
+        }
+    }
     std::error_code ec;
     for (std::size_t i = 0; i < images.size(); ++i) {
-        const fs::path dest = cacheDir / pom2::fsPath(k + "-" + safeName(images[i].name));
+        const fs::path dest = cacheDir / pom2::fsPath(k + "-" + leaves[i]);
         // An image already unpacked holds the guest's writes: keep it.
         if (!fs::is_regular_file(dest, ec) && !writeFile(dest, images[i].bytes, r.error)) {
             r.ok = false;
@@ -834,7 +958,12 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
                 const fs::path marker = cacheDir / pom2::fsPath(k + ".leaves");
                 const bool layoutKnown = fs::exists(marker, ec) || ec;   // in doubt, nothing moves
                 if (!layoutKnown) {
-                    members.adoptSharedLeafCopies(cacheDir, k);
+                    std::string stuck;
+                    if (!members.adoptSharedLeafCopies(cacheDir, k, stuck)) {
+                        r.error = "the media cache could not move " + stuck
+                                + " to its new name (another program may hold it open; try again)";
+                        return r;
+                    }
                     static const char kNote[] = "one cache file per disk of the archive\n";
                     std::string why;
                     if (!writeFile(marker, std::vector<uint8_t>(kNote, kNote + sizeof kNote - 1), why)) {
@@ -844,8 +973,8 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
                 }
             }
             // The set stops at the caps; the mounted disk is always in it.
-            bool capBytes = false;
-            const std::size_t leftOut = members.capSet(capBytes);
+            std::string capLimit;
+            const std::size_t leftOut = members.capSet(capLimit);
             // The first disk is read first: a .7z decodes its block once and
             // the others come out of that block's cache.
             const fs::path dest = cacheDir / pom2::fsPath(k + "-" + members.leaves.front());
@@ -886,9 +1015,7 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
             if (leftOut > 0)
                 r.note += std::string(r.note.empty() ? "" : ", ") + std::to_string(leftOut)
                         + (leftOut == 1 ? " more disk" : " more disks") + " left in the " + members.kind
-                        + ": POM2 unpacks at most "
-                        + (capBytes ? std::to_string(kMaxSetBytes / (1024u * 1024u)) + " MiB"
-                                    : std::to_string(kMaxSetImages) + " disks")
+                        + ": POM2 unpacks at most " + capLimit
                         + " from one archive (unpack it to reach the others)";
             r.localPath = pom2::utf8(dest);
             if (cached) {

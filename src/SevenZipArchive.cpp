@@ -228,6 +228,11 @@ bool SevenZipArchive::open(const std::vector<std::uint8_t>& bytes, std::string& 
         std::replace(e.name.begin(), e.name.end(), '\\', '/');
         e.directory = SzArEx_IsDir(&s->db, i);
         e.size = e.directory ? 0 : SzArEx_GetFileSize(&s->db, i);
+        // (UInt32)-1 for an entry with no stream (7zArcIn.c fills it so).
+        if (const UInt32 folder = s->db.FileToFolder[i]; folder < s->db.db.NumFolders) {
+            e.block = folder;
+            e.blockBytes = SzAr_GetFolderUnpackSize(&s->db.db, folder);
+        }
         entries_.push_back(std::move(e));
     }
     impl_ = std::move(s);

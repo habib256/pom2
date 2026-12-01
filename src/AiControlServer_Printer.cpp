@@ -73,17 +73,20 @@ constexpr long kSlotLogPageMax     = 262144;
 
 /// What a GET /slot-log drained from the bus and has not handed out yet, per
 /// slot. Touched only by the server's single worker thread.
+///
+/// It is the head of the bus's own log, and keeps going across a machine
+/// change the way that log does: SlotBus::clear() leaves the ring and its
+/// enable alone, so entries from before a re-plug or a profile switch are
+/// served after it anyway, each with its cycle stamp. Throwing away only this
+/// half (it used to follow attach/detach, which the panel's Start also calls)
+/// lost up to a whole log with no count in "dropped", after a reply had just
+/// promised it as "remaining". POST enable is the clean break: it clears both.
 struct AiControlServer::SlotLogBacklog {
     struct Pending {
         std::vector<SlotBus::SlotAccess> entries;
         std::size_t next = 0;           ///< first entry not yet sent
     };
     std::array<Pending, 8> slots{};
-    std::uint64_t epoch = 0;            ///< machineEpoch_ the entries were drained under
-    /// Under the state lock (attach/detach bump the epoch under it): a
-    /// machine rebuilt since the drain — another card in the slot, another
-    /// profile, a restored session — makes the whole backlog someone else's.
-    void sync(std::uint64_t now) { if (epoch != now) { slots = {}; epoch = now; } }
 };
 
 void AiControlServer::handlePrinterPort(socket_t fd, const Request& req)
@@ -168,12 +171,11 @@ void AiControlServer::handleSlotLog(socket_t fd, const Request& req)
                                     static_cast<std::size_t>(capacity));
             else
                 bus.disableAccessLog(static_cast<int>(slot));
-            if (slotLog_) slotLog_->sync(machineEpoch_.load(std::memory_order_acquire));
         }
         // A restarted log starts empty (enableAccessLog clears it): so does
         // what an earlier drain had not handed out yet. Stopping it keeps
         // both, so the tail can still be read — and the backlog's memory goes
-        // with its last page (below), or with the next machine change.
+        // with its last page (below).
         if (enable && slotLog_) slotLog_->slots[static_cast<std::size_t>(slot)] = {};
         sendJsonOk(fd, std::string("{\"slot\":") + std::to_string(slot) +
                        ",\"enabled\":" + (enable ? "true" : "false") + "}");
@@ -196,7 +198,6 @@ void AiControlServer::handleSlotLog(socket_t fd, const Request& req)
     {
         auto st = ctrl_->lockState();
         SlotBus& bus = st.memory().slotBus();
-        slotLog_->sync(machineEpoch_.load(std::memory_order_acquire));
         enabled = bus.accessLogEnabled(static_cast<int>(slot));
         // The bus is drained only once the previous drain has been handed
         // out whole: the backlog never exceeds one log's capacity, entries

@@ -187,6 +187,11 @@ constexpr std::size_t kMaxBody = 512u * 1024u;
 
 using SteadyPoint = std::chrono::steady_clock::time_point;
 
+/// Log causes said once per device (Fetch::quiet / said, fetchWarned_).
+constexpr unsigned kFetchSaidUnresolved = 1u << 0;
+constexpr unsigned kFetchSaidRefused    = 1u << 1;
+constexpr unsigned kFetchSaidFailed     = 1u << 2;
+
 /// Milliseconds left before `deadline`, never negative.
 /// Destination policy, the same one W5100Device::checkDestination applies and
 /// for the same reason — see the loopback-perimeter rule in CLAUDE.md. The
@@ -240,6 +245,18 @@ void FujiNetNetDevice::fetchInto(Fetch& out, std::string host, uint16_t port,
         out.body  = std::move(body);
     };
 
+    /// A failure line, said once per device and cause: the guest's retry
+    /// loop would otherwise write one per OPEN. `out.quiet` is read-only
+    /// here; what this fetch said goes back through `out.said`.
+    unsigned said = 0;
+    const auto sayOnce = [&out, &said](unsigned cause, const std::string& line) {
+        if ((out.quiet | said) & cause) return;
+        said |= cause;
+        log().warn("FujiNet", line + " (said once)");
+        std::lock_guard<std::mutex> lk(out.mtx);
+        out.said |= cause;
+    };
+
     const SteadyPoint deadline =
         std::chrono::steady_clock::now() + std::chrono::milliseconds(deadlineMs);
 
@@ -247,7 +264,7 @@ void FujiNetNetDevice::fetchInto(Fetch& out, std::string host, uint16_t port,
     if (!resolveBounded(host, std::to_string(port), msLeft(deadline), &res)) {
         // The guest reads FILE NOT FOUND as "no such host".
         finishFetch(false, kErrFileNotFound);
-        log().warn("FujiNet", "built-in N: cannot resolve \"" + host + "\"");
+        sayOnce(kFetchSaidUnresolved, "built-in N: cannot resolve \"" + host + "\"");
         return;
     }
 
@@ -255,9 +272,9 @@ void FujiNetNetDevice::fetchInto(Fetch& out, std::string host, uint16_t port,
     for (addrinfo* a = res; a; a = a->ai_next) {
         if (out.cancel.load()) break;
         if (!destinationAllowed(a, allowLoopback)) {
-            log().warn("FujiNet", "built-in N: refusing \"" + host +
-                                  "\" — it resolves onto the host's own "
-                                  "loopback or a reserved range");
+            sayOnce(kFetchSaidRefused, "built-in N: refusing \"" + host +
+                                       "\" — it resolves onto the host's own "
+                                       "loopback or a reserved range");
             continue;
         }
         const int budget = std::min(kConnectTimeoutMs, msLeft(deadline));
@@ -362,6 +379,7 @@ void FujiNetNetDevice::harvest()
         ok  = fetch_->ok;
         err = fetch_->error;
         body.swap(fetch_->body);
+        fetchWarned_ |= fetch_->said;
     }
     fetch_.reset();
 
@@ -375,10 +393,16 @@ void FujiNetNetDevice::harvest()
 
     description_ = spec_ + (ok ? " — " + std::to_string(body_.size()) + " B"
                                : " — failed");
-    log().info("FujiNet", std::string("built-in N: ") +
-                          (ok ? "fetched " : "failed ") + spec_ +
-                          (ok ? " (" + std::to_string(body_.size()) + " bytes)"
-                              : ""));
+    if (ok) {
+        log().info("FujiNet", "built-in N: fetched " + spec_ + " (" +
+                              std::to_string(body_.size()) + " bytes)");
+    } else if (!(fetchWarned_ & kFetchSaidFailed)) {
+        // This runs on the CPU thread under stateMutex, and a refused fetch
+        // comes back in microseconds: once per device, the panel's
+        // description_ keeps the latest.
+        fetchWarned_ |= kFetchSaidFailed;
+        log().info("FujiNet", "built-in N: failed " + spec_ + " (said once)");
+    }
 }
 
 bool FujiNetNetDevice::open(const std::string& devicespec)
@@ -422,6 +446,7 @@ bool FujiNetNetDevice::open(const std::string& devicespec)
     error_       = kErrSuccess;   // nothing has gone wrong yet
     description_ = devicespec + " — fetching";
     auto f = std::make_shared<Fetch>();
+    f->quiet = fetchWarned_;   // before the worker exists: no lock needed
     const int budget = deadlineMs_;
     const bool allowLoopback = allowLoopback_;
     inFlightFetches().fetch_add(1);
@@ -454,7 +479,16 @@ void FujiNetNetDevice::close()
 {
     // Abandon anything in flight rather than waiting for it: the worker sees
     // the flag at its next slice and tidies up after itself.
-    if (fetch_) { fetch_->cancel.store(true); fetch_.reset(); }
+    if (fetch_) {
+        fetch_->cancel.store(true);
+        {
+            // What it has said so far still counts: an OPEN that never polls
+            // STATUS reaches here, not harvest().
+            std::lock_guard<std::mutex> lk(fetch_->mtx);
+            fetchWarned_ |= fetch_->said;
+        }
+        fetch_.reset();
+    }
     open_ = false;
     body_.clear();
     cursor_ = 0;

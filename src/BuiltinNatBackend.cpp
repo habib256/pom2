@@ -441,8 +441,11 @@ private:
     void noteRefused(const std::string& destination, bool loopback, uint16_t port, const char* what)
     {
         ++framesDropped_;
-        if (refusalWarned_) return;
-        refusalWarned_ = true;
+        // One line per kind: a first refusal of multicast or 0/8 must not
+        // spend the line that carries the loopback opt-in.
+        bool& warned = loopback ? loopbackRefusalWarned_ : refusalWarned_;
+        if (warned) return;
+        warned = true;
         log().warn("Net", std::string("built-in NAT: guest ") + what + " to " +
                               destination + ":" + std::to_string(port) +
                               " refused" +
@@ -738,6 +741,7 @@ private:
     uint32_t                       guestIp_  = kGuestIp;
     uint16_t                       nextIpId_ = 0;
     bool                           refusalWarned_ = false;
+    bool                           loopbackRefusalWarned_ = false;
     std::string                    name_;
 };
 

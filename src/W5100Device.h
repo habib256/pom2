@@ -369,9 +369,10 @@ private:
         /// for UDP, IP+len for IPRAW, len for MACRAW.
         uint8_t headerSize = 0;
 
-        /// LISTEN answered "unsupported" at least once since the last chip
-        /// reset. The canonical W5100 server loop is `socket(); listen();`
-        /// retried for ever, and every iteration used to cost one unbuffered
+        /// LISTEN answered "unsupported" at least once since the last power
+        /// cycle or Ctrl-Reset (kept across the MR RST soft reset, for the
+        /// reason warnedCauses_ gives). The canonical W5100 server loop is
+        /// `socket(); listen();` retried for ever, and every iteration used to cost one unbuffered
         /// log write — on the CPU thread, under stateMutex. Deliberately NOT
         /// cleared by clearSocket(): the loop re-OPENs before each LISTEN, so
         /// a flag the OPEN resets warns just as often as no flag at all.
@@ -569,13 +570,23 @@ private:
     /// address, OPEN on a port it may not claim, a name that will not resolve
     /// — paid one unbuffered log write per lap, tens of thousands a second.
     /// Socket::listenWarned's rule, chip-wide: the reason is said once, later
-    /// repeats are silent, and the guest-visible answer is unchanged. Cleared
-    /// by reset() (soft and power-cycle, as listenWarned is); host-side only,
-    /// never in the session record.
+    /// repeats are silent, and the guest-visible answer is unchanged. A
+    /// fenced destination is keyed on the operation AND the reason, so a first
+    /// refusal of 0.0.0.0 (the "DNS failed" marker) does not hide a later one
+    /// of 127.0.0.1, whose line carries the opt-in the user needs. Cleared
+    /// only by a power cycle or a Ctrl-Reset (reset(true)), never by the MR
+    /// RST soft reset: every driver writes MR RST when it initialises the
+    /// card, so a program that re-initialises on each failed connect would
+    /// otherwise bring the flood straight back. Host-side only, never in the
+    /// session record.
+    static constexpr unsigned kRefusalReasons = 5;   // checkDestination's kinds
     enum WarnCause : unsigned {
-        kWarnLocalPort, kWarnConnectRefused, kWarnHostConnect,
-        kWarnDatagramRefused, kWarnDnsName, kWarnDnsFailed
+        kWarnLocalPort, kWarnHostConnect, kWarnDnsName, kWarnDnsFailed,
+        kWarnConnectRefused,                                      // + reason
+        kWarnDatagramRefused = kWarnConnectRefused + kRefusalReasons  // + reason
     };
+    static_assert(kWarnDatagramRefused + kRefusalReasons <= 16,
+                  "warnedCauses_ holds one bit per cause");
     uint16_t warnedCauses_ = 0;
     bool firstWarning(WarnCause cause)
     {
@@ -584,7 +595,7 @@ private:
         warnedCauses_ = static_cast<uint16_t>(warnedCauses_ | bit);
         return first;
     }
-    static constexpr const char* kSaidOnce = " (said once until the chip is reset)";
+    static constexpr const char* kSaidOnce = " (said once until the card is reset)";
 };
 
 } // namespace pom2

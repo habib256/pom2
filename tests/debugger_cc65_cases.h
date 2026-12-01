@@ -175,6 +175,24 @@ static void testCc65DebugInfoImport()
         assert(map.load(c.text, error) && line(0x0000) == 1 && line(0xFFFF) == 1);
     }
 
+    // A scope that is its own parent, named with a megabyte, and labels in
+    // it: their whole names — 64 copies of the megabyte each — used to be
+    // built before the length was checked. They are skipped at once, and a
+    // label in a sane scope (or its own owner, oddly) still loads.
+    {
+        std::string self = "version\tmajor=2,minor=0\n"
+                           "scope\tid=0,name=\"" + std::string(1 << 20, 'A') + "\",parent=0\n"
+                           "scope\tid=1,name=\"ok\"\n";
+        for (int i = 0; i < 2000; ++i)
+            self += "sym\tid=" + std::to_string(i) + ",name=\"a\",scope=0,type=lab,val=0x1000\n";
+        self += "sym\tid=2000,name=\"b\",scope=1,type=lab,val=0x1001\n"
+                "sym\tid=2001,name=\"c\",parent=2001,scope=1,type=lab,val=0x1002\n";
+        assert(dbg::toSymbols(self, c, error));
+        assert(c.entries == 2 && c.skipped == 2000);
+        assert(symbols.load(c.text, error) && symbols.resolve("ok::b", addr) && addr == 0x1001);
+        assert(symbols.resolve("ok::" + std::string(65, 'c'), addr) && addr == 0x1002);
+    }
+
     // Two labels with one name: the second is skipped, so the import still
     // loads (DebuggerSymbols refuses a whole file on one conflict). An equ
     // is not a label.

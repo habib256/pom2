@@ -105,7 +105,9 @@ void captureMemoryViewerFrame(const Memory& mem, const std::vector<DebugBank>& s
                     break;
                 case DebugBank::Aux:
                     ok = auxOk;
-                    if (ok) v = mem.auxPhysicalPeek(s.index, addr);
+                    // What aux:addr names — a plain aux access, the screen's
+                    // bytes — not a Premium SoftCard's DRAM under the text page.
+                    if (ok) v = mem.auxPhysicalPeek(s.index, addr, /*cardCells=*/false);
                     break;
                 case DebugBank::Language:
                     v = mem.lcPhysicalPeek(mv::languageCardCell(s, addr));

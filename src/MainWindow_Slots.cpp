@@ -1570,7 +1570,7 @@ bool MainWindow::restartEmulationTransaction()
     // stop(); lowered on every way out, an exception included.
     pom2::MachineRebuildGate gate(*controller);
     const auto previousMode = controller->getMode();
-    controller->stop();
+    controller->stopForRebuild();   // a run deferred since the gate rose is kept
     std::string flushErr;
     if (!flushSlotMedia(flushErr)) {
         tapeStatusMessage = "Slot rebuild refused — save failed: " + flushErr;

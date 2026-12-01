@@ -353,19 +353,19 @@ public:
     }
 
     /// Read-only twins of lcPhysical() / auxPhysical(), the aux one for ANY
-    /// RamWorks backing `slot` — the live arrays for the selected bank, the
-    /// backing store for the others. No side effect, no bus cycle: the
-    /// memory heatmap draws every bank's bytes with them.
+    /// RamWorks backing `slot` (no side effect, no bus cycle: the heatmap draws
+    /// every bank with them). `cardCells` false skips an aux-slot card's own
+    /// cells: aux $0400 as a plain access reads it, not the Premium's DRAM.
     uint8_t lcPhysicalPeek(uint16_t p) const {
         if (p < 0xC000) return mem[p];
         if (p < 0xD000) return lcBank1[p - 0xC000];
         if (p < 0xE000) return lcBank2[p - 0xD000];
         return lcHigh[p - 0xE000];
     }
-    uint8_t auxPhysicalPeek(uint8_t slot, uint16_t p) const {
+    uint8_t auxPhysicalPeek(uint8_t slot, uint16_t p, bool cardCells = true) const {
         const bool live = ramWorksBanks_ <= 1 || (slot == ramWorksBank_ && !ramWorksAbsent_);
         if (live) {
-            if (auxPort_) if (const uint8_t* own = auxPort_->ownCell(p)) return *own;
+            if (cardCells && auxPort_) if (const uint8_t* own = auxPort_->ownCell(p)) return *own;
             if (p < 0xC000) return aux[p];
             if (p < 0xD000) return auxLcBank1[p - 0xC000];
             if (p < 0xE000) return auxLcBank2[p - 0xD000];

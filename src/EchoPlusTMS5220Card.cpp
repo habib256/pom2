@@ -220,7 +220,25 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
     double t = 0;
     left = double(cycles);
     auto levelNow = [&] { return k < steps_.size() ? steps_[k].second : lastSpeech_; };
+    constexpr std::size_t kMaxQueue = 8192;
     while (left > 0) {
+        // A full queue takes nothing more until the audio thread drains it.
+        // Rendering on would only push its oldest samples out, and under slow
+        // motion that is unbounded work: at 0.1 % one CPU cycle spans ~43
+        // host samples, so the disk turbo's million cycles a tick rendered
+        // ~43 million of them under the machine lock, all but the last 8 192
+        // thrown away. The phase still moves on, so the samples made once
+        // there is room again fall where they would have; only the AYs'
+        // generators and the DC blockers wait. Host side: nothing here
+        // reaches the chip or the record.
+        if (pcm_.size() >= kMaxQueue) {
+            const double ahead = samplePhase_ + left * rate_ / hostHz;
+            if (ahead >= 1) {
+                samplePhase_ = ahead - std::floor(ahead);
+                speechAcc_ = speechWeight_ = 0;
+                break;
+            }
+        }
         const double toEvent = k < steps_.size() ? std::max(0.0, steps_[k].first - t) : left;
         const double delta = std::min({left, toEvent, (1 - samplePhase_) * hostHz / rate_});
         if (squeeze) {
@@ -248,7 +266,7 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
             const float acRight = psgDc_[1].process(psgRight / 6);
             pcm_.push_back({std::clamp(speech * 0.7f + acLeft, -1.0f, 1.0f),
                             std::clamp(speech * 0.7f + acRight, -1.0f, 1.0f)});
-            if (pcm_.size() > 8192) pcm_.pop_front();
+            if (pcm_.size() > kMaxQueue) pcm_.pop_front();
         }
     }
 }

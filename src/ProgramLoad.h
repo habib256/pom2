@@ -67,6 +67,11 @@ bool readProgramImage(const std::string& path, int explicitAddress,
 /// The refusal storeProgramImage reports while a profile switch rebuilds the
 /// machine (EmulationController::machineRebuilding).
 extern const char* const kRebuildingRefusal;
+/// The refusal a start (startProgramAt, pointProgramAt) reports when the
+/// rebuild began AFTER the program was stored: unlike kRebuildingRefusal,
+/// it does not say nothing was loaded — the bytes are in memory, and so is
+/// anything restored or mounted before them.
+extern const char* const kRebuildingStartRefusal;
 
 /// Store `image` (takes `stateMutex`). Below `$C000` it lands in MAIN RAM
 /// whatever the guest's RAMWRT / 80STORE say — never through the CPU bus,
@@ -116,8 +121,10 @@ public:
     /// start() left the worker parked for the hold and owes it the run
     /// (EmulationController::holdMachine). During a rebuild the restart is
     /// deferred by the controller's rebuild gate and left to the rebuild
-    /// (EmulationController::beginMachineRebuild).
-    void resume();
+    /// (EmulationController::beginMachineRebuild). True when it asked for
+    /// the run — what a reply must report, rather than the mode read just
+    /// after, which a deferred run has not changed yet.
+    bool resume();
     /// The sequence decided the mode itself (a start, a step): forget it.
     void handOver();
     /// The sequence decided how it ENDS, still held until then: running or

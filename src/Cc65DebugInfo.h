@@ -197,27 +197,56 @@ inline bool parse(std::string_view input, Info& info, std::string& error)
     return true;
 }
 
-inline std::string scopePath(const Info& info, long id)
+/// The longest name toSymbols writes (DebuggerSymbols' own limit).
+constexpr std::size_t kMaxSymbolName = 255;
+
+// Both walks below follow parent links up to 64 levels, and a crafted file
+// can make a scope or a label its own parent with a name of megabytes: the
+// whole name used to be built — 64 copies of it, for every label under it —
+// before its length was checked. So the length is counted first, from the
+// names in place, and nothing is built for a name that cannot be kept.
+
+/// `outer::inner::` for scope `id` into `path`. False, with nothing built,
+/// when it would be longer than a symbol name may be.
+inline bool scopePath(const Info& info, long id, std::string& path)
 {
-    std::vector<std::string> parts;
+    std::vector<const std::string*> parts;
+    std::size_t length = 0;
     for (int depth = 0; id >= 0 && depth < 64; ++depth) {
         const auto it = info.scopes.find(static_cast<unsigned long>(id));
         if (it == info.scopes.end()) break;
-        if (!it->second.name.empty()) parts.push_back(it->second.name);
+        if (!it->second.name.empty()) {
+            length += it->second.name.size() + 2;
+            if (length > kMaxSymbolName) return false;
+            parts.push_back(&it->second.name);
+        }
         id = it->second.parent;
     }
-    std::string path;
-    for (auto p = parts.rbegin(); p != parts.rend(); ++p) path += *p + "::";
-    return path;
+    path.clear();
+    for (auto p = parts.rbegin(); p != parts.rend(); ++p) { path += **p; path += "::"; }
+    return true;
 }
 
-inline std::string symbolName(const Info& info, const Sym& sym, int depth = 0)
+/// The label's full name — its scope path, then a cheap local's owners —
+/// into `name`. False when it would be longer than a symbol name may be.
+inline bool symbolName(const Info& info, const Sym& sym, std::string& name)
 {
-    if (sym.parent >= 0 && depth < 64) {
-        const auto owner = info.syms.find(static_cast<unsigned long>(sym.parent));
-        if (owner != info.syms.end()) return symbolName(info, owner->second, depth + 1) + sym.name;
+    std::vector<const Sym*> chain{&sym};     // innermost first
+    std::size_t length = sym.name.size();
+    if (length > kMaxSymbolName) return false;
+    for (int depth = 0; chain.back()->parent >= 0 && depth < 64; ++depth) {
+        const auto owner = info.syms.find(static_cast<unsigned long>(chain.back()->parent));
+        if (owner == info.syms.end()) break;
+        length += owner->second.name.size();
+        if (length > kMaxSymbolName) return false;
+        chain.push_back(&owner->second);
     }
-    return scopePath(info, sym.scope) + sym.name;
+    std::string path;
+    if (!scopePath(info, chain.back()->scope, path) || path.size() + length > kMaxSymbolName)
+        return false;
+    name = std::move(path);
+    for (auto s = chain.rbegin(); s != chain.rend(); ++s) name += (*s)->name;
+    return true;
 }
 
 inline std::string qualified(std::string_view bank, unsigned addr)
@@ -318,8 +347,10 @@ inline bool toSymbols(std::string_view dbg, Conversion& out, std::string& error,
     for (const auto& [id, sym] : info.syms) {
         (void)id;
         if (!sym.label) continue;
-        const std::string name = detail::symbolName(info, sym);
-        const bool valid = !name.empty() && name.size() <= 255 && sym.val <= 0xFFFF &&
+        std::string name;
+        const bool built = detail::symbolName(info, sym, name);
+        const bool valid = built && !name.empty() && name.size() <= detail::kMaxSymbolName &&
+            sym.val <= 0xFFFF &&
             name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.$@:")
                 == std::string::npos;
         const auto seen = taken.find(name);

@@ -61,6 +61,9 @@ void MainWindow::pumpMidiOut()
     if (!controller || !midiOut_) return;
     bool present = false;
     double busHz = 0.0;
+    double pacing = 1.0;
+    const void* cardId = nullptr;
+    uint64_t cardTicks = 0;
     {
         auto st = controller->lockState();
         auto& bus = st.memory().slotBus();
@@ -68,16 +71,23 @@ void MainWindow::pumpMidiOut()
             if (auto* card = dynamic_cast<pom2::PassportMidiCard*>(bus.peripheral(s))) {
                 card->drainMidiOut(midiBytes_);
                 busHz = card->busHz();
+                cardId = card;
+                cardTicks = card->busTicks();
                 present = true;
             }
+        // Both clocks under the lock: the CPU thread stores them one after
+        // the other (applyClockLocked, under the same lock), and an
+        // accelerator changes speed many times a frame — read apart, the
+        // ratio could tear to the accelerator's factor for a whole batch.
+        pacing = pom2::hostPacing(controller->emulatedCpuClockHz(), controller->machineCpuClockHz());
     }
     const std::string want = present ? midiPortSetting() : std::string();
     if (want != midiOut_->portName()) midiOut_->setPort(want);
+    if (present) midiOut_->noteCard(cardId, cardTicks, busHz);
     // Timed by the card's bus ticks at its bus clock; the speed menu's k
     // (the paced clock over the machine's, accelerator-free) only for the
     // live port (MidiOutputCoordinator::feed).
-    midiOut_->feed(midiBytes_, present, busHz,
-                   pom2::hostPacing(controller->emulatedCpuClockHz(), controller->machineCpuClockHz()));
+    midiOut_->feed(midiBytes_, present, busHz, pacing);
 }
 
 void MainWindow::renderMidiSection()

@@ -211,24 +211,29 @@ void AiControlServer::handleProgramLoad(socket_t fd, const Request& req)
         sendJsonError(fd, 400, "mount: " + error); return;
     }
     if (!storeProgramImage(*ctrl_, image, error)) { sendJsonError(fd, 400, error); return; }
+    // From here the program IS in memory: a start refused because a rebuild
+    // began after the store says so, rather than "nothing was loaded".
+    bool runAsked = false;
     if (run >= 0 && !(stoppedGiven && stopped)) {
         // False while a profile switch rebuilds the machine: its reset
         // would undo the PC, so nothing was started and the reply says so.
         if (!startProgramAt(*ctrl_, static_cast<uint16_t>(run))) {
             hold.resume();
-            sendJsonError(fd, 400, kRebuildingRefusal); return;
+            sendJsonError(fd, 400, kRebuildingStartRefusal); return;
         }
         hold.handOver();
     } else {
         if (run >= 0 && !pointProgramAt(*ctrl_, static_cast<uint16_t>(run))) {
             hold.resume();
-            sendJsonError(fd, 400, kRebuildingRefusal); return;
+            sendJsonError(fd, 400, kRebuildingStartRefusal); return;
         }
         if (stoppedGiven) hold.settle(!stopped);
         else if (saved != SessionRunState::NotRecorded) hold.settle(saved == SessionRunState::Running);
-        hold.resume();
+        // A run the hold asks for during a rebuild is deferred to the
+        // rebuild's end: the mode read now would still say stopped.
+        runAsked = hold.resume();
     }
-    const bool endsStopped = ctrl_->getMode() != EmulationController::Mode::Running;
+    const bool endsStopped = !runAsked && ctrl_->getMode() != EmulationController::Mode::Running;
     char body[160];
     std::snprintf(body, sizeof body,
                   "{\"addr\":%u,\"len\":%zu,\"session\":%s,\"mount\":%s,\"run\":%ld,\"stopped\":%s",

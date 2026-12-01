@@ -222,6 +222,25 @@ bool hostWorkerCard(SlotPeripheral* card)
 {
     return dynamic_cast<SuperSerialCard*>(card) || dynamic_cast<FujiNetCard*>(card);
 }
+// A drive of the RUNNING machine in the middle of a write holds its save back
+// until the write ends (DiskIICard::writeSessionOpen): say THAT, not "unsaved
+// changes" — a machine stopped inside RWTS's write has nothing the user can
+// sync, only a write to let finish (or a RESET, which drops Q7: a program
+// that died inside its write never finishes it). Asked of the live slot bus
+// only, never inside the card's prepareSessionState: the rebuild restores the
+// session onto its cards twice, and the second pass would find the SAVED
+// write — a session taken mid-sector — and refuse it after the running
+// machine had already been taken apart.
+bool diskWriteFinished(SlotPeripheral* card, int slot, std::string& error)
+{
+    if (auto* disk = dynamic_cast<DiskIICard*>(card))
+        for (int d = 0; d < 2; ++d) if (disk->writeSessionOpen(d)) {
+            error = "drive " + std::to_string(d + 1) + " of the Disk II in slot " + std::to_string(slot) +
+                    " is being written to; run the machine until the write ends (or press RESET), then load again";
+            return false;
+        }
+    return true;
+}
 // `workersToStop`: the pre-check before stopOutgoingHostWorkers — those
 // cards' workers are about to be joined, so they do not refuse yet.
 bool outgoingSafe(EmulationController& c, std::string& error, bool workersToStop = false)
@@ -256,16 +275,7 @@ bool outgoingSafe(EmulationController& c, std::string& error, bool workersToStop
         if (!card->sessionReplacementReady() && !(workersToStop && hostWorkerCard(card))) {
             error = "outgoing card is busy or requires removal before session replacement: " + std::string(card->name()); return false;
         }
-        // A drive in the middle of a write holds its save back until the
-        // write ends (DiskIICard::writeSessionOpen): say THAT, not "unsaved
-        // changes" — a machine stopped inside RWTS's write has nothing the
-        // user can sync, only a write to let finish.
-        if (auto* disk = dynamic_cast<DiskIICard*>(card))
-            for (int d = 0; d < 2; ++d) if (disk->writeSessionOpen(d)) {
-                error = "drive " + std::to_string(d + 1) + " of the Disk II in slot " + std::to_string(i) +
-                        " is being written to; run the machine until the write ends, then load again";
-                return false;
-            }
+        if (!diskWriteFinished(card, i, error)) return false;
         for (auto* medium : card->autosavedMedia()) if (medium) {
             const auto p = medium->persistence();
             if (p.state == "saving" || (p.pending && p.state != "session")) {
@@ -412,6 +422,10 @@ bool reconstructSession(EmulationController& c, const SessionArchive& session,
     std::string inPlace;   // why the running machine could not take it
     {
         auto state = c.lockState();
+        // Neither way can take a session while a drive is being written to:
+        // the rebuild's outgoingSafe refuses it too, so say it once, here.
+        for (int i = 1; i <= 7; ++i)
+            if (!diskWriteFinished(state.memory().slotBus().peripheral(i), i, error)) return false;
         if (!c.cassette().sessionReplaceable()) {
             inPlace = "eject/clear the outgoing cassette before replacing the machine";
         } else if (restoreSession(session, state.cpu(), state.memory(), c.machineId(), inPlace,

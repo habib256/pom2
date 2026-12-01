@@ -299,6 +299,10 @@ EmulationController::~EmulationController()
 
 // ─── Cassette transport ───────────────────────────────────────────────────
 
+namespace {
+const char* const kTapeOperatedByHand = "the cassette deck was operated by hand";
+}
+
 bool EmulationController::loadTape(const std::string& path)
 {
     // Two-phase, for the reason in MediaMount.h: `stateMtx` is held by the CPU
@@ -321,6 +325,7 @@ bool EmulationController::loadTape(const std::string& path)
     const bool ok = CassetteDevice::decodeTapeFile(path, decoded, error);
     std::lock_guard<std::mutex> lk(stateMtx);
     if (!ok) { tape->setLastError(error); return false; }
+    endInputJournalLocked(kTapeOperatedByHand);
     return tape->commitDecodedTape(std::move(decoded));
 }
 bool EmulationController::saveTape(const std::string& path)
@@ -331,16 +336,29 @@ bool EmulationController::saveTape(const std::string& path)
     std::string error; const bool ok = CassetteDevice::saveRecording(rec, path, error);
     std::lock_guard<std::mutex> lk(stateMtx); tape->setLastError(error); return ok;
 }
-void EmulationController::playTape()         { std::lock_guard<std::mutex> lk(stateMtx); tape->playTape(); }
-void EmulationController::stopTape()         { std::lock_guard<std::mutex> lk(stateMtx); tape->stopTape(); }
-void EmulationController::pauseTape(bool p)  { std::lock_guard<std::mutex> lk(stateMtx); tape->setPlaybackPaused(p); }
-void EmulationController::rewindTape()       { std::lock_guard<std::mutex> lk(stateMtx); tape->rewindTape(); }
-void EmulationController::ejectTape()        { std::lock_guard<std::mutex> lk(stateMtx); tape->ejectTape(); }
+// The transport verbs below change what the guest reads at $C060. A host
+// input recording holds no cassette event, and its playback starts from a
+// session whose deck never sees the press, so the guest's tape reads — and
+// the next fingerprint — would differ: the recording (or the playback) ends
+// here, at the press, the way a disk change ends it. An empty deck reads the
+// same whatever is pressed, so it leaves a recording alone. Capturing what
+// the guest WRITES ($C020: REC, clearing the capture) changes nothing it
+// reads, and does not end one either.
+void EmulationController::noteTapeOperatedLocked()
+{
+    if (tape->hasLoadedTape()) endInputJournalLocked(kTapeOperatedByHand);
+}
+void EmulationController::playTape()         { std::lock_guard<std::mutex> lk(stateMtx); noteTapeOperatedLocked(); tape->playTape(); }
+void EmulationController::stopTape()         { std::lock_guard<std::mutex> lk(stateMtx); noteTapeOperatedLocked(); tape->stopTape(); }
+void EmulationController::pauseTape(bool p)  { std::lock_guard<std::mutex> lk(stateMtx); noteTapeOperatedLocked(); tape->setPlaybackPaused(p); }
+void EmulationController::rewindTape()       { std::lock_guard<std::mutex> lk(stateMtx); noteTapeOperatedLocked(); tape->rewindTape(); }
+void EmulationController::ejectTape()        { std::lock_guard<std::mutex> lk(stateMtx); noteTapeOperatedLocked(); tape->ejectTape(); }
 void EmulationController::clearTapeCapture() { std::lock_guard<std::mutex> lk(stateMtx); tape->clearRecordedTape(); }
 void EmulationController::armRecording()     { std::lock_guard<std::mutex> lk(stateMtx); tape->armRecording(); }
 void EmulationController::seekTapeRelative(double dt)
 {
     std::lock_guard<std::mutex> lk(stateMtx);
+    noteTapeOperatedLocked();
     tape->seekRelativeSeconds(dt);
 }
 void EmulationController::setCassetteVolume(float v) { tape->setVolume(v); }
@@ -774,6 +792,20 @@ void EmulationController::tickFrame()
 void EmulationController::stop()
 {
     setMode(Mode::Stopped);
+    waitUntilParkedHard();
+}
+
+void EmulationController::stopForRebuild()
+{
+    // The owner's stop is not a request about how the rebuild ends — the
+    // owner restarts the machine itself from what it read before — so it
+    // must not cancel a run another thread asked for once the gate was up.
+    (void)setModeGated(Mode::Stopped, false, /*keepDeferredRun=*/true);
+    waitUntilParkedHard();
+}
+
+void EmulationController::waitUntilParkedHard()
+{
     // Block until the worker has ACTUALLY parked — this is a hard
     // guarantee, not best-effort. stop()'s callers — applyProfile /
     // restartEmulationFromSettings / ~MainWindow — proceed to tear down
@@ -958,14 +990,15 @@ bool EmulationController::bootFromSlot(int slot)
     return true;
 }
 
-void EmulationController::requestStep(int n)
+bool EmulationController::requestStep(int n)
 {
-    if (n <= 0) return;
+    if (n <= 0) return true;
     // Counter, not a boolean: callers (e.g. CLI `--step N`) may queue many
     // steps in a burst; a boolean would coalesce them into a single step.
     stepsPending.fetch_add(n);
-    setMode(Mode::Step);
+    const bool queued = setModeGated(Mode::Step, false);
     wakeCv.notify_all();
+    return queued;
 }
 
 void EmulationController::beginMachineRebuild()
@@ -1003,7 +1036,7 @@ void EmulationController::setMode(Mode m) { (void)setModeGated(m, false); }
 
 bool EmulationController::trySetRunning() { return setModeGated(Mode::Running, true); }
 
-bool EmulationController::setModeGated(Mode m, bool refuseRun)
+bool EmulationController::setModeGated(Mode m, bool refuseRun, bool keepDeferredRun)
 {
     // The rebuild gate (beginMachineRebuild): the check and the store below
     // happen under one leaf lock, so a resume cannot read "no rebuild" and
@@ -1028,7 +1061,9 @@ bool EmulationController::setModeGated(Mode m, bool refuseRun)
             pom2::log().info("Emul", "step request refused: the machine is being rebuilt");
             return false;
         }
-        runDeferredByRebuild_ = false;   // Stopped: the later request wins
+        // Stopped: the later request wins — unless it is the rebuild owner's
+        // own stop (stopForRebuild), which decides nothing about the end.
+        if (!keepDeferredRun) runDeferredByRebuild_ = false;
     }
 #ifdef __EMSCRIPTEN__
     // A tab can spend minutes hidden. On resume, pace the first RAF from a

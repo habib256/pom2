@@ -203,8 +203,11 @@ void MemoryHeatmap_ImGui::refresh(EmulationController& ctrl)
                     c.values[a] = mem.romPeek(static_cast<uint16_t>(a));
             } else {
                 const auto slot = static_cast<uint8_t>(c.plane - HeatData::kAux0);
+                // The aux RAM the 6502's plain accesses and the 80-column
+                // screen read: a Premium SoftCard's DRAM under the text page
+                // (reached only flipped, through $8400) is not this plane's.
                 for (uint32_t p = 0; p < valuesEnd; ++p)
-                    c.values[p] = mem.auxPhysicalPeek(slot, static_cast<uint16_t>(p));
+                    c.values[p] = mem.auxPhysicalPeek(slot, static_cast<uint16_t>(p), /*cardCells=*/false);
             }
             c.rails = {};
         };

@@ -21,6 +21,7 @@
 
 #include "DiskImage.h"
 #include "MediaAutosave.h"
+#include "MediaNotch.h"
 #include "SyncGapWrite.h"
 
 #include <chrono>
@@ -213,6 +214,7 @@ void explicitSaveReportsTheDiversion()
     const auto mounted = pattern(17), external = pattern(101);
     writeFile(p, mounted);
     auto img = mount(p);
+    CHECK(img->persistedPath() == p.string());
     rewriteExternally(p, external);
     touchTrack(*img, 5);
     CHECK(img->saveDirty());
@@ -222,6 +224,10 @@ void explicitSaveReportsTheDiversion()
     CHECK(readFile(p) == external);
     if (copies.size() != 1) return;
     CHECK(readFile(copies.front()) == mounted);
+    // What a remount opens — a slot rebuild, the next launch, a session's
+    // reopen — is the guest's disk, not the file the other program wrote.
+    CHECK(img->getPath() == p.string());
+    CHECK(img->persistedPath() == copies.front().string());
     const auto status = img->persistence();
     CHECK(status.state == "diverted");
     CHECK(status.error.find(copies.front().string()) != std::string::npos);
@@ -331,6 +337,43 @@ void changedSiblingIsLeftAlone()
 
     img.reset();                               // ejected: the copies are free
     CHECK(!heldByAMount(first) && !heldByAMount(second));
+}
+
+// Write-protecting the copy (the Disk Library's notch) moves neither its time
+// nor its size, so it read as untouched, and the next save replaced it — the
+// atomic replace even carried the read-only mode onto the new contents. The
+// notch is the disk's: the copy is left alone like a stranger's.
+void notchedSiblingIsNeverRewritten()
+{
+    const fs::path p = workDir() / "notched.dsk";
+    writeFile(p, pattern(51));
+    auto img = mount(p);
+    rewriteExternally(p, pattern(53));
+    touchTrack(*img, 5);
+    std::string error, first;
+    CHECK(commit(*img, error, first));
+    CHECK(!first.empty());
+    if (first.empty()) return;
+    // Set back an hour first (Windows sets no time on a read-only file): a
+    // rewrite would move it.
+    fs::last_write_time(first, fs::last_write_time(first) - std::chrono::hours(1));
+    const auto firstTime = fs::last_write_time(first);
+    std::error_code ec;
+    fs::permissions(first, fs::perms::owner_write | fs::perms::group_write |
+                               fs::perms::others_write,
+                    fs::perm_options::remove, ec);
+    // A process that may write anything (root) sees no notch: nothing to pin.
+    const bool notched = !ec && pom2::mediaFileIsReadOnly(first);
+    touchTrack(*img, 9);
+    std::string second;
+    CHECK(commit(*img, error, second));
+    if (notched) {
+        CHECK(!second.empty() && second != first);
+        CHECK(fs::last_write_time(first) == firstTime);   // never rewritten
+        CHECK(!second.empty() && readFile(second) == pattern(51));
+        CHECK(!heldByAMount(first));
+    }
+    fs::permissions(first, fs::perms::owner_write, fs::perm_options::add, ec);
 }
 
 // ── 2. Damaged WOZ ──────────────────────────────────────────────────────────
@@ -601,6 +644,7 @@ int main()
     twoMountsOfOneImageDoNotDivertEachOther();
     autosaveReportsTheDiversion();
     changedSiblingIsLeftAlone();
+    notchedSiblingIsNeverRewritten();
     soundWozMountsWritableAndMatchesItsSource();
     crcMismatchMountsReadOnly();
     unreadableTrackRecordMountsReadOnly();

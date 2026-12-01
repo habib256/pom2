@@ -21,9 +21,19 @@
 #include "HostMidiPort.h"
 #include "ThreadGuard.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace pom2 {
+
+namespace {
+// A note-on with a velocity: the one message a catch-up may drop. A note-on
+// at velocity 0 is a note-off and must reach the synth.
+bool isSoundingNoteOn(const MidiMessage& m)
+{
+    return m.bytes.size() >= 3 && (m.bytes[0] & 0xF0) == 0x90 && m.bytes[2] != 0;
+}
+} // namespace
 
 // The browser build is single-threaded and has no host MIDI port (the null
 // backend): no sender thread there, and nothing is queued for one. The .mid
@@ -83,8 +93,30 @@ void MidiOutputCoordinator::feed(std::vector<MidiOutByte>& bytes, bool cardPrese
             queue_.push_back({ std::move(m), portHz });
     }
     // A port that will not drain (none chosen) must not grow without bound.
+    // The note-ons go first: dropping the oldest messages blindly dropped
+    // note-offs, and their notes rang on.
+    if (queue_.size() > 4096)
+        queue_.erase(std::remove_if(queue_.begin(), queue_.end(),
+                                    [](const Timed& t) { return isSoundingNoteOn(t.msg); }),
+                     queue_.end());
     while (queue_.size() > 4096) queue_.pop_front();
     cv_.notify_all();
+}
+
+void MidiOutputCoordinator::noteCard(const void* card, uint64_t busTicksNow, double busHz)
+{
+    const auto id = reinterpret_cast<std::uintptr_t>(card);
+    // Compared as a number only: the old card may be gone, and a new one can
+    // reuse its address — then its count, which starts at zero, gives it away.
+    if (cardId_ != 0 && (id != cardId_ || busTicksNow < cardTicks_)) {
+        silence();
+        std::lock_guard<std::mutex> lk(mtx_);
+        // The old card's last count seen is taken as the new card's zero: the
+        // recording loses at most the frame in which the rebuild happened.
+        recorder_.rebase(cardTicks_, 0, busHz > 0.0 ? busHz : 1022727.0);
+    }
+    cardId_ = id;
+    cardTicks_ = busTicksNow;
 }
 
 void MidiOutputCoordinator::setPort(const std::string& name)
@@ -201,6 +233,27 @@ void MidiOutputCoordinator::run()
         Timed next = std::move(queue_.front());
         queue_.pop_front();
         const double hz = next.hz > 0.0 ? next.hz : 1022727.0;
+        // Behind for good: under MAX or the disk turbo the pacing k stays 1,
+        // so the machine queues music faster than it can play, one gap after
+        // the other — no single message is ever late enough to re-anchor, and
+        // the queue only overflowed. Once the backlog spans more than
+        // kMaxAhead, send at once all of it but the note-ons, drop those, and
+        // start again from the next message the card sends.
+        if (!queue_.empty() &&
+            double(int64_t(queue_.back().msg.cycle - next.msg.cycle)) / hz >
+                std::chrono::duration<double>(kMaxAhead).count()) {
+            std::vector<MidiMessage> burst;
+            if (!isSoundingNoteOn(next.msg)) burst.push_back(std::move(next.msg));
+            for (auto& t : queue_)
+                if (!isSoundingNoteOn(t.msg)) burst.push_back(std::move(t.msg));
+            queue_.clear();
+            anchored = false;
+            lk.unlock();
+            for (const auto& m : burst) port.send(m.bytes.data(), m.bytes.size());
+            lk.lock();
+            sent_ += burst.size();
+            continue;
+        }
         const auto now = Clock::now();
         auto dueAt = [&](double rate) {
             const double s = double(int64_t(next.msg.cycle - anchorCycle)) / rate;

@@ -207,6 +207,16 @@ public:
     /// whitespace is NO token (open mode, exactly as an empty one), and the
     /// log says so. AiControlServer.cpp.
     void setAuthToken(const std::string& token);
+    /// The token setAuthToken would enforce for `token`: trimmed of SP, HTAB,
+    /// CR, LF, FF and VT. What decides whether a token is in force or too
+    /// short, so the CLI and the panel judge the same string the server does
+    /// ("   " is open mode, "abc" plus spaces is the three-letter "abc").
+    static std::string normalizeToken(const std::string& token) {
+        const char* const kSpace = " \t\r\n\f\v";
+        const std::size_t first = token.find_first_not_of(kSpace);
+        if (first == std::string::npos) return std::string();
+        return token.substr(first, token.find_last_not_of(kSpace) - first + 1);
+    }
 
     /// Start the TCP listener on `127.0.0.1:port`, and on `[::1]:port` when
     /// the host has an IPv6 loopback. Returns false on a bind/listen failure
@@ -266,6 +276,10 @@ private:
     std::mutex             lifecycleMtx_;
     std::thread            worker_;
     std::string            authToken_;
+    // Whether the last token handed to setAuthToken carried whitespace the
+    // trim removed (under mtx_), so its warning follows the RAW input: "   "
+    // after "" trims to the same empty token and must still be reported.
+    bool                   authTokenHadSpace_ = false;
     std::string            profileLabel_;
     std::string            lastClient_;
 
@@ -372,10 +386,6 @@ private:
     /// shared_ptr's deleter is bound where it is made.
     struct SlotLogBacklog;
     std::shared_ptr<SlotLogBacklog> slotLog_;
-    /// Bumped by attach() and detach() (a profile switch, a card re-plug, a
-    /// session restore): a backlog drained from the machine before is
-    /// dropped, never served under the slot of the machine after.
-    std::atomic<std::uint64_t> machineEpoch_ { 0 };
     void handlePrinterSpool(socket_t fd, const Request& req);
 
     /// True when the request carries a valid auth token (or when no token

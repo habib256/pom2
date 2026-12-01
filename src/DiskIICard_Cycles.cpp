@@ -86,7 +86,8 @@ DiskIICard::DriveAutosave::pollAutosave(pom2::MediaCommitExecutor& executor, boo
         return force ? img.pollAutosave(executor, force) : inFlight;
     return std::make_shared<DeferredCapture>(
         "drive " + std::to_string(drive_ + 1) + " is being written to; its disk "
-        "is saved once the write ends (sync again then)");
+        "is saved once the write ends (sync again then; a RESET ends a write "
+        "the program never finishes)");
 }
 
 pom2::MediumPersistence DiskIICard::DriveAutosave::persistence() const

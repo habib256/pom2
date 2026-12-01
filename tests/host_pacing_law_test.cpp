@@ -28,9 +28,11 @@
 
 #include "AlfMusicCard.h"
 #include "CassetteDevice.h"
+#include "CpuClock.h"
 #include "Dac8Audio.h"
 #include "EchoPlusCard.h"
 #include "EchoPlusTMS5220Card.h"
+#include "EmulationController.h"
 #include "HostPacing.h"
 #include "ImageWriter.h"
 #include "M6502.h"
@@ -472,6 +474,31 @@ void testPorteParole()
     expect(corr > 0.9, "Porte Parole: ... and they are the x1 voice compressed (twice the pitch)");
     expect(x1.chipSnapshot().state() == x2.chipSnapshot().state(),
            "Porte Parole: the chip itself is where it is at x1");
+
+    // Slow motion at 0.1 % with nothing draining (the disk turbo's million
+    // cycles a tick): one 48 kHz step spans ~900 host samples. A full queue
+    // takes nothing more, so two cards that both filled it mid-vowel hold
+    // the same samples however far one of them runs on.
+    PorteParoleCard full(4), more(4);
+    for (PorteParoleCard* c : {&full, &more}) {
+        c->setCpuClock(0.001 * kNtsc); c->setMachineCpuClock(kNtsc);
+        c->setSampleRate(kSr); c->deviceSelectWrite(0, 55);
+        for (int f = 0; f < 3; ++f)
+            for (uint8_t v : {kB1, kB2, kB3, b4(1, 0)}) {
+                for (int guard = 0; guard < 200000 && !(c->deviceSelectRead(0) & 0x80); guard += 2)
+                    c->advanceCycles(2);
+                c->deviceSelectWrite(0, v);
+            }
+        (void)c->drainSamples(c->queuedSamples());           // the vowel is sounding
+        for (int i = 0; i < 250; ++i) c->advanceCycles(4);  // ~43 000 host samples
+    }
+    for (int i = 0; i < 750; ++i) more.advanceCycles(4);     // 3 ms of the vowel more
+    const auto fq = full.drainSamples(full.queuedSamples());
+    const auto mq = more.drainSamples(more.queuedSamples());
+    double sounding = 0.0;
+    for (float v : fq) sounding += double(v) * v;
+    expect(sounding > 1e-6, "Porte Parole: the vowel fills the queue at 0.1 %");
+    expect(fq == mq, "Porte Parole: a full queue renders nothing more at 0.1 % slow motion");
 }
 
 // Echo+: the AYs (rendered on the CPU thread) and the TMS5220.
@@ -526,6 +553,52 @@ void testEchoPlusTms()
     const double fs = zcHz(tail(s));
     std::printf("  E+  AY tone at 1 %% slow motion, period 1: %.1f Hz (want %.1f)\n", fs, fa * 64 * 0.01);
     expect(near(fs, fa * 64 * 0.01), "Echo+: 1 % slow motion reaches the card (k = 0.01, not refused)");
+
+    // Slow motion at 0.1 % under the disk turbo: a million cycles a tick, at
+    // ~43 host samples a cycle, and nothing drains in between. A full queue
+    // takes nothing more, so two cards that both filled it hold the same
+    // samples however far one of them runs on (rendering on pushed the
+    // oldest out: tens of millions of samples a tick under the machine lock).
+    EchoPlusTMS5220Card full, more;
+    for (EchoPlusTMS5220Card* c : {&full, &more}) {
+        c->setStandardClock(kNtsc); c->setCpuClock(0.001 * kNtsc); c->setMachineCpuClock(kNtsc);
+        c->slotRomWrite(3, 0xFF); c->slotRomWrite(2, 0xFF);
+        const auto w = [&](uint8_t reg, uint8_t v) {
+            c->slotRomWrite(0, 8 | 4); c->slotRomWrite(1, reg);
+            c->slotRomWrite(0, 8 | 7); c->slotRomWrite(0, 8 | 4);
+            c->slotRomWrite(1, v); c->slotRomWrite(0, 8 | 6); c->slotRomWrite(0, 8 | 4);
+        };
+        w(0, 1); w(1, 0); w(7, 0x3E); w(8, 15);
+        for (int i = 0; i < 100; ++i) c->advanceCycles(4);   // ~17 000 host samples
+    }
+    for (int i = 0; i < 2500; ++i) more.advanceCycles(4);    // ~430 000 more
+    std::vector<float> fl(8192), fr(8192), ml(8192), mr(8192);
+    full.audioSource()->fillAudioBufferStereo(fl.data(), fr.data(), 8192);
+    more.audioSource()->fillAudioBufferStereo(ml.data(), mr.data(), 8192);
+    expect(std::any_of(fl.begin(), fl.end(), [](float v) { return std::abs(v) > 0.01f; }),
+           "Echo+: the tone fills the queue at 0.1 %");
+    expect(fl == ml && fr == mr, "Echo+: a full queue renders nothing more at 0.1 % slow motion");
+}
+
+// A budget near one frame is host pacing like any other: the machine clock
+// the cards are handed stays the crystal's (times the accelerator), so a
+// 6522 or the platter never drifts off the beam. Until 2026-12-02 a budget
+// within 1 % of a frame (an AI /speed of 17 100, a headless run's short last
+// slice) handed them the PACED clock instead, 0.4 % off at 17 100.
+void testBudgetNearX1KeepsTheMachineClock()
+{
+    EmulationController c(AudioDevice::OutputMode::Offline);
+    const double stock = static_cast<double>(POM2_TIMING_NTSC.cpuClockHz);
+    for (int budget : {17100, 17000, 16900, 34060, 8515}) {
+        c.setCyclesPerFrame(budget);
+        expect(c.machineClockHzAt(1.0) == stock,
+               "a budget near x1 leaves the machine clock on the crystal");
+        expect(c.machineClockHzAt(4.0) == stock * 4.0,
+               "... times the accelerator");
+    }
+    // At exactly x1 the paced and machine clocks are one number: k is 1.
+    c.setCyclesPerFrame(POM2_TIMING_NTSC.cyclesPerFrame);
+    expect(c.machineClockHzAt(1.0) == stock, "x1: the machine clock is the crystal's");
 }
 
 // The Super Serial Card's idle transmit interrupt keeps the guest's baud
@@ -715,6 +788,7 @@ int main()
     testEchoSsi263();
     testPorteParole();
     testEchoPlusTms();
+    testBudgetNearX1KeepsTheMachineClock();
     testSscIdleInterruptKeepsTheGuestBaud();
     testPrinterMechanismIsAssociative();
     testPrinterNoise();

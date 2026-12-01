@@ -257,15 +257,16 @@ int main()
         Recorder rec;
         auto hooks = rec.hooks();
         const auto afterPlug = hooks.afterPlug;
-        bool gated = false, runHeld = false, stepHeld = false;
+        bool gated = false, runHeld = false, stepHeld = false, holdAskedRun = false;
         bool storeRefused = false, startRefused = false, pointRefused = false;
         hooks.afterPlug = [&] {
             afterPlug();
             gated = controller.machineRebuilding();
             controller.setMode(EmulationController::Mode::Running);
             runHeld = controller.getMode() == EmulationController::Mode::Stopped;
-            controller.requestStep(5);
-            stepHeld = controller.getMode() == EmulationController::Mode::Stopped;
+            // Refused, and SAID: the CLI's --step reported steps never taken.
+            stepHeld = !controller.requestStep(5) &&
+                       controller.getMode() == EmulationController::Mode::Stopped;
             pom2::ProgramImage image;
             image.address = 0x0300;
             image.bytes   = { 0x60 };
@@ -275,9 +276,11 @@ int main()
             startRefused = !pom2::startProgramAt(controller, 0x0300);
             pointRefused = !pom2::pointProgramAt(controller, 0x0300);
             // A hold engaged and resumed meanwhile: its restart is deferred.
+            // The hold reports the run it asked for, which a reply must say,
+            // although the mode read now still says stopped.
             pom2::MachineHold hold(controller);
             hold.settle(true);
-            hold.resume();
+            holdAskedRun = hold.resume();
             runHeld = runHeld && controller.getMode() == EmulationController::Mode::Stopped;
         };
         const auto r = pom2::switchProfile(controller, storage, settings,
@@ -285,7 +288,8 @@ int main()
         expect(r.applied, "the switch with requests landing mid-way is applied");
         expect(gated, "the rebuild gate is up during the switch");
         expect(runHeld, "a run request mid-switch does not restart the worker");
-        expect(stepHeld, "a step request mid-switch is refused");
+        expect(stepHeld, "a step request mid-switch is refused, and says so");
+        expect(holdAskedRun, "a hold resumed mid-switch reports the run it asked for");
         expect(storeRefused, "a program store mid-switch is refused, with the reason");
         expect(startRefused && pointRefused, "a program start mid-switch is refused");
         expect(!controller.machineRebuilding() &&
@@ -319,6 +323,28 @@ int main()
         pom2::MachineRebuildGate gate(controller);
         expect(!controller.trySetRunning(), "a run asked for during a rebuild is refused");
         expect(!gate.lower(), "…and not recorded as a deferred run");
+    }
+    // A run deferred between the gate going up and the rebuild's own stop
+    // (a hold resuming just then) survives that stop: the owner's stop
+    // decides nothing about the end, and a refused rebuild of a parked
+    // machine used to leave it parked although the hold had asked for a run.
+    // Another thread's Stop still cancels it.
+    {
+        controller.stop();
+        {
+            pom2::MachineRebuildGate gate(controller);
+            controller.setMode(EmulationController::Mode::Running);
+            controller.stopForRebuild();
+            expect(gate.lower(), "the rebuild's own stop keeps a run deferred before it");
+        }
+        {
+            pom2::MachineRebuildGate gate(controller);
+            controller.setMode(EmulationController::Mode::Running);
+            controller.stopForRebuild();
+            controller.setMode(EmulationController::Mode::Stopped);
+            expect(!gate.lower(), "…and a later Stop request still cancels it");
+        }
+        controller.start();
     }
     // A MachineHold engaged DURING the switch (an AI /program/load landing
     // mid-way): the switch's own start() ran the worker under it, and the

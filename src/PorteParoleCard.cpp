@@ -248,10 +248,16 @@ void PorteParoleCard::pushSample(int16_t level, uint32_t rate)
     }
     samplePhase_ += rate;
     while (samplePhase_ >= kNativeRate) {
+        // A full queue takes nothing more until the audio thread drains it:
+        // rendering on would only push its oldest samples out, and slow motion
+        // makes that unbounded — at 0.1 % one 48 kHz step spans ~900 host
+        // samples, so the disk turbo's million cycles a tick rendered ~44
+        // million of them under the machine lock. The phase ends where the
+        // loop would have left it (rate is at most 2^31, so the sum fits).
+        if (pcm_.size() >= kMaxQueue) { samplePhase_ %= kNativeRate; break; }
         samplePhase_ -= kNativeRate;
         const double t = 1.0 - double(samplePhase_) / rate;
         pcm_.push_back(float(previousSample_ + (level - previousSample_) * t) / 32768.0f);
-        if (pcm_.size() > kMaxQueue) pcm_.pop_front();
     }
     previousSample_ = level;
 }

@@ -1403,9 +1403,25 @@ void Debugger_ImGui::drawSource(EmulationController& ctrl, const Snapshot& snap)
         ctrl.syncDebugHook();
     }
     const auto path=(std::filesystem::u8path(sourceRoot_)/std::filesystem::u8path(entry->file)).lexically_normal();
+    // A row names its file as the map's author wrote it — absolute, or
+    // climbing with "..". A map can arrive inside a session anyone may hand
+    // over, so a share or the automounter's /net is not opened from here
+    // (probing "\\host\x" alone sends the user's NTLM credentials) and the
+    // report's text, if any, stands in. A map loaded FROM a share keeps the
+    // files beside it (SessionMedia.h, reachesNetworkFrom).
+    const auto onAnotherMachine = [&] {
+        std::error_code ec;
+        const std::filesystem::path root = sourceRoot_.empty()
+            ? std::filesystem::current_path(ec)
+            : std::filesystem::absolute(std::filesystem::u8path(sourceRoot_), ec);
+        if (ec || reachesNetworkFrom(entry->file, root)) return true;
+        const std::filesystem::path physicalRoot = std::filesystem::weakly_canonical(root, ec);
+        return physicallyReachesAutomount(pom2::utf8((root/pom2::fsPath(entry->file)).lexically_normal()),
+                                          ec ? std::filesystem::path{} : physicalRoot);
+    };
     auto loadSource = [&] {
         std::string text;
-        sourceLoaded_=readBounded(path,text);
+        sourceLoaded_=!onAnotherMachine() && readBounded(path,text);
         sourceLines_.clear();
         sourceFromReport_=false;
         if (!sourceLoaded_) {

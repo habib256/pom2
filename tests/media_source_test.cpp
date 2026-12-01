@@ -34,8 +34,11 @@
 //     nothing over the cap in the cache
 //  9. two members with one leaf (two folders, or two cases): both reachable,
 //     an older POM2's shared copy moved once to the member it holds
+// 10. names the cache must make: two ShrinkIt disks with one stem, a zip
+//     name that is not UTF-8, a member name too long for a host
 
 #include "MediaSource.h"
+#include "NuFxArchive.h"
 #include "SevenZipFixtures.h"
 #include "ZipMember.h"
 
@@ -117,6 +120,34 @@ std::vector<uint8_t> zipStored(const std::vector<std::pair<std::string, std::vec
     p32(o, 0x06054B50); p16(o, 0); p16(o, 0); p16(o, uint32_t(files.size())); p16(o, uint32_t(files.size()));
     p32(o, uint32_t(cd.size())); p32(o, cdOff); p16(o, 0);
     return o;
+}
+
+// A ShrinkIt archive of stored disk records, laid out from [B] File Type
+// Note $E0/$8002 (exchange_media_test's builder, with a disk-image thread):
+// version 0, the block size as the storage type, the block count as aux.
+std::vector<uint8_t> nufxDisks(const std::vector<std::pair<std::string, std::vector<uint8_t>>>& disks)
+{
+    std::vector<uint8_t> a = { 0x4E, 0xF5, 0x46, 0xE9, 0x6C, 0xE5, 0, 0 };   // "NuFile"
+    p32(a, uint32_t(disks.size()));
+    a.resize(48, 0);
+    for (const auto& [name, data] : disks) {
+        std::vector<uint8_t> h = { 0x4E, 0xF5, 0x46, 0xD8, 0, 0 };            // "NuFX", CRC below
+        p16(h, 58); p16(h, 0); p32(h, 1);                 // attribCount, version 0, one thread
+        p16(h, 1); p16(h, '/');                           // ProDOS, separator
+        p32(h, 0xE3); p32(h, 0); p32(h, uint32_t(data.size() / 512));
+        p16(h, 512);                                      // block size
+        h.resize(h.size() + 24, 0);                       // three dates
+        p16(h, uint32_t(name.size()));
+        h.insert(h.end(), name.begin(), name.end());
+        p16(h, 2); p16(h, 0); p16(h, 1); p16(h, 0);       // data class, stored, disk image, no CRC
+        p32(h, uint32_t(data.size())); p32(h, uint32_t(data.size()));
+        const uint16_t crc = pom2::nufx::crc16(0, h.data() + 6, h.size() - 6);
+        h[4] = uint8_t(crc);
+        h[5] = uint8_t(crc >> 8);
+        a.insert(a.end(), h.begin(), h.end());
+        a.insert(a.end(), data.begin(), data.end());
+    }
+    return a;
 }
 
 void put(const fs::path& p, const std::vector<uint8_t>& d)
@@ -730,6 +761,56 @@ int main()
         CHECK(listed.ok && endsWith(listed.localPath, "side2_game.dsk") && get(listed.localPath) == side2);
         set = pom2::mediaSetOf(listed.localPath, cache);
         CHECK(set.size() == 2 && get(set.back()) == disk);
+    }
+
+    // 10. Names the cache has to make itself.
+    {
+        auto endsWith = [](const std::string& s, const std::string& x) {
+            return s.size() >= x.size() && s.compare(s.size() - x.size(), x.size(), x) == 0;
+        };
+        std::vector<uint8_t> other = disk;
+        other[2] ^= 0xFF;
+        // Two ShrinkIt disks "ULTIMA.V.1" and "ULTIMA.V.2": one stem,
+        // "ULTIMA.V.po". The second shared the first's cache file and could
+        // never be mounted; the first keeps the name, the second is tagged.
+        put(dir / "ultima.shk", nufxDisks({ { "ULTIMA.V.1", disk }, { "ULTIMA.V.2", other } }));
+        const auto shk = pom2::resolveMediaSource((dir / "ultima.shk").string(), cache);
+        CHECK(shk.ok && endsWith(shk.localPath, "-ULTIMA.V.po") && get(shk.localPath) == disk);
+        const auto shkSet = pom2::mediaSetOf(shk.localPath, cache);
+        CHECK(shkSet.size() == 2);
+        if (shkSet.size() == 2) {
+            const std::string& second = shkSet[0] == shk.localPath ? shkSet[1] : shkSet[0];
+            CHECK(pom2::mediaDisplayName(second) == "ULTIMA.V~2.po" && get(second) == other);
+        }
+
+        // A zip member named in CP437 (no UTF-8 flag): "\x90nigme.dsk" is
+        // "Énigme.dsk" there and not UTF-8 here. Windows threw on it and
+        // APFS refused it; the byte becomes '_'. A UTF-8 name is kept.
+        put(dir / "cp437.zip", zipStored({ { "\x90nigme.dsk", disk }, { "\xC3\x89nigme 2.dsk", other } }));
+        const auto cp437 = pom2::resolveMediaSource((dir / "cp437.zip").string(), cache);
+        CHECK(cp437.ok && endsWith(cp437.localPath, "-_nigme.dsk") && get(cp437.localPath) == disk);
+        const auto cpSet = pom2::mediaSetOf(cp437.localPath, cache);
+        CHECK(cpSet.size() == 2 && pom2::mediaDisplayName(cpSet.back()) == "\xC3\x89nigme 2.dsk");
+
+#ifndef _WIN32
+        // A member name longer than a host takes once the key and a
+        // temporary's suffix are added: cut, its extension kept. Two that
+        // only differ past the cut stay two disks. (Not on Windows, where
+        // the runner's deep temporary folder meets the 260-character limit
+        // on the WHOLE path first.)
+        const std::string stem(230, 'L');
+        put(dir / "long.zip", zipStored({ { stem + "A.dsk", disk }, { stem + "B.dsk", other } }));
+        const auto longName = pom2::resolveMediaSource((dir / "long.zip").string(), cache);
+        CHECK(longName.ok && get(longName.localPath) == disk);
+        CHECK(longName.ok && endsWith(longName.localPath, ".dsk") &&
+              pom2::mediaDisplayName(longName.localPath).size() <= 160);
+        const auto longSet = pom2::mediaSetOf(longName.localPath, cache);
+        CHECK(longSet.size() == 2);
+        if (longSet.size() == 2) {
+            const std::string& second = longSet[0] == longName.localPath ? longSet[1] : longSet[0];
+            CHECK(get(second) == other && pom2::mediaDisplayName(second).size() <= 170);
+        }
+#endif
     }
 
     fs::remove_all(dir, ec);

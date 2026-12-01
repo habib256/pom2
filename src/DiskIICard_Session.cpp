@@ -187,12 +187,11 @@ bool expandSessionSurfaces(std::vector<uint8_t>& runtime, const DiskImage* const
 bool DiskIICard::prepareSessionState(const uint8_t* data, size_t len,
                                     SessionRestore& out, std::string& error, bool allowWoz, bool allowWritable) const
 {
-    for (int d = 0; d < kDriveCount; ++d)
-        if (writeSessionOpen(d)) {
-            error = "drive " + std::to_string(d + 1) +
-                    " is being written to; run the machine until the write ends, then load again";
-            return false;
-        }
+    // No refusal on a write in progress here: this card may be one a rebuild
+    // already restored from this very session, and a session saved mid-sector
+    // carries Q7 high — refused on its second pass, the load left the running
+    // machine half replaced. The live machine's write is refused before
+    // anything is touched (SessionMachine.cpp, diskWriteFinished).
     for (int d = 0; d < kDriveCount; ++d)
         if (images[d].hasPendingWriteBack() ||
             !ejecting_[d].expired()) {

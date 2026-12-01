@@ -8,6 +8,7 @@
 // owns the machine's inputs.
 #pragma once
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -56,6 +57,23 @@ struct InputEvent {
 /// y << 8, c = the button (0/1) — and the playback seeds the mice with them.
 /// With no mouse on the bus they are the host pointer all the same, unused.
 inline int32_t packMouseBaseline(uint8_t x, uint8_t y) { return x | (y << 8); }
+
+/// A Clock entry the playback may apply: three clocks that are finite and
+/// between 1 Hz and 10 GHz (a budget of one cycle a frame paces at ~60 Hz;
+/// the --speed ceiling with a FASTChip passes 1 GHz), and an accelerator
+/// ratio in [1e-4, 64] — the session's ceiling (SessionSnapshot.cpp), and
+/// under the controller's floor of 1e-3 (chunkMultiplierLocked) with room
+/// for the first entry's ratio, which is read back through the beam's
+/// 1/ratio and may land a rounding below it. A damaged or hand-made file
+/// with a ratio of 0 handed the beam an infinite clock ratio, and a zero
+/// machine clock stopped the speaker's conversion; both decoder and
+/// playback check it, since entries need not come from a file.
+inline bool clockEntryIsSane(const InputEvent& e)
+{
+    const auto clock = [](double hz) { return std::isfinite(hz) && hz >= 1.0 && hz <= 1e10; };
+    return clock(e.hz) && clock(e.stockHz) && clock(e.machineHz) &&
+           std::isfinite(e.ratio) && e.ratio >= 1e-4 && e.ratio <= 64.0;
+}
 
 /// An input and the CPU cycle it was applied at: one entry of a recording.
 struct TimedInput {

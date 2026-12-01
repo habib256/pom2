@@ -159,7 +159,8 @@ void MainWindow::persistSession(bool flushMedia)
         for (std::size_t i = 0; i < 3; ++i) {
             onboard35[i].loaded    = images[i]->isLoaded();
             onboard35[i].writeBack = images[i]->isWriteBackEnabled();
-            if (onboard35[i].loaded) onboard35[i].path = images[i]->path();
+            // The guest's disk (a diverted mount's sibling), as the Disk II's.
+            if (onboard35[i].loaded) onboard35[i].path = images[i]->persistedPath();
             pending35[i] = images[i]->takeWriteBack();
         }
     }

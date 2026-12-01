@@ -1430,6 +1430,22 @@ void replayAndFlip()
     assert(aux.auxPhysicalPeek(0, 0xC000) == 0x66);
     assert(stampOf(heat2, HeatData::kAux0, HeatData::Write, 0xC000) != 0 && "above $BFFF: the aux LC");
     assert(stampOf(heat2, HeatData::kAux0, HeatData::Write, 0x4000) == 0);
+    // The aux language card under ALTZP is flipped too (MemoryLanguageCard.cpp):
+    // $D010 in bank 1 is the physical $C010, reached at $4010 — not the
+    // language card's own cell, which the access never touches.
+    aux.memWrite(0xC004, 0);                    // RAMWRT off: ALTZP alone decides
+    aux.memWrite(0xC009, 0);                    // ALTZP
+    (void)aux.memRead(0xC08B);
+    (void)aux.memRead(0xC08B);                  // $D000 bank 1, RAM read + write
+    aux.memWrite(0xD010, 0x55);
+    assert(aux.auxPhysicalPeek(0, 0x4010) == 0x55);
+    assert(stampOf(heat2, HeatData::kAux0, HeatData::Write, 0x4010) != 0 && "the aux LC under the flip");
+    assert(stampOf(heat2, HeatData::kAux0, HeatData::Write, 0xC010) == 0);
+    {
+        const HeatData::Cell now = MemoryHeatmap::cellNow(aux, 0xD010, true);
+        assert(now.plane == HeatData::kAux0 && now.phys == 0x4010 && "the rails and Go to agree");
+    }
+    aux.memWrite(0xC008, 0);
     aux.setHeatSink(nullptr);
     aux.setAuxSlotPort(nullptr);
     std::printf("  the Premium SoftCard's A15 flip is filed at the physical cell OK\n");

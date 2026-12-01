@@ -30,9 +30,24 @@ void MidiFileWriter::start(uint64_t startCycle, double cpuHz)
     recording_ = true;
     startCycle_ = startCycle;
     if (cpuHz > 0.0) cpuHz_ = cpuHz;
+    baseTick_ = 0;
     lastTick_ = 0;
     track_.clear();
     events_ = 0;
+}
+
+uint64_t MidiFileWriter::tickAt(uint64_t stamp) const
+{
+    const double seconds = stamp > startCycle_ ? double(stamp - startCycle_) / cpuHz_ : 0.0;
+    return std::max<uint64_t>(lastTick_, baseTick_ + uint64_t(std::llround(seconds * kTicksPerSecond)));
+}
+
+void MidiFileWriter::rebase(uint64_t oldStamp, uint64_t newStamp, double cpuHz)
+{
+    if (!recording_) return;
+    baseTick_ = tickAt(oldStamp);    // on the old count, at the old clock
+    startCycle_ = newStamp;
+    if (cpuHz > 0.0) cpuHz_ = cpuHz;
 }
 
 void MidiFileWriter::discard()
@@ -58,9 +73,9 @@ void MidiFileWriter::add(const MidiMessage& m)
     const bool sysEx = status == 0xF0;
     if (status >= 0xF0 && !sysEx) return;               // real-time / system common
     if (!sysEx && m.bytes.size() < 2) return;
-    // Absolute ticks from the start, rounded once: deltas never drift.
-    const double seconds = m.cycle > startCycle_ ? double(m.cycle - startCycle_) / cpuHz_ : 0.0;
-    const uint64_t tick = std::max<uint64_t>(lastTick_, uint64_t(std::llround(seconds * kTicksPerSecond)));
+    // Absolute ticks from the start (or the last rebase), rounded once:
+    // deltas never drift.
+    const uint64_t tick = tickAt(m.cycle);
     putVarLen(uint32_t(std::min<uint64_t>(tick - lastTick_, 0x0FFFFFFF)));
     lastTick_ = tick;
     if (sysEx) {

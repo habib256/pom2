@@ -29,12 +29,18 @@
 // the frame. Fast-forward (x4, MAX) or a pause would pull the schedule away
 // from the wall: a message more than `kMaxAhead` early or `kMaxLate` late
 // re-anchors there, so the music catches up instead of piling up or
-// lagging for ever. Emulated time is the `emuCycles` rule (CLAUDE.md): the
-// .mid recording never sees the wall clock at all.
+// lagging for ever. Under MAX or the disk turbo (k stays 1) the machine
+// makes music faster than the port plays it: once the backlog spans more
+// than `kMaxAhead`, the sender sends at once everything in it but the
+// note-ons, drops those, and starts again from the next message — sound
+// drops what it cannot play, and a note-off is never one of them. Emulated
+// time is the `emuCycles` rule (CLAUDE.md): the .mid recording never sees
+// the wall clock at all.
 //
-// Stuck notes. When the card goes away (unplugged, profile switch) or the
-// port changes, every channel gets All Notes Off (CC 123) and All Sound Off
-// (CC 120) — a note-on whose note-off will never come otherwise rings on.
+// Stuck notes. When the card goes away (unplugged), is rebuilt (Slot
+// Config's Apply, a profile switch: noteCard) or the port changes, every
+// channel gets All Notes Off (CC 123) and All Sound Off (CC 120) — a
+// note-on whose note-off will never come otherwise rings on.
 
 #ifndef POM2_MIDI_OUTPUT_COORDINATOR_H
 #define POM2_MIDI_OUTPUT_COORDINATOR_H
@@ -45,6 +51,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <filesystem>
 #include <mutex>
@@ -81,6 +88,16 @@ public:
     void feed(std::vector<MidiOutByte>& bytes, bool cardPresent, double busHz,
               double hostPacing = 1.0);
 
+    /// Which card the frame's bytes come from and its tick count now
+    /// (PassportMidiCard::busTicks()), given before feed() on every frame a
+    /// card is present. Slot Config's Apply, a profile switch or a session
+    /// that rebuilds the machine replaces the card between two frames, and
+    /// the new one counts its ticks from zero: another card — or the same
+    /// address counting from below what it showed last time — silences the
+    /// port (the old card's note-offs died with it) and carries the .mid on
+    /// from the instant last seen, at the new card's clock. UI thread.
+    void noteCard(const void* card, uint64_t busTicksNow, double busHz);
+
     /// The machine jumped to another moment (a session was loaded): what the
     /// synth was told belongs to a timeline that no longer exists. Drops a
     /// half-assembled message and the running status, empties the queue and
@@ -111,6 +128,8 @@ private:
     MidiMessageAssembler assembler_;          // UI thread only
     std::vector<MidiMessage> assembled_;      // UI thread scratch
     bool cardWasPresent_ = false;             // UI thread only
+    std::uintptr_t cardId_ = 0;               // UI thread only: noteCard()'s last card
+    uint64_t cardTicks_ = 0;                  // UI thread only: its ticks then
 
     mutable std::mutex mtx_;
     std::condition_variable cv_;

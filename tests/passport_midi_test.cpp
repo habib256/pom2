@@ -350,6 +350,48 @@ void testCoordinatorRecording()
     std::printf("  ok: coordinator records a .mid from the card's stamps\n");
 }
 
+// Slot Config's Apply or a profile switch rebuilds the card between two
+// frames, and the new card counts its ticks from zero. The recording used to
+// put every later message on the old card's last tick (a delta of 0) until
+// the new count overtook the old one; it now carries on from the instant last
+// seen, at the new card's clock.
+void testCoordinatorRebuiltCard()
+{
+    pom2::MidiOutputCoordinator c;
+    int cardA = 0, cardB = 0;                // two cards' identities
+    std::vector<pom2::MidiOutByte> none;
+    c.noteCard(&cardA, 600000, 1000.0);      // 1000 ticks a second, ten minutes in
+    c.startRecording();
+    std::vector<pom2::MidiOutByte> on = {{0, 0x90, 600000}, {0, 0x3C, 600000}, {0, 0x64, 600000}};
+    c.feed(on, true, 1000.0);
+    c.noteCard(&cardA, 601000, 1000.0);      // the same card, 1 s later: no break
+    c.feed(none, true, 1000.0);
+    c.noteCard(&cardB, 500, 1000.0);         // rebuilt: a new card, 0.5 s old
+    std::vector<pom2::MidiOutByte> off = {{0, 0x80, 500}, {0, 0x3C, 500}, {0, 0x00, 500}};
+    c.feed(off, true, 1000.0);               // 1.5 s after the note-on = 1440 ticks
+    c.noteCard(&cardB, 1500, 1000.0);        // 1 s later
+    c.feed(none, true, 1000.0);
+    // Rebuilt again at the same address (on another clock): its count went back.
+    c.noteCard(&cardB, 0, 2000.0);
+    std::vector<pom2::MidiOutByte> again = {{0, 0x90, 400}, {0, 0x3E, 400}, {0, 0x40, 400}};
+    c.feed(again, true, 2000.0);             // 1 s + 0.2 s after the note-off = 1152 ticks
+    assert(c.recordedEvents() == 3);
+    const auto path = std::filesystem::temp_directory_path() / "pom2_passport_midi_rebuilt.mid";
+    std::string error;
+    assert(c.stopRecording(path, error));
+    std::ifstream f(path, std::ios::binary);
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    f.close();
+    std::filesystem::remove(path);
+    const std::vector<uint8_t> tail = {0x00, 0x90, 0x3C, 0x64,
+                                       0x8B, 0x20, 0x80, 0x3C, 0x00,
+                                       0x89, 0x00, 0x90, 0x3E, 0x40,
+                                       0x00, 0xFF, 0x2F, 0x00};
+    assert(bytes.size() > tail.size() &&
+           std::equal(tail.begin(), tail.end(), bytes.end() - std::ptrdiff_t(tail.size())));
+    std::printf("  ok: a rebuilt card carries the .mid on from the instant last seen\n");
+}
+
 } // namespace
 
 // ─── A record taken mid-character ────────────────────────────────────────
@@ -570,6 +612,7 @@ int main()
     testAssembler();
     testMidiFile();
     testCoordinatorRecording();
+    testCoordinatorRebuiltCard();
     std::printf("passport_midi: all assertions passed\n");
     return 0;
 }

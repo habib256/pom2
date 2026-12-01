@@ -39,6 +39,7 @@
 #include <vector>
 #include "Apple2Display.h"
 #include "EmulationController.h"
+#include "Logger.h"
 #include "Memory.h"
 #include "MouseCard.h"
 #include "SlotBus.h"
@@ -418,10 +419,12 @@ void testPrinterEndpoints(EmulationController& ctrl, pom2::AiControlServer& srv)
            contains(r.body, "$C0A3"));
     assert(get("/slot-log?slot=2&max=0").status == 400);
     assert(get("/slot-log?slot=2&max=262145").status == 400);
-    // A machine change (detach/attach: a re-plug, a profile switch, a
-    // restored session) drops a half-read backlog: the next GET must not
-    // serve the previous card's entries under the new one's slot. (main
-    // attached no Disk II and no HDV, so detach() leaves the same pointers.)
+    // A detach/attach (a re-plug, a profile switch, a restored session, or
+    // just the panel's Start) does not lose a half-read backlog: the bus's
+    // own ring runs on across it, so throwing away only the drained half
+    // lost entries a reply had just promised as "remaining", with no count.
+    // (main attached no Disk II and no HDV, so detach() leaves the same
+    // pointers.)
     {
         auto st = ctrl.lockState();
         for (uint16_t a : {0xC0A1, 0xC0A2})
@@ -431,7 +434,8 @@ void testPrinterEndpoints(EmulationController& ctrl, pom2::AiControlServer& srv)
     assert(contains(r.body, "$C0A1") && contains(r.body, "\"remaining\":1"));
     { auto st = ctrl.lockState(); srv.detach(); }
     r = get("/slot-log?slot=2&max=1");
-    assert(r.status == 200 && !contains(r.body, "$C0A2") && contains(r.body, "\"returned\":0"));
+    assert(r.status == 200 && contains(r.body, "$C0A2") && contains(r.body, "\"returned\":1") &&
+           contains(r.body, "\"more\":false"));
     assert(post("/slot-log", "{\"slot\":2,\"enable\":0}").status == 200);
 
     // The printer spool.
@@ -529,6 +533,24 @@ void testAuth(EmulationController& /*ctrl*/, pom2::AiControlServer& srv)
     srv.setAuthToken(" \t ");
     r = oneShot(kTestPort, "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
     assert(r.status == 200 && "a whitespace-only token is token-less mode");
+
+    // ...and it is SAID even when the enforced token was already empty: the
+    // start-up sets the settings token ("") before the CLI hands over "   ",
+    // and the warning used to hang on the trimmed value changing.
+    srv.setAuthToken("");
+    int whitespaceWarnings = 0;
+    pom2::log().setSink([](void* user, pom2::LogLevel level, const char* tag,
+                           const char* msg) {
+        if (level == pom2::LogLevel::Warn && std::string(tag) == "AICtrl" &&
+            std::string(msg).find("only whitespace") != std::string::npos)
+            ++*static_cast<int*>(user);
+    }, &whitespaceWarnings);
+    srv.setAuthToken("   ");
+    pom2::log().setSink(nullptr, nullptr);
+    assert(whitespaceWarnings == 1 && "a whitespace-only token after none is logged");
+    // The CLI and the panel judge the token the server enforces.
+    assert(pom2::AiControlServer::normalizeToken(" \t\r\n").empty());
+    assert(pom2::AiControlServer::normalizeToken("abc                    ") == "abc");
 
     srv.setAuthToken("");
     std::puts("  auth: OK");
@@ -798,6 +820,17 @@ void testReset(EmulationController& /*ctrl*/, pom2::AiControlServer& /*srv*/)
         const HttpResponse noLength = oneShot(kTestPort,
             "POST /reset HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n{\"kind\":\"soft\"}");
         assert(noLength.status == 400 && contains(noLength.body, "Content-Length"));
+        // ...and when the body comes in a second write, after the headers
+        // have been read: that one used to pass as the default HARD reset.
+        const int fd = connectLoopback(kTestPort);
+        assert(fd >= 0 && "loopback connect failed");
+        bool sent = sendAll(fd, "POST /reset HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        sent = sendAll(fd, "{\"kind\":\"soft\"}") && sent;
+        assert(sent && "send failed");
+        const HttpResponse late = parseResponse(drainAll(fd));
+        ::close(fd);
+        assert(late.status == 400 && contains(late.body, "Content-Length"));
     }
     // A bare CRLF after the headers is not a body.
     assert(oneShot(kTestPort,

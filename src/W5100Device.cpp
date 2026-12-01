@@ -162,10 +162,8 @@ bool isValidHostname(const std::string& name)
 // The answer is the failure the chip itself produces for an unreachable
 // destination: SOCK_CLOSED with TIMEOUT in Sn_IR (datasheet §5.2.3), which
 // every W5100 driver already handles.
-struct DestinationVerdict {
-    bool        allowed = true;
-    const char* reason  = "";
-};
+// `kind` numbers the reason (0-4, W5100Device::kRefusalReasons) for the log.
+struct DestinationVerdict { bool allowed = true; const char* reason = ""; unsigned kind = 0; };
 
 DestinationVerdict checkDestination(uint32_t addressNetworkOrder,
                                     bool allowLoopback)
@@ -173,15 +171,15 @@ DestinationVerdict checkDestination(uint32_t addressNetworkOrder,
     uint8_t o[4];
     std::memcpy(o, &addressNetworkOrder, 4);   // network order = a.b.c.d
 
-    if (o[0] == 0)   return { false, "0.0.0.0/8 (unset destination)" };
+    if (o[0] == 0)   return { false, "0.0.0.0/8 (unset destination)", 0 };
     if (o[0] == 127) {
-        if (allowLoopback) return { true, "" };
-        return { false, "127.0.0.0/8 (the host's own loopback services)" };
+        if (allowLoopback) return { true, "", 0 };
+        return { false, "127.0.0.0/8 (the host's loopback; uthernet_allow_loopback opts in)", 1 };
     }
-    if (o[0] == 169 && o[1] == 254) return { false, "169.254.0.0/16 (link-local)" };
-    if ((o[0] & 0xF0) == 0xE0)      return { false, "224.0.0.0/4 (multicast)" };
-    if ((o[0] & 0xF0) == 0xF0)      return { false, "240.0.0.0/4 (reserved)" };
-    return { true, "" };
+    if (o[0] == 169 && o[1] == 254) return { false, "169.254.0.0/16 (link-local)", 2 };
+    if ((o[0] & 0xF0) == 0xE0)      return { false, "224.0.0.0/4 (multicast)", 3 };
+    if ((o[0] & 0xF0) == 0xF0)      return { false, "240.0.0.0/4 (reserved)", 4 };
+    return { true, "", 0 };   // kinds 0-4: W5100Device::kRefusalReasons
 }
 
 /// A dotted-quad for the log, built without reaching for inet_ntoa — this
@@ -382,7 +380,6 @@ W5100Device::~W5100Device()
 void W5100Device::reset(bool powerCycle)
 {
     modeRegister_ = 0;
-    warnedCauses_ = 0;   // a fresh session deserves the reasons again
 
     if (powerCycle) {
         // The indirect data address is deliberately NOT cleared by a soft
@@ -390,6 +387,7 @@ void W5100Device::reset(bool powerCycle)
         dataAddress_ = 0;
         arpCache_.clear();
         if (resolver_) resolver_->clearCache();
+        warnedCauses_ = 0;   // never on MR RST, the guest's own write: see the .h
     }
 
     for (size_t i = 0; i < kSocketCount; ++i) clearSocket(i);
@@ -398,7 +396,9 @@ void W5100Device::reset(bool powerCycle)
 
     for (size_t i = 0; i < kSocketCount; ++i) {
         Socket& s = sockets_[i];
+        const bool listenWarned = s.listenWarned && !powerCycle;
         s = Socket{};
+        s.listenWarned = listenWarned;
         s.registerAddress = static_cast<uint16_t>(kW5100S0Base + (i << 8));
         resetRxTxBuffers(i);
 
@@ -654,7 +654,7 @@ void W5100Device::connectSocket(size_t i)
     const DestinationVerdict verdict =
         checkDestination(destinationAddress, allowLoopback_);
     if (!verdict.allowed) {
-        if (firstWarning(kWarnConnectRefused))
+        if (firstWarning(static_cast<WarnCause>(kWarnConnectRefused + verdict.kind)))
             log().warn("W5100", "socket " + std::to_string(i) + ": CONNECT to " +
                        dottedQuad(destinationAddress) + " refused — " + verdict.reason + kSaidOnce);
         clearSocket(i);
@@ -729,7 +729,7 @@ void W5100Device::listenSocket(size_t i)
                             ": LISTEN is not supported for this socket/port "
                             "(requires loopback enabled and a free allowed port) — "
                             "answering SOCK_CLOSED + TIMEOUT (said once per "
-                            "socket until the chip is reset)");
+                            "socket until the card is reset)");
     }
     raiseSocketIrq(i, kW5100SnIrTimeout);
 }
@@ -1358,7 +1358,7 @@ bool W5100Device::sendDataToSocket(size_t i, const std::vector<uint8_t>& data)
         const DestinationVerdict verdict =
             checkDestination(destinationAddress, allowLoopback_);
         if (!verdict.allowed) {
-            if (firstWarning(kWarnDatagramRefused))
+            if (firstWarning(static_cast<WarnCause>(kWarnDatagramRefused + verdict.kind)))
                 log().warn("W5100", "socket " + std::to_string(i) + ": datagram to " +
                            dottedQuad(destinationAddress) + " refused — " + verdict.reason + kSaidOnce);
             // ONE datagram, not the socket: an undeliverable one is TIMEOUT

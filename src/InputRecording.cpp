@@ -123,6 +123,9 @@ bool decodeInputRecording(const std::vector<uint8_t>& bytes, InputRecordingFile&
             (e.b < 0 || e.b > 0xFFFF || e.c < 0 || e.c > 1 || e.text.empty())) {
             error = "an input recording whose start (mouse baseline, levels) is damaged"; return false;
         }
+        if (e.kind == InputEvent::Kind::Clock && !clockEntryIsSane(e)) {
+            error = "an input recording with a damaged change of speed"; return false;
+        }
         if (t.cycle < lastCycle) { error = "an input recording whose entries go back in time"; return false; }
         lastCycle = t.cycle;
         out.entries.push_back(std::move(t));

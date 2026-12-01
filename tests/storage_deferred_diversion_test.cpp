@@ -154,6 +154,49 @@ void replacementDuringSmartPortCommand(const fs::path& dir, bool samePath, int a
     assert(read(oldPath) == expected);
     dynamic_cast<pom2::SmartPort35Unit*>(live->unit(0))->image().eject(); // discard the newcomer's deliberate test write
 }
+// A SmartPort card's 3.5" unit flushed in two phases: a diversion made by the
+// unlocked commit is reported to the unit, as on the Liron. The card had no
+// override, so the unit went on reading "saved" with no copy named.
+void smartPortFlushReportsTheDiversion(const fs::path& dir) {
+    const auto path = dir / "sp-flush.po";
+    const Bytes original(pom2::Disk35Image::kBytesPerImage, 0);
+    write(path, original);
+    EmulationController controller(AudioDevice::OutputMode::Offline);
+    pom2::StorageCoordinator storage;
+    std::vector<pom2::StorageCoordinator::DeferredFlush> pending(1);
+    std::string error;
+    {
+        auto state = controller.lockState();
+        auto card = std::make_unique<pom2::SmartPortCard>(1);
+        card->setUnit(0, std::make_unique<pom2::SmartPort35Unit>());
+        auto* live = card.get();
+        state.memory().slotBus().plug(1, std::move(card));
+        assert(live->mountBay(0, path.string(), error));
+        live->setBayWriteBack(0, true);
+        Bytes block(512, 0x5a);
+        assert(dynamic_cast<pom2::SmartPort35Unit*>(live->unit(0))->image().writeBlock(3, block.data()));
+        pending[0].slot = 1; pending[0].bay = 0; pending[0].label = "slot 1 bay 1";
+        assert(live->prepareFlushBay(0, pending[0].payload, error) && pending[0].payload.valid);
+    }
+    auto external = original;
+    external[0] = 0x77;
+    write(path, external);
+    fs::last_write_time(path, fs::last_write_time(path) + std::chrono::seconds(5));
+    assert(storage.commitDeferredFlushes(controller, pending, error));
+    assert(read(path) == external);
+    fs::path sibling;
+    for (const auto& entry : fs::directory_iterator(dir))
+        if (entry.path().stem().string().find("sp-flush.guest-") == 0)
+            sibling = entry.path();
+    assert(!sibling.empty());
+    auto state = controller.lockState();
+    auto* live = dynamic_cast<pom2::SmartPortCard*>(state.memory().slotBus().peripheral(1));
+    const auto info = live->bayInfo(0);
+    assert(info.persistenceState == "diverted");
+    assert(info.persistenceError.find(sibling.string()) != std::string::npos);
+    assert(dynamic_cast<pom2::SmartPort35Unit*>(live->unit(0))->image().persistedPath() == sibling.string());
+    dynamic_cast<pom2::SmartPort35Unit*>(live->unit(0))->image().eject();
+}
 int main() {
     const auto dir = fs::temp_directory_path() /
         ("pom2-deferred-diversion-" + std::to_string(
@@ -242,5 +285,6 @@ int main() {
     replacementDuringSmartPortCommand(dir, true, true);
     replacementDuringSmartPortCommand(dir, false, 2);
     replacementDuringSmartPortCommand(dir, true, 2);
+    smartPortFlushReportsTheDiversion(dir);
     fs::remove_all(dir);
 }

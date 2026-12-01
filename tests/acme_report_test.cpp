@@ -271,6 +271,25 @@ void testPseudoPcShapes()
     assert(m.line(0xC000) == 6 && m.line(0x1005) == 0);
     assert(m.line(0x1006) == 7);
     assert(m.c.unresolved == 0 && m.c.skipped == 0);
+
+    // Thousands of plain blocks around a !pseudopc, a plain block inside it:
+    // the rows follow the innermost !pseudopc, and leave it at its brace.
+    r = "\n; ******** Source: deep.a\n";
+    r += row(1, "", "", "\t*= $1000");
+    std::string braces = "     2" + std::string(26, ' ') + "\t";
+    for (int i = 0; i < 4000; ++i) braces += "{ ";
+    r += braces + "\n";
+    r += row(3, "", "", "\t!pseudopc $9000 {");
+    r += row(4, "1000", "ea", "\tnop");
+    r += row(5, "", "", "\t{ }");
+    r += row(6, "1001", "ea", "\tnop");
+    r += row(7, "", "", "\t}");
+    r += row(8, "1002", "ea", "\tnop");
+    Loaded deep;
+    assert(load(deep, r));
+    assert(deep.line(0x9000) == 4 && deep.line(0x9001) == 6 && deep.line(0x1000) == 0);
+    assert(deep.line(0x1002) == 8 && deep.line(0x9002) == 0);
+    assert(deep.c.unresolved == 0 && deep.c.skipped == 0);
 }
 
 void testEdges()
@@ -366,6 +385,13 @@ void testRefusals()
         hostile += row(i + 1, "fff0", "ea", "y");
     }
     assert(acme::toSourceMap(hostile, c, error));
+    // A row of `* * * …` ending in a long run of blanks: every `*` used to
+    // trim the rest of the line, the blanks at its end included — the square
+    // of the line's length, hours for a 16 MB report. It converts at once.
+    std::string stars = head + "     1" + std::string(26, ' ');
+    for (int i = 0; i < 200000; ++i) stars += "* ";
+    stars += std::string(1000000, ' ') + "\n" + row(2, "0800", "ea", "\tnop");
+    assert(acme::toSourceMap(stars, c, error) && c.entries == 1);
 }
 
 // ACME's `-l` symbol list, loaded in Symbols before the report: it also

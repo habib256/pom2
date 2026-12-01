@@ -646,7 +646,7 @@ void testListenWarnsOncePerSocket()
     assert(!device.socketInfo(0).hasHostSocket);
     assert(device.readValueAt(socketReg(0, kW5100SnIr)) & kW5100SnIrTimeout);
 
-    // A chip reset re-arms the warning: a fresh session deserves the reason.
+    // A power cycle re-arms the warning: a fresh session deserves the reason.
     device.reset(true);
     openTcpSocket(device, 0);
     device.writeValueAt(socketReg(0, kW5100SnCr), kW5100SnCrListen);
@@ -793,7 +793,8 @@ void testVirtualDnsNamesAreValidated()
 // is not a hostname: each is refused on the CPU thread under stateMutex, and
 // a guest that retries in a loop used to write one log line per lap — tens of
 // thousands a second. The ANSWER is unchanged on every lap; only the line is
-// said once, and a chip reset re-arms it (listenWarned's rule).
+// said once per operation and reason, a power cycle re-arms it, and the
+// guest's own MR RST does not.
 void refusalLoop(W5100Device& device)
 {
     for (int lap = 0; lap < 16; ++lap) {
@@ -857,10 +858,50 @@ void testRefusalsWarnOncePerCause()
     assert(countLines(logged, ": datagram to ") == 1);
     assert(countLines(logged, "virtual-DNS name rejected") == 1);
 
-    // A chip reset re-arms them: a fresh session deserves the reasons.
-    device.reset(false);
+    // A different reason is its own line: 0.0.0.0 (the "DNS failed" marker)
+    // is said even though the 127.0.0.1 refusal already was, and the other
+    // way round below — the first refusal must not hide the loopback one.
+    const std::string unset = captureStderr(
+        [](W5100Device& d) {
+            for (int lap = 0; lap < 4; ++lap) {
+                openTcpSocket(d, 0);
+                connectTo(d, 0, 0x00000000u, 80);
+            }
+        },
+        device);
+    assert(countLines(unset, ": CONNECT to 0.0.0.0 ") == 1);
+
+    // The guest's own MR RST, written by every driver at initialisation,
+    // does NOT re-arm them: a program re-initialising the card after each
+    // refusal would otherwise bring the flood straight back.
+    const std::string softLap = captureStderr(
+        [](W5100Device& d) {
+            for (int lap = 0; lap < 4; ++lap) {
+                d.writeValueAt(kW5100Mr, kW5100MrRst);
+                refusalLoop(d);
+                listenLoop(d);
+            }
+        },
+        device);
+    assert(countLines(softLap, ": CONNECT to ") == 0);
+    assert(countLines(softLap, ": datagram to ") == 0);
+    assert(countLines(softLap, "virtual-DNS name rejected") == 0);
+    assert(countLines(softLap, "LISTEN is not supported") == 1);
+
+    // A power cycle or Ctrl-Reset re-arms them: a fresh session deserves
+    // the reasons.
+    device.reset(true);
     const std::string again = captureStderr(&refusalLoop, device);
     assert(countLines(again, ": CONNECT to ") == 1);
+
+    // Loopback first this time, then 0.0.0.0: still two lines.
+    const std::string both = captureStderr(
+        [](W5100Device& d) {
+            openTcpSocket(d, 0);
+            connectTo(d, 0, 0x00000000u, 80);
+        },
+        device);
+    assert(countLines(both, ": CONNECT to 0.0.0.0 ") == 1);
 #else
     refusalLoop(device);
 #endif

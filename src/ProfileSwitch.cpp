@@ -102,7 +102,7 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
     // Stop the CPU worker FIRST, so the flush below sees a quiescent machine
     // and nothing it writes can be undone by a guest still running.
     const bool wasRunning = controller.getMode() == EmulationController::Mode::Running;
-    controller.stop();
+    controller.stopForRebuild();   // a run deferred since the gate rose is kept
     // A card that cannot save its disk refuses the switch: the rebuild below
     // destroys the cards, and with them the only copy of unsaved writes.
     if (hooks.flushMedia && !hooks.flushMedia(result.error)) {

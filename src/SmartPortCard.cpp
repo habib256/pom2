@@ -1655,6 +1655,17 @@ void SmartPortCard::restoreFlushBayDirty(int bay, uint64_t lineage)
         (void)u35->image().restoreDirtyFor(lineage);
 }
 
+// The 3.5" bay answers `prepareFlushBay`, so a commit made from it can divert
+// as well; without this the unit went on naming the copy it had abandoned
+// (status, /disk/sync) and held none until the guest wrote again. The Liron
+// has the same override.
+void SmartPortCard::noteFlushBayDiversion(int bay, uint64_t lineage,
+                                          const std::string& path)
+{
+    if (auto* u35 = dynamic_cast<SmartPort35Unit*>(unit(static_cast<size_t>(bay))))
+        u35->image().noteDiversionFor(lineage, path);
+}
+
 bool SmartPortCard::prepareEjectBay(int bay,
                                     Block512Backing::PendingWriteBack& out,
                                     std::string& errOut)

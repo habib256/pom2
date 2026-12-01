@@ -23,6 +23,11 @@
 #include <utility>
 #include <vector>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 namespace pom2 {
 namespace {
 
@@ -195,6 +200,8 @@ void collectSessionHostPaths(EmulationController& ctrl, Memory& memory,
 {
     out.clear();
     // Only a path; whether it is a file is decided unlocked, at the save.
+    // A floppy's is `persistedPath()`: a diverted mount reopens its sibling,
+    // never the image another program rewrote meanwhile.
     auto add = [&out](int slot, int drive, const std::string& path) {
         if (!path.empty()) out.push_back({slot, drive, path});
     };
@@ -203,7 +210,7 @@ void collectSessionHostPaths(EmulationController& ctrl, Memory& memory,
         if (auto* disk = dynamic_cast<DiskIICard*>(card)) {
             for (int d = 0; d < DiskIICard::kDriveCount; ++d) {
                 const DiskImage& image = disk->driveImage(d);
-                if (image.isLoaded() && !image.isSessionMedia()) add(slot, d, image.getPath());
+                if (image.isLoaded() && !image.isSessionMedia()) add(slot, d, image.persistedPath());
             }
         } else if (auto* media = dynamic_cast<MountableMediaCard*>(card)) {
             for (int b = 0; b < media->bayCount() && b < 14; ++b) {
@@ -217,7 +224,7 @@ void collectSessionHostPaths(EmulationController& ctrl, Memory& memory,
     if (memory.isIIcClass())
         for (int i = 0; i < EmulationController::kSony35Drives; ++i) {
             const Disk35Image& image = ctrl.disk35(i);
-            if (image.isLoaded() && !image.isSessionMedia()) add(0, i, image.path());
+            if (image.isLoaded() && !image.isSessionMedia()) add(0, i, image.persistedPath());
         }
 }
 
@@ -369,10 +376,98 @@ HostPathShape hostPathShapeHere(const std::string& p)
 #endif
 }
 
+bool physicallyReachesAutomount(const std::string& p, const std::filesystem::path& inside)
+{
+#ifdef _WIN32
+    (void)p; (void)inside;
+    return false;
+#else
+    if (p.empty() || p[0] != '/') return false;
+    const auto split = [](const std::string& s) {
+        std::vector<std::string> parts;
+        std::size_t i = 0;
+        while (i < s.size()) {
+            while (i < s.size() && s[i] == '/') ++i;
+            const std::size_t start = i;
+            while (i < s.size() && s[i] != '/') ++i;
+            if (i > start) parts.push_back(s.substr(start, i - start));
+        }
+        return parts;
+    };
+    const auto join = [](const std::vector<std::string>& parts) {
+        std::string s;
+        for (const auto& part : parts) s += "/" + part;
+        return s.empty() ? std::string("/") : s;
+    };
+    // A working directory already on a host under /net is mounted: walking
+    // its ancestors or below it dials no one new. /net itself names no host.
+    std::vector<std::string> allowed;
+    if (!inside.empty()) {
+        const std::string root = pom2::utf8(inside.lexically_normal());
+        if (!root.empty() && root[0] == '/' && namesAutomountNet(root)) allowed = split(root);
+        if (allowed.size() < 2) allowed.clear();
+    }
+    const auto permitted = [&](const std::vector<std::string>& at) {
+        if (allowed.empty()) return false;
+        const std::size_t n = std::min(at.size(), allowed.size());
+        return std::equal(at.begin(), at.begin() + static_cast<std::ptrdiff_t>(n), allowed.begin());
+    };
+    std::vector<std::string> resolved;          // physical: no symlink in it
+    const std::vector<std::string> given = split(p);
+    std::vector<std::string> rest(given.rbegin(), given.rend());   // next at the back
+    bool walking = true;                        // false past a missing component
+    int links = 0;
+    while (!rest.empty()) {
+        std::string part = std::move(rest.back());
+        rest.pop_back();
+        if (part == ".") continue;
+        if (part == "..") { if (!resolved.empty()) resolved.pop_back(); continue; }
+        resolved.push_back(std::move(part));
+        const std::string here = join(resolved);
+        // Before the lookup: lstat("/net/host") is what makes autofs dial.
+        if (namesAutomountNet(here) && !permitted(resolved)) return true;
+        if (!walking) continue;
+        struct stat st{};
+        if (::lstat(here.c_str(), &st) != 0) { walking = false; continue; }
+        if (!S_ISLNK(st.st_mode)) continue;
+        // The kernel gives up first (ELOOP: 40 on Linux, 32 on macOS), so
+        // nothing past this many links is ever opened.
+        if (++links > 40) return false;
+        std::vector<char> buffer(static_cast<std::size_t>(st.st_size > 0 ? st.st_size : 0) + 4096);
+        const ssize_t n = ::readlink(here.c_str(), buffer.data(), buffer.size());
+        if (n <= 0 || static_cast<std::size_t>(n) >= buffer.size()) { walking = false; continue; }
+        const std::string target(buffer.data(), static_cast<std::size_t>(n));
+        resolved.pop_back();
+        if (target[0] == '/') resolved.clear();
+        const std::vector<std::string> spliced = split(target);
+        rest.insert(rest.end(), spliced.rbegin(), spliced.rend());
+    }
+    return false;
+#endif
+}
+
+std::string approvedHostPathSpelling(const std::string& given,
+                                     const std::filesystem::path& canonical)
+{
+    namespace fs = std::filesystem;
+    const std::string approved = pom2::utf8(canonical);
+    if (hostPathShapeHere(approved) != HostPathShape::Network) return approved;
+    std::error_code ec;
+    const fs::path spelled = fs::absolute(pom2::fsPath(given), ec).lexically_normal();
+    if (ec || hostPathShapeHere(pom2::utf8(spelled)) == HostPathShape::Network) return approved;
+    // Resolved again now: a ".." through a link, or a junction, that the
+    // lexical fold read differently leaves the canonical form in place.
+    const fs::path again = fs::weakly_canonical(spelled, ec);
+    return !ec && again == canonical ? pom2::utf8(spelled) : approved;
+}
+
 std::string unfollowedHostPathReason(const std::string& p)
 {
     switch (hostPathShapeHere(p)) {
-    case HostPathShape::Native:   return {};
+    case HostPathShape::Native:
+        // The text is local; its symlinks may not be ("/var/run/../net/h").
+        if (physicallyReachesAutomount(p)) return "is a network path; it was not opened";
+        return {};
     case HostPathShape::Network:  return "is a network path; it was not opened";
     case HostPathShape::Foreign:
     case HostPathShape::Relative: break;
