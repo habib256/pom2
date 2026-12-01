@@ -188,6 +188,12 @@ bool DiskIICard::prepareSessionState(const uint8_t* data, size_t len,
                                     SessionRestore& out, std::string& error, bool allowWoz, bool allowWritable) const
 {
     for (int d = 0; d < kDriveCount; ++d)
+        if (writeSessionOpen(d)) {
+            error = "drive " + std::to_string(d + 1) +
+                    " is being written to; run the machine until the write ends, then load again";
+            return false;
+        }
+    for (int d = 0; d < kDriveCount; ++d)
         if (images[d].hasPendingWriteBack() ||
             !ejecting_[d].expired()) {
             error = "Disk II has unsaved changes or a pending eject"; return false;

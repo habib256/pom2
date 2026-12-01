@@ -787,6 +787,87 @@ void testVirtualDnsNamesAreValidated()
     std::printf("  virtual-DNS names are validated before the lookup: OK\n");
 }
 
+// ── Case 9: a refusal loop is logged once per cause, not once per lap ─────
+//
+// CONNECT to a fenced address, SEND a datagram to one, OPEN over a name that
+// is not a hostname: each is refused on the CPU thread under stateMutex, and
+// a guest that retries in a loop used to write one log line per lap — tens of
+// thousands a second. The ANSWER is unchanged on every lap; only the line is
+// said once, and a chip reset re-arms it (listenWarned's rule).
+void refusalLoop(W5100Device& device)
+{
+    for (int lap = 0; lap < 16; ++lap) {
+        openTcpSocket(device, 0);
+        connectTo(device, 0, 0x7F000001u, 6503);          // 127.0.0.1
+        assert(device.socketInfo(0).status == kW5100SnSrClosed);
+        assert(device.readValueAt(socketReg(0, kW5100SnIr)) & kW5100SnIrTimeout);
+    }
+
+    device.writeValueAt(socketReg(1, kW5100SnMr), kW5100SnMrUdp);
+    device.writeValueAt(socketReg(1, kW5100SnCr), kW5100SnCrOpen);
+    for (int b = 0; b < 4; ++b)                           // 169.254.0.1:6503
+        device.writeValueAt(socketReg(1, static_cast<uint8_t>(kW5100SnDipr0 + b)),
+                            b == 0 ? 0xA9 : (b == 1 ? 0xFE : (b == 3 ? 0x01 : 0x00)));
+    device.writeValueAt(socketReg(1, kW5100SnDport0), 0x19);
+    device.writeValueAt(socketReg(1, kW5100SnDport1), 0x67);
+    for (int lap = 0; lap < 16; ++lap) {
+        // One more staged byte per lap, so every SEND has a datagram to refuse.
+        device.writeValueAt(socketReg(1, kW5100SnTxWr0), 0x00);
+        device.writeValueAt(socketReg(1, kW5100SnTxWr1), static_cast<uint8_t>(lap + 1));
+        device.writeValueAt(socketReg(1, kW5100SnCr), kW5100SnCrSend);
+        assert(device.socketInfo(1).status == kW5100SnSrUdp);
+    }
+
+    const std::string bad = "has space.test";
+    for (int lap = 0; lap < 16; ++lap) {
+        device.writeValueAt(socketReg(2, kW5100SnDnsNameLen),
+                            static_cast<uint8_t>(bad.size()));
+        for (std::size_t k = 0; k < bad.size(); ++k)
+            device.writeValueAt(
+                socketReg(2, static_cast<uint8_t>(kW5100SnDnsNameBegin + k)),
+                static_cast<uint8_t>(bad[k]));
+        device.writeValueAt(socketReg(2, kW5100SnMr),
+                            kW5100SnMrTcp | kW5100SnVirtualDns);
+        device.writeValueAt(socketReg(2, kW5100SnCr), kW5100SnCrOpen);
+        assert(device.readValueAt(socketReg(2, kW5100SnDipr0)) == 0x00);
+    }
+}
+
+#if POM2_TEST_CAN_CAPTURE_STDERR
+std::size_t countLines(const std::string& logged, const char* needle)
+{
+    std::size_t lines = 0;
+    for (std::size_t at = logged.find(needle); at != std::string::npos;
+         at = logged.find(needle, at + 1))
+        ++lines;
+    return lines;
+}
+#endif
+
+void testRefusalsWarnOncePerCause()
+{
+    W5100Device device;
+    device.setSocketFactory(std::make_unique<test::FakeW5100SocketFactory>());
+    device.setNameResolver(std::make_unique<RecordingResolver>());
+    device.reset(true);
+
+#if POM2_TEST_CAN_CAPTURE_STDERR
+    const std::string logged = captureStderr(&refusalLoop, device);
+    assert(countLines(logged, ": CONNECT to ") == 1);
+    assert(countLines(logged, ": datagram to ") == 1);
+    assert(countLines(logged, "virtual-DNS name rejected") == 1);
+
+    // A chip reset re-arms them: a fresh session deserves the reasons.
+    device.reset(false);
+    const std::string again = captureStderr(&refusalLoop, device);
+    assert(countLines(again, ": CONNECT to ") == 1);
+#else
+    refusalLoop(device);
+#endif
+
+    std::printf("  refusal loops logged once per cause: OK\n");
+}
+
 } // namespace
 
 int main()
@@ -808,6 +889,7 @@ int main()
     testListenWarnsOncePerSocket();
     testListenAcceptAndPolicy();
     testVirtualDnsNamesAreValidated();
+    testRefusalsWarnOncePerCause();
     std::printf("OK\n");
     return 0;
 }

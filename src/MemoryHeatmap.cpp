@@ -247,9 +247,37 @@ uint32_t MemoryHeatmap::stamp()
     return t;
 }
 
+HeatData::Cell MemoryHeatmap::cellOf(uint16_t addr, DebugBank bank, bool flipped)
+{
+    // Below $C000 an aux access under the flip reaches the physical cell
+    // addr ^ $8000 — the aux bank below $C000, the aux language card's RAM
+    // above, which is the plane's own layout (auxPhysical's): Memory.cpp
+    // iieMemRead / iieMemWrite. Memory::debugBank names that RAM as Aux or
+    // AuxLanguage; the address is still the CPU's.
+    if (flipped && addr < 0xC000 &&
+        (bank.kind == DebugBank::Aux || bank.kind == DebugBank::AuxLanguage) &&
+        bank.index < kMaxAuxBanks)
+        return {auxPlane(bank.index), static_cast<uint16_t>(addr ^ 0x8000)};
+    return locate(addr, bank);
+}
+
+HeatData::Cell MemoryHeatmap::cellNow(const Memory& mem, uint16_t addr, bool write)
+{
+    const auto* port = mem.auxSlotPort();
+    return cellOf(addr, mem.debugBank(addr, write), port && port->flipsA15());
+}
+
+bool MemoryHeatmap::auxFlipped() const
+{
+    const auto* port = mem_.auxSlotPort();
+    return port && port->flipsA15();
+}
+
 void MemoryHeatmap::note(Kind kind, uint16_t addr, DebugBank bank)
 {
-    const Cell c = locate(addr, bank);
+    const bool auxBelowC000 = addr < 0xC000 &&
+        (bank.kind == DebugBank::Aux || bank.kind == DebugBank::AuxLanguage);
+    const Cell c = cellOf(addr, bank, auxBelowC000 && auxFlipped());
     if (c.plane < 0) return;
     const uint32_t t = stamp();
     PlaneData& d = planeForWrite(c.plane);
@@ -270,6 +298,7 @@ void MemoryHeatmap::note(Kind kind, uint16_t addr, DebugBank bank)
 
 void MemoryHeatmap::noteHeatRead(uint16_t addr, DebugBank bank)
 {
+    if (HeatReplayMute::active()) return;   // history re-executed: not a run
     if (busMaster_) { note(Dma, addr, bank); return; }
     // The running instruction's own opcode and operand fetches are its
     // execution (noteHeatExec), not data reads.
@@ -284,6 +313,8 @@ void MemoryHeatmap::noteHeatWrite(uint16_t addr, DebugBank bank)
     // instruction's elapsed cycles included — so two marks made by the same
     // kind of store differ by exactly the cycles between them.
     // After note(): a clock that went back clears everything there first.
+    // A replayed mark is not one the program made now: muted with the rest.
+    if (HeatReplayMute::active()) return;
     note(busMaster_ ? Dma : Write, addr, bank);
     if (CycleMonitor::isMark(addr) && !busMaster_)
         monitor_.mark(addr, mem_.accessCycle(), mem_.videoAccessCycle());
@@ -291,6 +322,7 @@ void MemoryHeatmap::noteHeatWrite(uint16_t addr, DebugBank bank)
 
 void MemoryHeatmap::noteHeatExec(uint16_t pc, DebugBank bank)
 {
+    if (HeatReplayMute::active()) return;
     // An offer nobody retired nor interrupted: a hook that reports no
     // retirement (pom2_bench's) — the instruction ran.
     if (execPending_) commitExec();
@@ -303,6 +335,7 @@ void MemoryHeatmap::noteHeatExec(uint16_t pc, DebugBank bank)
     codeLen_ = static_cast<uint8_t>(len);
     execBank_ = bank;
     execLen_ = codeLen_;
+    execFlipped_ = auxFlipped();   // the instruction may itself write $C07E
     execPending_ = true;
 }
 
@@ -312,7 +345,7 @@ void MemoryHeatmap::commitExec()
     const uint16_t pc = pc_;
     const DebugBank bank = execBank_;
     for (int i = 0; i < execLen_; ++i) {
-        const Cell c = locate(static_cast<uint16_t>(pc + i), bank);
+        const Cell c = cellOf(static_cast<uint16_t>(pc + i), bank, execFlipped_);
         if (c.plane < 0) continue;
         const uint32_t t = stamp();
         PlaneData& d = planeForWrite(c.plane);
@@ -324,12 +357,14 @@ void MemoryHeatmap::commitExec()
 
 void MemoryHeatmap::noteHeatRetired(uint8_t spAfter, int cycles, uint64_t frame)
 {
+    if (HeatReplayMute::active()) return;
     if (execPending_) commitExec();     // the offered instruction ran
     irq_.stepped(spAfter, cycles, frame);
 }
 
 void MemoryHeatmap::noteHeatInterrupt(uint8_t spAfter, int cycles, uint64_t frame)
 {
+    if (HeatReplayMute::active()) return;
     // The interrupt was taken in place of the offered instruction: it did
     // not run, and is offered again after the RTI.
     execPending_ = false;

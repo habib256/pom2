@@ -749,6 +749,62 @@ void quickSlots()
     assert(redone.ok && "a second undo redoes");
     { auto state = ctrl->lockState(); assert(state.cpu().getProgramCounter() == 0x1111); }
     assert(!slots.run(*ctrl, QuickSlots::Action::Save, 10, false).ok);
+    // A slot this build cannot load: refused, and the undo of the previous
+    // load is still the one it was (it used to be overwritten first).
+    {
+        const auto readAll = [](const std::filesystem::path& f) {
+            std::ifstream in(f, std::ios::binary);
+            return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
+        const std::string undoBefore = readAll(slots.undoPath());
+        assert(!undoBefore.empty());
+        { std::ofstream(slots.slotPath(2), std::ios::binary) << "not a session"; }
+        { auto state = ctrl->lockState(); state.cpu().setProgramCounter(0x3333); }
+        auto refused = slots.run(*ctrl, QuickSlots::Action::Load, 2, false);
+        assert(!refused.ok && refused.message.find("not loaded") != std::string::npos);
+        assert(readAll(slots.undoPath()) == undoBefore && "a refused load keeps the undo file");
+        for (const auto& entry : std::filesystem::directory_iterator(dir))
+            assert(entry.path().filename().u8string().find(".pending.") == std::string::npos &&
+                   "no sibling left behind");
+        auto undoAfterRefusal = slots.run(*ctrl, QuickSlots::Action::UndoLoad, 0, false);
+        assert(undoAfterRefusal.ok);
+        { auto state = ctrl->lockState(); assert(state.cpu().getProgramCounter() == 0x2222); }
+        std::filesystem::remove(slots.slotPath(2));
+    }
+#ifndef _WIN32
+    // An undo file that can be neither replaced nor removed (Windows: another
+    // process holds it; here: a read-only folder) is the undo of an EARLIER
+    // load: Ctrl+Alt+0 must not load it. Skipped where the folder stays
+    // writable anyway (running as root).
+    {
+        namespace fs = std::filesystem;
+        assert(fs::exists(slots.undoPath()));
+        fs::permissions(dir, fs::perms::owner_read | fs::perms::owner_exec, fs::perm_options::replace);
+        bool writable = false;
+        { std::ofstream probe(dir / "probe.tmp"); writable = probe.good(); }
+        if (writable) {
+            fs::remove(dir / "probe.tmp");
+            std::puts("  stale undo: skipped (the folder stays writable here)");
+        } else {
+            { auto state = ctrl->lockState(); state.cpu().setProgramCounter(0x4444); }
+            auto loadedNoUndo = slots.run(*ctrl, QuickSlots::Action::Load, 1, false);
+            assert(loadedNoUndo.ok && loadedNoUndo.message.find("no undo") != std::string::npos);
+            { auto state = ctrl->lockState(); assert(state.cpu().getProgramCounter() == 0x1111); }
+            assert(fs::exists(slots.undoPath()) && "the stale file could not be removed");
+            auto staleUndo = slots.run(*ctrl, QuickSlots::Action::UndoLoad, 0, false);
+            assert(!staleUndo.ok && staleUndo.message.find("No load to undo") != std::string::npos);
+            { auto state = ctrl->lockState(); assert(state.cpu().getProgramCounter() == 0x1111 &&
+                                                     "the stale undo was not loaded"); }
+        }
+        fs::permissions(dir, fs::perms::owner_all, fs::perm_options::replace);
+        if (!writable) {
+            // Removable again: the next undo clears it, and still loads nothing.
+            assert(!slots.run(*ctrl, QuickSlots::Action::UndoLoad, 0, false).ok);
+            assert(!fs::exists(slots.undoPath()));
+            { auto state = ctrl->lockState(); assert(state.cpu().getProgramCounter() == 0x1111); }
+        }
+    }
+#endif
     // Next to the session loaded by name: per project, plain files.
     QuickSlots::anchorOn((dir / "part4.pom2session").u8string());
     assert(slots.slotPath(3) == std::filesystem::absolute(dir / "part4-slot3.pom2session").lexically_normal());
@@ -824,16 +880,54 @@ void windowsShapedPaths()
         std::uint8_t type = 0; std::uint16_t aux = 0;
         assert(stripHostFileTag(name, type, aux) && type == 0x06 && aux == 0x6000);
     }
-    // A recorded path, from its text alone: native, foreign or relative.
+    // A recorded path, from its text alone: native, foreign, relative or
+    // on another machine.
     assert(hostPathShape("C:\\dev\\x.dsk", true) == HostPathShape::Native);
     assert(hostPathShape("c:/dev/x.dsk", true) == HostPathShape::Native);
-    assert(hostPathShape("\\\\server\\share\\x.dsk", true) == HostPathShape::Native);
+    // A path on ANOTHER machine, on every host: never followed (an SMB probe
+    // carries the user's NTLM credentials; /net makes the automounter dial).
+    assert(hostPathShape("\\\\server\\share\\x.dsk", true) == HostPathShape::Network);
+    assert(hostPathShape("//server/share/x.dsk", true) == HostPathShape::Network);
+    assert(hostPathShape("\\\\?\\C:\\dev\\x.dsk", true) == HostPathShape::Network);
+    assert(hostPathShape("\\\\?\\UNC\\server\\share\\x.dsk", true) == HostPathShape::Network);
+    assert(hostPathShape("/\\server\\share\\x.dsk", true) == HostPathShape::Network);
+    assert(hostPathShape("//server/share/x.dsk", false) == HostPathShape::Network);
+    assert(hostPathShape("/net/server/x.dsk", false) == HostPathShape::Network);
+    assert(hostPathShape("/net", false) == HostPathShape::Network);
+    assert(hostPathShape("/./net/server/x.dsk", false) == HostPathShape::Network);
+    assert(hostPathShape("/Users/../net/server/x.dsk", false) == HostPathShape::Network);
+    assert(hostPathShape("/network/x.dsk", false) == HostPathShape::Native);
+    assert(hostPathShape("/home/net/x.dsk", false) == HostPathShape::Native);
+    assert(hostPathShape("/net/server/x.dsk", true) == HostPathShape::Foreign);
+#ifdef __APPLE__
+    // A case-insensitive volume: "/NET" is the automounter's /net.
+    assert(hostPathShape("/NET/server/x.dsk", false) == HostPathShape::Network);
+    assert(hostPathShape("/Net/server/x.dsk", false) == HostPathShape::Network);
+#endif
+    // A RELATIVE spelling that climbs to another machine reads as Relative
+    // from its text; the lexical resolution against the working directory
+    // catches it, with no file call. A working directory that is itself on
+    // a share is the user's: a path staying inside it is not refused.
+#ifdef _WIN32
+    assert(reachesNetworkFrom("..\\..\\..\\..\\x.lbl", "\\\\server\\share\\dir") &&
+           "climbs out of the share it started in");
+    assert(!reachesNetworkFrom("x.lbl", "\\\\server\\share\\dir"));
+    assert(!reachesNetworkFrom("..\\..\\x.lbl", "C:\\dev\\proj"));
+    assert(reachesNetworkFrom("\\\\attacker\\share\\x.lbl", "C:\\dev\\proj"));
+#else
+    assert(reachesNetworkFrom("../../../../net/evil/x.lbl", "/Users/u/proj"));
+    assert(reachesNetworkFrom("net/evil/x.lbl", "/") && "a Finder launch runs from /");
+    assert(reachesNetworkFrom("../../other/x.lbl", "/net/host/u") && "another host");
+    assert(!reachesNetworkFrom("x.lbl", "/net/host/u") && "inside a working directory on a share");
+    assert(!reachesNetworkFrom("sub/../x.lbl", "/Users/u/proj"));
+    assert(!reachesNetworkFrom("../network/x.lbl", "/Users/u"));
+#endif
     assert(hostPathShape("/home/u/x.dsk", true) == HostPathShape::Foreign);
     assert(hostPathShape("C:x.dsk", true) == HostPathShape::Relative);
     assert(hostPathShape("x.dsk", true) == HostPathShape::Relative);
     assert(hostPathShape("/home/u/x.dsk", false) == HostPathShape::Native);
     assert(hostPathShape("C:\\dev\\x.dsk", false) == HostPathShape::Foreign);
-    assert(hostPathShape("\\\\server\\share\\x.dsk", false) == HostPathShape::Foreign);
+    assert(hostPathShape("\\\\server\\share\\x.dsk", false) == HostPathShape::Network);
     assert(hostPathShape("..\\x.dsk", false) == HostPathShape::Relative);
 #ifdef _WIN32
     const char* foreign = "/home/u/demo/megademo.dsk";
@@ -848,6 +942,73 @@ void windowsShapedPaths()
         const std::vector<SessionHostPath> recorded{{6, 0, foreign}};
         assert(reopenSessionDisks(*ctrl, recorded, {}, kept) == 0);
         assert(kept.size() == 1 && kept[0].find("not a path on this computer") != std::string::npos);
+    }
+    // A share recorded by a hand-made session: refused from its text, on
+    // every host, before any file call.
+    for (const char* share : {"\\\\attacker\\share\\megademo.dsk", "//attacker/share/megademo.dsk"}) {
+        auto ctrl = std::make_unique<EmulationController>();
+        std::vector<std::string> kept;
+        const std::vector<SessionHostPath> recorded{{6, 0, share}};
+        assert(reopenSessionDisks(*ctrl, recorded, {}, kept) == 0);
+        assert(kept.size() == 1 && kept[0].find("network path") != std::string::npos);
+    }
+#ifndef _WIN32
+    // ...but a path the CALLER screened as recorded and then replaced with
+    // its fence's canonical form is not judged again: under a working
+    // directory on a share that form reads as a share, and the disk the
+    // fence approved was reported "a network path". ("//x" is "/x" to a
+    // POSIX kernel: no network call here, the drive is simply missing.)
+    {
+        auto ctrl = std::make_unique<EmulationController>();
+        std::vector<std::string> kept;
+        const std::vector<SessionHostPath> canonical{{6, 0, "//pom2-no-such-dir/megademo.dsk"}};
+        assert(reopenSessionDisks(*ctrl, canonical, {}, kept, /*screened=*/true) == 0);
+        assert(kept.size() == 1 && kept[0].find("network path") == std::string::npos &&
+               kept[0].find("missing") != std::string::npos);
+    }
+#endif
+    // The debugger's files a session names: a share is never opened, on any
+    // load; nor a RELATIVE spelling — "../../net/host/x" is not a share by
+    // its text, and a gate that canonicalises it would stat its way onto the
+    // automounter (a save records absolute paths, so the window refused it
+    // anyway; HTTP loads used to accept it, through the fence). A caller's
+    // gate (the HTTP fence) sees only native absolute paths.
+    struct Refused { const char* symbols; const char* note; };
+    for (const Refused& refused : {Refused{"\\\\attacker\\share\\part5.lbl", "network path"},
+                                   Refused{"../../../../../../net/evil/part5.lbl", "not a path on this computer"}}) {
+        const auto id = snapshotMachineId(SystemProfile::AppleIIPlus);
+        auto source = std::make_unique<EmulationController>();
+        source->setMachineId(id);
+        SessionArchive archive = capture(*source);
+        SessionDebuggerRecord record;
+        record.ui.symbolsPath = refused.symbols;
+        record.ui.sourceMapPath = std::filesystem::absolute(
+            std::filesystem::u8path(pom2test::tempPath("pom2-gated.rep"))).u8string();
+        appendSessionDebugger(archive.core, record);
+        std::vector<uint8_t> encoded; std::string error;
+        assert(encodeSessionArchive(archive, encoded, error));
+        const std::string bundle = pom2test::tempPath("pom2-debugger-paths.pom2session");
+        std::ofstream(bundle, std::ios::binary | std::ios::trunc)
+            .write(reinterpret_cast<const char*>(encoded.data()), static_cast<std::streamsize>(encoded.size()));
+        auto target = std::make_unique<EmulationController>();
+        target->setMachineId(id);
+        std::vector<std::string> notes;
+        std::vector<std::string> gated;
+        SessionLoadOptions load; load.notes = &notes;
+        load.recordedPathGate = [&](std::string& path, std::string& why) {
+            gated.push_back(path); why = "is outside the allowed folder"; return false;
+        };
+        assert(loadSessionFile(*target, bundle, error, load));
+        const auto noted = [&](const char* a, const char* b) {
+            for (const auto& n : notes)
+                if (n.find(a) != std::string::npos && n.find(b) != std::string::npos) return true;
+            return false;
+        };
+        assert(noted("symbols:", refused.note) && "refused from its text, before the gate");
+        assert(noted("source map:", "outside the allowed folder") && "the gate's refusal is named");
+        assert(gated.size() == 1 && gated[0] == record.ui.sourceMapPath &&
+               "the refused spelling never reached the gate");
+        std::filesystem::remove(bundle);
     }
     // A real file whose name is not ASCII, has spaces and a '#': read through
     // u8path (the convention every file this weekend added opens with).
@@ -878,6 +1039,12 @@ void windowsShapedPaths()
         assert(AiControlServer::fencedPath("x.bin", true) && "a file in the working directory");
         assert(!AiControlServer::fencedPath("../outside.bin", true));
         assert(!AiControlServer::fencedPath("sub/../../outside.bin", true));
+        // A share, however spelt, before any file call (an SMB probe on
+        // Windows carries the user's credentials).
+        for (const char* share : {"\\\\attacker\\share\\x.bin", "//attacker/share/x.bin",
+                                  "\\\\?\\UNC\\attacker\\share\\x.bin"}) {
+            assert(!AiControlServer::fencedPath(share, true) && !AiControlServer::fencedPath(share, false));
+        }
         for (const char* spelt : {"..\\outside.bin", "sub\\..\\..\\outside.bin", "sub/..\\..\\outside.bin",
                                   "Z:\\outside.bin", "\\\\?\\C:\\Windows\\win.ini", "C:\\Windows\\win.ini",
                                   "/etc/hosts", "..\\..\\..\\..\\..\\..\\..\\Windows\\win.ini"}) {

@@ -23,7 +23,10 @@
 #include "FujiNetCard.h"
 #include <algorithm>
 #include <array>
+#include <cstdint>
+#include <string>
 #include <utility>
+#include <vector>
 
 void EmulationController::setFastChipInstalled(const pom2::StateAccess&, bool on)
 {
@@ -253,6 +256,16 @@ bool outgoingSafe(EmulationController& c, std::string& error, bool workersToStop
         if (!card->sessionReplacementReady() && !(workersToStop && hostWorkerCard(card))) {
             error = "outgoing card is busy or requires removal before session replacement: " + std::string(card->name()); return false;
         }
+        // A drive in the middle of a write holds its save back until the
+        // write ends (DiskIICard::writeSessionOpen): say THAT, not "unsaved
+        // changes" — a machine stopped inside RWTS's write has nothing the
+        // user can sync, only a write to let finish.
+        if (auto* disk = dynamic_cast<DiskIICard*>(card))
+            for (int d = 0; d < 2; ++d) if (disk->writeSessionOpen(d)) {
+                error = "drive " + std::to_string(d + 1) + " of the Disk II in slot " + std::to_string(i) +
+                        " is being written to; run the machine until the write ends, then load again";
+                return false;
+            }
         for (auto* medium : card->autosavedMedia()) if (medium) {
             const auto p = medium->persistence();
             if (p.state == "saving" || (p.pending && p.state != "session")) {
@@ -280,12 +293,50 @@ bool outgoingSafe(EmulationController& c, std::string& error, bool workersToStop
 // stopSlotNetworkWorkers) and of the FujiNet panel's Stop: a join under
 // stateMutex would freeze the CPU worker and the window for its duration.
 // Only called once everything else the replacement checks has passed.
-void stopOutgoingHostWorkers(EmulationController& c)
+// Returns what it stopped, so a load the final check still refuses can give
+// the machine back as it found it (restartOutgoingHostWorkers).
+struct StoppedHostWorker {
+    int      slot = 0;
+    bool     fujinet = false;   ///< else an SSC transport (TCP listener / VSDrive host)
+    uint16_t port = 0;          ///< the SSC listener's port
+};
+std::vector<StoppedHostWorker> stopOutgoingHostWorkers(EmulationController& c)
 {
+    std::vector<StoppedHostWorker> stopped;
     for (int i = 1; i <= 7; ++i) {
         auto* card = c.memory().slotBus().peripheral(i);   // owner thread: topology read
-        if (auto* serial = dynamic_cast<SuperSerialCard*>(card)) serial->stopListening();
-        if (auto* fujinet = dynamic_cast<FujiNetCard*>(card)) fujinet->transportLink().stop();
+        if (auto* serial = dynamic_cast<SuperSerialCard*>(card)) {
+            if (serial->isListening()) stopped.push_back({i, false, serial->getPort()});
+            serial->stopListening();
+        }
+        if (auto* fujinet = dynamic_cast<FujiNetCard*>(card)) {
+            if (fujinet->transportLink().isRunning()) stopped.push_back({i, true, 0});
+            fujinet->transportLink().stop();
+        }
+    }
+    return stopped;
+}
+// The refusal path of the above: the cards are still the running machine's
+// (nothing was replaced), so each worker stopped is started again — on the
+// owner thread with no lock held, as it was stopped. A peer that was
+// connected has to reconnect; a worker that cannot come back (its port taken
+// meanwhile) is named in the refusal.
+void restartOutgoingHostWorkers(EmulationController& c, const std::vector<StoppedHostWorker>& stopped,
+                                std::string& error)
+{
+    for (const auto& w : stopped) {
+        auto* card = c.memory().slotBus().peripheral(w.slot);
+        std::string why;
+        bool ok = false;
+        if (w.fujinet) {
+            if (auto* fujinet = dynamic_cast<FujiNetCard*>(card)) ok = fujinet->transportLink().start(why);
+        } else if (auto* serial = dynamic_cast<SuperSerialCard*>(card)) {
+            ok = serial->startListening(w.port);
+        }
+        if (!ok)
+            error += std::string("; the ") + (w.fujinet ? "FujiNet link" : "serial transport") +
+                     " in slot " + std::to_string(w.slot) + " could not be restarted" +
+                     (why.empty() ? std::string() : ": " + why);
     }
 }
 // The host pointer is not machine state: a session carries none of it. A
@@ -463,9 +514,16 @@ bool rebuildFromSession(EmulationController& c, const SessionArchive& session, d
         auto pre = c.lockState();
         if (!outgoingSafe(c, error, /*workersToStop=*/true)) return false;
     }
-    stopOutgoingHostWorkers(c);
+    const std::vector<StoppedHostWorker> stopped = stopOutgoingHostWorkers(c);
     auto state = c.lockState();
-    if (!outgoingSafe(c, error)) return false;
+    if (!outgoingSafe(c, error)) {
+        // Refused after the workers went down (something changed between the
+        // two checks): the load gives the machine back as it was found, links
+        // included. Restarted with the lock released, as they were stopped.
+        { StateAccess release = std::move(state); }
+        restartOutgoingHostWorkers(c, stopped, error);
+        return false;
+    }
     if (hooks.detach) hooks.detach(state);
     c.iwm().setFloppy(nullptr, 0); c.iwm().reset();
     c.externalSmartPort().reset();

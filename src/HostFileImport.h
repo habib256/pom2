@@ -12,17 +12,27 @@
 //   1. an AppleSingle wrapper says the type and aux itself (cc65's linker,
 //      CiderPress and Cadius write one), and its data fork is the file (one
 //      with a resource fork is refused unless the caller drops it). It
-//      wins over the host name: the wrapper travels WITH the bytes, a name
-//      is whatever the file was last saved as.
+//      wins over an EXTENSION: the wrapper travels WITH the bytes, a name
+//      is whatever the file was last saved as. It does not win over a
+//      `#TTAAAA` tag, and the caller can turn it off (`--no-unwrap`): a guest
+//      file whose own bytes are an AppleSingle (a cc65 build kept on a disk)
+//      leaves as `NAME#TTAAAA` and must come back as those bytes, not as
+//      what they wrap.
 //   2. otherwise the host name says it, by the convention HostFileTag.h owns
-//      (`NAME#TTAAAA`, else the extension).
+//      (`NAME#TTAAAA`, else the extension). An untagged Applesoft file gets
+//      aux $0801, the load address BASIC.SYSTEM writes and the one `.bas`
+//      carries out (HostFileTag.cpp `hostNameForType`), so a BAS file taken
+//      off as `HELLO.bas` comes back at $0801, not $0000.
+//      A type (and aux) the caller imposes (`-t`, `-a`) replaces what the
+//      name or the wrapper said BEFORE step 3, so the effective type decides.
 //   3. an Applesoft file that is a TEXT LISTING is tokenized. `HELLO.bas`
 //      can be either the program as the disk stores it (what `get` writes)
 //      or the listing someone typed in an editor; only the second is text,
 //      and a stored program always holds $00 line terminators, so the two
 //      cannot be confused. Without this a listing went onto the disk as a
 //      file of type A whose bytes were ASCII — it catalogued, and RUN gave
-//      ?SYNTAX ERROR or worse.
+//      ?SYNTAX ERROR or worse. Only the EFFECTIVE type counts: `-t T` on a
+//      `.bas` listing stores text, `-t A` on a `.txt` listing tokenizes it.
 //
 // Text files (line endings, DOS 3.3's high bit) are NOT converted here: each
 // file system has its own form, and its tool owns it.
@@ -52,14 +62,31 @@ struct ImportedFile {
 /// printable ASCII and line ends only, and a digit first.
 bool looksLikeBasicListing(const std::vector<std::uint8_t>& data);
 
-/// `hostPath`: only its file name is used. `tokenizeListings` false keeps an
-/// Applesoft text listing as the bytes it is. False (with `error`) when an
+struct ImportOptions {
+    bool tokenizeListings  = true;  ///< false keeps an Applesoft text listing as the bytes it is
+    bool dropResourceFork  = false; ///< store an AppleSingle's data fork alone
+    bool unwrapAppleSingle = true;  ///< false: AppleSingle bytes are the file itself
+    int  type = -1;                 ///< a ProDOS type the caller imposes (-t); -1: none
+    int  aux  = -1;                 ///< an aux the caller imposes (-a); -1: none
+};
+
+/// `hostPath`: only its file name is used. False (with `error`) when an
 /// AppleSingle wrapper is malformed, carries a resource fork and
 /// `dropResourceFork` is false, or a listing does not tokenize — the message
 /// names the line.
 bool importHostFile(const std::string& hostPath, const std::vector<std::uint8_t>& bytes,
-                    ImportedFile& out, std::string& error, bool tokenizeListings = true,
-                    bool dropResourceFork = false);
+                    ImportedFile& out, std::string& error, const ImportOptions& options);
+
+/// The same with no type, aux or unwrap imposed.
+inline bool importHostFile(const std::string& hostPath, const std::vector<std::uint8_t>& bytes,
+                           ImportedFile& out, std::string& error, bool tokenizeListings = true,
+                           bool dropResourceFork = false)
+{
+    ImportOptions options;
+    options.tokenizeListings = tokenizeListings;
+    options.dropResourceFork = dropResourceFork;
+    return importHostFile(hostPath, bytes, out, error, options);
+}
 
 }  // namespace pom2
 

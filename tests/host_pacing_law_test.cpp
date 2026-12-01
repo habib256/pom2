@@ -503,6 +503,29 @@ void testEchoPlusTms()
     const double fa = zcHz(tail(a)), fb = zcHz(tail(b));
     std::printf("  E+  AY tone: x1 %.1f Hz, x2 %.1f Hz\n", fa, fb);
     expect(near(fb, 2.0 * fa), "Echo+: the AY pitch doubles at x2, as its tempo does");
+
+    // Slow motion at 1 % (2026-12-01): the paced clock, 10 227 Hz, was under
+    // the card's 100 kHz floor and refused, k stayed 1, and the card made
+    // x1-pitch fragments. Tone period 1 (63.9 kHz at x1) must come out at
+    // 1 % of it: 64 times the x1 tone above (period 64) times 0.01.
+    EchoPlusTMS5220Card slow;
+    slow.setStandardClock(kNtsc); slow.setCpuClock(0.01 * kNtsc); slow.setMachineCpuClock(kNtsc);
+    slow.slotRomWrite(3, 0xFF); slow.slotRomWrite(2, 0xFF);
+    const auto ay = [&](uint8_t reg, uint8_t v) {
+        slow.slotRomWrite(0, 8 | 4); slow.slotRomWrite(1, reg);
+        slow.slotRomWrite(0, 8 | 7); slow.slotRomWrite(0, 8 | 4);
+        slow.slotRomWrite(1, v); slow.slotRomWrite(0, 8 | 6); slow.slotRomWrite(0, 8 | 4);
+    };
+    ay(0, 1); ay(1, 0); ay(7, 0x3E); ay(8, 15);
+    std::vector<float> s;
+    for (int i = 0; i < 400; ++i) {           // 102 machine cycles: ~439.8 host samples at 1 %
+        slow.advanceCycles(102);
+        slow.audioSource()->fillAudioBufferStereo(l.data(), r.data(), 439);
+        s.insert(s.end(), l.begin(), l.begin() + 439);
+    }
+    const double fs = zcHz(tail(s));
+    std::printf("  E+  AY tone at 1 %% slow motion, period 1: %.1f Hz (want %.1f)\n", fs, fa * 64 * 0.01);
+    expect(near(fs, fa * 64 * 0.01), "Echo+: 1 % slow motion reaches the card (k = 0.01, not refused)");
 }
 
 // The Super Serial Card's idle transmit interrupt keeps the guest's baud

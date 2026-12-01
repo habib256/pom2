@@ -50,6 +50,46 @@ bool cpm3Meta(const uint8_t* e) { return e[0] == 0x20 || e[0] == 0x21; }
 
 int extentNumber(const uint8_t* e) { return (e[12] & 0x1F) + 32 * (e[14] & 0x3F); }
 
+// Another system's structure on a disk whose CP/M directory reads as empty.
+// An all-free directory is not proof of CP/M: `unused` takes 32 zero bytes
+// as free, and track 3 is all zeros on a lightly used DOS 3.3 disk (DOS
+// allocates from track 18 outward and reaches track 3 last) and on a freshly
+// formatted 140 KB ProDOS volume (blocks 24-31). `pom2_cpm put` on either
+// used to write a CP/M directory over the other system's data. A disk CP/M
+// formatted is $E5 throughout, which matches neither test below.
+//
+// [B] Beneath Apple DOS ch. 4, the VTOC (track 17, sector 0): $27 = 122
+//     T/S pairs per list, $34 = 35 tracks, $35 = 16 sectors, $36-$37 = 256
+//     bytes per sector — the checks Dos33Disk::open makes.
+// [B] ProDOS 8 Technical Reference Manual § B.2.2, the volume directory
+//     header (block 2, from byte 4): storage type $F with a non-zero name
+//     length, entry_length $27 and entries_per_block $0D.
+// Both are looked for in all three sector orders, as the directory is.
+const uint8_t* sectorIn(const std::vector<uint8_t>& img, SectorOrder o, int track, int dosSector)
+{
+    const int pos = o == SectorOrder::Prodos ? kDosToProdos[dosSector]
+                  : o == SectorOrder::Cpm    ? kDosToCpm[dosSector]
+                  : dosSector;
+    return img.data() + (size_t(track) * 16 + size_t(pos)) * 256;
+}
+
+const char* foreignFileSystem(const std::vector<uint8_t>& img)
+{
+    // ProDOS block 2's first half is ProDOS-order position 4 of track 0.
+    int prodosPos4 = 0;
+    for (int d = 0; d < 16; ++d) if (kDosToProdos[d] == 4) prodosPos4 = d;
+    for (const SectorOrder o : { SectorOrder::Dos, SectorOrder::Prodos, SectorOrder::Cpm }) {
+        const uint8_t* v = sectorIn(img, o, 17, 0);
+        if (v[0x27] == 122 && v[0x34] == 35 && v[0x35] == 16 && v[0x36] == 0x00
+            && v[0x37] == 0x01 && v[0x01] < 35 && v[0x02] < 16)
+            return "a DOS 3.3 VTOC on track 17";
+        const uint8_t* h = sectorIn(img, o, 0, prodosPos4) + 4;
+        if ((h[0] >> 4) == 0x0F && (h[0] & 0x0F) != 0 && h[0x1F] == 0x27 && h[0x20] == 0x0D)
+            return "a ProDOS volume directory in block 2";
+    }
+    return nullptr;
+}
+
 std::string displayName(const uint8_t* e)
 {
     std::string base, ext;
@@ -198,7 +238,20 @@ bool CpmDisk::open(std::vector<uint8_t> image, SectorOrder order, std::string& e
         if (o == order) continue;
         if (directoryIn(o) > 0) { orderOverridden_ = true; return true; }
     }
-    if (named == 0) { directoryIn(order); return true; }   // empty: the extension's
+    if (named == 0) {
+        // Empty: the extension's order — unless the "empty" directory is
+        // another system's zeros (foreignFileSystem), which a write would
+        // overwrite.
+        if (const char* other = foreignFileSystem(image_)) {
+            error = std::string("no CP/M files, and the disk holds ") + other
+                  + ": not a CP/M disk";
+            image_.clear();
+            order_ = order;
+            return false;
+        }
+        directoryIn(order);
+        return true;
+    }
     error = "no CP/M directory on track 3 (wrong sector order, or not a CP/M disk)";
     image_.clear();
     order_ = order;

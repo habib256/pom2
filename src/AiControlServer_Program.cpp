@@ -48,6 +48,7 @@
 #include "ProgramLoad.h"
 #include "SessionFiles.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <optional>
@@ -193,6 +194,7 @@ void AiControlServer::handleProgramLoad(socket_t fd, const Request& req)
     load.anchorQuickSlots = true;
     SessionRunState saved = SessionRunState::NotRecorded;
     load.runState = &saved;
+    load.recordedPathGate = &AiControlServer::fenceRecordedPath;   // the debugger's files
     if (safeSession && !loadSessionFile(*ctrl_, *safeSession, error, load)) {
         sendJsonError(fd, 400, "session: " + error); return;
     }
@@ -210,10 +212,18 @@ void AiControlServer::handleProgramLoad(socket_t fd, const Request& req)
     }
     if (!storeProgramImage(*ctrl_, image, error)) { sendJsonError(fd, 400, error); return; }
     if (run >= 0 && !(stoppedGiven && stopped)) {
-        startProgramAt(*ctrl_, static_cast<uint16_t>(run));
+        // False while a profile switch rebuilds the machine: its reset
+        // would undo the PC, so nothing was started and the reply says so.
+        if (!startProgramAt(*ctrl_, static_cast<uint16_t>(run))) {
+            hold.resume();
+            sendJsonError(fd, 400, kRebuildingRefusal); return;
+        }
         hold.handOver();
     } else {
-        if (run >= 0) pointProgramAt(*ctrl_, static_cast<uint16_t>(run));
+        if (run >= 0 && !pointProgramAt(*ctrl_, static_cast<uint16_t>(run))) {
+            hold.resume();
+            sendJsonError(fd, 400, kRebuildingRefusal); return;
+        }
         if (stoppedGiven) hold.settle(!stopped);
         else if (saved != SessionRunState::NotRecorded) hold.settle(saved == SessionRunState::Running);
         hold.resume();
@@ -248,11 +258,42 @@ std::string AiControlServer::notesJson(const std::vector<std::string>& notes)
     return out + "]";
 }
 
+bool AiControlServer::fenceRecordedPath(std::string& path, std::string& why)
+{
+    if (auto safe = fencedPath(path, /*mustExist=*/true)) { path = *safe; return true; }
+    // Only a path INSIDE the fence may be called missing: anything else gets
+    // the same words whether it exists or not, or the reply would tell a
+    // client which files exist outside the folders it may name.
+    why = fencedPath(path, /*mustExist=*/false) ? "is missing" : "is outside the allowed folder";
+    return false;
+}
+
 std::string AiControlServer::reopenRecordedDisks(const std::vector<SessionHostPath>& recorded,
                                                  const std::vector<std::pair<int, int>>& explicitDrives)
 {
     std::vector<std::string> kept;
-    const int count = reopenSessionDisks(*ctrl_, recorded, explicitDrives, kept);
+    // A recorded disk is mounted READ/WRITE: each one passes the fence a
+    // path given directly to /disk or "mount" passes. The session file is
+    // fenced, but the paths INSIDE it are whatever its author wrote. The
+    // shape is judged ONCE, on the text as recorded and before the fence (a
+    // share is never probed); what the fence then approves is handed over in
+    // its canonical form and NOT screened again — under a working directory
+    // or a profile on a share that form reads as a share itself, and
+    // reopenSessionDisks would refuse the very disk the fence let through.
+    std::vector<SessionHostPath> fenced;
+    fenced.reserve(recorded.size());
+    for (SessionHostPath entry : recorded) {
+        const bool explicitMount = std::find(explicitDrives.begin(), explicitDrives.end(),
+            std::make_pair(entry.slot, entry.drive)) != explicitDrives.end();
+        if (explicitMount) continue;          // an explicit mount wins; no file call
+        const std::string keeps = sessionDriveName(entry.slot, entry.drive) + " kept the session's copy: ";
+        const std::string unfollowed = unfollowedHostPathReason(entry.path);
+        if (!unfollowed.empty()) { kept.push_back(keeps + entry.path + " " + unfollowed); continue; }
+        std::string why;
+        if (!fenceRecordedPath(entry.path, why)) { kept.push_back(keeps + entry.path + " " + why); continue; }
+        fenced.push_back(std::move(entry));
+    }
+    const int count = reopenSessionDisks(*ctrl_, fenced, explicitDrives, kept, /*screened=*/true);
     std::string out = "\"reopened\":" + std::to_string(count) + ",\"kept\":[";
     for (std::size_t i = 0; i < kept.size(); ++i) {
         if (i) out += ",";

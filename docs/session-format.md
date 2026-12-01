@@ -707,6 +707,16 @@ with the machine and its clock untouched, when it appears twice, is not 72
 bytes, holds a multiplier outside (0, 64] or a carry outside [0, 1) (a NaN
 fails both), or holds only the stock values.
 
+**A recorded path on another machine is never followed** *(2026-12-01)*: a
+path in `HOSTPATH`, or a symbol / source-map path in `DEBUGGER`, that is
+network-shaped — UNC (`\\host\share`), `\\?\`, `//host/…`, `/net/…`,
+including a relative spelling that normalises to one — is recognised from
+its text, before any file call, and reported as not opened; the drive keeps
+its embedded copy. Over HTTP (`/session/load`, `/program/load`) every
+recorded path must also pass the same fence as a path given directly in the
+request, and a refused one is "outside the allowed folder" whether it exists
+or not.
+
 The `HOSTPATH` section (name padded to the snapshot format's 8 bytes) comes
 after the machine's sections and `BUSCLOCK` (only `DEBUGGER` may follow it). Payload, little-endian: version u8 (1), count u8
 (1-128), then per entry slot u8 (1-7 a card's drive or bay, 0 the //c-class

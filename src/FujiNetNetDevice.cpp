@@ -390,8 +390,13 @@ bool FujiNetNetDevice::open(const std::string& devicespec)
     if (!parseSpec(devicespec, host, port, path)) {
         error_ = kErrGeneral;
         description_ = devicespec + " — unsupported (HTTP over TCP only)";
-        log().warn("FujiNet", "built-in N: cannot open \"" + devicespec +
-                              "\" — only HTTP over plain TCP is served here");
+        // Once per device: the guest's OPEN retry loop runs on the CPU thread
+        // under stateMutex, and the panel's description_ keeps the latest.
+        if (!specWarned_)
+            log().warn("FujiNet", "built-in N: cannot open \"" + devicespec +
+                                  "\" — only HTTP over plain TCP is served here "
+                                  "(said once)");
+        specWarned_ = true;
         return false;
     }
 

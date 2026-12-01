@@ -198,6 +198,9 @@ private:
     std::string          description_;
     std::string          spec_;            ///< what open() was asked for
     std::shared_ptr<Fetch> fetch_;         ///< null when nothing is in flight
+    /// An unsupported devicespec has been logged. Host-side only: lives as
+    /// long as the device (the card's plug), never in a session record.
+    bool                 specWarned_ = false;
 };
 
 }  // namespace pom2

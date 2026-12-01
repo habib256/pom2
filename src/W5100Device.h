@@ -562,6 +562,29 @@ private:
 
     uint64_t bytesSent_     = 0;
     uint64_t bytesReceived_ = 0;
+
+    /// Refusals already logged since the last chip reset, one bit per
+    /// WarnCause. Every refused command is answered on the CPU thread under
+    /// stateMutex, and a guest retry loop — CONNECT or SEND to a fenced
+    /// address, OPEN on a port it may not claim, a name that will not resolve
+    /// — paid one unbuffered log write per lap, tens of thousands a second.
+    /// Socket::listenWarned's rule, chip-wide: the reason is said once, later
+    /// repeats are silent, and the guest-visible answer is unchanged. Cleared
+    /// by reset() (soft and power-cycle, as listenWarned is); host-side only,
+    /// never in the session record.
+    enum WarnCause : unsigned {
+        kWarnLocalPort, kWarnConnectRefused, kWarnHostConnect,
+        kWarnDatagramRefused, kWarnDnsName, kWarnDnsFailed
+    };
+    uint16_t warnedCauses_ = 0;
+    bool firstWarning(WarnCause cause)
+    {
+        const uint16_t bit = static_cast<uint16_t>(1u << cause);
+        const bool first = (warnedCauses_ & bit) == 0;
+        warnedCauses_ = static_cast<uint16_t>(warnedCauses_ | bit);
+        return first;
+    }
+    static constexpr const char* kSaidOnce = " (said once until the chip is reset)";
 };
 
 } // namespace pom2

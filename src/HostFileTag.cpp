@@ -130,12 +130,23 @@ std::string hostNameForType(const std::string& name, std::uint8_t type,
     // written plain it came back as HELLO and `RUN HELLO.BAS` failed.
     if (strippedExtensionLength(name) != 0)
         return name + hostFileTag(type, aux);
+    // A plain name must not READ as a tag: the DOS 3.3 file `A.B#062000`
+    // (B at $0000) left as `A.B#062000` and came back as `A.B` at $2000. Any
+    // candidate the parse would strip a tag off goes out with its real tag
+    // appended — `A.B#062000#060000` — which the parse takes apart exactly.
+    const auto readsAsTag = [](const std::string& candidate) {
+        std::string probe = candidate;
+        std::uint8_t t = 0;
+        std::uint16_t a = 0;
+        return stripHostFileTag(probe, t, a);
+    };
     if (name.find('.') != std::string::npos) {
         if (auxPlain &&
-            prodosTypeFromExtension(pom2::utf8(pom2::fsPath(name).extension())) == type)
+            prodosTypeFromExtension(pom2::utf8(pom2::fsPath(name).extension())) == type &&
+            !readsAsTag(name))
             return name;
     } else if (const char* ext = extensionForProdosType(type); ext && auxPlain) {
-        return name + ext;
+        if (!readsAsTag(name + ext)) return name + ext;
     }
     return name + hostFileTag(type, aux);
 }

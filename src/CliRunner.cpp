@@ -143,15 +143,18 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                 // The PC only — A/X/Y/P/SP and the stack stay the machine's,
                 // as a JMP from its own loader would leave them.
                 char buf[80];
+                // False while a profile switch rebuilds the machine: its
+                // reset would undo the PC, so the sequence stops here.
                 if (stopAtEnd) {
-                    pointProgramAt(emu, static_cast<uint16_t>(a.addressI));
+                    ok = pointProgramAt(emu, static_cast<uint16_t>(a.addressI));
                     std::snprintf(buf, sizeof(buf), "--run: PC = $%04X, held (--stop)", a.addressI);
                 } else {
-                    startProgramAt(emu, static_cast<uint16_t>(a.addressI));
-                    hold.handOver();
+                    ok = startProgramAt(emu, static_cast<uint16_t>(a.addressI));
+                    if (ok) hold.handOver();
                     std::snprintf(buf, sizeof(buf), "--run jumped to $%04X", a.addressI);
                 }
-                pom2::log().info("CLI", buf);
+                if (ok) pom2::log().info("CLI", buf);
+                else    pom2::log().warn("CLI", std::string("--run: ") + pom2::kRebuildingRefusal);
                 break;
             }
             case CliAction::Kind::Stop:

@@ -299,61 +299,29 @@ EmulationController::~EmulationController()
 
 // ─── Cassette transport ───────────────────────────────────────────────────
 
-namespace {
-
-/// Two-phase tape file I/O, for the reason in MediaMount.h: `stateMtx` is
-/// held by the CPU worker every 4096-cycle chunk and by the UI thread on
-/// every frame, and a tape load is not a small read — `.mp3/.ogg/.flac` go
-/// through `CassetteDevice::loadMiniaudioTape`, which decodes the WHOLE file
-/// (up to 30 emulated minutes) and runs pulse extraction over every frame.
-/// Holding the lock across that froze the machine and the window together,
-/// exactly like the 800K read `mount35` below moved out of the lock.
-///
-/// The deck cannot be staged the way a disk image is — it is one live object
-/// wired to the bus, not a payload that can be decoded detached and then
-/// swapped in — so the phases invert: unhook it from the bus (that is the
-/// only thing the CPU worker reaches it through, and every use site in
-/// Memory is null-guarded), let the file work run with the lock released,
-/// then hook it back. The machine keeps executing throughout, blind to the
-/// cassette port for the duration of the load, and the UI thread can still
-/// take the lock to paint.
-///
-/// The audio thread is untouched by this: it reaches the deck through
-/// `AudioDevice`, never through `stateMtx`, so it raced the loader exactly
-/// the same way before (CassetteDevice guards that side with `audioMutex` /
-/// `audioStreamMutex`).
-///
-/// RAII so an exception escaping the decoder cannot leave the deck off the
-/// bus.
-class TapeOffBus
-{
-public:
-    TapeOffBus(std::mutex& mtx, Memory& mem, CassetteDevice* dev)
-        : mtx_(mtx), mem_(mem), dev_(dev)
-    {
-        std::lock_guard<std::mutex> lk(mtx_);
-        mem_.setCassetteDevice(nullptr);
-    }
-    ~TapeOffBus()
-    {
-        std::lock_guard<std::mutex> lk(mtx_);
-        mem_.setCassetteDevice(dev_);
-    }
-    TapeOffBus(const TapeOffBus&)            = delete;
-    TapeOffBus& operator=(const TapeOffBus&) = delete;
-
-private:
-    std::mutex&     mtx_;
-    Memory&         mem_;
-    CassetteDevice* dev_;
-};
-
-} // namespace
-
 bool EmulationController::loadTape(const std::string& path)
 {
-    TapeOffBus offBus(stateMtx, mem, tape.get());
-    return tape->loadTape(path);
+    // Two-phase, for the reason in MediaMount.h: `stateMtx` is held by the CPU
+    // worker every 4096-cycle chunk and by the UI thread on every frame, and a
+    // tape load is not a small read — `.mp3/.ogg/.flac` are decoded in FULL
+    // (up to 30 emulated minutes) and pulse-extracted frame by frame.
+    //
+    // Phase 1 decodes into a detached `DecodedTape` with no lock held: the
+    // decoder is static and cannot reach the deck. Phase 2 is the commit
+    // under the lock — the durations swap and the transport reset, memory
+    // only. The deck used to be unhooked from the bus instead while the
+    // loader wrote straight into it unlocked, and a session save on the AI
+    // thread (`appendSessionState`, under the lock) iterated `loadedDurations`
+    // while the loader move-assigned it: a use-after-free, or a record mixing
+    // the old tape's position with the new tape's pulses. The deck now stays
+    // on the bus throughout, so a running program is not blind to $C060
+    // during the decode either.
+    CassetteDevice::DecodedTape decoded;
+    std::string error;
+    const bool ok = CassetteDevice::decodeTapeFile(path, decoded, error);
+    std::lock_guard<std::mutex> lk(stateMtx);
+    if (!ok) { tape->setLastError(error); return false; }
+    return tape->commitDecodedTape(std::move(decoded));
 }
 bool EmulationController::saveTape(const std::string& path)
 {
@@ -621,102 +589,7 @@ void EmulationController::WriteBackQueue::drain()
     idleCv_.wait(lk, [this] { return queue_.empty() && !busy_; });
 }
 
-bool EmulationController::eject35(int idx)
-{
-    if (idx < 0 || idx >= kSony35Drives) return false;
-
-    // Two-phase, for the reason in MediaMount.h and mount35 above: an 800 KB
-    // rewrite plus two fsyncs under `stateMtx` freezes the CPU worker and the
-    // UI thread together. Phase 1 lifts the payload out (a memcpy), phase 2
-    // writes it with the lock released, phase 3 drops the medium.
-    pom2::Disk35Image::PendingWriteBack pending;
-    uint64_t pendingMount = 0;   // the mount, not the path (a same-file remount)
-    for (;;) {
-        {
-            std::lock_guard<std::mutex> lk(stateMtx);
-            pom2::Disk35Image* image = &disk35(idx);
-            pom2::Sony35Drive* drive = &sony35(idx);
-            if (!image) return false;
-            if (!image->isLoaded()) return true;  // already empty — no-op
-            // A firmware eject already holds this medium's writes in the
-            // queue. Taking the (now clean) medium out from under it would
-            // leave that commit nothing to hand the writes back to if it
-            // fails — the only copy, gone. Let it finish first, unlocked:
-            // its completion takes `stateMtx`.
-            if (!drive || !drive->isEjectPending()) {
-                pending     = image->takeWriteBack();
-                // The image's mount, not the capture's: a clean medium
-                // yields an invalid capture, and phase 3 still has to
-                // recognise it as the disk it was asked to eject — by
-                // mount, as StorageCoordinator does (bug hunt 2026-11-07).
-                pendingMount = image->mountId();
-                break;
-            }
-        }
-        writeBackQueue_.drain();
-    }
-
-    std::string error;
-    const bool committed =
-        !pending.valid ||
-        pom2::Disk35Image::commitWriteBack(std::move(pending), error);
-
-    std::unique_lock<std::mutex> lk(stateMtx);
-    pom2::Disk35Image* image = &disk35(idx);
-    pom2::Sony35Drive* drive = &sony35(idx);
-    if (!image) return false;
-    if (!committed) {
-        // Refuse the eject and hand the writes back, so the user can fix the
-        // cause and retry — the pre-split behaviour. Only if the SAME medium
-        // is still in the bay: a mount that landed while phase 2 ran unlocked
-        // owns the drive now, and re-dirtying it would write this disk's
-        // blocks into that one's file.
-        if (image->isLoaded() && image->mountId() == pendingMount)
-            image->restoreDirty();
-        pom2::log().warn("Sony35", "3.5\" eject refused: " + error);
-        return false;
-    }
-    if (!image->isLoaded()) return true;          // ejected under us — done
-    // A mount that landed while phase 2 ran unlocked owns the bay now; the
-    // disk this call was asked to eject is already gone. Leave the new one.
-    if (image->mountId() != pendingMount) return true;
-    // The guest may have written AND strobed its own eject during phase 2:
-    // the firmware capture then holds those writes in the queue and left the
-    // medium clean, so the late capture below finds nothing and `eject()`
-    // would drop the only place a FAILED queued commit could hand them back
-    // to. Phase 1 waits for exactly this; phase 3 must too (bug hunt
-    // 2026-10-16). Drain unlocked, then start over: the completion has
-    // either ejected the disk (→ no-op) or put it back loaded and dirty.
-    if (drive && drive->isEjectPending()) {
-        lk.unlock();
-        writeBackQueue_.drain();
-        return eject35(idx);
-    }
-    // The CPU kept running through phase 2, and a block ProDOS wrote during
-    // the commit re-dirtied the medium AFTER the capture — `eject()` would
-    // discard it silently and report success. Same defect the slot-card
-    // bays closed on 2026-09-02 (`ejectBay` saves inline first); this
-    // on-board sibling never got it (bug hunt 2026-10-06). Capture again:
-    // normally nothing is owed and this is a no-op; when something is, the
-    // commit is one block's worth of file I/O under the lock, paid rarely.
-    // On failure the medium stays loaded and dirty, like the branch above.
-    if (auto late = image->takeWriteBack(); late.valid) {
-        std::string lateError;
-        if (!pom2::Disk35Image::commitWriteBack(std::move(late), lateError)) {
-            image->restoreDirty();
-            pom2::log().warn("Sony35", "3.5\" eject refused: " + lateError);
-            return false;
-        }
-    }
-    image->eject();
-    if (drive) {
-        drive->notifyMediaChange();
-        // Mechanical click on user-initiated eject — pairs with
-        // the click emitted by `mount35` above.
-        drive->emitInsertClick(false);
-    }
-    return true;
-}
+// eject35: EmulationController_Storage.cpp.
 
 void EmulationController::start()
 {
@@ -730,20 +603,34 @@ void EmulationController::start()
     // (HOME-never-ran) text page — the "doesn't boot on launch" bug, since
     // a saved non-default profile auto-applies on startup. Keeps stop()/
     // start() symmetric: stop() parks the mode, start() un-parks it.
-    // Same invariant as setMode(): clear workerParked_ on the setter thread
-    // BEFORE mode leaves Stopped, or a later stop()/rewind-scrub can read
-    // the stale `true` left by the previous park and proceed mid-frame.
-    workerParked_.store(false);
-    // Same reason as setMode(): the bus is silent while the machine is not
-    // Running, and this path stores the mode directly instead of going
-    // through setMode(). Missing it would leave a resumed machine mute.
-    if (audioDev) audioDev->setSuspended(false);
-    // And end the scrub setMode() would have: stop() leaves one standing, and
+    // End the scrub setMode() would have: stop() leaves one standing, and
     // a profile switch then ran on "scrubbing" — no floppy autosave for the
     // session (bug hunt round five).
     scrubIndex_.store(pom2::RewindBuffer::kNoFrame);
     resumeTruncate_.store(pom2::RewindBuffer::kNoFrame);
-    mode.store(Mode::Running);
+    bool owed = false;
+    {
+        // A MachineHold engaged (holdMachine): the sequence that holds the
+        // machine must find it parked — a profile switch's start() used to
+        // run the worker under an AI /program/load's hold, whose store then
+        // landed on a running machine. The run is owed to the hold instead.
+        // Leaf lock, as in setMode: only atomics and the audio flag below.
+        std::lock_guard<std::mutex> gate(rebuildMtx_);
+        if (machineHolds_ > 0) {
+            owed = runOwedToHolds_ = true;
+        } else {
+            // Same invariant as setMode(): clear workerParked_ on the setter
+            // thread BEFORE mode leaves Stopped, or a later stop()/rewind
+            // scrub can read the stale `true` of the previous park and
+            // proceed mid-frame. Not when the hold keeps it parked.
+            workerParked_.store(false);
+            // Same reason as setMode(): the bus is silent while the machine
+            // is not Running, and this path stores the mode directly.
+            if (audioDev) audioDev->setSuspended(false);
+            mode.store(Mode::Running);
+        }
+    }
+    if (owed) pom2::log().info("Emul", "start deferred: a scripted sequence holds the machine");
     wakeCv.notify_all();
 #ifndef __EMSCRIPTEN__
     // A worker that DIED — the exception barrier below caught a throw out of
@@ -1081,8 +968,68 @@ void EmulationController::requestStep(int n)
     wakeCv.notify_all();
 }
 
-void EmulationController::setMode(Mode m)
+void EmulationController::beginMachineRebuild()
 {
+    std::lock_guard<std::mutex> lk(rebuildMtx_);
+    machineRebuilding_.store(true);
+    runDeferredByRebuild_ = false;
+}
+
+bool EmulationController::endMachineRebuild()
+{
+    std::lock_guard<std::mutex> lk(rebuildMtx_);
+    machineRebuilding_.store(false);
+    const bool deferred = runDeferredByRebuild_;
+    runDeferredByRebuild_ = false;
+    return deferred;
+}
+
+void EmulationController::holdMachine()
+{
+    std::lock_guard<std::mutex> lk(rebuildMtx_);
+    ++machineHolds_;
+}
+
+bool EmulationController::releaseMachineHold()
+{
+    std::lock_guard<std::mutex> lk(rebuildMtx_);
+    if (machineHolds_ > 0 && --machineHolds_ > 0) return false;   // the last one gets it
+    const bool owed = runOwedToHolds_;
+    runOwedToHolds_ = false;
+    return owed;
+}
+
+void EmulationController::setMode(Mode m) { (void)setModeGated(m, false); }
+
+bool EmulationController::trySetRunning() { return setModeGated(Mode::Running, true); }
+
+bool EmulationController::setModeGated(Mode m, bool refuseRun)
+{
+    // The rebuild gate (beginMachineRebuild): the check and the store below
+    // happen under one leaf lock, so a resume cannot read "no rebuild" and
+    // then land Running after the rebuild parked the worker. Nothing under
+    // this lock takes another one (the rest of this function is atomics),
+    // and setMode is reached with `stateMtx` held (the Disk II Library's
+    // boot buttons, the worker's debugger stop) — `stateMtx` is never taken
+    // under `rebuildMtx_`, so the order cannot invert. The log lines are
+    // written after the gate is released (a log sink is not a leaf).
+    std::unique_lock<std::mutex> gate(rebuildMtx_);
+    if (machineRebuilding_.load()) {
+        if (m == Mode::Running) {
+            if (!refuseRun) runDeferredByRebuild_ = true;
+            gate.unlock();
+            pom2::log().info("Emul", refuseRun ? "run request refused: the machine is being rebuilt"
+                                               : "run request deferred: the machine is being rebuilt");
+            return false;
+        }
+        if (m == Mode::Step) {
+            stepsPending.store(0);
+            gate.unlock();
+            pom2::log().info("Emul", "step request refused: the machine is being rebuilt");
+            return false;
+        }
+        runDeferredByRebuild_ = false;   // Stopped: the later request wins
+    }
 #ifdef __EMSCRIPTEN__
     // A tab can spend minutes hidden. On resume, pace the first RAF from a
     // fresh clock instead of treating the hidden interval as guest time.
@@ -1151,6 +1098,7 @@ void EmulationController::setMode(Mode m)
     if (audioDev) audioDev->setSuspended(m != Mode::Running);
     mode.store(m);
     wakeCv.notify_all();
+    return true;
 }
 
 // ─── Rewind transport ──────────────────────────────────────────────────────

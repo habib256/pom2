@@ -72,6 +72,9 @@ private:
     pom2::ay::DcBlocker psgDc_[2];
     std::deque<std::array<float, 2>> pcm_;
     double cpuHz_ = 1022727, busHz_ = 1022727;
+    /// The paced clock as last given, at any pacing (slow motion down to
+    /// 0.1 % included): k and the host-sample spacing, never the guest's time.
+    double pacedHz_ = 1022727;
     double machineCpuHz_ = 0; // VIA divider, speech, pacing k; zero keeps standalone hosts' clock
     bool busClockSet_ = false;
     double viaPhase_ = 0, speechPhase_ = 0, samplePhase_ = 0;

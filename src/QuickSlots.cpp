@@ -149,7 +149,7 @@ QuickSlots::Result QuickSlots::run(EmulationController& ctrl, Action action, int
         return result;
     }
 
-    // A load: the machine as it stands goes to the undo file first.
+    // A load: the machine as it stands is saved aside first (below).
     std::filesystem::path source;
     if (action == Action::Load) {
         if (slot < 1 || slot > 9) { result.message = "No quick-save slot " + std::to_string(slot); return result; }
@@ -160,16 +160,29 @@ QuickSlots::Result QuickSlots::run(EmulationController& ctrl, Action action, int
         }
     } else {
         source = undoPath();
+        if (undoStale_) {
+            // The file on disk is the undo of an EARLIER load (it could not be
+            // replaced or removed, below): loading it would undo something
+            // else. Another try at removing it, then nothing to undo.
+            std::filesystem::remove(source, ec);
+            undoStale_ = std::filesystem::exists(source, ec);
+            result.message = "No load to undo";
+            return result;
+        }
         if (!std::filesystem::is_regular_file(source, ec)) {
             result.message = "No load to undo";
             return result;
         }
     }
     std::filesystem::create_directories(undoPath().parent_path(), ec);
-    // Undo: keep the current state aside, load the undo file, then let the
-    // aside become the undo file — a second undo redoes.
-    const auto aside = action == Action::UndoLoad
-        ? undoPath().parent_path() / "undo-last-load.next.pom2session" : undoPath();
+    // The machine as it stands goes to a SIBLING first, never straight over
+    // the undo file: a load that is then refused (a session this build
+    // cannot take) used to have destroyed the undo of the previous load,
+    // for nothing. The sibling becomes the undo file only once the load has
+    // happened — and for an undo, a second undo then redoes.
+    const auto aside = undoPath().parent_path() /
+        (action == Action::UndoLoad ? "undo-last-load.next.pom2session"
+                                    : "undo-last-load.pending.pom2session");
     std::string undoError;
     const bool haveUndo = saveSessionFile(ctrl, aside.u8string(), undoError, save);
     std::vector<std::string> notes;
@@ -178,20 +191,41 @@ QuickSlots::Result QuickSlots::run(EmulationController& ctrl, Action action, int
     load.notes    = &notes;
     std::string error;
     if (!loadSessionFile(ctrl, source.u8string(), error, load)) {
-        if (action == Action::UndoLoad) std::filesystem::remove(aside, ec);
+        std::filesystem::remove(aside, ec);  // the undo file is as it was
         result.message = (action == Action::Load ? "Slot " + std::to_string(slot) : std::string("Undo"))
                        + " not loaded: " + error;
         return result;
     }
-    if (action == Action::UndoLoad && haveUndo)
+    bool undoKept = false;
+    if (haveUndo) {
         std::filesystem::rename(aside, undoPath(), ec);
+        if (ec) {   // a host whose rename will not replace: make room, once
+            std::error_code removed;
+            std::filesystem::remove(undoPath(), removed);
+            ec.clear();
+            std::filesystem::rename(aside, undoPath(), ec);
+        }
+        undoKept = !ec;
+        if (!undoKept) undoError = "the undo file could not be written: " + ec.message();
+    }
+    if (!undoKept) {
+        // No undo of THIS load: the old file would undo something else (the
+        // load before, or for an undo the very state just loaded), so it goes.
+        std::filesystem::remove(aside, ec);
+        std::filesystem::remove(undoPath(), ec);
+    }
+    // A file that would not go (Windows: another process holds it open) is
+    // still there and still wrong: remembered as such, so Ctrl+Alt+0 says
+    // there is nothing to undo instead of loading it.
+    std::error_code gone;
+    undoStale_ = !undoKept && std::filesystem::exists(undoPath(), gone);
     result.ok = true;
     if (action == Action::Load)
         result.message = "Loaded " + name + " (saved " + clockText(writtenAt(source)) + ")" +
-                         (haveUndo ? " - Ctrl+Alt+0 undoes it" : " - no undo: " + undoError);
+                         (undoKept ? " - Ctrl+Alt+0 undoes it" : " - no undo: " + undoError);
     else
         result.message = std::string("Undid the last load") +
-                         (haveUndo ? " - Ctrl+Alt+0 again redoes it" : "");
+                         (undoKept ? " - Ctrl+Alt+0 again redoes it" : "");
     result.message += joined(notes);
     return result;
 }

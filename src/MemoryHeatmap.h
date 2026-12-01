@@ -65,12 +65,27 @@
 // instructions executed: a 0x1FFFF-instruction horizon. A clock that goes
 // BACK (rewind, snapshot) clears the map: stamps from the abandoned future
 // would read as negative.
+//
+// ── Step Back / Run Back ───────────────────────────────────────────────────
+// The debugger's backward verbs re-execute history (restore a frame, step
+// the CPU directly, restore again: EmulationController_TimeTravel.cpp). None
+// of that is the program running: the Debugger's hook is not called, so a
+// replayed opcode fetch would be filed as a data read under a stale PC, the
+// first replayed access (on the older frame's clock) would clear the map,
+// and a replayed write to $C066-$C069 would feed the CycleMonitor. So the
+// recording is MUTED for the whole verb — the counting replays, the landing
+// run-up, the landing itself and the abandon path (HeatReplayMute below).
+// After the verb: abandoned, the machine is back at the present and the map
+// is as it was; landed, the clock went back and the map restarts at the
+// next access, under the rule above — until then the view draws nothing
+// newer than the landing point (a stamp past now reads as never).
 
 #ifndef POM2_MEMORY_HEATMAP_H
 #define POM2_MEMORY_HEATMAP_H
 
 #include "CycleMonitor.h"
 #include "DebugAddress.h"
+#include "HeatReplayMute.h"
 #include "InterruptLoad.h"
 #include "MemoryWatchSink.h"
 
@@ -191,7 +206,8 @@ public:
 
     MemoryHeatmap(const Memory& mem, const M6502& cpu);
 
-    // MemoryHeatSink — CPU thread, under stateMutex.
+    // MemoryHeatSink — CPU thread, under stateMutex. Each one records
+    // nothing while a HeatReplayMute lives on the calling thread.
     void noteHeatRead (uint16_t addr, DebugBank bank) override;
     void noteHeatWrite(uint16_t addr, DebugBank bank) override;
     /// The instruction about to run: who makes the accesses that follow and
@@ -200,7 +216,11 @@ public:
     /// (pom2_bench), on the next offer — and never if an interrupt is taken
     /// in its place (noteHeatInterrupt).
     void noteHeatExec (uint16_t pc, DebugBank bank) override;
-    void noteHeatBusMaster(bool card) override { busMaster_ = card; codeLen_ = 0; }
+    void noteHeatBusMaster(bool card) override {
+        if (HeatReplayMute::active()) return;
+        busMaster_ = card;
+        codeLen_ = 0;
+    }
     void noteHeatRetired(uint8_t spAfter, int cycles, uint64_t frame) override;
     void noteHeatInterrupt(uint8_t spAfter, int cycles, uint64_t frame) override;
 
@@ -213,9 +233,19 @@ public:
     /// A copy of everything recorded (tests; the window freezes only the
     /// planes it draws, copyPlanesInto).
     HeatData freeze() const { return HeatData(*this); }
+    /// The cell the CPU reaches at `addr` NOW (the rails, Go to): what the
+    /// recording itself files an access under, the Premium SoftCard //e's
+    /// A15 flip included. Under stateMutex.
+    static Cell cellNow(const Memory& mem, uint16_t addr, bool write = false);
 
 private:
     void note(Kind kind, uint16_t addr, DebugBank bank);
+    /// The cell an access reaches: locate(), except for an aux access while
+    /// the aux-slot card inverts A15 (the Premium SoftCard //e), which
+    /// reaches addr ^ $8000 — something the bank alone cannot say below
+    /// $C000 (Memory::debugBank). `flipped` is the card's state at the access.
+    static Cell cellOf(uint16_t addr, DebugBank bank, bool flipped);
+    bool auxFlipped() const;
     const Memory& mem_;
     const M6502&  cpu_;
     uint32_t lastNow_ = 0;
@@ -232,6 +262,7 @@ private:
     DebugBank execBank_{};
     uint8_t  execLen_ = 0;
     bool     execPending_ = false;
+    bool     execFlipped_ = false;   // the A15 flip when it was offered
 };
 
 }  // namespace pom2

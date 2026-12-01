@@ -482,11 +482,14 @@ void Debugger_ImGui::applySessionUi(const SessionDebuggerUi& ui, bool replace,
         cycleMark_ = ui.hasMark ? ui.cycleMark : 0;
     }
     // Re-read, never embedded: the assembler rewrote these at its last build.
+    // The paths arrive SCREENED (SessionFiles.cpp, screenSessionDebuggerFiles,
+    // the only caller's path): a share, an automount, a foreign or relative
+    // spelling was refused there from the recorded text, before any file
+    // call, and a caller's fence may then have replaced the text with its
+    // canonical form. That form is not judged again here — under a working
+    // directory on a share it reads as a share, yet the fence approved it.
     const auto symbolsFrom = [&](const std::string& path) {
         if (path.empty() || pinnedSymbols_ || (symbols_.size() && !replace)) return;
-        if (hostPathShapeHere(path) != HostPathShape::Native) {
-            notes.push_back("symbols: " + path + " is not a path on this computer"); return;
-        }
         std::error_code ec;
         if (!std::filesystem::is_regular_file(std::filesystem::u8path(path), ec)) {
             notes.push_back("symbols: " + path + " is missing; none loaded"); return;
@@ -495,9 +498,6 @@ void Debugger_ImGui::applySessionUi(const SessionDebuggerUi& ui, bool replace,
     };
     const auto sourceMapFrom = [&](const std::string& path) {
         if (path.empty() || pinnedSourceMap_ || (sourceMap_.size() && !replace)) return;
-        if (hostPathShapeHere(path) != HostPathShape::Native) {
-            notes.push_back("source map: " + path + " is not a path on this computer"); return;
-        }
         std::error_code ec;
         if (!std::filesystem::is_regular_file(std::filesystem::u8path(path), ec)) {
             notes.push_back("source map: " + path + " is missing; none loaded"); return;

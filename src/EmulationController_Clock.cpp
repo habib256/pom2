@@ -80,8 +80,21 @@ void EmulationController::applyAcceleratorClock(double mul)
     if (hz == cpuClockHz_.load() && mem.videoClockRatio() == 1.0 / mul) return;
     // A playback of recorded input applies the speed changes it recorded,
     // at their cycles, and only those: sampled here, a change would land on
-    // this slice's boundary, which is not the recording's.
-    if (inputJournalMode() == InputJournalMode::Playing) return;
+    // this slice's boundary, which is not the recording's. What it does not
+    // own is the host's pacing (applyJournalInputLocked, Kind::Clock): a
+    // speed-menu change made DURING the playback still reaches the sound
+    // sources, on the machine clock and the multiplier the recording put in
+    // force — never the ones sampled here.
+    if (inputJournalMode() == InputJournalMode::Playing) {
+        const double appliedMul = mem.slotBus().cardClockMultiplier();
+        const double machine = machineCpuClockHz_.load();
+        const double k = pom2::hostPacing(stockClockHz() * appliedMul, machineClockHzAt(appliedMul));
+        if (k == pom2::hostPacing(cpuClockHz_.load(), machine)) return;
+        const double paced = machine * k;
+        if (paced == cpuClockHz_.load() || !(appliedMul > 0.0)) return;
+        applyClockLocked(paced, paced / appliedMul, machine, appliedMul);
+        return;
+    }
     // The accelerator changed speed: no Step Back / Run Back replay may
     // cross this cycle (EmulationController.h, replayBarriers_).
     if (mem.videoClockRatio() != 1.0 / mul) markReplayBarrier();

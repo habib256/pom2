@@ -13,6 +13,7 @@
 #include "SessionLoadQueue.h"
 #include "SlotBus.h"
 #include "SnapshotIO.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -303,6 +304,36 @@ bool findSessionCoreSection(const std::vector<uint8_t>& core, const char* name,
     return true;
 }
 
+namespace {
+// "/net" or "/net/…" after a LEXICAL normalisation ("/./net/h", "/x/../net/h",
+// "//net" are the same directory to the kernel) — still no file call.
+bool namesAutomountNet(const std::string& p)
+{
+    std::vector<std::string> parts;
+    std::size_t i = 0;
+    while (i < p.size()) {
+        while (i < p.size() && p[i] == '/') ++i;
+        const std::size_t start = i;
+        while (i < p.size() && p[i] != '/') ++i;
+        const std::string part = p.substr(start, i - start);
+        if (part.empty() || part == ".") continue;
+        if (part == "..") { if (!parts.empty()) parts.pop_back(); continue; }
+        parts.push_back(part);
+        if (parts.size() != 1) continue;
+#ifdef __APPLE__
+        // A macOS volume is case-insensitive by default: "/NET/host" and
+        // "/Net/host" reach the same automount as "/net/host".
+        std::string folded = part;
+        for (char& c : folded) if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+        if (folded == "net") return true;
+#else
+        if (part == "net") return true;
+#endif
+    }
+    return false;
+}
+}  // namespace
+
 HostPathShape hostPathShape(const std::string& p, bool hostIsWindows)
 {
     if (p.empty()) return HostPathShape::Relative;
@@ -310,16 +341,22 @@ HostPathShape hostPathShape(const std::string& p, bool hostIsWindows)
     const bool drive = p.size() >= 3 &&
         ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) &&
         p[1] == ':' && slash(p[2]);
+    // Two leading separators, either spelling: a UNC share, or the Win32
+    // "\\?\" / "\\.\" prefixes (which reach a share as "\\?\UNC\…"). On a
+    // POSIX host "//x" is the same directory as "/x" to the kernel, but no
+    // path a POM2 save records starts that way, so it is refused there too.
     const bool unc = p.size() >= 2 && slash(p[0]) && slash(p[1]);
+    if (unc) return HostPathShape::Network;
+    if (!hostIsWindows && p[0] == '/' && namesAutomountNet(p)) return HostPathShape::Network;
     if (hostIsWindows) {
-        if (drive || unc) return HostPathShape::Native;
+        if (drive) return HostPathShape::Native;
         // Rooted with no drive ("/home/x", "\\x"): nothing a save on Windows
         // writes (it records C:\…), so another system's.
         if (slash(p[0])) return HostPathShape::Foreign;
         return HostPathShape::Relative;   // "x.dsk", "C:x.dsk" (drive-relative)
     }
     if (p[0] == '/') return HostPathShape::Native;
-    if (drive || unc) return HostPathShape::Foreign;
+    if (drive) return HostPathShape::Foreign;
     return HostPathShape::Relative;
 }
 
@@ -330,6 +367,37 @@ HostPathShape hostPathShapeHere(const std::string& p)
 #else
     return hostPathShape(p, false);
 #endif
+}
+
+std::string unfollowedHostPathReason(const std::string& p)
+{
+    switch (hostPathShapeHere(p)) {
+    case HostPathShape::Native:   return {};
+    case HostPathShape::Network:  return "is a network path; it was not opened";
+    case HostPathShape::Foreign:
+    case HostPathShape::Relative: break;
+    }
+    return "is not a path on this computer";
+}
+
+bool reachesNetworkFrom(const std::string& p, const std::filesystem::path& base)
+{
+    namespace fs = std::filesystem;
+    // Purely lexical: "/" joins and lexically_normal folds "." and "..";
+    // neither stats anything, so "../../net/host/x" is caught before the
+    // first call that would make the automounter (or SMB) dial out.
+    const fs::path given = pom2::fsPath(p);
+    const fs::path full = (given.is_absolute() ? given : base / given).lexically_normal();
+    if (hostPathShapeHere(pom2::utf8(full)) != HostPathShape::Network) return false;
+    // A working directory that already sits on a share is the user's own
+    // choice: a path that stays inside it is not a new destination.
+    fs::path root = base.lexically_normal();
+    if (root.filename().empty() && root.has_relative_path()) root = root.parent_path();
+    if (hostPathShapeHere(pom2::utf8(root)) != HostPathShape::Network) return true;
+    auto r = root.begin(), q = full.begin();
+    for (; r != root.end(); ++r, ++q)
+        if (q == full.end() || *r != *q) return true;
+    return false;
 }
 
 bool readSessionHostPaths(const std::vector<uint8_t>& core,
@@ -406,7 +474,7 @@ bool mountSessionDrive(EmulationController& ctrl, int slot, int drive,
 int reopenSessionDisks(EmulationController& ctrl,
                        const std::vector<SessionHostPath>& recorded,
                        const std::vector<std::pair<int, int>>& explicitDrives,
-                       std::vector<std::string>& kept)
+                       std::vector<std::string>& kept, bool screened)
 {
     int reopened = 0;
     for (const auto& entry : recorded) {
@@ -415,11 +483,20 @@ int reopenSessionDisks(EmulationController& ctrl,
             continue;                        // an explicit mount wins
         const std::string name = sessionDriveName(entry.slot, entry.drive);
         const std::string keeps = name + " kept the session's copy: ";
-        // From the text alone, before any file call: a path saved on
-        // another system (C:\… on a Mac, /home/… on Windows) is not tried.
-        if (hostPathShapeHere(entry.path) != HostPathShape::Native) {
-            kept.push_back(keeps + entry.path + " is not a path on this computer");
-            continue;
+        // From the text alone, before any file call: a path on another
+        // machine (a share, an automount) is never touched — probing it is
+        // already a network connection, credentials included on Windows —
+        // and a path saved on another system (C:\… on a Mac, /home/… on
+        // Windows) is not tried. Skipped when the caller screened the
+        // RECORDED text itself and handed over its fence's canonical form:
+        // that form may legitimately read as a share (a working directory
+        // or a user profile on one) and must not be refused for it.
+        if (!screened) {
+            const std::string why = unfollowedHostPathReason(entry.path);
+            if (!why.empty()) {
+                kept.push_back(keeps + entry.path + " " + why);
+                continue;
+            }
         }
         std::error_code ec;
         const auto file = std::filesystem::u8path(entry.path);

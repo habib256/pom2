@@ -313,6 +313,30 @@ int main()
               "later saves patch the copy");
         check(firstByteOfBlock(p, 5) == 0x77, "and never the foreign file");
 
+        // The copy is a file too, and another program can rewrite it. It is
+        // then left alone and the guest's disk goes, whole, to a fresh copy
+        // (bug hunt 2026-12-01; before, its blocks were merged into whatever
+        // had been put there: the copy carried no stamp to check against).
+        writeRaw(copy, 24, 0x66);
+        blk.assign(kBlk, 0xB3);
+        check(b.writeBlock(6, blk.data()) && b.saveDirty() && !b.hasUnsavedChanges(),
+              "the save lands, in a new copy");
+        const fs::path copy2 = b.path();
+        check(copy2 != copy && copy2 != p &&
+                  copy2.filename().string().find("synced.guest-") == 0,
+              "a fresh copy beside the image");
+        check(fs::file_size(copy) == 24 * kBlk && firstByteOfBlock(copy, 6) == 0x66,
+              "the rewritten copy is left as the other program wrote it");
+        check(fs::exists(copy2) && fs::file_size(copy2) == 16 * kBlk &&
+                  firstByteOfBlock(copy2, 2) == 0xA1 && firstByteOfBlock(copy2, 5) == 0xB2 &&
+                  firstByteOfBlock(copy2, 6) == 0xB3,
+              "the new copy holds the guest's whole disk");
+        check(b.divertedFrom() == p.string(), "still diverted from the image");
+        blk.assign(kBlk, 0xB4);
+        check(b.writeBlock(7, blk.data()) && b.saveDirty() && b.path() == copy2.string() &&
+                  firstByteOfBlock(copy2, 7) == 0xB4,
+              "and its later saves patch the new copy");
+
         // The image mounted again (the user took the other program's
         // version) is an ordinary mount: its saves go to it, not to a copy.
         pom2::Block512Backing again;

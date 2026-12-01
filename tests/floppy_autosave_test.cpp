@@ -21,6 +21,7 @@
 #include "EmulationController.h"
 #include "BlockWriteBackExecutor.h"   // mediaCommitExecutor, drainMediaCommits
 #include "MediaAutosave.h"
+#include "MediaMount.h"
 
 #include <algorithm>
 #include <cassert>
@@ -336,6 +337,106 @@ int main()
         for (int n = 0; n < DiskImage::kNibblesPerTrack; ++n)
             assert(card->driveImage(0).nibbleAt(3, n) == donor.nibbleAt(3, n));
         std::printf("floppy_autosave: same-disk re-insert after a save OK\n");
+    }
+
+    // ── No capture while the controller is writing to the drive ──────────
+    // The sequencer folds a burst into the image every 30 transitions, so
+    // mid-write the surface holds part of a sector. A FORCED capture (POST
+    // /disk/sync, the save before a mount into the other drive) took it all
+    // the same: a sector image refused the save and left a stray
+    // .recovered.woz, a WOZ or .nib saved the torn sector (2026-12-01). The
+    // forced poll now reports why it did not save, and the disk stays owed.
+    {
+        const auto path = dir / "writing.dsk";
+        writeFile(path, dskPattern(0x33));
+        const auto before = readFile(path);
+        auto card = std::make_unique<DiskIICard>(6);
+        card->setWriteBackEnabled(true);
+        assert(card->insertDisk(0, path.string()));
+        copyTrack(card->driveImage(0), donor, 4);
+        (void)card->deviceSelectRead(0x9);   // motor on
+        (void)card->deviceSelectRead(0xF);   // Q7 high: write mode
+        assert(card->writeSessionOpen(0) && !card->writeSessionOpen(1));
+        pom2::AutosavedMedium* medium = card->autosavedMedia()[0];
+        auto op = medium->pollAutosave(ex, true);
+        assert(op);
+        const auto r = op->wait();
+        assert(!r.ok && r.error.find("being written") != std::string::npos);
+        assert(readFile(path) == before);
+        assert(card->hasUnsavedChanges(0));
+        // Nor the timed one, quiet period or not (a debugger stop mid-write).
+        std::this_thread::sleep_for(pom2::MediaAutosave::kQuiet + std::chrono::milliseconds(100));
+        assert(!medium->pollAutosave(ex, false));
+        assert(readFile(path) == before && card->hasUnsavedChanges(0));
+        // The notch set mid-write stops further folds, not the part-written
+        // tracks already in the image: those are still owed, and a forced
+        // poll still must not take them (the bypass asked the protection
+        // flags, and the image's own poll captured them anyway).
+        card->driveImage(0).setHostWriteProtected(true);
+        op = medium->pollAutosave(ex, true);
+        assert(op && !op->wait().ok);
+        assert(readFile(path) == before && card->hasUnsavedChanges(0));
+        card->driveImage(0).setHostWriteProtected(false);
+
+        (void)card->deviceSelectRead(0xE);   // Q7 low: the write is over
+        assert(!card->writeSessionOpen(0));
+        op = medium->pollAutosave(ex, true);
+        assert(op && op->wait().ok);
+        (void)medium->pollAutosave(ex, false);
+        assert(!card->hasUnsavedChanges(0));
+        assert(trackBytes(readFile(path), 4) == trackBytes(donorBytes, 4));
+        std::printf("floppy_autosave: no capture mid-write OK\n");
+    }
+
+    // ── A recovery copy is its mount's until the disk is ejected ─────────
+    // A refused save's `.recovered.woz` was mountable in the other drive —
+    // the refusal even said it "mounts as it is" — that drive saved into it,
+    // and the next retry of the first replaced its work (2026-12-01). "One
+    // image, one drive" now covers the files a mount saves into beside its
+    // image, until that disk is ejected.
+    {
+        const auto path = dir / "held.dsk";
+        writeFile(path, dskPattern(0x77));
+        const std::string recovery = path.string() + ".recovered.woz";
+        EmulationController c;
+        DiskIICard* card = nullptr;
+        {
+            auto st = c.lockState();
+            st.memory().slotBus().plug(6, std::make_unique<DiskIICard>(6));
+            card = static_cast<DiskIICard*>(st.memory().slotBus().peripheral(6));
+        }
+        std::string err;
+        assert(pom2::mountDiskII(c, *card, 1, path.string(), err));
+        {
+            auto st = c.lockState();
+            DiskImage& img = card->driveImage(1);
+            img.setWriteBackEnabled(true);
+            bool broke = false;
+            for (int i = 0; i + 2 < DiskImage::kNibblesPerTrack && !broke; ++i)
+                if (img.nibbleAt(5, i) == 0xD5 && img.nibbleAt(5, i + 1) == 0xAA &&
+                    img.nibbleAt(5, i + 2) == 0xAD) {
+                    img.writeNibbleAt(5, i + 100, 0x80);   // not a 6-and-2 nibble
+                    broke = true;
+                }
+            assert(broke && !img.saveDirty());
+        }
+        assert(fs::exists(recovery));
+        err.clear();
+        assert(!pom2::mountDiskII(c, *card, 0, recovery, err));
+        assert(err.find("saving its own copy") != std::string::npos);
+        {
+            auto st = c.lockState();
+            card->driveImage(1).setWriteBackEnabled(false);   // eject unsaved
+            assert(card->ejectDisk(1));
+        }
+        err.clear();
+        assert(pom2::mountDiskII(c, *card, 0, recovery, err));   // free again
+        {
+            auto st = c.lockState();
+            card->driveImage(0).setWriteBackEnabled(false);
+            assert(card->ejectDisk(0));
+        }
+        std::printf("floppy_autosave: recovery copy held by its mount OK\n");
     }
 
     // ── A failed autosave's error clears once the medium is saved anyway ──

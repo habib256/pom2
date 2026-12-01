@@ -59,6 +59,7 @@
 
 #include "HostClock.h"
 #include "HostIoEpoch.h"
+#include "HostPacing.h"
 #include "Logger.h"
 
 #include <algorithm>
@@ -486,7 +487,28 @@ void EmulationController::applyJournalInputLocked(const pom2::InputEvent& e)
     case K::SoftReset: softResetLocked(); break;
     case K::HardReset: hardResetLocked(); break;
     case K::ColdBoot:  coldBootLocked();  break;
-    case K::Clock:     applyClockLocked(e.hz, e.stockHz, e.machineHz, e.ratio); break;
+    case K::Clock: {
+        // The recording's MACHINE clock and accelerator ratio are machine
+        // state and play as recorded. Its paced clocks (hz, stockHz) were
+        // the recording host's speed menu, which is not the guest's to keep:
+        // a recording made at x1 and played at x4 told every sound source
+        // k = 1 while the worker burned four times the cycles, and ~3/4 of
+        // the audio was dropped. The playing host's pacing k goes on top of
+        // the recorded machine clock instead — the same arithmetic as
+        // applyAcceleratorClock, and the recorded values unchanged whenever
+        // the two hosts' k agree (so a playback at the recording's speed is
+        // what it always was). Nothing the guest sees depends on k (the
+        // host-pacing law), so the fingerprints hold either way.
+        const double mul = e.ratio > 0.0 ? e.ratio : 1.0;
+        const double k = pom2::hostPacing(stockClockHz() * mul, machineClockHzAt(mul));
+        if (k == pom2::hostPacing(e.hz, e.machineHz)) {
+            applyClockLocked(e.hz, e.stockHz, e.machineHz, e.ratio);
+        } else {
+            const double hz = e.machineHz * k;
+            applyClockLocked(hz, hz / mul, e.machineHz, e.ratio);
+        }
+        break;
+    }
     case K::Start: case K::Checkpoint: case K::End: break;
     default:           mem.applyInput(e); break;
     }

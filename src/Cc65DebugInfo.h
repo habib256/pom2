@@ -35,6 +35,7 @@
 #ifndef POM2_CC65_DEBUG_INFO_H
 #define POM2_CC65_DEBUG_INFO_H
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <iomanip>
@@ -240,18 +241,34 @@ inline bool toSourceMap(std::string_view dbg, Conversion& out, std::string& erro
     // Rank: external (C) 3, assembler 2, macro body 1; parameter expansions skipped.
     struct Owner { uint8_t rank = 0; unsigned long size = 0; long line = -1; };
     std::vector<Owner> owner(0x10000);
+    // Every byte a line's span covers is visited, so the work is lines x
+    // spans x span size: a crafted file of a few MB naming one 64 KB span
+    // again and again ("span=1+1+1...", or a million lines) held the UI
+    // thread for minutes (bug hunt 2026-12-01). A span counts once per line,
+    // and the bytes visited stop at 256 passes over the whole 64 KB — a real
+    // program covers each byte with a C line, its assembler line and perhaps
+    // a macro's, a few passes at most. What the cap leaves out is skipped.
+    constexpr unsigned long long kMaxCoveredBytes = 256ull * 0x10000;
+    unsigned long long covered = 0;
     for (std::size_t i = 0; i < info.lines.size(); ++i) {
         const auto& l = info.lines[i];
         const uint8_t rank = l.type == 1 ? 3 : l.type == 0 ? 2 : l.type == 2 ? 1 : 0;
         if (rank == 0 || l.line == 0 || l.line > 1000000) { ++out.skipped; continue; }
-        for (unsigned long spanId : l.spans) {
+        std::vector<unsigned long> spanIds = l.spans;
+        std::sort(spanIds.begin(), spanIds.end());
+        spanIds.erase(std::unique(spanIds.begin(), spanIds.end()), spanIds.end());
+        for (unsigned long spanId : spanIds) {
             const auto span = info.spans.find(spanId);
             if (span == info.spans.end() || span->second.size == 0) continue;
             const auto seg = info.segs.find(span->second.seg);
             if (seg == info.segs.end()) continue;
             const unsigned long first = seg->second.start + span->second.start;
             const unsigned long last = first + span->second.size - 1;
-            if (last > 0xFFFF) { ++out.skipped; continue; }
+            // `last < first`: the sum wrapped (an unsigned long is 32 bits
+            // on Windows and wasm32), so the span is not in the 64 KB either.
+            if (last > 0xFFFF || last < first) { ++out.skipped; continue; }
+            if (span->second.size > kMaxCoveredBytes - covered) { ++out.skipped; continue; }
+            covered += span->second.size;
             for (unsigned long a = first; a <= last; ++a) {
                 Owner& o = owner[a];
                 if (rank > o.rank || (rank == o.rank && span->second.size < o.size))

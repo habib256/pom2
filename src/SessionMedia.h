@@ -35,6 +35,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -66,12 +67,33 @@ bool findSessionCoreSection(const std::vector<uint8_t>& core, const char* name,
                             bool& found, std::string& error);
 
 /// How a recorded host path reads on THIS computer, from its text alone —
-/// no file call: a Windows path ("C:\\x", "C:/x", "\\\\server\\share")
-/// on a Mac is foreign, a POSIX one ("/home/x") on Windows is foreign.
-enum class HostPathShape { Native, Foreign, Relative };
+/// no file call: a Windows path ("C:\\x", "C:/x") on a Mac is foreign, a
+/// POSIX one ("/home/x") on Windows is foreign.
+///
+/// Network: a path that names ANOTHER MACHINE, on any host — a UNC path
+/// ("\\\\server\\share\\…", "//server/share/…"), a Win32 device or
+/// long-path prefix ("\\\\?\\…", "\\\\.\\…", which reach UNC through
+/// "\\\\?\\UNC\\"), and the automounter's "/net/<host>/…" (macOS, and Linux
+/// autofs's -hosts map). A session file is data anyone can hand over: on
+/// Windows merely probing "\\\\attacker\\x" opens an SMB connection that
+/// carries the user's NTLM credentials, and "/net/attacker/x" makes the
+/// automounter dial out. So such a path is never followed — no file call is
+/// made on it, the caller only reports it skipped.
+enum class HostPathShape { Native, Foreign, Relative, Network };
 HostPathShape hostPathShape(const std::string& utf8, bool hostIsWindows);
 /// hostPathShape for this build's host.
 HostPathShape hostPathShapeHere(const std::string& utf8);
+/// Why a RECORDED path is not followed here, from its text alone: "is a
+/// network path; it was not opened", "is not a path on this computer"
+/// (foreign or relative — a save records absolute paths), or empty for a
+/// native one. The one wording for disks and debugger files alike.
+std::string unfollowedHostPathReason(const std::string& utf8);
+/// True when `utf8`, resolved LEXICALLY against `base` (an absolute
+/// directory, the working directory), lands on another machine that `base`
+/// is not already inside: "../../../net/host/x" from a local folder. The
+/// text alone says Relative there, and the first stat of a canonicalisation
+/// would already dial out. No file call.
+bool reachesNetworkFrom(const std::string& utf8, const std::filesystem::path& base);
 
 /// "s6d1", or "the //c+ internal 3.5\" drive" / "external 3.5\" drive N".
 std::string sessionDriveName(int slot, int drive);
@@ -117,9 +139,15 @@ bool mountSessionDrive(EmulationController& controller, int slot, int drive,
 /// kind the drive does not take leaves the drive with the session's copy;
 /// each such drive is named in `kept` with the reason. Returns the number
 /// of drives reopened. No lock held by the caller.
+///
+/// Each path is screened from its text first (unfollowedHostPathReason) —
+/// unless `screened`: the caller already screened every RECORDED text and
+/// may have replaced it with a fence's canonical form, which is not judged
+/// again (under a working directory on a share it reads as a network path,
+/// yet the fence approved it). Only the AI control server passes true.
 int reopenSessionDisks(EmulationController& controller,
                        const std::vector<SessionHostPath>& recorded,
                        const std::vector<std::pair<int, int>>& explicitDrives,
-                       std::vector<std::string>& kept);
+                       std::vector<std::string>& kept, bool screened = false);
 
 }

@@ -182,6 +182,14 @@ void Memory::noteVideoWrite(uint16_t addr, uint8_t value)
 {
     const uint64_t now = videoAccessCycle();
     const bool toAux = iieMode && iieWriteToAux(addr);
+    // iieMemWrite: an aux write while the aux-slot card inverts A15 (the
+    // Premium SoftCard //e) lands on the physical cell addr ^ $8000, not on
+    // aux[addr]. For every address this log covers ($0400-$0BFF, $2000-
+    // $5FFF) that cell is $8400-$8BFF or $A000-$DFFF: nothing the scanner
+    // fetches. Logged as aux[addr] it was a write that never happened, so
+    // videoRewindBegin found RAM disagreeing with the log and dropped the
+    // frame's whole log.
+    if (toAux && auxFlip_) return;
     auto push = [&](bool intoAux, uint8_t v) {
         // An aux write to a RamWorks bank other than 0 is not what the
         // scanner reads (videoAuxData), so it changes nothing on screen.

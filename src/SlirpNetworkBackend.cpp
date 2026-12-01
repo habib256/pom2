@@ -155,9 +155,27 @@ public:
         // Every raw guest path lands here — the CS8900A's TX buffer, the
         // W5100's MACRAW (a whole guest-built frame) and IPRAW (guest-chosen
         // Sn_DIPR, no checkDestination on that path) — so this is the one
-        // place that closes all three. The block list is deliberately NARROWER
-        // than W5100Device::checkDestination: 224/4 and 255.255.255.255 must
-        // stay, or the guest's DHCP DISCOVER never reaches slirp's own server.
+        // place that closes all three.
+        //
+        // Two lists, because the opt-in is about ONE thing. The reserved
+        // ranges (0/8, 169.254/16, 224/4, 240/4) are refused whatever
+        // `uthernet_allow_loopback` says, exactly as W5100Device's
+        // checkDestination, the built-in NAT's routeDestination and the
+        // FujiNet N: device refuse them: the opt-in reads "let the guest reach
+        // the host's loopback", and it used to open link-local (the cloud
+        // metadata neighbour 169.254.169.254) and multicast on a libslirp
+        // older than 4.9.6 as well. Only 127/8 and the 10.0.2.3 re-dial below
+        // — the two routes onto the host's own loopback — follow the opt-in.
+        if (framesNamesReservedRange(frame, len)) {
+            ++framesDropped_;
+            if (!reservedWarned_) {
+                reservedWarned_ = true;
+                log().warn("Slirp",
+                    "guest frame addressed to a reserved range (0/8, 169.254/16, "
+                    "multicast or broadcast) refused (said once)");
+            }
+            return;
+        }
         if (!allowHostLoopback_ && framesNamesHostLoopback(frame, len)) {
             ++framesDropped_;
             if (!loopbackWarned_) {
@@ -172,19 +190,68 @@ public:
         ++framesSent_;
     }
 
-    /// True when `frame` is IPv4 with a destination the guest may not name.
-    /// 127/8 is the host's own services (POM2's AI control server among
-    /// them); 0/8 is "this network", and connect(0.0.0.0) reaches 127.0.0.1;
-    /// 169.254/16 is link-local, including the cloud metadata neighbours.
+    static constexpr int kEthHeader = 14;
+
+    /// The IPv4 header of `frame`, or null when it is not an IPv4 frame long
+    /// enough to carry one (ARP, IPv6, a runt): the fences test IPv4
+    /// destinations only.
+    static const uint8_t* ipv4Header(const uint8_t* frame, int len)
+    {
+        if (len < kEthHeader + 20) return nullptr;
+        if (frame[12] != 0x08 || frame[13] != 0x00) return nullptr;  // not IPv4
+        if ((frame[kEthHeader] >> 4) != 4) return nullptr;
+        return frame + kEthHeader;
+    }
+
+    /// The TCP/UDP destination port, or -1 when the frame cannot prove one:
+    /// another protocol, a fragment past the first (it carries no port), or a
+    /// header cut short.
+    static int destinationPort(const uint8_t* ip, int len)
+    {
+        const uint8_t proto = ip[9];
+        if (proto != 6 && proto != 17) return -1;
+        const int ihl = (ip[0] & 0x0F) * 4;
+        const int fragOffset = ((ip[6] & 0x1F) << 8) | ip[7];
+        if (fragOffset != 0 || ihl < 20 || len < kEthHeader + ihl + 4) return -1;
+        return (ip[ihl + 2] << 8) | ip[ihl + 3];
+    }
+
+    /// True when `frame` is IPv4 to a range no guest may name, opt-in or not
+    /// — the same list as W5100Device's checkDestination. 0/8 is "this
+    /// network", and connect(0.0.0.0) reaches 127.0.0.1; 169.254/16 is
+    /// link-local, including the cloud metadata neighbours; 224/4 is
+    /// multicast and 240/4 is reserved.
+    ///
+    /// One exception: the limited broadcast 255.255.255.255 to UDP port 67.
+    /// That is the guest's DHCP DISCOVER / REQUEST (RFC 2131 § 4.1: a client
+    /// with no address broadcasts to the server port), and libslirp answers it
+    /// from its own server (src/udp.c `udp_input`: port BOOTP_SERVER to the
+    /// gateway or to 0xffffffff goes to bootp_input) — nothing leaves the
+    /// process. DHCP needs no multicast, and
+    /// a renewal is unicast to the server at 10.0.2.2. ARP is not IP and never
+    /// reaches this test.
+    static bool framesNamesReservedRange(const uint8_t* frame, int len)
+    {
+        const uint8_t* ip = ipv4Header(frame, len);
+        if (!ip) return false;
+        const uint8_t* d = ip + 16;                                 // dst IP
+        if (d[0] == 0) return true;
+        if (d[0] == 169 && d[1] == 254) return true;
+        if (d[0] == 255 && d[1] == 255 && d[2] == 255 && d[3] == 255)
+            return !(ip[9] == 17 && destinationPort(ip, len) == 67);
+        return (d[0] & 0xE0) == 0xE0;                    // 224/4 and 240/4
+    }
+
+    /// True when `frame` is IPv4 to the HOST's loopback, the one thing
+    /// `uthernet_allow_loopback` opts in to: 127/8 named directly (the host's
+    /// own services, POM2's AI control server among them), or the virtual DNS
+    /// server on anything but port 53 (below).
     static bool framesNamesHostLoopback(const uint8_t* frame, int len)
     {
-        constexpr int kEthHeader = 14;
-        if (len < kEthHeader + 20) return false;
-        if (frame[12] != 0x08 || frame[13] != 0x00) return false;   // not IPv4
-        if ((frame[kEthHeader] >> 4) != 4) return false;
-        const uint8_t* d = frame + kEthHeader + 16;                 // dst IP
-        if (d[0] == 127 || d[0] == 0) return true;
-        if (d[0] == 169 && d[1] == 254) return true;
+        const uint8_t* ip = ipv4Header(frame, len);
+        if (!ip) return false;
+        const uint8_t* d = ip + 16;                                 // dst IP
+        if (d[0] == 127) return true;
         // The virtual DNS server 10.0.2.3: libslirp re-dials a connection to
         // it on the HOST's resolver, keeping the guest's port — and that
         // resolver is 127.0.0.1 under dnsmasq / unbound / several VPN
@@ -192,15 +259,9 @@ public:
         // port 53 is DNS; a fragment past the first carries no port, so it
         // cannot prove it is DNS either (bug hunt 2026-10-16).
         if (d[0] == 10 && d[1] == 0 && d[2] == 2 && d[3] == 3) {
-            const uint8_t* ip = frame + kEthHeader;
             const uint8_t proto = ip[9];
             if (proto != 6 && proto != 17) return false;          // ICMP etc.
-            const int ihl = (ip[0] & 0x0F) * 4;
-            const int fragOffset = ((ip[6] & 0x1F) << 8) | ip[7];
-            if (fragOffset != 0 || ihl < 20 || len < kEthHeader + ihl + 4)
-                return true;
-            const int dport = (ip[ihl + 2] << 8) | ip[ihl + 3];
-            return dport != 53;
+            return destinationPort(ip, len) != 53;
         }
         return false;
     }
@@ -396,6 +457,7 @@ private:
     Slirp*                           slirp_ = nullptr;
     bool                             allowHostLoopback_ = false;
     bool                             loopbackWarned_    = false;
+    bool                             reservedWarned_    = false;
     std::string                      name_  = "libslirp (down)";
     std::deque<std::vector<uint8_t>> rxQueue_;
     std::vector<pollfd>              pollFds_;

@@ -40,6 +40,7 @@
 
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -589,6 +590,47 @@ void testMouseBaselineOtherModels(const std::string& rom)
     std::printf("[ OK ] the 68705 and //c IOU mice take the baseline too, and the live pointer back after\n");
 }
 
+// 2026-12-01. A playback applied the recording's Clock entries whole, paced
+// clocks included: recorded at x1 and played at x4, every sound source was
+// told k = 1 while the worker burned four times the cycles (three quarters
+// of the audio dropped), and a speed-menu change during the playback never
+// reached them. The machine clock stays the recording's; the pacing k is the
+// playing host's, from the start and when it changes — and the fingerprints
+// still hold, since the guest cannot tell k (the host-pacing law).
+void testPlaybackKeepsTheLivePacing(const std::string& rom)
+{
+    const std::string path = pom2test::tempPath("input-recording-pacing.pom2rec");
+    const int x1 = POM2_TIMING_NTSC.cyclesPerFrame;
+    auto a = makeIIe(rom);
+    frames(*a, 120);
+    std::string error, why;
+    assert(startInputRecording(*a, error));
+    type(*a, "PRINT 6*7\n");
+    frames(*a, 40);
+    assert(screenHas(*a, "42"));
+    assert(saveInputRecording(*a, path, why, error));
+
+    auto b = makeIIe(rom);
+    frames(*b, 7);
+    b->setCyclesPerFrame(4 * x1);               // the playing host's speed menu: x4
+    assert(playInputRecording(*b, path, error));
+    const auto k = [&] { return b->emulatedCpuClockHz() / b->machineCpuClockHz(); };
+    std::printf("  k at the start of an x4 playback of an x1 recording: %.6f\n", k());
+    assert(std::fabs(k() - 4.0) < 1e-9 && "the recorded x1 does not override the live x4");
+    bool slowed = false;
+    for (int i = 0; i < 3000 && b->inputJournalMode() != EmulationController::InputJournalMode::Off; ++i) {
+        if (i == 5) { b->setCyclesPerFrame(2 * x1); slowed = true; }
+        b->tickFrame();
+        if (slowed) assert(std::fabs(k() - 2.0) < 1e-9 && "a speed change during the playback is heard");
+    }
+    assert(slowed);
+    std::printf("  playback: %s\n", b->inputJournalStatus().c_str());
+    assert(!b->inputPlaybackDiverged() && b->inputJournalStatus().find("finished") != std::string::npos);
+    assert(screenHas(*b, "42"));
+    std::filesystem::remove(path);
+    std::printf("[ OK ] a playback keeps the playing host's pacing, and every fingerprint\n");
+}
+
 } // namespace
 
 int main()
@@ -606,6 +648,7 @@ int main()
     testHugePaste(rom);
     testMouseBaseline(rom);
     testMouseBaselineOtherModels(rom);
+    testPlaybackKeepsTheLivePacing(rom);
     std::printf("input_recording: all assertions passed\n");
     return 0;
 }

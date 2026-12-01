@@ -28,6 +28,7 @@
 #include "Block512Backing.h"
 #include "DebuggerWatchList.h"
 #include "HostIoEpoch.h"
+#include "MemoryHeatmap.h"
 
 #include <chrono>
 #include <memory>
@@ -1372,8 +1373,129 @@ static void testAnInterruptKeepsTheAmnestyItHoldsUp()
     std::printf("[ OK ] an interrupt keeps the amnesty of the instruction it holds up\n");
 }
 
+// Step Back / Run Back re-execute history on the caller's thread, the CPU
+// stepped directly. The memory heatmap's feed (Memory::setHeatSink) stays
+// attached, so every replayed access reached it as a live one — the older
+// frame's clock clearing the map, opcode fetches filed as data reads, $C066
+// marks timed. The verbs hold a HeatReplayMute for their whole length: the
+// sink is still fed (the bus is the bus), but only ever muted, and the mute
+// ends with the verb. (That MemoryHeatmap honours the mute: memory_heatmap.)
+static void testGoingBackMutesTheHeatmap()
+{
+    using Mode = EmulationController::Mode;
+    struct Probe final : pom2::MemoryHeatSink {
+        long live = 0, muted = 0;
+        void count() { ++(pom2::HeatReplayMute::active() ? muted : live); }
+        void noteHeatRead (uint16_t, pom2::DebugBank) override { count(); }
+        void noteHeatWrite(uint16_t, pom2::DebugBank) override { count(); }
+        void noteHeatExec (uint16_t, pom2::DebugBank) override { count(); }
+    };
+    Probe probe;
+    EmulationController ctrl;
+    loadBackLoop(ctrl);
+    ctrl.rewind().setEnabled(true);
+    ctrl.setMode(Mode::Running);
+    for (int i = 0; i < 6; ++i) ctrl.tickFrame();
+    ctrl.setMode(Mode::Stopped);
+    ctrl.setHeatSink(&probe);                   // takes the lock itself
+    probe.live = probe.muted = 0;
+    assert(ctrl.debugStepBack());
+    assert(probe.live == 0 && probe.muted > 0 && "a replayed access reached the heatmap as live");
+    assert(!pom2::HeatReplayMute::active() && "the mute outlived Step Back");
+    probe.muted = 0;
+    assert(ctrl.debugRunBack());
+    assert(probe.live == 0 && probe.muted > 0 && "Run Back's replay reached the heatmap as live");
+    assert(!pom2::HeatReplayMute::active() && "the mute outlived Run Back");
+    // Running again is the program: recorded.
+    ctrl.setMode(Mode::Running);
+    ctrl.tickFrame();
+    ctrl.setMode(Mode::Stopped);
+    assert(probe.live > 0);
+    ctrl.setHeatSink(nullptr);
+    std::printf("[ OK ] going back re-executes history muted: the heatmap records none of it\n");
+}
+
+// The landing's run-up re-executes up to two frames OLDER than the frame it
+// lands on, to rebuild the video log — frames the replay to the present never
+// checked. If that run-up writes something a rewind cannot undo (it took
+// another path than the original), landing would roll RAM back behind a write
+// the medium keeps. It must be abandoned as the main replay is: the present
+// back exactly, and the history ended.
+static void testARunUpThatWritesIsAbandoned()
+{
+    using Mode = EmulationController::Mode;
+    struct WritesBefore final : SlotPeripheral {
+        const Memory* mem = nullptr;
+        uint64_t before = 0;                    // armed: "saves a file" below this cycle
+        std::string_view name() const override { return "run-up write test"; }
+        void deviceSelectWrite(uint8_t, uint8_t) override {
+            if (before && mem->getCycleCounter() < before) pom2::noteMediaWrite();
+        }
+    };
+    EmulationController ctrl;
+    auto card = std::make_unique<WritesBefore>();
+    WritesBefore* medium = card.get();
+    {
+        auto st = ctrl.lockState();
+        // $0800 INC $10 / STA $C0B0 (slot 3's device select) / JMP $0800
+        const uint8_t program[] = {0xE6,0x10, 0x8D,0xB0,0xC0, 0x4C,0x00,0x08};
+        for (std::size_t i = 0; i < sizeof program; ++i)
+            st.memory().memWrite(static_cast<uint16_t>(0x0800 + i), program[i]);
+        st.cpu().setProgramCounter(0x0800);
+        medium->mem = &st.memory();
+        st.memory().slotBus().plug(3, std::move(card));
+    }
+    ctrl.rewind().setEnabled(true);
+    ctrl.setMode(Mode::Running);
+    for (int i = 0; i < 6; ++i) ctrl.tickFrame();
+    ctrl.setMode(Mode::Stopped);
+    {
+        auto st = ctrl.lockState();
+        ctrl.debugger().addBreakpoint(0x0802);  // stop mid-frame, off a frame's stamp
+        ctrl.syncDebugHook();
+    }
+    ctrl.setMode(Mode::Running);
+    ctrl.tickFrame();
+    assert(ctrl.getMode() == Mode::Stopped);
+    struct Machine { std::vector<uint8_t> ram; uint16_t pc; uint64_t cycle;
+        bool operator==(const Machine& o) const { return ram == o.ram && pc == o.pc && cycle == o.cycle; } };
+    const auto machine = [&] {
+        auto st = ctrl.lockState();
+        Machine m;
+        m.ram.assign(0x10000, 0);
+        st.memory().snapshotCpuView(m.ram.data());
+        m.pc = st.cpu().getProgramCounter();
+        m.cycle = st.memory().getCycleCounter();
+        return m;
+    };
+    const Machine before = machine();
+    {
+        // The frame Step Back replays from: the newest stamp before now. The
+        // replay to the present starts there and writes nothing; only the
+        // run-up, before it, "saves a file".
+        auto st = ctrl.lockState();
+        assert(ctrl.debugCanStepBack());
+        uint64_t frame = 0;
+        for (std::size_t i = ctrl.rewind().size(); i-- > 0;)
+            if (ctrl.rewind().infoAt(i).cycle < before.cycle) { frame = ctrl.rewind().infoAt(i).cycle; break; }
+        assert(frame != 0 && ctrl.rewind().oldestCycle() < frame && "a run-up needs a frame before the landing one");
+        medium->before = frame;
+    }
+    assert(!ctrl.debugStepBack() && "a landing whose run-up wrote to a medium was accepted");
+    medium->before = 0;
+    assert(machine() == before && "the machine is not back where it stood");
+    {
+        auto st = ctrl.lockState();
+        assert(ctrl.rewind().empty() && "the history must end at a write a rewind cannot undo");
+        assert(!ctrl.debugCanStepBack());
+    }
+    std::printf("[ OK ] a landing whose run-up wrote to a medium is abandoned, the present kept\n");
+}
+
 static void runGateCases()
 {
+    testGoingBackMutesTheHeatmap();
+    testARunUpThatWritesIsAbandoned();
     testAnInterruptKeepsTheAmnestyItHoldsUp();
     testStepBackKeepsThePageFlips();
     testAReplayThatDivergesIsNotLandedOn();

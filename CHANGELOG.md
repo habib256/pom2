@@ -10,6 +10,159 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-01 — Ten bug hunts: data safety, session paths, time, the new inspectors
+
+Ten read-through hunts, one area each, then the fixes. Nothing here changes
+what a program sees at x1 with no accelerator.
+
+**Data that could be lost**
+
+- `pom2_cpm` no longer takes a DOS 3.3 disk or an empty ProDOS volume for an
+  empty CP/M disk. Their track 3 is still zeros, which read as a blank CP/M
+  directory, and a `put` wrote a directory over the VTOC. An image holding a
+  DOS 3.3 VTOC or a ProDOS volume header is refused; a CP/M-formatted disk
+  (`$E5` directory) still opens empty.
+- A `.zip` or `.7z` can no longer fill the disk. Every image member was
+  unpacked into `media_cache` at mount, with a cap per member and none on the
+  set, and the zip reader accepted several entries naming the same data (a
+  3 294-byte zip wrote 40 MB). Entries that share or overlap their data are
+  refused (in the shared reader, so the ROM import too), and the set written
+  beside the mounted disk stops at 100 images or 128 MiB, with a note saying
+  how many disks were left in the archive. The mounted disk itself always
+  mounts, as before.
+- Two disks with the same file name in different folders of one archive (or
+  names differing only in case) shared ONE cache file, so the second was
+  unreachable. Colliding members take their folder into the cache name
+  (`side1_game.dsk`); the others keep theirs, and the old shared copy — the
+  guest's writes in it — moves once to the member it was unpacked from (a
+  `<key>.leaves` marker in the cache records that it was done).
+- A mount's own side files are its own. The `.guest-…` copy of a diverted
+  mount and the `.recovered.woz` of a refused save were rewritten on every
+  commit or retry without looking at them, and could be mounted in a second
+  drive meanwhile (the refusal message suggested it): a save made there was
+  replaced by the first drive's next retry. They are now HELD by the mount
+  that writes them (mounting one elsewhere is refused until that disk is
+  ejected), checked like any image before a write (changed by another
+  program → left alone, a fresh name), and a recovery copy whose content has
+  not changed is not rewritten. Floppies and HDV.
+- //c Plus: a guest eject strobed while a host eject of the on-board 3.5"
+  was writing its file dropped the medium at once; if that write then failed
+  the guest's writes were gone. The drive is reserved for the length of the
+  commit, as the Disk II and the block bays already were.
+- A quick load that is refused no longer destroys the undo of the previous
+  load (the current machine was saved over it before the load was tried), and
+  a load whose undo could not be saved no longer leaves an older one behind
+  for Ctrl+Alt+0 to load.
+- No floppy save is taken while the Disk II is writing to that drive. A
+  forced sync (a mount into the other drive, `POST /disk/sync`) captured a
+  half-written sector: a sector image refused it and left a stray
+  `.recovered.woz`, a WOZ or NIB saved it torn. `/disk/sync` now fails saying
+  the drive is being written to.
+- A WOZ2 whose TRK records point their track data into the TRK table, or at
+  another record's data, mounts read-only (it still reads): a guest write
+  overwrote the track records. The 3.5" loader already refused that layout.
+
+**Paths a session names, and the control server**
+
+- A session never follows a recorded path on another machine: UNC, `\\?\`,
+  `//host/…` and `/net/…` are recognised from their text, before any file
+  call, for the disks (`--session-reopen-disks`) and for the Debugger's
+  symbol and source-map files — which an ordinary load followed with no
+  opt-in whenever the Debugger held no symbols. Disks kept on `\\nas\…`
+  stay on their embedded copy; mapped drive letters are unaffected.
+- `POST /session/load` and `/program/load` fenced the session file's own path
+  and none of the paths inside it. Every recorded disk and debugger file now
+  passes the same fence as a path given directly; a refused one is "outside
+  the allowed folder" whether it exists or not.
+- The server also holds `[::1]:port`. It listened on 127.0.0.1 only, so a
+  local process could take the IPv6 loopback and collect the token of a
+  client dialling `localhost`.
+- A configured token is trimmed (a pasted trailing space failed every
+  request, then armed the 429); a request body without `Content-Length` is a
+  400 (it was dropped, so `{"kind":"soft"}` ran a hard reset);
+  `GET /slot-log` is paged (`max=`, `returned` / `remaining` / `more`)
+  instead of building a reply of hundreds of MB.
+- libslirp backend: `uthernet_allow_loopback` opens the host's loopback and
+  nothing else. 0/8 and 169.254/16 were behind the same test, so the opt-in
+  also opened the link-local range (a cloud VM's metadata address) on
+  libslirp < 4.9.6. Multicast (224/4) and 240/4 are dropped too; the DHCP
+  broadcast to 255.255.255.255:67 is the one exception.
+- Uthernet II / FujiNet N:: a refusal is logged once per cause. A guest loop
+  retrying a fenced destination wrote tens of thousands of lines a second on
+  the CPU thread, under `stateMutex`.
+
+**Time**
+
+- Passport MIDI is timed on the slot bus clock. Bytes were stamped in CPU
+  cycles and converted with one clock, which no stream that crosses an
+  accelerator's change of speed survives: with a Zip Chip a 200 ms rest was
+  written to the `.mid` as ~161 ms or ~644 ms. `MidiOutByte::busTick`; the
+  SDK hands it out (`Core::MidiByte::busTick`, `Core::midiBusHz()`) and the
+  libretro core times RetroArch's MIDI driver by it.
+- Playing a `.pom2rec` keeps the playing host's speed. The recording's paced
+  clocks were applied to every sound source, so a recording made at x1 and
+  played at x4 dropped three quarters of the sound. The machine clock and the
+  accelerator ratio play as recorded; the pacing is the live one.
+- Echo+ (TMS5220): slow motion below 10 % reaches the card (a 100 kHz floor
+  refused the paced clock, so it played x1-pitch fragments); its session
+  record no longer holds the host's sample rate (same layout, a constant).
+- Slot bus divider: a pacing that makes the paced clock equal the bus clock
+  (FASTChip 2 MHz at 50 %) no longer drops a bus tick of 6522 / 6840 phase.
+- //c Plus: the IOU mouse counted its scanline in CPU cycles and stepped
+  ~3.9 times too fast per beam line in fast mode. TransWarp on PAL: its
+  slow-down windows are sized at the PAL clock (0.7 % long before).
+
+**Threads**
+
+- Loading a tape decodes the file detached and commits under `stateMutex`:
+  the deck was written with no lock while a session save could be reading it.
+- A profile switch cannot be restarted half-way. Its video-standard fan-out
+  runs under the lock, and a rebuild gate defers a run request and refuses a
+  program load or start (`/program/load`, `--run`) until its reset is done;
+  both report the refusal instead of "run". Slot Config's Apply raises the
+  same gate, and a `MachineHold` engaged during either rebuild keeps the
+  machine parked after it (`start()` is hold-aware).
+- Leaving disk turbo can no longer overwrite a speed change made at the same
+  moment. A session load refused at its last check restarts the serial,
+  VSDrive and FujiNet links it had stopped.
+- Opening a zip with thousands of entries no longer freezes the UI (one
+  central-directory walk; the `.m3u` matched through precomputed keys, 64 KiB
+  and 1024 lines at most). A crafted cc65 `.dbg` no longer hangs the import.
+
+**Debugger and inspectors**
+
+- Step Back / Run Back no longer feed the Memory Heatmap: the replay cleared
+  the map, then filed every replayed opcode fetch as a data read under a
+  stale PC. Muted for the whole verb (`HeatReplayMute`).
+- A Step Back whose run-up writes something a rewind cannot undo is abandoned
+  with the present restored, as the main replay is, instead of landing behind
+  the write.
+- Premium SoftCard //e: with the A15 flip or the status read active, the
+  listing, the Memory Viewers, Watch, the debug bank and the heatmap (cells,
+  rails, Go to) follow the byte the CPU reaches. Not closed: a bank-qualified
+  BPMR/BPMW below `$C000` cannot tell a flipped cell from the plain one, and
+  a flipped write that lands in displayed aux video RAM is not in the video
+  write log.
+- A breakpoint armed from a Memory Viewer showing a physical bank is armed in
+  that bank (it was `*:$addr`). The Debugger's assembler counts as a change
+  by hand and ends an input recording. A Watch word at `$00FF` wraps in zero
+  page. The SDK's hard reset clears the Disk II's copy of the IWM mode
+  register, as the app's does.
+
+**Host disk tools**
+
+- `-t` decides whether a listing is tokenized: `-t T` keeps a `.bas` listing
+  as text, `-t A` / `-t BAS` tokenizes a `.txt` one (it stored ASCII). An
+  untagged `.bas` gets aux `$0801`, as the host folder gives it, so a BAS
+  file no longer comes back at `$0000` after get + put; `pom2_dos33 get`
+  names an Applesoft file `HELLO.bas`, as documented.
+- A guest file that is itself AppleSingle round-trips: `get` tags it, `put`
+  does not unwrap a tagged name (or with `--no-unwrap`). A DOS 3.3 name that
+  ends like a tag (`A.B#062000`) is exported with its real tag added. The
+  convention itself is unchanged.
+- The Applesoft tokenizer treats a tab outside quotes, REM and DATA as a
+  space (it was stored as `$09`: ?SYNTAX ERROR).
+
 ## 2026-12-01 — Inspectors, bank views and image import
 
 - Compare video pages with a linked cursor, side by side or stacked. Each

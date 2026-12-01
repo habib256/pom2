@@ -62,7 +62,9 @@ public:
     /// machine without an accelerator — returns its input untouched.
     uint64_t busTicks(uint64_t cpuCycles)
     {
-        if (ratio_ == 1.0) return cpuCycles;
+        // Time that passes at ratio 1 leaves no remainder: this is where a
+        // carry from an accelerated stretch is dropped (see recompute()).
+        if (ratio_ == 1.0) { frac_ = 0.0; return cpuCycles; }
         const double t = static_cast<double>(cpuCycles) * ratio_ + frac_;
         const uint64_t n = static_cast<uint64_t>(t);
         frac_ = t - static_cast<double>(n);
@@ -82,16 +84,26 @@ public:
     /// The carried remainder: machine state under an accelerator. A restore
     /// that kept the live one ran a 6522 timer one tick off the timeline it
     /// restored (a netplay rollback on a //c Plus at 4 MHz, 2026-11-24).
-    double fraction() const { return frac_; }
+    double fraction() const { return ratio_ == 1.0 ? 0.0 : frac_; }
     void setFraction(double f) { frac_ = (ratio_ == 1.0 || !(f >= 0.0 && f < 1.0)) ? 0.0 : f; }
     /// The bus clock in Hz (the CPU clock while no bus clock was given).
     double busHz() const { return busHz_ > 0.0 ? busHz_ : cpuHz_; }
 
 private:
+    // The carry is NOT dropped here when the ratio lands on 1: the fan-out
+    // (EmulationController::applyClockLocked) hands a card the PACED clock
+    // first and the machine's right after, and a card that feeds both into
+    // this divider passes through bus/paced on the way. When the speed
+    // menu's k times the accelerator's multiplier is exactly 1 (a FASTChip at
+    // 2.00 MHz under 50 % slow motion), that transient ratio was 1 and wiped
+    // up to a tick of 6522 / 6840 phase — at that pacing and not at x1, a
+    // difference the guest could see (the host-pacing law, CLAUDE.md). A
+    // remainder is dropped instead when time actually runs at ratio 1
+    // (busTicks), and reads as none meanwhile (fraction / peekBusTicks), so
+    // a machine whose ratio is really 1 behaves exactly as before.
     void recompute()
     {
         ratio_ = (busHz_ > 0.0) ? busHz_ / cpuHz_ : 1.0;
-        if (ratio_ == 1.0) frac_ = 0.0;
     }
 
     double cpuHz_ = static_cast<double>(POM2_CPU_CLOCK_HZ);

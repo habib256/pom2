@@ -42,16 +42,23 @@ bool readZipMember(const std::vector<std::uint8_t>& zip,
                    std::size_t maxBytes,
                    bool* unsupported = nullptr);
 
-/// One central-directory entry: its name and where its record starts.
+/// One central-directory entry: its name and where its record starts, and
+/// what that record declares (the sizes a caller can cap BEFORE unpacking).
 struct ZipEntry {
     std::string name;
     std::size_t centralOffset = 0;
+    std::uint64_t localOffset = 0;
+    std::uint32_t compressedSize = 0;
+    std::uint32_t uncompressedSize = 0;
 };
 
 /// Every entry in `zip`'s central directory, in archive order. Read many
 /// members through these: `readZipMember` walks the directory from the start
 /// each time, so a loop over 65 535 names did it 65 535 times (bug hunt
 /// 2026-11-17: a hostile zip dropped as a ROM froze the UI for a minute).
+/// Refused as malformed when two entries share, or overlap, their local
+/// header and data: a 3 KB zip whose thousands of entries all named one
+/// compressed block unpacked 40 MB (bug hunt 2026-12-01).
 bool listZipEntries(const std::vector<std::uint8_t>& zip,
                     std::vector<ZipEntry>& entries, std::string& err);
 

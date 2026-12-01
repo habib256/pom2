@@ -145,7 +145,10 @@ std::vector<std::string> mountedImagePaths(EmulationController& ctrl);
 /// other than the target, whose current medium is `targetPath` (empty = the
 /// target is empty). Two mounted copies of one image each write their own
 /// view of the disk back into the same file, which ends up a volume neither
-/// copy ever held (bug hunt 2026-09-16). The mount helpers below call it;
+/// copy ever held (bug hunt 2026-09-16). Also true for a file a mounted disk
+/// saves into beside its image — a diverted mount's `.guest-…` copy, a
+/// refused save's `.recovered.woz` (`pom2::heldMediaSideFiles`) — until that
+/// disk is ejected, whatever the target. The mount helpers below call it;
 /// a caller that drives the two phases itself (the AI control server) calls
 /// it before phase 1. Takes the state lock only to copy path strings, so it
 /// is safe from any thread; the comparison runs unlocked.

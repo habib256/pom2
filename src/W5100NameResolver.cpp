@@ -123,9 +123,13 @@ W5100Resolver::Result W5100NameResolver::resolve(const std::string& name,
     // A cache MISS is the only thing that puts a query on the wire, so the
     // meter sits here and nowhere else.
     if (!takeRateToken()) {
-        log().warn("W5100", "virtual-DNS rate limit reached — lookup not "
-                            "attempted (name of " + std::to_string(name.size()) +
-                            " bytes)");
+        // Said once (see rateWarned_): a guest looping OPEN over fresh names
+        // hits this on every lap, on the CPU thread under stateMutex.
+        if (!rateWarned_)
+            log().warn("W5100", "virtual-DNS rate limit reached — lookup not "
+                                "attempted (name of " + std::to_string(name.size()) +
+                                " bytes; said once until the card is power-cycled)");
+        rateWarned_ = true;
         out.status = Status::Refused;
         return out;
     }
@@ -143,8 +147,11 @@ W5100Resolver::Result W5100NameResolver::resolve(const std::string& name,
     {
         std::lock_guard<std::mutex> lk(mailbox->mutex);
         if (mailbox->inFlight >= kMaxInFlight) {
-            log().warn("W5100", "too many DNS lookups in flight — '" + name +
-                                    "' not attempted");
+            if (!inFlightWarned_)
+                log().warn("W5100", "too many DNS lookups in flight — '" + name +
+                                        "' not attempted (said once until the "
+                                        "card is power-cycled)");
+            inFlightWarned_ = true;
             out.status = Status::Refused;
             return out;
         }
@@ -232,6 +239,10 @@ void W5100NameResolver::store(const std::string& name, uint32_t address)
 void W5100NameResolver::clearCache()
 {
     cache_.clear();
+    // The chip's power-cycle reset is the one call that reaches here, so it
+    // re-arms the two refusal warnings as W5100Device::reset re-arms its own.
+    rateWarned_     = false;
+    inFlightWarned_ = false;
 }
 
 } // namespace pom2

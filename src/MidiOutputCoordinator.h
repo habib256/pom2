@@ -15,16 +15,17 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // MidiOutputCoordinator — the host side of the Passport MIDI card: takes
-// the bytes the card sent (stamped in emulated CPU cycles), assembles them
-// into messages, records them to a .mid on request, and plays them through
-// a HostMidiPort on their own thread, on time.
+// the bytes the card sent (stamped in emulated slot-bus ticks), assembles
+// them into messages (MidiMessage::cycle then holds the bus tick), records
+// them to a .mid on request, and plays them through a HostMidiPort on their
+// own thread, on time.
 //
 // Timing. The UI thread drains the card once a frame, so bytes arrive in
 // 16-20 ms bursts; sending them as they come would quantise every note to
-// the frame. The sender thread instead maps each message's CPU cycle to a
-// wall-clock instant — an anchor (cycle, instant) taken at the first
-// message, `kLatency` ahead of now, advanced at the paced CPU clock — and
-// waits for it: the jitter a listener hears is the OS thread wake-up, not
+// the frame. The sender thread instead maps each message's bus tick to a
+// wall-clock instant — an anchor (tick, instant) taken at the first
+// message, `kLatency` ahead of now, advanced at the bus clock times the
+// speed menu's pacing k — and waits for it: the jitter a listener hears is the OS thread wake-up, not
 // the frame. Fast-forward (x4, MAX) or a pause would pull the schedule away
 // from the wall: a message more than `kMaxAhead` early or `kMaxLate` late
 // re-anchors there, so the music catches up instead of piling up or
@@ -67,14 +68,18 @@ public:
 
     /// One frame's drain. `cardPresent` false: no Passport is plugged (the
     /// bytes are then empty); a present -> absent edge silences the port.
-    /// `cpuHz` is the paced CPU clock the stamps are counted at: the live
-    /// port plays them in the host's time, so at x2 the tempo doubles with
-    /// the universe (the synth's pitch is the host's, outside the machine).
-    /// `machineHz` (the clock without the speed menu's pacing) times the
-    /// `.mid` file, which must not depend on the host's pacing: recorded at
-    /// x2 it plays at the guest's tempo. 0: `cpuHz`.
-    void feed(std::vector<MidiOutByte>& bytes, bool cardPresent, double cpuHz,
-              double machineHz = 0.0);
+    /// The bytes are timed by their BUS-tick stamps (MidiOutByte::busTick),
+    /// `busHz` of them a second of the machine's time (the card's busHz():
+    /// the standard's clock, never an accelerator's). Until 2026-12-01 they
+    /// were timed by their CPU-cycle stamps at one clock, which no clock
+    /// converts once an accelerator changes speed inside the stream (a Zip
+    /// Chip slows slot 2 at every access). The `.mid` takes `busHz` alone,
+    /// so recorded at x2 it plays at the guest's tempo; the live port plays
+    /// in the host's time, `hostPacing` (k, HostPacing.h) times as fast, so
+    /// at x2 the tempo doubles with the universe (the synth's pitch is the
+    /// host's, outside the machine).
+    void feed(std::vector<MidiOutByte>& bytes, bool cardPresent, double busHz,
+              double hostPacing = 1.0);
 
     /// The machine jumped to another moment (a session was loaded): what the
     /// synth was told belongs to a timeline that no longer exists. Drops a
@@ -100,7 +105,7 @@ public:
     uint64_t messagesSent() const;
 
 private:
-    struct Timed { MidiMessage msg; double cpuHz; };
+    struct Timed { MidiMessage msg; double hz; };   // stamp ticks per host second
     void run();
 
     MidiMessageAssembler assembler_;          // UI thread only

@@ -382,6 +382,7 @@ W5100Device::~W5100Device()
 void W5100Device::reset(bool powerCycle)
 {
     modeRegister_ = 0;
+    warnedCauses_ = 0;   // a fresh session deserves the reasons again
 
     if (powerCycle) {
         // The indirect data address is deliberately NOT cleared by a soft
@@ -566,11 +567,11 @@ void W5100Device::openSystemSocket(size_t i, W5100SocketKind kind,
         // Apple II program is likely to attempt.
         if (localPort != 0 && localPortAllowed(localPort)) {
             host->bind(localPort);   // logged, not fatal
-        } else if (localPort != 0) {
+        } else if (localPort != 0 && firstWarning(kWarnLocalPort)) {
             log().warn("W5100", "socket " + std::to_string(i) +
                                 ": refusing to claim local port " +
                                 std::to_string(localPort) +
-                                " — using an ephemeral port instead");
+                                " — using an ephemeral port instead" + kSaidOnce);
         }
     }
 
@@ -653,9 +654,9 @@ void W5100Device::connectSocket(size_t i)
     const DestinationVerdict verdict =
         checkDestination(destinationAddress, allowLoopback_);
     if (!verdict.allowed) {
-        log().warn("W5100", "socket " + std::to_string(i) + ": CONNECT to " +
-                            dottedQuad(destinationAddress) + " refused — " +
-                            verdict.reason);
+        if (firstWarning(kWarnConnectRefused))
+            log().warn("W5100", "socket " + std::to_string(i) + ": CONNECT to " +
+                       dottedQuad(destinationAddress) + " refused — " + verdict.reason + kSaidOnce);
         clearSocket(i);
         // The real chip's ARP for an unreachable destination expires into
         // SOCK_CLOSED + TIMEOUT (datasheet §5.2.3), which is the failure a
@@ -680,7 +681,7 @@ void W5100Device::connectSocket(size_t i)
             return;
         case W5100ConnectResult::Failed:
             // The reason is logged by the socket layer, which still has errno.
-            log().warn("W5100", "connect() refused by the host");
+            if (firstWarning(kWarnHostConnect)) log().warn("W5100", "connect() refused by the host");
             clearSocket(i);
             raiseSocketIrq(i, kW5100SnIrTimeout);
             return;
@@ -1357,9 +1358,9 @@ bool W5100Device::sendDataToSocket(size_t i, const std::vector<uint8_t>& data)
         const DestinationVerdict verdict =
             checkDestination(destinationAddress, allowLoopback_);
         if (!verdict.allowed) {
-            log().warn("W5100", "socket " + std::to_string(i) + ": datagram to " +
-                                dottedQuad(destinationAddress) + " refused — " +
-                                verdict.reason);
+            if (firstWarning(kWarnDatagramRefused))
+                log().warn("W5100", "socket " + std::to_string(i) + ": datagram to " +
+                           dottedQuad(destinationAddress) + " refused — " + verdict.reason + kSaidOnce);
             // ONE datagram, not the socket: an undeliverable one is TIMEOUT
             // with Sn_SR still SOCK_UDP. Closing it here made the next SEND
             // a no-op on a CLOSED socket, and ioLibrary's sendto() — TIMEOUT
@@ -1565,10 +1566,9 @@ void W5100Device::resolveDns(size_t i)
     // isValidHostname(). DIPR is already 0.0.0.0 above, which is the
     // "resolution failed" answer the guest's driver is written to see.
     if (!isValidHostname(name)) {
-        log().warn("W5100", "socket " + std::to_string(i) +
-                            ": virtual-DNS name rejected (" +
-                            std::to_string(name.size()) +
-                            " bytes, not a hostname)");
+        if (firstWarning(kWarnDnsName))
+            log().warn("W5100", "socket " + std::to_string(i) + ": virtual-DNS name rejected (" +
+                       std::to_string(name.size()) + " bytes, not a hostname)" + kSaidOnce);
         return;
     }
 
@@ -1585,8 +1585,8 @@ void W5100Device::resolveDns(size_t i)
     }
     const auto answer = resolver_->resolve(name, kDnsWaitMs);
     if (answer.status != W5100Resolver::Status::Resolved) {
-        if (answer.status == W5100Resolver::Status::Failed)
-            log().warn("W5100", "could not resolve '" + name + "'");
+        if (answer.status == W5100Resolver::Status::Failed && firstWarning(kWarnDnsFailed))
+            log().warn("W5100", "could not resolve '" + name + "'" + kSaidOnce);
         // Pending and Refused already logged their own reason.
         return;
     }

@@ -108,6 +108,8 @@ Core::Impl::Impl(const CoreConfig& requested)
         auto mouse = std::make_unique<IIcMouse>(
             machine == Machine::AppleIIcPlus ? 7 : 4);
         mouseIic = mouse.get();
+        // Its quadrature steps per beam line: stock clock in, so the //c+'s 4x (applySpeed) keeps it on the beam.
+        mouse->setCpuClock(cpuClockHz); mouse->setStandardClock(cpuClockHz);
         // The firmware's screen holes follow its page: port 7 on the
         // //c+ ([C] apple2cp.rom bank 1 reads $047F/$04FF), port 4 on the
         // //c. setMouse read port 4's on a //c+ and never saw the cursor
@@ -1293,7 +1295,12 @@ void Core::drainMidi(std::vector<MidiByte>& out)
     std::vector<MidiOutByte> bytes;
     impl_->passportMidi->drainMidiOut(bytes);
     out.reserve(bytes.size());
-    for (const auto& b : bytes) out.push_back({b.cycle, b.byte});
+    for (const auto& b : bytes) out.push_back({b.cycle, b.byte, b.busTick});
+}
+
+double Core::midiBusHz() const
+{
+    return impl_->passportMidi ? impl_->passportMidi->busHz() : 0.0;
 }
 
 bool Core::mockingboardAttached() const
@@ -1339,7 +1346,7 @@ bool Core::attachMouse(int slot, MouseModel model, std::string_view romDirectory
         // VBL on the beam: line 192 of a 262- or 312-line frame (SlotCardFactory).
         const auto& timing = pom2VideoTiming(impl_->videoStandard);
         card->setVblCycles(timing.scanlinesPerFrame * timing.cyclesPerScanline);
-        card->setCpuClock(impl_->cpuClockHz);
+        card->setCpuClock(impl_->cpuClockHz * impl_->appliedSpeed); card->setStandardClock(impl_->cpuClockHz);
         impl_->mouseHle = card.get();
         impl_->memory.slotBus().plug(slot, std::move(card));
         impl_->mouseRomIdentity = sha256File(slotRom);
@@ -1351,7 +1358,7 @@ bool Core::attachMouse(int slot, MouseModel model, std::string_view romDirectory
                            " (2048 bytes each expected)";
             return false;
         }
-        card->setCpuClock(impl_->cpuClockHz);
+        card->setCpuClock(impl_->cpuClockHz * impl_->appliedSpeed); card->setStandardClock(impl_->cpuClockHz);
         impl_->mouseMcu = card.get();
         impl_->memory.slotBus().plug(slot, std::move(card));
         impl_->mouseRomIdentity = sha256File(slotRom) + sha256File(mcuRom);
@@ -1457,6 +1464,12 @@ void Core::hardReset()
         impl_->plus->iwm.reset();
         impl_->plus->hub.reset();
     }
+    // The Disk II keeps a shadow of the IWM's mode register (iwmMode); it
+    // goes with the chip's, as in EmulationController::hardResetLocked —
+    // left set, the card's motor coast stayed disabled until a cold boot
+    // (which clears it through onPowerCycle). Unconditional there too: the
+    // card's shadow does not depend on this core owning an IWM.
+    impl_->memory.slotBus().iwmReset();
     impl_->speaker.reset();
     impl_->cassette.resetCpuSide();
     impl_->mousePushOut = false;

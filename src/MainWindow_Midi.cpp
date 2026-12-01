@@ -24,6 +24,7 @@
 
 #include "EmulationController.h"
 #include "HostMidiPort.h"
+#include "HostPacing.h"
 #include "Memory.h"
 #include "MidiOutputCoordinator.h"
 #include "NativeFileDialog.h"
@@ -59,19 +60,24 @@ void MainWindow::pumpMidiOut()
 {
     if (!controller || !midiOut_) return;
     bool present = false;
+    double busHz = 0.0;
     {
         auto st = controller->lockState();
         auto& bus = st.memory().slotBus();
         for (int s = 1; s < SlotBus::kSlotCount; ++s)
             if (auto* card = dynamic_cast<pom2::PassportMidiCard*>(bus.peripheral(s))) {
                 card->drainMidiOut(midiBytes_);
+                busHz = card->busHz();
                 present = true;
             }
     }
     const std::string want = present ? midiPortSetting() : std::string();
     if (want != midiOut_->portName()) midiOut_->setPort(want);
-    midiOut_->feed(midiBytes_, present, controller->emulatedCpuClockHz(),
-                   controller->machineCpuClockHz());
+    // Timed by the card's bus ticks at its bus clock; the speed menu's k
+    // (the paced clock over the machine's, accelerator-free) only for the
+    // live port (MidiOutputCoordinator::feed).
+    midiOut_->feed(midiBytes_, present, busHz,
+                   pom2::hostPacing(controller->emulatedCpuClockHz(), controller->machineCpuClockHz()));
 }
 
 void MainWindow::renderMidiSection()

@@ -21,7 +21,11 @@
 //                                    Grappler+ (PrinterPortControl)
 //   POST /printer-port               {"slot":N,"set":"k=v,k=v"} — same option
 //                                    language as --printer-port
-//   GET  /slot-log?slot=N            drain slot N's bus-access log
+//   GET  /slot-log?slot=N[&max=M]    drain slot N's bus-access log, M entries
+//                                    at most (default 65536, up to 262144);
+//                                    "remaining"/"more" say what the next
+//                                    call returns before draining the bus
+//                                    again
 //   POST /slot-log                   {"slot":N,"enable":1[,"capacity":C]} or
 //                                    {"slot":N,"enable":0}
 //   GET  /printer/spool?slot=N[&from=K]
@@ -41,8 +45,11 @@
 #include "SlotBus.h"
 #include "SuperSerialCard.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -55,7 +62,29 @@ namespace {
 
 bool slotInRange(long slot) { return slot >= 1 && slot <= 7; }
 
+// GET /slot-log pages: a log may hold up to 4 194 304 entries (POST's
+// capacity bound), ~70 bytes of JSON each — one reply of hundreds of MB,
+// built in a stream and copied twice more on its way out. A page of the
+// default is ~4.5 MB.
+constexpr long kSlotLogPageDefault = 65536;
+constexpr long kSlotLogPageMax     = 262144;
+
 }  // namespace
+
+/// What a GET /slot-log drained from the bus and has not handed out yet, per
+/// slot. Touched only by the server's single worker thread.
+struct AiControlServer::SlotLogBacklog {
+    struct Pending {
+        std::vector<SlotBus::SlotAccess> entries;
+        std::size_t next = 0;           ///< first entry not yet sent
+    };
+    std::array<Pending, 8> slots{};
+    std::uint64_t epoch = 0;            ///< machineEpoch_ the entries were drained under
+    /// Under the state lock (attach/detach bump the epoch under it): a
+    /// machine rebuilt since the drain — another card in the slot, another
+    /// profile, a restored session — makes the whole backlog someone else's.
+    void sync(std::uint64_t now) { if (epoch != now) { slots = {}; epoch = now; } }
+};
 
 void AiControlServer::handlePrinterPort(socket_t fd, const Request& req)
 {
@@ -139,7 +168,13 @@ void AiControlServer::handleSlotLog(socket_t fd, const Request& req)
                                     static_cast<std::size_t>(capacity));
             else
                 bus.disableAccessLog(static_cast<int>(slot));
+            if (slotLog_) slotLog_->sync(machineEpoch_.load(std::memory_order_acquire));
         }
+        // A restarted log starts empty (enableAccessLog clears it): so does
+        // what an earlier drain had not handed out yet. Stopping it keeps
+        // both, so the tail can still be read — and the backlog's memory goes
+        // with its last page (below), or with the next machine change.
+        if (enable && slotLog_) slotLog_->slots[static_cast<std::size_t>(slot)] = {};
         sendJsonOk(fd, std::string("{\"slot\":") + std::to_string(slot) +
                        ",\"enabled\":" + (enable ? "true" : "false") + "}");
         return;
@@ -148,34 +183,60 @@ void AiControlServer::handleSlotLog(socket_t fd, const Request& req)
 
     const long slot = parseQueryNumber(queryParam(req.query, "slot"));
     if (!slotInRange(slot)) { sendJsonError(fd, 400, "slot must be 1-7"); return; }
-    std::vector<SlotBus::SlotAccess> entries;
+    const std::string maxText = queryParam(req.query, "max");
+    const long max = maxText.empty() ? kSlotLogPageDefault : parseQueryNumber(maxText);
+    if (max < 1 || max > kSlotLogPageMax) {
+        sendJsonError(fd, 400, "max must be 1-" + std::to_string(kSlotLogPageMax));
+        return;
+    }
+    if (!slotLog_) slotLog_ = std::make_shared<SlotLogBacklog>();
+    SlotLogBacklog::Pending& pending = slotLog_->slots[static_cast<std::size_t>(slot)];
     bool enabled = false;
     std::uint64_t dropped = 0;
     {
         auto st = ctrl_->lockState();
         SlotBus& bus = st.memory().slotBus();
+        slotLog_->sync(machineEpoch_.load(std::memory_order_acquire));
         enabled = bus.accessLogEnabled(static_cast<int>(slot));
-        entries = bus.takeAccessLog(static_cast<int>(slot));
+        // The bus is drained only once the previous drain has been handed
+        // out whole: the backlog never exceeds one log's capacity, entries
+        // keep their order, and what accrues meanwhile waits in the bus's
+        // own ring (whose overflow `dropped` counts, as before).
+        if (pending.next >= pending.entries.size()) {
+            pending.entries = bus.takeAccessLog(static_cast<int>(slot));
+            pending.next = 0;
+        }
         dropped = bus.accessLogDropped(static_cast<int>(slot));
     }
-    std::ostringstream o;
-    o << "{\"slot\":" << slot << ",\"enabled\":" << (enabled ? "true" : "false")
-      << ",\"dropped\":" << dropped
-      << ",\"writes\":";
+    const std::size_t first = pending.next;
+    const std::size_t count = std::min(pending.entries.size() - first, static_cast<std::size_t>(max));
+    pending.next += count;
+    const std::size_t remaining = pending.entries.size() - pending.next;
     std::size_t writes = 0;
-    for (const auto& e : entries) writes += e.write ? 1 : 0;
-    o << writes << ",\"entries\":[";
+    for (std::size_t i = first; i < first + count; ++i) writes += pending.entries[i].write ? 1 : 0;
+    // Built once, in the reply's final shape — sendJsonOk would copy it again
+    // to add "ok", and an ostringstream once more on str().
+    std::string out;
+    out.reserve(160 + count * 72);
+    out += "{\"ok\":true,\"slot\":" + std::to_string(slot) +
+           ",\"enabled\":" + (enabled ? "true" : "false") +
+           ",\"dropped\":" + std::to_string(dropped) +
+           ",\"writes\":" + std::to_string(writes) +
+           ",\"returned\":" + std::to_string(count) +
+           ",\"remaining\":" + std::to_string(remaining) +
+           ",\"more\":" + (remaining ? "true" : "false") + ",\"entries\":[";
     char buf[96];
-    for (std::size_t i = 0; i < entries.size(); ++i) {
-        const auto& e = entries[i];
-        std::snprintf(buf, sizeof(buf),
+    for (std::size_t i = first; i < first + count; ++i) {
+        const auto& e = pending.entries[i];
+        const int n = std::snprintf(buf, sizeof(buf),
                       "%s{\"cycle\":%llu,\"addr\":\"$%04X\",\"value\":\"$%02X\",\"op\":\"%c\"}",
-                      i ? "," : "", static_cast<unsigned long long>(e.cycle),
+                      i != first ? "," : "", static_cast<unsigned long long>(e.cycle),
                       e.addr, e.value, e.write ? 'w' : 'r');
-        o << buf;
+        if (n > 0) out.append(buf, static_cast<std::size_t>(n));
     }
-    o << "]}";
-    sendJsonOk(fd, o.str());
+    out += "]}";
+    if (!remaining) { pending.entries.clear(); pending.entries.shrink_to_fit(); pending.next = 0; }
+    sendResponse(fd, 200, "application/json", out);
 }
 
 void AiControlServer::handlePrinterSpool(socket_t fd, const Request& req)

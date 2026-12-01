@@ -21,6 +21,8 @@
 #include "HostMidiPort.h"
 #include "ThreadGuard.h"
 
+#include <cmath>
+
 namespace pom2 {
 
 // The browser build is single-threaded and has no host MIDI port (the null
@@ -56,23 +58,29 @@ void MidiOutputCoordinator::silence()
     cv_.notify_all();
 }
 
-void MidiOutputCoordinator::feed(std::vector<MidiOutByte>& bytes, bool cardPresent, double cpuHz,
-                                 double machineHz)
+void MidiOutputCoordinator::feed(std::vector<MidiOutByte>& bytes, bool cardPresent, double busHz,
+                                 double hostPacing)
 {
-    const double fileHz = machineHz > 0.0 ? machineHz : cpuHz;
+    // The stamps are bus ticks (MidiOutByte::busTick): `busHz` of them make
+    // a second of the machine's time whatever an accelerator did. The .mid
+    // is timed on that alone; the live port plays in the host's time, k
+    // times faster under the speed menu (a tape played fast).
+    if (!(busHz > 0.0)) busHz = 1022727.0;
+    if (!(hostPacing > 0.0) || !std::isfinite(hostPacing)) hostPacing = 1.0;
+    const double portHz = busHz * hostPacing;
     if (cardWasPresent_ && !cardPresent) silence();
     cardWasPresent_ = cardPresent;
     if (bytes.empty()) return;
     assembled_.clear();
-    for (const auto& b : bytes) assembler_.feed(b.byte, b.cycle, assembled_);
+    for (const auto& b : bytes) assembler_.feed(b.byte, b.busTick, assembled_);
     bytes.clear();
     if (assembled_.empty()) return;
     std::lock_guard<std::mutex> lk(mtx_);
     for (auto& m : assembled_) {
-        if (recordPending_) { recorder_.start(m.cycle, fileHz); recordPending_ = false; }
+        if (recordPending_) { recorder_.start(m.cycle, busHz); recordPending_ = false; }
         if (recorder_.recording()) recorder_.add(m);
         if (thread_.joinable() && (!openPort_.empty() || !wantPort_.empty()))
-            queue_.push_back({ std::move(m), cpuHz });
+            queue_.push_back({ std::move(m), portHz });
     }
     // A port that will not drain (none chosen) must not grow without bound.
     while (queue_.size() > 4096) queue_.pop_front();
@@ -151,6 +159,7 @@ void MidiOutputCoordinator::run()
     HostMidiPort port;
     bool anchored = false;
     uint64_t anchorCycle = 0;
+    double anchorHz = 0.0;
     Clock::time_point anchorAt{};
     // All Notes Off + All Sound Off on the 16 channels.
     auto quiet = [&port] {
@@ -191,18 +200,23 @@ void MidiOutputCoordinator::run()
         }
         Timed next = std::move(queue_.front());
         queue_.pop_front();
-        const double hz = next.cpuHz > 0.0 ? next.cpuHz : 1022727.0;
+        const double hz = next.hz > 0.0 ? next.hz : 1022727.0;
         const auto now = Clock::now();
-        auto due = [&] {
-            const double s = double(int64_t(next.msg.cycle - anchorCycle)) / hz;
+        auto dueAt = [&](double rate) {
+            const double s = double(int64_t(next.msg.cycle - anchorCycle)) / rate;
             return anchorAt + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(s));
         };
+        auto due = [&] { return dueAt(hz); };
         if (!anchored || next.msg.cycle < anchorCycle) {
-            anchored = true; anchorCycle = next.msg.cycle; anchorAt = now + kLatency;
+            anchored = true; anchorCycle = next.msg.cycle; anchorAt = now + kLatency; anchorHz = hz;
+        } else if (hz != anchorHz) {
+            // The speed menu moved: the time up to this message ran at the
+            // old pace, what follows runs at the new one.
+            anchorAt = dueAt(anchorHz); anchorCycle = next.msg.cycle; anchorHz = hz;
         }
         auto at = due();
         if (at > now + kMaxAhead || at < now - kMaxLate) {
-            anchorCycle = next.msg.cycle; anchorAt = now + kLatency; at = due();
+            anchorCycle = next.msg.cycle; anchorAt = now + kLatency; anchorHz = hz; at = due();
         }
         // Wait for its instant, waking early for a port change or shutdown.
         if (cv_.wait_until(lk, at, [this] { return quit_ || reopen_ || panic_; })) {

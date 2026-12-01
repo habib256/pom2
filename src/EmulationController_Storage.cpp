@@ -3,6 +3,9 @@
 #include "Block512Backing.h"
 #include "SlotBus.h"
 #include "BlockWriteBackExecutor.h"
+#include "Disk35Image.h"
+#include "Logger.h"
+#include "Sony35Drive.h"
 
 namespace {
 void pollBlocks(Memory& memory)
@@ -177,4 +180,129 @@ bool EmulationController::syncFloppyMedia(std::string& error)
         });
     }
     return error.empty();
+}
+
+bool EmulationController::eject35(int idx)
+{
+    if (idx < 0 || idx >= kSony35Drives) return false;
+
+    // Two-phase, for the reason in MediaMount.h and mount35 above: an 800 KB
+    // rewrite plus two fsyncs under `stateMtx` freezes the CPU worker and the
+    // UI thread together. Phase 1 lifts the payload out (a memcpy), phase 2
+    // writes it with the lock released, phase 3 drops the medium.
+    pom2::Disk35Image::PendingWriteBack pending;
+    uint64_t pendingMount = 0;   // the mount, not the path (a same-file remount)
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> lk(stateMtx);
+            pom2::Disk35Image* image = &disk35(idx);
+            pom2::Sony35Drive* drive = &sony35(idx);
+            if (!image) return false;
+            if (!image->isLoaded()) return true;  // already empty — no-op
+            // A firmware eject already holds this medium's writes in the
+            // queue. Taking the (now clean) medium out from under it would
+            // leave that commit nothing to hand the writes back to if it
+            // fails — the only copy, gone. Let it finish first, unlocked:
+            // its completion takes `stateMtx`.
+            if (!drive || !drive->isEjectPending()) {
+                pending     = image->takeWriteBack();
+                // The image's mount, not the capture's: a clean medium
+                // yields an invalid capture, and phase 3 still has to
+                // recognise it as the disk it was asked to eject — by
+                // mount, as StorageCoordinator does (bug hunt 2026-11-07).
+                pendingMount = image->mountId();
+                // The capture left the medium clean: a guest EjectOn during
+                // phase 2 would drop it on the spot, and a failing commit
+                // below would then have nothing to hand the writes back to.
+                // Reserve the drive so such a strobe is held until phase 3
+                // decides (Sony35Drive::reserveHostEject) — the Disk II's
+                // `ejecting_` and the block bays' detach reservation guard
+                // the same window.
+                if (drive) drive->reserveHostEject();
+                break;
+            }
+        }
+        writeBackQueue_.drain();
+    }
+
+    // Phase 2, unlocked. Nothing may leave the drive reserved: a throw out
+    // of the commit — or out of the test seam, hence inside the try too — is
+    // a failed commit (the write-back queue treats it the same way), and
+    // phase 3 below always releases the reservation.
+    std::string error;
+    bool committed = true;
+    try {
+        if (eject35CommitHook_) eject35CommitHook_();
+        committed = !pending.valid ||
+                    pom2::Disk35Image::commitWriteBack(std::move(pending), error);
+    } catch (const std::exception& e) {
+        committed = false; error = std::string("write-back threw: ") + e.what();
+    } catch (...) {
+        committed = false; error = "write-back threw";
+    }
+
+    std::unique_lock<std::mutex> lk(stateMtx);
+    pom2::Disk35Image* image = &disk35(idx);
+    pom2::Sony35Drive* drive = &sony35(idx);
+    // First, before any return: the guest's EjectOn is no longer held.
+    const bool guestEjectHeld = drive && drive->releaseHostEject();
+    if (!image) return false;
+    if (!committed) {
+        // Refuse the eject and hand the writes back, so the user can fix the
+        // cause and retry — the pre-split behaviour. Only if the SAME medium
+        // is still in the bay: a mount that landed while phase 2 ran unlocked
+        // owns the drive now, and re-dirtying it would write this disk's
+        // blocks into that one's file. The reservation kept a guest EjectOn
+        // from removing it meanwhile; that eject is refused too, as a
+        // sinkless EjectOn whose save fails is (Sony35Drive.cpp, reg 7).
+        if (image->isLoaded() && image->mountId() == pendingMount)
+            image->restoreDirty();
+        pom2::log().warn("Sony35", "3.5\" eject refused: " + error +
+            (guestEjectHeld ? " (the guest's own eject, strobed meanwhile, "
+                              "is refused with it: the disk stays in)" : ""));
+        return false;
+    }
+    // On success the host eject below takes the disk out, which is also
+    // what a held guest EjectOn asked for.
+    (void)guestEjectHeld;
+    if (!image->isLoaded()) return true;          // ejected under us — done
+    // A mount that landed while phase 2 ran unlocked owns the bay now; the
+    // disk this call was asked to eject is already gone. Leave the new one.
+    if (image->mountId() != pendingMount) return true;
+    // The guest may have written AND strobed its own eject during phase 2:
+    // the firmware capture then holds those writes in the queue and left the
+    // medium clean, so the late capture below finds nothing and `eject()`
+    // would drop the only place a FAILED queued commit could hand them back
+    // to. Phase 1 waits for exactly this; phase 3 must too (bug hunt
+    // 2026-10-16). Drain unlocked, then start over: the completion has
+    // either ejected the disk (→ no-op) or put it back loaded and dirty.
+    if (drive && drive->isEjectPending()) {
+        lk.unlock();
+        writeBackQueue_.drain();
+        return eject35(idx);
+    }
+    // The CPU kept running through phase 2, and a block ProDOS wrote during
+    // the commit re-dirtied the medium AFTER the capture — `eject()` would
+    // discard it silently and report success. Same defect the slot-card
+    // bays closed on 2026-09-02 (`ejectBay` saves inline first); this
+    // on-board sibling never got it (bug hunt 2026-10-06). Capture again:
+    // normally nothing is owed and this is a no-op; when something is, the
+    // commit is one block's worth of file I/O under the lock, paid rarely.
+    // On failure the medium stays loaded and dirty, like the branch above.
+    if (auto late = image->takeWriteBack(); late.valid) {
+        std::string lateError;
+        if (!pom2::Disk35Image::commitWriteBack(std::move(late), lateError)) {
+            image->restoreDirty();
+            pom2::log().warn("Sony35", "3.5\" eject refused: " + lateError);
+            return false;
+        }
+    }
+    image->eject();
+    if (drive) {
+        drive->notifyMediaChange();
+        // Mechanical click on user-initiated eject — pairs with
+        // the click emitted by `mount35` above.
+        drive->emitInsertClick(false);
+    }
+    return true;
 }

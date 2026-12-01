@@ -182,6 +182,28 @@ public:
     /// A firmware eject is queued on the write-back sink and not yet on disk.
     bool isEjectPending()   const { return ejectPending_; }
 
+    /// A HOST eject is saving this medium with the machine lock released
+    /// (EmulationController::eject35, phase 2). Its capture took the writes
+    /// out and left the medium clean, so a guest EjectOn in that window used
+    /// to find nothing to save and drop the disk on the spot — and when the
+    /// host commit then failed, phase 3 found no medium to hand the writes
+    /// back to. While reserved, EjectOn is HELD (remembered, not acted on);
+    /// the host eject decides at phase 3: it ejects on success (the guest's
+    /// request with it), or leaves the disk loaded and dirty on failure,
+    /// the guest's eject refused as a sinkless EjectOn refuses one whose
+    /// save failed. Call both under the machine lock. Transient: not part of
+    /// the session record.
+    void reserveHostEject() { hostEjectReserved_ = true; guestEjectHeld_ = false; }
+    /// End the reservation; true when the guest strobed EjectOn meanwhile.
+    bool releaseHostEject()
+    {
+        const bool held = guestEjectHeld_;
+        hostEjectReserved_ = false;
+        guestEjectHeld_    = false;
+        return held;
+    }
+    bool hostEjectReserved() const { return hostEjectReserved_; }
+
     /// Guest-write diagnostics. `sectorsDecoded` counts sectors the decoder
     /// ACCEPTED out of the cells this drive wrote — right track, right side,
     /// address checksum, data checksum and the DE AA epilogue all valid.
@@ -335,6 +357,9 @@ private:
     /// existed, with the session's writes gone. Further EjectOn strobes are
     /// ignored while it is set (the payload is already captured).
     bool         ejectPending_  = false;
+    /// See reserveHostEject.
+    bool         hostEjectReserved_ = false;
+    bool         guestEjectHeld_    = false;
     /// Liveness token for that deferred completion. The callback runs on the
     /// write-back thread under the machine lock, and a slot rebuild can have
     /// destroyed the drive (a Liron's bays) in between; the token dies with

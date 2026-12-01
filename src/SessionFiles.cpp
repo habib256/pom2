@@ -14,14 +14,53 @@
 #include <memory>
 #include <string>
 #include <system_error>
+#include <utility>
 
 namespace pom2 {
 namespace {
 // The rule (SessionDebugger.h): replace when asked, or when the running
 // debugger holds nothing — otherwise keep it, and say so.
-void restoreSessionDebugger(EmulationController& ctrl, const SessionDebuggerRecord& record,
-                            DebuggerRestore mode, std::vector<std::string>* notes)
+// The files the record names, screened before the Debugger window sees them
+// (it re-reads them from disk): a share or an automount never, on any load
+// (SessionMedia.h, HostPathShape::Network — a session is data anyone can
+// hand over, and on Windows merely probing "\\host\x" sends the user's
+// NTLM credentials); then the caller's gate (the HTTP path fence). A refused
+// path is dropped — the window then keeps what it has — and named in a note.
+// EVERY shape but a native absolute path is refused here, from the recorded
+// text, before the gate: a relative "../../net/host/x" is not a network
+// SPELLING, and a gate that canonicalises would stat it (and dial out); and
+// a relative path is what a save never records. This is the only screen:
+// the window (Debugger_ImGui::applySessionUi) takes the gate's canonical
+// form as it comes, which under a working directory on a share reads as a
+// share itself.
+void screenSessionDebuggerFiles(SessionDebuggerUi& ui, const SessionLoadOptions& options,
+                                std::vector<std::string>& notes)
 {
+    const auto screen = [&](std::string& path, const char* what) {
+        if (path.empty()) return;
+        const std::string recorded = path;
+        const std::string unfollowed = unfollowedHostPathReason(path);
+        if (!unfollowed.empty()) {
+            notes.push_back(std::string(what) + ": " + recorded + " " + unfollowed);
+            path.clear();
+            return;
+        }
+        std::string why;
+        if (options.recordedPathGate && !options.recordedPathGate(path, why)) {
+            notes.push_back(std::string(what) + ": " + recorded + " " +
+                            (why.empty() ? std::string("was refused") : why) + "; none loaded");
+            path.clear();
+        }
+    };
+    screen(ui.symbolsPath, "symbols");
+    screen(ui.sourceMapPath, "source map");
+}
+void restoreSessionDebugger(EmulationController& ctrl, SessionDebuggerRecord record,
+                            DebuggerRestore mode, const SessionLoadOptions& options)
+{
+    std::vector<std::string>* notes = options.notes;
+    std::vector<std::string> screened;
+    screenSessionDebuggerFiles(record.ui, options, screened);
     auto queue = ctrl.sessionLoadQueue();
     bool engineHolds = false, windowHolds = false;
     { auto state = ctrl.lockState(); (void)state; engineHolds = debuggerHoldsBreakpoints(ctrl.debugger()); }
@@ -43,6 +82,7 @@ void restoreSessionDebugger(EmulationController& ctrl, const SessionDebuggerReco
     else
         notes->push_back("the debugger kept its own breakpoints and watches; the session's " + counts +
                          " were not applied (replace them with --session-replace-debugger)");
+    notes->insert(notes->end(), screened.begin(), screened.end());
     notes->insert(notes->end(), windowNotes.begin(), windowNotes.end());
 }
 bool controllerDevicesSupported(EmulationController& ctrl, bool iic, std::string& error)
@@ -147,7 +187,7 @@ bool loadSessionFile(EmulationController& ctrl, const std::string& path, std::st
     if (options.recordedPaths) *options.recordedPaths = std::move(hostPaths);
     if (options.anchorQuickSlots) QuickSlots::anchorOn(path);
     if (haveDebugger && options.debugger != DebuggerRestore::Keep)
-        restoreSessionDebugger(ctrl, debugger, options.debugger, options.notes);
+        restoreSessionDebugger(ctrl, std::move(debugger), options.debugger, options);
     else if (haveDebugger && options.notes)
         options.notes->push_back("the debugger was kept as it is (the session's breakpoints were not applied)");
     if (options.runState) *options.runState = runState;

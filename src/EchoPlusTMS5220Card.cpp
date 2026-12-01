@@ -105,6 +105,13 @@ void EchoPlusTMS5220Card::setCpuClock(double hz) {
     // the overlap (bug hunt 2026-11-01). advanceCycles has already brought the
     // card to the instruction boundary; the new clock applies from there, as
     // on the Mockingboard and the Phasor.
+    // The paced clock for the host side (k and the host-sample spacing) is
+    // taken at ANY pacing: the 100 kHz floor below refused slow motion at
+    // 1 %, 0.25 % and 0.1 % (10 227 / 2 557 / 1 023 Hz), k stayed 1 and the
+    // card spoke in x1-pitch fragments (PorteParoleCard keeps its paced
+    // clock the same way). The floor still guards cpuHz_, the clock a host
+    // that never gives a machine clock times the 6522 and the speech by.
+    if (std::isfinite(hz) && hz > 0) pacedHz_ = hz;
     if (std::isfinite(hz) && hz >= 100000 && hz <= 1000000000) {
         cpuHz_ = hz; if (!busClockSet_) busHz_ = hz;
     }
@@ -175,7 +182,10 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
     // the audible band). x2 is then twice the tempo and an octave up for
     // the whole card — the TMS5220 already was, the AYs kept their pitch
     // until 2026-11-30. At x1 (k exactly 1) every sample is what it was.
-    const double pacing = pom2::hostPacing(cpuHz_, machineCpuHz_);
+    // The paced clock as given (pacedHz_, any pacing) once a machine clock
+    // says what it paces; a host that gives only setCpuClock keeps cpuHz_.
+    const double hostHz = machineCpuHz_ > 0 ? pacedHz_ : cpuHz_;
+    const double pacing = pom2::hostPacing(hostHz, machineCpuHz_);
     const bool squeeze = pacing > 1.0;
     // MACHINE time first, on its own: the chip's 8 kHz steps at the cycle
     // offsets they fall on in this span. Until 2026-11-30 (pacing_invisible)
@@ -212,14 +222,14 @@ void EchoPlusTMS5220Card::advance(uint64_t cycles) {
     auto levelNow = [&] { return k < steps_.size() ? steps_[k].second : lastSpeech_; };
     while (left > 0) {
         const double toEvent = k < steps_.size() ? std::max(0.0, steps_[k].first - t) : left;
-        const double delta = std::min({left, toEvent, (1 - samplePhase_) * cpuHz_ / rate_});
+        const double delta = std::min({left, toEvent, (1 - samplePhase_) * hostHz / rate_});
         if (squeeze) {
-            const double w = delta * rate_ / cpuHz_;
+            const double w = delta * rate_ / hostHz;
             const int16_t level = levelNow();
             speechAcc_ += (level == -1 ? 0.0 : double(level)) * w;
             speechWeight_ += w;
         }
-        samplePhase_ += delta * rate_ / cpuHz_;
+        samplePhase_ += delta * rate_ / hostHz;
         left -= delta; t += delta;
         while (k < steps_.size() && t >= steps_[k].first - 1e-12) ++k;
         if (samplePhase_ >= 1 - 1e-10) {

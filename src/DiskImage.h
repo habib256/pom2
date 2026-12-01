@@ -283,6 +283,14 @@ public:
     void detachFromHost() { detachedSession_ = true; }
     size_t sessionStorageBytes() const;
     bool hasPendingWriteBack() const { return (anyDirty && !detachedSession_) || bool(autosave_.inFlight()); }
+    /// Whether the background autosave would capture this medium now: guest
+    /// writes not in the file, and a save allowed to take them. The ONE
+    /// expression both polls use (DiskImage_WriteBack.cpp) — the Disk II's
+    /// held poll asks it too, rather than the protection flags, which do not
+    /// match it (the notch, `hostReadOnly_`, does not stop a capture).
+    bool autosaveCaptureOwed() const {
+        return !detachedSession_ && loaded && anyDirty && writeBackEnabled && !fileWriteProtected;
+    }
 
     // ── LSS bit-cell stream ─────────────────────────────────────────────
     //
@@ -469,6 +477,11 @@ public:
         /// the surface is written out as a WOZ instead.
         std::vector<TrackBuffer> surface;
         std::string              summary;         ///< for the success log line
+        /// The mount's hold token (MediaAutosave::holdToken): a sibling or a
+        /// recovery copy this commit writes is held by the mount, so it
+        /// cannot be mounted in another drive while this one saves there.
+        /// Weak: a payload never keeps a dead mount's files held.
+        std::weak_ptr<const void> holder;
     };
 
     /// Phase 1, with the lock: capture what `saveDirty` would write. Memcpy
@@ -499,10 +512,25 @@ public:
     static std::size_t woz2Capacity(std::size_t trksOff, std::size_t trksLen,
                                     std::size_t fileSize, std::size_t dataOff,
                                     std::size_t allocBytes, std::size_t used);
+    /// The bytes [begin, end) a save may rewrite for the WOZ2 TRK record
+    /// `record`: its bits, or a FLUX stream's whole capacity.
+    struct WozRecordSpan { std::size_t record, begin, end; };
+    /// Why a WOZ2 whose records were loaded into `spans` must be held
+    /// read-only: a record's data on the TRK table, on the FLUX chunk's
+    /// index (`fluxChunkOff`, 0 = none) or on another record's data. Empty
+    /// when every record writes only its own bytes (DiskImageWozFlux.cpp).
+    static std::string woz2RecordOverlap(std::vector<WozRecordSpan> spans,
+                                         std::size_t trksOff, std::size_t fluxChunkOff);
 
     /// Background autosave (MediaAutosave.h), `stateMutex` held.
     std::shared_ptr<pom2::MediaCommitOperation>
     pollAutosave(pom2::MediaCommitExecutor& executor, bool force) override;
+    /// The same poll with the capture HELD: a finished commit is collected
+    /// and the quiet-period bookkeeping kept, but nothing is captured now.
+    /// For a drive the controller is writing to — its surface holds part of
+    /// a sector until the write ends (DiskIICard::writeSessionOpen).
+    std::shared_ptr<pom2::MediaCommitOperation>
+    pollAutosaveHeld(pom2::MediaCommitExecutor& executor);
     pom2::MediumPersistence persistence() const override;
 
     /// Effective guest protection combines file/container protection and

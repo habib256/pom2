@@ -223,7 +223,7 @@ void MemoryHeatmap_ImGui::refresh(EmulationController& ctrl)
         if (!frozen) {
             for (Column& c : columns_) c.rails = {};
             auto mark = [&](uint16_t addr, bool write) {
-                const HeatData::Cell cell = HeatData::locate(addr, mem.debugBank(addr, write));
+                const HeatData::Cell cell = MemoryHeatmap::cellNow(mem, addr, write);
                 for (Column& c : columns_)
                     if (c.plane == cell.plane)
                         c.rails.bank[cell.phys >> 8] |= write ? heatview::RailWrite

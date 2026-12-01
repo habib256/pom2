@@ -438,6 +438,50 @@ std::size_t DiskImage::woz2Capacity(std::size_t trksOff, std::size_t trksLen,
     return std::min(allocBytes, regionEnd - dataOff);
 }
 
+// ─── WOZ2 records that a save would write over each other ────────────────
+// Track data laid over the TRK table, the FLUX chunk's index or another
+// record's data. It READS as it is (the loader keeps such a track), but a save
+// splices each track back at its own offset: a guest write then rewrote TRK
+// records (start block 1 or 2 puts the data at 512-1535, inside the table at
+// 256-1535) or the other track, and the file came back broken. `woz2Capacity`
+// keeps a record inside TRKS, not off the table. Same rule as the 3.5" loader
+// (Disk35Image_Bitstream.cpp, readBitstreamLayout: an offset below TRKS + 1280
+// mounts write-protected) — bug hunt 2026-12-01.
+// [B] WOZ 2.1 reference, TRKS: 160 eight-byte TRK records, THEN the bit and
+//     flux data, in 512-byte blocks.
+std::string DiskImage::woz2RecordOverlap(std::vector<WozRecordSpan> spans,
+                                         std::size_t trksOff, std::size_t fluxChunkOff)
+{
+    const std::size_t tableEnd = trksOff + static_cast<std::size_t>(kWoz2TrkRecords) * 8;
+    const std::size_t fidxEnd  = fluxChunkOff ? fluxChunkOff + 8 + 160 : 0;
+    std::sort(spans.begin(), spans.end(), [](const WozRecordSpan& a, const WozRecordSpan& b) {
+        return a.begin != b.begin ? a.begin < b.begin : a.end < b.end;
+    });
+    std::vector<std::size_t> bad;
+    for (std::size_t i = 0; i < spans.size(); ++i) {
+        const WozRecordSpan& r = spans[i];
+        if (r.begin < tableEnd || (fluxChunkOff && r.begin < fidxEnd && fluxChunkOff < r.end))
+            bad.push_back(r.record);
+        // Sorted by start: every later span that starts before this one ends
+        // overlaps it. The same record mapped by several quarter tracks is
+        // one record, not an overlap.
+        for (std::size_t j = i + 1; j < spans.size() && spans[j].begin < r.end; ++j) {
+            if (spans[j].record == r.record) continue;
+            bad.push_back(r.record);
+            bad.push_back(spans[j].record);
+        }
+    }
+    if (bad.empty()) return {};
+    std::sort(bad.begin(), bad.end());
+    bad.erase(std::unique(bad.begin(), bad.end()), bad.end());
+    std::string list;
+    for (std::size_t i = 0; i < bad.size() && i < 8; ++i)
+        list += (i ? ", " : "") + std::to_string(bad[i]);
+    if (bad.size() > 8) list += ", ...";
+    return "TRK record(s) " + list + " point their track data at the TRK table or "
+           "at another record's data, which a save would overwrite";
+}
+
 // MacBinary header CRC (MacBinary II: CRC-16/XMODEM over bytes 0-123).
 static uint16_t macBinaryCrc(const uint8_t* p)
 {

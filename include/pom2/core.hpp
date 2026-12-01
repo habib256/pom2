@@ -488,11 +488,21 @@ public:
     struct MidiByte {
         std::uint64_t cycle;   ///< CPU cycle the stop bit ended on
         std::uint8_t byte;
+        /// The same instant in ticks of the card's slot-bus clock: the stamp
+        /// to TIME the output by. A CPU cycle is worth a different time on
+        /// each side of an accelerator's change of speed (the //c Plus's 4x
+        /// has no slots, but a Zip Chip, a FASTChip or a TransWarp do), so no
+        /// single clock converts `cycle`; a bus tick is always
+        /// 1 / midiBusHz() seconds of the machine's time.
+        std::uint64_t busTick = 0;
     };
     /// The bytes the guest sent since the last call, oldest first. A
     /// restore drops the ones not drained yet: they belong to a timeline
     /// that was left.
     void drainMidi(std::vector<MidiByte>& out);
+    /// What one MidiByte::busTick is worth, in ticks a second: the video
+    /// standard's clock, whatever an accelerator does. 0 with no card.
+    double midiBusHz() const;
 
     /// The drives' mechanical sounds — motor, head steps, the track-0 rattle,
     /// the door — from MAME's floppy sample set in `sampleDirectory` (POM2

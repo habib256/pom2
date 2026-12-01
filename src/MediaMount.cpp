@@ -26,6 +26,7 @@
 #include "MountableMediaCard.h"
 #include "Disk35Image.h"
 #include "DiskImage.h"
+#include "MediaAutosave.h"
 #include "Block512Backing.h"
 #include "EmulationController.h"
 #include "ProDOSBlockCard.h"
@@ -233,10 +234,25 @@ bool imageMountedElsewhere(EmulationController& ctrl, const std::string& path,
         if (sameImageFile(p, path)) ++held;
     // Putting a disk back into the drive it is already in is fine.
     if (!targetPath.empty() && sameImageFile(targetPath, path)) --held;
-    if (held <= 0) return false;
-    error = path + " is already mounted in another drive — two copies of one "
-                   "image would each write their own view of the disk into it";
-    return true;
+    if (held > 0) {
+        error = path + " is already mounted in another drive — two copies of one "
+                       "image would each write their own view of the disk into it";
+        return true;
+    }
+    // The files a mounted disk saves into BESIDE its image — a diverted
+    // mount's `.guest-…` copy, a refused save's `.recovered.woz` — are that
+    // mount's for as long as it lives. A second drive mounting one saved
+    // into it, and the first mount's next save then replaced the lot (bug
+    // hunt 2026-12-01). No exception for the target drive: its phase 1 reads
+    // the file BEFORE the outgoing medium's last save lands in it.
+    for (const std::string& side : pom2::heldMediaSideFiles()) {
+        if (!sameImageFile(side, path)) continue;
+        error = path + " is where a mounted disk is saving its own copy — eject "
+                       "that disk first, or the two drives would each write "
+                       "their own view of it";
+        return true;
+    }
+    return false;
 }
 
 // One image, one drive, on the coordinator's own mount paths too (bug hunt

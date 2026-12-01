@@ -1160,6 +1160,8 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     constexpr size_t kMaxFluxTrackBytes = 1u << 20;
     constexpr size_t kMaxExpandedBytes  = 64u << 20;
     size_t expandedBytes = 0;
+    // WOZ2: what each TRK record in use lets a save write (woz2RecordOverlap).
+    std::vector<WozRecordSpan> recordSpans;
 
     // Helper: parse one flux track into bitStream[qt] + fluxStream[qt].
     //
@@ -1268,6 +1270,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         wozQtFluxHeaderOff[qt] = hdrOff;
         wozQtByteOff[qt] = dataOff;
         wozQtByteLen[qt] = capacity;      // not block_count × 512: woz2Capacity
+        recordSpans.push_back({fidx, dataOff, dataOff + capacity});
         return true;
     };
 
@@ -1371,6 +1374,8 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         wozQtByteOff[qt]  = bitDataOff;
         wozQtByteLen[qt]  = bitDataBytes;
         wozQtBitCount[qt] = bitCount;
+        if (!isWoz1)   // the splice rewrites exactly the bits' bytes
+            recordSpans.push_back({trkIdx, bitDataOff, bitDataOff + (bitCount + 7) / 8});
         ++populatedSlots;
         if ((qt & 3) == 0) ++populatedWholeTracks;
     }
@@ -1438,6 +1443,13 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     // splice modified bitStream[qt] back into these bytes and rewrite
     // the file in one shot. `buf` is no longer needed after this.
     wozRaw = std::move(buf);
+    // WOZ2: track data over the TRK table or another record's is read, never
+    // written (woz2RecordOverlap, DiskImageWozFlux.cpp).
+    if (!isWoz1) {
+        const std::string overlap = woz2RecordOverlap(
+            std::move(recordSpans), trksOff, haveFlux ? std::size_t{fluxBlock} * 512 : 0);
+        if (!overlap.empty()) integrity += (integrity.empty() ? "" : "; ") + overlap;
+    }
     // A damaged image is read, never written (see integrityWarning()).
     if (!damagedQts.empty()) {
         std::sort(damagedQts.begin(), damagedQts.end());
@@ -3041,6 +3053,7 @@ bool DiskImage::takeWriteBack(PendingWriteBack& out)
     out.lineage = lineage_;
     out.path  = path;
     out.mounted = fileStamp_;
+    out.holder  = autosave_.holdToken();
     // The point of no return for the rewind ring. Nibble writes do not bump
     // the media epoch (the ring captures them), but this payload is bound for
     // the FILE, and a rewind across it left a file of two timelines — a ProDOS
@@ -3048,30 +3061,6 @@ bool DiskImage::takeWriteBack(PendingWriteBack& out)
     // leaves no window for a scrub to reach back past it.
     pom2::noteMediaWrite();
     return true;
-}
-
-std::shared_ptr<pom2::MediaCommitOperation>
-DiskImage::pollAutosave(pom2::MediaCommitExecutor& executor, bool force)
-{
-    if (autosave_.collect("Disk II")) {
-        dirty.fill(false);
-        wozQtDirty.fill(false);
-        anyDirty = false;
-    }
-    const bool pending = !detachedSession_ && loaded && anyDirty && writeBackEnabled &&
-                         !fileWriteProtected;
-    if (!autosave_.due(pending, force)) return autosave_.inFlight();
-    auto capture = std::make_shared<PendingWriteBack>();
-    if (!takeWriteBack(*capture)) {
-        autosave_.refuse(lastError);
-        return autosave_.inFlight();
-    }
-    if (!capture->valid) return autosave_.inFlight();
-    return autosave_.start(executor, [capture] {
-        pom2::MediaCommitResult r;
-        r.ok = commitWriteBack(std::move(*capture), r.error, &r.divertedTo);
-        return r;
-    });
 }
 
 pom2::MediumPersistence DiskImage::persistence() const

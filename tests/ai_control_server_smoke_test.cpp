@@ -79,22 +79,63 @@ namespace {
 // report an ephemeral port — is a src/ change this fix does not need.
 uint16_t kTestPort = 0;
 
+// Bind [::1]:port (0: any) on a throwaway socket, V6ONLY as the server's.
+// True when it could: the host has an IPv6 loopback, and that port is free
+// on it. Decided apart from the server, so a broken v6 listener in the
+// server cannot pass for "no IPv6 here".
+bool bindLoopback6(uint16_t port)
+{
+    const int fd = ::socket(AF_INET6, SOCK_STREAM, 0);
+    if (fd < 0) return false;
+    int one = 1;
+    ::setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof(one));
+    sockaddr_in6 addr{};
+    addr.sin6_family = AF_INET6;
+    addr.sin6_addr   = in6addr_loopback;
+    addr.sin6_port   = htons(port);
+    const bool ok = ::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0;
+    ::close(fd);
+    return ok;
+}
+
 uint16_t pickFreePort()
 {
-    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return 0;
-    sockaddr_in addr{};
-    addr.sin_family      = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port        = 0;
-    uint16_t port = 0;
-    if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
-        socklen_t len = sizeof(addr);
-        if (::getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len) == 0)
-            port = ntohs(addr.sin_port);
+    // Free on 127.0.0.1 AND, when the host has one, on [::1]: the server
+    // binds both on this one number, and the [::1] check below must not
+    // fail because some other process happened to hold the v6 side.
+    const bool v6 = bindLoopback6(0);
+    for (int attempt = 0; attempt < 32; ++attempt) {
+        const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0) return 0;
+        sockaddr_in addr{};
+        addr.sin_family      = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port        = 0;
+        uint16_t port = 0;
+        if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
+            socklen_t len = sizeof(addr);
+            if (::getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &len) == 0)
+                port = ntohs(addr.sin_port);
+        }
+        ::close(fd);
+        if (port == 0 || !v6 || bindLoopback6(port)) return port;
     }
+    return 0;
+}
+
+// Connect to [::1]:port; -1 when the host has no IPv6 loopback (the server
+// then runs v4-only, which is allowed) or nothing answers.
+int connectLoopback6(uint16_t port)
+{
+    const int fd = ::socket(AF_INET6, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    sockaddr_in6 addr{};
+    addr.sin6_family = AF_INET6;
+    addr.sin6_addr   = in6addr_loopback;
+    addr.sin6_port   = htons(port);
+    if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) return fd;
     ::close(fd);
-    return port;
+    return -1;
 }
 
 // Connect to 127.0.0.1:port; returns the socket fd or -1 on failure.
@@ -205,6 +246,43 @@ void testStatusEndpoint(EmulationController& ctrl, pom2::AiControlServer& srv)
     assert(contains(r.body, "\"ok\":true"));
     assert(contains(r.body, "\"cpu\""));
     assert(contains(r.body, "\"profile\":\"Test Profile\""));
+    // [::1] on the same port, when the host has an IPv6 loopback: a client
+    // dialling `localhost` tries it first, and it must reach THIS server
+    // (same Host fence, same token) rather than a process squatting it.
+    {
+        // Whether the host HAS an IPv6 loopback is probed on its own (a
+        // throwaway bind on [::1]:0): with one, the server's port MUST
+        // answer there — a refused connect is then a broken v6 listener,
+        // not a reason to skip.
+        const bool hostHasV6 = bindLoopback6(0);
+        const int fd6 = connectLoopback6(kTestPort);
+        assert((fd6 >= 0 || !hostHasV6) && "the host has [::1], the server must listen there");
+        if (fd6 >= 0) {
+            const std::string req = "GET /status HTTP/1.1\r\nHost: [::1]:" +
+                                    std::to_string(kTestPort) + "\r\n\r\n";
+            const bool sent6 = sendAll(fd6, req);
+            assert(sent6 && "send over [::1] failed");
+            const HttpResponse v6 = parseResponse(drainAll(fd6));
+            ::close(fd6);
+            assert(v6.status == 200 && contains(v6.body, "\"profile\":\"Test Profile\""));
+            // A squatter cannot take [::1]:port while the server holds it.
+            const int squat = ::socket(AF_INET6, SOCK_STREAM, 0);
+            if (squat >= 0) {
+                int one = 1;
+                ::setsockopt(squat, IPPROTO_IPV6, IPV6_V6ONLY, &one, sizeof(one));
+                sockaddr_in6 at{};
+                at.sin6_family = AF_INET6;
+                at.sin6_addr   = in6addr_loopback;
+                at.sin6_port   = htons(kTestPort);
+                assert(::bind(squat, reinterpret_cast<sockaddr*>(&at), sizeof(at)) != 0 &&
+                       "the server holds [::1]:port");
+                ::close(squat);
+            }
+            std::puts("  status over [::1]: OK");
+        } else {
+            std::puts("  status over [::1]: skipped (no IPv6 loopback here)");
+        }
+    }
     std::puts("  status: OK");
 }
 
@@ -323,6 +401,37 @@ void testPrinterEndpoints(EmulationController& ctrl, pom2::AiControlServer& srv)
     assert(contains(r.body, "\"writes\":0"));
     r = get("/slot-log?slot=2");
     assert(contains(r.body, "\"entries\":[]"));          // drained
+    // Paged: `max` entries a call, the rest kept for the next — in order,
+    // none lost — and "more" says so. A log may hold millions of entries;
+    // one reply used to carry them all.
+    {
+        auto st = ctrl.lockState();
+        for (uint16_t a : {0xC0A1, 0xC0A2, 0xC0A3})
+            (void)st.memory().slotBus().deviceSelectRead(a);
+    }
+    r = get("/slot-log?slot=2&max=2");
+    assert(r.status == 200 && contains(r.body, "\"returned\":2") &&
+           contains(r.body, "\"remaining\":1") && contains(r.body, "\"more\":true"));
+    assert(contains(r.body, "$C0A1") && contains(r.body, "$C0A2") && !contains(r.body, "$C0A3"));
+    r = get("/slot-log?slot=2&max=2");
+    assert(contains(r.body, "\"returned\":1") && contains(r.body, "\"more\":false") &&
+           contains(r.body, "$C0A3"));
+    assert(get("/slot-log?slot=2&max=0").status == 400);
+    assert(get("/slot-log?slot=2&max=262145").status == 400);
+    // A machine change (detach/attach: a re-plug, a profile switch, a
+    // restored session) drops a half-read backlog: the next GET must not
+    // serve the previous card's entries under the new one's slot. (main
+    // attached no Disk II and no HDV, so detach() leaves the same pointers.)
+    {
+        auto st = ctrl.lockState();
+        for (uint16_t a : {0xC0A1, 0xC0A2})
+            (void)st.memory().slotBus().deviceSelectRead(a);
+    }
+    r = get("/slot-log?slot=2&max=1");
+    assert(contains(r.body, "$C0A1") && contains(r.body, "\"remaining\":1"));
+    { auto st = ctrl.lockState(); srv.detach(); }
+    r = get("/slot-log?slot=2&max=1");
+    assert(r.status == 200 && !contains(r.body, "$C0A2") && contains(r.body, "\"returned\":0"));
     assert(post("/slot-log", "{\"slot\":2,\"enable\":0}").status == 200);
 
     // The printer spool.
@@ -408,6 +517,18 @@ void testAuth(EmulationController& /*ctrl*/, pom2::AiControlServer& srv)
     r = oneShot(kTestPort,
         "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nX-POM2-Token: s3cret\r\n\r\n");
     assert(r.status == 200 && "localhost requests must not arm the brake");
+
+    // The configured token is trimmed as the presented header is: a token
+    // typed with a stray space or pasted with a newline used to be a
+    // permanent 401 (then the 429 brake), however right the client was.
+    srv.setAuthToken("  s3cret\n");
+    r = oneShot(kTestPort,
+        "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\nX-POM2-Token: s3cret\r\n\r\n");
+    assert(r.status == 200 && "a configured token is trimmed like the header");
+    // Only whitespace is NO token, exactly as an empty one (and logged).
+    srv.setAuthToken(" \t ");
+    r = oneShot(kTestPort, "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+    assert(r.status == 200 && "a whitespace-only token is token-less mode");
 
     srv.setAuthToken("");
     std::puts("  auth: OK");
@@ -671,6 +792,31 @@ void testReset(EmulationController& /*ctrl*/, pom2::AiControlServer& /*srv*/)
     assert(oneShot(kTestPort,
         "POST /reset HTTP/1.1\r\nHost: 127.0.0.1\r\n"
         "Content-Length: 0\r\n\r\n").status == 200);
+    // A body sent WITHOUT Content-Length used to be read as empty: a soft
+    // reset ran as the default HARD one and answered 200. Refused now.
+    {
+        const HttpResponse noLength = oneShot(kTestPort,
+            "POST /reset HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n{\"kind\":\"soft\"}");
+        assert(noLength.status == 400 && contains(noLength.body, "Content-Length"));
+    }
+    // A bare CRLF after the headers is not a body.
+    assert(oneShot(kTestPort,
+        "POST /reset HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n\r\n").status == 200);
+    // Nor is a second, PIPELINED request in the same packet: the first still
+    // gets its own answer (the check used to make a GET's reply a 400).
+    {
+        const HttpResponse piped = oneShot(kTestPort,
+            "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+            "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assert(piped.status == 200 && contains(piped.body, "\"ok\":true"));
+        assert(oneShot(kTestPort,
+            "POST /reset HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+            "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").status == 200);
+        // A body-less method followed by stray bytes is answered too: only
+        // a method that carries a body can have its body misread.
+        assert(oneShot(kTestPort,
+            "GET /status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n{\"x\":1}").status == 200);
+    }
     std::puts("  reset: OK");
 }
 
@@ -1462,6 +1608,37 @@ void testProgramLoadEndpoint(EmulationController& ctrl)
     assert(r.status == 200 && contains(r.body, "\"reopened\":0") &&
            contains(r.body, "kept the session's copy"));
     { auto st = ctrl.lockState(); assert(card->getDiskPath(0) == "(session disk)"); }
+    // A recorded path OUTSIDE the fence: the session file is inside it, but
+    // the paths it records are whatever its author wrote, and a reopened
+    // disk is mounted read/write. Refused like a path given directly — and
+    // in the same words whether the file exists or not (no existence oracle).
+    {
+        const auto outside = std::filesystem::temp_directory_path() / ("pom2_outside_" + pid + ".dsk");
+        writeFile(outside.u8string(), std::vector<uint8_t>(143360, 0x00));
+        if (!pom2::AiControlServer::fencedPath(outside.u8string(), true)) {
+            std::vector<uint8_t> bytes; pom2::SessionArchive archive; std::string e;
+            assert(pom2::readSnapshotFileBytes(noPaths, bytes, e) && pom2::decodeSessionArchive(bytes, archive, e));
+            pom2::appendSessionHostPaths(archive.core, {{6, 0, outside.u8string()}});
+            std::vector<uint8_t> forged;
+            assert(pom2::encodeSessionArchive(archive, forged, e));
+            const std::string planted = "planted_" + pid + ".pom2session";
+            writeFile(planted, forged);
+            assert(recordOf(planted).size() == 1);
+            for (int pass = 0; pass < 2; ++pass) {
+                r = post("/session/load", "{\"path\":\"" + planted + "\",\"reopen_disks\":true}");
+                assert(r.status == 200 && contains(r.body, "\"reopened\":0") &&
+                       contains(r.body, "outside the allowed folder") && !contains(r.body, "missing"));
+                { auto st = ctrl.lockState(); assert(card->getDiskPath(0) == "(session disk)"); }
+                r = post("/program/load", "{\"session\":\"" + planted + "\",\"reopen_disks\":true,\"path\":\"" +
+                                          raw + "\",\"addr\":768}");
+                assert(r.status == 200 && contains(r.body, "\"reopened\":0") &&
+                       contains(r.body, "outside the allowed folder"));
+                std::filesystem::remove(outside);      // pass 2: the same words, file gone
+            }
+            std::filesystem::remove(planted);
+        }
+        std::filesystem::remove(outside);
+    }
     std::filesystem::remove(withPaths); std::filesystem::remove(noPaths);
     { auto st = ctrl.lockState(); st.memory().slotBus().unplug(6); }
 

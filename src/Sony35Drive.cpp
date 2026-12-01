@@ -897,6 +897,15 @@ void Sony35Drive::strobeWriteRegister(uint8_t reg)
             break;
         case 0x7:                                      // EjectOn
             if (image_ && image_->isLoaded() && !ejectPending_) {
+                // A host eject is committing this medium unlocked: its
+                // capture left the medium clean, so the code below would
+                // eject at once and leave a failing host commit nothing to
+                // restore. Hold the request; the host eject settles it
+                // (reserveHostEject).
+                if (hostEjectReserved_) {
+                    guestEjectHeld_ = true;
+                    break;
+                }
                 // Flush guest write-back blocks before dropping the image —
                 // Disk35Image::eject() clears blocks_ + dirty_ with no file
                 // write, so without this a firmware-issued eject silently

@@ -60,6 +60,7 @@
 #include "Logger.h"
 #include "Utf8Path.h"
 
+#include <algorithm>
 #include <chrono>
 #include <atomic>
 #include <cstdint>
@@ -75,6 +76,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace pom2 {
 
@@ -183,16 +185,44 @@ struct MediaCommitOrder {
         uint64_t    landed = 0;   ///< newest capture sequence that reached disk
         std::string divertedTo;   ///< where this mount writes since a conflict
     };
+    /// A file POM2 made BESIDE an image — a diverted mount's `.guest-…`
+    /// copy, a refused save's `.recovered.woz` — and what it left there.
+    /// Unlike `own`, the record belongs to ONE mount (its lineage): such a
+    /// file is that mount's alone, and a commit of any other mount that
+    /// finds it must treat it as a stranger's.
+    struct SideFile {
+        uint64_t       lineage = 0;
+        MediaFileStamp stamp;
+    };
     std::mutex                                      m;
     std::unordered_map<std::string, Mount>          mounts;  ///< path + lineage
     /// What a commit of THIS process last left at a path, whichever mount
     /// made it: two drives holding one image must not take each other's
     /// saves for a stranger's.
     std::unordered_map<std::string, MediaFileStamp> own;     ///< path
+    std::unordered_map<std::string, SideFile>       sideFiles;   ///< path
     static MediaCommitOrder& instance() {
         // Leaked: a commit may still be finishing while statics are torn down.
         static MediaCommitOrder* o = new MediaCommitOrder;
         return *o;
+    }
+};
+
+/// The side files a LIVE mount writes to, each with a token the mount owns
+/// (`MediaAutosave::holdToken`): the token dies with the mount, and the file
+/// is free again. Raw path strings only — registering runs under
+/// `stateMutex`, where a `stat` has no business; the comparison is made by
+/// the caller, unlocked (`pom2::imageMountedElsewhere`).
+struct MediaSideFileHolds {
+    struct Entry {
+        std::string               path;
+        std::weak_ptr<const void> holder;
+    };
+    std::mutex         m;
+    std::vector<Entry> entries;
+    static MediaSideFileHolds& instance() {
+        static MediaSideFileHolds* h = new MediaSideFileHolds;   // leaked, as above
+        return *h;
     }
 };
 
@@ -222,6 +252,65 @@ inline std::string divertedSiblingFor(const std::string& path)
     return pom2::utf8(p.parent_path() / pom2::fsPath(base + "-x" + pom2::utf8(p.extension())));
 }
 }  // namespace detail
+
+/// Mark `path` — a diverted mount's sibling, a refused save's recovery copy —
+/// as written by the mount that owns `holder`, for as long as that mount
+/// lives. "One image, one drive" then refuses to mount it elsewhere: a second
+/// drive saving into the file its first mount also writes is the two-views
+/// hazard that rule exists for, and the first mount's next save replaced
+/// whatever the second had written (bug hunt 2026-12-01). No file I/O: safe
+/// under `stateMutex`. An expired or empty `holder` holds nothing.
+inline void holdMediaSideFile(const std::string& path, const std::weak_ptr<const void>& holder)
+{
+    if (path.empty() || holder.expired()) return;
+    auto& h = detail::MediaSideFileHolds::instance();
+    std::lock_guard<std::mutex> lk(h.m);
+    auto& e = h.entries;
+    e.erase(std::remove_if(e.begin(), e.end(),
+                           [](const detail::MediaSideFileHolds::Entry& x) { return x.holder.expired(); }),
+            e.end());
+    for (const auto& x : e)
+        if (x.path == path && !x.holder.owner_before(holder) && !holder.owner_before(x.holder))
+            return;
+    e.push_back({path, holder});
+}
+
+/// The reverse of `holdMediaSideFile`, for a side file its mount ABANDONS:
+/// another program rewrote it, so the mount carries on under a fresh name
+/// and never writes this one again. Left held, it stayed refused by "one
+/// image, one drive" — as a mount's own copy — until that mount died,
+/// although it is now the other program's file (bug hunt 2026-12-01).
+/// Only `holder`'s hold goes; an empty `holder` (a commit that was given
+/// none, whose hold was taken at collect time by `noteDiversion`) releases
+/// every hold on `path`: a side file belongs to one mount (its lineage).
+inline void unholdMediaSideFile(const std::string& path, const std::weak_ptr<const void>& holder)
+{
+    if (path.empty()) return;
+    const std::weak_ptr<const void> none;
+    const bool any = !holder.owner_before(none) && !none.owner_before(holder);
+    auto& h = detail::MediaSideFileHolds::instance();
+    std::lock_guard<std::mutex> lk(h.m);
+    auto& e = h.entries;
+    e.erase(std::remove_if(e.begin(), e.end(),
+                           [&](const detail::MediaSideFileHolds::Entry& x) {
+                               return x.path == path &&
+                                      (any || (!x.holder.owner_before(holder) &&
+                                               !holder.owner_before(x.holder)));
+                           }),
+            e.end());
+}
+
+/// Every side file a live mount holds, as registered (compare them as files,
+/// unlocked — `pom2::sameImageFile`).
+inline std::vector<std::string> heldMediaSideFiles()
+{
+    auto& h = detail::MediaSideFileHolds::instance();
+    std::lock_guard<std::mutex> lk(h.m);
+    std::vector<std::string> out;
+    for (const auto& x : h.entries)
+        if (!x.holder.expired()) out.push_back(x.path);
+    return out;
+}
 
 /// A fresh capture sequence number (see the file comment), also used to name
 /// a mount's lineage. Never 0.
@@ -267,6 +356,54 @@ inline std::string mediaPathKey(const std::string& path)
     return ec || key.empty() ? pom2::utf8(absolute.lexically_normal()) : key;
 }
 
+/// What a commit finds at a side file it is about to write (see
+/// `MediaCommitOrder::SideFile`).
+enum class MediaSideFileState {
+    Absent,     ///< nothing there: writing it loses nothing
+    Ours,       ///< exactly what THIS mount (`lineage`) last wrote there
+    Stranger,   ///< anything else — another program's, another mount's, a
+                ///< leftover of an earlier run: never replaced
+};
+
+/// With the commit-order lock held — inside `commitMediaInOrder` or a
+/// `MediaCommitWrite` callback, which runs under it. `hash`, when given,
+/// receives the content hash of an `Ours` file (0 when not known).
+inline MediaSideFileState mediaSideFileStateLocked(const std::string& path, uint64_t lineage,
+                                                   std::uint64_t* hash = nullptr)
+{
+    namespace fs = std::filesystem;
+    if (hash) *hash = 0;
+    std::error_code ec;
+    const auto st = fs::symlink_status(pom2::fsPath(path), ec);
+    if (ec || !fs::exists(st)) return MediaSideFileState::Absent;
+    MediaFileStamp now = stampMediaFile(path, /*withHash=*/false);
+    auto& order = detail::MediaCommitOrder::instance();
+    const auto it = order.sideFiles.find(mediaPathKey(path));
+    // A link, a directory, a file no mount of ours wrote: not ours to replace.
+    if (!now.known || it == order.sideFiles.end() || it->second.lineage != lineage ||
+        !it->second.stamp.known)
+        return MediaSideFileState::Stranger;
+    const MediaFileStamp& mine = it->second.stamp;
+    if (!now.sameTimeAndSize(mine)) {
+        now = stampMediaFile(path, /*withHash=*/true);
+        if (!now.known || mine.hash == 0 || now.hash != mine.hash)
+            return MediaSideFileState::Stranger;
+    }
+    if (hash) *hash = mine.hash;
+    return MediaSideFileState::Ours;
+}
+
+/// With the commit-order lock held: `path`, a side file, was just written by
+/// the mount `lineage` — with `data` when the caller has the bytes (the file
+/// is then not read back).
+inline void noteMediaSideFileLocked(const std::string& path, uint64_t lineage,
+                                    const std::uint8_t* data = nullptr, std::size_t n = 0)
+{
+    auto& order = detail::MediaCommitOrder::instance();
+    order.sideFiles[mediaPathKey(path)] = {
+        lineage, data ? stampMediaFile(path, data, n) : stampMediaFile(path, /*withHash=*/true)};
+}
+
 /// Whether the file at `path` is still the one a mount read (`mounted`) or
 /// the one this process last wrote there: false means another program
 /// replaced it. A hard disk's commit asks this (Block512Backing.cpp); a
@@ -298,10 +435,43 @@ inline void noteOwnMediaWrite(const std::string& path, const std::uint8_t* data,
     order.own[mediaPathKey(path)] = stamp;
 }
 
+/// For a file POM2 CREATED (a diverted hard disk's copy): whether it is still
+/// exactly what a commit of this process last wrote there. There is no
+/// mount-time stamp to fall back on — `mediaFileIsOurs` with an unknown
+/// `mounted` waves everything through, which let a diverted HDV merge its
+/// blocks into whatever another program had put at the copy's path (bug
+/// hunt 2026-12-01). A missing file is "ours" (the caller decides what to do
+/// with a copy that is gone); one this process never wrote is not.
+inline bool mediaFileIsOurOwnWrite(const std::string& path)
+{
+    MediaFileStamp now = stampMediaFile(path, /*withHash=*/false);
+    if (!now.known) {
+        std::error_code ec;
+        return !std::filesystem::exists(
+            std::filesystem::symlink_status(pom2::fsPath(path), ec));
+    }
+    auto& order = detail::MediaCommitOrder::instance();
+    MediaFileStamp own;
+    {
+        std::lock_guard<std::mutex> lk(order.m);
+        const auto it = order.own.find(mediaPathKey(path));
+        if (it != order.own.end()) own = it->second;
+    }
+    if (!own.known) return false;
+    if (now.sameTimeAndSize(own)) return true;
+    now = stampMediaFile(path, /*withHash=*/true);
+    return own.hash != 0 && now.hash == own.hash;
+}
+
+/// `holder`: the mount's hold token (`MediaAutosave::holdToken`), so the
+/// sibling a diversion creates is held by that mount from before its first
+/// byte is written (`holdMediaSideFile`). Empty: held only once the result
+/// is collected (`MediaAutosave::noteDiversion`).
 inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
                                uint64_t seq, const MediaFileStamp& mounted,
                                std::string& error, std::string* divertedTo,
-                               const MediaCommitWrite& write)
+                               const MediaCommitWrite& write,
+                               const std::weak_ptr<const void>& holder = {})
 {
     if (seq == 0) seq = nextMediaCaptureSeq();
     if (divertedTo) divertedTo->clear();
@@ -320,6 +490,20 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
     bool        diverted = !mount.divertedTo.empty();
     if (diverted) {
         target = mount.divertedTo;
+        // The sibling is a file like any other: another program can rewrite
+        // it while this mount still saves there. It was replaced whole on
+        // every commit, unchecked (bug hunt 2026-12-01). Changed from
+        // outside → leave it, and carry on in a fresh sibling. A sibling that
+        // is gone is simply written again: recreating it loses nothing.
+        if (mediaSideFileStateLocked(target, lineage) == MediaSideFileState::Stranger) {
+            // Abandoned for good (the new name is chosen below, before the
+            // write): no longer this mount's, so no longer held by it.
+            unholdMediaSideFile(mount.divertedTo, holder);
+            target = detail::divertedSiblingFor(path);
+            log().warn("Media", mount.divertedTo + " was changed by another program; it "
+                       "was left as that program wrote it, and the disk as the guest "
+                       "sees it is saved to " + target + " from now on.");
+        }
     } else if (mounted.known) {
         // Cheap test first; the file is only read when its time or size
         // moved, and then its CONTENTS decide.
@@ -341,16 +525,26 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
         }
     }
 
-    if (!write(target, diverted, error)) return false;
-    mount.landed = seq;
     if (diverted) {
-        if (mount.divertedTo.empty()) {
-            mount.divertedTo = target;
+        if (mount.divertedTo.empty())
             log().warn("Media", path + " was changed by another program while "
                        "it was mounted. It was left as that program wrote it; "
                        "the disk as the guest sees it is saved to " + target +
                        " from now on. Eject and re-insert to load the changed file.");
-        }
+        // Chosen once, before the write: a retry after a failed one (a full
+        // disk, a track that no longer decodes) goes to the same name, not to
+        // a new sibling — with a new recovery copy beside it — every time.
+        mount.divertedTo = target;
+        // Held by this mount before the first byte lands: from here on,
+        // nothing else may mount the sibling while this mount saves into it.
+        holdMediaSideFile(target, holder);
+    }
+    if (!write(target, diverted, error)) return false;
+    mount.landed = seq;
+    if (diverted) {
+        // What this mount left there: the next commit tells it from a
+        // stranger's rewrite (above).
+        noteMediaSideFileLocked(target, lineage);
         if (divertedTo) *divertedTo = target;
     } else {
         order.own[pathKey] = stampMediaFile(path, /*withHash=*/true);
@@ -406,7 +600,17 @@ public:
     /// A successful inline commit can divert too. Preserve that notice
     /// without retiring or replacing any outstanding background operation.
     void noteDiversion(const std::string& path) {
-        if (!path.empty()) divertedTo_ = path;
+        if (path.empty()) return;
+        divertedTo_ = path;
+        holdMediaSideFile(path, holdToken());
+    }
+    /// The token by which this mount holds its side files (`holdMediaSideFile`):
+    /// it moves with the medium (an eject moves the image out to be saved, a
+    /// failed one moves it back) and dies with the mount or at `reset()`,
+    /// which frees every file it held.
+    std::weak_ptr<const void> holdToken() {
+        if (!hold_) hold_ = std::make_shared<const int>(0);
+        return hold_;
     }
     /// A different medium, or none: forget the in-flight commit and errors.
     void reset() { *this = MediaAutosave{}; }
@@ -509,6 +713,7 @@ private:
     Clock::time_point quietUntil_{}, retryAt_{};
     std::string       error_;
     std::string       divertedTo_;
+    std::shared_ptr<const int> hold_;   // see holdToken()
 };
 
 }  // namespace pom2

@@ -31,6 +31,7 @@
 #include "EmulationController.h"
 #include "Memory.h"
 #include "ProfileSwitch.h"
+#include "ProgramLoad.h"
 #include "ResourcePaths.h"
 #include "RewindBuffer.h"
 #include "Settings.h"
@@ -243,6 +244,123 @@ int main()
                "…and a machine that was running runs again");
         auto* d = diskAt6(controller);
         expect(d && d->isDiskLoaded(0), "…with its disk still in");
+    }
+
+    // Nothing restarts the worker mid-switch. The AI's `/program/load`
+    // (storeProgramImage, startProgramAt, MachineHold::resume) and the CLI's
+    // `--run` used to set the mode Running between two of the switch's lock
+    // scopes: the CPU ran on a half-built machine, and step 11's reset threw
+    // the started program away. Driven from inside a hook, where the other
+    // thread's request would land.
+    {
+        std::printf("-> requests during the rebuild\n");
+        Recorder rec;
+        auto hooks = rec.hooks();
+        const auto afterPlug = hooks.afterPlug;
+        bool gated = false, runHeld = false, stepHeld = false;
+        bool storeRefused = false, startRefused = false, pointRefused = false;
+        hooks.afterPlug = [&] {
+            afterPlug();
+            gated = controller.machineRebuilding();
+            controller.setMode(EmulationController::Mode::Running);
+            runHeld = controller.getMode() == EmulationController::Mode::Stopped;
+            controller.requestStep(5);
+            stepHeld = controller.getMode() == EmulationController::Mode::Stopped;
+            pom2::ProgramImage image;
+            image.address = 0x0300;
+            image.bytes   = { 0x60 };
+            std::string err;
+            storeRefused = !pom2::storeProgramImage(controller, image, err) &&
+                           err == pom2::kRebuildingRefusal;
+            startRefused = !pom2::startProgramAt(controller, 0x0300);
+            pointRefused = !pom2::pointProgramAt(controller, 0x0300);
+            // A hold engaged and resumed meanwhile: its restart is deferred.
+            pom2::MachineHold hold(controller);
+            hold.settle(true);
+            hold.resume();
+            runHeld = runHeld && controller.getMode() == EmulationController::Mode::Stopped;
+        };
+        const auto r = pom2::switchProfile(controller, storage, settings,
+                                           pom2::SystemProfile::AppleIIe, true, hooks);
+        expect(r.applied, "the switch with requests landing mid-way is applied");
+        expect(gated, "the rebuild gate is up during the switch");
+        expect(runHeld, "a run request mid-switch does not restart the worker");
+        expect(stepHeld, "a step request mid-switch is refused");
+        expect(storeRefused, "a program store mid-switch is refused, with the reason");
+        expect(startRefused && pointRefused, "a program start mid-switch is refused");
+        expect(!controller.machineRebuilding() &&
+               controller.getMode() == EmulationController::Mode::Running,
+               "the gate is down after the switch, which runs the machine");
+    }
+    // A refused switch on a STOPPED machine honours a run asked for while the
+    // gate was up: the old machine is intact, and the hold that resumed it
+    // must not be left parked.
+    {
+        controller.stop();
+        Recorder rec;
+        rec.refuseFlush = true;
+        auto hooks = rec.hooks();
+        const auto flush = hooks.flushMedia;
+        hooks.flushMedia = [&](std::string& err) {
+            controller.setMode(EmulationController::Mode::Running);
+            return flush(err);
+        };
+        const auto r = pom2::switchProfile(controller, storage, settings,
+                                           pom2::SystemProfile::AppleIIcPAL, true, hooks);
+        expect(!r.applied && !controller.machineRebuilding(),
+               "a refused switch lowers the gate");
+        expect(controller.getMode() == EmulationController::Mode::Running,
+               "…and runs the machine a deferred request asked to run");
+    }
+    // A start asked for once the gate is up is REFUSED, not deferred: the
+    // check and the store are one step (trySetRunning), so startProgramAt
+    // cannot report "started" for a run the rebuild then resets away.
+    {
+        pom2::MachineRebuildGate gate(controller);
+        expect(!controller.trySetRunning(), "a run asked for during a rebuild is refused");
+        expect(!gate.lower(), "…and not recorded as a deferred run");
+    }
+    // A MachineHold engaged DURING the switch (an AI /program/load landing
+    // mid-way): the switch's own start() ran the worker under it, and the
+    // sequence's store then landed on a running machine. Now the worker
+    // stays parked until the hold lets go, which gives the run back.
+    {
+        std::printf("-> a hold engaged during the rebuild\n");
+        pom2::MachineHold hold(controller);
+        Recorder rec;
+        auto hooks = rec.hooks();
+        const auto afterPlug = hooks.afterPlug;
+        hooks.afterPlug = [&] { afterPlug(); hold.engage(); };
+        const auto r = pom2::switchProfile(controller, storage, settings,
+                                           pom2::SystemProfile::AppleIIe, true, hooks);
+        expect(r.applied && !controller.machineRebuilding(), "the switch is applied");
+        expect(controller.getMode() == EmulationController::Mode::Stopped,
+               "…and leaves the worker parked for the hold engaged mid-way");
+        pom2::ProgramImage image;
+        image.address = 0x0300;
+        image.bytes   = { 0x60 };
+        std::string err;
+        expect(pom2::storeProgramImage(controller, image, err),
+               "the held sequence's store lands after the switch (" + err + ")");
+        hold.resume();
+        expect(controller.getMode() == EmulationController::Mode::Running,
+               "the hold, let go, gives back the run the switch owed it");
+    }
+    // A hold engaged BEFORE the switch, whose sequence decides to end
+    // stopped (`--stop`, a session saved stopped): it ends stopped.
+    {
+        pom2::MachineHold hold(controller);
+        hold.engage();
+        Recorder rec;
+        const auto r = pom2::switchProfile(controller, storage, settings,
+                                           pom2::SystemProfile::AppleIIe, true, rec.hooks());
+        expect(r.applied && controller.getMode() == EmulationController::Mode::Stopped,
+               "a hold engaged before the switch keeps the worker parked through it");
+        hold.settle(false);
+        hold.resume();
+        expect(controller.getMode() == EmulationController::Mode::Stopped,
+               "…and a sequence that settles stopped ends stopped");
+        controller.start();
     }
 
     // A switch that must not persist (a kiosk session).

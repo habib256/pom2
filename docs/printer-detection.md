@@ -423,7 +423,7 @@ bad key and nothing changes):
 | `GET /printer-port[?slot=N]` | the printer side of one slot, or of every slot holding an `ssc`, `grappler`, `grappler1` or `pic` |
 | `POST /printer-port` `{"slot":N,"set":"k=v,…"}` | same option language; returns the new state |
 | `POST /slot-log` `{"slot":N,"enable":1[,"capacity":C]}` | start logging slot N's bus accesses (capacity 1-4194304, default 65536; `"enable":0` stops) |
-| `GET /slot-log?slot=N` | drain the log: `entries` of `cycle`, `addr`, `value`, `op` (r/w), plus `enabled`, `writes` and `dropped` |
+| `GET /slot-log?slot=N[&max=M]` | drain the log, at most M entries a call (1-262144, default 65536): `entries` of `cycle`, `addr`, `value`, `op` (r/w), plus `enabled`, `writes`, `dropped`, and `returned` / `remaining` / `more` — call again while `more` is true; nothing is lost between pages, and a machine change (card re-plugged, profile switch) drops what was not read |
 | `GET /printer/spool?slot=N[&from=K]` | bytes the card sent its printer since byte offset K, as a hex string, and the `next` cursor; also answers for the synthetic `printer` card |
 
 `GET /slot-log` consumes the buffered entries. Its `writes` counts only that

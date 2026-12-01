@@ -48,8 +48,13 @@
 //      127.0.0.1 directly even with the opt-in; see the case itself.)
 //   4. A DHCP DISCOVER (source 0.0.0.0, destination 255.255.255.255) still
 //      gets an OFFER from slirp's own server — the fence tests the
-//      DESTINATION, so broadcast and multicast stay open, which is what the
-//      guest's address configuration needs.
+//      DESTINATION, and the limited broadcast to UDP port 67 is the one
+//      broadcast it lets through, which is what the guest's address
+//      configuration needs.
+//   7. The reserved ranges — 0/8, 169.254/16, 224/4, 240/4 and any other
+//      broadcast — are refused WITH the opt-in too: uthernet_allow_loopback
+//      opens the host's loopback and nothing more, as on the other three
+//      fences (W5100 checkDestination, the built-in NAT, N:).
 //
 // Everything here is loopback-only: the sockets are bound to 127.0.0.1 on
 // kernel-assigned ports, and slirp's DHCP server is internal to the library.
@@ -412,10 +417,57 @@ void testVirtualDnsOnlyServesPort53()
     std::puts("  10.0.2.3 answers port 53 only unless loopback is opted in");
 }
 
+// 7 — the reserved ranges stay closed whatever the opt-in says. Counted on
+//     framesDropped() like case 5: whether an unfenced frame to 169.254/16 or
+//     to a multicast group would reach anything depends on the host's network
+//     (and libslirp >= 4.9.6 rejects 0/8 itself), so a reach test would pass
+//     vacuously. The opt-in's own reach is pinned by case 3.
+void testReservedRangesIgnoreTheOptIn()
+{
+    struct Dest { uint32_t ip; uint16_t port; bool udp; const char* what; };
+    const Dest refused[] = {
+        { htonl(0xA9FEA9FEu), 80,   false, "169.254.169.254 (metadata) TCP" },
+        { htonl(0xA9FE0001u), 6503, true,  "169.254.0.1 UDP" },
+        { htonl(0x00000000u), 6503, false, "0.0.0.0 TCP" },
+        { htonl(0x00000001u), 6503, true,  "0.0.0.1 UDP" },
+        { htonl(0xE0000001u), 5353, true,  "224.0.0.1 UDP" },
+        { htonl(0xEFFFFFFAu), 1900, true,  "239.255.255.250 (SSDP) UDP" },
+        { htonl(0xF0000001u), 80,   false, "240.0.0.1 TCP" },
+        { htonl(0xFFFFFFFFu), 9,    true,  "255.255.255.255:9 UDP" },
+        { htonl(0xFFFFFFFFu), 67,   false, "255.255.255.255:67 TCP" },
+    };
+    for (const bool allow : {false, true}) {
+        SlirpOptions options;
+        options.allowHostLoopback = allow;
+        auto backend = makeSlirpBackend("pom2test", options);
+        assert(backend);
+        for (const Dest& d : refused) {
+            const auto before = backend->framesDropped();
+            const auto f = guestFrame(d.ip, d.port, d.udp);
+            backend->transmit(f.data(), static_cast<int>(f.size()));
+            if (backend->framesDropped() != before + 1) {
+                std::printf("  NOT refused (allowHostLoopback=%d): %s\n",
+                            allow ? 1 : 0, d.what);
+                assert(false && "a reserved destination got through the fence");
+            }
+        }
+        // The DHCP exception is exactly UDP to port 67 on the limited
+        // broadcast (slirp's own server takes it: nothing leaves the
+        // process). Case 4 checks that the OFFER really comes back.
+        const auto before = backend->framesDropped();
+        const auto dhcp = guestFrame(htonl(0xFFFFFFFFu), 67, true);
+        backend->transmit(dhcp.data(), static_cast<int>(dhcp.size()));
+        assert(backend->framesDropped() == before &&
+               "the fence dropped the guest's DHCP broadcast");
+    }
+    std::puts("  0/8, 169.254/16, 224/4, 240/4 refused with and without the opt-in");
+}
+
 int main()
 {
     std::puts("slirp_loopback_fence");
     testVirtualDnsOnlyServesPort53();
+    testReservedRangesIgnoreTheOptIn();
     testGuestCannotReachHostLoopback();
     testOptInStillReachesLoopback();
     testDhcpStillWorks();

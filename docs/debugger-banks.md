@@ -361,6 +361,14 @@ and secondary shadow writes are not distinguished; their bus window is
 identified by slot. Z80 instructions and other card CPU execution remain
 outside the 6502 debugger's profiling/breakpoint hooks.
 
+A breakpoint armed from a Memory Viewer that shows a physical bank ("Break
+here", "Break when read / written") is armed in THAT bank; nothing is added
+when a breakpoint already stands at the address for that bank or for every
+bank, so an existing condition is never replaced. With a Premium SoftCard //e
+inverting A15, the views and `debugBank` follow the cell the CPU reaches; a
+bank-qualified BPMR/BPMW below `$C000` still keys on the CPU address and
+cannot tell a flipped cell from the plain one.
+
 Implementation: `DebugAddress.h`, `MemoryCpuView.cpp`, `Debugger.*`,
 `Debugger_Assembler.cpp`, `DebuggerSymbols.h`, `DebuggerSourceMap.h`,
 `InterruptLoad.h`, `Debugger_ImGui.*` and `MemoryViewer_ImGui.*`.

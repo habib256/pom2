@@ -186,6 +186,57 @@ void testZeroFilledDirectorySector()
     CHECK(d.list().size() == 64);
 }
 
+// An all-zero track 3 reads as an all-free CP/M directory, and it is also
+// what a lightly used DOS 3.3 disk and a fresh 140 KB ProDOS volume hold
+// there: `pom2_cpm put` used to accept both and write a CP/M directory over
+// them. Their own structure now refuses the open; a disk CP/M formatted
+// ($E5 directory) still opens empty.
+void testForeignDiskRefused()
+{
+    // DOS 3.3 after INIT: the VTOC on track 17 sector 0, track 3 untouched.
+    std::vector<uint8_t> dos(kImageBytes, 0);
+    {
+        uint8_t* v = dos.data() + (17 * 16 + 0) * 256;
+        v[0x01] = 17; v[0x02] = 15; v[0x03] = 3; v[0x06] = 254;
+        v[0x27] = 122; v[0x34] = 35; v[0x35] = 16; v[0x36] = 0x00; v[0x37] = 0x01;
+    }
+    // An empty ProDOS volume: the volume directory header at block 2 (byte 4).
+    auto prodosHeader = [](uint8_t* blk) {
+        blk[4] = 0xF5;                                   // storage $F, name length 5
+        std::memcpy(blk + 5, "BLANK", 5);
+        blk[0x23] = 0x27; blk[0x24] = 0x0D;              // entry_length, entries_per_block
+        blk[0x27] = 6;    blk[0x29] = 0x18; blk[0x2A] = 0x01;   // bit map at 6, 280 blocks
+    };
+    std::vector<uint8_t> po(kImageBytes, 0);
+    prodosHeader(po.data() + 2 * 512);
+    // The same volume as a `.dsk`: block 2's first half is ProDOS position 4,
+    // DOS sector 11.
+    std::vector<uint8_t> podsk(kImageBytes, 0);
+    prodosHeader(podsk.data() + 11 * 256);
+
+    std::string err;
+    for (const SectorOrder o : { SectorOrder::Dos, SectorOrder::Prodos }) {
+        CpmDisk d;
+        CHECK(!d.open(dos, o, err));
+        CHECK(err.find("DOS 3.3") != std::string::npos);
+        CpmDisk p;
+        CHECK(!p.open(po, o, err));
+        CHECK(err.find("ProDOS") != std::string::npos);
+        CpmDisk q;
+        CHECK(!q.open(podsk, o, err));
+        CHECK(err.find("ProDOS") != std::string::npos);
+    }
+    // A disk CP/M formatted is $E5 everywhere and still opens, empty.
+    std::vector<uint8_t> formatted(kImageBytes, 0xE5);
+    CpmDisk f;
+    CHECK(f.open(formatted, SectorOrder::Dos, err));
+    CHECK(f.list().empty());
+    CHECK(f.writeFile(0, "NEW.COM", pattern(100, 2), err));
+    // So does the synthesised blank (an $E5 directory, zeros elsewhere).
+    CpmDisk b;
+    CHECK(b.open(blankImage(), SectorOrder::Dos, err));
+}
+
 // CP/M 3 (the ALS card's CP/M Plus) writes two entries that are not files:
 // the directory label (user $20: SET [NAME=...], INITDIR) and, after INITDIR,
 // an SFCB (user $21) every fourth entry, whose bytes 1-31 are date stamps,
@@ -399,6 +450,7 @@ int main()
     testReadOnlyAttribute();
     testDirectoryFull();
     testZeroFilledDirectorySector();
+    testForeignDiskRefused();
     testCpm3LabelAndStamps();
     testProdosOrder();
     testTracked();

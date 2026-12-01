@@ -427,10 +427,34 @@ void Debugger_ImGui::applyAddressAction(EmulationController& ctrl, DebugAddressA
                                         uint16_t addr, const char* requester,
                                         DebugBank watchBank)
 {
+    // `watchBank` is the byte's own PHYSICAL bank when the asker knows it (a
+    // Memory Viewer showing aux0, the Memory Heatmap), else "any". Every
+    // kind of breakpoint honours it, as the heatmap's own armRange does:
+    // "Break when $2000 is written" asked on aux0:$2000 armed *:$2000, which
+    // stops on main RAM's $2000 too.
+    const bool banked = watchBank.kind != DebugBank::Any;
     const auto arm = [&](int access) {
         auto st = ctrl.lockState();
-        const int already = ctrl.debugger().watchpointAt(addr);
-        ctrl.debugger().setWatchpoint(addr, static_cast<Debugger::Access>(already | access));
+        Debugger& dbg = ctrl.debugger();
+        if (banked) {
+            // What an every-bank watchpoint already stops on is covered: a
+            // qualified copy beside it would stop on every such pass whatever
+            // that one's gate says. Only the rest is ADDED to the one at this
+            // very bank (setWatchpoint keeps its gate).
+            const int missing = access & ~dbg.watchpointAt(addr);
+            if (!missing) {
+                bpStatus_ = "A breakpoint in every bank already watches that access: kept as it is.";
+                return;
+            }
+            int already = 0;
+            for (const Debugger::Watch& w : dbg.watchpoints())
+                if (w.addr == addr && w.bank == watchBank) already = w.access;
+            dbg.setWatchpoint(addr, static_cast<Debugger::Access>(already | missing), watchBank);
+        } else {
+            const int already = dbg.watchpointAt(addr);
+            dbg.setWatchpoint(addr, static_cast<Debugger::Access>(already | access));
+        }
+        bpStatus_.clear();
         ctrl.syncDebugHook();
     };
     const auto watch = [&](WatchEntry::Format format) {
@@ -445,18 +469,23 @@ void Debugger_ImGui::applyAddressAction(EmulationController& ctrl, DebugAddressA
         returnFocusFrames_ = returnFocusTo_.empty() ? 0 : 3;
     };
     switch (action) {
-        case DebugAddressAction::BreakAtPc: {   // in every bank: the menu knows no bank
+        case DebugAddressAction::BreakAtPc: {
             auto st = ctrl.lockState();
-            // Not over one that is there — in ANY bank: the gutter adds a
-            // bank-qualified one, and an every-bank breakpoint on top of it
-            // would stop on every pass whatever its condition says.
-            // (One qualified for ANOTHER bank does not cover this address
-            // as it is mapped now: the breakpoint asked for is then added.)
-            const DebugBank mapped = st.memory().debugBank(addr);
+            // In the bank the asker shows, or in every bank when it knows
+            // none. Not over one that is there: adding at the same address
+            // and bank drops that breakpoint's condition
+            // (Debugger::addBreakpoint), and a second breakpoint covering the
+            // same pass — an every-bank one beside a qualified one, either
+            // way round — stops on every pass whatever its condition and gate
+            // say. Unqualified, "the same bank" is the one mapped there now;
+            // one qualified for ANOTHER bank does not cover this address, and
+            // the breakpoint asked for is then added.
+            const DebugBank covers = banked ? watchBank : st.memory().debugBank(addr);
             bool there = false;
             for (const DebugAddress& b : ctrl.debugger().bankBreakpoints())
-                there |= b.addr == addr && (b.bank.kind == DebugBank::Any || b.bank == mapped);
-            if (!there) ctrl.debugger().addBreakpoint(addr);
+                there |= b.addr == addr && (b.bank.kind == DebugBank::Any || b.bank == covers);
+            if (there) bpStatus_ = "A breakpoint is already there: kept as it is, condition and gate included.";
+            else { ctrl.debugger().addBreakpoint(addr, watchBank); bpStatus_.clear(); }   // Any: every bank
             ctrl.syncDebugHook();
             break;
         }

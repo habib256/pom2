@@ -15,8 +15,8 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // MidiFileWriter — a recording of what a MIDI OUT sent, as a Standard MIDI
-// File (format 0, one track). Timing comes from the messages' emulated CPU
-// cycles, never from the wall clock: a recording made under the speed
+// File (format 0, one track). Timing comes from the messages' emulated time
+// stamps, never from the wall clock: a recording made under the speed
 // menu's x4, or while the window was frozen, has the tempo the program
 // played at, and two runs of one program give the same file.
 //
@@ -46,7 +46,9 @@ public:
     static constexpr int kMicrosPerQuarter = 500000;   // 120 bpm
     static constexpr double kTicksPerSecond = 960.0;
 
-    /// Start a recording whose time zero is `startCycle`, at `cpuHz`.
+    /// Start a recording whose time zero is `startCycle`, the messages'
+    /// stamps counting `cpuHz` a second of the machine's time (the Passport
+    /// card's bus ticks at the standard's clock: MidiOutputCoordinator).
     void start(uint64_t startCycle, double cpuHz);
     bool recording() const { return recording_; }
     void add(const MidiMessage& m);
