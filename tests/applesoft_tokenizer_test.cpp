@@ -268,6 +268,20 @@ void testRomRules()
     CHECK(top.size() == 8 && top[2] == 0xFF && top[3] == 0xF9);
 }
 
+// A host editor's tab is a blank outside quotes, REM and DATA (POM2's rule,
+// ApplesoftTokenizer.h): stored as $09 it sat between tokens and RUN gave
+// ?SYNTAX ERROR. Inside a string, a REM or a DATA it is a character as typed.
+void testTabIsABlank()
+{
+    CHECK_BYTES(tok("\t10\tPRINT\t1\n"), tok("10 PRINT 1\n"));
+    CHECK_BYTES(tok("1\t0 GOTO 10\n"), tok("10 GOTO 10\n"));       // between digits
+    CHECK_BYTES(body("10 PR\tINT"), (Bytes{ 0xBA }));               // inside a keyword
+    CHECK_BYTES(body("10 IF\tX\tTHEN\t20"), body("10 IF X THEN 20"));
+    CHECK_BYTES(body("10 PRINT \"A\tB\""), (Bytes{ 0xBA, 0x22, 0x41, 0x09, 0x42, 0x22 }));
+    CHECK_BYTES(body("10 REM\tX"), (Bytes{ 0xB2, 0x09, 0x58 }));
+    CHECK_BYTES(body("10 DATA\tX:\tEND"), (Bytes{ 0x83, 0x09, 0x58, 0x3A, 0x80 }));
+}
+
 void testEveryKeyword()
 {
     int checked = 0;
@@ -395,6 +409,7 @@ int main()
     testCassoMeasured();
     testCassoSmallCases();
     testRomRules();
+    testTabIsABlank();
     testEveryKeyword();
     testRoundTrip();
     testOrderingAndReplacement();

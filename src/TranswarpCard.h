@@ -131,6 +131,7 @@
 #ifndef POM2_TRANSWARP_CARD_H
 #define POM2_TRANSWARP_CARD_H
 
+#include "CpuClock.h"
 #include "SlotPeripheral.h"
 
 #include <array>
@@ -231,6 +232,9 @@ public:
     bool busSnoop(uint16_t addr, bool isWrite, uint8_t value) override;
 
     void advanceCycles(int cycles) override;
+    /// The standard's clock (1 022 727 NTSC / 1 015 625 PAL): what a
+    /// microsecond of a slow window is worth in 1 MHz cycles.
+    void setStandardClock(double hz) override { if (hz > 0.0) standardHz_ = hz; }
     void onPlug()   override;
     void onUnplug() override;
     void onReset()  override;
@@ -272,6 +276,7 @@ private:
     // MAME's emu_timer, in CPU cycles instead of attotime: counted down by
     // advanceCycles, which is the only clock a slot card gets here.
     int slowCycles_ = 0;
+    double standardHz_ = POM2_CPU_CLOCK_HZ;   // setStandardClock; NTSC until told
 
     bool    shadowing_ = false;
     bool    reengageAfterReload_ = false;   // see beforeMainRomReload

@@ -1561,14 +1561,30 @@ bool MainWindow::restartEmulationTransaction()
         storageCoordinator_->persistRebuildSettings(*settings, snapshot);
     }
 
+    // From here to the cold boot of step 5 nothing else may restart the
+    // worker — the same gate a profile switch raises, for the same reason:
+    // the AI control server stays usable through this rebuild (detach() only
+    // nulls its card pointers), and a /program/load's start between the lock
+    // scopes below ran the CPU on an empty or half-plugged bus, then the cold
+    // boot wiped the program it had reported as started. Raised before
+    // stop(); lowered on every way out, an exception included.
+    pom2::MachineRebuildGate gate(*controller);
     const auto previousMode = controller->getMode();
-    controller->stop();
+    controller->stopForRebuild();   // a run deferred since the gate rose is kept
     std::string flushErr;
     if (!flushSlotMedia(flushErr)) {
         tapeStatusMessage = "Slot rebuild refused — save failed: " + flushErr;
         tapeStatusUntil = lastFrameTime + 8.0;
         pom2::log().warn("Slots", tapeStatusMessage);
-        controller->setMode(previousMode);
+        // The old machine is intact: it goes back the way it was, and a run
+        // asked for while the gate was up (a MachineHold resuming) is
+        // honoured too. start(), not setMode(Running): a hold engaged
+        // meanwhile keeps the worker parked.
+        const bool runAsked = gate.lower();
+        if (runAsked || previousMode == EmulationController::Mode::Running)
+            controller->start();
+        else
+            controller->setMode(previousMode);
         return false;
     }
     // The rebuild is now committed. Its session-local auto-plugged media will
@@ -1672,7 +1688,12 @@ bool MainWindow::restartEmulationTransaction()
     //    the punch was live → //c F8 autostart re-booted SmartPort instead
     //    of leaving the user at the BASIC prompt the Apply was meant to
     //    give them. `coldBoot()` disarms it too.
+    //    The gate comes down only after that reset: a PC set before it is
+    //    wiped with the RAM. start() runs the new machine whatever was asked
+    //    meanwhile — unless a MachineHold is engaged, which it then leaves
+    //    parked and owes the run (EmulationController::holdMachine).
     controller->coldBoot();
+    (void)gate.lower();
     controller->start();
 
     // 6. Re-attach the AI control server with the freshly rebuilt card

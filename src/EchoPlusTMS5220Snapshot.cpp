@@ -83,11 +83,23 @@ void EchoPlusTMS5220Card::appendSessionState(std::vector<uint8_t>& out) const {
     // depends on the machine alone, and a loaded session starts its PSG
     // waveform afresh (inaudible: the AY's tone phase). The rewind ring keeps
     // the full form (appendSnapshotState): one process, one host, continuity.
+    //
+    // The sample-rate words (the prefix's and the tail's) are host side too:
+    // the output device's rate, so the same machine saved different bytes on
+    // a 44.1 kHz and a 48 kHz host. The layout keeps them (every reader takes
+    // it, and the session loader reads the last word as a rate); they hold
+    // kAudioSampleRate, a constant. Nothing a load does depends on the value:
+    // with the phase and the filter written neutral, a matching rate restores
+    // the same neutral state a mismatch resets to, and the live device's rate
+    // is applied after the load (wireAdditionalSessionCard). An older record
+    // with the host's rate in it still loads (SessionCards.cpp falls back to
+    // the full form, whose bytes it then equals).
     const Synth neutral[2] = {};
-    pack(out, speech_, via_, ay_, neutral, viaPhase_, speechPhase_, 0.0, lastSpeech_, lastWrite_, rate_);
+    pack(out, speech_, via_, ay_, neutral, viaPhase_, speechPhase_, 0.0, lastSpeech_, lastWrite_,
+         kAudioSampleRate);
     out.insert(out.end(), {'D', 'C'});
     for (int i = 0; i < 2 * 4; ++i) pom2::byteio::putU32(out, 0);
-    pom2::byteio::putU32(out, rate_);
+    pom2::byteio::putU32(out, kAudioSampleRate);
 }
 void EchoPlusTMS5220Card::appendSnapshotState(std::vector<uint8_t>& out) const {
     std::lock_guard<std::mutex> lock(mtx_);

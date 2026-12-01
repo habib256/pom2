@@ -29,8 +29,16 @@
 //     a method POM2 lacks refused as such
 //  7. an archive's own .m3u: its first disk mounted, its disks and its
 //     order for the drive's change menu
+//  8. what one archive may write: entries sharing their data refused; a set
+//     past 100 images or 128 MiB mounts its first disk and stops there,
+//     nothing over the cap in the cache
+//  9. two members with one leaf (two folders, or two cases): both reachable,
+//     an older POM2's shared copy moved once to the member it holds
+// 10. names the cache must make: two ShrinkIt disks with one stem, a zip
+//     name that is not UTF-8, a member name too long for a host
 
 #include "MediaSource.h"
+#include "NuFxArchive.h"
 #include "SevenZipFixtures.h"
 #include "ZipMember.h"
 
@@ -112,6 +120,34 @@ std::vector<uint8_t> zipStored(const std::vector<std::pair<std::string, std::vec
     p32(o, 0x06054B50); p16(o, 0); p16(o, 0); p16(o, uint32_t(files.size())); p16(o, uint32_t(files.size()));
     p32(o, uint32_t(cd.size())); p32(o, cdOff); p16(o, 0);
     return o;
+}
+
+// A ShrinkIt archive of stored disk records, laid out from [B] File Type
+// Note $E0/$8002 (exchange_media_test's builder, with a disk-image thread):
+// version 0, the block size as the storage type, the block count as aux.
+std::vector<uint8_t> nufxDisks(const std::vector<std::pair<std::string, std::vector<uint8_t>>>& disks)
+{
+    std::vector<uint8_t> a = { 0x4E, 0xF5, 0x46, 0xE9, 0x6C, 0xE5, 0, 0 };   // "NuFile"
+    p32(a, uint32_t(disks.size()));
+    a.resize(48, 0);
+    for (const auto& [name, data] : disks) {
+        std::vector<uint8_t> h = { 0x4E, 0xF5, 0x46, 0xD8, 0, 0 };            // "NuFX", CRC below
+        p16(h, 58); p16(h, 0); p32(h, 1);                 // attribCount, version 0, one thread
+        p16(h, 1); p16(h, '/');                           // ProDOS, separator
+        p32(h, 0xE3); p32(h, 0); p32(h, uint32_t(data.size() / 512));
+        p16(h, 512);                                      // block size
+        h.resize(h.size() + 24, 0);                       // three dates
+        p16(h, uint32_t(name.size()));
+        h.insert(h.end(), name.begin(), name.end());
+        p16(h, 2); p16(h, 0); p16(h, 1); p16(h, 0);       // data class, stored, disk image, no CRC
+        p32(h, uint32_t(data.size())); p32(h, uint32_t(data.size()));
+        const uint16_t crc = pom2::nufx::crc16(0, h.data() + 6, h.size() - 6);
+        h[4] = uint8_t(crc);
+        h[5] = uint8_t(crc >> 8);
+        a.insert(a.end(), h.begin(), h.end());
+        a.insert(a.end(), data.begin(), data.end());
+    }
+    return a;
 }
 
 void put(const fs::path& p, const std::vector<uint8_t>& d)
@@ -530,6 +566,251 @@ int main()
         CHECK(seven.note.find("7z's playlist Game.m3u") != std::string::npos);
         const auto sevenSet = pom2::mediaSetOf(seven.localPath, cache);
         CHECK(sevenSet.size() == 2 && pom2::mediaDisplayName(sevenSet.back()) == "Side A.dsk");
+    }
+
+    // 8. What one archive may write into the cache (bug hunt 2026-12-01).
+    //    Every disk of a set is unpacked at mount, so a 3 KB zip whose
+    //    thousands of entries all named one compressed block wrote 40 MB.
+    //    Entries sharing their data are refused by the zip reader itself,
+    //    and nothing lands in the cache. A set past 100 images or 128 MiB
+    //    declared mounts its first disk, as it always did, and stops at the
+    //    cap: nothing past it is written.
+    {
+        auto cdAt = [](const std::vector<uint8_t>& z) {
+            const std::size_t e = z.size() - 22;
+            return std::size_t(z[e + 16]) | std::size_t(z[e + 17]) << 8 |
+                   std::size_t(z[e + 18]) << 16 | std::size_t(z[e + 19]) << 24;
+        };
+        // The central record of entry `index`, walked from the directory's start.
+        auto record = [&](const std::vector<uint8_t>& z, int index) {
+            std::size_t p = cdAt(z);
+            for (int i = 0; i < index; ++i) p += 46 + (std::size_t(z[p + 28]) | std::size_t(z[p + 29]) << 8);
+            return p;
+        };
+        auto poke32 = [](std::vector<uint8_t>& z, std::size_t at, uint32_t v) {
+            for (int k = 0; k < 4; ++k) z[at + k] = uint8_t(v >> (8 * k));
+        };
+        auto emptyCache = [](const fs::path& c) {
+            std::error_code e;
+            return !fs::exists(c, e) || fs::is_empty(c, e);
+        };
+        const std::vector<uint8_t> small(4096, 0x11);
+        // Second entry pointing at the first's local header, then into its data.
+        for (const uint32_t at : { 0u, 10u }) {
+            auto shared = zipStored({ { "d0.dsk", small }, { "d1.dsk", small } });
+            poke32(shared, record(shared, 1) + 42, at);
+            std::string err;
+            std::vector<pom2::ZipEntry> entries;
+            CHECK(!pom2::listZipEntries(shared, entries, err) && err.find("share") != std::string::npos);
+            put(dir / "shared.zip", shared);
+            const fs::path bombCache = dir / "bomb-cache";
+            const auto refused = pom2::resolveMediaSource((dir / "shared.zip").string(), bombCache);
+            CHECK(!refused.ok && refused.error.find("share") != std::string::npos);
+            CHECK(emptyCache(bombCache));
+        }
+        // 100 disks are a set. 101: the first is mounted as before and the
+        // set stops at 100 — the 101st is not written.
+        {
+            std::vector<std::pair<std::string, std::vector<uint8_t>>> many;
+            for (int i = 0; i < 101; ++i) {
+                char name[16];
+                std::snprintf(name, sizeof name, "d%03d.dsk", i);
+                many.push_back({ name, std::vector<uint8_t>(16, uint8_t(i)) });
+            }
+            put(dir / "many.zip", zipStored(many));
+            const fs::path bombCache = dir / "many-cache";
+            const auto capped = pom2::resolveMediaSource((dir / "many.zip").string(), bombCache);
+            CHECK(capped.ok && get(capped.localPath) == many.front().second);
+            CHECK(capped.ok && capped.note.find("1 more disk left") != std::string::npos);
+            CHECK(capped.ok && pom2::mediaSetOf(capped.localPath, bombCache).size() == 100);
+            if (capped.ok) {
+                const std::string k = fs::path(capped.localPath).filename().string().substr(0, 32);
+                CHECK(fs::exists(bombCache / (k + "-d099.dsk")));
+                CHECK(!fs::exists(bombCache / (k + "-d100.dsk")));
+                // Its cached copy, with the guest's saves, is what the next
+                // mount serves: the cap never stands between the user and it.
+                std::vector<uint8_t> saved = many.front().second;
+                saved[0] ^= 0xFF;
+                put(capped.localPath, saved);
+                const auto reopened = pom2::resolveMediaSource((dir / "many.zip").string(), bombCache);
+                CHECK(reopened.ok && reopened.fromCache && get(reopened.localPath) == saved);
+            }
+            many.pop_back();
+            put(dir / "hundred.zip", zipStored(many));
+            const auto hundred = pom2::resolveMediaSource((dir / "hundred.zip").string(), bombCache);
+            CHECK(hundred.ok && pom2::mediaSetOf(hundred.localPath, bombCache).size() == 100);
+            CHECK(hundred.ok && hundred.note.find("left in the") == std::string::npos);
+        }
+        // Disks declaring 33 MiB each after a small first one: the set stops
+        // at the one that passes 128 MiB, so the readable disk after it is
+        // not written either — decided on the declared sizes, before a byte
+        // is unpacked.
+        {
+            auto big = zipStored({ { "a.po", small }, { "b.po", small }, { "c.po", small },
+                                   { "d.po", small }, { "e.po", small }, { "f.po", small } });
+            for (int i = 1; i < 5; ++i) poke32(big, record(big, i) + 24, 33u * 1024u * 1024u);
+            put(dir / "big.zip", big);
+            const fs::path bombCache = dir / "big-cache";
+            const auto capped = pom2::resolveMediaSource((dir / "big.zip").string(), bombCache);
+            CHECK(capped.ok && get(capped.localPath) == small);
+            CHECK(capped.ok && capped.note.find("2 more disks left") != std::string::npos &&
+                  capped.note.find("MiB") != std::string::npos);
+            if (capped.ok) {
+                const std::string k = fs::path(capped.localPath).filename().string().substr(0, 32);
+                CHECK(!fs::exists(bombCache / (k + "-f.po")));
+            }
+        }
+        // The mounted disk itself past the per-image limit: refused, and
+        // nothing lands in the cache.
+        {
+            auto huge = zipStored({ { "a.po", small }, { "b.po", small } });
+            poke32(huge, record(huge, 0) + 24, 40u * 1024u * 1024u);
+            put(dir / "huge.zip", huge);
+            const fs::path bombCache = dir / "huge-cache";
+            const auto refused = pom2::resolveMediaSource((dir / "huge.zip").string(), bombCache);
+            CHECK(!refused.ok && refused.error.find("expands to") != std::string::npos);
+            CHECK(emptyCache(bombCache));
+        }
+    }
+
+    // 9. Two members with one leaf (bug hunt 2026-12-01): the cache name was
+    //    the member's last segment, so side2/game.dsk was served side 1, and
+    //    "GAME.DSK" / "game.dsk" shared a file on a case-insensitive host.
+    //    Each takes its folder into the name; a name still shared a "~N".
+    {
+        auto endsWith = [](const std::string& s, const std::string& x) {
+            return s.size() >= x.size() && s.compare(s.size() - x.size(), x.size(), x) == 0;
+        };
+        std::vector<uint8_t> side2 = disk;
+        side2[3] ^= 0xFF;
+        put(dir / "sides.zip", zipStored({ { "side1/game.dsk", disk }, { "side2/game.dsk", side2 } }));
+        auto sides = pom2::resolveMediaSource((dir / "sides.zip").string(), cache);
+        CHECK(sides.ok && endsWith(sides.localPath, "side1_game.dsk") && get(sides.localPath) == disk);
+        auto set = pom2::mediaSetOf(sides.localPath, cache);
+        CHECK(set.size() == 2);
+        if (set.size() == 2) {
+            CHECK(pom2::mediaDisplayName(set[0]) == "side1_game.dsk" && get(set[0]) == disk);
+            CHECK(pom2::mediaDisplayName(set[1]) == "side2_game.dsk" && get(set[1]) == side2);
+        }
+        // The copy an older POM2 shared between them held side 1, the disk
+        // unpacked first: its guest writes follow side 1 to its own name.
+        if (sides.ok) {
+            const fs::path mine(sides.localPath);
+            const std::string k = mine.filename().string().substr(0, 32);
+            auto written = disk;
+            written[7] ^= 0xFF;
+            fs::remove(mine, ec);
+            // An older POM2's cache: the shared file, and no layout marker.
+            fs::remove(cache / (k + ".leaves"), ec);
+            put(cache / (k + "-game.dsk"), written);
+            auto resumed = pom2::resolveMediaSource((dir / "sides.zip").string(), cache);
+            CHECK(resumed.ok && resumed.fromCache && resumed.localPath == sides.localPath);
+            CHECK(resumed.ok && get(resumed.localPath) == written);
+            CHECK(!fs::exists(cache / (k + "-game.dsk")));
+        }
+
+        put(dir / "cased.zip", zipStored({ { "GAME.DSK", disk }, { "game.dsk", side2 } }));
+        auto cased = pom2::resolveMediaSource((dir / "cased.zip").string(), cache);
+        CHECK(cased.ok && endsWith(cased.localPath, "-GAME.DSK") && get(cased.localPath) == disk);
+        set = pom2::mediaSetOf(cased.localPath, cache);
+        CHECK(set.size() == 2);
+        if (set.size() == 2) {
+            const bool firstIsSide1 = pom2::mediaDisplayName(set[0]) == "GAME.DSK";
+            const std::string& other = firstIsSide1 ? set[1] : set[0];
+            CHECK(pom2::mediaDisplayName(other) == "game~2.dsk" && get(other) == side2);
+        }
+
+        // A folder member listed BEFORE a root member of the same name: the
+        // older POM2's shared file held the folder's disk (unpacked first),
+        // while the root disk now keeps the bare name. The file goes to the
+        // folder's new name and the root disk is unpacked from the archive —
+        // it used to stay put and serve the root member side 2 for good.
+        {
+            put(dir / "rootlast.zip", zipStored({ { "side2/game.dsk", side2 }, { "game.dsk", disk } }));
+            const fs::path oldCache = dir / "rootlast-cache";
+            const auto probe = pom2::resolveMediaSource((dir / "rootlast.zip").string(), oldCache);
+            CHECK(probe.ok && endsWith(probe.localPath, "side2_game.dsk"));
+            if (probe.ok) {
+                const std::string k = fs::path(probe.localPath).filename().string().substr(0, 32);
+                fs::remove_all(oldCache, ec);
+                fs::create_directories(oldCache, ec);
+                auto saves = side2;
+                saves[9] ^= 0xFF;
+                put(oldCache / (k + "-game.dsk"), saves);    // what the older POM2 left
+                const auto moved = pom2::resolveMediaSource((dir / "rootlast.zip").string(), oldCache);
+                CHECK(moved.ok && moved.fromCache && endsWith(moved.localPath, "side2_game.dsk"));
+                CHECK(moved.ok && get(moved.localPath) == saves);
+                CHECK(get((oldCache / (k + "-game.dsk")).string()) == disk);
+                // Once only: the root disk's own copy, saves and all, never
+                // moves — not even when side 2's copy has gone missing.
+                auto rootSaves = disk;
+                rootSaves[11] ^= 0xFF;
+                put(oldCache / (k + "-game.dsk"), rootSaves);
+                fs::remove(oldCache / (k + "-side2_game.dsk"), ec);
+                const auto later = pom2::resolveMediaSource((dir / "rootlast.zip").string(), oldCache);
+                CHECK(later.ok && !later.fromCache && get(later.localPath) == side2);
+                CHECK(get((oldCache / (k + "-game.dsk")).string()) == rootSaves);
+            }
+        }
+
+        // Through a playlist, which keeps the new names and its own order.
+        const std::string m3u = "side2/game.dsk\nside1/game.dsk\n";
+        put(dir / "sides-listed.zip", zipStored({ { "side1/game.dsk", disk }, { "side2/game.dsk", side2 },
+                                                  { "sides.m3u", std::vector<uint8_t>(m3u.begin(), m3u.end()) } }));
+        auto listed = pom2::resolveMediaSource((dir / "sides-listed.zip").string(), cache);
+        CHECK(listed.ok && endsWith(listed.localPath, "side2_game.dsk") && get(listed.localPath) == side2);
+        set = pom2::mediaSetOf(listed.localPath, cache);
+        CHECK(set.size() == 2 && get(set.back()) == disk);
+    }
+
+    // 10. Names the cache has to make itself.
+    {
+        auto endsWith = [](const std::string& s, const std::string& x) {
+            return s.size() >= x.size() && s.compare(s.size() - x.size(), x.size(), x) == 0;
+        };
+        std::vector<uint8_t> other = disk;
+        other[2] ^= 0xFF;
+        // Two ShrinkIt disks "ULTIMA.V.1" and "ULTIMA.V.2": one stem,
+        // "ULTIMA.V.po". The second shared the first's cache file and could
+        // never be mounted; the first keeps the name, the second is tagged.
+        put(dir / "ultima.shk", nufxDisks({ { "ULTIMA.V.1", disk }, { "ULTIMA.V.2", other } }));
+        const auto shk = pom2::resolveMediaSource((dir / "ultima.shk").string(), cache);
+        CHECK(shk.ok && endsWith(shk.localPath, "-ULTIMA.V.po") && get(shk.localPath) == disk);
+        const auto shkSet = pom2::mediaSetOf(shk.localPath, cache);
+        CHECK(shkSet.size() == 2);
+        if (shkSet.size() == 2) {
+            const std::string& second = shkSet[0] == shk.localPath ? shkSet[1] : shkSet[0];
+            CHECK(pom2::mediaDisplayName(second) == "ULTIMA.V~2.po" && get(second) == other);
+        }
+
+        // A zip member named in CP437 (no UTF-8 flag): "\x90nigme.dsk" is
+        // "Énigme.dsk" there and not UTF-8 here. Windows threw on it and
+        // APFS refused it; the byte becomes '_'. A UTF-8 name is kept.
+        put(dir / "cp437.zip", zipStored({ { "\x90nigme.dsk", disk }, { "\xC3\x89nigme 2.dsk", other } }));
+        const auto cp437 = pom2::resolveMediaSource((dir / "cp437.zip").string(), cache);
+        CHECK(cp437.ok && endsWith(cp437.localPath, "-_nigme.dsk") && get(cp437.localPath) == disk);
+        const auto cpSet = pom2::mediaSetOf(cp437.localPath, cache);
+        CHECK(cpSet.size() == 2 && pom2::mediaDisplayName(cpSet.back()) == "\xC3\x89nigme 2.dsk");
+
+#ifndef _WIN32
+        // A member name longer than a host takes once the key and a
+        // temporary's suffix are added: cut, its extension kept. Two that
+        // only differ past the cut stay two disks. (Not on Windows, where
+        // the runner's deep temporary folder meets the 260-character limit
+        // on the WHOLE path first.)
+        const std::string stem(230, 'L');
+        put(dir / "long.zip", zipStored({ { stem + "A.dsk", disk }, { stem + "B.dsk", other } }));
+        const auto longName = pom2::resolveMediaSource((dir / "long.zip").string(), cache);
+        CHECK(longName.ok && get(longName.localPath) == disk);
+        CHECK(longName.ok && endsWith(longName.localPath, ".dsk") &&
+              pom2::mediaDisplayName(longName.localPath).size() <= 160);
+        const auto longSet = pom2::mediaSetOf(longName.localPath, cache);
+        CHECK(longSet.size() == 2);
+        if (longSet.size() == 2) {
+            const std::string& second = longSet[0] == longName.localPath ? longSet[1] : longSet[0];
+            CHECK(get(second) == other && pom2::mediaDisplayName(second).size() <= 170);
+        }
+#endif
     }
 
     fs::remove_all(dir, ec);

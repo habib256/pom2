@@ -1078,11 +1078,18 @@ bool MainWindow::startAiControlFromCli(unsigned short port, std::string& errOut)
     //
     // Precedence: POM2_AI_CONTROL_TOKEN (a CI step that must not write the
     // settings file) beats `ai_control_token` from state.cfg.
+    // Every test is on the token the server will ENFORCE (trimmed): a variable
+    // that is only whitespace (`"${TOKEN} "` with TOKEN unset) counts as
+    // unset rather than silently replacing the configured secret with none.
     std::string token = aiTokenInput;
     if (const char* envTok = std::getenv("POM2_AI_CONTROL_TOKEN")) {
-        if (*envTok) { token = envTok; aiEnvToken_ = envTok; }
+        if (!pom2::AiControlServer::normalizeToken(envTok).empty()) {
+            token = envTok;
+            aiEnvToken_ = envTok;
+        }
     }
-    if (!token.empty() && token.size() < pom2::AiControlServer::kMinTokenLength) {
+    const std::string enforced = pom2::AiControlServer::normalizeToken(token);
+    if (!enforced.empty() && enforced.size() < pom2::AiControlServer::kMinTokenLength) {
         pom2::log().warn("CLI",
             "ai_control_token is shorter than " +
             std::to_string(pom2::AiControlServer::kMinTokenLength) +
@@ -1091,7 +1098,7 @@ bool MainWindow::startAiControlFromCli(unsigned short port, std::string& errOut)
     }
     aiServer->attach(controller.get(), display.get(), primaryDiskII(), primaryHdvCard());
     aiServer->setAuthToken(token);
-    if (token.empty()) {
+    if (enforced.empty()) {
         pom2::log().warn("CLI",
             "AI control starting token-less: loopback only, native clients "
             "only (browser pages are fenced by Origin/Host). Set "

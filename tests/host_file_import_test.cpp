@@ -146,6 +146,53 @@ int main()
     CHECK(importHostFile("%2eNOTES.txt", bytesOf("X\n"), f, error));
     CHECK(f.name == "%2eNOTES" && f.type == 0x04);
 
+    // An untagged Applesoft file nothing gave an aux is at $0801 — the aux
+    // `.bas` carries out (HostFileTag.cpp) and the host folder assigns. A
+    // `pom2_prodos get` + `put` of a BAS file turned $0801 into $0000. A tag
+    // still says what it says.
+    CHECK(importHostFile("HELLO.bas", program, f, error));
+    CHECK(f.aux == 0x0801 && !f.auxStated);
+    CHECK(importHostFile("HELLO#FC0000", program, f, error));
+    CHECK(f.aux == 0x0000 && f.auxStated);
+    CHECK(importHostFile("PIC.bin", { 9 }, f, error) && f.aux == 0);   // only Applesoft
+
+    // The EFFECTIVE type decides the tokenizing, -t included: `-t T` on a
+    // `.bas` listing stored the tokenized program as text, `-t A` on a `.txt`
+    // listing stored ASCII as an A program, and `pom2_prodos -t BAS` left the
+    // ASCII and aux $0000.
+    {
+        ImportOptions asText;
+        asText.type = 0x04;
+        CHECK(importHostFile("HELLO.bas", bytesOf(listing), f, error, asText));
+        CHECK(f.type == 0x04 && f.data == bytesOf(listing) && f.note.empty());
+        ImportOptions asBasic;
+        asBasic.type = 0xFC;
+        CHECK(importHostFile("prog.txt", bytesOf(listing), f, error, asBasic));
+        CHECK(f.type == 0xFC && f.data == program && f.aux == 0x0801);
+        CHECK(f.note.find("tokenized") != std::string::npos);
+        asBasic.aux = 0x4001;                                    // -a: tokenized there
+        CHECK(importHostFile("prog.txt", bytesOf(listing), f, error, asBasic));
+        CHECK(f.data == at4001 && f.aux == 0x4001 && f.auxStated);
+        asBasic.tokenizeListings = false;                        // --no-tokenize still wins
+        CHECK(importHostFile("prog.txt", bytesOf(listing), f, error, asBasic));
+        CHECK(f.data == bytesOf(listing));
+    }
+
+    // A guest file whose own bytes ARE an AppleSingle leaves tagged and must
+    // come back as those bytes: a tag, or the caller (`--no-unwrap`, and
+    // `pom2_prodos --raw`), turns the unwrap off. Untagged, it still unwraps.
+    {
+        const std::vector<uint8_t> asBytes = applesingle::encode(wrapped);
+        CHECK(importHostFile("CC65.OUT#060803", asBytes, f, error));
+        CHECK(f.data == asBytes && f.type == 0x06 && f.aux == 0x0803 && f.note.empty());
+        ImportOptions keep;
+        keep.unwrapAppleSingle = false;
+        CHECK(importHostFile("prog.as", asBytes, f, error, keep));
+        CHECK(f.data == asBytes && f.note.empty() && f.name == "prog.as");
+        CHECK(importHostFile("prog.as", asBytes, f, error));
+        CHECK(f.data == wrapped.data);
+    }
+
     // Refusals name the cause, and leave the output alone.
     ImportedFile untouched;
     untouched.name = "KEEP";

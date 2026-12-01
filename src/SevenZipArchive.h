@@ -44,10 +44,18 @@ bool isSevenZip(const std::vector<std::uint8_t>& head);
 
 class SevenZipArchive {
 public:
+    /// `block` of an entry with no data (a folder, an empty file).
+    static constexpr std::uint32_t kNoBlock = 0xFFFFFFFFu;
+
     struct Entry {
         std::string   name;             ///< UTF-8, '/' between folders
         std::uint64_t size = 0;
         bool          directory = false;
+        /// The solid block that holds it, and what that whole block unpacks
+        /// to: reading one member decodes its whole block, so the cost of
+        /// reading a set is the sum of its DISTINCT blocks, not of its sizes.
+        std::uint32_t block = kNoBlock;
+        std::uint64_t blockBytes = 0;
     };
 
     SevenZipArchive();

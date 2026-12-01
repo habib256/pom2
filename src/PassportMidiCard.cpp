@@ -45,13 +45,16 @@ void PassportMidiCard::setStandardClock(double hz)
 // Run both chips up to `cpuCycle`. The PTM counts whole bus ticks (its E
 // clock); the ACIA keeps a fractional bus time, and each character it
 // finishes is stamped back on the CPU-cycle clock: the cycle `cpuCycle`
-// minus how far before the end of this span its stop bit ended.
+// minus how far before the end of this span its stop bit ended — and on the
+// card's running bus-tick count the same way, which is the stamp the host
+// times it by (MidiOutByte::busTick).
 void PassportMidiCard::syncTo(uint64_t cpuCycle)
 {
     if (cpuCycle <= synced_) return;
     const uint64_t span = cpuCycle - synced_;
     const uint64_t ticks = busClock_.busTicks(span);
     synced_ = cpuCycle;
+    busTicks_ += ticks;
     ptm_.tick(ticks);
     sent_.clear();
     acia_.tick(double(ticks), sent_);
@@ -61,10 +64,13 @@ void PassportMidiCard::syncTo(uint64_t cpuCycle)
     const double cpuPerBus = ticks ? double(span) / double(ticks) : 1.0;
     for (const auto& s : sent_) {
         if (!s.framed) continue;                 // the far end drops it
-        const double behind = (busAtSync_ - s.at) * cpuPerBus;
+        const double behindBus = busAtSync_ - s.at;
+        const double behind = behindBus * cpuPerBus;
         const uint64_t back = behind > 0.0 ? uint64_t(std::llround(behind)) : 0;
+        const uint64_t backBus = behindBus > 0.0 ? uint64_t(std::llround(behindBus)) : 0;
         if (pending_.size() == kMaxPending) { pending_.pop_front(); ++dropped_; }
-        pending_.push_back({ cpuCycle > back ? cpuCycle - back : 0, s.byte });
+        pending_.push_back({ cpuCycle > back ? cpuCycle - back : 0, s.byte,
+                             busTicks_ > backBus ? busTicks_ - backBus : 0 });
     }
 }
 

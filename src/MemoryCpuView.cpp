@@ -50,8 +50,22 @@ uint8_t Memory::peekCpuView(uint16_t addr) const
     // stateful intercept (NoSlotClock, //c+ MIG).
     if (flatBus_) return mem[addr];        // Klaus harness / a card CPU's bus
 
-    if (addr < 0xC000)
-        return (iieMode && iieReadFromAux(addr)) ? aux[addr] : mem[addr];
+    if (addr < 0xC000) {
+        if (!iieMode || !iieReadFromAux(addr)) return mem[addr];
+        // The aux-slot card's turn, in iieMemRead's order (Memory.cpp): the
+        // Premium SoftCard //e answers a RAMRD read of aux $2000 with the
+        // Z80's status, and while it inverts A15 every aux access lands on
+        // the physical cell addr ^ $8000 (the Z80's map). Without this the
+        // listing, the viewers and the Watch showed aux[addr], a byte the
+        // CPU was not reading. answersStatus is const: no side effect.
+        if (auxPort_) {
+            uint8_t status = 0;
+            if (addr == 0x2000 && (iieMemMode & MF_RAMRD) && auxPort_->answersStatus(status))
+                return status;
+            if (auxFlip_) return auxPhysicalPeek(ramWorksBank_, static_cast<uint16_t>(addr ^ 0x8000));
+        }
+        return aux[addr];
+    }
 
     // $C000-$C0FF: reading a soft switch is an ACTION. Never perform it for a
     // repaint — hand back the mirror instead (documented in Memory.h).
@@ -142,8 +156,14 @@ uint8_t Memory::peekCpuView(uint16_t addr) const
 uint8_t Memory::peekCpuWriteTarget(uint16_t addr) const
 {
     if (flatBus_) return peekCpuView(addr);
-    if (addr < 0xC000)
-        return (iieMode && iieWriteToAux(addr)) ? aux[addr] : mem[addr];
+    if (addr < 0xC000) {
+        if (!iieMode || !iieWriteToAux(addr)) return mem[addr];
+        // iieMemWrite: an aux write with A15 inverted (Premium SoftCard //e)
+        // lands on the physical cell addr ^ $8000 — the byte it replaces.
+        if (auxPort_ && auxFlip_)
+            return auxPhysicalPeek(ramWorksBank_, static_cast<uint16_t>(addr ^ 0x8000));
+        return aux[addr];
+    }
     // $D000-$FFFF is NOT "the language card writes where it reads". The card
     // has two independent latches, and their power-on combination — every
     // reset leaves `lcWriteEnable` set with ROM still mapped for reads
@@ -181,6 +201,14 @@ void Memory::snapshotCpuView(uint8_t* out) const
         };
         for (const Range& r : kRanges) {
             const bool fromAux = iieReadFromAux(static_cast<uint16_t>(r.lo));
+            if (fromAux && auxPort_) {
+                // An aux-slot card may answer for the aux bytes (the Premium
+                // SoftCard's A15 flip, its status at $2000): byte by byte,
+                // peekCpuView's own answer. Only with that card seated.
+                for (uint32_t a = r.lo; a < r.hi; ++a)
+                    out[a] = peekCpuView(static_cast<uint16_t>(a));
+                continue;
+            }
             const uint8_t* src = fromAux ? aux.data() : mem.data();
             std::memcpy(out + r.lo, src + r.lo, r.hi - r.lo);
         }
@@ -197,7 +225,31 @@ pom2::DebugBank Memory::debugBank(uint16_t addr, bool write) const
     if (flatBus_) return {B::Flat};
     if (addr < 0xC000) {
         const bool auxiliary = iieMode && (write ? iieWriteToAux(addr) : iieReadFromAux(addr));
-        return auxiliary ? B{B::Aux, ramWorksBank_} : B{B::Main};
+        if (!auxiliary) return {B::Main};
+        // The aux-slot card's turn, as iieMemRead / iieMemWrite take it
+        // (Memory.cpp). The Premium SoftCard's status byte at aux $2000 is
+        // the card's register, not RAM: I/O. With A15 inverted the access
+        // reaches the physical cell addr ^ $8000 — still aux below $C000,
+        // and the aux language card's RAM above (the auxPhysical layout:
+        // $C000-$CFFF its $D000 bank 1, $D000-$DFFF bank 2, $E000 the rest),
+        // so a breakpoint and the heatmap name the RAM the access really
+        // reaches. (Below $C000 the bank cannot tell the flipped cell from
+        // the plain one at the same CPU address; MemoryHeatmap re-derives
+        // the cell from the card's flip.)
+        if (auxPort_) {
+            uint8_t status = 0;
+            if (!write && addr == 0x2000 && (iieMemMode & MF_RAMRD) &&
+                auxPort_->answersStatus(status))
+                return {B::Io};
+            if (auxFlip_) {
+                const auto phys = static_cast<uint16_t>(addr ^ 0x8000);
+                if (phys >= 0xC000) {
+                    const uint8_t segment = phys >= 0xE000 ? 0 : phys >= 0xD000 ? 2 : 1;
+                    return B{B::AuxLanguage, ramWorksBank_, segment};
+                }
+            }
+        }
+        return B{B::Aux, ramWorksBank_};
     }
     if (addr >= 0xD000) {
         // A card holding INH for reads drops the writes it does not take
@@ -211,6 +263,10 @@ pom2::DebugBank Memory::debugBank(uint16_t addr, bool write) const
         }
         if (write ? lcWriteEnable : lcReadRam) {
             const uint8_t segment = addr >= 0xE000 ? 0 : lcBank2Active ? 2 : 1;
+            // Under an aux-slot card's A15 flip the aux trio is reached at
+            // its physical cell ^ $8000 — aux RAM at $4000-$7FFF — which no
+            // bank at this CPU address can name; it stays AuxLanguage here,
+            // and MemoryHeatmap re-derives the cell from the card's flip.
             const bool auxiliary = iieMode && (iieMemMode & MF_ALTZP);
             return auxiliary ? B{B::AuxLanguage, ramWorksBank_, segment} : B{B::Language,0,segment};
         }

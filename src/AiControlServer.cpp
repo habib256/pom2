@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "AiControlServer.h"
+#include "AiControlServer_Listener.h"
 #include "TextScreenCapture.h"
 #include "AiControlJson.h"
 #include "MediaMount.h"
@@ -123,8 +124,21 @@ std::optional<std::string> safeCwdRelativePath(const std::string& in,
     if (in.empty()) return std::nullopt;
     // Before anything looks at the string's SHAPE: see pathHasControlBytes.
     if (pathHasControlBytes(in)) return std::nullopt;
+    // ...and a path on another machine before any file call: a UNC share, a
+    // "\\?\" or "//host" spelling, the automounter's /net (SessionMedia.h).
+    // weakly_canonical below would already PROBE it, and on Windows that
+    // probe is an SMB connection carrying the user's NTLM credentials. Only
+    // the SPELLING is refused: a relative path still resolves against a
+    // working directory that happens to sit on a share.
+    if (hostPathShapeHere(in) == HostPathShape::Network) return std::nullopt;
     std::error_code ec;
-    const fs::path cwd = fs::weakly_canonical(fs::current_path(ec), ec);
+    // ...and a RELATIVE spelling that climbs to one ("../../../net/host/x"
+    // reads as Relative), or links that do ("/var/run/../net/h"): from the
+    // kernel's working directory, then walked with lstat/readlink (no mount).
+    const fs::path here = fs::current_path(ec);
+    if (ec || reachesNetworkFrom(in, here) ||
+        physicallyReachesAutomount(pom2::utf8(here / pom2::fsPath(in)), here)) return std::nullopt;
+    const fs::path cwd = fs::weakly_canonical(here, ec);
     if (ec) return std::nullopt;
     // `weakly_canonical` only resolves the existing prefix of its argument;
     // a relative path to a non-existent file (e.g. for /snapshot/save)
@@ -151,6 +165,8 @@ std::optional<std::string> safeCwdRelativePath(const std::string& in,
             if (q == p.end() || *r != *q) return false;
         return true;
     };
+    // A mapped drive letter keeps its spelling, not its UNC form (SessionMedia.h).
+    const auto approved = [&] { return approvedHostPathSpelling(in, full); };
     // The launch directory is a jail only when it is not above the user's
     // files: a Finder launch runs from `/`, an AppImage desktop launch from
     // $HOME, and nothing chdirs — so "under cwd" let /disk and
@@ -167,8 +183,8 @@ std::optional<std::string> safeCwdRelativePath(const std::string& in,
 #endif
     const fs::path home = !homeEnv.empty() ? fs::weakly_canonical(homeEnv, ec) : fs::path();
     if (!(home.empty() ? cwd == cwd.root_path() : under(cwd, home)) && under(cwd, full))
-        return pom2::utf8(full);
-    if (under(fs::weakly_canonical(pom2::userDataDir(), ec), full)) return pom2::utf8(full);
+        return approved();
+    if (under(fs::weakly_canonical(pom2::userDataDir(), ec), full)) return approved();
     if (mustExist) {
         // The install tree, for reading — its ASSET folders, not the whole
         // parent of the binary: on an FHS install that parent is /usr, on
@@ -177,10 +193,10 @@ std::optional<std::string> safeCwdRelativePath(const std::string& in,
         // Contents/Resources, the FHS share/POM2 and a source tree's disk
         // folders remain.
         const fs::path exe = fs::weakly_canonical(pom2::executableDir(), ec);
-        if (under(exe, full)) return pom2::utf8(full);
+        if (under(exe, full)) return approved();
         for (const char* sub : { "Resources", "share/POM2", "bundled_disks",
                                  "disks_5.4", "disks_3.5", "hdv" })
-            if (under(exe.parent_path() / pom2::fsPath(sub), full)) return pom2::utf8(full);
+            if (under(exe.parent_path() / pom2::fsPath(sub), full)) return approved();
     }
     return std::nullopt;
 }
@@ -326,6 +342,40 @@ std::string AiControlServer::generateToken()
     return out;
 }
 
+void AiControlServer::setAuthToken(const std::string& token)
+{
+    // The same trim the header gets in readRequest (SP / HTAB), plus the line
+    // breaks and form feeds a token pasted into a config file can carry.
+    const std::string trimmed = normalizeToken(token);
+    const bool hadSpace = trimmed.size() != token.size();
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        changed = authToken_ != trimmed || authTokenHadSpace_ != hadSpace;
+        authToken_ = trimmed;
+        authTokenHadSpace_ = hadSpace;
+    }
+    // Said once per change of the RAW input ("   " after "" leaves the token
+    // empty both times), never the secret itself (the panel calls this on
+    // every keystroke).
+    if (changed && hadSpace) {
+        if (trimmed.empty())
+            pom2::log().warn("AICtrl",
+                "the configured token is only whitespace: it counts as NO token, and the "
+                "server accepts token-less requests (loopback, native clients only)");
+        else
+            pom2::log().warn("AICtrl",
+                "the configured token had leading/trailing whitespace; it was trimmed "
+                "(an HTTP header value cannot carry it)");
+    }
+    // Changing the secret invalidates every guess made against the old
+    // one, so the penalty box is cleared with it — otherwise an operator
+    // who fixes a typo in the panel is locked out of their own emulator
+    // for the rest of the window.
+    std::lock_guard<std::mutex> lk(authMtx_);
+    authFailures_ = 0;
+}
+
 // ─── Lifecycle ────────────────────────────────────────────────────────────
 
 AiControlServer::~AiControlServer()
@@ -409,7 +459,19 @@ bool AiControlServer::start(uint16_t port)
         pom2::closeHostSocketValue(fd);
         return false;
     }
+    // [::1] on the SAME port (the one the kernel picked, for port 0), so a
+    // client dialling `localhost` over IPv6 reaches this server and no
+    // other. Best effort: v4-only when the host has no IPv6 loopback.
+    uint16_t boundPort = port;
+    if (port == 0) {
+        sockaddr_in got{};
+        pom2::socklen_c len = sizeof(got);
+        if (::getsockname(fd, reinterpret_cast<sockaddr*>(&got), &len) == 0)
+            boundPort = ntohs(got.sin_port);
+    }
+    const pom2::socket_t fd6 = aictl::openLoopbackV6Listener(boundPort);
     listenFd_.store(fd, std::memory_order_release);
+    listenFd6_.store(fd6, std::memory_order_release);
     port_           = port;
     stopRequested_  = false;
     running_        = true;
@@ -419,7 +481,8 @@ bool AiControlServer::start(uint16_t port)
     // std::terminate().
     worker_         = pom2::guardedThread("AI", [this] { runWorker(); });
     pom2::log().info("AICtrl",
-        "listening on 127.0.0.1:" + std::to_string(port_) +
+        "listening on 127.0.0.1:" + std::to_string(boundPort) +
+        (pom2::isValidSocket(fd6) ? " and [::1]:" + std::to_string(boundPort) : std::string()) +
         " — POST/GET to drive the emulator from an AI agent");
     return true;
 #endif
@@ -446,12 +509,17 @@ void AiControlServer::stopLocked()
     // SuperSerialCard::stopListening() exactly.
     pom2::shutdownBoth(listenFd_.load(std::memory_order_acquire));
     {
+        // [::1] under the mutex the worker drops a failed one with
+        // (aictl::dropSecondaryListener): never a descriptor it just closed.
         std::lock_guard<std::mutex> lk(clientFdMtx_);
+        pom2::shutdownBoth(listenFd6_.load(std::memory_order_acquire));
         pom2::shutdownBoth(clientFd_);
     }
     if (worker_.joinable()) worker_.join();
     pom2::closeHostSocketValue(
         listenFd_.exchange(pom2::kInvalidSocket, std::memory_order_acq_rel));
+    pom2::closeHostSocketValue(
+        listenFd6_.exchange(pom2::kInvalidSocket, std::memory_order_acq_rel));
     running_ = false;
 #endif
 }
@@ -464,10 +532,16 @@ void AiControlServer::runWorker()
         // deadlock rationale lives there; it was first reproduced here as
         // the ai_control_server_smoke ctest timeout — every assertion
         // passed, then the binary died in stop()'s worker_.join()).
-        sockaddr_in peer{};
+        // Both listeners (127.0.0.1 and, when the host has it, [::1]): one
+        // worker, one client at a time, the same Host fence and token check
+        // whichever family the client came in on.
+        std::string peer;
         pom2::socket_t fd = pom2::kInvalidSocket;
-        const auto pa = pom2::pollAcceptOnce(
-            listenFd_.load(std::memory_order_acquire), 200, fd, peer);
+        bool v6Failed = false;
+        const auto pa = aictl::pollAcceptEither(
+            listenFd_.load(std::memory_order_acquire),
+            listenFd6_.load(std::memory_order_acquire), 200, fd, peer, v6Failed);
+        if (v6Failed) aictl::dropSecondaryListener(listenFd6_, clientFdMtx_, stopRequested_);
         if (pa == pom2::PollAccept::Retry)    continue;
         if (pa == pom2::PollAccept::Shutdown) break;
         {
@@ -483,7 +557,7 @@ void AiControlServer::runWorker()
         applySendTimeout(fd, kRecvTimeoutMs);
         {
             std::lock_guard<std::mutex> lk(mtx_);
-            lastClient_ = pom2::peerAddressText(peer);
+            lastClient_ = std::move(peer);
         }
         // A handler must never escape an exception out of the worker thread —
         // that calls std::terminate() and kills the whole emulator. Catch all,
@@ -637,6 +711,22 @@ bool AiControlServer::readRequest(socket_t fd, Request& req)
         }
         if (req.body.size() > static_cast<size_t>(cl)) {
             req.body.resize(static_cast<size_t>(cl));
+        }
+    } else if (req.method == "POST" || req.method == "PUT" || req.method == "PATCH") {
+        // A body with no Content-Length: read as empty, it changed the
+        // request — `POST /reset {"kind":"soft"}` became the default HARD
+        // reset and answered 200. Refused when the bytes are here, or come
+        // in a second write within 50 ms (a stray CRLF is tolerated).
+        // Not when the bytes begin a request line: a PIPELINED second
+        // request (unread: one per connection) — the first gets its answer.
+        size_t extra = buffer.find_first_not_of("\r\n", bodyStart);
+        if (extra == std::string::npos) {
+            aictl::appendLateBytes(fd, buffer, 50);
+            extra = buffer.find_first_not_of("\r\n", bodyStart);
+        }
+        if (extra != std::string::npos && !aictl::beginsRequestLine(buffer, extra)) {
+            req.framingError = "a request body needs a Content-Length header";
+            return false;
         }
     }
     return true;
@@ -817,7 +907,7 @@ void AiControlServer::handleClient(socket_t fd)
 {
     Request req;
     if (!readRequest(fd, req)) {
-        sendJsonError(fd, 400, "malformed request");
+        sendJsonError(fd, 400, req.framingError.empty() ? "malformed request" : req.framingError);
         return;
     }
     // OPTIONS still answers — a client probing the method set gets a clean
@@ -1715,6 +1805,9 @@ void AiControlServer::handleSnapshotLoad(socket_t fd, const Request& req)
         load.anchorQuickSlots = true;
         SessionRunState saved = SessionRunState::NotRecorded;
         load.runState = &saved;
+        // The debugger's symbol file and source map pass the same fence as a
+        // path this request could name (the HOSTPATH disks: reopenRecordedDisks).
+        load.recordedPathGate = &AiControlServer::fenceRecordedPath;
         // Restore and reopen are one gesture when asked: held (ProgramLoad.h).
         MachineHold hold(*ctrl_);
         if (reopen || stoppedGiven) hold.engage();
@@ -1722,8 +1815,8 @@ void AiControlServer::handleSnapshotLoad(socket_t fd, const Request& req)
         const std::string reopened = reopen ? "," + reopenRecordedDisks(recorded, {}) : std::string();
         if (stoppedGiven) hold.settle(!stopped);
         else if (saved != SessionRunState::NotRecorded) hold.settle(saved == SessionRunState::Running);
-        hold.resume();
-        const bool endsStopped = ctrl_->getMode() != EmulationController::Mode::Running;
+        const bool runAsked = hold.resume();   // a run deferred by a rebuild counts
+        const bool endsStopped = !runAsked && ctrl_->getMode() != EmulationController::Mode::Running;
         sendJsonOk(fd, "{\"path\":\"" + jsonEscape(*safe) + "\"" + reopened + ",\"stopped\":" +
                        (endsStopped ? "true" : "false") + "," + notesJson(notes) + "}");
         return;

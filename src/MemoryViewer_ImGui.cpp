@@ -105,7 +105,9 @@ void captureMemoryViewerFrame(const Memory& mem, const std::vector<DebugBank>& s
                     break;
                 case DebugBank::Aux:
                     ok = auxOk;
-                    if (ok) v = mem.auxPhysicalPeek(s.index, addr);
+                    // What aux:addr names — a plain aux access, the screen's
+                    // bytes — not a Premium SoftCard's DRAM under the text page.
+                    if (ok) v = mem.auxPhysicalPeek(s.index, addr, /*cardCells=*/false);
                     break;
                 case DebugBank::Language:
                     v = mem.lcPhysicalPeek(mv::languageCardCell(s, addr));
@@ -854,7 +856,8 @@ void MemoryViewer_ImGui::byteMenu(const MemoryViewerFrame& f, const uint8_t* byt
     const DebugBank shown = set_.source.kind == DebugBank::Any ? f.pageBanks[a >> 8] : bank;
     ImGui::TextDisabled("%s", DebugAddress{a, shown}.text().c_str());
     // The menu every address gets (BP / BPMR / BPMW, Watch, the listing, a
-    // Memory Viewer) — the Watch in this bank when a physical one is shown.
+    // Memory Viewer) — BP / BPMR / BPMW and the Watch in this bank when a
+    // physical one is shown (Debugger_ImGui::applyAddressAction).
     address(pom2::debugAddressMenuItems(a), a, bank);
     ImGui::Separator();
     char item[80];

@@ -152,6 +152,15 @@ private:
     /// from the device under the emulator's stateMutex.
     double                                 rateTokens_ = kResolveBurst;
     std::chrono::steady_clock::time_point  rateStamp_{};
+
+    /// The rate-limit and in-flight refusals have been logged. A guest looping
+    /// OPEN over fresh names meets them on every lap, and each lap used to
+    /// cost a log write on the CPU thread under stateMutex: said once, then
+    /// silent, re-armed by clearCache() (the chip's power-cycle reset — the
+    /// W5100Resolver interface has no other reset). CPU thread only, like the
+    /// cache; never in a session record.
+    bool                                   rateWarned_     = false;
+    bool                                   inFlightWarned_ = false;
 };
 
 } // namespace pom2

@@ -22,7 +22,10 @@
 // pom2_dos33 makes): an AppleSingle wrapper first, else the host name by the
 // `NAME#TTAAAA` convention (HostFileTag.h), and a `.bas` that is a typed
 // listing is tokenized. `get` names what it writes the same way, so a `put`
-// of it restores the type and the aux.
+// of it restores the type and the aux. `-t` / `-a` replace what the file
+// says of itself, and the type -t gives decides whether a listing is
+// tokenized. `--raw` / `--no-unwrap` on put store an AppleSingle file as the
+// bytes it is, and so does a tagged name.
 //
 // The image is `.po` / `.hdv` (ProDOS block order, any size), a 140 KB
 // `.dsk` / `.do` (DOS sector order — converted on the way in and back), or a
@@ -32,6 +35,7 @@
 // MediaNotch.h) is refused. Do not edit an image a running POM2 has mounted:
 // its autosave would write over yours.
 
+#include "AppleSingle.h"
 #include "ApplesoftListing.h"
 #include "AtomicFileReplace.h"
 #include "HostFileImport.h"
@@ -64,7 +68,8 @@ constexpr uint8_t kTypeText = 0x04, kTypeInteger = 0xFA, kTypeApplesoft = 0xFC;
 void usage()
 {
     std::fprintf(stderr,
-        "Usage: pom2_prodos [-t TYPE] [-a AUX] [--raw] [--no-tokenize] [--data-fork-only] IMAGE COMMAND [ARGS]\n"
+        "Usage: pom2_prodos [-t TYPE] [-a AUX] [--raw] [--no-tokenize] [--no-unwrap]\n"
+        "                   [--data-fork-only] IMAGE COMMAND [ARGS]\n"
         "\n"
         "IMAGE is a ProDOS volume: .po / .hdv (block order, any size) or a 140 KB\n"
         ".dsk / .do (DOS sector order), or a .2mg (2IMG, ProDOS or DOS order; its\n"
@@ -78,9 +83,12 @@ void usage()
         "  mkdir PATH                 create a directory\n"
         "\n"
         "  -t TYPE                    put: file type, hex ($06) or TXT BIN BAS INT SYS\n"
+        "                             (a listing is tokenized only when it is BAS)\n"
         "  -a AUX                     put: aux type (a BIN's load address), hex\n"
-        "  --raw                      get/put: no text conversion\n"
+        "  --raw                      get/put: no text conversion; put: no AppleSingle\n"
+        "                             unwrap either\n"
         "  --no-tokenize              put: keep an Applesoft TEXT listing as text\n"
+        "  --no-unwrap                put: store an AppleSingle file as it is\n"
         "  --data-fork-only           put: store an AppleSingle's data fork and drop\n"
         "                             its resource fork (refused otherwise)\n"
         "\n"
@@ -88,7 +96,8 @@ void usage()
         "the file after its type — HELLO.bas, NOTES.txt, or GAME#062000 when no\n"
         "extension can carry it — and put reads that back. put also unwraps an\n"
         "AppleSingle file (cc65, CiderPress, Cadius), which states its own type,\n"
-        "and tokenizes a .bas file that is a typed listing.\n");
+        "unless the name is tagged or --raw / --no-unwrap is given, and tokenizes\n"
+        "an Applesoft file that is a typed listing.\n");
 }
 
 bool readHostFile(const std::string& path, std::vector<uint8_t>& out)
@@ -184,7 +193,7 @@ int main(int argc, char** argv)
 {
     pom2::Utf8Args utf8Args(argc, argv);   // UTF-8 on Windows too (Utf8Args.h)
     bool raw = false, tokenize = true, typeGiven = false, auxGiven = false;
-    bool dataForkOnly = false;
+    bool dataForkOnly = false, unwrap = true;
     uint8_t typeArg = 0;
     long    auxArg  = 0;
     std::vector<std::string> args;
@@ -194,6 +203,7 @@ int main(int argc, char** argv)
         if (a == "--raw") { raw = true; continue; }
         if (a == "--no-tokenize") { tokenize = false; continue; }
         if (a == "--data-fork-only") { dataForkOnly = true; continue; }
+        if (a == "--no-unwrap") { unwrap = false; continue; }
         if (a == "-t" || a == "-a") {
             if (i + 1 >= argc) { usage(); return 1; }
             const std::string v = argv[++i];
@@ -365,8 +375,18 @@ int main(int argc, char** argv)
         if (args.size() == 4)   dst = args[3];
         else if (cmd == "list") dst = (dotted ? pom2::hostEscapeLeadingDot(info.name)
                                               : info.name) + ".txt";
-        else                    dst = pom2::hostNameForGuestFile(info.name, info.fileType,
-                                                                 info.auxType);
+        else {
+            dst = pom2::hostNameForGuestFile(info.name, info.fileType, info.auxType);
+            // A file whose own bytes are an AppleSingle leaves TAGGED, even
+            // where an extension could say its type: `put` unwraps such bytes
+            // under an untagged name, and only the tag says they are the file.
+            std::string probe = dst;
+            uint8_t t = 0;
+            uint16_t a = 0;
+            if (pom2::applesingle::looksLikeAppleSingle(out.data(), out.size()) &&
+                !pom2::stripHostFileTag(probe, t, a))
+                dst = info.name + pom2::hostFileTag(info.fileType, info.auxType);
+        }
         if (!writeHostFile(dst, out)) {
             std::fprintf(stderr, "%s: write failed\n", dst.c_str());
             return 1;
@@ -382,9 +402,18 @@ int main(int argc, char** argv)
             std::fprintf(stderr, "%s: cannot read\n", args[2].c_str());
             return 1;
         }
+        // -t and -a are passed in, not applied after: the type -t names is
+        // the one that decides whether a listing is tokenized. The tool used
+        // to switch tokenizing off whenever -t was given, so `-t BAS` stored a
+        // listing as ASCII under type BAS (with aux $0000).
+        pom2::ImportOptions options;
+        options.tokenizeListings  = tokenize;
+        options.dropResourceFork  = dataForkOnly;
+        options.unwrapAppleSingle = unwrap && !raw;
+        if (typeGiven) options.type = typeArg;
+        if (auxGiven)  options.aux  = static_cast<int>(auxArg);
         pom2::ImportedFile imported;
-        if (!pom2::importHostFile(args[2], data, imported, error, tokenize && !typeGiven,
-                                   dataForkOnly)) {
+        if (!pom2::importHostFile(args[2], data, imported, error, options)) {
             std::fprintf(stderr, "%s: %s\n", args[2].c_str(), error.c_str());
             return 1;
         }

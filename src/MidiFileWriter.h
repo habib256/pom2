@@ -15,8 +15,8 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // MidiFileWriter — a recording of what a MIDI OUT sent, as a Standard MIDI
-// File (format 0, one track). Timing comes from the messages' emulated CPU
-// cycles, never from the wall clock: a recording made under the speed
+// File (format 0, one track). Timing comes from the messages' emulated time
+// stamps, never from the wall clock: a recording made under the speed
 // menu's x4, or while the window was frozen, has the tempo the program
 // played at, and two runs of one program give the same file.
 //
@@ -46,10 +46,18 @@ public:
     static constexpr int kMicrosPerQuarter = 500000;   // 120 bpm
     static constexpr double kTicksPerSecond = 960.0;
 
-    /// Start a recording whose time zero is `startCycle`, at `cpuHz`.
+    /// Start a recording whose time zero is `startCycle`, the messages'
+    /// stamps counting `cpuHz` a second of the machine's time (the Passport
+    /// card's bus ticks at the standard's clock: MidiOutputCoordinator).
     void start(uint64_t startCycle, double cpuHz);
     bool recording() const { return recording_; }
     void add(const MidiMessage& m);
+    /// The stamps start over (the card was rebuilt — Slot Config's Apply, a
+    /// profile switch, a session that rebuilt the machine — and a new card
+    /// counts from zero): `oldStamp` on the old count is the same instant as
+    /// `newStamp` on the new one, which counts `cpuHz` a second. Without it
+    /// every later message sat below the start and landed on one tick.
+    void rebase(uint64_t oldStamp, uint64_t newStamp, double cpuHz);
     /// Events kept so far (channel messages + SysEx).
     std::size_t events() const { return events_; }
 
@@ -61,10 +69,12 @@ public:
 
 private:
     void putVarLen(uint32_t v);
+    uint64_t tickAt(uint64_t stamp) const;   ///< never before lastTick_
 
     bool recording_ = false;
     uint64_t startCycle_ = 0;
     double cpuHz_ = 1022727.0;
+    uint64_t baseTick_ = 0;          ///< the file's tick at startCycle_ (rebase)
     uint64_t lastTick_ = 0;
     std::vector<uint8_t> track_;     ///< events after the tempo, no End of Track
     std::size_t events_ = 0;

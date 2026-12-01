@@ -963,10 +963,13 @@ void MainWindow::renderAiControlPanelWindow()
         }
     }
 
-    if (token.empty()) {
+    // Judged on the token the server enforces: one that is only whitespace is
+    // open mode, and trailing spaces do not make a short one long enough.
+    const std::string enforced = pom2::AiControlServer::normalizeToken(token);
+    if (enforced.empty()) {
         ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f),
                            "Open mode: any local process can drive POM2.");
-    } else if (token.size() < pom2::AiControlServer::kMinTokenLength) {
+    } else if (enforced.size() < pom2::AiControlServer::kMinTokenLength) {
         ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.3f, 1.0f),
                            "Token is shorter than %zu characters — guessable.",
                            pom2::AiControlServer::kMinTokenLength);

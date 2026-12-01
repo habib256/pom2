@@ -4854,19 +4854,30 @@ prescaler phase: no remainder to lose. Both chips follow the MACHINE clock
 (`setMachineCpuClock`), not the speed menu's pacing: at x2 they ran at half
 the machine's rate until 2026-11-30. Under the host-pacing law (§ Clock &
 threading) the notes go to a HOST synthesiser: their tempo is k times the
-x1 tempo by construction (the scheduler converts cycles at the paced clock),
-their pitch cannot move — a note number is a note number. The `.mid` file
-is timed from the cycles at the machine's rate and plays at x1 whatever k.
+x1 tempo by construction (the scheduler converts bus ticks at the bus clock
+times k), their pitch cannot move — a note number is a note number. The
+`.mid` file is timed from the bus ticks at the bus clock and plays at x1
+whatever k.
 
 **Host side.** The card keeps every byte that finishes leaving, stamped with
-its CPU cycle (`drainMidiOut`). `MainWindow::pumpMidiOut` drains it each
+its CPU cycle and with its **slot-bus tick** (`drainMidiOut`,
+`MidiOutByte::busTick`). The output is timed by the bus tick, never the
+cycle: under an accelerator a cycle is worth a different time on each side of
+a change of speed — a Zip Chip slows slot 2 for 52 ms at every `$C0A8/$C0A9`
+access, so a 200 ms rest is ~52k slow cycles plus ~592k fast ones — and no
+single clock converts that stream (until 2026-12-01 the `.mid` took the
+machine clock sampled when the recording began, and wrote that rest as
+~161 ms or ~644 ms). A bus tick is always `1 / busHz()` of the machine's
+time. The SDK hands the same stamp out (`Core::MidiByte::busTick`,
+`Core::midiBusHz()`), and the libretro core times RetroArch's MIDI driver by
+it. `MainWindow::pumpMidiOut` drains it each
 frame under the lock and hands it to `MidiOutputCoordinator`:
 `MidiMessageAssembler` (MIDI 1.0: running status, real-time inside a
 message, SysEx, system common) turns bytes into messages; `MidiFileWriter`
-records them as a format-0 Standard MIDI File timed **from the cycles only**
+records them as a format-0 Standard MIDI File timed **from the bus ticks only**
 (960 ticks a second; a recording under x4 or a frozen window keeps the
 program's tempo); a sender thread plays them through `HostMidiPort` at
-`anchor + cycles / clock + 30 ms`, re-anchoring when a message is more than
+`anchor + ticks / (bus clock x k) + 30 ms`, re-anchoring when a message is more than
 500 ms early or 150 ms late (fast-forward, pause). When the card disappears
 or the port changes, every channel gets CC 123 + CC 120. Backends: CoreMIDI
 destinations, a virtual source, and Apple's DLS synth AudioUnit on macOS;
@@ -5664,6 +5675,23 @@ images remain mounted, exercise error recovery, and verify the CPU state
 lock remains available during a blocked synchronization.
 
 ### Background floppy persistence (`MediaAutosave.h`)
+
+*(2026-12-01, bug hunt.)* Three rules added to what follows. **A mount's
+side files are its own**: the `.guest-…` copy of a diverted mount and the
+`.recovered.woz` of a refused save are HELD by the mount that writes them
+(`holdMediaSideFile`; `imageMountedElsewhere` refuses to mount one in another
+drive until that disk is ejected), are checked like any image before a write
+(changed by another program → left alone, the hold released, a fresh name:
+`.recovered.2.woz` …), and a recovery copy already holding the bytes about
+to be written is reused, not rewritten — before, every retry replaced it,
+and a save made into it from a second drive was lost. **No capture while a
+drive is being written**: `DiskIICard::autosavedMedia()` hands out one
+adapter per drive that only collects while the write session is open
+(selected, spinning, Q7 high), so a forced sync fails with "drive N is being
+written to" instead of saving a half-written sector. **The on-board 3.5"
+drive is reserved for the length of a host eject's commit**
+(`Sony35Drive::reserveHostEject`): a guest eject strobed meanwhile is held,
+and a failed commit leaves the disk loaded and dirty.
 
 *(2026-09-19.)* Floppies follow the block policy, so anything that reads the
 file while the disk is still in the drive — a test, a script checking a
@@ -9762,7 +9790,11 @@ client does. And `POST /reset` with a body but no readable `kind`
 (`{'kind':'soft'}`, `kind=soft`) is a 400; only an empty body or `{}` means
 the default hard reset.
 
-An HTTP/1.1 listener on **loopback only** (`INADDR_LOOPBACK`, default port
+An HTTP/1.1 listener on **loopback only** (127.0.0.1 and, since 2026-12-01,
+`[::1]` on the same port — left free, the IPv6 loopback could be taken by
+any local process, which then received the token of a client dialling
+`localhost`; with no IPv6 the server runs on v4 alone, and a `[::1]` port
+already taken is a logged warning; `AiControlServer_Listener.h`; default port
 **6503** — deliberately one off the SSC's 6502) that lets an external process
 drive POM2 the way a human drives the UI. Written for AI agents: `curl` or an
 MCP driver types at the keyboard, resets, mounts disks, peeks/pokes RAM, takes
@@ -11024,12 +11056,16 @@ hunt #14)*. libslirp's flag refuses the *alias* route (`10.0.2.2`, which
 (or `0.0.0.0`) *directly* is an ordinary foreign destination and slirp
 dials it. Three raw guest paths land in `transmit()` — the CS8900A's TX
 buffer, the W5100's MACRAW and IPRAW — so `SlirpBackend::transmit` drops
-any IPv4 frame whose destination is 127/8, 0/8 or 169.254/16 while
-`allowHostLoopback` is false, and says so once. Deliberately narrower than
-`W5100Device::checkDestination`: 224/4 and 255.255.255.255 must stay, or the
-guest's DHCP DISCOVER never reaches slirp's own server. Pinned by
-`slirp_loopback_fence` (four cases including the opt-in; exit 77 without
-libslirp). The same policy now lives in four places — `W5100Device`,
+any IPv4 frame whose destination is 127/8 while `allowHostLoopback` is
+false, and says so once. **The opt-in opens the loopback and nothing else**
+*(2026-12-01)*: 0/8, 169.254/16, 224/4 and 240/4 are dropped whatever the
+setting (`framesNamesReservedRange`) — until then they sat behind the same
+test, so `uthernet_allow_loopback` also opened the link-local range, a cloud
+VM's metadata address included, on libslirp < 4.9.6. One exception: the
+limited broadcast 255.255.255.255 to UDP port 67, the DHCP DISCOVER of a
+guest with no address, which slirp's own server answers in-process (224/4
+was left open "for DHCP" until that date; DHCP never needed it). Pinned by
+`slirp_loopback_fence` (the opt-in on and off; exit 77 without libslirp). The same policy now lives in four places — `W5100Device`,
 `FujiNetNetDevice`, the slirp backend and the built-in NAT's
 `nat::routeDestination` — a drift risk to keep in mind when one of them
 changes; they are not interchangeable (an IPRAW DHCP broadcast
@@ -15396,6 +15432,16 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   seam event at the beam that no instruction made (`kComposite`): the list
   leaves it out.
 
+- **What a replay leaves alone** *(2026-12-01)*. The Memory Heatmap and the
+  `$C066-$C069` cycle monitor record nothing of a Step Back / Run Back replay
+  (`pom2::HeatReplayMute`, thread-local, held for the whole verb: the replay
+  steps the CPU on the caller's thread with the worker parked). Before, the
+  replay cleared the map and filed each replayed opcode fetch as a data read
+  under a stale PC. After an abandon the map is untouched; after a landing it
+  restarts at the next real access, as after any rewind. And the landing's
+  run-up — the frames replayed BEFORE the landing frame — is abandoned like
+  the main replay when it reaches the outside (`outsideEpoch()` moved): it
+  used to land anyway, behind a write the medium keeps.
 - **Step Back and Run Back** (`EmulationController_TimeTravel.cpp`). A 6502
   does not run backwards and POM2 keeps no undo log; it has the rewind ring,
   the whole machine once per video frame. *Step Back* restores the newest

@@ -313,6 +313,48 @@ int main()
               "later saves patch the copy");
         check(firstByteOfBlock(p, 5) == 0x77, "and never the foreign file");
 
+        // The copy is a file too, and another program can rewrite it. It is
+        // then left alone and the guest's disk goes, whole, to a fresh copy
+        // (bug hunt 2026-12-01; before, its blocks were merged into whatever
+        // had been put there: the copy carried no stamp to check against).
+        writeRaw(copy, 24, 0x66);
+        blk.assign(kBlk, 0xB3);
+        check(b.writeBlock(6, blk.data()) && b.saveDirty() && !b.hasUnsavedChanges(),
+              "the save lands, in a new copy");
+        const fs::path copy2 = b.path();
+        check(copy2 != copy && copy2 != p &&
+                  copy2.filename().string().find("synced.guest-") == 0,
+              "a fresh copy beside the image");
+        check(fs::file_size(copy) == 24 * kBlk && firstByteOfBlock(copy, 6) == 0x66,
+              "the rewritten copy is left as the other program wrote it");
+        check(fs::exists(copy2) && fs::file_size(copy2) == 16 * kBlk &&
+                  firstByteOfBlock(copy2, 2) == 0xA1 && firstByteOfBlock(copy2, 5) == 0xB2 &&
+                  firstByteOfBlock(copy2, 6) == 0xB3,
+              "the new copy holds the guest's whole disk");
+        check(b.divertedFrom() == p.string(), "still diverted from the image");
+        blk.assign(kBlk, 0xB4);
+        check(b.writeBlock(7, blk.data()) && b.saveDirty() && b.path() == copy2.string() &&
+                  firstByteOfBlock(copy2, 7) == 0xB4,
+              "and its later saves patch the new copy");
+
+        // The copy deleted (it looks like junk beside the image): only the
+        // dirty blocks travel, so patching it again could never work — every
+        // later save failed, the quit included. The save starts a fresh copy
+        // and sends it the whole volume.
+        std::error_code rmEc;
+        fs::remove(copy2, rmEc);
+        blk.assign(kBlk, 0xB5);
+        check(b.writeBlock(8, blk.data()) && b.saveDirty() && !b.hasUnsavedChanges(),
+              "a save after the copy was deleted lands");
+        const fs::path copy3 = b.path();
+        check(copy3 != copy2 && copy3 != copy && copy3 != p &&
+                  copy3.filename().string().find("synced.guest-") == 0,
+              "in a fresh copy beside the image");
+        check(fs::exists(copy3) && fs::file_size(copy3) == 16 * kBlk &&
+                  firstByteOfBlock(copy3, 2) == 0xA1 && firstByteOfBlock(copy3, 7) == 0xB4 &&
+                  firstByteOfBlock(copy3, 8) == 0xB5,
+              "which holds the guest's whole disk");
+
         // The image mounted again (the user took the other program's
         // version) is an ordinary mount: its saves go to it, not to a copy.
         pom2::Block512Backing again;
@@ -343,6 +385,47 @@ int main()
         check(copy.extension() == ".hdv" && fs::file_size(copy) == 8 * kBlk && firstByteOfBlock(copy, 1) == 0xE1,
               "to a bare .hdv volume");
         check(b.imageDataOffset() == 64, "the base image's offset is unchanged");
+    }
+
+    // 7. Two captures of the image in flight when it is replaced (a sync or
+    //    an eject during a background save): the late one's verdict about
+    //    the image must not touch the copy made since. It re-armed the
+    //    whole-volume capture for good, over a copy that already existed.
+    {
+        const fs::path p = dir / "late.hdv";
+        writeRaw(p, 16, 0x11);
+        pom2::Block512Backing b;
+        b.setWriteBackEnabled(true);
+        check(b.loadImage(p.string()), "the image mounts");
+        std::vector<uint8_t> blk(kBlk, 0xD1);
+        check(b.writeBlock(2, blk.data()), "a first write");
+        auto first = b.takeWriteBack();
+        check(b.writeBlock(3, blk.data()), "a second write");
+        auto second = b.takeWriteBack();
+        check(first.valid && second.valid && first.path == p.string() &&
+                  second.path == p.string(),
+              "two captures of the image");
+        writeRaw(p, 32, 0x77);                   // another program replaces it
+        std::string error;
+        check(!pom2::Block512Backing::commitWriteBack(std::move(first), error),
+              "the first commit refuses the replaced image");
+        b.restoreDirty({2});
+        check(b.writeBlock(4, blk.data()), "the guest writes on");
+        auto divert = b.takeWriteBack();
+        check(divert.valid && divert.path != p.string() && !divert.wholeVolume.empty(),
+              "the next capture diverts, whole");
+        const std::string copy = divert.path;
+        check(pom2::Block512Backing::commitWriteBack(std::move(divert), error) && fs::exists(copy),
+              "and creates the copy");
+        check(!pom2::Block512Backing::commitWriteBack(std::move(second), error),
+              "the late commit refuses the image too");
+        check(b.writeBlock(5, blk.data()), "the guest writes again");
+        auto next = b.takeWriteBack();
+        check(next.valid && next.path == copy && next.wholeVolume.empty(),
+              "the copy stands, and only the dirty blocks travel");
+        check(pom2::Block512Backing::commitWriteBack(std::move(next), error) &&
+                  firstByteOfBlock(copy, 5) == 0xD1 && firstByteOfBlock(p, 5) == 0x77,
+              "the save patches the copy");
     }
 
     std::error_code ec;

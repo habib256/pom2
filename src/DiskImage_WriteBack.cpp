@@ -6,7 +6,8 @@
 // and without the image (`DiskImage::commitWriteBack` is static; the Disk II
 // eject has moved the image out by then, the background autosave keeps it
 // mounted). Phase 1, the capture under `stateMutex`, is
-// `DiskImage::takeWriteBack` in DiskImage.cpp.
+// `DiskImage::takeWriteBack` in DiskImage.cpp; the background autosave's poll
+// that runs both is at the end of this file.
 //
 // Three rules live here, and each one exists because the opposite lost a
 // user's data with a success message.
@@ -34,6 +35,11 @@
 //      process dies before the guest repairs the track — and the error says
 //      where. The commit still FAILS: the dirty flags stay set, the retry
 //      runs, and the day the track decodes again the image itself is written.
+//      That copy is the mount's own side file (MediaAutosave.h): held by the
+//      mount so no other drive can mount it meanwhile, never written over a
+//      file the mount did not leave there (`recoveryPathFor`), and not
+//      rewritten by a retry that would put the same bytes back — nor a new
+//      one made by a remount when an earlier copy already holds them.
 //      [D] Casso DiskImageStore.cpp:923-938 @ 2d899adf — same fallback.
 
 #include "DiskImage.h"
@@ -47,7 +53,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -136,12 +144,81 @@ bool reportUndecodable(const std::vector<int>& tracks, const std::string& recove
                 "write-back off to eject without saving.";
     if (!recovered.empty())
         lastError += " The complete disk as the guest sees it was saved to " +
-                     recovered + ", which mounts as it is.";
+                     recovered + ", which mounts as it is once this disk is "
+                     "ejected (until then this drive may still rewrite it).";
     else if (!recoveryError.empty())
         lastError += " A recovery copy could not be written either: " +
                      recoveryError;
     pom2::log().warn("Disk II", "Save refused — " + lastError);
     return false;
+}
+
+/// Where rule 3's copy goes: `<target>.recovered.woz`, or `.recovered.2.woz`,
+/// `.3`, … when the name before it holds a file this mount did not write
+/// (another program's, another drive's, a leftover of an earlier run). That
+/// copy used to be replaced on every retry with no check at all (bug hunt
+/// 2026-12-01). The same name comes back on every retry, since the first
+/// candidate that is absent or this mount's own wins. Runs inside the write
+/// callback, so with the commit-order lock held.
+struct RecoveryName {
+    std::string path;              ///< empty: every name holds other contents
+    bool        unchanged = false; ///< the file there already holds these bytes
+    bool        foreign   = false; ///< …and this mount did not write it
+};
+
+constexpr int kRecoveryNames = 99;
+
+bool isNoHolder(const std::weak_ptr<const void>& holder)
+{
+    const std::weak_ptr<const void> none;
+    return !holder.owner_before(none) && !none.owner_before(holder);
+}
+
+/// Whether the regular file at `path` holds exactly `bytes` (a link or
+/// anything unreadable does not).
+bool fileHoldsExactly(const std::string& path, const std::vector<uint8_t>& bytes)
+{
+    std::error_code ec;
+    const auto p = pom2::fsPath(path);
+    if (!std::filesystem::is_regular_file(std::filesystem::symlink_status(p, ec)) || ec) return false;
+    if (std::filesystem::file_size(p, ec) != bytes.size() || ec) return false;
+    std::ifstream in(p, std::ios::binary);
+    std::vector<uint8_t> got(bytes.size());
+    in.read(reinterpret_cast<char*>(got.data()), static_cast<std::streamsize>(got.size()));
+    return in.gcount() == static_cast<std::streamsize>(got.size()) && got == bytes;
+}
+
+RecoveryName recoveryPathFor(const std::string& target, uint64_t lineage,
+                             const std::weak_ptr<const void>& holder,
+                             const std::vector<uint8_t>& woz)
+{
+    const std::uint64_t wozHash = pom2::hashMediaBytes(woz.data(), woz.size());
+    for (int n = 1; n <= kRecoveryNames; ++n) {
+        const std::string candidate =
+            n == 1 ? target + ".recovered.woz"
+                   : target + ".recovered." + std::to_string(n) + ".woz";
+        std::uint64_t hash = 0;
+        switch (pom2::mediaSideFileStateLocked(candidate, lineage, &hash)) {
+        case pom2::MediaSideFileState::Absent:
+            return {candidate, false, false};
+        case pom2::MediaSideFileState::Ours:
+            return {candidate, hash != 0 && hash == wozHash, false};
+        case pom2::MediaSideFileState::Stranger:
+            // The table of what a mount wrote lives in memory: a remount, or
+            // the next run, sees its own earlier copy as a stranger's, and
+            // took a new name on every one of them until the 99 ran out. A
+            // copy that already holds these very bytes IS the recovery copy:
+            // nothing is written over it (so nothing can be lost), and it is
+            // not held, since this mount never writes it.
+            if (fileHoldsExactly(candidate, woz)) return {candidate, true, true};
+            // Not this mount's any more (or never was): if it held the name
+            // — its copy, rewritten since by another program — it lets go,
+            // and the file mounts like any other. Never another mount's hold.
+            if (!isNoHolder(holder)) pom2::unholdMediaSideFile(candidate, holder);
+            break;
+        }
+    }
+    return {};
 }
 
 bool isUnformatted(const DiskImage::TrackBuffer& t)
@@ -269,6 +346,9 @@ bool DiskImage::commitWriteBack(PendingWriteBack&& pending, std::string& error,
     // In capture order: the background autosave and the eject / swap / flush
     // paths commit from different threads (MediaAutosave.h). The same lock
     // also serialises the sector formats' read-modify-write of the file.
+    // A copy of the token: the callback moves nothing out of `pending`, but
+    // the argument must outlive the call either way.
+    const std::weak_ptr<const void> holder = pending.holder;
     return pom2::commitMediaInOrder(pending.path, pending.lineage, pending.seq,
                                     pending.mounted, error, divertedTo,
         [&pending](const std::string& target, bool wholeSurface, std::string& err) {
@@ -361,13 +441,38 @@ bool DiskImage::commitWriteBack(PendingWriteBack&& pending, std::string& error,
             // refusal is reported.
             std::string recovered, recoveryError;
             if (pending.surface.size() == static_cast<std::size_t>(kTracks)) {
-                const std::string wozPath = target + ".recovered.woz";
                 const std::vector<uint8_t> woz = buildWozFromSurface(pending.surface, is13);
-                if (writeFileAtomic(wozPath, recoveryError, [&](std::ofstream& wf) {
-                        wf.write(reinterpret_cast<const char*>(woz.data()),
-                                 static_cast<std::streamsize>(woz.size()));
-                    }))
+                const RecoveryName name =
+                    recoveryPathFor(target, pending.lineage, pending.holder, woz);
+                const std::string& wozPath = name.path;
+                if (wozPath.empty()) {
+                    // Said, not skipped: the refusal names why no copy exists.
+                    recoveryError = "every recovery name beside " + target + " (.recovered.woz to "
+                                    ".recovered." + std::to_string(kRecoveryNames) +
+                                    ".woz) holds a file with other contents that this mount "
+                                    "did not write; move them away and the next retry writes one";
+                } else if (name.foreign) {
+                    // Another run's copy of this very surface: nothing to
+                    // write, nothing to hold.
                     recovered = wozPath;
+                } else {
+                    // Held by the mount before it exists, so no other drive
+                    // can take it while this mount may still rewrite it.
+                    pom2::holdMediaSideFile(wozPath, pending.holder);
+                    // Rule 3 runs on every retry (5 s, backing off to a
+                    // minute) for as long as the track stays broken. The copy
+                    // already there holding these very bytes is left alone.
+                    if (name.unchanged) {
+                        recovered = wozPath;
+                    } else if (writeFileAtomic(wozPath, recoveryError, [&](std::ofstream& wf) {
+                                   wf.write(reinterpret_cast<const char*>(woz.data()),
+                                            static_cast<std::streamsize>(woz.size()));
+                               })) {
+                        pom2::noteMediaSideFileLocked(wozPath, pending.lineage,
+                                                      woz.data(), woz.size());
+                        recovered = wozPath;
+                    }
+                }
             }
             return reportUndecodable(undecodable, recovered, recoveryError, err);
         }
@@ -379,5 +484,43 @@ bool DiskImage::commitWriteBack(PendingWriteBack&& pending, std::string& error,
             ? "Saved the guest's copy to " + target
             : "Saved " + std::to_string(decodedTracks) + pending.summary);
         return true;
+    }, holder);
+}
+
+// ── The background autosave's poll (MediaAutosave.h) ───────────────────────
+// Phase 1 and the hand-off to the commit worker, `stateMutex` held.
+std::shared_ptr<pom2::MediaCommitOperation>
+DiskImage::pollAutosave(pom2::MediaCommitExecutor& executor, bool force)
+{
+    if (autosave_.collect("Disk II")) {
+        dirty.fill(false);
+        wozQtDirty.fill(false);
+        anyDirty = false;
+    }
+    const bool pending = autosaveCaptureOwed();
+    if (!autosave_.due(pending, force)) return autosave_.inFlight();
+    auto capture = std::make_shared<PendingWriteBack>();
+    if (!takeWriteBack(*capture)) {
+        autosave_.refuse(lastError);
+        return autosave_.inFlight();
+    }
+    if (!capture->valid) return autosave_.inFlight();
+    return autosave_.start(executor, [capture] {
+        pom2::MediaCommitResult r;
+        r.ok = commitWriteBack(std::move(*capture), r.error, &r.divertedTo);
+        return r;
     });
+}
+
+std::shared_ptr<pom2::MediaCommitOperation>
+DiskImage::pollAutosaveHeld(pom2::MediaCommitExecutor&)
+{
+    if (autosave_.collect("Disk II")) {
+        dirty.fill(false);
+        wozQtDirty.fill(false);
+        anyDirty = false;
+    }
+    const bool pending = autosaveCaptureOwed();
+    (void)autosave_.due(pending, /*force=*/false);   // bookkeeping only
+    return autosave_.inFlight();
 }

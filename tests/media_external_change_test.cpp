@@ -4,7 +4,9 @@
 //
 // Three ways a mounted 5.25" image used to lose data under a success message,
 // and the behaviour that replaces each (DiskImage_WriteBack.cpp,
-// MediaAutosave.h "External change", DiskImage::integrityWarning):
+// MediaAutosave.h "External change", DiskImage::integrityWarning) — plus the
+// files POM2 writes beside an image (a diverted copy, a recovery copy), which
+// are checked the same way and held by their mount (2026-12-01):
 //
 //   1. the image file changed by another program while mounted — the commit
 //      replaced it (and, for a sector format, mixed the two states);
@@ -19,6 +21,7 @@
 
 #include "DiskImage.h"
 #include "MediaAutosave.h"
+#include "MediaNotch.h"
 #include "SyncGapWrite.h"
 
 #include <chrono>
@@ -129,6 +132,32 @@ bool commit(DiskImage& img, std::string& error, std::string& divertedTo)
     return DiskImage::commitWriteBack(std::move(pending), error, &divertedTo);
 }
 
+/// Whether a live mount holds `f` as one of its side files (MediaAutosave.h:
+/// a diverted copy, a recovery copy) — what "one image, one drive" refuses.
+bool heldByAMount(const fs::path& f)
+{
+    for (const std::string& s : pom2::heldMediaSideFiles()) {
+        std::error_code ec;
+        if (fs::equivalent(fs::path(s), f, ec) && !ec) return true;
+    }
+    return false;
+}
+
+/// Break ONE data field of `track`: a byte that is not a 6-and-2 nibble in
+/// the middle of the first data field. Returns the field's index, or -1.
+int breakOneSector(DiskImage& img, int track)
+{
+    for (int i = 0; i + 2 < DiskImage::kNibblesPerTrack; ++i)
+        if (img.nibbleAt(track, i) == 0xD5 && img.nibbleAt(track, i + 1) == 0xAA &&
+            img.nibbleAt(track, i + 2) == 0xAD) {
+            img.writeNibbleAt(track, i + 100, 0x80);
+            return i;
+        }
+    std::printf("FAIL: no data field on track %d\n", track);
+    ++failures;
+    return -1;
+}
+
 // ── 1. External change ──────────────────────────────────────────────────────
 
 void externalChangeDivertsSectorImage()
@@ -185,6 +214,7 @@ void explicitSaveReportsTheDiversion()
     const auto mounted = pattern(17), external = pattern(101);
     writeFile(p, mounted);
     auto img = mount(p);
+    CHECK(img->persistedPath() == p.string());
     rewriteExternally(p, external);
     touchTrack(*img, 5);
     CHECK(img->saveDirty());
@@ -194,6 +224,10 @@ void explicitSaveReportsTheDiversion()
     CHECK(readFile(p) == external);
     if (copies.size() != 1) return;
     CHECK(readFile(copies.front()) == mounted);
+    // What a remount opens — a slot rebuild, the next launch, a session's
+    // reopen — is the guest's disk, not the file the other program wrote.
+    CHECK(img->getPath() == p.string());
+    CHECK(img->persistedPath() == copies.front().string());
     const auto status = img->persistence();
     CHECK(status.state == "diverted");
     CHECK(status.error.find(copies.front().string()) != std::string::npos);
@@ -265,6 +299,81 @@ void autosaveReportsTheDiversion()
     autosave.describe(p, /*loaded=*/true, /*dirty=*/false, /*enabled=*/true);
     CHECK(p.state == "diverted");
     CHECK(p.error.find("x.guest-1.dsk") != std::string::npos);
+}
+
+// The sibling a diverted mount saves to is a file like any other: another
+// program may rewrite it while the mount lives. Every commit used to replace
+// it whole, unchecked (bug hunt 2026-12-01). Now: left alone, and the mount
+// carries on in a fresh sibling — which it holds, so no other drive can mount
+// it meanwhile.
+void changedSiblingIsLeftAlone()
+{
+    const fs::path p = workDir() / "sibling.dsk";
+    const auto mounted = pattern(41), external = pattern(43), stranger = pattern(45);
+    writeFile(p, mounted);
+    auto img = mount(p);
+    rewriteExternally(p, external);
+    touchTrack(*img, 5);
+    std::string error, first;
+    CHECK(commit(*img, error, first));
+    CHECK(!first.empty());
+    CHECK(heldByAMount(first));                // the mount's own, while it lives
+
+    rewriteExternally(first, stranger);        // somebody edits the copy
+    touchTrack(*img, 9);
+    std::string second;
+    CHECK(commit(*img, error, second));
+    CHECK(!second.empty() && second != first);
+    CHECK(readFile(first) == stranger);        // left as that program wrote it
+    CHECK(!second.empty() && readFile(second) == mounted);
+    CHECK(readFile(p) == external);
+    CHECK(heldByAMount(second));
+    CHECK(!heldByAMount(first));               // abandoned: that program's file now
+    // Sticky again, on the new copy.
+    touchTrack(*img, 11);
+    std::string third;
+    CHECK(commit(*img, error, third));
+    CHECK(third == second);
+
+    img.reset();                               // ejected: the copies are free
+    CHECK(!heldByAMount(first) && !heldByAMount(second));
+}
+
+// Write-protecting the copy (the Disk Library's notch) moves neither its time
+// nor its size, so it read as untouched, and the next save replaced it — the
+// atomic replace even carried the read-only mode onto the new contents. The
+// notch is the disk's: the copy is left alone like a stranger's.
+void notchedSiblingIsNeverRewritten()
+{
+    const fs::path p = workDir() / "notched.dsk";
+    writeFile(p, pattern(51));
+    auto img = mount(p);
+    rewriteExternally(p, pattern(53));
+    touchTrack(*img, 5);
+    std::string error, first;
+    CHECK(commit(*img, error, first));
+    CHECK(!first.empty());
+    if (first.empty()) return;
+    // Set back an hour first (Windows sets no time on a read-only file): a
+    // rewrite would move it.
+    fs::last_write_time(first, fs::last_write_time(first) - std::chrono::hours(1));
+    const auto firstTime = fs::last_write_time(first);
+    std::error_code ec;
+    fs::permissions(first, fs::perms::owner_write | fs::perms::group_write |
+                               fs::perms::others_write,
+                    fs::perm_options::remove, ec);
+    // A process that may write anything (root) sees no notch: nothing to pin.
+    const bool notched = !ec && pom2::mediaFileIsReadOnly(first);
+    touchTrack(*img, 9);
+    std::string second;
+    CHECK(commit(*img, error, second));
+    if (notched) {
+        CHECK(!second.empty() && second != first);
+        CHECK(fs::last_write_time(first) == firstTime);   // never rewritten
+        CHECK(!second.empty() && readFile(second) == pattern(51));
+        CHECK(!heldByAMount(first));
+    }
+    fs::permissions(first, fs::perms::owner_write, fs::perm_options::add, ec);
 }
 
 // ── 2. Damaged WOZ ──────────────────────────────────────────────────────────
@@ -344,6 +453,49 @@ void unreadableTrackRecordMountsReadOnly()
     CHECK(img->isFileWriteProtected());      // it used to mount writable
 }
 
+// A TRK record whose track data starts inside the TRK table (start block 1
+// or 2: bytes 512-1535, the table being 256-1535) read as it was and mounted
+// WRITABLE, so a guest write spliced its bits over TRK records; two records
+// sharing data wrote each other's track (bug hunt 2026-12-01). They still
+// read — the file is not refused — but the image is held read-only, as the
+// 3.5" loader already did.
+void trackDataOverTheTrkTableMountsReadOnly()
+{
+    const fs::path p = workDir() / "overtable.woz";
+    auto woz = soundWoz();
+    woz[256 + 3 * 8 + 0] = 2;                  // track 3's data at block 2
+    woz[256 + 3 * 8 + 1] = 0;
+    restampCrc(woz);
+    writeFile(p, woz);
+    auto img = mount(p);
+    CHECK(img->isLoaded());
+    CHECK(img->integrityWarning().find("TRK table") != std::string::npos);
+    CHECK(img->isFileWriteProtected());
+    CHECK(img->trackBitLength(3 * 4) > 0);     // still read, as before
+    DiskImage::PendingWriteBack pending;
+    CHECK(img->takeWriteBack(pending) && !pending.valid);
+}
+
+void overlappingTrackRecordsMountReadOnly()
+{
+    const fs::path p = workDir() / "overlap.woz";
+    auto woz = soundWoz();
+    // Track 4's record points at track 3's data.
+    woz[256 + 4 * 8 + 0] = woz[256 + 3 * 8 + 0];
+    woz[256 + 4 * 8 + 1] = woz[256 + 3 * 8 + 1];
+    restampCrc(woz);
+    writeFile(p, woz);
+    auto img = mount(p);
+    CHECK(img->isLoaded());
+    CHECK(img->integrityWarning().find("another record") != std::string::npos);
+    CHECK(img->isFileWriteProtected());
+    // …while the sound image it came from stays writable.
+    const fs::path q = workDir() / "notoverlap.woz";
+    writeFile(q, soundWoz());
+    auto sound = mount(q);
+    CHECK(sound->integrityWarning().empty() && !sound->isFileWriteProtected());
+}
+
 // ── 3. A track that no longer fits the format ───────────────────────────────
 
 void partlyDecodableTrackIsRefusedAndRecovered()
@@ -395,6 +547,92 @@ void partlyDecodableTrackIsRefusedAndRecovered()
     CHECK(readFile(p) == original);
 }
 
+// Rule 3's copy is the mount's own side file. It used to be replaced on every
+// retry with no check, and could be mounted in another drive meanwhile (the
+// refusal said it "mounts as it is"): that drive saved into it, and the next
+// retry here put the old surface back over its work (bug hunt 2026-12-01).
+void recoveryCopyIsTheMountsOwn()
+{
+    const fs::path p = workDir() / "held.dsk";
+    const auto original = pattern(7);
+    writeFile(p, original);
+    // A file this mount did not write already holds the first name — a
+    // leftover of an earlier run, another drive's: never replaced.
+    const fs::path first = p.string() + ".recovered.woz";
+    const std::vector<uint8_t> leftover(1000, 0x5A);
+    writeFile(first, leftover);
+
+    auto img = mount(p);
+    CHECK(breakOneSector(*img, 5) >= 0);
+    std::string error, diverted;
+    CHECK(!commit(*img, error, diverted));
+    CHECK(readFile(first) == leftover);
+    const fs::path second = p.string() + ".recovered.2.woz";
+    CHECK(fs::exists(second));
+    CHECK(error.find(second.filename().string()) != std::string::npos);
+    CHECK(heldByAMount(second));
+    CHECK(!heldByAMount(first));
+    CHECK(readFile(p) == original);
+
+    // A retry that would write the same bytes leaves the copy alone: its
+    // time is set back an hour, and a rewrite would move it.
+    fs::last_write_time(second, fs::last_write_time(second) - std::chrono::hours(1));
+    const auto old = fs::last_write_time(second);
+    CHECK(!commit(*img, error, diverted));
+    CHECK(fs::last_write_time(second) == old);
+    CHECK(error.find(second.filename().string()) != std::string::npos);
+
+    // Changed by another program: left alone, the next name takes the copy.
+    const std::vector<uint8_t> edited(2000, 0xA5);
+    rewriteExternally(second, edited);
+    CHECK(!commit(*img, error, diverted));
+    CHECK(readFile(second) == edited);
+    const fs::path third = p.string() + ".recovered.3.woz";
+    CHECK(fs::exists(third));
+    CHECK(heldByAMount(third));
+    // The copy it abandoned is that program's now: the mount let go of it,
+    // so "one image, one drive" no longer refuses to mount it.
+    CHECK(!heldByAMount(second));
+    if (fs::exists(third)) {
+        auto woz = mount(third);
+        CHECK(woz->isLoaded() && woz->integrityWarning().empty());
+    }
+
+    img.reset();                               // ejected: nothing held any more
+    CHECK(!heldByAMount(third));
+    CHECK(readFile(p) == original);
+
+    // Mounted again (or in the next run): what a mount wrote is remembered
+    // in memory only, so its copy reads as a stranger's — and every remount
+    // took a new name, until the 99 ran out. The copy that already holds
+    // this very surface is reused, untouched and not held.
+    fs::last_write_time(third, fs::last_write_time(third) - std::chrono::hours(1));
+    const auto thirdTime = fs::last_write_time(third);
+    auto again = mount(p);
+    CHECK(breakOneSector(*again, 5) >= 0);
+    CHECK(!commit(*again, error, diverted));
+    CHECK(error.find(third.filename().string()) != std::string::npos);
+    CHECK(fs::last_write_time(third) == thirdTime);
+    CHECK(!fs::exists(p.string() + ".recovered.4.woz"));
+    CHECK(!heldByAMount(third));
+    again.reset();
+
+    // Every name taken by other contents: the refusal says so — it used to
+    // say nothing about the copy it did not write.
+    const fs::path q = workDir() / "crowded.dsk";
+    writeFile(q, original);
+    for (int n = 1; n <= 99; ++n)
+        writeFile(n == 1 ? q.string() + ".recovered.woz"
+                         : q.string() + ".recovered." + std::to_string(n) + ".woz",
+                  std::vector<uint8_t>(10, uint8_t(n)));
+    auto crowded = mount(q);
+    CHECK(breakOneSector(*crowded, 5) >= 0);
+    CHECK(!commit(*crowded, error, diverted));
+    CHECK(error.find("move them away") != std::string::npos);
+    CHECK(!fs::exists(q.string() + ".recovered.100.woz"));
+    CHECK(readFile(q) == original);
+}
+
 }  // namespace
 
 int main()
@@ -405,10 +643,15 @@ int main()
     touchedButIdenticalFileIsNotAChange();
     twoMountsOfOneImageDoNotDivertEachOther();
     autosaveReportsTheDiversion();
+    changedSiblingIsLeftAlone();
+    notchedSiblingIsNeverRewritten();
     soundWozMountsWritableAndMatchesItsSource();
     crcMismatchMountsReadOnly();
     unreadableTrackRecordMountsReadOnly();
+    trackDataOverTheTrkTableMountsReadOnly();
+    overlappingTrackRecordsMountReadOnly();
     partlyDecodableTrackIsRefusedAndRecovered();
+    recoveryCopyIsTheMountsOwn();
 
     std::error_code ec;
     fs::remove_all(workDir(), ec);

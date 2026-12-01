@@ -204,10 +204,110 @@ int testIieCardRomView()
     return 0;
 }
 
+// The Premium SoftCard //e sits in the aux slot (Memory::AuxSlotPort): while
+// it inverts A15 the 6502's aux accesses land on the physical cell
+// addr ^ $8000, and under RAMRD with the Z80 running a read of aux $2000 is
+// the card's status byte. The CPU takes both (Memory.cpp iieMemRead /
+// iieMemWrite); the view returned aux[addr], so the listing, the viewers and
+// the Watch showed a byte the CPU was not reading, and the debug bank named
+// the wrong RAM. This port answers as PremiumSoftCard.h does, own DRAM cell
+// at $0400-$07FF included.
+struct PremiumPort final : Memory::AuxSlotPort {
+    bool flip = false, run = false;
+    uint8_t status = 0x5A;
+    uint8_t dram[0x400] = {};
+    void c07eWrite(uint8_t) override {}
+    bool flipsA15() const override { return flip; }
+    bool answersStatus(uint8_t& value) const override {
+        if (!run) return false;
+        value = status;
+        return true;
+    }
+    bool divertsAux() const override { return flip || run; }
+    uint8_t* ownCell(uint16_t phys) override {
+        return (phys >= 0x0400 && phys < 0x0800) ? &dram[phys - 0x0400] : nullptr;
+    }
+};
+int testPremiumSoftCardView()
+{
+    using B = pom2::DebugBank;
+    PremiumPort port;                      // outlives the Memory below
+    Memory m;
+    m.clearRam();
+    m.setIIEMode(true);
+    m.resetSoftSwitches();
+    m.setAuxSlotPort(&port);
+    // Distinct patterns: main, aux by physical cell (the aux LC above
+    // $BFFF, the card's DRAM at $0400-$07FF), so the wrong cell shows.
+    for (unsigned a = 0; a < 0xC000; ++a)
+        MemoryFastPathProbe::seedMain(m, static_cast<uint16_t>(a), static_cast<uint8_t>(0x11 + a * 7));
+    for (unsigned p = 0; p < 0x10000; ++p)
+        m.auxPhysical(static_cast<uint16_t>(p)) = static_cast<uint8_t>(0x99 + p * 13 + (p >> 8));
+    int failures = 0;
+    const auto compare = [&](const char* what, unsigned state) {
+        std::vector<uint8_t> bulk(0x10000, 0);
+        m.snapshotCpuView(bulk.data());
+        for (unsigned a = 0; a < 0xC000; ++a) {
+            const uint8_t pv = m.peekCpuView(static_cast<uint16_t>(a));
+            const uint8_t bv = m.memRead(static_cast<uint16_t>(a));
+            if (pv != bv) { fail(what, state, a, pv, bv); ++failures; }
+            if (bulk[a] != pv) { fail("premium bulk", state, a, bulk[a], pv); ++failures; }
+        }
+    };
+    for (int mode = 0; mode < 3; ++mode) {
+        port.flip = mode != 1;                 // 0: flip, 1: status only, 2: both
+        port.run  = mode != 0;
+        m.refreshAuxSlotPort();
+        for (unsigned s : {unsigned{S_RAMRD}, unsigned{S_RAMRD | S_ALTZP},
+                           unsigned{S_80STORE | S_PAGE2 | S_HIRES}, unsigned{0}}) {
+            applyState(m, s);
+            compare("premium value", s | (static_cast<unsigned>(mode) << 12));
+        }
+    }
+    // Not degenerate: the flipped view is not aux[addr], the status is the
+    // card's, and the debug bank names the RAM really reached.
+    port.flip = true; port.run = true;
+    m.refreshAuxSlotPort();
+    applyState(m, S_RAMRD | S_RAMWRT);
+    if (m.peekCpuView(0xA000) != m.auxPhysical(0x2000) ||
+        m.peekCpuView(0xA000) == MemoryFastPathProbe::auxAt(m, 0xA000)) {
+        std::fprintf(stderr, "FAIL premium: the flipped view is not aux $2000\n");
+        ++failures;
+    }
+    if (m.peekCpuView(0x2000) != port.status) {
+        std::fprintf(stderr, "FAIL premium: aux $2000 under RAMRD is not the card's status\n");
+        ++failures;
+    }
+    if (m.debugBank(0x2000) != B{B::Io} || m.debugBank(0x2000, true) != B{B::Aux, 0} ||
+        m.debugBank(0xA000) != B{B::Aux, 0} ||
+        m.debugBank(0x4000) != B{B::AuxLanguage, 0, 1} ||
+        m.debugBank(0x5000) != B{B::AuxLanguage, 0, 2} ||
+        m.debugBank(0x6000) != B{B::AuxLanguage, 0, 0}) {
+        std::fprintf(stderr, "FAIL premium: debugBank does not name the flipped cell's RAM\n");
+        ++failures;
+    }
+    // Write target = the byte memWrite replaces, the flipped cell.
+    const uint8_t replaced = m.peekCpuWriteTarget(0x8500);   // → $0500, the card's DRAM
+    if (replaced != port.dram[0x100]) {
+        std::fprintf(stderr, "FAIL premium: write target is not the flipped cell\n");
+        ++failures;
+    }
+    m.memWrite(0x8500, static_cast<uint8_t>(replaced ^ 0xFF));
+    if (port.dram[0x100] != static_cast<uint8_t>(replaced ^ 0xFF)) {
+        std::fprintf(stderr, "FAIL premium: memWrite did not land on the flipped cell\n");
+        ++failures;
+    }
+    m.setAuxSlotPort(nullptr);
+    if (failures) return 1;
+    std::puts("[ OK ] //e + Premium SoftCard: the view follows the A15 flip and the status byte");
+    return 0;
+}
+
 int main()
 {
     if (testIicPunchedCardRom() != 0) return 1;
     if (testIieCardRomView() != 0) return 1;
+    if (testPremiumSoftCardView() != 0) return 1;
     const std::string rom = findRom();
     if (rom.empty()) {
         std::fprintf(stderr,

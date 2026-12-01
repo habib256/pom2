@@ -13,6 +13,7 @@
 #include "SessionLoadQueue.h"
 #include "SlotBus.h"
 #include "SnapshotIO.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -21,6 +22,11 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace pom2 {
 namespace {
@@ -194,6 +200,8 @@ void collectSessionHostPaths(EmulationController& ctrl, Memory& memory,
 {
     out.clear();
     // Only a path; whether it is a file is decided unlocked, at the save.
+    // A floppy's is `persistedPath()`: a diverted mount reopens its sibling,
+    // never the image another program rewrote meanwhile.
     auto add = [&out](int slot, int drive, const std::string& path) {
         if (!path.empty()) out.push_back({slot, drive, path});
     };
@@ -202,7 +210,7 @@ void collectSessionHostPaths(EmulationController& ctrl, Memory& memory,
         if (auto* disk = dynamic_cast<DiskIICard*>(card)) {
             for (int d = 0; d < DiskIICard::kDriveCount; ++d) {
                 const DiskImage& image = disk->driveImage(d);
-                if (image.isLoaded() && !image.isSessionMedia()) add(slot, d, image.getPath());
+                if (image.isLoaded() && !image.isSessionMedia()) add(slot, d, image.persistedPath());
             }
         } else if (auto* media = dynamic_cast<MountableMediaCard*>(card)) {
             for (int b = 0; b < media->bayCount() && b < 14; ++b) {
@@ -216,7 +224,7 @@ void collectSessionHostPaths(EmulationController& ctrl, Memory& memory,
     if (memory.isIIcClass())
         for (int i = 0; i < EmulationController::kSony35Drives; ++i) {
             const Disk35Image& image = ctrl.disk35(i);
-            if (image.isLoaded() && !image.isSessionMedia()) add(0, i, image.path());
+            if (image.isLoaded() && !image.isSessionMedia()) add(0, i, image.persistedPath());
         }
 }
 
@@ -303,6 +311,36 @@ bool findSessionCoreSection(const std::vector<uint8_t>& core, const char* name,
     return true;
 }
 
+namespace {
+// "/net" or "/net/…" after a LEXICAL normalisation ("/./net/h", "/x/../net/h",
+// "//net" are the same directory to the kernel) — still no file call.
+bool namesAutomountNet(const std::string& p)
+{
+    std::vector<std::string> parts;
+    std::size_t i = 0;
+    while (i < p.size()) {
+        while (i < p.size() && p[i] == '/') ++i;
+        const std::size_t start = i;
+        while (i < p.size() && p[i] != '/') ++i;
+        const std::string part = p.substr(start, i - start);
+        if (part.empty() || part == ".") continue;
+        if (part == "..") { if (!parts.empty()) parts.pop_back(); continue; }
+        parts.push_back(part);
+        if (parts.size() != 1) continue;
+#ifdef __APPLE__
+        // A macOS volume is case-insensitive by default: "/NET/host" and
+        // "/Net/host" reach the same automount as "/net/host".
+        std::string folded = part;
+        for (char& c : folded) if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+        if (folded == "net") return true;
+#else
+        if (part == "net") return true;
+#endif
+    }
+    return false;
+}
+}  // namespace
+
 HostPathShape hostPathShape(const std::string& p, bool hostIsWindows)
 {
     if (p.empty()) return HostPathShape::Relative;
@@ -310,16 +348,22 @@ HostPathShape hostPathShape(const std::string& p, bool hostIsWindows)
     const bool drive = p.size() >= 3 &&
         ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) &&
         p[1] == ':' && slash(p[2]);
+    // Two leading separators, either spelling: a UNC share, or the Win32
+    // "\\?\" / "\\.\" prefixes (which reach a share as "\\?\UNC\…"). On a
+    // POSIX host "//x" is the same directory as "/x" to the kernel, but no
+    // path a POM2 save records starts that way, so it is refused there too.
     const bool unc = p.size() >= 2 && slash(p[0]) && slash(p[1]);
+    if (unc) return HostPathShape::Network;
+    if (!hostIsWindows && p[0] == '/' && namesAutomountNet(p)) return HostPathShape::Network;
     if (hostIsWindows) {
-        if (drive || unc) return HostPathShape::Native;
+        if (drive) return HostPathShape::Native;
         // Rooted with no drive ("/home/x", "\\x"): nothing a save on Windows
         // writes (it records C:\…), so another system's.
         if (slash(p[0])) return HostPathShape::Foreign;
         return HostPathShape::Relative;   // "x.dsk", "C:x.dsk" (drive-relative)
     }
     if (p[0] == '/') return HostPathShape::Native;
-    if (drive || unc) return HostPathShape::Foreign;
+    if (drive) return HostPathShape::Foreign;
     return HostPathShape::Relative;
 }
 
@@ -330,6 +374,125 @@ HostPathShape hostPathShapeHere(const std::string& p)
 #else
     return hostPathShape(p, false);
 #endif
+}
+
+bool physicallyReachesAutomount(const std::string& p, const std::filesystem::path& inside)
+{
+#ifdef _WIN32
+    (void)p; (void)inside;
+    return false;
+#else
+    if (p.empty() || p[0] != '/') return false;
+    const auto split = [](const std::string& s) {
+        std::vector<std::string> parts;
+        std::size_t i = 0;
+        while (i < s.size()) {
+            while (i < s.size() && s[i] == '/') ++i;
+            const std::size_t start = i;
+            while (i < s.size() && s[i] != '/') ++i;
+            if (i > start) parts.push_back(s.substr(start, i - start));
+        }
+        return parts;
+    };
+    const auto join = [](const std::vector<std::string>& parts) {
+        std::string s;
+        for (const auto& part : parts) s += "/" + part;
+        return s.empty() ? std::string("/") : s;
+    };
+    // A working directory already on a host under /net is mounted: walking
+    // its ancestors or below it dials no one new. /net itself names no host.
+    std::vector<std::string> allowed;
+    if (!inside.empty()) {
+        const std::string root = pom2::utf8(inside.lexically_normal());
+        if (!root.empty() && root[0] == '/' && namesAutomountNet(root)) allowed = split(root);
+        if (allowed.size() < 2) allowed.clear();
+    }
+    const auto permitted = [&](const std::vector<std::string>& at) {
+        if (allowed.empty()) return false;
+        const std::size_t n = std::min(at.size(), allowed.size());
+        return std::equal(at.begin(), at.begin() + static_cast<std::ptrdiff_t>(n), allowed.begin());
+    };
+    std::vector<std::string> resolved;          // physical: no symlink in it
+    const std::vector<std::string> given = split(p);
+    std::vector<std::string> rest(given.rbegin(), given.rend());   // next at the back
+    bool walking = true;                        // false past a missing component
+    int links = 0;
+    while (!rest.empty()) {
+        std::string part = std::move(rest.back());
+        rest.pop_back();
+        if (part == ".") continue;
+        if (part == "..") { if (!resolved.empty()) resolved.pop_back(); continue; }
+        resolved.push_back(std::move(part));
+        const std::string here = join(resolved);
+        // Before the lookup: lstat("/net/host") is what makes autofs dial.
+        if (namesAutomountNet(here) && !permitted(resolved)) return true;
+        if (!walking) continue;
+        struct stat st{};
+        if (::lstat(here.c_str(), &st) != 0) { walking = false; continue; }
+        if (!S_ISLNK(st.st_mode)) continue;
+        // The kernel gives up first (ELOOP: 40 on Linux, 32 on macOS), so
+        // nothing past this many links is ever opened.
+        if (++links > 40) return false;
+        std::vector<char> buffer(static_cast<std::size_t>(st.st_size > 0 ? st.st_size : 0) + 4096);
+        const ssize_t n = ::readlink(here.c_str(), buffer.data(), buffer.size());
+        if (n <= 0 || static_cast<std::size_t>(n) >= buffer.size()) { walking = false; continue; }
+        const std::string target(buffer.data(), static_cast<std::size_t>(n));
+        resolved.pop_back();
+        if (target[0] == '/') resolved.clear();
+        const std::vector<std::string> spliced = split(target);
+        rest.insert(rest.end(), spliced.rbegin(), spliced.rend());
+    }
+    return false;
+#endif
+}
+
+std::string approvedHostPathSpelling(const std::string& given,
+                                     const std::filesystem::path& canonical)
+{
+    namespace fs = std::filesystem;
+    const std::string approved = pom2::utf8(canonical);
+    if (hostPathShapeHere(approved) != HostPathShape::Network) return approved;
+    std::error_code ec;
+    const fs::path spelled = fs::absolute(pom2::fsPath(given), ec).lexically_normal();
+    if (ec || hostPathShapeHere(pom2::utf8(spelled)) == HostPathShape::Network) return approved;
+    // Resolved again now: a ".." through a link, or a junction, that the
+    // lexical fold read differently leaves the canonical form in place.
+    const fs::path again = fs::weakly_canonical(spelled, ec);
+    return !ec && again == canonical ? pom2::utf8(spelled) : approved;
+}
+
+std::string unfollowedHostPathReason(const std::string& p)
+{
+    switch (hostPathShapeHere(p)) {
+    case HostPathShape::Native:
+        // The text is local; its symlinks may not be ("/var/run/../net/h").
+        if (physicallyReachesAutomount(p)) return "is a network path; it was not opened";
+        return {};
+    case HostPathShape::Network:  return "is a network path; it was not opened";
+    case HostPathShape::Foreign:
+    case HostPathShape::Relative: break;
+    }
+    return "is not a path on this computer";
+}
+
+bool reachesNetworkFrom(const std::string& p, const std::filesystem::path& base)
+{
+    namespace fs = std::filesystem;
+    // Purely lexical: "/" joins and lexically_normal folds "." and "..";
+    // neither stats anything, so "../../net/host/x" is caught before the
+    // first call that would make the automounter (or SMB) dial out.
+    const fs::path given = pom2::fsPath(p);
+    const fs::path full = (given.is_absolute() ? given : base / given).lexically_normal();
+    if (hostPathShapeHere(pom2::utf8(full)) != HostPathShape::Network) return false;
+    // A working directory that already sits on a share is the user's own
+    // choice: a path that stays inside it is not a new destination.
+    fs::path root = base.lexically_normal();
+    if (root.filename().empty() && root.has_relative_path()) root = root.parent_path();
+    if (hostPathShapeHere(pom2::utf8(root)) != HostPathShape::Network) return true;
+    auto r = root.begin(), q = full.begin();
+    for (; r != root.end(); ++r, ++q)
+        if (q == full.end() || *r != *q) return true;
+    return false;
 }
 
 bool readSessionHostPaths(const std::vector<uint8_t>& core,
@@ -406,7 +569,7 @@ bool mountSessionDrive(EmulationController& ctrl, int slot, int drive,
 int reopenSessionDisks(EmulationController& ctrl,
                        const std::vector<SessionHostPath>& recorded,
                        const std::vector<std::pair<int, int>>& explicitDrives,
-                       std::vector<std::string>& kept)
+                       std::vector<std::string>& kept, bool screened)
 {
     int reopened = 0;
     for (const auto& entry : recorded) {
@@ -415,11 +578,20 @@ int reopenSessionDisks(EmulationController& ctrl,
             continue;                        // an explicit mount wins
         const std::string name = sessionDriveName(entry.slot, entry.drive);
         const std::string keeps = name + " kept the session's copy: ";
-        // From the text alone, before any file call: a path saved on
-        // another system (C:\… on a Mac, /home/… on Windows) is not tried.
-        if (hostPathShapeHere(entry.path) != HostPathShape::Native) {
-            kept.push_back(keeps + entry.path + " is not a path on this computer");
-            continue;
+        // From the text alone, before any file call: a path on another
+        // machine (a share, an automount) is never touched — probing it is
+        // already a network connection, credentials included on Windows —
+        // and a path saved on another system (C:\… on a Mac, /home/… on
+        // Windows) is not tried. Skipped when the caller screened the
+        // RECORDED text itself and handed over its fence's canonical form:
+        // that form may legitimately read as a share (a working directory
+        // or a user profile on one) and must not be refused for it.
+        if (!screened) {
+            const std::string why = unfollowedHostPathReason(entry.path);
+            if (!why.empty()) {
+                kept.push_back(keeps + entry.path + " " + why);
+                continue;
+            }
         }
         std::error_code ec;
         const auto file = std::filesystem::u8path(entry.path);

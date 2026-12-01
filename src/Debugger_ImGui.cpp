@@ -482,11 +482,14 @@ void Debugger_ImGui::applySessionUi(const SessionDebuggerUi& ui, bool replace,
         cycleMark_ = ui.hasMark ? ui.cycleMark : 0;
     }
     // Re-read, never embedded: the assembler rewrote these at its last build.
+    // The paths arrive SCREENED (SessionFiles.cpp, screenSessionDebuggerFiles,
+    // the only caller's path): a share, an automount, a foreign or relative
+    // spelling was refused there from the recorded text, before any file
+    // call, and a caller's fence may then have replaced the text with its
+    // canonical form. That form is not judged again here — under a working
+    // directory on a share it reads as a share, yet the fence approved it.
     const auto symbolsFrom = [&](const std::string& path) {
         if (path.empty() || pinnedSymbols_ || (symbols_.size() && !replace)) return;
-        if (hostPathShapeHere(path) != HostPathShape::Native) {
-            notes.push_back("symbols: " + path + " is not a path on this computer"); return;
-        }
         std::error_code ec;
         if (!std::filesystem::is_regular_file(std::filesystem::u8path(path), ec)) {
             notes.push_back("symbols: " + path + " is missing; none loaded"); return;
@@ -495,9 +498,6 @@ void Debugger_ImGui::applySessionUi(const SessionDebuggerUi& ui, bool replace,
     };
     const auto sourceMapFrom = [&](const std::string& path) {
         if (path.empty() || pinnedSourceMap_ || (sourceMap_.size() && !replace)) return;
-        if (hostPathShapeHere(path) != HostPathShape::Native) {
-            notes.push_back("source map: " + path + " is not a path on this computer"); return;
-        }
         std::error_code ec;
         if (!std::filesystem::is_regular_file(std::filesystem::u8path(path), ec)) {
             notes.push_back("source map: " + path + " is missing; none loaded"); return;
@@ -1403,9 +1403,25 @@ void Debugger_ImGui::drawSource(EmulationController& ctrl, const Snapshot& snap)
         ctrl.syncDebugHook();
     }
     const auto path=(std::filesystem::u8path(sourceRoot_)/std::filesystem::u8path(entry->file)).lexically_normal();
+    // A row names its file as the map's author wrote it — absolute, or
+    // climbing with "..". A map can arrive inside a session anyone may hand
+    // over, so a share or the automounter's /net is not opened from here
+    // (probing "\\host\x" alone sends the user's NTLM credentials) and the
+    // report's text, if any, stands in. A map loaded FROM a share keeps the
+    // files beside it (SessionMedia.h, reachesNetworkFrom).
+    const auto onAnotherMachine = [&] {
+        std::error_code ec;
+        const std::filesystem::path root = sourceRoot_.empty()
+            ? std::filesystem::current_path(ec)
+            : std::filesystem::absolute(std::filesystem::u8path(sourceRoot_), ec);
+        if (ec || reachesNetworkFrom(entry->file, root)) return true;
+        const std::filesystem::path physicalRoot = std::filesystem::weakly_canonical(root, ec);
+        return physicallyReachesAutomount(pom2::utf8((root/pom2::fsPath(entry->file)).lexically_normal()),
+                                          ec ? std::filesystem::path{} : physicalRoot);
+    };
     auto loadSource = [&] {
         std::string text;
-        sourceLoaded_=readBounded(path,text);
+        sourceLoaded_=!onAnotherMachine() && readBounded(path,text);
         sourceLines_.clear();
         sourceFromReport_=false;
         if (!sourceLoaded_) {

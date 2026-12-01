@@ -154,7 +154,29 @@ public:
     bool sessionReplaceable() const {
         return !audioStreamMode && (detachedSession_ || (!hasRecordedTape() && !isRecordingArmed()));
     }
+    /// Decode + commit in one call, for a deck nothing else shares (tests,
+    /// the SDK core). A deck wired to a running machine goes through the two
+    /// halves below instead.
     bool loadTape(const std::string& path);
+
+    /// A program tape decoded into its pulse durations, not yet on the deck.
+    struct DecodedTape {
+        std::vector<uint32_t> durations;
+        bool        initialLevel = false;
+        std::string path;
+        std::string info;      ///< the tapeinfo.txt line, read with the file
+    };
+    /// Phase 1 of a tape load: read and decode `path` (a WAV or a compressed
+    /// file is decoded in full — seconds for a long MP3) touching NO deck, so
+    /// it runs with `stateMutex` released. Static on purpose: the decoder
+    /// cannot reach the live deck, which a session save reads under the lock.
+    static bool decodeTapeFile(const std::string& path, DecodedTape& out,
+                               std::string& error);
+    /// Phase 2: put a decoded tape on the deck — the durations swap and the
+    /// transport reset. Memory only; the caller holds `stateMutex` when the
+    /// deck is wired to a machine (EmulationController::loadTape).
+    bool commitDecodedTape(DecodedTape&& tape);
+
     /// Mount `path` as a STREAMED audio tape: the file stays on disk and is
     /// decoded on demand at the host rate, instead of being converted to a
     /// pulse-duration list up front (`loadTape`). Public since 2026-09-12 —
@@ -291,11 +313,16 @@ private:
     void advanceRewind(uint32_t cycles);
     static constexpr uint32_t kRewSpeedFactor = 20;
 
-    bool loadAciTape(const std::string& path);
+    // The decoders (phase 1 of decodeTapeFile): static, so they cannot touch
+    // the live deck while they run unlocked.
+    static bool decodeAciTape(const std::string& path, std::vector<uint32_t>& durations,
+                              bool& initialLevel, std::string& error);
     static bool saveAciTape(const RecordingCopy& rec, const std::string& path, std::string& error);
-    bool loadWavTape(const std::string& path);
+    static bool decodeWavTape(const std::string& path, std::vector<uint32_t>& durations,
+                              bool& initialLevel, std::string& error);
     static bool saveWavTape(const RecordingCopy& rec, const std::string& path, std::string& error);
-    bool loadMiniaudioTape(const std::string& path);
+    static bool decodeMiniaudioTape(const std::string& path, std::vector<uint32_t>& durations,
+                                    bool& initialLevel, std::string& error);
     void closeAudioStream();
 
     bool loadPlaybackDurations(std::vector<uint32_t> durations,

@@ -39,7 +39,8 @@
 //     8N1 byte at 31 250 baud, during which TDRE stays low for the next one.
 //
 // Output: every character the ACIA finishes sending is kept, stamped with
-// the CPU cycle it ended at, for the host to drain (PassportMidiCard::
+// the CPU cycle it ended at and the slot-bus tick (the one the host times it
+// by: MidiOutByte::busTick), for the host to drain (PassportMidiCard::
 // drainMidiOut -> MidiOutputCoordinator). The card does not know what plays
 // it — a host MIDI port, a .mid recording — the way a printer card does not
 // know the ImageWriter.
@@ -63,6 +64,14 @@ namespace pom2 {
 struct MidiOutByte {
     uint64_t cycle;   ///< the card's CPU-cycle clock when the stop bit ended
     uint8_t  byte;
+    /// The same instant on the card's SLOT BUS clock (phase 0 ticks since
+    /// the card was made): the clock to time the output by. A CPU cycle is
+    /// worth a different time on each side of an accelerator's change of
+    /// speed — a Zip Chip slowing slot 2 for each $C0A8/$C0A9 access, a
+    /// TransWarp's windows, a FASTChip — so no single clock converts a
+    /// stream of `cycle` stamps; a bus tick is always 1 / busHz() seconds of
+    /// the machine's time.
+    uint64_t busTick = 0;
 };
 
 class PassportMidiCard : public SlotPeripheral
@@ -84,6 +93,12 @@ public:
     uint64_t droppedBytes() const { return dropped_; }
     /// The card's clock (CPU cycles it has been advanced through).
     uint64_t cycles() const { return cycles_; }
+    /// Bus ticks it has been advanced through (MidiOutByte::busTick).
+    uint64_t busTicks() const { return busTicks_; }
+    /// What a bus tick is worth: the standard's clock (setStandardClock),
+    /// or the machine's CPU clock while none was given — the divider then
+    /// passes CPU cycles through, as for a hand-built card.
+    double busHz() const { return busClock_.busHz(); }
 
     /// A byte from MIDI IN (no host input is wired yet; tests use it).
     void receiveMidi(uint8_t b);
@@ -118,6 +133,7 @@ private:
     double   busHz_ = 1022727.0;
     uint64_t cycles_ = 0;      ///< advanced through advanceCycles
     uint64_t synced_ = 0;      ///< the chips have been run up to this cycle
+    uint64_t busTicks_ = 0;    ///< bus ticks run through, never restored (like cycles_)
     double   busAtSync_ = 0.0; ///< the ACIA's bus time at `synced_`
     std::vector<Mc6850Acia::Sent> sent_;
     std::deque<MidiOutByte> pending_;

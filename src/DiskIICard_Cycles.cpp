@@ -17,6 +17,9 @@
 #include "DiskIICard.h"
 
 #include <cmath>
+#include <memory>
+#include <string>
+#include <utility>
 #include "FloppySoundSink.h"
 
 // Where the platter of `drive` stands, kept for when its spindle turns again
@@ -42,6 +45,54 @@ bool DiskIICard::readRecently(uint64_t maxBusCycles) const
     const auto lastRead = lastReadCycle_[activeDrive];
     return motorOn && !writeMode && lastRead != kNeverRead
         && cpuCycleTotal >= lastRead && cpuCycleTotal - lastRead <= maxBusCycles;
+}
+
+// The write session, as the background autosave must see it (DiskIICard.h,
+// autosavedMedia): no capture of a drive the controller is writing to.
+bool DiskIICard::writeSessionOpen(int drive) const
+{
+    return validDrive(drive) && drive == activeDrive && writeMode && spinning();
+}
+
+namespace {
+/// A forced capture that was not taken, reported as a commit that failed: the
+/// caller (EmulationController::syncFloppyMedia) waits on it and names the
+/// reason, and nothing about the medium changes.
+class DeferredCapture final : public pom2::MediaCommitOperation {
+public:
+    explicit DeferredCapture(std::string why) { r_.error = std::move(why); }
+    bool ready() const override { return true; }
+    pom2::MediaCommitResult wait() override { return r_; }
+private:
+    pom2::MediaCommitResult r_;
+};
+}  // namespace
+
+std::shared_ptr<pom2::MediaCommitOperation>
+DiskIICard::DriveAutosave::pollAutosave(pom2::MediaCommitExecutor& executor, bool force)
+{
+    DiskImage& img = card_.images[drive_];
+    if (!card_.writeSessionOpen(drive_)) return img.pollAutosave(executor, force);
+    // The controller is mid-write on this drive: collect, never capture. The
+    // timed autosave takes the disk once the write ends and the drive has
+    // been quiet, as it always did.
+    auto inFlight = img.pollAutosaveHeld(executor);
+    // A medium that owes no capture lets its own poll answer: it captures
+    // nothing. Asked of the image's own `pending`, not of the protection
+    // flags: the notch (isWriteProtected) set mid-write stops further folds
+    // but leaves the dirty, part-written tracks — and the image's poll still
+    // captures those, so the bypass took the torn sector after all.
+    if (!force || !img.autosaveCaptureOwed())
+        return force ? img.pollAutosave(executor, force) : inFlight;
+    return std::make_shared<DeferredCapture>(
+        "drive " + std::to_string(drive_ + 1) + " is being written to; its disk "
+        "is saved once the write ends (sync again then; a RESET ends a write "
+        "the program never finishes)");
+}
+
+pom2::MediumPersistence DiskIICard::DriveAutosave::persistence() const
+{
+    return card_.images[drive_].persistence();
 }
 
 void DiskIICard::advanceCycles(int cycles)

@@ -28,6 +28,14 @@
 
 namespace pom2 {
 
+const char* const kRebuildingRefusal =
+    "the machine is being switched to another model: nothing was loaded or "
+    "started; retry once the switch is done";
+const char* const kRebuildingStartRefusal =
+    "the machine began switching to another model after the program was "
+    "stored: it was not started (what was already loaded stays in memory "
+    "until the switch resets it); retry once the switch is done";
+
 bool readProgramImage(const std::string& path, int explicitAddress,
                       ProgramImage& out, std::string& error)
 {
@@ -105,6 +113,15 @@ bool storeProgramImage(EmulationController& emu, const ProgramImage& image,
     uint16_t lostAt = 0;
     {
         auto st = emu.lockState();
+        // A profile switch in progress (EmulationController.h,
+        // beginMachineRebuild) clears RAM and resets the CPU in its own lock
+        // scopes: a store landing between them is half kept, half reset, and
+        // the start that follows would be refused anyway. Refuse here, with a
+        // reason both callers already report, before a byte is written.
+        if (emu.machineRebuilding()) {
+            error = kRebuildingRefusal;
+            return false;
+        }
         for (std::size_t i = 0; i < image.bytes.size(); ++i) {
             const uint16_t addr = static_cast<uint16_t>(image.address + i);
             // Below $C000 the store must bypass the bus too — memWrite there
@@ -144,27 +161,50 @@ bool storeProgramImage(EmulationController& emu, const ProgramImage& image,
     return true;
 }
 
-void startProgramAt(EmulationController& emu, std::uint16_t address)
+bool startProgramAt(EmulationController& emu, std::uint16_t address)
 {
     auto st = emu.lockState();
+    // Refused during a rebuild (a profile switch, a slot rebuild): its reset
+    // would put the PC back on the reset vector, and a run set here started
+    // the worker on a half-built machine. The decision and the mode store are
+    // ONE step under the gate's lock (trySetRunning): a bare check first left
+    // a window in which the switch began, the store was quietly deferred, and
+    // this returned true for a program the switch then reset away. The mode
+    // goes first and the PC after it, both under `stateMtx`: the worker runs
+    // nothing until the lock is released, so it starts at `address`, and a
+    // refusal has changed nothing.
+    if (!emu.trySetRunning()) return false;
     st.cpu().setProgramCounter(address);
     st.cpu().setHalted(false);
     emu.noteChangedByHand();
-    emu.setMode(EmulationController::Mode::Running);
+    return true;
 }
 
-void pointProgramAt(EmulationController& emu, std::uint16_t address)
+bool pointProgramAt(EmulationController& emu, std::uint16_t address)
 {
     auto st = emu.lockState();
+    // As startProgramAt, minus the mode: with no store to make atomic with
+    // the check, a rebuild that begins after it is simply a later event, and
+    // its reset (which needs `stateMtx`) lands after this PC either way.
+    if (emu.machineRebuilding()) return false;
     st.cpu().setProgramCounter(address);
     st.cpu().setHalted(false);
     emu.noteChangedByHand();
+    return true;
 }
 
 void MachineHold::engage()
 {
     if (engaged_) return;
     engaged_    = true;
+    decided_    = false;
+    // Registered FIRST, under the controller's gate lock: from here a
+    // start() — the end of a profile switch or a slot rebuild, before or
+    // during this sequence — leaves the worker parked and owes the run to
+    // the hold (EmulationController::holdMachine). Read the mode only after:
+    // a start that stored Running before the registration is then seen
+    // here and stopped below.
+    emu_.holdMachine();
     // Running only: a Step burst in flight is cancelled by the park, and
     // resuming it as a free run would be a mode nobody asked for.
     const auto mode = emu_.getMode();
@@ -175,11 +215,31 @@ void MachineHold::engage()
     if (mode != EmulationController::Mode::Stopped) emu_.stop();
 }
 
-void MachineHold::resume()
+void MachineHold::handOver()
 {
     if (!engaged_) return;
     engaged_ = false;
-    if (wasRunning_) emu_.setMode(EmulationController::Mode::Running);
+    (void)emu_.releaseMachineHold();   // the sequence set the mode itself
+}
+
+void MachineHold::settle(bool running)
+{
+    engage();
+    wasRunning_ = running;
+    decided_    = true;
+}
+
+bool MachineHold::resume()
+{
+    if (!engaged_) return false;
+    engaged_ = false;
+    // A start() owed to the holds (a rebuild that ended while this one was
+    // engaged) runs the machine as the rebuild meant to — unless the
+    // sequence decided how it ends (settle).
+    const bool owed = emu_.releaseMachineHold();
+    const bool run = decided_ ? wasRunning_ : (wasRunning_ || owed);
+    if (run) emu_.setMode(EmulationController::Mode::Running);
+    return run;
 }
 
 } // namespace pom2

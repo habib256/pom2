@@ -43,6 +43,11 @@ void Debugger_ImGui::drawAssembler(EmulationController& ctrl, const Snapshot& sn
             // stop, so the next Run re-stopped at once (bug hunt 2026-11-07).
             ctrl.debugger().patchMemory(state.memory(), uint16_t(address), bytes.data(), bytes.size());
             ctrl.rewind().clear();
+            // A change by hand, as every other hand edit says it (the Memory
+            // Viewer, Set PC, the AI server): a replay barrier here, and an
+            // input recording or playback ends — its fingerprints no longer
+            // describe this machine. The locked form: `state` holds the lock.
+            ctrl.noteChangedByHand();
             // (Suspends the following, as a scroll does; the box is the user's.)
             listing_.lookingAround = true;
             listing_.viewAddr = static_cast<uint16_t>(address);

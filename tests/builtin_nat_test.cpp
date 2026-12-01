@@ -30,6 +30,7 @@
 //      with the opt-in and never without it.
 
 #include "BuiltinNatBackend.h"
+#include "Logger.h"
 #include "NatDhcp.h"
 #include "NatDns.h"
 #include "NatHost.h"
@@ -719,6 +720,28 @@ void testUdp()
         rig.sendUdp(refused, 5001, 6503, text("x"));
     CHECK(rig.world.opened == 1);
     CHECK(rig.frames().empty());
+
+    // Each kind of refusal is said once, and a first refusal of link-local or
+    // multicast does not spend the line that names the loopback opt-in.
+    {
+        static int refusedLines = 0, optInLines = 0;
+        refusedLines = optInLines = 0;
+        pom2::log().setSink(
+            [](void*, pom2::LogLevel, const char*, const char* msg) {
+                if (!std::strstr(msg, "built-in NAT: guest")) return;
+                ++refusedLines;
+                if (std::strstr(msg, "uthernet_allow_loopback")) ++optInLines;
+            },
+            nullptr);
+        Rig fenced(false);
+        for (int lap = 0; lap < 3; ++lap) {
+            fenced.sendUdp(uint32_t{ 0xA9FEA9FE }, 5003, 6503, text("x"));
+            fenced.sendUdp(uint32_t{ 0x7F000001 }, 5003, 6503, text("x"));
+        }
+        pom2::log().setSink(nullptr, nullptr);
+        CHECK(refusedLines == 2);
+        CHECK(optInLines == 1);
+    }
 
     // An idle flow closes; a busy one would not.
     rig.pump(119000);

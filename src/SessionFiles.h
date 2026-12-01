@@ -2,6 +2,7 @@
 #pragma once
 #include "SessionDebugger.h"
 #include "SessionMedia.h"
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -53,6 +54,19 @@ struct SessionLoadOptions {
     /// scripted sequence (a --load after, a "stopped" override) must not see
     /// the machine start in the middle of it (ProgramLoad.h, MachineHold).
     SessionRunState* runState = nullptr;
+    /// The gate for the files a session NAMES and the load itself would open
+    /// — the debugger's symbol file and source map (the HOSTPATH disks are
+    /// opened by the caller, after the load, and gated there). Called with
+    /// each recorded path before any file call is made on it; false refuses
+    /// it (`why` completes the note: "is outside the allowed folder"), true
+    /// may rewrite `path` (its canonical form). Empty: a path is offered as
+    /// recorded. A path that is not a native absolute one here (a share, an
+    /// automount, a foreign or relative spelling: unfollowedHostPathReason)
+    /// is refused before this gate, on every load, so the gate never sees
+    /// one. A rewritten path is not screened again. The HTTP routes pass their
+    /// path fence, so a session cannot make the server read a file that a
+    /// request could not name directly.
+    std::function<bool(std::string& path, std::string& why)> recordedPathGate;
 };
 bool loadSessionFile(EmulationController& controller, const std::string& path, std::string& error,
                      const SessionLoadOptions& options);

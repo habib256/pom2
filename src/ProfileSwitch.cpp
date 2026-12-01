@@ -91,14 +91,25 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
         return result;
     }
 
+    // From here to the reset of step 11 nothing else may restart the worker:
+    // the steps below take the lock one scope at a time, and an AI
+    // `/program/load` or a CLI `--run` setting the mode Running between two
+    // of them ran the CPU on a half-built machine (EmulationController.h,
+    // beginMachineRebuild). Raised BEFORE stop(), so no resume slips in
+    // between; lowered on every exit, an exception included.
+    MachineRebuildGate gate(controller);
+
     // Stop the CPU worker FIRST, so the flush below sees a quiescent machine
     // and nothing it writes can be undone by a guest still running.
     const bool wasRunning = controller.getMode() == EmulationController::Mode::Running;
-    controller.stop();
+    controller.stopForRebuild();   // a run deferred since the gate rose is kept
     // A card that cannot save its disk refuses the switch: the rebuild below
     // destroys the cards, and with them the only copy of unsaved writes.
     if (hooks.flushMedia && !hooks.flushMedia(result.error)) {
-        if (wasRunning) controller.start();
+        // The old machine is intact: a run asked for while the gate was up
+        // (a MachineHold resuming) is honoured as well as the one stopped.
+        const bool runAsked = gate.lower();
+        if (wasRunning || runAsked) controller.start();
         return result;
     }
     // 0. The window commits the new profile here — step 7 reads it.
@@ -205,17 +216,32 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
     // 10. Pacing and the video standard; the snapshot identity follows the
     //     machine so a snapshot of the old one is refused.
     controller.setCyclesPerFrame(cfg.defaultCyclesPerFrame);
-    controller.setVideoStandard(cfg.videoStandard);
     {
+        std::lock_guard<std::mutex> lk(controller.stateMutex());
+        // Under the lock: it writes Memory's VBL event cycle (read on the
+        // CPU's hot path), the slot bus's card clock multiplier, every
+        // card's clocks and the accelerators' stock clocks. The worker is
+        // parked and the gate keeps it so, but the AI server reads the same
+        // state under this lock meanwhile. setVideoStandard takes no lock
+        // itself (the session restore calls it with the lock held too).
+        controller.setVideoStandard(cfg.videoStandard);
         // The //c Plus's own accelerator, or the user's Zip Chip, or none —
         // decided by the ROM just loaded, before the reset that seats it.
-        std::lock_guard<std::mutex> lk(controller.stateMutex());
         controller.installSocketAccelerator();
     }
     controller.setMachineId(snapshotMachineId(p));
 
-    // 11. The CPU fetches its reset vector from the new ROM.
+    // 11. The CPU fetches its reset vector from the new ROM. Only then may
+    //     anything else restart the machine — a PC set before this reset
+    //     would be reset away. A switch always runs the new machine, so a
+    //     run deferred meanwhile changes nothing and a Stop asked meanwhile
+    //     is not kept; what does keep it parked is a MachineHold engaged
+    //     before or during the switch (an AI /program/load, a session-load
+    //     sequence): start() then leaves the worker parked and owes the run
+    //     to the hold (EmulationController::holdMachine), so its store and
+    //     jump land on a machine that executes nothing in between.
     controller.hardReset();
+    (void)gate.lower();
     controller.start();
 
     // 12. Remembered for the next launch.

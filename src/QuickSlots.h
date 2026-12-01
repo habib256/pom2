@@ -20,11 +20,14 @@
 //
 // ── Undo ────────────────────────────────────────────────────────────────
 // A session load drops the rewind ring (the timeline it leaves is gone), so
-// a quick load first saves the machine as it stands to
-// `<user data>/quicksaves/undo-last-load.pom2session`; "undo last load"
-// loads that — saving the current state there first, so a second undo
-// redoes. If the machine cannot be saved (an unsupported card), the load
-// still happens and the status says there is no undo.
+// a quick load first saves the machine as it stands beside
+// `<user data>/quicksaves/undo-last-load.pom2session`, and that copy
+// replaces the undo file once the load has happened; "undo last load"
+// loads it — the current state set aside the same way, so a second undo
+// redoes. A REFUSED load leaves the undo file as it was. If the machine
+// cannot be saved (an unsupported card), the load still happens, the status
+// says there is no undo, and the old undo file is removed: it would undo
+// some other load (if it cannot be removed, this run refuses to undo).
 #pragma once
 #include <filesystem>
 #include <mutex>
@@ -62,6 +65,11 @@ public:
 private:
     std::filesystem::path defaultDirectory() const;
     std::filesystem::path defaultDir_;
+    /// The undo file on disk belongs to an earlier load: this run could
+    /// neither replace nor remove it (a sharing violation on Windows). An
+    /// undo then refuses rather than load it. Per run — one instance lives
+    /// in MainWindow, and run() is UI-thread only.
+    bool undoStale_ = false;
 };
 
 }

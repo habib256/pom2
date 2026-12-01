@@ -11,7 +11,8 @@
 //   4. the host's keyboard is not heard during a playback, and the clocks a
 //      program reads run on the recording's own time while one runs;
 //   5. a recording ended AFTER the fact — by a jump back in time, by a
-//      change made by hand — is saved readable and plays to its end;
+//      change made by hand — is saved readable and plays to its end; the
+//      cassette deck operated during one ends it at the press;
 //   6. the game port's levels at the start travel in the recording (a
 //      start without them is refused);
 //   7. a paste far over what the keyboard takes keeps the file readable;
@@ -40,10 +41,12 @@
 
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -124,6 +127,29 @@ void testCodec()
     std::swap(f.entries[0].cycle, f.entries[1].cycle);
     encodeInputRecording(f, bytes);
     assert(!decodeInputRecording(bytes, back, error) && "entries going back in time are refused");
+    // A change of speed whose numbers the beam and the cards cannot take: a
+    // ratio of 0 became an infinite beam clock ratio, a zero or NaN clock a
+    // dead conversion. Each is refused; the sane entry beside them is not.
+    for (int bad = 0; bad <= 5; ++bad) {
+        InputRecordingFile g;
+        TimedInput t;
+        t.cycle = 10;
+        t.event.kind = InputEvent::Kind::Clock;
+        t.event.hz = 2045454.0; t.event.stockHz = 1022727.0 * 2; t.event.machineHz = 1022727.0;
+        t.event.ratio = 1.0;
+        switch (bad) {
+        case 1: t.event.ratio = 0.0; break;
+        case 2: t.event.ratio = 1e300; break;
+        case 3: t.event.machineHz = 0.0; break;
+        case 4: t.event.hz = std::numeric_limits<double>::quiet_NaN(); break;
+        case 5: t.event.stockHz = std::numeric_limits<double>::infinity(); break;
+        default: break;
+        }
+        g.entries.push_back(t);
+        encodeInputRecording(g, bytes);
+        assert(decodeInputRecording(bytes, back, error) == (bad == 0) &&
+               "a damaged change of speed is refused, a sane one read");
+    }
     std::printf("[ OK ] the .pom2rec codec round-trips and refuses a damaged file\n");
 }
 
@@ -271,6 +297,60 @@ void testEndedAfterTheFact(const std::string& rom)
     std::filesystem::remove(path);
     std::filesystem::remove(session);
     std::printf("[ OK ] a recording ended by a change by hand plays to its end, unchecked past it\n");
+}
+
+// The cassette deck operated during a recording ends it, at the press: the
+// recording holds no cassette event, and its playback's deck never sees the
+// press, so the guest's tape reads would leave the recording at the next
+// fingerprint. A recording kept going used to be saved as valid and fail
+// every playback.
+void testCassetteEndsTheRecording(const std::string& rom)
+{
+    const std::string tapePath = pom2test::tempPath("input-recording-tape.aci");
+    const std::string path = pom2test::tempPath("input-recording-tape.pom2rec");
+    std::string error, why;
+    {
+        CassetteDevice deck;                    // a short program tape of our own
+        deck.advanceCycles(1000);
+        for (int i = 0; i < 64; ++i) { deck.toggleOutput(); deck.advanceCycles(500); }
+        assert(deck.saveTape(tapePath));
+    }
+
+    auto a = makeIIe(rom);
+    frames(*a, 120);
+    assert(a->loadTape(tapePath));
+    assert(startInputRecording(*a, error));    // a tape in the deck, stopped: allowed
+    type(*a, "PRINT 5\n");
+    frames(*a, 20);
+    a->playTape();
+    assert(a->inputJournalMode() == EmulationController::InputJournalMode::Off &&
+           "Play on a loaded deck ends the recording");
+    assert(saveInputRecording(*a, path, why, error));
+    assert(why.find("cassette") != std::string::npos);
+    assert(playsToTheEnd(rom, path) && "and the recording plays to its end");
+
+    // A tape loaded during a recording ends it as well.
+    auto l = makeIIe(rom);
+    frames(*l, 120);
+    assert(startInputRecording(*l, error));
+    type(*l, "PRINT 5\n");
+    assert(l->loadTape(tapePath));
+    assert(l->inputJournalMode() == EmulationController::InputJournalMode::Off);
+    assert(saveInputRecording(*l, path, why, error));
+    assert(why.find("cassette") != std::string::npos);
+
+    // An empty deck reads the same whatever is pressed: the recording goes on.
+    auto e = makeIIe(rom);
+    frames(*e, 120);
+    assert(startInputRecording(*e, error));
+    e->stopTape();
+    e->rewindTape();
+    assert(e->inputJournalMode() == EmulationController::InputJournalMode::Recording);
+    assert(saveInputRecording(*e, path, why, error));
+    assert(why == "stopped by the user");
+    std::filesystem::remove(path);
+    std::filesystem::remove(tapePath);
+    std::printf("[ OK ] the cassette deck operated during a recording ends it, and it plays to its end\n");
 }
 
 void testStartLevels(const std::string& rom)
@@ -589,6 +669,47 @@ void testMouseBaselineOtherModels(const std::string& rom)
     std::printf("[ OK ] the 68705 and //c IOU mice take the baseline too, and the live pointer back after\n");
 }
 
+// 2026-12-01. A playback applied the recording's Clock entries whole, paced
+// clocks included: recorded at x1 and played at x4, every sound source was
+// told k = 1 while the worker burned four times the cycles (three quarters
+// of the audio dropped), and a speed-menu change during the playback never
+// reached them. The machine clock stays the recording's; the pacing k is the
+// playing host's, from the start and when it changes — and the fingerprints
+// still hold, since the guest cannot tell k (the host-pacing law).
+void testPlaybackKeepsTheLivePacing(const std::string& rom)
+{
+    const std::string path = pom2test::tempPath("input-recording-pacing.pom2rec");
+    const int x1 = POM2_TIMING_NTSC.cyclesPerFrame;
+    auto a = makeIIe(rom);
+    frames(*a, 120);
+    std::string error, why;
+    assert(startInputRecording(*a, error));
+    type(*a, "PRINT 6*7\n");
+    frames(*a, 40);
+    assert(screenHas(*a, "42"));
+    assert(saveInputRecording(*a, path, why, error));
+
+    auto b = makeIIe(rom);
+    frames(*b, 7);
+    b->setCyclesPerFrame(4 * x1);               // the playing host's speed menu: x4
+    assert(playInputRecording(*b, path, error));
+    const auto k = [&] { return b->emulatedCpuClockHz() / b->machineCpuClockHz(); };
+    std::printf("  k at the start of an x4 playback of an x1 recording: %.6f\n", k());
+    assert(std::fabs(k() - 4.0) < 1e-9 && "the recorded x1 does not override the live x4");
+    bool slowed = false;
+    for (int i = 0; i < 3000 && b->inputJournalMode() != EmulationController::InputJournalMode::Off; ++i) {
+        if (i == 5) { b->setCyclesPerFrame(2 * x1); slowed = true; }
+        b->tickFrame();
+        if (slowed) assert(std::fabs(k() - 2.0) < 1e-9 && "a speed change during the playback is heard");
+    }
+    assert(slowed);
+    std::printf("  playback: %s\n", b->inputJournalStatus().c_str());
+    assert(!b->inputPlaybackDiverged() && b->inputJournalStatus().find("finished") != std::string::npos);
+    assert(screenHas(*b, "42"));
+    std::filesystem::remove(path);
+    std::printf("[ OK ] a playback keeps the playing host's pacing, and every fingerprint\n");
+}
+
 } // namespace
 
 int main()
@@ -602,10 +723,12 @@ int main()
     }
     testRecordAndPlay(rom);
     testEndedAfterTheFact(rom);
+    testCassetteEndsTheRecording(rom);
     testStartLevels(rom);
     testHugePaste(rom);
     testMouseBaseline(rom);
     testMouseBaselineOtherModels(rom);
+    testPlaybackKeepsTheLivePacing(rom);
     std::printf("input_recording: all assertions passed\n");
     return 0;
 }

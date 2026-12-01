@@ -42,6 +42,7 @@
 #include <map>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -310,8 +311,13 @@ public:
     /// `stateMtx` (a memcpy) and committed with the lock RELEASED, then the
     /// medium is dropped under the lock again. A failed commit puts the dirty
     /// flag back and refuses the eject, so the user can fix the cause and
-    /// retry instead of losing the session's writes.
+    /// retry instead of losing the session's writes. The drive is reserved
+    /// meanwhile (Sony35Drive::reserveHostEject): a guest EjectOn strobed
+    /// during the unlocked commit is held until it is known to have landed.
     bool eject35(int idx);
+    /// Test seam: called by eject35 at the start of its unlocked phase 2,
+    /// with no lock held — where a concurrent guest strobe would land.
+    void setEject35CommitHook(std::function<void()> hook) { eject35CommitHook_ = std::move(hook); }
 
     /// Block until every deferred 3.5" write-back has been committed.
     /// Shutdown / test hook — the queue drains on its own thread otherwise.
@@ -346,9 +352,11 @@ public:
 
     // ─── Cassette transport (forwarded to CassetteDevice under stateMtx) ──
     /// Load / save a tape file. Both do their file work with `stateMtx`
-    /// RELEASED (a compressed tape is decoded in full — see the TapeOffBus
-    /// note in the .cpp), unhooking the deck from the bus for the duration
-    /// instead of freezing the machine behind the lock.
+    /// RELEASED (a compressed tape is decoded in full) and touch the deck
+    /// only under it: a load decodes into a detached tape and commits it
+    /// under the lock, a save copies the recording under the lock and writes
+    /// the copy. Neither takes the deck off the bus. Callers must not hold
+    /// `stateMutex`.
     bool loadTape (const std::string& path);
     bool saveTape (const std::string& path);
     void playTape();
@@ -361,6 +369,9 @@ public:
     void seekTapeRelative(double deltaSeconds);
     void setCassetteVolume(float v);
 
+    /// Run the machine (spawning the worker on the first call). While a
+    /// MachineHold is engaged (holdMachine) the worker stays parked and the
+    /// run is owed to the hold, which gives it at its release.
     void start();
 
     /// Single-threaded tick path — execute ONE frame's worth of work
@@ -387,6 +398,12 @@ public:
     /// now DEADLOCKS (loudly, with the warn log) instead of silently
     /// degrading to a race.
     void stop();
+    /// The rebuild owner's own stop, right after it raised the gate: stop(),
+    /// except that a run deferred by the gate in between (a MachineHold
+    /// resuming just then) stays recorded for endMachineRebuild. A plain
+    /// stop() there erased it, and a refused rebuild then left the machine
+    /// parked although the hold that owned it had asked for a run.
+    void stopForRebuild();
 
     // Reset API — POM2 exposes 4 verbs. The MAME equivalents are only 2
     // (per Agent F audit, gap F-1-4): `machine_start` runs once at
@@ -430,7 +447,10 @@ public:
     /// report "booted <image>" to the user MUST honour it — the drop / CLI /
     /// Library paths used to claim success on that fallback.
     bool bootFromSlot(int slot);
-    void requestStep(int n = 1);   // queue n single-instruction steps
+    /// Queue n single-instruction steps. False — the steps dropped, nothing
+    /// queued — while a machine rebuild is under way (beginMachineRebuild),
+    /// so a caller that reports the steps can say they were not taken.
+    bool requestStep(int n = 1);
     /// Run until the CPU cycle counter reaches `target` — the first
     /// instruction boundary at or after it — through the chunk funnel a
     /// worker tick uses (the same accelerator grid, the same machine-time
@@ -446,6 +466,51 @@ public:
 
     void setMode(Mode m);
     Mode getMode() const { return mode.load(); }
+
+    // ─── Machine-rebuild gate ─────────────────────────────────────────────
+    /// A profile switch stops the worker, then rebuilds the machine over
+    /// several separate lock scopes (ROM, cards, video standard, reset).
+    /// Nothing else may restart the worker in between: the AI server's
+    /// `/program/load` (startProgramAt, MachineHold::resume) and the CLI's
+    /// deferred `--run` used to set the mode Running mid-switch — the worker
+    /// then ran on a half-built machine, and the switch's own hard reset
+    /// threw away the program the caller had just reported as started.
+    ///
+    /// While the gate is up, `setMode(Running)` is DEFERRED (recorded;
+    /// `endMachineRebuild` reports it so the rebuild's own restart can honour
+    /// it), `setMode(Step)` is refused (its queued steps dropped), and
+    /// `setMode(Stopped)` still parks and cancels a deferred run. It does
+    /// NOT cancel the rebuild's own restart: a profile switch and a slot
+    /// rebuild always end with start(), which runs the new machine. What
+    /// keeps the machine parked across a rebuild is a MachineHold
+    /// (holdMachine below), which start() respects whenever it is engaged —
+    /// before the rebuild or during it. The program-load helpers
+    /// (ProgramLoad.h) refuse with an error instead, because a PC set
+    /// mid-rebuild is reset away. Not recursive: one rebuild at a time (the
+    /// UI thread owns them). Raise the gate BEFORE stopping, so no resume
+    /// slips in between, and stop with stopForRebuild(), which keeps a run
+    /// deferred in between; use pom2::MachineRebuildGate.
+    void beginMachineRebuild();
+    /// Lower the gate; true when a run was asked for while it was up.
+    bool endMachineRebuild();
+    bool machineRebuilding() const { return machineRebuilding_.load(); }
+    /// setMode(Running) unless the gate is up, decided under the gate's own
+    /// lock: false — nothing recorded, nothing changed — when a rebuild has
+    /// begun. A plain setMode(Running) would be deferred and reported as
+    /// nothing, so a caller that must SAY whether it started uses this.
+    bool trySetRunning();
+
+    // ─── Machine holds (ProgramLoad.h, MachineHold) ───────────────────────
+    /// A scripted sequence parks the worker and must find it parked until it
+    /// is done. start() — the end of a profile switch or a slot rebuild —
+    /// does not run the machine while any hold is engaged: it records the
+    /// run instead, and the LAST hold released gets it back (true). Both
+    /// under `rebuildMtx_`, the lock start()'s mode store takes, so a hold
+    /// engaged just before or just after that store is seen either way: the
+    /// store sees the hold, or the hold sees Running and stops it. setMode
+    /// is not affected: the sequence's own start goes through it.
+    void holdMachine();
+    bool releaseMachineHold();
 
     // ─── Rewind transport (UI-facing) ────────────────────────────────────
     // Coordinate the rewind ring buffer with the worker thread. While
@@ -522,6 +587,8 @@ public:
     /// then restores what the user last asked for.
     void setCyclesPerFrame(int n)
     {
+        // pacingMtx_: see the member. The worker's reads stay lock-free.
+        std::lock_guard<std::mutex> lk(pacingMtx_);
         baseCyclesPerFrame_.store(n);
         if (!turboActive_.load()) cyclesPerFrame.store(n);
     }
@@ -580,11 +647,13 @@ public:
     /// controller means the exit restores the CURRENT base, whoever set it.
     void setTurboOverride(int n)
     {
+        std::lock_guard<std::mutex> lk(pacingMtx_);
         turboActive_.store(true);
         cyclesPerFrame.store(n);
     }
     void clearTurboOverride()
     {
+        std::lock_guard<std::mutex> lk(pacingMtx_);
         turboActive_.store(false);
         cyclesPerFrame.store(baseCyclesPerFrame_.load());
     }
@@ -870,23 +939,51 @@ private:
     std::atomic<double> machineCpuClockHz_{ static_cast<double>(POM2_CPU_CLOCK_HZ) };
     /// The machine's own CPU clock for a requested budget (STORAGE-015):
     /// `pacedHz` with the speed menu's pacing taken out. MAX is already
-    /// unpaced (1.2); a budget within 1 % of a video frame is a profile's
-    /// legacy 1x (17045 / 20313 against 17030 / 20280) and keeps `pacedHz`
-    /// bit for bit; anything else — x2, x4, a --speed or AI budget, faster
-    /// or slower — is a fast-forward of the whole machine, whose CPU is then
-    /// the standard's crystal times the accelerator `mul`.
+    /// unpaced (1.2); every other budget — x1, x2, x4, slow motion, a
+    /// --speed or AI budget, a headless run's last short slice — is host
+    /// pacing, and the machine's CPU is the standard's crystal times the
+    /// accelerator `mul`. At exactly one video frame that is `pacedHz` bit
+    /// for bit (the budget ratio is 1.0), so k is exactly 1 there. Until
+    /// 2026-12-02 a budget within 1 % of a frame also kept `pacedHz`, for
+    /// the legacy 17045 / 20313 defaults gone since 2026-11-07: a budget of
+    /// 17 100 then moved every card's machine clock 0.4 % off the beam, the
+    /// 6522s and the platter included, which the guest could measure.
     static double machineCpuHz(const VideoTiming& vt, int requestedBase,
                                double pacedHz, double mul)
     {
         if (requestedBase <= 0 || requestedBase == 1'000'000) return pacedHz;
-        const double pacing = static_cast<double>(requestedBase) / vt.cyclesPerFrame;
-        if (pacing > 0.99 && pacing < 1.01) return pacedHz;
         return static_cast<double>(vt.cpuClockHz) * mul;
     }
     /// Budget to fall back to when the turbo override lifts. Kept in step
     /// with `cyclesPerFrame` by setCyclesPerFrame; see setTurboOverride.
     std::atomic<int>  baseCyclesPerFrame_{POM2_TIMING_NTSC.cyclesPerFrame};
     std::atomic<bool> turboActive_{false};
+    /// Serialises the WRITERS of the three fields above (setCyclesPerFrame,
+    /// setTurboOverride, clearTurboOverride) — a leaf lock, never held with
+    /// another one taken inside, and not `stateMtx`: the worker reads the
+    /// atomics without it. Separate stores raced: the UI's turbo exit loaded
+    /// the old base, an AI `/speed` stored base = n and cyclesPerFrame = n,
+    /// then the turbo exit stored the old base over it — the machine ran at
+    /// the old speed while `/speed` had replied n.
+    std::mutex pacingMtx_;
+    /// The machine-rebuild gate (beginMachineRebuild). `rebuildMtx_` makes
+    /// setMode's check-and-store atomic against the gate's raising, so a
+    /// resume that read "no rebuild" cannot store Running after the
+    /// rebuild's stop() has parked the worker. A leaf lock as well: setMode
+    /// takes nothing under it but the audio device's suspend flag.
+    std::function<void()> eject35CommitHook_;   ///< setEject35CommitHook
+    std::mutex        rebuildMtx_;
+    std::atomic<bool> machineRebuilding_{false};
+    bool              runDeferredByRebuild_ = false;   ///< under rebuildMtx_
+    int               machineHolds_ = 0;               ///< under rebuildMtx_ (holdMachine)
+    bool              runOwedToHolds_ = false;         ///< under rebuildMtx_
+    /// setMode's body; `refuseRun` makes a Running asked during a rebuild a
+    /// refusal (false) instead of a deferral (trySetRunning).
+    /// `keepDeferredRun`: a Stopped that leaves a deferred run standing
+    /// (stopForRebuild).
+    bool setModeGated(Mode m, bool refuseRun, bool keepDeferredRun = false);
+    /// stop()'s wait: block until the worker has parked.
+    void waitUntilParkedHard();
     std::atomic<SessionLoadPath> lastSessionLoad_{SessionLoadPath::None};
     // Worker tick interval (ns): one video frame at the standard's clock,
     // 19 968 000 PAL / 16 651 560 NTSC (pom2FrameIntervalNs, CpuClock.h).
@@ -964,6 +1061,9 @@ private:
     void flushAudioForRewind();  // → flushAudioForTimeJump (rewind callers)
     // The cassette recording follows the restored frame (CASSETTE-002).
     void rewindTapeTo(size_t index);   // stateMtx held, after flushAudioForRewind
+    /// A transport verb about to change what the guest reads at $C060 ends
+    /// a host input recording or playback (none can replay it). stateMtx held.
+    void noteTapeOperatedLocked();
 };
 
 namespace pom2 {
@@ -1011,6 +1111,26 @@ private:
 
     EmulationController*         ctl_;
     std::unique_lock<std::mutex> lk_;
+};
+
+/// The controller's machine-rebuild gate (beginMachineRebuild), raised for
+/// one rebuild — a profile switch, a slot rebuild — and lowered on every way
+/// out of it, an exception from a hook included, or the gate would refuse
+/// every later run request for good. Take it with no lock held; it takes
+/// only the controller's leaf `rebuildMtx_`.
+class MachineRebuildGate
+{
+public:
+    explicit MachineRebuildGate(EmulationController& c) : c_(c) { c_.beginMachineRebuild(); }
+    ~MachineRebuildGate() { if (up_) c_.endMachineRebuild(); }
+    MachineRebuildGate(const MachineRebuildGate&) = delete;
+    MachineRebuildGate& operator=(const MachineRebuildGate&) = delete;
+    /// True when a run was asked for while the gate was up.
+    bool lower() { up_ = false; return c_.endMachineRebuild(); }
+
+private:
+    EmulationController& c_;
+    bool up_ = true;
 };
 
 } // namespace pom2

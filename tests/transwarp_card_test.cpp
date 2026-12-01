@@ -202,7 +202,16 @@ void testJoystickWindowIsAWholePread()
     // which is the point: a paddle read cannot be allowed to finish early.
     mem.advanceCycles(30);
     assert(tw->slowCyclesRemaining() > 2700);
-    std::printf("  ok: $C070 buys a whole PREAD at 1 MHz\n");
+
+    // 2026-12-01: the window is real time at the machine's standard clock.
+    // It was sized with the NTSC constant whatever the machine: 2891
+    // cycles of 1.015625 MHz on a PAL one, 0.7 % past 11 x 257 µs.
+    assert(window == 2891);                           // 2827 µs x 1 022 727 Hz
+    mem.advanceCycles(3000);
+    tw->setStandardClock(1015625.0);
+    (void)mem.memRead(0xC070);
+    assert(tw->slowCyclesRemaining() == 2871);        // 2827 µs x 1 015 625 Hz
+    std::printf("  ok: $C070 buys a whole PREAD at 1 MHz, NTSC and PAL\n");
 }
 
 void testRomShadow()

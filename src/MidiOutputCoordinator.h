@@ -15,25 +15,32 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // MidiOutputCoordinator — the host side of the Passport MIDI card: takes
-// the bytes the card sent (stamped in emulated CPU cycles), assembles them
-// into messages, records them to a .mid on request, and plays them through
-// a HostMidiPort on their own thread, on time.
+// the bytes the card sent (stamped in emulated slot-bus ticks), assembles
+// them into messages (MidiMessage::cycle then holds the bus tick), records
+// them to a .mid on request, and plays them through a HostMidiPort on their
+// own thread, on time.
 //
 // Timing. The UI thread drains the card once a frame, so bytes arrive in
 // 16-20 ms bursts; sending them as they come would quantise every note to
-// the frame. The sender thread instead maps each message's CPU cycle to a
-// wall-clock instant — an anchor (cycle, instant) taken at the first
-// message, `kLatency` ahead of now, advanced at the paced CPU clock — and
-// waits for it: the jitter a listener hears is the OS thread wake-up, not
+// the frame. The sender thread instead maps each message's bus tick to a
+// wall-clock instant — an anchor (tick, instant) taken at the first
+// message, `kLatency` ahead of now, advanced at the bus clock times the
+// speed menu's pacing k — and waits for it: the jitter a listener hears is the OS thread wake-up, not
 // the frame. Fast-forward (x4, MAX) or a pause would pull the schedule away
 // from the wall: a message more than `kMaxAhead` early or `kMaxLate` late
 // re-anchors there, so the music catches up instead of piling up or
-// lagging for ever. Emulated time is the `emuCycles` rule (CLAUDE.md): the
-// .mid recording never sees the wall clock at all.
+// lagging for ever. Under MAX or the disk turbo (k stays 1) the machine
+// makes music faster than the port plays it: once the backlog spans more
+// than `kMaxAhead`, the sender sends at once everything in it but the
+// note-ons, drops those, and starts again from the next message — sound
+// drops what it cannot play, and a note-off is never one of them. Emulated
+// time is the `emuCycles` rule (CLAUDE.md): the .mid recording never sees
+// the wall clock at all.
 //
-// Stuck notes. When the card goes away (unplugged, profile switch) or the
-// port changes, every channel gets All Notes Off (CC 123) and All Sound Off
-// (CC 120) — a note-on whose note-off will never come otherwise rings on.
+// Stuck notes. When the card goes away (unplugged), is rebuilt (Slot
+// Config's Apply, a profile switch: noteCard) or the port changes, every
+// channel gets All Notes Off (CC 123) and All Sound Off (CC 120) — a
+// note-on whose note-off will never come otherwise rings on.
 
 #ifndef POM2_MIDI_OUTPUT_COORDINATOR_H
 #define POM2_MIDI_OUTPUT_COORDINATOR_H
@@ -44,6 +51,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <filesystem>
 #include <mutex>
@@ -67,14 +75,28 @@ public:
 
     /// One frame's drain. `cardPresent` false: no Passport is plugged (the
     /// bytes are then empty); a present -> absent edge silences the port.
-    /// `cpuHz` is the paced CPU clock the stamps are counted at: the live
-    /// port plays them in the host's time, so at x2 the tempo doubles with
-    /// the universe (the synth's pitch is the host's, outside the machine).
-    /// `machineHz` (the clock without the speed menu's pacing) times the
-    /// `.mid` file, which must not depend on the host's pacing: recorded at
-    /// x2 it plays at the guest's tempo. 0: `cpuHz`.
-    void feed(std::vector<MidiOutByte>& bytes, bool cardPresent, double cpuHz,
-              double machineHz = 0.0);
+    /// The bytes are timed by their BUS-tick stamps (MidiOutByte::busTick),
+    /// `busHz` of them a second of the machine's time (the card's busHz():
+    /// the standard's clock, never an accelerator's). Until 2026-12-01 they
+    /// were timed by their CPU-cycle stamps at one clock, which no clock
+    /// converts once an accelerator changes speed inside the stream (a Zip
+    /// Chip slows slot 2 at every access). The `.mid` takes `busHz` alone,
+    /// so recorded at x2 it plays at the guest's tempo; the live port plays
+    /// in the host's time, `hostPacing` (k, HostPacing.h) times as fast, so
+    /// at x2 the tempo doubles with the universe (the synth's pitch is the
+    /// host's, outside the machine).
+    void feed(std::vector<MidiOutByte>& bytes, bool cardPresent, double busHz,
+              double hostPacing = 1.0);
+
+    /// Which card the frame's bytes come from and its tick count now
+    /// (PassportMidiCard::busTicks()), given before feed() on every frame a
+    /// card is present. Slot Config's Apply, a profile switch or a session
+    /// that rebuilds the machine replaces the card between two frames, and
+    /// the new one counts its ticks from zero: another card — or the same
+    /// address counting from below what it showed last time — silences the
+    /// port (the old card's note-offs died with it) and carries the .mid on
+    /// from the instant last seen, at the new card's clock. UI thread.
+    void noteCard(const void* card, uint64_t busTicksNow, double busHz);
 
     /// The machine jumped to another moment (a session was loaded): what the
     /// synth was told belongs to a timeline that no longer exists. Drops a
@@ -100,12 +122,14 @@ public:
     uint64_t messagesSent() const;
 
 private:
-    struct Timed { MidiMessage msg; double cpuHz; };
+    struct Timed { MidiMessage msg; double hz; };   // stamp ticks per host second
     void run();
 
     MidiMessageAssembler assembler_;          // UI thread only
     std::vector<MidiMessage> assembled_;      // UI thread scratch
     bool cardWasPresent_ = false;             // UI thread only
+    std::uintptr_t cardId_ = 0;               // UI thread only: noteCard()'s last card
+    uint64_t cardTicks_ = 0;                  // UI thread only: its ticks then
 
     mutable std::mutex mtx_;
     std::condition_variable cv_;

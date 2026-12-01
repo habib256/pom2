@@ -44,8 +44,8 @@
 // `setMachineCpuClock`, the MACHINE clock (standard x accelerator). k is
 // their ratio, through `hostPacing` below and nowhere else; the controller
 // hands the devices it owns (the drive sounds, the cassette deck, the
-// printer's noise through its MachineTimeDevice) the same ratio. Within 1 %
-// of x1 and under MAX the two clocks are ONE number, so k is exactly 1.0 and
+// printer's noise through its MachineTimeDevice) the same ratio. At x1
+// and under MAX the two clocks are ONE number, so k is exactly 1.0 and
 // every source is bit for bit what it was: MAX is uncapped, k is unknown
 // there, and each source plays at x1 and drops what the host cannot play in
 // time (its own backlog rule). The disk turbo never reaches the clocks at

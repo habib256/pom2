@@ -1,5 +1,6 @@
 // POM2 — GPL-3.0-or-later
 #pragma once
+#include "SlotBusClock.h"
 #include "SlotPeripheral.h"
 
 // Motherboard IOU mouse circuit. Slot 4 is only its lifecycle/IRQ/snapshot
@@ -27,6 +28,16 @@ public:
     bool iicMouseAccess(uint8_t low, bool write, bool ioudis,
                         uint8_t bus, uint8_t& out) override;
     void advanceCycles(int cycles) override;
+    // The IOU steps the quadrature once per SCANLINE, a beam-time event: 65
+    // ticks of the unaccelerated bus clock, not 65 CPU cycles. advanceCycles
+    // gets CPU cycles, which the //c Plus's built-in 4x makes ~3.9 times as
+    // many per line. Same divider and the same fan-out order as MouseCard:
+    // the paced clock, then the machine's (which wins), then the standard's.
+    void setCpuClock(double hz) override { busClock_.setCpuClock(hz); }
+    void setMachineCpuClock(double hz) override { busClock_.setCpuClock(hz); }
+    void setStandardClock(double hz) override { busClock_.setBusClock(hz); }
+    double busClockFraction() const override { return busClock_.fraction(); }
+    void setBusClockFraction(double f) override { busClock_.setFraction(f); }
     void onReset() override;
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, size_t n) override;
@@ -55,4 +66,5 @@ private:
     // Scanlines a latch has sat with the line released (see step()).
     static constexpr int kStaleLatchLines = 4;
     int releasedFor_ = 0;
+    pom2::SlotBusClock busClock_;   // CPU cycles -> unaccelerated bus ticks (beam time)
 };

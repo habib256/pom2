@@ -42,6 +42,17 @@ uint8_t fold(uint8_t c)
     return c >= 0x61 ? static_cast<uint8_t>(c & 0x5F) : c;
 }
 
+// A blank of the TEXT: the ROM's space, and a host editor's tab. A tab is
+// indentation in a listing typed on the host, never a Ctrl-I meant for the
+// program: stored, it ended up as $09 between tokens and RUN gave ?SYNTAX
+// ERROR. So outside quotes, REM and DATA it goes where the ROM sends a space
+// (looksLikeBasicListing already accepted it as one). Inside them it is
+// stored as typed, like any other character there.
+bool blank(char c)
+{
+    return c == ' ' || c == '\t';
+}
+
 // One keyword against the text at `at`, blanks skipped before each of its
 // letters ([C] $D5A7-$D5AD), letters compared folded ([C] //e $D5A8 → $F78C).
 // Returns the index just past the keyword's last character, or kNoMatch.
@@ -49,7 +60,7 @@ std::size_t matchKeyword(const std::string& s, std::size_t at, const char* kw)
 {
     std::size_t i = at;
     for (const char* k = kw; *k; ++k) {
-        while (i < s.size() && s[i] == ' ') ++i;
+        while (i < s.size() && blank(s[i])) ++i;
         if (i >= s.size() || fold(static_cast<uint8_t>(s[i])) != static_cast<uint8_t>(*k))
             return kNoMatch;
         ++i;
@@ -65,7 +76,7 @@ void tokenizeBody(const std::string& s, std::size_t i, std::vector<uint8_t>& out
     while (i < n) {
         const uint8_t raw = static_cast<uint8_t>(s[i]);
         // [C] $D570-$D576: a blank is dropped, except inside DATA.
-        if (!data && raw == ' ') { ++i; continue; }
+        if (!data && blank(char(raw))) { ++i; continue; }
         // [C] $D57A → $D5F2: a quote copies to its partner or the line end,
         // ahead of the DATA test, so DATA strings are copied the same way.
         if (raw == '"') {
@@ -181,7 +192,7 @@ bool tokenize(const std::string& textIn, std::vector<uint8_t>& program,
         // [C] LINGET $DA0C via CHRGET: blanks skipped before and between the
         // digits; a digit arriving at 6400 or more is ?SYNTAX ERROR.
         std::size_t i = 0;
-        while (i < s.size() && s[i] == ' ') ++i;
+        while (i < s.size() && blank(s[i])) ++i;
         if (i >= s.size() || s[i] < '0' || s[i] > '9') {
             fail("no line number");
             continue;
@@ -189,7 +200,7 @@ bool tokenize(const std::string& textIn, std::vector<uint8_t>& program,
         unsigned number = 0;
         bool range = true;
         while (i < s.size()) {
-            if (s[i] == ' ') { ++i; continue; }
+            if (blank(s[i])) { ++i; continue; }
             if (s[i] < '0' || s[i] > '9') break;
             if (number >= 6400) { range = false; break; }
             number = number * 10 + static_cast<unsigned>(s[i] - '0');

@@ -947,24 +947,55 @@ bool CassetteDevice::loadPlaybackDurations(std::vector<uint32_t> durations,
     return true;
 }
 
-bool CassetteDevice::loadTape(const std::string& path)
+bool CassetteDevice::decodeTapeFile(const std::string& path, DecodedTape& out,
+                                    std::string& error)
 {
     const std::string ext = lowerExtension(path);
-    const std::string oldInfo = loadInfo;
+    std::vector<uint32_t> durations;
+    bool initialLevel = false;
     bool ok = false;
-    if (ext == ".aci") ok = loadAciTape(path);
+    if (ext == ".aci") ok = decodeAciTape(path, durations, initialLevel, error);
 
     // Default: program tape via pulse extraction. .wav routes through the
     // hand-rolled WAV loader (no decoder dependency); the rest go through
     // miniaudio (mp3/ogg/flac).
-    else if (ext == ".wav") ok = loadWavTape(path);
+    else if (ext == ".wav") ok = decodeWavTape(path, durations, initialLevel, error);
     else if (ext == ".mp3" || ext == ".ogg" || ext == ".flac")
-        ok = loadMiniaudioTape(path);
+        ok = decodeMiniaudioTape(path, durations, initialLevel, error);
     else
-        lastError = "Unsupported tape extension (expected .aci/.wav/.mp3/.ogg/.flac).";
-    if (ok) loadInfo = lookupTapeInfo(path);
-    else loadInfo = oldInfo;
-    return ok;
+        error = "Unsupported tape extension (expected .aci/.wav/.mp3/.ogg/.flac).";
+    if (!ok) return false;
+    if (durations.empty()) {
+        error = "Tape file does not contain any signal transitions";
+        return false;
+    }
+    out.durations    = std::move(durations);
+    out.initialLevel = initialLevel;
+    out.path         = path;
+    out.info         = lookupTapeInfo(path);   // file I/O too: still phase 1
+    error.clear();
+    return true;
+}
+
+bool CassetteDevice::commitDecodedTape(DecodedTape&& tape)
+{
+    // loadPlaybackDurations refuses an empty list before it changes
+    // anything, so a refused commit leaves the previous tape and its info.
+    if (!loadPlaybackDurations(std::move(tape.durations), tape.initialLevel, tape.path))
+        return false;
+    loadInfo = std::move(tape.info);
+    return true;
+}
+
+bool CassetteDevice::loadTape(const std::string& path)
+{
+    DecodedTape decoded;
+    std::string error;
+    if (!decodeTapeFile(path, decoded, error)) {
+        lastError = error;          // the previous tape and its info stay
+        return false;
+    }
+    return commitDecodedTape(std::move(decoded));
 }
 
 bool CassetteDevice::saveTape(const std::string& path) const
@@ -980,40 +1011,41 @@ bool CassetteDevice::saveRecording(const RecordingCopy& rec, const std::string& 
     return saveAciTape(rec, path, error);
 }
 
-bool CassetteDevice::loadAciTape(const std::string& path)
+bool CassetteDevice::decodeAciTape(const std::string& path, std::vector<uint32_t>& durations,
+                                   bool& initialLevel, std::string& error)
 {
     std::ifstream file(pom2::fsPath(path), std::ios::binary);
-    if (!file.is_open()) { lastError = "Cannot open tape file: " + path; return false; }
+    if (!file.is_open()) { error = "Cannot open tape file: " + path; return false; }
     uint8_t header[16]{};
     file.read(reinterpret_cast<char*>(header), sizeof(header));
     if (file.gcount() != static_cast<std::streamsize>(sizeof(header)) ||
         std::memcmp(header, kAciMagic, 8) != 0) {
-        lastError = "Invalid .aci tape file";
+        error = "Invalid .aci tape file";
         return false;
     }
     if (header[8] != 1) {
-        lastError = "Unsupported .aci tape version";
+        error = "Unsupported .aci tape version";
         return false;
     }
-    const bool initialLevel = header[9] != 0;
+    initialLevel = header[9] != 0;
     const uint32_t count = readLe32(header + 12);
     if (count > kMaxRecordedTransitions) {
-        lastError = ".aci tape exceeds the transition limit";
+        error = ".aci tape exceeds the transition limit";
         return false;
     }
 
-    std::vector<uint32_t> durations;
+    durations.clear();
     durations.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
         uint8_t raw[4];
         file.read(reinterpret_cast<char*>(raw), sizeof(raw));
         if (file.gcount() != static_cast<std::streamsize>(sizeof(raw))) {
-            lastError = "Truncated .aci tape file";
+            error = "Truncated .aci tape file";
             return false;
         }
         durations.push_back(std::max<uint32_t>(1, readLe32(raw)));
     }
-    return loadPlaybackDurations(std::move(durations), initialLevel, path);
+    return true;
 }
 
 bool CassetteDevice::saveAciTape(const RecordingCopy& rec, const std::string& path,
@@ -1040,10 +1072,11 @@ bool CassetteDevice::saveAciTape(const RecordingCopy& rec, const std::string& pa
     return true;
 }
 
-bool CassetteDevice::loadWavTape(const std::string& path)
+bool CassetteDevice::decodeWavTape(const std::string& path, std::vector<uint32_t>& durations,
+                                   bool& initialLevel, std::string& error)
 {
     std::ifstream file(pom2::fsPath(path), std::ios::binary);
-    if (!file.is_open()) { lastError = "Cannot open tape file: " + path; return false; }
+    if (!file.is_open()) { error = "Cannot open tape file: " + path; return false; }
     // Bounded streaming read, including non-seekable/special files. A prior
     // seek/tell gate still fed an endless FIFO or /dev/zero to an unbounded
     // istreambuf_iterator when tellg() returned -1.
@@ -1055,7 +1088,7 @@ bool CassetteDevice::loadWavTape(const std::string& path)
         file.read(reinterpret_cast<char*>(readChunk), sizeof(readChunk));
         const size_t got = static_cast<size_t>(file.gcount());
         if (got > kMaxTapeBytes - bytes.size()) {
-            lastError = "WAV tape exceeds 64 MiB: " + path;
+            error = "WAV tape exceeds 64 MiB: " + path;
             return false;
         }
         bytes.insert(bytes.end(), readChunk, readChunk + got);
@@ -1063,7 +1096,7 @@ bool CassetteDevice::loadWavTape(const std::string& path)
     }
     if (bytes.size() < 44 || std::memcmp(bytes.data(), "RIFF", 4) != 0 ||
         std::memcmp(bytes.data() + 8, "WAVE", 4) != 0) {
-        lastError = "Invalid WAV file";
+        error = "Invalid WAV file";
         return false;
     }
 
@@ -1117,11 +1150,11 @@ bool CassetteDevice::loadWavTape(const std::string& path)
         offset += padded;
     }
     if (!dataChunk || channels == 0 || sampleRate == 0) {
-        lastError = "WAV file is missing format or data chunks";
+        error = "WAV file is missing format or data chunks";
         return false;
     }
     if (audioFormat != 1 && audioFormat != 3) {
-        lastError = "Unsupported WAV format (only PCM and float are supported)";
+        error = "Unsupported WAV format (only PCM and float are supported)";
         return false;
     }
     // 24- and 32-bit integer PCM are what a studio capture or a
@@ -1132,7 +1165,7 @@ bool CassetteDevice::loadWavTape(const std::string& path)
                               bitsPerSample == 24 || bitsPerSample == 32)) ||
         (audioFormat == 3 && bitsPerSample == 32);
     if (!supportedSamples) {
-        lastError = "Only WAV PCM 8/16/24/32-bit and float32 are supported";
+        error = "Only WAV PCM 8/16/24/32-bit and float32 are supported";
         return false;
     }
     // The sample CONTAINER is nBlockAlign / channels bytes — a 24-bit file
@@ -1145,7 +1178,7 @@ bool CassetteDevice::loadWavTape(const std::string& path)
         blockAlign % channels == 0 && blockAlign / channels <= 4)
         bytesPerSample = blockAlign / channels;
     if (bytesPerSample == 0 || dataSize < bytesPerSample * channels) {
-        lastError = "Unsupported WAV sample format";
+        error = "Unsupported WAV sample format";
         return false;
     }
 
@@ -1190,12 +1223,13 @@ bool CassetteDevice::loadWavTape(const std::string& path)
                                                kMaxRecordedTransitions));
     for (size_t f = 0; f < frames; ++f) {
         const float mono = frameSample(f);
-        if (!consumePcm(decoded, &mono, 1, lastError,
+        if (!consumePcm(decoded, &mono, 1, error,
                         kMaxRecordedTransitions)) return false;
     }
-    if (!finishPcm(decoded, lastError, kMaxRecordedTransitions)) return false;
-    return loadPlaybackDurations(std::move(decoded.durations),
-                                 decoded.initialLevel, path);
+    if (!finishPcm(decoded, error, kMaxRecordedTransitions)) return false;
+    durations    = std::move(decoded.durations);
+    initialLevel = decoded.initialLevel;
+    return true;
 }
 
 bool CassetteDevice::loadAudioStream(const std::string& path)
@@ -1286,7 +1320,8 @@ void CassetteDevice::closeAudioStream()
     audioStreamTotalFrames = 0;
 }
 
-bool CassetteDevice::loadMiniaudioTape(const std::string& path)
+bool CassetteDevice::decodeMiniaudioTape(const std::string& path, std::vector<uint32_t>& durations,
+                                         bool& initialLevel, std::string& error)
 {
     // 30-minute cap — same as POM1.
     static constexpr uint64_t kMaxFrames = 30ull * 60ull * 96000ull;
@@ -1298,14 +1333,14 @@ bool CassetteDevice::loadMiniaudioTape(const std::string& path)
 #else
     if (ma_decoder_init_file(path.c_str(), &cfg, &decoder) != MA_SUCCESS) {
 #endif
-        lastError = "Cannot decode audio file: " + path;
+        error = "Cannot decode audio file: " + path;
         return false;
     }
 
     const uint32_t sampleRate = decoder.outputSampleRate;
     if (sampleRate == 0) {
         ma_decoder_uninit(&decoder);
-        lastError = "Decoded audio reports an invalid sample rate";
+        error = "Decoded audio reports an invalid sample rate";
         return false;
     }
 
@@ -1314,7 +1349,7 @@ bool CassetteDevice::loadMiniaudioTape(const std::string& path)
     uint64_t totalFrames = 0;
     PcmDurationDecoder decoded;
     decoded.sampleRate = sampleRate;
-    // Level pass, as loadWavTape's, then back to the start (re-opened when
+    // Level pass, as decodeWavTape's, then back to the start (re-opened when
     // the decoder cannot seek).
     {
         PcmLevelStats stats;
@@ -1331,7 +1366,7 @@ bool CassetteDevice::loadMiniaudioTape(const std::string& path)
 #else
             if (ma_decoder_init_file(path.c_str(), &cfg, &decoder) != MA_SUCCESS) {
 #endif
-                lastError = "Cannot decode audio file: " + path;
+                error = "Cannot decode audio file: " + path;
                 return false;
             }
         }
@@ -1343,20 +1378,20 @@ bool CassetteDevice::loadMiniaudioTape(const std::string& path)
         if (framesRead == 0) {
             if (r != MA_SUCCESS && r != MA_AT_END) {
                 ma_decoder_uninit(&decoder);
-                lastError = "Error while decoding audio file: " + path;
+                error = "Error while decoding audio file: " + path;
                 return false;
             }
             break;
         }
         if (!consumePcm(decoded, chunk, static_cast<size_t>(framesRead),
-                        lastError, kMaxRecordedTransitions)) {
+                        error, kMaxRecordedTransitions)) {
             ma_decoder_uninit(&decoder);
             return false;
         }
         totalFrames += framesRead;
         if (r != MA_SUCCESS && r != MA_AT_END) {
             ma_decoder_uninit(&decoder);
-            lastError = "Error while decoding audio file: " + path;
+            error = "Error while decoding audio file: " + path;
             return false;
         }
         if (r == MA_AT_END) break;
@@ -1364,13 +1399,14 @@ bool CassetteDevice::loadMiniaudioTape(const std::string& path)
     ma_decoder_uninit(&decoder);
 
     if (totalFrames >= kMaxFrames) {
-        lastError = "Audio file exceeds 30-minute tape limit";
+        error = "Audio file exceeds 30-minute tape limit";
         return false;
     }
 
-    if (!finishPcm(decoded, lastError, kMaxRecordedTransitions)) return false;
-    return loadPlaybackDurations(std::move(decoded.durations),
-                                 decoded.initialLevel, path);
+    if (!finishPcm(decoded, error, kMaxRecordedTransitions)) return false;
+    durations    = std::move(decoded.durations);
+    initialLevel = decoded.initialLevel;
+    return true;
 }
 
 bool CassetteDevice::saveWavTape(const RecordingCopy& rec, const std::string& path,

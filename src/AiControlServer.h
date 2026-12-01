@@ -118,6 +118,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -199,21 +200,28 @@ public:
         std::lock_guard<std::mutex> lk(mtx_);
         profileLabel_ = label;
     }
-    void setAuthToken(const std::string& token) {
-        {
-            std::lock_guard<std::mutex> lk(mtx_);
-            authToken_ = token;
-        }
-        // Changing the secret invalidates every guess made against the old
-        // one, so the penalty box is cleared with it — otherwise an operator
-        // who fixes a typo in the panel is locked out of their own emulator
-        // for the rest of the window.
-        std::lock_guard<std::mutex> lk(authMtx_);
-        authFailures_ = 0;
+    /// The shared secret, TRIMMED of leading/trailing whitespace: the header
+    /// a client sends is trimmed by the parser (RFC 7230 optional
+    /// whitespace), so an untrimmed " SECRET" could never match — every
+    /// request a 401, then the 429 brake for everyone. A token that is only
+    /// whitespace is NO token (open mode, exactly as an empty one), and the
+    /// log says so. AiControlServer.cpp.
+    void setAuthToken(const std::string& token);
+    /// The token setAuthToken would enforce for `token`: trimmed of SP, HTAB,
+    /// CR, LF, FF and VT. What decides whether a token is in force or too
+    /// short, so the CLI and the panel judge the same string the server does
+    /// ("   " is open mode, "abc" plus spaces is the three-letter "abc").
+    static std::string normalizeToken(const std::string& token) {
+        const char* const kSpace = " \t\r\n\f\v";
+        const std::size_t first = token.find_first_not_of(kSpace);
+        if (first == std::string::npos) return std::string();
+        return token.substr(first, token.find_last_not_of(kSpace) - first + 1);
     }
 
-    /// Start the TCP listener on `127.0.0.1:port`. Returns false on bind/
-    /// listen failure (the previous instance, if any, is torn down first).
+    /// Start the TCP listener on `127.0.0.1:port`, and on `[::1]:port` when
+    /// the host has an IPv6 loopback. Returns false on a bind/listen failure
+    /// of the 127.0.0.1 socket (the previous instance, if any, is torn down
+    /// first); the [::1] one is best effort and only logged.
     /// Thread-safe.
     bool start(uint16_t port);
     /// Stop the listener and join the worker. Safe to call repeatedly.
@@ -250,6 +258,10 @@ private:
     // socket_t, not int: Winsock's SOCKET is an unsigned handle whose
     // failure value is INVALID_SOCKET rather than -1 (SocketCompat.h).
     std::atomic<socket_t>  listenFd_      { kInvalidSocket };
+    // [::1] on the same port, so `localhost` over IPv6 cannot be squatted
+    // by another process (AiControlServer.cpp, openLoopbackV6Listener).
+    // kInvalidSocket on a host with no IPv6 loopback: the server is v4-only.
+    std::atomic<socket_t>  listenFd6_     { kInvalidSocket };
     // Published only while the worker owns an accepted client. stop() uses
     // it to interrupt a handler blocked in recv/send before joining.
     mutable std::mutex     clientFdMtx_;
@@ -264,6 +276,10 @@ private:
     std::mutex             lifecycleMtx_;
     std::thread            worker_;
     std::string            authToken_;
+    // Whether the last token handed to setAuthToken carried whitespace the
+    // trim removed (under mtx_), so its warning follows the RAW input: "   "
+    // after "" trims to the same empty token and must still be reported.
+    bool                   authTokenHadSpace_ = false;
     std::string            profileLabel_;
     std::string            lastClient_;
 
@@ -306,6 +322,9 @@ private:
         std::string query;              // raw query string (no leading '?')
         std::vector<std::pair<std::string, std::string>> headers;
         std::string body;
+        /// Why readRequest refused the framing, when it can say (else the
+        /// reply is a bare "malformed request").
+        std::string framingError;
         std::string headerValue(const std::string& name) const;
     };
 
@@ -350,6 +369,11 @@ private:
     /// `"reopened":N,"kept":[…]` fields (each kept drive and why).
     std::string reopenRecordedDisks(const std::vector<SessionHostPath>& recorded,
                                     const std::vector<std::pair<int, int>>& explicitDrives);
+    /// A path a session RECORDS (a disk, a symbol file), through fencedPath
+    /// for reading: true with `path` made canonical, or false with `why`
+    /// ("is outside the allowed folder", "is missing" only inside it — the
+    /// notes must not tell which files exist outside the fence).
+    static bool fenceRecordedPath(std::string& path, std::string& why);
     /// `"debugger":"auto|keep|replace"` (absent: auto). False: another value.
     static bool parseDebuggerRestore(const std::string& body, DebuggerRestore& out);
     /// `"notes":[…]` — what a session load did besides the machine.
@@ -357,6 +381,11 @@ private:
     // AiControlServer_Printer.cpp — docs/printer-detection.md.
     void handlePrinterPort (socket_t fd, const Request& req);
     void handleSlotLog     (socket_t fd, const Request& req);
+    /// GET /slot-log's paging state (AiControlServer_Printer.cpp). A
+    /// shared_ptr, not a unique_ptr: its type is complete only there, and a
+    /// shared_ptr's deleter is bound where it is made.
+    struct SlotLogBacklog;
+    std::shared_ptr<SlotLogBacklog> slotLog_;
     void handlePrinterSpool(socket_t fd, const Request& req);
 
     /// True when the request carries a valid auth token (or when no token

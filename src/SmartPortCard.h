@@ -271,6 +271,8 @@ public:
     bool prepareFlushBay(int bay, PendingBayFlush& out,
                          std::string& errOut) override;
     void restoreFlushBayDirty(int bay, uint64_t lineage) override;
+    void noteFlushBayDiversion(int bay, uint64_t lineage,
+                               const std::string& path) override;
     bool prepareEjectBay(int bay, Block512Backing::PendingWriteBack& out,
                          std::string& errOut) override;
     void restoreBayDirty(int bay,

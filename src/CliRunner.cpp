@@ -143,15 +143,18 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                 // The PC only — A/X/Y/P/SP and the stack stay the machine's,
                 // as a JMP from its own loader would leave them.
                 char buf[80];
+                // False while a profile switch rebuilds the machine: its
+                // reset would undo the PC, so the sequence stops here.
                 if (stopAtEnd) {
-                    pointProgramAt(emu, static_cast<uint16_t>(a.addressI));
+                    ok = pointProgramAt(emu, static_cast<uint16_t>(a.addressI));
                     std::snprintf(buf, sizeof(buf), "--run: PC = $%04X, held (--stop)", a.addressI);
                 } else {
-                    startProgramAt(emu, static_cast<uint16_t>(a.addressI));
-                    hold.handOver();
+                    ok = startProgramAt(emu, static_cast<uint16_t>(a.addressI));
+                    if (ok) hold.handOver();
                     std::snprintf(buf, sizeof(buf), "--run jumped to $%04X", a.addressI);
                 }
-                pom2::log().info("CLI", buf);
+                if (ok) pom2::log().info("CLI", buf);
+                else    pom2::log().warn("CLI", std::string("--run: ") + pom2::kRebuildingRefusal);
                 break;
             }
             case CliAction::Kind::Stop:
@@ -194,7 +197,17 @@ void runDeferredActions(const std::vector<CliAction>& actions,
                 break;
             case CliAction::Kind::Step: {
                 emu.setMode(EmulationController::Mode::Stopped);
-                emu.requestStep(a.countI);   // queues N steps (counter, not coalesced)
+                // Queues N steps (counter, not coalesced). Refused while a
+                // profile switch or a slot rebuild is under way: no step is
+                // taken, so the sequence stops here and the hold keeps the
+                // mode — handing it over would leave the machine to the
+                // rebuild's restart, running free.
+                if (!emu.requestStep(a.countI)) {
+                    pom2::log().warn("CLI", "--step: the machine is being switched to another "
+                                            "model: no step was taken; retry once the switch is done");
+                    ok = false;
+                    break;
+                }
                 hold.handOver();             // the steps own the mode now
                 stepped = true;
                 pom2::log().info("CLI", "--step requested " + std::to_string(a.countI));

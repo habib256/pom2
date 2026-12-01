@@ -35,6 +35,7 @@
 #ifndef POM2_CC65_DEBUG_INFO_H
 #define POM2_CC65_DEBUG_INFO_H
 
+#include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <iomanip>
@@ -196,27 +197,56 @@ inline bool parse(std::string_view input, Info& info, std::string& error)
     return true;
 }
 
-inline std::string scopePath(const Info& info, long id)
+/// The longest name toSymbols writes (DebuggerSymbols' own limit).
+constexpr std::size_t kMaxSymbolName = 255;
+
+// Both walks below follow parent links up to 64 levels, and a crafted file
+// can make a scope or a label its own parent with a name of megabytes: the
+// whole name used to be built — 64 copies of it, for every label under it —
+// before its length was checked. So the length is counted first, from the
+// names in place, and nothing is built for a name that cannot be kept.
+
+/// `outer::inner::` for scope `id` into `path`. False, with nothing built,
+/// when it would be longer than a symbol name may be.
+inline bool scopePath(const Info& info, long id, std::string& path)
 {
-    std::vector<std::string> parts;
+    std::vector<const std::string*> parts;
+    std::size_t length = 0;
     for (int depth = 0; id >= 0 && depth < 64; ++depth) {
         const auto it = info.scopes.find(static_cast<unsigned long>(id));
         if (it == info.scopes.end()) break;
-        if (!it->second.name.empty()) parts.push_back(it->second.name);
+        if (!it->second.name.empty()) {
+            length += it->second.name.size() + 2;
+            if (length > kMaxSymbolName) return false;
+            parts.push_back(&it->second.name);
+        }
         id = it->second.parent;
     }
-    std::string path;
-    for (auto p = parts.rbegin(); p != parts.rend(); ++p) path += *p + "::";
-    return path;
+    path.clear();
+    for (auto p = parts.rbegin(); p != parts.rend(); ++p) { path += **p; path += "::"; }
+    return true;
 }
 
-inline std::string symbolName(const Info& info, const Sym& sym, int depth = 0)
+/// The label's full name — its scope path, then a cheap local's owners —
+/// into `name`. False when it would be longer than a symbol name may be.
+inline bool symbolName(const Info& info, const Sym& sym, std::string& name)
 {
-    if (sym.parent >= 0 && depth < 64) {
-        const auto owner = info.syms.find(static_cast<unsigned long>(sym.parent));
-        if (owner != info.syms.end()) return symbolName(info, owner->second, depth + 1) + sym.name;
+    std::vector<const Sym*> chain{&sym};     // innermost first
+    std::size_t length = sym.name.size();
+    if (length > kMaxSymbolName) return false;
+    for (int depth = 0; chain.back()->parent >= 0 && depth < 64; ++depth) {
+        const auto owner = info.syms.find(static_cast<unsigned long>(chain.back()->parent));
+        if (owner == info.syms.end()) break;
+        length += owner->second.name.size();
+        if (length > kMaxSymbolName) return false;
+        chain.push_back(&owner->second);
     }
-    return scopePath(info, sym.scope) + sym.name;
+    std::string path;
+    if (!scopePath(info, chain.back()->scope, path) || path.size() + length > kMaxSymbolName)
+        return false;
+    name = std::move(path);
+    for (auto s = chain.rbegin(); s != chain.rend(); ++s) name += (*s)->name;
+    return true;
 }
 
 inline std::string qualified(std::string_view bank, unsigned addr)
@@ -240,18 +270,34 @@ inline bool toSourceMap(std::string_view dbg, Conversion& out, std::string& erro
     // Rank: external (C) 3, assembler 2, macro body 1; parameter expansions skipped.
     struct Owner { uint8_t rank = 0; unsigned long size = 0; long line = -1; };
     std::vector<Owner> owner(0x10000);
+    // Every byte a line's span covers is visited, so the work is lines x
+    // spans x span size: a crafted file of a few MB naming one 64 KB span
+    // again and again ("span=1+1+1...", or a million lines) held the UI
+    // thread for minutes (bug hunt 2026-12-01). A span counts once per line,
+    // and the bytes visited stop at 256 passes over the whole 64 KB — a real
+    // program covers each byte with a C line, its assembler line and perhaps
+    // a macro's, a few passes at most. What the cap leaves out is skipped.
+    constexpr unsigned long long kMaxCoveredBytes = 256ull * 0x10000;
+    unsigned long long covered = 0;
     for (std::size_t i = 0; i < info.lines.size(); ++i) {
         const auto& l = info.lines[i];
         const uint8_t rank = l.type == 1 ? 3 : l.type == 0 ? 2 : l.type == 2 ? 1 : 0;
         if (rank == 0 || l.line == 0 || l.line > 1000000) { ++out.skipped; continue; }
-        for (unsigned long spanId : l.spans) {
+        std::vector<unsigned long> spanIds = l.spans;
+        std::sort(spanIds.begin(), spanIds.end());
+        spanIds.erase(std::unique(spanIds.begin(), spanIds.end()), spanIds.end());
+        for (unsigned long spanId : spanIds) {
             const auto span = info.spans.find(spanId);
             if (span == info.spans.end() || span->second.size == 0) continue;
             const auto seg = info.segs.find(span->second.seg);
             if (seg == info.segs.end()) continue;
             const unsigned long first = seg->second.start + span->second.start;
             const unsigned long last = first + span->second.size - 1;
-            if (last > 0xFFFF) { ++out.skipped; continue; }
+            // `last < first`: the sum wrapped (an unsigned long is 32 bits
+            // on Windows and wasm32), so the span is not in the 64 KB either.
+            if (last > 0xFFFF || last < first) { ++out.skipped; continue; }
+            if (span->second.size > kMaxCoveredBytes - covered) { ++out.skipped; continue; }
+            covered += span->second.size;
             for (unsigned long a = first; a <= last; ++a) {
                 Owner& o = owner[a];
                 if (rank > o.rank || (rank == o.rank && span->second.size < o.size))
@@ -301,8 +347,10 @@ inline bool toSymbols(std::string_view dbg, Conversion& out, std::string& error,
     for (const auto& [id, sym] : info.syms) {
         (void)id;
         if (!sym.label) continue;
-        const std::string name = detail::symbolName(info, sym);
-        const bool valid = !name.empty() && name.size() <= 255 && sym.val <= 0xFFFF &&
+        std::string name;
+        const bool built = detail::symbolName(info, sym, name);
+        const bool valid = built && !name.empty() && name.size() <= detail::kMaxSymbolName &&
+            sym.val <= 0xFFFF &&
             name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.$@:")
                 == std::string::npos;
         const auto seen = taken.find(name);

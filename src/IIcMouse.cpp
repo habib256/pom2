@@ -73,9 +73,15 @@ bool IIcMouse::iicMouseAccess(uint8_t low, bool write, bool ioudis,
 void IIcMouse::advanceCycles(int cycles)
 {
     // MAME apple2e.cpp apple2_interrupt (:1375-1383) clocks the IOU
-    // input model once per scanline, 65 CPU cycles, NTSC and PAL alike.
+    // input model once per scanline, 65 cycles of the beam, NTSC and PAL
+    // alike. The beam keeps the crystal's time under an accelerator (the
+    // //c Plus's 4x): these are bus ticks, so a fast //c Plus steps the
+    // mouse once per line too, not ~3.9 times (2026-12-01). Without an
+    // accelerator the divider passes the cycles through untouched.
     if (cycles <= 0) return;
-    const uint64_t total = uint64_t(phase_) + unsigned(cycles);
+    const uint64_t ticks0 = busClock_.busTicks(uint64_t(cycles));
+    if (ticks0 == 0) return;
+    const uint64_t total = uint64_t(phase_) + ticks0;
     auto ticks = total / 65;
     phase_ = int(total % 65);
     while (ticks-- && (countX_ || countY_)) step();

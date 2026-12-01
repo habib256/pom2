@@ -389,15 +389,47 @@ public:
     bool hasUnsavedChanges(int drive = 0) const { return validDrive(drive) && images[drive].hasUnsavedChanges(); }
     /// Both drives, for the background autosave (MediaAutosave.h). A burst
     /// the controller has not folded into the image yet is simply picked up
-    /// by the next capture: nothing is retired that was not captured.
+    /// by the next capture: nothing is retired that was not captured. But no
+    /// capture is taken while the controller is WRITING to the drive: the
+    /// sequencer folds a burst into the image every 30 transitions, so the
+    /// surface then holds part of a sector — a sector image refused the save
+    /// ("no longer decodes") and left a stray `.recovered.woz`, a WOZ or a
+    /// .nib saved the torn sector. A FORCED capture (POST /disk/sync, the
+    /// save before a mount into the other drive) took it all the same, since
+    /// the quiet period that keeps the timed one off a running write does
+    /// not apply to it (bug hunt 2026-12-01). See DriveAutosave.
     pom2::MediumPersistence persistence(int drive = 0) const
     { return validDrive(drive) ? images[drive].persistence() : pom2::MediumPersistence{}; }
     std::vector<pom2::AutosavedMedium*> autosavedMedia() override
     {
         std::vector<pom2::AutosavedMedium*> result;
-        for (auto& img : images) result.push_back(&img);
+        for (auto& d : driveAutosave_) result.push_back(&d);
         return result;
     }
+    /// True while the controller is writing to `drive`: it is the selected
+    /// drive, it turns, and Q7 is high (write mode). Its image then holds
+    /// a part-written sector until the guest drops Q7.
+    bool writeSessionOpen(int drive) const;
+
+private:
+    /// One drive as the autosave poll sees it: the image's own poll, except
+    /// that while `writeSessionOpen` the capture waits for the write to end.
+    /// A forced poll then reports a commit that failed, saying why — the
+    /// sync must not read as done while the guest's sector is still in the
+    /// controller — and the medium stays dirty for the timed autosave.
+    class DriveAutosave final : public pom2::AutosavedMedium {
+    public:
+        DriveAutosave(DiskIICard& card, int drive) : card_(card), drive_(drive) {}
+        std::shared_ptr<pom2::MediaCommitOperation>
+        pollAutosave(pom2::MediaCommitExecutor& executor, bool force) override;
+        pom2::MediumPersistence persistence() const override;
+    private:
+        DiskIICard& card_;
+        int         drive_;
+    };
+    DriveAutosave driveAutosave_[kDriveCount]{{*this, 0}, {*this, 1}};
+
+public:
     /// PHYSICAL write-protect of the medium (WOZ INFO+2 / 2IMG WP flag) —
     /// distinct from the write-back opt-in. The UI needs both to tell the
     /// user *why* the guest is seeing a write-protected disk.

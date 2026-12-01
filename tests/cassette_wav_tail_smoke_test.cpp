@@ -106,6 +106,36 @@ int main()
     }
     std::printf("OK invalid cassette replacement preserves current tape\n");
 
+    // The two halves EmulationController::loadTape uses: the decode touches
+    // no deck (it runs with stateMutex released while a session save may be
+    // reading the deck under it), the commit is what puts the tape on.
+    {
+        CassetteDevice deck;
+        CassetteDevice::DecodedTape bad;
+        std::string err;
+        if (CassetteDevice::decodeTapeFile(badPath, bad, err) || err.empty()) {
+            std::printf("FAIL: a corrupt tape decoded, or with no reason\n");
+            return 1;
+        }
+        CassetteDevice::DecodedTape decoded;
+        if (!CassetteDevice::decodeTapeFile(path, decoded, err) ||
+            decoded.durations.size() != n || decoded.path != path) {
+            std::printf("FAIL: detached decode (%s)\n", err.c_str());
+            return 1;
+        }
+        if (deck.hasLoadedTape() || deck.getLoadedTransitionCount() != 0) {
+            std::printf("FAIL: the decode reached a deck\n");
+            return 1;
+        }
+        if (!deck.commitDecodedTape(std::move(decoded)) || !deck.hasLoadedTape() ||
+            deck.getLoadedTransitionCount() != n || deck.getLoadedTapePath() != path ||
+            deck.isPlaybackActive()) {
+            std::printf("FAIL: the commit did not load the decoded tape, disarmed\n");
+            return 1;
+        }
+        std::printf("OK cassette decode is detached, the commit loads it\n");
+    }
+
     // Leader auto-rewind (`cassette_auto_rewind`, 3f42efc) — POM2 convenience
     // that re-arms playback when the Monitor READ routine stops polling. It
     // MUST default OFF: a custom loader polling its own way would otherwise get

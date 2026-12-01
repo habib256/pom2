@@ -99,10 +99,14 @@ public:
     virtual void    slotRomWrite(uint8_t /*low8*/, uint8_t /*v*/) {}
 
     /// $C800-$CFFF — 2 KB expansion ROM. `offset` is the byte offset into
-    /// the 2 KB window (0..0x7FE; 0x7FF is intercepted by SlotBus as the
-    /// "$CFFF disable" switch and never reaches the card). Expansion ROM
-    /// is conventionally read-only, but we forward writes anyway so cards
-    /// that hide soft switches in this window (rare) keep working.
+    /// the 2 KB window (0..0x7FF). 0x7FF is also the "$CFFF disable" switch:
+    /// SlotBus hands that access to the card that OWNED the window first and
+    /// only then releases it (MAME `c800_r` / `c800_w` — the owner's
+    /// read_c800(0x7ff) is the byte read, its write_c800 sees the store), so
+    /// a card does receive offset 0x7FF; an unowned window reads the
+    /// floating bus. Expansion ROM is conventionally read-only, but we
+    /// forward writes anyway so cards that hide soft switches in this
+    /// window (rare) keep working.
     virtual uint8_t expansionRomRead (uint16_t /*offset*/) { return 0xFF; }
     virtual void    expansionRomWrite(uint16_t /*offset*/, uint8_t /*v*/) {}
 

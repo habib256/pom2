@@ -116,8 +116,43 @@ bool listZipEntries(const std::vector<std::uint8_t>& zip,
         }
         const std::uint32_t nameLen = zle16(zip, cd + 28);
         if (!fits(cd + 46, nameLen, n)) { err = "malformed zip central directory"; return false; }
-        entries.push_back({ std::string(reinterpret_cast<const char*>(zip.data() + cd + 46), nameLen), cd });
+        ZipEntry e;
+        e.name.assign(reinterpret_cast<const char*>(zip.data() + cd + 46), nameLen);
+        e.centralOffset = cd;
+        e.compressedSize = zle32(zip, cd + 20);
+        e.uncompressedSize = zle32(zip, cd + 24);
+        e.localOffset = zle32(zip, cd + 42);
+        entries.push_back(std::move(e));
         cd += 46 + nameLen + zle16(zip, cd + 30) + zle16(zip, cd + 32);
+    }
+    // One entry, one stretch of the file. A zip writer lays its members out
+    // one after the other; entries that share a local header (or start
+    // inside another's data) let a few KB of archive declare the same
+    // compressed block thousands of times over, and every reader that
+    // unpacks "all the members" writes it thousands of times (bug hunt
+    // 2026-12-01: 3,294 bytes wrote 40 MB into the media cache). Sorted by
+    // offset, each must start at or past the end of the one before: its
+    // 30-byte header, the name and extra its local header states when that
+    // header is readable, and its compressed size (none counted for a zip64
+    // marker, which this reader does not unpack anyway).
+    std::vector<const ZipEntry*> byOffset;
+    byOffset.reserve(entries.size());
+    for (const auto& e : entries) byOffset.push_back(&e);
+    std::sort(byOffset.begin(), byOffset.end(),
+              [](const ZipEntry* a, const ZipEntry* b) { return a->localOffset < b->localOffset; });
+    for (std::size_t i = 1; i < byOffset.size(); ++i) {
+        const ZipEntry& prev = *byOffset[i - 1];
+        std::uint64_t end = prev.localOffset + 30u;
+        if (prev.compressedSize != 0xFFFFFFFFu) end += prev.compressedSize;
+        const std::size_t local = static_cast<std::size_t>(prev.localOffset);
+        if (prev.localOffset <= n && fits(local, 30, n) && zle32(zip, local) == 0x04034B50u)
+            end += std::uint64_t(zle16(zip, local + 26)) + zle16(zip, local + 28);
+        if (byOffset[i]->localOffset < end) {
+            err = "malformed zip: two entries share the same data (" + prev.name + ", " +
+                  byOffset[i]->name + ")";
+            entries.clear();
+            return false;
+        }
     }
     return true;
 }

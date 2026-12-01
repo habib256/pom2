@@ -464,12 +464,15 @@ unsigned appleKey(unsigned keycode, std::uint32_t character, std::uint16_t modif
 
 retro_midi_interface midiOut{};
 bool midiOutAvailable = false;
-std::uint64_t lastMidiCycle = 0;
+std::uint64_t lastMidiTick = 0;
 bool midiCycleKnown = false;
 std::vector<pom2::Core::MidiByte> midiBytes;
 
 // After the frame: each byte with the microseconds since the one before,
-// from the CPU cycles its stop bit ended on. Frames RetroArch runs with the
+// from the SLOT-BUS ticks its stop bit ended on — never the CPU cycles: under
+// an accelerator a cycle is worth a different time on each side of a change
+// of speed (a Zip Chip slows slot 2 for every access to the card), and one
+// clock cannot convert a stream that mixes the two. Frames RetroArch runs with the
 // audio off (run-ahead, a netplay rollback replaying) would send their notes
 // a second time: those are dropped. The card itself is in the state.
 void sendMidi(bool audible)
@@ -479,12 +482,13 @@ void sendMidi(bool audible)
     if (!audible || !midiOutAvailable || midiBytes.empty() || !midiOut.output_enabled || !midiOut.write ||
         !midiOut.output_enabled())
         return;
-    const double cyclesPerMicrosecond = machineTiming.cpuClockHz * core->cpuSpeedMultiplier() / 1e6;
+    const double busHz = core->midiBusHz();
+    const double ticksPerMicrosecond = (busHz > 0.0 ? busHz : machineTiming.cpuClockHz) / 1e6;
     for (const auto& b : midiBytes) {
         double delta = 0;
-        if (midiCycleKnown && b.cycle > lastMidiCycle)
-            delta = static_cast<double>(b.cycle - lastMidiCycle) / cyclesPerMicrosecond;
-        lastMidiCycle = b.cycle;
+        if (midiCycleKnown && b.busTick > lastMidiTick)
+            delta = static_cast<double>(b.busTick - lastMidiTick) / ticksPerMicrosecond;
+        lastMidiTick = b.busTick;
         midiCycleKnown = true;
         midiOut.write(b.byte, static_cast<std::uint32_t>(std::min(delta, 4.0e9)));
     }

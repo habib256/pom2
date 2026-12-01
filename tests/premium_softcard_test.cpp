@@ -103,6 +103,11 @@ void testFlip()
     r.mem.memWrite(0x8400, 0x4B);                // flipped: Z80 $0400
     CHECK(r.mem.auxPhysical(0x0400) == 0x4B);
     CHECK(r.mem.auxData()[0x0400] == 0x00);      // the screen did not change
+    // The views by bank: aux:$0400 is the SRAM a plain aux access reads (a
+    // Memory Viewer on aux, the heatmap's values); the physical peek the
+    // flipped CPU view uses still finds the DRAM.
+    CHECK(r.mem.auxPhysicalPeek(0, 0x0400, /*cardCells=*/false) == 0x00);
+    CHECK(r.mem.auxPhysicalPeek(0, 0x0400) == 0x4B);
     r.mem.memWrite(0xC004, 0);
     // Flip off: the plain //e routing again.
     r.reg(PremiumSoftCard::kRunOutOfReset);

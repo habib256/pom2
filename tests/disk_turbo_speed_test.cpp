@@ -36,8 +36,10 @@
 
 #include "EmulationController.h"
 
+#include <atomic>
 #include <cassert>
 #include <cstdio>
+#include <thread>
 
 int main()
 {
@@ -84,6 +86,39 @@ int main()
     ctrl.setTurboOverride(1'000'000);
     ctrl.clearTurboOverride();
     assert(ctrl.getCyclesPerFrame() == 68180);
+
+    // The writers race: the UI lifts turbo while the AI `/speed` sets a new
+    // base. The three fields were separate atomics, so the turbo exit could
+    // load the OLD base, the speed change store base = n and the effective
+    // budget = n, and the turbo exit then store the old base over it — the
+    // machine ran at the old speed while `/speed` had replied n. Once both
+    // writers are done, with turbo off, the effective budget must be the
+    // base, whichever wrote last.
+    EmulationController& c = ctrl;
+    for (int round = 0; round < 200; ++round) {
+        c.clearTurboOverride();
+        c.setCyclesPerFrame(POM2_TIMING_NTSC.cyclesPerFrame);
+        std::atomic<bool> go{false};
+        std::thread ui([&] {
+            while (!go.load()) {}
+            for (int i = 0; i < 200; ++i) {
+                c.setTurboOverride(1'000'000);
+                c.clearTurboOverride();
+            }
+        });
+        std::thread ai([&] {
+            while (!go.load()) {}
+            for (int i = 0; i < 200; ++i) c.setCyclesPerFrame(17030 + (i & 1) * 17030);
+        });
+        go.store(true);
+        ui.join();
+        ai.join();
+        if (c.turboOverrideActive() || c.getCyclesPerFrame() != c.getBaseCyclesPerFrame()) {
+            std::printf("FAIL: turbo off but the effective budget %d is not the base %d\n",
+                        c.getCyclesPerFrame(), c.getBaseCyclesPerFrame());
+            return 1;
+        }
+    }
 
     std::puts("OK disk_turbo_speed (override composes with the base budget)");
     return 0;

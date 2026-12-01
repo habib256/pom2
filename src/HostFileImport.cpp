@@ -43,8 +43,7 @@ bool looksLikeBasicListing(const std::vector<std::uint8_t>& data)
 }
 
 bool importHostFile(const std::string& hostPath, const std::vector<std::uint8_t>& bytes,
-                    ImportedFile& out, std::string& error, bool tokenizeListings,
-                    bool dropResourceFork)
+                    ImportedFile& out, std::string& error, const ImportOptions& options)
 {
     ImportedFile file;
     const std::filesystem::path host(pom2::fsPath(hostPath));
@@ -70,7 +69,13 @@ bool importHostFile(const std::string& hostPath, const std::vector<std::uint8_t>
     file.auxStated = tagged;
     file.data      = bytes;
 
-    if (applesingle::looksLikeAppleSingle(bytes.data(), bytes.size())) {
+    // A tag names the file's own type and aux, so the bytes under it are the
+    // file: a guest file that IS an AppleSingle (a cc65 build kept on the
+    // disk) leaves as `NAME#TTAAAA` and must come back byte for byte. The
+    // unwrap used to run on every name, and such a file came back as the
+    // fork it wraps.
+    if (options.unwrapAppleSingle && !tagged &&
+        applesingle::looksLikeAppleSingle(bytes.data(), bytes.size())) {
         applesingle::File wrapped;
         if (!applesingle::decode(bytes, wrapped, error)) {
             error = "AppleSingle: " + error;
@@ -81,7 +86,7 @@ bool importHostFile(const std::string& hostPath, const std::vector<std::uint8_t>
         // code lives there. Neither tool writes an extended file, and the
         // data fork alone under the original type is a broken program, so
         // dropping it is the user's call, never a silent one.
-        if (!wrapped.resource.empty() && !dropResourceFork) {
+        if (!wrapped.resource.empty() && !options.dropResourceFork) {
             error = "AppleSingle: it carries a " + std::to_string(wrapped.resource.size()) +
                     "-byte resource fork, which this volume cannot hold "
                     "(--data-fork-only stores the data fork alone)";
@@ -101,15 +106,32 @@ bool importHostFile(const std::string& hostPath, const std::vector<std::uint8_t>
             file.note += text;
         }
         // `prog.as` / `PROG.AS` is the wrapper's own extension, not part of
-        // the Apple name.
+        // the Apple name (the unwrap never runs on a tagged name).
         const std::string ext = pom2::utf8(host.extension());
-        if (!tagged && (ext == ".as" || ext == ".AS") && file.name.size() > 3)
+        if ((ext == ".as" || ext == ".AS") && file.name.size() > 3)
             file.name.resize(file.name.size() - 3);
     }
 
-    if (tokenizeListings && file.type == kProdosTypeApplesoft &&
+    // What the caller imposes (-t, -a) replaces what the name or the wrapper
+    // said, BEFORE the tokenize decision: `-t T` on a `.bas` listing used to
+    // store the tokenized program as a text file, and `-t A` on a `.txt`
+    // listing stored ASCII as an Applesoft program, because the decision
+    // below read the name's type.
+    if (options.type >= 0) file.type = static_cast<std::uint8_t>(options.type);
+    if (options.aux >= 0) {
+        file.aux       = static_cast<std::uint16_t>(options.aux);
+        file.auxStated = true;
+    }
+    // An Applesoft file nothing gave an aux is at $0801: what the ProDOS
+    // host folder assigns an untagged `.bas` (ProDOSVolume.cpp) and the aux
+    // `hostNameForType` writes as plain `.bas`. Left at $0000, a BAS file
+    // went out as `HELLO.bas` and came back with aux $0000. Not "stated":
+    // it is the default, as BASIC.SYSTEM's own.
+    if (file.type == kProdosTypeApplesoft && !file.auxStated) file.aux = kApplesoftLoadAddress;
+
+    if (options.tokenizeListings && file.type == kProdosTypeApplesoft &&
         looksLikeBasicListing(file.data)) {
-        const std::uint16_t load = file.auxStated ? file.aux : kApplesoftLoadAddress;
+        const std::uint16_t load = file.aux;
         std::vector<std::uint8_t> program;
         std::vector<applesoft::TokenizeError> errors;
         const std::string text(file.data.begin(), file.data.end());

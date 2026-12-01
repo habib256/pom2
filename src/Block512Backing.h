@@ -225,8 +225,13 @@ public:
         /// File case, a diverted mount whose copy does not exist yet: the
         /// whole volume, to create it (see takeWriteBack).
         std::vector<uint8_t>  wholeVolume;
+        /// File case: `path` is the copy a diverted mount saves to, which
+        /// the mount never read — the commit checks it against what this
+        /// process last wrote there instead (`mediaFileIsOurOwnWrite`).
+        bool                  diverted   = false;
         /// What the commit learns about the file, for THIS mount (a token per
-        /// mount, no shared table): 1 = replaced by another program, 2 = gone.
+        /// mount, no shared table): 1 = the image was replaced by another
+        /// program, 2 = the diverted mount's copy was (or its name taken).
         std::shared_ptr<std::atomic<int>>  verdict;
         std::shared_ptr<std::atomic<bool>> copyCreated;   ///< set once the copy exists
         std::string           path;               ///< file case

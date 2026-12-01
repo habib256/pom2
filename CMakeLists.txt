@@ -1140,6 +1140,7 @@ set(POM2_MACHINE_HEADERS
     src/CpuSocketAccelerator.h
     src/MemoryProfile.h
     src/MemoryWatchSink.h
+    src/HeatReplayMute.h
     src/PaddleInputs.h
     src/RomErrata.h
     src/SiriusJoyport.h
@@ -1223,6 +1224,7 @@ set(POM2_MEDIA_SOURCES
 )
 
 set(POM2_RUNTIME_HEADERS
+    src/AiControlServer_Listener.h
     src/HostMidiPort.h
     src/MachineTimeDevice.h
     src/AcmeReport.h
@@ -1459,6 +1461,7 @@ set(HEADERS
     src/MachineSnapshot.h
     src/RewindBuffer.h
     src/AiControlServer.h
+    src/AiControlServer_Listener.h
     src/ProgramLoad.h
     src/AiControlJson.h
     src/PrinterPortControl.h

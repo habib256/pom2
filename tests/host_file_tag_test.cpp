@@ -98,7 +98,8 @@ void testComposeParses()
     for (unsigned ty = 0; ty <= 0xFF; ++ty) {
         for (std::uint16_t ax : { 0x0000, 0x0801, 0x2000, 0xBEEF }) {
             for (const char* apple : { "GAME", "HELLO.BAS", "NOTES.TXT",
-                                       "PIC", "A.B", "DATA.XYZ" }) {
+                                       "PIC", "A.B", "DATA.XYZ",
+                                       "A.B#062000", "X#062000" }) {
                 const std::string host =
                     hostNameForType(apple, std::uint8_t(ty), ax);
                 std::string back; std::uint8_t rt = 0; std::uint16_t ra = 0;
@@ -136,6 +137,11 @@ void testPrefersExtensions()
     CHECK(hostNameForType("NOTES.TXT", 0x04, 0x0000) == "NOTES.TXT#040000");
     // A dotted name whose own suffix names the type needs nothing added.
     CHECK(hostNameForType("DATA.XYZ", 0x06, 0x0000) == "DATA.XYZ");
+    // ...unless that plain name itself reads as a tag: the DOS 3.3 file
+    // `A.B#062000` (B at $0000) left plain and came back as `A.B` at $2000.
+    CHECK(hostNameForType("A.B#062000", 0x06, 0x0000) == "A.B#062000#060000");
+    CHECK(hostNameForType("X#062000", 0x00, 0x0000) == "X#062000#000000");
+    CHECK(hostNameForType("X#062000", 0x06, 0x0000) == "X#062000.bin");   // safe as is
 }
 
 void testDos33Map()

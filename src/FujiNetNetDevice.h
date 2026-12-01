@@ -174,6 +174,12 @@ private:
         uint8_t              error = kNetErrGeneral;   ///< guarded by mtx
         std::vector<uint8_t> body;             ///< guarded by mtx
         std::atomic<bool>    cancel{false};
+        /// Log causes (kFetchSaid* in the .cpp) this device has already
+        /// reported: set before the worker starts, read-only after.
+        unsigned             quiet = 0;
+        /// Log causes this fetch reported; guarded by mtx, folded into the
+        /// device's fetchWarned_ by harvest().
+        unsigned             said  = 0;
     };
 
     /// The whole fetch. Static, and it touches nothing but its own `Fetch`:
@@ -198,6 +204,15 @@ private:
     std::string          description_;
     std::string          spec_;            ///< what open() was asked for
     std::shared_ptr<Fetch> fetch_;         ///< null when nothing is in flight
+    /// An unsupported devicespec has been logged. Host-side only: lives as
+    /// long as the device (the card's plug), never in a session record.
+    bool                 specWarned_ = false;
+    /// The same rule for a fetch's failures, one bit per cause (a name that
+    /// will not resolve, a fenced destination, the "failed" line): a guest
+    /// that re-OPENs a refused URL in a loop wrote a line per lap, and a
+    /// refused fetch ends in microseconds, so the worker cap never slowed
+    /// it. Folded in from each finished Fetch; same lifetime as specWarned_.
+    unsigned             fetchWarned_ = 0;
 };
 
 }  // namespace pom2

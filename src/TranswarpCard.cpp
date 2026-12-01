@@ -27,6 +27,8 @@
 #include "ResourcePaths.h"
 #include "Utf8Path.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 
@@ -40,10 +42,12 @@ constexpr uint16_t kSnapVersion = 2;
 
 /// Microseconds → 6502 cycles at the Apple's own clock. The slowdown
 /// windows are specified in real time on the board (an RC one-shot), so
-/// they are converted here rather than written as cycle constants.
-constexpr int microsToCycles(int us)
+/// they are converted here rather than written as cycle constants. The
+/// clock is the machine's STANDARD one (setStandardClock): 1 015 625 Hz on a
+/// PAL machine, where the NTSC constant made every window 0.7 % too long.
+int microsToCycles(int us, double standardHz)
 {
-    return static_cast<int>((static_cast<long long>(us) * POM2_CPU_CLOCK_HZ
+    return static_cast<int>((static_cast<long long>(us) * std::llround(standardHz)
                              + 500000) / 1000000);
 }
 
@@ -119,7 +123,7 @@ void TranswarpCard::hitSlot(int slot)
     if (slot < 1 || slot > 7) return;
     if (slotAccelerated(slot)) return;
     const bool opening = slowCycles_ == 0;
-    slowCycles_ = microsToCycles(kSlotSlowMicros);
+    slowCycles_ = microsToCycles(kSlotSlowMicros, standardHz_);
     if (opening && memory_) memory_->requestSliceEnd();   // 1 MHz from this instruction
 }
 
@@ -130,7 +134,7 @@ void TranswarpCard::hitJoystick()
     // orders of magnitude longer than a slot access.
     if (!accelerationEnabled()) return;
     const bool opening = slowCycles_ == 0;
-    slowCycles_ = microsToCycles(kJoySlowMicros);
+    slowCycles_ = microsToCycles(kJoySlowMicros, standardHz_);
     if (opening && memory_) memory_->requestSliceEnd();   // 1 MHz from this instruction
 }
 
@@ -393,8 +397,12 @@ void TranswarpCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // that never expires (advanceCycles only counts down).
     slowCycles_ = static_cast<int>(r.u32());
     if (slowCycles_ < 0) slowCycles_ = 0;
-    if (slowCycles_ > microsToCycles(kJoySlowMicros))
-        slowCycles_ = microsToCycles(kJoySlowMicros);
+    // The bound is the longest window on either standard: a record is loaded
+    // before or after the card is told its machine's clock depending on the
+    // path, and an NTSC window must not be cut on the way.
+    const int longest = std::max(microsToCycles(kJoySlowMicros, standardHz_),
+                                 microsToCycles(kJoySlowMicros, POM2_CPU_CLOCK_HZ));
+    if (slowCycles_ > longest) slowCycles_ = longest;
     // WHAT THE WRITER RECORDED, not a value derived from `readA2Rom_`.
     bool wantShadow = !readA2Rom_ && hasRom();
     std::array<uint8_t, kRomSize> blobDisplaced{};

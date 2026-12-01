@@ -82,6 +82,16 @@
 // entry and that instruction are a single step, and a breakpoint on a
 // handler's first instruction — the usual place for one — would sit inside
 // a step where no replay could see it or land on it.
+//
+// The memory heatmap records nothing of a replay either (HeatReplayMute,
+// MemoryHeatmap.h), for the whole verb: the counting replays, the landing
+// run-up, the landing and the abandon path. Memory would have fed it every
+// replayed access as a live one — opcode fetches filed as data reads under a
+// stale PC (the hook that marks execution is not called), the older frame's
+// clock clearing the map, replayed $C066-$C069 marks reaching its
+// CycleMonitor. Landed, the clock is earlier than the map's newest stamp:
+// it restarts at the next access, as after any rewind. Abandoned, the
+// machine is back at the present and the map is as it was.
 
 #include "EmulationController.h"
 
@@ -89,6 +99,7 @@
 #include "Block512Backing.h"
 #include "HostIoEpoch.h"
 #include "Logger.h"
+#include "HeatReplayMute.h"
 #include "SlotPeripheral.h"
 
 #include <chrono>
@@ -324,12 +335,20 @@ bool EmulationController::landAfterReplay(size_t frame, long instructions)
         if (from != frame && restoreFrameForReplay(from)) {
             long count = 0;
             const uint64_t epoch = outsideEpoch();
+            logRebuilt = replayTo(target, count) && mem.getCycleCounter() == target;
             // A run-up that reached the outside took another path than the
             // original (a deterministic one cannot: what it would repeat is
-            // fenced by a barrier, and it never starts before one): its log
-            // is not this timeline's either.
-            logRebuilt = replayTo(target, count) && mem.getCycleCounter() == target &&
-                         outsideEpoch() == epoch;
+            // fenced by a barrier, and it never starts before one) — and,
+            // unlike the replay to the present, nothing checked it against a
+            // recorded state. If it WROTE something a rewind cannot undo,
+            // landing in the past would roll RAM back behind a write the
+            // medium keeps: the one thing a rewind may never do (CLAUDE.md).
+            // So nothing is landed: the caller sees outsideEpoch() moved and
+            // takes the abandon path, which puts the present back and shows
+            // the ring the write (abandonReplay). Nothing below has run yet —
+            // the ring still holds the present, the debugger is still
+            // replaying.
+            if (outsideEpoch() != epoch) return false;
         }
     }
     mem.setKeepVideoLogOnRestore(logRebuilt);
@@ -505,6 +524,7 @@ bool EmulationController::debugStepBack()
     if (mode.load() != Mode::Stopped) return false;
     waitUntilParked();
     std::lock_guard<std::mutex> lk(stateMtx);
+    const pom2::HeatReplayMute heatMute;   // to the end of the verb, every exit (header)
     noteMediaWrite();               // a pending irreversible write empties the ring
     if (!debugCanStepBack()) return false;
     const uint64_t now = mem.getCycleCounter();
@@ -525,7 +545,9 @@ bool EmulationController::debugStepBack()
     if (!reached || !standsOn(witness) || outsideEpoch() != epoch)
         return abandonReplay(present, epoch, stopBefore);
     // ...and run one fewer. (count is at least 1: the frame is before now.)
-    if (!landAfterReplay(frame, count - 1)) return false;
+    if (!landAfterReplay(frame, count - 1))
+        // The landing's run-up reached the outside: the present goes back.
+        return outsideEpoch() != epoch ? abandonReplay(present, epoch, stopBefore) : false;
     debugger_->dropHistoryOf(processor.getProgramCounter());   // the step just un-done
     pom2::Debugger::Hit hit;
     hit.reason = pom2::Debugger::Reason::StepBack;
@@ -541,6 +563,7 @@ bool EmulationController::debugRunBack()
     if (mode.load() != Mode::Stopped) return false;
     waitUntilParked();
     std::lock_guard<std::mutex> lk(stateMtx);
+    const pom2::HeatReplayMute heatMute;   // to the end of the verb, every exit (header)
     noteMediaWrite();
     if (!debugCanStepBack()) return false;
     const uint64_t now = mem.getCycleCounter();
@@ -621,7 +644,9 @@ bool EmulationController::debugRunBack()
         --frame;
     }
     // Land: the frame again, then `at` instructions (none: its first cycle).
-    if (!landAfterReplay(frame, at < 0 ? 0 : at)) return false;
+    if (!landAfterReplay(frame, at < 0 ? 0 : at))
+        // The landing's run-up reached the outside: the present goes back.
+        return outsideEpoch() != epoch ? abandonReplay(present, epoch, stopBefore) : false;
     runBackPausedAt_ = (paused && at < 0) ? mem.getCycleCounter() : ~uint64_t(0);
     debugger_->clearHistory();              // it described a future now gone
     if (at < 0) {

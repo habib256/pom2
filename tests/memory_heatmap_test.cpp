@@ -56,6 +56,9 @@
 //     each cell its own byte at the fit, zoomed and panned.
 // 12. The toolbar's rows: wrapped by groups, Go to shrinking first.
 // 13. The six choices of what is shown, and where the pages go.
+// 14. A Step Back / Run Back replay records nothing (HeatReplayMute) and
+//     clears nothing; the Premium SoftCard //e's A15 flip files an aux
+//     access at the physical cell it reaches.
 
 #include "M6502.h"
 #include "Memory.h"
@@ -1364,6 +1367,90 @@ void selections()
     std::printf("  six choices: columns, a pages column, the pages alone filling the canvas OK\n");
 }
 
+// ── 14. Replays, and the aux-slot card's A15 flip ─────────────────────────
+
+// The Premium SoftCard //e's aux-slot port as PremiumSoftCard.h answers it:
+// A15 inverted on the 6502's aux accesses; nothing else needed here.
+struct FlipPort final : Memory::AuxSlotPort {
+    bool flip = false;
+    void c07eWrite(uint8_t) override {}
+    bool flipsA15() const override { return flip; }
+    bool answersStatus(uint8_t&) const override { return false; }
+    bool divertsAux() const override { return flip; }
+};
+
+void replayAndFlip()
+{
+    Memory mem;
+    mem.setIIEMode(true);
+    M6502 cpu(&mem);
+    MemoryHeatmap heat(mem, cpu);
+    mem.setHeatSink(&heat);
+    mem.memWrite(0x1000, 1);
+    const uint32_t before = stampOf(heat, HeatData::kMain, HeatData::Write, 0x1000);
+    assert(before != 0);
+    {
+        // Step Back re-executing history: the bus is fed as when live, the
+        // Debugger's hook is not — none of it is the program running.
+        const pom2::HeatReplayMute mute;
+        mem.memWrite(0x1001, 2);
+        (void)mem.memRead(0x1002);
+        mem.memWrite(0xC067, 0);                          // a monitoring mark
+        heat.noteHeatExec(0x1003, mem.debugBank(0x1003));
+        heat.noteHeatRetired(0xFF, 2, 0);
+    }
+    assert(stampOf(heat, HeatData::kMain, HeatData::Write, 0x1001) == 0 && "a replayed write is not recorded");
+    assert(stampOf(heat, HeatData::kMain, HeatData::Read, 0x1002) == 0 && "nor a replayed read");
+    assert(stampOf(heat, HeatData::kMain, HeatData::Exec, 0x1003) == 0 && "nor a replayed instruction");
+    assert(stampOf(heat, HeatData::kRom, HeatData::Write, 0xC067) == 0);
+    assert(heat.cycleMonitor().marks() == 0 && "a replayed mark does not reach the CycleMonitor");
+    assert(stampOf(heat, HeatData::kMain, HeatData::Write, 0x1000) == before && "nothing cleared");
+    mem.memWrite(0x1001, 2);
+    assert(stampOf(heat, HeatData::kMain, HeatData::Write, 0x1001) != 0 && "the mute ends with the verb");
+    mem.setHeatSink(nullptr);
+    std::printf("  a Step Back replay is muted: no access, no mark, nothing cleared OK\n");
+
+    // The Premium SoftCard's flip: an aux access lands on addr ^ $8000
+    // (Memory.cpp iieMemWrite). The map files it there, not at addr.
+    FlipPort port;
+    Memory aux;
+    aux.setIIEMode(true);
+    M6502 cpu2(&aux);
+    MemoryHeatmap heat2(aux, cpu2);
+    aux.setAuxSlotPort(&port);
+    port.flip = true;
+    aux.refreshAuxSlotPort();
+    aux.setHeatSink(&heat2);
+    aux.memWrite(0xC005, 0);                    // RAMWRT: writes go to aux
+    aux.memWrite(0xA000, 0x77);                 // → aux $2000
+    assert(aux.auxPhysicalPeek(0, 0x2000) == 0x77);
+    assert(stampOf(heat2, HeatData::kAux0, HeatData::Write, 0x2000) != 0 && "the cell the flip reaches");
+    assert(stampOf(heat2, HeatData::kAux0, HeatData::Write, 0xA000) == 0);
+    aux.memWrite(0x4000, 0x66);                 // → $C000: the aux LC's $D000 bank 1
+    assert(aux.auxPhysicalPeek(0, 0xC000) == 0x66);
+    assert(stampOf(heat2, HeatData::kAux0, HeatData::Write, 0xC000) != 0 && "above $BFFF: the aux LC");
+    assert(stampOf(heat2, HeatData::kAux0, HeatData::Write, 0x4000) == 0);
+    // The aux language card under ALTZP is flipped too (MemoryLanguageCard.cpp):
+    // $D010 in bank 1 is the physical $C010, reached at $4010 — not the
+    // language card's own cell, which the access never touches.
+    aux.memWrite(0xC004, 0);                    // RAMWRT off: ALTZP alone decides
+    aux.memWrite(0xC009, 0);                    // ALTZP
+    (void)aux.memRead(0xC08B);
+    (void)aux.memRead(0xC08B);                  // $D000 bank 1, RAM read + write
+    aux.memWrite(0xD010, 0x55);
+    assert(aux.auxPhysicalPeek(0, 0x4010) == 0x55);
+    assert(stampOf(heat2, HeatData::kAux0, HeatData::Write, 0x4010) != 0 && "the aux LC under the flip");
+    assert(stampOf(heat2, HeatData::kAux0, HeatData::Write, 0xC010) == 0);
+    {
+        const HeatData::Cell now = MemoryHeatmap::cellNow(aux, 0xD010, true);
+        assert(now.plane == HeatData::kAux0 && now.phys == 0x4010 && "the rails and Go to agree");
+    }
+    aux.memWrite(0xC008, 0);
+    aux.setHeatSink(nullptr);
+    aux.setAuxSlotPort(nullptr);
+    std::printf("  the Premium SoftCard's A15 flip is filed at the physical cell OK\n");
+}
+
 }  // namespace
 
 int main()
@@ -1385,6 +1472,7 @@ int main()
     gridsOnTheMap();
     toolbarRows();
     selections();
+    replayAndFlip();
     std::printf("memory_heatmap: OK\n");
     return 0;
 }

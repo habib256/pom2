@@ -37,6 +37,8 @@
 #include <map>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -92,20 +94,54 @@ void adoptLegacyCopy(const fs::path& legacy, const fs::path& dest)
         fs::rename(legacy, dest, ec);
 }
 
+// The length of the well-formed UTF-8 sequence at `s[i]`, or 0 when the
+// bytes there are not one (a stray continuation byte, a truncated or
+// overlong sequence, a surrogate, a code point past U+10FFFF).
+std::size_t utf8SequenceAt(const std::string& s, std::size_t i)
+{
+    const auto at = [&](std::size_t k) { return static_cast<unsigned char>(s[k]); };
+    const unsigned char b = at(i);
+    if (b < 0x80) return 1;
+    std::size_t n = 0;
+    unsigned char lo = 0x80, hi = 0xBF;   // the second byte's range
+    if (b >= 0xC2 && b <= 0xDF) n = 2;
+    else if (b >= 0xE0 && b <= 0xEF) { n = 3; if (b == 0xE0) lo = 0xA0; if (b == 0xED) hi = 0x9F; }
+    else if (b >= 0xF0 && b <= 0xF4) { n = 4; if (b == 0xF0) lo = 0x90; if (b == 0xF4) hi = 0x8F; }
+    else return 0;
+    if (i + n > s.size() || at(i + 1) < lo || at(i + 1) > hi) return 0;
+    for (std::size_t k = 2; k < n; ++k)
+        if ((at(i + k) & 0xC0) != 0x80) return 0;
+    return n;
+}
+
 // A file name safe on every host, from the last segment of a URL, a path or
 // a member. Only a URL has a query or a fragment to drop: in a local path,
 // a zip member or a gzip name, '#' and '?' are part of the name (cut there,
 // "a#b.dsk.gz" became "a" and the ".gz" erase below ran off its end).
+//
+// The name goes to the OS as UTF-8 (Utf8Path.h), and a zip written without
+// its UTF-8 flag spells "Énigme.dsk" in CP437, a gzip in ISO 8859-1: bytes
+// that are not UTF-8. Windows' conversion throws on them, which ended the
+// process from a drop, and APFS refuses them ("Illegal byte sequence"). Each
+// such byte becomes '_'; a name that is already UTF-8 is unchanged.
 std::string safeName(std::string s, bool url = false)
 {
     if (url)
         if (const auto q = s.find_first_of("?#"); q != std::string::npos) s.erase(q);
     if (const auto slash = s.find_last_of("/\\"); slash != std::string::npos) s.erase(0, slash + 1);
     std::string out;
-    for (char c : s) {
+    for (std::size_t i = 0; i < s.size();) {
+        const char c = s[i];
         const unsigned char u = static_cast<unsigned char>(c);
+        if (u >= 0x80) {
+            const std::size_t n = utf8SequenceAt(s, i);
+            if (n == 0) { out.push_back('_'); ++i; }
+            else { out.append(s, i, n); i += n; }
+            continue;
+        }
         if (u == '%' || u < 0x20 || std::string("<>:\"|?*").find(c) != std::string::npos) out.push_back('_');
         else out.push_back(c);
+        ++i;
     }
     return out.empty() ? std::string("image") : out;
 }
@@ -282,14 +318,61 @@ fs::path playlistCachePath(const fs::path& cacheDir, const std::string& key)
     return cacheDir / pom2::fsPath(key + ".m3u");
 }
 
+// What one archive may put in the cache. Every disk of a set is unpacked at
+// mount (mediaSetOf finds them there), so without a bound a few KB of zip
+// wrote tens of MB and scaled to the whole disk (bug hunt 2026-12-01). A real
+// set is a handful of floppies, a few dozen at most (a 5.25" side is 140 KB,
+// a 3.5" 800 KB), or one hard-disk volume of up to 32 MB: 100 images and
+// 128 MiB — four full volumes, or a hundred 800 KB disks — leave every set
+// seen room and stop the bomb. The bound is on the disks written BESIDE the
+// mounted one (`capSet`): a collection of 200 disks, or five 32 MB volumes,
+// mounts its first disk as it always did — and its cached copy, with the
+// guest's saves, stays reachable — and the set stops at the bound.
+constexpr std::size_t kMaxSetImages = 100;
+constexpr std::uint64_t kMaxSetBytes = 128ull * 1024u * 1024u;
+// A playlist is a few lines naming the disks: more than this is not one.
+constexpr std::size_t kMaxPlaylistBytes = 64u * 1024u;
+constexpr std::size_t kMaxPlaylistLines = 1024;
+
+// `name` with "~<tag>" before its extension, so the drive still takes it.
+std::string withTag(const std::string& name, std::size_t tag)
+{
+    const auto dot = name.find_last_of('.');
+    const std::string t = "~" + std::to_string(tag);
+    return dot == std::string::npos || dot == 0 ? name + t : name.substr(0, dot) + t + name.substr(dot);
+}
+
+// The longest leaf a member's cache copy takes. A host's name limit is 255
+// bytes, and the copy's name adds the key and '-' (33), a write's temporary
+// ".<pid>-<n>.pom2tmp" and a diverted save's ".guest-<date>-<time>": a
+// member named longer than about 200 bytes could not be unpacked at all.
+constexpr std::size_t kMaxLeafBytes = 160;
+
+// `name` cut to kMaxLeafBytes, its extension kept (it picks the drive) and
+// the cut made on a UTF-8 character boundary.
+std::string boundedLeaf(const std::string& name)
+{
+    if (name.size() <= kMaxLeafBytes) return name;
+    const auto dot = name.find_last_of('.');
+    const std::string ext = dot == std::string::npos || dot == 0 || name.size() - dot > 16
+                                ? std::string() : name.substr(dot);
+    std::size_t keep = kMaxLeafBytes - ext.size();
+    while (keep > 0 && (static_cast<unsigned char>(name[keep]) & 0xC0) == 0x80) --keep;
+    return name.substr(0, keep) + ext;
+}
+
 // The disks of a .zip or a .7z: their names, and how to read the i-th. In
 // the archive's order — or in its playlist's, when it holds an .m3u that
 // names disks it holds.
 struct ArchiveImages {
     const char* kind = "zip";
+    bool isSevenZipKind = false;
     std::vector<std::string> names;
-    std::vector<std::size_t> indices;   // a .7z's entry per name
+    std::vector<std::size_t> indices;   // the entry per name, in the zip's or the 7z's list
+    std::vector<std::uint64_t> sizes;   // what each name declares it unpacks to
+    std::vector<std::string> leaves;    // its cache file name, after the key and '-'
     SevenZipArchive sevenZip;
+    std::vector<ZipEntry> zipEntries;
     std::string playlist;               // the .m3u that ordered `names`, if one did
 
     bool open(const std::vector<uint8_t>& packed, bool isSevenZip, std::string& err)
@@ -302,6 +385,7 @@ struct ArchiveImages {
             const std::string base = safeName(n);
             return !n.empty() && n.back() != '/' && base.rfind("._", 0) != 0 && endsWith(lower(base), ".m3u");
         };
+        isSevenZipKind = isSevenZip;
         if (isSevenZip) {
             kind = "7z";
             if (!sevenZip.open(packed, err, kMaxSolidBlockBytes)) return false;
@@ -311,17 +395,27 @@ struct ArchiveImages {
                 if (imageMember(entries[i].name)) {
                     names.push_back(entries[i].name);
                     indices.push_back(i);
+                    sizes.push_back(entries[i].size);
                 } else if (m3u.empty() && isPlaylist(entries[i].name)) {
                     m3u = entries[i].name;
                     m3uIndex = i;
                 }
             }
         } else {
-            std::vector<std::string> all;
-            if (!listZipMembers(packed, all, err)) return false;
-            for (const auto& n : all) {
-                if (imageMember(n)) names.push_back(n);
-                else if (m3u.empty() && isPlaylist(n)) m3u = n;
+            // One walk of the central directory, and every member read from
+            // it: reading each by name walked it again per member, and an
+            // archive of 8,000 entries held the UI 3.9 s (bug hunt 2026-12-01).
+            if (!listZipEntries(packed, zipEntries, err)) return false;
+            for (std::size_t i = 0; i < zipEntries.size(); ++i) {
+                const std::string& n = zipEntries[i].name;
+                if (imageMember(n)) {
+                    names.push_back(n);
+                    indices.push_back(i);
+                    sizes.push_back(zipEntries[i].uncompressedSize);
+                } else if (m3u.empty() && isPlaylist(n)) {
+                    m3u = n;
+                    m3uIndex = i;
+                }
             }
         }
         if (names.empty()) {
@@ -329,16 +423,194 @@ struct ArchiveImages {
             return false;
         }
         if (!m3u.empty()) orderBy(packed, m3u, m3uIndex);
+        // Every member named, the capped-out ones too: a member's cache name
+        // must not depend on where the set stops (`capSet`, after it).
+        assignLeaves();
         return true;
+    }
+
+    /// The set as far as the caps go (see kMaxSetImages): the mounted disk
+    /// always, then the others in order, stopping at the first that would
+    /// pass either cap. The caps apply to what would land in the cache — the
+    /// playlist's disks when it names some, else every disk of the archive —
+    /// on the sizes the archive declares, before anything is unpacked (each
+    /// reader holds a member to its declared size). Returns how many disks
+    /// were left out; `limit` names the cap that stopped the set.
+    ///
+    /// A .7z has a third bound, on the work: reading a member decodes its
+    /// whole solid block, so a hundred tiny disks each beside 256 MiB of
+    /// zeros in its own block — a few MB of archive — wrote almost nothing
+    /// and decoded 25 GiB on the UI thread. The distinct blocks the set
+    /// reads, the mounted disk's included, stop at kMaxSolidBlockBytes: one
+    /// solid block holding a whole set always fits.
+    std::size_t capSet(std::string& limit)
+    {
+        limit.clear();
+        // Each term clamped: a .7z states 64-bit sizes, and a hundred of them
+        // near 2^64 would wrap the sum back under the cap.
+        auto clamp = [](std::uint64_t s) { return std::min<std::uint64_t>(s, kMaxSetBytes + 1); };
+        std::uint64_t total = clamp(sizes.front());
+        std::unordered_set<std::uint32_t> blocks;
+        // The bytes reading disk `i` decodes that the set does not already.
+        auto newBlockBytes = [&](std::size_t i) -> std::uint64_t {
+            if (!isSevenZipKind) return 0;
+            const auto& e = sevenZip.entries()[indices[i]];
+            if (e.block == SevenZipArchive::kNoBlock || blocks.count(e.block) != 0) return 0;
+            return std::min<std::uint64_t>(e.blockBytes, kMaxSolidBlockBytes + 1);
+        };
+        auto noteBlock = [&](std::size_t i) {
+            if (isSevenZipKind) blocks.insert(sevenZip.entries()[indices[i]].block);
+        };
+        std::uint64_t decoded = newBlockBytes(0);
+        noteBlock(0);
+        std::size_t keep = 1;
+        for (; keep < names.size() && keep < kMaxSetImages; ++keep) {
+            if (total + clamp(sizes[keep]) > kMaxSetBytes) {
+                limit = std::to_string(kMaxSetBytes / (1024u * 1024u)) + " MiB";
+                break;
+            }
+            const std::uint64_t more = newBlockBytes(keep);
+            if (decoded + more > kMaxSolidBlockBytes) {
+                limit = std::to_string(kMaxSolidBlockBytes / (1024u * 1024u)) + " MiB of solid blocks";
+                break;
+            }
+            total += clamp(sizes[keep]);
+            decoded += more;
+            noteBlock(keep);
+        }
+        if (limit.empty() && keep < names.size()) limit = std::to_string(kMaxSetImages) + " disks";
+        const std::size_t left = names.size() - keep;
+        names.resize(keep);
+        indices.resize(keep);
+        sizes.resize(keep);
+        leaves.resize(keep);
+        return left;
+    }
+
+    /// Whether some member's cache name is not its bare one: only then can a
+    /// copy an older POM2 made sit under a name another member now has.
+    bool renamesLeaves() const
+    {
+        for (std::size_t i = 0; i < names.size(); ++i)
+            if (leaves[i] != safeName(names[i])) return true;
+        return false;
     }
 
     bool read(const std::vector<uint8_t>& packed, std::size_t i, std::vector<uint8_t>& out, std::string& err)
     {
-        return indices.empty() ? readZipMember(packed, names[i], out, err, kMaxImageBytes)
-                               : sevenZip.extract(indices[i], out, err, kMaxImageBytes);
+        return isSevenZipKind ? sevenZip.extract(indices[i], out, err, kMaxImageBytes)
+                              : readZipEntry(packed, zipEntries[indices[i]], out, err, kMaxImageBytes);
+    }
+
+    // Copies an older POM2 made under a member's bare name, before two
+    // members could share it (`assignLeaves`). It wrote `<k>-<bare name>`
+    // for each member in `names` order and skipped a name already there, so
+    // that file holds the FIRST member with that bare name — on a
+    // case-insensitive file system, with that name in any case — and the
+    // guest's writes in it. It goes to THAT member's new name, even when
+    // another member keeps the bare one now (side2/game.dsk listed before a
+    // root game.dsk: the old file is side 2's, and the root disk is then
+    // unpacked from the archive instead of being served side 2 for good).
+    //
+    // For a cache an older POM2 left: run once per key, before any file of
+    // the new layout is written, and never again (the caller's marker) — a
+    // bare-name file found later is the new layout's own, and moving it
+    // would hand one member's saves to another. A target already there is
+    // never replaced, and in doubt a file stays where it is.
+    //
+    // False, with `stuck` naming the file, when a move to a free name failed
+    // (Windows refuses to rename a file another program holds open: an
+    // antivirus, a backup tool). The caller then writes neither the marker
+    // nor any file, so the next mount tries again: marked as done, the move
+    // never happened and the member's saves stayed under another's name.
+    bool adoptSharedLeafCopies(const fs::path& cacheDir, const std::string& k, std::string& stuck) const
+    {
+        std::error_code ec;
+        auto cached = [&](const std::string& leaf) { return cacheDir / pom2::fsPath(k + "-" + leaf); };
+        struct Move { fs::path from, to; };
+        std::vector<Move> moves;
+        std::unordered_set<std::string> seen;   // bare names whose first member was met
+        std::vector<fs::path> found;            // the old files, as found before any move
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            const std::string base = safeName(names[i]);
+            if (!seen.insert(base).second) continue;    // not that name's first member
+            const fs::path old = cached(base);
+            if (!fs::is_regular_file(old, ec) || ec) continue;
+            // One file under two spellings (a case-insensitive host): it
+            // holds the earlier spelling's member, and was decided there.
+            bool earlier = false;
+            for (const auto& f : found) {
+                const bool same = fs::equivalent(f, old, ec);
+                if (same || ec) { earlier = true; break; }
+            }
+            found.push_back(old);
+            if (!earlier && leaves[i] != base) moves.push_back({old, cached(leaves[i])});
+        }
+        // A target can be another old file still waiting to move (a member's
+        // new name is another's old bare one): move what can, until nothing
+        // more can. Each file moves at most once, and only into a free name.
+        for (bool progress = true; progress;) {
+            progress = false;
+            for (auto& m : moves) {
+                if (m.from.empty()) continue;
+                const bool taken = fs::exists(m.to, ec);
+                if (ec || taken) continue;
+                fs::rename(m.from, m.to, ec);
+                if (!ec) { m.from.clear(); progress = true; }
+            }
+        }
+        // A move left with its target taken waits on a file that stays where
+        // it is (on purpose, or behind a move that failed: that one is met
+        // here too). One left with its target free is a rename that failed.
+        for (const auto& m : moves) {
+            if (m.from.empty()) continue;
+            const bool taken = fs::exists(m.to, ec);
+            if (ec || !taken) { stuck = pom2::utf8(m.from); return false; }
+        }
+        return true;
     }
 
 private:
+    // One cache file per member. The leaf was the member's last segment
+    // alone, so "side1/game.dsk" and "side2/game.dsk" — or "GAME.DSK" and
+    // "game.dsk" on a case-insensitive file system — shared one copy and the
+    // second disk was never served (bug hunt 2026-12-01). A name no other
+    // member of the set shares (whatever its case) keeps that leaf, so the
+    // cache copies made before keep the guest's writes; the others take
+    // their folder into the name ("side1_game.dsk"), and a name still taken
+    // a "~N" before its extension. Settled by the archive alone, so the next
+    // mount finds the same names. A name too long for the cache is cut
+    // (`boundedLeaf`) before it is compared, so two cut to one leaf are told
+    // apart like any other pair.
+    void assignLeaves()
+    {
+        const std::size_t n = names.size();
+        std::vector<std::string> base(n);
+        std::unordered_map<std::string, std::size_t> count;
+        for (std::size_t i = 0; i < n; ++i) {
+            base[i] = boundedLeaf(safeName(names[i]));
+            ++count[lower(base[i])];
+        }
+        leaves.assign(n, std::string());
+        std::unordered_set<std::string> used;
+        for (std::size_t i = 0; i < n; ++i)
+            if (count[lower(base[i])] == 1) {
+                leaves[i] = base[i];
+                used.insert(lower(base[i]));
+            }
+        for (std::size_t i = 0; i < n; ++i) {
+            if (!leaves[i].empty()) continue;
+            std::string flat = memberKey(names[i], false);
+            std::replace(flat.begin(), flat.end(), '/', '_');
+            flat = safeName(flat);
+            if (flat.size() > kMaxLeafBytes) flat = base[i];
+            std::string leaf = flat;
+            for (std::size_t tag = i + 1; used.count(lower(leaf)) != 0; tag += n) leaf = withTag(flat, tag);
+            used.insert(lower(leaf));
+            leaves[i] = leaf;
+        }
+    }
+
     // `names` (and `indices`) put in the order the playlist gives, keeping
     // only the disks it names. Its lines are relative to its own folder; '#'
     // starts a comment (#EXTM3U, #EXTINF), "|label" is dropped; a line is
@@ -349,41 +621,54 @@ private:
     {
         std::vector<uint8_t> bytes;
         std::string ignored;
-        const bool ok = indices.empty() ? readZipMember(packed, m3u, bytes, ignored, 1u << 20)
-                                        : sevenZip.extract(m3uIndex, bytes, ignored, 1u << 20);
+        const bool ok = isSevenZipKind ? sevenZip.extract(m3uIndex, bytes, ignored, kMaxPlaylistBytes)
+                                       : readZipEntry(packed, zipEntries[m3uIndex], bytes, ignored,
+                                                      kMaxPlaylistBytes);
         if (!ok) return;
         std::string text(bytes.begin(), bytes.end());
         if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3);
         const auto slash = m3u.find_last_of("/\\");
         const std::string base = slash == std::string::npos ? std::string() : m3u.substr(0, slash + 1);
+        // Each member's key computed once: the lookup compared every line
+        // with every name, keys rebuilt each time (bug hunt 2026-12-01). The
+        // first member of a key wins, as the scan in archive order found it.
+        std::unordered_map<std::string, std::size_t> exact, folded;
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            exact.emplace(memberKey(names[i], false), i);
+            folded.emplace(memberKey(names[i], true), i);
+        }
         std::vector<std::size_t> order;
-        std::size_t start = 0;
-        while (start <= text.size() && order.size() < names.size()) {
+        std::vector<bool> taken(names.size(), false);
+        std::size_t start = 0, lines = 0;
+        while (start <= text.size() && order.size() < names.size() && lines++ < kMaxPlaylistLines) {
             auto end = text.find('\n', start);
             if (end == std::string::npos) end = text.size();
             const std::string line = trimmed(text.substr(start, end - start));
             start = end + 1;
             const std::string entry = trimmed(line.substr(0, line.find('|')));
             if (entry.empty() || entry[0] == '#') continue;
-            std::size_t found = names.size();
-            for (const bool fold : { false, true }) {
-                const std::string want = memberKey(base + entry, fold);
-                for (std::size_t i = 0; i < names.size() && found == names.size(); ++i)
-                    if (memberKey(names[i], fold) == want) found = i;
-                if (found != names.size()) break;
+            auto hit = exact.find(memberKey(base + entry, false));
+            if (hit == exact.end()) {
+                hit = folded.find(memberKey(base + entry, true));
+                if (hit == folded.end()) continue;
             }
-            if (found != names.size() && std::find(order.begin(), order.end(), found) == order.end())
-                order.push_back(found);
+            if (!taken[hit->second]) {
+                taken[hit->second] = true;
+                order.push_back(hit->second);
+            }
         }
         if (order.empty()) return;
         std::vector<std::string> orderedNames;
         std::vector<std::size_t> orderedIndices;
+        std::vector<std::uint64_t> orderedSizes;
         for (const std::size_t i : order) {
             orderedNames.push_back(names[i]);
-            if (!indices.empty()) orderedIndices.push_back(indices[i]);
+            orderedIndices.push_back(indices[i]);
+            orderedSizes.push_back(sizes[i]);
         }
         names = std::move(orderedNames);
         indices = std::move(orderedIndices);
+        sizes = std::move(orderedSizes);
         playlist = safeName(m3u);
     }
 };
@@ -536,9 +821,32 @@ void resolveExchange(MediaSourceResult& r, const fs::path& cacheDir)
         r.ok = false;
         return;
     }
+    // One cache file per disk. Two disk records "ULTIMA.V.1" and "ULTIMA.V.2"
+    // both name "ULTIMA.V.po" (the stem stops at the last period), and so do
+    // a GAME.shk's disk "GAME" and its files' volume: the second landed on
+    // the first's file and could never be mounted. The FIRST image of a name
+    // keeps it — the one a cache made before holds — and a later one takes a
+    // "~N" no other image has, whatever its case.
+    std::vector<std::string> leaves(images.size());
+    {
+        std::unordered_set<std::string> used;
+        for (std::size_t i = 0; i < images.size(); ++i) {
+            leaves[i] = safeName(images[i].name);
+            if (!used.insert(lower(leaves[i])).second) leaves[i].clear();
+        }
+        for (std::size_t i = 0; i < images.size(); ++i) {
+            if (!leaves[i].empty()) continue;
+            const std::string name = safeName(images[i].name);
+            std::string leaf = name;   // taken: the first pass tags it
+            for (std::size_t tag = i + 1; used.count(lower(leaf)) != 0; tag += images.size())
+                leaf = withTag(name, tag);
+            used.insert(lower(leaf));
+            leaves[i] = leaf;
+        }
+    }
     std::error_code ec;
     for (std::size_t i = 0; i < images.size(); ++i) {
-        const fs::path dest = cacheDir / pom2::fsPath(k + "-" + safeName(images[i].name));
+        const fs::path dest = cacheDir / pom2::fsPath(k + "-" + leaves[i]);
         // An image already unpacked holds the guest's writes: keep it.
         if (!fs::is_regular_file(dest, ec) && !writeFile(dest, images[i].bytes, r.error)) {
             r.ok = false;
@@ -637,30 +945,63 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
             if (!members.open(packed, sevenZip, r.error)) return r;
             const std::string from = std::string(" from the ") + members.kind;
             member = members.names.front();
+            // Each disk has its own leaf (`assignLeaves`); the copies an older
+            // POM2 made under a shared one move first — once per key. The
+            // marker `<k>.leaves` (no '-' after the key: no member's copy, and
+            // not a disk of the set) says this key's files are the new
+            // layout's: written before any of them, so a bare-name file met
+            // with the marker absent can only be an older POM2's. Without it
+            // a later mount, finding a member's copy missing (the set cap, a
+            // failed write, a file removed), moved another member's saves
+            // into it.
+            if (members.renamesLeaves()) {
+                const fs::path marker = cacheDir / pom2::fsPath(k + ".leaves");
+                const bool layoutKnown = fs::exists(marker, ec) || ec;   // in doubt, nothing moves
+                if (!layoutKnown) {
+                    std::string stuck;
+                    if (!members.adoptSharedLeafCopies(cacheDir, k, stuck)) {
+                        r.error = "the media cache could not move " + stuck
+                                + " to its new name (another program may hold it open; try again)";
+                        return r;
+                    }
+                    static const char kNote[] = "one cache file per disk of the archive\n";
+                    std::string why;
+                    if (!writeFile(marker, std::vector<uint8_t>(kNote, kNote + sizeof kNote - 1), why)) {
+                        r.error = "the media cache cannot record its layout: " + why;
+                        return r;
+                    }
+                }
+            }
+            // The set stops at the caps; the mounted disk is always in it.
+            std::string capLimit;
+            const std::size_t leftOut = members.capSet(capLimit);
+            // The first disk is read first: a .7z decodes its block once and
+            // the others come out of that block's cache.
+            const fs::path dest = cacheDir / pom2::fsPath(k + "-" + members.leaves.front());
+            adoptLegacyCopy(cacheDir / pom2::fsPath(legacyKey(id) + "-" + safeName(member)), dest);
+            const bool cached = fs::is_regular_file(dest, ec);
+            if (!cached && !members.read(packed, 0, image, r.error)) return r;
+            if (!cached && !writeFile(dest, image, r.error)) return r;
             // The playlist's order, for mediaSetOf; none, and a stale one goes.
+            // Written once the mounted disk is in place: a refused archive
+            // leaves nothing in the cache.
             {
                 const fs::path order = playlistCachePath(cacheDir, k);
                 if (members.playlist.empty()) {
                     fs::remove(order, ec);
                 } else {
                     std::string lines;
-                    for (const auto& n : members.names) lines += safeName(n) + "\n";
+                    for (const auto& leaf : members.leaves) lines += leaf + "\n";
                     std::ifstream in(order, std::ios::binary);
                     const std::string kept((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
                     std::string ignored;
                     if (kept != lines) writeFile(order, std::vector<uint8_t>(lines.begin(), lines.end()), ignored);
                 }
             }
-            // The first disk is read first: a .7z decodes its block once and
-            // the others come out of that block's cache.
-            const fs::path dest = cacheDir / pom2::fsPath(k + "-" + safeName(member));
-            adoptLegacyCopy(cacheDir / pom2::fsPath(legacyKey(id) + "-" + safeName(member)), dest);
-            const bool cached = fs::is_regular_file(dest, ec);
-            if (!cached && !members.read(packed, 0, image, r.error)) return r;
             // The other disks of the set land beside the first, under the same
             // key, so mediaSetOf() finds them and the drive can change to them.
             for (std::size_t i = 1; i < members.names.size(); ++i) {
-                const fs::path other = cacheDir / pom2::fsPath(k + "-" + safeName(members.names[i]));
+                const fs::path other = cacheDir / pom2::fsPath(k + "-" + members.leaves[i]);
                 std::vector<uint8_t> bytes;
                 std::string ignored;
                 if (!fs::is_regular_file(other, ec) && members.read(packed, i, bytes, ignored))
@@ -671,13 +1012,17 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
                         + " disks in the " + members.kind
                         + (members.playlist.empty() ? std::string() : "'s playlist " + members.playlist)
                         + ": change disk from the drive's menu";
+            if (leftOut > 0)
+                r.note += std::string(r.note.empty() ? "" : ", ") + std::to_string(leftOut)
+                        + (leftOut == 1 ? " more disk" : " more disks") + " left in the " + members.kind
+                        + ": POM2 unpacks at most " + capLimit
+                        + " from one archive (unpack it to reach the others)";
+            r.localPath = pom2::utf8(dest);
             if (cached) {
-                r.ok = true; r.fromCache = true; r.localPath = pom2::utf8(dest);
+                r.ok = true; r.fromCache = true;
                 r.note += std::string(r.note.empty() ? "" : ", ") + safeName(member) + from + " (cached copy)";
                 return r;
             }
-            if (!writeFile(dest, image, r.error)) return r;
-            r.localPath = pom2::utf8(dest);
             r.note += std::string(r.note.empty() ? "" : ", ") + safeName(member) + from;
         } else {
             std::string inner;

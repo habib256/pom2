@@ -327,11 +327,14 @@ void testCoordinatorRecording()
 {
     pom2::MidiOutputCoordinator c;          // no port: nothing is played
     c.startRecording();
-    std::vector<pom2::MidiOutByte> frame = {{5000, 0x90}, {5000, 0x3C}, {5327, 0x64}};
+    // The CPU-cycle stamps are those of a 4x accelerator that slowed down in
+    // between; the file is timed by the bus ticks alone (2026-12-01).
+    std::vector<pom2::MidiOutByte> frame = {{20000, 0x90, 5000}, {20000, 0x3C, 5000}, {21308, 0x64, 5327}};
     c.feed(frame, true, 1022727.0);
     assert(frame.empty() && c.recording() && c.recordedEvents() == 1);
-    std::vector<pom2::MidiOutByte> later = {{1027727, 0x80}, {1027727, 0x3C}, {1028054, 0x00}};
-    c.feed(later, true, 1022727.0);
+    std::vector<pom2::MidiOutByte> later = {{1030000, 0x80, 1027727}, {1030000, 0x3C, 1027727},
+                                            {1030327, 0x00, 1028054}};
+    c.feed(later, true, 1022727.0, 2.0);   // the speed menu's x2 reaches the port, not the file
     const auto path = std::filesystem::temp_directory_path() / "pom2_passport_midi_test.mid";
     std::string error;
     assert(c.stopRecording(path, error));
@@ -345,6 +348,48 @@ void testCoordinatorRecording()
     assert(!c.recording());
     c.feed(frame, false, 1022727.0);       // the card went away: no crash, no output
     std::printf("  ok: coordinator records a .mid from the card's stamps\n");
+}
+
+// Slot Config's Apply or a profile switch rebuilds the card between two
+// frames, and the new card counts its ticks from zero. The recording used to
+// put every later message on the old card's last tick (a delta of 0) until
+// the new count overtook the old one; it now carries on from the instant last
+// seen, at the new card's clock.
+void testCoordinatorRebuiltCard()
+{
+    pom2::MidiOutputCoordinator c;
+    int cardA = 0, cardB = 0;                // two cards' identities
+    std::vector<pom2::MidiOutByte> none;
+    c.noteCard(&cardA, 600000, 1000.0);      // 1000 ticks a second, ten minutes in
+    c.startRecording();
+    std::vector<pom2::MidiOutByte> on = {{0, 0x90, 600000}, {0, 0x3C, 600000}, {0, 0x64, 600000}};
+    c.feed(on, true, 1000.0);
+    c.noteCard(&cardA, 601000, 1000.0);      // the same card, 1 s later: no break
+    c.feed(none, true, 1000.0);
+    c.noteCard(&cardB, 500, 1000.0);         // rebuilt: a new card, 0.5 s old
+    std::vector<pom2::MidiOutByte> off = {{0, 0x80, 500}, {0, 0x3C, 500}, {0, 0x00, 500}};
+    c.feed(off, true, 1000.0);               // 1.5 s after the note-on = 1440 ticks
+    c.noteCard(&cardB, 1500, 1000.0);        // 1 s later
+    c.feed(none, true, 1000.0);
+    // Rebuilt again at the same address (on another clock): its count went back.
+    c.noteCard(&cardB, 0, 2000.0);
+    std::vector<pom2::MidiOutByte> again = {{0, 0x90, 400}, {0, 0x3E, 400}, {0, 0x40, 400}};
+    c.feed(again, true, 2000.0);             // 1 s + 0.2 s after the note-off = 1152 ticks
+    assert(c.recordedEvents() == 3);
+    const auto path = std::filesystem::temp_directory_path() / "pom2_passport_midi_rebuilt.mid";
+    std::string error;
+    assert(c.stopRecording(path, error));
+    std::ifstream f(path, std::ios::binary);
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    f.close();
+    std::filesystem::remove(path);
+    const std::vector<uint8_t> tail = {0x00, 0x90, 0x3C, 0x64,
+                                       0x8B, 0x20, 0x80, 0x3C, 0x00,
+                                       0x89, 0x00, 0x90, 0x3E, 0x40,
+                                       0x00, 0xFF, 0x2F, 0x00};
+    assert(bytes.size() > tail.size() &&
+           std::equal(tail.begin(), tail.end(), bytes.end() - std::ptrdiff_t(tail.size())));
+    std::printf("  ok: a rebuilt card carries the .mid on from the instant last seen\n");
 }
 
 } // namespace
@@ -488,6 +533,72 @@ void testMidCharacterRecord()
     std::printf("  ok: the speed menu's pacing leaves the 31 250-baud line on machine time\n");
 }
 
+// 2026-12-01. Every byte was timed by its CPU-cycle stamp at ONE clock (the
+// .mid at the machine clock of the recording's start, the live port at the
+// one of the frame's drain). Under an accelerator that changes speed inside
+// the stream — a Zip Chip slows slot 2 at each $C0A8/$C0A9 access, a
+// TransWarp's windows, a FASTChip — a CPU cycle is worth 1/4 of a bus tick
+// on one side and a whole one on the other, and no clock converts the
+// stream. Back-to-back characters through four such changes: one frame
+// (320 µs, 327.27 bus ticks) apart on the bus-tick stamps every time, while
+// the CPU-cycle gaps are four times longer at 4x.
+void testBusTickStampsAcrossSpeedChanges()
+{
+    const double bus = 1022727.0;
+    pom2::PassportMidiCard card(2);
+    card.setStandardClock(bus);
+    card.deviceSelectWrite(8, 0x03);
+    card.deviceSelectWrite(8, 0x15);
+    std::vector<pom2::MidiOutByte> all, scratch;
+    uint8_t next = 0x40;
+    for (int phase = 0; phase < 4; ++phase) {
+        const double mul = (phase % 2) ? 1.0 : 4.0;
+        card.setCpuClock(bus * mul);
+        card.setMachineCpuClock(bus * mul);
+        const int cycles = int(3.5 * 327.27 * mul);
+        for (int i = 0; i < cycles; ++i) {
+            stepCard(card, next, scratch);
+            all.insert(all.end(), scratch.begin(), scratch.end());
+        }
+    }
+    assert(all.size() >= 12);
+    uint64_t longestCpuGap = 0;
+    for (std::size_t i = 1; i < all.size(); ++i) {
+        const uint64_t g = all[i].busTick - all[i - 1].busTick;
+        assert(g >= 326 && g <= 329);
+        longestCpuGap = std::max(longestCpuGap, all[i].cycle - all[i - 1].cycle);
+    }
+    assert(longestCpuGap > 1200);            // ~1309 CPU cycles a character at 4x
+    assert(card.busHz() == bus);
+    std::printf("  ok: bytes stamped on the bus clock, one frame apart across 4x <-> 1x changes\n");
+}
+
+// 2026-12-01. The fan-out hands a card the paced clock, then the machine's
+// (EmulationController::applyClockLocked), and this card feeds both to its
+// bus divider. With a 2x accelerator (a FASTChip at 2.00 MHz) under 50 %
+// slow motion, the paced clock IS the bus clock: the transient ratio 1
+// wiped the divider's carried half tick at every chunk, and the 6840 lost a
+// tick every other chunk — at that pacing and not at x1.
+void testPacedFanOutKeepsTheCarry()
+{
+    const double bus = 1022727.0;
+    pom2::PassportMidiCard x1(2), half(2);
+    x1.setStandardClock(bus);
+    half.setStandardClock(bus);
+    for (int chunk = 0; chunk < 1000; ++chunk) {
+        x1.setCpuClock(2.0 * bus);   x1.setMachineCpuClock(2.0 * bus);
+        half.setCpuClock(bus);       half.setMachineCpuClock(2.0 * bus);
+        x1.advanceCycles(3);
+        half.advanceCycles(3);
+    }
+    assert(x1.busTicks() == 1500 && half.busTicks() == x1.busTicks());
+    assert(half.busClockFraction() == x1.busClockFraction());
+    // A machine really back at ratio 1 keeps no carry, as before.
+    half.setCpuClock(bus); half.setMachineCpuClock(bus);
+    assert(half.busClockFraction() == 0.0);
+    std::printf("  ok: a paced fan-out through ratio 1 keeps the bus divider's carry\n");
+}
+
 int main()
 {
     testPtm16Bit();
@@ -496,9 +607,12 @@ int main()
     testAciaTiming();
     testCardOnABus();
     testMidCharacterRecord();
+    testBusTickStampsAcrossSpeedChanges();
+    testPacedFanOutKeepsTheCarry();
     testAssembler();
     testMidiFile();
     testCoordinatorRecording();
+    testCoordinatorRebuiltCard();
     std::printf("passport_midi: all assertions passed\n");
     return 0;
 }

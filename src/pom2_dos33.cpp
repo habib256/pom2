@@ -34,13 +34,16 @@
 // `put` guessed `.txt → T, else B at $2000`, so `get GAME` then `put GAME`
 // silently relocated the file to $2000.
 //
-// `-t T|A|B|I` and `-a ADDR` override what the name says; an explicit
+// `-t T|A|B|I` and `-a ADDR` override what the name says, and the type -t
+// gives is the one that decides whether a listing is tokenized; an explicit
 // HOSTFILE / NAME argument is taken verbatim. `--raw` on get keeps the
-// file's own bytes (header and DOS text included). The image is committed through the same
+// file's own bytes (header and DOS text included). `--no-unwrap` on put
+// stores an AppleSingle file as the bytes it is; a tagged name does too. The image is committed through the same
 // durable temp + rename as every POM2 write-back; a write-protected image
 // (host read-only bit, the notch — MediaNotch.h) is refused. Do not edit an
 // image a running POM2 has mounted: its autosave would write over yours.
 
+#include "AppleSingle.h"
 #include "ApplesoftListing.h"
 #include "IntegerBasicListing.h"
 #include "AtomicFileReplace.h"
@@ -69,7 +72,8 @@ using namespace pom2::dos33fs;
 void usage()
 {
     std::fprintf(stderr,
-        "Usage: pom2_dos33 [-t T|A|B|I] [-a ADDR] [--raw] [--data-fork-only] IMAGE COMMAND [ARGS]\n"
+        "Usage: pom2_dos33 [-t T|A|B|I] [-a ADDR] [--raw] [--no-tokenize] [--no-unwrap]\n"
+        "                  [--data-fork-only] IMAGE COMMAND [ARGS]\n"
         "\n"
         "IMAGE is a 140 KB DOS 3.3 disk (.dsk/.do DOS order, .po ProDOS order;\n"
         "the catalog chain overrules the extension when it disagrees).\n"
@@ -80,17 +84,20 @@ void usage()
         "  put HOSTFILE [NAME]        add or replace (type from the host name)\n"
         "  rm NAME                    delete\n"
         "\n"
-        "  -t T|A|B|I                 type for put, overriding the host name\n"
+        "  -t T|A|B|I                 type for put, overriding the host name (a listing\n"
+        "                             is tokenized only when this type is A)\n"
         "  -a ADDR                    B file load address, hex, overriding it too\n"
         "  --raw                      get: the file's own bytes, header included\n"
         "  --no-tokenize              put: keep an Applesoft TEXT listing as text\n"
+        "  --no-unwrap                put: store an AppleSingle file as it is\n"
         "  --data-fork-only           put: store an AppleSingle's data fork and drop\n"
         "                             its resource fork (refused otherwise)\n"
         "\n"
         "put understands three things about the host file: an AppleSingle wrapper\n"
-        "(cc65, CiderPress, Cadius) carries the type and load address itself; a\n"
-        ".bas file that is a typed listing is tokenized into a real program; and\n"
-        "anything else is typed by its name.\n"
+        "(cc65, CiderPress, Cadius) carries the type and load address itself,\n"
+        "unless the name is tagged (NAME#TTAAAA) or --no-unwrap is given; an\n"
+        "Applesoft file that is a typed listing is tokenized into a real program;\n"
+        "and anything else is typed by its name.\n"
         "\n"
         "Without HOSTFILE, get names the file after the type: HELLO.bas,\n"
         "NOTES.txt, or GAME#062000 when no extension can carry it. put reads\n"
@@ -142,6 +149,7 @@ int main(int argc, char** argv)
     bool raw = false;
     bool tokenize = true;
     bool dataForkOnly = false;
+    bool unwrap = true;
     std::vector<std::string> args;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -149,6 +157,7 @@ int main(int argc, char** argv)
         if (a == "--raw") { raw = true; continue; }
         if (a == "--no-tokenize") { tokenize = false; continue; }
         if (a == "--data-fork-only") { dataForkOnly = true; continue; }
+        if (a == "--no-unwrap") { unwrap = false; continue; }
         if (a == "-t" || a == "-a") {
             if (i + 1 >= argc) { usage(); return 1; }
             const std::string v = argv[++i];
@@ -274,6 +283,10 @@ int main(int argc, char** argv)
             out = file;
         } else {
             out = Dos33Disk::payload(type, file, &loadAddress);
+            // An A file's header holds no address; $0801 is the one `.bas`
+            // carries and `put` gives back (HostFileImport.h). With 0 here
+            // `get HELLO` wrote `HELLO#FC0000`, not the documented HELLO.bas.
+            if (type == 0x02) loadAddress = pom2::kApplesoftLoadAddress;
             if (type == 0x00 && std::find(out.begin(), out.end(), uint8_t(0)) != out.end())
                 std::fprintf(stderr, "%s: random-access text: its records are kept, "
                              "with the $00 bytes between them\n", args[2].c_str());
@@ -290,9 +303,19 @@ int main(int argc, char** argv)
         std::string dst;
         if (args.size() == 4)            dst = args[3];
         else if (raw || cmd == "list")   dst = args[2];
-        else dst = pom2::hostNameForType(info ? info->name : args[2],
-                                         pom2::prodosTypeFromDos33(type),
-                                         loadAddress);
+        else {
+            const std::string apple = info ? info->name : args[2];
+            dst = pom2::hostNameForType(apple, pom2::prodosTypeFromDos33(type), loadAddress);
+            // A file whose own bytes are an AppleSingle leaves TAGGED, even
+            // where an extension could say its type: `put` unwraps such bytes
+            // under an untagged name, and only the tag says they are the file.
+            std::string probe = dst;
+            uint8_t t = 0;
+            uint16_t a = 0;
+            if (pom2::applesingle::looksLikeAppleSingle(out.data(), out.size()) &&
+                !pom2::stripHostFileTag(probe, t, a))
+                dst = apple + pom2::hostFileTag(pom2::prodosTypeFromDos33(type), loadAddress);
+        }
         // A DOS 3.3 name may hold '/' (and a disk may hold anything): the
         // name chosen for the user must not become a path, or `get` of a
         // catalog name like A/../../X wrote outside the current directory
@@ -320,8 +343,20 @@ int main(int argc, char** argv)
         // the extension — a tagged name keeps its extension, `HELLO.BAS#FC0801`
         // is the DOS file `HELLO.BAS`), and an Applesoft file that is a typed
         // LISTING is tokenized instead of being stored as ASCII under type A.
+        // -t is passed in, not applied after: the type it names is the one
+        // that decides whether a listing is tokenized (`-t T` on a `.bas`
+        // listing stored the tokenized program as T; `-t A` on a `.txt`
+        // stored ASCII as an A program).
+        pom2::ImportOptions options;
+        options.tokenizeListings  = tokenize;
+        options.dropResourceFork  = dataForkOnly;
+        options.unwrapAppleSingle = unwrap;
+        if (typeArg == 'T')      options.type = pom2::prodosTypeFromDos33(0x00);
+        else if (typeArg == 'I') options.type = pom2::prodosTypeFromDos33(0x01);
+        else if (typeArg == 'A') options.type = pom2::prodosTypeFromDos33(0x02);
+        else if (typeArg == 'B') options.type = pom2::prodosTypeFromDos33(0x04);
         pom2::ImportedFile imported;
-        if (!pom2::importHostFile(args[2], data, imported, error, tokenize, dataForkOnly)) {
+        if (!pom2::importHostFile(args[2], data, imported, error, options)) {
             std::fprintf(stderr, "%s: %s\n", args[2].c_str(), error.c_str());
             return 1;
         }

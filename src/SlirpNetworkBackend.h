@@ -84,6 +84,10 @@ struct SlirpOptions {
     /// Nothing else changes: the LAN, the internet and the virtual DHCP/DNS
     /// servers at 10.0.2.2-3 all keep working. Only the host's own private
     /// services stop being addressable.
+    ///
+    /// TRUE opens the host's loopback and nothing more: 0/8, 169.254/16,
+    /// 224/4 and 240/4 stay refused either way (only a DHCP broadcast to
+    /// 255.255.255.255:67 passes), as on the W5100, the built-in NAT and N:.
     bool allowHostLoopback = false;
 
     /// libslirp's `restricted` mode: the guest may talk to the virtual

@@ -520,20 +520,40 @@ Block512Backing::takeWriteBack(std::vector<uint8_t> scratch)
     if (!synth_) {
         const int verdict = fileVerdict_->exchange(0);
         if (verdict != 0) {
-            if (!diverted_) {
-                const std::filesystem::path was(pom2::fsPath(path_));
+            // 1 = the image was replaced: divert, once (a late verdict about
+            // the image, from a capture taken before the diversion, keeps the
+            // copy). 2 = the COPY was replaced, or its name taken, by another
+            // program: leave it, and carry on in a fresh one — the copy used
+            // to be merged into whatever was there (bug hunt 2026-12-01).
+            if (!diverted_ || verdict == 2) {
+                const std::filesystem::path was(pom2::fsPath(diverted_ ? divertedFrom_ : path_));
                 std::string ext = pom2::utf8(was.extension());
                 for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                 if (ext == ".2mg" || ext == ".2img" || ext.empty()) ext = ".hdv";   // the copy is the bare volume
                 const auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
-                divertedFrom_ = path_;
+                // A second copy of the same mount in the same second must not
+                // take the first one's name: a process-unique number.
+                const std::string again =
+                    diverted_ ? "-" + std::to_string(pom2::nextMediaCaptureSeq()) : std::string();
+                if (!diverted_) divertedFrom_ = path_;
                 path_ = pom2::utf8(was.parent_path() / pom2::fsPath(pom2::utf8(was.stem()) + ".guest-" + std::to_string(now) + "-" +
-                                              std::to_string(mountId_) + ext));
+                                              std::to_string(mountId_) + again + ext));
                 diverted_ = true;
+                // A new target, a new verdict: a commit still in flight for
+                // the old one (two captures can be, through a sync or an
+                // eject during a background save) reports into the old
+                // token, which nobody reads. Sharing one, its late verdict
+                // re-armed the whole-volume capture over a copy that already
+                // existed — so the flag that ends it was never set again, and
+                // every later autosave copied up to 32 MiB under the machine
+                // lock — or abandoned a fresh, complete copy for another.
+                fileVerdict_ = std::make_shared<std::atomic<int>>(0);
+                mountStamp_ = {};
+                awaitingDivert_ = true;
+                copyCreated_ = std::make_shared<std::atomic<bool>>(false);
             }
-            mountStamp_ = {};
-            awaitingDivert_ = true;
-            copyCreated_ = std::make_shared<std::atomic<bool>>(false);
+            // Otherwise a verdict about the image from a capture taken before
+            // the diversion: the copy stands, and so does its state.
         }
         if (awaitingDivert_ && copyCreated_ && copyCreated_->load()) awaitingDivert_ = false;
     }
@@ -545,6 +565,7 @@ Block512Backing::takeWriteBack(std::vector<uint8_t> scratch)
     out.verdict = fileVerdict_;
     out.copyCreated = copyCreated_;
     out.mounted    = mountStamp_;
+    out.diverted   = diverted_ && !synth_;
     out.hostFolder = hostFolder_;
     out.dataOffset = diverted_ ? 0 : dataOffset_;   // a copy is the bare volume; the base image keeps its offset
     out.dataLength = dataLength_;
@@ -712,6 +733,19 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
         pom2::log().warn("HDV", error);
         return false;
     }
+    // A diverted mount's copy has no mount-time stamp (the mount never read
+    // it), so the check above waves it through; the copy is a file all the
+    // same, and another program can rewrite it. Only what a commit of this
+    // process last left there is patched (or a copy that is gone, created
+    // again below or reported missing).
+    if (pending.diverted && !pom2::mediaFileIsOurOwnWrite(pending.path)) {
+        if (pending.verdict) pending.verdict->store(2);
+        error = pending.path + " was changed by another program; POM2 did not "
+                "write into it: your disk goes to a new copy beside it at the "
+                "next save (repeat the command).";
+        pom2::log().warn("HDV", error);
+        return false;
+    }
     // A diverted mount whose copy is not there yet: the whole volume makes it.
     if (!pending.wholeVolume.empty()) {
         std::error_code probe;
@@ -730,6 +764,13 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
                 error = "Cannot create the copy " + pending.path + (ec ? ": " + ec.message() : "");
                 std::error_code ignored;
                 std::filesystem::remove(tmp, ignored);
+                // The name was taken meanwhile (the publish refuses to
+                // replace): retrying it would fail for ever — the next
+                // capture takes a fresh one.
+                std::error_code taken;
+                if (pending.verdict && std::filesystem::exists(
+                        std::filesystem::symlink_status(pom2::fsPath(pending.path), taken)))
+                    pending.verdict->store(2);
                 pom2::log().warn("HDV", error);
                 return false;
             }
@@ -746,6 +787,24 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
     // only image half-updated when a later write/flush failed.
     std::ifstream source(pom2::fsPath(pending.path), std::ios::binary | std::ios::ate);
     if (!source) {
+        // A diverted mount's copy deleted from a folder that is still there
+        // (it looks like junk beside the image) never comes back, and only
+        // the dirty blocks travel: no retry could rebuild it, every later
+        // save failed, and the quit lost the guest's writes. The next take
+        // starts a fresh copy and sends the whole volume.
+        std::error_code gone;
+        const auto copyPath = pom2::fsPath(pending.path);
+        const auto folder = copyPath.has_parent_path() ? copyPath.parent_path()
+                                                       : std::filesystem::path(".");
+        if (pending.diverted && pending.verdict && pending.wholeVolume.empty() &&
+            !std::filesystem::exists(std::filesystem::symlink_status(copyPath, gone)) &&
+            std::filesystem::is_directory(folder, gone)) {
+            pending.verdict->store(2);
+            error = pending.path + " was removed; your disk goes, whole, to a new copy "
+                    "beside it at the next save (repeat the command).";
+            pom2::log().warn("HDV", error);
+            return false;
+        }
         // A file that is gone is not replaced: an unplugged stick comes back,
         // and the save lands when it does (pinned by block_autosave).
         error = "Cannot open " + pending.path + " for read";

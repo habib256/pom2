@@ -50,7 +50,10 @@
 // Control characters are stored as they come, in every context: PARSE has no
 // case for them and stores them like any other character that starts no
 // keyword. The text is the program, not keystrokes — a Ctrl-H is a byte here,
-// not GETLN's backspace.
+// not GETLN's backspace. One exception, POM2's own and not the ROM's: a TAB
+// outside quotes, REM and DATA is a blank (dropped, and skipped between a
+// keyword's letters and a line number's digits like a space). A tab in a host
+// listing is an editor's indentation; stored as $09 it made RUN fail.
 
 #ifndef POM2_APPLESOFT_TOKENIZER_H
 #define POM2_APPLESOFT_TOKENIZER_H

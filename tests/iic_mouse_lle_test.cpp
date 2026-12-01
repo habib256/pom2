@@ -199,8 +199,33 @@ static void noIouMouseReadsClearFlags(const std::string& rom)
     assert(!(mem.memRead(0xC017) & 0x80) && "phantom Y0 interrupt without an IOU mouse");
 }
 
+// 2026-12-01. The IOU steps the quadrature once per scanline of the BEAM. On
+// a //c Plus at 4 MHz advanceCycles gets ~3.9 CPU cycles per bus tick, and
+// counting 65 of them as a line stepped the mouse ~3.9 times per line. Under
+// the fan-out's clocks the card counts bus ticks: twenty queued steps need
+// twenty lines at 4x as at 1x; a card given no clock keeps the old count.
+static void stepsOncePerBeamLine()
+{
+    const double bus = 1022727.0;
+    for (double mul : {1.0, 4.0}) {
+        IIcMouse m;
+        m.setStandardClock(bus);
+        m.setCpuClock(bus * mul);
+        m.setMachineCpuClock(bus * mul);
+        m.setHostMouse(10, 0, false);                    // ten units: twenty X0 transitions
+        assert(!m.hostDrained());
+        const int line = static_cast<int>(65 * mul);     // CPU cycles per beam line
+        for (int i = 0; i < 19; ++i) m.advanceCycles(line);
+        assert(!m.hostDrained() && "nineteen lines are nineteen steps, at any accelerator speed");
+        m.advanceCycles(line);
+        assert(m.hostDrained());
+    }
+    std::printf("  ok: the IOU mouse steps once per beam line under a 4x accelerator\n");
+}
+
 int main()
 {
+    stepsOncePerBeamLine();
     using P = pom2::SystemProfile;
     const struct { P profile; const char* rom; } cases[] = {
         {P::AppleIIc, "roms/apple2c-32Kv0.rom"},

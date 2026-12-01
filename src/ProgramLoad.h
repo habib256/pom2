@@ -64,30 +64,45 @@ struct ProgramImage {
 bool readProgramImage(const std::string& path, int explicitAddress,
                       ProgramImage& out, std::string& error);
 
+/// The refusal storeProgramImage reports while a profile switch rebuilds the
+/// machine (EmulationController::machineRebuilding).
+extern const char* const kRebuildingRefusal;
+/// The refusal a start (startProgramAt, pointProgramAt) reports when the
+/// rebuild began AFTER the program was stored: unlike kRebuildingRefusal,
+/// it does not say nothing was loaded — the bytes are in memory, and so is
+/// anything restored or mounted before them.
+extern const char* const kRebuildingStartRefusal;
+
 /// Store `image` (takes `stateMutex`). Below `$C000` it lands in MAIN RAM
 /// whatever the guest's RAMWRT / 80STORE say — never through the CPU bus,
 /// which would route it to aux. Above `$CFFF` it goes through the language
 /// card's own paging, as a `$D000` load means, and every byte must read
 /// back: an LC that is ROM or write-protected there is a refusal, not a
-/// silent no-op. Marks the machine as changed by hand.
+/// silent no-op. Marks the machine as changed by hand. Refused, nothing
+/// written, while a profile switch is rebuilding the machine
+/// (`kRebuildingRefusal`).
 bool storeProgramImage(EmulationController& emu, const ProgramImage& image,
                        std::string& error);
 
 /// Point the CPU at `address` and let it run: the PC and nothing else — A,
 /// X, Y, P, SP and the stack keep what the machine holds, as a JMP from the
 /// guest's own loader would — plus a WAI/STP halt cleared, since "run from
-/// here" cannot mean "stay halted". Sets the controller Running.
-void startProgramAt(EmulationController& emu, std::uint16_t address);
+/// here" cannot mean "stay halted". Sets the controller Running. False —
+/// nothing changed — while a profile switch is rebuilding the machine: its
+/// reset would undo the PC (report `kRebuildingRefusal`).
+bool startProgramAt(EmulationController& emu, std::uint16_t address);
 
 /// The same PC (and halt cleared) WITHOUT running: the machine stays as it
 /// is, stopped at `address` before its first instruction — `--run ADDR
-/// --stop`, `POST /program/load` with `"stopped": true`.
-void pointProgramAt(EmulationController& emu, std::uint16_t address);
+/// --stop`, `POST /program/load` with `"stopped": true`. False, as
+/// startProgramAt, during a profile switch.
+bool pointProgramAt(EmulationController& emu, std::uint16_t address);
 
 /// Keeps the CPU worker parked across a scripted sequence — a session or
 /// snapshot load, then a program store, then a start — so the machine
 /// executes nothing in between. `engage()` parks it (once; a machine
-/// already stopped stays as it is). A start hands control over
+/// already stopped stays as it is), and keeps it parked against the start()
+/// that ends a profile switch or a slot rebuild. A start hands control over
 /// (`handOver()`: the start set the mode). Otherwise the hold puts the
 /// machine back the way it found it, at `resume()` or at destruction —
 /// a failed sequence included.
@@ -101,22 +116,32 @@ public:
     /// Park the worker (blocks until it has parked; never call it with
     /// `stateMutex` held). Idempotent.
     void engage();
-    /// Restart the machine if it was running when engaged.
-    void resume();
+    /// Restart the machine if it was running when engaged — or if a profile
+    /// switch or slot rebuild ended while it was engaged: the rebuild's own
+    /// start() left the worker parked for the hold and owes it the run
+    /// (EmulationController::holdMachine). During a rebuild the restart is
+    /// deferred by the controller's rebuild gate and left to the rebuild
+    /// (EmulationController::beginMachineRebuild). True when it asked for
+    /// the run — what a reply must report, rather than the mode read just
+    /// after, which a deferred run has not changed yet.
+    bool resume();
     /// The sequence decided the mode itself (a start, a step): forget it.
-    void handOver() { engaged_ = false; }
+    void handOver();
     /// The sequence decided how it ENDS, still held until then: running or
     /// stopped at resume() / destruction, whatever the machine was doing
-    /// when it was engaged. A session's recorded run state, `--stop`.
-    void settle(bool running) { engage(); wasRunning_ = running; }
+    /// when it was engaged or a rebuild owed it. A session's recorded run
+    /// state, `--stop`.
+    void settle(bool running);
     bool engaged() const { return engaged_; }
-    /// The mode resume() will give back (meaningful while engaged).
+    /// The mode resume() will give back (meaningful while engaged), not
+    /// counting a run a rebuild may still owe the hold at its release.
     bool resumesRunning() const { return wasRunning_; }
 
 private:
     EmulationController& emu_;
     bool engaged_    = false;
     bool wasRunning_ = false;
+    bool decided_    = false;   ///< settle() chose the end: an owed run is not taken
 };
 
 } // namespace pom2

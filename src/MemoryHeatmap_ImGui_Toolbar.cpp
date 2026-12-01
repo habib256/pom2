@@ -409,12 +409,13 @@ void MemoryHeatmap_ImGui::gotoText(EmulationController& ctrl, const ResolveFn& r
         at = {static_cast<uint16_t>(v), {}};
     }
     if (!ok) { say("Go to: \"" + text + "\" is neither an address nor a label."); return; }
-    DebugBank bank = at.bank;
-    if (bank.kind == DebugBank::Any) {
+    HeatData::Cell cell;
+    if (at.bank.kind == DebugBank::Any) {
         auto st = ctrl.lockState();
-        bank = st.memory().debugBank(at.addr);     // where the CPU reaches it now
+        cell = MemoryHeatmap::cellNow(st.memory(), at.addr);   // where the CPU reaches it now
+    } else {
+        cell = HeatData::locate(at.addr, at.bank);
     }
-    const HeatData::Cell cell = HeatData::locate(at.addr, bank);
     if (cell.plane < 0) { say("Go to: " + at.text() + " is in no bank the map draws."); return; }
     jumpTo(cell.plane, cell.phys);
 }

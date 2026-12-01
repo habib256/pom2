@@ -24,15 +24,39 @@
 #include "SocketCompat.h"
 #include "SocketUtil.h"
 
+#include <memory>
+#include <set>
+#include <utility>
+
 namespace pom2 {
 namespace {
 
 #if POM2_HAS_SOCKETS
 
+/// The failures this factory's sockets have already logged, keyed by the
+/// operation and its error code. A guest retries CONNECT and OPEN at CPU
+/// speed, on the CPU thread under stateMutex, and every HostSocket is a new
+/// object per OPEN — so the memory lives in the factory, which lives as long
+/// as the card. One line per distinct reason says all the user can act on;
+/// a repeat of the same errno is silent. Bounded by the handful of codes a
+/// socket call returns. CPU thread only, like every call into this file.
+class WarnedReasons
+{
+public:
+    enum Op { kConnect, kBind, kSocket };
+    bool first(Op op, int error) { return said_.insert({ op, error }).second; }
+private:
+    std::set<std::pair<int, int>> said_;
+};
+
+constexpr const char* kSaidOnce = " (each reason said once)";
+
 class HostSocket final : public W5100HostSocket
 {
 public:
-    HostSocket(socket_t fd, W5100SocketKind kind) : fd_(fd), kind_(kind) {}
+    HostSocket(socket_t fd, W5100SocketKind kind,
+               std::shared_ptr<WarnedReasons> warned)
+        : fd_(fd), kind_(kind), warned_(std::move(warned)) {}
 
     ~HostSocket() override
     {
@@ -62,7 +86,8 @@ public:
         // Report WHY here: this is the only layer that still has the errno.
         // The device above it deliberately names no host type, so a bare
         // "connect() failed" was all the guest's owner could see.
-        log().warn("W5100", "connect() failed: " + socketErrorText(e));
+        if (warned_->first(WarnedReasons::kConnect, e))
+            log().warn("W5100", "connect() failed: " + socketErrorText(e) + kSaidOnce);
         return W5100ConnectResult::Failed;
     }
 
@@ -111,12 +136,14 @@ public:
         // unsolicited inbound traffic is lost, and that is what the log line
         // is for — the alternative, refusing the OPEN, would break working
         // configurations because some unrelated host program holds port 68.
-        log().warn("W5100", "could not bind local port " +
-                            std::to_string(port) + ": " +
-                            lastSocketErrorText() +
-                            " — falling back to an ephemeral port; outbound "
-                            "still works, unsolicited inbound datagrams will "
-                            "not arrive");
+        const int e = lastSocketError();
+        if (warned_->first(WarnedReasons::kBind, e))
+            log().warn("W5100", "could not bind local port " +
+                                std::to_string(port) + ": " +
+                                socketErrorText(e) +
+                                " — falling back to an ephemeral port; outbound "
+                                "still works, unsolicited inbound datagrams will "
+                                "not arrive" + kSaidOnce);
         return false;
     }
 
@@ -278,6 +305,7 @@ public:
 private:
     socket_t fd_ = kInvalidSocket;
     W5100SocketKind kind_ = W5100SocketKind::Tcp;
+    std::shared_ptr<WarnedReasons> warned_;
 };
 
 #endif // POM2_HAS_SOCKETS
@@ -302,7 +330,10 @@ public:
                                                             : IPPROTO_TCP;
         const socket_t fd = ::socket(AF_INET, type, protocol);
         if (!isValidSocket(fd)) {
-            log().warn("W5100", "socket() failed: " + lastSocketErrorText());
+            // EMFILE / ENFILE in a guest OPEN loop: the same flood.
+            const int e = lastSocketError();
+            if (warned_->first(WarnedReasons::kSocket, e))
+                log().warn("W5100", "socket() failed: " + socketErrorText(e) + kSaidOnce);
             return nullptr;
         }
         disableSigpipe(fd);
@@ -318,9 +349,15 @@ public:
         // one lost datagram (SocketCompat.h, trap 7). No-op on POSIX.
         if (kind == W5100SocketKind::Udp) disableUdpConnReset(fd);
 
-        return std::make_unique<HostSocket>(fd, kind);
+        return std::make_unique<HostSocket>(fd, kind, warned_);
 #endif
     }
+
+#if POM2_HAS_SOCKETS
+private:
+    /// Shared with every socket this factory opens (see WarnedReasons).
+    std::shared_ptr<WarnedReasons> warned_ = std::make_shared<WarnedReasons>();
+#endif
 };
 
 } // namespace

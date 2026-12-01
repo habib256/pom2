@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -135,10 +136,70 @@ int main()
         fs::remove(other, ec);
     }
 
-    // Fix the cause: the retry saves and ejects.
+    // A guest EjectOn strobed WHILE the host eject's commit runs unlocked
+    // (phase 2). Phase 1's capture had left the medium clean, so the strobe
+    // found nothing to save and dropped the disk on the spot; the commit
+    // then failed, phase 3 found no medium to hand the writes back to, and
+    // the only copy was gone. The drive is reserved now: the strobe is held,
+    // and a failed commit leaves the disk loaded and dirty.
+    const auto strobeEject = [&] {
+        auto st = controller.lockState();
+        pom2::Sony35Drive& drive = controller.sony35Internal();
+        drive.seekPhaseW(0x07, 0);
+        drive.seekPhaseW(0x0F, 0);
+    };
+    controller.setEject35CommitHook(strobeEject);
+    {
+        const bool heldEjected = controller.eject35(0);
+        controller.drainDeferredWriteBacks();
+        auto st = controller.lockState();
+        pom2::Disk35Image& image = controller.disk35Internal();
+        pom2::Sony35Drive& drive = controller.sony35Internal();
+        if (heldEjected || !image.isLoaded() || image.path() != po.string() ||
+            !image.hasUnsavedChanges() || drive.isEjectPending() ||
+            drive.hostEjectReserved()) {
+            std::printf("FAIL: ejected=%d loaded=%d dirty=%d pending=%d reserved=%d — "
+                        "a guest eject during a failing host eject lost the writes\n",
+                        int(heldEjected), int(image.isLoaded()),
+                        int(image.hasUnsavedChanges()), int(drive.isEjectPending()),
+                        int(drive.hostEjectReserved()));
+            controller.setEject35CommitHook(nullptr);
+            cleanup();
+            return 1;
+        }
+    }
+
+    // A commit seam that THROWS: it ran before the guarded commit, so the
+    // exception left eject35 with the drive still reserved — every guest
+    // EjectOn held for good. It is a failed commit now: the disk stays in,
+    // dirty, and the reservation is gone.
+    controller.setEject35CommitHook([] { throw std::runtime_error("hook (test)"); });
+    {
+        bool threw = false, hookEjected = true;
+        try { hookEjected = controller.eject35(0); } catch (...) { threw = true; }
+        auto st = controller.lockState();
+        pom2::Disk35Image& image = controller.disk35Internal();
+        pom2::Sony35Drive& drive = controller.sony35Internal();
+        if (threw || hookEjected || !image.isLoaded() || !image.hasUnsavedChanges() ||
+            drive.hostEjectReserved()) {
+            std::printf("FAIL: threw=%d ejected=%d loaded=%d dirty=%d reserved=%d — "
+                        "a throwing commit seam left the drive reserved\n",
+                        int(threw), int(hookEjected), int(image.isLoaded()),
+                        int(image.hasUnsavedChanges()), int(drive.hostEjectReserved()));
+            controller.setEject35CommitHook(nullptr);
+            cleanup();
+            return 1;
+        }
+    }
+    controller.setEject35CommitHook(strobeEject);
+
+    // Fix the cause: the retry saves and ejects — with the guest strobing
+    // its own eject during the commit again, which the host eject satisfies.
     fs::permissions(dir, fs::perms::owner_write, fs::perm_options::add, ec);
     assert(controller.eject35(0));
+    controller.setEject35CommitHook(nullptr);
     assert(!controller.disk35Internal().isLoaded());
+    assert(!controller.sony35Internal().hostEjectReserved());
     {
         std::ifstream f(po, std::ios::binary);
         std::vector<char> bytes(pom2::Disk35Image::kBytesPerImage);
