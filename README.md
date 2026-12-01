@@ -182,7 +182,7 @@ rules and setup.
 
 ## For Apple II developers
 
-![The Memory Heatmap: every byte of main, auxiliary and ROM memory, lit as it is read, written or executed](pic/POM2-heatmap.png)
+![POM2 running Dirt Bike on a PAL Apple //c, with the Memory Heatmap, stacked HGR pages in the Page Monitor, and the disk surface in the Disk Inspector](pic/POM2-heatmap.png)
 
 POM2 is also a workbench for people who still write Apple II software.
 
