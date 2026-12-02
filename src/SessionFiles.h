@@ -60,10 +60,13 @@ struct SessionLoadOptions {
     /// each recorded path before any file call is made on it; false refuses
     /// it (`why` completes the note: "is outside the allowed folder"), true
     /// may rewrite `path` (its canonical form). Empty: a path is offered as
-    /// recorded. A path that is not a native absolute one here (a share, an
-    /// automount, a foreign or relative spelling: unfollowedHostPathReason)
-    /// is refused before this gate, on every load, so the gate never sees
-    /// one. A rewritten path is not screened again. The HTTP routes pass their
+    /// recorded. A path that is not a native absolute one here BY ITS TEXT (a
+    /// share, /net, a foreign or relative spelling:
+    /// unfollowedHostPathTextReason) is refused before this gate, on every
+    /// load, so the gate never sees one; with no gate, the links of a native
+    /// path are walked too (unfollowedHostPathReason), and a gate must walk
+    /// them itself (physicallyReachesAutomount, as the HTTP fence does). A
+    /// rewritten path is not screened again. The HTTP routes pass their
     /// path fence, so a session cannot make the server read a file that a
     /// request could not name directly.
     std::function<bool(std::string& path, std::string& why)> recordedPathGate;

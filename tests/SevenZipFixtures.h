@@ -436,7 +436,9 @@ inline const std::vector<std::uint8_t> kSevenZipPlaylist = {
 // 1 MiB of zeros after any run of zeros. Checked by liblzma and by bsdtar
 // 3.5.3 on the archives this writer makes. Other bytes go in uncompressed
 // chunks ($01 the first of a block, $02 after). No member carries a CRC (the
-// format allows it), so a reader cannot tell a run of zeros it never decoded.
+// format allows it), so a reader cannot tell a run of zeros it never decoded
+// — unless the caller asks for CRCs, right or wrong ones (the SubStreamsInfo
+// digests of 7zFormat.txt).
 
 /// The 1 MiB chunk of zeros, after its 6-byte header ($EF FF FF 00 D9 5D).
 inline const std::vector<std::uint8_t> kSevenZipZeroChunk = {
@@ -489,10 +491,26 @@ inline void sevenZipNumber(std::vector<std::uint8_t>& o, std::uint64_t v)
     for (unsigned i = 0; i < 8; ++i) o.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
 }
 
+/// The CRC-32 of `zeroMiB` MiB of zeros followed by `bytes`.
+inline std::uint32_t sevenZipCrc32(std::size_t zeroMiB, const std::vector<std::uint8_t>& bytes)
+{
+    std::uint32_t c = 0xFFFFFFFFu;
+    auto feed = [&c](std::uint8_t b) {
+        c ^= b;
+        for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    };
+    for (std::size_t n = 0; n < (zeroMiB << 20); ++n) feed(0);
+    for (const std::uint8_t b : bytes) feed(b);
+    return ~c;
+}
+
 /// A .7z of `files`, one LZMA2 block per `block` number. A block's members
 /// are listed together, blocks in increasing order; an empty file (block -1)
-/// may sit between two blocks.
-inline std::vector<std::uint8_t> sevenZipBlocks(const std::vector<SevenZipFile>& files)
+/// may sit between two blocks. `crcs`, when given, has one entry per file:
+/// 1 writes the member's CRC, -1 a wrong one, 0 none (an empty file takes
+/// none whatever it says).
+inline std::vector<std::uint8_t> sevenZipBlocks(const std::vector<SevenZipFile>& files,
+                                                const std::vector<int>& crcs = {})
 {
     constexpr std::size_t kMiB = std::size_t{1} << 20;
     std::vector<int> blocks;
@@ -555,6 +573,26 @@ inline std::vector<std::uint8_t> sevenZipBlocks(const std::vector<SevenZipFile>&
     for (const auto n : counts) sevenZipNumber(h, n);
     h.push_back(0x09);
     for (const auto s : subSizes) sevenZipNumber(h, s);
+    if (!crcs.empty()) {
+        // Digests: one bit per stream (its CRC is there), then the CRCs.
+        std::vector<std::uint8_t> defined, values;
+        std::size_t stream = 0;
+        for (const int b : blocks)
+            for (std::size_t i = 0; i < files.size(); ++i) {
+                if (files[i].block != b) continue;
+                if (defined.size() <= stream / 8) defined.push_back(0);
+                const int want = i < crcs.size() ? crcs[i] : 0;
+                if (want != 0) {
+                    defined[stream / 8] |= static_cast<std::uint8_t>(0x80u >> (stream & 7));
+                    const std::uint32_t crc = sevenZipCrc32(files[i].zeroMiB, files[i].bytes) ^ (want < 0 ? 1u : 0u);
+                    for (unsigned k = 0; k < 4; ++k) values.push_back(static_cast<std::uint8_t>(crc >> (8 * k)));
+                }
+                ++stream;
+            }
+        h.insert(h.end(), { 0x0A, 0x00 });                                // CRC, not all defined
+        h.insert(h.end(), defined.begin(), defined.end());
+        h.insert(h.end(), values.begin(), values.end());
+    }
     h.insert(h.end(), { 0x00, 0x00, 0x05 });                              // FilesInfo
     sevenZipNumber(h, files.size());
     std::size_t empties = 0;

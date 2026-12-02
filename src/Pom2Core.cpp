@@ -355,6 +355,9 @@ bool Core::diskReadRecently(std::uint64_t maxBusCycles) const
     return impl_->diskII && impl_->diskII->readRecently(maxBusCycles);
 }
 
+bool Core::diskBeingWritten(int drive) const
+{ return impl_->diskII && impl_->diskII->writeSessionOpen(drive); }
+
 bool Core::flushDisk(int drive)
 {
     if (!impl_->diskII) {

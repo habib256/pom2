@@ -381,7 +381,18 @@ breakpoint list and the session show the physical form only. An `aux0a15`
 address no flipped access can have — `$C000-$CFFF`, or `$D000-$DFFF` without
 `lc1`/`lc2` — names no cell and is refused, with a message, rather than kept
 as a breakpoint that never fires; a session that holds one (written by the
-first build that knew the flip) loads with that entry left out. The Premium
+first build that knew the flip) loads with that entry left out. Go to
+refuses such an address the same way. Run To Cursor stops on the cell its
+line names, whichever address the CPU fetches it at, and a breakpoint or
+Watch row clicked under the flip (`aux0:$8123`) puts the listing on the
+address that reaches that cell now (`$0123`). Symbol labels and source-map
+rows are matched by the cell too: a label written `aux0:$8123` names the
+line fetched flipped at `$0123`, and one written `aux0a15:$0123` names that
+cell when it is read plainly at `$8123`. A source-map row spelt `aux0a15` is
+cut where the cells it reaches stop following each other (`$4000`, `$5000`,
+`$6000`, `$8000`, `$C000`, `$D000`, `$E000`), each piece kept as the
+physical range it reaches; two rows that name the same cells in two
+spellings are refused as overlapping ranges. The Premium
 SoftCard's own DRAM under the text page (reached flipped at `$8400-$87FF`) has
 no bank of its own and is still named `aux0:$0400-$07FF`.
 

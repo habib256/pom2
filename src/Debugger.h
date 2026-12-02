@@ -195,6 +195,8 @@ public:
     /// Break once at addr/bank, then forget it (run-to-cursor). Call stepping
     /// uses setStepOver/setStepOut's frame tracking instead of a PC+3 target.
     /// A transient leaves a user breakpoint at the same address installed.
+    /// A qualified bank names a cell (physicalCell), wherever the CPU
+    /// fetches it; one that names no cell never stops, so callers refuse it.
     void setTransient(uint16_t addr, Reason reason, DebugBank bank = {});
     /// Follow the actual outer RTS, including inline arguments, recursion and
     /// stack wrap. Only the debugged loop consults the CPU/memory references.

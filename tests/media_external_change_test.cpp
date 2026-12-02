@@ -372,6 +372,9 @@ void notchedSiblingIsNeverRewritten()
         CHECK(fs::last_write_time(first) == firstTime);   // never rewritten
         CHECK(!second.empty() && readFile(second) == pattern(51));
         CHECK(!heldByAMount(first));
+    } else {
+        // Said, so a run as root does not pass for a run that checked it.
+        std::printf("note: this process writes read-only files; the notched copy is not checked\n");
     }
     fs::permissions(first, fs::perms::owner_write, fs::perm_options::add, ec);
 }

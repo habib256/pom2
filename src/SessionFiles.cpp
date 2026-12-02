@@ -39,7 +39,11 @@ void screenSessionDebuggerFiles(SessionDebuggerUi& ui, const SessionLoadOptions&
     const auto screen = [&](std::string& path, const char* what) {
         if (path.empty()) return;
         const std::string recorded = path;
-        const std::string unfollowed = unfollowedHostPathReason(path);
+        // With a gate, the text only: the gate (the HTTP fence) walks the
+        // path's links itself and answers in the same words for every path
+        // outside it, which a walk run first would not.
+        const std::string unfollowed = options.recordedPathGate ? unfollowedHostPathTextReason(path)
+                                                                : unfollowedHostPathReason(path);
         if (!unfollowed.empty()) {
             notes.push_back(std::string(what) + ": " + recorded + " " + unfollowed);
             path.clear();

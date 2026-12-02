@@ -383,6 +383,212 @@ void testDivertedDriveNotchesItsCopy()
     std::puts("  ok: a diverted drive's tick notches its copy, not the other program's image");
 }
 
+// Another program's rewrite of a mounted image, as it lands: new bytes and a
+// later time.
+void rewriteFromOutside(const fs::path& p)
+{
+    std::fstream f(p, std::ios::binary | std::ios::in | std::ios::out);
+    f.seekp(100); f.put('\x77'); f.close();
+    fs::last_write_time(p, fs::last_write_time(p) + std::chrono::seconds(5));
+}
+
+// The `.guest-…` copies POM2 made beside `image`.
+std::vector<std::string> guestCopiesOf(const fs::path& image)
+{
+    std::vector<std::string> out;
+    const std::string prefix = pom2::utf8(image.stem()) + ".guest-";
+    std::error_code ec;
+    for (const auto& e : fs::directory_iterator(image.parent_path(), ec)) {
+        const std::string name = pom2::utf8(e.path().filename());
+        if (name.compare(0, prefix.size(), prefix) == 0) out.push_back(pom2::utf8(e.path()));
+    }
+    return out;
+}
+
+// Write-enabled first: Windows refuses to delete a read-only file.
+void removeCopiesOf(const fs::path& image)
+{
+    std::string err; std::error_code ec;
+    for (const std::string& p : guestCopiesOf(image)) {
+        (void)pom2::setMediaNotch(p, false, err);
+        fs::remove(pom2::fsPath(p), ec);
+    }
+}
+
+void removeWithCopies(const fs::path& image)
+{
+    removeCopiesOf(image);
+    std::string err; std::error_code ec;
+    (void)pom2::setMediaNotch(image.string(), false, err);
+    fs::remove(image, ec);
+}
+
+// The tick on a drive already saving to its copy, while the program is in
+// the middle of a sector write: the sync cannot take those writes, so they
+// are committed AFTER the copy took the notch. The commit read the read-only
+// copy as somebody else's file and saved the disk to a second copy, writable
+// — the one the drive, and then the settings, named from there on.
+void testNotchWhileWritingKeepsTheCopy()
+{
+    const fs::path dsk = scratch("pom2_notch_writing.dsk", 143360);
+    removeCopiesOf(dsk);   // an aborted run's
+    EmulationController controller;
+    pom2::StorageCoordinator storage;
+    DiskIICard* disk = nullptr;
+    std::string copy;
+    {
+        auto st = controller.lockState();
+        auto d = std::make_unique<DiskIICard>(6); disk = d.get();
+        st.memory().slotBus().plug(6, std::move(d));
+        disk->setWriteBackEnabled(true);
+        assert(disk->insertDisk(0, dsk.string()));
+        disk->driveImage(0).writeNibbleAt(0, 0, 0xD5);   // in the sync gap
+    }
+    rewriteFromOutside(dsk);
+    {
+        auto st = controller.lockState();
+        assert(disk->driveImage(0).saveDirty());
+        copy = disk->driveImage(0).persistedPath();
+        assert(copy != dsk.string() && "the drive was not diverted");
+        // The program writes again, and is still writing at the tick.
+        disk->driveImage(0).writeNibbleAt(1, 0, 0xD5);
+        (void)disk->deviceSelectRead(0x9);   // motor on
+        (void)disk->deviceSelectRead(0xF);   // Q7 high: write mode
+        assert(disk->writeSessionOpen(0));
+    }
+    assert(storage.setDriveMediaNotch(controller, dsk.string(), true).ok);
+    assert(pom2::mediaFileIsReadOnly(copy) && disk->isFileWriteProtected(0));
+    {
+        auto st = controller.lockState();
+        assert(disk->hasUnsavedChanges(0) && "the sync took writes it must leave");
+        (void)disk->deviceSelectRead(0xE);   // Q7 low: the write is over
+        assert(disk->driveImage(0).saveDirty());
+        assert(!disk->hasUnsavedChanges(0));
+        assert(disk->driveImage(0).persistedPath() == copy &&
+               "the writes owed at the tick moved the disk to a second copy");
+    }
+    assert(guestCopiesOf(dsk).size() == 1);
+    assert(pom2::mediaFileIsReadOnly(copy) && "the copy lost its notch");
+    assert(!pom2::mediaFileIsReadOnly(dsk.string()));
+
+    // Taken off through the drive: the copy is the drive's, writable again.
+    assert(storage.setDriveMediaNotch(controller, dsk.string(), false).ok);
+    assert(!pom2::mediaFileIsReadOnly(copy) && !disk->isFileWriteProtected(0));
+    {
+        auto st = controller.lockState();
+        disk->ejectDisk(0);
+    }
+    removeWithCopies(dsk);
+    std::puts("  ok: writes owed at the tick land in the protected copy, not in a second one");
+}
+
+// The tick right after a save the autosave has not taken yet, on an image
+// another program has rewritten since: the tick's own sync is the commit
+// that moves the disk to its copy. Looked up before that sync, the drive's
+// file was the image — the other program's file got the notch, the drive
+// (saving into the copy by then) stayed writable, and so did the copy.
+void testDriveNotchLooksUpTheFileAfterItsSync()
+{
+    const fs::path dsk = scratch("pom2_notch_late.dsk", 143360);
+    const fs::path po  = scratch("pom2_notch_late.po", 819200);
+    removeCopiesOf(dsk);   // an aborted run's
+    removeCopiesOf(po);
+    EmulationController controller;
+    pom2::StorageCoordinator storage;
+    DiskIICard* disk = nullptr;
+    {
+        auto st = controller.lockState();
+        auto d = std::make_unique<DiskIICard>(6); disk = d.get();
+        st.memory().slotBus().plug(6, std::move(d));
+        disk->setWriteBackEnabled(true);
+        assert(disk->insertDisk(0, dsk.string()));
+    }
+    assert(controller.mount35(0, po.string()));
+    {
+        auto st = controller.lockState();
+        disk->driveImage(0).writeNibbleAt(0, 0, 0xD5);   // in the sync gap
+        pom2::Disk35Image& img = controller.disk35Internal();
+        img.setWriteBackEnabled(true);
+        uint8_t blk[pom2::Disk35Image::kBlockBytes];
+        std::memset(blk, 0xEE, sizeof(blk));
+        assert(img.writeBlock(2, blk));
+    }
+    rewriteFromOutside(dsk);
+    rewriteFromOutside(po);
+
+    assert(storage.setDriveMediaNotch(controller, dsk.string(), true).ok);
+    assert(storage.setDriveMediaNotch(controller, po.string(), true).ok);
+    std::string dskCopy, poCopy;
+    {
+        auto st = controller.lockState();
+        dskCopy = disk->driveImage(0).persistedPath();
+        poCopy  = controller.disk35Internal().persistedPath();
+    }
+    assert(dskCopy != dsk.string() && poCopy != po.string() && "the sync did not divert");
+    assert(pom2::mediaFileIsReadOnly(dskCopy) && pom2::mediaFileIsReadOnly(poCopy) &&
+           "the guest's disk is the copy, and it must carry the notch");
+    assert(!pom2::mediaFileIsReadOnly(dsk.string()) && !pom2::mediaFileIsReadOnly(po.string()) &&
+           "the other program's file was write-protected");
+    assert(disk->isFileWriteProtected(0) && controller.disk35Internal().isFileWriteProtected() &&
+           "the drive was left writable");
+
+    {
+        auto st = controller.lockState();
+        disk->ejectDisk(0);
+    }
+    controller.disk35Internal().eject();
+    removeWithCopies(dsk);
+    removeWithCopies(po);
+    std::puts("  ok: the drive's tick finds its copy after its own sync made it");
+}
+
+// The same, but the program is still writing at the tick: the writes go to
+// a copy that does not exist yet, so there is nothing right to notch. The
+// tick is refused with nothing changed, and works once the drive is quiet.
+void testDriveNotchRefusedWhileItsCopyIsNotMade()
+{
+    const fs::path dsk = scratch("pom2_notch_pending.dsk", 143360);
+    removeCopiesOf(dsk);   // an aborted run's
+    EmulationController controller;
+    pom2::StorageCoordinator storage;
+    DiskIICard* disk = nullptr;
+    {
+        auto st = controller.lockState();
+        auto d = std::make_unique<DiskIICard>(6); disk = d.get();
+        st.memory().slotBus().plug(6, std::move(d));
+        disk->setWriteBackEnabled(true);
+        assert(disk->insertDisk(0, dsk.string()));
+        disk->driveImage(0).writeNibbleAt(0, 0, 0xD5);   // in the sync gap
+        (void)disk->deviceSelectRead(0x9);   // motor on
+        (void)disk->deviceSelectRead(0xF);   // Q7 high: write mode
+    }
+    rewriteFromOutside(dsk);
+    const auto refused = storage.setDriveMediaNotch(controller, dsk.string(), true);
+    assert(!refused.ok && !refused.error.empty());
+    assert(!pom2::mediaFileIsReadOnly(dsk.string()) && "the other program's file was notched");
+    assert(!disk->isFileWriteProtected(0));
+    assert(guestCopiesOf(dsk).empty());
+
+    {
+        auto st = controller.lockState();
+        (void)disk->deviceSelectRead(0xE);   // Q7 low: the write is over
+    }
+    assert(storage.setDriveMediaNotch(controller, dsk.string(), true).ok);
+    std::string copy;
+    {
+        auto st = controller.lockState();
+        copy = disk->driveImage(0).persistedPath();
+    }
+    assert(copy != dsk.string() && pom2::mediaFileIsReadOnly(copy));
+    assert(!pom2::mediaFileIsReadOnly(dsk.string()) && disk->isFileWriteProtected(0));
+    {
+        auto st = controller.lockState();
+        disk->ejectDisk(0);
+    }
+    removeWithCopies(dsk);
+    std::puts("  ok: a tick while the disk's copy is not made yet is refused, then works");
+}
+
 }  // namespace
 
 // A configured disk whose file is not there at launch (an external drive not
@@ -435,6 +641,9 @@ int main()
     testNotchOnDirtyFloppyStillFlushes();
     testLegacyKeyOnEmptyBayIsMigrated();
     testDivertedDriveNotchesItsCopy();
+    testNotchWhileWritingKeepsTheCopy();
+    testDriveNotchLooksUpTheFileAfterItsSync();
+    testDriveNotchRefusedWhileItsCopyIsNotMade();
     std::puts("media_notch OK");
     return 0;
 }

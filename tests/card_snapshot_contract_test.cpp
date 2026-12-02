@@ -566,6 +566,132 @@ void testGoingBackWhileTheSoftCardHoldsTheBus()
     });
 }
 
+// RAM the 6502 stores into and reads back later, out of its view when the
+// machine stops: another RamWorks bank, a Saturn bank written under the
+// ROM, a Slinky's RAM disk. The 6502 stores there what a card answered from
+// a count no frame records (as a clock card answers from the host's time),
+// then clears A. The registers, the cycle and the 64 KiB the CPU sees agree
+// with the original run whatever the card answered; only that RAM says a
+// replay took another path, and a Step Back must then be refused. A card
+// that answers the same every time replays exactly: it lands.
+enum class OutOfSight { RamWorksBank, Saturn, Slinky };
+
+void goBackOverRamOutOfSight(OutOfSight where, uint8_t step, bool expectLanding)
+{
+    using Mode = EmulationController::Mode;
+    struct Answers final : SlotPeripheral {
+        uint8_t next = 0x5A;                    // not in any snapshot
+        uint8_t step = 0;
+        std::string_view name() const override { return "unrecorded state test"; }
+        uint8_t deviceSelectRead(uint8_t) override { const uint8_t v = next; next += step; return v; }
+    };
+    const char* what = where == OutOfSight::RamWorksBank ? "RamWorks bank 1"
+                     : where == OutOfSight::Saturn       ? "Saturn 128K" : "Slinky";
+    EmulationController ctl;
+    std::function<uint8_t(Memory&)> stored;
+    uint16_t stop = 0, landing = 0;             // the INC $11, the instruction before it
+    uint16_t lastBytes = 0;                     // that instruction's length...
+    uint64_t landingCycles = 0;                 // ...and its cycles
+    {
+        auto st = ctl.lockState();
+        Memory& mem = st.memory();
+        std::vector<uint8_t> program;
+        switch (where) {
+        case OutOfSight::RamWorksBank:
+            // LDA #1 / STA $C073 (bank 1) / LDA $C0B0 / STA $C005 (RAMWRT) /
+            // STA $6000 / STA $C004 / LDA #0 / STA $C073 (bank 0).
+            mem.setIIEMode(true);
+            mem.setRamWorksBanks(4);
+            program = {0xA9,0x01, 0x8D,0x73,0xC0, 0xAD,0xB0,0xC0, 0x8D,0x05,0xC0, 0x8D,0x00,0x60,
+                       0x8D,0x04,0xC0, 0xA9,0x00, 0x8D,0x73,0xC0};
+            lastBytes = 3; landingCycles = 4;
+            stored = [](Memory& m) { return m.auxPhysicalPeek(1, 0x6000); };
+            break;
+        case OutOfSight::Saturn: {
+            // LDA $C0B0 / BIT $C0C1 / BIT $C0C1 (read ROM, write the card's
+            // bank 2) / STA $D000 / LDA #0.
+            auto card = std::make_unique<SaturnCard>();
+            const SaturnCard* saturn = card.get();
+            card->setMemory(&mem);
+            mem.slotBus().plug(4, std::move(card));
+            program = {0xAD,0xB0,0xC0, 0x2C,0xC1,0xC0, 0x2C,0xC1,0xC0, 0x8D,0x00,0xD0, 0xA9,0x00};
+            lastBytes = 2; landingCycles = 2;
+            stored = [saturn](Memory&) { return saturn->inhRead(0xD000); };
+            break;
+        }
+        case OutOfSight::Slinky: {
+            // LDA $C0B0 / LDX #0 / STX $C0C0-$C0C2 (address 0) / STA $C0C3 / LDA #0.
+            auto card = std::make_unique<SlinkyCard>(4);
+            const SlinkyCard* slinky = card.get();
+            mem.slotBus().plug(4, std::move(card));
+            program = {0xAD,0xB0,0xC0, 0xA2,0x00, 0x8E,0xC0,0xC0, 0x8E,0xC1,0xC0, 0x8E,0xC2,0xC0,
+                       0x8D,0xC3,0xC0, 0xA9,0x00};
+            lastBytes = 2; landingCycles = 2;
+            stored = [slinky](Memory&) { return slinky->ramAt(0); };
+            break;
+        }
+        }
+        stop = static_cast<uint16_t>(0x0800 + program.size());
+        landing = static_cast<uint16_t>(stop - lastBytes);
+        program.insert(program.end(), {0xE6, 0x11, 0x4C, 0x00, 0x08});   // INC $11 / JMP $0800
+        for (std::size_t i = 0; i < program.size(); ++i)
+            mem.memWrite(static_cast<uint16_t>(0x0800 + i), program[i]);
+        st.cpu().setProgramCounter(0x0800);
+        auto answers = std::make_unique<Answers>();
+        answers->step = step;
+        mem.slotBus().plug(3, std::move(answers));
+    }
+    ctl.rewind().setEnabled(true);
+    ctl.setMode(Mode::Running);
+    for (int i = 0; i < 4; ++i) ctl.tickFrame();
+    {
+        auto st = ctl.lockState();
+        ctl.debugger().addBreakpoint(stop);
+        Debugger::Gate gate; gate.ignore = 30;   // thirty turns into the next frame
+        ctl.debugger().setBreakpointGate({stop, {}}, gate);
+        ctl.syncDebugHook();
+    }
+    ctl.tickFrame();
+    assert(ctl.getMode() == Mode::Stopped);
+    struct Seen { uint16_t pc; uint8_t a, stored; uint64_t cycle;
+        bool operator==(const Seen& o) const {
+            return pc == o.pc && a == o.a && stored == o.stored && cycle == o.cycle; } };
+    const auto seen = [&] {
+        auto st = ctl.lockState();
+        return Seen{st.cpu().getProgramCounter(), st.cpu().getAccumulator(),
+                    stored(st.memory()), st.memory().getCycleCounter()};
+    };
+    const Seen before = seen();
+    assert(before.pc == stop);
+    { auto st = ctl.lockState(); assert(ctl.debugCanStepBack() && "nothing says this stretch cannot be replayed"); }
+    if (expectLanding) {
+        assert(before.stored == 0x5A && "the program did not store where the case says");
+        if (!ctl.debugStepBack()) {
+            std::fprintf(stderr, "%s: an exact replay was refused\n", what);
+            assert(false);
+        }
+        const Seen after = seen();
+        assert(after.pc == landing && after.cycle == before.cycle - landingCycles);
+    } else {
+        if (ctl.debugStepBack()) {
+            std::fprintf(stderr, "%s: a replay that stored other bytes there was landed on\n", what);
+            assert(false);
+        }
+        assert(seen() == before && "the machine is not as it was");
+        assert(ctl.debugger().lastHit().reason == Debugger::Reason::Breakpoint);
+    }
+    std::printf("[P5] %s, %s answer: %s\n", what, step ? "a changing" : "the same",
+                expectLanding ? "Step Back lands" : "Step Back refused");
+}
+
+void testGoingBackOverRamOutOfSight()
+{
+    for (OutOfSight where : {OutOfSight::RamWorksBank, OutOfSight::Saturn, OutOfSight::Slinky}) {
+        goBackOverRamOutOfSight(where, /*step=*/1, /*expectLanding=*/false);
+        goBackOverRamOutOfSight(where, /*step=*/0, /*expectLanding=*/true);
+    }
+}
+
 }  // namespace
 
 int main()
@@ -575,6 +701,7 @@ int main()
     testGoingBackWithTheSoftCardII();
     testGoingBackWithThePremiumSoftCard();
     testGoingBackWhileTheSoftCardHoldsTheBus();
+    testGoingBackOverRamOutOfSight();
     std::vector<Entry> cards = {
         { "DiskIICard",        [] { return std::unique_ptr<SlotPeripheral>(new DiskIICard(6)); } },
         { "ProDOSHardDisk",    [] { return std::unique_ptr<SlotPeripheral>(new ProDOSHardDiskCard(7)); } },

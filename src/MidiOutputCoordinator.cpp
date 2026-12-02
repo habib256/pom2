@@ -172,14 +172,29 @@ std::size_t MidiOutputCoordinator::recordedEvents() const
 bool MidiOutputCoordinator::stopRecording(const std::filesystem::path& path, std::string& error)
 {
     MidiFileWriter rec;
+    bool armedOnly = false;
     {
         std::lock_guard<std::mutex> lk(mtx_);
+        armedOnly = recordPending_;
         if (recordPending_) { recordPending_ = false; recorder_.start(0, 1.0); }
         if (!recorder_.recording()) { error = "not recording"; return false; }
         rec = recorder_;
         recorder_.discard();
     }
-    return rec.finish(path, error);   // file I/O off the lock
+    if (rec.finish(path, error)) return true;   // file I/O off the lock
+    putBack(std::move(rec), armedOnly);
+    return false;
+}
+
+void MidiOutputCoordinator::putBack(MidiFileWriter&& rec, bool armedOnly)
+{
+    std::lock_guard<std::mutex> lk(mtx_);
+    // A take started since (Record pressed again) is the newer wish.
+    if (recordPending_ || recorder_.recording()) return;
+    // Armed with nothing played: armed again, so its start is still the
+    // first byte's instant (the file written was timed on no clock at all).
+    if (armedOnly) recordPending_ = true;
+    else recorder_ = std::move(rec);
 }
 
 void MidiOutputCoordinator::discardRecording()
@@ -190,10 +205,12 @@ void MidiOutputCoordinator::discardRecording()
 }
 
 bool MidiOutputCoordinator::saveRecordingInto(const std::filesystem::path& dir,
-                                              std::filesystem::path& written, std::string& error)
+                                              std::filesystem::path& written, std::string& error,
+                                              std::time_t when)
 {
     written.clear();
     error.clear();
+    MidiFileWriter rec;
     {
         std::lock_guard<std::mutex> lk(mtx_);
         // Armed but nothing played yet, or a take with no event: an empty
@@ -203,20 +220,38 @@ bool MidiOutputCoordinator::saveRecordingInto(const std::filesystem::path& dir,
             recorder_.discard();
             return true;
         }
+        rec = recorder_;
+        recorder_.discard();
     }
     char stamp[32];
-    const std::time_t now = std::time(nullptr);
-    const std::tm* local = std::localtime(&now);
+    const std::tm* local = std::localtime(&when);
     if (!local || std::strftime(stamp, sizeof stamp, "pom2-%Y%m%d-%H%M%S", local) == 0)
-        std::snprintf(stamp, sizeof stamp, "pom2-%lld", static_cast<long long>(now));
+        std::snprintf(stamp, sizeof stamp, "pom2-%lld", static_cast<long long>(when));
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);   // a failure shows at the write
-    std::filesystem::path path = dir / fsPath(std::string(stamp) + ".mid");
-    for (int n = 2; std::filesystem::exists(path, ec) && n < 1000; ++n)
-        path = dir / fsPath(std::string(stamp) + "-" + std::to_string(n) + ".mid");
-    if (!stopRecording(path, error)) return false;
-    written = path;
-    return true;
+    // Each name is claimed by the write itself, which refuses one that
+    // exists: two POM2s quitting in the same second, or a name taken
+    // between a look and the write, move on to the next suffix instead of
+    // replacing a take. The look before it only spares a durable write per
+    // name already there. Past the last suffix nothing is written at all.
+    constexpr int kNames = 1000;
+    const std::string noName = "no free name for " + std::string(stamp) + ".mid in " + utf8(dir);
+    error = noName;
+    for (int n = 1; n <= kNames; ++n) {
+        const std::filesystem::path path = dir / fsPath(std::string(stamp) +
+            (n == 1 ? std::string() : "-" + std::to_string(n)) + ".mid");
+        if (std::filesystem::exists(std::filesystem::symlink_status(path, ec))) continue;
+        bool taken = false;
+        if (rec.finish(path, error, false, &taken)) { written = path; return true; }
+        if (taken) { error = noName; continue; }
+        // A filesystem that can neither rename exclusively nor hard-link (a
+        // FAT stick, some network shares) refuses every exclusive publish.
+        // The name was free a moment ago; a plain write is all it offers.
+        if (rec.finish(path, error)) { written = path; return true; }
+        break;
+    }
+    putBack(std::move(rec), false);
+    return false;
 }
 
 void MidiOutputCoordinator::run()

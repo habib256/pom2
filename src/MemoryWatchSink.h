@@ -65,6 +65,11 @@ struct MemoryHeatSink {
     /// heatmap's interrupt-load strip (InterruptLoad.h).
     virtual void noteHeatRetired(uint8_t /*spAfter*/, int /*cycles*/, uint64_t /*frame*/) {}
     virtual void noteHeatInterrupt(uint8_t /*spAfter*/, int /*cycles*/, uint64_t /*frame*/) {}
+    /// The machine was restored (Memory::setCycleCounter, which only a
+    /// restore calls: a rewind frame, a snapshot, a session, a quick slot),
+    /// to an earlier clock or a later one. What was recorded belongs to
+    /// another timeline.
+    virtual void noteHeatMachineRestored() {}
 };
 
 }  // namespace pom2

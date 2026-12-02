@@ -32,12 +32,15 @@ public:
                 parser.resolveLocation(range.substr(0,dash),entry.start) &&
                 (dash==std::string::npos || DebuggerSymbols::address(range.substr(dash+1),end));
             entry.end = dash==std::string::npos ? entry.start.addr : end;
-            if (!valid || entry.end<entry.start.addr || entries.size()>=65536) {
+            std::vector<Entry> cells;
+            if (valid && entry.end>=entry.start.addr) appendCells(entry,cells);
+            if (cells.empty() || entries.size()+cells.size()>65536) {
                 error="Invalid source range at line "+std::to_string(number); return false;
             }
-            entries.push_back(std::move(entry));
+            for (auto& cell:cells) entries.push_back(std::move(cell));
         }
-        // Sort independently per bank, reject ambiguous overlapping ranges.
+        // Sort independently per bank, reject ambiguous overlapping ranges:
+        // two rows that spell the same cells two ways are one such overlap.
         std::sort(entries.begin(),entries.end(),[](const Entry& a,const Entry& b) {
             return a.start.bank==b.start.bank ? a.start.addr<b.start.addr : a.start.bank<b.start.bank;
         });
@@ -50,12 +53,38 @@ public:
         }
         entries_=std::move(entries); return true;
     }
+    /// The row of the cell an access names (physicalCell, as the ranges are
+    /// kept), else an unqualified row at its address.
     const Entry* lookup(DebugAddress address) const {
-        if (const auto* exact=find(address)) return exact;
+        if (const auto* exact=find(physicalCell(address))) return exact;
         address.bank={}; return find(address);
     }
+    /// Ranges kept: a row spelt `aux0a15:` that crosses a seam of the flip
+    /// counts once per piece.
     std::size_t size() const { return entries_.size(); }
 private:
+    /// A row as the cells it names. Every bank but AuxA15 already is one. An
+    /// A15-inverted row is cut where the cells it reaches stop following each
+    /// other (DebugAddress.h: $4000, $5000, $6000, $8000, $C000, $D000,
+    /// $E000), and each piece is kept under the physical range it reaches, so
+    /// a line fetched flipped and the same cell reached plainly find the same
+    /// row. A piece no access reaches ($C000-$CFFF, $D000-$DFFF without its
+    /// bank) keeps its spelling and matches nothing.
+    static void appendCells(const Entry& row,std::vector<Entry>& out) {
+        if (row.start.bank.kind!=DebugBank::AuxA15) { out.push_back(row); return; }
+        static constexpr uint32_t kSeams[]={0x4000,0x5000,0x6000,0x8000,0xC000,0xD000,0xE000,0x10000};
+        uint32_t from=row.start.addr;
+        for (const uint32_t seam:kSeams) {
+            if (seam<=from) continue;
+            const uint32_t to=std::min<uint32_t>(row.end,seam-1);
+            Entry piece=row;
+            piece.start=physicalCell({static_cast<uint16_t>(from),row.start.bank});
+            piece.end=static_cast<uint16_t>(piece.start.addr+(to-from));
+            out.push_back(std::move(piece));
+            if (to==row.end) return;
+            from=seam;
+        }
+    }
     const Entry* find(DebugAddress address) const {
         const auto after=std::upper_bound(entries_.begin(),entries_.end(),address,
             [](const DebugAddress& a,const Entry& b) {

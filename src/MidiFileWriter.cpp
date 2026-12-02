@@ -108,15 +108,25 @@ std::vector<uint8_t> MidiFileWriter::bytes() const
     return f;
 }
 
-bool MidiFileWriter::finish(const std::filesystem::path& path, std::string& error)
+bool MidiFileWriter::finish(const std::filesystem::path& path, std::string& error,
+                            bool replaceExisting, bool* nameTaken)
 {
+    if (nameTaken) *nameTaken = false;
     const std::vector<uint8_t> data = bytes();
-    recording_ = false;
     std::error_code ec;
-    if (!writeFileAtomic(path, data.data(), data.size(), ec)) {
+    if (!writeFileAtomic(path, data.data(), data.size(), ec, replaceExisting)) {
+        // A refused name reads as file_exists on POSIX and with MSVC; the
+        // name being there now covers a runtime that maps the Windows code
+        // to something else.
+        std::error_code probe;
+        if (nameTaken && !replaceExisting &&
+            (ec == std::errc::file_exists ||
+             std::filesystem::exists(std::filesystem::symlink_status(path, probe))))
+            *nameTaken = true;
         error = "cannot write " + path.u8string() + ": " + ec.message();
-        return false;
+        return false;   // still recording: the caller may try another place
     }
+    recording_ = false;
     error.clear();
     return true;
 }

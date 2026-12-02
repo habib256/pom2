@@ -280,14 +280,18 @@ public:
     /// case is rare in practice: write-back is opt-in, so a clean medium —
     /// the default — takes the fully unlocked path.
     ///
-    /// Both forms refuse a drive the controller is writing to, the medium
-    /// left as it was (`beginMediaChange`): the new disk would take the rest
-    /// of the sector being written, and a torn sector lands in a real file.
+    /// A drive the controller is writing to takes the change all the same,
+    /// as a person's hands would long after the sector ended: the write ends
+    /// with the change, on the outgoing disk (`endWriteForMediaChange`), and
+    /// the incoming one starts clean.
     bool installDisk(int drive, DiskImage&& prepared);
 
 private:
     /// Commit a drive's pending write-back before its medium is dropped.
     /// False (with `mediaErrors[drive]` set) means the swap must be refused.
+    /// A sector image the controller is writing to is saved with the track
+    /// under the head as it was when the write began, and keeps its live
+    /// track afterwards (`swapPreWriteTrack`): the write may still go on.
     bool flushOutgoingForSwap(int drive);
     /// The state mutation shared by insertDisk() and installDisk(): adopt the
     /// image and re-anchor the LSS, track position and derived media state.
@@ -342,7 +346,8 @@ public:
     bool flushPendingWrites();
     /// The same for one drive: fold the in-flight burst in, then save
     /// `drive` if it is dirty. False (with `getLastError(drive)` set) on an
-    /// invalid index or a failed save, which leaves the medium dirty.
+    /// invalid index or a failed save, which leaves the medium dirty. A
+    /// sector being written is saved as `flushOutgoingForSwap` saves it.
     bool flushDrive(int drive);
 
     // All per-drive getters bound-check `drive` (0..kDriveCount-1) and return
@@ -861,11 +866,27 @@ private:
     /// session is actually open on a loaded, write-back-enabled drive.
     void commitInFlightWrite();
 
-    /// The first step of every medium change (`insertDisk`, `installDisk`):
-    /// false, with the reason in `mediaErrors[drive]` and nothing touched,
-    /// while the controller is writing to `drive` (`writeSessionOpen`);
-    /// otherwise the burst in flight is committed and the change may go on.
-    bool beginMediaChange(int drive);
+    // ── A disk changed in the middle of a sector write ─────────────────────
+    // (DiskIICard_Cycles.cpp has the model and its grades.)
+    /// At the Q7 rising edge: keep the track under the head as it is, for a
+    /// sector image only (`preWrite_`).
+    void notePreWriteTrack();
+    /// Exchange the live track of `drive` and `preWrite_` — its own inverse.
+    /// False, touching nothing, unless the controller is writing to `drive`,
+    /// a writable sector image, on the track that `preWrite_` was taken from;
+    /// with `onlyIfTorn`, also when every sector of the live track decodes.
+    bool swapPreWriteTrack(int drive, bool onlyIfTorn);
+    /// `drive`'s medium is changing: forget `preWrite_` if it was taken from
+    /// it, and end the write in progress there as Q7 falling would, minus
+    /// the splice (the burst so far is already on the outgoing medium).
+    void endWriteForMediaChange(int drive);
+    /// The track under the head when the write in progress began, and where
+    /// it was taken (`preWriteDrive_` -1 = none). Not in the snapshot: a
+    /// rewind or a session restored mid-write forgets it, and the image then
+    /// keeps its part-written sector.
+    DiskImage::TrackBuffer preWrite_{};
+    int preWriteDrive_ = -1;
+    int preWriteTrack_ = -1;
 
     void handleSwitchAccess(uint8_t low4);
     void switchAccess(uint8_t low4);

@@ -325,6 +325,22 @@ std::vector<uint8_t> DiskImage::buildWozFromSurface(
     return out;
 }
 
+// Rule 2's test, for a track still in the drive: the Disk II asks it before it
+// decides what a disk leaving in the middle of a sector write keeps.
+bool DiskImage::trackHoldsEverySector(int track) const
+{
+    if (!loaded || wozFormat || track < 0 || track >= kTracks) return false;
+    uint32_t mask = 0;
+    if (is13Sector()) {
+        uint8_t sectors[kSectorsPerTrack13][kSectorBytes];
+        decodeNibbles13(tracks[static_cast<std::size_t>(track)], track, sectors, &mask);
+        return mask == (1u << kSectorsPerTrack13) - 1u;
+    }
+    uint8_t sectors[kSectorsPerTrack][kSectorBytes];
+    decodeNibbles(tracks[static_cast<std::size_t>(track)], track, sectors, &mask);
+    return mask == (1u << kSectorsPerTrack) - 1u;
+}
+
 // ── Phase 2 ─────────────────────────────────────────────────────────────────
 bool DiskImage::commitWriteBack(PendingWriteBack&& pending, std::string& error,
                                 std::string* divertedTo)

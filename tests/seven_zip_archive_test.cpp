@@ -27,6 +27,10 @@
 //  5. the decoding in all: every block decoded counts, each time, against
 //     the open's ceiling; an empty file does not drop the decoded block
 //     (blocks of MiB of zeros from SevenZipFixtures.h's writer)
+//  6. damage inside a block: a member that fails its own CRC leaves the
+//     block decoded for the others; a block that fails to decode is not
+//     decoded again; a block taken out of the reader (takeBlock) serves its
+//     members with nothing decoded or counted
 
 #include "SevenZipArchive.h"
 #include "SevenZipFixtures.h"
@@ -248,6 +252,84 @@ int main()
             CHECK(z.extract(5, out, err, 4 * kMiB) && out.size() == block2);
             CHECK(!z.extract(4, out, err, kMember) && err.find("more than") != std::string::npos);
             CHECK(z.extract(5, out, err, 4 * kMiB) && out.size() == block2);   // still decoded
+        }
+    }
+
+    // 6. Damage inside one block. A member whose own CRC fails is refused
+    //    and leaves its block decoded: the block passed its decode, and
+    //    dropping it made each later member of that block decode it again —
+    //    counted, and so refused past the ceiling. A block that fails to
+    //    decode fails again: refused without being decoded and counted twice.
+    {
+        constexpr std::uint64_t kMiB = 1u << 20;
+        const std::vector<std::uint8_t> g1(3000, 0x11), bad(2000, 0x22), g2(1000, 0x33), o(500, 0x44);
+        const auto archive = pom2test::sevenZipBlocks({
+            { "pad.txt", 0, 1, {} }, { "g1.dsk", 0, 0, g1 }, { "bad.dsk", 0, 0, bad }, { "g2.dsk", 0, 0, g2 },
+            { "o.dsk", 1, 0, o } }, { 1, 1, -1, 1, 1 });
+        const std::uint64_t block0 = kMiB + g1.size() + bad.size() + g2.size(), block1 = o.size();
+        pom2::SevenZipArchive z;
+        std::string err;
+        // Room for each block once, not for block 0 twice.
+        CHECK(z.open(archive, err, block0 + block1));
+        if (z.entries().size() == 5) {
+            std::vector<std::uint8_t> out;
+            CHECK(z.extract(1, out, err, kMember) && out == g1);
+            bool unsupported = true;
+            CHECK(!z.extract(2, out, err, kMember, &unsupported) && out.empty() && !unsupported);
+            CHECK(err.find("CRC") != std::string::npos);
+            CHECK(z.cachedBlock() == 0 && z.decodedBytes() == block0);
+            CHECK(z.extract(3, out, err, kMember) && out == g2);
+            CHECK(!z.extract(2, out, err, kMember) && err.find("CRC") != std::string::npos);
+            CHECK(z.extract(4, out, err, kMember) && out == o);
+            CHECK(z.decodedBytes() == block0 + block1);
+        }
+
+        // A block taken out of the reader: the reader decodes the next one,
+        // the members still to come are read from the block taken — not
+        // decoded again, not counted, their CRCs still checked.
+        CHECK(z.open(archive, err, block0 + block1));
+        if (z.entries().size() == 5) {
+            std::vector<std::uint8_t> out;
+            CHECK(z.takeBlock() == nullptr);
+            CHECK(z.extract(1, out, err, kMember) && out == g1);
+            auto kept = z.takeBlock();
+            CHECK(kept && kept->index() == 0);
+            CHECK(z.cachedBlock() == pom2::SevenZipArchive::kNoBlock && z.decodedBytes() == block0);
+            CHECK(z.extract(4, out, err, kMember) && out == o);
+            CHECK(z.decodedBytes() == block0 + block1 && z.cachedBlock() == 1);
+            if (kept) {
+                CHECK(z.extract(*kept, 3, out, err, kMember) && out == g2);
+                CHECK(z.extract(*kept, 1, out, err, kMember) && out == g1);
+                CHECK(!z.extract(*kept, 2, out, err, kMember) && out.empty() && err.find("CRC") != std::string::npos);
+                CHECK(!z.extract(*kept, 3, out, err, 999) && err.find("too large") != std::string::npos);
+                CHECK(!z.extract(*kept, 4, out, err, kMember) && out.empty());   // block 1's
+                CHECK(!z.extract(*kept, 5, out, err, kMember));
+            }
+            CHECK(z.decodedBytes() == block0 + block1 && z.cachedBlock() == 1);
+            // Block 0 again from the reader: a decode, past the ceiling.
+            CHECK(!z.extract(3, out, err, kMember) && err.find("more than") != std::string::npos);
+            // The handle outlives the reader's next open.
+            CHECK(z.open(archive, err, block0 + block1));
+        }
+
+        // Block 0's LZMA2 stream damaged at its first control byte (the
+        // packed data starts after the 32-byte signature header): its first
+        // read fails, and so does its second, with nothing decoded again;
+        // block 1 still reads.
+        auto broken = archive;
+        CHECK(broken.size() > 32 && broken[32] == 0xEF);   // the zero chunk's: LZMA, full reset
+        if (broken.size() > 32) broken[32] = 0x03;
+        CHECK(z.open(broken, err, 8 * kMiB));
+        if (z.entries().size() == 5) {
+            std::vector<std::uint8_t> out;
+            bool unsupported = true;
+            CHECK(!z.extract(1, out, err, kMember, &unsupported) && !unsupported && out.empty());
+            CHECK(err.find("damaged") != std::string::npos);
+            CHECK(z.decodedBytes() == block0 && z.cachedBlock() == pom2::SevenZipArchive::kNoBlock);
+            CHECK(!z.extract(3, out, err, kMember, &unsupported) && !unsupported);
+            CHECK(err.find("damaged") != std::string::npos);
+            CHECK(z.decodedBytes() == block0);
+            CHECK(z.extract(4, out, err, kMember) && out == o);
         }
     }
 

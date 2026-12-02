@@ -268,12 +268,25 @@ void testOutgoingMediumIsFlushed()
     fs::remove(b, ec);
 }
 
-// ── 5. no disk change under a write ──────────────────────────────────────
-// A drive the controller is writing to (selected, turning, Q7 high) keeps
-// its disk: the new one would take the rest of the sector, and both files a
-// torn one. Both forms refuse, touch nothing and say what to do; the other
-// drive stays free, and the same mount goes through once Q7 drops.
-void testNoMediumChangeUnderAWrite()
+// Motor on, Q7 high, and `nibbles` GCR bytes through the legacy gate: a
+// write the program is still in the middle of.
+void startWriting(DiskIICard& card, int nibbles)
+{
+    card.deviceSelectRead(0x9);            // motor on
+    card.deviceSelectWrite(0xF, 0x00);     // Q7 high → write mode
+    for (int i = 0; i < nibbles; ++i) {
+        card.deviceSelectWrite(0xC, 0x96);
+        card.advanceCycles(32);
+    }
+}
+
+// ── 5. a disk changed under a write ──────────────────────────────────────
+// A drive the controller is writing to (selected, turning, Q7 high) takes
+// the new disk, as a person's hands would long after the sector ended: the
+// write ends with the change, the outgoing .nib keeps what the head laid
+// down, and the incoming disk takes none of the rest of the burst. A change
+// in the OTHER drive leaves the write alone.
+void testMediumChangeUnderAWrite()
 {
     const fs::path a = tmpPath("pom2_two_phase_writing_a.nib");
     const fs::path b = tmpPath("pom2_two_phase_writing_b.nib");
@@ -287,41 +300,75 @@ void testNoMediumChangeUnderAWrite()
     DiskIICard card(6);
     card.setWriteBackEnabled(true);
     assert(card.insertDisk(0, a.string()));
-    card.deviceSelectRead(0x9);            // motor on
-    card.deviceSelectWrite(0xF, 0x00);     // Q7 high → write mode
-    for (int i = 0; i < 200; ++i) {
-        card.deviceSelectWrite(0xC, 0x96);
-        card.advanceCycles(32);
-    }
+    startWriting(card, 200);
     assert(card.writeSessionOpen(0));
+
+    assert(card.insertDisk(1, c.string()));
+    assert(card.writeSessionOpen(0) && "a mount in drive 2 ended drive 1's write");
 
     DiskImage   prepared;
     std::string error;
     assert(DiskIICard::prepareDisk(b.string(), true, prepared, error));
-    assert(!card.installDisk(0, std::move(prepared)));
-    const std::string why = card.getLastError(0);
-    assert(why.find("being written") != std::string::npos &&
-           why.find("write ends") != std::string::npos);
-    assert(!card.insertDisk(0, b.string()));
-    assert(card.getDiskPath(0) == a.string() && card.writeSessionOpen(0));
-    assert(readFile(a) == pristineA && readFile(b) == pristineB &&
-           "a refused mount saved or changed a file");
+    assert(card.installDisk(0, std::move(prepared)));
+    assert(card.getDiskPath(0) == b.string() && !card.writeSessionOpen(0));
+    assert(readFile(a) != pristineA && "the outgoing .nib lost the burst");
 
-    assert(card.insertDisk(1, c.string()));
-    assert(card.writeSessionOpen(0));
+    // The program's loop goes on to the end of its sector, then drops Q7.
+    for (int i = 0; i < 200; ++i) {
+        card.deviceSelectWrite(0xC, 0x96);
+        card.advanceCycles(32);
+    }
+    card.deviceSelectRead(0xE);
+    assert(!card.driveImage(0).hasUnsavedChanges());
+    assert(card.flushPendingWrites());
+    assert(readFile(b) == pristineB && "the incoming disk took the rest of the sector");
 
-    card.deviceSelectRead(0xE);            // Q7 low → the write is over
-    assert(!card.writeSessionOpen(0));
-    DiskImage again;
-    assert(DiskIICard::prepareDisk(b.string(), true, again, error));
-    assert(card.installDisk(0, std::move(again)));
-    assert(card.getDiskPath(0) == b.string());
-
-    std::printf("[ OK ] no disk change under a write\n");
+    std::printf("[ OK ] a disk changed under a write\n");
     std::error_code ec;
     fs::remove(a, ec);
     fs::remove(b, ec);
     fs::remove(c, ec);
+}
+
+// ── 6. a sector image saved or ejected under a write ─────────────────────
+// A .dsk holds decoded sectors only: the part-written sector does not
+// decode, and its save used to be refused (a `.recovered.woz` beside it),
+// for good if the write had ended with the eject. It now saves the track as
+// it was when the write began, keeps the live one while the write goes on,
+// and leaves the drive with the track as the write found it.
+void testSectorImageUnderAWrite()
+{
+    const fs::path d = tmpPath("pom2_two_phase_writing.dsk");
+    {
+        std::vector<uint8_t> bytes(DiskImage::kBytesPerImage);
+        for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<uint8_t>(i * 7);
+        std::ofstream f(d, std::ios::binary | std::ios::trunc);
+        f.write(reinterpret_cast<const char*>(bytes.data()),
+                static_cast<std::streamsize>(bytes.size()));
+    }
+    const std::vector<uint8_t> pristine = readFile(d);
+    const fs::path recovered = fs::path(d.string() + ".recovered.woz");
+    std::error_code ec;
+    fs::remove(recovered, ec);
+
+    DiskIICard card(6);
+    card.setWriteBackEnabled(true);
+    assert(card.insertDisk(0, d.string()));
+    startWriting(card, 200);
+    assert(card.writeSessionOpen(0) && card.driveImage(0).hasUnsavedChanges());
+
+    assert(card.flushDrive(0) && "a save during the write was refused");
+    assert(readFile(d) == pristine && !fs::exists(recovered));
+    assert(card.writeSessionOpen(0) && card.driveImage(0).hasUnsavedChanges() &&
+           "the save took the live track away from the write");
+
+    assert(card.ejectDisk(0) && "an eject during the write was refused");
+    assert(!card.isDiskLoaded(0) && !card.writeSessionOpen(0));
+    assert(readFile(d) == pristine && !fs::exists(recovered));
+
+    std::printf("[ OK ] a sector image under a write\n");
+    fs::remove(d, ec);
+    fs::remove(recovered, ec);
 }
 
 } // namespace
@@ -332,7 +379,8 @@ int main()
     testFailurePaths();
     testSameFileWithUnsavedWritesIsNotRolledBack();
     testOutgoingMediumIsFlushed();
-    testNoMediumChangeUnderAWrite();
+    testMediumChangeUnderAWrite();
+    testSectorImageUnderAWrite();
     std::printf("two_phase_mount: all assertions passed\n");
     return 0;
 }

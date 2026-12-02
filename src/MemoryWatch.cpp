@@ -175,3 +175,18 @@ void Memory::setHeatSink(pom2::MemoryHeatSink* sink)
     readDivert_ = sink != nullptr || readWatchCount_ != 0;
     refreshReadFastFlags();
 }
+
+// Out of line for the heatmap's sake, which is why it sits here. In the
+// machine only a restore sets the clock (the CPU section every snapshot,
+// session and rewind frame carries), and the recording has to hear of it: a
+// restore that moves the clock FORWARD looks like time running to anything
+// comparing clocks, and the interrupt load and the monitoring marks would
+// measure across the two timelines. The tests that use this as a plain "put
+// the beam here" primitive attach no heatmap.
+void Memory::setCycleCounter(uint64_t c)
+{
+    cycleCounter = c;
+    vAnchorCpu_ = vAnchorVideo_ = c;
+    vblNextEventCycle_ = 0;
+    if (heatSink_) heatSink_->noteHeatMachineRestored();
+}

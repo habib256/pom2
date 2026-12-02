@@ -39,8 +39,14 @@
 #    define WC_ERR_INVALID_CHARS 0x00000080   // [B] WideCharToMultiByte (Vista+)
 #  endif
 #else
+#include <cstring>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#  ifdef __APPLE__
+#    include <sys/param.h>
+#    include <sys/mount.h>   // fstatfs: f_fstypename, f_mntfromname
+#  endif
 #endif
 
 namespace pom2 {
@@ -80,12 +86,12 @@ bool swapDiskII(EmulationController& ctrl, int slot, int drive,
     auto state = ctrl.lockState();
     auto* card = dynamic_cast<DiskIICard*>(state.memory().slotBus().peripheral(slot));
     if (!card) { error = "the Disk II in slot " + std::to_string(slot) + " went away"; return false; }
-    // installDisk refuses a drive the restored program is still writing to
-    // (DiskIICard::beginMediaChange): the rest of that sector would land on
-    // the incoming file. The drive keeps the session's copy, and the reason
-    // reaches the caller. A burst on the OTHER drive is committed to that
-    // drive's own image; the detached copy replaced here is dropped unwritten
-    // — saveDirty returns early on a session medium.
+    // A drive the restored program is still writing to takes the disk too:
+    // the write ends with the change, on the session's copy, and the
+    // incoming file never takes the rest of that sector
+    // (DiskIICard::endWriteForMediaChange). A burst on the OTHER drive is
+    // committed to that drive's own image; the detached copy replaced here
+    // is dropped unwritten — saveDirty returns early on a session medium.
     if (!card->installDisk(drive, std::move(*prepared))) { error = card->getLastError(drive); return false; }
     ctrl.rewind().clear();      // every frame was captured against the old disk
     return true;
@@ -391,6 +397,32 @@ bool namesAutomountNet(const std::string& p)
     }
     return false;
 }
+
+#ifndef _WIN32
+// The components of a POSIX path ("/a//b/" -> a, b), nothing folded.
+std::vector<std::string> pathComponents(const std::string& s)
+{
+    std::vector<std::string> parts;
+    std::size_t i = 0;
+    while (i < s.size()) {
+        while (i < s.size() && s[i] == '/') ++i;
+        const std::size_t start = i;
+        while (i < s.size() && s[i] != '/') ++i;
+        if (i > start) parts.push_back(s.substr(start, i - start));
+    }
+    return parts;
+}
+
+// `parts` with the automounter's /net spelt one way ("net"): a path under
+// "/net/host" and one under "/System/Volumes/Data/net/host" are one place.
+std::vector<std::string> oneNetSpelling(std::vector<std::string> parts)
+{
+    const std::size_t depth = automountNetDepth(parts);
+    if (depth > 1) parts.erase(parts.begin(), parts.begin() + static_cast<std::ptrdiff_t>(depth - 1));
+    if (depth) parts[0] = "net";
+    return parts;
+}
+#endif
 }  // namespace
 
 HostPathShape hostPathShape(const std::string& p, bool hostIsWindows)
@@ -511,26 +543,75 @@ bool reachesShareThroughLinks(const std::string& p, const std::filesystem::path&
         for (std::size_t i = 1; i < parts.size(); ++i) s += "\\" + parts[i];
         return parts.size() == 1 ? s + "\\" : s;
     };
-    // Win32 folds "." and ".." out of the TEXT before it follows any link
-    // (a POSIX kernel walks ".." physically), so the walk starts from the
-    // lexical form. A share or a device spelling is the text screen's
-    // business, a relative path the caller's to resolve first.
-    const std::string given = pom2::utf8(pom2::fsPath(p).lexically_normal());
+    // A share or a device spelling is the text screen's business, a
+    // relative path the caller's to resolve first.
+    if (!driveRooted(p)) return false;
+    // Win32 normalises the TEXT before the system follows any link: "." and
+    // ".." folded (a POSIX kernel walks ".." physically), a segment ending in
+    // one period loses it, the last one loses its trailing periods and
+    // spaces. [B] Microsoft Learn, "File path formats on Windows systems",
+    // § Path normalization: every path handed to a Windows API goes through
+    // GetFullPathName, which does exactly that, and only a path starting
+    // "\\?\" skips it. So the walk starts from GetFullPathNameW's answer and
+    // looks every prefix up under "\\?\" (literal), as the system looks up
+    // the NT name a link hands it: "C:\Data\evil.\x" opens "evil" whether
+    // C:\Data is a folder or a volume mounted there.
+    // UTF-16 -> UTF-8; false on a lone surrogate, a name no walk could spell.
+    const auto narrow = [](const std::wstring& wide, std::string& out) {
+        const int width = static_cast<int>(wide.size());
+        const int bytes = ::WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), width,
+                                                nullptr, 0, nullptr, nullptr);
+        if (bytes <= 0) return false;
+        out.assign(static_cast<std::size_t>(bytes), '\0');
+        return ::WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), width,
+                                     &out[0], bytes, nullptr, nullptr) == bytes;
+    };
+    std::string given;
+    {
+        const std::wstring spelled = pom2::fsPath(p).wstring();
+        const DWORD need = ::GetFullPathNameW(spelled.c_str(), 0, nullptr, nullptr);
+        if (need == 0) return true;            // not a name Windows would open: refused
+        std::wstring full(need, L'\0');
+        const DWORD got = ::GetFullPathNameW(spelled.c_str(), need, &full[0], nullptr);
+        if (got == 0 || got >= need) return true;
+        full.resize(got);
+        if (!narrow(full, given)) return true;
+    }
+    // "C:\x\CON" comes back "\\.\CON" before Windows 11: a device, no share.
     if (!driveRooted(given)) return false;
+    const auto literal = [&](const std::vector<std::string>& parts) {
+        const std::string joined = join(parts);
+        return pom2::fsPath(joined.compare(0, 4, "\\\\?\\") == 0 ? joined : "\\\\?\\" + joined).wstring();
+    };
     std::vector<std::string> resolved{given.substr(0, 2)};
     const std::vector<std::string> tail = split(given.substr(2));
     std::vector<std::string> rest(tail.rbegin(), tail.rend());     // next at the back
     // A working directory reached through a link to a share is the user's
     // own choice (Windows keeps the spelling it was entered by): that link
-    // is not refused for a path on the way to it, or below it.
-    std::vector<std::string> cwd;
+    // is not refused for a path on the way to it, or below it. Given in the
+    // share's own spelling instead (a canonical form, "\\nas\dev\proj" or
+    // "\\?\UNC\nas\dev\proj", as the Debugger passes its map's folder), it
+    // spares a link to that share: host, share and the folders in common.
+    std::vector<std::string> cwd, shareCwd;
     if (!inside.empty()) {
         const std::string root = pom2::utf8(inside.lexically_normal());
         if (driveRooted(root)) {
             cwd = split(root.substr(2));
             cwd.insert(cwd.begin(), root.substr(0, 2));
+        } else if (folded(root.substr(0, 8)) == "\\\\?\\unc\\") {
+            shareCwd = split(root.substr(8));
+        } else if (root.size() > 2 && root[0] == '\\' && root[1] == '\\' && root[2] != '?' && root[2] != '.') {
+            shareCwd = split(root.substr(2));
         }
     }
+    const auto onTheShareOfCwd = [&](const std::string& uncTail) {   // "host\share\…"
+        const std::vector<std::string> share = split(uncTail);
+        const std::size_t n = std::min(share.size(), shareCwd.size());
+        if (n < 2) return false;                // a host and a share at least
+        for (std::size_t i = 0; i < n; ++i)
+            if (folded(share[i]) != folded(shareCwd[i])) return false;
+        return true;
+    };
     const auto onTheWayToCwd = [&](const std::vector<std::string>& at) {
         if (at.size() > cwd.size()) return false;
         for (std::size_t i = 0; i < at.size(); ++i)
@@ -546,7 +627,7 @@ bool reachesShareThroughLinks(const std::string& p, const std::filesystem::path&
         if (part == "..") { if (resolved.size() > 1) resolved.pop_back(); continue; }
         resolved.push_back(std::move(part));
         if (!walking) continue;
-        const std::wstring here = pom2::fsPath(join(resolved)).wstring();
+        const std::wstring here = literal(resolved);
         const DWORD attributes = ::GetFileAttributesW(here.c_str());
         if (attributes == INVALID_FILE_ATTRIBUTES) { walking = false; continue; }
         if (!(attributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
@@ -558,13 +639,8 @@ bool reachesShareThroughLinks(const std::string& p, const std::filesystem::path&
         if (link == WinLink::Unreadable || ++links > 40) return true;
         // A NUL or a lone surrogate: a name no walk could spell, refused.
         if (wide.find(L'\0') != std::wstring::npos) return true;
-        const int width = static_cast<int>(wide.size());
-        const int bytes = ::WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), width,
-                                                nullptr, 0, nullptr, nullptr);
-        if (bytes <= 0) return true;
-        std::string target(static_cast<std::size_t>(bytes), '\0');
-        if (::WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), width,
-                                  &target[0], bytes, nullptr, nullptr) != bytes) return true;
+        std::string target;
+        if (!narrow(wide, target)) return true;
         const bool cwdLink = onTheWayToCwd(resolved);
         resolved.pop_back();
         if (relative) {
@@ -577,7 +653,7 @@ bool reachesShareThroughLinks(const std::string& p, const std::filesystem::path&
             // is not a form Windows writes, and is refused.
             if (target.compare(0, 4, "\\??\\") != 0) return true;
             target.erase(0, 4);
-            if (folded(target.substr(0, 4)) == "unc\\") return !cwdLink;
+            if (folded(target.substr(0, 4)) == "unc\\") return !cwdLink && !onTheShareOfCwd(target.substr(4));
             if (driveRooted(target)) {
                 resolved.assign(1, target.substr(0, 2));
                 target.erase(0, 2);
@@ -597,43 +673,124 @@ bool reachesShareThroughLinks(const std::string& p, const std::filesystem::path&
 }  // namespace
 #endif
 
-bool physicallyReachesAutomount(const std::string& p, const std::filesystem::path& inside)
-{
-#ifdef _WIN32
-    // Text that is not UTF-8 throws on MSVC's u8path: such a path is
-    // refused, never thrown through.
-    try { return reachesShareThroughLinks(p, inside); }
-    catch (const std::exception&) { return true; }
+#ifndef _WIN32
+namespace {
+// How a walk of a POSIX path ended. Unresolved: a component before the last
+// could not be looked up from the directory the walk stood in, so what the
+// kernel's own lookup of the text will reach there is not known.
+enum class PosixWalk { Local, Network, Unresolved };
+
+// A directory the walk stands in, closed when it moves on.
+class WalkDir {
+public:
+    explicit WalkDir(int fd) : fd_(fd) {}
+    ~WalkDir() { if (fd_ >= 0) ::close(fd_); }
+    WalkDir(const WalkDir&) = delete;
+    WalkDir& operator=(const WalkDir&) = delete;
+    int get() const { return fd_; }
+    void reset(int fd) { if (fd_ >= 0) ::close(fd_); fd_ = fd; }
+private:
+    int fd_;
+};
+
+// Opened to search, not to read, where the system can: a folder the user
+// may cross but not list is crossed, as the kernel crosses it. [B] open(2):
+// macOS O_SEARCH "open directory for searching"; Linux O_PATH needs no read
+// permission and its descriptor serves openat, fstatat and readlinkat.
+#if defined(__APPLE__) && defined(O_SEARCH)
+constexpr int kWalkOpen = O_SEARCH | O_NOFOLLOW | O_CLOEXEC;
+#elif defined(__linux__) && defined(O_PATH)
+constexpr int kWalkOpen = O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
 #else
-    if (p.empty() || p[0] != '/') return false;
-    const auto split = [](const std::string& s) {
-        std::vector<std::string> parts;
-        std::size_t i = 0;
-        while (i < s.size()) {
-            while (i < s.size() && s[i] == '/') ++i;
-            const std::size_t start = i;
-            while (i < s.size() && s[i] != '/') ++i;
-            if (i > start) parts.push_back(s.substr(start, i - start));
-        }
-        return parts;
-    };
-    const auto join = [](const std::vector<std::string>& parts) {
-        std::string s;
-        for (const auto& part : parts) s += "/" + part;
-        return s.empty() ? std::string("/") : s;
-    };
+constexpr int kWalkOpen = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+#endif
+
+#ifdef __APPLE__
+// True when looking a name up in `dir` may make the automounter mount
+// whatever host that name says. Judged from the mount the kernel stands in,
+// however the path that led there was spelt.
+//
+// [A] Measured on macOS 15 (Darwin 24.6): fstatfs on the auto_home
+// directory reads f_fstypename "autofs" and f_mntfromname "map auto_home";
+// opening that directory and reading its statistics mounted nothing (the
+// mount table was unchanged), and a lookup in it of a name the map does not
+// hold failed with ENOENT. [B] Apple's automount.c (apple-oss-distributions/
+// autofs, main): an autofs mount whose f_mntfromname is "subtrigger" or
+// begins "triggered" sits under a map entry that was already looked up, so
+// the host below it was chosen before the walk got there.
+// [F] Assumed, not observed: the other maps POM2 lets through ("-fstab",
+// "-static") read "map -fstab" and "map -static" the way auto_home reads.
+// Every other autofs mount refuses — the -hosts map behind /net, which
+// mounts any host it is asked for, is the one this exists for, and an
+// unknown map refuses too: a wrong guess here refuses a lookup, it never
+// lets one through. Settled by: uncomment /net in /etc/auto_master, run
+// `sudo automount -vc`, and print f_mntfromname for /net and /Network/Servers.
+bool autofsMountsByName(int dir)
+{
+    struct statfs fs {};
+    if (::fstatfs(dir, &fs) != 0) return true;
+    if (std::strcmp(fs.f_fstypename, "autofs") != 0) return false;
+    const char* from = fs.f_mntfromname;
+    if (std::strcmp(from, "subtrigger") == 0 || std::strncmp(from, "triggered", 9) == 0) return false;
+    for (const char* map : {"map auto_home", "map -fstab", "map -static"})
+        if (std::strcmp(from, map) == 0) return false;
+    return true;
+}
+#endif
+
+// physicallyReachesAutomount on a POSIX host, which tells a missing path
+// from a network one for unfollowedHostPathReason.
+//
+// The path is walked the way the kernel walks it, from descriptors: each
+// component is looked up in the directory the walk stands in (fstatat,
+// without following), a symlink is read (readlinkat) and its text spliced
+// in, a directory is opened with O_NOFOLLOW, ".." is taken from the
+// directory itself. None of these mounts anything, and before each lookup
+// the directory's own file system is asked whether a lookup there is one
+// the automounter answers by dialling the host it names (macOS). Two
+// consequences end the game of spellings: a spelling the kernel reads as
+// the automounter's however it is written (a U+017F long s for the s of
+// "/System" on a case-insensitive volume) is stopped by where it lands; and a
+// spelling the kernel reads differently from a lookup made from a
+// descriptor is refused, because a component before the last that the walk
+// cannot look up is Unresolved, never skipped. [A] Measured on macOS 15:
+// "/.nofollow", "/.resolve" and "/.vol" are empty directories to a lookup
+// from the root's descriptor (".nofollow" then "System": ENOENT), while
+// namei reads the same text as one path string as a prefix ("/.nofollow/
+// Users" is /Users). A missing component before the last also makes the
+// kernel's lookup of a plain path fail there, so nothing openable is lost.
+//
+// The text screen stays first: "/net/<host>" by name is refused before any
+// lookup, on Linux too, where autofs's statistics cannot tell the -hosts
+// map from a map of home folders. `inside`: a working directory already
+// below the automounter — a lookup its own path makes is mounted already.
+PosixWalk walkPosixPath(const std::string& p, const std::filesystem::path& inside)
+{
+#ifdef __EMSCRIPTEN__
+    (void)inside;
+    (void)p;
+    (void)kWalkOpen;
+    return PosixWalk::Local;      // a browser's file system has no automounter
+#else
+    if (p.empty() || p[0] != '/') return PosixWalk::Local;
     // A working directory already on a host under /net is mounted: walking
     // its ancestors or below it dials no one new. /net itself names no host.
     // Compared past the /net prefix, so its two macOS spellings ("/net",
     // "/System/Volumes/Data/net") name the same host.
     std::vector<std::string> allowed;           // the host and below
+#ifdef __APPLE__
+    std::vector<std::string> cwd;               // the whole directory, one /net spelling
+#endif
     if (!inside.empty()) {
         const std::string root = pom2::utf8(inside.lexically_normal());
         if (!root.empty() && root[0] == '/') {
-            const std::vector<std::string> parts = split(root);
+            const std::vector<std::string> parts = pathComponents(root);
             const std::size_t depth = automountNetDepth(parts);
             if (depth && parts.size() > depth)
                 allowed.assign(parts.begin() + static_cast<std::ptrdiff_t>(depth), parts.end());
+#ifdef __APPLE__
+            cwd = oneNetSpelling(parts);
+#endif
         }
     }
     const auto permitted = [&](const std::vector<std::string>& at, std::size_t depth) {
@@ -642,38 +799,83 @@ bool physicallyReachesAutomount(const std::string& p, const std::filesystem::pat
         const std::size_t n = std::min(at.size() - depth, allowed.size());
         return std::equal(tail, tail + static_cast<std::ptrdiff_t>(n), allowed.begin());
     };
+#ifdef __APPLE__
+    // A lookup the working directory's own path makes (the name is the
+    // next component of that path): it is mounted, and it is the user's.
+    const auto onCwdPath = [&](const std::vector<std::string>& at) {
+        const std::vector<std::string> here = oneNetSpelling(at);
+        return here.size() <= cwd.size() && std::equal(here.begin(), here.end(), cwd.begin());
+    };
+#endif
+    WalkDir dir(::open("/", kWalkOpen));
+    if (dir.get() < 0) return PosixWalk::Unresolved;
     std::vector<std::string> resolved;          // physical: no symlink in it
-    const std::vector<std::string> given = split(p);
+    const std::vector<std::string> given = pathComponents(p);
     std::vector<std::string> rest(given.rbegin(), given.rend());   // next at the back
-    bool walking = true;                        // false past a missing component
     int links = 0;
     while (!rest.empty()) {
         std::string part = std::move(rest.back());
         rest.pop_back();
         if (part == ".") continue;
-        if (part == "..") { if (!resolved.empty()) resolved.pop_back(); continue; }
+        if (part == "..") {
+            if (resolved.empty()) continue;     // "/.." is "/"
+            const int up = ::openat(dir.get(), "..", kWalkOpen);
+            if (up < 0) return PosixWalk::Unresolved;
+            dir.reset(up);
+            resolved.pop_back();
+            continue;
+        }
         resolved.push_back(std::move(part));
-        const std::string here = join(resolved);
-        // Before the lookup: lstat("/net/host") is what makes autofs dial.
+        // Before the lookup: looking "host" up in /net is what makes autofs dial.
         const std::size_t depth = automountNetDepth(resolved);
-        if (depth && !permitted(resolved, depth)) return true;
-        if (!walking) continue;
-        struct stat st{};
-        if (::lstat(here.c_str(), &st) != 0) { walking = false; continue; }
-        if (!S_ISLNK(st.st_mode)) continue;
-        // The kernel gives up first (ELOOP: 40 on Linux, 32 on macOS), so
-        // nothing past this many links is ever opened.
-        if (++links > 40) return false;
-        std::vector<char> buffer(static_cast<std::size_t>(st.st_size > 0 ? st.st_size : 0) + 4096);
-        const ssize_t n = ::readlink(here.c_str(), buffer.data(), buffer.size());
-        if (n <= 0 || static_cast<std::size_t>(n) >= buffer.size()) { walking = false; continue; }
-        const std::string target(buffer.data(), static_cast<std::size_t>(n));
-        resolved.pop_back();
-        if (target[0] == '/') resolved.clear();
-        const std::vector<std::string> spliced = split(target);
-        rest.insert(rest.end(), spliced.rbegin(), spliced.rend());
+        if (depth && !permitted(resolved, depth)) return PosixWalk::Network;
+#ifdef __APPLE__
+        if (autofsMountsByName(dir.get()) && !onCwdPath(resolved)) return PosixWalk::Network;
+#endif
+        const std::string name = resolved.back();
+        struct stat st {};
+        if (::fstatat(dir.get(), name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0)
+            // A missing LAST component is a file about to be made.
+            return rest.empty() ? PosixWalk::Local : PosixWalk::Unresolved;
+        if (S_ISLNK(st.st_mode)) {
+            // The kernel gives up first (ELOOP: 40 on Linux, 32 on macOS),
+            // so nothing past this many links is ever opened.
+            if (++links > 40) return PosixWalk::Local;
+            std::vector<char> buffer(static_cast<std::size_t>(st.st_size > 0 ? st.st_size : 0) + 4096);
+            const ssize_t n = ::readlinkat(dir.get(), name.c_str(), buffer.data(), buffer.size());
+            if (n <= 0 || static_cast<std::size_t>(n) >= buffer.size()) return PosixWalk::Unresolved;
+            const std::string target(buffer.data(), static_cast<std::size_t>(n));
+            resolved.pop_back();
+            if (target[0] == '/') {
+                dir.reset(::open("/", kWalkOpen));
+                if (dir.get() < 0) return PosixWalk::Unresolved;
+                resolved.clear();
+            }
+            const std::vector<std::string> spliced = pathComponents(target);
+            rest.insert(rest.end(), spliced.rbegin(), spliced.rend());
+            continue;
+        }
+        if (rest.empty()) return PosixWalk::Local;      // nothing is looked up in the last one
+        if (!S_ISDIR(st.st_mode)) return PosixWalk::Unresolved;
+        const int next = ::openat(dir.get(), name.c_str(), kWalkOpen);
+        if (next < 0) return PosixWalk::Unresolved;
+        dir.reset(next);
     }
-    return false;
+    return PosixWalk::Local;
+#endif
+}
+}  // namespace
+#endif
+
+bool physicallyReachesAutomount(const std::string& p, const std::filesystem::path& inside)
+{
+#ifdef _WIN32
+    // Text that is not UTF-8 throws on MSVC's u8path: such a path is
+    // refused, never thrown through.
+    try { return reachesShareThroughLinks(p, inside); }
+    catch (const std::exception&) { return true; }
+#else
+    return walkPosixPath(p, inside) != PosixWalk::Local;
 #endif
 }
 
@@ -692,18 +894,33 @@ std::string approvedHostPathSpelling(const std::string& given,
     return !ec && again == canonical ? pom2::utf8(spelled) : approved;
 }
 
-std::string unfollowedHostPathReason(const std::string& p)
+std::string unfollowedHostPathTextReason(const std::string& p)
 {
     switch (hostPathShapeHere(p)) {
-    case HostPathShape::Native:
-        // The text is local; its symlinks may not be ("/var/run/../net/h").
-        if (physicallyReachesAutomount(p)) return "is a network path; it was not opened";
-        return {};
+    case HostPathShape::Native:   return {};
     case HostPathShape::Network:  return "is a network path; it was not opened";
     case HostPathShape::Foreign:
     case HostPathShape::Relative: break;
     }
     return "is not a path on this computer";
+}
+
+std::string unfollowedHostPathReason(const std::string& p)
+{
+    std::string why = unfollowedHostPathTextReason(p);
+    if (!why.empty()) return why;
+    // The text is local; its symlinks may not be ("/var/run/../net/h").
+#ifdef _WIN32
+    if (physicallyReachesAutomount(p)) return "is a network path; it was not opened";
+#else
+    switch (walkPosixPath(p, {})) {
+    case PosixWalk::Network:    return "is a network path; it was not opened";
+    // A folder on the way is not there (an unplugged volume, most often).
+    case PosixWalk::Unresolved: return "is missing";
+    case PosixWalk::Local:      break;
+    }
+#endif
+    return {};
 }
 
 bool reachesNetworkFrom(const std::string& p, const std::filesystem::path& base)
@@ -720,10 +937,19 @@ bool reachesNetworkFrom(const std::string& p, const std::filesystem::path& base)
     fs::path root = base.lexically_normal();
     if (root.filename().empty() && root.has_relative_path()) root = root.parent_path();
     if (hostPathShapeHere(pom2::utf8(root)) != HostPathShape::Network) return true;
+#ifndef _WIN32
+    // Compared past the /net prefix, as the walk compares: a map loaded from
+    // "/net/host/u" whose rows name "/System/Volumes/Data/net/host/u/…" (a
+    // canonical path's spelling on a Mac) stays on that host.
+    const std::vector<std::string> r = oneNetSpelling(pathComponents(pom2::utf8(root)));
+    const std::vector<std::string> q = oneNetSpelling(pathComponents(pom2::utf8(full)));
+    return q.size() < r.size() || !std::equal(r.begin(), r.end(), q.begin());
+#else
     auto r = root.begin(), q = full.begin();
     for (; r != root.end(); ++r, ++q)
         if (q == full.end() || *r != *q) return true;
     return false;
+#endif
 }
 
 bool readSessionHostPaths(const std::vector<uint8_t>& core,

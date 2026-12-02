@@ -148,10 +148,13 @@ void testStaleAddressServedDuringSlowRefresh()
 {
     std::atomic<int> calls{ 0 };
     std::atomic<uint32_t> answer{ 0x0100000Au };
-    std::atomic<bool> slow{ false };
+    std::atomic<bool> slow{ false }, release{ false };
+    // A slow lookup answers only once released, so the bounded wait below
+    // times out however the threads are scheduled.
     W5100NameResolver resolver([&](const std::string&) {
         ++calls;
-        if (slow) std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        if (slow)
+            while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         return answer.load();
     });
     resolver.setPositiveTtl(std::chrono::milliseconds(20 * pom2test::timeScale()));
@@ -161,7 +164,7 @@ void testStaleAddressServedDuringSlowRefresh()
     slow   = true;
     std::this_thread::sleep_for(std::chrono::milliseconds(40 * pom2test::timeScale()));
 
-    // The refresh cannot answer within 5 ms: the old address, not Pending.
+    // The refresh cannot answer yet: the old address, not Pending.
     auto r = resolver.resolve("cdn.test", 5);
     assert(r.status == Status::Resolved && r.address == 0x0100000Au);
     // The refresh runs on its own thread, which a loaded machine may start
@@ -178,6 +181,7 @@ void testStaleAddressServedDuringSlowRefresh()
     // The refresh lands through poll() and replaces it. A long lifetime from
     // here on, so the new answer cannot go stale while the test looks at it.
     resolver.setPositiveTtl(std::chrono::seconds(60));
+    release = true;
     for (int i = 0; i < 200 && resolver.peek("cdn.test").address != 0x0200000Au; ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         resolver.poll();
@@ -262,26 +266,47 @@ void testStaleAddressServedWhenRateLimited()
 //
 // The mailbox entry was stamped when poll() folded it, so an answer that
 // waited there came out fresh and was trusted for a whole lifetime.
+//
+// Nothing here rests on the scheduler. The lookup answers only once released,
+// so resolve() returns Pending however late its thread runs. Stamped when
+// folded, the entry can read as stale only if this thread stalls a whole
+// lifetime between the fold and the peek; such a run proves nothing and is
+// not counted. A run in which the worker itself stalled between its answer and
+// its stamp shows a young entry, and is tried again.
 void testLateAnswerKeepsItsAge()
 {
-    std::atomic<bool> answered{ false };
-    W5100NameResolver resolver([&](const std::string&) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(30));
-        answered = true;
-        return 0x0100000Au;
-    });
+    using Clock = std::chrono::steady_clock;
     const auto ttl = std::chrono::milliseconds(50 * pom2test::timeScale());
-    resolver.setPositiveTtl(ttl);
+    bool shownStale = false;
+    for (int attempt = 0; attempt < 5 && !shownStale; ++attempt) {
+        std::atomic<bool> release{ false }, answered{ false };
+        W5100NameResolver resolver([&](const std::string&) {
+            while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            answered = true;
+            return 0x0100000Au;
+        });
+        resolver.setPositiveTtl(ttl);
 
-    assert(resolver.resolve("late.answer.test", 1).status == Status::Pending);
-    for (int i = 0; i < 200 && !answered; ++i)
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    assert(answered);
-    // Its mailbox write, then a whole lifetime, all before anyone polls.
-    std::this_thread::sleep_for(std::chrono::milliseconds(100 * pom2test::timeScale()) + ttl);
-    resolver.poll();
-    assert(resolver.cacheSize() == 1);
-    assert(resolver.peek("late.answer.test").status == Status::Pending);   // already stale
+        assert(resolver.resolve("late.answer.test", 1).status == Status::Pending);
+        release = true;
+        for (int i = 0; i < 2000 && !answered; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        assert(answered);
+        // A whole lifetime and more, all before anyone polls.
+        std::this_thread::sleep_for(std::chrono::milliseconds(100 * pom2test::timeScale()) + ttl);
+        // The mailbox write is waited for, not assumed.
+        bool landed = false;
+        for (int i = 0; i < 2000 && !landed; ++i) {
+            const auto folded = Clock::now();
+            resolver.poll();
+            landed = resolver.cacheSize() == 1;
+            if (!landed) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); continue; }
+            const bool stale = resolver.peek("late.answer.test").status == Status::Pending;
+            if (Clock::now() - folded < ttl) shownStale = stale;
+        }
+        assert(landed);
+    }
+    assert(shownStale);   // already stale when it was folded in
 
     std::printf("  a late answer is as old as the lookup that gave it: OK\n");
 }

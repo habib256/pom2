@@ -109,6 +109,7 @@
 #include "SlotPeripheral.h"
 
 #include <chrono>
+#include <cstring>
 #include <mutex>
 
 namespace {
@@ -464,6 +465,29 @@ void EmulationController::witnessRam(std::vector<uint8_t>& out) const
     const uint8_t bank = mem.ramWorksBank();
     for (uint32_t p = 0; p < 0x10000; ++p)
         out[0x10000 + p] = mem.auxPhysicalPeek(bank, static_cast<uint16_t>(p), /*cardCells=*/false);
+    // A RamWorks card's other banks: the 6502 selects one, stores, selects
+    // another, and reads the first back later. Up to 127 banks of 80 KiB,
+    // too much to copy twice a frame, so they go in as one digest of their
+    // backing store — read at about the speed of a memcpy, and the frame
+    // restore has just copied the whole store anyway. The selected bank was
+    // read above (from the aux arrays while it is live, from its backing
+    // slot while the register names an absent bank), and its slot is
+    // skipped: while live it holds a stale copy.
+    const uint32_t banks = mem.ramWorksBanks();
+    const std::vector<uint8_t>& backing = mem.ramWorksBacking();
+    if (banks <= 1 || backing.size() % banks != 0) return;
+    const std::size_t stride = backing.size() / banks;
+    uint64_t digest = 0;
+    for (uint32_t slot = 0; slot < banks; ++slot)
+        if (slot != bank)
+            digest = pom2::replayWitnessHash(backing.data() + slot * stride, stride, digest);
+    uint8_t bytes[sizeof digest];
+    std::memcpy(bytes, &digest, sizeof digest);
+    out.insert(out.end(), bytes, bytes + sizeof bytes);
+    // Which bank is selected, too: two banks holding the same bytes would
+    // otherwise pass for each other, and the next store lands in one of them.
+    out.push_back(bank);
+    out.push_back(mem.ramWorksBankAbsent() ? 1 : 0);
 }
 
 void EmulationController::witnessProcessors(std::vector<uint8_t>& out) const
@@ -475,6 +499,10 @@ void EmulationController::witnessProcessors(std::vector<uint8_t>& out) const
     // host-side state a replay does not repeat (the Echo+'s carries its PSG
     // synthesis, EchoPlusTMS5220Snapshot.cpp), which steers nothing the
     // guest sees and would turn every Step Back into an abandon.
+    // A card without a processor that keeps RAM for the 6502 (a Saturn's
+    // banks, a Slinky's RAM disk) says what to compare instead
+    // (appendReplayWitness): its slot, a zero where a pacing's length goes,
+    // the witness's length on four bytes, then the witness.
     out.clear();
     std::vector<uint8_t> pacing;
     for (int s = 0; s < SlotBus::kSlotCount; ++s) {
@@ -482,7 +510,16 @@ void EmulationController::witnessProcessors(std::vector<uint8_t>& out) const
         if (!card) continue;
         pacing.clear();
         card->appendReplayPacing(pacing);
-        if (pacing.empty()) continue;
+        if (pacing.empty()) {
+            card->appendReplayWitness(pacing);
+            if (pacing.empty()) continue;
+            const uint32_t len = static_cast<uint32_t>(pacing.size());
+            const uint8_t head[6] = { static_cast<uint8_t>(s), 0,
+                                      uint8_t(len), uint8_t(len >> 8), uint8_t(len >> 16), uint8_t(len >> 24) };
+            out.insert(out.end(), head, head + sizeof head);
+            out.insert(out.end(), pacing.begin(), pacing.end());
+            continue;
+        }
         out.push_back(static_cast<uint8_t>(s));
         out.push_back(static_cast<uint8_t>(pacing.size()));
         out.insert(out.end(), pacing.begin(), pacing.end());

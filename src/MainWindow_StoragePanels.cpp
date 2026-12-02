@@ -937,7 +937,8 @@ void MainWindow::renderFloppyEmuWindow()
                 if (ok) bootTarget = primaryDiskII()->getSlot();
                 floppyEmuStatus = ok
                     ? ("Booting " + baseName(path))
-                    : ("5.25 mount failed: " + baseName(path));
+                    : ("5.25 mount failed: " + baseName(path) +
+                       (mountErr.empty() ? "" : " — " + mountErr));
                 break;
             }
             case Mode::Disk35:

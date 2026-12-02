@@ -19,6 +19,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -275,9 +276,13 @@ std::vector<fs::path> convertExchange(Unpack& unpack, const std::string& name, c
 // and forth between blocks (7-Zip's -ms=e gives each extension its own:
 // "Game.dsk", "Game.m3u", "Game2.dsk"), and each switch decoded a block again
 // — counted now against the reader's limit, which would have cut the archive
-// short. So before a read leaves a block, the members of it still to come are
-// copied out of it: no block is decoded twice, and nothing is held while the
-// reads stay in one block, the common case.
+// short. So a read that leaves a block whose members are still to come takes
+// that block out of the reader and keeps it (`takeBlock`) until its last one
+// is read: no block is decoded twice, and what is in memory at once is never
+// more than the blocks decoded, which the reader's limit bounds. Copying the
+// members still to come out of the block held them beside the decoded block,
+// up to twice its size. Nothing is kept while the reads stay in one block,
+// the common case.
 class SevenZipMembers {
 public:
     /// `wanted`: the members the unpacking may ask for. A member asked for
@@ -285,60 +290,37 @@ public:
     SevenZipMembers(pom2::SevenZipArchive& seven, const std::vector<std::size_t>& wanted) : seven_(seven)
     {
         for (const auto index : wanted) {
-            if (index >= seven.entries().size()) continue;
-            const auto block = seven.entries()[index].block;
-            if (block == pom2::SevenZipArchive::kNoBlock) continue;
-            byBlock_[block].push_back(index);
-            pending_.insert(index);
+            const auto block = blockOf(index);
+            if (block != pom2::SevenZipArchive::kNoBlock && pending_.insert(index).second) ++toCome_[block];
         }
     }
 
     bool read(std::size_t index, std::vector<std::uint8_t>& out, std::string& failure)
     {
-        pending_.erase(index);
-        if (const auto held = held_.find(index); held != held_.end()) {
-            const bool ok = held->second.ok;
-            out = std::move(held->second.bytes);
-            failure = std::move(held->second.failure);
-            held_.erase(held);
+        const auto block = blockOf(index);
+        if (pending_.erase(index) != 0) --toCome_[block];
+        if (const auto kept = kept_.find(block); kept != kept_.end()) {
+            const bool ok = seven_.extract(*kept->second, index, out, failure, kMaxMember);
+            if (toCome_[block] == 0) kept_.erase(kept);   // its last member: freed
             return ok;
         }
         const auto cached = seven_.cachedBlock();
-        if (index < seven_.entries().size() && cached != pom2::SevenZipArchive::kNoBlock) {
-            const auto block = seven_.entries()[index].block;
-            if (block != pom2::SevenZipArchive::kNoBlock && block != cached) holdRestOf(cached);
-        }
+        if (block != pom2::SevenZipArchive::kNoBlock && cached != pom2::SevenZipArchive::kNoBlock &&
+            block != cached && toCome_[cached] != 0)
+            kept_[cached] = seven_.takeBlock();
         return seven_.extract(index, out, failure, kMaxMember);
     }
 
 private:
-    struct Held {
-        bool ok = false;
-        std::vector<std::uint8_t> bytes;
-        std::string failure;
-    };
-
-    // The members of `block` still to come, out of the decoded block.
-    void holdRestOf(std::uint32_t block)
+    std::uint32_t blockOf(std::size_t index) const
     {
-        const auto members = byBlock_.find(block);
-        if (members == byBlock_.end()) return;
-        for (const auto index : members->second) {
-            if (pending_.count(index) == 0) continue;
-            // A member that fails its CRC drops the block: the rest are read
-            // when asked for, from a decode of their own.
-            if (seven_.cachedBlock() != block) return;
-            Held held;
-            held.ok = seven_.extract(index, held.bytes, held.failure, kMaxMember);
-            held_.emplace(index, std::move(held));
-            pending_.erase(index);
-        }
+        return index < seven_.entries().size() ? seven_.entries()[index].block : pom2::SevenZipArchive::kNoBlock;
     }
 
     pom2::SevenZipArchive& seven_;
-    std::map<std::uint32_t, std::vector<std::size_t>> byBlock_;
-    std::set<std::size_t> pending_;
-    std::map<std::size_t, Held> held_;
+    std::set<std::size_t> pending_;                    // wanted, not read yet
+    std::map<std::uint32_t, std::size_t> toCome_;      // by block: its pending members
+    std::map<std::uint32_t, std::shared_ptr<const pom2::SevenZipArchive::Block>> kept_;
 };
 
 } // namespace

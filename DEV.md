@@ -535,9 +535,18 @@ writes one line per call into the OS-call trace (`SC2  READSEC S6,D1 T17
 sector 0 -> ok`), fed only while the trace's observer is on the Z80. The
 boot's own transfers are 6502 -> Z80 only and an idle decoder ignores them.
 The decoder is host-side, not in the blob: every restore (a rewind, Step
-Back's replays, an abandoned one) sets it back to idle, so a call started
-before the restored moment is lost to the trace rather than read into the
-next one (2026-12-02). `softcard2_card` also pins the loader's slot table at Z80 `$F3B9-$F3BF`
+Back's replays, an abandoned one, a session) leaves it **lost**
+(`loseStep`), so a call started before the restored moment is lost to the
+trace rather than read into the next one (2026-12-02). The mailbox has no
+framing, and a parameter read as a command can make a whole call that never
+happened, so a lost decoder prints nothing: it reads silently, drops a call
+the moment the bytes contradict it (a 6502 byte before the parameters are
+in, a Z80 byte while the reply is owed — read in turn as a possible
+command), and is back in step after a call read whole that ended on the
+6502's reply. That call is not printed (a line feed and the next WRITESLOT
+fit a FORMAT); the next one is. A stray byte or one more than a call takes
+is said once and loses the step the same way: dropping the extra byte used
+to leave a console poll (STATSLOT) out of step for as long as it polled. `softcard2_card` also pins the loader's slot table at Z80 `$F3B9-$F3BF`
 (CCS 7710 = 3, Super Serial = 6, Disk II = 2) and the BIOS extension words
 at `$F38E-$F395` (`$0D54 $0D44 $1600 $DB00`, as sbabcoc measured).
 
@@ -4895,8 +4904,13 @@ WinMM on Windows; the ALSA sequencer on Linux when CMake finds ALSA; none in
 the browser (the .mid still works). Setting `midi_out_port` (absent = the
 first output listed, `none` = silence); Audio Mixer > MIDI out. A take
 still running when POM2 quits is saved, not dropped: the user data folder
-gets `pom2-YYYYmmdd-HHMMSS.mid` (never replacing a file) and the log names it
-(`MidiOutputCoordinator::saveRecordingInto`).
+gets `pom2-YYYYmmdd-HHMMSS.mid` (`-2`, `-3`… never replacing a file: each
+name is claimed by the exclusive publish itself, `publishNewFileAtomic`, so a
+second POM2 quitting in the same second cannot take it in between), the
+system's temporary folder when that write fails, and the log names it
+(`MidiOutputCoordinator::saveRecordingInto`, `MainWindow::saveMidiTakeAtQuit`).
+A write that fails never loses the take: Stop and save leaves it recording,
+every event kept, so it can be saved to another place.
 
 Not modelled: MIDI IN from the host (`receiveMidi` exists for tests), the
 SD MIDI ][+ clone's `$C0nC/$C0nD` alias (Apple2TS answers it), the drum-sync
@@ -5605,10 +5619,20 @@ into, so a notch on the image another program rewrote leaves the drive
 alone. Notching the image instead locked the other program out of its own
 file, left the copy writable, and the next rebuild or launch — which
 remounts the copy — brought the protected disk back writable (2026-12-02).
-A protect first runs `syncFloppyMedia`: a diverted mount takes a read-only
-copy for somebody else's file, so a commit landing after the notch would
-have opened yet another, writable, copy. The checkbox is disabled on an
-empty drive because a notch belongs to a disk.
+A protect first runs `syncFloppyMedia`, and `setDriveMediaNotch` looks the
+drive's file up only after it: that sync's own commit may be what diverts
+the drive, and looked up first, the notch went to the other program's file
+while the drive, saving into the copy by then, stayed writable. Writes the
+sync cannot take (a sector write in progress, a rewind scrub) still land in
+the copy after the notch: `notchFile` marks it with
+`pom2::noteMediaSideFileNotch` before the chmod, and a commit treats a copy
+read-only by POM2's own notch as its own (a chmod from outside still makes
+it a stranger's, `media_external_change`). Read as a stranger's, those
+writes opened a second copy, writable, which the settings then named. A
+drive that still owes such writes to an image another program changed has
+no copy yet, so its tick is refused with nothing changed until the drive is
+quiet. The checkbox is disabled on an empty drive because a notch belongs to
+a disk.
 
 **A notch flipped on a mounted block image never strands what the guest
 already wrote** *(2026-09-09, bug hunt #14)*. `Block512Backing::takeWriteBack`
@@ -5786,7 +5810,10 @@ drives.
   `MediaAutosave::noteDiversion`, a hard disk's copy once it exists), and the
   host compares it each frame (`MainWindow::persistMediaDiversions`) and runs
   `StorageCoordinator::persistMediaDiversions` — the Apply keys plus each
-  diverted //c+ on-board drive's `disk35_path_N`, saved off the lock. Before
+  diverted //c+ on-board drive's `disk35_path_N`, saved off the lock. While
+  the settings are read-only (a kiosk, even one entered at run time) or a
+  loaded session's machine runs, the count is left unread, so the keys are
+  written on the first frame that may write again. Before
   that, a crash after a background autosave diverted relaunched on the other
   program's file. The quit commits the on-board 3.5" drives through
   `StorageCoordinator::commitOnboardDisk35`, which tells the drive of a
@@ -6443,7 +6470,25 @@ claims the file it was read from (`MountedMediaFileHold`, `MediaAutosave.h`:
 is held, the open is served the older names as they stand, no marker is
 written, and the next open after the eject makes the move. A copy cached
 under the 32-bit key of before 2026-11-07 (`adoptLegacyCopy`) follows the
-same rule: held, or its rename refused, it is served where it stands.
+same rule: held, or its rename refused, it is served where it stands — and
+the drive's menu still offers the archive's other disks, written under the
+new key (`mediaSetOf` learns that key from the resolve, for this process).
+
+A ShrinkIt, DiskCopy or A2R copy is never in a drive itself: the disks
+converted out of it are, and their key is the copy's PATH (`fileKey`). So a
+move of such a copy waits while a drive holds one of those disks
+(`cacheCopyInUse`) and takes them along to the key of the new path
+(`moveCacheCopy`, undone if a rename fails half-way); renamed alone, the copy
+was converted afresh and the saves stayed behind.
+
+The marker's words say which layout the files follow (`leafLayout`): absent,
+an older POM2's bare names (`sharedLeafMoves`); "one cache file per disk of
+the archive", the builds of 2026-12-01 and 12-02, which told names apart by
+their ASCII case alone and, in the first of them, did not cut a long name
+(`asciiCaseLeafMoves`: each member's file goes from that layout's leaf to its
+own new one, never a file that is by its name some member's copy now, never
+into a taken name); the current words, the layout below. A ShrinkIt disk's
+copy those builds tagged under its whole name keeps it.
 
 Two resolves never move an older copy (`OlderCacheCopies::Leave`): the
 command line's, which runs before the window — so before the drives
@@ -6503,19 +6548,30 @@ those words, and the player unpacks it on the host.
   256 MiB of zeros. Every decode is charged its block's size before it runs
   (`decodedBytes()`), and the read that would pass the ceiling is refused —
   so no read order and no number of blocks gets past it. An entry with no
-  bytes (a folder, an empty file) never reaches the SDK, which would free
-  the cached block for it. The callers read block by block: the desktop
-  reads the set's other disks grouped by block, the mounted disk's first,
-  and `capSet` stops the set at what the reader will count — what it
-  decoded already (the playlist's block), then each block once; the libretro
-  core goes by name, and before a read leaves a block it copies out that
-  block's members still to come (`SevenZipMembers`). A block refused as
-  UNSUPPORTED stays refused without another decode.
-- **The SDK's block cache is flushed on every failure.** `SzArEx_Extract`
-  marks the block cached before decoding it; kept after an UNSUPPORTED, the
-  next member of that block was read out of a half-written buffer and
-  reported as a CRC failure — "damaged", sending the player to download a
-  good archive again (`seven_zip_archive` § 2).
+  bytes (a folder, an empty file) decodes nothing. The callers read block by
+  block: the desktop reads the set's other disks grouped by block, the
+  mounted disk's first, and `capSet` stops the set at what the reader will
+  count — what it decoded already (the playlist's block), then each block
+  once, a disk already in the cache costing nothing (it is not read: a set
+  cached whole stays whole). The libretro core goes by name, and a read that
+  leaves a block whose members are still to come takes that block out of the
+  reader (`takeBlock`) and reads them from it later (`SevenZipMembers`):
+  what is in memory at once is never more than the blocks decoded. Grouping
+  by block never decides which disk fills a cache file: with older cache
+  names kept (`keepBareLeaves`), a disk is written only once every earlier
+  disk whose leaf folds like its own has its copy.
+- **The reader decodes a block itself** (`SzAr_DecodeFolder`, then the
+  member's slice and CRC as `SzArEx_Extract` does them), into a buffer that
+  becomes the cache only once the decode succeeded. `SzArEx_Extract` marks
+  the block cached before decoding it: kept after an UNSUPPORTED, the next
+  member of that block was read out of a half-written buffer and reported as
+  a CRC failure — "damaged", sending the player to download a good archive
+  again (`seven_zip_archive` § 2); flushed instead, a member failing its own
+  CRC dropped a good block, and each later member of it decoded it again,
+  counted, past the ceiling. Now a member's CRC failure leaves its block
+  decoded, and a block that fails to decode is refused from then on as it
+  failed (unsupported or damaged) without being decoded and counted again —
+  except for lack of memory, which another try may find (§ 6).
 - **Unaligned reads are the SDK's design** on x86 and arm64
   (`MY_CPU_LE_UNALIGN`): a `POM2_SANITIZE=…undefined…` build compiles
   `pom2_lzma` with `-fno-sanitize=alignment`, every other check kept.
@@ -6532,7 +6588,8 @@ those words, and the player unpacks it on the host.
 Pinned by `seven_zip_archive` (LZMA, LZMA2, PPMd and BZip2 archives written
 by bsdtar, every byte of one flipped in turn, every truncation; § 5 the
 decode count, on blocks of MiB of zeros from the writer in
-`tests/SevenZipFixtures.h`), `media_source` §§ 6 and 12 and
+`tests/SevenZipFixtures.h`; § 6 damage inside a block and `takeBlock`),
+`media_source` §§ 6, 12 and 13 and
 `pom2_libretro_formats` (7z archives written by
 Python's liblzma from `7zFormat.txt`, booted through the core), and in the
 browser by `browser_files`, `wasm_setup_link` and `wasm_links_smoke` (a
@@ -11491,8 +11548,12 @@ burst 16 — consumed only on a cache miss.
 TTL the NAT's DNS announces). An address past its 60 s is not erased before
 its replacement exists: the next ask starts one refresh and, while that
 refresh is slower than the bounded wait, refused by the meter or unable to
-start, gets the old address (serve-stale, as RFC 8767 describes). The
-refresh's own answer, yes or no, replaces it when it lands. A late answer is
+start, gets the old address (serve-stale, as RFC 8767 describes). An
+address from the refresh replaces it when it lands; a "no" does not, since
+`getaddrinfo` says "no" for a network that is down as for a name that is
+gone: the old address is held and asked again every 30 s, a refresh that
+never returns is asked again after 30 s too, and ten minutes past its
+lifetime (`kMaxStale`) the address is dropped and a "no" is a "no". A late answer is
 stamped when the worker had it, not when `poll()` folds it, and the NAT
 drains the mailbox on every pump, so an answer that came back long after its
 query cannot pass for a new one. `clearCache()` (the chip's power cycle, the
@@ -15026,17 +15087,29 @@ changes.
   changed (`SmartPortBusDevice`, `pendingMedia_` → `$27`); a READ reply
   already built streams the block read before the swap, as a UniDisk that
   holds the block in its RAM. Disk II: a drive the controller is writing to
-  (`writeSessionOpen`: selected, turning, Q7 high) refuses the swap
-  (`DiskIICard::beginMediaChange`, the first step of `insertDisk` and
-  `installDisk`, so every route — `--mount`, the reopen, `/program/load`,
-  `/disk/mount`, the drive rack, an ordinary mount with no session — meets
-  it under the lock that swaps): the incoming file would take the rest of
-  the sector, and a torn sector is one a sector image then refuses to save
-  until the guest rewrites it, and one a WOZ saves as it is. The drive keeps its disk and
-  the reason says to run until the write ends (a RESET ends one never
-  finished). A burst on the other drive is committed to that drive's own
-  image (`commitInFlightWrite`) as before. [F] for the choice of error on
-  each card (no measurement of a real drive pulled mid-block); pinned in
+  (`writeSessionOpen`: selected, turning, Q7 high) takes the change, as a
+  person's hands would find it, seconds after RWTS dropped Q7
+  (`DiskIICard_Cycles.cpp` has the model and its grades). At every change of
+  medium — `installPreparedLocked`, so every install route (`--mount`, the
+  reopen, `/program/load`, `/disk/mount`, the drive rack, a drop, the SDK and
+  libretro insert, the Floppy Emu), and `takeEjectWriteBack`, so every eject
+  — the write ends as if Q7 had dropped, minus the splice
+  (`endWriteForMediaChange`): the incoming disk never takes the rest of the
+  sector. The outgoing disk keeps what the head laid down: a WOZ or `.nib`
+  the part-written sector, as the diskette would; a sector image, which
+  cannot store a sector that does not decode, the track as it was at the Q7
+  rising edge (`preWrite_`, `swapPreWriteTrack`) — unless the live track
+  still decodes whole (`DiskImage::trackHoldsEverySector`: the few nibbles
+  after the epilogue, a sector rewritten with its own bytes). A save of a disk that stays
+  in the drive while the write goes on (`flushDrive`, the libretro flush)
+  takes that pre-write track and gives the live one back; the libretro
+  autosave also waits for the write to end (`Core::diskBeingWritten`). The
+  record of the pre-write track is not in the snapshot: after a rewind or a
+  session restored mid-write a sector image keeps the part-written sector
+  and the save rules of `DiskImage_WriteBack.cpp` apply. A burst on the
+  other drive is untouched and committed to that drive's own image
+  (`commitInFlightWrite`) as before. [F] for the choice of error on each
+  card (no measurement of a real drive pulled mid-block); pinned in
   `session_machine` and `two_phase_mount`.
 
 **Reopening the source disks** *(2026-11-29)*. A session saved by a person
@@ -15620,11 +15693,19 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   the CPU sees, the RAM behind that view by physical address — main and,
   on a //e, the selected aux bank, each with its language card, so a byte
   stored under RAMWRT or into a write-enabled bank under the ROM counts, and
-  so does the aux RAM the Premium SoftCard's Z80 runs in — and every card
+  so does the aux RAM the Premium SoftCard's Z80 runs in; a RamWorks card's
+  other banks as one digest of their backing store — and every card
   with a processor of its own — a card with a
   replay pacing: its pacing and its whole blob, since a Z80 can stray in
   registers or memory the 6502 never sees; other cards' blobs are left out,
-  the Echo+'s carries host-side synthesis no replay repeats), and the
+  the Echo+'s carries host-side synthesis no replay repeats — and every RAM
+  card that says what to compare (`SlotPeripheral::appendReplayWitness`:
+  the Saturn 128K its switches and a digest of its banks, the Slinky its
+  registers and a digest of its megabyte). Digests, not copies: Run Back
+  takes two witnesses per frame under the state lock, and copying the
+  10.5 MB of an 8 MB RamWorks twice a frame is what it could not afford;
+  `pom2::replayWitnessHash` reads them at about memcpy speed (0.5 ms on an
+  M1), beside a frame restore that copies them anyway), and the
   replay, run from the frame to the present, must
   stand on it exactly; otherwise the verb is given up, the machine put back
   from the frame captured on the way in, and the way back closed until the
@@ -16464,12 +16545,21 @@ RTI). Offered before the stop decision and marked on the offer, an
 instruction stopped at a PC breakpoint counted twice once resumed, and
 every IRQ added a phantom execution to the instruction it pre-empted. A
 hook that reports no retirement (`pom2_bench`'s) has each offer committed
-by the next. A clock that goes back (rewind, snapshot, a landed Step Back /
-Run Back) clears the map, the interrupt load and the monitor at the next
-event — access, offer, retirement or interrupt entry. "Back" is judged on
-the raw beam cycle, not on the 256-cycle stamp: until 2026-12-02 a Step
-Back of one instruction (2-7 cycles) usually stayed inside one stamp, the
-undone accesses stayed recorded and were counted twice when re-run.
+by the next. A restore — session, snapshot, quick slot, rewind — clears the
+map, the interrupt load and the monitor at once, whichever way it moves the
+clock: `Memory::setCycleCounter`, which in the machine only a restore calls,
+tells the sink (`noteHeatMachineRestored`). Forward mattered too: a $C067
+section opened before a session load was closed by the loaded program's
+first $C066, a "section" millions of cycles long, and an interrupt handler
+left open charged the new program's main loop as interrupt time. A landed
+Step Back / Run Back restores under the replay mute, so it clears at the
+next event — access, offer, retirement or interrupt entry — when the 6502's
+cycle counter is found lower than at the last one. Judged on that counter,
+not on the 256-cycle stamp (a Step Back of one instruction, 2-7 cycles,
+usually stayed inside one stamp) nor on the beam's clock, which under an
+accelerator runs slower than the CPU: at the //c+'s 4x half of the 2-cycle
+instructions left it on the same beam cycle, and the re-run was counted
+twice (both fixed 2026-12-02).
 **Clear** zeroes MAIN, ROM and AUX 0 in place and *releases*
 the RamWorks planes (they come back on their next access): with an 8 MB
 RamWorks all touched, filling 130 planes was ~357 MiB written with the

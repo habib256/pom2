@@ -310,8 +310,13 @@ public:
     /// True if the selected drive supplied a Disk II data byte within the last
     /// maxBusCycles of the machine's stock bus clock and is still spinning.
     bool diskReadRecently(std::uint64_t maxBusCycles) const;
+    /// True while the program is writing a sector to `drive` (selected,
+    /// turning, write mode on). A periodic save waits for it to turn false.
+    bool diskBeingWritten(int drive) const;
     /// Write `drive`'s guest writes back to its file now, without ejecting.
-    /// True when there was nothing to write.
+    /// True when there was nothing to write. During a sector write a .dsk,
+    /// .do or .po saves that sector as it was before the write began, and a
+    /// WOZ or .nib saves it as far as it is written.
     bool flushDisk(int drive);
     /// Protect the mounted disk, as a sticker over its notch would: the guest
     /// gets the drive's write-protect signal and nothing reaches the image or

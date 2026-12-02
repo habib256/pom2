@@ -687,7 +687,13 @@ bool Debugger::onInstruction(uint16_t pc)
         } else if (transientReason_ == Reason::RunToBeam) {
             transientHit = memory_ && memory_->videoNow() >= beamTarget_;
         } else {
-            transientHit = pc == transientAddr_ && (transientBank_.kind == DebugBank::Any || transientBank_ == curBank_);
+            // A qualified target is a cell, compared as breakpointStops
+            // compares one: under the A15 flip the line asked for may be
+            // spelt by the cell it reaches (aux0:$8123) and be fetched at
+            // another address ($0123), and the plain address would never stop.
+            transientHit = transientBank_.kind == DebugBank::Any
+                ? pc == transientAddr_
+                : physicalCell({pc, curBank_}) == physicalCell({transientAddr_, transientBank_});
         }
     }
 

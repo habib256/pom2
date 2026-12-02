@@ -146,6 +146,7 @@ void testSnapshot()
     // records the debt beside the blob and puts it back after it. From zero
     // the Z80 ran up to an instruction ahead of the run being replayed.
     CHECK(a.sessionTOwed() != 0.0);
+    const double recordedOwed = a.sessionTOwed();
     std::vector<uint8_t> pacing;
     a.appendReplayPacing(pacing);
     ApplicardCard e;
@@ -158,11 +159,12 @@ void testSnapshot()
     std::vector<uint8_t> ba, be;
     a.appendSnapshotState(ba); e.appendSnapshotState(be);
     CHECK(ba == be && e.sessionTOwed() == a.sessionTOwed());
-    // Another card's pacing changes nothing.
+    // Another card's pacing changes nothing (the debt set first differs from
+    // the one the record carries, or taking it would go unseen).
     pacing[0] ^= 0xFF;
-    e.setSessionTOwed(-0.5);
+    e.setSessionTOwed(recordedOwed - 1.0);
     e.loadReplayPacing(pacing.data(), pacing.size());
-    CHECK(e.sessionTOwed() == -0.5);
+    CHECK(e.sessionTOwed() == recordedOwed - 1.0);
 }
 
 uint16_t textRowBase(int row) { return uint16_t(0x0400 + (row % 8) * 0x80 + (row / 8) * 0x28); }
