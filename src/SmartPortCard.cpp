@@ -151,6 +151,15 @@ SmartPortCard::setUnit(size_t idx, std::unique_ptr<SmartPortUnit> u)
     units_[idx] = std::move(u);
     if (auto* disk = dynamic_cast<SmartPort35Unit*>(units_[idx].get()))
         disk->setMfmCapable(superDriveMode_);
+    // A medium past the unit count is kept — bay, image and settings keys —
+    // but the guest cannot reach it: a SuperDrive card clamped to two units
+    // (setUnitCount) over a configuration saved with more, or a count the
+    // user lowered. Said once per mount, so the user can move it.
+    if (idx >= static_cast<size_t>(unitCount_) && units_[idx] && units_[idx]->isLoaded())
+        pom2::log().warn("SmartPort", "slot " + std::to_string(slot_) + " bay " +
+            std::to_string(idx) + " holds " + units_[idx]->path() + ", but the card answers for " +
+            std::to_string(unitCount_) + " units: the guest cannot reach it. Move it to a bay below " +
+            std::to_string(unitCount_) + ".");
     return old;
 }
 
@@ -420,6 +429,16 @@ void SmartPortCard::setUnitCount(int n)
     if (n < 2) n = 2;
     if (n > static_cast<int>(kMaxUnits)) n = static_cast<int>(kMaxUnits);
     if (n & 1) ++n;                      // ProDOS drives come in pairs
+    // The 1991 Apple II 3.5 Disk Controller Card takes two drives: [B] its
+    // Owner's Guide (Apple, 1991) p. 2, "You can daisy-chain up to two disk
+    // drives to a card". Clamped HERE, so every NEW configuration (the
+    // factory, the settings restore, the panel) gets two. A restored SESSION
+    // keeps the count it was saved with, as the Liron's does: the guest in
+    // it numbered that chain. That is why SessionMachine sets the count
+    // BEFORE the mode, and SessionIIc likewise — the mode set second does not
+    // touch the count. A medium in a bay past the count keeps its settings
+    // keys; setUnit says so in the log and the SmartPort panel lists it.
+    if (superDriveMode_ && n > 2) n = 2;
     // A selected bay can become invisible while a byte stream is in flight.
     // Discard its partial transfer, but keep the selection so subsequent data
     // accesses report no device instead of silently targeting another bay.
@@ -865,7 +884,7 @@ void SmartPortCard::buildRom()
      .poke(0x07, 0x01);                         // ProDOS block device
 
     // ── Real-hardware driver entry at $Cn0A ────────────────────────────
-    // The Apple Disk 3.5 / Liron ("Unidisk") firmware exposes its block
+    // The UniDisk 3.5 interface card (Liron) firmware exposes its block
     // driver at a FIXED $Cn0A, and software that talks to it directly —
     // rather than via the ProDOS $CnFF indirection — hardcodes `JSR $Cn0A`
     // (e.g. French Touch DIX `boot_unidisk.a`: `modread JSR $C50A`, with the

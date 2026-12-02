@@ -279,10 +279,26 @@ public:
     {
         appendSnapshotState(out);
     }
-    void appendReplayInput(std::vector<uint8_t>& out) const override { appendSdkInput(out); }
+    /// The SDK input form, then `resyncButton_`, which it leaves out: a
+    /// frame captured between a seed (a landing's reseatHostMice, a session
+    /// load) and the next poll must replay that poll applying the host
+    /// button, or the replay keeps the button the run released.
+    void appendReplayInput(std::vector<uint8_t>& out) const override
+    {
+        appendSdkInput(out);
+        out.push_back(resyncButton_ ? 1 : 0);
+    }
     void loadReplayInput(const uint8_t* data, std::size_t len) override
     {
-        (void)loadSdkInput(data, len, /*apply=*/true);
+        if (!data || len < 1 || data[len - 1] > 1) return;
+        if (loadSdkInput(data, len - 1, /*apply=*/true)) resyncButton_ = data[len - 1] != 0;
+    }
+    bool hostMouseStandsAt(uint8_t x, uint8_t y, bool button) const override
+    {
+        return hostSetX_ == x && hostSetY_ == y &&
+               hostButton.load(std::memory_order_relaxed) == button &&
+               hostAccX_.load(std::memory_order_relaxed) == 0 &&
+               hostAccY_.load(std::memory_order_relaxed) == 0;
     }
     // //c-class punches the forced INTCXROM mask for this card's $Cn00
     // firmware so PR#4 runs the AppleWin EPROM (which drives our PIA at

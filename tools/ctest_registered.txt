@@ -124,6 +124,7 @@ disk_cnib2_smoke
 disk_drive2_smoke
 disk_head_trail
 disk_image_smoke
+disk_inspector_devices
 disk_macbinary_smoke
 disk_media_state
 disk_path_snapshot

@@ -246,7 +246,8 @@ struct Unpack {
 // written into the folder. A .image that is not DiskCopy 4.2 is a raw block
 // image, which the drives take as a .po.
 std::vector<fs::path> convertExchange(Unpack& unpack, const std::string& name, const std::vector<std::uint8_t>& bytes,
-                                      std::string& error, std::vector<std::string>* rawNames = nullptr)
+                                      std::string& error, std::vector<std::string>* rawNames = nullptr,
+                                      std::map<fs::path, fs::path>* previousForms = nullptr)
 {
     std::vector<pom2::exchange::Image> images;
     std::string note, failure;
@@ -262,10 +263,30 @@ std::vector<fs::path> convertExchange(Unpack& unpack, const std::string& name, c
     }
     std::vector<fs::path> paths;
     for (const auto& image : images) {
+        // A DiskCopy image a core of v1.2.4 to v1.3.0 unpacked as NAME.po is
+        // NAME.2mg now (its format byte kept). Played in place, the .po
+        // holds the player's writes: while the archive is the one unpacked
+        // here before, it stays the disk. Otherwise the .2mg, with the .po's
+        // name noted for the save folder (StorageNames::previousOriginal).
+        const bool twoImg = image.name.size() > 4 && image.name.compare(image.name.size() - 4, 4, ".2mg") == 0;
+        const std::string poName = twoImg ? image.name.substr(0, image.name.size() - 4) + ".po" : std::string();
+        if (twoImg && unpack.unchanged) {
+            std::error_code status;
+            const auto poLeaf = hostSafeLeaf(poName);
+            const auto type = fs::symlink_status(unpack.folder / fs::u8path(poLeaf), status);
+            if (!status && fs::is_regular_file(type)) {
+                const auto leaf = unpack.claim(poLeaf);
+                paths.push_back(unpack.folder / fs::u8path(leaf));
+                if (rawNames) rawNames->push_back(poName);
+                continue;
+            }
+        }
         const auto leaf = unpack.claim(hostSafeLeaf(image.name));
         if (!unpack.write(leaf, image.bytes, error)) return {};
         paths.push_back(unpack.folder / fs::u8path(leaf));
-        if (rawNames) rawNames->push_back(image.name);
+        if (rawNames) rawNames->push_back(twoImg ? poName : image.name);
+        if (twoImg && previousForms)
+            (*previousForms)[unpack.folder / fs::u8path(leaf)] = unpack.folder / fs::u8path(hostSafeLeaf(poName));
     }
     return paths;
 }
@@ -419,7 +440,7 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
     const auto archiveName = archive.filename().u8string();
     if (kindOf(archiveName) == Kind::Exchange) {
         std::vector<std::string> raw;
-        disks = convertExchange(unpack, archiveName, bytes, error, &raw);
+        disks = convertExchange(unpack, archiveName, bytes, error, &raw, notes ? &notes->previousForm : nullptr);
         if (!error.empty()) return {};
         for (std::size_t i = 0; i < disks.size(); ++i) noteLegacy(disks[i], raw[i]);
     } else if (suffixOf(archiveName) == ".gz") {
@@ -445,7 +466,8 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
         const auto kind = kindOf(leaf);
         if (kind == Kind::Exchange) {
             std::vector<std::string> raw;
-            disks = convertExchange(unpack, leaf, out, error, &raw);   // "Game.shk.gz"
+            disks = convertExchange(unpack, leaf, out, error, &raw,   // "Game.shk.gz"
+                                    notes ? &notes->previousForm : nullptr);
             if (!error.empty()) return {};
             for (std::size_t i = 0; i < disks.size(); ++i) noteLegacy(disks[i], raw[i]);
         } else if (kind == Kind::None || kind == Kind::Playlist) {
@@ -532,7 +554,8 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
             if (kind == Kind::Exchange) {
                 std::string converted;
                 std::vector<std::string> raw;
-                auto paths = convertExchange(unpack, leaf, out, converted, &raw);
+                auto paths = convertExchange(unpack, leaf, out, converted, &raw,
+                                             notes ? &notes->previousForm : nullptr);
                 if (!converted.empty()) {
                     if (unpack.unpacked > kMaxUnpacked) { error = converted; return {}; }
                     skip(converted);

@@ -20,16 +20,19 @@
 #include "FloppySoundSink.h"
 #include "Logger.h"
 #include "ResourcePaths.h"
+#include "TwoImgHeader.h"
 #include "Utf8Path.h"
 
 #include <cstdio>
 #include <array>
 #include <cstring>
 #include <cctype>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <utility>
+#include <vector>
 
 namespace pom2 {
 
@@ -316,8 +319,9 @@ void LironCard::onReset()
 //
 // The Sony MECHANISMS are carried too, as an optional tail (2026-09-06).
 // The old note here said they had nothing to resume because the bus
-// responder bypasses them — true for a SmartPort session, but the card also
-// runs its bays as dumb drives, and there the restored IWM walked cells at a
+// responder bypasses them — true for a SmartPort session, but with the
+// responder off POM2 runs bays 0-1 as Sony mechanisms (its own construct: the
+// real firmware has no Sony sector reader), and there the restored IWM walked cells at a
 // head position, side and motor state left over from the abandoned future
 // (I/O ERROR until the firmware recalibrated). Only the mechanism travels:
 // the MEDIA is never captured, the controller clears the rewind ring on a
@@ -450,8 +454,10 @@ void LironCard::onDevsel(uint8_t devsel)
     // was one of two bugs the real firmware exposed. Drive selection on this
     // card is the DAISY CHAIN: the second mechanism is never addressed by an
     // enable line at all. Each bay is bound to a bus unit in the constructor
-    // and answers by its SmartPort unit number (bay N as unit N+1), which is
-    // what `liron_smartport_dispatch` measures.
+    // and answers by the SmartPort unit number the host's INIT gave it — the
+    // bays holding a disk, numbered 1, 2, 3… in bay order (`ImageUnit::
+    // joinsChainAtInit`); bay N is unit N+1 only when every bay before it
+    // holds a disk.
     const int want = (devsel != 0) ? 0 : -1;
     if (want == active_) return;
     active_ = want;
@@ -526,7 +532,44 @@ bool looksLike35(const std::string& path)
     const auto size = std::filesystem::file_size(pom2::fsPath(path), ec);
     return !ec && size <= 1024u * 1024u;
 }
+
+/// `looksLike35` on what phase 1 read, so phase 2 asks the file system
+/// nothing: the extension, a 2IMG header's payload length, the size read.
+/// -1: a 2IMG whose header does not hold — left to `mountBay`.
+int looksLike35Read(const std::string& path, const std::vector<uint8_t>& bytes)
+{
+    std::string ext = pom2::utf8(pom2::fsPath(path).extension());
+    for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (ext == ".hdv") return 0;
+    if (ext == ".woz" || ext == ".moof") return 1;
+    if (ext == ".2mg") {
+        if (bytes.size() < 64 || std::memcmp(bytes.data(), "2IMG", 4) != 0) return -1;
+        const std::uint64_t off = bytes[24] | (bytes[25] << 8) | (bytes[26] << 16) |
+                                  (static_cast<std::uint64_t>(bytes[27]) << 24);
+        const std::uint64_t len = pom2::twoImgDataLength(bytes.data());
+        if (off < 64 || len == 0 || off > bytes.size() || off + len > bytes.size()) return -1;
+        return len == 819200 || len == 409600 || len == 1474560;   // classifyDiskForSlot
+    }
+    return bytes.size() <= 1024u * 1024u;
+}
 }  // namespace
+
+// The 3.5" that just loaded into bay `b` retires the hard disk that was
+// there; shared by `mountBay` and `adoptBay`.
+bool LironCard::retireBlockFor35(std::size_t b, std::string& errOut)
+{
+    Block512Backing& blk = blocks_[b];
+    if (!blk.isLoaded()) return true;
+    if (blk.hasUnsavedChanges() && blk.isWriteBackEnabled() &&
+        !blk.isMediumLocked() && !blk.saveDirty()) {
+        errOut = "unsaved changes on unit " + std::to_string(b) +
+                 " could not be written: " + blk.lastError();
+        images_[b].eject();
+        return false;
+    }
+    blk.eject();
+    return true;
+}
 
 MediaBayInfo LironCard::bayInfo(int bay) const
 {
@@ -657,16 +700,8 @@ bool LironCard::mountBay(int bay, const std::string& path, std::string& errOut)
             img.eject();
             if (bay < kDrives) drives_[b].notifyMediaChange();
         }
-    } else if (blk.isLoaded()) {
-        // …and the hard disk that was there, likewise.
-        if (blk.hasUnsavedChanges() && blk.isWriteBackEnabled() &&
-            !blk.isMediumLocked() && !blk.saveDirty()) {
-            errOut = "unsaved changes on unit " + std::to_string(bay) +
-                     " could not be written: " + blk.lastError();
-            img.eject();
-            return false;
-        }
-        blk.eject();
+    } else if (!retireBlockFor35(b, errOut)) {
+        return false;   // …and the hard disk that was there, likewise
     }
     errOut.clear();
     return true;
@@ -677,11 +712,28 @@ bool LironCard::adoptBay(int bay, Block512Backing::PreparedImage&& prepared,
 {
     errOut.clear();
     if (bay < 0 || bay >= unitCount_) { errOut = "no such bay"; return false; }
-    // A 3.5"-sized image goes through `mountBay`, which gives it to the
-    // `Disk35Image` — declined with an EMPTY error so the caller falls back.
-    if (prepared.bytes.size() <= 1024u * 1024u || looksLike35(prepared.path))
-        return false;
     const auto b = static_cast<std::size_t>(bay);
+    const int as35 = looksLike35Read(prepared.path, prepared.bytes);
+    if (as35 < 0) return false;   // declined, EMPTY error: the caller's mountBay
+    if (as35 > 0) {
+        // `mountBay`'s 3.5" branch on phase 1's bytes and its claim on the
+        // file (MediaFileLock.h): nothing read, nothing claimed under the lock.
+        Disk35Image& img = images_[b];
+        const std::string path = prepared.path;
+        if (!img.loadPrepared(std::move(prepared.bytes), path, !prepared.hostWritable,
+                              &prepared.hold)) {
+            std::string ext = pom2::utf8(pom2::fsPath(path).extension());
+            for (char& c : ext)
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            // A flux image that is no 3.5" is refused, as `mountBay` refuses
+            // it; a small one that is no 3.5" is a block device, which
+            // `mountBay` mounts — declined with an empty error.
+            if (ext == ".moof" || ext == ".woz") errOut = img.lastError();
+            return false;
+        }
+        if (bay < kDrives) drives_[b].notifyMediaChange();
+        return retireBlockFor35(b, errOut);
+    }
     if (images_[b].isLoaded() && !dropBay(bay)) {
         errOut = "unsaved changes on unit " + std::to_string(bay) +
                  " could not be written";

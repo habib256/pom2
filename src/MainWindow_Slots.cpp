@@ -77,6 +77,7 @@
 #include "Pom2Theme.h"   // palette() for the staged-change accent
 #include "MountableMediaCard.h"
 #include "SmartPort35Unit.h"
+#include "LironCard.h"
 #include "SmartPortCard.h"
 #include "SmartPortHdvUnit.h"
 #include "FujiNetCard.h"
@@ -888,8 +889,10 @@ void MainWindow::renderMediaPanel()
                 ImGui::SeparatorText(heading.c_str());
 
                 // The chain length, on a card that lets the user pick it (the
-                // Liron: 2/4/6/8 units on its SmartPort bus). The SmartPort
-                // card has its own panel, with the same choice.
+                // Liron: 2 to 14 units, even counts, on its SmartPort bus). The
+                // SmartPort card has its own panel, with the same choice.
+                // [B] Apple supports two UniDisk 3.5 per interface card
+                // (UniDisk 3.5 Owner's Manual, 1984, p. 3): the tooltip says so.
                 if (const auto choices = media->bayCountChoices(); !choices.empty()) {
                     const int cur = media->bayCount();
                     ImGui::SetNextItemWidth(70.0f);
@@ -917,15 +920,52 @@ void MainWindow::renderMediaPanel()
                             "images. 0/1 are drive 1/2 of slot %d;\nProDOS 8 2.4+ shows "
                             "units 2+ under other slots with no disk device (14 devices "
                             "at most).\nThe firmware counts the chain at boot: reboot to "
-                            "see a change.", s);
+                            "see a change.\nApple supports two UniDisk 3.5 per card or "
+                            "//c; more is a modern-device extension.", s);
                 }
 
+                // Two plain lines of information, read under the lock and
+                // drawn after it: a bay past a SmartPort card's unit count
+                // that still holds a disk (a SuperDrive card clamped to two
+                // over a configuration saved with more — its keys are kept),
+                // and the ROM 255 //c, whose slot-5 units only POM2's own
+                // boot page reaches.
+                if (auto* sp = dynamic_cast<pom2::SmartPortCard*>(p)) {
+                    std::string unreachable;
+                    bool anyMedia = false, rom255 = false;
+                    int spUnits = 0;
+                    {
+                        auto st = controller->lockState();
+                        rom255 = st.memory().isIIcRom255();
+                        spUnits = sp->unitCount();
+                        for (std::size_t u = 0; u < pom2::SmartPortCard::kMaxUnits; ++u) {
+                            const pom2::SmartPortUnit* unit = sp->unit(u);
+                            if (!unit || !unit->isLoaded()) continue;
+                            anyMedia = true;
+                            if (u < static_cast<std::size_t>(spUnits)) continue;
+                            unreachable += (unreachable.empty() ? "" : ", ") + std::string("unit ") +
+                                           std::to_string(u) + " (" + unit->path() + ")";
+                        }
+                    }
+                    if (rom255 && anyMedia)
+                        ImGui::TextDisabled("A real ROM 255 //c cannot reach a UniDisk 3.5 (Apple added "
+                                            "it in ROM 0). POM2 serves its own boot page here.");
+                    if (!unreachable.empty())
+                        ImGui::TextWrapped("Not reachable on this card (%d units): %s",
+                                           spUnits, unreachable.c_str());
+                }
                 int nb = media->bayCount();
                 if (nb > kPanelBays) nb = kPanelBays;
                 const auto unassignedKey = ImGui::GetID("show_unassigned");
                 bool showUnassigned = ImGui::GetStateStorage()->GetBool(unassignedKey);
                 int unassigned = 0;
                 bool bootable = false;
+                // A Liron numbers only the bays holding a disk (LironCard.h
+                // `ImageUnit::joinsChainAtInit`): its unit 1, the one the
+                // firmware boots, is the first bay with a disk, and its rows
+                // are named by BAY — "unit n" is what the guest calls it.
+                const bool lironBays = dynamic_cast<pom2::LironCard*>(p) != nullptr;
+                int bootBay = 0;
                 for (int b = 0; b < nb; ++b) {
                     // Snapshot the bay state under the lock — the worker
                     // mutates it during block I/O (loaded/dirty flags,
@@ -944,9 +984,9 @@ void MainWindow::renderMediaPanel()
                         if (!showUnassigned) continue;
                     }
                     ImGui::PushID(b);
-                    if (b == 0 && info.loaded) bootable = true;
+                    if (info.loaded && !bootable && (b == 0 || lironBays)) { bootable = true; bootBay = b; }
                     syncPath(mBuf[s][b], mPrimed[s][b], lastMediaPath[s][b], info.path);
-                    const std::string unit = "Unit " + std::to_string(b) +
+                    const std::string unit = (lironBays ? "Bay " : "Unit ") + std::to_string(b) +
                         (info.kindLabel.empty() ? "" : "  " + info.kindLabel);
                     if (!bayHeader(unit, info.path, info.loaded, info.writeProtected,
                                    info.lastError.empty() ? info.persistenceError : info.lastError)) {
@@ -1117,9 +1157,11 @@ void MainWindow::renderMediaPanel()
                         ImGui::GetStateStorage()->SetBool(unassignedKey, showUnassigned);
                 }
                 ImGui::BeginDisabled(!bootable);
-                if (ImGui::SmallButton("Boot from unit 0")) {
+                const std::string bootLabel = lironBays
+                    ? "Boot from unit 1 (bay " + std::to_string(bootBay) + ")" : std::string("Boot from unit 0");
+                if (ImGui::SmallButton(bootLabel.c_str())) {
                     std::string error;
-                    const bool booted = pom2::bootMountedMedia(*controller, s, 0, error);
+                    const bool booted = pom2::bootMountedMedia(*controller, s, bootBay, error);
                     tapeStatusMessage = booted ? "Booting slot " + std::to_string(s) : "Boot failed: " + error;
                     tapeStatusUntil = lastFrameTime + 3.0;
                 }
@@ -1209,10 +1251,8 @@ void MainWindow::renderMediaPanel()
                     ImGui::SameLine();
                     ImGui::BeginDisabled(!loaded);
                     if (ImGui::Button("Inspect")) {
-                        diskInspectorPanes_[0].drive = s * DiskIICard::kDriveCount + drv;
-                        diskInspectorPanes_[0].counts.clear();
+                        diskInspector_.inspect(s * DiskIICard::kDriveCount + drv);
                         show(pom2::PanelId::DiskInspector) = true;
-                        focusDiskInspector_ = true;
                     }
                     ImGui::EndDisabled();
                     ImGui::Unindent();

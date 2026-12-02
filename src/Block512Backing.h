@@ -464,13 +464,21 @@ public:
         if (v) activityTicks_.store(v - 1, std::memory_order_relaxed);
     }
 
-    /// The Disk Inspector's block map (HeadTrail.h): while observed, every
-    /// block the guest reads or writes is stamped on `clock`. Host-side
-    /// observation only — no snapshot or session carries it, the guest never
-    /// sees it. Off by default; the block paths then test one pointer.
-    /// All four under `stateMutex`.
+    /// The Disk Inspector (HeadTrail.h). Host-side observation only — no
+    /// snapshot or session carries it, the guest never sees it. All under
+    /// `stateMutex`. Two levels:
+    ///  * the ACTIVITY clock, given once the inspector has seen this device:
+    ///    every block access then stamps `lastAccessStamp()` — one integer,
+    ///    no allocation — which "Drive in use" follows. Without it the block
+    ///    paths test one function pointer and do nothing else;
+    ///  * the block MAP, while the inspector shows this device: a stamp per
+    ///    block (`observeBlocks`, 512 KiB for 32 MiB), released when it stops.
+    void setActivityClock(const pom2::TrailClock& clock) { activityClock_ = clock; }
+    uint32_t lastAccessStamp() const { return lastAccess_; }
+    uint32_t activityNow() const { return activityClock_.stamp(); }
     void observeBlocks(const pom2::TrailClock& clock)
     {
+        activityClock_ = clock;
         if (!blockTrail_) blockTrail_ = std::make_unique<pom2::BlockTrail>();
         blockTrail_->clock = clock;
         blockTrail_->fit(mountId(), static_cast<uint32_t>(blockCount()));
@@ -484,10 +492,14 @@ public:
     }
 
 private:
+    /// Called only with `activityClock_` set (the one test on the paths).
     void noteBlockAccess(uint32_t blk, bool isWrite) const
     {
-        blockTrail_->note(mountId(), static_cast<uint32_t>(blockCount()), blk, isWrite);
+        lastAccess_ = activityClock_.stamp();
+        if (blockTrail_) blockTrail_->note(mountId(), static_cast<uint32_t>(blockCount()), blk, isWrite);
     }
+    pom2::TrailClock activityClock_;
+    mutable uint32_t lastAccess_ = 0;
     std::unique_ptr<pom2::BlockTrail> blockTrail_;
     void collectWriteBack();
     /// True, with `lastError_` set, while a detached payload is alive.

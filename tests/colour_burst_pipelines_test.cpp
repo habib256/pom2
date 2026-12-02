@@ -163,6 +163,22 @@ void assertVInverted(const Shot& ctl, const Shot& inv, int y, const char* what)
     std::printf("  ok: %s — V inverted on %d pixels of line %d\n", what, checked, y);
 }
 
+// Mean chroma (|U,V| on the 8-bit scale) of a line's coloured pixels.
+float meanChroma(const Shot& s, int y)
+{
+    float sum = 0.0f;
+    int n = 0;
+    for (int x = 0; x < s.w; ++x) {
+        float py, pu, pv;
+        yuv(s.px[size_t(y) * s.w + x], py, pu, pv);
+        const float c = std::hypot(pu, pv);
+        if (c < 20.0f) continue;
+        sum += c;
+        ++n;
+    }
+    return n ? sum / static_cast<float>(n) : 0.0f;
+}
+
 void testPal()
 {
     const auto pal = VideoStandard::PAL;
@@ -180,6 +196,15 @@ void testPal()
         assert(maxSpread(one, 24, 192) <= 2 && "killed lines carry no chroma");
         std::printf("  ok: PAL %s — two burst states, no colour\n", name);
         assertVInverted(ctl, none, 100, name);
+        // The monitor's A.C.C. (BurstMonitor.h): one-state bursts from above
+        // the picture let its held peak leak, and the gain reaching the
+        // pixels near the bottom is ~2 (x1.57 after the RGB clamp on these
+        // orange/blue lines in the PAL //e's colours, x1.28 in AppleWin's
+        // more saturated NTSC ones) where the full-burst control has 1.
+        const float c0 = meanChroma(ctl, 180), c1 = meanChroma(none, 180);
+        std::printf("  ok: PAL %s — A.C.C. chroma x%.2f at line 180\n", name,
+                    c0 > 0.0f ? c1 / c0 : 0.0f);
+        assert(c0 > 0.0f && c1 > 1.2f * c0 && "the A.C.C. gain reaches the pixels");
     }
 
     // OE GPU: the shader cannot vary per line; the frame goes to the CPU twin.

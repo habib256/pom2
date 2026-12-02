@@ -224,15 +224,22 @@ cursor. The head updates live. **Refresh** captures writes to the surface.
 
 **Head trail** (on by default) leaves a ring on every track the head has
 passed over, in the Memory Heatmap's colours: blue where it read, red where
-it wrote. The rings fade over about three seconds of emulated time, so they
-stop fading while the machine is paused. The same window shows 3.5-inch
-disks, one side at a time: a WOZ or MOOF image as it was captured, a `.po`
-or `.2mg` as the nominal layout of its sectors (the window says so). A
-SmartPort unit has no head of its own; its head is placed on the last block
-it served and marked *Derived from block access*. A hard disk (HDV, CFFA,
-SmartPort or Liron hard disk) shows a **block map** instead: every block of
-the volume in order, lit when it is read or written. Hover a block for its
-number.
+it wrote. The rings fade over about three seconds, and stop fading while the
+machine is paused; while a disk loads at turbo speed they still last about
+three seconds on screen. The same window shows 3.5-inch disks with both
+sides side by side (one above the other in a narrow window): a WOZ or MOOF
+image as it was captured, a `.po` or `.2mg` as the nominal layout of its
+sectors (the window says so). Both heads move together; the one in use is
+outlined, the other dimmed. A SmartPort unit has no head of its own; its
+head is placed on the last block it served and marked *Derived from block
+access*. A hard disk (HDV, CFFA, SmartPort or Liron hard disk) shows a
+**block map** instead: every block of the volume in order, lit when it is
+read or written, with a faint tint on blocks used earlier and a ring on the
+last one. Hover a block for its number.
+
+The drive list's first entry, **Drive in use**, is the default: the window
+follows the drive or volume being read or written, and stays on it when the
+machine stops using disks. Pick a drive in the list to keep the window on it.
 
 In **Devices → Internal Disks & Media**, expand a drive to browse for an
 image, mount it or eject it. **Show unassigned units** reveals empty SmartPort
@@ -613,14 +620,17 @@ in slot 5 and the 5¼-inch controller in slot 6, over saved expansion choices.
 The //c+ adds its physical Sony drives; //c PAL also forces its RGB adapter.
 
 **Machine → Slot Configuration** lets you change cards and mount or boot disks.
-For 1.44 MB MOOF or ProDOS `.po`/`.2mg` images on an enhanced Apple IIe, select
-**Apple IIe SuperDrive (1.44M block interface)** (`--slot N=superdrive`) in a
+For 1.44 MB MOOF or ProDOS `.po`/`.2mg` images on an Apple IIe, select
+**Apple II 3.5 Disk Controller Card (SuperDrive, 1.44 MB)** (`--slot N=superdrive`) in a
 free slot, then choose a 3.5-inch media unit and mount the
 image. The card provides the ProDOS block interface and accepts 400K/800K GCR
 and 1.44 MB MFM images. The 1.44 MB path emulates the card's block service;
 direct programming of the original SWIM chip and execution of its 65C02 ROM
 are not implemented. The regular SmartPort/Liron and //c+ Sony drives reject
-1.44 MB MFM media.
+1.44 MB MFM media. Like the real card, it takes two drives: a configuration
+saved with more units comes back with two, and a disk in a bay past them
+stays where it was, listed as "Not reachable on this card" so you can move it
+(a saved session keeps the count it was saved with).
 For CFFA3000 storage, choose **CFFA3000 (SmartPort)** (`cffa3`) in a free slot (usually slot 7) and
 assign images to its eight SmartPort bays. To use its floppy role, configure
 Disk II in another slot (usually slot 6) and mount the floppy image there.
@@ -749,6 +759,26 @@ For card keys, firmware details and implementation notes, see
 - **//c and //c+:** SmartPort units are supported; the //c+ also boots through
   its internal Sony drive's IWM/MIG path. The UniDisk drive-side 65C02 firmware
   is represented by its protocol rather than emulated as another CPU.
+  A real //c with the original 16 KB ROM (ROM 255) cannot reach a UniDisk 3.5
+  at all; on that ROM POM2 serves its own boot page so a 3.5-inch or hard-disk
+  unit in slot 5 still boots (Boot from the Disk Library or Slot Config).
+  On such a //c the SmartPort panel and Internal Disks & Media say so in dim
+  text while a unit holds a disk: "A real ROM 255 //c cannot reach a UniDisk
+  3.5 (Apple added it in ROM 0). POM2 serves its own boot page here."
+- **Drive counts:** Apple supports two UniDisk 3.5 drives per interface card
+  or //c (or one UniDisk 3.5 and a Disk IIc on a //c), and at most three
+  external drives on a //c+ — 3.5-inch drives first, the 5.25-inch drive last.
+  POM2 lets a chain carry more units (up to 14, as modern SmartPort devices
+  do); the order on the cable is Apple's.
+- **Liron (UniDisk 3.5 interface card):** it drives intelligent UniDisk 3.5
+  drives (and SmartPort hard disks) only, like the real card. A plain
+  Apple 3.5 Drive needs a //c+ (or, on real hardware, the 1991 Apple II 3.5
+  Disk Controller Card); in POM2 it is the //c+'s Sony drives. A Liron bay
+  with no disk is no drive: the guest numbers only the bays holding a disk,
+  in bay order, when it boots — one disk in bay 5 is unit 1, S5,D1, and boots.
+  A disk put into an empty bay is seen at the next boot (a drive plugged into
+  a running chain is not seen either); a disk taken out keeps its unit,
+  offline, until then. The panels keep showing bay numbers.
 - **Compatibility:** some protected games require older II/II+ hardware.
   Mouse positioning can drift in A2DeskTop / MGTK. Use the issue tracker for
   reproducible problems, including the image format and selected profile.

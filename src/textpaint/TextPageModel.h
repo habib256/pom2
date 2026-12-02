@@ -227,15 +227,19 @@ struct CodeFilter {
     bool inverse   = true;    ///< the dark-on-lit glyphs
     bool upperOnly = false;   ///< no lower case even where the set has it
     bool mouseText = false;   ///< MouseText (alternate set only)
-    bool flash     = false;   ///< flashing codes: not a stable shape
+    // No "flashing" choice, on purpose (bug hunt r5 textart 1): a flashing
+    // code's first phase IS its inverse twin on a //e (normal on a ][+), so
+    // it never adds a shape — with the inverse glyphs on it could only tie
+    // and lose, and with them off it put a blinking cell where an inverse
+    // one was asked NOT to be. The matcher never picks a flashing code.
 };
 
 /// The screen codes that show a distinct glyph on `cs` with ALTCHARSET
 /// `altChar`, narrowed by `f`. Duplicates are left out ($80-$9F repeat
-/// $C0-$DF; a 64-glyph part's $E0-$FF repeat $A0-$BF). ORDER MATTERS: a
-/// matcher keeps the first of equal scores, so the normal codes come first,
-/// then inverse, MouseText, and the flashing ones last — a flashing code's
-/// first phase looks like its inverse or normal twin, must never win a tie.
+/// $C0-$DF; a 64-glyph part's $E0-$FF repeat $A0-$BF), and so are the
+/// flashing codes $40-$7F of the primary set, which never add a shape (see
+/// CodeFilter). ORDER MATTERS: a matcher keeps the first of equal scores, so
+/// the normal codes come first, then inverse, then MouseText.
 inline std::vector<uint8_t> allowedCodes(const CharSet& cs, bool altChar, const CodeFilter& f)
 {
     const bool alt = altChar && cs.altSet;
@@ -249,7 +253,6 @@ inline std::vector<uint8_t> allowedCodes(const CharSet& cs, bool altChar, const 
     if (f.inverse) range(0x00, 0x40);                    // inverse capitals and punctuation
     if (alt && lower && f.inverse) range(0x60, 0x80);    // inverse lower case (alternate set)
     if (alt && cs.mouseText && f.mouseText) range(0x40, 0x60);
-    if (!alt && f.flash) range(0x40, 0x80);              // flashing (primary set)
     return out;
 }
 

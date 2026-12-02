@@ -145,7 +145,8 @@ private:
     // the hold redoes the pick on a loss (stepPageHold, IHgrPaintHost.h).
     PageHold hold_;
     void setKeepOnScreen(bool on);
-    int lastFrame_ = -10;               // a frame with no render(): the window was closed
+    int lastFrame_ = -10;               // a frame with no render(): the window was closed or hidden
+    uint64_t seenRestarts_ = ~uint64_t(0);   // host->machineRestarts() last frame
     bool grMode = false;            // lo-res GR blocks (40×48)
     bool dhgrMode = false;          // IIe double hi-res (140×192, 16 colours)
     bool dlgrMode = false;          // IIe double lo-res (80×48, 16 colours)

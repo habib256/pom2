@@ -133,12 +133,24 @@ struct GlTex {
     bool linear = false;
 };
 
+// Whether a batch writes any RAM byte at all ($C000 and up are dropped).
+bool anyRamWrite(const PaintCardBatcher::Writes& w)
+{
+    for (const auto& aw : w)
+        if (aw.first < 0xC000) return true;
+    return false;
+}
+
 } // namespace
 
 Pom2HgrPaintHost::Pom2HgrPaintHost(EmulationController* emu)
     : emu_(emu),
+      // An empty batch (an editor action that changed nothing: a bracket
+      // with no poke, an undo of nothing) is NOT a change by hand: it must
+      // neither end an input recording nor add a replay barrier, so it
+      // returns before the lock (bug hunt 2026-12-02, r5 textedit 7).
       writer_([this](const PaintCardBatcher::Writes& w) {
-          if (!emu_) return;
+          if (!emu_ || !anyRamWrite(w)) return;
           auto st = emu_->lockState();
           emu_->noteChangedByHand();     // a Step Back must not silently undo the editor's write
           Memory& mem = st.memory();
@@ -146,7 +158,7 @@ Pom2HgrPaintHost::Pom2HgrPaintHost(EmulationController* emu)
               if (addr < 0xC000) mem.writeRamUnchecked(addr, val);
       }),
       auxWriter_([this](const PaintCardBatcher::Writes& w) {
-          if (!emu_) return;
+          if (!emu_ || !anyRamWrite(w)) return;
           auto st = emu_->lockState();
           emu_->noteChangedByHand();     // a Step Back must not silently undo the editor's write
           uint8_t* aux = st.memory().videoAuxDataMutable();  // the bank on screen, not the CPU's RamWorks bank
@@ -215,11 +227,16 @@ bool Pom2HgrPaintHost::setAltCharSet(bool on)
 // ONE function for every page row and for the "Keep this page on screen"
 // hold (holdShownPage), so a held page is put back exactly as it was picked.
 // `mode` as hgrpaint::VideoPage numbers it: 0 HGR, 1 GR, 2 DHGR, 3 DLGR,
-// 4 TEXT (`col80` for TEXT only). State lock held.
+// 4 TEXT (`col80` for TEXT only). State lock held; the caller has checked
+// canShowMode.
+namespace {
+// A ][ / ][+ has no double modes: nothing to show, and nothing to write.
+bool canShowMode(const Memory& mem, int mode) { return !((mode == 2 || mode == 3) && !mem.isIIE()); }
+} // namespace
+
 void Pom2HgrPaintHost::applyDisplayLocked(Memory& mem, int mode, bool page2, bool col80)
 {
     const bool dbl = (mode == 2 || mode == 3);
-    if (dbl && !mem.isIIE()) return;                // no double modes on a ][ / ][+
     mem.setUnattributedAccess(true);       // the editor's switches name no instruction
     mem.memWrite(mode == 4 ? 0xC051 : 0xC050, 0);   // TEXT / GRAPHICS
     mem.memWrite(0xC052, 0);                        // full screen (MIXED off)
@@ -234,12 +251,19 @@ void Pom2HgrPaintHost::applyDisplayLocked(Memory& mem, int mode, bool page2, boo
     mem.setUnattributedAccess(false);
 }
 
-void Pom2HgrPaintHost::showPage(int mode, bool page2, bool col80)
+bool Pom2HgrPaintHost::showPage(int mode, bool page2, bool col80)
 {
-    if (!emu_) return;
+    if (!emu_) return false;
     auto st = emu_->lockState();
+    // Nothing written, nothing "changed by hand": a refused pick must not
+    // end an input recording nor add a replay barrier (r5 paint 2).
+    if (!canShowMode(st.memory(), mode)) {
+        displayNote_ = "This machine has no double hi-res / lo-res: the screen was left as it is";
+        return false;
+    }
     emu_->noteChangedByHand();     // a Step Back must not silently undo the editor's write
     applyDisplayLocked(st.memory(), mode, page2, col80);
+    return true;
 }
 
 void Pom2HgrPaintHost::setDisplayMode(bool grMode, bool page2) { showPage(grMode ? 1 : 0, page2, false); }
@@ -261,10 +285,28 @@ uint64_t Pom2HgrPaintHost::machineRestarts() const
 // stopped (EmulationController.h:150-162) and restart the machine anyway
 // (noteTimeJump → MachineRestartEpoch), which releases the hold.
 hgrpaint::IHgrPaintHost::HoldResult Pom2HgrPaintHost::holdShownPage(int mode, bool page2, bool col80,
+                                                                    uint64_t restartsAtArm,
                                                                     std::string& why)
 {
     if (!emu_) { why = "no machine"; return HoldResult::Suspended; }
     auto st = emu_->lockState();
+    Memory& mem = st.memory();
+    // Every restart bumps the count under this same lock (the reset paths
+    // and noteTimeJump all run with it held), so a restart between the
+    // editor's check and this write cannot slip through (r5 paint 4).
+    if (pom2::machineRestartEpoch().load(std::memory_order_relaxed) != restartsAtArm) {
+        why = "the machine restarted";
+        return HoldResult::Suspended;
+    }
+    if (!canShowMode(mem, mode)) {
+        why = "this machine has no double hi-res / lo-res";
+        return HoldResult::Suspended;
+    }
+    // Shown: not one write, whatever else holds (looked at first).
+    const Memory::DisplayState d = mem.getDisplayState();
+    if (hgrpaint::shownPageLoss(mode, page2, col80, d.textMode, d.hiRes, d.page2, d.eightyCol,
+                                d.dhgr, d.eightyStore, mem.isIIE()) == hgrpaint::ShownPageLoss::None)
+        return HoldResult::NotNeeded;
     if (emu_->rewindScrubbing()) { why = "a rewind scrub owns the machine"; return HoldResult::Suspended; }
     if (emu_->getMode() != EmulationController::Mode::Running) {
         why = "the machine is stopped";
@@ -274,11 +316,6 @@ hgrpaint::IHgrPaintHost::HoldResult Pom2HgrPaintHost::holdShownPage(int mode, bo
         why = "an input recording or playback runs (a switch written by hand would end it)";
         return HoldResult::Suspended;
     }
-    Memory& mem = st.memory();
-    const Memory::DisplayState d = mem.getDisplayState();
-    if (hgrpaint::shownPageLoss(mode, page2, col80, d.textMode, d.hiRes, d.page2, d.eightyCol,
-                                d.dhgr, d.eightyStore, mem.isIIE()) == hgrpaint::ShownPageLoss::None)
-        return HoldResult::NotNeeded;             // shown: not one write
     emu_->noteChangedByHand();
     applyDisplayLocked(mem, mode, page2, col80);
     displayNote_.clear();                         // the editor shows "Held on screen" instead
@@ -416,6 +453,16 @@ void Pom2HgrPaintHost::renderScratch(ScratchMode m, const uint8_t* main8k,
     default: break;
     }
     gfx_->setHiResMode(mono ? Apple2Display::HiResMode::MonoWhite : colorMode);
+    // A PAL //e's colours come out of its own encoder (PalColourEncoder.h).
+    // The scratch Memory is NTSC and must stay so (its timing is not the
+    // machine's), so it takes the LIVE machine's answer, by the display's
+    // own rule (Apple2Display::palEncoderFor → palenc::fittedTo), read under
+    // the lock: the canvases and the Page Inspector show the screen's
+    // colours on a PAL //e (bug hunt r5 palenc 1).
+    if (emu_) {
+        auto st = emu_->lockState();
+        gfx_->setPalEncoderOverride(Apple2Display::palEncoderFor(st.memory()) ? 1 : 0);
+    }
     gfx_->render(*scratch_);
 
     // Width adaptation: the renderHgrPage contract is a 280-wide buffer, but
@@ -514,6 +561,7 @@ void Pom2HgrPaintHost::renderTextPage(const uint8_t* main1k, const uint8_t* aux1
     if (emu_) {
         auto st = emu_->lockState();
         scratch_->adoptCharRom(st.memory());
+        scratch_->memWrite(st.memory().getDisplayState().an2 ? 0xC05D : 0xC05C, 0);   // its live bank
         phase = Apple2Display::textFlashPhase(st.memory());
     }
     gfx_->setFlashPhaseOverride(phase ? 1 : 0);
@@ -545,6 +593,7 @@ std::vector<const pom2::CharRomEntry*> charSetRows()
 
 std::vector<hgrpaint::IHgrPaintHost::CharSetInfo> Pom2HgrPaintHost::characterSets()
 {
+    failedSet_ = -1;   // a new list: every set may be tried again
     std::vector<CharSetInfo> out;
     CharSetInfo running;
     const std::string file = pom2::utf8(pom2::fsPath(runningSetPath_).filename());
@@ -580,22 +629,31 @@ bool Pom2HgrPaintHost::adoptCharSet(int set)
         if (!emu_) return false;
         auto st = emu_->lockState();
         scratch_->adoptCharRom(st.memory());
+        // A dual-bank generator (an 8 KB international or French Touch part)
+        // shows the bank AN2 selects: the live machine's (r5 textart 5).
+        scratch_->memWrite(st.memory().getDisplayState().an2 ? 0xC05D : 0xC05C, 0);
         return true;
     }
     const auto rows = charSetRows();
     if (static_cast<std::size_t>(set) > rows.size()) return false;
+    // A set that failed is not read again on every redraw (a flash phase
+    // redraws the preview); characterSets() — a dialog opening — retries.
+    if (set == failedSet_) return false;
     if (setRomLoaded_ != set) {
         const pom2::CharRomEntry& e = *rows[static_cast<std::size_t>(set - 1)];
         const std::string path = pom2::resolveCharRomPath(e.path);
-        if (path.empty()) return false;
         // A file read, but on a private Memory and with no lock held.
         auto m = std::make_unique<Memory>();
         m->setIIEMode(e.isIIeClass);
-        if (!m->loadCharRom(path.c_str(), e.bank)) return false;
+        if (path.empty() || !m->loadCharRom(path.c_str(), e.bank)) {
+            failedSet_ = set;
+            return false;
+        }
         setRom_ = std::move(m);
         setRomLoaded_ = set;
     }
     scratch_->adoptCharRom(*setRom_);
+    scratch_->memWrite(0xC05C, 0);   // a catalogue set: its first bank
     return true;
 }
 
@@ -631,6 +689,12 @@ bool Pom2HgrPaintHost::characterSetGlyphs(int set, bool altChar, CharSetGlyphs& 
     }
     out.lowercase = scratch_->charRomHasLowercase();
     out.altSet = scratch_->charRom().size() >= 4096;
+    // The running machine's own set: an ALTCHARSET half only on a //e-class
+    // machine (a //e dump on a ][+ has none to select).
+    if (set == 0 && emu_) {
+        auto st = emu_->lockState();
+        out.altSet = out.altSet && st.memory().isIIE();
+    }
     return true;
 }
 

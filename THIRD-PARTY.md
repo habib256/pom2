@@ -118,7 +118,7 @@ dumps and say so plainly.
 | `ssc_341-0065-a.bin` | Apple Computer, Inc. | Super Serial Card EPROM (341-0065-A). |
 | `341-0358-A.bin` | Apple Computer, Inc. | Apple II Workstation Card firmware. |
 | `341-0438-a.bin`, `342-0274-a.e9`, `342-0326-a.f12` | Apple Computer, Inc. | //c-class and peripheral firmware. |
-| `liron.rom` | Apple Computer, Inc. | Liron / Apple Disk 3.5 controller EPROM, from the public BMOW/Yellowstone dump. |
+| `liron.rom` | Apple Computer, Inc. | Liron (UniDisk 3.5 interface card) EPROM, from the public BMOW/Yellowstone dump. |
 | `cffa20ee02.bin`, `cffa20eec02.bin` | R&D Automation (Rich Dreher) | CFFA 2.0 firmware, distributed by its author on his site; no written permission on record here. |
 | `grappler_plus.bin` | Orange Micro, Inc. (defunct) | Grappler+ EPROM; no permission on record. |
 | `grappler_eps-1.bin` | Orange Micro, Inc. (defunct) | Original Grappler (1981) EPROM, from MAME's a2grappler set; no permission on record. |

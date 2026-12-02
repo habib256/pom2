@@ -116,18 +116,31 @@ struct ChromaMatrix {
 };
 const ChromaMatrix& chromaMatrix();
 
-/// Which machines have this encoder. [B] Sather p. 8-17: the PAL //e
-/// motherboard ("an American motherboard with ... a built-in Eurocolor
-/// card"). Not the //c PAL: [A, reported] its composite output is
-/// monochrome on a PAL monitor and PAL colour needs Apple's A2M4023
-/// adapter (lukazi, "IIc PAL colour", 2015; hackaday.io project 183445);
-/// [E] its onboard burst is the NTSC-style 3.56 MHz one (applefritter node
-/// 33920). Its composite keeps the NTSC rules (Apple2Display_Burst.cpp);
-/// DEV § PAL colour encoder has the open owner question. Settled by: the
-/// European //c's and the A2M4023's schematics.
-inline bool fittedTo(bool palStandard, bool iicClass)
+/// Which machines have this encoder: the PAL //e motherboard only.
+/// [B] Sather, Understanding the Apple IIe, p. 8-17: "an American
+///     motherboard with a 14.25 MHz oscillator, ... and a built-in
+///     Eurocolor card".
+/// [B] Sather, Understanding the Apple II (1983), p. 1-5 and p. 8-14: the
+///     ][ / ][+ "Eurapple" jumpers give 50 Hz scanning "but not color signal
+///     compatibility"; "a 'Eurocolor' card in slot seven is necessary for
+///     European color compatibility". POM2 has no Eurocolor card, so a
+///     ][ / ][+ on PAL timing sends its own NTSC-style signal.
+/// [E] The //c PAL — owners' reports (lukazi, "IIc PAL colour", 2015;
+///     hackaday.io project 183445; applefritter node 33920), no Apple
+///     document and no measurement in hand: no PAL encoder on the board; its
+///     composite is monochrome on a PAL-only monitor, its signal carries the
+///     NTSC-style 3.56 MHz burst, and PAL colour came from Apple's A2M4023
+///     adapter.
+/// Those machines keep the NTSC colour rules with PAL line timing
+/// (Apple2Display_Burst.cpp): the colours of a monitor that decodes that
+/// 3.56 MHz signal. Whether POM2's composite modes should show a PAL-only
+/// monitor's monochrome for them instead is an open owner question (DEV §
+/// PAL colour encoder). Settled by: the European //c's and the A2M4023's
+/// schematics.
+/// `iieMotherboard`: the machine is a //e (Memory::isIIE() and not a //c).
+inline bool fittedTo(bool palStandard, bool iieMotherboard)
 {
-    return palStandard && !iicClass;
+    return palStandard && iieMotherboard;
 }
 
 /// The model's constants, each graded in PalColourEncoder.cpp.

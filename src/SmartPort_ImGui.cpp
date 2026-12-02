@@ -95,11 +95,18 @@ SmartPort_ImGui::Result SmartPort_ImGui::render(
     {
         static const int   kCounts[] = { 2, 4, 6, 8, 10, 12, 14 };
         static const char* kLabels[] = { "2", "4", "6", "8", "10", "12", "14" };
+        // The 1991 card takes two drives ([B] Apple II 3.5 Disk Controller
+        // Card Owner's Guide p. 2): 2 is its only choice
+        // (SmartPortCard::setUnitCount clamps a new configuration there).
+        const int choices = snap.superDrive ? 1 : 7;
         int cur = 0;
-        for (int i = 0; i < 7; ++i) if (kCounts[i] == snap.unitCount) cur = i;
+        for (int i = 0; i < choices; ++i) if (kCounts[i] == snap.unitCount) cur = i;
         ImGui::SetNextItemWidth(70.0f);
-        if (ImGui::BeginCombo("units", kLabels[cur])) {
-            for (int i = 0; i < 7; ++i) {
+        // The count as it is: a restored session may hold more than the
+        // choices offer (SmartPortCard::setUnitCount keeps a session's).
+        const std::string preview = std::to_string(snap.unitCount);
+        if (ImGui::BeginCombo("units", preview.c_str())) {
+            for (int i = 0; i < choices; ++i) {
                 if (ImGui::Selectable(kLabels[i], i == cur) && i != cur)
                     r.setUnitCount = kCounts[i];
             }
@@ -107,11 +114,33 @@ SmartPort_ImGui::Result SmartPort_ImGui::render(
         }
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Units the card answers for. 0/1 are drive 1/2 of slot %d;\n"
-                              "ProDOS 8 2.4+ maps later units to free slots; RAM and other disks use entries too.",
+                              "ProDOS 8 2.4+ maps later units to free slots; RAM and other disks use entries too.\n"
+                              "Apple supports two UniDisk 3.5 per card or //c (two drives on the 1991\n"
+                              "SuperDrive card too); more is a modern-device extension.",
                               snap.slot);
     }
     ImGui::TextDisabled(
         "ProDOS sees unit 0 / 1 as drive 1 / 2 of slot %d.", snap.slot);
+    bool anyMedia = false;
+    std::string unreachable;
+    for (size_t k = 0; k < snap.units.size(); ++k) {
+        const UnitSnapshot& u = snap.units[k];
+        if (!u.loaded) continue;
+        anyMedia = true;
+        if (static_cast<int>(k) < snap.unitCount) continue;
+        unreachable += (unreachable.empty() ? "" : ", ") + std::string("bay ") +
+                       std::to_string(k) + " (" + u.path + ")";
+    }
+    // [B] Apple II Technical Notes, UniDisk 3.5 #2; [C] the 16 KB ROM's $C500
+    // page has no block-device signature (SystemProfile.cpp).
+    if (snap.iicRom255 && anyMedia)
+        ImGui::TextDisabled("A real ROM 255 //c cannot reach a UniDisk 3.5 (Apple added it "
+                            "in ROM 0). POM2 serves its own boot page here.");
+    // A bay past the unit count keeps its medium and its settings keys, but
+    // the guest cannot reach it — say which, so the user can move them.
+    if (!unreachable.empty())
+        ImGui::TextWrapped("Not reachable on this card (%d units): %s",
+                           snap.unitCount, unreachable.c_str());
     ImGui::Separator();
 
     const size_t shown = std::min<size_t>(

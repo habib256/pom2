@@ -66,14 +66,32 @@ namespace dv = pom2::diskview;
 using pom2::HeadTrail;
 using pom2::TrailClock;
 
-std::filesystem::path tempFile(const std::string& name, std::size_t bytes, int seed)
+/// A scratch image, removed when it goes out of scope — on every path out of
+/// the test. Declare it BEFORE the object that mounts it: that one is then
+/// destroyed first, and a medium written back at destruction cannot leave
+/// the file behind.
+struct TempImage {
+    std::filesystem::path path;
+    explicit TempImage(std::filesystem::path p) : path(std::move(p)) {}
+    TempImage(const TempImage&) = delete;
+    TempImage& operator=(const TempImage&) = delete;
+    TempImage(TempImage&& o) noexcept : path(std::move(o.path)) { o.path.clear(); }
+    ~TempImage()
+    {
+        std::error_code ec;
+        if (!path.empty()) std::filesystem::remove(path, ec);
+    }
+    std::string string() const { return path.string(); }
+};
+
+TempImage tempFile(const std::string& name, std::size_t bytes, int seed)
 {
-    const auto path = std::filesystem::temp_directory_path() / name;
-    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    TempImage image(std::filesystem::temp_directory_path() / name);
+    std::ofstream f(image.path, std::ios::binary | std::ios::trunc);
     std::vector<char> data(bytes);
     for (std::size_t i = 0; i < data.size(); ++i) data[i] = static_cast<char>((i * 131 + seed) & 0xFF);
     f.write(data.data(), static_cast<std::streamsize>(data.size()));
-    return path;
+    return image;
 }
 
 void trailModel()
@@ -182,7 +200,7 @@ void geometry35()
     // 4:1 on an Apple II disk, 2:1 on a Mac one).
     const auto order = [](int n, int interleave) {
         std::vector<int> v;
-        for (int p = 0; p < n; ++p) v.push_back(pom2::sony35::sectorInSlot(p, n, interleave));
+        for (int slot = 0; slot < n; ++slot) v.push_back(pom2::sony35::sectorInSlot(slot, n, interleave));
         return v;
     };
     CHECK(order(12, 4) == (std::vector<int>{0, 3, 6, 9, 1, 4, 7, 10, 2, 5, 8, 11}));
@@ -253,7 +271,7 @@ void blockMap()
     write[777] = now - 10;                                // one fresh write
     read[40000] = now - pom2::kTrailHorizon - 1;          // faded away
     std::vector<dv::BlockCell> cells;
-    dv::poolBlocks(read, write, now, 256, 64, 64, cells);
+    dv::poolBlocks(read, write, dv::TrailTime::at(now), 256, 64, 64, cells);
     CHECK(cells.size() == 64u * 64u);
     int lit = 0, written = 0;
     for (const auto& c : cells) {
@@ -266,10 +284,94 @@ void blockMap()
     CHECK(hot.read == 255);
     // A volume that does not fill its last row: those cells are not used.
     std::vector<uint32_t> small(280, 0);
-    dv::poolBlocks(small, small, now, 32, 32, 9, cells);
+    dv::poolBlocks(small, small, dv::TrailTime::at(now), 32, 32, 9, cells);
     CHECK(cells.size() == 32u * 9u && cells[8 * 32 + 23].used && !cells[8 * 32 + 24].used);
     const auto base = dv::blockColour(cells[0], {40, 136, 255}, {255, 56, 48});
     CHECK((base >> 24) == 0xFF);
+}
+
+// The window's time: the disk turbo's frames count at the machine's normal
+// rate, so a mark made during a burst lasts ~3 s on screen.
+void trailTime()
+{
+    dv::TrailTime t;
+    t.advance(1000);
+    t.advance(1080);                                      // a normal frame: 80 stamps
+    CHECK(t.age(1000) == 80);
+    t.advance(5080, 80.0 / 4000.0);                       // a turbo frame: 4000 stamps count 80
+    CHECK(t.age(1080) == 80 && t.age(1000) == 160);
+    CHECK(t.age(3080) == 40);                             // part of a turbo frame: in proportion
+    for (int i = 0; i < 20; ++i) t.advance(t.now() + 4000, 80.0 / 4000.0);   // 20 s of machine time
+    CHECK(t.level(5080) > 0.5f);                          // ~0.4 s shown: still bright
+    CHECK(dv::trailLevel(5080, t.now()) == 0.0f);         // by machine time alone, long gone
+    const float before = t.level(5080);
+    t.advance(t.now());                                   // paused: nothing moves
+    CHECK(t.level(5080) == before);
+    t.advance(2000);                                      // a rewind
+    CHECK(t.age(2500) == dv::kNeverAccessed && t.age(1500) == 500);
+    std::vector<uint32_t> r(32, 0), w(32, 0);
+    r[3] = 1;                                             // read long ago
+    std::vector<dv::BlockCell> cells;
+    dv::poolBlocks(r, w, dv::TrailTime::at(1'000'000), 16, 16, 2, cells, 0.16f);
+    CHECK(cells[3].read == 41 && cells[4].read == 0);     // touched: a faint tint stays
+}
+
+// "Drive in use": the shown device follows the device accessed, without
+// flapping between two used in turn.
+void followRule()
+{
+    using dv::Activity;
+    constexpr uint32_t never = dv::kNeverAccessed;
+    dv::Follow f;
+    uint32_t now = 1000;
+    CHECK(dv::follow(f, {{1, never}, {2, never}}, now) == -1);   // nothing read yet
+    CHECK(dv::follow(f, {{1, never}, {2, 0}}, ++now) == 2);      // the boot device, at once
+    CHECK(dv::follow(f, {{1, never}, {2, 5000}}, now += 5000) == 2);  // idle: it stays
+    // Device 1 becomes the busy one: held until it has been for ~0.25 s.
+    const uint32_t start = now;
+    int shown = 2;
+    while (now - start < dv::kHoldStamps - 10) shown = dv::follow(f, {{1, 0}, {2, 40}}, now += 20);
+    CHECK(shown == 2);
+    while (now - start < dv::kHoldStamps + 40) shown = dv::follow(f, {{1, 0}, {2, 40}}, now += 20);
+    CHECK(shown == 1);
+    // A copy between 1 and 2: the busiest flips every frame, both stay busy —
+    // the pane does not flap.
+    for (int i = 0; i < 400; ++i) {
+        const bool one = i % 2 == 0;
+        shown = dv::follow(f, {{1, one ? 0u : 30u}, {2, one ? 30u : 0u}}, now += 20);
+        CHECK(shown == 1);
+    }
+    // The shown device goes quiet while two others take turns: after ~1 s of
+    // quiet it lets go, though neither other was busiest for 0.25 s straight.
+    uint32_t quiet = 0;
+    for (int i = 0; i < 400 && shown == 1; ++i) {
+        quiet += 20;
+        const bool two = i % 2 == 0;
+        shown = dv::follow(f, {{1, quiet}, {2, two ? 0u : 30u}, {3, two ? 30u : 0u}}, now += 20);
+    }
+    CHECK(shown == 2 || shown == 3);
+    CHECK(quiet >= dv::kQuietStamps);
+    // A short read on another device, then silence: once it has stayed the
+    // device accessed last for the hold, the pane moves there.
+    {
+        dv::Follow h;
+        uint32_t clock = 50'000;
+        CHECK(dv::follow(h, {{1, 0}, {2, never}}, clock) == 1);
+        uint32_t idle1 = 0, idle2 = 0;
+        CHECK(dv::follow(h, {{1, idle1 += 100}, {2, idle2}}, clock += 100) == 1);   // 2 read once
+        int s = 1;
+        while (s == 1 && idle2 < dv::kHoldStamps + 200)
+            s = dv::follow(h, {{1, idle1 += 60}, {2, idle2 += 60}}, clock += 60);
+        CHECK(s == 2 && idle2 >= dv::kHoldStamps);
+    }
+    // A device gone from the inventory is let go; the next busy one is taken.
+    CHECK(dv::follow(f, {{1, never}}, now += 20) == -1);
+    CHECK(dv::follow(f, {{1, 0}}, now += 20) == 1);
+    // A rewind (the clock going back) restarts the hold, it does not switch.
+    dv::Follow g;
+    CHECK(dv::follow(g, {{1, 0}, {2, never}}, 10000) == 1);
+    CHECK(dv::follow(g, {{1, 900}, {2, 0}}, 10010) == 1);
+    CHECK(dv::follow(g, {{1, 900}, {2, 0}}, 500) == 1);
 }
 
 void blockBacking()
@@ -301,8 +403,6 @@ void blockBacking()
     CHECK(!backing.blocksObserved());
     CHECK(backing.readBlock(5, buf));
     backing.eject();
-    std::filesystem::remove(a);
-    std::filesystem::remove(b);
 }
 
 void disk35Image()
@@ -324,8 +424,6 @@ void disk35Image()
     v = image.headTrail().take(image.mountId());
     CHECK(v.read[1] == 0 && v.lastPos == -1);
     image.eject();
-    std::filesystem::remove(path);
-    std::filesystem::remove(other);
 }
 
 // The one decision the Sony drive's encoder and the nominal picture share
@@ -407,8 +505,6 @@ void diskIICard()
     CHECK(card->insertDisk(0, b.string()));
     v = card->headTrail(0).take(0);
     CHECK(v.read[6] == 0 && v.write[10] == 0);
-    std::filesystem::remove(a);
-    std::filesystem::remove(b);
 }
 
 }  // namespace
@@ -419,6 +515,8 @@ int main()
     geometry35();
     gcrFormatDecision();
     blockMap();
+    trailTime();
+    followRule();
     blockBacking();
     disk35Image();
     diskIICard();

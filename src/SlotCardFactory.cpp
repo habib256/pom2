@@ -504,11 +504,15 @@ SlotCardFactory::Result SlotCardFactory::create(const Request& request) const
     if (request.key == "smartport35" || request.key == "superdrive") {
         if (request.key == "superdrive" && !superDriveFitsProfile(request.profile)) {
             result.warningCategory = "SuperDrive";
-            result.warning = "Apple IIe SuperDrive requires an Apple IIe profile";
+            result.warning = "Apple II 3.5 Disk Controller Card (SuperDrive) "
+                             "requires an Apple IIe profile";
             return result;
         }
         auto card = std::make_unique<SmartPortCard>(request.slot);
         card->setSuperDriveMode(request.key == "superdrive");
+        // A new SuperDrive card is a two-drive card (SmartPortCard::
+        // setUnitCount clamps; the default count is the SmartPort card's 8).
+        if (request.key == "superdrive") card->setUnitCount(2);
         if (request.key == "smartport35" &&
             !profileConfig(request.profile).noPhysicalSlots) {
             const std::string rom = locate_("roms/liron.rom");
@@ -521,6 +525,10 @@ SlotCardFactory::Result SlotCardFactory::create(const Request& request) const
         return result;
     }
 
+    // No profile gate, and none is owed: [B] the UniDisk 3.5 Owner's Manual
+    // (1984) names the Apple II, II Plus and IIe for this card, 64 KB of RAM
+    // being the one requirement, and [C] its firmware is NMOS-only code
+    // (LironCard.h), so a ][ or ][+'s 6502 runs it.
     if (request.key == "liron") {
         auto card = std::make_unique<pom2::LironCard>(request.slot);
         // The dump through the locator, like every other card's: the card's

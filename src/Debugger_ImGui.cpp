@@ -434,7 +434,7 @@ bool Debugger_ImGui::loadSymbolFile(const std::string& path)
     if (path.size() < sizeof(symbolPath_))
         std::snprintf(symbolPath_, sizeof(symbolPath_), "%s", path.c_str());
     // File I/O stays outside stateMutex. Bound allocation before read.
-    std::ifstream input(std::filesystem::u8path(path), std::ios::binary | std::ios::ate);
+    std::ifstream input(pom2::fsPath(path), std::ios::binary | std::ios::ate);
     const auto size = input ? input.tellg() : std::streampos{-1};
     const bool cc65 = cc65dbg::isDebugFilePath(path);
     if (size < 0 || size > (cc65 ? kCc65DebugFileLimit : 4 * 1024 * 1024)) {
@@ -469,8 +469,8 @@ SessionDebuggerUi Debugger_ImGui::sessionUi(bool withPaths) const
         const auto absolute = [](const std::string& p) {
             if (p.empty()) return std::string();
             std::error_code ec;
-            const auto a = std::filesystem::absolute(std::filesystem::u8path(p), ec);
-            return ec ? std::string() : a.lexically_normal().u8string();
+            const auto a = std::filesystem::absolute(pom2::fsPath(p), ec);
+            return ec ? std::string() : pom2::utf8(a.lexically_normal());
         };
         if (symbols_.size()) ui.symbolsPath = absolute(loadedSymbolsPath_);
         if (sourceMap_.size()) ui.sourceMapPath = absolute(loadedSourceMapPath_);
@@ -495,7 +495,7 @@ void Debugger_ImGui::applySessionUi(const SessionDebuggerUi& ui, bool replace,
     const auto symbolsFrom = [&](const std::string& path) {
         if (path.empty() || pinnedSymbols_ || (symbols_.size() && !replace)) return;
         std::error_code ec;
-        if (!std::filesystem::is_regular_file(std::filesystem::u8path(path), ec)) {
+        if (!std::filesystem::is_regular_file(pom2::fsPath(path), ec)) {
             notes.push_back("symbols: " + path + " is missing; none loaded"); return;
         }
         if (!loadSymbolFile(path)) notes.push_back("symbols: " + symbolStatus_);
@@ -503,7 +503,7 @@ void Debugger_ImGui::applySessionUi(const SessionDebuggerUi& ui, bool replace,
     const auto sourceMapFrom = [&](const std::string& path) {
         if (path.empty() || pinnedSourceMap_ || (sourceMap_.size() && !replace)) return;
         std::error_code ec;
-        if (!std::filesystem::is_regular_file(std::filesystem::u8path(path), ec)) {
+        if (!std::filesystem::is_regular_file(pom2::fsPath(path), ec)) {
             notes.push_back("source map: " + path + " is missing; none loaded"); return;
         }
         if (!loadSourceMapFile(path)) notes.push_back("source map: " + sourceStatus_);
@@ -1327,7 +1327,7 @@ bool Debugger_ImGui::loadSourceMapFile(const std::string& path)
     // plain map still meets the importer's own 4 MiB.
     std::string text;
     {
-        std::ifstream file(std::filesystem::u8path(path), std::ios::binary | std::ios::ate);
+        std::ifstream file(pom2::fsPath(path), std::ios::binary | std::ios::ate);
         const auto size = file ? file.tellg() : std::streampos{-1};
         if (size < 0 || size > kCc65DebugFileLimit) {
             sourceStatus_ = "Cannot read the map file (maximum 16 MiB).";
@@ -1354,7 +1354,7 @@ bool Debugger_ImGui::loadSourceMapFile(const std::string& path)
     if (cc65 && !cc65dbg::toSourceMap(text,converted,sourceStatus_)) return false;
     if (isAcme && !acme::toSourceMap(text,report,sourceStatus_,{},label)) return false;
     if (!sourceMap_.load(cc65 ? converted.text : isAcme ? report.text : text,sourceStatus_)) return false;
-    sourceRoot_=std::filesystem::u8path(path).parent_path().u8string();
+    sourceRoot_=pom2::utf8(pom2::fsPath(path).parent_path());
     sourceStatus_=std::to_string(sourceMap_.size())+" source ranges loaded"+
         (cc65 ? " from cc65 debug info." : isAcme ? " from an ACME report." : ".");
     if (report.unresolved)
@@ -1414,7 +1414,7 @@ void Debugger_ImGui::drawSource(EmulationController& ctrl, const Snapshot& snap)
         if (!there) ctrl.debugger().addBreakpoint(entry->start.addr,entry->start.bank);
         ctrl.syncDebugHook();
     }
-    const auto path=(std::filesystem::u8path(sourceRoot_)/std::filesystem::u8path(entry->file)).lexically_normal();
+    const auto path=(pom2::fsPath(sourceRoot_)/pom2::fsPath(entry->file)).lexically_normal();
     // A row names its file as the map's author wrote it — absolute, or
     // climbing with "..". A map can arrive inside a session anyone may hand
     // over, so a share or the automounter's /net is not opened from here
@@ -1425,7 +1425,7 @@ void Debugger_ImGui::drawSource(EmulationController& ctrl, const Snapshot& snap)
         std::error_code ec;
         const std::filesystem::path root = sourceRoot_.empty()
             ? std::filesystem::current_path(ec)
-            : std::filesystem::absolute(std::filesystem::u8path(sourceRoot_), ec);
+            : std::filesystem::absolute(pom2::fsPath(sourceRoot_), ec);
         if (ec || reachesNetworkFrom(entry->file, root)) return true;
         const std::filesystem::path physicalRoot = std::filesystem::weakly_canonical(root, ec);
         return physicallyReachesAutomount(pom2::utf8((root/pom2::fsPath(entry->file)).lexically_normal()),
@@ -1448,8 +1448,8 @@ void Debugger_ImGui::drawSource(EmulationController& ctrl, const Snapshot& snap)
         std::istringstream input(text); std::string line;
         while (std::getline(input,line)) sourceLines_.push_back(std::move(line));
     };
-    if (sourceFile_!=path.u8string()) {
-        sourceFile_=path.u8string();
+    if (sourceFile_!=pom2::utf8(path)) {
+        sourceFile_=pom2::utf8(path);
         loadSource();
     }
     ImGui::SameLine();
@@ -1490,7 +1490,7 @@ void Debugger_ImGui::drawTraceAndExport(EmulationController& ctrl)
         const auto r = nativeFileDialogAvailable()
             ? nativeFileDialog(true, title, ext, "", name, path) : FileDialogResult::Unavailable;
         if (r == FileDialogResult::Cancelled) return std::string();
-        if (r == FileDialogResult::Unavailable) path = (userDataDir() / pom2::fsPath(name)).u8string();
+        if (r == FileDialogResult::Unavailable) path = pom2::utf8(userDataDir() / pom2::fsPath(name));
         return path;
 #endif
     };
@@ -1507,7 +1507,7 @@ void Debugger_ImGui::drawTraceAndExport(EmulationController& ctrl)
                 // The file is created BEFORE the machine lock is taken: no
                 // file I/O under stateMutex (CLAUDE.md); the trace is then
                 // attached to the machine under the lock.
-                if (t->openFile(std::filesystem::u8path(path), "", why)) {
+                if (t->openFile(pom2::fsPath(path), "", why)) {
                     auto st = ctrl.lockState();
                     t->attach(st.cpu(), st.memory());
                     trace_ = std::move(t);
@@ -1561,7 +1561,7 @@ void Debugger_ImGui::drawTraceAndExport(EmulationController& ctrl)
             if (!path.empty()) {
                 const std::string text = callgrindProfile(profile, symbols_.size() ? &symbols_ : nullptr, "POM2");
                 std::error_code ec;
-                traceStatus_ = writeFileAtomic(std::filesystem::u8path(path), text.data(), text.size(), ec)
+                traceStatus_ = writeFileAtomic(pom2::fsPath(path), text.data(), text.size(), ec)
                     ? "profile saved to " + path + " (open it in KCachegrind)"
                     : "cannot write " + path + ": " + ec.message();
 #ifdef __EMSCRIPTEN__
@@ -1569,7 +1569,7 @@ void Debugger_ImGui::drawTraceAndExport(EmulationController& ctrl)
                     std::string err;
                     traceStatus_ = downloadBrowserFile(path, "callgrind.out.pom2", err)
                         ? "profile downloaded (callgrind.out.pom2)" : "download failed: " + err;
-                    std::filesystem::remove(std::filesystem::u8path(path), ec);
+                    std::filesystem::remove(pom2::fsPath(path), ec);
                 }
 #endif
             }

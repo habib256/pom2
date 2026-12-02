@@ -1,0 +1,59 @@
+// POM2 Apple II Emulator
+// Copyright (C) 2026 VERHILLE Arnaud
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+// DiskInspector_ImGui — the Disk Inspector window (Tools ▸ Inspectors): the
+// surface of a 5.25" disk, or the two sides of a 3.5" one side by side, with
+// the head and its fading trail; the block map of a block device. A class of
+// its own (not a MainWindow member function) so `disk_inspector_ui_probe`
+// can draw the real window off screen over a real machine. The inventory and
+// the per-frame read of the machine are DiskInspectorDevices', the rules
+// DiskInspectorView's (GL-free, tested), the painting DiskInspectorPaint's.
+
+#ifndef POM2_DISK_INSPECTOR_IMGUI_H
+#define POM2_DISK_INSPECTOR_IMGUI_H
+
+#include "DiskInspectorPane.h"
+#include "DiskInspectorView.h"
+
+class EmulationController;
+
+namespace pom2 {
+
+class DiskInspectorWindow {
+public:
+    DiskInspectorWindow();
+    /// Every frame, open or not: the frame it is closed, the block devices
+    /// it observes are let go. Takes the machine lock itself (twice at most).
+    void render(EmulationController& ctl, bool& open);
+    /// Show device `id` in the first pane, pinned (Slot Config's Inspect).
+    void inspect(int id);
+    /// With the GL context current, before it goes.
+    void releaseTextures();
+    /// The "Compare drives" tick (the probe sets it; a user ticks it).
+    void setCompare(bool on) { compare_ = on; }
+
+private:
+    DiskInspectorPane panes_[2];
+    diskview::Follow follow_[2];
+    diskview::TrailTime time_;   // what the marks fade by (DiskInspectorView.h)
+    bool compare_ = false;
+    bool focus_ = false;
+    bool followRead_ = false;   // the follow choices read from ImGui's state storage
+};
+
+}  // namespace pom2
+
+#endif  // POM2_DISK_INSPECTOR_IMGUI_H

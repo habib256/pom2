@@ -70,10 +70,15 @@ struct Call {
 //    gives unit $00 only). The firmware sends it to the drive and reports
 //    the drive's answer — $7F from POM2's bus responder, which says "last
 //    in chain"; the card answers $28.
+//  * That INIT re-runs the firmware's chain scan, so after it the Liron's
+//    bay 1 — emptied after the first scan — is no drive any more (an empty
+//    bay takes no chain number, 2026-12-02): "INIT unit 2" then answers $28
+//    from the firmware's own count check, the HLE card's answer, and is
+//    compared as an agreement. The empty unit's DIB is asked BEFORE it.
 bool knownDivergence(const char* what)
 {
     const std::string w = what;
-    return w == "STATUS unit 0 code 0" || w == "INIT unit 1" || w == "INIT unit 2";
+    return w == "STATUS unit 0 code 0" || w == "INIT unit 1";
 }
 
 struct Result {
@@ -179,19 +184,42 @@ int main()
     }
 
     // The real firmware, two units, a disk in unit 1.
+    //
+    // A Liron bay with no disk is NO drive at the INIT scan (2026-12-02,
+    // LironCard.h `ImageUnit::joinsChainAtInit`), so the Liron's "drive with
+    // no disk" is made the way a real one is: a disk in bay 1 when the
+    // firmware numbers the chain, ejected after. It keeps its number and
+    // answers offline until the next bus reset — the HLE card's empty
+    // SmartPort35Unit above. The first call below is the one that INITs.
     Machine real;
     if (!loadIIe(real, rom)) { std::printf("FAIL: //e ROM\n"); return 1; }
+    const std::string second = pom2test::tempPath("smartport_liron_parity_bay1.po");
+    std::filesystem::copy_file(image, second, std::filesystem::copy_options::overwrite_existing);
+    pom2::LironCard* realLiron = nullptr;
     {
         auto card = std::make_unique<pom2::LironCard>(kSlot);
         if (!card->romLoaded()) { std::printf("FAIL: Liron ROM: %s\n", card->lastError().c_str()); return 1; }
         card->setUnitCount(2);
         std::string err;
         if (!card->mountBay(0, image, err)) { std::printf("FAIL: Liron mount: %s\n", err.c_str()); return 1; }
+        if (!card->mountBay(1, second, err)) { std::printf("FAIL: Liron mount bay 1: %s\n", err.c_str()); return 1; }
+        realLiron = card.get();
         real.mem.slotBus().plug(kSlot, std::move(card));
     }
 
     const uint8_t lo = kBuf & 0xFF, hi = kBuf >> 8;
     const uint8_t clo = kCtl & 0xFF, chi = kCtl >> 8;
+    {
+        const Result init = spCall(real, { "STATUS unit 0 (INIT)", 0x00, {3, 0, lo, hi, 0x00}, 8 });
+        if (!init.returned || init.carry || init.bytes.empty() || init.bytes[0] != 2) {
+            std::printf("FAIL: the Liron's first call did not number two drives (%s)\n", hex(init).c_str());
+            return 1;
+        }
+        if (!realLiron->ejectBay(1) || realLiron->bayInfo(1).loaded) {
+            std::printf("FAIL: eject bay 1\n");
+            return 1;
+        }
+    }
     const std::vector<Call> calls = {
         { "STATUS unit 0 code 0",        0x00, {3, 0, lo, hi, 0x00}, 8 },
         { "STATUS unit 1 code 0",        0x00, {3, 1, lo, hi, 0x00}, 4 },
@@ -201,6 +229,7 @@ int main()
         { "STATUS unit 1 code 5",        0x00, {3, 1, lo, hi, 0x05}, 8 },
         { "STATUS unit 0 code 3",        0x00, {3, 0, lo, hi, 0x03}, 0 },
         { "STATUS unit 2 (empty)",       0x00, {3, 2, lo, hi, 0x00}, 4 },
+        { "STATUS unit 2 code 3 (DIB)",  0x00, {3, 2, lo, hi, 0x03}, 25 },
         { "STATUS unit 9 (none)",        0x00, {3, 9, lo, hi, 0x00}, 0 },
         { "STATUS bad pcount",           0x00, {2, 1, lo, hi, 0x00}, 0 },
         { "READ unit 1 block 2",         0x01, {3, 1, lo, hi, 2, 0, 0}, 4 },
@@ -236,7 +265,6 @@ int main()
         { "command $0A unit 0",          0x0A, {3, 0, lo, hi, 0x00}, 0 },
         { "CONTROL unit 1 code 5",       0x04, {3, 1, clo, chi, 0x05}, 0 },
         { "CONTROL unit 1 code 7",       0x04, {3, 1, clo, chi, 0x07}, 0 },
-        { "STATUS unit 2 code 3 (DIB)",  0x00, {3, 2, lo, hi, 0x03}, 25 },
     };
     for (Machine* m : { &hle, &real }) {
         m->mem.memWrite(kCtl, 0);
@@ -321,6 +349,30 @@ int main()
         if (!(r0.returned && !r0.carry && !r0.bytes.empty() && r0.bytes[0] == 1)) {
             std::printf("FAIL: STATUS unit 0 counts a bay with no drive (%s)\n",
                         hex(r0).c_str());
+            ++g_failures;
+        }
+
+        // The Liron's bay with no disk is the same "no drive" (2026-12-02):
+        // the real firmware's INIT finds one device, and unit 2 is refused
+        // by the firmware's own count check ($CCD1) exactly as the HLE card
+        // refuses its bayless unit.
+        Machine bareReal;
+        if (!loadIIe(bareReal, rom)) { std::printf("FAIL: //e ROM\n"); return 1; }
+        auto liron2 = std::make_unique<pom2::LironCard>(kSlot);
+        liron2->setUnitCount(2);
+        std::string err;
+        if (!liron2->mountBay(0, image, err)) { std::printf("FAIL: bare Liron mount: %s\n", err.c_str()); return 1; }
+        bareReal.mem.slotBus().plug(kSlot, std::move(liron2));
+        const Result l0 = spCall(bareReal, status0);
+        const Result l2 = spCall(bareReal, status2);
+        std::printf("  %-26s %s\n", "Liron STATUS unit 0", hex(l0).c_str());
+        std::printf("  %-26s %s\n", "Liron STATUS unit 2", hex(l2).c_str());
+        if (!(l0.returned && !l0.carry && !l0.bytes.empty() && l0.bytes[0] == 1)) {
+            std::printf("FAIL: a Liron with one disk numbers more than one drive\n");
+            ++g_failures;
+        }
+        if (!(l2.returned && l2.carry && l2.a == rs.a)) {
+            std::printf("FAIL: the Liron's unit 2 (empty bay) is not refused as the HLE card's is\n");
             ++g_failures;
         }
     }

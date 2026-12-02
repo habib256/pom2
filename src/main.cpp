@@ -18,6 +18,7 @@
 #include "CliDispatcher.h"
 #include "Settings.h"
 #include "TnfsMedia.h"
+#include "MediaAutosave.h"
 #include "MediaSource.h"
 #include "Pom2Build.h"
 #include "IconsFontAwesome6.h"
@@ -1294,6 +1295,9 @@ int main(int argc, char* argv[])
         // tree (DockContextRebuildNodes, run from NewFrame) — never in the
         // middle of a frame whose windows are already submitted.
         c.mainWindow->beforeNewFrame();
+        // No machine lock held here: the mounted images' lock files are kept
+        // seen, at most once an hour (MediaFileLock.h, temporary-folder cleaners).
+        (void)pom2::refreshMountedMediaFiles();
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();

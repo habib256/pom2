@@ -33,6 +33,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 
 namespace hgrpaint {
@@ -265,6 +266,20 @@ inline ShownPageLoss shownPageLoss(int wantMode, bool wantPage2, bool wantCol80,
     return ShownPageLoss::None;
 }
 
+/// Zooming a scrolled canvas about a point (the wheel under the mouse, a
+/// pinch under the fingers): the scroll that keeps that point of the page
+/// where it is when the scale goes `oldScale` -> `newScale`.
+/// `anchorFromOrigin` = anchor - the page origin on screen (ImGui's cursor
+/// screen position, which already has the scroll taken off); the origin is
+/// at window + padding - scroll, so the new scroll is the old one plus the
+/// growth of the distance. Without `+ scroll` (the Paint editor's formula
+/// until 2026-12-02) every zoom of an already scrolled canvas jumped by
+/// that scroll (bug hunt r5 paint 1).
+inline float zoomAnchorScroll(float scroll, float anchorFromOrigin, float oldScale, float newScale)
+{
+    return anchorFromOrigin / oldScale * newScale - anchorFromOrigin + scroll;
+}
+
 /// The editors' opt-in "Keep this page on screen". OFF by default and never
 /// saved: it changes how the running machine behaves (the program's own page
 /// flips are overridden), so the user arms it deliberately each time. Armed,
@@ -292,6 +307,53 @@ struct PageHold {
     /// Whether to redo the pick this frame.
     bool shouldAct(ShownPageLoss loss) const { return armed && loss != ShownPageLoss::None; }
 };
+
+// The hold's three steps, shared by the Paint and Text editors. `Host` is
+// IHgrPaintHost (a template so a test can drive them with a fake host and
+// no ImGui): machineRestarts(), holdOwner() / setHoldOwner() — ONE hold per
+// host, the editor that armed it last owns it — and holdShownPage(), which
+// re-reads the switches under the host's lock and writes only on a loss.
+// `self` is the editor.
+template <class Host>
+void armPageHold(Host* host, PageHold& hold, const void* self)
+{
+    if (!host) return;
+    hold.arm(host->machineRestarts());
+    host->setHoldOwner(self);           // the other editor's hold lets go
+}
+template <class Host>
+void releasePageHold(Host* host, PageHold& hold, const void* self)
+{
+    hold.release();
+    if (host && host->holdOwner() == self) host->setHoldOwner(nullptr);
+}
+/// One frame of it. `loss` = shownPageLoss for the picked page this frame.
+/// Returns the steady status to show while armed ("" when not), and puts a
+/// one-time message in `released` when it let go by itself (the other
+/// editor took the hold, the machine restarted). holdShownPage is called
+/// ONLY on a loss: a shown page costs no write and no lock.
+template <class Host>
+std::string stepPageHold(Host* host, PageHold& hold, const void* self, ShownPageLoss loss,
+                         int mode, bool page2, bool col80, std::string& released)
+{
+    if (!host || !hold.armed) return {};
+    if (host->holdOwner() != self) {
+        hold.release();
+        released = "Keep on screen released: the other editor holds its page now";
+        return {};
+    }
+    if (hold.releasedByRestart(host->machineRestarts())) {
+        host->setHoldOwner(nullptr);
+        released = "Keep on screen released: the machine was reset or jumped in time";
+        return {};
+    }
+    if (hold.shouldAct(loss)) {
+        std::string why;
+        if (host->holdShownPage(mode, page2, col80, hold.restartsAtArm, why) == Host::HoldResult::Suspended)
+            return "Hold paused: " + why;
+    }
+    return "Held on screen (overriding the program)";
+}
 
 } // namespace hgrpaint
 

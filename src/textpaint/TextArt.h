@@ -161,7 +161,8 @@ Art convert(const Grey& picture, const GlyphRows& glyphs,
 int litDots(const GlyphRows& glyphs, uint8_t code);
 
 /// kRows lines of plain text: each code as the character it shows (an
-/// inverse or flashing one as its letter, MouseText as its index's capital).
+/// inverse or flashing one as its letter, MouseText as its index's capital,
+/// DEL — the checkerboard — as '#', never a raw $7F).
 std::string toText(const Art& art, bool altChar, bool lowercase);
 
 /// The page bytes of `art`: 1 KB in 40 columns, [aux 1 KB][main 1 KB] in 80

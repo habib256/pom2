@@ -874,6 +874,10 @@ private:
     /// rewind_.restore, plus the keyboard, the game port and the cards' own
     /// host input (a mouse's pointer) that frame had.
     bool restoreFrameForReplay(size_t frame);
+    /// After a landing or an abandon: every mouse whose host side is not
+    /// at `x`/`y`/`button` (the live pointer, lastHostMouse_) is seeded with
+    /// it, no motion; a change counts as input (noteHostIo).
+    static void reseatHostMice(SlotBus& bus, uint8_t x, uint8_t y, bool button);
     /// What a replay must arrive on, to be believed: the processor and the
     /// 64 KiB it sees, as they stood when the verb was asked. A rewind
     /// frame does not hold everything that steers the machine — the host's

@@ -1852,7 +1852,7 @@ bool Core::setDisplayMode(DisplayMode mode)
             return false;
         }
         auto params = impl_->display.getOeDemodParams();
-        params.palMode = impl_->videoStandard == ::VideoStandard::PAL;
+        params.palMode = Apple2Display::palEncoderFor(impl_->memory);   // PAL //e only (palenc::fittedTo)
         impl_->display.setOeDemodParams(params);
         impl_->display.setAppleWinSubMode(entry.sub);
         impl_->display.setHiResMode(entry.hiRes);

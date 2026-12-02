@@ -448,7 +448,9 @@ written until the write ends, the load saves that disk itself, first, as the
 load leaves it: every sector the program finished, and the one it is in the
 middle of as it was before the write (a sector image; a WOZ or `.nib` keeps
 the part-written sector, as the diskette would). The capture is taken under
-the lock and the file written with none held. A save that fails refuses the
+the lock and the file written with none held; if another program changed
+the file meanwhile, the guest's disk goes to a `.guest-…` copy beside it, as
+any save does then, the drive saves there from then on and the log says so. A save that fails refuses the
 load with its reason, the running machine as it was; a program that went on
 writing between that save and the load (the machine running) refuses it too,
 saying so — let the write end, stop the machine or press RESET, then load
@@ -728,14 +730,20 @@ keeps the sector being written as it was before the write, instead of a
 save refused on a sector that does not decode (`DiskIICard_Cycles.cpp` has
 the model). The SDK state (libretro save states, run-ahead and rewind) carries
 the same section at the end of its machine snapshot, its format version
-unchanged at 4. Payload, little-endian: version u8 (1), entry count u8
+unchanged at 4. Payload, little-endian: version u8 (2), entry count u8
 (1-7), then per entry slot u8 (1-7, ascending, each once), length u32 and the
 card's record: drive u8 (the one being written), track count u8 (1-35), then
 per track, in the order the write reached them, track u8 (0-34), the card
 time of the copy u64 (not decreasing, not past the restored card's), and the
 stretch of the copy that differs from the track as the state holds it —
 start u16 (0-6655), length u16 (0-6656; 0 when they are equal) and that many
-nibbles from start on, across the index. The restored track with that
+nibbles from start on, across the index; then, in version 2 (2026-12-02),
+the last slot the write laid on that track through the legacy nibble gate,
+u16 (0-6655; 0xFFFF unknown — the bit-level sequencer reads it off the write
+framing the state carries). Version 1 has no such field and still loads,
+the last changed nibble standing in. Only tracks the image has are recorded
+(0-34): a write with the head past track 34 carries none, and the count
+stays within 35. The restored track with that
 stretch laid over it is the copy, so a sector costs a few hundred bytes and
 an idle drive nothing. A write cut while its disk stays in the drive — the
 drive deselected with Q7 high, the spindle stopping under it — has already
@@ -746,7 +754,7 @@ as before, with no copy (a sector image then refuses the part-written sector
 until the program rewrites it); a file without it loads the same way. A
 reader that knows it refuses the whole session ("invalid session PREWRITE
 section", "invalid session Disk II pre-write record"), the machine
-untouched, when it appears twice, has another version, a slot out of order,
+untouched, when it appears twice, has a version other than 1 or 2, a slot out of order,
 out of range or holding no Disk II, an entry for a drive that is not being
 written or holds no sector image, a track out of range or twice, a time out
 of order, a stretch past the end, a byte after the last entry, or an entry
@@ -765,9 +773,15 @@ it also stops before any lookup in an automounter map that takes any host,
 however the path got there: on a Mac the map the directory's own `fstatfs`
 names (`-hosts`, behind `/net`); on Linux the map `/proc/self/mountinfo`
 names for the directory's device — an indirect `-hosts` map or a program
-map such as `auto.net` or `auto.smb`, whatever folder it is mounted on or
-bound to, while a map of home folders, a direct trigger and the mounts
-below a host already chosen pass. On Linux a `/proc` link with an absolute
+map such as `auto.net` or `auto.smb` (named by its path, or by a bare name
+the automounter finds in `/etc/autofs` or `/etc`), a map file this process
+cannot read (a sandbox whose `/etc` is not the automounter's, or a bare
+name in no map folder while `nsswitch.conf` names files only), and the FUSE
+automounters smbnetfs and afuse — whatever folder it is mounted on or bound
+to, while a map of home folders (a file of entries, or one from NIS, LDAP
+or SSS), a direct trigger and the mounts below a host already chosen pass.
+A link's target is read into a fixed 64 KiB buffer, whatever size its file
+system reports. On Linux a `/proc` link with an absolute
 target (`/proc/<pid>/root`, `cwd`, `fd/<n>`) is not followed either: the
 kernel follows the object it names, perhaps in another mount namespace, not
 its text. A folder on the way that the walk cannot look up is reported
@@ -775,7 +789,9 @@ missing and not followed (the kernel may read the text otherwise:
 `/.nofollow/…`). On Windows it walks the text as Win32 normalises it
 (`GetFullPathNameW`), reads each symbolic link and junction (a volume's own
 `\\?\Volume{…}` name included) without following it, and compares names
-regardless of ASCII case. A drive letter the user mapped to a share is the
+regardless of ASCII case — then, for the working directory's own link, the
+entries themselves (volume and file ID), so in a folder made case-sensitive
+a `PROJ` link beside the working directory `proj` is not taken for it. A drive letter the user mapped to a share is the
 user's own choice and is not refused; a link to that letter passes with it,
 while a link naming the share itself (`\\host\share`) is refused even from a
 working directory on the letter (the walk does not ask which share a letter
@@ -876,11 +892,33 @@ Only write-related caches are included, with a 1 MiB cap per mechanism.
 The cache is restored after the core MEX and media commit without issuing
 mechanical events. Legacy v4 records retain the prior mechanism contract.
 The Sony MECHANISM record inside the memory snapshot (`SONY`, the head, side,
-motor, latches and strobe cycle) is version 2 since 2026-12-02: + the
-revolution anchor i64 (the CPU cycle cell 0 was under the head;
-INT64_MIN = the disk is not turning), so a restored drive reads the same cells
-at the same cycles. A version-1 record has none: the drive adopts the IWM's
-restored attach cycle at its next read, which is what every read used before.
+motor, latches and strobe cycle) stays **version 1**. Since 2026-12-02 it may
+carry an optional 8-byte tail after the 18 bytes 1.3.0 knows: the revolution
+anchor i64 (the CPU cycle cell 0 was under the head), written only while the
+disk turns, so a restored drive reads the same cells at the same cycles. A
+record without it (a stopped disk, an older build) has none, and the drive
+adopts the IWM's restored attach cycle at its next read — what every read used
+before. POM2 1.3.0 and older read the record (they check `version <= 1` and a
+minimum length, and ignore the tail); the build of 2026-12-02 that wrote
+version 2 (main 8c6b8892) made every session and snapshot unreadable to them,
+and its version-2 records still load here. Pinned by `smartport_35_smoke`.
+**The one exception:** a Liron session (kind 39) saved while one of the
+card's own Sony mechanisms is turning (bus responder off, motor on). 1.3.0
+compares the Liron's first record byte for byte with what it writes back
+(the canonical round trip), and that record holds the mechanisms: the tail
+makes them differ, so 1.3.0 refuses that session. With the bus responder on
+(the default) the mechanisms never turn and the record is 1.3.0's.
+
+Optional core section `D35FMT` (2026-12-02): the DiskCopy format byte each
+//c-class on-board Sony medium declares (`Disk35Image::declaredFormatByte`: a
+POM2 2IMG's creator chunk), which the session's raw block record drops with
+the 2IMG envelope — the 3.5" drive lays a $24-declared disk out 4:1 whatever
+its volume says. u8 version (1), u8 count (1-3), count × { u8 drive (0-2,
+ascending), u8 byte }; written only when a medium declares one, in sessions and
+in SDK states. The `D35`/`DMS` records themselves are unchanged: their 1.3.0
+reader is strict (`r.done()`), so a trailing byte there would refuse the
+session. An older POM2 skips the section and lays such a disk out from its
+volume. Pinned by `session_iic`.
 
 Disk II's nibble runtime path hashes are rebased to the private medium name,
 like SmartPort hashes, so the embedded write state can resume.

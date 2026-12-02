@@ -35,22 +35,67 @@
 // the hold without its lock and the test answering "not held", which is the
 // behaviour before this file. Nothing here refuses or delays a mount or a
 // save: the holder never waits (a bounded retry against a tester's
-// microsecond-long exclusive lock, then it gives up).
+// microsecond-long exclusive lock, then it gives up). Known blind spots:
+//   * /tmp on NFS. [B] Linux emulates `flock` there with fcntl byte-range
+//     locks on the whole file (flock(2), "NFS details"), which belong to the
+//     PROCESS and go with ANY close of the file in it — a second claim on one
+//     path in this process (a same-file remount) or a test of it closes a
+//     descriptor and drops the lock the first claim holds — and an exclusive
+//     one needs the file open for writing, which the tester's read-only open
+//     is not: it fails, and the test answers "not held" there, always.
+//   * An older POM2 (before 2026-12-02) takes no lock and tests none: its
+//     drives are invisible here, and it moves files under this one's.
+//   * Windows: `%TEMP%` is the launching context's (GetTempPathW reads TMP,
+//     TEMP, USERPROFILE): a POM2 started with another TEMP — from a shell
+//     that set one, as another user, as a service — uses another folder,
+//     and the two do not see each other.
 //
-// NEVER UNDER `stateMutex`, BOTH WAYS. Taking a lock opens a file and
-// letting the last one go unlinks it: file I/O, which CLAUDE.md keeps out of
-// the machine lock. A mount takes its claim in phase 1, with no lock held
-// (`Block512Backing::readImageFile`, `DiskImage::loadFile` from
+// TEMPORARY-FOLDER CLEANERS. A mount can last for days, and a lock file is
+// never written. [B] macOS's `tmp_cleaner` (macOS 14 and later; launchd job
+// com.apple.tmp_cleaner, daily at 00:00 — read in /usr/libexec/tmp_cleaner
+// on macOS 15.8) deletes under /tmp every file whose atime, mtime AND ctime
+// are all more than 3 days old, open or locked, and every EMPTY folder whose
+// mtime is; the `periodic` 110.clean-tmps of earlier versions had the same
+// rule. [B] systemd-tmpfiles (tmpfiles.d(5), "Age") skips an entry another
+// process holds a BSD lock on, shared or exclusive — a held lock file is
+// safe from it. So `refreshMountedMediaFiles` (MediaAutosave.h), called at
+// most once an hour from a thread with no machine lock (the desktop's frame
+// loop, the libretro core's `retro_run`), sets each held file's times to
+// now, and makes a removed one again; an acquire that finds the folder gone
+// makes it again (`mediaLockDir(true)`), and a folder that cannot be had is
+// asked for again at the next claim, its loss logged each time. Windows
+// needs none of it: an open handle without FILE_SHARE_DELETE refuses the
+// delete. `pom2_headless` does not refresh (a run that lasts three days).
+//
+// OFF `stateMutex`, BOTH WAYS, BUT IN THE CASES LISTED BELOW — taking a
+// lock opens a file and letting the last one go unlinks it, file I/O that
+// CLAUDE.md keeps out of the machine lock. A mount takes its claim in phase 1, with no lock held
+// (`Block512Backing::readImageFile` for the hard disks and every two-phase
+// 3.5" — SmartPort units, Liron bays —, `DiskImage::loadFile` from
 // `DiskIICard::prepareDisk`, `Disk35Image::loadFile` in `mount35`), and
-// phase 2 only moves it into the drive (`MountedMediaFileHold::adopt`). The
+// phase 2 only moves it into the drive (`MountedMediaFileHold::adopt`). A
 // claim a drive gives up under the lock — an eject, a replacement, a card
-// torn down — is not released there: a `DeferMediaFileReleases` alive on
-// that thread (every `StateAccess` carries one, declared before its lock and
-// so destroyed after it; the bare `stateMutex` scopes that drop media
-// declare their own) collects it, and lets it go once the lock is released.
-// The same-file re-read under the lock (an image re-inserted in its own
-// drive) and the profile switch's remount are the documented exceptions:
-// they read whole images under the lock already.
+// torn down, a guest's own 3.5" eject — is not released there: a
+// `DeferMediaFileReleases` alive on that thread (every `StateAccess` carries
+// one, declared before its lock and so destroyed after it; the bare
+// `stateMtx` scopes that move media or run the guest declare their own:
+// MediaMount's phase 2, `mount35`, `eject35`, the 3.5" write-back
+// completion, the worker loop, `tickFrame`, `runToCycle`, Step Back / Run
+// Back, the profile switch's step 8) collects it, and lets it go once the
+// lock is released. A claim is still TAKEN under the lock, beside a whole
+// read of the image the lock already pays for, in exactly these cases:
+//   * re-inserting an image in its own drive: Disk II `installDisk` (its
+//     re-read stages a new image), `mount35` when phase 1 skipped the read;
+//   * the one-phase fallback after a refused adopt: `mountBay` in
+//     StorageCoordinator's bay and HDV mounts and SessionMedia's reopen (an
+//     image the strict 512-byte adopt refuses but a card's own loader takes,
+//     a small non-3.5" image or an unreadable-header 2IMG in a Liron bay),
+//     `loadImage` in `mountSmartPortUnitAs` when phase 1's read failed, and
+//     MediaMount's inline fallback for a unit kind with no adopt (none today);
+//   * the inline restores: the settings restore at a slot rebuild or launch
+//     and the profile switch's remount (CLAUDE.md's documented exception).
+// Hosts with no `stateMutex` (the SDK, the libretro core, the CLI before
+// the worker starts) take claims inline, as any file read.
 //
 // The key is the path's TEXT made absolute and normal — no `stat`. The tester
 // also tries the path's canonical form, so a holder that named the file
@@ -72,6 +117,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -118,42 +164,73 @@ inline std::string mediaLockName(const std::string& key)
 }
 
 #if !defined(__EMSCRIPTEN__)
-inline std::filesystem::path mediaLockDirUncached()
+/// Where the lock files go — a fixed name, decided once; nothing made here.
+inline const std::filesystem::path& mediaLockDirPath()
 {
-    namespace fs = std::filesystem;
+    static const std::filesystem::path dir = [] {
+#  if defined(_WIN32)
+        std::error_code ec;
+        std::filesystem::path d = std::filesystem::temp_directory_path(ec);   // GetTempPathW: per user
+        if (ec || d.empty()) return std::filesystem::path{};
+        return d / "pom2-media-locks";
+#  else
+        // /tmp and not $TMPDIR: two windows launched from different places
+        // must agree, and a shell's TMPDIR is not the desktop's.
+        return pom2::fsPath("/tmp/pom2-media-locks-" + std::to_string(::geteuid()));
+#  endif
+    }();
+    return dir;
+}
+
+/// Make `dir` when it is missing; true when it is fit to hold the locks.
+inline bool makeMediaLockDir(const std::filesystem::path& dir)
+{
 #  if defined(_WIN32)
     std::error_code ec;
-    fs::path dir = fs::temp_directory_path(ec);   // GetTempPathW: per user
-    if (ec || dir.empty()) return {};
-    dir /= "pom2-media-locks";
-    fs::create_directory(dir, ec);
-    if (!fs::is_directory(dir, ec) || ec) return {};
-    return dir;
+    std::filesystem::create_directory(dir, ec);
+    return std::filesystem::is_directory(dir, ec) && !ec;
 #  else
-    // /tmp and not $TMPDIR: two windows launched from different places must
-    // agree, and a shell's TMPDIR is not the desktop's. Shared with other
-    // users, so the folder must be this user's own and closed to others.
-    const std::string dir = "/tmp/pom2-media-locks-" + std::to_string(::geteuid());
-    if (::mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST) return {};
+    // Shared with other users, so the folder must be this user's own and
+    // closed to others.
+    if (::mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST) return false;
     struct stat st {};
-    if (::lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) ||
-        st.st_uid != ::geteuid() || (st.st_mode & 077) != 0)
-        return {};
-    return pom2::fsPath(dir);
+    return ::lstat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode) &&
+           st.st_uid == ::geteuid() && (st.st_mode & 077) == 0;
 #  endif
 }
 
-/// The lock folder, or empty when there is none (every call then degrades).
-inline const std::filesystem::path& mediaLockDir()
+struct MediaLockDirState {
+    std::mutex m;
+    int usable = 0;   // 0 not asked yet, 1 usable, -1 not
+};
+inline MediaLockDirState& mediaLockDirState()
 {
-    static const std::filesystem::path dir = [] {
-        std::filesystem::path d = mediaLockDirUncached();
-        if (d.empty())
-            log().warn("Media", "No folder for the mounted-image locks: another POM2 "
-                                "on this computer will not see this one's drives.");
-        return d;
-    }();
-    return dir;
+    static MediaLockDirState* s = new MediaLockDirState;   // leaked: used from destructors at exit
+    return *s;
+}
+
+/// The lock folder, or empty when it cannot be had (every call then
+/// degrades). Made at the first call — and made AGAIN, rather than a dead
+/// path cached for the process's life, when `missing` says a lock file
+/// could not be created for want of it (a temporary-folder cleaner removes
+/// an empty folder: see the file comment), and on every call while it is
+/// unusable, so the locks come back with the folder. Each time the folder
+/// is lost the log says so, and says when it is back.
+inline std::filesystem::path mediaLockDir(bool missing = false)
+{
+    const std::filesystem::path& dir = mediaLockDirPath();
+    MediaLockDirState& s = mediaLockDirState();
+    std::lock_guard<std::mutex> lk(s.m);
+    if (s.usable == 1 && !missing) return dir;
+    const bool ok = !dir.empty() && makeMediaLockDir(dir);
+    if (!ok && s.usable != -1)
+        log().warn("Media", "No folder for the mounted-image locks (" + pom2::utf8(dir) +
+                            "): another POM2 on this computer will not see this one's "
+                            "drives until it can be made.");
+    else if (ok && s.usable == -1)
+        log().info("Media", "The mounted-image lock folder is back: " + pom2::utf8(dir));
+    s.usable = ok ? 1 : -1;
+    return ok ? dir : std::filesystem::path{};
 }
 
 #  if defined(_WIN32)
@@ -182,7 +259,7 @@ inline std::filesystem::path mediaLockFileFor(const std::string& path)
     return {};
 #else
     const std::string key = mediaLockKey(path);
-    const auto& dir = mediaLockDir();
+    const std::filesystem::path dir = mediaLockDir();
     if (key.empty() || dir.empty()) return {};
     return dir / pom2::fsPath(mediaLockName(key));
 #endif
@@ -195,7 +272,7 @@ inline bool mediaLockKeyHeld(const std::string& key)
     (void)key;
     return false;
 #else
-    const auto& dir = mediaLockDir();
+    const std::filesystem::path dir = mediaLockDir();
     if (key.empty() || dir.empty()) return false;
     const std::filesystem::path file = dir / pom2::fsPath(mediaLockName(key));
 #  if defined(_WIN32)
@@ -222,25 +299,76 @@ inline bool mediaLockKeyHeld(const std::string& key)
 /// throws, never waits; `locked()` is false when it could not be taken.
 class MediaFileLock {
 public:
-    explicit MediaFileLock(const std::string& path) { acquire(detail::mediaLockKey(path)); }
+    explicit MediaFileLock(const std::string& path) : key_(detail::mediaLockKey(path))
+    {
+        acquire();
+    }
     ~MediaFileLock() { release(); }
     MediaFileLock(const MediaFileLock&) = delete;
     MediaFileLock& operator=(const MediaFileLock&) = delete;
 
-    bool locked() const { return fd_ >= 0; }
+    bool locked() const
+    {
+        std::lock_guard<std::mutex> lk(m_);
+        return fd_ >= 0;
+    }
+
+    /// Keep the claim visible for a mount that lasts for days: the held
+    /// file's times are set to now, so a cleaner that removes what has not
+    /// been touched for days passes it by; a file removed anyway (or a
+    /// folder) is made again and locked; a lock that could not be taken at
+    /// the mount is tried again. Logically const — the same claim. File
+    /// I/O: never under `stateMutex`. True when the lock is held after it.
+    bool refresh() const
+    {
+        std::lock_guard<std::mutex> lk(m_);
+#if defined(__EMSCRIPTEN__)
+        return false;
+#else
+        if (fd_ < 0) {
+            acquireLocked();
+            return fd_ >= 0;
+        }
+#  if defined(_WIN32)
+        // Nothing to do: an open handle without FILE_SHARE_DELETE refuses
+        // any delete of the file, and of its folder with it.
+        return true;
+#  else
+        if (detail::sameFileAt(fd_, file_)) {
+            (void)::futimens(fd_, nullptr);   // atime, mtime (and so ctime): now
+            return true;
+        }
+        // Removed under the holder: a lock on a file no path leads to is
+        // seen by nobody. A new one first, then the orphan goes.
+        const int orphan = fd_;
+        fd_ = -1;
+        acquireLocked();
+        ::close(orphan);
+        log().warn("Media", std::string("The lock file of a mounted image was removed "
+                                        "under it (a temporary-folder cleaner?): ") +
+                                (fd_ >= 0 ? "made again." : "could not be made again."));
+        return fd_ >= 0;
+#  endif
+#endif
+    }
 
 private:
     // Against a tester's exclusive lock, held for two system calls.
     static constexpr int kAttempts = 256;
 
-    void acquire(const std::string& key)
+    void acquire()
     {
-#if defined(__EMSCRIPTEN__)
-        (void)key;
-#else
-        const auto& dir = detail::mediaLockDir();
-        if (key.empty() || dir.empty()) return;
-        const std::filesystem::path file = dir / pom2::fsPath(detail::mediaLockName(key));
+        std::lock_guard<std::mutex> lk(m_);
+        acquireLocked();
+    }
+
+    void acquireLocked() const
+    {
+#if !defined(__EMSCRIPTEN__)
+        std::filesystem::path dir = detail::mediaLockDir();
+        if (key_.empty() || dir.empty()) return;
+        std::filesystem::path file = dir / pom2::fsPath(detail::mediaLockName(key_));
+        bool remade = false;   // the folder made again once, at most
         for (int attempt = 0; attempt < kAttempts; ++attempt) {
 #  if defined(_WIN32)
             int fd = -1;
@@ -254,11 +382,26 @@ private:
             // progress (access denied while it is pending): try again.
             unsigned long code = 0;
             _get_doserrno(&code);
+            if (code == 3 && !remade) {   // ERROR_PATH_NOT_FOUND: the folder went
+                remade = true;
+                dir = detail::mediaLockDir(/*missing=*/true);
+                if (dir.empty()) return;
+                file = dir / pom2::fsPath(detail::mediaLockName(key_));
+                continue;
+            }
             if (code != 32 && code != 5) return;   // SHARING_VIOLATION, ACCESS_DENIED
 #  else
             const int fd = ::open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK,
                                     0600);   // O_NONBLOCK: a planted FIFO never stalls a mount
-            if (fd < 0) return;
+            if (fd < 0) {
+                if (errno != ENOENT || remade) return;
+                // The folder went (a cleaner removes an empty one): again.
+                remade = true;
+                dir = detail::mediaLockDir(/*missing=*/true);
+                if (dir.empty()) return;
+                file = dir / pom2::fsPath(detail::mediaLockName(key_));
+                continue;
+            }
             if (::flock(fd, LOCK_SH | LOCK_NB) == 0) {
                 // The last holder may have removed the file between the open
                 // and the lock: a lock on a removed file is seen by nobody.
@@ -275,12 +418,16 @@ private:
             ::sched_yield();
 #  endif
         }
+#else
+        (void)key_;   // a browser tab has no other process to tell
+        (void)file_;
 #endif
     }
 
     void release()
     {
 #if !defined(__EMSCRIPTEN__)
+        std::lock_guard<std::mutex> lk(m_);
         if (fd_ < 0) return;
 #  if defined(_WIN32)
         ::_close(fd_);
@@ -297,8 +444,10 @@ private:
 #endif
     }
 
-    int fd_ = -1;
-    std::filesystem::path file_;
+    const std::string key_;
+    mutable std::mutex m_;
+    mutable int fd_ = -1;
+    mutable std::filesystem::path file_;
 };
 
 namespace detail {

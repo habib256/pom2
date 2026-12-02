@@ -31,6 +31,10 @@ struct ArchiveNotes {
     /// first of them in the zip, the one file v1.2.3 had for them all on a
     /// case-blind volume (Windows, macOS).
     std::map<std::filesystem::path, std::filesystem::path> legacyTwin;
+    /// For a DiskCopy image now unpacked as NAME.2mg (its "800K Apple II"
+    /// format byte kept, ExchangeMedia.h): the NAME.po a core of v1.2.4 to
+    /// v1.3.0 unpacked it as. Its disk save is found by that name.
+    std::map<std::filesystem::path, std::filesystem::path> previousForm;
     /// Something left out that the player should know (a disk past the
     /// 64th, a member that could not be read), when the load succeeds.
     std::string notice;

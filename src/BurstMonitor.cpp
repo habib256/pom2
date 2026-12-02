@@ -63,8 +63,14 @@ LineColour PalDecoder::observe(const LineBurst& b)
         static const float leak = std::exp(-1.0f / kAccPeakLines);
         accPeak = std::max(states >= 4 ? 1.0f : det, accPeak * leak);
         const float target = accPeak > 1.0f / kAccMaxGain ? 1.0f / accPeak : kAccMaxGain;
-        accGain += (target - accGain) / kAccLoopLines;
-        if (std::fabs(accGain - 1.0f) < 1e-3f) accGain = 1.0f;   // invisible; keeps 1 exact
+        // A peak detector charges at once and leaks slowly: a full burst
+        // brings the gain straight back down (exactly 1 when the peak is
+        // full), only the climb goes through the loop.
+        if (target < accGain) accGain = target;
+        else                  accGain += (target - accGain) / kAccLoopLines;
+        // Within half an 8-bit step of 1 is 1: a frame whose bursts leaked
+        // a hair must not be re-scaled for nothing.
+        if (std::fabs(accGain - 1.0f) < 1.0f / 512.0f) accGain = 1.0f;
     }
     LineColour c;
     c.gain = std::clamp((saturation - kSatThreshold) / (1.0f - kSatThreshold), 0.0f, 1.0f);

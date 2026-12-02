@@ -5,6 +5,7 @@
 #include "disk_playlist.hpp"
 #include "MediaAutosave.h"
 #include "TwoImgHeader.h"
+#include "Utf8Path.h"
 
 #include <array>
 #include <cstdint>
@@ -171,7 +172,10 @@ std::vector<DiskEntry> loadDiskList(const std::filesystem::path& content, std::s
         }
         const auto label = separator == std::string_view::npos
             ? std::string_view(pendingLabel) : trim(entry.substr(separator + 1));
-        auto path = std::filesystem::u8path(filename);
+        // An .m3u written by a Windows editor is often in the ANSI code page
+        // ("D\xE9mo.dsk"): fsPath reads that as Windows-1252 instead of
+        // throwing out of retro_load_game (Utf8Path.h).
+        auto path = pom2::fsPath(filename);
         if (!path.is_absolute())
             path = source.parent_path() / path;
         if (!path.is_absolute()) {

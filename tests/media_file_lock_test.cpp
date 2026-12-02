@@ -352,6 +352,60 @@ void testBothProcessesHold(const fs::path& dir)
     CHECK(!lockFileExists(image));
 }
 
+#ifndef _WIN32
+/// A mount that lasts for days against a temporary-folder cleaner (macOS's
+/// tmp_cleaner deletes what has not been touched for three days, open or
+/// locked; MediaFileLock.h): the refresh sets the held file's times to now
+/// and makes a removed file again, and a removed folder is made again by the
+/// next claim. Windows refuses those deletes outright, so POSIX only.
+void testCleanerAndRefresh(const fs::path& dir)
+{
+    const std::string image = pom2::utf8(dir / "days.dsk");
+    touch(dir / "days.dsk");
+    pom2::MountedMediaFileHold hold;
+    hold.hold(image);
+    const fs::path lockFile = pom2::detail::mediaLockFileFor(image);
+    CHECK(!lockFile.empty() && lockFileExists(image));
+    // Three days and more untouched: the refresh brings the times to now.
+    const auto old = fs::file_time_type::clock::now() - std::chrono::hours(24 * 5);
+    std::error_code ec;
+    fs::last_write_time(lockFile, old, ec);
+    CHECK(!ec);
+    CHECK(pom2::refreshMountedMediaFiles(std::chrono::steady_clock::duration::zero()) >= 1);
+    const auto age = fs::file_time_type::clock::now() - fs::last_write_time(lockFile, ec);
+    CHECK(!ec && age < std::chrono::hours(1));
+    // Deleted under the holder, as the cleaner does: unseen until the
+    // refresh makes it again.
+    fs::remove(lockFile, ec);
+    CHECK(!pom2::mediaFileLockedElsewhere(image));
+    (void)pom2::refreshMountedMediaFiles(std::chrono::steady_clock::duration::zero());
+    CHECK(lockFileExists(image) && pom2::mediaFileLockedElsewhere(image));
+    // The FOLDER removed too (the cleaner takes an empty one): the refresh
+    // makes both again. Only when nothing else is in it — another POM2 of
+    // this user may be running, and its files are not this test's to take.
+    fs::remove(lockFile, ec);
+    const fs::path folder = lockFile.parent_path();
+    if (fs::remove(folder, ec) && !ec) {   // rmdir: refused when not empty
+        CHECK(!pom2::mediaFileLockedElsewhere(image));
+        (void)pom2::refreshMountedMediaFiles(std::chrono::steady_clock::duration::zero());
+        CHECK(fs::is_directory(folder, ec) && lockFileExists(image));
+        CHECK(pom2::mediaFileLockedElsewhere(image));
+        // And a NEW claim after the folder went: made again at the acquire.
+        hold.release();
+        CHECK(!lockFileExists(image));
+        if (fs::remove(folder, ec) && !ec) {
+            pom2::MediaFileLock fresh(image);
+            CHECK(fresh.locked() && lockFileExists(image));
+        }
+    } else {
+        std::printf("media_file_lock: lock folder in use by another POM2 — folder "
+                    "removal not exercised\n");
+    }
+    hold.release();
+    CHECK(!pom2::mediaFileLockedElsewhere(image));
+}
+#endif
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -383,6 +437,9 @@ int main(int argc, char** argv)
     testOtherProcessReleases(dir);
     testOtherProcessKilled(dir);
     testBothProcessesHold(dir);
+#ifndef _WIN32
+    testCleanerAndRefresh(dir);
+#endif
 
     fs::remove_all(dir, ec);
     if (failures) {

@@ -504,6 +504,18 @@ int main()
             fs::last_write_time(dir / "Kept.image", when);
             auto kept = pom2::resolveMediaSource((dir / "Kept.image").string(), cache);
             CHECK(kept.ok && kept.localPath == first.localPath);
+            // A name past the cache's leaf limit: the old leaf is the old
+            // name ("<long>.po") cut as it was cut then, not the cut .2mg leaf
+            // with its extension swapped.
+            const std::string longStem(190, 'L');
+            put(dir / (longStem + ".image"), old);
+            auto longFirst = pom2::resolveMediaSource((dir / (longStem + ".image")).string(), cache);
+            CHECK(longFirst.ok && endsWith(longFirst.localPath, ".po"));
+            const auto longWhen = fs::last_write_time(dir / (longStem + ".image"));
+            put(dir / (longStem + ".image"), hdc);
+            fs::last_write_time(dir / (longStem + ".image"), longWhen);
+            auto longKept = pom2::resolveMediaSource((dir / (longStem + ".image")).string(), cache);
+            CHECK(longKept.ok && longKept.localPath == longFirst.localPath);
         }
         // A raw 800 KB .image is mounted as it is.
         put(dir / "raw.image", blocks);

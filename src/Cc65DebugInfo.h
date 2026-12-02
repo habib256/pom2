@@ -35,6 +35,8 @@
 #ifndef POM2_CC65_DEBUG_INFO_H
 #define POM2_CC65_DEBUG_INFO_H
 
+#include "Utf8Path.h"
+
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
@@ -159,7 +161,8 @@ inline bool parse(std::string_view input, Info& info, std::string& error)
         }
         if (!versioned) { error = "Not a cc65 debug file (no version record first)."; return false; }
         const bool hasId = attr(a, "id", id);
-        if (kind == "file" && hasId) info.files[id] = text(a, "name");
+        // ld65 prints the name as it got it: the ANSI code page on Windows.
+        if (kind == "file" && hasId) info.files[id] = utf8OrWindows1252(text(a, "name"));
         else if (kind == "seg" && hasId) { Seg s; if (attr(a, "start", s.start)) info.segs[id] = s; }
         else if (kind == "span" && hasId) {
             Span s;

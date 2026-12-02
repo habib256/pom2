@@ -24,8 +24,11 @@
 #include "Memory.h"
 #include "SlotBus.h"
 #include "Sony35Drive.h"
+#include "Utf8Path.h"
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -105,6 +108,114 @@ std::vector<Device> devices(const StateAccess& state, EmulationController& ctl)
             out.push_back(dev);
         }
     }
+    return out;
+}
+
+namespace {
+// The beam's clock: machine time, which an accelerator does not speed up.
+uint64_t beamNow(const void* memory) { return static_cast<const Memory*>(memory)->videoNow(); }
+
+// The Disk II card stamps on its own stock bus clock; every other trail the
+// window reads is on the beam's. Both count the same crystal at the machine's
+// rate (an accelerator touches neither), so one offset, read now, moves the
+// card's marks onto the beam's clock — one timebase for the fade and for
+// "Drive in use".
+void onBeamClock(HeadTrail::View& t, uint32_t beamNow)
+{
+    const int64_t offset = static_cast<int64_t>(beamNow) - static_cast<int64_t>(t.now);
+    const auto move = [offset](uint32_t& s) {
+        if (s) s = static_cast<uint32_t>(std::max<int64_t>(1, static_cast<int64_t>(s) + offset));
+    };
+    for (std::size_t p = 0; p < t.read.size(); ++p) { move(t.read[p]); move(t.write[p]); }
+    move(t.lastAt);
+    t.now = beamNow;
+}
+
+uint32_t newest(const HeadTrail::View& t)
+{
+    uint32_t n = 0;
+    for (std::size_t p = 0; p < t.read.size(); ++p) n = std::max({n, t.read[p], t.write[p]});
+    return n;
+}
+}  // namespace
+
+std::vector<DriveView> gather(const StateAccess& state, EmulationController& ctl, bool angles,
+                              DiskInspectorPane* panes, int paneCount, uint32_t& now, bool observeAll)
+{
+    const TrailClock beam{&beamNow, &state.memory()};
+    now = beam.stamp();
+    bool observing = false;
+    std::vector<DriveView> out;
+    for (auto& dev : devices(state, ctl)) {
+        DriveView d;
+        d.id = dev.id;
+        d.kind = dev.kind;
+        d.loaded = dev.loaded();
+        d.path = dev.path();
+        d.label = dev.label + "  " + (d.loaded ? fsPath(d.path).filename().u8string() : "Empty");
+        if (dev.card) {
+            d.pos = dev.card->getQuarterTrack(dev.drive);
+            d.turn = angles ? dev.card->headTurn(dev.drive) : -1.f;
+            d.estimated = !dev.card->usingBitLss();
+            d.spinning = dev.card->isMotorOn() && dev.card->getActiveDrive() == dev.drive;
+            d.writing = d.spinning && dev.card->writeSessionOpen(dev.drive) &&
+                        !dev.card->driveImage(dev.drive).isWriteProtected();
+            d.headKnown = true;
+            d.trail = dev.card->headTrail(dev.drive).take(0);
+            onBeamClock(d.trail, now);
+            if (d.loaded) {
+                d.active = d.spinning;
+                d.lastAccess = newest(d.trail);
+            }
+        } else if (dev.image35) {
+            d.blockCount = dev.image35->blockCount();
+            d.sides = dev.image35->headCount();
+            d.interleave = dev.image35->gcrFormat().interleave;
+            auto& blocks = dev.image35->headTrail();
+            if (!blocks.clock) blocks.clock = beam;
+            d.trail = blocks.take(dev.image35->mountId());
+            d.lastAccess = d.trail.lastAt;
+            if (dev.sony) {
+                auto& head = dev.sony->headTrail();
+                if (!head.clock) head.clock = beam;
+                const auto mech = head.take(dev.image35->mountId());
+                for (std::size_t p = 0; p < d.trail.read.size(); ++p) {
+                    d.trail.read[p] = std::max(d.trail.read[p], mech.read[p]);
+                    d.trail.write[p] = std::max(d.trail.write[p], mech.write[p]);
+                }
+                d.pos = dev.sony->track() * 2 + (dev.sony->side1() ? 1 : 0);
+                d.spinning = d.loaded && dev.sony->isMotorOn();
+                d.headKnown = true;
+                d.active = d.spinning;
+                d.lastAccess = std::max(d.lastAccess, newest(mech));
+            } else if (d.trail.lastPos >= 0) {
+                // The window shows it while the access is fresh (headAt).
+                d.headAt = d.trail.lastAt;
+                d.pos = d.trail.lastPos;
+                d.derived = d.headKnown = true;
+                const auto arc = diskview::sectorArc35(d.pos / 2, d.trail.lastSector, d.blockCount, d.interleave);
+                d.turn = arc.start + arc.length * .5f;
+            }
+            if (!d.loaded) { d.active = false; d.lastAccess = 0; }
+        } else if (dev.blocks) {
+            d.blockCount = static_cast<uint32_t>(dev.blocks->blockCount());
+            dev.blocks->setActivityClock(beam);
+            if (const uint32_t last = dev.blocks->lastAccessStamp(); last <= now) d.lastAccess = last;
+            bool shown = observeAll && d.loaded;
+            for (int n = 0; n < paneCount; ++n)
+                if (panes[n].drive == dev.id) shown = true;
+            if (shown) {
+                dev.blocks->observeBlocks(beam);
+                observing = true;
+                for (int n = 0; n < paneCount; ++n)
+                    if (panes[n].drive == dev.id) dev.blocks->takeBlockTrail(panes[n].blocks);
+            } else {
+                dev.blocks->stopObservingBlocks();
+            }
+        }
+        out.push_back(std::move(d));
+    }
+    if (paneCount > 0) panes[0].observing = observing;
     return out;
 }
 

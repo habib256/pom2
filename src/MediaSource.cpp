@@ -1175,9 +1175,14 @@ void resolveExchange(MediaSourceResult& r, const fs::path& cacheDir)
         // A DiskCopy image an older POM2 converted to a .po, now converted to
         // a .2mg (ExchangeMedia.cpp, its $24 format byte): the .po copy holds
         // the guest's writes, and keeps serving them.
-        if (dest.extension() == ".2mg" && !fs::is_regular_file(dest, ec)) {
-            fs::path legacy = dest;
-            legacy.replace_extension(".po");
+        // The old leaf is the old NAME's (`Name.po`), cut the way it was cut
+        // then (cacheLeaf): a name past kMaxLeafBytes cut "Name.2mg" and
+        // "Name.po" at the same length, and swapping the extension of the
+        // cut leaf named a file that was never written.
+        const std::string& name = images[i].name;
+        if (name.size() > 4 && name.compare(name.size() - 4, 4, ".2mg") == 0 && !fs::is_regular_file(dest, ec)) {
+            const fs::path legacy =
+                cacheDir / pom2::fsPath(k + "-" + cacheLeaf(cacheDir, k, safeName(name.substr(0, name.size() - 4) + ".po")));
             if (fs::is_regular_file(legacy, ec)) dest = legacy;
         }
         // An image already unpacked holds the guest's writes: keep it.
@@ -1301,17 +1306,15 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
             // command line's, made before the remembered drives are mounted,
             // and pom2_headless's) waits in the same way.
             //
-            // The registry knows the drives of THIS process only. A second
-            // POM2 window on the same user data folder, with such a file in
-            // a drive, is not seen: an open here moves the file under that
-            // window's mount, and its saves fail or go to a name nothing
-            // serves. It takes a cache an older POM2 left — two disks of one
-            // name before 2026-12-01, or any copy under the key of before
-            // 2026-11-07 (`adoptLegacyCopy`) — that copy in a drive of one
-            // window and the archive opened in the other. A claim other
-            // processes could see would be a file written per mount, beside
-            // any image and sometimes under stateMutex: not worth that cost
-            // for a move made once per archive.
+            // The drives of ANOTHER POM2 process count too (2026-12-02):
+            // `cacheCopyInUse` asks `mediaFileIsMounted`, which, when this
+            // process's registry says no, tests the operating-system lock
+            // every claim holds (MediaFileLock.h — a lock file per mounted
+            // path in the user's temporary folder, taken off `stateMutex`).
+            // So a second window on the same user data folder no longer
+            // moves a file under the first one's mount. Best effort, as that
+            // header says: an older POM2, which takes no lock, is not seen,
+            // and neither is a window whose lock could not be taken.
             //
             // A ShrinkIt, DiskCopy or A2R member's copy takes along the disks
             // converted out of it (`moveCacheCopy`), and waits while a drive

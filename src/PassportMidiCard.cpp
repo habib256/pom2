@@ -61,6 +61,10 @@ void PassportMidiCard::syncTo(uint64_t cpuCycle)
     busAtSync_ = acia_.now();
     if (sent_.empty()) return;
     pom2::noteHostIo();             // bytes left for the MIDI port (HostIoEpoch.h)
+    // A Step Back replay hands the host port nothing: counted just above, a
+    // byte gives the replay up, and an exact replay never finishes one — the
+    // original run's bytes are replay barriers (HostIoEpoch.h, HostReplayMute).
+    if (pom2::HostReplayMute::active()) return;
     const double cpuPerBus = ticks ? double(span) / double(ticks) : 1.0;
     for (const auto& s : sent_) {
         if (!s.framed) continue;                 // the far end drops it

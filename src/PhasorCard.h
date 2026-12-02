@@ -192,6 +192,10 @@ public:
     /// The mode latch, the 6522s, the AYs' registers and the SSI263s'
     /// timers, as a replay must arrive on them (MockingboardCard's rule).
     void    appendReplayWitness(std::vector<uint8_t>& out) const override;
+    /// The two SSI263s' rate anchors beside a rewind frame's blob
+    /// (MockingboardCard's rule).
+    void    appendReplayPacing(std::vector<uint8_t>& out) const override;
+    void    loadReplayPacing(const uint8_t* data, std::size_t len) override;
 
     /// How AY `chip` (0-3) SOUNDS: AY-3-8910 or AY-3-8913 counters
     /// (AUDIO-014, `AyPsgSynth.h`); unset, it follows `pom2::ay::voicing()`.

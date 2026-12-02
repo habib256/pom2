@@ -592,7 +592,10 @@ void Cs8900aDevice::writeTxBuffer(uint8_t value, bool oddAddress)
             pom2::noteHostIo();         // a frame leaves for the network (HostIoEpoch.h)
             const bool pad = (ppRead16(kPpCcTxCmd) & 0x2000) == 0 &&
                              txLength_ < 60;
-            if (pad) {
+            // A Step Back replay sends nothing: counted above, the frame
+            // gives the replay up; an exact one never gets here (HostIoEpoch.h).
+            if (pom2::HostReplayMute::active()) {
+            } else if (pad) {
                 std::array<uint8_t, 60> padded{};
                 std::memcpy(padded.data(), &packetPage_[kPpTxFrameLoc], txLength_);
                 backend_->transmit(padded.data(), static_cast<int>(padded.size()));

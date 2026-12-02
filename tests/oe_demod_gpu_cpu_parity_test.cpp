@@ -232,6 +232,7 @@ int main()
     // A PAL //e: the encoder engaged in the CPU twin, mirrored above.
     Memory memHgrPal;
     memHgrPal.setVideoStandard(VideoStandard::PAL);
+    memHgrPal.setIIEMode(true);              // the encoder is the PAL //e's
     setupHgr(memHgrPal);
     Apple2Display dispPal;
     dispPal.setHiResMode(Apple2Display::HiResMode::ColorCompositeOECpu);

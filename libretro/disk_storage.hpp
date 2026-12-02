@@ -39,6 +39,11 @@ struct StorageNames {
     std::filesystem::path title, legacyContent, legacyOriginal;
     /// A second place v1.2.3 may have had the disk (a case-only twin).
     std::filesystem::path legacyOriginalAlt;
+    /// The file this disk was before it took its present form: a DiskCopy
+    /// image a core of v1.2.4 to v1.3.0 unpacked as NAME.po, unpacked as
+    /// NAME.2mg now (archive_content). When no copy of the .2mg exists yet,
+    /// the copy made from that .po — the player's writes — is the disk.
+    std::filesystem::path previousOriginal;
 };
 
 // A copy is found by the image and by where it sits in the content's folder

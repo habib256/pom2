@@ -994,8 +994,8 @@ uint16_t W5100Device::ringFreeRoom(size_t i) const
 
 // `Uthernet2.cpp:747-770`
 void W5100Device::receiveOnePacket(size_t i)
-{
-    switch (sockets_[i].status) {
+{   // A Step Back replay receives nothing off the host (HostIoEpoch.h, W5100Device.h).
+    switch (pom2::HostReplayMute::active() ? kW5100SnSrClosed : sockets_[i].status) {
     case kW5100SnSrMacRaw:
     case kW5100SnSrIpRaw:
         receiveOnePacketRaw();

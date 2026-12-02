@@ -67,6 +67,12 @@ public:
     {
         if (data && len == 3 && data[2] <= 1) restoreSdkInput(data[0], data[1], data[2] != 0);
     }
+    /// The host side only: motion this device banks goes straight into the
+    /// queued edge counts, which are machine state.
+    bool hostMouseStandsAt(uint8_t x, uint8_t y, bool button) const override
+    {
+        return hostX_ == x && hostY_ == y && button_ == button;
+    }
     void saveIicMouseState(std::vector<uint8_t>& out) const override { appendSnapshotState(out); }
     bool loadIicMouseState(const uint8_t* data, size_t n) override;
     bool validateIicMouseState(const uint8_t* data, size_t n) const override;

@@ -62,6 +62,7 @@ public:
     bool peekServesExternalSmartPort() const override;
     uint8_t debugRomBank() const override { return romBank_ && hasAltBank_ ? 1 : 0; }
     bool isIIcPlus() const override { return isPlus_; }
+    bool hasAltRomBank() const override { return hasAltBank_; }
     void appendSnapshotFirmware(std::vector<uint8_t>& out) const override
     {
         out.push_back(hasAltBank_ ? 1 : 0);

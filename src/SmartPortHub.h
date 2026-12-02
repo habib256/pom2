@@ -15,8 +15,11 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // SmartPortHub — //c+ drive-selection hub between the IWM, the MIG,
-// and the four floppy slots (2× internal/external 5.25" + 2× internal/
-// external 3.5"). Port of MAME `apple2e.cpp:638-679
+// and the drives: the internal 3.5", two external 3.5" and the two 5.25"
+// on slot 6 — BOTH of which are external on a //c+, whose only internal
+// drive is the 3.5" ([B] Apple TIL 03435, "Apple IIc Plus: External Drive
+// Configurations", 1988: "First external 5.25" slot 6 drive 1 … Second
+// external 5.25" slot 6 drive 2"). Port of MAME `apple2e.cpp:638-679
 // apple2e_state::recalc_active_device` plus the surrounding `phases_w
 // / devsel_w / sel35_w` host callbacks.
 //
@@ -26,14 +29,16 @@
 //   m_intdrive  — MIG $C080/$C0C0 toggle (internal drive select)
 //   m_hdsel     — MIG $CE40/$CE60 read-side head select
 //
-// Drive routing table (MAME line 644-666):
+// Drive routing table (MAME line 644-666; MAME's "internal"/"external" 5.25"
+// names are the //c's — on a //c+ floppy[0] is the FIRST EXTERNAL 5.25",
+// slot 6 drive 1, per TIL 03435):
 //
 //   devsel  35sel  intdrive   →  selected slot
 //   ─────────────────────────────────────────
-//      1       0       *      →  floppy[0]  (5.25" internal)
+//      1       0       *      →  floppy[0]  (5.25" S6D1; //c+: 1st external)
 //      1       1       *      →  floppy[3]  (3.5"  external #1)
 //      2       *       1      →  floppy[2]  (3.5"  internal)   ← //c+ on-board
-//      2       0       0      →  floppy[1]  (5.25" external)
+//      2       0       0      →  floppy[1]  (5.25" S6D2; 2nd external)
 //      2       1       0      →  floppy[4]  (3.5"  external #2; MAME: null)
 //
 // The hub maintains the five drive pointers and recalculates the active

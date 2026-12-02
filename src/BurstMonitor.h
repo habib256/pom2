@@ -177,9 +177,15 @@ struct PalDecoder {
     ///     is taken as B-Y (the burst's constant part; R-Y is the switch's).
     ///     Settled by: the JVC's decoder IC and its pin-5 network, or a
     ///     photograph series with bursts of 2 and 3 states and no killer.
+    ///     The FALL is immediate: a peak detector charges at once ([B] the
+    ///     pin-5 note above), so full bursts after weak ones give a gain of
+    ///     exactly 1 on their first line. [F] No photograph constrains how
+    ///     fast the gain comes down (every picture taken has its weak bursts
+    ///     to the bottom of the screen); an instant fall is the reading of a
+    ///     peak detector, not a measurement.
     static constexpr float kAccDetectStates = 2.0f;    ///< detector charge time, burst states
     static constexpr float kAccPeakLines    = 110.0f;  ///< peak detector leak, lines
-    static constexpr float kAccLoopLines    = 30.0f;   ///< control loop (pin 5), lines
+    static constexpr float kAccLoopLines    = 30.0f;   ///< control loop (pin 5), lines — the climb only
     static constexpr float kAccMaxGain      = 31.6f;   ///< [B] the > 30 dB range
 
     int   relative = 1;      ///< decoder switch against the Apple's: +1 / -1

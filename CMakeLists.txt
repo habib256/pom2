@@ -403,7 +403,7 @@ set(SOURCES
     src/DriveRackMount.cpp
     src/CardShortcutMenu.cpp
     src/MainWindow_DriveRack.cpp
-    src/MainWindow_DiskInspector.cpp
+    src/DiskInspector_ImGui.cpp
     src/DiskInspectorDevices.cpp
     src/DiskInspectorPaint.cpp
     src/DiskInspectorView.cpp
@@ -1079,7 +1079,7 @@ set(POM2_FRONTEND_SOURCES
     src/DriveRackMount.cpp
     src/CardShortcutMenu.cpp
     src/MainWindow_DriveRack.cpp
-    src/MainWindow_DiskInspector.cpp
+    src/DiskInspector_ImGui.cpp
     src/DiskInspectorDevices.cpp
     src/DiskInspectorPaint.cpp
     src/DiskInspectorView.cpp
@@ -1466,6 +1466,7 @@ set(HEADERS
     src/AyTraceReplay.h
     src/DiskInspectorPane.h
     src/DiskSurfaceMap.h
+    src/DiskInspector_ImGui.h
     src/DiskInspectorDevices.h
     src/DiskInspectorPaint.h
     src/DiskInspectorView.h

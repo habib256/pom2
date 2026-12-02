@@ -277,6 +277,11 @@ public:
     /// The blob is the card's own (its tag, then 8-byte words:
     /// `pom2::putReplayPacing`); a load that does not recognise it changes
     /// nothing. Machine-time quantities, so host pacing never reaches them.
+    /// A card without a processor may carry machine-time state here too,
+    /// when its blob leaves it out and a session format must not change:
+    /// an SSI263's rate anchors (MockingboardCard, PhasorCard, EchoPlusCard).
+    /// Such a card also gives appendReplayWitness, and is then witnessed by
+    /// its pacing and that witness, not its whole blob (witnessProcessors).
     /// Default: no processor, nothing carried.
     virtual void appendReplayPacing(std::vector<uint8_t>& /*out*/) const {}
     virtual void loadReplayPacing(const uint8_t* /*data*/, std::size_t /*len*/) {}
@@ -375,6 +380,15 @@ public:
     /// nothing to record.
     virtual void appendReplayInput(std::vector<uint8_t>& /*out*/) const {}
     virtual void loadReplayInput(const uint8_t* /*data*/, std::size_t /*len*/) {}
+    /// True when the mouse's host side already stands at `x`/`y` (the host's
+    /// running counters) and `button`, with no motion banked: what a Step
+    /// Back that landed (or was given up) asks before it hands the mice the
+    /// LIVE host pointer again through seedHostMouse — the frame's pointer
+    /// it restored for the replay is not where the host is now, and the GUI
+    /// sends nothing until the pointer moves or clicks again (a release made
+    /// while stopped was undone, and a drag went on). Default: nothing to
+    /// re-seat.
+    virtual bool hostMouseStandsAt(uint8_t /*x*/, uint8_t /*y*/, bool /*button*/) const { return true; }
 
     /// Reads the host's game pads itself, outside Memory's input path (the
     /// 4play, the SNES MAX): a recording of host input cannot keep what it

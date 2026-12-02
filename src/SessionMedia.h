@@ -126,16 +126,24 @@ bool physicallyReachesAutomount(const std::string& utf8,
                                 const std::filesystem::path& inside = {});
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
 /// What the Linux walk of physicallyReachesAutomount learns from one line of
-/// /proc/self/mountinfo: AutofsAnyHost for an INDIRECT autofs mount whose
-/// map mounts whatever the looked-up name says — the built-in "-hosts" map,
-/// or a program map (an executable map file, as auto.net and auto.smb are);
-/// Proc for procfs, whose absolute links are not followed; Other for the
-/// rest, a map of home folders included. The walk refuses a lookup in a
-/// directory on an AnyHost mount, matched by its st_dev ("major:minor"),
-/// whatever the directory is called. False for a line that is not one.
-enum class LinuxMountKind { Other, Proc, AutofsAnyHost };
+/// /proc/self/mountinfo: AnyHost for a mount where looking a name up mounts
+/// whatever that name says — an INDIRECT autofs mount whose map is the
+/// built-in "-hosts" or a program (automountMapTakesAnyName), or the FUSE
+/// automounters smbnetfs and afuse; Proc for procfs, whose absolute links
+/// are not followed; Other for the rest, a map of home folders included.
+/// The walk refuses a lookup in a directory on an AnyHost mount, matched by
+/// its st_dev ("major:minor"), whatever the directory is called. False for
+/// a line that is not one.
+enum class LinuxMountKind { Other, Proc, AnyHost };
 bool readMountinfoLine(const std::string& line, unsigned long& devMajor,
                        unsigned long& devMinor, LinuxMountKind& kind);
+/// The map an indirect autofs mount names (its mountinfo source): true when
+/// a lookup there may mount any host — "-hosts", a program map (by path,
+/// or by bare name in /etc/autofs or /etc), a map file that cannot be read,
+/// or a bare name no map directory holds while nsswitch.conf names files
+/// only (this process's /etc is not the automounter's). False for a file
+/// of entries and a directory-service map.
+bool automountMapTakesAnyName(const std::string& source);
 #endif
 /// What a path fence hands back for `given` once it approved its canonical
 /// form `canonical` (weakly_canonical of its absolute form). Usually

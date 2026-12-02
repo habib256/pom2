@@ -149,6 +149,12 @@ public:
     /// Sony35Gcr.h). The one answer the Sony drive's encoder and the Disk
     /// Inspector share. Reads blocks 0 and 2 directly: no head-trail stamp.
     sony35::GcrFormat gcrFormat() const;
+    /// The DiskCopy format byte this medium declares, -1 when none: its own
+    /// 2IMG creator chunk, else what a session restore handed back
+    /// (setDeclaredFormatByte — a session stores the blocks, not the 2IMG
+    /// envelope; the byte travels in the optional `D35FMT` core section).
+    int declaredFormatByte() const;
+    void setDeclaredFormatByte(int formatByte) { declaredFormat_ = formatByte; }
 
     /// Read 512 bytes from block `idx` (0..blockCount()-1). Returns true on
     /// success. Out-of-range or no-image-loaded → false (out is
@@ -325,6 +331,7 @@ private:
     bool         hostReadOnly_        = false;   // the notch (MediaNotch.h)
     ImageKind    kind_                = ImageKind::Unknown;
     bool         mfmCapable_          = false;
+    int          declaredFormat_      = -1;   // setDeclaredFormatByte
     std::string  path_;
     std::string  lastError_;
 

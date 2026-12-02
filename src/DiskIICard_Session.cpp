@@ -186,7 +186,7 @@ bool expandSessionSurfaces(std::vector<uint8_t>& runtime, const DiskImage* const
 
 bool DiskIICard::prepareSessionState(const uint8_t* data, size_t len,
                                     SessionRestore& out, std::string& error, bool allowWoz, bool allowWritable,
-                                    const std::vector<uint8_t>* preWrite) const
+                                    const std::vector<uint8_t>* preWrite, int preWriteVersion) const
 {
     // No refusal on a write in progress here: this card may be one a rebuild
     // already restored from this very session, and a session saved mid-sector
@@ -268,11 +268,13 @@ bool DiskIICard::prepareSessionState(const uint8_t* data, size_t len,
     // The PREWRITE entry goes onto the validator, which holds the drives and
     // the runtime this state restores, and must come back out unchanged.
     if (preWrite && !preWrite->empty()) {
-        if (!validator->loadPreWriteRecord(preWrite->data(), preWrite->size(), error)) return false;
+        if (!validator->loadPreWriteRecord(preWrite->data(), preWrite->size(), preWriteVersion, error))
+            return false;
         canonical.clear();
-        validator->appendPreWriteRecord(canonical);
+        validator->appendPreWriteRecord(canonical, preWriteVersion);
         if (canonical != *preWrite) { error = "invalid session Disk II pre-write record"; return false; }
         staged.preWrite = *preWrite;
+        staged.preWriteVersion = preWriteVersion;
     }
     for (int d = 0; d < kDriveCount; ++d) {
         staged.media[d] = std::make_unique<DiskImage>(std::move(validator->images[d]));
@@ -319,7 +321,14 @@ void DiskIICard::applySessionState(SessionRestore&& prepared)
     forgetPreWrite();
     std::string ignored;
     if (!prepared.preWrite.empty())
-        (void)loadPreWriteRecord(prepared.preWrite.data(), prepared.preWrite.size(), ignored);
+        (void)loadPreWriteRecord(prepared.preWrite.data(), prepared.preWrite.size(),
+                                 prepared.preWriteVersion, ignored);
+    // A write open on a sector image goes on being recorded from here: a
+    // step with Q7 high keeps the track it reaches (an empty record: the head
+    // stood past the image's last track when the state was saved).
+    const DiskImage& open = images[activeDrive];
+    if (writeSessionOpen(activeDrive) && open.isLoaded() && !open.isWoz() && !open.isNib())
+        preWriteOpen_[static_cast<std::size_t>(activeDrive)] = true;
 }
 
 // ── The PREWRITE entry (docs/session-format.md) ─────────────────────────────
@@ -327,10 +336,13 @@ void DiskIICard::applySessionState(SessionRestore&& prepared)
 // reached (in the order it reached them): track u8, the card time of the copy
 // u64, and the stretch of the copy that differs from the track as the state
 // holds it — start u16, length u16 (0-6656, 0 with start 0 when equal), the
-// copy's nibbles from start on, across the index. The restored track with
+// copy's nibbles from start on, across the index — and, from version 2, the
+// last slot the legacy gate laid there, u16 (0xFFFF unknown: the LSS reads it
+// off its burst's framing, which the state carries). The restored track with
 // that stretch laid over it is the copy, byte for byte. Never `exchanged` at
-// a capture: an exchange and its undo happen under one lock.
-void DiskIICard::appendPreWriteRecord(std::vector<uint8_t>& out) const
+// a capture: an exchange and its undo happen under one lock. Only tracks the
+// image has are ever recorded (takePreWriteRecord).
+void DiskIICard::appendPreWriteRecord(std::vector<uint8_t>& out, int version) const
 {
     using namespace pom2::byteio;
     const int d = activeDrive;
@@ -348,10 +360,11 @@ void DiskIICard::appendPreWriteRecord(std::vector<uint8_t>& out) const
         putU16(out, static_cast<uint16_t>(length));
         for (int i = 0; i < length; ++i)
             out.push_back(k.nibbles[static_cast<std::size_t>((start + i) % n)]);
+        if (version >= 2) putU16(out, k.end < 0 ? uint16_t{0xFFFF} : static_cast<uint16_t>(k.end));
     }
 }
 
-bool DiskIICard::loadPreWriteRecord(const uint8_t* data, std::size_t len, std::string& error)
+bool DiskIICard::loadPreWriteRecord(const uint8_t* data, std::size_t len, int version, std::string& error)
 {
     forgetPreWrite();
     const auto refuse = [&] { error = "invalid session Disk II pre-write record"; return false; };
@@ -378,10 +391,17 @@ bool DiskIICard::loadPreWriteRecord(const uint8_t* data, std::size_t len, std::s
         for (const auto& other : kept) if (other.track == k.track) return refuse();
         for (int j = 0; j < n; ++j) k.nibbles[static_cast<std::size_t>(j)] = img.nibbleAt(k.track, j);
         for (int j = 0; j < length; ++j) k.nibbles[static_cast<std::size_t>((start + j) % n)] = r.u8();
+        if (version >= 2) {
+            if (!r.has(2)) return refuse();
+            const int end = r.u16();
+            if (end != 0xFFFF && end >= n) return refuse();
+            k.end = end == 0xFFFF ? -1 : end;
+        }
         kept.push_back(std::move(k));
     }
     if (r.pos != r.n) return refuse();
     preWrite_[static_cast<std::size_t>(d)] = std::move(kept);
+    preWriteOpen_[static_cast<std::size_t>(d)] = true;
     preWriteReach_ = cpuCycleTotal;
     return true;
 }

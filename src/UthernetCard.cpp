@@ -18,6 +18,7 @@
 // `src/devices/bus/a2bus/uthernet.cpp` (BSD-3, R. Belmont).
 
 #include "UthernetCard.h"
+#include "HostIoEpoch.h"
 
 #include <cstring>
 
@@ -109,7 +110,10 @@ void UthernetCard::onPowerCycle()
 
 void UthernetCard::advanceCycles(int cycles)
 {
-    if (!backend_) return;
+    // A Step Back replay must not poll the network: what it pumped in, the
+    // restore after it would drop for good (HostIoEpoch.h). The cadence
+    // counter is host plumbing, not machine state.
+    if (!backend_ || pom2::HostReplayMute::active()) return;
 
     cyclesSincePoll_ += cycles;
     if (cyclesSincePoll_ < kPollIntervalCycles) return;

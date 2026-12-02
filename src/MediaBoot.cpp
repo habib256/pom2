@@ -2,6 +2,7 @@
 #include "MediaBoot.h"
 #include "DiskIICard.h"
 #include "EmulationController.h"
+#include "LironCard.h"
 #include "Memory.h"
 #include "MountableMediaCard.h"
 #include "Sony35Drive.h"
@@ -44,7 +45,16 @@ bool bootMountedMedia(EmulationController& controller, int slot, int bay,
             }
             // The slot entry points start drive 1 / unit 1. Moving the
             // image or reordering the chain would change the user's media.
-            if (bay != 0) {
+            // On a Liron, unit 1 is the first bay that HOLDS a disk: an empty
+            // bay is no drive and takes no chain number (LironCard.h
+            // `ImageUnit::joinsChainAtInit`), so a disk behind empty bays is
+            // the unit the firmware boots.
+            const bool lironUnitOne = dynamic_cast<const LironCard*>(card) && [&] {
+                for (int earlier = 0; earlier < bay; ++earlier)
+                    if (media->bayInfo(earlier).loaded) return false;
+                return true;
+            }();
+            if (bay != 0 && !lironUnitOne) {
                 error = "This controller's boot entry selects drive 1 / unit 1. Mount the boot image there.";
                 return false;
             }

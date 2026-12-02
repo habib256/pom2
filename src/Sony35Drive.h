@@ -450,6 +450,11 @@ private:
     mutable uint32_t sectorsCommitted_ = 0;
     int  writeTrack_  = 0;
     int  writeHead_   = 0;
+    /// The revolution anchor the write was aimed with, in IWM ticks (or
+    /// INT64_MIN: take the first flush's). Latched with the track and the
+    /// side: a MotorOff or a zone-crossing step re-bases `revAnchor_`, and
+    /// the bits a window already holds must land where they were aimed.
+    int64_t writeAnchorTick_ = INT64_MIN;
     /// Where the write head sits in the cell array, and the tick that
     /// position stands for. `IWMDevice::flushWrite` chops one continuous
     /// write into windows (`fluxWriteStart_ = when`), and the controller's

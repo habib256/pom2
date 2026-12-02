@@ -147,6 +147,14 @@ public:
     /// -1 (default): the phase follows the rendered Memory's own clock.
     /// 0 / 1: forced — for a scratch Memory that is never clocked.
     void setFlashPhaseOverride(int phase) { flashOverride_ = phase < 0 ? -1 : (phase ? 1 : 0); }
+    /// Whether `mem` is a machine whose colour the PAL //e's encoder makes
+    /// (PalColourEncoder.h fittedTo). Static and pure, like textFlashPhase: a
+    /// scratch display reads it off the LIVE machine.
+    static bool palEncoderFor(const Memory& mem);
+    /// -1 (default): the encoder follows the rendered Memory (palEncoderFor).
+    /// 0 / 1: forced — for a scratch Memory that is not the machine (the
+    /// Paint, Text and Page Inspector canvases on a PAL //e).
+    void setPalEncoderOverride(int on) { palEncOverride_ = on < 0 ? -1 : (on ? 1 : 0); }
 
     /// Drops the static-text frame-skip key, forcing the next render() to
     /// repaint even if nothing the key covers has changed. Every mutation of
@@ -808,6 +816,7 @@ private:
     /// 555 timer (2 Hz in emulated time).
     bool flashPhase_ = false;
     int  flashOverride_ = -1;   // setFlashPhaseOverride
+    int  palEncOverride_ = -1;  // setPalEncoderOverride
 
     // `col0`/`col1` bound rendering to the 40-byte column window [col0, col1)
     // for the beam-racing horizontal (mid-scanline) split; default (0, 40) is

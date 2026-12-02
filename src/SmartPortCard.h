@@ -16,14 +16,17 @@
 
 // SmartPortCard — Apple II expansion card that gives a //e (or II+) access
 // to ProDOS block-level disks the same way the //c+ on-board SmartPort
-// does. Modelled after the real "Apple II 3.5 Disk Controller Card" (a.k.a.
-// the "Liron" card, Apple part 670-0186), slot 5 by convention.
+// does. Modelled after Apple's UniDisk 3.5 interface card (the "Liron";
+// [B] Apple II UniDisk 3.5 Owner's Manual, 1984, p. 3), slot 5 by convention.
+// That is not the 1991 "Apple II 3.5 Disk Controller Card", whose block
+// service this class also gives in SuperDrive mode (catalog `superdrive`).
 //
 // Architecture choice — block-level vs IWM-level:
 //
 // The real card carries a full IWM plus a tiny 6502 ROM with the SmartPort
-// dispatcher; ProDOS calls the dispatcher and the dispatcher talks GCR to
-// whichever drive the user clicked. POM2's //c+ profile already emulates
+// dispatcher; ProDOS calls the dispatcher and the dispatcher sends SmartPort
+// bus packets to the intelligent drive (a UniDisk 3.5) the call names — it
+// has no Sony GCR reader ([C] LironCard.h). POM2's //c+ profile already emulates
 // that full stack (`IWMDevice`, `SmartPortHub`, `Sony35Drive`). For a slot-
 // plugged card on //e we don't need the bit-level emulation — no game does
 // flux-level tricks through the Liron — so this class skips the IWM and
@@ -215,7 +218,8 @@ public:
 
     // ── SlotPeripheral interface ────────────────────────────────────────
     std::string_view name() const override {
-        return superDriveMode_ ? "Apple IIe SuperDrive (block interface)" : "SmartPort";
+        return superDriveMode_ ? "Apple II 3.5 Disk Controller Card (SuperDrive, 1.44 MB)"
+                               : "SmartPort";
     }
 
     /// True when the hand-assembled slot ROM did not assemble — a region

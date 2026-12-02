@@ -511,10 +511,10 @@ void Apple2Display::render(Memory& mem)
         // takes the live machine's phase instead (setFlashPhaseOverride).
         flashPhase_ = flashOverride_ >= 0 ? flashOverride_ != 0 : textFlashPhase(mem);
     }
-    // A PAL //e's colours come out of its own encoder (PalColourEncoder.h).
+    // A PAL //e's colours come out of its own encoder (PalColourEncoder.h);
+    // a scratch display takes the live machine's answer (setPalEncoderOverride).
     {
-        const bool palEnc = pom2::palenc::fittedTo(
-            mem.videoStandard() == VideoStandard::PAL, mem.isIIcClass());
+        const bool palEnc = palEncOverride_ >= 0 ? palEncOverride_ != 0 : palEncoderFor(mem);
         if (palEnc != palEncoder_) {
             palEncoder_ = palEnc;
             framebufferMutated();
@@ -1298,6 +1298,12 @@ const uint32_t Apple2Display::kLoResPalette[16] = {
     0xFFBFF458, // 14 Aquamarine     rgb(0x58, 0xf4, 0xbf)
     0xFFFFFFFF, // 15 White
 };
+
+bool Apple2Display::palEncoderFor(const Memory& mem)
+{
+    return pom2::palenc::fittedTo(mem.videoStandard() == VideoStandard::PAL,
+                                  mem.isIIE() && !mem.isIIcClass());
+}
 
 // A PAL //e re-encodes its colour (PalColourEncoder.h): the same 16 words,
 // other colours. Every composite painter indexes this, never the table above.

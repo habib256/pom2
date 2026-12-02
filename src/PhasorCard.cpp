@@ -539,6 +539,25 @@ void PhasorCard::appendReplayWitness(std::vector<uint8_t>& out) const
     for (const auto& chip : ssi_) chip.appendWitness(out);
 }
 
+void PhasorCard::appendReplayPacing(std::vector<uint8_t>& out) const
+{
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (ssi_[0].anchorsUniform() && ssi_[1].anchorsUniform()) return;
+    uint64_t a[pom2::Ssi263::kAnchorWords], b[pom2::Ssi263::kAnchorWords];
+    ssi_[0].getAnchors(a);
+    ssi_[1].getAnchors(b);
+    pom2::putReplayPacing(out, "PHA", {a[0], a[1], a[2], a[3], a[4], b[0], b[1], b[2], b[3], b[4]});
+}
+
+void PhasorCard::loadReplayPacing(const uint8_t* data, std::size_t len)
+{
+    uint64_t w[2 * pom2::Ssi263::kAnchorWords];
+    if (!pom2::getReplayPacing(data, len, "PHA", w, 2 * pom2::Ssi263::kAnchorWords)) return;
+    std::lock_guard<std::mutex> lk(mtx_);
+    ssi_[0].setAnchors(w);
+    ssi_[1].setAnchors(w + pom2::Ssi263::kAnchorWords);
+}
+
 void PhasorCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
     std::lock_guard<std::mutex> lk(mtx_);

@@ -93,6 +93,9 @@ bool Core::saveState(std::vector<std::uint8_t>& out)
     // there keeps it (SessionSnapshot.h): a section of the machine snapshot,
     // which a POM2 older than it skips — the state format stays version 4.
     appendDiskIIPreWriteSection(state.memory, machine);
+    // The DiskCopy format byte each //c+ 3.5" medium declares, which its raw
+    // block record drops (SessionIIc.h): the same optional section.
+    if (state.plus) appendSessionSonyFormats(state.memory, machine);
     state.speaker.appendSdkState(speaker);
     state.memory.appendSdkKeyboard(keyboard);
     state.memory.appendSdkVideoState(video);
@@ -299,9 +302,10 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
         return fail("SDK snapshot contains unexpected SmartPort backing");
 
     std::array<std::vector<uint8_t>, 8> preWrite;
+    int preWriteVersion = 2;
     {
         std::string why;
-        if (!readDiskIIPreWriteSection(machine, preWrite, why)) return fail(why);
+        if (!readDiskIIPreWriteSection(machine, preWrite, why, &preWriteVersion)) return fail(why);
     }
     for (int slot = 1; slot <= 7; ++slot)
         if (!preWrite[std::size_t(slot)].empty() && (!state.diskII || state.diskII->getSlot() != slot))
@@ -320,7 +324,8 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
         validator.installSessionIdentity(identity);
         if (!validator.prepareSessionState(disk.data(), disk.size(), prepared, state.error,
                                            /*allowWoz=*/true, /*allowWritable=*/true,
-                                           &preWrite[std::size_t(state.diskII->getSlot())]))
+                                           &preWrite[std::size_t(state.diskII->getSlot())],
+                                           preWriteVersion))
             return false;
         for (int drive = 0; drive < 2; ++drive) {
             if (backings.disk[drive].empty()) continue;
@@ -488,6 +493,7 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
         if (!prepareSessionSonyMedia(state.memory, record, sonyMedia, mediaBytes, state.error, /*allowWritable=*/true,
                                      /*replaceUnsaved=*/true))
             return false;
+        if (!readSessionSonyFormats(machine, sonyMedia, state.error)) return false;
         if (!smartPortBacking.empty() &&
             (!sonyMedia[0] || !mediaWritableByDefault() ||
              !sonyMedia[0]->bindSnapshotBacking(std::string(smartPortBacking),

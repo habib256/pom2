@@ -318,7 +318,8 @@ void MainWindow::registerPanelDraws()
     draw(P::TextEditor,   [this] { renderTextEditorWindow(); });
     // Always drawn: the frame it is closed stops the block maps it observes
     // (MainWindow_DiskInspector.cpp).
-    draw(P::DiskInspector, [this] { renderDiskInspectorWindow(); }, /*always=*/true);
+    draw(P::DiskInspector, [this] { diskInspector_.render(*controller, show(P::DiskInspector)); },
+         /*always=*/true);
     draw(P::PageMonitor,  [this] { renderPageMonitorWindow(); });
     draw(P::HgrSprite,    [this] { renderHgrSpriteWindow(); });
     // Always drawn: the frame it is closed drops the keyboard grab and pauses

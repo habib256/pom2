@@ -22,6 +22,7 @@
 #include "SuperSerialCard.h"
 #include "FujiNetCard.h"
 #include "Logger.h"
+#include "MediaAutosave.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -266,7 +267,19 @@ struct SavedDiskWrite {
     int slot = 0, drive = 0;
     DiskIICard* card = nullptr;
     DiskIICard::LoadSaveStamp stamp;
+    uint64_t lineage = 0;     ///< the mount the capture came from
+    std::string divertedTo;   ///< the `.guest-…` sibling it went to, if the file had changed
 };
+// A save that went to a sibling, as every other commit path does it: the
+// mount saves there from now on (its settings key follows the diversion
+// epoch), and the user is told. Under the lock, on the card it came from.
+void noteDiskDiversion(const StateAccess& state, const SavedDiskWrite& s)
+{
+    if (s.divertedTo.empty() || state.memory().slotBus().peripheral(s.slot) != s.card) return;
+    s.card->driveImage(s.drive).noteDiversionFor(s.lineage, s.divertedTo);
+    pom2::log().warn("Session", "drive " + std::to_string(s.drive + 1) + " of the Disk II in slot " +
+                     std::to_string(s.slot) + ", saved before the load: " + describeDiversion(s.divertedTo));
+}
 bool saveDisksBeingWritten(EmulationController& c, std::vector<SavedDiskWrite>& saved, std::string& error)
 {
     struct Job { SavedDiskWrite at; DiskImage::PendingWriteBack pending; };
@@ -280,33 +293,37 @@ bool saveDisksBeingWritten(EmulationController& c, std::vector<SavedDiskWrite>& 
             auto* disk = dynamic_cast<DiskIICard*>(state.memory().slotBus().peripheral(i));
             for (int d = 0; disk && d < 2; ++d) {
                 Job job;
-                job.at = {i, d, disk, {}};
+                job.at.slot = i; job.at.drive = d; job.at.card = disk;
                 std::string why;
                 if (!disk->captureWriteForLoad(d, job.pending, job.at.stamp, why)) {
                     error = name(i, d) + " is being written to, and its disk could not be saved before the load: " + why;
                     return false;
                 }
+                job.at.lineage = job.pending.lineage;
                 if (job.pending.valid) jobs.push_back(std::move(job));
             }
         }
     }
     for (auto& job : jobs) {
-        std::string why, divertedTo;
-        if (!DiskImage::commitWriteBack(std::move(job.pending), why, &divertedTo)) {
+        std::string why;
+        if (!DiskImage::commitWriteBack(std::move(job.pending), why, &job.at.divertedTo)) {
             error = name(job.at.slot, job.at.drive) +
                     " is being written to, and its disk could not be saved before the load: " + why;
+            // The saves that did land, to a sibling, are noted all the same.
+            auto state = c.lockState();
+            for (const auto& done : saved) noteDiskDiversion(state, done);
             return false;
         }
-        if (!divertedTo.empty())
-            pom2::log().info("Session", name(job.at.slot, job.at.drive) + ": saved before the load to " + divertedTo);
         saved.push_back(job.at);
     }
     return true;
 }
 void noteDisksSaved(const StateAccess& state, const std::vector<SavedDiskWrite>& saved)
 {
-    for (const auto& s : saved)
+    for (const auto& s : saved) {
+        noteDiskDiversion(state, s);
         if (state.memory().slotBus().peripheral(s.slot) == s.card) s.card->noteWriteSavedForLoad(s.drive, s.stamp);
+    }
 }
 // `workersToStop`: the pre-check before stopOutgoingHostWorkers — those
 // cards' workers are about to be joined, so they do not refuse yet.

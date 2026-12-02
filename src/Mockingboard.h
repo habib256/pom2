@@ -297,6 +297,10 @@ public:
     /// must arrive on them (SlotPeripheral.h; Mockingboard.cpp says what
     /// is left out and why).
     void    appendReplayWitness(std::vector<uint8_t>& out) const override;
+    /// The Sound II SSI263's rate anchors, beside a rewind frame's blob
+    /// (Ssi263::getAnchors; never in a file). Nothing while they are uniform.
+    void    appendReplayPacing(std::vector<uint8_t>& out) const override;
+    void    loadReplayPacing(const uint8_t* data, std::size_t len) override;
     void    appendSdkAudio(std::vector<uint8_t>& out) const;
     bool    loadSdkAudio(const uint8_t* data, std::size_t size, bool apply);
 

@@ -11152,6 +11152,17 @@ pom2_add_headless_test(test_disk_head_trail
     SOURCES disk_head_trail_test.cpp ${CMAKE_SOURCE_DIR}/src/DiskInspectorView.cpp
     LINK_LIBRARIES pom2_core_test)
 
+# The Disk Inspector over a real machine (DiskInspectorDevices::gather, once
+# a frame): DIX on a //e's smartport35 card (launch restore and two-phase
+# mount), ProDOS booted from an HDV, a //c Plus booting its internal Sony.
+# Trails fresh, heads where they belong, block maps lit only while shown,
+# "Drive in use" following the device read. Needs the test media.
+pom2_add_headless_test(test_disk_inspector_devices
+    NAME disk_inspector_devices TIMEOUT 120
+    SOURCES disk_inspector_devices_test.cpp ${CMAKE_SOURCE_DIR}/src/DiskInspectorDevices.cpp
+            ${CMAKE_SOURCE_DIR}/src/DiskInspectorView.cpp
+    LINK_LIBRARIES pom2_core_test)
+
 # The Text editor's model (textpaint/): page cells and screen holes, ASCII <->
 # screen codes, the codes a character set allows, the picture converter.
 pom2_add_headless_test(test_text_art
@@ -11905,6 +11916,37 @@ if(APPLE)
     target_compile_definitions(heatmap_ui_probe PRIVATE GL_SILENCE_DEPRECATION)
 endif()
 target_link_libraries(heatmap_ui_probe PRIVATE pom2_core_test ${GLFW_TARGET} ${OPENGL_LIBRARIES})
+endif()
+
+# disk_inspector_ui_probe — the Disk Inspector window (DiskInspector_ImGui)
+# drawn off screen over real machines (DIX on a smartport35 card, ProDOS from
+# an HDV, a 5.25" boot, "Drive in use" from the floppy to the hard disk, a
+# //c Plus Sony), PNGs under probeOutDir()/disk_inspector_ui. Needs a GL 3.2
+# context and the test media, hence a probe.
+if(TARGET pom2_core_test)
+add_executable(disk_inspector_ui_probe EXCLUDE_FROM_ALL
+    disk_inspector_ui_probe.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskInspector_ImGui.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskInspectorDevices.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskInspectorPaint.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskInspectorView.cpp
+    ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap.cpp
+    ${CMAKE_SOURCE_DIR}/src/MemoryHeatmapView.cpp
+    ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
+    ${CMAKE_SOURCE_DIR}/src/UiFonts.cpp
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp
+    ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp
+)
+target_include_directories(disk_inspector_ui_probe PRIVATE
+    ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${IMGUI_DIR})
+target_compile_definitions(disk_inspector_ui_probe PRIVATE GLFW_INCLUDE_NONE)
+if(APPLE)
+    target_compile_definitions(disk_inspector_ui_probe PRIVATE GL_SILENCE_DEPRECATION)
+endif()
+target_link_libraries(disk_inspector_ui_probe PRIVATE pom2_core_test ${GLFW_TARGET} ${OPENGL_LIBRARIES})
 endif()
 
 # ─── HGR / DHGR Paint editor window, at four sizes and two UI scales ───────
@@ -12776,6 +12818,7 @@ set(POM2_PROBE_TARGETS
     lss_write_probe
     porte_parole_probe
     heatmap_ui_probe
+    disk_inspector_ui_probe
     paint_ui_probe
 )
 set(_pom2_probe_present)

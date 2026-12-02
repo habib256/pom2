@@ -31,6 +31,7 @@
 // Bit-cell read / write paths are NOT covered here — they need the
 // Phase 2 Sony zoned GCR encoder.
 
+#include "CpuClock.h"
 #include "Disk35Image.h"
 #include "IWMDevice.h"
 #include "SmartPortHub.h"
@@ -530,15 +531,29 @@ void testRevolutionAnchorBelongsToTheDisk()
     const double after  = std::fmod(double(int64_t(at) - drv.revolutionAnchor(99)), p0) / p0;
     assert(std::fabs(before - after) < 1e-4);
 
-    // The snapshot carries it; a v1 mechanism (no anchor) adopts the seed.
+    // The snapshot carries it — and stays a record v1.3.0 reads: version 1,
+    // the 18 bytes it knows, the anchor as an 8-byte tail it ignores (its
+    // reader: magic, 1 <= version <= 1, at least 18 bytes; nothing after).
+    // A version 2 made 1.3.0 refuse every session and snapshot.
+    auto v130Accepts = [](const std::vector<uint8_t>& r) {
+        return r.size() >= 18 && r[0] == 'S' && r[1] == 'O' && r[2] == 'N' && r[3] == 'Y' &&
+               (r[4] | (r[5] << 8)) >= 1 && (r[4] | (r[5] << 8)) <= 1;
+    };
     std::vector<uint8_t> snap;
     drv.appendSnapshotState(snap);
+    assert(v130Accepts(snap) && snap.size() == 18 + 8);
     pom2::Sony35Drive back;
     back.setImage(&img);
     assert(back.loadSnapshotState(snap.data(), snap.size()));
     assert(back.revolutionAnchor(99) == drv.revolutionAnchor(99));
+    // The record of a build that wrote version 2 (the anchor always there).
+    std::vector<uint8_t> v2 = snap;
+    v2[4] = 2;
+    pom2::Sony35Drive fromV2;
+    fromV2.setImage(&img);
+    assert(fromV2.loadSnapshotState(v2.data(), v2.size()) && fromV2.revolutionAnchor(99) == drv.revolutionAnchor(99));
+    // The record of an older build, no tail: no anchor, the seed is adopted.
     std::vector<uint8_t> v1(snap.begin(), snap.end() - 8);
-    v1[4] = 1; v1[5] = 0;                               // version 1, little-endian
     pom2::Sony35Drive old;
     old.setImage(&img);
     assert(old.loadSnapshotState(v1.data(), v1.size()));
@@ -546,6 +561,37 @@ void testRevolutionAnchorBelongsToTheDisk()
 
     strobe(0x6, 2'000'000);                             // MotorOff: the disk coasts down
     assert(!drv.hasRevolutionAnchor());
+    std::vector<uint8_t> still;
+    drv.appendSnapshotState(still);
+    assert(v130Accepts(still) && still.size() == 18);   // byte for byte what 1.3.0 wrote
+
+    // A write aimed with one anchor lands with it, whatever the anchor does
+    // before the controller flushes (writeStart latches it with the track).
+    {
+        pom2::Sony35Drive a, b;
+        pom2::Disk35Image ia, ib;
+        assert(ia.loadFile(p) && ib.loadFile(p));
+        ia.setWriteBackEnabled(true);
+        ib.setWriteBackEnabled(true);
+        for (auto* d : {&a, &b}) {
+            d->setImage(d == &a ? &ia : &ib);
+            d->notifyMediaChange();
+            d->ssW(false);
+            d->seekPhaseW(0x2, 1000); d->seekPhaseW(0xA, 1000); d->seekPhaseW(0x2, 1000);   // MotorOn at 1000
+            d->writeStart();
+        }
+        // b's disk stops and spins up again before the flush: a new anchor.
+        b.seekPhaseW(0x6, 50'000); b.seekPhaseW(0xE, 50'000); b.seekPhaseW(0x6, 50'000);
+        b.seekPhaseW(0x2, 60'001); b.seekPhaseW(0xA, 60'001); b.seekPhaseW(0x2, 60'001);
+        assert(b.revolutionAnchor(0) == 60'001 && a.revolutionAnchor(0) == 1000);
+        const auto cellsA = a.debugCellStream();
+        const int64_t start = 200'000 * POM2_IWM_TICKS_PER_CPU_CYCLE;
+        std::vector<int64_t> flux;
+        for (int k = 0; k < 400; ++k) flux.push_back(start + 14 + 28 * k);
+        a.writeFlux(start, start + 28 * 400, flux.data(), int(flux.size()), int64_t(1000) * POM2_IWM_TICKS_PER_CPU_CYCLE, 28);
+        b.writeFlux(start, start + 28 * 400, flux.data(), int(flux.size()), int64_t(60'001) * POM2_IWM_TICKS_PER_CPU_CYCLE, 28);
+        assert(a.debugCellStream() == b.debugCellStream() && a.debugCellStream() != cellsA);
+    }
     strobe(0x2, 3'000'000);
     assert(drv.revolutionAnchor(99) == 3'000'000);
     drv.notifyMediaChange();                            // another disk: its own angle

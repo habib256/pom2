@@ -64,6 +64,12 @@ public:
         /// How many units the card answers for (2/4/6/8); only those rows
         /// are drawn. `units` always holds kMaxUnits entries.
         int  unitCount = 8;
+        /// The 1991 Apple II 3.5 Disk Controller Card mode: two units only.
+        bool superDrive = false;
+        /// A //c with the 16 KB ROM 255 (no SmartPort firmware): the card's
+        /// units are reached only through POM2's own boot page.
+        bool iicRom255 = false;
+        /// Every bay, past `unitCount` too: a medium there is unreachable.
         std::array<UnitSnapshot, kMaxUnits> units{};
     };
 

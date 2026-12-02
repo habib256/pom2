@@ -72,17 +72,25 @@ inline constexpr CardType kCardTypes[] = {
     // The CFFA3000 uses an AVR and RAM-backed firmware, not the CFFA 2.0
     // ATA registers. Its SmartPort side is provided at block level.
     { "cffa3",        "CFFA3000 (SmartPort)" },
-    // SmartPort 3.5" — Apple Disk 3.5 Controller card (the "Liron" /
-    // 670-0186). Exposes 2-14 block units (8 by default, 3.5" or HDV) to
-    // a //e or II+ through ProDOS/SmartPort services, without a card IWM.
-    { "smartport35",  "SmartPort (UniDisk intelligent / HD)",   CardScope::Core },
-    { "superdrive",   "Apple IIe SuperDrive (1.44M block interface)" },
+    // SmartPort 3.5" — Apple's UniDisk 3.5 interface card (the "Liron"),
+    // answered at block level. Exposes 2-14 block units (8 by default, 3.5"
+    // or HDV) to a ][, ][+ or //e through ProDOS/SmartPort services, without
+    // a card IWM. [B] Apple supports two UniDisk 3.5 per card (UniDisk 3.5
+    // Owner's Manual, 1984, p. 3); more is a modern-device extension.
+    { "smartport35",  "SmartPort: UniDisk 3.5 interface card (UniDisk / HD)", CardScope::Core },
+    // The 1991 Apple II 3.5 Disk Controller Card, at block level, //e only
+    // (SystemProfile.h `superDriveFitsProfile`). [B] its Owner's Guide (1991)
+    // pp. v, 2: for an Apple IIGS or IIe; drives the SuperDrive, the Apple
+    // 3.5 Drive and the UniDisk 3.5, "up to two disk drives to a card".
+    { "superdrive",   "Apple II 3.5 Disk Controller Card (SuperDrive, 1.44 MB)" },
     // The same controller as silicon: the real 4 KB Liron EPROM executing
     // over a real IWM, its 3.5" drives answered as intelligent UniDisks on
     // the SmartPort bus (SmartPortBusDevice). Needs roms/liron.rom; slot
     // left empty without it. Boots and serves ProDOS through the firmware's
     // own code — pick it to run the real thing, `smartport35` to be quick.
-    { "liron",        "Liron (UniDisk intelligent / HD, real ROM)" },
+    // It cannot run a plain Apple 3.5 Drive: the firmware speaks only the
+    // SmartPort bus (LironCard.h).
+    { "liron",        "UniDisk 3.5 interface card (Liron, real ROM; UniDisk / HD)" },
     { "ssc",          "Super Serial"      },
     // Printer (parallel) — synthetic card that spools COUT bytes to a host
     // spool for export/rendering. A free-slot pick on II / II+ / //e;

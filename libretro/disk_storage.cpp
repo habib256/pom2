@@ -6,9 +6,11 @@
 
 #include "AtomicFileReplace.h"
 #include "portable_name.hpp"
+#include "TwoImgHeader.h"
 #include "pom2/core.hpp"
 #include "Utf8Path.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <fstream>
@@ -448,6 +450,33 @@ DiskStorage openDiskStorage(const fs::path& saves, const fs::path& content,
                 std::error_code gone;
                 if (!fs::exists((content.parent_path() / fs::u8path(record.place)).lexically_normal(), gone))
                     moved.push_back({candidate, sharedSuffix(record.place, place)});
+            }
+        }
+    }
+    // No copy of this image yet, and it had another form before (a DiskCopy
+    // image's NAME.po, now NAME.2mg — StorageNames::previousOriginal): the
+    // copy made from that form holds the player's writes, and is the disk.
+    // It is found by its own name and by the hash of what it was made from:
+    // the .2mg's blocks, which were the whole .po.
+    if (backing.empty() && !names.previousOriginal.empty() && bytes.size() >= 64 &&
+        std::equal(bytes.begin(), bytes.begin() + 4, "2IMG")) {
+        const auto rd32 = [&bytes](std::size_t at) {
+            return std::uint32_t(bytes[at]) | (std::uint32_t(bytes[at + 1]) << 8) |
+                   (std::uint32_t(bytes[at + 2]) << 16) | (std::uint32_t(bytes[at + 3]) << 24);
+        };
+        const std::uint64_t offset = rd32(24), length = pom2::twoImgDataLength(bytes.data());
+        if (length && offset + length <= bytes.size()) {
+            const auto previousHash = Core::sha256(bytes.data() + offset, std::size_t(length));
+            const auto stem = portableName(names.previousOriginal.stem().u8string());
+            const auto extension = portableExtension(names.previousOriginal.extension().u8string());
+            for (unsigned number = 1; number <= kMaxNumber; ++number) {
+                const auto candidate = directory / fs::u8path(stem + (number <= 1 ? std::string()
+                                                                     : " (" + std::to_string(number) + ")") + extension);
+                std::string unusable;
+                if (!usableBacking(candidate, unusable) || !unusable.empty()) continue;
+                if (recordedSource(candidate).hash != previousHash) continue;
+                if (fs::equivalent(candidate, original, status) || status) break;
+                return {candidate, true};
             }
         }
     }

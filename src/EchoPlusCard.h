@@ -140,6 +140,23 @@ public:
         std::lock_guard<std::mutex> lk(mtx_);
         ssi_.appendWitness(out);
     }
+    /// The SSI263's rate anchors beside a rewind frame's blob (Ssi263.h:
+    /// not in the snapshot; nothing while uniform).
+    void appendReplayPacing(std::vector<uint8_t>& out) const override
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        if (ssi_.anchorsUniform()) return;
+        uint64_t w[pom2::Ssi263::kAnchorWords];
+        ssi_.getAnchors(w);
+        pom2::putReplayPacing(out, "EPA", {w[0], w[1], w[2], w[3], w[4]});
+    }
+    void loadReplayPacing(const uint8_t* data, std::size_t len) override
+    {
+        uint64_t w[pom2::Ssi263::kAnchorWords];
+        if (!pom2::getReplayPacing(data, len, "EPA", w, pom2::Ssi263::kAnchorWords)) return;
+        std::lock_guard<std::mutex> lk(mtx_);
+        ssi_.setAnchors(w);
+    }
 
 private:
     struct AudioSrc;

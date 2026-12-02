@@ -672,6 +672,101 @@ void testProgramEndedWriteStillRefused()
     for (const auto& p : {d, recovered, src}) fs::remove(p, ec);
 }
 
+// Track 0 of `d` turned `shift` nibbles round: every address field and data
+// field moved, the source of a write that lays a new layout (a format, a
+// nibble copier).
+std::unique_ptr<DiskImage> rewrittenTrack(const fs::path& d, int shift)
+{
+    auto base = std::make_unique<DiskImage>();
+    assert(base->loadFile(d.string()));
+    auto img = std::make_unique<DiskImage>();
+    assert(img->loadFile(d.string()));
+    for (int i = 0; i < DiskImage::kNibblesPerTrack; ++i)
+        img->writeNibbleAt(0, i, base->nibbleAt(0, (i + shift) % DiskImage::kNibblesPerTrack));
+    return img;
+}
+
+// Where the k-th address field (D5 AA 96) of track 0 starts.
+int addressField(const DiskImage& img, int k)
+{
+    for (int i = 0; i + 2 < DiskImage::kNibblesPerTrack; ++i)
+        if (img.nibbleAt(0, i) == 0xD5 && img.nibbleAt(0, i + 1) == 0xAA &&
+            img.nibbleAt(0, i + 2) == 0x96 && k-- == 0) return i;
+    return -1;
+}
+
+// ── 13. a format cut in the middle of a sector ───────────────────────────
+// The write lays address fields too, one sector further round than the old
+// ones. Put back from the old track after the last NEW address field, the
+// old data field of the sector before it would sit under the new label and
+// decode as that sector, the wrong bytes saved without a word. A track whose
+// address fields the write changed goes back whole, as the write found it.
+void testFormatCutGoesBackWhole()
+{
+    fs::path recovered1, recovered2;
+    const fs::path d1 = freshSectorImage("pom2_two_phase_format_1.dsk", recovered1);
+    const fs::path d2 = freshSectorImage("pom2_two_phase_format_2.dsk", recovered2);
+    const std::vector<uint8_t> pristine = readFile(d1);
+    auto probe = std::make_unique<DiskImage>();
+    assert(probe->loadFile(d1.string()));
+    const int spacing = addressField(*probe, 1) - addressField(*probe, 0);
+    const auto layout = rewrittenTrack(d1, spacing);
+
+    DiskIICard card(6);
+    card.setWriteBackEnabled(true);
+    assert(card.insertDisk(0, d1.string()) && card.insertDisk(1, d2.string()));
+    writeTrackOf(card, 0, *layout, dataField(*layout, 2) + 100);
+    card.deviceSelectRead(0xB);              // drive 2, Q7 still high: the cut
+    assert(card.driveImage(0).trackHoldsEverySector(0));
+    assert(card.flushDrive(0));
+    assert(readFile(d1) == pristine && "a sector went to the file under another's label");
+    assert(!fs::exists(recovered1));
+    assert(card.ejectDisk(0) && card.ejectDisk(1));
+
+    std::printf("[ OK ] a format cut in the middle of a sector goes back whole\n");
+    std::error_code ec;
+    for (const auto& p : {d1, d2, recovered1, recovered2}) fs::remove(p, ec);
+}
+
+// ── 14. a torn data field that passes its checksum ───────────────────────
+// The new data differs from the old in the first byte only; the write is cut
+// 200 nibbles into the field, past that byte's two nibbles. Old and new agree
+// from there on, so the 6-and-2 chain and its checksum come out right: the
+// torn field DECODES. Whether a sector is unfinished is read off the write
+// (where it stopped), not off what happens to decode, so it gets back what
+// it held all the same.
+void testTornFieldThatDecodesStillGoesBack()
+{
+    fs::path recovered1, recovered2;
+    const fs::path d1 = freshSectorImage("pom2_two_phase_lucky_1.dsk", recovered1);
+    const fs::path d2 = freshSectorImage("pom2_two_phase_lucky_2.dsk", recovered2);
+    const std::vector<uint8_t> pristine = readFile(d1);
+    const fs::path src = tmpPath("pom2_two_phase_lucky_src.dsk");
+    {
+        std::vector<uint8_t> bytes = pristine;
+        for (int sector = 0; sector < 16; ++sector) bytes[static_cast<std::size_t>(sector) * 256] ^= 0x80;
+        std::ofstream(src, std::ios::binary | std::ios::trunc)
+            .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    auto other = std::make_unique<DiskImage>();
+    assert(other->loadFile(src.string()));
+
+    DiskIICard card(6);
+    card.setWriteBackEnabled(true);
+    assert(card.insertDisk(0, d1.string()) && card.insertDisk(1, d2.string()));
+    writeTrackOf(card, 0, *other, dataField(*other, 0) + 3 + 200);
+    assert(card.driveImage(0).trackHoldsEverySector(0) &&
+           "test setup failed: the torn field does not decode");
+    card.deviceSelectRead(0xB);              // the cut
+    assert(card.flushDrive(0));
+    assert(readFile(d1) == pristine && "an unfinished sector reached the file because it decoded");
+    assert(card.ejectDisk(0) && card.ejectDisk(1));
+
+    std::printf("[ OK ] a torn data field that decodes still gets back what it held\n");
+    std::error_code ec;
+    for (const auto& p : {d1, d2, recovered1, recovered2, src}) fs::remove(p, ec);
+}
+
 } // namespace
 
 int main()
@@ -688,6 +783,8 @@ int main()
     testDeselectCutsTheWrite();
     testSpindleStopCutsTheWrite();
     testProgramEndedWriteStillRefused();
+    testFormatCutGoesBackWhole();
+    testTornFieldThatDecodesStillGoesBack();
     std::printf("two_phase_mount: all assertions passed\n");
     return 0;
 }

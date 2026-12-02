@@ -389,10 +389,36 @@ bool EmulationController::landAfterReplay(size_t frame, long instructions)
     // real, and counts.
     hostIoSeen_ = pom2::hostIoEpoch().load(std::memory_order_relaxed);
     mem.releaseHeldKeys();
+    // The mice: the frame's host pointer and button were put back for the
+    // replay (appendReplayInput); the host's are elsewhere now, and the GUI
+    // sends nothing until the pointer moves or clicks again — a button
+    // released while stopped stayed held, a drag went on. Same rule as the
+    // keys just above.
+    reseatHostMice(mem.slotBus(), lastHostMouse_.x, lastHostMouse_.y, lastHostMouse_.button);
     // Nor is a paste pending now (the verb is refused while one is): one the
     // frame held, cancelled or finished since, must not start typing again.
     mem.cancelPaste();
     return ok;
+}
+
+void EmulationController::reseatHostMice(SlotBus& bus, uint8_t x, uint8_t y, bool button)
+{
+    // seedHostMouse, not routeHostMouse: the live counters become the
+    // baseline WITHOUT the difference turning into motion. The motion routed
+    // since the frame was the abandoned future's; the GUI's absolute cursor
+    // sync moves the guest's pointer from where the landing put it, and
+    // motion banked here as well would make it overshoot once. The button
+    // is applied as the host holds it. A change counts as input arriving
+    // while the machine stands still, like the key release: it closes
+    // nothing until the machine executes with it (hostIoSeen_ in the header).
+    bool changed = false;
+    for (int s = 0; s < SlotBus::kSlotCount; ++s)
+        if (SlotPeripheral* p = bus.peripheral(s); p && p->takesHostMouse() &&
+                                                   !p->hostMouseStandsAt(x, y, button)) {
+            p->seedHostMouse(x, y, button);
+            changed = true;
+        }
+    if (changed) pom2::noteHostIo();
 }
 
 size_t EmulationController::capturePresent()
@@ -400,7 +426,14 @@ size_t EmulationController::capturePresent()
     const uint64_t now = mem.getCycleCounter();
     for (size_t i = rewind_.size(); i-- > 0;) {
         const uint64_t stamp = rewind_.infoAt(i).cycle;
-        if (stamp == now) return i;       // a tick's end, or a scrub's frame
+        if (stamp == now) {               // a tick's end, or a scrub's frame
+            // The frame stands on this cycle, but input may have arrived
+            // since it was captured (a key, the pointer, while stopped): an
+            // abandoned replay puts the machine back from it, and must put
+            // that input back too, not the input of the frame's capture.
+            if (i + 1 == rewind_.size()) rememberKeyboardForFrame();
+            return i;
+        }
         if (stamp < now) break;
     }
     rewind_.capture(processor, mem, tape ? tape->recordMark() : 0);
@@ -550,29 +583,30 @@ void EmulationController::witnessProcessors(std::vector<uint8_t>& out) const
     // Phasor's 6522s and AYs, a NIC's, a mouse MCU's RAM), latches that
     // choose the picture or the sound — only what machine time and the
     // guest move, never what the host feeds: its slot, a zero where a
-    // pacing's length goes, the witness's length on four bytes, then the
-    // witness.
+    // pacing's length goes (or the pacing itself, for a card without a
+    // processor that carries one: an SSI263's rate anchors), the witness's
+    // length on four bytes, then the witness.
     out.clear();
-    std::vector<uint8_t> pacing;
+    std::vector<uint8_t> pacing, witness;
     for (int s = 0; s < SlotBus::kSlotCount; ++s) {
         const SlotPeripheral* card = mem.slotBus().peripheral(s);
         if (!card) continue;
         pacing.clear();
+        witness.clear();
         card->appendReplayPacing(pacing);
-        if (pacing.empty()) {
-            card->appendReplayWitness(pacing);
-            if (pacing.empty()) continue;
-            const uint32_t len = static_cast<uint32_t>(pacing.size());
-            const uint8_t head[6] = { static_cast<uint8_t>(s), 0,
-                                      uint8_t(len), uint8_t(len >> 8), uint8_t(len >> 16), uint8_t(len >> 24) };
-            out.insert(out.end(), head, head + sizeof head);
-            out.insert(out.end(), pacing.begin(), pacing.end());
-            continue;
-        }
+        card->appendReplayWitness(witness);
         out.push_back(static_cast<uint8_t>(s));
         out.push_back(static_cast<uint8_t>(pacing.size()));
         out.insert(out.end(), pacing.begin(), pacing.end());
-        card->appendSnapshotState(out);
+        if (!pacing.empty() && witness.empty()) {   // a processor: its whole blob
+            card->appendSnapshotState(out);
+            continue;
+        }
+        if (witness.empty() && pacing.empty()) { out.resize(out.size() - 2); continue; }
+        const uint32_t len = static_cast<uint32_t>(witness.size());
+        const uint8_t head[4] = { uint8_t(len), uint8_t(len >> 8), uint8_t(len >> 16), uint8_t(len >> 24) };
+        out.insert(out.end(), head, head + sizeof head);
+        out.insert(out.end(), witness.begin(), witness.end());
     }
 }
 
@@ -658,6 +692,9 @@ bool EmulationController::abandonReplay(size_t presentFrame, uint64_t epochBefor
     // without this, every further click would repeat the same replay.
     hostIoAtStop_.store(hostIoSeen_, std::memory_order_relaxed);
     markReplayBarrier();
+    // The present frame came back with the input recorded at the verb's start
+    // (capturePresent); the pointer is the host's again, as after a landing.
+    reseatHostMice(mem.slotBus(), lastHostMouse_.x, lastHostMouse_.y, lastHostMouse_.button);
     return false;
 }
 
@@ -665,8 +702,12 @@ bool EmulationController::debugStepBack()
 {
     if (mode.load() != Mode::Stopped) return false;
     waitUntilParked();
+    // The replay runs the guest: a clean 3.5" disk it ejects drops its claim
+    // here, released after the lock (MediaFileLock.h).
+    pom2::DeferMediaFileReleases deferredReleases;
     std::lock_guard<std::mutex> lk(stateMtx);
     const pom2::HeatReplayMute heatMute;   // to the end of the verb, every exit (header)
+    const pom2::HostReplayMute hostMute;   // no card touches the host meanwhile (HostIoEpoch.h)
     noteMediaWrite();               // a pending irreversible write empties the ring
     if (!debugCanStepBack()) return false;
     const uint64_t now = mem.getCycleCounter();
@@ -704,8 +745,12 @@ bool EmulationController::debugRunBack()
 {
     if (mode.load() != Mode::Stopped) return false;
     waitUntilParked();
+    // The replay runs the guest: a clean 3.5" disk it ejects drops its claim
+    // here, released after the lock (MediaFileLock.h).
+    pom2::DeferMediaFileReleases deferredReleases;
     std::lock_guard<std::mutex> lk(stateMtx);
     const pom2::HeatReplayMute heatMute;   // to the end of the verb, every exit (header)
+    const pom2::HostReplayMute hostMute;   // no card touches the host meanwhile (HostIoEpoch.h)
     noteMediaWrite();
     if (!debugCanStepBack()) return false;
     const uint64_t now = mem.getCycleCounter();

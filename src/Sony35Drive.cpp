@@ -489,7 +489,9 @@ void Sony35Drive::writeStart()
     writeActive_ = true;
     writeTrack_  = track_;
     writeHead_   = side1_ ? 1 : 0;
-    headTrail_.on(trailMedia()).stamp(trailPos(), true, true);   // the Disk Inspector
+    writeAnchorTick_ = revAnchor_ == kNoAnchor ? INT64_MIN : revAnchor_ * POM2_IWM_TICKS_PER_CPU_CYCLE;
+    // Not stamped here: the IWM enters write mode with nothing to write too
+    // (an underrun); the Disk Inspector's write mark is writeFlux's.
 }
 
 void Sony35Drive::writeFlux(int64_t startTick, int64_t endTick,
@@ -503,9 +505,15 @@ void Sony35Drive::writeFlux(int64_t startTick, int64_t endTick,
     // track by hand) gets the live head position.
     const int trk  = writeActive_ ? writeTrack_ : track_;
     const int head = writeActive_ ? writeHead_  : (side1_ ? 1 : 0);
+    // And the angle it was aimed with (writeAnchorTick_).
+    if (writeActive_) {
+        if (writeAnchorTick_ == INT64_MIN) writeAnchorTick_ = revStartTick;
+        revStartTick = writeAnchorTick_;
+    }
     if (trk < 0 || trk >= 80) return;
     if (image_->isWriteProtected()) return;
-    headTrail_.on(trailMedia()).stamp(trk * 2 + head, true, true);
+    // The Disk Inspector's write mark: a window with flux in it.
+    if (count > 0) headTrail_.on(trailMedia()).stamp(trk * 2 + head, true, true);
     ensureCacheFor(trk, head);
     if (cells_.empty() || cachedCellsPerRev_ <= 0 ||
         cachedCyclesPerRev_ <= 0) {
@@ -1092,14 +1100,23 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
 
 namespace {
 constexpr uint32_t kSonySnapMagic   = 0x594E4F53u;   // 'SONY'
-constexpr uint16_t kSonySnapVersion = 2;   // v2: the revolution anchor
+/// Written as version 1 on purpose. The revolution anchor (2026-12-02) is an
+/// optional TAIL after the v1 fields, present only while the disk turns:
+/// v1.3.0 and older check `version <= 1` and a minimum length, and ignore
+/// what follows (Sony35Drive.cpp `loadSnapshotState` @ v1.3.0, and its
+/// commit=false probe in MemorySnapshotValidation.cpp), so they load this
+/// record — a version 2 made them refuse every session and snapshot, since
+/// the //c Plus hub's internal drive is in every MEX. Pinned by
+/// `smartport_35_smoke` (a v1-shaped reader takes the new record).
+constexpr uint16_t kSonySnapVersion = 1;
 /// Highest version this reader understands. The reader is TOLERANT — it
 /// accepts anything in [1, kSonySnapVersionMax] and gates every field added
 /// after v1 on `r.has()` — because a strict `!= kSonySnapVersion` makes the
 /// NEXT bump reject every .pom2snap written by the shipped build, and the
 /// user sees "MEX truncated" on a file that is not truncated. The cards
-/// already read this way; the two device sections did not.
-constexpr uint16_t kSonySnapVersionMax = kSonySnapVersion;
+/// already read this way; the two device sections did not. 2: the records a
+/// build of 2026-12-02 (main 8c6b8892) wrote, the anchor always present.
+constexpr uint16_t kSonySnapVersionMax = 2;
 }  // namespace
 
 void Sony35Drive::appendSnapshotState(std::vector<uint8_t>& out) const
@@ -1121,7 +1138,10 @@ void Sony35Drive::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back(phases_);
     out.push_back(prevPhases_);
     byteio::putU64(out, lastStrobeCycle_);
-    byteio::putU64(out, static_cast<uint64_t>(revAnchor_));   // v2
+    // Optional tail: the disk's angle, only while it turns (a stopped disk
+    // has none, and its record stays byte for byte what 1.3.0 wrote — which
+    // a Liron session's canonical check in 1.3.0 compares).
+    if (motorOn_ && revAnchor_ != kNoAnchor) byteio::putU64(out, static_cast<uint64_t>(revAnchor_));
 }
 
 bool Sony35Drive::loadSnapshotState(const uint8_t* data, std::size_t len, bool commit)
@@ -1149,10 +1169,11 @@ bool Sony35Drive::loadSnapshotState(const uint8_t* data, std::size_t len, bool c
     phases_      = r.u8();
     prevPhases_  = r.u8();
     lastStrobeCycle_ = r.u64();
-    // v2: the disk's angle. A v1 mechanism has none: the IWM's restored
-    // anchor seeds it at the next read (revolutionAnchor), as before v2.
+    // The optional tail: the disk's angle. A record without it (a stopped
+    // disk, or an older build) has none: the IWM's restored attach cycle
+    // seeds it at the next read (revolutionAnchor), as before.
     revAnchor_ = kNoAnchor;
-    if (version >= 2 && r.has(8)) {
+    if (r.has(8)) {
         const int64_t a = static_cast<int64_t>(r.u64());
         if (a == kNoAnchor || (a >= 0 && a <= INT64_MAX / POM2_IWM_TICKS_PER_CPU_CYCLE)) revAnchor_ = a;
     }
