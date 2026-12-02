@@ -371,6 +371,107 @@ void testSectorImageUnderAWrite()
     fs::remove(recovered, ec);
 }
 
+// A .dsk of bytes that decode on every track, its sidecar cleared.
+fs::path freshSectorImage(const std::string& leaf, fs::path& recovered)
+{
+    const fs::path d = tmpPath(leaf);
+    std::vector<uint8_t> bytes(DiskImage::kBytesPerImage);
+    for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<uint8_t>(i * 7);
+    std::ofstream f(d, std::ios::binary | std::ios::trunc);
+    f.write(reinterpret_cast<const char*>(bytes.data()),
+            static_cast<std::streamsize>(bytes.size()));
+    recovered = fs::path(d.string() + ".recovered.woz");
+    std::error_code ec;
+    fs::remove(recovered, ec);
+    return d;
+}
+
+void keepWriting(DiskIICard& card, int nibbles)
+{
+    for (int i = 0; i < nibbles; ++i) {
+        card.deviceSelectWrite(0xC, 0x96);
+        card.advanceCycles(32);
+    }
+}
+
+// ── 7. a head stepped during the write ───────────────────────────────────
+// Q7 stays high across the step: the write tears the track it began on and
+// goes on over the next one. Only the first track had a copy, so the save
+// of the second was refused. Each track the write reaches now keeps the copy
+// the head first found, and both torn tracks go back.
+void testSectorImageAfterAHeadStepUnderAWrite()
+{
+    fs::path recovered;
+    const fs::path d = freshSectorImage("pom2_two_phase_stepping.dsk", recovered);
+    const std::vector<uint8_t> pristine = readFile(d);
+
+    DiskIICard card(6);
+    card.setWriteBackEnabled(true);
+    assert(card.insertDisk(0, d.string()));
+    startWriting(card, 200);
+    stepOutTracks(card, 1);
+    assert(card.getCurrentTrack(0) == 1 && card.writeSessionOpen(0));
+    keepWriting(card, 200);
+    assert(!card.driveImage(0).trackHoldsEverySector(0) &&
+           !card.driveImage(0).trackHoldsEverySector(1) &&
+           "test setup failed: the write did not tear both tracks");
+
+    assert(card.flushDrive(0) && "a save after the step was refused");
+    assert(readFile(d) == pristine && !fs::exists(recovered));
+    assert(card.writeSessionOpen(0) &&
+           !card.driveImage(0).trackHoldsEverySector(0) &&
+           !card.driveImage(0).trackHoldsEverySector(1) &&
+           "the save took the live tracks away from the write");
+
+    assert(card.ejectDisk(0) && "an eject after the step was refused");
+    assert(readFile(d) == pristine && !fs::exists(recovered));
+
+    std::printf("[ OK ] a head stepped during the write\n");
+    std::error_code ec;
+    fs::remove(d, ec);
+    fs::remove(recovered, ec);
+}
+
+// ── 8. a Step Back into the middle of a write ────────────────────────────
+// The program has finished its write; the debugger goes back to a frame
+// inside it (a rewind restore), and the disk is ejected there. The restore
+// used to forget the copy of the track, so the eject was refused on the
+// part-written sector. A restore inside the same write keeps it — also
+// across an abandoned Step Back that put the present back first.
+void testSectorImageAfterAStepBackIntoAWrite()
+{
+    fs::path recovered;
+    const fs::path d = freshSectorImage("pom2_two_phase_stepback.dsk", recovered);
+    const std::vector<uint8_t> pristine = readFile(d);
+
+    DiskIICard card(6);
+    card.setWriteBackEnabled(true);
+    assert(card.insertDisk(0, d.string()));
+    startWriting(card, 100);
+    std::vector<uint8_t> inside;
+    card.appendSnapshotState(inside);       // a rewind frame, mid-sector
+    keepWriting(card, 300);
+    card.deviceSelectRead(0xE);              // the write ends
+    assert(!card.writeSessionOpen(0) && card.driveImage(0).hasUnsavedChanges());
+    std::vector<uint8_t> present;
+    card.appendSnapshotState(present);
+
+    card.loadSnapshotState(inside.data(), inside.size());
+    assert(card.writeSessionOpen(0) && !card.driveImage(0).trackHoldsEverySector(0));
+    card.loadSnapshotState(present.data(), present.size());   // abandoned: back
+    assert(!card.writeSessionOpen(0));
+    card.loadSnapshotState(inside.data(), inside.size());
+    assert(card.writeSessionOpen(0));
+
+    assert(card.ejectDisk(0) && "an eject after a Step Back into the write was refused");
+    assert(readFile(d) == pristine && !fs::exists(recovered));
+
+    std::printf("[ OK ] a Step Back into the middle of a write\n");
+    std::error_code ec;
+    fs::remove(d, ec);
+    fs::remove(recovered, ec);
+}
+
 } // namespace
 
 int main()
@@ -381,6 +482,8 @@ int main()
     testOutgoingMediumIsFlushed();
     testMediumChangeUnderAWrite();
     testSectorImageUnderAWrite();
+    testSectorImageAfterAHeadStepUnderAWrite();
+    testSectorImageAfterAStepBackIntoAWrite();
     std::printf("two_phase_mount: all assertions passed\n");
     return 0;
 }

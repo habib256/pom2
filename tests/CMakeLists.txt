@@ -10112,6 +10112,17 @@ target_link_libraries(test_thread_guard PRIVATE Threads::Threads)
 add_test(NAME thread_guard COMMAND test_thread_guard)
 set_tests_properties(thread_guard PROPERTIES TIMEOUT 30)
 
+# ─── Mounted-image lock across processes ────────────────────────────────
+# Pins src/MediaFileLock.h: a second process (fork on POSIX, the binary
+# relaunched with --hold on Windows) holds an image as a drive does.
+add_executable(test_media_file_lock
+    media_file_lock_test.cpp
+)
+target_include_directories(test_media_file_lock PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_media_file_lock PRIVATE Threads::Threads)
+add_test(NAME media_file_lock COMMAND test_media_file_lock)
+set_tests_properties(media_file_lock PROPERTIES TIMEOUT 60)
+
 # ─── Run-control debugger ───────────────────────────────────────────────
 # Pins src/Debugger.{h,cpp} and the M6502 hook. Case 2 is the load-bearing
 # one: a breakpoint must stop BEFORE its instruction runs, or the register

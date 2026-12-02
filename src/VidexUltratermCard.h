@@ -144,6 +144,10 @@ public:
     void    onPowerCycle() override;   // VRAM, control 2 and the 6845 file
     void    appendSnapshotState(std::vector<uint8_t>& out) const override;
     void    loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// Its two control registers, its window block, its 6845 file and a
+    /// digest of its 4 KB of VRAM: the 6502 stores there through $CC00 and
+    /// reads it back later, and a replay must find the same.
+    void    appendReplayWitness(std::vector<uint8_t>& out) const override;
 
     // ─── pom2::CardVideoSource ───────────────────────────────────────────
     /// The card's own video switch, MCP bit 6 — no AN0, unlike the Videoterm.

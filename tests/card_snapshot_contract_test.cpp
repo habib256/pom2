@@ -568,13 +568,15 @@ void testGoingBackWhileTheSoftCardHoldsTheBus()
 
 // RAM the 6502 stores into and reads back later, out of its view when the
 // machine stops: another RamWorks bank, a Saturn bank written under the
-// ROM, a Slinky's RAM disk. The 6502 stores there what a card answered from
+// ROM, a Slinky's RAM disk, a video card's own VRAM (a Videoterm's or an
+// UltraTerm's behind a $CC00 window moved on, an E-Z Color's behind its data
+// port). The 6502 stores there what a card answered from
 // a count no frame records (as a clock card answers from the host's time),
 // then clears A. The registers, the cycle and the 64 KiB the CPU sees agree
 // with the original run whatever the card answered; only that RAM says a
 // replay took another path, and a Step Back must then be refused. A card
 // that answers the same every time replays exactly: it lands.
-enum class OutOfSight { RamWorksBank, Saturn, Slinky };
+enum class OutOfSight { RamWorksBank, Saturn, Slinky, Videoterm, UltraTerm, EzColor };
 
 void goBackOverRamOutOfSight(OutOfSight where, uint8_t step, bool expectLanding)
 {
@@ -586,7 +588,10 @@ void goBackOverRamOutOfSight(OutOfSight where, uint8_t step, bool expectLanding)
         uint8_t deviceSelectRead(uint8_t) override { const uint8_t v = next; next += step; return v; }
     };
     const char* what = where == OutOfSight::RamWorksBank ? "RamWorks bank 1"
-                     : where == OutOfSight::Saturn       ? "Saturn 128K" : "Slinky";
+                     : where == OutOfSight::Saturn       ? "Saturn 128K"
+                     : where == OutOfSight::Slinky       ? "Slinky"
+                     : where == OutOfSight::Videoterm    ? "Videoterm VRAM"
+                     : where == OutOfSight::UltraTerm    ? "UltraTerm VRAM" : "E-Z Color VRAM";
     EmulationController ctl;
     std::function<uint8_t(Memory&)> stored;
     uint16_t stop = 0, landing = 0;             // the INC $11, the instruction before it
@@ -628,6 +633,44 @@ void goBackOverRamOutOfSight(OutOfSight where, uint8_t step, bool expectLanding)
                        0x8D,0xC3,0xC0, 0xA9,0x00};
             lastBytes = 2; landingCycles = 2;
             stored = [slinky](Memory&) { return slinky->ramAt(0); };
+            break;
+        }
+        case OutOfSight::Videoterm:
+        case OutOfSight::UltraTerm: {
+            // LDA $C400 (the card takes $C800) / LDA $C0B0 / STA $CC00 (VRAM
+            // byte 0 through the window) / STA $C0C4 (the window moves to
+            // the second quarter: byte 0 is out of the CPU's view) / LDA #0.
+            const uint8_t* vram = nullptr;
+            if (where == OutOfSight::Videoterm) {
+                auto card = std::make_unique<VidexVideotermCard>(4);
+                vram = card->vram();
+                mem.slotBus().plug(4, std::move(card));
+            } else {
+                auto card = std::make_unique<VidexUltratermCard>(4);
+                vram = card->vram();
+                mem.slotBus().plug(4, std::move(card));
+            }
+            program = {0xAD,0x00,0xC4, 0xAD,0xB0,0xC0, 0x8D,0x00,0xCC, 0x8D,0xC4,0xC0, 0xA9,0x00};
+            lastBytes = 2; landingCycles = 2;
+            stored = [vram](Memory&) { return vram[0]; };
+            break;
+        }
+        case OutOfSight::EzColor: {
+            // LDA $C0B0 / LDX #0 / STX $C0C1 / LDX #$40 / STX $C0C1 (write
+            // address $0000) / 4 NOP / STA $C0C0 (VRAM byte 0, at the VDP's
+            // next access slot) / 4 NOP / LDX #1 / STX $C0C1 / LDX #0 /
+            // STX $C0C1 (read address $0001: the prefetch replaces the byte
+            // the read-ahead latch held, so only the VRAM keeps it) / 4 NOP /
+            // LDA #0. Eight cycles between VRAM accesses: always in a slot.
+            auto card = std::make_unique<EzColorCard>();
+            const EzColorCard* ez = card.get();
+            mem.slotBus().plug(4, std::move(card));
+            program = {0xAD,0xB0,0xC0, 0xA2,0x00, 0x8E,0xC1,0xC0, 0xA2,0x40, 0x8E,0xC1,0xC0,
+                       0xEA,0xEA,0xEA,0xEA, 0x8D,0xC0,0xC0, 0xEA,0xEA,0xEA,0xEA,
+                       0xA2,0x01, 0x8E,0xC1,0xC0, 0xA2,0x00, 0x8E,0xC1,0xC0,
+                       0xEA,0xEA,0xEA,0xEA, 0xA9,0x00};
+            lastBytes = 2; landingCycles = 2;
+            stored = [ez](Memory&) { return ez->vdp().vramData()[0]; };
             break;
         }
         }
@@ -686,7 +729,8 @@ void goBackOverRamOutOfSight(OutOfSight where, uint8_t step, bool expectLanding)
 
 void testGoingBackOverRamOutOfSight()
 {
-    for (OutOfSight where : {OutOfSight::RamWorksBank, OutOfSight::Saturn, OutOfSight::Slinky}) {
+    for (OutOfSight where : {OutOfSight::RamWorksBank, OutOfSight::Saturn, OutOfSight::Slinky,
+                             OutOfSight::Videoterm, OutOfSight::UltraTerm, OutOfSight::EzColor}) {
         goBackOverRamOutOfSight(where, /*step=*/1, /*expectLanding=*/false);
         goBackOverRamOutOfSight(where, /*step=*/0, /*expectLanding=*/true);
     }

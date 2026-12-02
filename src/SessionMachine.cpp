@@ -222,23 +222,30 @@ bool hostWorkerCard(SlotPeripheral* card)
 {
     return dynamic_cast<SuperSerialCard*>(card) || dynamic_cast<FujiNetCard*>(card);
 }
-// A drive of the RUNNING machine in the middle of a write holds its save back
-// until the write ends (DiskIICard::writeSessionOpen): say THAT, not "unsaved
-// changes" — a machine stopped inside RWTS's write has nothing the user can
-// sync, only a write to let finish (or a RESET, which drops Q7: a program
-// that died inside its write never finishes it). Asked of the live slot bus
+// A drive of the RUNNING machine in the middle of a write does not hold the
+// load back: the write ends with it, as at any change of disk (the new
+// machine's cards and disks replace the drive; DiskIICard_Cycles.cpp has the
+// model). What can still hold it back is the rule for every outgoing disk:
+// unsaved changes must reach the file first. A disk being written keeps its
+// save back until the write ends (DiskIICard::writeSessionOpen, the
+// autosave's DriveAutosave), so say THAT, not "unsaved changes" — a machine
+// stopped inside RWTS's write has nothing the user can sync, only a write to
+// let finish (or a RESET, which drops Q7: a program that died inside its
+// write never finishes it). An empty or protected drive, a session's own
+// copy, a disk already saved: nothing to wait for. Asked of the live slot bus
 // only, never inside the card's prepareSessionState: the rebuild restores the
 // session onto its cards twice, and the second pass would find the SAVED
-// write — a session taken mid-sector — and refuse it after the running
-// machine had already been taken apart.
+// write — a session taken mid-sector.
 bool diskWriteFinished(SlotPeripheral* card, int slot, std::string& error)
 {
     if (auto* disk = dynamic_cast<DiskIICard*>(card))
-        for (int d = 0; d < 2; ++d) if (disk->writeSessionOpen(d)) {
-            error = "drive " + std::to_string(d + 1) + " of the Disk II in slot " + std::to_string(slot) +
-                    " is being written to; run the machine until the write ends (or press RESET), then load again";
-            return false;
-        }
+        for (int d = 0; d < 2; ++d)
+            if (disk->writeSessionOpen(d) && disk->driveImage(d).hasPendingWriteBack()) {
+                error = "drive " + std::to_string(d + 1) + " of the Disk II in slot " + std::to_string(slot) +
+                        " is being written to and its disk has unsaved changes, saved once the write ends;"
+                        " run the machine until then (or press RESET), then load again";
+                return false;
+            }
     return true;
 }
 // `workersToStop`: the pre-check before stopOutgoingHostWorkers — those
@@ -272,10 +279,10 @@ bool outgoingSafe(EmulationController& c, std::string& error, bool workersToStop
                 error = "stop the outgoing serial transport first"; return false;
             }
         }
+        if (!diskWriteFinished(card, i, error)) return false;   // before the generic "busy"
         if (!card->sessionReplacementReady() && !(workersToStop && hostWorkerCard(card))) {
             error = "outgoing card is busy or requires removal before session replacement: " + std::string(card->name()); return false;
         }
-        if (!diskWriteFinished(card, i, error)) return false;
         for (auto* medium : card->autosavedMedia()) if (medium) {
             const auto p = medium->persistence();
             if (p.state == "saving" || (p.pending && p.state != "session")) {
@@ -422,8 +429,9 @@ bool reconstructSession(EmulationController& c, const SessionArchive& session,
     std::string inPlace;   // why the running machine could not take it
     {
         auto state = c.lockState();
-        // Neither way can take a session while a drive is being written to:
-        // the rebuild's outgoingSafe refuses it too, so say it once, here.
+        // Neither way can take a session while a drive being written to
+        // holds unsaved changes: the rebuild's outgoingSafe refuses it too,
+        // so say it once, here.
         for (int i = 1; i <= 7; ++i)
             if (!diskWriteFinished(state.memory().slotBus().peripheral(i), i, error)) return false;
         if (!c.cassette().sessionReplaceable()) {
@@ -539,6 +547,11 @@ bool rebuildFromSession(EmulationController& c, const SessionArchive& session, d
         return false;
     }
     if (hooks.detach) hooks.detach(state);
+    // A write in progress ends with the machine (diskWriteFinished): the
+    // teardown below then has nothing of it to fold into a saved disk.
+    for (int i = 1; i <= 7; ++i)
+        if (auto* disk = dynamic_cast<DiskIICard*>(c.memory().slotBus().peripheral(i)))
+            disk->endWritesForReplacement();
     c.iwm().setFloppy(nullptr, 0); c.iwm().reset();
     c.externalSmartPort().reset();
     c.floppySound525().reset(); c.floppySound35().reset();

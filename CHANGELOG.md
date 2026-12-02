@@ -10,6 +10,116 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-02 — The open list of the fourth round, closed
+
+Five pieces of work on the items the entry below listed as not closed.
+
+### A 5.25" sector image leaves a drive in the middle of any write
+
+A 5.25" sector image (.dsk, .do, .po) can now be ejected or saved in the
+middle of a write in the last two cases that still refused it. After a Step
+Back or Run Back that lands inside a write — even one the program has
+finished since — the disk taken out keeps every sector the program finished
+and the unfinished one as it was before the write. The same applies when the
+program moves the head while still writing: every track that write reached
+goes back to how it was, instead of the save being refused with a
+`.recovered.woz` beside the disk. The card keeps one copy per track the write
+reached; across a rewind it keeps them only when the restored track differs
+from the copy along one stretch no longer than the write could have covered
+(`onlyTheWrittenArcDiffers`; its 64-cycle margin is grade F).
+
+Loading another session while a drive is being written is no longer refused:
+the write ends with the load, as it does when a disk is changed. The load is
+still refused, with the reason, only when that disk has changes not yet
+saved, since a disk being written is saved once the write ends. Pinned by
+`two_phase_mount` (cases 7 and 8) and `session_machine`.
+
+### Two POM2 windows see each other's drives
+
+Two POM2 windows sharing one user data folder now see each other's drives.
+Each mounted disk image holds a lock that another POM2 on the same computer
+can test (`MediaFileLock.h`), so opening an archive in one window no longer
+renames a cached disk that sits in a drive of the other. Before, the drive
+went on saving under the old name while the cache served the renamed copy,
+and its saves were lost to every later open. The lock lives in a small file
+in the user's temporary folder, never beside the image. The system releases
+it when POM2 quits or crashes, so nothing is left to clean up. If the lock
+cannot be taken, POM2 behaves as before. It never refuses or delays a mount
+or a save. Pinned by `media_file_lock`, which holds the lock from a second
+process and kills it.
+
+### The /net fence on Linux and Windows
+
+On Linux the /net fence now decides by the mount a lookup would be made in,
+not by the folder's name. The walk matches each folder to its mount in
+`/proc/self/mountinfo` and stops before any lookup in an automounter mount
+that answers any host name: the `-hosts` map, or a program map such as
+`auto.net` or `auto.smb`. That holds wherever the mount sits, at /net, at
+/nfs, or bound under another name. Maps of home folders, direct triggers and
+the mounts below a host already chosen still pass. A /proc link that names
+its target by an absolute path (`/proc/<pid>/root`, `cwd`, `fd/<n>`) is no
+longer followed, because the system follows the object it names, perhaps in
+another mount namespace, not its text. A recorded path through one is
+reported missing.
+
+On Windows, a working directory given as `\\?\C:\…` counts as the same
+folder as `C:\…`. Share paths that differ only in letter case or slash
+direction count as one folder. The share and junction checks, including a
+volume's own `\\?\Volume{…}` name, now run in the Windows CI job instead of
+never having run. Pinned by `session_machine`.
+
+### The replay witness reads the video cards' own memory
+
+Step Back and Run Back now also refuse a replay that stored different bytes
+in a video card's own memory: the Videx Videoterm's and UltraTerm's VRAM
+(which the 6502 writes through the `$CC00` window and reads back a quarter
+at a time) and the E-Z Color's 16 KB behind the TMS9918A's data port. Each
+card adds its registers and a digest of its VRAM to the check, the same way
+the Saturn and the Slinky do. The E-Z Color leaves out the renderer's
+scan-line cursor: the guest never sees it, and a restore resets it from the
+beam, so comparing it would have refused exact replays that stop in the
+lower border. Nothing saved changes: the check exists only in memory. Pinned
+by `card_snapshot_contract`.
+
+### A callgrind export names a routine by its cell
+
+The debugger's callgrind export now names a routine by the memory cell an
+instruction really runs from, the same way the Debugger's own label lookup
+does. With a Premium SoftCard //e inverting A15, the profiler records an aux
+fetch at `$0123` as `aux0a15`, but that instruction lives in aux memory at
+`$8123`. Until now the export looked for a label only under the `aux0a15`
+spelling, so a symbol file that named the routine by its real location
+(`aux0:$8100`) was ignored and the time was filed under "page $01". The
+export now looks up the nearest label by the physical cell, in that cell's
+bank, alongside the nearest bank-free label at the fetched address, and the
+nearer one wins. Profiles taken without the flip come out exactly as before.
+Pinned by `instruction_trace`.
+
+### The interface zoom slider applies when it is let go
+
+View ▸ Interface ▸ Zoom applied the new scale at every step of the drag.
+Applying it resizes the menu and the slider with it, so the grab slid out
+from under the pointer and the value ran away. The slider now shows the
+value while it is held and applies it on release. Zoom in, Zoom out and
+Reset are clicks and stay immediate.
+
+### Not closed
+
+- A state restored by the libretro core or the SDK, or a session, in the
+  middle of a Disk II write does not carry the pre-write copy: a sector image
+  flushed or ejected right after it can still refuse the unfinished sector.
+  A drive switched during a write has no copy either.
+- The image lock's small file is opened under `stateMutex` on two mount
+  routes (`Block512Backing::adoptImage`, `Disk35Image::loadPrepared`) and
+  removed under it at eject: tens of microseconds, never on the image's own
+  volume, but file work under the lock all the same.
+- The replay witness still does not compare the MAME mouse card's
+  microcontroller RAM, the two Uthernets' buffer memory, or register state
+  such as the Mockingboard's and Phasor's, the VidHD latches and the RVB
+  Graph's colour registers.
+- No test mounts a real `-hosts` or program map on Linux (it needs root and a
+  running automounter), nor a mapped network drive on Windows.
+
 ## 2026-12-02 — The fourth round's list
 
 What the fourth round of hunts found in the third round's fixes, closed.
@@ -115,17 +225,7 @@ depended on how fast the machine starts a thread.
 
 ### Not closed
 
-- A callgrind export still matches a routine's label by the bank as spelt
-  under the A15 flip (`ProfileExport.cpp`).
-- After a Step Back that lands in the middle of a sector write, or a head
-  step during the burst, a sector image ejected before the write ends can
-  still refuse that sector. Loading another session while a drive is being
-  written is still refused.
-- The replay witness does not compare the Videoterm's, the UltraTerm's or the
-  E-Z Color's own video RAM.
-- Two POM2 windows on one user data folder do not see each other's drives.
-- Linux knows `/net` by its text only (a bind mount under another name is
-  not seen). None of the Windows path code has been run.
+Taken up in the entry above.
 
 ## 2026-12-02 — A third round of adversarial hunts, over the day's own fixes
 

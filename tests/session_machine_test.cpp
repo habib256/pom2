@@ -47,6 +47,17 @@
 #include <optional>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#  include <cstring>
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#  include <winioctl.h>     // FSCTL_SET_REPARSE_POINT
+#endif
 
 using namespace pom2;
 namespace {
@@ -248,10 +259,11 @@ void outgoingDurability()
 // A session saved while DOS writes a sector (motor on, Q7 high), loaded on a
 // machine it has to rebuild: the second restore, onto cards already carrying
 // the session, found the SAVED write and refused — after the running machine
-// had been taken apart, half replaced and never published. Loading another
-// session over the running machine's own write is still refused, before
-// anything is touched; a disk mounted into that drive is not: the write ends
-// with the change, as a person's hands would find it ended.
+// had been taken apart, half replaced and never published. A disk mounted
+// into the drive being written, or another session loaded over it, ends the
+// write, as a person's hands would find it ended; only a disk with unsaved
+// changes under the write holds the load back, saying why, before anything
+// is touched.
 void sessionSavedMidWrite()
 {
     auto source = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
@@ -272,17 +284,7 @@ void sessionSavedMidWrite()
     assert(!target->memory().slotBus().peripheral(4));
     auto* restored = dynamic_cast<DiskIICard*>(target->memory().slotBus().peripheral(6));
     assert(restored && restored->writeSessionOpen(0));
-    // That write is now the running machine's: another load is refused and
-    // leaves it as it is.
-    auto plain = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
-    plain->setMachineId(snapshotMachineId(SystemProfile::AppleIIPlus));
-    const auto other = capture(*plain);
-    const auto before = capture(*target).core;
     std::string error;
-    assert(!reconstructSession(*target, other, error, hooks));
-    assert(error.find("being written") != std::string::npos);
-    assert(published == 1 && target->memory().slotBus().peripheral(6) == restored);
-    assert(restored->writeSessionOpen(0) && capture(*target).core == before);
     // A disk swapped into the drive being written takes the change: the
     // write ends there, so the file never receives the rest of the sector,
     // and --mount, /program/load's "mount" and the reopen of the recorded
@@ -313,9 +315,55 @@ void sessionSavedMidWrite()
     { std::ifstream in(file, std::ios::binary);
       assert(std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {}) == bytes); }
     assert(mountSessionDrive(*target, 6, 0, file, error) && restored->isDiskLoaded(0));
+    // Another session over a drive being written. Its disk holds part of a
+    // sector not yet saved (the save waits for the write to end): refused,
+    // saying so, and nothing is touched.
+    auto plain = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
+    plain->setMachineId(snapshotMachineId(SystemProfile::AppleIIPlus));
+    const auto other = capture(*plain);
+    {
+        auto state = target->lockState();
+        restored->setWriteBackEnabled(true);
+        (void)restored->deviceSelectRead(0x9);
+        (void)restored->deviceSelectRead(0xF);
+        for (int i = 0; i < 100; ++i) {
+            restored->deviceSelectWrite(0xC, 0x96);
+            restored->advanceCycles(32);
+        }
+        assert(restored->writeSessionOpen(0) && restored->driveImage(0).hasPendingWriteBack());
+    }
+    assert(!reconstructSession(*target, other, error, hooks));
+    assert(error.find("being written") != std::string::npos);
+    assert(published == 1 && target->memory().slotBus().peripheral(6) == restored);
+    assert(restored->writeSessionOpen(0));
+    // The disk taken out under that write keeps every finished sector and
+    // the unfinished one as it was; put back, the program raises Q7 again
+    // with nothing unsaved: the load goes through and ends the write.
+    const std::string recovered = file + ".recovered.woz";
+    { auto state = target->lockState(); assert(restored->ejectDisk(0)); }
+    assert(mountSessionDrive(*target, 6, 0, file, error) && restored->isDiskLoaded(0));
+    {
+        auto state = target->lockState();
+        (void)restored->deviceSelectRead(0x9);
+        (void)restored->deviceSelectRead(0xF);
+        assert(restored->writeSessionOpen(0) && !restored->driveImage(0).hasPendingWriteBack());
+    }
     requireLoad(*target, other, hooks);
     assert(published == 2 && !target->memory().slotBus().peripheral(6));
+    { std::ifstream in(file, std::ios::binary);
+      assert(std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {}) == bytes); }
+    assert(!std::filesystem::exists(recovered));
     std::filesystem::remove(file);
+    // The session's own write, restored (Q7 high over an empty drive): the
+    // next load ends it. It used to be refused for as long as the machine
+    // was held still.
+    auto again = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
+    again->setMachineId(snapshotMachineId(SystemProfile::AppleIIe)); again->memory().setIIEMode(true);
+    requireLoad(*again, session);
+    auto* stillWriting = dynamic_cast<DiskIICard*>(again->memory().slotBus().peripheral(6));
+    assert(stillWriting && stillWriting->writeSessionOpen(0));
+    requireLoad(*again, other);
+    assert(!again->memory().slotBus().peripheral(6));
 }
 
 void tapes()
@@ -974,6 +1022,42 @@ std::optional<CliPlan> parseLine(std::vector<std::string> words)
     return parseCli(static_cast<int>(argv.size()), argv.data(), help);
 }
 
+#ifdef _WIN32
+// A junction at `link` (a mount point reparse point) naming `substitute`, an
+// NT name ("\??\C:\…", "\??\Volume{…}\…"): made with no privilege,
+// as mklink /J makes one. [B] MS-FSCC § 2.1.2.5: tag, data length, two
+// reserved bytes, then substitute offset/length and print offset/length (in
+// bytes from the path buffer), then the path buffer.
+bool makeJunction(const std::filesystem::path& link, const std::wstring& substitute)
+{
+    if (!::CreateDirectoryW(link.c_str(), nullptr)) return false;
+    const HANDLE h = ::CreateFileW(link.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                                   FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) { ::RemoveDirectoryW(link.c_str()); return false; }
+    const std::wstring print = substitute.compare(0, 4, L"\\??\\") == 0 ? substitute.substr(4) : substitute;
+    const std::size_t sub = substitute.size() * 2, shown = print.size() * 2;
+    const std::size_t dataLength = 8 + sub + 2 + shown + 2;      // both names NUL-terminated
+    std::vector<unsigned char> data(8 + dataLength, 0);
+    const auto put = [&](std::size_t at, std::size_t value, std::size_t bytes) {
+        for (std::size_t i = 0; i < bytes; ++i) data[at + i] = static_cast<unsigned char>(value >> (8 * i));
+    };
+    put(0, IO_REPARSE_TAG_MOUNT_POINT, 4);
+    put(4, dataLength, 2);
+    put(8, 0, 2);
+    put(10, sub, 2);
+    put(12, sub + 2, 2);
+    put(14, shown, 2);
+    std::memcpy(data.data() + 16, substitute.data(), sub);
+    std::memcpy(data.data() + 16 + sub + 2, print.data(), shown);
+    DWORD got = 0;
+    const BOOL ok = ::DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, data.data(), static_cast<DWORD>(data.size()),
+                                      nullptr, 0, &got, nullptr);
+    ::CloseHandle(h);
+    if (!ok) ::RemoveDirectoryW(link.c_str());
+    return ok != FALSE;
+}
+#endif
+
 void windowsShapedPaths()
 {
     std::puts("Windows-shaped paths: parsing, recorded paths, the fence");
@@ -1099,6 +1183,11 @@ void windowsShapedPaths()
     assert(!reachesNetworkFrom("x.lbl", "\\\\server\\share\\dir"));
     assert(!reachesNetworkFrom("..\\..\\x.lbl", "C:\\dev\\proj"));
     assert(reachesNetworkFrom("\\\\attacker\\share\\x.lbl", "C:\\dev\\proj"));
+    // Windows names are case-insensitive: one share, one folder, whatever
+    // the case or the separator; another share stays another.
+    assert(!reachesNetworkFrom("\\\\SERVER\\Share\\dir\\x.lbl", "\\\\server\\share\\DIR"));
+    assert(!reachesNetworkFrom("//server/SHARE/Dir/sub/x.lbl", "\\\\Server\\share\\dir"));
+    assert(reachesNetworkFrom("\\\\server\\other\\x.lbl", "\\\\SERVER\\share") && "another share");
 #else
     assert(reachesNetworkFrom("../../../../net/evil/x.lbl", "/Users/u/proj"));
     assert(reachesNetworkFrom("net/evil/x.lbl", "/") && "a Finder launch runs from /");
@@ -1216,23 +1305,101 @@ void windowsShapedPaths()
            "//pom2-no-such-dir/x.dsk" && "another file: the canonical form stays");
     assert(approvedHostPathSpelling("/pom2-no-such-dir/../x.dsk", "/x.dsk") == "/x.dsk");
 #endif
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    // Linux decides by the mount a lookup is made in, as /proc/self/mountinfo
+    // names it, not by the folder's name: the -hosts map, or a program map,
+    // mounted anywhere (at /nfs, or /net bound under another name) refuses;
+    // a map of home folders, a direct trigger and an offset mount (below a
+    // host already chosen) do not. No autofs mount is made here: the lines
+    // are the kernel's format, fed to the parser the walk uses.
+    {
+        namespace fs = std::filesystem;
+        unsigned long devMajor = 0, devMinor = 0;
+        LinuxMountKind kind = LinuxMountKind::Other;
+        const auto parse = [&](const std::string& line) {
+            devMajor = devMinor = 9999;
+            kind = LinuxMountKind::Other;
+            return readMountinfoLine(line, devMajor, devMinor, kind);
+        };
+        assert(parse("37 25 0:32 / /net rw,relatime shared:20 - autofs -hosts "
+                    "rw,fd=7,pgrp=1234,timeout=300,minproto=5,maxproto=5,indirect,pipe_ino=4567"));
+        assert(devMajor == 0 && devMinor == 32 && kind == LinuxMountKind::AutofsAnyHost);
+        assert(parse("90 1 0:91 / /srv/nfs rw - autofs -hosts rw,indirect") &&
+               devMinor == 91 && kind == LinuxMountKind::AutofsAnyHost && "another name, no optional field");
+        assert(parse("38 37 0:33 / /net/h/export rw,relatime shared:21 - autofs -hosts "
+                    "rw,fd=7,pgrp=1234,timeout=300,minproto=5,maxproto=5,offset,pipe_ino=4567") &&
+               kind == LinuxMountKind::Other && "an offset mount: the host is chosen");
+        assert(parse("33 25 0:31 / /proc/sys/fs/binfmt_misc rw,relatime shared:12 - autofs systemd-1 "
+                    "rw,fd=29,pgrp=1,timeout=0,minproto=5,maxproto=5,direct,pipe_ino=1234") &&
+               kind == LinuxMountKind::Other && "a direct trigger");
+        assert(parse("22 27 0:20 / /proc rw,nosuid,nodev,noexec,relatime shared:13 - proc proc rw") &&
+               devMinor == 20 && kind == LinuxMountKind::Proc);
+        assert(parse("29 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw") &&
+               devMajor == 8 && devMinor == 1 && kind == LinuxMountKind::Other);
+        assert(parse("40 1 0:40 / /x rw - autofs -hosts rw,indirectly") && kind == LinuxMountKind::Other &&
+               "an option is a whole word");
+        for (const char* broken : {"", "garbage", "1 2 0:3 / /x rw autofs -hosts rw,indirect",
+                                   "1 2 x:3 / /x rw - autofs -hosts rw,indirect",
+                                   "1 2 0:3 / /x rw - autofs -hosts"})
+            assert(!parse(broken));
+        // A program map is an executable map file (the key is its argument):
+        // any host it computes. The same file not executable is a file map.
+        // The source is escaped as the kernel writes it ("\040" a space).
+        const fs::path maps = fs::u8path(pom2test::tempPath("pom2 automaps"));
+        std::error_code ec;
+        fs::remove_all(maps, ec);
+        fs::create_directories(maps, ec);
+        assert(!ec);
+        const fs::path program = maps / "auto.net";
+        std::ofstream(program) << "#!/bin/sh\n";
+        std::string escaped;
+        for (const char c : pom2::utf8(program)) escaped += c == ' ' ? std::string("\\040") : std::string(1, c);
+        const std::string line = "50 25 0:50 / /hosts rw - autofs " + escaped + " rw,fd=7,indirect";
+        fs::permissions(program, fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec,
+                        fs::perm_options::replace, ec);
+        assert(!ec);
+        assert(parse(line) && kind == LinuxMountKind::AutofsAnyHost);
+        fs::permissions(program, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ec);
+        assert(!ec);
+        assert(parse(line) && kind == LinuxMountKind::Other && "a file map of named entries");
+        fs::remove_all(maps, ec);
+        // Live, on this machine's own table: a procfs link whose target is
+        // absolute ("/proc/self/root", "cwd") is magic — the kernel follows
+        // the object it names, in whatever mount namespace, never its text —
+        // and is not followed; procfs's plain links ("self", "mounts") are.
+        if (fs::exists("/proc/self/mountinfo")) {
+            const std::string viaRoot = "/proc/self/root" + pom2::utf8(fs::temp_directory_path());
+            assert(physicallyReachesAutomount(viaRoot + "/x.dsk"));
+            assert(unfollowedHostPathReason(viaRoot + "/x.dsk") == "is missing");
+            assert(physicallyReachesAutomount("/proc/self/cwd/x.dsk"));
+            assert(!physicallyReachesAutomount("/proc/mounts"));
+            assert(!physicallyReachesAutomount("/proc/self/status"));
+            assert(!physicallyReachesAutomount(pom2::utf8(fs::temp_directory_path() / "x.dsk")));
+        }
+    }
+#endif
 #ifdef _WIN32
     // A symbolic link inside a local folder that names a share: its text is
     // a drive path, and following it would open an SMB connection carrying
     // the user's credentials. The link is read, never followed (nothing here
-    // dials "pom2-no-host"). Creating a link needs Developer Mode or an
-    // elevated runner; without it the case is skipped.
+    // dials "pom2-no-host"). Creating a symbolic link needs Developer Mode or
+    // an elevated process: a desktop without either skips those cases, the
+    // CI runner (elevated) never does. Junctions need no privilege: their
+    // cases run everywhere.
     {
         namespace fs = std::filesystem;
         const fs::path dir = fs::u8path(pom2test::tempPath("pom2-share-link"));
+        const bool onCi = !pom2::envUtf8("GITHUB_ACTIONS").empty();
+        const char* const links[] = {"share", "local", "rel", "relshare", "jlocal", "jvolume", "jvolshare", "junc"};
         std::error_code ec;
-        fs::remove(dir / "share", ec);
-        fs::remove(dir / "local", ec);
+        for (const char* link : links) fs::remove(dir / link, ec);   // the link, never what it names
         fs::remove_all(dir, ec);
         fs::create_directories(dir / "sub", ec);
         ec.clear();
         fs::create_directory_symlink(fs::u8path("\\\\pom2-no-host\\share"), dir / "share", ec);
-        if (!ec) {
+        const bool shareLink = !ec;
+        assert((shareLink || !onCi) && "the CI runner makes symbolic links: the share cases must run there");
+        if (shareLink) {
             const std::string through = pom2::utf8(dir / "share" / "x.dsk");
             assert(hostPathShape(through, true) == HostPathShape::Native);
             assert(physicallyReachesAutomount(through));
@@ -1245,8 +1412,10 @@ void windowsShapedPaths()
             // ".." is folded from the text before any link is followed, as
             // Win32 does: this one never goes through the link.
             assert(!physicallyReachesAutomount(pom2::utf8(dir / "share" / ".." / "sub" / "x.dsk")));
-            // A working directory reached through that link is the user's.
+            // A working directory reached through that link is the user's,
+            // in its literal spelling too ("\\?\C:\…", a final path name).
             assert(!physicallyReachesAutomount(through, dir / "share"));
+            assert(!physicallyReachesAutomount(through, fs::u8path("\\\\?\\" + pom2::utf8(dir / "share"))));
             assert(physicallyReachesAutomount(through, dir / "sub"));
             // ...and so is the share itself when the working directory comes
             // in its canonical spelling (the Debugger's map folder): a link
@@ -1258,9 +1427,18 @@ void windowsShapedPaths()
             assert(physicallyReachesAutomount(through, fs::u8path("\\\\pom2-no-host")) && "a host is no share");
             // Win32 trims a segment's last period and the last segment's
             // trailing periods and spaces before it opens anything; the walk
-            // looks up the trimmed name, the one the open reaches.
+            // looks up the trimmed name, the one the open reaches. Case is
+            // folded by the file system, not by the walk: "SHARE" is "share".
             assert(physicallyReachesAutomount(pom2::utf8(dir) + "\\share.\\x.dsk"));
             assert(physicallyReachesAutomount(pom2::utf8(dir) + "\\share. ."));
+            assert(physicallyReachesAutomount(pom2::utf8(dir) + "\\SHARE\\x.dsk"));
+            assert(physicallyReachesAutomount(pom2::utf8(dir) + "/share/x.dsk") && "either separator");
+            // A RELATIVE link is resolved from its own folder, and links
+            // chain: "relshare" names "..\<dir>\share", which names the share.
+            ec.clear();
+            fs::create_directory_symlink(fs::path("..") / dir.filename() / "share", dir / "relshare", ec);
+            assert(!ec);
+            assert(physicallyReachesAutomount(pom2::utf8(dir / "relshare" / "x.dsk")));
         }
         ec.clear();
         fs::create_directory_symlink(dir / "sub", dir / "local", ec);
@@ -1268,8 +1446,38 @@ void windowsShapedPaths()
             assert(!physicallyReachesAutomount(pom2::utf8(dir / "local" / "x.dsk")));
             assert(!physicallyReachesAutomount(pom2::utf8(dir / "local" / "missing" / "x.dsk")));
         }
-        fs::remove(dir / "share", ec);
-        fs::remove(dir / "local", ec);
+        ec.clear();
+        fs::create_directory_symlink(fs::path("sub"), dir / "rel", ec);
+        if (!ec) assert(!physicallyReachesAutomount(pom2::utf8(dir / "rel" / "x.dsk")));
+        // Junctions (mount points), the walk's other branch: to a folder by
+        // its drive letter, and by its volume's own name ("\??\Volume{…}\",
+        // the form a volume mounted in a folder takes), after which every
+        // lookup is literal ("\\?\Volume{…}\…").
+        const std::wstring sub = L"\\??\\" + (dir / "sub").wstring();
+        assert(makeJunction(dir / "jlocal", sub));
+        assert(!physicallyReachesAutomount(pom2::utf8(dir / "jlocal" / "x.dsk")));
+        assert(!physicallyReachesAutomount(pom2::utf8(dir / "jlocal" / "missing" / "x.dsk")));
+        wchar_t volume[64] = {};
+        const std::wstring driveRoot = dir.root_name().wstring() + L"\\";
+        const bool named = ::GetVolumeNameForVolumeMountPointW(driveRoot.c_str(), volume, 64) != FALSE &&
+                           std::wstring(volume).compare(0, 4, L"\\\\?\\") == 0;
+        assert((named || !onCi) && "the runner's temporary folder is on a volume with a name");
+        if (named) {
+            // "\\?\Volume{…}\" -> "\??\Volume{…}\" + the folder below the drive.
+            const std::wstring onVolume = L"\\??\\" + std::wstring(volume + 4) + dir.relative_path().wstring();
+            assert(makeJunction(dir / "jvolume", onVolume + L"\\sub"));
+            assert(!physicallyReachesAutomount(pom2::utf8(dir / "jvolume" / "x.dsk")));
+            assert(makeJunction(dir / "jvolshare", onVolume));
+            assert(!physicallyReachesAutomount(pom2::utf8(dir / "jvolshare" / "sub" / "x.dsk")));
+            if (shareLink)
+                assert(physicallyReachesAutomount(pom2::utf8(dir / "jvolshare" / "share" / "x.dsk")) &&
+                       "a link to a share, reached past a volume's own name");
+        }
+        // A junction naming a share: mklink /J refuses to make one, the file
+        // system may accept it. If it does, the walk refuses it.
+        if (makeJunction(dir / "junc", L"\\??\\UNC\\pom2-no-host\\share"))
+            assert(physicallyReachesAutomount(pom2::utf8(dir / "junc" / "x.dsk")));
+        for (const char* link : links) fs::remove(dir / link, ec);
         fs::remove_all(dir, ec);
     }
 #endif

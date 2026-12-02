@@ -214,6 +214,14 @@ void VidexVideotermCard::appendSnapshotState(std::vector<uint8_t>& out) const
     out.insert(out.end(), vram_.begin(), vram_.end());
 }
 
+void VidexVideotermCard::appendReplayWitness(std::vector<uint8_t>& out) const
+{
+    // The blob's head, then the VRAM as a digest (SlotPeripheral.h).
+    out.push_back(static_cast<uint8_t>(bank_ / 512));
+    crtc_.saveState(out);
+    pom2::putReplayWitnessHash(out, vram_.data(), vram_.size());
+}
+
 void VidexVideotermCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
     // Refuse a foreign, older or short blob WHOLE: nothing is applied until

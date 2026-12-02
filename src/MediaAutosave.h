@@ -58,6 +58,7 @@
 #define POM2_MEDIA_AUTOSAVE_H
 
 #include "Logger.h"
+#include "MediaFileLock.h"
 #include "MediaNotch.h"
 #include "Utf8Path.h"
 
@@ -378,10 +379,9 @@ namespace detail {
 /// table for the process, so code with no machine at hand — the media cache
 /// tidying its own files (MediaSource.cpp) — can ask whether a drive uses a
 /// file, whichever host (desktop, libretro core, headless) did the mount.
-/// Of THIS process only: a second POM2 on the same user data folder keeps
-/// its own table, and nothing here sees its drives. A resolve that may run
-/// beside a POM2 window (pom2_headless) leaves older cache copies alone
-/// instead (`OlderCacheCopies::Leave`, MediaSource.h).
+/// The table is this process's; each entry's token is also a `MediaFileLock`
+/// (MediaFileLock.h), which another POM2 process on this computer tests when
+/// its own table says no (`mediaFileIsMounted`).
 struct MountedMediaFiles {
     struct Entry {
         std::string               path;
@@ -401,14 +401,16 @@ struct MountedMediaFiles {
 /// taken when a file is mounted and dropped at eject. It moves with the
 /// medium — a two-phase mount builds the image off the lock and moves it
 /// into the drive; an eject moves it out to be saved, so the file stays
-/// held until that save is done — and a copy shares it. No file I/O, one
-/// short lock: safe under `stateMutex`.
+/// held until that save is done — and a copy shares it. Safe under
+/// `stateMutex`: no I/O on the image's file system; the one I/O is the
+/// cross-process lock's open on the local temporary folder (MediaFileLock.h),
+/// which never waits and, failing, leaves the claim to this process alone.
 class MountedMediaFileHold {
 public:
     void hold(const std::string& path) {
         token_.reset();
         if (path.empty()) return;
-        token_ = std::make_shared<const int>(0);
+        token_ = std::make_shared<const MediaFileLock>(path);
         auto& t = detail::MountedMediaFiles::instance();
         std::lock_guard<std::mutex> lk(t.m);
         auto& e = t.entries;
@@ -419,7 +421,7 @@ public:
     }
     void release() { token_.reset(); }
 private:
-    std::shared_ptr<const int> token_;
+    std::shared_ptr<const MediaFileLock> token_;
 };
 
 /// Every image file a live medium holds, as each mount spelt it.
@@ -436,7 +438,10 @@ inline std::vector<std::string> mountedMediaFiles()
 /// Whether a live medium holds `path` — the FILE, whatever its spelling: a
 /// symlink, a relative path, or another case on a case-insensitive host
 /// (`equivalent` asks the file system), and the same key as `mediaPathKey`
-/// when the file is gone. Stats: never call it with `stateMutex` held.
+/// when the file is gone. Then whether a drive of ANOTHER POM2 process on
+/// this computer holds it (`mediaFileLockedElsewhere`, by the path's text and
+/// its canonical form; "no" whenever that cannot be told). Stats: never call
+/// it with `stateMutex` held.
 inline bool mediaFileIsMounted(const std::string& path)
 {
     if (path.empty()) return false;
@@ -446,7 +451,7 @@ inline bool mediaFileIsMounted(const std::string& path)
         if (std::filesystem::equivalent(pom2::fsPath(held), pom2::fsPath(path), ec) && !ec) return true;
         if (mediaPathKey(held) == key) return true;
     }
-    return false;
+    return mediaFileLockedElsewhere(path);
 }
 
 /// What a commit finds at a side file it is about to write (see

@@ -6493,14 +6493,24 @@ copy those builds tagged under its whole name keeps it.
 Two resolves never move an older copy (`OlderCacheCopies::Leave`): the
 command line's, which runs before the window — so before the drives
 remembered from the last session are restored, when nothing can say which
-cache files they hold — and `pom2_headless --disk`'s. The registry is
-**per process**: a second POM2 window on the same user data folder is not
-seen, and opening the archive in one window moves a file under a drive of
-the other (its saves then fail, or go to a name nothing serves). That takes
-a cache left by an older POM2 — two disks of one name in an archive before
-2026-12-01, or any copy before 2026-11-07 — that copy in a drive of one
-window and the archive opened in the other; a cross-process claim would need a write per mount, some of them
-made under `stateMutex`, beside every image, so the limit is stated instead.
+cache files they hold — and `pom2_headless --disk`'s. The registry is per
+process, and each claim in it also holds an operating-system lock that
+another POM2 process tests when its own table says no (`MediaFileLock.h`,
+2026-12-02): a second window on the same user data folder no longer moves a
+file under a drive of the first. One lock file per mounted path, named by a
+hash of the path, in the user's own folder on the local temporary file
+system (`/tmp/pom2-media-locks-<uid>`, `%TEMP%\pom2-media-locks`) — never
+beside the image, and never the image itself, which a commit replaces by a
+rename. A holder keeps a shared `flock` (Windows: the file open with share
+read/write) for the mount's life; a tester asks for an exclusive one without
+waiting. The system drops a lock with its process, so a crash leaves nothing
+to clean, and the last holder removes the file. Best effort: no lock folder,
+a full disk or a file system without `flock` leave the claim to its own
+process, as before; nothing waits, nothing refuses a mount or a save. The
+key is the path's text made absolute (a hold is taken under `stateMutex` on
+two routes, where the image's volume has no business); the tester also tries
+the canonical form. Pinned by `media_file_lock` (a second process holds,
+releases, and is killed).
 
 Two names are one cache file when the host would store them as one:
 `nameFold` compares only the ASCII a name comes down to (an accented Latin
@@ -15097,16 +15107,31 @@ changes.
   (`endWriteForMediaChange`): the incoming disk never takes the rest of the
   sector. The outgoing disk keeps what the head laid down: a WOZ or `.nib`
   the part-written sector, as the diskette would; a sector image, which
-  cannot store a sector that does not decode, the track as it was at the Q7
-  rising edge (`preWrite_`, `swapPreWriteTrack`) — unless the live track
-  still decodes whole (`DiskImage::trackHoldsEverySector`: the few nibbles
-  after the epilogue, a sector rewritten with its own bytes). A save of a disk that stays
+  cannot store a sector that does not decode, each track the write tore as
+  it was when the write reached it — at the Q7 rising edge, or, after a head
+  step with Q7 still high, when the head arrived (`preWrite_`,
+  `notePreWriteStep`, `usePreWriteTracks`) — unless the live track still
+  decodes whole (`DiskImage::trackHoldsEverySector`: the few nibbles after
+  the epilogue, a sector rewritten with its own bytes). A save of a disk that stays
   in the drive while the write goes on (`flushDrive`, the libretro flush)
-  takes that pre-write track and gives the live one back; the libretro
-  autosave also waits for the write to end (`Core::diskBeingWritten`). The
-  record of the pre-write track is not in the snapshot: after a rewind or a
-  session restored mid-write a sector image keeps the part-written sector
-  and the save rules of `DiskImage_WriteBack.cpp` apply. A burst on the
+  takes those pre-write tracks and gives the live ones back
+  (`keepLiveTracks`); the libretro autosave also waits for the write to end
+  (`Core::diskBeingWritten`). The record is not in the snapshot, but a rewind
+  restore keeps it (`keepPreWriteAcrossRestore`) when it lands between the
+  write's Q7 rise and the furthest point the card has reached since — no
+  other rise lies there, so that write is the one in progress — and each
+  kept track differs from the restored one only along the arc the write
+  could have covered: a Step Back or Run Back into the middle of a write,
+  even one that has since ended, and the present put back by an abandoned
+  Step Back (unless its replay passed another write's rise first). A session or SDK state restored mid-write forgets it (another
+  timeline's copy would not be its own): a session's disk is its own copy,
+  which no save reaches; the libretro core's keeps the part-written sector
+  under the save rules of `DiskImage_WriteBack.cpp` until the write ends.
+  Loading another session over a drive being written ends the write, as a
+  change of disk does (`endWritesForReplacement` before a rebuild tears the
+  cards down); it is refused only when that drive's disk has unsaved changes
+  (`diskWriteFinished`, SessionMachine.cpp), the rule for every outgoing
+  disk — whose save waits for the write to end. A burst on the
   other drive is untouched and committed to that drive's own image
   (`commitInFlightWrite`) as before. [F] for the choice of error on each
   card (no measurement of a real drive pulled mid-block); pinned in
@@ -15701,7 +15726,14 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   the Echo+'s carries host-side synthesis no replay repeats — and every RAM
   card that says what to compare (`SlotPeripheral::appendReplayWitness`:
   the Saturn 128K its switches and a digest of its banks, the Slinky its
-  registers and a digest of its megabyte). Digests, not copies: Run Back
+  registers and a digest of its megabyte; the Videoterm and the UltraTerm
+  their window, control registers and 6845 file and a digest of their
+  VRAM, which the 6502 stores into through `$CC00` and reads back a
+  quarter at a time; the E-Z Color its VDP's registers and latches and a
+  digest of its 16 KB — less the renderer's `lastScanlineRendered`, which
+  the blob carries but a load re-seats from the beam, so a replay that
+  catches up in the lower border holds 191 where the run it repeats held
+  192, and JP2, a setting the blob does not carry). Digests, not copies: Run Back
   takes two witnesses per frame under the state lock, and copying the
   10.5 MB of an 8 MB RamWorks twice a frame is what it could not afford;
   `pom2::replayWitnessHash` reads them at about memcpy speed (0.5 ms on an

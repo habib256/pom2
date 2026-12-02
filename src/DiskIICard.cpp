@@ -424,9 +424,9 @@ bool DiskIICard::flushOutgoingForSwap(int drive)
 {
     DiskImage& img = images[drive];
     if (!img.isLoaded() || !img.hasUnsavedChanges()) return true;
-    const bool preWrite = swapPreWriteTrack(drive, true);   // DiskIICard_Cycles.cpp
+    const bool preWrite = usePreWriteTracks(drive);   // DiskIICard_Cycles.cpp
     const bool saved = img.saveDirty();
-    if (preWrite) (void)swapPreWriteTrack(drive, false);    // the write may go on
+    if (preWrite) keepLiveTracks(drive);              // the write may go on
     if (saved) return true;
     mediaErrors[drive] = img.getLastError();
     pom2::log().warn("Disk II", "Saving drive " + std::to_string(drive + 1) +
@@ -551,7 +551,7 @@ std::shared_ptr<DiskImage> DiskIICard::takeEjectWriteBack(int drive)
     // write ends here, the disk leaving with what a diskette pulled out keeps
     // (a sector image: the track as the write found it; DiskIICard_Cycles.cpp).
     commitInFlightWrite();
-    (void)swapPreWriteTrack(drive, true);
+    (void)usePreWriteTracks(drive);
     endWriteForMediaChange(drive);
     DiskImage& img = images[drive];
     std::shared_ptr<DiskImage> pending;
@@ -797,6 +797,7 @@ void DiskIICard::seekPhaseW(int phases)
     // `confirmLastStep` sends it, stamped with the cycle the step began.
     if (moved) {
         lastStep_ = PendingStep{ cpuCycleTotal, activeDrive, cur, next, sound_ != nullptr };
+        notePreWriteStep();   // a write carried onto this track (DiskIICard_Cycles.cpp)
         pushIwmFloppy();
     }
 }
@@ -978,7 +979,7 @@ void DiskIICard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // future (rewind) or from another machine (session load). Not part of
     // the blob, so a capture inside the window loses the cancel — rare.
     lastStep_ = PendingStep{};
-    preWriteDrive_ = -1;   // taken on the timeline being left
+    const uint64_t cardTimeBefore = cpuCycleTotal;   // keepPreWriteAcrossRestore
     activeDrive   = static_cast<int>(g32());
     if (activeDrive < 0 || activeDrive >= kDriveCount) activeDrive = 0;  // index guard
     active        = static_cast<ActiveMode>(g8());
@@ -1097,6 +1098,7 @@ void DiskIICard::loadSnapshotState(const uint8_t* data, std::size_t len)
 
     // Not in the blob: what the selected drive last received is the latch
     // itself when the controller is enabled; the other drive is assumed idle.
+    keepPreWriteAcrossRestore(cardTimeBefore);   // once the tracks are back
     drivePhases_ = {};
     if (useBitLss ? active != MODE_IDLE : motorOn.load()) {
         uint8_t mask = 0;

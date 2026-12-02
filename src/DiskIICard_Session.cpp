@@ -190,8 +190,10 @@ bool DiskIICard::prepareSessionState(const uint8_t* data, size_t len,
     // No refusal on a write in progress here: this card may be one a rebuild
     // already restored from this very session, and a session saved mid-sector
     // carries Q7 high — refused on its second pass, the load left the running
-    // machine half replaced. The live machine's write is refused before
-    // anything is touched (SessionMachine.cpp, diskWriteFinished).
+    // machine half replaced. The live machine's write ends with the load, as
+    // at any change of disk; only a disk with unsaved changes holds it back,
+    // and that is said before anything is touched (SessionMachine.cpp,
+    // diskWriteFinished).
     for (int d = 0; d < kDriveCount; ++d)
         if (images[d].hasPendingWriteBack() ||
             !ejecting_[d].expired()) {
@@ -299,4 +301,7 @@ void DiskIICard::applySessionState(SessionRestore&& prepared)
     for (int d = 0; d < kDriveCount; ++d) images[d] = std::move(*prepared.media[d]);
     syncFluxClock();
     loadSnapshotState(prepared.runtime.data(), prepared.runtime.size());
+    // A copy of a track taken on this timeline is not the session's (or the
+    // SDK state's): only a rewind keeps it (DiskIICard_Cycles.cpp).
+    forgetPreWrite();
 }

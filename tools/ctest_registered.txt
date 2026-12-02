@@ -307,6 +307,7 @@ mea8000_snapshot_validation
 mea8000_upstream
 media_contract
 media_external_change
+media_file_lock
 media_notch
 media_source
 media_write_default

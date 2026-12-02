@@ -18,6 +18,7 @@
 
 #include "ProfileExport.h"
 
+#include "DebugAddress.h"
 
 #include <cstdio>
 #include <map>
@@ -34,28 +35,49 @@ namespace {
 int regionOf(uint16_t a) { return a < 0xC000 ? 0 : a < 0xD000 ? 1 : 2; }
 constexpr int kLabelReach = 0x1000;
 
-// The routine an address belongs to: the nearest label at or below it, in
-// the same memory region, among its own bank's labels and the bank-free
-// ones (its own bank on a tie). Without the region a program's last symbol
-// swallowed every Monitor and Applesoft address above it (bug hunt
-// 2026-11-19); with no label in reach the page names it.
-std::string routineOf(const DebuggerSymbols* symbols, uint16_t pc, DebugBank bank)
+// Every label keyed by the physical cell it names (DebugAddress.h
+// physicalCell), as the Debugger's own lookup does (DebuggerSymbols::label):
+// under the Premium SoftCard //e's A15 flip `aux0:$8100` and
+// `aux0a15:$0100` are one cell, whichever way the file spells it. The name
+// is the one DebuggerSymbols gives that cell, so when two labels name it the
+// first in the file wins there too. A bank-free label is its own cell.
+using CellLabels = std::map<DebugAddress, std::string>;
+CellLabels labelsByCell(const DebuggerSymbols& symbols)
 {
-    if (symbols) {
-        const auto& labels = symbols->labels();
+    CellLabels cells;
+    for (const auto& label : symbols.labels()) {
+        const DebugAddress cell = physicalCell(label.first);
+        if (!cells.count(cell)) cells.emplace(cell, symbols.label(cell.addr, cell.bank));
+    }
+    return cells;
+}
+
+// The routine an address belongs to: the nearest label at or below it, in
+// the same memory region, among the labels of the cell it reaches and the
+// bank-free ones at the address as fetched (the cell's bank on a tie). Both
+// are measured in their own address space: a flipped PC at `$0123` is aux
+// `$8123`, so `aux0:$8100` is $23 below it, and a bank-free `$0100` the same.
+// Without the region a program's last symbol swallowed every Monitor and
+// Applesoft address above it (bug hunt 2026-11-19); with no label in reach
+// the page names it.
+std::string routineOf(const CellLabels* labels, uint16_t pc, DebugBank bank)
+{
+    if (labels) {
+        const DebugAddress cell = physicalCell({ pc, bank });
         const std::string* best = nullptr;
-        int bestAddr = -1;
-        for (const DebugBank want : { bank, DebugBank{} }) {
-            // Labels are ordered by address, then bank: walk down from pc.
-            // Past every bank at pc: the last kind, the largest index.
-            auto it = labels.upper_bound(DebugAddress{ pc, DebugBank{ DebugBank::AuxA15, 255, 255 } });
-            while (it != labels.begin()) {
+        int bestDistance = kLabelReach;
+        for (const DebugAddress from : { cell, DebugAddress{ pc, DebugBank{} } }) {
+            // Labels are ordered by address, then bank: walk down from the
+            // address. Past every bank there: the last kind, the largest index.
+            auto it = labels->upper_bound(DebugAddress{ from.addr, DebugBank{ DebugBank::AuxA15, 255, 255 } });
+            while (it != labels->begin()) {
                 --it;
-                if (regionOf(it->first.addr) != regionOf(pc)) break;   // below the region
-                if (pc - it->first.addr >= kLabelReach) break;        // out of reach
-                if (it->first.bank == want) {
-                    if (static_cast<int>(it->first.addr) > bestAddr) {
-                        bestAddr = it->first.addr;
+                if (regionOf(it->first.addr) != regionOf(from.addr)) break;   // below the region
+                const int distance = from.addr - it->first.addr;
+                if (distance >= kLabelReach) break;                          // out of reach
+                if (it->first.bank == from.bank) {
+                    if (distance < bestDistance) {
+                        bestDistance = distance;
                         best = &it->second;
                     }
                     break;
@@ -79,9 +101,10 @@ std::string callgrindProfile(const std::vector<Debugger::ProfileEntry>& entries,
     struct Cost { uint64_t cycles = 0, visits = 0; };
     std::map<std::string, std::map<std::string, std::map<uint16_t, Cost>>> tree;
     uint64_t totalCycles = 0, totalVisits = 0;
+    const CellLabels cells = symbols ? labelsByCell(*symbols) : CellLabels{};
     for (const auto& e : entries) {
         if (!e.visits) continue;
-        Cost& c = tree[e.bank.text()][routineOf(symbols, e.pc, e.bank)][e.pc];
+        Cost& c = tree[e.bank.text()][routineOf(symbols ? &cells : nullptr, e.pc, e.bank)][e.pc];
         c.cycles += e.cycles;
         c.visits += e.visits;
         totalCycles += e.cycles;

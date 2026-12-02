@@ -131,6 +131,14 @@ void EzColorCard::appendSnapshotState(std::vector<uint8_t>& out) const
     vdp_.appendState(out);
 }
 
+void EzColorCard::appendReplayWitness(std::vector<uint8_t>& out) const
+{
+    // The blob less its render cursor (TMS9918::appendWitnessRegisters),
+    // then the VRAM as a digest (SlotPeripheral.h).
+    vdp_.appendWitnessRegisters(out);
+    pom2::putReplayWitnessHash(out, vdp_.vramData(), TMS9918::kVramSize);
+}
+
 void EzColorCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
     if (!data || len < 4 + TMS9918::kStateBytes || std::memcmp(data, kMagic, 4) != 0) return;
