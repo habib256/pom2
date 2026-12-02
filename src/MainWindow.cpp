@@ -1128,17 +1128,7 @@ MainWindow::~MainWindow()
     // A WAV take in progress: the audio thread must stop pushing into the
     // ring before the ring dies. The take itself is dropped (no name chosen).
     if (wavRing_) controller->audio().setCaptureRing(nullptr);
-    // A .mid take nobody stopped is saved rather than dropped with the
-    // window, the card's last frame of bytes included; the log names it.
-    if (midiOut_ && midiOut_->recording()) {
-        pumpMidiOut();
-        std::filesystem::path midiFile;
-        std::string midiError;
-        if (!midiOut_->saveRecordingInto(pom2::userDataDir(), midiFile, midiError))
-            pom2::log().error("MIDI", "recording not saved at quit: " + midiError);
-        else if (!midiFile.empty())
-            pom2::log().info("MIDI", "recording saved at quit: " + pom2::utf8(midiFile));
-    }
+    saveMidiTakeAtQuit();   // a .mid take nobody stopped, rather than dropped
 
     // Flush every mounted medium while all cards are still alive.  The old
     // teardown only covered Disk II and 3.5-inch drives, so dirty HDV/CFFA

@@ -63,8 +63,15 @@ public:
 
     /// The whole file as bytes (End of Track included).
     std::vector<uint8_t> bytes() const;
-    /// Stop and write the file atomically. False with `error` set.
-    bool finish(const std::filesystem::path& path, std::string& error);
+    /// Write the file atomically and stop. False with `error` set, and the
+    /// take is KEPT, still recording: the whole track lives only here, and a
+    /// full disk or a read-only folder used to lose it with the error.
+    /// `replaceExisting` false refuses a name that already exists, in the
+    /// same filesystem operation that publishes the file (an exists() probe
+    /// beforehand lets another process take the name in between); a refusal
+    /// for that reason sets `*nameTaken`.
+    bool finish(const std::filesystem::path& path, std::string& error,
+                bool replaceExisting = true, bool* nameTaken = nullptr);
     void discard();
 
 private:

@@ -35,7 +35,10 @@
 // every time — and a few kilobytes of archive can name a thousand blocks of
 // 256 MiB of zeros each. Counted per decode, no order of reads and no number
 // of blocks gets past the bound; a caller that reads a block's members
-// together decodes it once.
+// together decodes it once. A block that fails to decode is refused from
+// then on without being tried again (the bytes in memory do not change), and
+// a member that fails its own CRC leaves its block decoded: the others in it
+// are still read from it.
 // Nothing throws on bad content: the libretro core runs in RetroArch's web
 // build, where a throw ends the page.
 #pragma once
@@ -102,6 +105,39 @@ public:
     /// The block the last read left decoded, or kNoBlock: reading another
     /// member of it decodes nothing.
     std::uint32_t cachedBlock() const;
+
+    /// A decoded block taken out of the reader (`takeBlock`). It owns the
+    /// bytes, frees them when the last handle goes, and needs no reader to
+    /// live; its members are read with the reader that decoded it.
+    class Block {
+    public:
+        ~Block();
+        Block(const Block&) = delete;
+        Block& operator=(const Block&) = delete;
+        std::uint32_t index() const { return block_; }
+
+    private:
+        friend class SevenZipArchive;
+        Block() = default;
+        std::uint32_t block_ = kNoBlock;
+        std::uint8_t* bytes_ = nullptr;
+        std::size_t size_ = 0;
+    };
+
+    /// The block the last read left decoded, taken out of the reader: the
+    /// reader forgets it (its next read decodes its own), and the bytes stay
+    /// in memory while the handle lives. For a caller whose reads leave a
+    /// block before they are done with it: each block is still decoded, and
+    /// counted, once, and what is in memory at once is never more than the
+    /// blocks decoded — copying the members still to come out of the block
+    /// would hold them beside it. Null when no block is decoded.
+    std::shared_ptr<const Block> takeBlock();
+
+    /// Entry `index` out of `from`, a block this reader decoded: nothing
+    /// decoded, nothing counted. False with `err` set as extract() is, and
+    /// when the entry is not in that block. An entry with no bytes reads.
+    bool extract(const Block& from, std::size_t index, std::vector<std::uint8_t>& out,
+                 std::string& err, std::size_t maxBytes) const;
 
 private:
     struct Impl;

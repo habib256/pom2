@@ -107,6 +107,12 @@ selected drive in emulated bus cycles. A frontend can use this to speed up
 floppy loading while a game that leaves the motor spinning keeps ordinary
 playback speed.
 
+`diskBeingWritten(drive)` is true while the program is in the middle of a
+sector write to that drive. A frontend that saves disks on a timer can wait
+for it to turn false, so a WOZ is never saved with half a sector. A disk
+inserted or ejected meanwhile ends that write on the outgoing disk: the
+incoming one never takes the rest of the sector.
+
 `attachDiskII(bootRom, sequencerRom, slot)` takes any slot from 1 to 7: the
 P5 PROM finds its own slot at run time (`JSR $FF58`), so a controller in
 slot 5 boots at `$C500` and hands the boot sector X = `$50`. A second call

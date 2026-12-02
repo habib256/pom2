@@ -69,6 +69,9 @@ public:
 
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// Its switches and a digest of its 128 KB: the 6502 writes a bank under
+    /// the ROM and reads it back later, where a replay must find the same.
+    void appendReplayWitness(std::vector<uint8_t>& out) const override;
 
     // Memory::LcInhibitor
     bool    inhibitsRead() const override { return readRam_; }

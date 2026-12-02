@@ -207,7 +207,9 @@ void Debugger_ImGui::renderWatch(EmulationController& ctrl, bool* open)
             char where[32];
             if (e.at.bank.kind == DebugBank::Any) std::snprintf(where, sizeof where, "$%04X", e.at.addr);
             else std::snprintf(where, sizeof where, "%s", e.at.text().c_str());
-            if (ImGui::Selectable(where)) showInListing(e.at.addr);
+            // With its bank: the listing then shows the cell watched, at the
+            // address that reaches it (A15 inverted: another one).
+            if (ImGui::Selectable(where)) showInListing(e.at.addr, e.at.bank);
             if (ImGui::BeginPopupContextItem("##watchrow")) {
                 if (ImGui::MenuItem("Byte", nullptr, e.format == WatchEntry::Format::Byte))     { reformat = 0; reformatAt = i; }
                 if (ImGui::MenuItem("16-bit word", nullptr, word))                              { reformat = 1; reformatAt = i; }
@@ -233,7 +235,7 @@ void Debugger_ImGui::renderWatch(EmulationController& ctrl, bool* open)
                 if (ImGui::MenuItem("Break when it is read  (BPMR)", nullptr, false, armable))    arm(Debugger::Read);
                 if (!armable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                     ImGui::SetTooltip("No A15-inverted access reaches %s.", e.at.text().c_str());
-                if (ImGui::MenuItem("Show in the listing")) showInListing(e.at.addr);
+                if (ImGui::MenuItem("Show in the listing")) showInListing(e.at.addr, e.at.bank);
                 ImGui::Separator();
                 if (ImGui::MenuItem("Remove")) removeAt = i;
                 ImGui::EndPopup();

@@ -58,7 +58,8 @@
 // 13. The six choices of what is shown, and where the pages go.
 // 14. A Step Back / Run Back replay records nothing (HeatReplayMute) and
 //     clears nothing; a landing even one instruction back restarts the map,
-//     the interrupt load and the marks; the Premium SoftCard //e's A15 flip
+//     the interrupt load and the marks, under an accelerator too; so does a
+//     restore that moves the clock forward; the Premium SoftCard //e's A15 flip
 //     files an aux access at the physical cell it reaches, and its Z80's
 //     own accesses are DMA there.
 
@@ -1488,10 +1489,10 @@ void replayAndFlip()
         h.noteHeatExec(0x0300, m.debugBank(0x0300));
         m.memWrite(0x1234, 1);                      // what it did
         m.memWrite(0xC067, 0);                      // a section start
-        m.setCycleCounter(1004);
+        m.advanceCycles(4);                         // 1004 (running, not a restore)
         h.noteHeatRetired(0xFF, 4, 0);
         h.noteHeatInterrupt(0xFC, 7, 0);            // then an IRQ is taken
-        m.setCycleCounter(1011);
+        m.advanceCycles(7);                         // 1011
         assert(countOf(h, HeatData::kMain, HeatData::Write, 0x1234) == 1);
         assert(countOf(h, HeatData::kMain, HeatData::Exec, 0x0300) == 1);
         assert(h.cycleMonitor().sectionOpen() && h.interruptLoad().inInterrupt());
@@ -1505,7 +1506,7 @@ void replayAndFlip()
         // handler's stack range: the interrupt load forgets the entry the
         // landing undid.
         h.noteHeatExec(0x0300, m.debugBank(0x0300));
-        m.setCycleCounter(1002);
+        m.advanceCycles(2);                         // 1002
         h.noteHeatRetired(0xFC, 2, 0);
         assert(!h.interruptLoad().inInterrupt() && "the undone interrupt entry is gone");
         assert(!h.cycleMonitor().sectionOpen() && h.cycleMonitor().marks() == 0 && "the undone mark too");
@@ -1513,12 +1514,91 @@ void replayAndFlip()
         assert(countOf(h, HeatData::kMain, HeatData::Write, 0x1234) == 0 && "the undone write is gone");
         m.memWrite(0x1234, 1);
         assert(countOf(h, HeatData::kMain, HeatData::Write, 0x1234) == 1 && "re-run, it counts once");
-        // Forward again, nothing is cleared.
-        m.setCycleCounter(1010);
+        // Running on, nothing is cleared.
+        m.advanceCycles(8);                         // 1010
         m.memWrite(0x1235, 1);
         assert(countOf(h, HeatData::kMain, HeatData::Write, 0x1234) == 1);
         m.setHeatSink(nullptr);
         std::printf("  a landed Step Back inside one stamp restarts the map OK\n");
+    }
+
+    // The same under an accelerator: at x4 the beam's clock advances one
+    // cycle for four of the 6502's, so a NOP stepped from a cycle that is
+    // 0 mod 4 ends on the beam cycle it started on. Undone, the beam stands
+    // where it stood, and judged on it the re-run counted the NOP twice.
+    // The landing is a real restore: the frame's anchors come back with it.
+    {
+        Memory m;
+        m.setIIEMode(true);
+        M6502 c(&m);
+        MemoryHeatmap h(m, c);
+        m.memWrite(0x0300, 0xEA);                   // NOP
+        m.setVideoClockRatio(0.25);                 // x4, as EmulationController_Clock sets it
+        m.advanceCycles(4000);
+        std::vector<uint8_t> frame;
+        m.appendSnapshotState(frame);               // the rewind frame at 4000
+        m.setHeatSink(&h);
+        h.noteHeatExec(0x0300, m.debugBank(0x0300));
+        m.advanceCycles(2);                         // 4002
+        h.noteHeatRetired(0xFF, 2, 0);
+        const uint64_t beam = m.videoNow();
+        assert(countOf(h, HeatData::kMain, HeatData::Exec, 0x0300) == 1);
+        {
+            const pom2::HeatReplayMute mute;        // restore, replay, land
+            assert(m.loadSnapshotState(frame.data(), frame.size()));
+        }
+        assert(m.getCycleCounter() == 4000);
+        assert(m.videoNow() == beam && "the beam did not move back: the case the CPU counter catches");
+        h.noteHeatExec(0x0300, m.debugBank(0x0300));
+        m.advanceCycles(2);
+        h.noteHeatRetired(0xFF, 2, 0);
+        if (countOf(h, HeatData::kMain, HeatData::Exec, 0x0300) != 1) {
+            std::printf("FAIL a NOP undone at x4 and re-run counts %u\n",
+                        countOf(h, HeatData::kMain, HeatData::Exec, 0x0300));
+            assert(false);
+        }
+        m.setHeatSink(nullptr);
+        std::printf("  a landed Step Back under an accelerator restarts the map OK\n");
+    }
+
+    // A restore that moves the clock FORWARD (a session or a quick slot
+    // saved later in a run) starts another timeline too. Left alone, the
+    // loaded program's first $C066 closed the old program's section, a span
+    // of millions of cycles, and the old handler's open entry charged the
+    // new main loop as interrupt time. The abandon path of a Step Back
+    // restores the present under the mute: that one clears nothing.
+    {
+        Memory m;
+        m.setIIEMode(true);
+        M6502 c(&m);
+        MemoryHeatmap h(m, c);
+        m.setHeatSink(&h);
+        m.setCycleCounter(1000);
+        m.memWrite(0x1234, 1);
+        m.memWrite(0xC067, 0);                      // a section opens
+        h.noteHeatInterrupt(0xFC, 7, 0);            // inside a handler
+        m.advanceCycles(7);
+        assert(h.cycleMonitor().sectionOpen() && h.interruptLoad().inInterrupt());
+        m.setCycleCounter(5000000);                 // the session load
+        assert(countOf(h, HeatData::kMain, HeatData::Write, 0x1234) == 0 && "the old program's map is gone");
+        assert(!h.cycleMonitor().sectionOpen() && h.cycleMonitor().marks() == 0);
+        assert(!h.interruptLoad().inInterrupt() && "the old handler's entry is gone");
+        m.memWrite(0xC066, 0);                      // the loaded program's first section end
+        assert(h.cycleMonitor().section().count == 0 && "no section spans the two programs");
+        // Its own run is recorded, and a muted restore of the present (the
+        // abandon path) keeps it.
+        m.memWrite(0x2345, 1);
+        const uint64_t present = m.getCycleCounter();
+        {
+            const pom2::HeatReplayMute mute;
+            m.setCycleCounter(present - 100);       // the frame the replay starts from
+            m.setCycleCounter(present);             // the present, put back
+        }
+        m.memWrite(0x2346, 1);
+        assert(countOf(h, HeatData::kMain, HeatData::Write, 0x2345) == 1 && "an abandoned replay clears nothing");
+        assert(countOf(h, HeatData::kMain, HeatData::Write, 0x2346) == 1);
+        m.setHeatSink(nullptr);
+        std::printf("  a restore forward clears the map, the monitor and the interrupt load OK\n");
     }
 
     // The Premium SoftCard //e's Z80 works on the aux RAM without the

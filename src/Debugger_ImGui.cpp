@@ -216,10 +216,14 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
     // the panel comes back, would send the listing to the PC again.
     if (showPending_) {
         showPending_ = false;
-        listing_.viewAddr = listing_.cursorAddr = showAddr_;
-        // The bank asked for (a bank-qualified breakpoint's row), else the
-        // one mapped there now: the Source pane and Run To Cursor need one.
-        listing_.cursorBank = showBank_.kind == DebugBank::Any ? snap.banks[showAddr_] : showBank_;
+        // The cell asked for (a bank-qualified row), else the bank mapped
+        // there now: the Source pane and Run To Cursor need one. A Watch
+        // entry may spell a key no access has: it gets the mapped bank, since
+        // a Run To Cursor on that key could never stop.
+        const DebugAddress spot = cpuSpot(
+            {showAddr_, namesCell({showAddr_, showBank_}) ? showBank_ : DebugBank{}}, snap.banks.data());
+        listing_.viewAddr = listing_.cursorAddr = spot.addr;
+        listing_.cursorBank = spot.bank;
         listing_.cursorValid = true;
         listing_.lookingAround = true;
     }
@@ -1152,19 +1156,24 @@ void Debugger_ImGui::drawNavigation(const Snapshot& snap)
     ImGui::SameLine();
     if ((ImGui::Button("Go to") || entered) && gotoEntry_[0]) {
         DebugAddress location;
-        gotoFailed_ = !symbols_.resolveLocation(gotoEntry_, location);
+        // An A15-inverted spelling no access has (aux0a15:$D123) is refused
+        // as the breakpoint field refuses it: Run To Cursor there could
+        // never stop.
+        gotoFailed_ = !symbols_.resolveLocation(gotoEntry_, location) || !namesCell(location);
         if (!gotoFailed_) {
-            listing_.viewAddr    = location.addr;
+            const DebugAddress spot = cpuSpot(location, snap.banks.data());   // A15: maybe elsewhere
+            listing_.viewAddr    = spot.addr;
             listing_.lookingAround = true;
-            listing_.cursorAddr  = location.addr;
-            listing_.cursorBank  = location.bank.kind == DebugBank::Any ? snap.banks[location.addr]
-                                                                : location.bank;
+            listing_.cursorAddr  = spot.addr;
+            listing_.cursorBank  = spot.bank;
             listing_.cursorValid = true;
         }
     }
     // (Beam view lives in the Screen Inspector only: it is a way of showing
     // the picture, and a second box here drove the same switch.)
-    const char* failed = "unknown address or label";
+    DebugAddress refused;
+    const char* failed = gotoFailed_ && symbols_.resolveLocation(gotoEntry_, refused) && !namesCell(refused)
+        ? "no A15-inverted access reaches it" : "unknown address or label";
     sameLineOrWrap(ImGui::CalcTextSize(gotoFailed_ ? failed : "Keys (?)").x);
     if (gotoFailed_) ImGui::TextColored(kBreakColour, "%s", failed);
     else {

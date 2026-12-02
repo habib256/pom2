@@ -1720,6 +1720,7 @@ private:
     void pumpMidiOut();
     void renderMidiSection();
     std::string midiPortSetting();
+    void saveMidiTakeAtQuit();   ///< at quit, after the CPU worker stopped
     // Music and audio capture (MainWindow_Recording.cpp, AUDIO-013).
     void pumpRecording();
     void renderRecordingSection();

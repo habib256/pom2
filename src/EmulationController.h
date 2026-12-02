@@ -887,6 +887,11 @@ private:
     /// what the 6502 wrote where it does not read now (RAMWRT, a language
     /// card write-enabled under ROM), and the Premium SoftCard's Z80, which
     /// runs in the aux RAM. Its card's own DRAM is in the card's blob.
+    /// A RamWorks card's other banks go in as one digest of their backing
+    /// store, and a RAM card without a processor (Saturn, Slinky) as what
+    /// it gives SlotPeripheral::appendReplayWitness: its switches and a
+    /// digest of its RAM. Copying megabytes twice a frame is what Run Back
+    /// could not afford; a digest reads them at memcpy speed.
     struct ReplayWitness {
         uint64_t cycle = 0;
         uint16_t pc = 0;

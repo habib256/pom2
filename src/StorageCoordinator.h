@@ -331,7 +331,9 @@ public:
     /// SmartPort), any block card or SmartPort unit; a diverted mount saves
     /// into its copy, not the image it shows. Nothing to persist:
     /// the file carries it. Fails, with nothing changed, when the host
-    /// refuses the permission change.
+    /// refuses the permission change. Protecting syncs the floppies first;
+    /// writes a copy's drive still owes after that land in the copy all the
+    /// same, as a notched image takes them (`pom2::noteMediaSideFileNotch`).
     MediaCommandResult setMediaNotch(EmulationController& controller,
                                      const std::string& path,
                                      bool protect) const;
@@ -341,7 +343,10 @@ public:
     /// image (MediaAutosave.h, "External change") shows the image but saves
     /// into the copy: the copy is the guest's disk, and the one notched. The
     /// image belongs to the other program, and a rebuild remounts the copy.
-    /// A path no drive shows is notched as it is.
+    /// A path no drive shows is notched as it is. The drive's file is looked
+    /// up after the floppies are synced (that sync may be what diverts it);
+    /// protecting is refused, with nothing changed, while the drive owes
+    /// writes that will go to a copy not made yet.
     MediaCommandResult setDriveMediaNotch(EmulationController& controller,
                                           const std::string& shownPath,
                                           bool protect) const;

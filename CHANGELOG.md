@@ -10,6 +10,123 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-02 — The fourth round's list
+
+What the fourth round of hunts found in the third round's fixes, closed.
+Two of them replace a patch by a model, because each patch had opened new
+cases at its edges.
+
+### A 5.25" disk can be changed at any moment again
+
+The third round refused a disk change while the program was writing a
+sector, one route at a time; the fourth found five routes where the refusal
+itself did harm (a `--mount` after a held session load always refused, the
+libretro core left with an empty drive, "Insert disk and boot" refused
+although it cold-boots next). The refusals are gone. The write now ENDS with
+the change, as it would have long before a hand could swap a real floppy,
+and the new disk never receives the rest of that sector.
+
+- The disk taken out keeps what was written, as a diskette pulled mid-write
+  would. A WOZ or `.nib` keeps the part-written sector. A `.dsk`, `.do` or
+  `.po`, which cannot store a damaged sector, keeps that track as it was when
+  the write began, and every other change the program made — so ejecting,
+  swapping or quitting during a write no longer refuses to save the disk or
+  leaves a `.recovered.woz` beside it.
+- A save made while a write is going on (quit, profile switch, the libretro
+  core's flush) stores a sector image with that sector as it was before the
+  write; the core's periodic save waits for the write to end (new SDK call
+  `diskBeingWritten`).
+- The Floppy Emu's status line gives the reason when it cannot mount.
+
+### The /net fence decides from what the system resolves
+
+Patched three times, one spelling at a time. The POSIX check now walks the
+path the way the kernel resolves it, folder by folder, and on a Mac stops
+before any lookup in an automounter map that takes any host name — however
+the path was spelt: `/.nofollow/`, `/.resolve/<n>/`, a "System" written with
+a long s. The text test remains as the cheap first screen. Grades are in the
+code; the spellings of the automounter's own mount names are [F] until
+someone turns `/net` on and prints them.
+
+- A recorded file in a folder that no longer exists is reported missing,
+  never called a network path. The control server answers 403 for a path it
+  cannot walk folder by folder, a save into a missing folder included.
+- Windows: the Debugger shows source files beside a map loaded through a
+  link to the user's own share again; the share check reads a path the way
+  Windows trims it, also after a volume mounted in a folder. Not run here.
+- `/session/load` and `/program/load` screen a recorded path's text before
+  the fence walks its links: a refused outside path gets the same words
+  wherever its links lead.
+
+### Media
+
+- Ticking "Write-protected" on a diverted drive while the program is still
+  writing no longer moves the disk to a second, writable copy. Ticked right
+  after a save on an image another program changed, it protects the copy the
+  save went to; while the drive is still writing, the tick is refused with a
+  message and works once the drive is quiet.
+- A diversion during a kiosk session entered from the desktop reaches the
+  settings as soon as they can be written again.
+- A ShrinkIt, DiskCopy or A2R disk inside an archive keeps the guest's saves
+  when its cached copy is renamed: the disk converted from it moves with it,
+  and nothing moves while that disk is in a drive.
+- A cache written by a development build of 2026-12-01 or 12-02 keeps its
+  saves where two names now fold together or a name was over 160 bytes; the
+  cache marker records which naming it follows.
+- A disk cached before 2026-11-07 and still in use offers the archive's other
+  disks in the drive's menu again.
+- 7z: one damaged disk in a solid block no longer loses the block's other
+  disks, and a block that fails to decode is refused once instead of being
+  decoded and counted again per disk. The libretro core no longer holds the
+  disks to come beside the block they came from. Two disks of a set that
+  share a name can no longer swap while older cache names are kept.
+- A `.mid` recording whose save fails is kept, still recording, and the
+  message asks for another place; the file saved at quit is claimed by the
+  write itself and can no longer replace another one.
+
+### Debugger
+
+- Under the A15 flip, Run To Cursor stops on the cell the clicked line
+  reaches (it ran on forever, waiting for the address as written); a
+  breakpoint or Watch row puts the listing where the CPU reaches that cell;
+  Go to refuses an `aux0a15` address no access can have.
+- Symbol labels and source-map rows are found by the cell they name. A map
+  row written `aux0a15:` is cut where the cells it reaches stop following
+  each other, and a map that gives the same cells two source lines under two
+  spellings is refused as overlapping.
+- Memory heatmap: a Step Back of one instruction restarts the map under an
+  accelerator too ("back" is judged on the 6502's cycle counter, not the
+  beam's clock), and a load to a LATER point of a run clears the map, the
+  interrupt load and the monitoring bars as a load to an earlier one did.
+- Step Back and Run Back refuse a replay that stored different bytes in a
+  RamWorks bank other than the selected one, in a Saturn's banks or in a
+  Slinky — compared as a digest, about 0.5 ms per check on an 8 MB RamWorks.
+- The SoftCard II's OS-call trace prints nothing after a restore or a
+  misread byte until the stream fits a whole call again, instead of staying
+  out of step for as long as a program polls the console.
+
+### Tests
+
+Two replay-pacing checks (ALS CP/M Card, Applicard) could not fail; the ACME
+"deep" case claimed to measure a speed nothing measures and is now an
+equivalence check at the full depth of 4096; the `.pom2rec` clock comment and
+its fastest case described a machine that cannot exist; two resolver tests
+depended on how fast the machine starts a thread.
+
+### Not closed
+
+- A callgrind export still matches a routine's label by the bank as spelt
+  under the A15 flip (`ProfileExport.cpp`).
+- After a Step Back that lands in the middle of a sector write, or a head
+  step during the burst, a sector image ejected before the write ends can
+  still refuse that sector. Loading another session while a drive is being
+  written is still refused.
+- The replay witness does not compare the Videoterm's, the UltraTerm's or the
+  E-Z Color's own video RAM.
+- Two POM2 windows on one user data folder do not see each other's drives.
+- Linux knows `/net` by its text only (a bind mount under another name is
+  not seen). None of the Windows path code has been run.
+
 ## 2026-12-02 — A third round of adversarial hunts, over the day's own fixes
 
 Ten read-only hunts over the three commits of the day, then their fixes.
@@ -123,40 +240,10 @@ Ten read-only hunts over the three commits of the day, then their fixes.
 
 ### Not closed
 
-A fourth round of ten hunts read these fixes before they were committed. It
-found nothing severe; two of its findings are fixed above (the failed DNS
-refresh, and a resolver test that waited 5 ms for a thread to start). The
-rest stands:
-
-- **Disk II write refusal.** A session saved in the middle of a sector write
-  now refuses every `--mount` / `"mount"` written after its load, and the
-  sequence stops there; "Insert disk and boot" is refused too although it
-  cold-boots next; the libretro core's swap ejects first, so there the drive
-  is left empty; the Floppy Emu boot route loses the reason. Ejecting a disk
-  in the middle of a sector write, and the libretro core's own autosave,
-  still commit that sector part-written.
-- **Diverted drives.** Ticking "Write-protected" while the guest is writing
-  can move the disk to a second copy; a diversion during a kiosk session
-  entered at run time never reaches the settings keys.
-- **Media cache.** Moving an archive member that is a ShrinkIt / DiskCopy /
-  A2R file orphans the converted disk made from it, saves included, and the
-  mounted-file check does not see that disk. A cache written by a build of
-  2026-12-01 (in no release) can lose a disk's saves where two names now fold
-  together. While a copy under an old 32-bit key is served, the archive's
-  other disks are not in the drive's menu.
-- **7z.** One member with a bad CRC now loses the rest of its block; the
-  libretro core holds members on top of the decoded block.
-- **Path fences.** On a Mac with `/net` turned on, the VFS prefixes
-  `/.nofollow/` and `/.resolve/<n>/` pass the fence, and so does a first
-  component spelt with U+017F. On Windows the Debugger refuses source rows
-  beside a map loaded through a link to the user's own share, and a working
-  directory that is itself on a share is not walked.
-- **Debugger.** Run To Cursor and Go to compare the address as spelt under
-  the A15 flip; symbol labels and source-map rows are looked up the same way.
-  Under an accelerator a Step Back of one instruction still does not restart
-  the heatmap. The replay witness does not compare RamWorks banks other than
-  the current one, nor a Saturn's or a Slinky's RAM.
-- **MIDI.** A `.mid` write that fails loses the take.
+A fourth round of ten hunts read these fixes before they were committed and
+found nothing severe. Two of its findings are fixed above (the failed DNS
+refresh, and a resolver test that waited 5 ms for a thread to start); the
+rest is the subject of the entry above this one.
 
 ## 2026-12-02 — A resolved DNS answer expires
 

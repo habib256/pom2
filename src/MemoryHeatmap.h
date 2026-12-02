@@ -62,12 +62,18 @@
 // fade reads the same at 0.1 %, at x4 and under an accelerator — the //c+'s
 // Zip runs four CPU cycles a video cycle, and a stamp off the CPU counter
 // aged four frames a frame (bug hunt 2026-11-29). AppleWin FT fades by
-// instructions executed: a 0x1FFFF-instruction horizon. A clock that goes
-// BACK (rewind, snapshot, a landed Step Back) clears the map, the interrupt
-// load and the monitoring marks with it: stamps from the abandoned future
-// would read as negative, and its counts would be counted again when the
-// machine re-runs them. "Back" is judged on the raw beam cycle, not on the
-// 256-cycle stamp; the beam's clock moves back only on a restore.
+// instructions executed: a 0x1FFFF-instruction horizon. A restore — a
+// session, a snapshot, a quick slot, the rewind — clears the map, the
+// interrupt load and the monitoring marks with it, whichever way it moves the
+// clock (Memory::setCycleCounter tells the sink): back, stamps from the
+// abandoned future would read as negative and its counts would be counted
+// again when the machine re-runs them; forward, a section opened by one
+// program would be closed by another, millions of cycles later, and the
+// interrupt load would charge the new program to the old one's handler. A
+// landed Step Back clears it too, at the next event: its restores are muted
+// (below), so "back" is judged there on the 6502's cycle counter — not on
+// the 256-cycle stamp, nor on the beam's clock, which under an accelerator
+// can stay on the same cycle for a whole instruction.
 //
 // ── Step Back / Run Back ───────────────────────────────────────────────────
 // The debugger's backward verbs re-execute history (restore a frame, step
@@ -239,6 +245,9 @@ public:
     void noteHeatInterrupt(uint8_t spAfter, int cycles, uint64_t frame) override;
     /// The Premium SoftCard //e's Z80 on the aux RAM: DMA, at the cell.
     void noteHeatAuxCard(uint8_t auxSlot, uint16_t phys) override;
+    /// A restore (session, snapshot, quick slot, rewind): clears everything,
+    /// unless a Step Back / Run Back is replaying (see the header).
+    void noteHeatMachineRestored() override;
 
     /// Forget everything recorded (under stateMutex, or detached).
     void clear();
@@ -259,9 +268,10 @@ private:
     void noteCell(Kind kind, Cell c);
     const Memory& mem_;
     const M6502&  cpu_;
-    // The beam's clock as the last event saw it, to the cycle: a landed Step
-    // Back goes back 2-7 cycles, which one 256-cycle stamp does not show.
-    uint64_t lastVideo_ = 0;
+    // The 6502's cycle counter as the last event saw it: a landed Step Back
+    // goes back 2-7 of its cycles, which one 256-cycle stamp does not show,
+    // nor the beam's clock under an accelerator.
+    uint64_t lastCpu_ = 0;
     /// Every entry point's first step: a clock that went back clears the
     /// whole recording (planes, interrupt load, monitoring marks).
     void followClock();

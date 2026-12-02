@@ -275,6 +275,15 @@ def check_formats(module, system, root, disk):
          [("padB.txt", 50, b"")] + [(f"Game {n}.dsk", 0, disk.read_bytes()) for n in (2, 4, 6)]]))
     count, _, _ = boot("blocks.7z", 60)
     require(count == 6, f"a .7z of two blocks read by name should hold 6 disks, not {count}")
+    # The same with blocks of 100 MiB and Game 3 failing its own CRC: it is
+    # left out, and its block stays decoded for Game 5. Dropped with it, the
+    # block was decoded again for Game 5, past 256 MiB, and Game 5 was lost.
+    (content / "damaged.7z").write_bytes(seven_zip_blocks(
+        [[("padA.txt", 100, b"")] + [(f"Game {n}.dsk", 0, disk.read_bytes()) for n in (1, 3, 5)],
+         [("padB.txt", 100, b"")] + [(f"Game {n}.dsk", 0, disk.read_bytes()) for n in (2, 4, 6)]],
+        bad_crc={"Game 3.dsk"}))
+    count, _, _ = boot("damaged.7z", 60)
+    require(count == 5, f"a .7z with one damaged disk should hold the other 5, not {count}")
     _, _, text = boot("hello.aci", 60 * 45)
     require("POM2 TAPE OK" in text and "LOAD" in text, "the Applesoft tape was not LOADed and RUN")
     # The Passport MIDI card (pom2_midi): a note-on through its ACIA in slot
@@ -508,11 +517,13 @@ ZERO_CHUNK = bytes.fromhex(
     "2500")
 
 
-def seven_zip_blocks(blocks):
+def seven_zip_blocks(blocks, bad_crc=None):
     """A .7z of several LZMA2 blocks, each a list of (name, MiB of zeros,
     bytes): the zeros only in a block's first member, before its bytes, and
     the other bytes in uncompressed chunks. Hundreds of MiB of blocks in a
-    few KB, from 7-Zip's DOC/7zFormat.txt with the standard library only."""
+    few KB, from 7-Zip's DOC/7zFormat.txt with the standard library only.
+    `bad_crc`, when given, is a set of names: every member then carries its
+    CRC, and those named a wrong one."""
     import struct
     import zlib
 
@@ -524,9 +535,15 @@ def seven_zip_blocks(blocks):
         return b"\xff" + v.to_bytes(8, "little")
     mib = 1 << 20
     packed, pack_sizes, unpack_sizes, counts, sub_sizes, names = b"", [], [], [], [], b""
+    crcs = []
     for members in blocks:
         stream, first, sizes = b"", True, []
         for name, zeros, body in members:
+            if bad_crc is not None:
+                crc = 0
+                for _ in range(zeros):
+                    crc = zlib.crc32(bytes(mib), crc)
+                crcs.append(zlib.crc32(body, crc) ^ (1 if name in bad_crc else 0))
             for m in range(zeros):
                 stream += (bytes([0xEF if m == 0 else 0xAF, 0xFF, 0xFF])
                            + (len(ZERO_CHUNK) - 1).to_bytes(2, "big")
@@ -549,7 +566,9 @@ def seven_zip_blocks(blocks):
               + b"\x07\x0b" + num(len(blocks)) + b"\x00" + b"\x01\x21\x21\x01\x10" * len(blocks)
               + b"\x0c" + b"".join(num(s) for s in unpack_sizes) + b"\x00"
               + b"\x08\x0d" + b"".join(num(n) for n in counts)
-              + b"\x09" + b"".join(num(s) for s in sub_sizes) + b"\x00\x00"
+              + b"\x09" + b"".join(num(s) for s in sub_sizes)
+              + (b"\x0a\x01" + b"".join(struct.pack("<I", c) for c in crcs) if crcs else b"")  # CRC, all defined
+              + b"\x00\x00"
               + b"\x05" + num(sum(counts))
               + b"\x11" + num(len(names) + 1) + b"\x00" + names + b"\x00\x00")
     start = struct.pack("<QQI", len(packed), len(header), zlib.crc32(header))

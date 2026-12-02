@@ -86,26 +86,37 @@ HostPathShape hostPathShape(const std::string& utf8, bool hostIsWindows);
 HostPathShape hostPathShapeHere(const std::string& utf8);
 /// Why a RECORDED path is not followed here: "is a network path; it was not
 /// opened", "is not a path on this computer" (foreign or relative — a save
-/// records absolute paths), or empty for a native one. The one wording for
-/// disks and debugger files alike. Judged from the text, then — for a
-/// native POSIX path — by physicallyReachesAutomount, whose lstat/readlink
-/// calls mount nothing.
+/// records absolute paths), "is missing" (a folder on its way is not there,
+/// POSIX), or empty for a native one. The one wording for disks and
+/// debugger files alike. Judged from the text, then by the walk of
+/// physicallyReachesAutomount, whose calls mount nothing.
 std::string unfollowedHostPathReason(const std::string& utf8);
+/// The text half of unfollowedHostPathReason, with no file call. For a
+/// caller whose own path fence walks the path (the AI control server): the
+/// fence answers in the same words whether a path outside it exists, links
+/// anywhere or not, and a walk run before it would tell them apart.
+std::string unfollowedHostPathTextReason(const std::string& utf8);
 /// True when the absolute POSIX path `utf8`, walked the way the kernel walks
-/// it, reaches the automounter's /net although its text does not:
+/// it, may reach the automounter although its text does not:
 /// "/var/run/../net/host/x" where /var/run is a link to /run, or
-/// "/proc/self/root/net/host/x". A lexical test cannot see a symlink, so
-/// each one is followed by hand (lstat + readlink, which never trigger an
-/// automount), ".." is taken from the physical directory, and the walk stops
-/// BEFORE the first lookup under /net. Past a missing component the rest is
-/// folded lexically, as weakly_canonical folds it. `inside`: a canonical
-/// directory already on /net (a working directory on a share) — its
-/// ancestors and the paths under it are the user's own choice. On Windows
-/// the same walk for a drive path ("C:\\…"): a symbolic link or a junction
-/// is read, never followed, and true as soon as one names a share
-/// ("\\\\host\\share", stored as "\\??\\UNC\\…") or cannot be read; `inside`
-/// there spares a link on the way to the working directory. Always false
-/// for a relative path.
+/// "/proc/self/root/net/host/x". A lexical test cannot see a symlink, so the
+/// walk goes from directory descriptors (fstatat, readlinkat, openat with
+/// O_NOFOLLOW — none of which mounts anything), ".." is taken from the
+/// directory itself, and the walk stops BEFORE the first lookup under /net
+/// by name, or (macOS) in an autofs mount whose map takes any host, however
+/// the path got there. Also true when a component before the last cannot be
+/// looked up that way: the kernel may read that text otherwise (macOS
+/// "/.nofollow/…"), and a plain path missing a folder opens nothing anyway.
+/// A missing LAST component is fine (a file about to be made). `inside`: a
+/// canonical directory already on /net (a working directory on a share) —
+/// its ancestors and the paths under it are the user's own choice. On
+/// Windows the same walk for a drive path ("C:\\…"), from the text Win32
+/// normalisation makes of it (GetFullPathNameW) and with literal ("\\\\?\\")
+/// lookups: a symbolic link or a junction is read, never followed, and true
+/// as soon as one names a share ("\\\\host\\share", stored as "\\??\\UNC\\…")
+/// or cannot be read; `inside` there spares a link on the way to the working
+/// directory, or one to the share a canonical `inside` ("\\\\nas\\dev\\…")
+/// already sits on. Always false for a relative path.
 bool physicallyReachesAutomount(const std::string& utf8,
                                 const std::filesystem::path& inside = {});
 /// What a path fence hands back for `given` once it approved its canonical
@@ -164,8 +175,9 @@ bool readSessionHostPaths(const std::vector<uint8_t>& core,
 /// replaced — usually a session's detached copy — is dropped, never written.
 /// A block transfer the guest had in flight on that drive fails
 /// (MountableMediaCard::failInterruptedTransfer). A Disk II drive the guest is
-/// writing to is refused, the session's copy kept, with a reason that says to
-/// run until the write ends (DiskIICard::beginMediaChange).
+/// writing to takes the disk as well: that write ends on the session's copy,
+/// and the new file never receives the rest of the sector
+/// (DiskIICard::endWriteForMediaChange).
 bool mountSessionDrive(EmulationController& controller, int slot, int drive,
                        const std::string& path, std::string& error);
 

@@ -186,9 +186,13 @@ void testSnapshot()
     std::vector<uint8_t> outOfRange;
     a.appendReplayPacing(outOfRange);
     c.loadReplayPacing(outOfRange.data(), outOfRange.size());
-    pacing[0] ^= 0xFF;
-    c.loadReplayPacing(pacing.data(), pacing.size());
     CHECK(c.sessionBusPos() == 0.25 && c.sessionBusCarry() == 0.5);
+    // A phase other than the one the foreign record carries, or taking it
+    // would go unseen.
+    pacing[0] ^= 0xFF;
+    c.setSessionBusPhase(0.375, 0.625);
+    c.loadReplayPacing(pacing.data(), pacing.size());
+    CHECK(c.sessionBusPos() == 0.375 && c.sessionBusCarry() == 0.625);
 }
 
 // Speed: 6 MHz on the card's RAM; an Apple access waits for a bus-cycle

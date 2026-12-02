@@ -87,20 +87,84 @@ std::string legacyKey(const std::string& s)
     return b;
 }
 
+std::string fileKey(const std::string& path);   // below
+
+// The disks `resolveExchange` converted out of a ShrinkIt, DiskCopy or A2R
+// file cached at `copy`, and the copies a commit set aside beside them. Their
+// key is that file's PATH (`fileKey`), not its archive's: renamed, the file
+// was converted afresh under a new key, and the guest's saves stayed in
+// disks nothing opened again. False when the cache cannot be listed.
+bool convertedCopies(const fs::path& copy, std::vector<fs::path>& out, std::error_code& ec)
+{
+    out.clear();
+    if (!fs::is_regular_file(copy, ec) || ec || !isExchangeMedia(pom2::utf8(copy))) return !ec;
+    const std::string prefix = key(fileKey(pom2::utf8(copy))) + "-";
+    for (fs::directory_iterator it(copy.parent_path(), ec), end; !ec && it != end; it.increment(ec))
+        if (pom2::utf8(it->path().filename()).rfind(prefix, 0) == 0) out.push_back(it->path());
+    return !ec;
+}
+
+// Whether a drive holds the cache copy `copy`, or a disk converted out of it:
+// a ShrinkIt archive is never in a drive itself, its disks are. In doubt, yes.
+bool cacheCopyInUse(const fs::path& copy)
+{
+    if (pom2::mediaFileIsMounted(pom2::utf8(copy))) return true;
+    std::vector<fs::path> converted;
+    std::error_code ec;
+    if (!convertedCopies(copy, converted, ec)) return true;
+    for (const auto& disk : converted)
+        if (pom2::mediaFileIsMounted(pom2::utf8(disk))) return true;
+    return false;
+}
+
+// Renames the cache copy `from` to the free name `to`, and the disks
+// converted out of it to the names a conversion of `to` takes, so they keep
+// the guest's saves. All or nothing: a rename refused half-way puts back what
+// had moved. A converted name already taken at `to`'s key is left alone.
+bool moveCacheCopy(const fs::path& from, const fs::path& to, std::error_code& ec)
+{
+    std::vector<fs::path> converted;
+    if (!convertedCopies(from, converted, ec)) return false;
+    const std::size_t keyed = 33;   // a key's 32 hex digits and its '-'
+    fs::rename(from, to, ec);
+    if (ec || converted.empty()) return !ec;
+    // The key read off the renamed file itself, as the next conversion reads
+    // it (a host may store the name in another form than it was given).
+    const std::string newPrefix = key(fileKey(pom2::utf8(to))) + "-";
+    std::vector<std::pair<fs::path, fs::path>> moved;
+    for (const auto& disk : converted) {
+        const fs::path target = disk.parent_path() / pom2::fsPath(newPrefix + pom2::utf8(disk.filename()).substr(keyed));
+        std::error_code tec;
+        const bool taken = fs::exists(target, tec);
+        if (!tec && taken) continue;
+        if (!tec) fs::rename(disk, target, tec);
+        if (tec) {
+            ec = tec;
+            std::error_code back;
+            for (auto it = moved.rbegin(); it != moved.rend(); ++it) fs::rename(it->second, it->first, back);
+            fs::rename(to, from, back);
+            return false;
+        }
+        moved.push_back({disk, target});
+    }
+    return true;
+}
+
 // The copy to serve for `dest`. With `dest` absent, the copy an older POM2
 // made under `legacy` moves there — but never under a drive: renamed while a
 // live medium held it, the drive went on saving into a name nothing served
 // any more (a sector image's save even failed, its source gone), and every
-// later open served the copy without those saves. A copy a drive holds, one
-// this resolve was told to leave, or one whose rename fails is served where
-// it stands, and moves at a later open.
+// later open served the copy without those saves. A copy a drive holds (or a
+// disk converted out of it), one this resolve was told to leave, or one whose
+// rename fails is served where it stands, and moves at a later open.
 fs::path adoptLegacyCopy(const fs::path& legacy, const fs::path& dest, OlderCacheCopies older)
 {
     std::error_code ec;
     if (fs::exists(dest, ec) || ec || !fs::is_regular_file(legacy, ec)) return dest;
-    if (older == OlderCacheCopies::Leave || pom2::mediaFileIsMounted(pom2::utf8(legacy))) return legacy;
-    fs::rename(legacy, dest, ec);
-    return ec ? legacy : dest;
+    if (older == OlderCacheCopies::Leave || cacheCopyInUse(legacy)) return legacy;
+    if (moveCacheCopy(legacy, dest, ec)) return dest;
+    // Refused: served where it stands — wherever a half-done move left it.
+    return fs::is_regular_file(legacy, ec) ? legacy : dest;
 }
 
 // The length of the well-formed UTF-8 sequence at `s[i]`, or 0 when the
@@ -389,6 +453,29 @@ fs::path playlistCachePath(const fs::path& cacheDir, const std::string& key)
     return cacheDir / pom2::fsPath(key + ".m3u");
 }
 
+// The marker `<key>.leaves` says how a key's cache files are named. Absent,
+// as an older POM2 left them: each member under its bare name, two members
+// of one name sharing a file (`sharedLeafMoves`). The builds of 2026-12-01
+// and 12-02 gave each member its own file, two names told apart by their
+// ASCII case alone, and wrote kAsciiCaseLayout (`asciiCaseLeafMoves`).
+// kFoldedLayout is POM2's layout now (`nameFold`). A marker that cannot be
+// read, or reads otherwise, is taken as the current layout: in doubt, nothing
+// moves.
+constexpr char kAsciiCaseLayout[] = "one cache file per disk of the archive\n";
+constexpr char kFoldedLayout[] = "one cache file per disk of the archive, names folded as hosts fold them\n";
+enum class LeafLayout { Bare, AsciiCase, Folded };
+
+LeafLayout leafLayout(const fs::path& marker)
+{
+    std::error_code ec;
+    const bool there = fs::exists(marker, ec);
+    if (ec) return LeafLayout::Folded;
+    if (!there) return LeafLayout::Bare;
+    std::ifstream in(marker, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return !in.bad() && text == kAsciiCaseLayout ? LeafLayout::AsciiCase : LeafLayout::Folded;
+}
+
 // What one archive may put in the cache. Every disk of a set is unpacked at
 // mount (mediaSetOf finds them there), so without a bound a few KB of zip
 // wrote tens of MB and scaled to the whole disk (bug hunt 2026-12-01). A real
@@ -528,11 +615,14 @@ struct ArchiveImages {
     /// (the playlist's block), then the mounted disk's block unless the reader
     /// still holds it, then each other block the set reads, once — the order
     /// the caller reads them in (`resolveArchiveOrUrl`: the mounted disk's
-    /// block first, then block by block). A set the cap lets through is then
-    /// never cut by the reader half-way (unless a member fails its CRC, which
-    /// drops the block), and one solid block holding a
-    /// whole set, its playlist included, always fits.
-    std::size_t capSet(std::string& limit)
+    /// block first, then block by block). A disk whose copy `<k>-<leaf>` is in
+    /// `cacheDir` already is not read (the caller serves that copy) and
+    /// decodes nothing: a set an earlier open cached whole — one from before
+    /// the bound, past it — keeps every disk instead of losing from its
+    /// playlist the ones the guest may have saved to. A set the cap lets
+    /// through is then never cut by the reader half-way, and one solid block
+    /// holding a whole set, its playlist included, always fits.
+    std::size_t capSet(std::string& limit, const fs::path& cacheDir, const std::string& k)
     {
         limit.clear();
         // Each term clamped: a .7z states 64-bit sizes, and a hundred of them
@@ -540,20 +630,28 @@ struct ArchiveImages {
         auto clamp = [](std::uint64_t s) { return std::min<std::uint64_t>(s, kMaxSetBytes + 1); };
         std::uint64_t total = clamp(sizes.front());
         std::unordered_set<std::uint32_t> blocks;
+        // Whether disk `i` will be read: the caller's own test. Counting one
+        // it then does not read only stops the set sooner.
+        auto isRead = [&](std::size_t i) {
+            std::error_code ec;
+            return !fs::is_regular_file(cacheDir / pom2::fsPath(k + "-" + leaves[i]), ec);
+        };
         // The bytes reading disk `i` decodes that the set does not already.
         auto newBlockBytes = [&](std::size_t i) -> std::uint64_t {
-            if (!isSevenZipKind) return 0;
+            if (!isSevenZipKind || !isRead(i)) return 0;
             const auto& e = sevenZip.entries()[indices[i]];
             if (e.block == SevenZipArchive::kNoBlock || blocks.count(e.block) != 0) return 0;
             return std::min<std::uint64_t>(e.blockBytes, kMaxSolidBlockBytes + 1);
         };
         auto noteBlock = [&](std::size_t i) {
-            if (isSevenZipKind) blocks.insert(sevenZip.entries()[indices[i]].block);
+            if (isSevenZipKind && isRead(i)) blocks.insert(sevenZip.entries()[indices[i]].block);
         };
         std::uint64_t decoded = 0;
         if (isSevenZipKind) {
             decoded = sevenZip.decodedBytes();
-            if (sevenZip.entries()[indices[0]].block != sevenZip.cachedBlock()) decoded += newBlockBytes(0);
+            const std::uint32_t first = sevenZip.entries()[indices[0]].block;
+            if (first != SevenZipArchive::kNoBlock && first == sevenZip.cachedBlock()) blocks.insert(first);
+            else decoded += newBlockBytes(0);
         }
         noteBlock(0);
         std::size_t keep = 1;
@@ -624,7 +722,11 @@ struct ArchiveImages {
     //
     // Planned first (`sharedLeafMoves`), on the files as found, so the caller
     // can see whether a drive holds one of them before anything moves.
-    struct LeafMove { fs::path from, to; };
+    struct LeafMove {
+        fs::path from, to;
+        std::size_t member = 0;   // whose copy it is
+        std::string fromLeaf;     // its leaf before the move
+    };
     std::vector<LeafMove> sharedLeafMoves(const fs::path& cacheDir, const std::string& k) const
     {
         std::error_code ec;
@@ -645,9 +747,62 @@ struct ArchiveImages {
                 if (same || ec) { earlier = true; break; }
             }
             found.push_back(old);
-            if (!earlier && leaves[i] != base) moves.push_back({old, cached(leaves[i])});
+            if (!earlier && leaves[i] != base) moves.push_back({old, cached(leaves[i]), i, base});
         }
         return moves;
+    }
+
+    // Copies a build of 2026-12-01 or 12-02 made, the marker written in its
+    // words (`kAsciiCaseLayout`). They are one file per member already, but
+    // those builds told two names apart by their ASCII case alone: "Été.dsk"
+    // and "Ete.dsk" — or "ア.dsk" and "イ.dsk" — kept a bare name each, where
+    // POM2 now tags the second, and the first of them did not cut a long
+    // name. With the marker present nothing moved, and the second disk was
+    // unpacked afresh beside the file that held its saves. Each member's file
+    // goes from that layout's leaf (the uncut one when a copy is there) to
+    // its own new one; none whose new name is taken.
+    //
+    // A file that is, by its name, some member's copy in the new layout stays
+    // where it is: the first build of this layout wrote the same marker, and
+    // two leaves a host stores as one file (a composed and a decomposed
+    // "Été.dsk", both bare there) held the first member's disk. One file
+    // reached through two old leaves is the earlier member's.
+    std::vector<LeafMove> asciiCaseLeafMoves(const fs::path& cacheDir, const std::string& k) const
+    {
+        std::error_code ec;
+        auto cached = [&](const std::string& leaf) { return cacheDir / pom2::fsPath(k + "-" + leaf); };
+        const auto whole = layoutOf(names, asciiCase, /*cut=*/false);
+        const auto cut = layoutOf(names, asciiCase, /*cut=*/true);
+        std::vector<fs::path> current;   // the new layout's copies already there
+        for (const auto& leaf : leaves)
+            if (fs::is_regular_file(cached(leaf), ec) && !ec) current.push_back(cached(leaf));
+        auto isOneOf = [&](const fs::path& f, const std::vector<fs::path>& files) {
+            for (const auto& other : files) {
+                const bool same = fs::equivalent(f, other, ec);
+                if (same || ec) return true;   // in doubt, the same file
+            }
+            return false;
+        };
+        std::vector<LeafMove> moves;
+        std::vector<fs::path> found;
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            const std::string& from = fs::is_regular_file(cached(whole[i]), ec) && !ec ? whole[i] : cut[i];
+            const fs::path old = cached(from);
+            if (!fs::is_regular_file(old, ec) || ec) continue;
+            const bool earlier = isOneOf(old, found);
+            found.push_back(old);
+            if (from == leaves[i] || earlier || isOneOf(old, current)) continue;
+            const bool taken = fs::exists(cached(leaves[i]), ec);
+            if (taken || ec) continue;
+            moves.push_back({old, cached(leaves[i]), i, from});
+        }
+        return moves;
+    }
+
+    /// While moves wait: each moving member keeps the leaf its file has.
+    void keepLeavesOf(const std::vector<LeafMove>& moves)
+    {
+        for (const auto& m : moves) leaves[m.member] = m.fromLeaf;
     }
 
     // The moves made. False, with `stuck` naming the file, when a move to a
@@ -668,8 +823,7 @@ struct ArchiveImages {
                 if (m.from.empty()) continue;
                 const bool taken = fs::exists(m.to, ec);
                 if (ec || taken) continue;
-                fs::rename(m.from, m.to, ec);
-                if (!ec) { m.from.clear(); progress = true; }
+                if (moveCacheCopy(m.from, m.to, ec)) { m.from.clear(); progress = true; }
             }
         }
         // A move left with its target taken waits on a file that stays where
@@ -696,34 +850,43 @@ private:
     // (`boundedLeaf`) before it is compared, so two cut to one leaf are told
     // apart like any other pair; and names are compared as the hosts that
     // fold them compare them (`nameFold`: any case, either normal form).
-    void assignLeaves()
+    void assignLeaves() { leaves = layoutOf(names, nameFold, /*cut=*/true); }
+
+    // The leaves of `names` with two names counted as one when `fold` makes
+    // them alike, and a name too long for the cache cut first when `cut`.
+    // POM2's layout is (nameFold, cut); the builds of 2026-12-01 and 12-02
+    // before it folded ASCII case alone (`asciiCase`), the first of them
+    // without the cut (`asciiCaseLeafMoves`).
+    static std::vector<std::string> layoutOf(const std::vector<std::string>& names,
+                                             std::string (*fold)(const std::string&), bool cut)
     {
         const std::size_t n = names.size();
-        std::vector<std::string> base(n);
+        std::vector<std::string> base(n), out(n);
         std::unordered_map<std::string, std::size_t> count;
         for (std::size_t i = 0; i < n; ++i) {
-            base[i] = boundedLeaf(safeName(names[i]));
-            ++count[nameFold(base[i])];
+            base[i] = cut ? boundedLeaf(safeName(names[i])) : safeName(names[i]);
+            ++count[fold(base[i])];
         }
-        leaves.assign(n, std::string());
         std::unordered_set<std::string> used;
         for (std::size_t i = 0; i < n; ++i)
-            if (count[nameFold(base[i])] == 1) {
-                leaves[i] = base[i];
-                used.insert(nameFold(base[i]));
+            if (count[fold(base[i])] == 1) {
+                out[i] = base[i];
+                used.insert(fold(base[i]));
             }
         for (std::size_t i = 0; i < n; ++i) {
-            if (!leaves[i].empty()) continue;
+            if (!out[i].empty()) continue;
             std::string flat = memberKey(names[i], false);
             std::replace(flat.begin(), flat.end(), '/', '_');
             flat = safeName(flat);
             if (flat.size() > kMaxLeafBytes) flat = base[i];
             std::string leaf = flat;
-            for (std::size_t tag = i + 1; used.count(nameFold(leaf)) != 0; tag += n) leaf = withTag(flat, tag);
-            used.insert(nameFold(leaf));
-            leaves[i] = leaf;
+            for (std::size_t tag = i + 1; used.count(fold(leaf)) != 0; tag += n) leaf = withTag(flat, tag);
+            used.insert(fold(leaf));
+            out[i] = leaf;
         }
+        return out;
     }
+    static std::string asciiCase(const std::string& name) { return lower(name); }
 
     // `names` (and `indices`) put in the order the playlist gives, keeping
     // only the disks it names. Its lines are relative to its own folder; '#'
@@ -863,6 +1026,28 @@ std::string explainMediaSourceRefusal(const std::string& archive, const std::str
            "has to be unpacked first.";
 }
 
+namespace {
+// A copy cached under the 32-bit key of before 2026-11-07 that a resolve
+// served where it stands (`adoptLegacyCopy`), and the key its archive has
+// now: the other disks of the set are written under that key, and nothing in
+// the old copy's name leads to them. Of this process: the copy moves to the
+// new key at the first open made while no drive holds it.
+std::mutex g_legacyMutex;
+std::map<std::string, std::string> g_legacySetKeys;   // mediaPathKey of the copy -> key
+
+std::string legacySetKey(const std::string& image)
+{
+    {
+        std::lock_guard<std::mutex> lock(g_legacyMutex);
+        if (g_legacySetKeys.empty()) return {};   // the common case: no stat
+    }
+    const std::string at = pom2::mediaPathKey(image);
+    std::lock_guard<std::mutex> lock(g_legacyMutex);
+    const auto it = g_legacySetKeys.find(at);
+    return it == g_legacySetKeys.end() ? std::string() : it->second;
+}
+} // namespace
+
 std::vector<std::string> mediaSetOf(const std::string& image, const fs::path& cacheDir)
 {
     std::vector<std::string> set;
@@ -872,11 +1057,12 @@ std::vector<std::string> mediaSetOf(const std::string& image, const fs::path& ca
     // A name this file gave a cached image: 32 hex digits of key, then '-'.
     const bool keyed = name.size() > 33 && name[32] == '-'
         && std::all_of(name.begin(), name.begin() + 32, [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
-    if (!keyed || !fs::equivalent(p.parent_path(), cacheDir, ec)) return {image};
-    const std::string prefix = name.substr(0, 33);
+    const std::string k = keyed ? name.substr(0, 32) : legacySetKey(image);
+    if (k.empty() || !fs::equivalent(p.parent_path(), cacheDir, ec)) return {image};
+    const std::string prefix = k + "-";
     // The archive's own playlist, kept by the resolve: its disks, its order.
     {
-        std::ifstream in(playlistCachePath(cacheDir, name.substr(0, 32)), std::ios::binary);
+        std::ifstream in(playlistCachePath(cacheDir, k), std::ios::binary);
         std::string leaf;
         while (in && std::getline(in, leaf)) {
             if (!leaf.empty() && leaf.back() == '\r') leaf.pop_back();
@@ -970,6 +1156,15 @@ void resolveExchange(MediaSourceResult& r, const fs::path& cacheDir)
             std::string leaf = name;   // taken: the first pass tags it
             for (std::size_t tag = i + 1; used.count(nameFold(leaf)) != 0; tag += images.size())
                 leaf = withTag(name, tag);
+            // The builds of 2026-12-01 and 12-02 tagged the whole name: a
+            // copy cached under it holds the guest's writes, and keeps it.
+            if (const std::string whole = safeName(images[i].name); whole != name) {
+                std::string wholeLeaf = withTag(whole, i + 1);
+                for (std::size_t tag = i + 1 + images.size(); used.count(nameFold(wholeLeaf)) != 0; tag += images.size())
+                    wholeLeaf = withTag(whole, tag);
+                std::error_code wec;
+                if (fs::is_regular_file(cacheDir / pom2::fsPath(k + "-" + wholeLeaf), wec)) leaf = wholeLeaf;
+            }
             used.insert(nameFold(leaf));
             leaves[i] = leaf;
         }
@@ -1109,29 +1304,35 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
             // processes could see would be a file written per mount, beside
             // any image and sometimes under stateMutex: not worth that cost
             // for a move made once per archive.
+            //
+            // A ShrinkIt, DiskCopy or A2R member's copy takes along the disks
+            // converted out of it (`moveCacheCopy`), and waits while a drive
+            // holds one of them (`cacheCopyInUse`).
             bool movesWait = false;
             if (members.renamesLeaves()) {
                 const fs::path marker = cacheDir / pom2::fsPath(k + ".leaves");
-                const bool layoutKnown = fs::exists(marker, ec) || ec;   // in doubt, nothing moves
-                const auto moves = layoutKnown ? std::vector<ArchiveImages::LeafMove>()
-                                               : members.sharedLeafMoves(cacheDir, k);
+                const LeafLayout layout = leafLayout(marker);
+                const auto moves = layout == LeafLayout::Bare        ? members.sharedLeafMoves(cacheDir, k)
+                                 : layout == LeafLayout::AsciiCase   ? members.asciiCaseLeafMoves(cacheDir, k)
+                                                                     : std::vector<ArchiveImages::LeafMove>();
                 for (const auto& m : moves)
-                    if (older == OlderCacheCopies::Leave || pom2::mediaFileIsMounted(pom2::utf8(m.from))) {
+                    if (older == OlderCacheCopies::Leave || cacheCopyInUse(m.from)) {
                         movesWait = true;
                         break;
                     }
                 if (movesWait) {
-                    members.keepBareLeaves(cacheDir, k);
-                } else if (!layoutKnown) {
+                    if (layout == LeafLayout::Bare) members.keepBareLeaves(cacheDir, k);
+                    else members.keepLeavesOf(moves);
+                } else if (layout != LeafLayout::Folded) {
                     std::string stuck;
                     if (!ArchiveImages::adoptSharedLeafCopies(moves, stuck)) {
                         r.error = "the media cache could not move " + stuck
                                 + " to its new name (another program may hold it open; try again)";
                         return r;
                     }
-                    static const char kNote[] = "one cache file per disk of the archive\n";
                     std::string why;
-                    if (!writeFile(marker, std::vector<uint8_t>(kNote, kNote + sizeof kNote - 1), why)) {
+                    if (!writeFile(marker, std::vector<uint8_t>(std::begin(kFoldedLayout), std::end(kFoldedLayout) - 1),
+                                   why)) {
                         r.error = "the media cache cannot record its layout: " + why;
                         return r;
                     }
@@ -1139,7 +1340,7 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
             }
             // The set stops at the caps; the mounted disk is always in it.
             std::string capLimit;
-            const std::size_t leftOut = members.capSet(capLimit);
+            const std::size_t leftOut = members.capSet(capLimit, cacheDir, k);
             // The first disk is read first: a .7z decodes its block once and
             // the others come out of that block's cache.
             // A copy an older POM2 made under the 32-bit key (`legacyKey`) is
@@ -1148,6 +1349,13 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
             const fs::path dest = adoptLegacyCopy(
                 cacheDir / pom2::fsPath(legacyKey(id) + "-" + safeName(member)), fresh, older);
             movesWait = movesWait || dest != fresh;
+            if (dest != fresh) {
+                // Its name does not lead to the set's other disks: mediaSetOf
+                // finds them through this.
+                const std::string at = pom2::mediaPathKey(pom2::utf8(dest));
+                std::lock_guard<std::mutex> lock(g_legacyMutex);
+                g_legacySetKeys[at] = k;
+            }
             const bool cached = fs::is_regular_file(dest, ec);
             if (!cached && !members.read(packed, 0, image, r.error)) return r;
             if (!cached && !writeFile(dest, image, r.error)) return r;
@@ -1174,6 +1382,27 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
             // set that went back and forth between two blocks decoded each of
             // them again for every disk. `capSet` counted the reads in this
             // order. The leaves are settled already: no name depends on it.
+            //
+            // Nor does which disk fills a file: while older cache names are
+            // kept (`keepBareLeaves`), two disks can share one leaf, and the
+            // older POM2 filled that file with the FIRST of them in `names`
+            // order — the one `sharedLeafMoves` later moves it to. Block by
+            // block, a later disk could fill a missing one first, and its
+            // bytes then went under the other disk's name for good. So a disk
+            // is written only once every earlier disk whose leaf folds like
+            // its own (`nameFold`: a host may store the two as one file) has
+            // its copy; otherwise it waits for an open that makes the move.
+            // With every leaf its own (`assignLeaves`), this never holds one back.
+            std::unordered_map<std::string, std::vector<std::size_t>> sameFold;
+            for (std::size_t i = 0; i < members.names.size(); ++i)
+                sameFold[nameFold(members.leaves[i])].push_back(i);
+            const auto earlierLanded = [&](std::size_t i) {
+                for (const std::size_t j : sameFold[nameFold(members.leaves[i])]) {
+                    if (j >= i) break;
+                    if (!fs::is_regular_file(cacheDir / pom2::fsPath(k + "-" + members.leaves[j]), ec)) return false;
+                }
+                return true;
+            };
             std::vector<std::size_t> readOrder;
             for (std::size_t i = 1; i < members.names.size(); ++i) readOrder.push_back(i);
             if (members.isSevenZipKind) {
@@ -1189,7 +1418,7 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
                 const fs::path other = cacheDir / pom2::fsPath(k + "-" + members.leaves[i]);
                 std::vector<uint8_t> bytes;
                 std::string ignored;
-                if (!fs::is_regular_file(other, ec) && members.read(packed, i, bytes, ignored))
+                if (!fs::is_regular_file(other, ec) && earlierLanded(i) && members.read(packed, i, bytes, ignored))
                     writeFile(other, bytes, ignored);
             }
             if (members.names.size() > 1)

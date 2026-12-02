@@ -337,20 +337,13 @@ bool DiskIICard::flushDrive(int drive)
 {
     if (!validDrive(drive)) return false;
     // Fold the burst the controller is part-way through into its image
-    // first, so a shutdown / profile switch mid-`SAVE` persists it like a
-    // completed sector rather than dropping it on the floor. Idempotent: the
-    // commit re-bases the burst, so the second drive's call finds none.
+    // first: a shutdown / profile switch mid-`SAVE` then keeps a WOZ's or a
+    // .nib's sector as far as it was written, as a diskette keeps it when the
+    // power goes, and a sector image's track as the write found it
+    // (flushOutgoingForSwap). Idempotent: the commit re-bases the burst, so
+    // the second drive's call finds none.
     commitInFlightWrite();
-    DiskImage& img = images[drive];
-    if (!img.isLoaded() || !img.hasUnsavedChanges()) return true;
-    if (!img.saveDirty()) {
-        mediaErrors[drive] = img.getLastError();
-        pom2::log().warn("Disk II",
-            "Flush failed for drive " + std::to_string(drive + 1) + ": " +
-            img.getLastError());
-        return false;
-    }
-    return true;
+    return flushOutgoingForSwap(drive);
 }
 
 DiskIICard::~DiskIICard()
@@ -411,7 +404,7 @@ bool DiskIICard::insertDisk(int drive, const std::string& path)
     // (re-inserting a disk the guest has written to): loading first would
     // read the pre-flush bytes and then overwrite them. installDisk() below
     // detects that collision for the two-phase callers.
-    if (!beginMediaChange(drive)) return false;
+    commitInFlightWrite();
     if (!flushOutgoingForSwap(drive)) return false;
 
     // Heap for the same stack-size reason as prepareDisk below.
@@ -430,15 +423,15 @@ bool DiskIICard::insertDisk(int drive, const std::string& path)
 bool DiskIICard::flushOutgoingForSwap(int drive)
 {
     DiskImage& img = images[drive];
-    if (img.isLoaded() && img.hasUnsavedChanges()) {
-        if (!img.saveDirty()) {
-            mediaErrors[drive] = img.getLastError();
-            pom2::log().warn("Disk II",
-                "Save-on-swap failed: " + img.getLastError());
-            return false;
-        }
-    }
-    return true;
+    if (!img.isLoaded() || !img.hasUnsavedChanges()) return true;
+    const bool preWrite = swapPreWriteTrack(drive, true);   // DiskIICard_Cycles.cpp
+    const bool saved = img.saveDirty();
+    if (preWrite) (void)swapPreWriteTrack(drive, false);    // the write may go on
+    if (saved) return true;
+    mediaErrors[drive] = img.getLastError();
+    pom2::log().warn("Disk II", "Saving drive " + std::to_string(drive + 1) +
+                                " failed: " + img.getLastError());
+    return false;
 }
 
 // Phase 2 of the two-phase mount — see the header.
@@ -453,7 +446,7 @@ bool DiskIICard::installDisk(int drive, DiskImage&& prepared)
         pom2::log().warn("Disk II", "installDisk: image was not prepared");
         return false;
     }
-    if (!beginMediaChange(drive)) return false;
+    commitInFlightWrite();
 
     // Same file: the prepared image was read BEFORE anything this drive
     // wrote since reached the file, so installing it would silently roll the
@@ -497,6 +490,7 @@ bool DiskIICard::installPreparedLocked(int drive, DiskImage&& replacement)
                              "saved — retry in a moment";
         return false;
     }
+    endWriteForMediaChange(drive);   // the incoming disk starts clean
     DiskImage& img = images[drive];
     img = std::move(replacement);
     lastReadCycle_[drive] = kNeverRead;
@@ -551,14 +545,14 @@ bool DiskIICard::installPreparedLocked(int drive, DiskImage&& replacement)
 std::shared_ptr<DiskImage> DiskIICard::takeEjectWriteBack(int drive)
 {
     if (drive < 0 || drive >= kDriveCount) return nullptr;
-    // Same reason insertDisk and flushPendingWrites do it: fold the burst the
-    // controller is part-way through into the image BEFORE lifting it out, or
-    // `img.eject()` below wipes tracks[] and writeFraming[] and takes the
-    // sector the guest was writing with it. Clicking Eject during a `SAVE`
-    // dropped ~30 buffered transitions plus the partly framed nibble, and the
-    // truncated data field then failed to decode — so the sector silently
-    // reverted to its old contents while the save reported success.
+    // Fold the burst the controller is part-way through into the image BEFORE
+    // lifting it out, or `img.eject()` wipes tracks[] and writeFraming[] with
+    // ~30 buffered transitions and a partly framed nibble in them. Then the
+    // write ends here, the disk leaving with what a diskette pulled out keeps
+    // (a sector image: the track as the write found it; DiskIICard_Cycles.cpp).
     commitInFlightWrite();
+    (void)swapPreWriteTrack(drive, true);
+    endWriteForMediaChange(drive);
     DiskImage& img = images[drive];
     std::shared_ptr<DiskImage> pending;
     if (img.isLoaded() && img.hasUnsavedChanges()) {
@@ -984,6 +978,7 @@ void DiskIICard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // future (rewind) or from another machine (session load). Not part of
     // the blob, so a capture inside the window loses the cancel — rare.
     lastStep_ = PendingStep{};
+    preWriteDrive_ = -1;   // taken on the timeline being left
     activeDrive   = static_cast<int>(g32());
     if (activeDrive < 0 || activeDrive >= kDriveCount) activeDrive = 0;  // index guard
     active        = static_cast<ActiveMode>(g8());
@@ -1755,6 +1750,7 @@ void DiskIICard::control(int offset)
                                            writeStartTime);
                     }
                 }
+                notePreWriteTrack();
                 writeMode = true;
             }
             break;
@@ -1841,7 +1837,7 @@ void DiskIICard::switchAccess(uint8_t low4)
             case 0xC: loadMode  = false; break;
             case 0xD: loadMode  = true;  break;
             case 0xE: writeMode = false; break;
-            case 0xF: writeMode = true;  break;
+            case 0xF: if (!writeMode) notePreWriteTrack(); writeMode = true; break;
             default: break;
         }
         return;

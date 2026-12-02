@@ -102,8 +102,8 @@ public:
     /// refresh is slow, refused by the meter or could not start, keeps
     /// answering the old address. Erasing it first made a name the guest
     /// had reached a minute ago fail outright whenever the host took longer
-    /// than the bounded wait. The refresh's own answer, yes or no, replaces
-    /// the entry when it lands: a "no" from the host's resolver is an answer.
+    /// than the bounded wait. An address from the refresh replaces the entry
+    /// when it lands; a "no" does not take the old address away (kMaxStale).
     static constexpr std::chrono::seconds kPositiveTtl{ 60 };
     /// How long past its lifetime an address may still be served while its
     /// refresh fails or does not answer. The host's resolver cannot tell

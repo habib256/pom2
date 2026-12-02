@@ -44,6 +44,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -444,6 +445,130 @@ void testCoordinatorSavesATakeAtQuit()
     std::printf("  ok: a take still running at quit is saved under a name of its own\n");
 }
 
+std::filesystem::path freshTempDir(const char* tag)
+{
+    const auto dir = std::filesystem::temp_directory_path() /
+                     (std::string(tag) +
+                      std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir);
+    return dir;
+}
+
+std::string fileText(const std::filesystem::path& p)
+{
+    std::ifstream f(p, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+// A write that failed (a read-only folder, a full disk) lost the whole take:
+// the coordinator had already let go of it, and the button went back to
+// "Record .mid" with nothing to retry. It now keeps recording, every event
+// kept, so Stop and save can be tried again in another place; the quit path
+// likewise tries a second folder.
+void testCoordinatorKeepsATakeWhenTheWriteFails()
+{
+    const auto dir = freshTempDir("pom2_passport_midi_fail_");
+    // A path below a regular file cannot be written, whoever runs the test.
+    const auto blocker = dir / "plain-file";
+    { std::ofstream(blocker) << "x"; }
+    const auto nowhere = blocker / "sub" / "take.mid";
+    std::string error;
+
+    pom2::MidiOutputCoordinator c;
+    c.startRecording();
+    std::vector<pom2::MidiOutByte> on = {{0, 0x90, 1000}, {0, 0x3C, 1000}, {0, 0x64, 1000}};
+    c.feed(on, true, 1000.0);
+    assert(!c.stopRecording(nowhere, error) && !error.empty());
+    assert(c.recording() && c.recordedEvents() == 1);
+    // Still recording: what the card plays next joins the same take.
+    std::vector<pom2::MidiOutByte> off = {{0, 0x80, 2000}, {0, 0x3C, 2000}, {0, 0x00, 2000}};
+    c.feed(off, true, 1000.0);
+    assert(c.recordedEvents() == 2);
+    // The quit path, into a folder that cannot be made: kept too.
+    std::filesystem::path written;
+    assert(!c.saveRecordingInto(blocker / "sub", written, error) && written.empty());
+    assert(c.recording() && c.recordedEvents() == 2);
+    // Another place works, and the file holds both notes, 1 s apart.
+    const auto good = dir / "take.mid";
+    assert(c.stopRecording(good, error) && !c.recording());
+    const std::string bytes = fileText(good);
+    const std::string tail = {'\x00', '\x90', '\x3C', '\x64', '\x87', '\x40', '\x80', '\x3C', '\x00',
+                              '\x00', '\xFF', '\x2F', '\x00'};
+    assert(bytes.size() > tail.size() && bytes.compare(bytes.size() - tail.size(), tail.size(), tail) == 0);
+
+    // Armed with nothing played: armed again after a failed write, so the
+    // take still starts at the first byte the card sends.
+    c.startRecording();
+    assert(!c.stopRecording(nowhere, error) && c.recording() && c.recordedEvents() == 0);
+    std::vector<pom2::MidiOutByte> again = {{0, 0x90, 5000}, {0, 0x3E, 5000}, {0, 0x40, 5000}};
+    c.feed(again, true, 1000.0);
+    assert(c.recordedEvents() == 1);
+    c.discardRecording();
+
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::printf("  ok: a .mid write that fails keeps the take, still recording\n");
+}
+
+// The quit-time name was picked by looking (exists()) and then written with
+// replace: a second POM2 quitting in the same second could replace the first
+// one's take, and with every suffix up to -999 taken the loop wrote over
+// -999. Each name is now claimed by the write itself.
+void testQuitTakeNeverReplacesAFile()
+{
+    // The writer alone: an existing name is refused and left as it was.
+    const auto dir = freshTempDir("pom2_passport_midi_names_");
+    const auto taken = dir / "taken.mid";
+    { std::ofstream(taken, std::ios::binary) << "someone else's"; }
+    pom2::MidiFileWriter w;
+    w.start(0, 1000.0);
+    w.add({0, {0x90, 0x3C, 0x64}});
+    std::string error;
+    bool nameTaken = false;
+    assert(!w.finish(taken, error, false, &nameTaken) && nameTaken && w.recording());
+    assert(fileText(taken) == "someone else's");
+    assert(w.finish(dir / "free.mid", error, false, &nameTaken) && !nameTaken && !w.recording());
+
+    // The names of one fixed instant: the first two taken, the take goes to
+    // -3; all thousand taken, nothing is written and the take is kept.
+    const std::time_t when = 1700000000;
+    char stamp[32];
+    std::strftime(stamp, sizeof stamp, "pom2-%Y%m%d-%H%M%S", std::localtime(&when));
+    const auto name = [&dir, &stamp](int n) {
+        return dir / (std::string(stamp) + (n == 1 ? std::string() : "-" + std::to_string(n)) + ".mid");
+    };
+    for (int n = 1; n <= 2; ++n) std::ofstream(name(n), std::ios::binary) << "keep";
+    pom2::MidiOutputCoordinator c;
+    std::filesystem::path written;
+    const auto play = [&c] {
+        c.startRecording();
+        std::vector<pom2::MidiOutByte> on = {{0, 0x90, 100}, {0, 0x3C, 100}, {0, 0x64, 100}};
+        c.feed(on, true, 1000.0);
+        assert(c.recordedEvents() == 1);
+    };
+    play();
+    assert(c.saveRecordingInto(dir, written, error, when) && written == name(3) && !c.recording());
+    assert(fileText(name(1)) == "keep" && fileText(name(2)) == "keep");
+    for (int n = 3; n <= 1000; ++n) std::ofstream(name(n), std::ios::binary) << "keep";
+    play();
+    assert(!c.saveRecordingInto(dir, written, error, when) && written.empty() && !error.empty());
+    assert(c.recording() && c.recordedEvents() == 1);
+    std::size_t names = 0;
+    std::error_code e;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, e))
+        if (entry.path().filename().u8string().rfind(stamp, 0) == 0) {
+            assert(fileText(entry.path()) == "keep");
+            ++names;
+        }
+    assert(names == 1000);
+    c.discardRecording();
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::printf("  ok: the quit-time .mid claims its name, and never writes over a file\n");
+}
+
 } // namespace
 
 // ─── A record taken mid-character ────────────────────────────────────────
@@ -666,6 +791,8 @@ int main()
     testCoordinatorRecording();
     testCoordinatorRebuiltCard();
     testCoordinatorSavesATakeAtQuit();
+    testCoordinatorKeepsATakeWhenTheWriteFails();
+    testQuitTakeNeverReplacesAFile();
     std::printf("passport_midi: all assertions passed\n");
     return 0;
 }

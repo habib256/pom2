@@ -125,6 +125,10 @@ public:
 
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// Its registers, its pointer and a digest of its RAM: what the 6502
+    /// stored there comes back on a later read, and a replay must find the
+    /// same (the blob itself scans the whole megabyte for its pages).
+    void appendReplayWitness(std::vector<uint8_t>& out) const override;
 
     // Diagnostics / tests.
     uint32_t livePointer() const { return liveptr_; }

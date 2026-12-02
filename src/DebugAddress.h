@@ -153,5 +153,26 @@ inline bool a15Alias(DebugAddress cell, uint16_t& cpu)
     }
     return false;
 }
+
+/// Where the CPU reaches what `at` names now: the address to list and the
+/// bank the CPU view gives that line. `banks` holds the CPU view's bank of
+/// each of the 65536 addresses (Memory::debugBank). An unqualified address
+/// takes the bank mapped there. A cell reached at the address as spelt stays
+/// there; otherwise it goes to the address that reaches it now — its own
+/// (`aux0a15:$0123` read plainly at `$8123`) or its flipped alias
+/// (`aux0:$8123` fetched at `$0123`, a15Alias) — since the address as spelt
+/// then shows another cell. One mapped nowhere now keeps its own address and
+/// key, so a Run To Cursor waits for it.
+inline DebugAddress cpuSpot(DebugAddress at, const DebugBank* banks)
+{
+    if (at.bank.kind == DebugBank::Any) return {at.addr, banks[at.addr]};
+    const DebugAddress cell = physicalCell(at);
+    const auto reaches = [&](uint16_t cpu) { return physicalCell({cpu, banks[cpu]}) == cell; };
+    if (reaches(at.addr)) return at;
+    if (reaches(cell.addr)) return {cell.addr, banks[cell.addr]};
+    uint16_t alias = 0;
+    if (a15Alias(cell, alias) && reaches(alias)) return {alias, banks[alias]};
+    return at;
+}
 }
 #endif

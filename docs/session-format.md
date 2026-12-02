@@ -717,10 +717,16 @@ including a relative spelling that normalises to one — is recognised from
 its text, before any file call, and reported as not opened; the drive keeps
 its embedded copy. A local path whose symbolic links (on Windows, links and
 junctions) lead to one is refused the same way: each link is read, never
-followed. Over HTTP (`/session/load`, `/program/load`) every
-recorded path must also pass the same fence as a path given directly in the
-request, and a refused one is "outside the allowed folder" whether it exists
-or not.
+followed. On macOS and Linux the walk goes from directory descriptors, and
+on a Mac it also stops before any lookup in an automounter map that takes
+any host (`-hosts`, behind `/net`), however the path got there; a folder on
+the way that it cannot look up is reported missing and not followed (the
+kernel may read the text otherwise: `/.nofollow/…`). On Windows it walks
+the text as Win32 normalises it (`GetFullPathNameW`). Over HTTP
+(`/session/load`, `/program/load`) only the text is screened first; every
+recorded path must then pass the same fence as a path given directly in
+the request, which walks its links, and a refused one is "outside the
+allowed folder" whether it exists, or where its links go, or not.
 
 The `HOSTPATH` section (name padded to the snapshot format's 8 bytes) comes
 after the machine's sections and `BUSCLOCK` (only `DEBUGGER` may follow it). Payload, little-endian: version u8 (1), count u8

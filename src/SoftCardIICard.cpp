@@ -187,11 +187,12 @@ void SoftCardIICard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // not where the restored card stands: a rewind, a Step Back's replays
     // and an abandoned one all come through here, and left as it was it
     // read the next call's bytes as the tail of another. The blob does not
-    // record a call in flight, so it starts idle: when the restored moment
-    // falls inside a call, that call is lost to the trace and the rest of
-    // its bytes may be misread until the decoder is back in step. Only the
-    // trace sees this; nothing the guest reads depends on the decoder.
-    proto_.reset();
+    // record a call in flight, so the decoder cannot know whether the
+    // restored moment falls inside one: it starts lost (loseStep), prints
+    // nothing while the bytes may be the tail of a call it never saw, and
+    // prints again from the call after the first one that fits whole. Only
+    // the trace sees this; nothing the guest reads depends on the decoder.
+    proto_.loseStep();
     const uint8_t flags = *p++;
     booting_     = (flags & 1) != 0;
     toZ80Full_   = (flags & 2) != 0;

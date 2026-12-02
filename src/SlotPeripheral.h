@@ -281,6 +281,18 @@ public:
     virtual void appendReplayPacing(std::vector<uint8_t>& /*out*/) const {}
     virtual void loadReplayPacing(const uint8_t* /*data*/, std::size_t /*len*/) {}
 
+    /// What a replay of a rewind frame must arrive on, for a card holding
+    /// RAM the 6502 can store into and read back later without that RAM
+    /// being in its view at the moment (a RAM card's banks, a RAM disk):
+    /// a replay that stored other bytes there took another path, and the
+    /// next reads would show it. Only what the snapshot blob restores, so a
+    /// faithful replay matches; nothing host-side. Compact, because Step
+    /// Back and Run Back take it twice per frame under the state lock: the
+    /// RAM goes in as pom2::replayWitnessHash. A card with a replay pacing
+    /// is witnessed by its whole blob instead (EmulationController::
+    /// witnessProcessors). Default: nothing.
+    virtual void appendReplayWitness(std::vector<uint8_t>& /*out*/) const {}
+
     /// Cycle pacing — for cycle-driven peripherals (Disk II's stepper, a
     /// future serial card's UART, …). Forwarded by SlotBus from
     /// Memory::advanceCycles().
@@ -552,6 +564,40 @@ inline bool getReplayPacing(const uint8_t* data, std::size_t len, const char (&t
 }
 inline uint64_t pacingBits(double v) { uint64_t b = 0; std::memcpy(&b, &v, sizeof b); return b; }
 inline double pacingValue(uint64_t b) { double v = 0.0; std::memcpy(&v, &b, sizeof v); return v; }
+
+/// A 64-bit digest of `len` bytes for the replay witness: two runs of the
+/// same machine compared within this process, never written anywhere (host
+/// byte order). Eight independent lanes, so it reads megabytes at about the
+/// speed of a memcpy (0.5 ms for the 10.5 MB of an 8 MB RamWorks on an M1).
+/// Each step is a bijection of its lane, so one differing 8-byte word always
+/// changes the digest; several can only cancel by chance. Chain calls by
+/// passing the previous result as `seed`.
+inline uint64_t replayWitnessHash(const uint8_t* data, std::size_t len, uint64_t seed = 0)
+{
+    constexpr uint64_t k = 0x9E3779B97F4A7C15ull;
+    uint64_t lane[8];
+    for (int j = 0; j < 8; ++j) lane[j] = (seed + uint64_t(j) + 1) * k;
+    std::size_t i = 0;
+    for (; i + 64 <= len; i += 64)
+        for (int j = 0; j < 8; ++j) {
+            uint64_t w = 0;
+            std::memcpy(&w, data + i + 8 * j, 8);
+            const uint64_t l = (lane[j] ^ w) * k;
+            lane[j] = l ^ (l >> 31);
+        }
+    uint64_t h = (seed ^ uint64_t(len)) * k;
+    for (; i < len; ++i) h = (h ^ data[i]) * k;
+    for (const uint64_t l : lane) { h = (h ^ l) * k; h ^= h >> 29; }
+    return h;
+}
+/// The digest appended as 8 bytes, for appendReplayWitness.
+inline void putReplayWitnessHash(std::vector<uint8_t>& out, const uint8_t* data, std::size_t len)
+{
+    const uint64_t h = replayWitnessHash(data, len);
+    uint8_t bytes[8];
+    std::memcpy(bytes, &h, sizeof bytes);
+    out.insert(out.end(), bytes, bytes + sizeof bytes);
+}
 }  // namespace pom2
 
 #endif // POM2_SLOT_PERIPHERAL_H

@@ -31,6 +31,7 @@
 #include "Memory.h"
 #include "Ccs7710Card.h"
 #include "OsCallTrace.h"
+#include "SoftCard2Protocol.h"
 #include "SoftCardIICard.h"
 #include "SuperSerialCard.h"
 #include "VidexVideotermCard.h"
@@ -157,10 +158,13 @@ void testSnapshot()
     CHECK(c.sessionTOwed() == -0.5);
 }
 
-// The OS-call trace's decoder is not in the blob, and a restore sets it back
-// to idle with the card. Left where the watched run had got to, a rewind to
-// before a call made that call's own bytes the tail of the one in flight:
-// "$06 (out of step)", then a READSLOT that never happened.
+// The OS-call trace's decoder is not in the blob, and a restore leaves it
+// lost: it cannot know whether the restored moment falls inside a call. Left
+// where the watched run had got to, a rewind to before a call made that
+// call's own bytes the tail of the one in flight: "$06 (out of step)", then a
+// READSLOT that never happened. Lost, it prints nothing until a call fits
+// whole and ends on the 6502's reply (here the READSEC, not printed: a run
+// of bytes can fit one by chance), then prints the next one.
 void testTraceDecoderFollowsARestore()
 {
     struct Lines final : pom2::Z80Observer {
@@ -175,9 +179,13 @@ void testTraceDecoderFollowsARestore()
     std::vector<uint8_t> blob;
     a.appendSnapshotState(blob);
     // READSEC: the command, then track $11, drive (bit 0: D1), slot 6 and
-    // sector 5, one OUT each, then HALT — planted where the Z80 stands.
+    // sector 5, one OUT each; then wait for the 6502's reply (IN A,($01)
+    // bit 7) and take it; then STATSLOT 3, and HALT — planted where the Z80
+    // stands.
     const uint8_t call[] = { 0x3E,0x03, 0xD3,0x00, 0x3E,0x11, 0xD3,0x00, 0x3E,0x01, 0xD3,0x00,
-                             0x3E,0x06, 0xD3,0x00, 0x3E,0x05, 0xD3,0x00, 0x76 };
+                             0x3E,0x06, 0xD3,0x00, 0x3E,0x05, 0xD3,0x00,
+                             0xDB,0x01, 0x07, 0x30,0xFB, 0xDB,0x00,
+                             0x3E,0x07, 0xD3,0x00, 0x3E,0x03, 0xD3,0x00, 0x76 };
     const uint16_t at = a.z80().getState().pc;
     const std::size_t ram = blob.size() - 0x10000;
     for (std::size_t i = 0; i < sizeof call; ++i) blob[ram + at + i] = call[i];
@@ -193,14 +201,96 @@ void testTraceDecoderFollowsARestore()
     // ...when the card goes back to before it, and makes the call whole.
     b.loadSnapshotState(blob.data(), blob.size());
     b.advanceCycles(200);
-    CHECK(b.z80().getState().halted);
+    CHECK(!b.z80().getState().halted);              // waiting for the reply
     wr(b, 0, 0x40);                                 // the 6502's reply: I/O error
-    const bool whole = trace.lines.size() == 1 &&
-                       trace.lines[0] == "SC2  READSEC S6,D1 T17 sector 5 -> $40 I/O error";
-    CHECK(whole && "the call made after a restore was not decoded whole");
+    b.advanceCycles(200);
+    CHECK(b.z80().getState().halted);
+    wr(b, 0, 0xFF);                                 // STATSLOT: ready
+    const bool whole = trace.lines.size() == 1 && trace.lines[0] == "SC2  STATSLOT S3 -> ready";
+    CHECK(whole && "the calls made after a restore were not decoded as they were made");
     if (!whole)
         for (const auto& l : trace.lines) std::fprintf(stderr, "  trace after a restore: %s\n", l.c_str());
     b.z80().setObserver(nullptr);
+}
+
+// The decoder alone, fed the mailbox bytes. A program polling the console
+// (STATSLOT: 7, slot 3, the 6502's reply $00 "not ready", again and again)
+// and a decoder that starts between the 7 and the 3, as after a reset of the
+// decoder at that moment: the 3 opens a READSEC whose 257-byte reply
+// swallows the polls, and the decoder used to drop the byte that overflowed
+// it — the next 7 — so the following 3 opened a READSEC again, for as long
+// as the polling lasted: an "out of step" line every three polls and never a
+// STATSLOT. It is back in step within a call now, said once.
+void testTraceDecoderComesBackInStep()
+{
+    std::vector<std::string> lines;
+    pom2::SoftCard2Protocol p([&lines](const std::string& l) { lines.push_back(l); });
+    const auto poll = [&p] { p.z80Sent(7); p.z80Sent(3); p.appleSent(0x00); };
+    p.z80Sent(7);
+    p.reset();                                       // between the 7 and the 3
+    p.z80Sent(3);
+    p.appleSent(0x00);
+    for (int i = 0; i < 12; ++i) poll();
+    int outOfStep = 0, polls = 0;
+    for (const auto& l : lines) {
+        if (l.find("out of step") != std::string::npos) ++outOfStep;
+        if (l == "SC2  STATSLOT S3 -> not ready") ++polls;
+    }
+    CHECK(outOfStep == 1 && "the decoder said it was out of step more than once");
+    CHECK(polls >= 9 && "the decoder did not come back in step");
+    CHECK(!lines.empty() && lines.back() == "SC2  STATSLOT S3 -> not ready");
+    CHECK(p.inStep());
+    if (outOfStep != 1 || polls < 9)
+        for (const auto& l : lines) std::fprintf(stderr, "  polling after a reset: %s\n", l.c_str());
+
+    // Lost (a restore), it invents nothing. Console output (WRITESLOT: 6,
+    // slot 3, the status, then the character) read from its slot byte on,
+    // with returns and line feeds: no call is printed until one ends on a
+    // reply, and that one is not printed either; the next call is.
+    const auto writeslot = [&p](uint8_t ch) { p.z80Sent(6); p.z80Sent(3); p.appleSent(0x80); p.z80Sent(ch); };
+    const auto dump = [&lines](const char* what) {
+        for (const auto& l : lines) std::fprintf(stderr, "  %s: %s\n", what, l.c_str());
+    };
+    lines.clear();
+    p.loseStep();
+    CHECK(!p.inStep());
+    p.z80Sent(3); p.appleSent(0x80); p.z80Sent('H');  // the tail of a WRITESLOT
+    for (uint8_t ch : {uint8_t('I'), uint8_t(0x0D), uint8_t(0x0A), uint8_t(0x0A), uint8_t(0x0D)})
+        writeslot(ch);
+    CHECK(lines.empty() && "a lost decoder printed something");
+    p.z80Sent(7); p.z80Sent(3); p.appleSent(0xFF);    // STATSLOT: back in step
+    CHECK(lines.empty() && p.inStep());
+    writeslot('J');
+    CHECK(lines.size() == 1 && lines[0] == "SC2  WRITESLOT S3 'J'");
+    if (lines.size() != 1) dump("lost in console output");
+
+    // Read from the line feed on, "LF, 6, 3, status" fits a FORMAT S6 whole
+    // and ends on a reply: that FORMAT never happened and is not printed.
+    // The next character is no command; said once, and silent again until
+    // the next STATSLOT.
+    lines.clear();
+    p.loseStep();
+    p.z80Sent(0x0A);
+    writeslot('K');
+    writeslot(0x0D);
+    writeslot(0x0A);
+    p.z80Sent(7); p.z80Sent(3); p.appleSent(0x00);
+    writeslot('L');
+    CHECK(lines.size() == 2 && lines[0] == "SC2  $4B (not a 6502 BIOS call)" &&
+          lines[1] == "SC2  WRITESLOT S3 'L'");
+    for (const auto& l : lines) CHECK(l.find("FORMAT") == std::string::npos && l.find("CLEAR") == std::string::npos);
+    if (lines.size() != 2) dump("lost on a line feed");
+
+    // A stray byte is said once until the decoder is back in step, and a
+    // reset (the Z80's) puts it back in step: the next stray is said again.
+    lines.clear();
+    p.z80Sent(0x41);
+    p.z80Sent(0x42);
+    CHECK(lines.size() == 1 && !p.inStep());
+    p.reset();
+    CHECK(p.inStep());
+    p.z80Sent(0x43);
+    CHECK(lines.size() == 2 && lines[1] == "SC2  $43 (not a 6502 BIOS call)");
 }
 
 uint16_t textRowBase(int row) { return uint16_t(0x0400 + (row % 8) * 0x80 + (row / 8) * 0x28); }
@@ -505,6 +595,7 @@ int main()
     testPace();
     testSnapshot();
     testTraceDecoderFollowsARestore();
+    testTraceDecoderComesBackInStep();
     const int boot = testBoot();
     const int bootIIPlus = testBootIIPlusVideoterm();
     testSlotsCallsAndPrinter();

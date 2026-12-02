@@ -134,7 +134,7 @@ std::optional<std::string> safeCwdRelativePath(const std::string& in,
     std::error_code ec;
     // ...and a RELATIVE spelling that climbs to one ("../../../net/host/x"
     // reads as Relative), or links that do ("/var/run/../net/h"): from the
-    // kernel's working directory, then walked with lstat/readlink (no mount).
+    // kernel's working directory, then walked without a mount (SessionMedia.h).
     const fs::path here = fs::current_path(ec);
     if (ec || reachesNetworkFrom(in, here) ||
         physicallyReachesAutomount(pom2::utf8(here / pom2::fsPath(in)), here)) return std::nullopt;

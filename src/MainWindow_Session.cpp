@@ -81,14 +81,18 @@ void MainWindow::persistMediaDiversions()
     // remounts what the keys name. The background autosave finds most of
     // these and told no key: until the next Apply or clean quit they named
     // the other program's file, and a crash in between relaunched on it.
+    // As at the quit: a loaded session's machine writes no media keys, and a
+    // kiosk none at all. Checked BEFORE the count is taken as seen: a
+    // diversion during a kiosk entered at run time, or under a session's
+    // machine, is then written on the first frame that may write again.
+    // Taken as seen here, it reached no key until the next Apply or clean
+    // quit.
+    if (sessionMachineActive_ || settingsReadOnly()) return;
     // One atomic load a frame; the rewrite runs only when the count moved.
     static std::uint64_t seen = 0;   // one MainWindow per process
     const std::uint64_t epoch = pom2::mediaDiversionEpoch().load(std::memory_order_acquire);
     if (epoch == seen) return;
     seen = epoch;
-    // As at the quit: a loaded session's machine writes no media keys, and a
-    // kiosk none at all.
-    if (sessionMachineActive_ || settingsReadOnly()) return;
     storageCoordinator_->persistMediaDiversions(*controller, *settings);
 }
 

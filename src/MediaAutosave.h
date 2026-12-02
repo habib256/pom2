@@ -194,6 +194,9 @@ struct MediaCommitOrder {
     struct SideFile {
         uint64_t       lineage = 0;
         MediaFileStamp stamp;
+        /// Write-protected by this process's own notch, which protects the
+        /// mount saving into it at the same moment (`noteMediaSideFileNotch`).
+        bool           notched = false;
     };
     std::mutex                                      m;
     std::unordered_map<std::string, Mount>          mounts;  ///< path + lineage
@@ -473,12 +476,19 @@ inline MediaSideFileState mediaSideFileStateLocked(const std::string& path, uint
     if (!now.known || it == order.sideFiles.end() || it->second.lineage != lineage ||
         !it->second.stamp.known)
         return MediaSideFileState::Stranger;
-    // Write-protected since this mount wrote it (the Disk Library's notch,
-    // a chmod): the notch is the disk's, so the file is not ours to replace
-    // either. A chmod moves neither the time nor the size, so the test below
-    // read it as untouched, and the atomic replace carried the read-only
-    // mode over onto new contents (a rename does not ask the target).
-    if (pom2::mediaFileIsReadOnly(path)) return MediaSideFileState::Stranger;
+    // Write-protected since this mount wrote it by something other than
+    // POM2's own notch (a chmod, another tool): the file is not ours to
+    // replace either. A chmod moves neither the time nor the size, so the
+    // test below read it as untouched, and the atomic replace carried the
+    // read-only mode over onto new contents (a rename does not ask the
+    // target). POM2's notch is different: it protects the drive in the same
+    // step, so what still arrives are writes the guest made BEFORE the tick
+    // — the ones a notched image takes too (pinned by media_notch). Read as
+    // a stranger's, they went to a fresh copy, writable, which the settings
+    // then named: the disk the user had just protected came back writable
+    // at the next rebuild or launch.
+    if (!it->second.notched && pom2::mediaFileIsReadOnly(path))
+        return MediaSideFileState::Stranger;
     const MediaFileStamp& mine = it->second.stamp;
     if (!now.sameTimeAndSize(mine)) {
         now = stampMediaFile(path, /*withHash=*/true);
@@ -496,8 +506,30 @@ inline void noteMediaSideFileLocked(const std::string& path, uint64_t lineage,
                                     const std::uint8_t* data = nullptr, std::size_t n = 0)
 {
     auto& order = detail::MediaCommitOrder::instance();
-    order.sideFiles[mediaPathKey(path)] = {
-        lineage, data ? stampMediaFile(path, data, n) : stampMediaFile(path, /*withHash=*/true)};
+    auto& entry = order.sideFiles[mediaPathKey(path)];
+    // A commit into a file this mount's notch protects keeps it protected.
+    const bool notched = entry.notched && entry.lineage == lineage;
+    entry = {lineage,
+             data ? stampMediaFile(path, data, n) : stampMediaFile(path, /*withHash=*/true),
+             notched};
+}
+
+/// POM2's own notch was put on (`notched`) or taken off a side file that a
+/// mount saves into — and that the same notch protects in that drive — so
+/// the mount's remaining commits still land there (`mediaSideFileStateLocked`).
+/// Only for such a file: a recovery copy no drive saves into, notched, must
+/// stay a stranger's, or the drive's next failed save would rewrite it. Call
+/// it BEFORE the chmod that protects and AFTER the one that unprotects, so no
+/// commit finds the file read-only and unmarked in between. No effect on a
+/// file no commit wrote. Stats: never with `stateMutex` held.
+inline void noteMediaSideFileNotch(const std::string& path, bool notched)
+{
+    if (path.empty()) return;
+    const std::string key = mediaPathKey(path);
+    auto& order = detail::MediaCommitOrder::instance();
+    std::lock_guard<std::mutex> lk(order.m);
+    const auto it = order.sideFiles.find(key);
+    if (it != order.sideFiles.end()) it->second.notched = notched;
 }
 
 /// Whether the file at `path` is still the one a mount read (`mounted`) or

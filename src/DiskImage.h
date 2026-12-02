@@ -445,6 +445,11 @@ public:
     /// saveDirty() and load.
     bool hasUnsavedChanges() const { return anyDirty; }
 
+    /// True when every sector of `track` decodes from the nibble buffer —
+    /// the test a sector image's save puts a dirty track to (rule 2 of
+    /// DiskImage_WriteBack.cpp). False for a WOZ, whose surface is bits.
+    bool trackHoldsEverySector(int track) const;
+
     /// Decode each dirty track back to the source-file format (.dsk/
     /// .do/.po: 16 logical sectors × 256 bytes per track; .nib: raw
     /// nibble buffer) and overwrite the source file. Returns true on

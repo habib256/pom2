@@ -164,7 +164,7 @@ struct SevenZipArchive::Impl {
     // Every decode, counted against the reader's ceiling (SevenZipArchive.h).
     std::uint64_t decoded = 0;
     std::uint64_t decodeLimit = 0;
-    std::vector<bool> unsupportedBlocks;   // by block: refused as unsupported once
+    std::vector<SRes> failedBlocks;   // by block: SZ_OK, or how its decode failed
 
     void flush()
     {
@@ -172,6 +172,53 @@ struct SevenZipArchive::Impl {
         outBuffer = nullptr;
         outBufferSize = 0;
         blockIndex = 0xFFFFFFFFu;
+    }
+
+    // Block `block` decoded into a buffer of its own, which becomes the
+    // cache only once the decode succeeded: a failed one leaves no half-
+    // written block behind for the next member to be read from. The SDK's
+    // SzArEx_Extract does the same work (7zArcIn.c) but records the block as
+    // cached before decoding it, and then a CRC failure of one member could
+    // not be told from a damaged block. The previous block goes first, as
+    // there: one block in memory. Counted once the buffer is had.
+    SRes decode(UInt32 block, std::size_t size)
+    {
+        flush();
+        auto* buffer = static_cast<Byte*>(ISzAlloc_Alloc(&alloc.vt, size));
+        if (buffer == nullptr) return SZ_ERROR_MEM;
+        decoded += size;
+        const SRes r = SzAr_DecodeFolder(&db.db, block, &look.vt, db.dataPos, buffer, size, &alloc.vt);
+        if (r != SZ_OK) {
+            ISzAlloc_Free(&alloc.vt, buffer);
+            return r;
+        }
+        outBuffer = buffer;
+        outBufferSize = size;
+        blockIndex = block;
+        return SZ_OK;
+    }
+
+    // Entry `index` out of its block's decoded bytes, checked against its
+    // own CRC: the rest of SzArEx_Extract (7zArcIn.c), positions and all.
+    bool member(std::uint32_t block, const Byte* bytes, std::size_t size, std::size_t index,
+                std::vector<std::uint8_t>& out, std::string& err, std::size_t maxBytes,
+                const std::string& name) const
+    {
+        const UInt64 first = db.UnpackPositions[db.FolderToFile[block]];
+        const UInt64 at = db.UnpackPositions[index], end = db.UnpackPositions[index + 1];
+        if (at < first || end < at || at - first > size || end - at > size - (at - first)) {
+            err = describe(SZ_ERROR_FAIL);
+            return false;
+        }
+        const std::size_t offset = static_cast<std::size_t>(at - first);
+        const std::size_t length = static_cast<std::size_t>(end - at);
+        if (length > maxBytes) { err = name + " is too large"; return false; }
+        if (SzBitWithVals_Check(&db.CRCs, index) && CrcCalc(bytes + offset, length) != db.CRCs.Vals[index]) {
+            err = describe(SZ_ERROR_CRC);
+            return false;
+        }
+        out.assign(bytes + offset, bytes + offset + length);
+        return true;
     }
 
     Impl() { SzArEx_Init(&db); }
@@ -230,7 +277,7 @@ bool SevenZipArchive::open(const std::vector<std::uint8_t>& bytes, std::string& 
         }
     }
 
-    s->unsupportedBlocks.assign(s->db.db.NumFolders, false);
+    s->failedBlocks.assign(s->db.db.NumFolders, SZ_OK);
 
     std::vector<UInt16> name;
     entries_.reserve(s->db.NumFiles);
@@ -270,45 +317,69 @@ bool SevenZipArchive::extract(std::size_t index, std::vector<std::uint8_t>& out,
     if (entry.directory || entry.block == kNoBlock) return true;
     if (entry.size > maxBytes) { err = entry.name + " is too large"; return false; }
     Impl& s = *impl_;
-    if (entry.block < s.unsupportedBlocks.size() && s.unsupportedBlocks[entry.block]) {
-        if (unsupported) *unsupported = true;
-        err = describe(SZ_ERROR_UNSUPPORTED);
+    // A block that failed to decode fails again: refused as it failed, and
+    // not decoded and counted once more — counted, a damaged block of a few
+    // members could spend the reader's whole ceiling, every other block then
+    // refused as more than POM2 allows, and a block this decoder cannot
+    // unpack was reported so where the truth is "unsupported". Lack of
+    // memory is not recorded: another try may find it.
+    if (const SRes failed = s.failedBlocks[entry.block]; failed != SZ_OK) {
+        if (unsupported) *unsupported = failed == SZ_ERROR_UNSUPPORTED;
+        err = describe(failed);
         return false;
     }
-    // The SDK decodes the block again whenever its buffer is not this
-    // block's: that is the work counted, every time, before it is done.
+    // The block is decoded again whenever the cache is not this block's:
+    // that is the work counted, every time, before it is done.
     if (s.outBuffer == nullptr || s.blockIndex != entry.block) {
         if (entry.blockBytes > s.decodeLimit - std::min(s.decoded, s.decodeLimit)) {
             err = "the archive unpacks to more than POM2 allows";
             return false;
         }
-        s.decoded += entry.blockBytes;
+        // At most decodeLimit (open() refused a larger block): a size_t.
+        const SRes r = s.decode(entry.block, static_cast<std::size_t>(entry.blockBytes));
+        if (r != SZ_OK) {
+            if (r != SZ_ERROR_MEM) s.failedBlocks[entry.block] = r;
+            if (unsupported) *unsupported = r == SZ_ERROR_UNSUPPORTED;
+            err = describe(r);
+            return false;
+        }
     }
-    size_t offset = 0, size = 0;
-    const SRes r = SzArEx_Extract(&s.db, &s.look.vt, static_cast<UInt32>(index), &s.blockIndex,
-                                  &s.outBuffer, &s.outBufferSize, &offset, &size, &s.alloc.vt, &s.alloc.vt);
-    if (r != SZ_OK) {
-        // The SDK records the block as cached before decoding it: kept, the
-        // next member of that block would be read from a half-written
-        // buffer and fail its CRC — "damaged" where the truth is
-        // "unsupported". Flushed (7z.h: free it and set it to 0).
-        s.flush();
-        // A block this decoder cannot unpack stays so: its other members are
-        // refused as such without being tried again — which could count it
-        // past the limit and report "too large" where the truth is
-        // "unsupported".
-        if (r == SZ_ERROR_UNSUPPORTED && entry.block < s.unsupportedBlocks.size())
-            s.unsupportedBlocks[entry.block] = true;
-        if (unsupported) *unsupported = r == SZ_ERROR_UNSUPPORTED;
-        err = describe(r);
+    // A member that fails its own CRC leaves the block decoded: the block
+    // passed its decode, and its other members are good.
+    return s.member(entry.block, s.outBuffer, s.outBufferSize, index, out, err, maxBytes, entry.name);
+}
+
+SevenZipArchive::Block::~Block()
+{
+    std::free(bytes_);   // allocated by cappedAlloc
+}
+
+std::shared_ptr<const SevenZipArchive::Block> SevenZipArchive::takeBlock()
+{
+    if (!impl_ || impl_->outBuffer == nullptr) return nullptr;
+    std::shared_ptr<Block> block(new Block);
+    block->block_ = impl_->blockIndex;
+    block->bytes_ = impl_->outBuffer;
+    block->size_ = impl_->outBufferSize;
+    impl_->outBuffer = nullptr;   // not freed: the handle owns it now
+    impl_->outBufferSize = 0;
+    impl_->blockIndex = 0xFFFFFFFFu;
+    return block;
+}
+
+bool SevenZipArchive::extract(const Block& from, std::size_t index, std::vector<std::uint8_t>& out,
+                              std::string& err, std::size_t maxBytes) const
+{
+    out.clear();
+    if (!impl_ || index >= entries_.size()) { err = "no such member in the archive"; return false; }
+    const Entry& entry = entries_[index];
+    if (entry.directory || entry.block == kNoBlock) return true;
+    if (entry.block != from.block_ || from.bytes_ == nullptr) {
+        err = entry.name + " is not in that block";
         return false;
     }
-    if (size > maxBytes || offset > s.outBufferSize || size > s.outBufferSize - offset) {
-        err = entry.name + " is too large";
-        return false;
-    }
-    out.assign(s.outBuffer + offset, s.outBuffer + offset + size);
-    return true;
+    if (entry.size > maxBytes) { err = entry.name + " is too large"; return false; }
+    return impl_->member(entry.block, from.bytes_, from.size_, index, out, err, maxBytes, entry.name);
 }
 
 std::uint64_t SevenZipArchive::decodedBytes() const

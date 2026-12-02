@@ -21,6 +21,7 @@
 #include <string>
 #include <utility>
 #include "FloppySoundSink.h"
+#include "Logger.h"
 
 // Where the platter of `drive` stands, kept for when its spindle turns again
 // — a spindle resumes where it stopped, it does not snap back to index.
@@ -54,27 +55,82 @@ bool DiskIICard::writeSessionOpen(int drive) const
     return validDrive(drive) && drive == activeDrive && writeMode && spinning();
 }
 
-// A disk changed under a write would take the rest of the sector the
-// controller is writing: the old disk keeps its first part, the new one its
-// last, and neither copy decodes. A sector image then refuses every save of
-// that track until the guest rewrites the sector, which DOS never does on its
-// own, and a WOZ saves the torn sector into the user's file. A person needs
-// seconds to change a real floppy, long after RWTS has dropped Q7; a mount
-// here lands between two bus cycles, and a restored session holds the
-// machine still in the middle of a data field. So the change waits for the
-// write to end. The other drive stays free: a mount there never touches
-// this burst, which is committed to its own image as before.
-bool DiskIICard::beginMediaChange(int drive)
+// ── A disk changed in the middle of a sector write ───────────────────────
+// [C] DOS 3.3 RWTS WRITE16 ($B82A): Q7 goes high for one sector, some 350
+//     nibbles at 32 us, about 11 ms, and drops at its end; ProDOS's write
+//     has the same shape.
+// [B] Sather, Understanding the Apple II, ch. 9: the drive buffers nothing,
+//     the controller shifts each bit straight to the head, so a diskette
+//     pulled in the middle of that write keeps the part of the sector laid
+//     down so far, and the rest of the old one after it.
+// A person needs seconds to change a floppy: on the machine, the write that
+// was running has long ended, on the disk that was in the drive, when the
+// next one goes in. A mount here lands between two bus cycles, and a session
+// restored mid-sector holds the machine still in the middle of a data field,
+// so POM2 makes that true itself, at every change of medium (insert, eject,
+// the swap of a session's copy, the card's teardown):
+//   - the write ends with the change, as if Q7 had dropped: the incoming
+//     disk never takes the rest of the sector. Doing otherwise tore the
+//     sector on both disks. [F] What a disk slid in with the write current
+//     on would take is not measured; a hand is not that fast.
+//   - the outgoing disk keeps what the head laid down. A WOZ or a .nib
+//     stores the part-written sector, as the diskette would. A sector image
+//     (.dsk/.do/.po) cannot hold a sector that does not decode: its save
+//     would be refused until the guest rewrote that sector, which DOS never
+//     does on its own. So, unless every sector of the track still decodes,
+//     it keeps the track as it was when the write began (`preWrite_`): that
+//     one sector's new contents are lost, as on the diskette, and every
+//     other write the guest made is kept.
+//     Without that record (a rewind or a session restored in the middle of
+//     the write) it keeps the part-written sector and the save rules of
+//     DiskImage_WriteBack.cpp apply.
+// A save of a disk that stays in the drive while the write goes on takes the
+// same pre-write track and gives the live one back (flushOutgoingForSwap).
+// The program in the middle of its write goes on storing to the latch, now
+// in read mode, and drops Q7 itself; it could only notice through the data
+// register its loop reads for timing ([C] RWTS's `ORA $C08C,X`), whose value
+// it throws away.
+void DiskIICard::notePreWriteTrack()
 {
-    if (writeSessionOpen(drive)) {
-        mediaErrors[drive] = "drive " + std::to_string(drive + 1) +
-            " is being written to by the program, so its disk was not changed; "
-            "let the program run until the write ends, then mount again "
-            "(a RESET ends a write the program never finishes)";
+    preWriteDrive_ = -1;
+    const DiskImage& img = images[activeDrive];
+    if (!img.isLoaded() || img.isWoz() || img.isNib()) return;
+    preWriteTrack_ = DiskImage::wholeTrackOf(headQuarterTrack[activeDrive]);
+    for (int i = 0; i < DiskImage::kNibblesPerTrack; ++i)
+        preWrite_[static_cast<std::size_t>(i)] = img.nibbleAt(preWriteTrack_, i);
+    preWriteDrive_ = activeDrive;
+}
+
+bool DiskIICard::swapPreWriteTrack(int drive, bool onlyIfTorn)
+{
+    if (preWriteDrive_ != drive || !writeSessionOpen(drive)) return false;
+    DiskImage& img = images[drive];
+    if (!img.isLoaded() || img.isWoz() || img.isNib() || img.isFileWriteProtected() ||
+        DiskImage::wholeTrackOf(headQuarterTrack[drive]) != preWriteTrack_)
         return false;
+    // Q7 is still high for a few nibbles after the epilogue, and a sector
+    // rewritten with its own bytes decodes all along: a track that holds
+    // every sector is what the diskette would hold, and it is kept.
+    if (onlyIfTorn && img.trackHoldsEverySector(preWriteTrack_)) return false;
+    for (int i = 0; i < DiskImage::kNibblesPerTrack; ++i) {
+        uint8_t& kept = preWrite_[static_cast<std::size_t>(i)];
+        const uint8_t live = img.nibbleAt(preWriteTrack_, i);
+        img.writeNibbleAt(preWriteTrack_, i, kept);
+        kept = live;
     }
-    commitInFlightWrite();
     return true;
+}
+
+void DiskIICard::endWriteForMediaChange(int drive)
+{
+    if (preWriteDrive_ == drive) preWriteDrive_ = -1;
+    if (!writeSessionOpen(drive)) return;
+    if (active) address = static_cast<uint8_t>(address & ~0x08);   // as $C0nE
+    writeMode     = false;
+    writePosition = 0;
+    pom2::log().info("Disk II", "drive " + std::to_string(drive + 1) +
+        ": the disk changed in the middle of a sector write; that write ends "
+        "here, on the outgoing disk");
 }
 
 namespace {

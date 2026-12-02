@@ -67,18 +67,35 @@ public:
     void z80Sent(uint8_t b);
     /// A byte the 6502 put in the mailbox for the Z80.
     void appleSent(uint8_t b);
-    /// The Z80 was reset: any call in flight is gone.
-    void reset() { cmd_ = -1; z80_.clear(); apple_.clear(); }
+    /// The Z80 was reset: any call in flight is gone, and the next byte it
+    /// sends starts a call.
+    void reset() { cmd_ = -1; z80_.clear(); apple_.clear(); lost_ = false; }
+    /// The stream is no longer known to be between two calls: the card was
+    /// restored to a moment the decoder did not watch (a rewind, a session),
+    /// or the bytes stopped fitting (a Z80 byte that is no command where one
+    /// should start, said once; one more than the call takes, said once —
+    /// then nothing until back in step). The mailbox has no
+    /// framing, so a parameter read as a command can make a whole call that
+    /// never happened. Lost, the decoder prints nothing: it reads the stream
+    /// silently and drops a call the moment the bytes contradict it — a
+    /// 6502 byte before the call's parameters are in, a Z80 byte while the
+    /// 6502 owes its reply (that byte may start the next call, so it is read
+    /// as one). It is back in step after a call read whole, in that order,
+    /// that ended on the 6502's reply. That call is not printed (a run of
+    /// bytes can fit one by chance: a line feed and the next WRITESLOT read
+    /// as a FORMAT); the next one is.
+    void loseStep() { reset(); lost_ = true; }
+    bool inStep() const { return !lost_; }
 
     static const char* commandName(int cmd);
 
 private:
-    void maybeFinish();
+    void maybeFinish(bool byApple);
     void emit(const std::string& s) { if (sink_) sink_(s); }
 
     Sink sink_;
     int cmd_ = -1;                 // -1 = idle
-    bool strayReported_ = false;   // the "not a call" line, once per run of strays
+    bool lost_ = false;            // loseStep: silent until a call fits whole
     std::vector<uint8_t> z80_;     // parameters after the command byte
     std::vector<uint8_t> apple_;   // the reply so far
 };

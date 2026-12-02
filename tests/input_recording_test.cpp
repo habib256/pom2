@@ -138,8 +138,11 @@ void testCodec()
     // budget produce are read.
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const double inf = std::numeric_limits<double>::infinity();
-    const double fastChipLow = 1015625.0 * 0.196;          // a FASTChip at 0.2 MHz, PAL
-    const double fastest = 1022727.0 * 3.58 * 16.3;         // a TransWarp under a FASTChip
+    const double fastChipLow = 1015625.0 * 0.2;            // a FASTChip at 0.2 MHz, PAL
+    // The fastest machine: a FASTChip at 16.6 MHz. A TransWarp under it
+    // does not add up — the card's speed replaces the chip's while it holds
+    // the bus (Memory::cpuSpeedMultiplier) — so 16.6 is the highest ratio.
+    const double fastest = 1022727.0 * 16.6;
     const struct { double hz, stockHz, machineHz, ratio; bool sane; } cases[] = {
         {2045454.0, 2045454.0, 1022727.0, 1.0, true},       // x2 on a stock machine
         {2045454.0, 2045454.0, 1022727.0, 0.0, false},
@@ -153,8 +156,8 @@ void testCodec()
         {nan, 1022727.0, nan, 1.0, false},
         {1.0e9, 1.0e9, 1022727.0, 1.0, false},              // paced past the budget ceiling
         {10.0, 10.0, 1022727.0, 1.0, false},                // paced under one cycle a frame
-        {fastChipLow / 20280.0, 1015625.0 / 20280.0, fastChipLow, 0.196, true},  // one cycle a PAL frame
-        {fastest * 2000000.0 / 17030.0, 1022727.0 * 2000000.0 / 17030.0, fastest, 3.58 * 16.3, true},
+        {fastChipLow / 20280.0, 1015625.0 / 20280.0, fastChipLow, 0.2, true},  // one cycle a PAL frame
+        {fastest * 2000000.0 / 17030.0, 1022727.0 * 2000000.0 / 17030.0, fastest, 16.6, true},
         {1022727.0 * 1.009 * 4.0, 1022727.0 * 1.009, 1022727.0 * 1.009 * 4.0, 4.0, true},  // an older build's 1 % band
         {1022727.0 * 0.001, 1022727.0 * 0.001, 1022727.0, 1.0, true},   // 0.1 % slow motion
     };

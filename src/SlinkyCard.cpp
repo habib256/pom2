@@ -198,6 +198,14 @@ void SlinkyCard::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back(regsEnabled_ ? 1 : 0);   // v2
 }
 
+void SlinkyCard::appendReplayWitness(std::vector<uint8_t>& out) const
+{
+    out.insert(out.end(), regs_.begin(), regs_.end());
+    byteio::putU32(out, liveptr_);
+    out.push_back(regsEnabled_ ? 1 : 0);
+    putReplayWitnessHash(out, ram_.data(), ram_.size());
+}
+
 void SlinkyCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
     // All or nothing: the whole blob is validated before anything is applied,

@@ -1395,6 +1395,13 @@ void autosaveMountedDisk()
         auto& slot = disks.drives[drive];
         if (!slot.mounted || !slot.mounted->writable) continue;
         if (++slot.framesSinceFlush < settings.autosaveFrames || !keep) continue;
+        // In the middle of a sector write the save waits, at the threshold,
+        // for the first frame after it: a WOZ would take the sector half
+        // written. The test reads emulated state, so netplay peers agree.
+        if (slot.mounted->kind == MediaKind::DiskII && core->diskBeingWritten(drive)) {
+            slot.framesSinceFlush = settings.autosaveFrames;
+            continue;
+        }
         slot.framesSinceFlush = 0;
         try {
             if (flushMountedDisk(*core, disks, drive)) {

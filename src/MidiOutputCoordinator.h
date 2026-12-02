@@ -52,6 +52,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <ctime>
 #include <deque>
 #include <filesystem>
 #include <mutex>
@@ -115,23 +116,30 @@ public:
     void startRecording();
     bool recording() const;
     std::size_t recordedEvents() const;
-    /// Write and stop. False with `error`.
+    /// Write and stop. False with `error`, and then the take goes on
+    /// recording, every event kept, so it can be saved to another place.
     bool stopRecording(const std::filesystem::path& path, std::string& error);
     void discardRecording();
     /// A take nobody stopped, at quit: the writer holds the whole track in
     /// memory until Stop, so leaving it to the destructor lost every event
     /// without a word. Stops it and writes it into `dir` as
-    /// `pom2-YYYYmmdd-HHMMSS.mid` (`-2`, `-3`… rather than replace a file).
-    /// True with `written` empty when there was nothing to keep (not
-    /// recording, or no event yet); false with `error` when the write failed.
+    /// `pom2-YYYYmmdd-HHMMSS.mid` (`-2`, `-3`… rather than replace a file:
+    /// each name is claimed by the write itself, so another process cannot
+    /// take it in between). True with `written` empty when there was nothing
+    /// to keep (not recording, or no event yet); false with `error` when the
+    /// write failed, the take still held as by stopRecording(). `when`: the
+    /// local time the name is made from (now, unless a test fixes it).
     bool saveRecordingInto(const std::filesystem::path& dir, std::filesystem::path& written,
-                           std::string& error);
+                           std::string& error, std::time_t when = std::time(nullptr));
 
     uint64_t messagesSent() const;
 
 private:
     struct Timed { MidiMessage msg; double hz; };   // stamp ticks per host second
     void run();
+    /// A take whose write failed goes back to recording (armed again when it
+    /// held no event), unless a newer one was started meanwhile.
+    void putBack(MidiFileWriter&& rec, bool armedOnly);
 
     MidiMessageAssembler assembler_;          // UI thread only
     std::vector<MidiMessage> assembled_;      // UI thread scratch

@@ -1230,6 +1230,7 @@ public:
     void setRamWorksBanks(uint32_t banks);
     uint32_t ramWorksBanks() const { return ramWorksBanks_; }
     uint8_t  ramWorksBank()  const { return ramWorksBank_; }
+    const std::vector<uint8_t>& ramWorksBacking() const { return ramWorksBacking_; }   // banks in auxPhysicalPeek's layout; the live one's is stale
     /// True while $C073 names a bank that is not installed (reads $FF,
     /// writes kept nowhere); ramWorksBank() is then the last installed one.
     bool     ramWorksBankAbsent() const { return ramWorksAbsent_; }
@@ -1318,9 +1319,8 @@ public:
     /// Set the clock. Deliberately NOT invalidating the beam-race event log:
     /// the display tests use this as a plain "put the beam here" primitive and
     /// push events around it. A restore that MOVES the clock has to invalidate
-    /// separately — see resetVideoEventLogForClockJump().
-    void     setCycleCounter(uint64_t c)
-    { cycleCounter = c; vAnchorCpu_ = vAnchorVideo_ = c; vblNextEventCycle_ = 0; }
+    /// separately — see resetVideoEventLogForClockJump(). The heatmap is told.
+    void     setCycleCounter(uint64_t c);   // MemoryWatch.cpp
 
     /// Throw away the beam-race event log and re-derive the frame start from
     /// the clock. Every event carries an emuCycle stamp, so moving the clock

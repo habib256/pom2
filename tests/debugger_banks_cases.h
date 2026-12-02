@@ -141,6 +141,28 @@ static void testA15FlipCells()
     d.removeBreakpoint(0x0300,{B::AuxA15,0});           // = aux0:$8300
     assert(d.breakpointCount()==1 && !d.onInstruction(0x0300) && "aux0:$0300 is not fetched");
     d.clearBreakpoints();
+    // Run To Cursor on a line named by its cell stops where the CPU fetches
+    // that cell, as the breakpoint does; the plain aux0:$0300 is not it.
+    d.setTransient(0x8300,D::Reason::RunToCursor,{B::Aux,0});
+    assert(d.onInstruction(0x0300) && d.lastHit().reason==D::Reason::RunToCursor);
+    assert(d.lastHit().pc==0x0300 && (d.lastHit().pcBank==B{B::AuxA15,0})); d.clearHit();
+    d.setTransient(0x0300,D::Reason::RunToCursor,{B::Aux,0});
+    assert(!d.onInstruction(0x0300) && "aux0:$0300 is not fetched"); d.clearTransient();
+    // The listing goes to where the CPU reaches a cell now (cpuSpot): a
+    // physical key under the flip to its alias, the flipped spelling to the
+    // plain address once the flip is off, a cell mapped nowhere stays put.
+    std::vector<B> banks(0x10000);
+    const auto readBanks=[&] { for (unsigned a=0;a<0x10000;++a) banks[a]=m.debugBank(static_cast<uint16_t>(a)); };
+    readBanks();
+    assert((pom2::cpuSpot({0x8300,{B::Aux,0}},banks.data())==A{0x0300,{B::AuxA15,0}}));
+    assert((pom2::cpuSpot({0x0300,{B::AuxA15,0}},banks.data())==A{0x0300,{B::AuxA15,0}}));
+    assert((pom2::cpuSpot({0x0300,{}},banks.data())==A{0x0300,{B::AuxA15,0}}));
+    assert((pom2::cpuSpot({0xD123,{B::AuxLanguage,0,1}},banks.data())==A{0x4123,{B::AuxA15,0}}));
+    assert((pom2::cpuSpot({0x0300,{B::Main}},banks.data())==A{0x0300,{B::Main}}));
+    port.flip=false; m.refreshAuxSlotPort(); readBanks();
+    assert((pom2::cpuSpot({0x0300,{B::AuxA15,0}},banks.data())==A{0x8300,{B::Aux,0}}));
+    assert((pom2::cpuSpot({0x8300,{B::Aux,0}},banks.data())==A{0x8300,{B::Aux,0}}));
+    port.flip=true; m.refreshAuxSlotPort();
     // An inverted address no access has ($C000-$CFFF, $D000-$DFFF without
     // its bank) names no cell: refused, nothing kept — the session record
     // has no place for such a key (SessionDebugger.cpp).
@@ -271,6 +293,25 @@ static void testBankSourceMap()
         assert(map.lookup({0x0801,{B::Aux,1}})->line==42);
     }
     assert(!map.load(std::string(4*1024*1024+1,'x'),error));
+    // Under the A15 flip a label or a map row is found by the cell it names,
+    // whichever way it is spelt (DebugAddress.h physicalCell); the exporter
+    // still reads the labels as their file spells them.
+    assert(symbols.load("flip = aux0:$8300\nback = aux0a15:$0400\n",error));
+    assert(symbols.label(0x0300,{B::AuxA15,0})=="flip" && symbols.label(0x8400,{B::Aux,0})=="back");
+    assert(symbols.label(0x0400,{B::AuxA15,0})=="back" && symbols.label(0x0300,{B::Aux,0}).empty());
+    assert(symbols.labels().count({0x0400,{B::AuxA15,0}})==1);
+    pom2::DebuggerSourceMap flip;
+    // Cut at $4000, where the flipped cells leave aux RAM for the aux
+    // language card: aux0:$BF00-$BFFF and aux0lc1:$D000-$DFFF.
+    assert(flip.load("aux0a15:$3F00-$4FFF \"flip.s\" 5\naux0:$0100 \"plain.s\" 9\n",error));
+    assert(flip.size()==3);
+    assert(flip.lookup({0x3F80,{B::AuxA15,0}})->line==5 && flip.lookup({0xBF80,{B::Aux,0}})->line==5);
+    assert(flip.lookup({0x4010,{B::AuxA15,0}})->line==5);
+    assert(flip.lookup({0xD010,{B::AuxLanguage,0,1}})->line==5);
+    assert(flip.lookup({0x8100,{B::AuxA15,0}})->line==9);   // aux0:$0100, fetched flipped
+    assert(!flip.lookup({0x3F80,{B::Aux,0}}) && !flip.lookup({0xD010,{B::AuxLanguage,0,2}}));
+    // The same cells spelt two ways are two lines for one byte.
+    assert(!flip.load("aux0:$8100 \"a.s\" 1\naux0a15:$0100 \"b.s\" 2\n",error) && flip.size()==3);
 }
 
 static void testBankRomAndExplicitStep()

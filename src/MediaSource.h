@@ -60,7 +60,9 @@ std::filesystem::path mediaCacheDir();
 
 /// The disks unpacked from the same source as `image`, itself included, in
 /// name order: what a drive holding `image` can change to. An image this
-/// module did not put in `cacheDir` is a set of one.
+/// module did not put in `cacheDir` is a set of one; so is a copy an older
+/// POM2 cached under the key of before 2026-11-07, unless a resolve of this
+/// process served it where it stands (its set is then the archive's).
 std::vector<std::string> mediaSetOf(const std::string& image, const std::filesystem::path& cacheDir);
 /// The name to show for a disk: a cached image's file name without the key
 /// MediaSource put in front of it.

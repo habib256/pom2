@@ -25,6 +25,7 @@
 #include "EmulationController.h"
 #include "HostMidiPort.h"
 #include "HostPacing.h"
+#include "Logger.h"
 #include "Memory.h"
 #include "MidiOutputCoordinator.h"
 #include "NativeFileDialog.h"
@@ -32,10 +33,13 @@
 #include "ResourcePaths.h"
 #include "Settings.h"
 #include "SlotBus.h"
+#include "Utf8Path.h"
 
 #include "imgui.h"
 
 #include <ctime>
+#include <filesystem>
+#include <system_error>
 
 namespace {
 constexpr const char* kMidiPortKey = "midi_out_port";
@@ -134,8 +138,12 @@ void MainWindow::renderMidiSection()
             if (r != pom2::FileDialogResult::Cancelled) {
                 path = pom2::withDefaultExtension(path, "mid");
                 std::string error;
-                midiRecordStatus_ = midiOut_->stopRecording(std::filesystem::u8path(path), error)
-                    ? "saved " + path : error;
+                if (midiOut_->stopRecording(std::filesystem::u8path(path), error))
+                    midiRecordStatus_ = "saved " + path;
+                else
+                    midiRecordStatus_ = midiOut_->recording()
+                        ? error + ". The take is kept and still recording: save it to another place."
+                        : error;
             }
         }
         ImGui::SameLine();
@@ -143,4 +151,30 @@ void MainWindow::renderMidiSection()
     }
     if (!midiRecordStatus_.empty()) ImGui::TextWrapped("%s", midiRecordStatus_.c_str());
     ImGui::TextDisabled("Timing comes from the emulated clock: a recording keeps the program's tempo.");
+}
+
+// The card's last frame of bytes is drained first. A write that fails keeps
+// the take (MidiOutputCoordinator::stopRecording), so a second folder can be
+// tried: nobody is left to choose one at quit, and the temporary folder is
+// the one a quit can still count on.
+void MainWindow::saveMidiTakeAtQuit()
+{
+    if (!midiOut_ || !midiOut_->recording()) return;
+    pumpMidiOut();
+    std::filesystem::path written;
+    std::string error;
+    bool saved = midiOut_->saveRecordingInto(pom2::userDataDir(), written, error);
+    if (!saved) {
+        std::error_code tmpEc;
+        const std::filesystem::path tmpDir = std::filesystem::temp_directory_path(tmpEc);
+        std::string tmpError = tmpEc ? tmpEc.message() : std::string();
+        saved = !tmpEc && midiOut_->saveRecordingInto(tmpDir, written, tmpError);
+        if (!saved) {
+            pom2::log().error("MIDI", "recording not saved at quit: " + error +
+                                          "; temporary folder: " + tmpError);
+            return;
+        }
+    }
+    if (!written.empty())
+        pom2::log().info("MIDI", "recording saved at quit: " + pom2::utf8(written));
 }

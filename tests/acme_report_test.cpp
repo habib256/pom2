@@ -247,8 +247,15 @@ void testTrunkMacroBanners()
 // "Source:" returns to a file that is open, wherever it sits under macro
 // bodies and other files, and opens one that is not: a file left by a
 // return, by "back" or by "done" is opened afresh the next time it is named.
-// A return is found without walking the open inputs, so a macro nesting
-// 4095 deep under alternating "Source:" / "back" banners converts at once.
+//
+// A return is looked up in an index (where each file sits among the open
+// inputs) instead of by walking them. Nothing here measures that work: with
+// the walk put back, the largest report the bounds allow converts in
+// seconds, inside the test's time limit. So the deep case below is an
+// equivalence check only — the index must answer as the walk did where the
+// two could part: 4096 inputs open, a return to a file in the middle of the
+// macro stack, a return to the file at its bottom, a file left and named
+// again.
 void testSourceReturns()
 {
     std::string r = "\n; ******** Source: main.a\n";
@@ -289,15 +296,44 @@ void testSourceReturns()
     assert(m.file(0x0809) == "main.a" && m.line(0x0809) == 4);
     assert(m.file(0x080A) == "inc.a" && m.line(0x080A) == 5);
 
-    // 4094 macro bodies deep, then "Source:" / "back" pairs naming a file
-    // that is not open: each "Source:" used to walk all 4095 inputs first.
+    // a.a, 2000 macro bodies, b.a, 2093 more: 4095 inputs open.
     std::string deep = "\n; ******** Source: a.a\n";
-    for (int i = 0; i < 4094; ++i) deep += "; ******** macro from a.a\n";
-    for (int i = 0; i < 100000; ++i) deep += "; ******** Source: z.a\n; ******** back\n";
-    deep += row(1, "0800", "ea", "\tnop");
+    for (int i = 0; i < 2000; ++i) deep += "; ******** macro from m.a\n";
+    deep += "; ******** Source: b.a\n";
+    for (int i = 0; i < 2093; ++i) deep += "; ******** macro from m.a\n";
+    // A file that is not open, opened as the 4096th input and left by "back".
+    for (int i = 0; i < 3; ++i) deep += "; ******** Source: z.a\n; ******** back\n";
+    deep += "; ******** macro from m.a\n";                 // 4096 open: full
+    deep += row(7, "0800", "ea", "\tnop");
+    deep += "; ******** Source: b.a\n";                    // a return needs no room
+    deep += row(2, "0801", "ea", "\tnop");
+    deep += "; ******** back\n";                           // b.a ends inside body 2000
+    deep += row(8, "0802", "ea", "\tnop");
+    deep += "; ******** Source: a.a\n";                    // back to the bottom
+    deep += row(3, "0803", "ea", "\tnop");
+    deep += "; ******** Source: b.a\n";                    // left by "back": opened afresh
+    deep += row(9, "0804", "ea", "\tnop");
+    deep += "; ******** Source: a.a\n";                    // and left again by a return
+    deep += row(4, "0805", "ea", "\tnop");
     Loaded d;
     assert(load(d, deep));
-    assert(d.file(0x0800) == "a.a" && d.line(0x0800) == 1);
+    assert(d.file(0x0800) == "m.a" && d.line(0x0800) == 7);
+    assert(d.file(0x0801) == "b.a" && d.line(0x0801) == 2);
+    assert(d.file(0x0802) == "m.a" && d.line(0x0802) == 8);
+    assert(d.file(0x0803) == "a.a" && d.line(0x0803) == 3);
+    assert(d.file(0x0804) == "b.a" && d.line(0x0804) == 9);
+    assert(d.file(0x0805) == "a.a" && d.line(0x0805) == 4);
+    // Full again, a file that is not open is refused: the z.a pairs above
+    // were taken only because "back" closed each one.
+    std::string full = deep;
+    for (int i = 0; i < 4095; ++i) full += "; ******** macro from m.a\n";
+    full += "; ******** Source: z.a\n";
+    {
+        acme::Conversion c;
+        std::string error;
+        assert(!acme::toSourceMap(full, c, error));
+        assert(error.find("nested too deep") != std::string::npos);
+    }
     // The nesting limit still holds: 4096 inputs open, and one more is refused.
     std::string tooDeep = "\n; ******** Source: a.a\n";
     for (int i = 0; i < 4096; ++i) tooDeep += "; ******** macro from a.a\n";
@@ -451,7 +487,8 @@ void testRefusals()
     assert(acme::toSourceMap(hostile, c, error));
     // A row of `* * * …` ending in a long run of blanks: every `*` used to
     // trim the rest of the line, the blanks at its end included — the square
-    // of the line's length, hours for a 16 MB report. It converts at once.
+    // of the line's length, hours for this report; the test's time limit is
+    // what would catch that coming back.
     std::string stars = head + "     1" + std::string(26, ' ');
     for (int i = 0; i < 200000; ++i) stars += "* ";
     stars += std::string(1000000, ' ') + "\n" + row(2, "0800", "ea", "\tnop");

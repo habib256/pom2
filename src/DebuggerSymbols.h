@@ -51,15 +51,20 @@ public:
         out=value; return true;
     }
 
+    /// The label of the cell an access names, else an unqualified one at its
+    /// address. Compared as cells (physicalCell): under the A15 flip a label
+    /// written `aux0:$8123` names the line fetched at `$0123`, and one written
+    /// `aux0a15:$0123` names that cell when it is reached unflipped.
     std::string label(uint16_t addr, DebugBank bank = {}) const {
-        auto it = labels_.find({addr,bank});
-        if (it == labels_.end()) it = labels_.find({addr,{}});
-        return it == labels_.end() ? std::string{} : it->second;
+        auto it = cells_.find(physicalCell({addr,bank}));
+        if (it == cells_.end()) it = cells_.find({addr,{}});
+        return it == cells_.end() ? std::string{} : it->second;
     }
 
     std::size_t size() const { return names_.size(); }
-    /// Every label by address, for an exporter that names whole routines
-    /// (ProfileExport.h: the nearest label at or below a PC).
+    /// Every label by address as its file spells it, for an exporter that
+    /// names whole routines (ProfileExport.h: the nearest label at or below a
+    /// PC).
     const std::map<DebugAddress, std::string>& labels() const { return labels_; }
 
     /// AppleWin: "0800 NAME"; VICE/cc65: "al 000800 .NAME";
@@ -69,7 +74,7 @@ public:
         error.clear();
         if (text.size() > 4 * 1024 * 1024) { error = "Symbol file exceeds 4 MiB"; return false; }
         std::map<std::string, DebugAddress> names;
-        std::map<DebugAddress, std::string> labels;
+        std::map<DebugAddress, std::string> labels, cells;
         std::istringstream input{std::string(text)};
         std::string line;
         std::size_t number = 0;
@@ -114,9 +119,11 @@ public:
             }
             names[name] = addr;
             labels.emplace(addr, name);
+            cells.emplace(physicalCell(addr), name);   // the first one wins, as above
         }
         names_ = std::move(names);
         labels_ = std::move(labels);
+        cells_ = std::move(cells);
         skippedConstants_ = skipped;
         return true;
     }
@@ -127,6 +134,7 @@ private:
     std::size_t skippedConstants_ = 0;
     std::map<std::string, DebugAddress> names_;
     std::map<DebugAddress, std::string> labels_;
+    std::map<DebugAddress, std::string> cells_;   // labels_ keyed by physicalCell
 };
 
 } // namespace pom2

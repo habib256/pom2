@@ -292,7 +292,9 @@ std::string AiControlServer::reopenRecordedDisks(const std::vector<SessionHostPa
             std::make_pair(entry.slot, entry.drive)) != explicitDrives.end();
         if (explicitMount) continue;          // an explicit mount wins; no file call
         const std::string keeps = sessionDriveName(entry.slot, entry.drive) + " kept the session's copy: ";
-        const std::string unfollowed = unfollowedHostPathReason(entry.path);
+        // The text only: the fence walks the path itself, and answers in the
+        // same words whatever the links of a path outside it do.
+        const std::string unfollowed = unfollowedHostPathTextReason(entry.path);
         if (!unfollowed.empty()) { kept.push_back(keeps + entry.path + " " + unfollowed); continue; }
         std::string why;
         if (!fenceRecordedPath(entry.path, why)) { kept.push_back(keeps + entry.path + " " + why); continue; }

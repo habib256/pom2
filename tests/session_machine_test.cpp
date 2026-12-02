@@ -248,9 +248,10 @@ void outgoingDurability()
 // A session saved while DOS writes a sector (motor on, Q7 high), loaded on a
 // machine it has to rebuild: the second restore, onto cards already carrying
 // the session, found the SAVED write and refused — after the running machine
-// had been taken apart, half replaced and never published. The running
-// machine's own write is still refused, before anything is touched, until
-// the write ends or a RESET drops Q7.
+// had been taken apart, half replaced and never published. Loading another
+// session over the running machine's own write is still refused, before
+// anything is touched; a disk mounted into that drive is not: the write ends
+// with the change, as a person's hands would find it ended.
 void sessionSavedMidWrite()
 {
     auto source = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
@@ -271,32 +272,6 @@ void sessionSavedMidWrite()
     assert(!target->memory().slotBus().peripheral(4));
     auto* restored = dynamic_cast<DiskIICard*>(target->memory().slotBus().peripheral(6));
     assert(restored && restored->writeSessionOpen(0));
-    // A disk swapped into that drive would take the rest of the sector: the
-    // user's file would keep a torn one. --mount, /program/load's "mount" and
-    // the reopen of the recorded disks are all refused there, the file
-    // untouched, the reason saying how to get past it. The other drive is free.
-    const std::string file = pom2test::tempPath("pom2-midwrite-mount.dsk");
-    {
-        const std::vector<uint8_t> bytes(DiskImage::kBytesPerImage, 0x5C);
-        { std::ofstream o(file, std::ios::binary);
-          o.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size())); }
-        std::string error;
-        assert(!mountSessionDrive(*target, 6, 0, file, error));
-        assert(error.find("being written") != std::string::npos &&
-               error.find("write ends") != std::string::npos);
-        std::vector<std::string> kept;
-        assert(reopenSessionDisks(*target, {SessionHostPath{6, 0, file}}, {}, kept,
-                                  /*screened=*/true) == 0);
-        assert(kept.size() == 1 && kept[0].find("being written") != std::string::npos);
-        assert(!restored->isDiskLoaded(0) && restored->writeSessionOpen(0));
-        std::ifstream in(file, std::ios::binary);
-        assert(std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {}) == bytes);
-        in.close();
-        assert(mountSessionDrive(*target, 6, 1, file, error) && restored->isDiskLoaded(1));
-        assert(restored->writeSessionOpen(0));
-        auto state = target->lockState();
-        assert(restored->ejectDisk(1));
-    }
     // That write is now the running machine's: another load is refused and
     // leaves it as it is.
     auto plain = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
@@ -308,10 +283,35 @@ void sessionSavedMidWrite()
     assert(error.find("being written") != std::string::npos);
     assert(published == 1 && target->memory().slotBus().peripheral(6) == restored);
     assert(restored->writeSessionOpen(0) && capture(*target).core == before);
-    // RESET drops Q7 (and the motor): the way out of a write a crashed
-    // program never finishes.
-    static_cast<SlotPeripheral*>(restored)->onReset();
-    assert(!restored->writeSessionOpen(0));
+    // A disk swapped into the drive being written takes the change: the
+    // write ends there, so the file never receives the rest of the sector,
+    // and --mount, /program/load's "mount" and the reopen of the recorded
+    // disks all go through (they used to be refused for as long as the
+    // session held the machine still). A mount in the other drive leaves
+    // the write alone.
+    const std::string file = pom2test::tempPath("pom2-midwrite-mount.dsk");
+    const std::vector<uint8_t> bytes(DiskImage::kBytesPerImage, 0x5C);
+    { std::ofstream o(file, std::ios::binary);
+      o.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size())); }
+    assert(mountSessionDrive(*target, 6, 1, file, error) && restored->isDiskLoaded(1));
+    assert(restored->writeSessionOpen(0));
+    { auto state = target->lockState(); assert(restored->ejectDisk(1)); }
+    std::vector<std::string> kept;
+    assert(reopenSessionDisks(*target, {SessionHostPath{6, 0, file}}, {}, kept,
+                              /*screened=*/true) == 1);
+    assert(kept.empty() && restored->isDiskLoaded(0) && !restored->writeSessionOpen(0));
+    {
+        // The program's loop runs on to the end of its sector, then drops Q7.
+        auto state = target->lockState();
+        for (int i = 0; i < 200; ++i) {
+            restored->deviceSelectWrite(0xC, 0x96);
+            restored->advanceCycles(32);
+        }
+        (void)restored->deviceSelectRead(0xE);
+        assert(!restored->driveImage(0).hasUnsavedChanges() && restored->flushPendingWrites());
+    }
+    { std::ifstream in(file, std::ios::binary);
+      assert(std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {}) == bytes); }
     assert(mountSessionDrive(*target, 6, 0, file, error) && restored->isDiskLoaded(0));
     requireLoad(*target, other, hooks);
     assert(published == 2 && !target->memory().slotBus().peripheral(6));
@@ -1065,6 +1065,27 @@ void windowsShapedPaths()
                                       "/net/pom2-no-host") && "another host, the other spelling");
     assert(unfollowedHostPathReason("/System/Volumes/Data/net/pom2-no-host/x.dsk").find("network path") !=
            std::string::npos);
+    // A map loaded from one spelling of /net whose rows name the other stays
+    // on its host.
+    assert(!reachesNetworkFrom("/System/Volumes/Data/net/host/u/x.s", "/net/host/u"));
+    assert(!reachesNetworkFrom("/net/host/u/sub/x.s", "/System/Volumes/Data/net/host/u"));
+    assert(reachesNetworkFrom("/net/other/u/x.s", "/System/Volumes/Data/net/host/u") && "another host");
+    // Spellings the text screen does not know: namei's own prefixes
+    // ("/.nofollow/", "/.resolve/<n>/") and a long s (U+017F) that a
+    // case-insensitive volume folds to "s". The walk goes from descriptors,
+    // where the prefixes are empty folders, and refuses what it cannot look
+    // up — or, with /net turned on, stops in the -hosts mount itself.
+    for (const char* spelt : {"/.nofollow/System/Volumes/Data/net/pom2-no-host/x.dsk",
+                              "/.nofollow/net/pom2-no-host/x.dsk",
+                              "/.nofollow/.nofollow/net/pom2-no-host/x.dsk",
+                              "/.resolve/1/net/pom2-no-host/x.dsk",
+                              "/.resolve/1/System/Volumes/Data/net/pom2-no-host/x.dsk",
+                              "/\xC5\xBFystem/Volumes/Data/net/pom2-no-host/x.dsk",
+                              "/System/Volume\xC5\xBF/Data/net/pom2-no-host/x.dsk"}) {
+        assert(hostPathShape(spelt, false) == HostPathShape::Native);
+        assert(physicallyReachesAutomount(spelt));
+        assert(!unfollowedHostPathReason(spelt).empty());
+    }
 #else
     assert(hostPathShape("/System/Volumes/Data/net/server/x.dsk", false) == HostPathShape::Native);
 #endif
@@ -1156,10 +1177,29 @@ void windowsShapedPaths()
             assert(reopenSessionDisks(*ctrl, recorded, {}, kept) == 0);
             assert(kept.size() == 1 && kept[0].find("network path") != std::string::npos);
         }
-        // A link that stays local, a missing file and a plain folder pass.
+        // A link that stays local, a missing file and a plain folder pass,
+        // and so does a folder whose name is not ASCII.
         assert(!physicallyReachesAutomount(pom2::utf8(dir / "up" / pom2::utf8(dir).substr(1) / "sub")));
-        assert(!physicallyReachesAutomount(pom2::utf8(dir / "sub" / "missing" / "x.dsk")));
+        assert(!physicallyReachesAutomount(pom2::utf8(dir / "sub" / "x.dsk")));
         assert(unfollowedHostPathReason(pom2::utf8(dir / "sub")).empty());
+        fs::create_directories(dir / fs::u8path("J\xC3\xA9r\xC3\xB4me \xE2\x82\xAC"), ec);
+        assert(!ec);
+        assert(!physicallyReachesAutomount(pom2::utf8(dir / fs::u8path("J\xC3\xA9r\xC3\xB4me \xE2\x82\xAC") / "x.dsk")));
+        assert(!physicallyReachesAutomount(pom2::utf8(dir / "up" / ".." / pom2::utf8(dir).substr(1) /
+                                                      fs::u8path("J\xC3\xA9r\xC3\xB4me \xE2\x82\xAC") / "x.dsk")));
+        // A missing FOLDER on the way is not looked past (the kernel may read
+        // the text otherwise, "/.nofollow/…"); a recorded disk there is
+        // reported missing, not on the network.
+        assert(physicallyReachesAutomount(pom2::utf8(dir / "sub" / "missing" / "x.dsk")));
+        assert(unfollowedHostPathReason(pom2::utf8(dir / "sub" / "missing" / "x.dsk")) == "is missing");
+        {
+            auto ctrl = std::make_unique<EmulationController>();
+            std::vector<std::string> kept;
+            const std::vector<SessionHostPath> recorded{{6, 0, pom2::utf8(dir / "sub" / "missing" / "x.dsk")}};
+            assert(reopenSessionDisks(*ctrl, recorded, {}, kept) == 0);
+            assert(kept.size() == 1 && kept[0].find("is missing") != std::string::npos &&
+                   kept[0].find("network") == std::string::npos);
+        }
         // /net itself names no host: a working directory there allows nothing.
         assert(physicallyReachesAutomount("/net/pom2-no-host/x.dsk", "/net"));
         assert(!physicallyReachesAutomount("x.dsk") && "relative: the caller resolves it first");
@@ -1208,6 +1248,19 @@ void windowsShapedPaths()
             // A working directory reached through that link is the user's.
             assert(!physicallyReachesAutomount(through, dir / "share"));
             assert(physicallyReachesAutomount(through, dir / "sub"));
+            // ...and so is the share itself when the working directory comes
+            // in its canonical spelling (the Debugger's map folder): a link
+            // to that share, on the way or below; never another share.
+            assert(!physicallyReachesAutomount(through, fs::u8path("\\\\pom2-no-host\\share")));
+            assert(!physicallyReachesAutomount(through, fs::u8path("\\\\POM2-NO-HOST\\share\\sub")));
+            assert(!physicallyReachesAutomount(through, fs::u8path("\\\\?\\UNC\\pom2-no-host\\share")));
+            assert(physicallyReachesAutomount(through, fs::u8path("\\\\pom2-no-host\\other")));
+            assert(physicallyReachesAutomount(through, fs::u8path("\\\\pom2-no-host")) && "a host is no share");
+            // Win32 trims a segment's last period and the last segment's
+            // trailing periods and spaces before it opens anything; the walk
+            // looks up the trimmed name, the one the open reaches.
+            assert(physicallyReachesAutomount(pom2::utf8(dir) + "\\share.\\x.dsk"));
+            assert(physicallyReachesAutomount(pom2::utf8(dir) + "\\share. ."));
         }
         ec.clear();
         fs::create_directory_symlink(dir / "sub", dir / "local", ec);
@@ -1263,6 +1316,66 @@ void windowsShapedPaths()
                "the refused spelling never reached the gate");
         std::filesystem::remove(bundle);
     }
+#ifndef _WIN32
+    // With a gate (the HTTP fence), a native path is screened from its TEXT
+    // and the gate walks it: a path outside the fence is answered in the
+    // fence's words whether its links reach the automounter or not. A walk
+    // made first answered "a network path" for one and the fence's words
+    // for the other, telling a client where the links outside it go.
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::u8path(pom2test::tempPath("pom2-gated-walk"));
+        std::error_code ec;
+        fs::remove(dir / "up", ec);
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir, ec);
+        ec.clear();
+        fs::create_symlink("/", dir / "up", ec);
+        assert(!ec);
+        const std::string linked = pom2::utf8(dir / "up" / "net" / "pom2-no-host" / "part5.lbl");
+        assert(unfollowedHostPathReason(linked).find("network path") != std::string::npos);
+        assert(unfollowedHostPathTextReason(linked).empty());
+        const auto id = snapshotMachineId(SystemProfile::AppleIIPlus);
+        auto source = std::make_unique<EmulationController>();
+        source->setMachineId(id);
+        SessionArchive archive = capture(*source);
+        SessionDebuggerRecord record;
+        record.ui.symbolsPath = linked;
+        appendSessionDebugger(archive.core, record);
+        std::vector<uint8_t> encoded; std::string error;
+        assert(encodeSessionArchive(archive, encoded, error));
+        const std::string bundle = pom2test::tempPath("pom2-gated-walk.pom2session");
+        std::ofstream(bundle, std::ios::binary | std::ios::trunc)
+            .write(reinterpret_cast<const char*>(encoded.data()), static_cast<std::streamsize>(encoded.size()));
+        auto target = std::make_unique<EmulationController>();
+        target->setMachineId(id);
+        std::vector<std::string> notes;
+        std::vector<std::string> gated;
+        SessionLoadOptions load; load.notes = &notes;
+        load.recordedPathGate = [&](std::string& path, std::string& why) {
+            gated.push_back(path); why = "is outside the allowed folder"; return false;
+        };
+        assert(loadSessionFile(*target, bundle, error, load));
+        bool fenceWords = false, networkWords = false;
+        for (const auto& n : notes) {
+            fenceWords |= n.find("outside the allowed folder") != std::string::npos;
+            networkWords |= n.find("network path") != std::string::npos;
+        }
+        assert(fenceWords && !networkWords && gated.size() == 1 && gated[0] == linked);
+        // With no gate, the walk is the screen.
+        notes.clear();
+        SessionLoadOptions ungated; ungated.notes = &notes;
+        auto other = std::make_unique<EmulationController>();
+        other->setMachineId(id);
+        assert(loadSessionFile(*other, bundle, error, ungated));
+        networkWords = false;
+        for (const auto& n : notes) networkWords |= n.find("network path") != std::string::npos;
+        assert(networkWords);
+        fs::remove(bundle);
+        fs::remove(dir / "up", ec);
+        fs::remove_all(dir, ec);
+    }
+#endif
     // A real file whose name is not ASCII, has spaces and a '#': read through
     // u8path (the convention every file this weekend added opens with).
     {

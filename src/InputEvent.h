@@ -62,8 +62,10 @@ inline int32_t packMouseBaseline(uint8_t x, uint8_t y) { return x | (y << 8); }
 /// finite and between 1 Hz and 10 GHz (a budget of one cycle a frame paces
 /// at ~60 Hz; the --speed ceiling with a FASTChip passes 1 GHz). The
 /// MACHINE clock is what a real machine can run at: the crystal times the
-/// accelerator, 0.2 MHz (a FASTChip at its slowest) to some 60 MHz (a
-/// TransWarp under a FASTChip at 16.6 MHz), inside the [1e5, 1e9] Hz the
+/// accelerator, 0.2 MHz (a FASTChip at its slowest) to about 17 MHz (a
+/// FASTChip at 16.6 MHz; a slot accelerator's speed REPLACES the socket
+/// one's while it holds the bus, never multiplies it: Memory::
+/// cpuSpeedMultiplier), inside the [1e5, 1e9] Hz the
 /// cards that time their own chips by it accept (EchoPlusTMS5220Card,
 /// PorteParoleCard, the Z80 cards). The pacing k = hz / machineHz is what a
 /// speed budget can make of a frame: one cycle a PAL frame (1/20280) up to

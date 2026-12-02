@@ -233,7 +233,7 @@ MemoryHeatmap::MemoryHeatmap(const Memory& mem, const M6502& cpu)
 void MemoryHeatmap::clear()
 {
     HeatData::clear();
-    lastVideo_ = 0;
+    lastCpu_ = 0;
     execPending_ = false;
 }
 
@@ -248,14 +248,26 @@ uint32_t MemoryHeatmap::now() const
 
 void MemoryHeatmap::followClock()
 {
-    // The beam's clock moves back only when the machine is restored (rewind,
-    // snapshot, a landed Step Back): a speed change re-anchors it where it
-    // stands. Compared to the cycle, not by stamp: one instruction stepped
-    // back is 2-7 cycles, inside one stamp nearly every time, and left the
-    // undone accesses recorded to be counted again on the re-run.
-    const uint64_t v = mem_.videoNow();
-    if (v < lastVideo_) clear();
-    lastVideo_ = v;
+    // The 6502's counter, not the beam's clock the stamps use: only a restore
+    // moves it back (a landed Step Back is one, muted), and one instruction
+    // back is at least 2 of its cycles at any speed. Under an accelerator
+    // several CPU cycles share one beam cycle (four on the //c+'s Zip), so a
+    // stepped NOP undone could leave the beam where it was and its re-run
+    // was counted twice. Not by stamp either: 2-7 cycles back is inside one
+    // 256-cycle stamp nearly every time.
+    const uint64_t c = mem_.getCycleCounter();
+    if (c < lastCpu_) clear();
+    lastCpu_ = c;
+}
+
+void MemoryHeatmap::noteHeatMachineRestored()
+{
+    // A Step Back or Run Back restores frames while it replays, and its
+    // abandon path restores the present: none of that starts a new timeline
+    // (a landing goes back, and followClock sees it). Any other restore does,
+    // forward as well as back.
+    if (HeatReplayMute::active()) return;
+    clear();
 }
 
 HeatData::Cell MemoryHeatmap::cellNow(const Memory& mem, uint16_t addr, bool write)

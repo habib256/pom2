@@ -91,6 +91,15 @@ void SaturnCard::appendSnapshotState(std::vector<uint8_t>& out) const
     out.insert(out.end(), ram_.begin(), ram_.end());
 }
 
+void SaturnCard::appendReplayWitness(std::vector<uint8_t>& out) const
+{
+    // The blob's head, then the RAM as a digest (SlotPeripheral.h).
+    out.push_back(uint8_t((readRam_ ? 1 : 0) | (writeEnable_ ? 2 : 0)
+                          | (prewrite_ ? 4 : 0) | (bank2_ ? 8 : 0)));
+    out.push_back(uint8_t(block_));
+    pom2::putReplayWitnessHash(out, ram_.data(), ram_.size());
+}
+
 void SaturnCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
     if (len < 6 + ram_.size() || std::memcmp(data, kMagic, 4) != 0 || data[5] >= kBlocks)

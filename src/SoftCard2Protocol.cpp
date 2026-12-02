@@ -77,42 +77,66 @@ void SoftCard2Protocol::z80Sent(uint8_t b)
 {
     if (cmd_ < 0) {
         if (b > 16) {               // not a command: out of step, say so once
-            if (!strayReported_) emit("SC2  " + hex2(b) + " (not a 6502 BIOS call)");
-            strayReported_ = true;
+            if (!lost_) {
+                emit("SC2  " + hex2(b) + " (not a 6502 BIOS call)");
+                loseStep();         // what follows may be the tail of a call
+            }
             return;
         }
-        strayReported_ = false;
         cmd_ = b;
         z80_.clear();
         apple_.clear();
     } else {
         // A command waiting on the 6502's reply has all its parameters: more
         // bytes are a Z80 out of step, and they were kept — every one, for
-        // as long as the trace was on (bug hunt 2026-11-18).
-        if (int(z80_.size()) >= z80Count(cmd_) + (cmd_ == 6 ? 1 : 0)) {
-            emit("SC2  " + hex2(b) + " (out of step: call abandoned)");
-            cmd_ = -1;
-            z80_.clear();
-            apple_.clear();
+        // as long as the trace was on (bug hunt 2026-11-18). Lost, a Z80
+        // byte while the reply is owed is one too (WRITESLOT's character
+        // comes after it). Dropped, that byte stayed unread, and it was
+        // most often the next call's command: the decoder then took the
+        // call's parameter for a command and could stay out of step for as
+        // long as the program polled (STATSLOT: 7, 3, reply, again and
+        // again). Read silently as a possible command, it is back in step
+        // within a call.
+        const bool full = int(z80_.size()) >= z80Count(cmd_) + (cmd_ == 6 ? 1 : 0);
+        const bool replyOwed = int(z80_.size()) >= z80Count(cmd_)
+                            && int(apple_.size()) < appleCount(cmd_, apple_);
+        if (full || (lost_ && replyOwed)) {
+            if (!lost_) emit("SC2  " + hex2(b) + " (out of step: call abandoned)");
+            loseStep();
+            z80Sent(b);
             return;
         }
         z80_.push_back(b);
     }
-    maybeFinish();
+    maybeFinish(/*byApple=*/false);
 }
 
 void SoftCard2Protocol::appleSent(uint8_t b)
 {
     if (cmd_ < 0) return;           // the bootstrap's transfers
+    if (lost_ && int(z80_.size()) < z80Count(cmd_)) {
+        // A reply before the parameters are in: not the call being read.
+        cmd_ = -1;
+        z80_.clear();
+        apple_.clear();
+        return;
+    }
     apple_.push_back(b);
-    maybeFinish();
+    maybeFinish(/*byApple=*/true);
 }
 
-void SoftCard2Protocol::maybeFinish()
+void SoftCard2Protocol::maybeFinish(bool byApple)
 {
     const int c = cmd_;
     const int needZ = z80Count(c) + (c == 6 ? 1 : 0);   // WRITESLOT's character
     if (int(z80_.size()) < needZ || int(apple_.size()) < appleCount(c, apple_)) return;
+    if (lost_) {
+        // Read whole in silence (loseStep). Ending on the 6502's reply, it
+        // puts the decoder back in step; the next call is printed.
+        if (byApple) lost_ = false;
+        cmd_ = -1;
+        return;
+    }
     const auto& z = z80_;
     const auto& a = apple_;
     auto addr = [&](int o) { return int(z[std::size_t(o)] | z[std::size_t(o) + 1] << 8); };
