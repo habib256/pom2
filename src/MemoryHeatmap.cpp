@@ -115,6 +115,13 @@ HeatData::Cell HeatData::locate(uint16_t addr, DebugBank bank)
         // write this map exists to show. Filed where the CPU aimed it, as
         // the dropped writes to $C100-$CFFF already are.
         return addr >= 0xC000 ? Cell{kRom, addr} : Cell{};
+    case B::AuxA15: {
+        // A Premium SoftCard //e's flipped aux access: the cell it reaches
+        // (DebugAddress.h), an aux RAM or aux language card one — never
+        // AuxA15 again, so this does not recurse further.
+        const DebugAddress cell = physicalCell({addr, bank});
+        return cell.bank.kind == B::AuxA15 ? Cell{} : locate(cell.addr, cell.bank);
+    }
     case B::Any:
         return {};
     }
@@ -247,46 +254,16 @@ uint32_t MemoryHeatmap::stamp()
     return t;
 }
 
-HeatData::Cell MemoryHeatmap::cellOf(uint16_t addr, DebugBank bank, bool flipped)
-{
-    // Below $C000 an aux access under the flip reaches the physical cell
-    // addr ^ $8000 — the aux bank below $C000, the aux language card's RAM
-    // above, which is the plane's own layout (auxPhysical's): Memory.cpp
-    // iieMemRead / iieMemWrite. Memory::debugBank names that RAM as Aux or
-    // AuxLanguage; the address is still the CPU's.
-    if (flipped && addr < 0xC000 &&
-        (bank.kind == DebugBank::Aux || bank.kind == DebugBank::AuxLanguage) &&
-        bank.index < kMaxAuxBanks)
-        return {auxPlane(bank.index), static_cast<uint16_t>(addr ^ 0x8000)};
-    // At $D000 and up, the aux language card (ALTZP) is flipped as well: the
-    // access reaches the physical cell of its bank, A15 inverted — aux RAM at
-    // $4000-$7FFF, not the language card's own RAM that debugBank names
-    // (MemoryLanguageCard.cpp, languageCardRamPeek / languageCardWrite).
-    if (flipped && addr >= 0xD000 && bank.kind == DebugBank::AuxLanguage &&
-        bank.index < kMaxAuxBanks) {
-        const int p = lcPhysical(addr, bank.segment);
-        if (p >= 0) return {auxPlane(bank.index), static_cast<uint16_t>(p ^ 0x8000)};
-    }
-    return locate(addr, bank);
-}
-
 HeatData::Cell MemoryHeatmap::cellNow(const Memory& mem, uint16_t addr, bool write)
 {
-    const auto* port = mem.auxSlotPort();
-    return cellOf(addr, mem.debugBank(addr, write), port && port->flipsA15());
-}
-
-bool MemoryHeatmap::auxFlipped() const
-{
-    const auto* port = mem_.auxSlotPort();
-    return port && port->flipsA15();
+    return locate(addr, mem.debugBank(addr, write));
 }
 
 void MemoryHeatmap::note(Kind kind, uint16_t addr, DebugBank bank)
 {
-    // Any aux access may be flipped: below $C000, and the aux language card.
-    const bool auxAccess = bank.kind == DebugBank::Aux || bank.kind == DebugBank::AuxLanguage;
-    const Cell c = cellOf(addr, bank, auxAccess && auxFlipped());
+    // The bank was taken before the access, the Premium SoftCard //e's A15
+    // flip included (AuxA15): locate() files it at the cell it reached.
+    const Cell c = locate(addr, bank);
     if (c.plane < 0) return;
     const uint32_t t = stamp();
     PlaneData& d = planeForWrite(c.plane);
@@ -344,8 +321,7 @@ void MemoryHeatmap::noteHeatExec(uint16_t pc, DebugBank bank)
     codeLen_ = static_cast<uint8_t>(len);
     execBank_ = bank;
     execLen_ = codeLen_;
-    execFlipped_ = auxFlipped();   // the instruction may itself write $C07E
-    execPending_ = true;
+    execPending_ = true;   // `bank` holds the A15 flip as it was offered
 }
 
 void MemoryHeatmap::commitExec()
@@ -354,7 +330,7 @@ void MemoryHeatmap::commitExec()
     const uint16_t pc = pc_;
     const DebugBank bank = execBank_;
     for (int i = 0; i < execLen_; ++i) {
-        const Cell c = cellOf(static_cast<uint16_t>(pc + i), bank, execFlipped_);
+        const Cell c = locate(static_cast<uint16_t>(pc + i), bank);
         if (c.plane < 0) continue;
         const uint32_t t = stamp();
         PlaneData& d = planeForWrite(c.plane);

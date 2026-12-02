@@ -239,8 +239,10 @@ private:
         InterruptLoad::Summary irqSummary;
         CycleMonitor monitor;
         /// Where the CPU's zero page and stack are now (ALTZP: main or an
-        /// aux bank) and its stack pointer — kept while frozen.
+        /// aux bank; their cells, aux $8000-$81FF under a Premium SoftCard
+        /// //e's A15 flip) and its stack pointer — kept while frozen.
         int zpPlane = HeatData::kMain;
+        uint16_t zpPhys = 0x0000, stackPhys = 0x0100;
         uint8_t sp = 0xFF;
         /// The card in each slot (its name, "" for none): the $C0nX names.
         std::array<std::string, 8> slotCard;

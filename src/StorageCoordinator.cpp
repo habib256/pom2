@@ -119,23 +119,16 @@ void appendDiskIIDriveSettingUpdates(
     }
 }
 
-/// A MountableMediaCard with no keyspace of its own (today: `LironCard`).
-/// The SmartPort, CFFA and HDV cards keep theirs — those keys are on disk in
-/// every user's settings — and this generic one only covers what they do
-/// not, so a card never answers under two names.
+// Defined beside the rebuild snapshot (StorageCoordinator_Persist.cpp), which
+// reads the same keyspace.
 MountableMediaCard* genericMediaCard(SlotPeripheral* peripheral)
 {
-    if (!peripheral) return nullptr;
-    if (dynamic_cast<SmartPortCard*>(peripheral) ||
-        dynamic_cast<CffaCard*>(peripheral) ||
-        dynamic_cast<ProDOSHardDiskCard*>(peripheral))
-        return nullptr;
-    return dynamic_cast<MountableMediaCard*>(peripheral);
+    return StorageCoordinator::genericMediaCard(peripheral);
 }
 
 std::string genericBayKey(int slot, int bay)
 {
-    return "media_slot" + std::to_string(slot) + "_bay" + std::to_string(bay);
+    return StorageCoordinator::genericBayKey(slot, bay);
 }
 
 bool appendMediaBaySettingUpdates(
@@ -150,10 +143,15 @@ bool appendMediaBaySettingUpdates(
                                  "_unit" + std::to_string(bay);
         const SmartPortUnit* unit = card->unit(static_cast<std::size_t>(bay));
         if (unit && unit->path().rfind("[host folder] ", 0) == 0) return false;   // no file
+        // A diverted 3.5" image is saved to its sibling: that is the disk the
+        // next mount must open (MediaBayInfo::remountPath). A block unit's
+        // path() already names its copy.
+        std::string path = unit ? unit->path() : std::string();
+        if (const auto* u35 = dynamic_cast<const SmartPort35Unit*>(unit))
+            path = u35->image().persistedPath();
         appendStringSetting(
             updates, base + "_type", card->persistedBayKind(bay));
-        appendStringSetting(
-            updates, base + "_path", unit ? unit->path() : std::string());
+        appendStringSetting(updates, base + "_path", path);
         appendBoolSetting(
             updates, base + "_writeback",
             pom2::persistedWriteBack(unit ? unit->isWriteBackEnabled() : false));
@@ -185,7 +183,7 @@ bool appendMediaBaySettingUpdates(
         const MediaBayInfo info = media->bayInfo(bay);
         const std::string base = genericBayKey(slot, bay);
         appendStringSetting(updates, base + "_path",
-                            info.loaded ? info.path : std::string());
+                            info.loaded ? info.remountPath() : std::string());
         appendBoolSetting(updates, base + "_writeback", pom2::persistedWriteBack(info.writeBackEnabled));
         return true;
     }

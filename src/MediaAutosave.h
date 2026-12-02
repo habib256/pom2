@@ -357,6 +357,78 @@ inline std::string mediaPathKey(const std::string& path)
     return ec || key.empty() ? pom2::utf8(absolute.lexically_normal()) : key;
 }
 
+namespace detail {
+/// The image files live mounts were read from (`MountedMediaFileHold`): one
+/// table for the process, so code with no machine at hand — the media cache
+/// tidying its own files (MediaSource.cpp) — can ask whether a drive uses a
+/// file, whichever host (desktop, libretro core, headless) did the mount.
+struct MountedMediaFiles {
+    struct Entry {
+        std::string               path;
+        std::weak_ptr<const void> holder;
+    };
+    std::mutex         m;
+    std::vector<Entry> entries;
+    static MountedMediaFiles& instance() {
+        static MountedMediaFiles* t = new MountedMediaFiles;   // leaked, as above
+        return *t;
+    }
+};
+}  // namespace detail
+
+/// A medium's claim on the image file it was read from, for as long as the
+/// medium lives: `DiskImage`, `Disk35Image` and `Block512Backing` hold one,
+/// taken when a file is mounted and dropped at eject. It moves with the
+/// medium — a two-phase mount builds the image off the lock and moves it
+/// into the drive; an eject moves it out to be saved, so the file stays
+/// held until that save is done — and a copy shares it. No file I/O, one
+/// short lock: safe under `stateMutex`.
+class MountedMediaFileHold {
+public:
+    void hold(const std::string& path) {
+        token_.reset();
+        if (path.empty()) return;
+        token_ = std::make_shared<const int>(0);
+        auto& t = detail::MountedMediaFiles::instance();
+        std::lock_guard<std::mutex> lk(t.m);
+        auto& e = t.entries;
+        e.erase(std::remove_if(e.begin(), e.end(),
+                               [](const detail::MountedMediaFiles::Entry& x) { return x.holder.expired(); }),
+                e.end());
+        e.push_back({path, token_});
+    }
+    void release() { token_.reset(); }
+private:
+    std::shared_ptr<const int> token_;
+};
+
+/// Every image file a live medium holds, as each mount spelt it.
+inline std::vector<std::string> mountedMediaFiles()
+{
+    auto& t = detail::MountedMediaFiles::instance();
+    std::lock_guard<std::mutex> lk(t.m);
+    std::vector<std::string> out;
+    for (const auto& x : t.entries)
+        if (!x.holder.expired()) out.push_back(x.path);
+    return out;
+}
+
+/// Whether a live medium holds `path` — the FILE, whatever its spelling: a
+/// symlink, a relative path, or another case on a case-insensitive host
+/// (`equivalent` asks the file system), and the same key as `mediaPathKey`
+/// when the file is gone. Stats: never call it with `stateMutex` held.
+inline bool mediaFileIsMounted(const std::string& path)
+{
+    if (path.empty()) return false;
+    const std::string key = mediaPathKey(path);
+    for (const std::string& held : mountedMediaFiles()) {
+        std::error_code ec;
+        if (std::filesystem::equivalent(pom2::fsPath(held), pom2::fsPath(path), ec) && !ec) return true;
+        if (mediaPathKey(held) == key) return true;
+    }
+    return false;
+}
+
 /// What a commit finds at a side file it is about to write (see
 /// `MediaCommitOrder::SideFile`).
 enum class MediaSideFileState {

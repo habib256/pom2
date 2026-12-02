@@ -299,10 +299,19 @@ struct MagGrid {
     float cellX = 0, cellY = 0;             // the top-left corner of the first byte's cell
     float cellW = 0, cellH = 0;             // a cell: whole pixels at the fit, never taller than wide
     bool topTicks = false;                  // the +0..F row over the cells (the $x0 gutter is always there)
-    /// The CPU address of cell `i` (0-255): $C000+i, $0000+i or $0100+i —
-    /// also its physical offset in the ROM plane or a RAM plane.
+    int page = -1;                          // the physical page shown (aimMagGrids); -1: the kind's own
+    /// The physical offset of cell `i` (0-255) in its plane: $C000+i for the
+    /// I/O page; for the zero page and the stack the page the CPU's page 0 /
+    /// page 1 really reach — $0000+i and $0100+i unless aimed elsewhere.
     uint16_t address(int i) const;
 };
+
+/// Aim the zero-page and stack grids at the physical cells the CPU's $0000
+/// and $0100 reach in their plane (`zeroPage`, `stack`: MemoryHeatmap::
+/// cellNow's offsets). They are $0000 and $0100 but while a Premium SoftCard
+/// //e inverts A15 with ALTZP on, when the 6502's zero page and stack are aux
+/// $8000-$81FF (DebugAddress.h physicalCell). The I/O grid stays on $C000.
+void aimMagGrids(std::vector<MagGrid>& grids, uint16_t zeroPage, uint16_t stack);
 
 /// The sizes the grids are laid out with, from the UI font size in pixels
 /// (the UI scale): a caption line over each grid (the column titles' size),

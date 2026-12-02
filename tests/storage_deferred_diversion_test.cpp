@@ -4,6 +4,7 @@
 #include "EmulationController.h"
 #include "LironCard.h"
 #include "Memory.h"
+#include "SessionMedia.h"
 #include "SlotBus.h"
 #include "Settings.h"
 #include "SmartPortCard.h"
@@ -197,6 +198,134 @@ void smartPortFlushReportsTheDiversion(const fs::path& dir) {
     assert(dynamic_cast<pom2::SmartPort35Unit*>(live->unit(0))->image().persistedPath() == sibling.string());
     dynamic_cast<pom2::SmartPort35Unit*>(live->unit(0))->image().eject();
 }
+// A 3.5" unit diverted on a SmartPort card (slot 1) and on a Liron (slot 2)
+// comes back as its copy: in a session's HOSTPATH, in the bay keys a slot
+// rebuild and a machine switch mount from, and in the keys any later write
+// of the bay's settings makes. They all named the other program's file.
+void divertedUnitsComeBackAsTheirCopies(const fs::path& dir) {
+    const auto spPath = dir / "remount-sp.po";
+    const auto lironPath = dir / "remount-liron.po";
+    const Bytes original(pom2::Disk35Image::kBytesPerImage, 0);
+    write(spPath, original);
+    write(lironPath, original);
+    EmulationController controller(AudioDevice::OutputMode::Offline);
+    pom2::StorageCoordinator storage;
+    pom2::Settings settings; settings.setReadOnly(true);
+    // What the mounts wrote (appendMediaBaySettingUpdates).
+    settings.setString("smartport_slot1_unit0_type", "35");
+    settings.setString("smartport_slot1_unit0_path", spPath.string());
+    settings.setString("media_slot2_bay0_path", lironPath.string());
+    std::vector<pom2::StorageCoordinator::DeferredFlush> pending(2);
+    std::string error;
+    {
+        auto state = controller.lockState();
+        auto sp = std::make_unique<pom2::SmartPortCard>(1);
+        sp->setUnit(0, std::make_unique<pom2::SmartPort35Unit>());
+        auto* spLive = sp.get();
+        state.memory().slotBus().plug(1, std::move(sp));
+        auto liron = std::make_unique<pom2::LironCard>(2);
+        auto* lironLive = liron.get();
+        state.memory().slotBus().plug(2, std::move(liron));
+        pom2::MountableMediaCard* cards[2] = { spLive, lironLive };
+        for (int i = 0; i < 2; ++i) {
+            const auto& path = i == 0 ? spPath : lironPath;
+            assert(cards[i]->mountBay(0, path.string(), error));
+            cards[i]->setBayWriteBack(0, true);
+            Bytes block(512, 0x5a);
+            pom2::Disk35Image& image = i == 0
+                ? dynamic_cast<pom2::SmartPort35Unit*>(spLive->unit(0))->image()
+                : *lironLive->drive(0).image();
+            assert(image.writeBlock(3, block.data()));
+            pending[i].slot = i + 1; pending[i].bay = 0; pending[i].label = path.string();
+            assert(cards[i]->prepareFlushBay(0, pending[i].payload, error) && pending[i].payload.valid);
+            // Not diverted yet: the bay names its own file, and so does a remount.
+            const auto info = cards[i]->bayInfo(0);
+            assert(info.divertedTo.empty() && info.remountPath() == path.string());
+        }
+    }
+    auto external = original;
+    external[0] = 0x77;
+    for (const auto& path : { spPath, lironPath }) {
+        write(path, external);
+        fs::last_write_time(path, fs::last_write_time(path) + std::chrono::seconds(5));
+    }
+    assert(storage.commitDeferredFlushes(controller, pending, error));
+    fs::path spCopy, lironCopy;
+    for (const auto& entry : fs::directory_iterator(dir)) {
+        const auto stem = entry.path().stem().string();
+        if (stem.find("remount-sp.guest-") == 0) spCopy = entry.path();
+        if (stem.find("remount-liron.guest-") == 0) lironCopy = entry.path();
+    }
+    assert(!spCopy.empty() && !lironCopy.empty());
+    assert(read(spPath) == external && read(lironPath) == external);
+
+    pom2::StorageCoordinator::RebuildSnapshot snapshot;
+    {
+        auto state = controller.lockState();
+        auto& bus = state.memory().slotBus();
+        for (int slot : {1, 2}) {
+            const auto info = dynamic_cast<pom2::MountableMediaCard*>(bus.peripheral(slot))->bayInfo(0);
+            const std::string copy = (slot == 1 ? spCopy : lironCopy).string();
+            // The panels and the notch still see the mounted image...
+            assert(info.path == (slot == 1 ? spPath : lironPath).string());
+            // ...and a remount opens the copy.
+            assert(info.divertedTo == copy && info.remountPath() == copy);
+        }
+        std::vector<pom2::SessionHostPath> hostPaths;
+        pom2::collectSessionHostPaths(controller, state.memory(), hostPaths);
+        int named = 0;
+        for (const auto& entry : hostPaths) {
+            if (entry.slot == 1 && entry.drive == 0) { assert(entry.path == spCopy.string()); ++named; }
+            if (entry.slot == 2 && entry.drive == 0) { assert(entry.path == lironCopy.string()); ++named; }
+        }
+        assert(named == 2);
+        snapshot = storage.captureRebuildSnapshot(bus);
+    }
+    assert(snapshot.divertedBays.size() == 2);
+
+    // A machine switch writes the path keys alone; an auto-plugged SmartPort
+    // card writes none, diverted or not.
+    {
+        pom2::Settings switched; switched.setReadOnly(true);
+        switched.setString("smartport_slot1_unit0_path", spPath.string());
+        storage.markAutoProvisionedSmartPort(1);
+        storage.persistDivertedBayPaths(switched, snapshot);
+        assert(switched.getString("smartport_slot1_unit0_path", "") == spPath.string());
+        assert(switched.getString("media_slot2_bay0_path", "") == lironCopy.string());
+        storage.clearAutoProvisioned();
+    }
+    // A slot rebuild and the quit: the same, under persistRebuildSettings.
+    storage.persistRebuildSettings(settings, snapshot);
+    assert(settings.getString("smartport_slot1_unit0_path", "") == spCopy.string());
+    assert(settings.getString("smartport_slot1_unit0_type", "") == "35");
+    assert(settings.getString("media_slot2_bay0_path", "") == lironCopy.string());
+
+    // Any later key write of the bay (here the write-back tick) keeps the copy.
+    pom2::Settings ticked; ticked.setReadOnly(true);
+    assert(storage.setMediaBayWriteBack(controller, ticked, 1, 0, true).ok);
+    assert(storage.setMediaBayWriteBack(controller, ticked, 2, 0, true).ok);
+    assert(ticked.getString("smartport_slot1_unit0_path", "") == spCopy.string());
+    assert(ticked.getString("media_slot2_bay0_path", "") == lironCopy.string());
+
+    // The rebuild itself: fresh cards mounted from the keys hold the copies.
+    {
+        auto state = controller.lockState();
+        auto& bus = state.memory().slotBus();
+        dynamic_cast<pom2::SmartPort35Unit*>(dynamic_cast<pom2::SmartPortCard*>(bus.peripheral(1))->unit(0))->image().eject();
+        dynamic_cast<pom2::LironCard*>(bus.peripheral(2))->drive(0).image()->eject();
+        SlotBus rebuilt;
+        rebuilt.plug(1, std::make_unique<pom2::SmartPortCard>(1));
+        rebuilt.plug(2, std::make_unique<pom2::LironCard>(2));
+        const auto restored = storage.restoreMediaFromSettings(rebuilt, settings);
+        assert(restored.unresolvedPathKeys.empty());
+        for (int slot : {1, 2}) {
+            auto* media = dynamic_cast<pom2::MountableMediaCard*>(rebuilt.peripheral(slot));
+            const auto info = media->bayInfo(0);
+            assert(info.loaded && info.path == (slot == 1 ? spCopy : lironCopy).string());
+            (void)media->ejectBay(0);
+        }
+    }
+}
 int main() {
     const auto dir = fs::temp_directory_path() /
         ("pom2-deferred-diversion-" + std::to_string(
@@ -286,5 +415,6 @@ int main() {
     replacementDuringSmartPortCommand(dir, false, 2);
     replacementDuringSmartPortCommand(dir, true, 2);
     smartPortFlushReportsTheDiversion(dir);
+    divertedUnitsComeBackAsTheirCopies(dir);
     fs::remove_all(dir);
 }

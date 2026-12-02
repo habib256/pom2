@@ -228,7 +228,8 @@ public:
     /// What the rewind blob leaves out and a session's exact resume needs:
     /// the card CPU's debt against the next slice (`cpuDebt_`), the host →
     /// card clock remainder (`cardAcc_`) and the card bus's own cycle
-    /// counter. SessionCardsCpu.cpp; apply AFTER loadSnapshotState.
+    /// counter. SessionCardsCpu.cpp; apply AFTER loadSnapshotState. A rewind
+    /// frame carries the same three beside the blob (appendReplayPacing).
     struct SessionPacing { int cpuDebt = 0; uint64_t cardAcc = 0; uint64_t cardCycles = 0; };
     SessionPacing sessionPacing() const
     {
@@ -276,6 +277,9 @@ public:
 
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// SessionPacing, beside the blob in a rewind frame.
+    void appendReplayPacing(std::vector<uint8_t>& out) const override;
+    void loadReplayPacing(const uint8_t* data, std::size_t len) override;
 
     // ─── Inspection (tests, debug panel) ─────────────────────────────────
 
@@ -381,7 +385,8 @@ private:
     /// fast against its own SCC and interval timer (+3.5 % at the 4096-cycle
     /// granularity the pins used, +65 % at a grain of 3). Carrying the debt
     /// makes the rate the same at every granularity. Bounded by the longest
-    /// 65C02 instruction, so it is not snapshot state.
+    /// 65C02 instruction, so it is not in the snapshot blob; a rewind frame
+    /// and a session carry it beside the blob.
     int  cpuDebt_    = 0;
     bool timerFlag_  = false;
     /// Free-running counter behind $7200, the LocalTalk backoff entropy.

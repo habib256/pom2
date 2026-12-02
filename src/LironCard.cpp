@@ -537,6 +537,7 @@ MediaBayInfo LironCard::bayInfo(int bay) const
     if (blk.isLoaded()) {
         info.kindLabel         = "ProDOS HDV";
         info.path              = blk.path();
+        if (!blk.divertedFrom().empty()) info.divertedTo = blk.path();
         info.hostFolder        = blk.hostFolder();
         info.lastError         = blk.lastError();
         info.blockCount        = static_cast<uint32_t>(blk.blockCount());
@@ -559,6 +560,7 @@ MediaBayInfo LironCard::bayInfo(int bay) const
         : img.blockCount() == Disk35Image::kBlockCount    ? "UniDisk 3.5 (intelligent SmartPort, 800K)"
         :                                                   "UniDisk 3.5 (intelligent SmartPort)";
     info.path              = img.path();
+    if (img.persistedPath() != img.path()) info.divertedTo = img.persistedPath();
     info.lastError         = img.lastError().empty() ? blk.lastError() : img.lastError();
     info.blockCount        = img.isLoaded() ? img.blockCount() : 0;
     info.loaded            = img.isLoaded();

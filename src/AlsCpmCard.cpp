@@ -289,3 +289,19 @@ void AlsCpmCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     p += 8;
     std::memcpy(ram_.data(), p, ram_.size());
 }
+
+void AlsCpmCard::appendReplayPacing(std::vector<uint8_t>& out) const
+{
+    pom2::putReplayPacing(out, kMagic, { pom2::pacingBits(busPos_), pom2::pacingBits(busCarry_) });
+}
+
+void AlsCpmCard::loadReplayPacing(const uint8_t* data, std::size_t len)
+{
+    uint64_t words[2] = {};
+    if (!pom2::getReplayPacing(data, len, kMagic, words, 2)) return;
+    const double pos = pom2::pacingValue(words[0]), carry = pom2::pacingValue(words[1]);
+    // Both are fractions of a cycle, as dmaRun leaves them.
+    if (!(pos >= 0.0 && pos < 1.0 && carry >= 0.0 && carry < 1.0)) return;
+    busPos_ = pos;
+    busCarry_ = carry;
+}

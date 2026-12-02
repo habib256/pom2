@@ -669,6 +669,7 @@ bool DiskImage::loadFile(const std::string& imgPath)
         return false;
     }
     *this = std::move(*replacement);
+    mountHold_.hold(imgPath);
     return true;
 }
 
@@ -833,6 +834,7 @@ bool DiskImage::loadFile(const std::string& imgPath, SectorOrder order)
         return false;
     }
     *this = std::move(*replacement);
+    mountHold_.hold(imgPath);
     return true;
 }
 
@@ -1510,6 +1512,7 @@ void DiskImage::eject()
     wozCompatibleHardware_ = 0;
     wozRequiredRamK_ = 0;
     fileStamp_ = {};
+    mountHold_.release();
     optimalBitTiming = 32;   // WOZ2 INFO value must not leak into the next image
     path.clear();
     // Half-framed nibble / destination slot from the ejected medium must not

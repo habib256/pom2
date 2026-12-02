@@ -21,6 +21,7 @@
 
 #include "Z80StateBlob.h"
 
+#include <cmath>
 #include <cstring>
 
 namespace {
@@ -197,4 +198,16 @@ void SoftCardIICard::loadSnapshotState(const uint8_t* data, std::size_t len)
     stalled_ = false;
     p += n;
     std::memcpy(ram_.data(), p, ram_.size());
+}
+
+void SoftCardIICard::appendReplayPacing(std::vector<uint8_t>& out) const
+{
+    pom2::putReplayPacing(out, kMagic, { pom2::pacingBits(tOwed_) });
+}
+
+void SoftCardIICard::loadReplayPacing(const uint8_t* data, std::size_t len)
+{
+    uint64_t owed = 0;
+    if (!pom2::getReplayPacing(data, len, kMagic, &owed, 1)) return;
+    if (std::isfinite(pom2::pacingValue(owed))) tOwed_ = pom2::pacingValue(owed);
 }

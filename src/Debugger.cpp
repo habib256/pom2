@@ -106,6 +106,7 @@ bool Debugger::conditionMatches(uint16_t addr) const
 
 void Debugger::setCondition(DebugAddress at, bool on, Condition condition, const M6502& cpu)
 {
+    at = physicalCell(at);   // as the lists keep it (addBreakpoint)
     conditionCpu_ = &cpu;
     if (at.bank.kind == DebugBank::Any) {
         if (!hasBreakpoint(at.addr)) return;
@@ -139,6 +140,7 @@ bool Debugger::beamInside(const Gate& g, int line, int h)
 
 void Debugger::setBreakpointGate(DebugAddress at, const Gate& gate)
 {
+    at = physicalCell(at);
     const bool there = at.bank.kind == DebugBank::Any ? hasBreakpoint(at.addr)
                                                       : bankBreakpoints_.count(at) != 0;
     if (there) bpGates_[at] = GateState{gate};
@@ -146,6 +148,7 @@ void Debugger::setBreakpointGate(DebugAddress at, const Gate& gate)
 
 void Debugger::setWatchGate(DebugAddress at, const Gate& gate)
 {
+    at = physicalCell(at);
     const bool there = at.bank.kind == DebugBank::Any ? watchpointAt(at.addr) != None
                                                       : bankWatches_.count(at) != 0;
     if (there) wpGates_[at] = GateState{gate};
@@ -434,7 +437,7 @@ void Debugger::onInterruptEntered(const M6502& cpu, uint16_t interruptedPc, int 
     // N" not reached) would count the same pass twice — the shape of the
     // stepSkipFirst_ and resume-amnesty fixes. Take it back.
     uncountPass(bpGates_, {interruptedPc, {}});
-    uncountPass(bpGates_, {interruptedPc, curBank_});
+    uncountPass(bpGates_, physicalCell({interruptedPc, curBank_}));
     if (steppedOffAmnesty_) { amnesties_.push_back(steppedOff_); steppedOffAmnesty_ = false; }
     // The interrupted instruction is offered again after the RTI.
     osCalls_.interrupted6502();
@@ -736,16 +739,18 @@ bool Debugger::breakpointStops(uint16_t pc)
 {
 
     // Both forms are judged (no short-circuit): each counts its own pass.
+    // A qualified breakpoint is filed under the physical cell (physicalCell:
+    // the fetch may reach another cell than `pc` names, A15 inverted).
     const bool wild   = bpCount_ && hasBreakpoint(pc);
-    const bool banked = !bankBreakpoints_.empty() && bankBreakpoints_.count({pc,curBank_});
+    const DebugAddress cell = physicalCell({pc, curBank_});
+    const bool banked = !bankBreakpoints_.empty() && bankBreakpoints_.count(cell);
     if (!wild && !banked) return false;
     const uint64_t now = memory_ ? memory_->videoNow() : 0;
     bool stop = false;
     if (wild && conditionMatches(pc))
         stop |= gateOpens(bpGates_, {pc, {}}, now, -1, false, false);
-    if (banked && (!bankConditions_.count({pc,curBank_}) ||
-                   conditionMatches(bankConditions_.at({pc,curBank_}))))
-        stop |= gateOpens(bpGates_, {pc, curBank_}, now, -1, false, false);
+    if (banked && (!bankConditions_.count(cell) || conditionMatches(bankConditions_.at(cell))))
+        stop |= gateOpens(bpGates_, cell, now, -1, false, false);
     if (!stop) return false;
     hit_ = { Reason::Breakpoint, pc, 0, 0, curBank_ };
     hit_.videoCycle = now;
@@ -764,7 +769,9 @@ void Debugger::noteBankAccess(uint16_t addr, uint8_t value, bool write, DebugBan
     // pending stays exactly as it is.
     if (ownWrite_) return;
     const uint8_t want = write ? Write : Read;
-    const auto found = bankWatches_.find({addr,bank});
+    // The bank-qualified ones are filed under the cell the access reaches.
+    const DebugAddress cell = physicalCell({addr, bank});
+    const auto found = bankWatches_.find(cell);
     const bool wild   = watchpointAt(addr) & want;
     const bool banked = found != bankWatches_.end() && (found->second & want);
     if (!wild && !banked) return;
@@ -778,7 +785,7 @@ void Debugger::noteBankAccess(uint16_t addr, uint8_t value, bool write, DebugBan
     const bool repeat = !busMaster_;
     bool open = false;
     if (wild)   open |= gateOpens(wpGates_, {addr, {}},   cycle, value, write, repeat);
-    if (banked) open |= gateOpens(wpGates_, {addr, bank}, cycle, value, write, repeat);
+    if (banked) open |= gateOpens(wpGates_, cell, cycle, value, write, repeat);
     // Do NOT overwrite an existing un-consumed hit: the first stop wins, and
     // an instruction that touches two watched addresses should report the one
     // that stopped it rather than the last one it happened to reach.
@@ -815,26 +822,33 @@ DebugBank Debugger::resolveBank(uint16_t addr, bool write) const
 {
     return memory_ ? memory_->debugBank(addr,write) : DebugBank{};
 }
+// A qualified breakpoint or watchpoint is kept under the physical cell it
+// names (physicalCell), whichever way it was spelt: `aux0a15:$0123`, taken
+// from a listing while a Premium SoftCard //e inverts A15, is `aux0:$8123`.
+// Every other bank is a physical one already, kept as given — and the session
+// record only ever holds those (SessionDebugger.cpp).
 void Debugger::addBreakpoint(uint16_t addr, DebugBank bank)
 {
+    const DebugAddress at = physicalCell({addr, bank});
     if (bank.kind == DebugBank::Any) addBreakpoint(addr);
-    else { bankBreakpoints_[{addr,bank}] = true; bankConditions_.erase({addr,bank}); }
+    else { bankBreakpoints_[at] = true; bankConditions_.erase(at); }
 }
 void Debugger::removeBreakpoint(uint16_t addr, DebugBank bank)
 {
+    const DebugAddress at = physicalCell({addr, bank});
     if (bank.kind == DebugBank::Any) removeBreakpoint(addr);
-    else { bankBreakpoints_.erase({addr,bank}); bankConditions_.erase({addr,bank}); bpGates_.erase({addr,bank}); }
+    else { bankBreakpoints_.erase(at); bankConditions_.erase(at); bpGates_.erase(at); }
 }
 void Debugger::addConditionalBreakpoint(uint16_t addr, Condition condition, const M6502& cpu, DebugBank bank)
 {
     if (bank.kind == DebugBank::Any) { addConditionalBreakpoint(addr,condition,cpu); return; }
     addBreakpoint(addr,bank);
     conditionCpu_ = &cpu;
-    bankConditions_[{addr,bank}] = condition;
+    bankConditions_[physicalCell({addr, bank})] = condition;
 }
 bool Debugger::hasBreakpoint(uint16_t addr, DebugBank bank) const
 {
-    return hasBreakpoint(addr) || bankBreakpoints_.count({addr,bank});
+    return hasBreakpoint(addr) || bankBreakpoints_.count(physicalCell({addr, bank}));
 }
 std::vector<DebugAddress> Debugger::bankBreakpoints() const
 {
@@ -846,9 +860,10 @@ std::vector<DebugAddress> Debugger::bankBreakpoints() const
 }
 void Debugger::setWatchpoint(uint16_t addr, Access access, DebugBank bank)
 {
+    const DebugAddress at = physicalCell({addr, bank});
     if (bank.kind == DebugBank::Any) setWatchpoint(addr,access);
-    else if (access == None) { bankWatches_.erase({addr,bank}); wpGates_.erase({addr,bank}); }
-    else bankWatches_[{addr,bank}] = access;
+    else if (access == None) { bankWatches_.erase(at); wpGates_.erase(at); }
+    else bankWatches_[at] = access;
 }
 
 void Debugger::clearHit()

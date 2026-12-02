@@ -36,7 +36,13 @@
 //     an older POM2's shared copy moved once to the member it holds
 // 10. names the cache must make: two ShrinkIt disks with one stem, a zip
 //     name that is not UTF-8, a member name too long for a host
+// 11. an older POM2's shared copy in a drive: nothing moves and no layout
+//     marker is written while a medium holds it — the open is served the
+//     older names, saves and all — and the move is made once it is ejected
 
+#include "Disk35Image.h"
+#include "DiskImage.h"
+#include "MediaAutosave.h"
 #include "MediaSource.h"
 #include "NuFxArchive.h"
 #include "SevenZipFixtures.h"
@@ -48,6 +54,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -811,6 +818,97 @@ int main()
             CHECK(get(second) == other && pom2::mediaDisplayName(second).size() <= 170);
         }
 #endif
+    }
+
+    // 11. The one-time move of an older POM2's shared copy, while a drive
+    //     holds that copy (restored at launch from its cache path). It was
+    //     renamed under the mount: the drive went on saving into a name the
+    //     cache no longer served, and every later open lost those saves.
+    {
+        auto endsWith = [](const std::string& s, const std::string& x) {
+            return s.size() >= x.size() && s.compare(s.size() - x.size(), x.size(), x) == 0;
+        };
+        // Each medium claims the file it was read from, and lets go at eject
+        // or when it dies; a move takes the claim along.
+        {
+            const fs::path p35 = dir / "claim.po";
+            put(p35, std::vector<uint8_t>(819200, 0xE5));
+            auto drive35 = std::make_unique<pom2::Disk35Image>();
+            CHECK(drive35->loadFile(p35.string()));
+            CHECK(pom2::mediaFileIsMounted(p35.string()));
+            CHECK(pom2::mediaFileIsMounted((dir / ".." / dir.filename() / "claim.po").string()));
+            auto moved35 = std::make_unique<pom2::Disk35Image>(std::move(*drive35));
+            drive35.reset();
+            CHECK(pom2::mediaFileIsMounted(p35.string()));
+            moved35->eject();
+            CHECK(!pom2::mediaFileIsMounted(p35.string()));
+            CHECK(moved35->loadFile(p35.string()) && pom2::mediaFileIsMounted(p35.string()));
+            moved35.reset();
+            CHECK(!pom2::mediaFileIsMounted(p35.string()));
+        }
+
+        std::vector<uint8_t> side2 = disk;
+        side2[3] ^= 0xFF;
+        // The archive's first disk has a name of its own; the two sides share
+        // one bare name, and the older POM2's file for it is in a drive.
+        put(dir / "held.zip", zipStored({ { "intro.dsk", side2 }, { "side1/game.dsk", disk },
+                                          { "side2/game.dsk", side2 } }));
+        const fs::path heldCache = dir / "held-cache";
+        const auto probe = pom2::resolveMediaSource((dir / "held.zip").string(), heldCache);
+        CHECK(probe.ok && endsWith(probe.localPath, "-intro.dsk"));
+        if (probe.ok) {
+            const std::string k = fs::path(probe.localPath).filename().string().substr(0, 32);
+            fs::remove_all(heldCache, ec);
+            fs::create_directories(heldCache, ec);
+            auto saves = disk;
+            saves[7] ^= 0xFF;
+            const fs::path shared = heldCache / (k + "-game.dsk");
+            const fs::path marker = heldCache / (k + ".leaves");
+            put(shared, saves);                                   // what the older POM2 left
+            auto drive = std::make_unique<DiskImage>();          // ~242 KB: not on the stack
+            CHECK(drive->loadFile(shared.string()));
+            CHECK(pom2::mediaFileIsMounted(shared.string()));
+
+            // Opened into another drive: its first disk, and nothing moved.
+            const auto other = pom2::resolveMediaSource((dir / "held.zip").string(), heldCache);
+            CHECK(other.ok && endsWith(other.localPath, "-intro.dsk") && get(other.localPath) == side2);
+            CHECK(get(shared.string()) == saves);
+            CHECK(!fs::exists(marker) && !fs::exists(heldCache / (k + "-side1_game.dsk")));
+            CHECK(other.note.find("older cache names kept") != std::string::npos);
+
+            // Opened from its side 1: the drive's file, saves and all.
+            put(dir / "held-side1.zip", zipStored({ { "side1/game.dsk", disk }, { "side2/game.dsk", side2 } }));
+            const auto side1 = pom2::resolveMediaSource((dir / "held-side1.zip").string(), heldCache);
+            CHECK(side1.ok);
+            if (side1.ok) {
+                const std::string k1 = fs::path(side1.localPath).filename().string().substr(0, 32);
+                fs::remove(side1.localPath, ec);
+                fs::remove(heldCache / (k1 + ".leaves"), ec);
+                const fs::path shared1 = heldCache / (k1 + "-game.dsk");
+                put(shared1, saves);
+                auto drive1 = std::make_unique<DiskImage>();
+                CHECK(drive1->loadFile(shared1.string()));
+                const auto kept = pom2::resolveMediaSource((dir / "held-side1.zip").string(), heldCache);
+                CHECK(kept.ok && kept.fromCache && fs::equivalent(fs::path(kept.localPath), shared1, ec));
+                CHECK(kept.ok && get(kept.localPath) == saves);
+                CHECK(!fs::exists(heldCache / (k1 + ".leaves")));
+                CHECK(!fs::exists(heldCache / (k1 + "-side1_game.dsk")));
+                // Ejected: the next open makes the move, the saves go along.
+                drive1->eject();
+                CHECK(!pom2::mediaFileIsMounted(shared1.string()));
+                const auto moved = pom2::resolveMediaSource((dir / "held-side1.zip").string(), heldCache);
+                CHECK(moved.ok && endsWith(moved.localPath, "-side1_game.dsk") && get(moved.localPath) == saves);
+                CHECK(!fs::exists(shared1) && fs::exists(heldCache / (k1 + ".leaves")));
+            }
+
+            // The first archive's file leaves the drive with the image.
+            drive.reset();
+            CHECK(!pom2::mediaFileIsMounted(shared.string()));
+            const auto later = pom2::resolveMediaSource((dir / "held.zip").string(), heldCache);
+            CHECK(later.ok && endsWith(later.localPath, "-intro.dsk"));
+            CHECK(get((heldCache / (k + "-side1_game.dsk")).string()) == saves);
+            CHECK(!fs::exists(shared) && fs::exists(marker));
+        }
     }
 
     fs::remove_all(dir, ec);

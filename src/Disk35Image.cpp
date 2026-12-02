@@ -89,6 +89,7 @@ bool Disk35Image::loadFile(const std::string& imgPath)
         return false;
     }
     *this = std::move(replacement);
+    mountHold_.hold(imgPath);
     // Named at once, not on the first capture: `mountId()` must tell this
     // mount from the next even when it never wrote.
     lineage_ = nextMediaCaptureSeq();
@@ -161,6 +162,7 @@ bool Disk35Image::loadPrepared(std::vector<uint8_t>&& bytes, const std::string& 
         return false;
     }
     *this = std::move(replacement);
+    mountHold_.hold(imgPath);
     lineage_ = nextMediaCaptureSeq();
     return true;
 }
@@ -350,6 +352,7 @@ void Disk35Image::eject()
     lastError_.clear();
     autosave_.reset();
     fileStamp_ = {};
+    mountHold_.release();
     lineage_ = 0;
 }
 

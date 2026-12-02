@@ -112,6 +112,9 @@ public:
 
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The bus phase and the carry, beside the blob in a rewind frame.
+    void appendReplayPacing(std::vector<uint8_t>& out) const override;
+    void loadReplayPacing(const uint8_t* data, std::size_t len) override;
 
     /// Apple address behind a bank-0 Z80 address below $E000.
     static uint16_t xlateBank0(uint16_t z80Addr);
@@ -125,7 +128,8 @@ public:
 
     /// Session (SessionCardsCpu.cpp): where in the Apple bus cycle the Z80
     /// stands and the accelerated-cycle carry, both left out of the rewind
-    /// blob (its loader zeroes them). Set them AFTER loadSnapshotState.
+    /// blob (its loader zeroes them; a rewind frame carries them beside the
+    /// blob: appendReplayPacing). Set them AFTER loadSnapshotState.
     double sessionBusPos() const { return busPos_; }
     double sessionBusCarry() const { return busCarry_; }
     void   setSessionBusPhase(double pos, double carry) { busPos_ = pos; busCarry_ = carry; }

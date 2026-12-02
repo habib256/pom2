@@ -191,6 +191,9 @@ pom2::MediaBayInfo ProDOSHardDiskCard::bayInfo(int bay) const
     info.loaded            = b.isLoaded();
     info.busy              = b.isBusy();
     info.path              = b.path();
+    // Already the copy when diverted; said so for the DAN ][, whose bays this
+    // reports and whose keys follow `divertedTo` (StorageCoordinator).
+    if (!b.divertedFrom().empty()) info.divertedTo = b.path();
     info.hostFolder        = b.hostFolder();
     info.lastError         = b.lastError();
     info.blockCount        = static_cast<uint32_t>(b.blockCount());

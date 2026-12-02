@@ -84,6 +84,9 @@ public:
 
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The Z80's T-state debt, beside the blob in a rewind frame.
+    void appendReplayPacing(std::vector<uint8_t>& out) const override;
+    void loadReplayPacing(const uint8_t* data, std::size_t len) override;
 
     // Test/debug hooks.
     const pom2::Z80& z80() const { return z80_; }
@@ -92,7 +95,8 @@ public:
 
     /// Session (SessionCardsCpu.cpp): the boot ROM the card runs, and the
     /// Z80's T-state debt the rewind blob leaves out (set it AFTER
-    /// loadSnapshotState, which clears it).
+    /// loadSnapshotState, which clears it; a rewind frame carries it beside
+    /// the blob: appendReplayPacing).
     const std::array<uint8_t, kRomBytes>& rom() const { return rom_; }
     double sessionTOwed() const { return tOwed_; }
     void   setSessionTOwed(double v) { tOwed_ = v; }

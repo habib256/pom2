@@ -22,6 +22,7 @@
 
 #include "AtomicFileReplace.h"
 #include "ChildProcess.h"
+#include "MediaAutosave.h"
 #include "ResourcePaths.h"
 #include "SevenZipArchive.h"
 #include "Sha256.h"
@@ -496,6 +497,14 @@ struct ArchiveImages {
         return false;
     }
 
+    /// The names an older POM2 gave: every member under its bare one, the
+    /// first of a shared name owning the file. For a cache whose move to
+    /// the new names has to wait (see the caller).
+    void keepBareLeaves()
+    {
+        for (std::size_t i = 0; i < names.size(); ++i) leaves[i] = safeName(names[i]);
+    }
+
     bool read(const std::vector<uint8_t>& packed, std::size_t i, std::vector<uint8_t>& out, std::string& err)
     {
         return isSevenZipKind ? sevenZip.extract(indices[i], out, err, kMaxImageBytes)
@@ -518,17 +527,14 @@ struct ArchiveImages {
     // would hand one member's saves to another. A target already there is
     // never replaced, and in doubt a file stays where it is.
     //
-    // False, with `stuck` naming the file, when a move to a free name failed
-    // (Windows refuses to rename a file another program holds open: an
-    // antivirus, a backup tool). The caller then writes neither the marker
-    // nor any file, so the next mount tries again: marked as done, the move
-    // never happened and the member's saves stayed under another's name.
-    bool adoptSharedLeafCopies(const fs::path& cacheDir, const std::string& k, std::string& stuck) const
+    // Planned first (`sharedLeafMoves`), on the files as found, so the caller
+    // can see whether a drive holds one of them before anything moves.
+    struct LeafMove { fs::path from, to; };
+    std::vector<LeafMove> sharedLeafMoves(const fs::path& cacheDir, const std::string& k) const
     {
         std::error_code ec;
         auto cached = [&](const std::string& leaf) { return cacheDir / pom2::fsPath(k + "-" + leaf); };
-        struct Move { fs::path from, to; };
-        std::vector<Move> moves;
+        std::vector<LeafMove> moves;
         std::unordered_set<std::string> seen;   // bare names whose first member was met
         std::vector<fs::path> found;            // the old files, as found before any move
         for (std::size_t i = 0; i < names.size(); ++i) {
@@ -546,6 +552,18 @@ struct ArchiveImages {
             found.push_back(old);
             if (!earlier && leaves[i] != base) moves.push_back({old, cached(leaves[i])});
         }
+        return moves;
+    }
+
+    // The moves made. False, with `stuck` naming the file, when a move to a
+    // free name failed (Windows refuses to rename a file another program
+    // holds open: an antivirus, a backup tool). The caller then writes
+    // neither the marker nor any file, so the next mount tries again: marked
+    // as done, the move never happened and the member's saves stayed under
+    // another's name.
+    static bool adoptSharedLeafCopies(std::vector<LeafMove> moves, std::string& stuck)
+    {
+        std::error_code ec;
         // A target can be another old file still waiting to move (a member's
         // new name is another's old bare one): move what can, until nothing
         // more can. Each file moves at most once, and only into a free name.
@@ -954,12 +972,29 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
             // a later mount, finding a member's copy missing (the set cap, a
             // failed write, a file removed), moved another member's saves
             // into it.
+            //
+            // A file the move would rename may be in a drive: restored at
+            // launch from its cache path, or mounted by an older POM2's run of
+            // this archive. Renamed under it, the mount saved into a name the
+            // new layout no longer uses (or that another disk now owns), and
+            // every later open of the archive served the copy without those
+            // saves. So while a live medium holds one of them, nothing moves
+            // and no marker is written: this open is served the older layout
+            // as it stands — the guest's saves are in it — and the move is
+            // made at an open after that disk has left the drive.
+            bool movesWait = false;
             if (members.renamesLeaves()) {
                 const fs::path marker = cacheDir / pom2::fsPath(k + ".leaves");
                 const bool layoutKnown = fs::exists(marker, ec) || ec;   // in doubt, nothing moves
-                if (!layoutKnown) {
+                const auto moves = layoutKnown ? std::vector<ArchiveImages::LeafMove>()
+                                               : members.sharedLeafMoves(cacheDir, k);
+                for (const auto& m : moves)
+                    if (pom2::mediaFileIsMounted(pom2::utf8(m.from))) { movesWait = true; break; }
+                if (movesWait) {
+                    members.keepBareLeaves();
+                } else if (!layoutKnown) {
                     std::string stuck;
-                    if (!members.adoptSharedLeafCopies(cacheDir, k, stuck)) {
+                    if (!ArchiveImages::adoptSharedLeafCopies(moves, stuck)) {
                         r.error = "the media cache could not move " + stuck
                                 + " to its new name (another program may hold it open; try again)";
                         return r;
@@ -1012,6 +1047,9 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
                         + " disks in the " + members.kind
                         + (members.playlist.empty() ? std::string() : "'s playlist " + members.playlist)
                         + ": change disk from the drive's menu";
+            if (movesWait)
+                r.note += std::string(r.note.empty() ? "" : ", ")
+                        + "older cache names kept while one of its disks is in a drive";
             if (leftOut > 0)
                 r.note += std::string(r.note.empty() ? "" : ", ") + std::to_string(leftOut)
                         + (leftOut == 1 ? " more disk" : " more disks") + " left in the " + members.kind

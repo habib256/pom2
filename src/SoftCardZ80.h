@@ -102,6 +102,9 @@ public:
     // ── snapshot / rewind ────────────────────────────────────────────
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The accelerated-cycle carry, beside the blob in a rewind frame.
+    void appendReplayPacing(std::vector<uint8_t>& out) const override;
+    void loadReplayPacing(const uint8_t* data, std::size_t len) override;
 
     /// Test/debug hooks.
     const pom2::Z80& z80() const { return z80_; }
@@ -110,7 +113,8 @@ public:
 
     /// Session (SessionCardsCpu.cpp): the fraction of an accelerated CPU
     /// cycle owed between two Z80 instructions, which the rewind blob leaves
-    /// out (it is non-zero only under an accelerator). Set it AFTER
+    /// out (it is non-zero only under an accelerator; a rewind frame
+    /// carries it beside the blob: appendReplayPacing). Set it AFTER
     /// loadSnapshotState, which clears it.
     double sessionBusCarry() const { return busCarry_; }
     void   setSessionBusCarry(double v) { busCarry_ = v; }

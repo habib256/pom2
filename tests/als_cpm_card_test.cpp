@@ -169,6 +169,26 @@ void testSnapshot()
     b.loadSnapshotState(blob.data(), blob.size());
     CHECK(b.z80().getState().pc == 0x1234 && b.z80().getState().a == 0x5A);
     CHECK(blob.size() > 0x10000);
+
+    // The bus phase and carry the blob leaves out: a rewind frame records
+    // them beside the blob and puts them back after it. Another card's
+    // pacing, or a phase no bus cycle has, changes nothing.
+    a.setSessionBusPhase(0.25, 0.5);
+    std::vector<uint8_t> pacing;
+    a.appendReplayPacing(pacing);
+    AlsCpmCard c;
+    c.setSessionBusPhase(0.75, 0.125);
+    c.loadSnapshotState(blob.data(), blob.size());
+    CHECK(c.sessionBusPos() == 0.0 && c.sessionBusCarry() == 0.0);
+    c.loadReplayPacing(pacing.data(), pacing.size());
+    CHECK(c.sessionBusPos() == 0.25 && c.sessionBusCarry() == 0.5);
+    a.setSessionBusPhase(1.5, 0.0);
+    std::vector<uint8_t> outOfRange;
+    a.appendReplayPacing(outOfRange);
+    c.loadReplayPacing(outOfRange.data(), outOfRange.size());
+    pacing[0] ^= 0xFF;
+    c.loadReplayPacing(pacing.data(), pacing.size());
+    CHECK(c.sessionBusPos() == 0.25 && c.sessionBusCarry() == 0.5);
 }
 
 // Speed: 6 MHz on the card's RAM; an Apple access waits for a bus-cycle

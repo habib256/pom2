@@ -142,6 +142,31 @@ int main()
         assert(!result.ok);
         checkState(cpu, mem, 65, 65'000);
     }
+    // The same for a card's pacing (PACEn): only the ring writes it.
+    {
+        setState(cpu, mem, 64, 64'000);
+        std::vector<uint8_t> hostile;
+        pom2::SnapshotWriter w(hostile);
+        auto h = w.beginSection("CPU");
+        w.writeU16(0x4321);
+        for (int i = 0; i < 5; ++i) w.writeU8(static_cast<uint8_t>(i + 1));
+        w.writeU8(cpu.getCpuMode() == M6502::CpuMode::CMOS ? 1 : 0);   // this core's
+        w.writeU64(4321);
+        w.writeU8(0);
+        w.endSection(h);
+        w.writeSection("MEM", mem.data(), 0x10000);
+        std::vector<uint8_t> mex;           // complete otherwise: PACE6 is the only fault
+        mem.appendSnapshotState(mex);
+        w.writeSection("MEX", mex.data(), mex.size());
+        const uint8_t pacePayload[16] = {};
+        w.writeSection("PACE6", pacePayload, sizeof(pacePayload));
+        assert(w.finish());
+
+        pom2::SnapshotReader reader(hostile.data(), hostile.size());
+        const auto result = pom2::restoreMachineState(reader, cpu, mem);
+        assert(!result.ok);
+        checkState(cpu, mem, 64, 64'000);
+    }
 
     // A late malformed section must roll back CPU, RAM and extended memory,
     // not leave a hybrid machine after reporting failure.

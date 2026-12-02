@@ -56,6 +56,20 @@ struct MediaBayInfo
     std::string kindLabel;        // media kind in this bay ("3.5\" 800K",
                                   // "ProDOS HDV", …); empty = use card label
     std::string path;             // mounted image path ("" = nothing mounted)
+    /// Where this mount's saves go since another program changed the image
+    /// it opened (MediaAutosave.h, "External change"), "" while they still go
+    /// into that image. A 3.5" image keeps `path` on the image and saves to a
+    /// `.guest-…` sibling; a block image moves `path` itself to its copy, so
+    /// both name the copy. `path` stays what the panels show and what the
+    /// notch matches; a remount reads `remountPath()`.
+    std::string divertedTo;
+    /// The file a remount must open — a slot rebuild, a machine switch, the
+    /// next launch, a session's reopen. Remounting `path` there put the other
+    /// program's file back in the drive and the guest's next saves into it.
+    const std::string& remountPath() const
+    {
+        return divertedTo.empty() ? path : divertedTo;
+    }
     /// The host directory a synthesised ProDOS volume is served from, as the
     /// backing holds it ("" = not a host folder). `path` is only the label
     /// ("[host folder] /work") and cannot be compared as a file: the "one

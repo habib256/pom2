@@ -19,6 +19,7 @@ bool DiskImage::bindSnapshotBacking(const std::string& backing, const DiskImage*
         (!wozFormat && sectorOrder != baseline->sectorOrder))
         return false;
     path = backing;
+    mountHold_.hold(backing);
     fileStamp_ = live ? live->fileStamp_ : baseline->fileStamp_;
     if (live && live->lineage_ != 0) lineage_ = live->lineage_;
     detachedSession_ = false;

@@ -28,8 +28,11 @@ accelerator.
 - A floppy whose image another program changed comes back as the copy POM2
   was saving it to after a Slot Config Apply, a machine switch, a relaunch or
   a session reopen. It came back as the other program's file, and the guest's
-  next saves went into it. Disk II and //c+ 3.5" drives; 3.5" units on
-  SmartPort and Liron cards still reopen the original file.
+  next saves went into it. Every drive: Disk II, //c+ 3.5", the 3.5" and
+  hard-disk units of SmartPort and Liron cards, the DAN ][ (a bay tells its
+  image from the file a remount opens: `MediaBayInfo::remountPath()`). A
+  Slot Config Apply records the disks after its own save, so a disk first
+  diverted by that save comes back as its copy too.
 - Write-protecting a `.guest-…` copy or a `.recovered.woz` is respected: the
   disk carries on in a fresh copy and the protected file is not written again.
 - HDV: a diverted copy that was deleted is made again, whole (every later
@@ -47,9 +50,12 @@ accelerator.
 - A cache move that fails is reported and tried again at the next open,
   instead of being recorded as done. A crafted `.7z` cannot make POM2 decode
   gigabytes for a few kilobytes: the set stops at 256 MiB of solid blocks.
-- Not closed: the one-time move of an old shared cache copy can rename a file
-  a drive is using. It needs the list of mounted paths, which the media
-  source does not have.
+- The one-time move of an older shared cache copy no longer renames a file a
+  drive is using (the drive then saved into a name the cache never served
+  again). Every disk image claims the file it was read from, in the app, the
+  libretro core and headless alike; while one of an archive's disks is in a
+  drive the archive opens with its older cache names, and the move happens
+  at the first open after the eject.
 
 **Paths and the control server**
 
@@ -99,10 +105,24 @@ accelerator.
   longer hangs the UI.
 - Premium SoftCard //e: with the A15 flip and ALTZP, the heatmap records
   `$D000-$FFFF` on the aux RAM the CPU reaches; a Memory Viewer on aux shows
-  the text page at `$0400-$07FF`, not the card's DRAM. Not closed: the debug
-  bank and breakpoints there, the magnified zero-page and stack grids, and a
-  Step Back while a card's Z80 runs (the cards drop their pacing remainder
-  when a frame is restored, so the replay runs the Z80 slightly ahead).
+  the text page at `$0400-$07FF`, not the card's DRAM.
+- Premium SoftCard //e, A15 inverted: a bank-qualified breakpoint, BPMR or
+  BPMW stops on the physical aux cell the 6502 reaches. `aux0:$4123` catches
+  a flipped ALTZP write to `$D123` in bank 1 and `aux0lc1:$D123` no longer
+  does; `aux0:$8123` catches a flipped access to `$0123`. The listing names
+  such an access `aux0a15` (`aux0a15lc1` / `lc2`); a breakpoint typed that
+  way is kept under the cell it reaches, so saved sessions hold only
+  physical banks and an older POM2 reads them. The heatmap's magnified
+  zero-page and stack grids follow the CPU to aux `$8000-$81FF`. Still
+  named `aux0:$0400-$07FF`: the card's own DRAM under the text page.
+- Step Back / Run Back while a card's own processor runs (Premium SoftCard,
+  Applicard, SoftCard II, SoftCard, ALS CP/M Card, Workstation Card) land the
+  card where it was. Restoring a rewind frame restarted the card's leftover
+  timing at zero, so each replay ran its Z80 or 65C02 slightly ahead. A
+  rewind frame records that timing beside the card (`PACEn`, never in a
+  file), and under an accelerator every card's share of a bus tick. The
+  replay check covers those processors: one that strays is refused and the
+  machine put back.
 
 ## 2026-12-01 — Ten bug hunts: data safety, session paths, time, the new inspectors
 

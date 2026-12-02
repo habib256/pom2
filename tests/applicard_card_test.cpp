@@ -140,6 +140,28 @@ void testSnapshot()
     std::vector<uint8_t> bc, bd;
     c.appendSnapshotState(bc); d.appendSnapshotState(bd);
     CHECK(bc == bd);
+
+    // ...and from a rewind frame it runs as the ORIGINAL did: the frame
+    // records the debt beside the blob and puts it back after it. From zero
+    // the Z80 ran up to an instruction ahead of the run being replayed.
+    CHECK(a.sessionTOwed() != 0.0);
+    std::vector<uint8_t> pacing;
+    a.appendReplayPacing(pacing);
+    ApplicardCard e;
+    e.loadRom(testRom());
+    e.loadSnapshotState(blob.data(), blob.size());
+    CHECK(e.sessionTOwed() == 0.0);
+    e.loadReplayPacing(pacing.data(), pacing.size());
+    CHECK(e.sessionTOwed() == a.sessionTOwed());
+    for (int i = 0; i < 50; ++i) { a.advanceCycles(3); e.advanceCycles(3); }
+    std::vector<uint8_t> ba, be;
+    a.appendSnapshotState(ba); e.appendSnapshotState(be);
+    CHECK(ba == be && e.sessionTOwed() == a.sessionTOwed());
+    // Another card's pacing changes nothing.
+    pacing[0] ^= 0xFF;
+    e.setSessionTOwed(-0.5);
+    e.loadReplayPacing(pacing.data(), pacing.size());
+    CHECK(e.sessionTOwed() == -0.5);
 }
 
 uint16_t textRowBase(int row) { return uint16_t(0x0400 + (row % 8) * 0x80 + (row / 8) * 0x28); }

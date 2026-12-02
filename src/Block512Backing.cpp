@@ -311,6 +311,7 @@ bool Block512Backing::adoptPrepared(PreparedImage&& prepared)
     anyDirty_ = false;
     path_     = path;
     mountStamp_ = prepared.stamp;
+    mountHold_.hold(path);
     awaitingDivert_ = false;
     diverted_ = false;
     divertedFrom_.clear();
@@ -370,6 +371,7 @@ bool Block512Backing::loadFromBytes(std::vector<uint8_t> bytes,
     anyDirty_ = false;
     path_     = label;
     mountStamp_ = {};
+    mountHold_.release();
     awaitingDivert_ = false;
     diverted_ = false;
     divertedFrom_.clear();
@@ -395,6 +397,7 @@ void Block512Backing::eject()
     dataLength_ = 0;
     path_.clear();
     mountStamp_ = {};
+    mountHold_.release();
     awaitingDivert_ = false;
     diverted_ = false;
     divertedFrom_.clear();

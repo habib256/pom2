@@ -1445,6 +1445,26 @@ void replayAndFlip()
         const HeatData::Cell now = MemoryHeatmap::cellNow(aux, 0xD010, true);
         assert(now.plane == HeatData::kAux0 && now.phys == 0x4010 && "the rails and Go to agree");
     }
+    // ALTZP under the flip: the CPU's zero page and stack are aux $8000-$81FF,
+    // and the magnified grids are aimed there, not at aux $0000-$01FF.
+    aux.memWrite(0x0150, 0x42);                 // a push's cell
+    assert(aux.auxPhysicalPeek(0, 0x8150) == 0x42);
+    assert(stampOf(heat2, HeatData::kAux0, HeatData::Write, 0x8150) != 0 && "the stack the CPU uses");
+    assert(stampOf(heat2, HeatData::kAux0, HeatData::Write, 0x0150) == 0);
+    {
+        const HeatData::Cell zp = MemoryHeatmap::cellNow(aux, 0x0000);
+        const HeatData::Cell stack = MemoryHeatmap::cellNow(aux, 0x0100);
+        assert(zp.plane == HeatData::kAux0 && zp.phys == 0x8000 && stack.phys == 0x8100);
+        std::vector<hv::MagGrid> grids(3);
+        grids[0].kind = hv::MagGrid::Io;
+        grids[1].kind = hv::MagGrid::ZeroPage;
+        grids[2].kind = hv::MagGrid::Stack;
+        hv::aimMagGrids(grids, zp.phys, stack.phys);
+        assert(grids[0].address(0x66) == 0xC066 && "the I/O page does not move");
+        assert(grids[1].address(0x10) == 0x8010 && grids[2].address(0xFF) == 0x81FF && "the cells the CPU reaches");
+        hv::aimMagGrids(grids, 0x0000, 0x0100);
+        assert(grids[1].address(0x10) == 0x0010 && grids[2].address(0xFF) == 0x01FF);
+    }
     aux.memWrite(0xC008, 0);
     aux.setHeatSink(nullptr);
     aux.setAuxSlotPort(nullptr);

@@ -35,6 +35,12 @@
 //   SLOTn optional  per-card volatile state (e.g. DiskIICard head/LSS), n =
 //                   0-7 (0 = the //e aux slot's Premium SoftCard) — written
 //                   ONLY when captureMachineState(includeSlots=true).
+//   PACEn optional  same condition: the card's bus-clock fraction (8 bytes)
+//                   and its processor's pacing (SlotPeripheral::
+//                   appendReplayPacing), applied after every SLOTn; written
+//                   only when the fraction is non-zero or the card has a
+//                   pacing, and a rewind restore with none for a slot sets
+//                   that slot's fraction to zero.
 //
 // `includeSlots` is the dividing line: the rewind ring buffer passes true so
 // a rewind during disk I/O restores the drive head and writable non-WOZ
@@ -42,8 +48,9 @@
 // `/snapshot` path passes false, keeping its documented "disk/slot state
 // deliberately excluded" (CLAUDE.md) file contract — an archival snapshot
 // can outlive a media swap, where a stale head position would mismatch.
-// restoreMachineState applies SLOTn only on its trusted rewind path;
-// transactional external loads reject them to protect host-backed devices.
+// restoreMachineState applies SLOTn and PACEn only on its trusted rewind
+// path; transactional external loads reject them to protect host-backed
+// devices.
 // The functions take a SnapshotWriter/Reader so the caller chooses the
 // backend (file for /snapshot, in-memory vector for rewind).
 

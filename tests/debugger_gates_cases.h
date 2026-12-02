@@ -31,6 +31,7 @@
 #include "MemoryHeatmap.h"
 
 #include <chrono>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -1282,6 +1283,111 @@ static void testAReplayThatDivergesIsNotLandedOn()
     std::printf("[ OK ] a replay that takes another path is caught, and the machine put back\n");
 }
 
+// A card with a processor of its own, as a Z80 card has one: "instructions"
+// of 3 T-states at 1.7 T-states per CPU cycle, the rest owed from one call to
+// the next. The count is its blob; what it owes is its replay pacing, which
+// the blob's load starts at zero as the real cards' do. `stray` makes each
+// instruction count by a number the card keeps nowhere a frame can see.
+constexpr char kPacedProcessorTag[4] = {'P', 'P', 'T', '1'};
+struct PacedProcessor final : SlotPeripheral {
+    double owed = 0.0;
+    uint32_t ran = 0;
+    bool stray = false;
+    uint32_t unrecorded = 0;
+    std::string_view name() const override { return "paced processor test"; }
+    void advanceCycles(int cycles) override {
+        owed += cycles * 1.7;
+        while (owed > 0.0) { owed -= 3.0; ran += stray ? unrecorded++ : 1; }
+    }
+    void appendSnapshotState(std::vector<uint8_t>& out) const override {
+        out.insert(out.end(), kPacedProcessorTag, kPacedProcessorTag + 4);
+        for (int i = 0; i < 4; ++i) out.push_back(static_cast<uint8_t>(ran >> (8 * i)));
+    }
+    void loadSnapshotState(const uint8_t* data, std::size_t len) override {
+        if (len != 8 || std::memcmp(data, kPacedProcessorTag, 4) != 0) return;
+        owed = 0.0;
+        ran = 0;
+        for (int i = 0; i < 4; ++i) ran |= static_cast<uint32_t>(data[4 + i]) << (8 * i);
+    }
+    void appendReplayPacing(std::vector<uint8_t>& out) const override {
+        pom2::putReplayPacing(out, kPacedProcessorTag, { pom2::pacingBits(owed) });
+    }
+    void loadReplayPacing(const uint8_t* data, std::size_t len) override {
+        uint64_t bits = 0;
+        if (pom2::getReplayPacing(data, len, kPacedProcessorTag, &bits, 1))
+            owed = pom2::pacingValue(bits);
+    }
+};
+
+// Step Back over a card's processor lands where the processor WAS: a replay
+// of a rewind frame runs it with what it owed when the frame was captured,
+// not from zero — which ran it up to an instruction ahead of the original,
+// in a state the machine never had, and nothing the 6502 sees told.
+static void testStepBackKeepsACardProcessorsPace()
+{
+    using Mode = EmulationController::Mode;
+    EmulationController ctrl;
+    loadBackLoop(ctrl);
+    PacedProcessor* card = nullptr;
+    {
+        auto owned = std::make_unique<PacedProcessor>();
+        card = owned.get();
+        auto st = ctrl.lockState();
+        st.memory().slotBus().plug(3, std::move(owned));
+    }
+    ctrl.rewind().setEnabled(true);
+    ctrl.setMode(Mode::Running);
+    for (int i = 0; i < 6; ++i) ctrl.tickFrame();
+    ctrl.setMode(Mode::Stopped);
+    struct Pace { uint64_t cycle; uint32_t ran; double owed;
+        bool operator==(const Pace& o) const { return cycle == o.cycle && ran == o.ran && owed == o.owed; } };
+    const auto pace = [&] {
+        auto st = ctrl.lockState();
+        return Pace{st.memory().getCycleCounter(), card->ran, card->owed};
+    };
+    std::vector<Pace> forward{pace()};
+    for (int i = 0; i < 40; ++i) { ctrl.requestStep(1); ctrl.tickFrame(); forward.push_back(pace()); }
+    for (std::size_t i = forward.size() - 1; i-- > 0;) {
+        assert(ctrl.debugStepBack() && "a replay that ran the card's processor as recorded was refused");
+        assert(pace() == forward[i] && "the card's processor landed where it never was");
+    }
+    // Run Back checks every frame it replays against the next one's record,
+    // the card's processor included: exact pacing passes it.
+    assert(ctrl.debugRunBack());
+    std::printf("[ OK ] Step Back lands a card's processor where it was\n");
+}
+
+// The replay check sees a card's processor. One that strays where the 6502
+// sees nothing (here by a count no frame records) is caught as the 6502's
+// own straying is: refused, and the machine as it was.
+static void testAStrayingCardProcessorIsNotLandedOn()
+{
+    using Mode = EmulationController::Mode;
+    EmulationController ctrl;
+    loadBackLoop(ctrl);
+    PacedProcessor* card = nullptr;
+    {
+        auto owned = std::make_unique<PacedProcessor>();
+        owned->stray = true;
+        card = owned.get();
+        auto st = ctrl.lockState();
+        st.memory().slotBus().plug(3, std::move(owned));
+    }
+    ctrl.rewind().setEnabled(true);
+    ctrl.setMode(Mode::Running);
+    for (int i = 0; i < 4; ++i) ctrl.tickFrame();
+    ctrl.setMode(Mode::Stopped);
+    const auto seen = [&] {
+        auto st = ctrl.lockState();
+        return std::make_pair(st.memory().getCycleCounter(), card->ran);
+    };
+    const auto before = seen();
+    { auto st = ctrl.lockState(); assert(ctrl.debugCanStepBack()); }
+    assert(!ctrl.debugStepBack() && "a replay whose card processor strayed was landed on");
+    assert(seen() == before && "the machine is not as it was");
+    std::printf("[ OK ] a card processor that strays in a replay is caught\n");
+}
+
 // After a Step Back the screen still has its page flips: the soft-switch log
 // of the frame in progress and the frame published before it are rebuilt by
 // re-executing the frames that lead to the landing (a restore empties them).
@@ -1499,6 +1605,8 @@ static void runGateCases()
     testAnInterruptKeepsTheAmnestyItHoldsUp();
     testStepBackKeepsThePageFlips();
     testAReplayThatDivergesIsNotLandedOn();
+    testStepBackKeepsACardProcessorsPace();
+    testAStrayingCardProcessorIsNotLandedOn();
     testHostInputAndTheWayBack();
     testReplayRestoresTheKeyboard();
     testBootPrimingIsNotAPass();

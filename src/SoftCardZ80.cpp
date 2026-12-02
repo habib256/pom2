@@ -230,3 +230,16 @@ void SoftCardZ80::loadSnapshotState(const uint8_t* data, std::size_t len)
     }
     z80_.setState(s);
 }
+
+void SoftCardZ80::appendReplayPacing(std::vector<uint8_t>& out) const
+{
+    pom2::putReplayPacing(out, kMagic, { pom2::pacingBits(busCarry_) });
+}
+
+void SoftCardZ80::loadReplayPacing(const uint8_t* data, std::size_t len)
+{
+    uint64_t carry = 0;
+    if (!pom2::getReplayPacing(data, len, kMagic, &carry, 1)) return;
+    const double v = pom2::pacingValue(carry);
+    if (v >= 0.0 && v < 1.0) busCarry_ = v;    // a fraction, as dmaRun leaves it
+}

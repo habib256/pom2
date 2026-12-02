@@ -185,6 +185,20 @@ void testToggleAndResume()
     card->loadSnapshotState(junk, sizeof(junk));
     assert(card->z80().getPC() == 0x0013);
 
+    // The accelerated-cycle carry the blob leaves out: a rewind frame
+    // records it beside the blob and puts it back after it. Another card's
+    // pacing is ignored.
+    card->setSessionBusCarry(0.75);
+    std::vector<uint8_t> pacing;
+    card->appendReplayPacing(pacing);
+    card->loadSnapshotState(blob.data(), blob.size());
+    assert(card->sessionBusCarry() == 0.0);
+    card->loadReplayPacing(pacing.data(), pacing.size());
+    assert(card->sessionBusCarry() == 0.75);
+    card->loadReplayPacing(junk, sizeof(junk));
+    assert(card->sessionBusCarry() == 0.75);
+    card->setSessionBusCarry(0.0);
+
     // Bus RESET: disarm + re-latch first boot (MAME reset_from_bus).
     mem.slotBus().reset();
     assert(!card->dmaActive());

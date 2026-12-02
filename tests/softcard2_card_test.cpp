@@ -140,6 +140,21 @@ void testSnapshot()
     CHECK(b.z80().getState().a == 0x77);            // resumed mid-instruction
     CHECK(b.booting());
     CHECK(blob.size() > 0x10000);
+
+    // The Z80's debt the blob leaves out: a rewind frame records it beside
+    // the blob and puts it back after it; another card's pacing is ignored.
+    a.setSessionTOwed(-1.5);
+    std::vector<uint8_t> pacing;
+    a.appendReplayPacing(pacing);
+    SoftCardIICard c;
+    c.loadSnapshotState(blob.data(), blob.size());
+    CHECK(c.sessionTOwed() == 0.0);
+    c.loadReplayPacing(pacing.data(), pacing.size());
+    CHECK(c.sessionTOwed() == -1.5);
+    pacing[0] ^= 0xFF;
+    c.setSessionTOwed(-0.5);
+    c.loadReplayPacing(pacing.data(), pacing.size());
+    CHECK(c.sessionTOwed() == -0.5);
 }
 
 uint16_t textRowBase(int row) { return uint16_t(0x0400 + (row % 8) * 0x80 + (row / 8) * 0x28); }

@@ -87,6 +87,9 @@ public:
 
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The Z80's T-state debt, beside the blob in a rewind frame.
+    void appendReplayPacing(std::vector<uint8_t>& out) const override;
+    void loadReplayPacing(const uint8_t* data, std::size_t len) override;
 
     /// Am2950 status byte: bit 7 = `readable`, bit 0 = `writePending`.
     static uint8_t status(bool readable, bool writePending)
@@ -102,7 +105,8 @@ public:
 
     /// Session (SessionCardsCpu.cpp): the Z80's T-states owed to or by the
     /// elapsed CPU time, which the rewind blob leaves out (its loader
-    /// restarts it at zero). Set it AFTER loadSnapshotState.
+    /// restarts it at zero; a rewind frame carries it beside the blob:
+    /// appendReplayPacing). Set it AFTER loadSnapshotState.
     double sessionTOwed() const { return tOwed_; }
     void   setSessionTOwed(double v) { tOwed_ = v; }
 

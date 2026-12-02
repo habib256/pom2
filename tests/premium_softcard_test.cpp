@@ -184,6 +184,7 @@ void testRewindCapturesSlot0()
     s.pc = 0x1234; s.a = 0x5A;
     card->z80().setState(s);
     mem.auxPhysical(0x0400) = 0x77;              // the card's own DRAM cell
+    card->setSessionTOwed(-1.25);                // part of an instruction run ahead
 
     std::vector<uint8_t> blob;
     {
@@ -194,6 +195,7 @@ void testRewindCapturesSlot0()
     s.pc = 0x4321; s.a = 0x00;
     card->z80().setState(s);
     mem.auxPhysical(0x0400) = 0x00;
+    card->setSessionTOwed(-2.5);
 
     pom2::SnapshotReader r(blob.data(), blob.size());
     const auto res = pom2::restoreMachineState(r, cpu, mem, /*transactional=*/false);
@@ -201,6 +203,33 @@ void testRewindCapturesSlot0()
     CHECK(card->reg() == 0x41);
     CHECK(card->z80().getState().pc == 0x1234 && card->z80().getState().a == 0x5A);
     CHECK(mem.auxPhysical(0x0400) == 0x77);
+    // The frame's Z80 debt comes back with it: a replay restarted at zero
+    // ran the Z80 up to an instruction ahead of the run it repeats.
+    CHECK(card->sessionTOwed() == -1.25);
+
+    // Another card's pacing, or a damaged one, changes nothing.
+    std::vector<uint8_t> pacing;
+    card->appendReplayPacing(pacing);
+    CHECK(pacing.size() == 12);
+    pacing[0] ^= 0xFF;
+    card->setSessionTOwed(-0.5);
+    card->loadReplayPacing(pacing.data(), pacing.size());
+    CHECK(card->sessionTOwed() == -0.5);
+
+    // A file snapshot carries none: the debt starts at zero there, never
+    // with the live one.
+    blob.clear();
+    {
+        pom2::SnapshotWriter w(blob);
+        pom2::captureMachineState(w, cpu, mem, /*includeSlots=*/false);
+    }
+    std::string name;
+    uint32_t len = 0;
+    pom2::SnapshotReader sections(blob.data(), blob.size());
+    while (sections.nextSection(name, len)) {
+        CHECK(name.compare(0, 4, "PACE") != 0);
+        sections.skipCurrentSection();
+    }
 }
 
 uint16_t textRowBase(int row) { return uint16_t(0x0400 + (row % 8) * 0x80 + (row / 8) * 0x28); }

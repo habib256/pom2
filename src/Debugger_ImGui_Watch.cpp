@@ -80,10 +80,14 @@ void Debugger_ImGui::renderWatch(EmulationController& ctrl, bool* open)
             now[i].lo = mem.peekCpuView(at.addr);
             now[i].hi = mem.peekCpuView(hiAddr);
             // Both bytes of a word must be in the bank asked for, or the
-            // value shown is not that bank's word.
+            // value shown is not that bank's word. Compared as the cells
+            // they are (physicalCell): under a Premium SoftCard //e's A15
+            // flip the CPU address reaches another cell than it names.
+            const auto reaches = [&](uint16_t a) {
+                return physicalCell({a, mem.debugBank(a)}) == physicalCell({a, at.bank});
+            };
             now[i].mapped = at.bank.kind == DebugBank::Any ||
-                            (mem.debugBank(at.addr) == at.bank &&
-                             (!word || mem.debugBank(hiAddr) == at.bank));
+                            (reaches(at.addr) && (!word || reaches(hiAddr)));
         }
     }
     const bool running = ctrl.getMode() == EmulationController::Mode::Running;
