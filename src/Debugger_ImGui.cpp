@@ -1396,9 +1396,12 @@ void Debugger_ImGui::drawSource(EmulationController& ctrl, const Snapshot& snap)
     ImGui::Text("%s -> %s:%u",location.text().c_str(),entry->file.c_str(),entry->line);
     if (ImGui::Button("Break at source line")) {
         auto st=ctrl.lockState();
-        // Not over one that is there: adding again drops its condition.
+        // Not over one that is there: adding again drops its condition. The
+        // list holds cells (physicalCell): a map row spelt aux0a15:… is
+        // compared as the cell it reaches.
         bool there=false;
-        for (const DebugAddress& b : ctrl.debugger().bankBreakpoints()) there |= b==entry->start;
+        const DebugAddress cell=physicalCell(entry->start);
+        for (const DebugAddress& b : ctrl.debugger().bankBreakpoints()) there |= b==cell;
         if (!there) ctrl.debugger().addBreakpoint(entry->start.addr,entry->start.bank);
         ctrl.syncDebugHook();
     }

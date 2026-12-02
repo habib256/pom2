@@ -50,6 +50,7 @@
 #include "FloppyEmuDevice.h"
 #include "ImageWriter.h"
 #include "Logger.h"
+#include "MediaAutosave.h"
 #include "NtscPostProcessor.h"
 #include "NetworkCoordinator.h"
 #include "PrinterCoordinator.h"
@@ -67,9 +68,29 @@
 #include "Voxel3DRenderer.h"
 
 #include <array>
+#include <atomic>
 #include <cassert>
+#include <cstdint>
 #include <mutex>
 #include <string>
+
+void MainWindow::persistMediaDiversions()
+{
+    // A disk that began saving to a copy beside its image (another program
+    // rewrote the image) must be remounted as that copy, and the next launch
+    // remounts what the keys name. The background autosave finds most of
+    // these and told no key: until the next Apply or clean quit they named
+    // the other program's file, and a crash in between relaunched on it.
+    // One atomic load a frame; the rewrite runs only when the count moved.
+    static std::uint64_t seen = 0;   // one MainWindow per process
+    const std::uint64_t epoch = pom2::mediaDiversionEpoch().load(std::memory_order_acquire);
+    if (epoch == seen) return;
+    seen = epoch;
+    // As at the quit: a loaded session's machine writes no media keys, and a
+    // kiosk none at all.
+    if (sessionMachineActive_ || settingsReadOnly()) return;
+    storageCoordinator_->persistMediaDiversions(*controller, *settings);
+}
 
 void MainWindow::persistSession(bool flushMedia)
 {
@@ -138,10 +159,21 @@ void MainWindow::persistSession(bool flushMedia)
     // user opted in to write-back. Mirrors the Disk II save-on-shutdown
     // hook so changes survive a hard quit.
     //
-    // Two-phase, and under the lock: `saveDirty()` writes 800 KB plus two
-    // fsyncs, and this ran with no lock at all against a machine the browser
-    // heartbeat leaves RUNNING. Capture with the lock (a memcpy), write with
-    // it released, put the dirty flag back if the write failed.
+    // Two-phase (StorageCoordinator::commitOnboardDisk35): `saveDirty()`
+    // writes 800 KB plus two fsyncs, and this ran with no lock at all against
+    // a machine the browser heartbeat leaves RUNNING. A failed flush leaves
+    // the file untouched (atomic temp+rename), but the only copy of the
+    // session's writes dies with the process — say so, like the Disk II
+    // shutdown path does; the drive stays dirty so a heartbeat save retries.
+    {
+        std::string error;
+        if (!storageCoordinator_->commitOnboardDisk35(*controller, error))
+            pom2::log().warn("Disk35", "session flush failed for " + error);
+    }
+    // The paths only once the writes have landed: the commit above can find
+    // the image changed by another program and save the guest's disk to a
+    // sibling, and the key must name that sibling. Read before it, the key
+    // named the other program's file, and the next launch mounted it.
     struct Disk35SessionState {
         bool        loaded = false;
         bool        writeBack = false;
@@ -149,36 +181,17 @@ void MainWindow::persistSession(bool flushMedia)
     };
     std::array<Disk35SessionState, 3> onboard35{};
     std::array<bool, 3> sonyConnected{};
-    std::array<pom2::Disk35Image::PendingWriteBack, 3> pending35{};
     {
         std::lock_guard<std::mutex> lk(controller->stateMutex());
         for (int drive = 1; drive < 3; ++drive)
             sonyConnected[drive] = controller->externalSony35Connected(drive);
-        pom2::Disk35Image* images[3] = { &controller->disk35Internal(),
-                                         &controller->disk35External(), &controller->disk35(2) };
         for (std::size_t i = 0; i < 3; ++i) {
-            onboard35[i].loaded    = images[i]->isLoaded();
-            onboard35[i].writeBack = images[i]->isWriteBackEnabled();
+            const pom2::Disk35Image& image = controller->disk35(static_cast<int>(i));
+            onboard35[i].loaded    = image.isLoaded();
+            onboard35[i].writeBack = image.isWriteBackEnabled();
             // The guest's disk (a diverted mount's sibling), as the Disk II's.
-            if (onboard35[i].loaded) onboard35[i].path = images[i]->persistedPath();
-            pending35[i] = images[i]->takeWriteBack();
+            if (onboard35[i].loaded) onboard35[i].path = image.persistedPath();
         }
-    }
-    for (std::size_t i = 0; i < 3; ++i) {
-        if (!pending35[i].valid) continue;
-        const std::string path = pending35[i].path;
-        std::string error;
-        if (pom2::Disk35Image::commitWriteBack(std::move(pending35[i]), error))
-            continue;
-        // A failed flush leaves the file untouched (atomic temp+rename), but
-        // the only copy of the session's writes dies with the process — say
-        // so, like the Disk II shutdown path does, and put the flag back so a
-        // heartbeat save retries.
-        pom2::log().warn("Disk35",
-                         "session flush failed for " + path + ": " + error);
-        std::lock_guard<std::mutex> lk(controller->stateMutex());
-        pom2::Disk35Image& img = controller->disk35(static_cast<int>(i));
-        if (img.isLoaded() && img.path() == path) img.restoreDirty();
     }
     // Paths AND the write-back opt-in: only the paths were persisted, so a
     // 3.5" drive the user had opted in came back write-protected after every

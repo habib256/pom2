@@ -21,8 +21,10 @@
 #include "Settings.h"
 #include "SlotBus.h"
 #include "StorageCoordinator.h"
+#include "Utf8Path.h"
 
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -285,6 +287,102 @@ void testLegacyKeyOnEmptyBayIsMigrated()
     std::puts("  ok: a legacy write-back key on an empty bay is migrated");
 }
 
+// A drive whose image another program rewrote saves the guest's disk to a
+// copy beside it (MediaAutosave.h), and a rebuild or the next launch remounts
+// that copy. The drive's "Write-protected" tick notched the IMAGE — the other
+// program's file, which could then no longer save it — and the copy stayed
+// writable, so the disk the user protected came back writable. It notches the
+// copy now, and a notch on the image (a Disk Library row) leaves the drive.
+void testDivertedDriveNotchesItsCopy()
+{
+    const fs::path dsk = scratch("pom2_notch_divert.dsk", 143360);
+    const fs::path po  = scratch("pom2_notch_divert.po", 819200);
+    EmulationController controller;
+    pom2::StorageCoordinator storage;
+    DiskIICard* disk = nullptr;
+    {
+        auto st = controller.lockState();
+        auto d = std::make_unique<DiskIICard>(6); disk = d.get();
+        st.memory().slotBus().plug(6, std::move(d));
+        disk->setWriteBackEnabled(true);
+        assert(disk->insertDisk(0, dsk.string()));
+    }
+    assert(controller.mount35(0, po.string()));
+    {
+        auto st = controller.lockState();
+        disk->driveImage(0).writeNibbleAt(0, 0, 0xD5);   // in the sync gap
+        pom2::Disk35Image& img = controller.disk35Internal();
+        img.setWriteBackEnabled(true);
+        uint8_t blk[pom2::Disk35Image::kBlockBytes];
+        std::memset(blk, 0xEE, sizeof(blk));
+        assert(img.writeBlock(2, blk));
+    }
+    // Another program rewrites both images while they are mounted.
+    for (const fs::path* p : { &dsk, &po }) {
+        std::fstream f(*p, std::ios::binary | std::ios::in | std::ios::out);
+        f.seekp(100); f.put('\x77'); f.close();
+        fs::last_write_time(*p, fs::last_write_time(*p) + std::chrono::seconds(5));
+    }
+    std::string dskCopy, poCopy;
+    {
+        auto st = controller.lockState();
+        assert(disk->driveImage(0).saveDirty());
+        assert(controller.disk35Internal().saveDirty());
+        dskCopy = disk->driveImage(0).persistedPath();
+        poCopy  = controller.disk35Internal().persistedPath();
+    }
+    assert(dskCopy != dsk.string() && fs::exists(dskCopy) && "the 5.25\" was not diverted");
+    assert(poCopy != po.string() && fs::exists(poCopy) && "the 3.5\" was not diverted");
+
+    // The tick, as the drive panels call it: with the path the drive SHOWS.
+    assert(storage.setDriveMediaNotch(controller, dsk.string(), true).ok);
+    assert(storage.setDriveMediaNotch(controller, po.string(), true).ok);
+    assert(pom2::mediaFileIsReadOnly(dskCopy) && pom2::mediaFileIsReadOnly(poCopy) &&
+           "the guest's disk is the copy, and it must carry the notch");
+    assert(!pom2::mediaFileIsReadOnly(dsk.string()) && !pom2::mediaFileIsReadOnly(po.string()) &&
+           "the other program's file was write-protected");
+    assert(disk->isFileWriteProtected(0));
+    assert(controller.disk35Internal().isFileWriteProtected());
+
+    // A rebuild remounts the copy (the key names it): still protected.
+    {
+        SlotBus rebuilt;
+        rebuilt.plug(6, std::make_unique<DiskIICard>(6));
+        pom2::Settings settings;
+        settings.setReadOnly(true);
+        settings.setString(pom2::diskIIPathSettingKey(6, 0), dskCopy);
+        (void)storage.restoreMediaFromSettings(rebuilt, settings);
+        auto* card = dynamic_cast<DiskIICard*>(rebuilt.peripheral(6));
+        assert(card->isDiskLoaded(0));
+        assert(card->isFileWriteProtected(0) && "the protected disk came back writable");
+        card->ejectDisk(0);
+    }
+
+    // Off again through the drive, then the Disk Library notches the IMAGE:
+    // that file is not the drive's disk any more, and the drive stays as it is.
+    assert(storage.setDriveMediaNotch(controller, dsk.string(), false).ok);
+    assert(storage.setDriveMediaNotch(controller, po.string(), false).ok);
+    assert(!pom2::mediaFileIsReadOnly(dskCopy) && !pom2::mediaFileIsReadOnly(poCopy));
+    assert(!disk->isFileWriteProtected(0) && !controller.disk35Internal().isFileWriteProtected());
+    assert(storage.setMediaNotch(controller, dsk.string(), true).ok);
+    assert(storage.setMediaNotch(controller, po.string(), true).ok);
+    assert(pom2::mediaFileIsReadOnly(dsk.string()) && pom2::mediaFileIsReadOnly(po.string()));
+    assert(!disk->isFileWriteProtected(0) && "a notch on the image protected the copy's drive");
+    assert(!controller.disk35Internal().isFileWriteProtected());
+
+    {
+        auto st = controller.lockState();
+        disk->ejectDisk(0);
+    }
+    controller.disk35Internal().eject();
+    std::string err; std::error_code ec;
+    for (const std::string& p : { dsk.string(), po.string(), dskCopy, poCopy }) {
+        (void)pom2::setMediaNotch(p, false, err);
+        fs::remove(pom2::fsPath(p), ec);
+    }
+    std::puts("  ok: a diverted drive's tick notches its copy, not the other program's image");
+}
+
 }  // namespace
 
 // A configured disk whose file is not there at launch (an external drive not
@@ -336,6 +434,7 @@ int main()
     testLegacyCardKeyBecomesTheNotch();
     testNotchOnDirtyFloppyStillFlushes();
     testLegacyKeyOnEmptyBayIsMigrated();
+    testDivertedDriveNotchesItsCopy();
     std::puts("media_notch OK");
     return 0;
 }

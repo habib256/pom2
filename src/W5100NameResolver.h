@@ -96,7 +96,25 @@ public:
     /// answer for the whole session, so a host whose address moved (CDN
     /// rotation, network change) stayed unreachable until a cold boot. Keep
     /// this equal to the TTL the proxy announces.
+    ///
+    /// An address past this lifetime is not thrown away before its
+    /// replacement exists: resolve() starts ONE refresh and, while that
+    /// refresh is slow, refused by the meter or could not start, keeps
+    /// answering the old address. Erasing it first made a name the guest
+    /// had reached a minute ago fail outright whenever the host took longer
+    /// than the bounded wait. The refresh's own answer, yes or no, replaces
+    /// the entry when it lands: a "no" from the host's resolver is an answer.
     static constexpr std::chrono::seconds kPositiveTtl{ 60 };
+    /// How long past its lifetime an address may still be served while its
+    /// refresh fails or does not answer. The host's resolver cannot tell
+    /// "no such name" from "no network" (every getaddrinfo error reads as a
+    /// "no"), so a failed refresh keeps the last address — a laptop waking or
+    /// a VPN coming up must not lose a host the guest was talking to — but
+    /// only this long: a name really removed from DNS then reads as gone.
+    /// [B] RFC 8767 § 5 recommends such a bound; its 1-3 days suits a
+    /// recursive resolver, [F] ten minutes is this cache's own choice.
+    static constexpr std::chrono::seconds kMaxStale{ 600 };
+    void setMaxStale(std::chrono::steady_clock::duration d) { maxStale_ = d; }
     void setPositiveTtl(std::chrono::steady_clock::duration ttl) { positiveTtl_ = ttl; }
 
     /// New lookups per second, as a token bucket.
@@ -123,16 +141,32 @@ private:
     /// Take one token, refilling at kResolvesPerSecond. False = refused.
     bool takeRateToken();
 
+    /// A late answer, stamped when the WORKER had it. Stamped when poll()
+    /// folded it instead, an answer that sat in the mailbox for hours came
+    /// out as new and was trusted for a whole lifetime.
     struct Pending {
-        std::string name;
-        uint32_t    address = 0;
+        std::string                           name;
+        uint32_t                              address = 0;
+        std::chrono::steady_clock::time_point answeredAt;
     };
 
     struct CacheEntry {
         uint32_t                              address = 0;
         std::chrono::steady_clock::time_point stored;
+        /// A refresh of this stale address is in flight (abandoned to the
+        /// mailbox): further asks are served the old address and start no
+        /// second lookup.
+        bool                                  refreshing = false;
+        /// When that refresh started — or when one last failed. The old
+        /// address is served without a new lookup only for kFailureTtl from
+        /// here: a lookup that never returns, or a resolver that is down,
+        /// is asked again after that instead of pinning the name.
+        std::chrono::steady_clock::time_point refreshSince;
     };
-    void store(const std::string& name, uint32_t address);
+    /// `answeredAt`: when the lookup finished. An entry answered later than
+    /// that is kept — an older answer never overwrites a newer one.
+    void store(const std::string& name, uint32_t address,
+               std::chrono::steady_clock::time_point answeredAt);
 
     /// One lookup's answer, shared by the caller's bounded wait and the
     /// worker. `abandoned`: the caller stopped waiting, so the worker posts
@@ -145,16 +179,25 @@ private:
     };
 
     /// Written by detached resolver threads, drained by poll().
+    /// `generation` is bumped by clearCache(): a worker posts its answer only
+    /// if the generation it started under is still current, so a lookup
+    /// begun before a NIC reset or a power cycle cannot land after it.
+    /// `inFlight` is not reset — those workers still give their slot back.
     struct Mailbox {
         std::mutex           mutex;
         std::vector<Pending> pending;
         int                  inFlight = 0;
+        uint64_t             generation = 0;
     };
 
     LookupFn                        lookup_;
     std::map<std::string, CacheEntry> cache_;
     std::chrono::steady_clock::duration failureTtl_ = kFailureTtl;
     std::chrono::steady_clock::duration positiveTtl_ = kPositiveTtl;
+    std::chrono::steady_clock::duration maxStale_ = kMaxStale;
+    /// An address whose refresh is under way (or just failed) and may still
+    /// be served without asking again.
+    bool heldStale(const CacheEntry& e) const;
     /// Still within its lifetime (positive or negative).
     bool fresh(const CacheEntry& e) const;
     std::shared_ptr<Mailbox>        mailbox_ = std::make_shared<Mailbox>();

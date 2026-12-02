@@ -244,6 +244,70 @@ void testTrunkMacroBanners()
     assert(m.c.sourceText.at("lib/macros.a").at(6) == "\t+inner");
 }
 
+// "Source:" returns to a file that is open, wherever it sits under macro
+// bodies and other files, and opens one that is not: a file left by a
+// return, by "back" or by "done" is opened afresh the next time it is named.
+// A return is found without walking the open inputs, so a macro nesting
+// 4095 deep under alternating "Source:" / "back" banners converts at once.
+void testSourceReturns()
+{
+    std::string r = "\n; ******** Source: main.a\n";
+    r += row(1, "0800", "ea", "\tnop");
+    r += "\n; ******** Source: inc.a\n";
+    r += row(1, "0801", "ea", "\tnop");
+    r += "\n; ******** macro from lib.a\n";
+    r += row(5, "0802", "ea", "\tnop");
+    r += "\n; ******** Source: main.a\n";                 // back to main: inc.a and the macro left
+    r += row(2, "0803", "ea", "\tnop");
+    r += "\n; ******** Source: inc.a\n";                  // inc.a again: opened afresh
+    r += row(2, "0804", "ea", "\tnop");
+    r += "\n; ******** Source: main.a\n";
+    r += row(3, "0805", "ea", "\tnop");
+    r += "\n; ******** macro from lib.a\n";
+    r += "\n; ******** Source: inc.a\n";                  // a file the macro includes
+    r += row(3, "0806", "ea", "\tnop");
+    r += "\n; ******** back\n";                           // inc.a ends, inside the macro
+    r += row(6, "0807", "ea", "\tnop");
+    r += "\n; ******** Source: inc.a\n";                  // left by "back": opened again
+    r += row(4, "0808", "ea", "\tnop");
+    r += "\n; ******** Source: main.a\n";
+    r += row(4, "0809", "ea", "\tnop");
+    r += "\n; ******** done\n";
+    r += "\n; ******** Source: inc.a\n";                  // after "done": a fresh start
+    r += row(5, "080a", "ea", "\tnop");
+    Loaded m;
+    assert(load(m, r));
+    assert(m.file(0x0800) == "main.a" && m.line(0x0800) == 1);
+    assert(m.file(0x0801) == "inc.a" && m.line(0x0801) == 1);
+    assert(m.file(0x0802) == "lib.a" && m.line(0x0802) == 5);
+    assert(m.file(0x0803) == "main.a" && m.line(0x0803) == 2);
+    assert(m.file(0x0804) == "inc.a" && m.line(0x0804) == 2);
+    assert(m.file(0x0805) == "main.a" && m.line(0x0805) == 3);
+    assert(m.file(0x0806) == "inc.a" && m.line(0x0806) == 3);
+    assert(m.file(0x0807) == "lib.a" && m.line(0x0807) == 6);
+    assert(m.file(0x0808) == "inc.a" && m.line(0x0808) == 4);
+    assert(m.file(0x0809) == "main.a" && m.line(0x0809) == 4);
+    assert(m.file(0x080A) == "inc.a" && m.line(0x080A) == 5);
+
+    // 4094 macro bodies deep, then "Source:" / "back" pairs naming a file
+    // that is not open: each "Source:" used to walk all 4095 inputs first.
+    std::string deep = "\n; ******** Source: a.a\n";
+    for (int i = 0; i < 4094; ++i) deep += "; ******** macro from a.a\n";
+    for (int i = 0; i < 100000; ++i) deep += "; ******** Source: z.a\n; ******** back\n";
+    deep += row(1, "0800", "ea", "\tnop");
+    Loaded d;
+    assert(load(d, deep));
+    assert(d.file(0x0800) == "a.a" && d.line(0x0800) == 1);
+    // The nesting limit still holds: 4096 inputs open, and one more is refused.
+    std::string tooDeep = "\n; ******** Source: a.a\n";
+    for (int i = 0; i < 4096; ++i) tooDeep += "; ******** macro from a.a\n";
+    tooDeep += row(1, "0800", "ea", "\tnop");
+    acme::Conversion c;
+    std::string error;
+    assert(!acme::toSourceMap(tooDeep, c, error));
+    assert(error.find("nested too deep") != std::string::npos);
+}
+
 // !pseudopc in more shapes: around an included file, nested, on one line,
 // a brace in a character literal.
 void testPseudoPcShapes()
@@ -419,6 +483,7 @@ int main()
     testLabelFileConstants();
     testRealAcme097();
     testTrunkMacroBanners();
+    testSourceReturns();
     testPseudoPcShapes();
     testEdges();
     testRefusals();

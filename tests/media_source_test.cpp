@@ -35,10 +35,17 @@
 //  9. two members with one leaf (two folders, or two cases): both reachable,
 //     an older POM2's shared copy moved once to the member it holds
 // 10. names the cache must make: two ShrinkIt disks with one stem, a zip
-//     name that is not UTF-8, a member name too long for a host
+//     name that is not UTF-8, a member name too long for a host; two names
+//     a host stores as one file (another case, another normal form); a
+//     gzip's, a ShrinkIt disk's or a URL's name too long for a host
 // 11. an older POM2's shared copy in a drive: nothing moves and no layout
 //     marker is written while a medium holds it — the open is served the
-//     older names, saves and all — and the move is made once it is ejected
+//     older names, saves and all — and the move is made once it is ejected;
+//     the same for a copy under the key of before 2026-11-07, and for a
+//     resolve told to leave older copies (the command line's)
+// 12. a .7z's solid blocks: the set stops at 256 MiB of them; a playlist
+//     going back and forth between two blocks still lands every disk (each
+//     block decoded once); the playlist's own block counts too
 
 #include "Disk35Image.h"
 #include "DiskImage.h"
@@ -46,6 +53,7 @@
 #include "MediaSource.h"
 #include "NuFxArchive.h"
 #include "SevenZipFixtures.h"
+#include "Utf8Path.h"
 #include "ZipMember.h"
 
 #include <algorithm>
@@ -818,6 +826,80 @@ int main()
             CHECK(get(second) == other && pom2::mediaDisplayName(second).size() <= 170);
         }
 #endif
+
+        // Two names a host stores as one file: "Été.dsk" composed and
+        // decomposed (APFS, HFS+), "été.dsk" and "ÉTÉ.DSK" (APFS, NTFS).
+        // Folding ASCII alone, both kept their bare names, and there the
+        // second disk was never written; the second is tagged on every host.
+        {
+            const std::string nfc = "\xC3\x89t\xC3\xA9.dsk", nfd = "E\xCC\x81te\xCC\x81.dsk";
+            put(dir / "forms.zip", zipStored({ { nfc, disk }, { nfd, other } }));
+            const auto forms = pom2::resolveMediaSource((dir / "forms.zip").string(), cache);
+            CHECK(forms.ok && pom2::mediaDisplayName(forms.localPath) == nfc && get(forms.localPath) == disk);
+            const auto formSet = pom2::mediaSetOf(forms.localPath, cache);
+            CHECK(formSet.size() == 2);
+            if (formSet.size() == 2) {
+                const std::string& second = formSet[0] == forms.localPath ? formSet[1] : formSet[0];
+                CHECK(pom2::mediaDisplayName(second) == "E\xCC\x81te\xCC\x81~2.dsk" && get(second) == other);
+            }
+            put(dir / "cases.zip", zipStored({ { "\xC3\xA9t\xC3\xA9.dsk", disk }, { "\xC3\x89T\xC3\x89.DSK", other } }));
+            const auto cases = pom2::resolveMediaSource((dir / "cases.zip").string(), cache);
+            CHECK(cases.ok && get(cases.localPath) == disk);
+            const auto caseSet = pom2::mediaSetOf(cases.localPath, cache);
+            CHECK(caseSet.size() == 2);
+            if (caseSet.size() == 2) {
+                const std::string& second = caseSet[0] == cases.localPath ? caseSet[1] : caseSet[0];
+                CHECK(pom2::mediaDisplayName(second) == "\xC3\x89T\xC3\x89~2.DSK" && get(second) == other);
+            }
+        }
+
+#ifndef _WIN32
+        // The other names a cache copy takes from outside — a gzip's, a
+        // ShrinkIt disk's, a URL's last segment — are cut like a member's:
+        // uncut past about 200 bytes the copy could not be written and the
+        // disk was refused. A copy already cached under a whole name that
+        // fitted keeps it, with the guest's writes.
+        {
+            const std::string longGz(230, 'G');
+            put(dir / "longname.gz", gzipStored(disk, (longGz + ".dsk").c_str()));
+            const auto gz = pom2::resolveMediaSource((dir / "longname.gz").string(), cache);
+            CHECK(gz.ok && get(gz.localPath) == disk && endsWith(gz.localPath, ".dsk") &&
+                  pom2::mediaDisplayName(gz.localPath).size() <= 160);
+
+            const std::string midGz(170, 'M');
+            put(dir / "midname.gz", gzipStored(disk, (midGz + ".dsk").c_str()));
+            const auto cut = pom2::resolveMediaSource((dir / "midname.gz").string(), cache);
+            CHECK(cut.ok && pom2::mediaDisplayName(cut.localPath).size() <= 160);
+            auto saves = disk;
+            saves[5] ^= 0xFF;
+            if (cut.ok) {
+                const std::string k = fs::path(cut.localPath).filename().string().substr(0, 32);
+                fs::remove(cut.localPath, ec);
+                const fs::path whole = cache / (k + "-" + midGz + ".dsk");
+                put(whole, saves);
+                const auto kept = pom2::resolveMediaSource((dir / "midname.gz").string(), cache);
+                CHECK(kept.ok && kept.fromCache && fs::equivalent(fs::path(kept.localPath), whole, ec) &&
+                      get(kept.localPath) == saves);
+            }
+
+            put(dir / "longdisk.shk", nufxDisks({ { std::string(230, 'S'), disk } }));
+            const auto shkLong = pom2::resolveMediaSource((dir / "longdisk.shk").string(), cache);
+            CHECK(shkLong.ok && get(shkLong.localPath) == disk && endsWith(shkLong.localPath, ".po") &&
+                  pom2::mediaDisplayName(shkLong.localPath).size() <= 160);
+
+            const std::string longUrl = "http://127.0.0.1:9/" + std::string(230, 'U') + ".dsk";
+            CHECK(pom2::mediaUrlCachePath(longUrl, cache).filename().string().size() <= 33 + 160);
+            const std::string midUrl = "http://127.0.0.1:9/" + std::string(170, 'V') + ".dsk";
+            const fs::path cutUrl = pom2::mediaUrlCachePath(midUrl, cache);
+            CHECK(cutUrl.filename().string().size() <= 33 + 160);
+            const fs::path wholeUrl = cache / (cutUrl.filename().string().substr(0, 33) + std::string(170, 'V') + ".dsk");
+            fs::create_directories(cache, ec);
+            put(wholeUrl, saves);
+            CHECK(pom2::mediaUrlCachePath(midUrl, cache) == wholeUrl);
+            const auto fromCache = pom2::resolveMediaSource(midUrl, cache);   // nothing fetched
+            CHECK(fromCache.ok && fromCache.fromCache && get(fromCache.localPath) == saves);
+        }
+#endif
     }
 
     // 11. The one-time move of an older POM2's shared copy, while a drive
@@ -908,6 +990,146 @@ int main()
             CHECK(later.ok && endsWith(later.localPath, "-intro.dsk"));
             CHECK(get((heldCache / (k + "-side1_game.dsk")).string()) == saves);
             CHECK(!fs::exists(shared) && fs::exists(marker));
+        }
+
+        // A copy an older POM2 made under the 32-bit key of before
+        // 2026-11-07, in a drive: the move to the new key renamed it under
+        // the mount, whose saves then failed (a sector image's source gone).
+        // It is served where it stands, and moves once the drive lets go.
+        {
+            const fs::path legacyCache = dir / "legacy-cache";
+            fs::create_directories(legacyCache, ec);
+            const fs::path gz = dir / "legacy-held.dsk.gz";
+            put(gz, gzipStored(disk, "legacy.dsk"));
+            // The older POM2's key: FNV-1a over the archive's canonical
+            // path, size and date.
+            const std::string id = pom2::utf8(fs::weakly_canonical(gz)) + "|" + std::to_string(fs::file_size(gz))
+                + "|" + std::to_string(static_cast<long long>(fs::last_write_time(gz).time_since_epoch().count()));
+            uint32_t h = 2166136261u;
+            for (unsigned char c : id) h = (h ^ c) * 16777619u;
+            char hex[9];
+            std::snprintf(hex, sizeof hex, "%08x", h);
+            const fs::path legacy = legacyCache / (std::string(hex) + "-legacy.dsk");
+            auto saves = disk;
+            saves[13] ^= 0xFF;
+            put(legacy, saves);
+            auto held = std::make_unique<DiskImage>();
+            CHECK(held->loadFile(legacy.string()));
+            const auto served = pom2::resolveMediaSource(gz.string(), legacyCache);
+            CHECK(served.ok && served.fromCache && fs::equivalent(fs::path(served.localPath), legacy, ec));
+            CHECK(fs::exists(legacy) && get(legacy.string()) == saves);
+            // A resolve told to leave older copies leaves it, drive or not.
+            held.reset();
+            const auto left = pom2::resolveMediaSource(gz.string(), legacyCache, nullptr,
+                                                       pom2::OlderCacheCopies::Leave);
+            CHECK(left.ok && fs::equivalent(fs::path(left.localPath), legacy, ec) && fs::exists(legacy));
+            // Out of the drive, the next open moves it, saves and all.
+            const auto moved = pom2::resolveMediaSource(gz.string(), legacyCache);
+            CHECK(moved.ok && moved.fromCache && !fs::exists(legacy) && get(moved.localPath) == saves);
+            CHECK(moved.ok && endsWith(moved.localPath, "-legacy.dsk") &&
+                  fs::path(moved.localPath).filename().string().size() == 32 + 1 + 10);
+        }
+
+#ifndef _WIN32
+        // The command line resolves before the drives remembered from the
+        // last session are mounted, so it cannot see one of them holding an
+        // older POM2's shared copy: told to leave older copies, it serves
+        // the older names and moves nothing — and a member name too long for
+        // the cache is cut meanwhile, or the archive could not open. The
+        // next open in the app makes the move.
+        {
+            const std::string longStem(230, 'L');
+            put(dir / "leave.zip", zipStored({ { longStem + ".dsk", disk }, { "a/game.dsk", disk },
+                                               { "b/game.dsk", side2 } }));
+            const fs::path leaveCache = dir / "leave-cache";
+            const auto probeLeave = pom2::resolveMediaSource((dir / "leave.zip").string(), leaveCache);
+            CHECK(probeLeave.ok);
+            if (probeLeave.ok) {
+                const std::string k = fs::path(probeLeave.localPath).filename().string().substr(0, 32);
+                fs::remove_all(leaveCache, ec);
+                fs::create_directories(leaveCache, ec);
+                auto saves = disk;
+                saves[17] ^= 0xFF;
+                const fs::path sharedOld = leaveCache / (k + "-game.dsk");
+                const fs::path marker = leaveCache / (k + ".leaves");
+                put(sharedOld, saves);                            // what the older POM2 left
+                const auto left = pom2::resolveMediaSource((dir / "leave.zip").string(), leaveCache, nullptr,
+                                                           pom2::OlderCacheCopies::Leave);
+                CHECK(left.ok && get(left.localPath) == disk && pom2::mediaDisplayName(left.localPath).size() <= 160);
+                CHECK(left.ok && left.note.find("older cache names kept") != std::string::npos);
+                CHECK(get(sharedOld.string()) == saves && !fs::exists(marker));
+                const auto movedNow = pom2::resolveMediaSource((dir / "leave.zip").string(), leaveCache);
+                CHECK(movedNow.ok && get((leaveCache / (k + "-a_game.dsk")).string()) == saves);
+                CHECK(movedNow.ok && get((leaveCache / (k + "-b_game.dsk")).string()) == side2);
+                CHECK(!fs::exists(sharedOld) && fs::exists(marker));
+            }
+        }
+#endif
+    }
+
+    // 12. A .7z's solid blocks. Reading one member decodes its whole block,
+    //     and the reader keeps one: a few KB of archive naming blocks of
+    //     zeros (SevenZipFixtures.h's writer) made the UI thread decode
+    //     gigabytes. Each block decoded counts against 256 MiB.
+    {
+        using pom2test::SevenZipFile;
+        auto tiny = [](uint8_t tag) { return std::vector<uint8_t>(256, tag); };
+        auto keyOf = [](const std::string& local) { return fs::path(local).filename().string().substr(0, 32); };
+        // Two blocks of 130 MiB: the set stops after the first, and says why.
+        {
+            put(dir / "blocks.7z", pom2test::sevenZipBlocks({
+                { "padA.txt", 0, 130, {} }, { "a.dsk", 0, 0, tiny(0xA0) },
+                { "padB.txt", 1, 130, {} }, { "b.dsk", 1, 0, tiny(0xB0) } }));
+            const fs::path blockCache = dir / "blocks-cache";
+            const auto capped = pom2::resolveMediaSource((dir / "blocks.7z").string(), blockCache);
+            CHECK(capped.ok && get(capped.localPath) == tiny(0xA0));
+            CHECK(capped.ok && capped.note.find("1 more disk left") != std::string::npos
+                  && capped.note.find("solid blocks") != std::string::npos);
+            CHECK(capped.ok && pom2::mediaSetOf(capped.localPath, blockCache).size() == 1);
+            if (capped.ok) CHECK(!fs::exists(blockCache / (keyOf(capped.localPath) + "-b.dsk")));
+        }
+        // A playlist alternating between two blocks of 50 MiB, six disks:
+        // read in its order the blocks were decoded six times (300 MiB, past
+        // the bound); read block by block, twice. Every disk lands, in the
+        // playlist's order.
+        {
+            put(dir / "alternate.7z", pom2test::sevenZipBlocks({
+                { "game.m3u", 0, 0, { 'a', '0', '.', 'd', 's', 'k', '\n', 'b', '0', '.', 'd', 's', 'k', '\n',
+                                      'a', '1', '.', 'd', 's', 'k', '\n', 'b', '1', '.', 'd', 's', 'k', '\n',
+                                      'a', '2', '.', 'd', 's', 'k', '\n', 'b', '2', '.', 'd', 's', 'k', '\n' } },
+                { "padA.txt", 1, 50, {} }, { "a0.dsk", 1, 0, tiny(0xA0) }, { "a1.dsk", 1, 0, tiny(0xA1) },
+                { "a2.dsk", 1, 0, tiny(0xA2) },
+                { "padB.txt", 2, 50, {} }, { "b0.dsk", 2, 0, tiny(0xB0) }, { "b1.dsk", 2, 0, tiny(0xB1) },
+                { "b2.dsk", 2, 0, tiny(0xB2) } }));
+            const fs::path blockCache = dir / "alternate-cache";
+            const auto all = pom2::resolveMediaSource((dir / "alternate.7z").string(), blockCache);
+            CHECK(all.ok && get(all.localPath) == tiny(0xA0));
+            CHECK(all.ok && all.note.find("6 disks in the 7z's playlist") != std::string::npos);
+            CHECK(all.ok && all.note.find("left in the") == std::string::npos);
+            const auto set = all.ok ? pom2::mediaSetOf(all.localPath, blockCache) : std::vector<std::string>();
+            const char* order[] = { "a0.dsk", "b0.dsk", "a1.dsk", "b1.dsk", "a2.dsk", "b2.dsk" };
+            const uint8_t tags[] = { 0xA0, 0xB0, 0xA1, 0xB1, 0xA2, 0xB2 };
+            CHECK(set.size() == 6);
+            for (std::size_t i = 0; i < 6 && i < set.size(); ++i) {
+                CHECK(pom2::mediaDisplayName(set[i]) == order[i]);
+                CHECK(get(set[i]) == tiny(tags[i]));
+            }
+        }
+        // The playlist in a block of 130 MiB, the disks in another: reading
+        // the playlist decoded its block, which the set did not count, so
+        // the archive decoded 260 MiB. Now the mounted disk is refused, and
+        // nothing of it lands in the cache.
+        {
+            put(dir / "listed-big.7z", pom2test::sevenZipBlocks({
+                { "padM.txt", 0, 130, {} }, { "game.m3u", 0, 0, { 'd', '1', '.', 'd', 's', 'k', '\n' } },
+                { "padD.txt", 1, 130, {} }, { "d0.dsk", 1, 0, tiny(0xD0) }, { "d1.dsk", 1, 0, tiny(0xD1) } }));
+            const fs::path blockCache = dir / "listed-big-cache";
+            const auto refused = pom2::resolveMediaSource((dir / "listed-big.7z").string(), blockCache);
+            CHECK(!refused.ok && refused.error.find("more than") != std::string::npos);
+            bool landed = false;
+            for (const auto& f : fs::directory_iterator(blockCache, ec))
+                landed = landed || f.path().extension() == ".dsk";
+            CHECK(!landed);
         }
     }
 

@@ -826,12 +826,17 @@ DebugBank Debugger::resolveBank(uint16_t addr, bool write) const
 // names (physicalCell), whichever way it was spelt: `aux0a15:$0123`, taken
 // from a listing while a Premium SoftCard //e inverts A15, is `aux0:$8123`.
 // Every other bank is a physical one already, kept as given — and the session
-// record only ever holds those (SessionDebugger.cpp).
-void Debugger::addBreakpoint(uint16_t addr, DebugBank bank)
+// record only ever holds those (SessionDebugger.cpp). An inverted address no
+// access can have (`aux0a15:$C0xx`, `aux0a15:$D123` without lc1/lc2) names
+// no cell: it is refused rather than kept as a stop that can never fire,
+// and whose kind the session record has no place for.
+bool Debugger::addBreakpoint(uint16_t addr, DebugBank bank)
 {
     const DebugAddress at = physicalCell({addr, bank});
+    if (!namesCell(at)) return false;
     if (bank.kind == DebugBank::Any) addBreakpoint(addr);
     else { bankBreakpoints_[at] = true; bankConditions_.erase(at); }
+    return true;
 }
 void Debugger::removeBreakpoint(uint16_t addr, DebugBank bank)
 {
@@ -839,12 +844,13 @@ void Debugger::removeBreakpoint(uint16_t addr, DebugBank bank)
     if (bank.kind == DebugBank::Any) removeBreakpoint(addr);
     else { bankBreakpoints_.erase(at); bankConditions_.erase(at); bpGates_.erase(at); }
 }
-void Debugger::addConditionalBreakpoint(uint16_t addr, Condition condition, const M6502& cpu, DebugBank bank)
+bool Debugger::addConditionalBreakpoint(uint16_t addr, Condition condition, const M6502& cpu, DebugBank bank)
 {
-    if (bank.kind == DebugBank::Any) { addConditionalBreakpoint(addr,condition,cpu); return; }
-    addBreakpoint(addr,bank);
+    if (bank.kind == DebugBank::Any) { addConditionalBreakpoint(addr,condition,cpu); return true; }
+    if (!addBreakpoint(addr,bank)) return false;
     conditionCpu_ = &cpu;
     bankConditions_[physicalCell({addr, bank})] = condition;
+    return true;
 }
 bool Debugger::hasBreakpoint(uint16_t addr, DebugBank bank) const
 {
@@ -858,12 +864,14 @@ std::vector<DebugAddress> Debugger::bankBreakpoints() const
     std::sort(out.begin(),out.end());
     return out;
 }
-void Debugger::setWatchpoint(uint16_t addr, Access access, DebugBank bank)
+bool Debugger::setWatchpoint(uint16_t addr, Access access, DebugBank bank)
 {
     const DebugAddress at = physicalCell({addr, bank});
+    if (!namesCell(at)) return false;          // as addBreakpoint: no cell, nothing kept
     if (bank.kind == DebugBank::Any) setWatchpoint(addr,access);
     else if (access == None) { bankWatches_.erase(at); wpGates_.erase(at); }
     else bankWatches_[at] = access;
+    return true;
 }
 
 void Debugger::clearHit()

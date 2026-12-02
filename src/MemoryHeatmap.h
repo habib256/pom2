@@ -63,8 +63,11 @@
 // Zip runs four CPU cycles a video cycle, and a stamp off the CPU counter
 // aged four frames a frame (bug hunt 2026-11-29). AppleWin FT fades by
 // instructions executed: a 0x1FFFF-instruction horizon. A clock that goes
-// BACK (rewind, snapshot) clears the map: stamps from the abandoned future
-// would read as negative.
+// BACK (rewind, snapshot, a landed Step Back) clears the map, the interrupt
+// load and the monitoring marks with it: stamps from the abandoned future
+// would read as negative, and its counts would be counted again when the
+// machine re-runs them. "Back" is judged on the raw beam cycle, not on the
+// 256-cycle stamp; the beam's clock moves back only on a restore.
 //
 // ── Step Back / Run Back ───────────────────────────────────────────────────
 // The debugger's backward verbs re-execute history (restore a frame, step
@@ -77,8 +80,18 @@
 // run-up, the landing itself and the abandon path (HeatReplayMute below).
 // After the verb: abandoned, the machine is back at the present and the map
 // is as it was; landed, the clock went back and the map restarts at the
-// next access, under the rule above — until then the view draws nothing
-// newer than the landing point (a stamp past now reads as never).
+// next event (an access, an offer, a retirement, an interrupt entry), under
+// the rule above — even one instruction back, inside one stamp — so the
+// undone instruction is not counted twice once it runs again. Until then
+// the view draws nothing newer than the landing point (a stamp past now
+// reads as never).
+//
+// ── The Premium SoftCard //e's Z80 ─────────────────────────────────────────
+// Its 64 KB IS the aux RAM, reached without the Apple's bus
+// (PremiumSoftCard.h): the card reports each access itself
+// (Memory::noteAuxCardAccess), filed as DMA at the physical cell — a card's
+// processor, like a bus master's. Its DRAM under the text page is filed at
+// aux $0400-$07FF, as the 6502's flipped accesses to it are.
 
 #ifndef POM2_MEMORY_HEATMAP_H
 #define POM2_MEMORY_HEATMAP_H
@@ -224,6 +237,8 @@ public:
     }
     void noteHeatRetired(uint8_t spAfter, int cycles, uint64_t frame) override;
     void noteHeatInterrupt(uint8_t spAfter, int cycles, uint64_t frame) override;
+    /// The Premium SoftCard //e's Z80 on the aux RAM: DMA, at the cell.
+    void noteHeatAuxCard(uint8_t auxSlot, uint16_t phys) override;
 
     /// Forget everything recorded (under stateMutex, or detached).
     void clear();
@@ -241,10 +256,15 @@ public:
 
 private:
     void note(Kind kind, uint16_t addr, DebugBank bank);
+    void noteCell(Kind kind, Cell c);
     const Memory& mem_;
     const M6502&  cpu_;
-    uint32_t lastNow_ = 0;
-    uint32_t stamp();
+    // The beam's clock as the last event saw it, to the cycle: a landed Step
+    // Back goes back 2-7 cycles, which one 256-cycle stamp does not show.
+    uint64_t lastVideo_ = 0;
+    /// Every entry point's first step: a clock that went back clears the
+    /// whole recording (planes, interrupt load, monitoring marks).
+    void followClock();
     // The instruction running: its PC and bank (who made the access) and
     // its bytes, whose fetches are execution, not data reads.
     uint16_t pc_ = 0;

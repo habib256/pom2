@@ -19,6 +19,7 @@
 #include "ProDOSHardDiskCard.h"
 #include "SlotBus.h"
 #include "SmartPortCard.h"
+#include "SmartPort35Unit.h"
 #include "SmartPortUnit.h"
 
 #include <mutex>
@@ -37,6 +38,64 @@ StorageCoordinator::MediaCommandResult notchError(std::string error)
     r.error = std::move(error);
     return r;
 }
+
+/// Every medium mounted on the machine, handed to `fn` as (the path its
+/// drive shows, the file it saves into, a setter for its notch). The two
+/// paths differ only for a mount diverted to a copy beside its image
+/// (MediaAutosave.h, "External change"): the copy is then the disk, and
+/// the image another program's file. The caller holds the state lock.
+template <class Fn>
+void forEachMountedMedium(const StorageCoordinator::Topology& cards, SlotBus& bus,
+                          EmulationController& controller, Fn&& fn)
+{
+    for (auto* card : cards.diskIICards) {
+        if (!card) continue;
+        for (int d = 0; d < DiskIICard::kDriveCount; ++d)
+            if (card->isDiskLoaded(d))
+                fn(card->getDiskPath(d), card->driveImage(d).persistedPath(),
+                   [card, d](bool on) { card->setDriveHostWriteProtected(d, on); });
+    }
+    // A block image moves its own path to the copy: shown and saved agree.
+    for (auto* block : cards.blockCards)
+        if (block && block->isImageLoaded())
+            fn(block->getImagePath(), block->getImagePath(),
+               [block](bool on) { block->setHostWriteProtected(on); });
+    if (cards.primaryHdv && cards.primaryHdv->isImageLoaded()) {
+        auto* hdv = cards.primaryHdv;
+        fn(hdv->getImagePath(), hdv->getImagePath(),
+           [hdv](bool on) { hdv->setHostWriteProtected(on); });
+    }
+    // Every bay of every card that carries a per-bay notch — the Liron's
+    // units, the ProDOS HD card's drive 2, a SmartPort card's units. The
+    // loops above did not reach them: a notch flipped on a mounted Liron
+    // disk changed the file and left the mounted copy writable until the
+    // next mount.
+    for (int slot = 1; slot < SlotBus::kSlotCount; ++slot)
+        if (auto* media = dynamic_cast<MountableMediaCard*>(bus.peripheral(slot)))
+            for (int bay = 0; bay < media->bayCount(); ++bay) {
+                const MediaBayInfo info = media->bayInfo(bay);
+                if (info.loaded)
+                    fn(info.path, info.remountPath(),
+                       [media, bay](bool on) { media->setBayHostWriteProtected(bay, on); });
+            }
+    // Again by unit: a unit past the count a SmartPort card answers for is
+    // no bay, and may still hold a disk.
+    for (auto* card : cards.smartPortCards) {
+        if (!card) continue;
+        for (std::size_t u = 0; u < SmartPortCard::kMaxUnits; ++u) {
+            auto* unit = card->unit(u);
+            if (!unit || !unit->isLoaded()) continue;
+            const auto* u35 = dynamic_cast<const SmartPort35Unit*>(unit);
+            fn(unit->path(), u35 ? u35->image().persistedPath() : unit->path(),
+               [unit](bool on) { unit->setHostWriteProtected(on); });
+        }
+    }
+    for (Disk35Image* img : { &controller.disk35Internal(),
+                              &controller.disk35External(), &controller.disk35(2) })
+        if (img->isLoaded())
+            fn(img->path(), img->persistedPath(),
+               [img](bool on) { img->setHostWriteProtected(on); });
+}
 }  // namespace
 
 StorageCoordinator::MediaCommandResult
@@ -45,63 +104,70 @@ StorageCoordinator::setMediaNotch(EmulationController& controller,
 {
     MediaCommandResult result;
     if (path.empty()) return notchError("no image to write-protect");
+    // Writes the guest made before the tick reach the disk first. A mount
+    // diverted to a copy treats a read-only copy as somebody else's file
+    // (mediaSideFileStateLocked), so a commit landing after the notch went
+    // to yet another copy — writable, and the one a rebuild then remounts.
+    if (protect) { std::string ignored; (void)controller.syncFloppyMedia(ignored); }
     // Phase 1: the file, unlocked. This is the whole of the persistence.
     std::string error;
     if (!pom2::setMediaNotch(path, protect, error)) return notchError(error);
-    // Phase 2: every mounted copy of that file, under the lock. The paths
-    // are compared with fs::equivalent FIRST, unlocked: the Disk Library
-    // names a disk relative ("disks_5.4/x.dsk") while a file-dialog or CLI
-    // mount holds it absolute, and a string compare left that mounted copy
-    // writable under a protected file (bug hunt 2026-09-17). The lock then
-    // only does string lookups.
-    std::set<std::string> same{path};
-    for (const std::string& p : pom2::mountedImagePaths(controller))
-        if (pom2::sameImageFile(p, path)) same.insert(p);
-    const auto matches = [&same](const std::string& p) { return same.count(p) != 0; };
+    // Phase 2: every mounted medium that saves into that file, under the
+    // lock. The files are compared with fs::equivalent FIRST, unlocked: the
+    // Disk Library names a disk relative ("disks_5.4/x.dsk") while a
+    // file-dialog or CLI mount holds it absolute, and a string compare left
+    // that mounted copy writable under a protected file (bug hunt
+    // 2026-09-17). The lock then only does string lookups.
+    //
+    // By the file a medium SAVES into, not the one its drive shows: a
+    // diverted mount shows the image another program changed and saves
+    // into its copy. Matched by the image, the tick protected the drive
+    // while the copy stayed writable, and the copy came back writable at
+    // the next rebuild or launch — which remounts the copy.
+    std::vector<std::string> saved;
     {
         auto state = controller.lockState();
-        const auto cards = topology(state.memory().slotBus());
-        for (auto* card : cards.diskIICards) {
-            if (!card) continue;
-            for (int d = 0; d < DiskIICard::kDriveCount; ++d)
-                if (card->isDiskLoaded(d) && matches(card->getDiskPath(d)))
-                    card->setDriveHostWriteProtected(d, protect);
-        }
-        for (auto* block : cards.blockCards)
-            if (block && block->isImageLoaded() && matches(block->getImagePath()))
-                block->setHostWriteProtected(protect);
-        if (cards.primaryHdv && cards.primaryHdv->isImageLoaded() &&
-            matches(cards.primaryHdv->getImagePath()))
-            cards.primaryHdv->setHostWriteProtected(protect);
-        // Every bay of every card that carries a per-bay notch — the
-        // Liron's units, the ProDOS HD card's drive 2. None of the loops
-        // above reached them: a notch flipped on a mounted Liron disk changed
-        // the file and left the mounted copy writable until the next mount.
         auto& bus = state.memory().slotBus();
-        for (int slot = 1; slot < SlotBus::kSlotCount; ++slot)
-            if (auto* media = dynamic_cast<MountableMediaCard*>(bus.peripheral(slot)))
-                for (int bay = 0; bay < media->bayCount(); ++bay) {
-                    const MediaBayInfo info = media->bayInfo(bay);
-                    if (info.loaded && matches(info.path))
-                        media->setBayHostWriteProtected(bay, protect);
-                }
-        for (auto* card : cards.smartPortCards) {
-            if (!card) continue;
-            for (std::size_t u = 0; u < SmartPortCard::kMaxUnits; ++u) {
-                auto* unit = card->unit(u);
-                if (unit && unit->isLoaded() && matches(unit->path()))
-                    unit->setHostWriteProtected(protect);
-            }
-        }
-        for (Disk35Image* img : { &controller.disk35Internal(),
-                                  &controller.disk35External(), &controller.disk35(2) })
-            if (img->isLoaded() && matches(img->path()))
-                img->setHostWriteProtected(protect);
+        forEachMountedMedium(topology(bus), bus, controller,
+            [&saved](const std::string&, const std::string& file, auto&&) {
+                saved.push_back(file);
+            });
+    }
+    std::set<std::string> same{path};
+    for (const std::string& p : saved)
+        if (pom2::sameImageFile(p, path)) same.insert(p);
+    {
+        auto state = controller.lockState();
+        auto& bus = state.memory().slotBus();
+        forEachMountedMedium(topology(bus), bus, controller,
+            [&same, protect](const std::string&, const std::string& file, auto&& notch) {
+                if (same.count(file) != 0) notch(protect);
+            });
     }
     pom2::log().info("Media", std::string(protect ? "Write-protected: "
                                                   : "Write-enabled: ") + path);
     result.ok = true;
     return result;
+}
+
+StorageCoordinator::MediaCommandResult
+StorageCoordinator::setDriveMediaNotch(EmulationController& controller,
+                                       const std::string& shownPath, bool protect) const
+{
+    // "One image, one drive" (MediaMount.h) leaves at most one mount showing
+    // a given path, and the panels hand back exactly the string they showed.
+    // A medium the walk meets twice (a block card is also a bay) reports the
+    // same pair both times.
+    std::string file = shownPath;
+    if (!shownPath.empty()) {
+        auto state = controller.lockState();
+        auto& bus = state.memory().slotBus();
+        forEachMountedMedium(topology(bus), bus, controller,
+            [&](const std::string& shown, const std::string& saved, auto&&) {
+                if (shown == shownPath && !saved.empty() && saved != shown) file = saved;
+            });
+    }
+    return setMediaNotch(controller, file, protect);
 }
 
 /// A `*_writeback = false` key is the pre-notch per-drive opt-out

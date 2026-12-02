@@ -548,6 +548,7 @@ set(SOURCES
     src/SlotProvisioningCoordinator.cpp
     src/SlotRebuildCoordinator.cpp
     src/StorageCoordinator.cpp
+    src/StorageCoordinator_Diversions.cpp
     src/StorageCoordinator_Notch.cpp
     src/StorageCoordinator_HdvBays.cpp
     src/StorageCoordinator_Chains.cpp
@@ -1044,6 +1045,7 @@ set(POM2_FRONTEND_SOURCES
     src/SlotProvisioningCoordinator.cpp
     src/SlotRebuildCoordinator.cpp
     src/StorageCoordinator.cpp
+    src/StorageCoordinator_Diversions.cpp
     src/StorageCoordinator_Notch.cpp
     src/StorageCoordinator_HdvBays.cpp
     src/StorageCoordinator_Chains.cpp
@@ -2231,6 +2233,7 @@ set(POM2_CORE_SOURCES
     src/SlotProvisioningCoordinator.cpp
     src/SlotRebuildCoordinator.cpp
     src/StorageCoordinator.cpp
+    src/StorageCoordinator_Diversions.cpp
     src/StorageCoordinator_Notch.cpp
     src/StorageCoordinator_HdvBays.cpp
     src/StorageCoordinator_Chains.cpp

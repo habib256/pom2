@@ -101,7 +101,9 @@ void testCodec()
         t.cycle = 1000u + static_cast<uint64_t>(k) * 7u;
         t.event.kind = static_cast<InputEvent::Kind>(k);
         t.event.a = -k; t.event.b = k * 3; t.event.c = 1;
-        t.event.hz = 1022727.0 * k; t.event.stockHz = 1.5; t.event.machineHz = 2.25; t.event.ratio = 4.0;
+        // The Clock entry's numbers must be ones a machine can run at
+        // (clockEntryIsSane): a 4x accelerator, paced 18/4 of it.
+        t.event.hz = 1022727.0 * k; t.event.stockHz = 1.5; t.event.machineHz = 4090908.25; t.event.ratio = 4.0;
         t.event.hash = 0x0123456789ABCDEFULL ^ static_cast<uint64_t>(k);
         t.event.when = -1234567 * k;
         t.event.text = std::string(static_cast<size_t>(k), 'x');
@@ -117,6 +119,7 @@ void testCodec()
         const auto& a = f.entries[i]; const auto& b = back.entries[i];
         assert(a.cycle == b.cycle && a.event.kind == b.event.kind && a.event.a == b.event.a &&
                a.event.b == b.event.b && a.event.c == b.event.c && a.event.hz == b.event.hz &&
+               a.event.stockHz == b.event.stockHz && a.event.machineHz == b.event.machineHz &&
                a.event.ratio == b.event.ratio && a.event.hash == b.event.hash &&
                a.event.when == b.event.when && a.event.text == b.event.text);
     }
@@ -129,25 +132,43 @@ void testCodec()
     assert(!decodeInputRecording(bytes, back, error) && "entries going back in time are refused");
     // A change of speed whose numbers the beam and the cards cannot take: a
     // ratio of 0 became an infinite beam clock ratio, a zero or NaN clock a
-    // dead conversion. Each is refused; the sane entry beside them is not.
-    for (int bad = 0; bad <= 5; ++bad) {
+    // dead conversion, and a machine clock of 1 Hz had every Z80 card owe
+    // millions of T-states per 6502 cycle, which held the CPU thread for
+    // minutes. Each is refused; the clocks real machines and every speed
+    // budget produce are read.
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    const double fastChipLow = 1015625.0 * 0.196;          // a FASTChip at 0.2 MHz, PAL
+    const double fastest = 1022727.0 * 3.58 * 16.3;         // a TransWarp under a FASTChip
+    const struct { double hz, stockHz, machineHz, ratio; bool sane; } cases[] = {
+        {2045454.0, 2045454.0, 1022727.0, 1.0, true},       // x2 on a stock machine
+        {2045454.0, 2045454.0, 1022727.0, 0.0, false},
+        {2045454.0, 2045454.0, 1022727.0, 1e300, false},
+        {2045454.0, 2045454.0, 0.0, 1.0, false},
+        {nan, 2045454.0, 1022727.0, 1.0, false},
+        {2045454.0, inf, 1022727.0, 1.0, false},
+        {1.0, 1.0, 1.0, 1.0, false},                        // a 1 Hz machine
+        {1.0e5, 1.0e5, 5.0e4, 1.0, false},                  // under any machine
+        {2.0e9, 2.0e9, 2.0e9, 1.0, false},                  // over any machine
+        {nan, 1022727.0, nan, 1.0, false},
+        {1.0e9, 1.0e9, 1022727.0, 1.0, false},              // paced past the budget ceiling
+        {10.0, 10.0, 1022727.0, 1.0, false},                // paced under one cycle a frame
+        {fastChipLow / 20280.0, 1015625.0 / 20280.0, fastChipLow, 0.196, true},  // one cycle a PAL frame
+        {fastest * 2000000.0 / 17030.0, 1022727.0 * 2000000.0 / 17030.0, fastest, 3.58 * 16.3, true},
+        {1022727.0 * 1.009 * 4.0, 1022727.0 * 1.009, 1022727.0 * 1.009 * 4.0, 4.0, true},  // an older build's 1 % band
+        {1022727.0 * 0.001, 1022727.0 * 0.001, 1022727.0, 1.0, true},   // 0.1 % slow motion
+    };
+    for (const auto& k : cases) {
         InputRecordingFile g;
         TimedInput t;
         t.cycle = 10;
         t.event.kind = InputEvent::Kind::Clock;
-        t.event.hz = 2045454.0; t.event.stockHz = 1022727.0 * 2; t.event.machineHz = 1022727.0;
-        t.event.ratio = 1.0;
-        switch (bad) {
-        case 1: t.event.ratio = 0.0; break;
-        case 2: t.event.ratio = 1e300; break;
-        case 3: t.event.machineHz = 0.0; break;
-        case 4: t.event.hz = std::numeric_limits<double>::quiet_NaN(); break;
-        case 5: t.event.stockHz = std::numeric_limits<double>::infinity(); break;
-        default: break;
-        }
+        t.event.hz = k.hz; t.event.stockHz = k.stockHz; t.event.machineHz = k.machineHz;
+        t.event.ratio = k.ratio;
+        assert(clockEntryIsSane(t.event) == k.sane);
         g.entries.push_back(t);
         encodeInputRecording(g, bytes);
-        assert(decodeInputRecording(bytes, back, error) == (bad == 0) &&
+        assert(decodeInputRecording(bytes, back, error) == k.sane &&
                "a damaged change of speed is refused, a sane one read");
     }
     std::printf("[ OK ] the .pom2rec codec round-trips and refuses a damaged file\n");

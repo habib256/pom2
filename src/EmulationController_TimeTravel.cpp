@@ -26,8 +26,8 @@
 // instruction lengths are.
 //
 // THE REPLAY IS CHECKED. Before anything, the present is witnessed (the
-// processor, the cycle, the 64 KiB the CPU sees, and the cards' own
-// processors: ReplayWitness); the replay,
+// processor, the cycle, the 64 KiB the CPU sees, the RAM behind that view,
+// and the cards' own processors: ReplayWitness); the replay,
 // run from the frame to the present, must stand on that exactly. If it does
 // not — a rewind frame does not hold everything that steers the machine —
 // the verb is given up and the machine put back, from the frame captured on
@@ -441,8 +441,29 @@ EmulationController::ReplayWitness EmulationController::witnessNow() const
     w.sp = processor.getStackPointer();
     w.memory.assign(0x10000, 0);
     mem.snapshotCpuView(w.memory.data());
+    witnessRam(w.ram);
     witnessProcessors(w.processors);
     return w;
+}
+
+void EmulationController::witnessRam(std::vector<uint8_t>& out) const
+{
+    // The CPU's view shows one of two banks at most addresses. What the 6502
+    // stored where it does not read now — aux RAM under RAMWRT, a language
+    // card bank write-enabled under the ROM — and what the Premium SoftCard's
+    // Z80 does in the aux RAM it runs in, steer the machine later all the
+    // same: a replay that wrote other bytes there took another path. So the
+    // RAM itself is witnessed, by physical address: main, then (on a //e)
+    // the aux bank the CPU has selected, each with its language card. The
+    // Premium's own DRAM under the text page is in its blob, not here.
+    const bool aux = mem.isIIE();
+    out.resize(aux ? 0x20000 : 0x10000);
+    for (uint32_t p = 0; p < 0x10000; ++p)
+        out[p] = mem.lcPhysicalPeek(static_cast<uint16_t>(p));
+    if (!aux) return;
+    const uint8_t bank = mem.ramWorksBank();
+    for (uint32_t p = 0; p < 0x10000; ++p)
+        out[0x10000 + p] = mem.auxPhysicalPeek(bank, static_cast<uint16_t>(p), /*cardCells=*/false);
 }
 
 void EmulationController::witnessProcessors(std::vector<uint8_t>& out) const
@@ -479,6 +500,8 @@ bool EmulationController::standsOn(const ReplayWitness& w) const
     std::vector<uint8_t> seen(0x10000, 0);
     mem.snapshotCpuView(seen.data());
     if (seen != w.memory) return false;
+    witnessRam(seen);
+    if (seen != w.ram) return false;
     witnessProcessors(seen);
     return seen == w.processors;
 }

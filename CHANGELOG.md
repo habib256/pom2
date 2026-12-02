@@ -10,6 +10,154 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-02 — A third round of adversarial hunts, over the day's own fixes
+
+Ten read-only hunts over the three commits of the day, then their fixes.
+
+### Sessions and drives
+
+- A 5.25" disk can no longer be swapped into a drive at the moment the program
+  is writing a sector to it. The new file used to receive the second half of
+  that sector while the first half stayed on the old disk: a `.dsk`/`.do`/`.po`
+  then refused every later save of that track, and a WOZ kept the broken
+  sector. The swap is refused, the drive keeps its disk, and the message says
+  to let the program finish its write and mount again (a RESET ends a write
+  that never finishes). Every route is covered: the drive rack, `--mount` and
+  `--session-reopen-disks` after a `--session-load`, `/disk/mount`,
+  `/program/load`'s `"mount"` and `"reopen_disks"`, the SDK and libretro
+  insert. It matters most after loading a session saved during a disk write,
+  where the machine is held still in the middle of the sector.
+- When another program changed a //c+ 3.5" disk image and POM2 quit within a
+  second of the guest's last write, the next launch mounted the other
+  program's file and saved over it. It now mounts the copy that holds the
+  guest's disk.
+- Ticking "Write-protected" on a drive whose disk is being saved to a copy now
+  protects that copy. It used to protect the other program's file, and the
+  disk came back writable after an Apply, a machine switch or a relaunch.
+- When a disk starts being saved to a copy, the settings name the copy at
+  once (Disk II, 3.5" drives, hard disks; `StorageCoordinator_Diversions.cpp`).
+  They used to name the other program's file until the next Apply or clean
+  quit, so a crash in between relaunched on it.
+
+### Archives and the media cache
+
+- A disk an older POM2 cached under its old name is no longer renamed while it
+  sits in a drive (the second rename of that function had no guard). The copy
+  is served where it stands and moves once the drive lets go.
+- `POM2 game.zip` on the command line and `pom2_headless --disk` no longer
+  rename an older POM2's cache copies: they run before the remembered drives
+  come back, so they cannot know whether a drive holds one.
+- A `.7z` can no longer make POM2 or the libretro core decode without limit.
+  The bound is in the shared reader: at most 256 MiB of solid blocks per
+  archive, counting a block every time it is decoded again. A playlist going
+  back and forth between two blocks used to decode gigabytes from one drop;
+  the core, reading members by name, had no bound at all. The disks of a set
+  are now read block by block, so a real archive decodes each block once.
+- Two archive disks whose names differ only by an accented letter's case or
+  by Unicode form ("Été.dsk" written two ways) get two cache files on macOS
+  and Windows. The second disk used to be never unpacked, and a playlist
+  offered a disk 2 that mounted disk 1.
+- A `.gz`, a ShrinkIt or DiskCopy disk, or a URL whose name is over about 200
+  bytes mounts under a shortened name instead of being refused.
+- Limit, now written where the registry is declared: two POM2 windows sharing
+  one user data folder do not see each other's drives.
+
+### Paths and the control server
+
+- On a Mac with the network automounter turned on, `/System/Volumes/Data/net/…`
+  is refused like `/net/…` (grade F in the code: the mount point is inferred,
+  with what would settle it).
+- On Windows, a path that passes through a symbolic link or junction pointing
+  to a network share is refused before anything connects to that share; links
+  are read without being followed. Not run here: no Windows machine.
+- A control-server path that is not valid UTF-8 gets a 403. On Windows the
+  connection used to close with no reply.
+
+### Network and MIDI
+
+- The 60-second lifetime of a resolved name, added this morning, erased the
+  address before its replacement existed: with a slow host resolver, one
+  connection a minute could fail where it used to succeed. The last known
+  address now serves while a fresh lookup runs, and a refresh that fails
+  keeps it: the host's resolver says "no" for a network that is down as for
+  a name that is gone, so a laptop waking must not lose the hosts the guest
+  was talking to. Bounded: a held address is asked again every 30 s, and
+  ten minutes past its lifetime it is dropped (`kMaxStale`).
+- The built-in NAT takes a late DNS answer in when it arrives, with its real
+  age, instead of serving it as new hours later; a NIC reset cuts off the
+  lookups in flight, so an answer from before it cannot land after it.
+- A `.mid` recording still running when POM2 quits is saved to the user data
+  folder as `pom2-<date>-<time>.mid` instead of being lost.
+
+### Time
+
+- A damaged or hand-made `.pom2rec` whose clock entry claims a machine clock
+  no Apple II can run at (1 Hz) is refused when it opens; it used to freeze
+  the CPU thread for minutes through a Z80 card. The Z80 cards and the
+  Workstation Card also ignore a clock outside 0.1 MHz to 1 GHz, as the Echo+
+  and the Porte Parole already did.
+- Step Back and Run Back refuse a replay that differs only in RAM the 6502 is
+  not reading at that moment: the aux RAM a Premium SoftCard //e's Z80 runs
+  in, aux bytes written under RAMWRT, a language-card bank written under the
+  ROM. They are now tested with the Applicard, the SoftCard II, the Premium
+  SoftCard //e and the SoftCard holding the bus.
+- The SoftCard II's OS-call trace starts again with the restored machine
+  after a rewind instead of printing garbled calls.
+
+### Debugger
+
+- A breakpoint or watchpoint typed as `aux0a15:$D123` — an address no
+  A15-inverted access can reach — was stored as written, and every session
+  saved with it was then refused at load (File ▸ Load session, the quick
+  slots, the browser's automatic resume). Such an address is refused when
+  typed, and a session already saved with one loads without that entry.
+- "Conditions of the breakpoint…" opened from a listing line under the A15
+  flip showed an empty editor, and Apply erased the stored condition and
+  gate. Two "already armed?" checks and the Memory Map's zero shading had the
+  same wrong key.
+- Memory heatmap: a Step Back of one instruction restarts the map, as a
+  longer one already did (the test was on a 256-cycle stamp), and the Premium
+  SoftCard //e's Z80 shows on the AUX column as DMA.
+- An ACME report that nests macros deeply and switches source files many
+  times no longer walks every open input at each switch.
+
+### Not closed
+
+A fourth round of ten hunts read these fixes before they were committed. It
+found nothing severe; two of its findings are fixed above (the failed DNS
+refresh, and a resolver test that waited 5 ms for a thread to start). The
+rest stands:
+
+- **Disk II write refusal.** A session saved in the middle of a sector write
+  now refuses every `--mount` / `"mount"` written after its load, and the
+  sequence stops there; "Insert disk and boot" is refused too although it
+  cold-boots next; the libretro core's swap ejects first, so there the drive
+  is left empty; the Floppy Emu boot route loses the reason. Ejecting a disk
+  in the middle of a sector write, and the libretro core's own autosave,
+  still commit that sector part-written.
+- **Diverted drives.** Ticking "Write-protected" while the guest is writing
+  can move the disk to a second copy; a diversion during a kiosk session
+  entered at run time never reaches the settings keys.
+- **Media cache.** Moving an archive member that is a ShrinkIt / DiskCopy /
+  A2R file orphans the converted disk made from it, saves included, and the
+  mounted-file check does not see that disk. A cache written by a build of
+  2026-12-01 (in no release) can lose a disk's saves where two names now fold
+  together. While a copy under an old 32-bit key is served, the archive's
+  other disks are not in the drive's menu.
+- **7z.** One member with a bad CRC now loses the rest of its block; the
+  libretro core holds members on top of the decoded block.
+- **Path fences.** On a Mac with `/net` turned on, the VFS prefixes
+  `/.nofollow/` and `/.resolve/<n>/` pass the fence, and so does a first
+  component spelt with U+017F. On Windows the Debugger refuses source rows
+  beside a map loaded through a link to the user's own share, and a working
+  directory that is itself on a share is not walked.
+- **Debugger.** Run To Cursor and Go to compare the address as spelt under
+  the A15 flip; symbol labels and source-map rows are looked up the same way.
+  Under an accelerator a Step Back of one instruction still does not restart
+  the heatmap. The replay witness does not compare RamWorks banks other than
+  the current one, nor a Saturn's or a Slinky's RAM.
+- **MIDI.** A `.mid` write that fails loses the take.
+
 ## 2026-12-02 — A resolved DNS answer expires
 
 `W5100NameResolver` kept a resolved address for the whole session, while the

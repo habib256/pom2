@@ -166,6 +166,45 @@ void testCall()
     CHECK(r.mem.auxSlotPort() == nullptr);
 }
 
+// The memory heatmap sees the Z80 (MemoryHeatmap.h): the Z80 never crosses
+// memRead / memWrite, so the card reports its accesses itself, by physical
+// cell in the aux backing it works on. An observer's peek (the OS-call
+// trace) is not an access; detached, nothing is reported.
+void testHeatSink()
+{
+    struct Sink final : pom2::MemoryHeatSink {
+        std::vector<uint16_t> cells;
+        void noteHeatRead(uint16_t, pom2::DebugBank) override {}
+        void noteHeatWrite(uint16_t, pom2::DebugBank) override {}
+        void noteHeatExec(uint16_t, pom2::DebugBank) override {}
+        void noteHeatAuxCard(uint8_t slot, uint16_t phys) override
+        {
+            if (slot == 0) cells.push_back(phys);
+        }
+        bool saw(uint16_t phys) const
+        {
+            for (uint16_t c : cells) if (c == phys) return true;
+            return false;
+        }
+    } sink;
+    Rig r;
+    // Z80 at $0000: LD A,$42 / LD ($0045),A / JR $ (spin).
+    const uint8_t prog[] = { 0x3E, 0x42, 0x32, 0x45, 0x00, 0x18, 0xFE };
+    for (std::size_t i = 0; i < sizeof(prog); ++i) r.mem.auxPhysical(uint16_t(i)) = prog[i];
+    r.reg(0x41);                                 // go
+    r.mem.setHeatSink(&sink);
+    r.card->advanceCycles(20);
+    CHECK(r.mem.auxPhysical(0x0045) == 0x42);
+    CHECK(sink.saw(0x0000) && sink.saw(0x0002));  // its opcode fetches
+    CHECK(sink.saw(0x0045));                      // its store
+    const std::size_t seen = sink.cells.size();
+    CHECK(r.card->z80().peek(0x1234) == r.mem.auxPhysical(0x1234));
+    CHECK(sink.cells.size() == seen && !sink.saw(0x1234));
+    r.mem.setHeatSink(nullptr);
+    r.card->advanceCycles(20);
+    CHECK(sink.cells.size() == seen);
+}
+
 // The card sits on SlotBus slot 0 (the aux slot). The rewind ring used to
 // save slots 1-7 only, so a rewind rolled the aux RAM back under a Z80 that
 // kept its live PC, its $C07E register and the DRAM under the text page.
@@ -394,6 +433,7 @@ int main()
     testMachineClock();
     testFlip();
     testCall();
+    testHeatSink();
     testRewindCapturesSlot0();
     testNoRamWorksBesideTheCard();
     // 2.26 (the Apple II Documentation Project's image) is in ProDOS order

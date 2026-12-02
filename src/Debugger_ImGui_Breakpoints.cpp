@@ -130,7 +130,13 @@ void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapsho
     ImGui::SameLine();
     if ((ImGui::Button("Add") || entered) && bpEntry_[0]) {
         DebugAddress location;
-        if (symbols_.resolveLocation(bpEntry_, location)) {
+        const bool resolved = symbols_.resolveLocation(bpEntry_, location);
+        if (resolved && !namesCell(location)) {
+            // An inverted access never reaches $C000-$CFFF, nor $D000-$DFFF
+            // without its language card bank: nothing there could stop.
+            bpStatus_ = location.text() + " names no cell: an A15-inverted access never "
+                        "reaches it (at $D000-$DFFF write aux0a15lc1 or aux0a15lc2).";
+        } else if (resolved) {
             location = physicalCell(location);   // as the Debugger keeps it (aux0a15:…)
             auto st = ctrl.lockState();
             Debugger& dbg = ctrl.debugger();
@@ -240,6 +246,12 @@ void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapsho
 
 void Debugger_ImGui::openGateEditor(const Snapshot& snap, bool memory, DebugAddress at)
 {
+    // Looked up, and applied, under the cell the Debugger keeps it as: a line
+    // of code fetched while A15 is inverted names its breakpoint through the
+    // flip (aux0a15:$0123 is aux0:$8123), and under that spelling neither the
+    // condition nor the gate is found: the editor would open empty and its
+    // Apply erase what the breakpoint has.
+    at = physicalCell(at);
     edit_ = {};
     edit_.memory = memory;
     edit_.at = at;
@@ -448,8 +460,9 @@ void Debugger_ImGui::applyAddressAction(EmulationController& ctrl, DebugAddressA
                 return;
             }
             int already = 0;
+            const DebugAddress cell = physicalCell({addr, watchBank});   // as the list keeps it
             for (const Debugger::Watch& w : dbg.watchpoints())
-                if (w.addr == addr && w.bank == watchBank) already = w.access;
+                if (DebugAddress{w.addr, w.bank} == cell) already = w.access;
             dbg.setWatchpoint(addr, static_cast<Debugger::Access>(already | missing), watchBank);
         } else {
             const int already = dbg.watchpointAt(addr);

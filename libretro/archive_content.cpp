@@ -269,6 +269,78 @@ std::vector<fs::path> convertExchange(Unpack& unpack, const std::string& name, c
     return paths;
 }
 
+// The members of a .7z, read in the order the unpacking goes (by name) at one
+// decode per block. Reading a member decodes its whole solid block and the
+// reader keeps only the last one (SevenZipArchive.h), while names can go back
+// and forth between blocks (7-Zip's -ms=e gives each extension its own:
+// "Game.dsk", "Game.m3u", "Game2.dsk"), and each switch decoded a block again
+// — counted now against the reader's limit, which would have cut the archive
+// short. So before a read leaves a block, the members of it still to come are
+// copied out of it: no block is decoded twice, and nothing is held while the
+// reads stay in one block, the common case.
+class SevenZipMembers {
+public:
+    /// `wanted`: the members the unpacking may ask for. A member asked for
+    /// that is not in it is read all the same, only without this help.
+    SevenZipMembers(pom2::SevenZipArchive& seven, const std::vector<std::size_t>& wanted) : seven_(seven)
+    {
+        for (const auto index : wanted) {
+            if (index >= seven.entries().size()) continue;
+            const auto block = seven.entries()[index].block;
+            if (block == pom2::SevenZipArchive::kNoBlock) continue;
+            byBlock_[block].push_back(index);
+            pending_.insert(index);
+        }
+    }
+
+    bool read(std::size_t index, std::vector<std::uint8_t>& out, std::string& failure)
+    {
+        pending_.erase(index);
+        if (const auto held = held_.find(index); held != held_.end()) {
+            const bool ok = held->second.ok;
+            out = std::move(held->second.bytes);
+            failure = std::move(held->second.failure);
+            held_.erase(held);
+            return ok;
+        }
+        const auto cached = seven_.cachedBlock();
+        if (index < seven_.entries().size() && cached != pom2::SevenZipArchive::kNoBlock) {
+            const auto block = seven_.entries()[index].block;
+            if (block != pom2::SevenZipArchive::kNoBlock && block != cached) holdRestOf(cached);
+        }
+        return seven_.extract(index, out, failure, kMaxMember);
+    }
+
+private:
+    struct Held {
+        bool ok = false;
+        std::vector<std::uint8_t> bytes;
+        std::string failure;
+    };
+
+    // The members of `block` still to come, out of the decoded block.
+    void holdRestOf(std::uint32_t block)
+    {
+        const auto members = byBlock_.find(block);
+        if (members == byBlock_.end()) return;
+        for (const auto index : members->second) {
+            if (pending_.count(index) == 0) continue;
+            // A member that fails its CRC drops the block: the rest are read
+            // when asked for, from a decode of their own.
+            if (seven_.cachedBlock() != block) return;
+            Held held;
+            held.ok = seven_.extract(index, held.bytes, held.failure, kMaxMember);
+            held_.emplace(index, std::move(held));
+            pending_.erase(index);
+        }
+    }
+
+    pom2::SevenZipArchive& seven_;
+    std::map<std::uint32_t, std::vector<std::size_t>> byBlock_;
+    std::set<std::size_t> pending_;
+    std::map<std::size_t, Held> held_;
+};
+
 } // namespace
 
 bool isArchive(const std::filesystem::path& path)
@@ -413,6 +485,8 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
         std::vector<pom2::ZipEntry> entries;
         std::string failure;
         if (sevenZip) {
+            // kMaxUnpacked bounds each block and every decode in all: a few
+            // KB of archive can name thousands of blocks of 256 MiB each.
             if (!seven.open(bytes, failure, kMaxUnpacked, kMaxEntries)) {
                 error = hostLeafName(archiveName) + ": " + failure;
                 return {};
@@ -442,6 +516,22 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
             const auto ka = memberKey(a.name), kb = memberKey(b.name);
             return ka != kb ? ka < kb : a.name < b.name;
         });
+        // What the loop below may read, for the .7z's block keeping: the
+        // members it does not skip on their name. Only a hint — a ShrinkIt
+        // that holds several disks reaches the 64-disk cap sooner, one that
+        // fails later — so a member outside it is still read, by itself.
+        std::vector<std::size_t> wanted;
+        if (sevenZip) {
+            std::size_t diskLike = 0;
+            for (const auto& entry : entries) {
+                const auto leaf = leafName(entry.name);
+                const auto kind = kindOf(leaf);
+                if (leaf.empty() || leaf.front() == '.' || kind == Kind::None) continue;
+                if ((kind == Kind::Disk || kind == Kind::Exchange) && diskLike++ >= kMaxDisks) continue;
+                wanted.push_back(entry.centralOffset);
+            }
+        }
+        SevenZipMembers sevenMembers(seven, wanted);
         for (const auto& entry : entries) {
             const auto leaf = leafName(entry.name);
             const auto kind = kindOf(leaf);
@@ -451,7 +541,7 @@ std::filesystem::path unpackArchive(const std::filesystem::path& archive, const 
                 continue;
             }
             std::vector<std::uint8_t> out;
-            const bool read = sevenZip ? seven.extract(entry.centralOffset, out, failure, kMaxMember)
+            const bool read = sevenZip ? sevenMembers.read(entry.centralOffset, out, failure)
                                        : pom2::readZipEntry(bytes, entry, out, failure, kMaxMember);
             if (!read) {
                 skip(hostLeafName(leaf) + ": " + failure);   // an extra that cannot be read: the disks still load

@@ -298,7 +298,9 @@ kinds above, the //c Plus's Sony drives included). An explicit `--mount` /
 `--35-diskN` for a drive later in the same line (or `"mount"` in the same
 request) wins for that drive. A file that is missing, not a path on this
 computer (a session saved on another OS), unreadable or of a kind the drive
-does not take leaves that drive with the session's copy; the load succeeds
+does not take, or a 5.25" drive the restored program is writing to (the new
+file would take the rest of a sector), leaves that drive with the session's
+copy; the load succeeds
 and the drive and the reason are logged, shown on the status line and
 returned in the HTTP reply's `"kept"` list.
 
@@ -709,10 +711,13 @@ fails both), or holds only the stock values.
 
 **A recorded path on another machine is never followed** *(2026-12-01)*: a
 path in `HOSTPATH`, or a symbol / source-map path in `DEBUGGER`, that is
-network-shaped — UNC (`\\host\share`), `\\?\`, `//host/…`, `/net/…`,
+network-shaped — UNC (`\\host\share`), `\\?\`, `//host/…`, `/net/…` (on
+a Mac also `/System/Volumes/Data/net/…`, the data-volume spelling),
 including a relative spelling that normalises to one — is recognised from
 its text, before any file call, and reported as not opened; the drive keeps
-its embedded copy. Over HTTP (`/session/load`, `/program/load`) every
+its embedded copy. A local path whose symbolic links (on Windows, links and
+junctions) lead to one is refused the same way: each link is read, never
+followed. Over HTTP (`/session/load`, `/program/load`) every
 recorded path must also pass the same fence as a path given directly in the
 request, and a refused one is "outside the allowed folder" whether it exists
 or not.
@@ -746,7 +751,12 @@ test on, u8 compare, u8 value, u32 passes to let go by. **Compatibility:** as
 session when it is malformed (another version, a bank qualifier the debugger
 cannot write — its text form must round-trip — a register, compare, access or
 flag out of range, a NUL in the Watch text, an invalid path, a length past
-the end, a byte after the last field), before any state is replaced.
+the end, a byte after the last field), before any state is replaced. The
+bank kind written is always a physical one (0-9). Kind 10, the A15-inverted
+access `aux0a15`, is read for the files of the first build that knew the
+Premium SoftCard //e's flip, which wrote it for an address no such access
+reaches: an entry of that kind is filed under the cell it reaches, or left
+out when it reaches none, and the session loads.
 
 The `RUNSTATE` section (`SessionDebugger.h`) follows `DEBUGGER` when there is
 one, written with every `DEBUGGER`-enabled save (the saves a person makes:

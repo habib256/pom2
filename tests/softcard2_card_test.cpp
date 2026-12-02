@@ -157,6 +157,52 @@ void testSnapshot()
     CHECK(c.sessionTOwed() == -0.5);
 }
 
+// The OS-call trace's decoder is not in the blob, and a restore sets it back
+// to idle with the card. Left where the watched run had got to, a rewind to
+// before a call made that call's own bytes the tail of the one in flight:
+// "$06 (out of step)", then a READSLOT that never happened.
+void testTraceDecoderFollowsARestore()
+{
+    struct Lines final : pom2::Z80Observer {
+        std::vector<std::string> lines;
+        void onZ80Instruction(const pom2::Z80&) override {}
+        void onCardLine(const char* line) override { lines.emplace_back(line); }
+    };
+    SoftCardIICard a;
+    wr(a, 0, 0xD3); a.advanceCycles(20);           // OUT ($00),A: leaves boot mode,
+    wr(a, 0, 0x00); a.advanceCycles(20);           // then NOPs from its own RAM
+    CHECK(!a.booting());
+    std::vector<uint8_t> blob;
+    a.appendSnapshotState(blob);
+    // READSEC: the command, then track $11, drive (bit 0: D1), slot 6 and
+    // sector 5, one OUT each, then HALT — planted where the Z80 stands.
+    const uint8_t call[] = { 0x3E,0x03, 0xD3,0x00, 0x3E,0x11, 0xD3,0x00, 0x3E,0x01, 0xD3,0x00,
+                             0x3E,0x06, 0xD3,0x00, 0x3E,0x05, 0xD3,0x00, 0x76 };
+    const uint16_t at = a.z80().getState().pc;
+    const std::size_t ram = blob.size() - 0x10000;
+    for (std::size_t i = 0; i < sizeof call; ++i) blob[ram + at + i] = call[i];
+
+    SoftCardIICard b;
+    b.loadSnapshotState(blob.data(), blob.size());
+    CHECK(b.z80().getState().pc == at && !b.booting());
+    Lines trace;
+    b.z80().setObserver(&trace);
+    // The command and the track sent: the decoder is inside the call...
+    for (int i = 0; i < 100 && b.z80().getState().pc < at + 8; ++i) b.advanceCycles(1);
+    CHECK(b.z80().getState().pc == at + 8);
+    // ...when the card goes back to before it, and makes the call whole.
+    b.loadSnapshotState(blob.data(), blob.size());
+    b.advanceCycles(200);
+    CHECK(b.z80().getState().halted);
+    wr(b, 0, 0x40);                                 // the 6502's reply: I/O error
+    const bool whole = trace.lines.size() == 1 &&
+                       trace.lines[0] == "SC2  READSEC S6,D1 T17 sector 5 -> $40 I/O error";
+    CHECK(whole && "the call made after a restore was not decoded whole");
+    if (!whole)
+        for (const auto& l : trace.lines) std::fprintf(stderr, "  trace after a restore: %s\n", l.c_str());
+    b.z80().setObserver(nullptr);
+}
+
 uint16_t textRowBase(int row) { return uint16_t(0x0400 + (row % 8) * 0x80 + (row / 8) * 0x28); }
 
 // The //e's 80 columns: even display columns in AUX, odd in main.
@@ -458,6 +504,7 @@ int main()
     testBootMode();
     testPace();
     testSnapshot();
+    testTraceDecoderFollowsARestore();
     const int boot = testBoot();
     const int bootIIPlus = testBootIIPlusVideoterm();
     testSlotsCallsAndPrinter();

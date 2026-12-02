@@ -1388,6 +1388,88 @@ static void testAStrayingCardProcessorIsNotLandedOn()
     std::printf("[ OK ] a card processor that strays in a replay is caught\n");
 }
 
+// The replay check reads the RAM behind the CPU's view too. Here the 6502
+// stores what a card answered (from a count no frame records, as a clock
+// card answers from the host's time) where it does not read it back: in the
+// aux RAM under RAMWRT, or in a language card bank write-enabled under the
+// ROM — as the 6502 side of a Premium SoftCard leaves bytes in the aux RAM
+// its Z80 runs in. The registers, the cycle and the 64 KiB the CPU sees then
+// agree with the original run, and only that RAM says the replay took another
+// path. A card that answers the same every time replays exactly: it lands.
+static void runOutOfSightLoop(bool languageCard, uint8_t step, bool expectLanding)
+{
+    using Mode = EmulationController::Mode;
+    struct Answers final : SlotPeripheral {
+        uint8_t next = 0x5A;                    // not in any snapshot
+        uint8_t step = 0;
+        std::string_view name() const override { return "unrecorded state test"; }
+        uint8_t deviceSelectRead(uint8_t) override { const uint8_t v = next; next += step; return v; }
+    };
+    EmulationController ctrl;
+    {
+        auto st = ctrl.lockState();
+        st.memory().setIIEMode(true);
+        // $0800 LDA $C0B0 (the card), then out of sight: either
+        //   STA $C005 (RAMWRT) / STA $6000 (aux) / STA $C004
+        // or
+        //   BIT $C081 / BIT $C081 (read ROM, write bank 2) / STA $D000
+        // and $080C LDA #$00 / $080E INC $11 / $0810 JMP $0800.
+        const uint8_t aux[] = {0xAD,0xB0,0xC0, 0x8D,0x05,0xC0, 0x8D,0x00,0x60, 0x8D,0x04,0xC0,
+                               0xA9,0x00, 0xE6,0x11, 0x4C,0x00,0x08};
+        const uint8_t lc[]  = {0xAD,0xB0,0xC0, 0x2C,0x81,0xC0, 0x2C,0x81,0xC0, 0x8D,0x00,0xD0,
+                               0xA9,0x00, 0xE6,0x11, 0x4C,0x00,0x08};
+        const uint8_t* program = languageCard ? lc : aux;
+        for (std::size_t i = 0; i < sizeof aux; ++i)
+            st.memory().memWrite(static_cast<uint16_t>(0x0800 + i), program[i]);
+        st.cpu().setProgramCounter(0x0800);
+        auto card = std::make_unique<Answers>();
+        card->step = step;
+        st.memory().slotBus().plug(3, std::move(card));
+    }
+    ctrl.rewind().setEnabled(true);
+    ctrl.setMode(Mode::Running);
+    for (int i = 0; i < 4; ++i) ctrl.tickFrame();
+    {
+        auto st = ctrl.lockState();
+        ctrl.debugger().addBreakpoint(0x080E);  // the byte stored, A cleared again
+        pom2::Debugger::Gate gate; gate.ignore = 30;        // thirty turns into the next frame
+        ctrl.debugger().setBreakpointGate({0x080E, {}}, gate);
+        ctrl.syncDebugHook();
+    }
+    ctrl.tickFrame();
+    assert(ctrl.getMode() == Mode::Stopped);
+    struct Seen { uint16_t pc; uint8_t a, turns, stored; uint64_t cycle;
+        bool operator==(const Seen& o) const {
+            return pc == o.pc && a == o.a && turns == o.turns && stored == o.stored && cycle == o.cycle; } };
+    const auto seen = [&] {
+        auto st = ctrl.lockState();
+        const uint8_t stored = languageCard ? st.memory().lcPhysicalPeek(0xD000)
+                                            : st.memory().auxPhysicalPeek(0, 0x6000);
+        return Seen{st.cpu().getProgramCounter(), st.cpu().getAccumulator(),
+                    st.memory().peekCpuView(0x0011), stored, st.memory().getCycleCounter()};
+    };
+    const Seen before = seen();
+    assert(before.pc == 0x080E);
+    { auto st = ctrl.lockState(); assert(ctrl.debugCanStepBack() && "nothing says this stretch cannot be replayed"); }
+    if (expectLanding) {
+        assert(ctrl.debugStepBack() && "an exact replay was refused");
+        assert(seen().pc == 0x080C && seen().cycle == before.cycle - 2);
+        return;
+    }
+    assert(!ctrl.debugStepBack() && "a replay that stored other bytes out of sight was landed on");
+    assert(seen() == before && "the machine is not as it was");
+    assert(ctrl.debugger().lastHit().reason == pom2::Debugger::Reason::Breakpoint);
+}
+
+static void testAReplayThatStraysOutOfSightIsNotLandedOn()
+{
+    runOutOfSightLoop(/*languageCard=*/false, /*step=*/1, /*expectLanding=*/false);
+    runOutOfSightLoop(/*languageCard=*/true,  /*step=*/1, /*expectLanding=*/false);
+    runOutOfSightLoop(/*languageCard=*/false, /*step=*/0, /*expectLanding=*/true);
+    runOutOfSightLoop(/*languageCard=*/true,  /*step=*/0, /*expectLanding=*/true);
+    std::printf("[ OK ] a replay that stores other bytes in RAM the CPU does not see is caught\n");
+}
+
 // After a Step Back the screen still has its page flips: the soft-switch log
 // of the frame in progress and the frame published before it are rebuilt by
 // re-executing the frames that lead to the landing (a restore empties them).
@@ -1607,6 +1689,7 @@ static void runGateCases()
     testAReplayThatDivergesIsNotLandedOn();
     testStepBackKeepsACardProcessorsPace();
     testAStrayingCardProcessorIsNotLandedOn();
+    testAReplayThatStraysOutOfSightIsNotLandedOn();
     testHostInputAndTheWayBack();
     testReplayRestoresTheKeyboard();
     testBootPrimingIsNotAPass();

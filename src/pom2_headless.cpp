@@ -611,8 +611,12 @@ int main(int argc, char** argv)
     }
     // A .zip, a .7z, a .gz or a URL: its local image, as the GUI's positional does
     // (MediaSource.h). It used to reach insertDisk raw and be refused by size.
+    // The cache is the user's, shared with any POM2 window open beside this
+    // run, whose drives this process cannot see: an older POM2's copies are
+    // served where they stand, never moved from under one of them.
     if (!diskPath.empty() && pom2::needsMediaResolve(diskPath)) {
-        const auto got = pom2::resolveMediaSource(diskPath, pom2::mediaCacheDir());
+        const auto got = pom2::resolveMediaSource(diskPath, pom2::mediaCacheDir(), nullptr,
+                                                  pom2::OlderCacheCopies::Leave);
         if (!got.ok) {
             std::fprintf(stderr, "--disk %s: %s\n", diskPath.c_str(), got.error.c_str());
             return 1;

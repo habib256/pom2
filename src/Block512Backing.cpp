@@ -778,6 +778,9 @@ bool Block512Backing::commitWriteBack(PendingWriteBack&& pending,
                 return false;
             }
             if (pending.copyCreated) pending.copyCreated->store(true);
+            // Only now that it exists may a settings key name the copy: a
+            // key naming a file not there yet would relaunch on nothing.
+            pom2::mediaDiversionEpoch().fetch_add(1, std::memory_order_release);
             pom2::noteOwnMediaWrite(pending.path, pending.wholeVolume.data(), pending.wholeVolume.size());
             markPersistentStateDirty();
             if (notice) *notice = "saved to a copy: " + pending.path;

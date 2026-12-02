@@ -118,6 +118,14 @@ public:
     /// Write and stop. False with `error`.
     bool stopRecording(const std::filesystem::path& path, std::string& error);
     void discardRecording();
+    /// A take nobody stopped, at quit: the writer holds the whole track in
+    /// memory until Stop, so leaving it to the destructor lost every event
+    /// without a word. Stops it and writes it into `dir` as
+    /// `pom2-YYYYmmdd-HHMMSS.mid` (`-2`, `-3`… rather than replace a file).
+    /// True with `written` empty when there was nothing to keep (not
+    /// recording, or no event yet); false with `error` when the write failed.
+    bool saveRecordingInto(const std::filesystem::path& dir, std::filesystem::path& written,
+                           std::string& error);
 
     uint64_t messagesSent() const;
 

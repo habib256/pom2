@@ -230,6 +230,25 @@ public:
     void persistDivertedBayPaths(Settings& settings,
                                  const RebuildSnapshot& snapshot) const;
 
+    /// The media keys rewritten for the live machine, after a mounted disk
+    /// began saving to a copy beside its image (`pom2::mediaDiversionEpoch`).
+    /// The background autosave finds most of those, and the keys went on
+    /// naming the other program's file until the next Apply or clean quit.
+    /// The slot media as `persistRebuildSettings` writes them, plus the
+    /// path key of each diverted //c+ on-board 3.5" drive. Takes the lock
+    /// for the capture only and saves the settings file with it released.
+    void persistMediaDiversions(EmulationController& controller,
+                                Settings& settings) const;
+
+    /// The //c+ on-board 3.5" drives' unsaved writes, committed now — the
+    /// quit and the browser heartbeat (`MainWindow::persistSession`). A
+    /// commit that finds the image changed by another program saves to a
+    /// sibling, and the drive is told, so `persistedPath()` — read after
+    /// this — names that sibling. A failed commit leaves the drive dirty.
+    /// False, with `error` naming every failure, when one did not land.
+    bool commitOnboardDisk35(EmulationController& controller,
+                             std::string& error) const;
+
     /// A card with mountable bays and no keyspace of its own (the Liron, the
     /// DAN ][), whose bays live under `genericBayKey`; null for anything else.
     /// The SmartPort, CFFA and ProDOS HD cards keep the keys they always had.
@@ -307,14 +326,25 @@ public:
 
     /// The notch (MediaNotch.h): write-protect as a property of the DISK.
     /// Phase 1, unlocked, sets or clears the image file's read-only bit;
-    /// phase 2, under the lock, re-applies it to every mounted medium whose
-    /// path is `path` — any Disk II drive, either 3.5" drive (on-board or
-    /// SmartPort), any block card or SmartPort unit. Nothing to persist:
+    /// phase 2, under the lock, re-applies it to every mounted medium that
+    /// saves into `path` — any Disk II drive, either 3.5" drive (on-board or
+    /// SmartPort), any block card or SmartPort unit; a diverted mount saves
+    /// into its copy, not the image it shows. Nothing to persist:
     /// the file carries it. Fails, with nothing changed, when the host
     /// refuses the permission change.
     MediaCommandResult setMediaNotch(EmulationController& controller,
                                      const std::string& path,
                                      bool protect) const;
+    /// The notch on the disk IN A DRIVE, named as the drive shows it
+    /// (`DiskImage::getPath`, `MediaBayInfo::path`) — what every drive-level
+    /// "Write-protected" tick calls. A mount diverted to a copy beside its
+    /// image (MediaAutosave.h, "External change") shows the image but saves
+    /// into the copy: the copy is the guest's disk, and the one notched. The
+    /// image belongs to the other program, and a rebuild remounts the copy.
+    /// A path no drive shows is notched as it is.
+    MediaCommandResult setDriveMediaNotch(EmulationController& controller,
+                                          const std::string& shownPath,
+                                          bool protect) const;
     /// A legacy `*_writeback = false` key (the pre-notch per-drive opt-out)
     /// becomes the notch on the disk(s) it protected, once; returns the
     /// flag to keep — the default when every file took the notch, the old

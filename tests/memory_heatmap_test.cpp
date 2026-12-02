@@ -57,8 +57,10 @@
 // 12. The toolbar's rows: wrapped by groups, Go to shrinking first.
 // 13. The six choices of what is shown, and where the pages go.
 // 14. A Step Back / Run Back replay records nothing (HeatReplayMute) and
-//     clears nothing; the Premium SoftCard //e's A15 flip files an aux
-//     access at the physical cell it reaches.
+//     clears nothing; a landing even one instruction back restarts the map,
+//     the interrupt load and the marks; the Premium SoftCard //e's A15 flip
+//     files an aux access at the physical cell it reaches, and its Z80's
+//     own accesses are DMA there.
 
 #include "M6502.h"
 #include "Memory.h"
@@ -1469,6 +1471,87 @@ void replayAndFlip()
     aux.setHeatSink(nullptr);
     aux.setAuxSlotPort(nullptr);
     std::printf("  the Premium SoftCard's A15 flip is filed at the physical cell OK\n");
+
+    // A landed Step Back: the clock goes back one instruction, a few cycles
+    // inside one 256-cycle stamp. What the undone instruction did is gone —
+    // re-run, it counts once — and the interrupt load and the monitoring
+    // marks start over with the map, even for an instruction that makes no
+    // data access.
+    {
+        Memory m;
+        m.setIIEMode(true);
+        M6502 c(&m);
+        MemoryHeatmap h(m, c);
+        m.memWrite(0x0300, 0xEA);                   // NOP: the stepped instruction
+        m.setHeatSink(&h);
+        m.setCycleCounter(1000);
+        h.noteHeatExec(0x0300, m.debugBank(0x0300));
+        m.memWrite(0x1234, 1);                      // what it did
+        m.memWrite(0xC067, 0);                      // a section start
+        m.setCycleCounter(1004);
+        h.noteHeatRetired(0xFF, 4, 0);
+        h.noteHeatInterrupt(0xFC, 7, 0);            // then an IRQ is taken
+        m.setCycleCounter(1011);
+        assert(countOf(h, HeatData::kMain, HeatData::Write, 0x1234) == 1);
+        assert(countOf(h, HeatData::kMain, HeatData::Exec, 0x0300) == 1);
+        assert(h.cycleMonitor().sectionOpen() && h.interruptLoad().inInterrupt());
+        {
+            const pom2::HeatReplayMute mute;        // restore, replay, land
+            m.setCycleCounter(1000);
+        }
+        static_assert((1000 >> HeatData::kStampShift) == (1011 >> HeatData::kStampShift),
+                      "the landing must fall inside the stamp it left");
+        // Stepped again, first a NOP with no data access, still in the
+        // handler's stack range: the interrupt load forgets the entry the
+        // landing undid.
+        h.noteHeatExec(0x0300, m.debugBank(0x0300));
+        m.setCycleCounter(1002);
+        h.noteHeatRetired(0xFC, 2, 0);
+        assert(!h.interruptLoad().inInterrupt() && "the undone interrupt entry is gone");
+        assert(!h.cycleMonitor().sectionOpen() && h.cycleMonitor().marks() == 0 && "the undone mark too");
+        assert(countOf(h, HeatData::kMain, HeatData::Exec, 0x0300) == 1 && "the re-run counts once");
+        assert(countOf(h, HeatData::kMain, HeatData::Write, 0x1234) == 0 && "the undone write is gone");
+        m.memWrite(0x1234, 1);
+        assert(countOf(h, HeatData::kMain, HeatData::Write, 0x1234) == 1 && "re-run, it counts once");
+        // Forward again, nothing is cleared.
+        m.setCycleCounter(1010);
+        m.memWrite(0x1235, 1);
+        assert(countOf(h, HeatData::kMain, HeatData::Write, 0x1234) == 1);
+        m.setHeatSink(nullptr);
+        std::printf("  a landed Step Back inside one stamp restarts the map OK\n");
+    }
+
+    // The Premium SoftCard //e's Z80 works on the aux RAM without the
+    // Apple's bus; the card reports each access (PremiumSoftCard.h), filed
+    // as DMA at the physical cell, muted during a replay, nothing detached.
+    {
+        Memory m;
+        m.setIIEMode(true);
+        M6502 c(&m);
+        MemoryHeatmap h(m, c);
+        m.noteAuxCardAccess(0x0100);                // detached: nothing
+        m.setHeatSink(&h);
+        m.noteAuxCardAccess(0x0045);                // Z80 $0045: aux $0045
+        m.noteAuxCardAccess(0xE300);                // Z80 $E300: the aux LC's $E300
+        m.noteAuxCardAccess(0xC010);                // Z80 $C010: aux LC $D000 bank 1
+        assert(countOf(h, HeatData::kAux0, HeatData::Dma, 0x0045) == 1);
+        assert(countOf(h, HeatData::kAux0, HeatData::Dma, 0xE300) == 1);
+        assert(countOf(h, HeatData::kAux0, HeatData::Dma, 0xC010) == 1);
+        assert(countOf(h, HeatData::kAux0, HeatData::Dma, 0x0100) == 0 && "nothing while detached");
+        assert(countOf(h, HeatData::kMain, HeatData::Dma, 0x0045) == 0 && "the aux plane, not main");
+        assert(stampOf(h, HeatData::kAux0, HeatData::Read, 0x0045) == 0 &&
+               stampOf(h, HeatData::kAux0, HeatData::Write, 0x0045) == 0 && "a card's, not the 6502's");
+        {
+            const pom2::HeatReplayMute mute;
+            m.noteAuxCardAccess(0x0045);
+        }
+        assert(countOf(h, HeatData::kAux0, HeatData::Dma, 0x0045) == 1 && "a replayed Z80 access is muted");
+        // The cell it names is the one a range breakpoint arms: aux bank 0.
+        const pom2::DebugAddress a = HeatData::cpuAddress(HeatData::kAux0, 0xC010);
+        assert(a.addr == 0xD010 && a.bank.kind == pom2::DebugBank::AuxLanguage && a.bank.segment == 1);
+        m.setHeatSink(nullptr);
+        std::printf("  the Premium SoftCard's Z80 is DMA on the aux plane OK\n");
+    }
 }
 
 }  // namespace

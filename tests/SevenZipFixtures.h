@@ -15,8 +15,10 @@
 // does not (an archive POM2 must refuse as such, not as damaged).
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace pom2test {
@@ -421,5 +423,180 @@ inline const std::vector<std::uint8_t> kSevenZipPlaylist = {
     0x00, 0x07, 0x0B, 0x01, 0x00, 0x01, 0x21, 0x21, 0x01, 0x16, 0x0C, 0x80, 0xDA, 0x0A, 0x01, 0x2C,
     0xC6, 0x6D, 0x49, 0x00, 0x00,
 };
+
+// ── Archives of many blocks, built here ─────────────────────────────────
+//
+// The fixtures above hold one small solid block. The bounds on decoding need
+// several blocks, some of them hundreds of MiB, in an archive of a few KB:
+// a writer, from [B] 7-Zip 24.09 DOC/7zFormat.txt, with LZMA2 as the one
+// coder. A run of zeros is one LZMA2 chunk of 1 MiB of zeros, packed once by
+// liblzma (Python's lzma, raw LZMA2, preset 0) and repeated with a state
+// reset and no dictionary reset ([B] the LZMA2 control byte $A0-$BF): its
+// symbols are a literal 0 and matches at distance 1, which decode to the same
+// 1 MiB of zeros after any run of zeros. Checked by liblzma and by bsdtar
+// 3.5.3 on the archives this writer makes. Other bytes go in uncompressed
+// chunks ($01 the first of a block, $02 after). No member carries a CRC (the
+// format allows it), so a reader cannot tell a run of zeros it never decoded.
+
+/// The 1 MiB chunk of zeros, after its 6-byte header ($EF FF FF 00 D9 5D).
+inline const std::vector<std::uint8_t> kSevenZipZeroChunk = {
+    0x00, 0x00, 0x6F, 0xFD, 0xFF, 0xFF, 0xA3, 0xB7, 0xFF, 0x47, 0x3E, 0x48, 0x15, 0x72, 0x39, 0x61,
+    0x51, 0xB8, 0x92, 0x28, 0xE6, 0xA3, 0x86, 0x07, 0xF9, 0xEE, 0xE4, 0x1E, 0x82, 0xD3, 0x2F, 0xC5,
+    0x3A, 0x3C, 0x01, 0x4B, 0xB1, 0x7E, 0xC9, 0x8A, 0x8A, 0x4D, 0x2F, 0xA3, 0x0D, 0xD9, 0x7F, 0xA6,
+    0xE3, 0x8C, 0x23, 0x11, 0x53, 0xE0, 0x59, 0x18, 0xC5, 0x75, 0x8A, 0xE2, 0x77, 0xF8, 0xB6, 0x94,
+    0x7F, 0x0C, 0x6A, 0xC0, 0xDE, 0x74, 0x49, 0x64, 0xE2, 0xE9, 0x5C, 0x53, 0xB2, 0x04, 0xD8, 0xF7,
+    0x44, 0x0C, 0xAB, 0x5F, 0x0D, 0x6D, 0x46, 0xE9, 0xE5, 0xC3, 0x76, 0x88, 0xB7, 0x96, 0x57, 0xAC,
+    0xB6, 0x4D, 0xE1, 0x69, 0x1D, 0x6F, 0xFB, 0x4B, 0x88, 0x10, 0x6C, 0x42, 0xCB, 0x88, 0x3F, 0x5C,
+    0x00, 0x8F, 0xD0, 0x4E, 0xAF, 0x26, 0x28, 0x94, 0x71, 0x1F, 0x3D, 0x8F, 0x24, 0xE1, 0x70, 0x9E,
+    0xA7, 0x23, 0x5F, 0xEC, 0x28, 0xCB, 0x85, 0xD1, 0x95, 0x98, 0x8A, 0x7E, 0x2A, 0x91, 0xF2, 0x27,
+    0x75, 0xF7, 0x19, 0xC0, 0x06, 0x98, 0x4D, 0x98, 0xFD, 0xD8, 0xAF, 0xD5, 0x90, 0x0F, 0xC4, 0x25,
+    0x53, 0xF8, 0xF5, 0x91, 0x36, 0x31, 0x05, 0xA5, 0xB0, 0xEE, 0x6F, 0xC1, 0x70, 0x4D, 0x47, 0x0C,
+    0xD1, 0x91, 0x11, 0xAA, 0xAD, 0x60, 0x1D, 0xBA, 0xCE, 0xB1, 0x27, 0x18, 0x5C, 0x59, 0x86, 0xE9,
+    0x66, 0x52, 0x58, 0xBE, 0xE9, 0x76, 0xAC, 0x59, 0xE4, 0xE5, 0x5B, 0x05, 0x08, 0xF9, 0xC7, 0xDA,
+    0xAD, 0xFC, 0xFB, 0x52, 0x2A, 0xF7, 0xE4, 0x95, 0x25, 0x00,
+};
+
+/// One member of sevenZipBlocks().
+struct SevenZipFile {
+    std::string name;
+    int block = 0;                      ///< its block; -1: an empty file, in no block
+    std::size_t zeroMiB = 0;            ///< MiB of zeros before `bytes` (a block's first member only)
+    std::vector<std::uint8_t> bytes;
+};
+
+inline std::uint32_t sevenZipCrc32(const std::vector<std::uint8_t>& d)
+{
+    std::uint32_t c = 0xFFFFFFFFu;
+    for (const std::uint8_t b : d) {
+        c ^= b;
+        for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
+
+/// 7zFormat.txt "NUMBER": the leading 1 bits of the first byte count the
+/// bytes after it, little-endian.
+inline void sevenZipNumber(std::vector<std::uint8_t>& o, std::uint64_t v)
+{
+    for (unsigned n = 0; n < 8; ++n) {
+        if (v < (std::uint64_t{1} << (8 * n + 7 - n))) {
+            o.push_back(static_cast<std::uint8_t>(((0xFFu << (8 - n)) & 0xFFu) | (v >> (8 * n))));
+            for (unsigned i = 0; i < n; ++i) o.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+            return;
+        }
+    }
+    o.push_back(0xFF);
+    for (unsigned i = 0; i < 8; ++i) o.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+}
+
+/// A .7z of `files`, one LZMA2 block per `block` number. A block's members
+/// are listed together, blocks in increasing order; an empty file (block -1)
+/// may sit between two blocks.
+inline std::vector<std::uint8_t> sevenZipBlocks(const std::vector<SevenZipFile>& files)
+{
+    constexpr std::size_t kMiB = std::size_t{1} << 20;
+    std::vector<int> blocks;
+    for (const auto& f : files)
+        if (f.block >= 0 && (blocks.empty() || blocks.back() != f.block)) blocks.push_back(f.block);
+    std::vector<std::uint8_t> packed, header;
+    std::vector<std::uint64_t> packSizes, unpackSizes, counts, subSizes;
+    for (const int b : blocks) {
+        const std::size_t start = packed.size();
+        bool first = true;
+        std::uint64_t total = 0, count = 0;
+        std::vector<std::uint64_t> sizes;
+        for (const auto& f : files) {
+            if (f.block != b) continue;
+            for (std::size_t m = 0; m < f.zeroMiB; ++m) {
+                const std::size_t ps = kSevenZipZeroChunk.size() - 1;   // packed size - 1
+                packed.push_back(static_cast<std::uint8_t>((m == 0 ? 0xE0 : 0xA0) | ((kMiB - 1) >> 16)));
+                packed.push_back(0xFF);                                   // (1 MiB - 1) & 0xFFFF
+                packed.push_back(0xFF);
+                packed.push_back(static_cast<std::uint8_t>(ps >> 8));
+                packed.push_back(static_cast<std::uint8_t>(ps));
+                if (m == 0) packed.push_back(0x5D);                       // lc 3, lp 0, pb 2
+                packed.insert(packed.end(), kSevenZipZeroChunk.begin(), kSevenZipZeroChunk.end());
+                first = false;
+            }
+            for (std::size_t at = 0; at < f.bytes.size();) {
+                const std::size_t n = std::min<std::size_t>(65536, f.bytes.size() - at);
+                packed.push_back(first ? 0x01 : 0x02);
+                packed.push_back(static_cast<std::uint8_t>((n - 1) >> 8));
+                packed.push_back(static_cast<std::uint8_t>(n - 1));
+                packed.insert(packed.end(), f.bytes.begin() + static_cast<std::ptrdiff_t>(at),
+                              f.bytes.begin() + static_cast<std::ptrdiff_t>(at + n));
+                first = false;
+                at += n;
+            }
+            sizes.push_back(f.zeroMiB * kMiB + f.bytes.size());
+            total += sizes.back();
+            ++count;
+        }
+        packed.push_back(0x00);                                           // end of the LZMA2 stream
+        packSizes.push_back(packed.size() - start);
+        unpackSizes.push_back(total);
+        counts.push_back(count);
+        subSizes.insert(subSizes.end(), sizes.begin(), sizes.end() - 1);  // all but the last
+    }
+    auto& h = header;
+    h = { 0x01, 0x04, 0x06 };                                             // Header, MainStreamsInfo, PackInfo
+    sevenZipNumber(h, 0);
+    sevenZipNumber(h, blocks.size());
+    h.push_back(0x09);
+    for (const auto s : packSizes) sevenZipNumber(h, s);
+    h.insert(h.end(), { 0x00, 0x07, 0x0B });                              // UnPackInfo, Folder
+    sevenZipNumber(h, blocks.size());
+    h.push_back(0x00);
+    for (std::size_t i = 0; i < blocks.size(); ++i)
+        h.insert(h.end(), { 0x01, 0x21, 0x21, 0x01, 0x10 });              // one coder: LZMA2, 1 MiB
+    h.push_back(0x0C);
+    for (const auto s : unpackSizes) sevenZipNumber(h, s);
+    h.insert(h.end(), { 0x00, 0x08, 0x0D });                              // SubStreamsInfo
+    for (const auto n : counts) sevenZipNumber(h, n);
+    h.push_back(0x09);
+    for (const auto s : subSizes) sevenZipNumber(h, s);
+    h.insert(h.end(), { 0x00, 0x00, 0x05 });                              // FilesInfo
+    sevenZipNumber(h, files.size());
+    std::size_t empties = 0;
+    for (const auto& f : files) empties += f.block < 0 ? 1 : 0;
+    if (empties > 0) {
+        std::vector<std::uint8_t> stream((files.size() + 7) / 8, 0), file((empties + 7) / 8, 0);
+        for (std::size_t i = 0; i < files.size(); ++i)
+            if (files[i].block < 0) stream[i >> 3] |= static_cast<std::uint8_t>(0x80u >> (i & 7));
+        for (std::size_t i = 0; i < empties; ++i) file[i >> 3] |= static_cast<std::uint8_t>(0x80u >> (i & 7));
+        h.push_back(0x0E);                                                // EmptyStream
+        sevenZipNumber(h, stream.size());
+        h.insert(h.end(), stream.begin(), stream.end());
+        h.push_back(0x0F);                                                // EmptyFile: files, not folders
+        sevenZipNumber(h, file.size());
+        h.insert(h.end(), file.begin(), file.end());
+    }
+    std::vector<std::uint8_t> names;
+    for (const auto& f : files) {
+        for (const char ch : f.name) { names.push_back(static_cast<std::uint8_t>(ch)); names.push_back(0); }
+        names.push_back(0);
+        names.push_back(0);
+    }
+    h.push_back(0x11);                                                    // Name (ASCII names only)
+    sevenZipNumber(h, names.size() + 1);
+    h.push_back(0x00);
+    h.insert(h.end(), names.begin(), names.end());
+    h.insert(h.end(), { 0x00, 0x00 });
+
+    std::vector<std::uint8_t> start;
+    auto le = [&start](std::uint64_t v, unsigned bytes) {
+        for (unsigned i = 0; i < bytes; ++i) start.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    };
+    le(packed.size(), 8);
+    le(header.size(), 8);
+    le(sevenZipCrc32(header), 4);
+    std::vector<std::uint8_t> out = { '7', 'z', 0xBC, 0xAF, 0x27, 0x1C, 0x00, 0x04 };
+    const std::uint32_t startCrc = sevenZipCrc32(start);
+    for (unsigned i = 0; i < 4; ++i) out.push_back(static_cast<std::uint8_t>(startCrc >> (8 * i)));
+    out.insert(out.end(), start.begin(), start.end());
+    out.insert(out.end(), packed.begin(), packed.end());
+    out.insert(out.end(), header.begin(), header.end());
+    return out;
+}
 
 } // namespace pom2test

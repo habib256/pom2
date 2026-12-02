@@ -40,6 +40,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -47,6 +48,8 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <string>
+#include <system_error>
 #include <vector>
 
 using pom2::Mc6840Ptm;
@@ -392,6 +395,55 @@ void testCoordinatorRebuiltCard()
     std::printf("  ok: a rebuilt card carries the .mid on from the instant last seen\n");
 }
 
+// Quitting with a take running dropped it: the writer keeps the track in
+// memory until Stop, and nothing called Stop at quit. MainWindow's teardown
+// now saves it through saveRecordingInto, which picks a name of its own and
+// never replaces a file.
+void testCoordinatorSavesATakeAtQuit()
+{
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("pom2_passport_midi_quit_" +
+                      std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    const auto files = [&dir] {
+        std::size_t n = 0;
+        std::error_code e;
+        if (std::filesystem::exists(dir, e))
+            for (const auto& entry : std::filesystem::directory_iterator(dir, e)) { (void)entry; ++n; }
+        return n;
+    };
+    pom2::MidiOutputCoordinator c;
+    std::filesystem::path written;
+    std::string error;
+
+    // Not recording, or armed with nothing played: nothing to keep.
+    assert(c.saveRecordingInto(dir, written, error) && written.empty() && files() == 0);
+    c.startRecording();
+    assert(c.saveRecordingInto(dir, written, error) && written.empty() && files() == 0);
+    assert(!c.recording());
+
+    // Two takes in the same second: two files.
+    std::filesystem::path first;
+    for (int take = 0; take < 2; ++take) {
+        c.startRecording();
+        std::vector<pom2::MidiOutByte> note = {{0, 0x90, 100}, {0, 0x3C, 100}, {0, 0x64, 100}};
+        c.feed(note, true, 1000.0);
+        assert(c.recording() && c.recordedEvents() == 1);
+        assert(c.saveRecordingInto(dir, written, error));
+        assert(!written.empty() && !c.recording());
+        assert(written.parent_path() == dir && written.extension() == ".mid");
+        assert(written.filename().u8string().rfind("pom2-", 0) == 0);
+        std::ifstream f(written, std::ios::binary);
+        std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        assert(bytes.size() > 14 && bytes[0] == 'M' && bytes[1] == 'T');
+        if (take == 0) first = written;
+    }
+    assert(written != first && files() == 2);
+    std::filesystem::remove_all(dir, ec);
+    std::printf("  ok: a take still running at quit is saved under a name of its own\n");
+}
+
 } // namespace
 
 // ─── A record taken mid-character ────────────────────────────────────────
@@ -613,6 +665,7 @@ int main()
     testMidiFile();
     testCoordinatorRecording();
     testCoordinatorRebuiltCard();
+    testCoordinatorSavesATakeAtQuit();
     std::printf("passport_midi: all assertions passed\n");
     return 0;
 }

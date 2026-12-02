@@ -215,16 +215,24 @@ void Debugger_ImGui::renderWatch(EmulationController& ctrl, bool* open)
                 ImGui::Separator();
                 const auto arm = [&](Debugger::Access access) {
                     auto st = ctrl.lockState();
-                    // Added to what is armed there already, in THAT bank.
+                    // Added to what is armed there already, in THAT bank —
+                    // the cell, as the Debugger keeps it: an entry spelt
+                    // aux0a15:$0123 is armed as aux0:$8123.
+                    const DebugAddress cell = physicalCell(e.at);
                     int already = Debugger::None;
                     for (const Debugger::Watch& w : ctrl.debugger().watchpoints())
-                        if (w.addr == e.at.addr && w.bank == e.at.bank) already = w.access;
+                        if (DebugAddress{w.addr, w.bank} == cell) already = w.access;
                     ctrl.debugger().setWatchpoint(e.at.addr,
                         static_cast<Debugger::Access>(already | access), e.at.bank);
                     ctrl.syncDebugHook();
                 };
-                if (ImGui::MenuItem("Break when it is written  (BPMW)")) arm(Debugger::Write);
-                if (ImGui::MenuItem("Break when it is read  (BPMR)"))    arm(Debugger::Read);
+                // An inverted spelling no access can have names no cell:
+                // nothing there could stop (Debugger::setWatchpoint).
+                const bool armable = namesCell(e.at);
+                if (ImGui::MenuItem("Break when it is written  (BPMW)", nullptr, false, armable)) arm(Debugger::Write);
+                if (ImGui::MenuItem("Break when it is read  (BPMR)", nullptr, false, armable))    arm(Debugger::Read);
+                if (!armable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("No A15-inverted access reaches %s.", e.at.text().c_str());
                 if (ImGui::MenuItem("Show in the listing")) showInListing(e.at.addr);
                 ImGui::Separator();
                 if (ImGui::MenuItem("Remove")) removeAt = i;

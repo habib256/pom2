@@ -279,6 +279,10 @@ public:
     /// it). Latency is worth less than the only copy of somebody's disk. The
     /// case is rare in practice: write-back is opt-in, so a clean medium —
     /// the default — takes the fully unlocked path.
+    ///
+    /// Both forms refuse a drive the controller is writing to, the medium
+    /// left as it was (`beginMediaChange`): the new disk would take the rest
+    /// of the sector being written, and a torn sector lands in a real file.
     bool installDisk(int drive, DiskImage&& prepared);
 
 private:
@@ -856,6 +860,12 @@ private:
     /// controller is mid-way through writing is lost. No-op unless a write
     /// session is actually open on a loaded, write-back-enabled drive.
     void commitInFlightWrite();
+
+    /// The first step of every medium change (`insertDisk`, `installDisk`):
+    /// false, with the reason in `mediaErrors[drive]` and nothing touched,
+    /// while the controller is writing to `drive` (`writeSessionOpen`);
+    /// otherwise the burst in flight is committed and the change may go on.
+    bool beginMediaChange(int drive);
 
     void handleSwitchAccess(uint8_t low4);
     void switchAccess(uint8_t low4);

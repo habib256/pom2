@@ -119,9 +119,20 @@ Map snapshot(EmulationController& controller)
         page.write = mem.debugBank(addr, true);
         page.region = regionAt(p, p >= 0xc1 && p <= 0xc7 && map.disks[p - 0xc0]);
         if (page.region.color == mainRam.color) {
-            const auto* ram = page.read.kind == Bank::Aux ? mem.auxData() : mem.data();
-            if (std::all_of(ram + addr, ram + addr + 256, [](uint8_t b) { return b == 0; }))
-                page.region = {IM_COL32(47, 91, 94, 255), "User RAM (zero)"};
+            // The cells the CPU reads there. Under the Premium SoftCard //e's
+            // A15 flip (AuxA15) that is aux RAM at addr ^ $8000 — or the aux
+            // language card, for $60-$7F — not aux[addr] and not main RAM
+            // (pom2::physicalCell; Memory::peekCpuView reads the same cell).
+            // Every user-RAM page lies below $C000, where the flip is that XOR.
+            bool zero = true;
+            if (page.read.kind == Bank::AuxA15) {
+                for (unsigned i = 0; zero && i < 256; ++i)
+                    zero = mem.auxPhysicalPeek(page.read.index, static_cast<uint16_t>((addr + i) ^ 0x8000)) == 0;
+            } else {
+                const auto* ram = page.read.kind == Bank::Aux ? mem.auxData() : mem.data();
+                zero = std::all_of(ram + addr, ram + addr + 256, [](uint8_t b) { return b == 0; });
+            }
+            if (zero) page.region = {IM_COL32(47, 91, 94, 255), "User RAM (zero)"};
         }
     }
     for (unsigned i = 0; i < map.vectors.size(); ++i) {

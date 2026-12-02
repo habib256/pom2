@@ -23,7 +23,22 @@
 #include <utility>
 #include <vector>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <cstdint>
+#include <cstring>
+#include <exception>
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#  include <winioctl.h>     // FSCTL_GET_REPARSE_POINT
+#  ifndef WC_ERR_INVALID_CHARS
+#    define WC_ERR_INVALID_CHARS 0x00000080   // [B] WideCharToMultiByte (Vista+)
+#  endif
+#else
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -65,9 +80,12 @@ bool swapDiskII(EmulationController& ctrl, int slot, int drive,
     auto state = ctrl.lockState();
     auto* card = dynamic_cast<DiskIICard*>(state.memory().slotBus().peripheral(slot));
     if (!card) { error = "the Disk II in slot " + std::to_string(slot) + " went away"; return false; }
-    // installDisk commits a write burst in flight to the OUTGOING image first
-    // (commitInFlightWrite); a session's detached copy keeps it in memory and
-    // is then dropped — saveDirty returns early on a session medium.
+    // installDisk refuses a drive the restored program is still writing to
+    // (DiskIICard::beginMediaChange): the rest of that sector would land on
+    // the incoming file. The drive keeps the session's copy, and the reason
+    // reaches the caller. A burst on the OTHER drive is committed to that
+    // drive's own image; the detached copy replaced here is dropped unwritten
+    // — saveDirty returns early on a session medium.
     if (!card->installDisk(drive, std::move(*prepared))) { error = card->getLastError(drive); return false; }
     ctrl.rewind().clear();      // every frame was captured against the old disk
     return true;
@@ -195,6 +213,11 @@ bool validSessionHostPathText(const std::string& text)
     return decodeUtf8(text);
 }
 
+bool wellFormedUtf8(const std::string& text)
+{
+    return decodeUtf8(text);
+}
+
 void collectSessionHostPaths(EmulationController& ctrl, Memory& memory,
                              std::vector<SessionHostPath>& out)
 {
@@ -313,6 +336,42 @@ bool findSessionCoreSection(const std::vector<uint8_t>& core, const char* name,
 }
 
 namespace {
+// How many leading components of `parts` spell the automounter's /net
+// directory: 1 for "net", 4 for "System/Volumes/Data/net" on a Mac, 0 when
+// they spell neither.
+//
+// [B] synthetic.conf(5), macOS 10.15+: the root mount point is read-only and
+// "all writeable paths must reside on the data volume, which is mounted at
+// /System/Volumes/Data". The automounter therefore mounts what auto_master
+// names at the root on the data volume and links the root name to it:
+// [A] measured on macOS 15.8, "map auto_home on /System/Volumes/Data/home"
+// with /home a link to /System/Volumes/Data/home. A working directory and a
+// canonical path hold no link, so they come back in that physical spelling.
+// [F] That an enabled "/net -hosts" lands at /System/Volumes/Data/net the same
+// way is inferred from auto_home, not observed (a default auto_master has /net
+// commented out). Settled by: uncomment /net in /etc/auto_master, run
+// `sudo automount -vc`, then `mount | grep -- -hosts`. The spelling is treated
+// as the automounter's either way: nothing else lives there, so refusing it
+// costs no one a disk.
+std::size_t automountNetDepth(const std::vector<std::string>& parts)
+{
+#ifdef __APPLE__
+    // A macOS volume is case-insensitive by default: "/NET/host" and
+    // "/Net/host" reach the same automount as "/net/host".
+    const auto is = [](const std::string& part, const char* lower) {
+        std::string folded = part;
+        for (char& c : folded) if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+        return folded == lower;
+    };
+    if (!parts.empty() && is(parts[0], "net")) return 1;
+    if (parts.size() >= 4 && is(parts[0], "system") && is(parts[1], "volumes") &&
+        is(parts[2], "data") && is(parts[3], "net")) return 4;
+    return 0;
+#else
+    return !parts.empty() && parts[0] == "net" ? 1 : 0;
+#endif
+}
+
 // "/net" or "/net/…" after a LEXICAL normalisation ("/./net/h", "/x/../net/h",
 // "//net" are the same directory to the kernel) — still no file call.
 bool namesAutomountNet(const std::string& p)
@@ -327,16 +386,8 @@ bool namesAutomountNet(const std::string& p)
         if (part.empty() || part == ".") continue;
         if (part == "..") { if (!parts.empty()) parts.pop_back(); continue; }
         parts.push_back(part);
-        if (parts.size() != 1) continue;
-#ifdef __APPLE__
-        // A macOS volume is case-insensitive by default: "/NET/host" and
-        // "/Net/host" reach the same automount as "/net/host".
-        std::string folded = part;
-        for (char& c : folded) if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
-        if (folded == "net") return true;
-#else
-        if (part == "net") return true;
-#endif
+        // As soon as the prefix forms: a later ".." does not undo the lookup.
+        if (automountNetDepth(parts) == parts.size()) return true;
     }
     return false;
 }
@@ -377,11 +428,182 @@ HostPathShape hostPathShapeHere(const std::string& p)
 #endif
 }
 
+#ifdef _WIN32
+namespace {
+enum class WinLink { None, Link, Unreadable };
+
+// The target a symbolic link or a junction at `at` names, read without
+// following it. [B] Microsoft Learn: GetFileAttributesW and FindFirstFileExW
+// report a link's own attributes (FindFirstFileExW its reparse tag, in
+// dwReserved0); CreateFileW with FILE_FLAG_OPEN_REPARSE_POINT opens the
+// reparse point itself; FSCTL_GET_REPARSE_POINT reads its data. None of them
+// reaches what the link names. The SUBSTITUTE name is read, the one the I/O
+// manager follows: the print name is display text a hand-made link may set
+// to anything. [B] MS-FSCC § 2.1.2.4 (symbolic link) and § 2.1.2.5 (mount
+// point): an 8-byte header, then four 16-bit fields (substitute offset and
+// length, print offset and length, in bytes from the path buffer), then on a
+// symbolic link only a 32-bit Flags (SYMLINK_FLAG_RELATIVE = 1), then the
+// path buffer.
+WinLink readWinLink(const std::wstring& at, std::wstring& target, bool& relative)
+{
+    WIN32_FIND_DATAW found{};
+    const HANDLE find = ::FindFirstFileExW(at.c_str(), FindExInfoStandard, &found,
+                                           FindExSearchNameMatch, nullptr, 0);
+    if (find == INVALID_HANDLE_VALUE) return WinLink::Unreadable;
+    ::FindClose(find);
+    // Only these two redirect a walk; a cloud placeholder (OneDrive) or a
+    // deduplicated file is a reparse point that names no other place.
+    const DWORD tag = found.dwReserved0;
+    if (!(found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        (tag != IO_REPARSE_TAG_SYMLINK && tag != IO_REPARSE_TAG_MOUNT_POINT))
+        return WinLink::None;
+    const HANDLE h = ::CreateFileW(at.c_str(), FILE_READ_ATTRIBUTES,
+                                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                   OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                                   nullptr);
+    if (h == INVALID_HANDLE_VALUE) return WinLink::Unreadable;
+    std::vector<unsigned char> data(MAXIMUM_REPARSE_DATA_BUFFER_SIZE);
+    DWORD got = 0;
+    const BOOL ok = ::DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, nullptr, 0, data.data(),
+                                      static_cast<DWORD>(data.size()), &got, nullptr);
+    ::CloseHandle(h);
+    const auto u16 = [&](std::size_t pos) { return std::size_t(data[pos]) | (std::size_t(data[pos + 1]) << 8); };
+    if (!ok || got < 16) return WinLink::Unreadable;
+    const std::uint32_t now = std::uint32_t(u16(0) | (u16(2) << 16));
+    if (now != IO_REPARSE_TAG_SYMLINK && now != IO_REPARSE_TAG_MOUNT_POINT) return WinLink::Unreadable;
+    const std::size_t buffer = now == IO_REPARSE_TAG_SYMLINK ? 20 : 16;
+    const std::size_t offset = u16(8), length = u16(10);
+    if (got < buffer || length == 0 || (offset | length) % 2 || offset + length > got - buffer)
+        return WinLink::Unreadable;
+    target.assign(length / 2, L'\0');
+    std::memcpy(&target[0], data.data() + buffer + offset, length);
+    relative = buffer == 20 && (data[16] & 1) != 0;
+    return WinLink::Link;
+}
+
+// physicallyReachesAutomount on Windows: a symbolic link inside an allowed
+// folder may name a share ("\\host\share"), and opening the path through it
+// is an SMB connection carrying the user's NTLM credentials. Each link is
+// read, never followed, and a share is refused before anything opens it.
+bool reachesShareThroughLinks(const std::string& p, const std::filesystem::path& inside)
+{
+    const auto split = [](const std::string& s) {
+        std::vector<std::string> parts;
+        std::size_t i = 0;
+        while (i < s.size()) {
+            while (i < s.size() && (s[i] == '/' || s[i] == '\\')) ++i;
+            const std::size_t start = i;
+            while (i < s.size() && s[i] != '/' && s[i] != '\\') ++i;
+            if (i > start) parts.push_back(s.substr(start, i - start));
+        }
+        return parts;
+    };
+    const auto driveRooted = [](const std::string& s) {
+        return s.size() >= 3 && ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) &&
+               s[1] == ':' && (s[2] == '\\' || s[2] == '/');
+    };
+    const auto folded = [](std::string s) {
+        for (char& c : s) if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+        return s;
+    };
+    const auto join = [](const std::vector<std::string>& parts) {   // parts[0] is the root
+        std::string s = parts[0];
+        for (std::size_t i = 1; i < parts.size(); ++i) s += "\\" + parts[i];
+        return parts.size() == 1 ? s + "\\" : s;
+    };
+    // Win32 folds "." and ".." out of the TEXT before it follows any link
+    // (a POSIX kernel walks ".." physically), so the walk starts from the
+    // lexical form. A share or a device spelling is the text screen's
+    // business, a relative path the caller's to resolve first.
+    const std::string given = pom2::utf8(pom2::fsPath(p).lexically_normal());
+    if (!driveRooted(given)) return false;
+    std::vector<std::string> resolved{given.substr(0, 2)};
+    const std::vector<std::string> tail = split(given.substr(2));
+    std::vector<std::string> rest(tail.rbegin(), tail.rend());     // next at the back
+    // A working directory reached through a link to a share is the user's
+    // own choice (Windows keeps the spelling it was entered by): that link
+    // is not refused for a path on the way to it, or below it.
+    std::vector<std::string> cwd;
+    if (!inside.empty()) {
+        const std::string root = pom2::utf8(inside.lexically_normal());
+        if (driveRooted(root)) {
+            cwd = split(root.substr(2));
+            cwd.insert(cwd.begin(), root.substr(0, 2));
+        }
+    }
+    const auto onTheWayToCwd = [&](const std::vector<std::string>& at) {
+        if (at.size() > cwd.size()) return false;
+        for (std::size_t i = 0; i < at.size(); ++i)
+            if (folded(at[i]) != folded(cwd[i])) return false;
+        return true;
+    };
+    bool walking = true;                        // false past a missing component
+    int links = 0;
+    while (!rest.empty()) {
+        std::string part = std::move(rest.back());
+        rest.pop_back();
+        if (part == ".") continue;
+        if (part == "..") { if (resolved.size() > 1) resolved.pop_back(); continue; }
+        resolved.push_back(std::move(part));
+        if (!walking) continue;
+        const std::wstring here = pom2::fsPath(join(resolved)).wstring();
+        const DWORD attributes = ::GetFileAttributesW(here.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES) { walking = false; continue; }
+        if (!(attributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        std::wstring wide;
+        bool relative = false;
+        const WinLink link = readWinLink(here, wide, relative);
+        if (link == WinLink::None) continue;
+        // A link that cannot be read would be followed blind: refused.
+        if (link == WinLink::Unreadable || ++links > 40) return true;
+        // A NUL or a lone surrogate: a name no walk could spell, refused.
+        if (wide.find(L'\0') != std::wstring::npos) return true;
+        const int width = static_cast<int>(wide.size());
+        const int bytes = ::WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), width,
+                                                nullptr, 0, nullptr, nullptr);
+        if (bytes <= 0) return true;
+        std::string target(static_cast<std::size_t>(bytes), '\0');
+        if (::WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide.data(), width,
+                                  &target[0], bytes, nullptr, nullptr) != bytes) return true;
+        const bool cwdLink = onTheWayToCwd(resolved);
+        resolved.pop_back();
+        if (relative) {
+            // "..\x" or "\x" from the link's folder; never a drive or a share.
+            if (target.find(':') != std::string::npos) return true;
+            if (target[0] == '\\' || target[0] == '/') resolved.resize(1);
+        } else {
+            // An NT name: "\??\C:\…" and "\??\Volume{…}\…" are local,
+            // "\??\UNC\host\share\…" is a share. Any other ("\Device\Mup\…")
+            // is not a form Windows writes, and is refused.
+            if (target.compare(0, 4, "\\??\\") != 0) return true;
+            target.erase(0, 4);
+            if (folded(target.substr(0, 4)) == "unc\\") return !cwdLink;
+            if (driveRooted(target)) {
+                resolved.assign(1, target.substr(0, 2));
+                target.erase(0, 2);
+            } else if (folded(target.substr(0, 7)) == "volume{") {
+                const std::size_t end = std::min(target.find('\\'), target.size());
+                resolved.assign(1, "\\\\?\\" + target.substr(0, end));
+                target.erase(0, end);
+            } else {
+                return true;
+            }
+        }
+        const std::vector<std::string> spliced = split(target);
+        rest.insert(rest.end(), spliced.rbegin(), spliced.rend());
+    }
+    return false;
+}
+}  // namespace
+#endif
+
 bool physicallyReachesAutomount(const std::string& p, const std::filesystem::path& inside)
 {
 #ifdef _WIN32
-    (void)p; (void)inside;
-    return false;
+    // Text that is not UTF-8 throws on MSVC's u8path: such a path is
+    // refused, never thrown through.
+    try { return reachesShareThroughLinks(p, inside); }
+    catch (const std::exception&) { return true; }
 #else
     if (p.empty() || p[0] != '/') return false;
     const auto split = [](const std::string& s) {
@@ -402,16 +624,23 @@ bool physicallyReachesAutomount(const std::string& p, const std::filesystem::pat
     };
     // A working directory already on a host under /net is mounted: walking
     // its ancestors or below it dials no one new. /net itself names no host.
-    std::vector<std::string> allowed;
+    // Compared past the /net prefix, so its two macOS spellings ("/net",
+    // "/System/Volumes/Data/net") name the same host.
+    std::vector<std::string> allowed;           // the host and below
     if (!inside.empty()) {
         const std::string root = pom2::utf8(inside.lexically_normal());
-        if (!root.empty() && root[0] == '/' && namesAutomountNet(root)) allowed = split(root);
-        if (allowed.size() < 2) allowed.clear();
+        if (!root.empty() && root[0] == '/') {
+            const std::vector<std::string> parts = split(root);
+            const std::size_t depth = automountNetDepth(parts);
+            if (depth && parts.size() > depth)
+                allowed.assign(parts.begin() + static_cast<std::ptrdiff_t>(depth), parts.end());
+        }
     }
-    const auto permitted = [&](const std::vector<std::string>& at) {
+    const auto permitted = [&](const std::vector<std::string>& at, std::size_t depth) {
         if (allowed.empty()) return false;
-        const std::size_t n = std::min(at.size(), allowed.size());
-        return std::equal(at.begin(), at.begin() + static_cast<std::ptrdiff_t>(n), allowed.begin());
+        const auto tail = at.begin() + static_cast<std::ptrdiff_t>(depth);
+        const std::size_t n = std::min(at.size() - depth, allowed.size());
+        return std::equal(tail, tail + static_cast<std::ptrdiff_t>(n), allowed.begin());
     };
     std::vector<std::string> resolved;          // physical: no symlink in it
     const std::vector<std::string> given = split(p);
@@ -426,7 +655,8 @@ bool physicallyReachesAutomount(const std::string& p, const std::filesystem::pat
         resolved.push_back(std::move(part));
         const std::string here = join(resolved);
         // Before the lookup: lstat("/net/host") is what makes autofs dial.
-        if (namesAutomountNet(here) && !permitted(resolved)) return true;
+        const std::size_t depth = automountNetDepth(resolved);
+        if (depth && !permitted(resolved, depth)) return true;
         if (!walking) continue;
         struct stat st{};
         if (::lstat(here.c_str(), &st) != 0) { walking = false; continue; }

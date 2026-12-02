@@ -58,21 +58,37 @@ struct InputEvent {
 /// With no mouse on the bus they are the host pointer all the same, unused.
 inline int32_t packMouseBaseline(uint8_t x, uint8_t y) { return x | (y << 8); }
 
-/// A Clock entry the playback may apply: three clocks that are finite and
-/// between 1 Hz and 10 GHz (a budget of one cycle a frame paces at ~60 Hz;
-/// the --speed ceiling with a FASTChip passes 1 GHz), and an accelerator
-/// ratio in [1e-4, 64] — the session's ceiling (SessionSnapshot.cpp), and
-/// under the controller's floor of 1e-3 (chunkMultiplierLocked) with room
-/// for the first entry's ratio, which is read back through the beam's
-/// 1/ratio and may land a rounding below it. A damaged or hand-made file
-/// with a ratio of 0 handed the beam an infinite clock ratio, and a zero
-/// machine clock stopped the speaker's conversion; both decoder and
-/// playback check it, since entries need not come from a file.
+/// A Clock entry the playback may apply. The paced clocks (hz, stockHz) are
+/// finite and between 1 Hz and 10 GHz (a budget of one cycle a frame paces
+/// at ~60 Hz; the --speed ceiling with a FASTChip passes 1 GHz). The
+/// MACHINE clock is what a real machine can run at: the crystal times the
+/// accelerator, 0.2 MHz (a FASTChip at its slowest) to some 60 MHz (a
+/// TransWarp under a FASTChip at 16.6 MHz), inside the [1e5, 1e9] Hz the
+/// cards that time their own chips by it accept (EchoPlusTMS5220Card,
+/// PorteParoleCard, the Z80 cards). The pacing k = hz / machineHz is what a
+/// speed budget can make of a frame: one cycle a PAL frame (1/20280) up to
+/// the 2 000 000-cycle ceiling over an NTSC frame (117.4), with room on both
+/// sides. A recording an older build made inside its 1 % band (a budget
+/// near one frame kept the paced clock as the machine's) has k = 1 there
+/// and a machine clock within 1 % of the crystal times the accelerator, so
+/// it still plays. The accelerator ratio is in [1e-4, 64] — the
+/// session's ceiling (SessionSnapshot.cpp), and under the controller's
+/// floor of 1e-3 (chunkMultiplierLocked) with room for the first entry's
+/// ratio, which is read back through the beam's 1/ratio and may land a
+/// rounding below it. A damaged or hand-made file with a ratio of 0 handed
+/// the beam an infinite clock ratio, a zero machine clock stopped the
+/// speaker's conversion, and a machine clock of 1 Hz had a Z80 card owe
+/// six million T-states per 6502 cycle, which held the CPU thread (and the
+/// state lock with it) for minutes; both decoder and playback check it,
+/// since entries need not come from a file.
 inline bool clockEntryIsSane(const InputEvent& e)
 {
     const auto clock = [](double hz) { return std::isfinite(hz) && hz >= 1.0 && hz <= 1e10; };
-    return clock(e.hz) && clock(e.stockHz) && clock(e.machineHz) &&
-           std::isfinite(e.ratio) && e.ratio >= 1e-4 && e.ratio <= 64.0;
+    if (!clock(e.hz) || !clock(e.stockHz)) return false;
+    if (!(std::isfinite(e.machineHz) && e.machineHz >= 1e5 && e.machineHz <= 1e9)) return false;
+    const double pacing = e.hz / e.machineHz;
+    if (!(pacing >= 1.0 / 32768.0 && pacing <= 128.0)) return false;
+    return std::isfinite(e.ratio) && e.ratio >= 1e-4 && e.ratio <= 64.0;
 }
 
 /// An input and the CPU cycle it was applied at: one entry of a recording.

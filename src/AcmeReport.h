@@ -395,6 +395,18 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
     std::vector<std::string> files;
     std::map<std::string, std::size_t, std::less<>> fileIndex;
     std::vector<Context> contexts;
+    // Where each file sits among `contexts` as a file (not a macro body),
+    // -1 when it is not open. A "Source:" naming an open file returns to it
+    // instead of opening it again, so a file is open there at most once,
+    // and the return is found here instead of by walking every context: a
+    // macro nesting 4095 deep then half a million "Source:" banners was two
+    // billion steps.
+    std::vector<long> fileOpenAt;
+    const auto dropContextsFrom = [&](std::size_t keep) {
+        for (std::size_t k = keep; k < contexts.size(); ++k)
+            if (!contexts[k].macro) fileOpenAt[contexts[k].file] = -1;
+        contexts.resize(keep);
+    };
     std::vector<Block> blocks;
     std::vector<long> open;                 // indices into blocks, -1 for a plain block
     // The !pseudopc blocks of `open` alone, outermost first: the innermost
@@ -443,26 +455,30 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
                     if (files.size() >= 65536) return fail("Too many source files");
                     known = fileIndex.emplace(std::string(name), files.size()).first;
                     files.emplace_back(name);
+                    fileOpenAt.push_back(-1);
                 }
                 const std::size_t id = known->second;
                 // "Source:" naming a file already open is a RETURN to it.
-                std::size_t back = contexts.size();
-                if (source)
-                    for (std::size_t k = contexts.size(); k-- > 0;)
-                        if (!contexts[k].macro && contexts[k].file == id) { back = k; break; }
-                if (back < contexts.size()) contexts.resize(back + 1);
+                const long openAt = source ? fileOpenAt[id] : -1;
+                if (openAt >= 0) dropContextsFrom(static_cast<std::size_t>(openAt) + 1);
                 else if (contexts.size() >= 4096) return fail("Inputs nested too deep");
-                else contexts.push_back({id, macro});
+                else {
+                    if (!macro) fileOpenAt[id] = static_cast<long>(contexts.size());
+                    contexts.push_back({id, macro});
+                }
             } else if (what == "back") {
                 // Back into a macro body: leave the files it included, then
                 // the macro that ended if another one called it.
                 bool leftFile = false;
-                while (!contexts.empty() && !contexts.back().macro) { contexts.pop_back(); leftFile = true; }
+                while (!contexts.empty() && !contexts.back().macro) {
+                    dropContextsFrom(contexts.size() - 1);
+                    leftFile = true;
+                }
                 if (!leftFile && contexts.size() >= 2 && contexts[contexts.size() - 2].macro)
                     contexts.pop_back();
                 if (contexts.empty()) return fail("\"back\" outside any macro");
             } else if (what == "done") {
-                contexts.clear();
+                dropContextsFrom(0);
             } else {
                 return fail("Unknown banner \"" + std::string(what.substr(0, 40)) + "\"");
             }

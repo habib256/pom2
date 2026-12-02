@@ -103,7 +103,11 @@ public:
 
     /// Bind the live memory once; mapping is only queried on the debug loop.
     void setMemory(const Memory* memory) { memory_ = memory; }
-    void addBreakpoint(uint16_t addr, DebugBank bank);
+    /// The bank-qualified forms (this one, the conditional one and
+    /// setWatchpoint's) keep the stop under the cell it names
+    /// (physicalCell) and return false, keeping nothing, when it names
+    /// none (namesCell, DebugAddress.h).
+    bool addBreakpoint(uint16_t addr, DebugBank bank);
     void removeBreakpoint(uint16_t addr, DebugBank bank);
     bool hasBreakpoint(uint16_t addr, DebugBank bank) const;
     std::vector<DebugAddress> bankBreakpoints() const;
@@ -124,7 +128,7 @@ public:
     /// One register predicate per PC breakpoint. Unconditional add replaces
     /// an existing predicate; CPU lifetime must include the debugger's.
     void addConditionalBreakpoint(uint16_t addr, Condition condition, const M6502& cpu);
-    void addConditionalBreakpoint(uint16_t addr, Condition condition, const M6502& cpu, DebugBank bank);
+    bool addConditionalBreakpoint(uint16_t addr, Condition condition, const M6502& cpu, DebugBank bank);
     const std::map<DebugAddress, Condition>& bankConditions() const { return bankConditions_; }
     const std::map<uint16_t, Condition>& conditions() const { return conditions_; }
     /// Add or replace the register predicate of an EXISTING breakpoint, or
@@ -182,7 +186,7 @@ public:
     void setWatchpoint(uint16_t addr, Access access);
     Access watchpointAt(uint16_t addr) const;
     void clearWatchpoints();
-    void setWatchpoint(uint16_t addr, Access access, DebugBank bank);
+    bool setWatchpoint(uint16_t addr, Access access, DebugBank bank);
     struct Watch { uint16_t addr; Access access; DebugBank bank{}; };
     std::vector<Watch> watchpoints() const;
     std::size_t watchpointCount() const { return wpCount_ + bankWatches_.size(); }

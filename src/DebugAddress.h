@@ -125,6 +125,16 @@ inline DebugAddress physicalCell(DebugAddress at)
     return at;
 }
 
+/// True when `at` names a cell an access can reach: every physical bank
+/// does, and an AuxA15 address does unless physicalCell() hands it back
+/// unchanged. A breakpoint, a watchpoint or a session key that names no
+/// cell could never stop, and kind AuxA15 is not one a stored key may have
+/// (SessionDebugger.cpp), so the Debugger refuses it.
+inline bool namesCell(DebugAddress at)
+{
+    return physicalCell(at).bank.kind != DebugBank::AuxA15;
+}
+
 /// The other way: the CPU address at which a flipped aux access reaches the
 /// physical cell `cell` (an Aux or AuxLanguage one), so a watchpoint there
 /// can divert that address too. False for any other cell.

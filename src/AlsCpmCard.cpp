@@ -131,14 +131,18 @@ void AlsCpmCard::setCpuClock(double hz)
 
 void AlsCpmCard::setMachineCpuClock(double hz)
 {
-    if (!std::isfinite(hz) || hz <= 0.0) return;
+    if (!(hz >= 1e5 && hz <= 1e9)) return;   // setTickCpuClock's range
     machineClockSet_ = true;
     setTickCpuClock(hz);
 }
 
 void AlsCpmCard::setTickCpuClock(double hz)
 {
-    if (!std::isfinite(hz) || hz <= 0.0 || hz == cpuHz_) return;
+    // A clock no machine runs at is refused and the last one kept, as on the
+    // other Z80 cards (ApplicardCard::setCpuClock): the 60 Hz tick is
+    // hz / 60 cycles away, and at 1 Hz (a damaged recording's clock entry)
+    // it fell due on every cycle. The comparisons refuse NaN and infinities.
+    if (!(hz >= 1e5 && hz <= 1e9) || hz == cpuHz_) return;
     const double oldHz = cpuHz_ > 0.0 ? cpuHz_ : (stockHz_ > 0.0 ? stockHz_ : kStockHz);
     if (mem_ && nextTick_ != 0) {
         const uint64_t now = mem_->getCycleCounter();

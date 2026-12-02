@@ -183,7 +183,7 @@ struct FakeNetwork final : HostNetwork {
 
 struct Names {
     std::map<std::string, W5100Resolver::Result> answers;   ///< absent = pending
-    int resolves = 0, peeks = 0, clears = 0;
+    int resolves = 0, peeks = 0, clears = 0, polls = 0;
 };
 
 struct FakeResolver final : W5100Resolver {
@@ -199,7 +199,7 @@ struct FakeResolver final : W5100Resolver {
         ++names.peeks;
         return lookup(name);
     }
-    void poll() override {}
+    void poll() override { ++names.polls; }
     void clearCache() override { ++names.clears; }
     Result lookup(const std::string& name) const
     {
@@ -664,6 +664,12 @@ void testDns()
     rig.pump(200);
     a = oneDnsAnswer(rig, 3002);
     CHECK(a.id == 0x5555 && a.rcode == 2);
+    // Its answer may still come back after that. With no query waiting the
+    // resolver is drained all the same, so the late answer is folded in when
+    // it lands (and keeps its age) instead of when some other name is asked.
+    const int polls = rig.names.polls;
+    rig.pump(1);
+    CHECK(rig.names.polls > polls);
 
     // Garbage: a short datagram is dropped, a malformed question is FORMERR.
     rig.sendUdp(kDnsIp, 3003, kDnsPort, Bytes{ 1, 2, 3 });

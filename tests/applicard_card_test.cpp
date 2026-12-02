@@ -36,6 +36,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -273,9 +274,45 @@ void testMachineClock()
         }
 }
 
+// A clock no machine runs at is refused and the last one kept: at 1 Hz the
+// Z80 owed six million T-states per 6502 cycle, and at 1e12 Hz it never ran.
+// The last value handed over is the huge one, so a card that took either
+// fails at once instead of spinning.
+void testRefusesImpossibleClock()
+{
+    const double hz = 1022727.0;
+    ApplicardCard actual, reference;
+    for (auto* card : {&actual, &reference}) {
+        CHECK(card->loadRom(std::vector<uint8_t>(ApplicardCard::kRomBytes, 0)));
+        card->setCpuClock(hz);
+        card->setMachineCpuClock(hz);
+    }
+    actual.setMachineCpuClock(1.0);
+    actual.setCpuClock(1.0);
+    actual.setMachineCpuClock(std::numeric_limits<double>::quiet_NaN());
+    actual.setCpuClock(std::numeric_limits<double>::infinity());
+    actual.setMachineCpuClock(99999.0);
+    actual.setMachineCpuClock(1e12);
+    const uint16_t before = actual.z80().getState().pc;
+    actual.advanceCycles(256);
+    reference.advanceCycles(256);
+    const int retired = uint16_t(actual.z80().getState().pc - before);
+    const double expected = 256 * ApplicardCard::kZ80Hz / (4 * hz);
+    CHECK(retired >= int(expected) - 1 && retired <= int(expected) + 2);
+    CHECK(actual.z80().getState().pc == reference.z80().getState().pc);
+    // A real machine's slowest clock is taken: a FASTChip at 0.2 MHz.
+    actual.setMachineCpuClock(2.0e5);
+    const uint16_t slowFrom = actual.z80().getState().pc;
+    actual.advanceCycles(64);
+    const int slowRetired = uint16_t(actual.z80().getState().pc - slowFrom);
+    const double slowExpected = 64 * ApplicardCard::kZ80Hz / (4 * 2.0e5);
+    CHECK(slowRetired >= int(slowExpected) - 1 && slowRetired <= int(slowExpected) + 2);
+}
+
 int main()
 {
     testMachineClock();
+    testRefusesImpossibleClock();
     testLatches();
     testSnapshot();
     const int boot = testBoot();

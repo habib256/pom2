@@ -287,8 +287,8 @@ std::string disk35WriteBackSettingKey(int drive)
 void appendOnboardDisk35SettingUpdates(std::vector<SettingUpdate>& updates,
                                        const Disk35Image& image, int drive)
 {
-    appendStringSetting(updates, disk35PathSettingKey(drive),
-                        image.isLoaded() ? image.path() : std::string());
+    appendStringSetting(updates, disk35PathSettingKey(drive),   // a diverted drive: its copy
+                        image.isLoaded() ? image.persistedPath() : std::string());
     appendBoolSetting(updates, disk35WriteBackSettingKey(drive),
                       image.isWriteBackEnabled());
 }

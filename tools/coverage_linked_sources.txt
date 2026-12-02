@@ -151,6 +151,7 @@ src/Ssi263.cpp
 src/Ssi263Native.cpp
 src/StorageCoordinator.cpp
 src/StorageCoordinator_Chains.cpp
+src/StorageCoordinator_Diversions.cpp
 src/StorageCoordinator_HdvBays.cpp
 src/StorageCoordinator_Notch.cpp
 src/StorageCoordinator_Persist.cpp

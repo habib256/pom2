@@ -411,7 +411,7 @@ bool DiskIICard::insertDisk(int drive, const std::string& path)
     // (re-inserting a disk the guest has written to): loading first would
     // read the pre-flush bytes and then overwrite them. installDisk() below
     // detects that collision for the two-phase callers.
-    commitInFlightWrite();
+    if (!beginMediaChange(drive)) return false;
     if (!flushOutgoingForSwap(drive)) return false;
 
     // Heap for the same stack-size reason as prepareDisk below.
@@ -453,7 +453,7 @@ bool DiskIICard::installDisk(int drive, DiskImage&& prepared)
         pom2::log().warn("Disk II", "installDisk: image was not prepared");
         return false;
     }
-    commitInFlightWrite();
+    if (!beginMediaChange(drive)) return false;
 
     // Same file: the prepared image was read BEFORE anything this drive
     // wrote since reached the file, so installing it would silently roll the

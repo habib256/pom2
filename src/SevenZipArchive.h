@@ -27,6 +27,15 @@
 // against `maxFolderBytes` before anything is decoded, and the SDK allocates
 // through an allocator with a ceiling (a PPMd header names its own model
 // size, up to 4 GiB; POM2 allows 256 MiB, above 7-Zip's largest preset).
+//
+// The same ceiling holds for the whole reader: every block decoded counts
+// against `maxFolderBytes`, each time it is decoded. A block's size is not
+// the cost of reading its members — only the last block decoded is kept, so
+// a reader that goes back and forth between two blocks decodes each again
+// every time — and a few kilobytes of archive can name a thousand blocks of
+// 256 MiB of zeros each. Counted per decode, no order of reads and no number
+// of blocks gets past the bound; a caller that reads a block's members
+// together decodes it once.
 // Nothing throws on bad content: the libretro core runs in RetroArch's web
 // build, where a throw ends the page.
 #pragma once
@@ -53,7 +62,10 @@ public:
         bool          directory = false;
         /// The solid block that holds it, and what that whole block unpacks
         /// to: reading one member decodes its whole block, so the cost of
-        /// reading a set is the sum of its DISTINCT blocks, not of its sizes.
+        /// reading a set is the sum of the blocks it DECODES, not of its
+        /// sizes — each distinct block once when its members are read
+        /// together. kNoBlock for an entry with no bytes (a folder, an empty
+        /// file): reading it decodes nothing.
         std::uint32_t block = kNoBlock;
         std::uint64_t blockBytes = 0;
     };
@@ -66,7 +78,8 @@ public:
     /// Read the archive's directory. `bytes` is kept by reference and must
     /// outlive this reader. False with `err` set when the bytes are not a
     /// 7z, are damaged, hold more than `maxEntries` names, or hold a block
-    /// that unpacks to more than `maxFolderBytes`.
+    /// that unpacks to more than `maxFolderBytes`. `maxFolderBytes` is also
+    /// what this reader may decode in all (see the top of this file).
     bool open(const std::vector<std::uint8_t>& bytes, std::string& err,
               std::size_t maxFolderBytes, std::size_t maxEntries = 65536);
 
@@ -74,12 +87,21 @@ public:
     const std::vector<Entry>& entries() const { return entries_; }
 
     /// Entry `index` into `out`. False with `err` set when it is larger than
-    /// `maxBytes`, fails its CRC, or is packed with a method this decoder
-    /// does not have (`unsupported` set then, as `readZipMember` does). The
-    /// last block decoded is kept, so reading the members of a solid block in
-    /// order decodes it once.
+    /// `maxBytes`, fails its CRC, is packed with a method this decoder does
+    /// not have (`unsupported` set then, as `readZipMember` does), or would
+    /// decode its block past what this reader may still decode. The last
+    /// block decoded is kept, so reading the members of a solid block one
+    /// after the other decodes it once; an entry with no bytes leaves it.
     bool extract(std::size_t index, std::vector<std::uint8_t>& out, std::string& err,
                  std::size_t maxBytes, bool* unsupported = nullptr);
+
+    /// The bytes of blocks decoded so far, each decode counted, and the most
+    /// this reader may decode (`maxFolderBytes`).
+    std::uint64_t decodedBytes() const;
+    std::uint64_t decodeLimit() const;
+    /// The block the last read left decoded, or kNoBlock: reading another
+    /// member of it decodes nothing.
+    std::uint32_t cachedBlock() const;
 
 private:
     struct Impl;

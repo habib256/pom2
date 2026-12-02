@@ -408,7 +408,8 @@ bool EmulationController::beginInputPlaybackLocked(std::vector<pom2::TimedInput>
         return false;
     }
     // The clocks too (InputEvent.h, clockEntryIsSane): a ratio of 0 would
-    // reach the beam as an infinite clock ratio.
+    // reach the beam as an infinite clock ratio, a 1 Hz machine clock every
+    // Z80 card as millions of T-states per 6502 cycle.
     for (const pom2::TimedInput& t : entries)
         if (t.event.kind == pom2::InputEvent::Kind::Clock && !pom2::clockEntryIsSane(t.event)) {
             error = "This recording's changes of speed are damaged.";

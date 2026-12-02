@@ -81,7 +81,9 @@ public:
     /// in for it; POM2 does not model the decay.
     void onPowerCycle() override { ram_.fill(0); onReset(); }
     void advanceCycles(int cycles) override;
-    void setCpuClock(double hz) override { if (hz > 0.0) { cpuHz_ = hz; } }
+    /// Refused outside [1e5, 1e9] Hz, the last clock kept: the Z80 owes
+    /// kZ80Hz / hz T-states per 6502 cycle (ApplicardCard::setCpuClock).
+    void setCpuClock(double hz) override { if (hz >= 1e5 && hz <= 1e9) { cpuHz_ = hz; } }
     // Menu pacing advances the whole machine; only hardware clocks divide Z80 work.
     void setMachineCpuClock(double hz) override { setCpuClock(hz); }
 
@@ -123,7 +125,9 @@ private:
 
     pom2::Z80 z80_;
     /// The 6502 BIOS calls on the mailbox, decoded for the OS-call trace —
-    /// fed only while the trace hangs an observer on the Z80.
+    /// fed only while the trace hangs an observer on the Z80, and set back
+    /// to idle by every restore (loadSnapshotState): it is host-side, not
+    /// in the blob.
     pom2::SoftCard2Protocol proto_{ [this](const std::string& l) {
         if (auto* o = z80_.observer()) o->onCardLine(l.c_str()); } };
     std::array<uint8_t, 0x10000> ram_{};
