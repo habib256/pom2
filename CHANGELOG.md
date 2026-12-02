@@ -10,6 +10,19 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-02 — A resolved DNS answer expires
+
+`W5100NameResolver` kept a resolved address for the whole session, while the
+virtual DNS (`NatDns` `kTtlSeconds`) tells the guest to ask again after 60 s:
+the second query got the first answer, so a host whose address moved (CDN
+rotation, a network change) stayed unreachable until a cold boot. A positive
+answer now lives `kPositiveTtl` = 60 s, the lifetime the proxy announces; the
+W5100's own virtual DNS shares the resolver and the lifetime. The built-in
+NAT's NIC reset also clears its resolver's cache, as `W5100Device::reset`
+already did for its own — a name cached before a power cycle answered after
+it. The change sat on an unmerged branch since 2026-11-12. Pinned by
+`w5100_name_resolver` and `builtin_nat`.
+
 ## 2026-12-02 — Ten adversarial hunts over the fixes of 2026-12-01
 
 Each of the ten areas below was read again with one aim: prove the fix of
