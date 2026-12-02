@@ -163,10 +163,14 @@ void MemoryHeatmap_ImGui::refresh(EmulationController& ctrl)
             machine_.irq = heat_->interruptLoad().frames();
             machine_.irqSummary = heat_->interruptLoad().summary();
             machine_.monitor = heat_->cycleMonitor();
-            // The zero page and stack the CPU addresses now (ALTZP), for the
-            // magnified grids — Memory::debugBank, as the rails ask it.
-            const int zp = HeatData::locate(0x0000, mem.debugBank(0x0000)).plane;
-            machine_.zpPlane = zp < 0 ? HeatData::kMain : zp;
+            // The zero page and stack the CPU addresses now (ALTZP, and the
+            // cells a Premium SoftCard //e's A15 flip takes them to), for the
+            // magnified grids — MemoryHeatmap::cellNow, as the rails ask it.
+            const HeatData::Cell zp = MemoryHeatmap::cellNow(mem, 0x0000);
+            const HeatData::Cell stack = MemoryHeatmap::cellNow(mem, 0x0100);
+            machine_.zpPlane = zp.plane < 0 ? HeatData::kMain : zp.plane;
+            machine_.zpPhys = zp.plane < 0 ? uint16_t{0x0000} : zp.phys;
+            machine_.stackPhys = stack.plane < 0 ? uint16_t{0x0100} : stack.phys;
             machine_.sp = st.cpu().getStackPointer();
         }
         const std::vector<int> planes = wantedPlanes();
@@ -216,7 +220,9 @@ void MemoryHeatmap_ImGui::refresh(EmulationController& ctrl)
         // reads columns_ and machine_, both set above).
         const std::vector<int> sources = pagePlanes();
         pageCols_.resize(sources.size());
-        for (std::size_t i = 0; i < sources.size(); ++i) copyColumn(pageCols_[i], sources[i], 0x200);
+        const uint32_t pagesEnd = std::max<uint32_t>(machine_.zpPhys, machine_.stackPhys) + 0x100u;
+        for (std::size_t i = 0; i < sources.size(); ++i)
+            copyColumn(pageCols_[i], sources[i], std::max<uint32_t>(0x200, pagesEnd));
         // The rails (AppleWin FT's bars): where each CPU page reads and
         // writes NOW, filed under the physical row it reaches; and the
         // pages the video shows. [D] FT @ 52ddd021 samples one address per

@@ -299,6 +299,28 @@ int main()
     assert(card.scc().peekWr(A, 4) == wr4Before);
     assert(card.scc().txRate(A) == rateBefore);
 
+    // The pacing the blob leaves out (the CPU's debt, the clock remainder,
+    // the card bus's cycle counter): a rewind frame records it beside the
+    // blob and puts it back after it, exactly. Another card's is ignored.
+    {
+        const auto live = card.sessionPacing();
+        const pom2::WorkstationCard::SessionPacing recorded{ 2, 1000, live.cardCycles + 5 };
+        card.setSessionPacing(recorded);
+        std::vector<uint8_t> pacing;
+        card.appendReplayPacing(pacing);
+        assert(pacing.size() == 4 + 3 * 8);
+        card.loadSnapshotState(blob.data(), blob.size());
+        assert(card.sessionPacing().cpuDebt == 0);  // a load starts the debt at zero
+        card.loadReplayPacing(pacing.data(), pacing.size());
+        const auto back = card.sessionPacing();
+        assert(back.cpuDebt == 2 && back.cardAcc == 1000 && back.cardCycles == recorded.cardCycles);
+        pacing[0] ^= 0xFF;
+        card.setSessionPacing(live);
+        card.loadReplayPacing(pacing.data(), pacing.size());
+        assert(card.sessionPacing().cpuDebt == live.cpuDebt &&
+               card.sessionPacing().cardCycles == live.cardCycles);
+    }
+
     // A foreign blob must be ignored, not trusted: a slot can hold a
     // different card than it did when the snapshot was taken.
     std::vector<uint8_t> foreign(blob.size(), 0x5A);

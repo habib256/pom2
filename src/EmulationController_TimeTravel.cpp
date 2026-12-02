@@ -26,7 +26,8 @@
 // instruction lengths are.
 //
 // THE REPLAY IS CHECKED. Before anything, the present is witnessed (the
-// processor, the cycle, the 64 KiB the CPU sees: ReplayWitness); the replay,
+// processor, the cycle, the 64 KiB the CPU sees, and the cards' own
+// processors: ReplayWitness); the replay,
 // run from the frame to the present, must stand on that exactly. If it does
 // not — a rewind frame does not hold everything that steers the machine —
 // the verb is given up and the machine put back, from the frame captured on
@@ -45,6 +46,11 @@
 //     and a mouse movement banked by the MAME-model mouse card and still
 //     draining into the next frame. [F] Settled by: those devices counting
 //     their changes as the others do.
+//   * A card's own processor (a Z80 card, the Workstation Card's 65C02)
+//     runs on with what it owes the 6502's time between two slices; the
+//     frame records that beside the card's blob (PACEn, MachineSnapshot.h),
+//     so a replay runs it as the original run did and not up to an
+//     instruction ahead.
 //   * No frame, no way back: the ring must be recording (Rewind panel) and
 //     hold a frame older than now. A write a rewind cannot undo — block
 //     device, 3.5", WOZ, printed output — empties the ring (CLAUDE.md), so a
@@ -435,7 +441,32 @@ EmulationController::ReplayWitness EmulationController::witnessNow() const
     w.sp = processor.getStackPointer();
     w.memory.assign(0x10000, 0);
     mem.snapshotCpuView(w.memory.data());
+    witnessProcessors(w.processors);
     return w;
+}
+
+void EmulationController::witnessProcessors(std::vector<uint8_t>& out) const
+{
+    // Per card with a processor: its slot, its pacing's length, the pacing,
+    // then its blob. Only those cards: their blob is the processor and the
+    // memory it runs in, the same in a replay as in the run it repeats once
+    // the pacing comes back with the frame. Another card's blob may carry
+    // host-side state a replay does not repeat (the Echo+'s carries its PSG
+    // synthesis, EchoPlusTMS5220Snapshot.cpp), which steers nothing the
+    // guest sees and would turn every Step Back into an abandon.
+    out.clear();
+    std::vector<uint8_t> pacing;
+    for (int s = 0; s < SlotBus::kSlotCount; ++s) {
+        const SlotPeripheral* card = mem.slotBus().peripheral(s);
+        if (!card) continue;
+        pacing.clear();
+        card->appendReplayPacing(pacing);
+        if (pacing.empty()) continue;
+        out.push_back(static_cast<uint8_t>(s));
+        out.push_back(static_cast<uint8_t>(pacing.size()));
+        out.insert(out.end(), pacing.begin(), pacing.end());
+        card->appendSnapshotState(out);
+    }
 }
 
 bool EmulationController::standsOn(const ReplayWitness& w) const
@@ -447,7 +478,9 @@ bool EmulationController::standsOn(const ReplayWitness& w) const
         return false;
     std::vector<uint8_t> seen(0x10000, 0);
     mem.snapshotCpuView(seen.data());
-    return seen == w.memory;
+    if (seen != w.memory) return false;
+    witnessProcessors(seen);
+    return seen == w.processors;
 }
 
 void EmulationController::reconcileOutsideBeforeExecuting()

@@ -295,6 +295,7 @@ private:
     bool         detachedSession_     = false;
     MediaAutosave autosave_;
     MediaFileStamp fileStamp_;    // the file as this mount read it
+    MountedMediaFileHold mountHold_;   // `path_` is in use (MediaAutosave.h)
     uint64_t      lineage_ = 0;   // this mount, for commit ordering; 0 = unnamed
     bool         writeBackEnabled_    = pom2::mediaWritableByDefault();   // MediaWritePolicy.h
     bool         fileWriteProtected_  = false;   // header / format says so

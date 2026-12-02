@@ -122,6 +122,9 @@ public:
 
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The Z80's T-state debt, beside the blob in a rewind frame.
+    void appendReplayPacing(std::vector<uint8_t>& out) const override;
+    void loadReplayPacing(const uint8_t* data, std::size_t len) override;
 
     // Memory::AuxSlotPort
     void c07eWrite(uint8_t value) override;
@@ -144,7 +147,8 @@ public:
         return (reg_ & kRunOutOfReset) && (reg_ & kRun) && !callPending_;
     }
     /// Session (SessionCardsCpu.cpp): the Z80's T-state debt, which the
-    /// rewind blob leaves out. Set it AFTER loadSnapshotState.
+    /// rewind blob leaves out (a rewind frame carries it beside the blob:
+    /// appendReplayPacing). Set it AFTER loadSnapshotState.
     double sessionTOwed() const { return tOwed_; }
     void   setSessionTOwed(double v) { tOwed_ = v; }
 

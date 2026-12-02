@@ -278,14 +278,35 @@ int testPremiumSoftCardView()
         std::fprintf(stderr, "FAIL premium: aux $2000 under RAMRD is not the card's status\n");
         ++failures;
     }
-    if (m.debugBank(0x2000) != B{B::Io} || m.debugBank(0x2000, true) != B{B::Aux, 0} ||
-        m.debugBank(0xA000) != B{B::Aux, 0} ||
-        m.debugBank(0x4000) != B{B::AuxLanguage, 0, 1} ||
-        m.debugBank(0x5000) != B{B::AuxLanguage, 0, 2} ||
-        m.debugBank(0x6000) != B{B::AuxLanguage, 0, 0}) {
+    // A flipped access is AuxA15, and physicalCell names the cell it reaches:
+    // no bank at the CPU address could (aux $2000 is not aux0:$A000).
+    using D = pom2::DebugAddress;
+    const auto cell = [&](uint16_t a) { return pom2::physicalCell({a, m.debugBank(a)}); };
+    if (m.debugBank(0x2000) != B{B::Io} || m.debugBank(0x2000, true) != B{B::AuxA15, 0} ||
+        m.debugBank(0xA000) != B{B::AuxA15, 0} ||
+        cell(0xA000) != D{0x2000, {B::Aux, 0}} ||
+        cell(0x4000) != D{0xD000, {B::AuxLanguage, 0, 1}} ||
+        cell(0x5000) != D{0xD000, {B::AuxLanguage, 0, 2}} ||
+        cell(0x6000) != D{0xE000, {B::AuxLanguage, 0, 0}}) {
         std::fprintf(stderr, "FAIL premium: debugBank does not name the flipped cell's RAM\n");
         ++failures;
     }
+    // The aux language card under ALTZP is flipped too: $D123 in bank 1 is
+    // aux $4123, in bank 2 aux $5123, $E123 aux $6123 — not the language
+    // card's own RAM, which aux0lc1/aux0lc2 would name.
+    applyState(m, S_RAMRD | S_RAMWRT | S_ALTZP);
+    (void)m.memRead(0xC08B); (void)m.memRead(0xC08B);           // bank 1, RAM read + write
+    const bool bank1 = m.debugBank(0xD123) == B{B::AuxA15, 0, 1} && cell(0xD123) == D{0x4123, {B::Aux, 0}} &&
+                       m.peekCpuView(0xD123) == m.auxPhysical(0x4123);
+    (void)m.memRead(0xC083); (void)m.memRead(0xC083);           // bank 2
+    const bool bank2 = m.debugBank(0xD123) == B{B::AuxA15, 0, 2} && cell(0xD123) == D{0x5123, {B::Aux, 0}} &&
+                       cell(0xE123) == D{0x6123, {B::Aux, 0}} && m.peekCpuView(0xD123) == m.auxPhysical(0x5123);
+    if (!bank1 || !bank2) {
+        std::fprintf(stderr, "FAIL premium: the flipped aux language card is not named as the aux RAM it reaches\n");
+        ++failures;
+    }
+    (void)m.memRead(0xC082);                                    // ROM again
+    applyState(m, S_RAMRD | S_RAMWRT);
     // Write target = the byte memWrite replaces, the flipped cell.
     const uint8_t replaced = m.peekCpuWriteTarget(0x8500);   // → $0500, the card's DRAM
     if (replaced != port.dram[0x100]) {

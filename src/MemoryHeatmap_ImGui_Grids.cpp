@@ -44,8 +44,10 @@
 //     compose over the column's cells, so the mode, the fade, the four
 //     kinds' filters and a frozen picture all hold), through liftForGrid —
 //     a visible base for a never-touched byte, a floor under every access. The zero page and the
-//     stack are those of the bank the CPU addresses now (ALTZP, read through
-//     Memory::debugBank under the lock in refresh()); in aux, the bank the
+//     stack are the cells the CPU addresses now (ALTZP, and the Premium
+//     SoftCard //e's A15 flip that takes them to aux $8000-$81FF: read
+//     through MemoryHeatmap::cellNow under the lock in refresh(), aimed by
+//     heatview::aimMagGrids); in aux, the bank the
 //     AUX column shows (RamWorks). Their plane must be a drawn column: with
 //     MAIN (or AUX) hidden, that grid is not drawn.
 //   * HOW: a cell is its byte — the pointer on it is the pointer on the map
@@ -111,6 +113,8 @@ void MemoryHeatmap_ImGui::placeGrids(float ox, float oy, float w, float h)
         gridKey_ = key;
         gridsMap_ = heatview::layoutMagGridsOnMap(layout_, fit, ox, oy, fs);
     }
+    // On the cells the CPU's zero page and stack reach now (refresh()).
+    heatview::aimMagGrids(gridsMap_, machine_.zpPhys, machine_.stackPhys);
     // The box on screen: the drawing is clipped to it (a belt — the layout
     // never leaves it).
     if (layout_.pagesIn != heatview::Layout::Pages::None) {
@@ -377,7 +381,7 @@ void MemoryHeatmap_ImGui::drawGridTooltip(const LabelFn& labelOf)
             const std::string label = labelOf(at.addr, at.bank);
             if (!label.empty()) ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "%s", label.c_str());
         }
-        if (hoverPlane_ == machine_.zpPlane && hoverPhys_ == 0x0100u + machine_.sp)
+        if (hoverPlane_ == machine_.zpPlane && hoverPhys_ == machine_.stackPhys + machine_.sp)
             ImGui::TextColored(ImVec4(0.47f, 0.86f, 1.0f, 1.0f), "SP = $%02X: the first free byte", machine_.sp);
         ImGui::Text("value $%02X", valueOf(hoverPlane_, hoverPhys_));
     }

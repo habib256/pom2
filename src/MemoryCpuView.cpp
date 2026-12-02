@@ -229,25 +229,17 @@ pom2::DebugBank Memory::debugBank(uint16_t addr, bool write) const
         // The aux-slot card's turn, as iieMemRead / iieMemWrite take it
         // (Memory.cpp). The Premium SoftCard's status byte at aux $2000 is
         // the card's register, not RAM: I/O. With A15 inverted the access
-        // reaches the physical cell addr ^ $8000 — still aux below $C000,
-        // and the aux language card's RAM above (the auxPhysical layout:
-        // $C000-$CFFF its $D000 bank 1, $D000-$DFFF bank 2, $E000 the rest),
-        // so a breakpoint and the heatmap name the RAM the access really
-        // reaches. (Below $C000 the bank cannot tell the flipped cell from
-        // the plain one at the same CPU address; MemoryHeatmap re-derives
-        // the cell from the card's flip.)
+        // reaches the physical cell addr ^ $8000 (still aux below $C000, the
+        // aux language card's RAM above), which no bank at this CPU address
+        // can name: AuxA15 says so, and pom2::physicalCell (DebugAddress.h)
+        // gives the cell, so a breakpoint, a watchpoint and the heatmap name
+        // the RAM the access really reaches and not the plain cell at addr.
         if (auxPort_) {
             uint8_t status = 0;
             if (!write && addr == 0x2000 && (iieMemMode & MF_RAMRD) &&
                 auxPort_->answersStatus(status))
                 return {B::Io};
-            if (auxFlip_) {
-                const auto phys = static_cast<uint16_t>(addr ^ 0x8000);
-                if (phys >= 0xC000) {
-                    const uint8_t segment = phys >= 0xE000 ? 0 : phys >= 0xD000 ? 2 : 1;
-                    return B{B::AuxLanguage, ramWorksBank_, segment};
-                }
-            }
+            if (auxFlip_) return B{B::AuxA15, ramWorksBank_};
         }
         return B{B::Aux, ramWorksBank_};
     }
@@ -264,10 +256,11 @@ pom2::DebugBank Memory::debugBank(uint16_t addr, bool write) const
         if (write ? lcWriteEnable : lcReadRam) {
             const uint8_t segment = addr >= 0xE000 ? 0 : lcBank2Active ? 2 : 1;
             // Under an aux-slot card's A15 flip the aux trio is reached at
-            // its physical cell ^ $8000 — aux RAM at $4000-$7FFF — which no
-            // bank at this CPU address can name; it stays AuxLanguage here,
-            // and MemoryHeatmap re-derives the cell from the card's flip.
+            // its physical cell ^ $8000 — aux RAM at $4000-$7FFF, not the
+            // language card's own RAM (MemoryLanguageCard.cpp): AuxA15, with
+            // the $D000 bank in `segment`, as below $C000.
             const bool auxiliary = iieMode && (iieMemMode & MF_ALTZP);
+            if (auxiliary && auxFlip_) return B{B::AuxA15, ramWorksBank_, segment};
             return auxiliary ? B{B::AuxLanguage, ramWorksBank_, segment} : B{B::Language,0,segment};
         }
         if (write) return {B::Ignored};

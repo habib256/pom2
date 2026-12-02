@@ -17,6 +17,7 @@ shown. Run To Cursor retains the bank selected with the instruction.
 | `lc1`, `lc2` | Main Language Card banks at `$D000–$DFFF` |
 | `lc0` | Shared main Language Card RAM at `$E000–$FFFF` |
 | `aux0lc1`, `aux0lc2`, `aux0lc0` | Auxiliary Language Card; replace `0` after `aux` with the RamWorks index |
+| `aux0a15`, `aux0a15lc1`, `aux0a15lc2` | Not a bank: an aux access while a Premium SoftCard //e inverts A15 (`lc1`/`lc2`: the `$D000` bank). A breakpoint given this way is kept under the cell it reaches |
 | `rom0`, `rom1` | Motherboard firmware; bank 1 exists on //c models with alternate firmware |
 | `slot1` … `slot7` | Card slot/expansion window, or its active TransWarp firmware shadow |
 | `io` | Soft switches, MIG windows and unclaimed expansion bus |
@@ -364,10 +365,21 @@ outside the 6502 debugger's profiling/breakpoint hooks.
 A breakpoint armed from a Memory Viewer that shows a physical bank ("Break
 here", "Break when read / written") is armed in THAT bank; nothing is added
 when a breakpoint already stands at the address for that bank or for every
-bank, so an existing condition is never replaced. With a Premium SoftCard //e
-inverting A15, the views and `debugBank` follow the cell the CPU reaches; a
-bank-qualified BPMR/BPMW below `$C000` still keys on the CPU address and
-cannot tell a flipped cell from the plain one.
+bank, so an existing condition is never replaced.
+
+With a Premium SoftCard //e inverting A15, a 6502 aux access reaches the
+physical cell at its own physical address with A15 inverted: `$0123` is aux
+`$8123`, `$4123` is `aux0lc1:$D123`, and under ALTZP `$D123` is aux `$4123`
+(bank 1) or `$5123` (bank 2), `$E123` aux `$6123`. The listing, the stop
+banner and the views name such an access `aux0a15` (`aux0a15lc1`/`lc2` at
+`$D000-$DFFF`). Bank-qualified breakpoints, BPMR and BPMW are kept and matched
+by the **physical cell**: `aux0:$4123` stops on a flipped access at `$D123`
+in bank 1 as well as on a plain one at `$4123`, and `aux0lc1:$D123` does not
+stop on that flipped `$D123`, which never touches the language card's RAM.
+`aux0a15:$0123` typed in the breakpoint field is filed as `aux0:$8123`. The
+breakpoint list and the session show the physical form only. The Premium
+SoftCard's own DRAM under the text page (reached flipped at `$8400-$87FF`) has
+no bank of its own and is still named `aux0:$0400-$07FF`.
 
 Implementation: `DebugAddress.h`, `MemoryCpuView.cpp`, `Debugger.*`,
 `Debugger_Assembler.cpp`, `DebuggerSymbols.h`, `DebuggerSourceMap.h`,

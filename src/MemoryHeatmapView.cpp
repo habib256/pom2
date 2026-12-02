@@ -773,8 +773,14 @@ void centreOn(Transform& t, const Layout& l, float w, float h, float cx, float c
 
 uint16_t MagGrid::address(int i) const
 {
-    const int base = kind == Io ? 0xC000 : kind == ZeroPage ? 0x0000 : 0x0100;
-    return static_cast<uint16_t>(base + (i & 0xFF));
+    const int own = kind == Io ? 0xC0 : kind == ZeroPage ? 0x00 : 0x01;
+    return static_cast<uint16_t>(((page >= 0 ? page : own) << 8) + (i & 0xFF));
+}
+
+void aimMagGrids(std::vector<MagGrid>& grids, uint16_t zeroPage, uint16_t stack)
+{
+    for (MagGrid& g : grids)
+        g.page = g.kind == MagGrid::ZeroPage ? zeroPage >> 8 : g.kind == MagGrid::Stack ? stack >> 8 : -1;
 }
 
 MagMetrics magMetrics(float fontPx)

@@ -877,12 +877,19 @@ private:
     /// fenced them all. So the replay is CHECKED: run from the frame to the
     /// present, it must stand on this exactly, or it took another path and
     /// the verb is given up.
+    /// A card with its own processor (one that has a replay pacing,
+    /// SlotPeripheral::appendReplayPacing) is witnessed too: its pacing and
+    /// its whole blob. Its Z80 or 65C02 can stray where the 6502 sees
+    /// nothing — registers, its own RAM, the aux RAM the CPU view does not
+    /// map — and the next calls to it would then not be the original's.
     struct ReplayWitness {
         uint64_t cycle = 0;
         uint16_t pc = 0;
         uint8_t a = 0, x = 0, y = 0, p = 0, sp = 0;
         std::vector<uint8_t> memory;
+        std::vector<uint8_t> processors;   ///< witnessProcessors
     };
+    void witnessProcessors(std::vector<uint8_t>& out) const;
     ReplayWitness witnessNow() const;
     bool standsOn(const ReplayWitness& witness) const;
     /// Put the machine `instructions` instructions after rewind frame

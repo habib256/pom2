@@ -1518,9 +1518,15 @@ void EmulationController::syncDebugHook()
     // beats several that can drift.
     mem.clearWriteWatches();
     mem.clearReadWatches();
+    // An aux cell is also reached from the CPU address a Premium SoftCard //e
+    // inverts A15 on (pom2::a15Alias): diverted as well, or a flipped access
+    // to the cell would never be reported. Only aux-qualified watchpoints
+    // add one, so nothing else is diverted.
     for (const auto& w : debugger_->watchpoints()) {
-        if (w.access & pom2::Debugger::Write) mem.setWriteWatch(w.addr, true);
-        if (w.access & pom2::Debugger::Read)  mem.setReadWatch(w.addr, true);
+        uint16_t alias = 0;
+        const bool aliased = pom2::a15Alias({w.addr, w.bank}, alias);
+        if (w.access & pom2::Debugger::Write) { mem.setWriteWatch(w.addr, true); if (aliased) mem.setWriteWatch(alias, true); }
+        if (w.access & pom2::Debugger::Read)  { mem.setReadWatch(w.addr, true);  if (aliased) mem.setReadWatch(alias, true); }
     }
 }
 

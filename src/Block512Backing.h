@@ -497,6 +497,7 @@ private:
     std::string hostFolder_;
     std::string path_;
     pom2::MediaFileStamp mountStamp_;   // the file as the mount read it ({} for a folder)
+    pom2::MountedMediaFileHold mountHold_;   // that file is in use (MediaAutosave.h)
     bool awaitingDivert_ = false;       // the file at path_ is to be created whole
     unsigned failedSaves_ = 0;          // consecutive background failures: the retry backs off
     bool diverted_ = false;             // path_ is a copy beside the image another program replaced

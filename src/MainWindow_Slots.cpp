@@ -1554,12 +1554,17 @@ bool MainWindow::restartEmulationTransaction()
     //    The loop this replaces read isDiskLoaded()/getDiskPath() with their
     //    default arguments, so drive 2's path was never synced and Apply
     //    dropped whatever was mounted in it.
-    {
+    //
+    //    Taken AFTER the flush below, not before the worker stops: that flush
+    //    can be the save that first finds an image changed by another program
+    //    and diverts the disk to a sibling, and a snapshot taken earlier
+    //    still named the other program's file.
+    const auto persistLiveMedia = [this] {
         std::lock_guard<std::mutex> lk(controller->stateMutex());
         const auto snapshot = storageCoordinator_->captureRebuildSnapshot(
             controller->memory().slotBus());
         storageCoordinator_->persistRebuildSettings(*settings, snapshot);
-    }
+    };
 
     // From here to the cold boot of step 5 nothing else may restart the
     // worker — the same gate a profile switch raises, for the same reason:
@@ -1587,6 +1592,7 @@ bool MainWindow::restartEmulationTransaction()
             controller->setMode(previousMode);
         return false;
     }
+    persistLiveMedia();
     // The rebuild is now committed. Its session-local auto-plugged media will
     // be destroyed below, so their shutdown-persistence markers no longer
     // describe a live card.

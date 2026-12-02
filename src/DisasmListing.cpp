@@ -74,7 +74,9 @@ void drawListing(const ListingFrame& f, ListingCursor& c, const ListingLabel& la
         const DebugAddress location{addr, f.banks[addr]};
         const std::vector<DebugAddress>& bps = *f.breakpoints;
         const bool wildcard = std::binary_search(bps.begin(), bps.end(), DebugAddress{addr, {}});
-        const bool isBp = wildcard || std::binary_search(bps.begin(), bps.end(), location);
+        // The list holds physical cells (Debugger::addBreakpoint): a line
+        // fetched with A15 inverted is looked up at the cell it reaches.
+        const bool isBp = wildcard || std::binary_search(bps.begin(), bps.end(), physicalCell(location));
 
         // The gutter IS the control: clicking it toggles the breakpoint, the
         // way every debugger since Turbo Pascal has worked. A separate "add

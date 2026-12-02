@@ -33,6 +33,9 @@ namespace pom2 {
 namespace {
 constexpr uint32_t kSnapshotMagic   = 0x57534B31u;  // "WSK1"
 constexpr uint8_t  kSnapshotVersion = 2;
+// The replay pacing's tag: the card CPU's debt, the host → card clock
+// remainder and the card bus's cycle counter (appendReplayPacing).
+constexpr char     kPacingTag[4]    = { 'W', 'S', 'K', 'p' };
 } // namespace
 
 WorkstationCard::WorkstationCard(int slot)
@@ -536,8 +539,10 @@ void WorkstationCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     timerAcc_   = static_cast<int>(r.u32());
     if (timerAcc_ < 0 || timerAcc_ >= kTimerPeriodCycles) timerAcc_ = 0;
     // Not in the blob: it is at most one instruction of card time and the
-    // format is frozen at v2. Restarting it at zero is exact to within the
-    // instruction the snapshot was taken in the middle of.
+    // format is frozen at v2. A file starts it at zero; a session puts its
+    // own back after this, and a rewind frame the one it recorded
+    // (loadReplayPacing), so a replay runs the card's 65C02 as the run it
+    // repeats did.
     cpuDebt_    = 0;
     timerFlag_  = r.u8() != 0;
     entropy_    = r.u8();
@@ -552,6 +557,25 @@ void WorkstationCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     sccAcc_ = r.u64();
     if (cpuClockHz_ == 0 || sccAcc_ >= cpuClockHz_) sccAcc_ = 0;
     updateIrqLine();
+}
+
+void WorkstationCard::appendReplayPacing(std::vector<uint8_t>& out) const
+{
+    if (!romLoaded_ || !cardCpu_) return;    // no blob either: nothing runs
+    const SessionPacing p = sessionPacing();
+    pom2::putReplayPacing(out, kPacingTag,
+                          { static_cast<uint64_t>(p.cpuDebt), p.cardAcc, p.cardCycles });
+}
+
+void WorkstationCard::loadReplayPacing(const uint8_t* data, std::size_t len)
+{
+    if (!romLoaded_ || !cardCpu_) return;
+    uint64_t words[3] = {};
+    if (!pom2::getReplayPacing(data, len, kPacingTag, words, 3)) return;
+    // The bounds the session record keeps (SessionCardsCpu.cpp): a debt is
+    // at most one 65C02 instruction, the remainder below its divisor.
+    if (words[0] > 64 || words[1] >= cpuClockHz_) return;
+    setSessionPacing({ static_cast<int>(words[0]), words[1], words[2] });
 }
 
 } // namespace pom2

@@ -19,6 +19,7 @@ bool Disk35Image::bindSnapshotBacking(const std::string& backing, const Disk35Im
         baseline.isFileWriteProtected() || baseline.blocks_.size() != blocks_.size())
         return false;
     path_ = backing;
+    mountHold_.hold(backing);
     fileStamp_ = live ? live->fileStamp_ : baseline.fileStamp_;
     if (live && live->lineage_ != 0) lineage_ = live->lineage_;
     kind_ = baseline.kind_;

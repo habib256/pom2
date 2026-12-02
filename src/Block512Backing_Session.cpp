@@ -82,6 +82,7 @@ void Block512Backing::swapSessionMedia(Block512Backing& prepared)
     swap(wpHeader_, prepared.wpHeader_); swap(hostReadOnly_, prepared.hostReadOnly_);
     swap(writeBack_, prepared.writeBack_); swap(loaded_, prepared.loaded_);
     swap(path_, prepared.path_); swap(mountId_, prepared.mountId_);
+    swap(mountHold_, prepared.mountHold_);
     detachedSession_ = true; supportsWriteBack_ = false;
     headerBytes_.clear(); dataOffset_ = 0; dataLength_ = image_.size();
     synth_ = false; hostTextConversion_ = false; hostFolder_.clear();

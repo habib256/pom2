@@ -628,6 +628,7 @@ private:
     uint16_t wozCompatibleHardware_ = 0;   // WOZ INFO +40, 0 = unknown
     uint16_t wozRequiredRamK_       = 0;   // WOZ INFO +42, 0 = unknown
     pom2::MediaFileStamp fileStamp_;   // the file as this mount read it
+    pom2::MountedMediaFileHold mountHold_;   // `path` is in use (MediaAutosave.h)
     /// WOZ INFO byte +39 — `optimal_bit_timing`. Measured in 125 ns units.
     /// 32 = 4 µs (the standard 5.25" Apple II cell duration; default for
     /// any WOZ1 image, since INFO version 1 didn't carry the field, and

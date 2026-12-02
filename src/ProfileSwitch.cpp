@@ -130,6 +130,10 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
         std::lock_guard<std::mutex> lk(controller.stateMutex());
         mediaSnapshot = storage.captureRebuildSnapshot(controller.memory().slotBus());
     }
+    // The SmartPort and Liron units come back from their keys (step 7), not
+    // from the snapshot: a unit saving to a sibling since another program
+    // changed its image must come back as that sibling.
+    storage.persistDivertedBayPaths(settings, mediaSnapshot);
 
     // 3-4. Tear down under the lock, set the paging mode, cold-reset RAM.
     {

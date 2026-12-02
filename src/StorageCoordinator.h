@@ -35,6 +35,7 @@ class DiskIICard;
 class EmulationController;
 class ProDOSHardDiskCard;
 class SlotBus;
+class SlotPeripheral;
 
 namespace pom2 {
 
@@ -114,6 +115,16 @@ public:
         bool writeBackEnabled = true;
     };
 
+    /// A SmartPort unit, or a bay of a card in the generic keyspace (the
+    /// Liron, the DAN ][), whose mount saves to a file other than the one it
+    /// opened (MediaBayInfo::divertedTo).
+    struct DivertedBaySnapshot {
+        int slot = -1;
+        int bay = 0;
+        bool smartPort = false;   ///< `smartport_slotN_unitK_path`, else `media_slotN_bayK_path`
+        std::string path;         ///< the file a remount must open
+    };
+
     struct RebuildSnapshot {
         /// Every Disk II card and both of its drives, including empty media.
         std::vector<DiskIISnapshot> diskII;
@@ -123,6 +134,10 @@ public:
         std::optional<SlotMediumSnapshot> primaryHdvDrive2;
         /// CFFA is multi-instance and therefore restored by slot.
         std::vector<SlotMediumSnapshot> cffa;
+        /// Only the diverted bays: every other bay's keys were written when
+        /// its medium went in or out, and those are the keys the rebuild
+        /// mounts from (`restoreMediaFromSettings`).
+        std::vector<DivertedBaySnapshot> divertedBays;
     };
 
     struct PanelCommandStatus {
@@ -207,6 +222,20 @@ public:
     /// The caller is responsible for Settings::save().
     void persistSessionSettings(Settings& settings,
                                 const RebuildSnapshot& snapshot) const;
+
+    /// The path keys of the diverted bays alone, pointed at the files their
+    /// saves go to. Part of `persistRebuildSettings`; a machine switch calls
+    /// it by itself, because its cards are rebuilt from those keys and only
+    /// the Disk II, HDV and CFFA media are put back from the snapshot.
+    void persistDivertedBayPaths(Settings& settings,
+                                 const RebuildSnapshot& snapshot) const;
+
+    /// A card with mountable bays and no keyspace of its own (the Liron, the
+    /// DAN ][), whose bays live under `genericBayKey`; null for anything else.
+    /// The SmartPort, CFFA and ProDOS HD cards keep the keys they always had.
+    static MountableMediaCard* genericMediaCard(SlotPeripheral* peripheral);
+    /// `media_slotN_bayK` — append `_path` / `_writeback`.
+    static std::string genericBayKey(int slot, int bay);
 
     /// Persist one live Disk II drive immediately after a successful mount or
     /// eject. Caller must hold the emulation state lock.

@@ -11,7 +11,13 @@
 #include <tuple>
 namespace pom2 {
 struct DebugBank {
-    enum Kind : uint8_t { Any, Main, Aux, Language, AuxLanguage, Rom, Slot, Io, Flat, Ignored };
+    // AuxA15 is not a physical bank: it is how a 6502 aux access reads while
+    // the card in the //e aux slot (the Premium SoftCard //e) inverts A15, a
+    // CPU address that lands on another cell of the aux RAM. `segment` is the
+    // language card bank (1 or 2) at $D000-$DFFF, 0 elsewhere. It names the
+    // access, never a stored breakpoint: physicalCell() turns it into the
+    // cell it reaches. Last, so every kind before it keeps its number.
+    enum Kind : uint8_t { Any, Main, Aux, Language, AuxLanguage, Rom, Slot, Io, Flat, Ignored, AuxA15 };
     Kind kind = Any;
     uint8_t index = 0, segment = 0;
     bool operator<(const DebugBank& b) const {
@@ -26,6 +32,8 @@ struct DebugBank {
         case Aux: return "aux" + std::to_string(index);
         case Language: return "lc" + std::to_string(segment);
         case AuxLanguage: return "aux" + std::to_string(index) + "lc" + std::to_string(segment);
+        case AuxA15: return "aux" + std::to_string(index) + "a15" +
+                            (segment ? "lc" + std::to_string(segment) : std::string());
         case Rom: return "rom" + std::to_string(index);
         case Slot: return "slot" + std::to_string(index);
         }
@@ -47,7 +55,14 @@ struct DebugBank {
             bank.index = static_cast<uint8_t>(index);
             text.remove_prefix(static_cast<std::size_t>(number.ptr-text.data()));
             if (text.empty()) bank.kind = Aux;
-            else {
+            else if (text.substr(0,3) == "a15") {
+                text.remove_prefix(3);
+                bank.kind = AuxA15;
+                if (!text.empty()) {
+                    if (text != "lc1" && text != "lc2") return false;
+                    bank.segment = static_cast<uint8_t>(text[2]-'0');
+                }
+            } else {
                 if (text.size() != 3 || text.substr(0,2) != "lc" || text[2] < '0' || text[2] > '2') return false;
                 bank.kind = AuxLanguage;
                 bank.segment = static_cast<uint8_t>(text[2]-'0');
@@ -76,5 +91,57 @@ struct DebugAddress {
         return bank.text()+hex;
     }
 };
+
+// The Premium SoftCard //e's A15 flip, read off the 6502 BIOS that uses it
+// ([C] Microsoft SoftCard //e CP/M 2.25, 6502 BIOS $D6A5, $D913, $D37C;
+// PremiumSoftCard.h): the card's 64 KB is laid out by physical address,
+// $0000-$BFFF the aux bank, $C000-$CFFF the aux language card's $D000 bank 1,
+// $D000-$DFFF its bank 2, $E000-$FFFF its $E000-$FFFF, and a flipped access
+// reaches the physical cell at its own physical address ^ $8000 (Memory.cpp
+// iieMemRead / iieMemWrite, MemoryLanguageCard.cpp flippedLcCell).
+
+/// The physical cell a debug address names. Every bank but AuxA15 already
+/// is one and comes back as given; an AuxA15 access comes back as the aux
+/// RAM or aux language card cell it reaches — `aux0a15:$0123` is
+/// `aux0:$8123`, `aux0a15lc2:$D123` is `aux0:$5123`. An AuxA15 address no
+/// access can have ($C000-$CFFF, or $D000-$DFFF without its bank) comes back
+/// as given and so matches nothing.
+inline DebugAddress physicalCell(DebugAddress at)
+{
+    if (at.bank.kind != DebugBank::AuxA15) return at;
+    const uint8_t i = at.bank.index;
+    if (at.addr < 0xC000) {
+        const auto p = static_cast<uint16_t>(at.addr ^ 0x8000);
+        if (p < 0xC000) return {p, {DebugBank::Aux, i}};
+        if (p >= 0xE000) return {p, {DebugBank::AuxLanguage, i, 0}};
+        if (p >= 0xD000) return {p, {DebugBank::AuxLanguage, i, 2}};
+        return {static_cast<uint16_t>(p + 0x1000), {DebugBank::AuxLanguage, i, 1}};
+    }
+    if (at.addr >= 0xE000) return {static_cast<uint16_t>(at.addr ^ 0x8000), {DebugBank::Aux, i}};
+    if (at.addr >= 0xD000 && (at.bank.segment == 1 || at.bank.segment == 2)) {
+        const auto p = static_cast<uint16_t>(at.bank.segment == 2 ? at.addr : at.addr - 0x1000);
+        return {static_cast<uint16_t>(p ^ 0x8000), {DebugBank::Aux, i}};
+    }
+    return at;
+}
+
+/// The other way: the CPU address at which a flipped aux access reaches the
+/// physical cell `cell` (an Aux or AuxLanguage one), so a watchpoint there
+/// can divert that address too. False for any other cell.
+inline bool a15Alias(DebugAddress cell, uint16_t& cpu)
+{
+    if (cell.bank.kind == DebugBank::Aux && cell.addr < 0xC000) {
+        const auto q = static_cast<uint16_t>(cell.addr ^ 0x8000);
+        cpu = q >= 0xC000 && q < 0xD000 ? static_cast<uint16_t>(q + 0x1000) : q;   // bank 1
+        return true;
+    }
+    if (cell.bank.kind == DebugBank::AuxLanguage && cell.addr >= 0xD000 &&
+        (cell.addr >= 0xE000) == (cell.bank.segment == 0)) {
+        const auto p = static_cast<uint16_t>(cell.bank.segment == 1 ? cell.addr - 0x1000 : cell.addr);
+        cpu = static_cast<uint16_t>(p ^ 0x8000);
+        return true;
+    }
+    return false;
+}
 }
 #endif

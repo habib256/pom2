@@ -29,6 +29,7 @@
 #include "SlotPeripheral.h"
 #include "SnapshotIO.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -117,6 +118,27 @@ void captureMachineState(SnapshotWriter& w, M6502& cpu, Memory& mem,
                                    static_cast<char>('0' + slot), '\0' };
             w.writeSection(name, blob.data(), blob.size());
         }
+        // PACE0..PACE7: what a card carries between two slices of the 6502's
+        // time and its blob leaves out — the fraction of a bus tick its
+        // SlotBusClock owes under an accelerator, and a processor's own
+        // pacing (SlotPeripheral::appendReplayPacing). A session keeps both
+        // in records of its own; the ring keeps them here, so a frame
+        // replays as the run it was captured from. Written only when there
+        // is something to carry: a missing section means none.
+        for (int slot = 0; slot < SlotBus::kSlotCount; ++slot) {
+            SlotPeripheral* card = bus.peripheral(slot);
+            if (!card) continue;
+            const double fraction = card->busClockFraction();
+            const uint64_t fractionBits = pacingBits(fraction);
+            blob.clear();
+            for (int i = 0; i < 8; ++i)
+                blob.push_back(static_cast<uint8_t>(fractionBits >> (8 * i)));
+            card->appendReplayPacing(blob);
+            if (fraction == 0.0 && blob.size() == 8) continue;
+            const char name[6] = { 'P', 'A', 'C', 'E',
+                                   static_cast<char>('0' + slot), '\0' };
+            w.writeSection(name, blob.data(), blob.size());
+        }
     }
 }
 
@@ -125,6 +147,14 @@ namespace {
 int parseSlotSection(const std::string& name)
 {
     if (name.size() == 5 && name.compare(0, 4, "SLOT") == 0 &&
+        name[4] >= '0' && name[4] <= '7')
+        return name[4] - '0';
+    return -1;
+}
+// "PACEn" → n in 0..7, else -1.
+int parsePaceSection(const std::string& name)
+{
+    if (name.size() == 5 && name.compare(0, 4, "PACE") == 0 &&
         name[4] >= '0' && name[4] <= '7')
         return name[4] - '0';
     return -1;
@@ -163,6 +193,8 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
     uint32_t len = 0;
     bool appliedCore = false;   // CPU or MEM actually restored
     bool nmiPending  = false;   // "NMI" section: absent = no edge pending
+    // "PACEn" sections, applied after every card's blob: absent = none.
+    std::array<std::vector<uint8_t>, SlotBus::kSlotCount> pace;
     while (r.nextSection(name, len)) {
         // Require the FULL 16-byte CPU section. The block below consumes 16
         // bytes unconditionally; a gate of `>= 9` let a crafted/truncated
@@ -266,6 +298,13 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
             // handled by each card ignoring foreign (magic-tagged) blobs.
             if (SlotPeripheral* card = mem.slotBus().peripheral(slot))
                 card->loadSnapshotState(buf.data(), len);
+        } else if (const int paced = parsePaceSection(name); paced >= 0) {
+            if (!allowSlots)
+                return { false, "snapshot PACE sections are rewind-only" };
+            // A few words; anything larger is not one this build wrote.
+            if (len < 8 || len > 256) { r.skipCurrentSection(); continue; }
+            pace[std::size_t(paced)].resize(len);
+            r.readBytes(pace[std::size_t(paced)].data(), len);
         } else {
             r.skipCurrentSection();
         }
@@ -290,6 +329,23 @@ RestoreResult applyMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
     // The /NMI latch is the saved one, whatever the live CPU had pending:
     // section order is the file's, so it is applied here, after the loop.
     cpu.setNmiPending(nmiPending);
+    // A card's pacing goes back over whatever its blob's load left (the
+    // load starts it at zero), as a session's own records do
+    // (SessionSnapshot.cpp). Only a rewind frame carries any; there, a slot
+    // with no PACE section had none to carry, and a bus-clock fraction the
+    // live card still holds is from another moment.
+    if (allowSlots) {
+        for (int s = 0; s < SlotBus::kSlotCount; ++s) {
+            SlotPeripheral* card = mem.slotBus().peripheral(s);
+            if (!card) continue;
+            const std::vector<uint8_t>& p = pace[std::size_t(s)];
+            uint64_t bits = 0;
+            for (std::size_t i = 0; i < 8 && i < p.size(); ++i)
+                bits |= static_cast<uint64_t>(p[i]) << (8 * i);
+            card->setBusClockFraction(pacingValue(bits));
+            if (p.size() > 8) card->loadReplayPacing(p.data() + 8, p.size() - 8);
+        }
+    }
     // The clock has just moved, possibly backwards, so the beam-race event
     // log is stale by construction. MEX's own restore does this — but SECTION
     // ORDER COMES FROM THE FILE and is not constrained, so a file that puts
@@ -328,6 +384,8 @@ RestoreResult restoreMachineState(SnapshotReader& r, M6502& cpu, Memory& mem,
     while (r.nextSection(name, len)) {
         if (parseSlotSection(name) >= 0)
             return { false, "snapshot SLOT sections are rewind-only" };
+        if (parsePaceSection(name) >= 0)
+            return { false, "snapshot PACE sections are rewind-only" };
         if (name == "ENV") {
             if (haveEnvironment)
                 return { false, "snapshot contains duplicate ENV sections" };

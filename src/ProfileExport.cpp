@@ -47,7 +47,8 @@ std::string routineOf(const DebuggerSymbols* symbols, uint16_t pc, DebugBank ban
         int bestAddr = -1;
         for (const DebugBank want : { bank, DebugBank{} }) {
             // Labels are ordered by address, then bank: walk down from pc.
-            auto it = labels.upper_bound(DebugAddress{ pc, DebugBank{ DebugBank::Ignored, 255, 255 } });
+            // Past every bank at pc: the last kind, the largest index.
+            auto it = labels.upper_bound(DebugAddress{ pc, DebugBank{ DebugBank::AuxA15, 255, 255 } });
             while (it != labels.begin()) {
                 --it;
                 if (regionOf(it->first.addr) != regionOf(pc)) break;   // below the region

@@ -42,6 +42,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <initializer_list>
 #include <string_view>
 #include <vector>
 
@@ -261,6 +263,23 @@ public:
 
     virtual void appendSnapshotState(std::vector<uint8_t>& /*out*/) const {}
     virtual void loadSnapshotState(const uint8_t* /*data*/, std::size_t /*len*/) {}
+
+    /// The pacing a card with its own processor carries from one slice of
+    /// the 6502's time to the next: a Z80's T-states owed or run ahead, a
+    /// DMA master's place in the bus cycle, a coprocessor's debt. The
+    /// snapshot blob leaves it out, and `loadSnapshotState` starts it again
+    /// at zero, which is right for a file or a session (the session record
+    /// carries the value in its own field, SessionCardsCpu.cpp). A rewind
+    /// frame is the same run, so it records the value BESIDE the blob
+    /// (MachineSnapshot's PACEn section, never written to a file) and puts
+    /// it back after the blob: without it every replay of the frame ran the
+    /// card's processor up to an instruction ahead of the run it repeats.
+    /// The blob is the card's own (its tag, then 8-byte words:
+    /// `pom2::putReplayPacing`); a load that does not recognise it changes
+    /// nothing. Machine-time quantities, so host pacing never reaches them.
+    /// Default: no processor, nothing carried.
+    virtual void appendReplayPacing(std::vector<uint8_t>& /*out*/) const {}
+    virtual void loadReplayPacing(const uint8_t* /*data*/, std::size_t /*len*/) {}
 
     /// Cycle pacing — for cycle-driven peripherals (Disk II's stepper, a
     /// future serial card's UART, …). Forwarded by SlotBus from
@@ -507,5 +526,32 @@ private:
     bool     nmiAsserted_ = false;
     pom2::CardTraceSink* cardTrace_ = nullptr;
 };
+
+namespace pom2 {
+/// The shape of a replay pacing blob (SlotPeripheral::appendReplayPacing):
+/// the card's 4-byte tag, then 8-byte words in host byte order. It lives in
+/// this process's rewind ring and never reaches a file.
+inline void putReplayPacing(std::vector<uint8_t>& out, const char (&tag)[4],
+                            std::initializer_list<uint64_t> words)
+{
+    out.insert(out.end(), tag, tag + 4);
+    for (const uint64_t w : words) {
+        uint8_t bytes[8];
+        std::memcpy(bytes, &w, sizeof bytes);
+        out.insert(out.end(), bytes, bytes + sizeof bytes);
+    }
+}
+/// The words back. False, and nothing written, unless `data` is exactly the
+/// tag and `count` words: another card's blob, or none.
+inline bool getReplayPacing(const uint8_t* data, std::size_t len, const char (&tag)[4],
+                            uint64_t* words, std::size_t count)
+{
+    if (!data || len != 4 + 8 * count || std::memcmp(data, tag, 4) != 0) return false;
+    for (std::size_t i = 0; i < count; ++i) std::memcpy(&words[i], data + 4 + 8 * i, 8);
+    return true;
+}
+inline uint64_t pacingBits(double v) { uint64_t b = 0; std::memcpy(&b, &v, sizeof b); return b; }
+inline double pacingValue(uint64_t b) { double v = 0.0; std::memcpy(&v, &b, sizeof v); return v; }
+}  // namespace pom2
 
 #endif // POM2_SLOT_PERIPHERAL_H

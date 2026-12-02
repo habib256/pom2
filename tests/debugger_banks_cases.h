@@ -51,8 +51,98 @@ static void testPhysicalBankRouting()
     assert(before==after);
 }
 
+// The Premium SoftCard //e's aux-slot port, as PremiumSoftCard.h answers it:
+// A15 inverted on the 6502's aux accesses, nothing else.
+struct A15FlipPort final : Memory::AuxSlotPort {
+    bool flip = true;
+    void c07eWrite(uint8_t) override {}
+    bool flipsA15() const override { return flip; }
+    bool answersStatus(uint8_t&) const override { return false; }
+    bool divertsAux() const override { return flip; }
+};
+
+// Under the flip a CPU address reaches another aux cell than it names: a
+// qualified breakpoint is that physical cell (DebugAddress.h physicalCell),
+// whichever CPU address reaches it, and the cell the CPU address names
+// plainly does not stop.
+static void testA15FlipCells()
+{
+    using B=pom2::DebugBank; using D=pom2::Debugger; using A=pom2::DebugAddress;
+    // The two rules agree, every way round: each access a CPU address can
+    // make reaches a cell whose alias is that address, and each aux cell is
+    // reached from its alias.
+    for (unsigned a=0; a<0x10000; ++a)
+        for (int seg : {0, 1, 2}) {
+            const A cell=pom2::physicalCell({static_cast<uint16_t>(a),{B::AuxA15,0,static_cast<uint8_t>(seg)}});
+            if (cell.bank.kind==B::AuxA15) { assert(a>=0xC000 && a<0xE000); continue; }
+            uint16_t back=0;
+            assert(pom2::a15Alias(cell,back) && back==a);
+        }
+    for (unsigned p=0; p<0xC000; ++p) {
+        uint16_t cpu=0;
+        assert(pom2::a15Alias({static_cast<uint16_t>(p),{B::Aux,0}},cpu));
+        const uint8_t seg = cpu>=0xD000 && cpu<0xE000 ? (p<0x5000 ? 1 : 2) : 0;
+        assert((pom2::physicalCell({cpu,{B::AuxA15,0,seg}})==A{static_cast<uint16_t>(p),{B::Aux,0}}));
+    }
+    uint16_t none=0;
+    assert(!pom2::a15Alias({0x0123,{B::Main}},none) && !pom2::a15Alias({0xD123,{B::AuxLanguage,0,0}},none));
+    B parsed;
+    assert((B{B::AuxA15,0,0}.text()=="aux0a15" && B{B::AuxA15,0,2}.text()=="aux0a15lc2"));
+    assert(B::parse("aux0a15lc1",parsed) && (parsed==B{B::AuxA15,0,1}));
+    assert(!B::parse("aux0a15lc0",parsed) && !B::parse("aux0a15x",parsed));
+
+    A15FlipPort port;                                   // outlives the machine
+    EmulationController ctrl;
+    auto st=ctrl.lockState(); auto& m=st.memory(); auto& d=ctrl.debugger();
+    m.setIIEMode(true);
+    m.setAuxSlotPort(&port);
+    m.memWrite(0xC009,0);                               // ALTZP: zero page, stack, LC in aux
+    (void)m.memRead(0xC08B); (void)m.memRead(0xC08B);   // $D000 bank 1, RAM read + write
+    // BPMW on aux $4123 stops a flipped write to $D123; the language card's
+    // own $D123, which that write never touches, does not.
+    d.setWatchpoint(0x4123,D::Write,{B::Aux,0});
+    d.setWatchpoint(0xD123,D::Write,{B::AuxLanguage,0,1});
+    ctrl.syncDebugHook();
+    assert(m.hasWriteWatch(0xD123) && m.hasWriteWatch(0x4123));
+    m.memWrite(0xD123,0x5A);
+    assert(m.auxPhysical(0x4123)==0x5A);
+    assert(d.lastHit().reason==D::Reason::WatchWrite && d.lastHit().addr==0xD123);
+    assert((d.lastHit().bank==B{B::AuxA15,0,1})); d.clearHit();
+    d.setWatchpoint(0x4123,D::None,{B::Aux,0}); ctrl.syncDebugHook();
+    m.memWrite(0xD123,0x5B); assert(!d.stopRequested() && "aux0lc1 is not the cell reached");
+    port.flip=false; m.refreshAuxSlotPort();
+    m.memWrite(0xD123,0x5C); assert(d.lastHit().reason==D::Reason::WatchWrite);
+    assert((d.lastHit().bank==B{B::AuxLanguage,0,1})); d.clearHit();
+    port.flip=true; m.refreshAuxSlotPort();
+    d.clearWatchpoints();
+    // BPMR on aux $8110: the flipped stack read at $0110 reaches it; the
+    // CPU view's form is filed under that cell.
+    d.setWatchpoint(0x0110,D::Read,{B::AuxA15,0});
+    assert(d.watchpoints().size()==1 && d.watchpoints()[0].addr==0x8110 &&
+           (d.watchpoints()[0].bank==B{B::Aux,0}));
+    d.setWatchpoint(0x0110,D::Read,{B::Aux,0});         // the plain cell: not reached
+    ctrl.syncDebugHook();
+    (void)m.memRead(0x0110);
+    assert(d.lastHit().reason==D::Reason::WatchRead && d.lastHit().addr==0x0110); d.clearHit();
+    d.setWatchpoint(0x8110,D::None,{B::Aux,0}); ctrl.syncDebugHook();
+    (void)m.memRead(0x0110); assert(!d.stopRequested());
+    d.clearWatchpoints(); ctrl.syncDebugHook();
+    // A PC breakpoint: code fetched flipped at $0300 (RAMRD) is aux $8300.
+    m.memWrite(0xC003,0);
+    d.addBreakpoint(0x8300,{B::Aux,0});
+    d.addBreakpoint(0x0300,{B::Aux,0});
+    assert(d.hasBreakpoint(0x0300,{B::AuxA15,0}));
+    assert(d.onInstruction(0x0300) && (d.lastHit().pcBank==B{B::AuxA15,0})); d.clearHit();
+    d.removeBreakpoint(0x0300,{B::AuxA15,0});           // = aux0:$8300
+    assert(d.breakpointCount()==1 && !d.onInstruction(0x0300) && "aux0:$0300 is not fetched");
+    d.clearBreakpoints();
+    m.memWrite(0xC002,0); m.memWrite(0xC008,0);
+    m.setAuxSlotPort(nullptr);
+}
+
 static void testBankBreakpointsAndWatches()
 {
+    testA15FlipCells();
     using B=pom2::DebugBank; using D=pom2::Debugger;
     EmulationController ctrl;
     auto st=ctrl.lockState(); auto& m=st.memory(); auto& cpu=st.cpu(); auto& d=ctrl.debugger();

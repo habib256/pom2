@@ -200,8 +200,9 @@ void collectSessionHostPaths(EmulationController& ctrl, Memory& memory,
 {
     out.clear();
     // Only a path; whether it is a file is decided unlocked, at the save.
-    // A floppy's is `persistedPath()`: a diverted mount reopens its sibling,
-    // never the image another program rewrote meanwhile.
+    // A floppy's is `persistedPath()`, a bay's `remountPath()`: a diverted
+    // mount reopens its sibling, never the image another program rewrote
+    // meanwhile.
     auto add = [&out](int slot, int drive, const std::string& path) {
         if (!path.empty()) out.push_back({slot, drive, path});
     };
@@ -217,7 +218,7 @@ void collectSessionHostPaths(EmulationController& ctrl, Memory& memory,
                 const MediaBayInfo info = media->bayInfo(b);
                 // A host folder's "path" is a label; a session copy has none.
                 if (info.loaded && info.hostFolder.empty() && info.persistenceState != "session")
-                    add(slot, b, info.path);
+                    add(slot, b, info.remountPath());
             }
         }
     }

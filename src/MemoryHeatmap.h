@@ -115,7 +115,8 @@ public:
 
     /// Where an access lands: a plane and a physical offset in it.
     struct Cell { int plane = -1; uint16_t phys = 0; };
-    /// The access to `addr`, in `bank` (Memory::debugBank's answer).
+    /// The access to `addr`, in `bank` (Memory::debugBank's answer) — an
+    /// AuxA15 one (the Premium SoftCard //e's flip) at the cell it reaches.
     static Cell locate(uint16_t addr, DebugBank bank);
     /// The other way: the CPU address and bank a physical byte answers at —
     /// for a breakpoint or the listing. The ROM plane's bank is "any" (a //c
@@ -240,14 +241,6 @@ public:
 
 private:
     void note(Kind kind, uint16_t addr, DebugBank bank);
-    /// The cell an access reaches: locate(), except for an aux access while
-    /// the aux-slot card inverts A15 (the Premium SoftCard //e), which
-    /// reaches addr ^ $8000 — something the bank alone cannot say below
-    /// $C000 (Memory::debugBank) — and, for the aux language card under
-    /// ALTZP, its physical cell ^ $8000. `flipped` is the card's state at the
-    /// access.
-    static Cell cellOf(uint16_t addr, DebugBank bank, bool flipped);
-    bool auxFlipped() const;
     const Memory& mem_;
     const M6502&  cpu_;
     uint32_t lastNow_ = 0;
@@ -264,7 +257,6 @@ private:
     DebugBank execBank_{};
     uint8_t  execLen_ = 0;
     bool     execPending_ = false;
-    bool     execFlipped_ = false;   // the A15 flip when it was offered
 };
 
 }  // namespace pom2

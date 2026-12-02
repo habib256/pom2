@@ -82,6 +82,9 @@ bool readBank(In& in, DebugAddress& at)
     const uint8_t kind = in.u8();
     at.bank.index   = in.u8();
     at.bank.segment = in.u8();
+    // Ignored, not AuxA15: the Debugger keeps every breakpoint under its
+    // physical cell (physicalCell), so a record never holds the flipped form,
+    // and an older POM2 reading this file meets only kinds it knows.
     if (!in.ok || kind > uint8_t(DebugBank::Ignored)) return false;
     at.bank.kind = DebugBank::Kind(kind);
     // The qualifier must be one the debugger itself writes and reads back:

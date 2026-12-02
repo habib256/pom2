@@ -12995,7 +12995,10 @@ endif()
 add_executable(test_pacing_invisible pacing_invisible_test.cpp)
 target_link_libraries(test_pacing_invisible PRIVATE pom2_core_test)
 add_test(NAME pacing_invisible COMMAND test_pacing_invisible)
-set_tests_properties(pacing_invisible PROPERTIES TIMEOUT 300 LABELS slow)
+# 49 s optimised on an M-class Mac. The coverage job runs it unoptimised and
+# instrumented on a shared runner, where 300 s was not enough (two runs in a
+# row, 2026-12-01): the job measured nothing, "the suite is not green".
+set_tests_properties(pacing_invisible PROPERTIES TIMEOUT 1500 LABELS slow)
 
 # The compressed session container (file version 8, ZlibStream.h): smaller,
 # deterministic, the records unchanged; version-7 files (written by the kept

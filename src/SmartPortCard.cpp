@@ -1548,8 +1548,11 @@ MediaBayInfo SmartPortCard::bayInfo(int bay) const
         info.persistenceError = b->persistenceError();
         info.mountId          = b->mountId();
         info.hostFolder       = b->hostFolder();
+        if (!b->divertedFrom().empty()) info.divertedTo = b->path();
     } else if (auto* u35 = dynamic_cast<const SmartPort35Unit*>(u)) {
         const auto p = u35->image().persistence();
+        if (u35->image().persistedPath() != u35->image().path())
+            info.divertedTo = u35->image().persistedPath();
         info.mountId          = u35->image().mountId();
         info.persistenceState = p.state;
         info.persistenceError = p.error;

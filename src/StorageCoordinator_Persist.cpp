@@ -144,7 +144,57 @@ StorageCoordinator::captureRebuildSnapshot(const SlotBus& bus) const
         snapshot.cffa.push_back(std::move(medium));
     }
 
+    // A SmartPort or Liron unit diverted since its keys were written: they
+    // still name the image another program rewrote, and the rebuild mounts
+    // from them. A host folder or a session's own copy has no file to name.
+    for (int slot = 1; slot < SlotBus::kSlotCount; ++slot) {
+        SlotPeripheral* peripheral = bus.peripheral(slot);
+        auto* smartPort = dynamic_cast<SmartPortCard*>(peripheral);
+        MountableMediaCard* media = smartPort
+            ? static_cast<MountableMediaCard*>(smartPort) : genericMediaCard(peripheral);
+        if (!media) continue;
+        for (int bay = 0; bay < media->bayCount(); ++bay) {
+            const MediaBayInfo info = media->bayInfo(bay);
+            if (!info.loaded || info.divertedTo.empty() || !info.hostFolder.empty() ||
+                info.persistenceState == "session")
+                continue;
+            snapshot.divertedBays.push_back({slot, bay, smartPort != nullptr, info.divertedTo});
+        }
+    }
+
     return snapshot;
+}
+
+MountableMediaCard* StorageCoordinator::genericMediaCard(SlotPeripheral* peripheral)
+{
+    // The SmartPort, CFFA and HDV cards keep their own keys — those are on
+    // disk in every user's settings — and the generic keyspace only covers
+    // what they do not, so a card never answers under two names.
+    if (!peripheral) return nullptr;
+    if (dynamic_cast<SmartPortCard*>(peripheral) ||
+        dynamic_cast<CffaCard*>(peripheral) ||
+        dynamic_cast<ProDOSHardDiskCard*>(peripheral))
+        return nullptr;
+    return dynamic_cast<MountableMediaCard*>(peripheral);
+}
+
+std::string StorageCoordinator::genericBayKey(int slot, int bay)
+{
+    return "media_slot" + std::to_string(slot) + "_bay" + std::to_string(bay);
+}
+
+void StorageCoordinator::persistDivertedBayPaths(
+    Settings& settings, const RebuildSnapshot& snapshot) const
+{
+    for (const auto& bay : snapshot.divertedBays) {
+        // The auto-plugged SmartPort card is session-only and writes no keys
+        // (appendMediaBaySettingUpdates); a diversion does not change that.
+        if (bay.smartPort && bay.slot == autoSmartPortSlot_) continue;
+        const std::string key = bay.smartPort
+            ? "smartport_slot" + std::to_string(bay.slot) + "_unit" + std::to_string(bay.bay)
+            : genericBayKey(bay.slot, bay.bay);
+        settings.setString(key + "_path", bay.path);
+    }
 }
 
 void StorageCoordinator::persistRebuildSettings(
@@ -197,6 +247,8 @@ void StorageCoordinator::persistRebuildSettings(
                            medium.loaded ? medium.path : std::string());
         settings.setBool(key + "_writeback", pom2::persistedWriteBack(medium.writeBackEnabled));
     }
+
+    persistDivertedBayPaths(settings, snapshot);
 }
 
 void StorageCoordinator::persistSessionSettings(

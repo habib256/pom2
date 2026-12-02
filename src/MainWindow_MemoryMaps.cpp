@@ -46,7 +46,8 @@ Ink bankInk(Bank bank)
 {
     switch (bank.kind) {
     case Bank::Main: return mainRam;
-    case Bank::Aux: return auxRam;
+    case Bank::Aux:
+    case Bank::AuxA15: return auxRam;   // the Premium SoftCard //e's flip lands in aux RAM
     case Bank::Language: return language;
     case Bank::AuxLanguage: return {IM_COL32(138, 125, 216, 255), "Aux language card"};
     case Bank::Rom: return rom;
@@ -61,6 +62,7 @@ std::string bankTitle(Bank bank)
 {
     switch (bank.kind) {
     case Bank::Aux: return "AUX " + std::to_string(bank.index);
+    case Bank::AuxA15: return "AUX " + std::to_string(bank.index) + ", A15 inverted";
     case Bank::Language:
     case Bank::AuxLanguage: {
         const auto prefix = bank.kind == Bank::Language ? std::string("LC") :

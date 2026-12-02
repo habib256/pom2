@@ -131,6 +131,7 @@ void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapsho
     if ((ImGui::Button("Add") || entered) && bpEntry_[0]) {
         DebugAddress location;
         if (symbols_.resolveLocation(bpEntry_, location)) {
+            location = physicalCell(location);   // as the Debugger keeps it (aux0a15:…)
             auto st = ctrl.lockState();
             Debugger& dbg = ctrl.debugger();
             // ADDED to what is there, as the right-click menus do: adding a
@@ -212,7 +213,7 @@ void Debugger_ImGui::drawBreakpointList(EmulationController& ctrl, const Snapsho
         // The byte there NOW, as the CPU sees it — French Touch: "the WATCH
         // window does not show the value even when it stops the code".
         if (!memory) ImGui::TextUnformatted("");
-        else if (at.bank.kind == DebugBank::Any || at.bank == snap.banks[at.addr])
+        else if (at.bank.kind == DebugBank::Any || physicalCell({at.addr, snap.banks[at.addr]}) == at)
             ImGui::Text("$%02X", snap.memory[at.addr]);
         else {
             ImGui::TextColored(kDim, "--");
@@ -481,9 +482,10 @@ void Debugger_ImGui::applyAddressAction(EmulationController& ctrl, DebugAddressA
             // one qualified for ANOTHER bank does not cover this address, and
             // the breakpoint asked for is then added.
             const DebugBank covers = banked ? watchBank : st.memory().debugBank(addr);
+            const DebugAddress cell = physicalCell({addr, covers});   // as the list keeps it
             bool there = false;
             for (const DebugAddress& b : ctrl.debugger().bankBreakpoints())
-                there |= b.addr == addr && (b.bank.kind == DebugBank::Any || b.bank == covers);
+                there |= b.bank.kind == DebugBank::Any ? b.addr == addr : b == cell;
             if (there) bpStatus_ = "A breakpoint is already there: kept as it is, condition and gate included.";
             else { ctrl.debugger().addBreakpoint(addr, watchBank); bpStatus_.clear(); }   // Any: every bank
             ctrl.syncDebugHook();

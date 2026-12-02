@@ -572,6 +572,13 @@ programmer's manual is online; everything below is read off Microsoft's CP/M
   fast path), serves the 7-byte mailbox at $45-$4B, releases with $41.
 - `$C07E` (`Memory::AuxSlotPort::c07eWrite`): bit 0 Z80 out of reset,
   bit 2 the 6502's aux accesses have A15 inverted, bit 6 run.
+- The debugger names a flipped access `aux0a15` (`aux0a15lc1/lc2` at
+  `$D000-$DFFF`): `Memory::debugBank`'s `AuxA15`, which `pom2::physicalCell`
+  (`DebugAddress.h`) turns into the cell it reaches. Breakpoints, BPMR /
+  BPMW, their conditions and gates are kept under that cell, and a watchpoint
+  on an aux cell also diverts the CPU address the flip reaches it from
+  (`pom2::a15Alias`, `EmulationController::syncDebugHook`) — so `aux0:$4123`
+  stops a flipped access at `$D123` (bank 1) and `aux0lc1:$D123` does not.
 - Hot path: `auxDivert_` folds into `iieFastRead_`, `auxFlip_` into
   `iieWriteSlow_` (memWrite's //e gate, formerly `bankTrace_`) — a //e
   without the card runs the same instructions as before.
@@ -5748,7 +5755,14 @@ drives.
   base. Nothing is merged. The commit succeeds (`MediaCommitResult::divertedTo`),
   the medium reports state `diverted` with the sibling in `error`, the panels
   say `(saved to a copy)`, and `syncFloppyMedia` FAILS with that sentence: the
-  writes are on disk, but not in the file the caller is about to read. A 3.5"
+  writes are on disk, but not in the file the caller is about to read. A
+  remount — a Slot Config Apply, a machine switch, the next launch, a
+  session's reopen — opens the sibling: a Disk II or //c+ drive through
+  `persistedPath()`, a SmartPort or Liron unit through
+  `MediaBayInfo::divertedTo` / `remountPath()`. Those units are rebuilt from
+  their bay keys (`smartport_slotN_unitK_path`, `media_slotN_bayK_path`),
+  which every key write of the bay and `persistDivertedBayPaths` (Apply after
+  its flush, a machine switch, the quit) point at the sibling. A 3.5"
   image is stamped by contents only (its bytes may come from phase 1 of a
   two-phase mount, and no stat belongs under the machine lock). Block
   devices (HDV, 2IMG hard disks) are guarded since 2026-11-25 in two steps,
@@ -5765,7 +5779,8 @@ drives.
   when repeated. A file that is GONE is not replaced: an unplugged stick
   comes back, and the save lands when it does.
   The mount then reads `diverted`, `POST /disk/sync` fails naming the copy,
-  and the settings keep the original's path. Pinned `block512_notch_flush`
+  and its `path()` IS the copy, so the settings, the rebuild and a session's
+  reopen name the copy (`divertedFrom()` keeps the original). Pinned `block512_notch_flush`
   cases 5-6. The policy is Casso's (`ExternalChangePolicy.cpp` @ 2d899adf, grade
   D); the mechanism is POM2's — no directory watcher, the check is made at the
   one moment it matters.
@@ -6386,6 +6401,18 @@ can be cancelled; `pom2_headless --disk` too. A dropped zip with no disk
 falls through to the ROM import; if nothing installs, the refusal is the
 archive's own error (`explainMediaSourceRefusal`), not "no disk format". Pinned by `media_source` (archives built in the test, an
 unreachable URL); checked by hand against Asimov.
+
+Each disk of a set has its own `<key>-<leaf>` (two members named alike take
+their folder or a `~N` into the leaf). The copy an older POM2 shared between
+them is moved once to the member it holds, and `<key>.leaves` records that
+the move was made. The move waits while a drive holds one of the files it
+would rename — restored at launch from its cache path, say: renamed under a
+mount, the drive saved into a name the cache no longer served. Every medium
+claims the file it was read from (`MountedMediaFileHold`, `MediaAutosave.h`:
+`DiskImage`, `Disk35Image`, `Block512Backing`, so the libretro core and
+`pom2_headless` too) and `mediaFileIsMounted` compares as files; while one
+is held, the open is served the older names as they stand, no marker is
+written, and the next open after the eject makes the move.
 
 ### .7z archives (`SevenZipArchive`)
 
@@ -8206,6 +8233,23 @@ routes each section to the card in that slot (a card ignores a
 foreign/old blob via its own magic+version) and always tolerates their
 absence. On load `DiskIICard` clamps `activeDrive` and re-points the IWM
 at the restored head.
+
+**A card's pacing** (`PACEn`, same condition): what a card carries between
+two slices of the 6502's time and its blob leaves out — the fraction of a
+bus tick its `SlotBusClock` owes under an accelerator
+(`busClockFraction`), and a processor's own pacing
+(`SlotPeripheral::append/loadReplayPacing`): the Z80's T-state debt of
+the Premium SoftCard, the Applicard and the SoftCard II, the SoftCard's
+accelerated-cycle carry, the ALS card's bus phase and carry, the
+Workstation Card's CPU debt, clock remainder and card-bus cycle counter.
+`loadSnapshotState` starts that pacing at zero, which is right for a file
+or a session (a session keeps the values in records of its own,
+`SessionCardsCpu.cpp`, and the blob's layout does not change); a rewind
+frame is the same run, so it records them beside the blob and puts them
+back after every `SLOTn`. Before 2026-12-02 every replay ran a card's
+processor up to an instruction ahead of the run it repeated. A slot with no
+`PACEn` had nothing to carry: its fraction goes back to zero. Files
+refuse the section, as they refuse `SLOTn`.
 
 **Sound chips** (`rewind_audio_state`): `MockingboardCard` and
 `PhasorCard` serialize their `Via6522` + `Ay3_8910` (+ `Ssi263` on the
@@ -15481,7 +15525,11 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   PAL machine, a 6522's "flag just set" bit, the sub-tick of an accelerated
   bus clock — and no list of barriers can promise to have fenced them all.
   So before anything the present is witnessed (processor, cycle, the 64 KiB
-  the CPU sees), and the replay, run from the frame to the present, must
+  the CPU sees, and every card with a processor of its own — a card with a
+  replay pacing: its pacing and its whole blob, since a Z80 can stray in
+  registers or memory the 6502 never sees; other cards' blobs are left out,
+  the Echo+'s carries host-side synthesis no replay repeats), and the
+  replay, run from the frame to the present, must
   stand on it exactly; otherwise the verb is given up, the machine put back
   from the frame captured on the way in, and the way back closed until the
   machine has run on. What follows is why a replay is usually exact; the
@@ -15545,7 +15593,8 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   reconciled the same way as it ends. And every frame restores the input it
   was captured with: the mouse cards' is in the snapshot; the keyboard's
   (latch, strobe, held keys) and the game port's (paddles, buttons, Apple
-  keys) are not, and are kept beside the ring (`keyboardAtFrame_`). A
+  keys) are not, and are kept beside the ring (`keyboardAtFrame_`); a card
+  processor's pacing rides in the frame itself (`PACEn`, § Rewind). A
   replay that stalls, overshoots, reaches the outside or fails the check is
   abandoned: the machine is put back exactly as it was, the stop the
   debugger was showing included, and the ring is emptied only if a medium
@@ -16296,7 +16345,9 @@ while FT's IRQ bar shows only the last span a program brackets.
 and the count of its last read, write, execution and DMA access, and for
 reads and writes the PC and bank of the instruction and the bank of the
 access (~2.8 MB a plane). `HeatData::locate(addr, bank)` files an access
-under its plane and physical offset from `Memory::debugBank`'s answer;
+under its plane and physical offset from `Memory::debugBank`'s answer (an
+`AuxA15` one, a Premium SoftCard //e's flipped aux access, through
+`pom2::physicalCell` to the cell it reaches);
 `cpuAddress(plane, phys)` is the inverse (pinned over every plane), which is
 what a breakpoint armed from the map uses. The ROM & I/O plane's bank is
 *any*: the plane holds every bank that answers at `$C000-$FFFF` (`rom0` /
@@ -16502,9 +16553,11 @@ rest, `_Grids.cpp` the magnified grids; the drawing rules in
   in its place in the inset, from its own 16 × 16 texture (`liftForGrid`,
   max-pooled with a 16-wide source below a pixel a cell); the view rectangle
   covers the grid zoomed on, a click or drag there moves the view. *What:*
-  the zero page and the stack are the bank the CPU addresses now —
-  `Memory::debugBank($0000)` under the lock refresh() already takes, as the
-  rails ask it — and with ALTZP in aux, the bank the AUX column shows
+  the zero page and the stack are the cells the CPU addresses now —
+  `MemoryHeatmap::cellNow($0000)` and `($0100)` under the lock refresh()
+  already takes, as the rails ask it, and `heatview::aimMagGrids` points the
+  two grids there: aux `$8000-$81FF` while a Premium SoftCard //e inverts A15
+  with ALTZP on — and with ALTZP in aux, the bank the AUX column shows
   (RamWorks); with MAIN (or AUX) hidden that grid is not drawn. *How:* a
   cell is its byte — hover, click, shift-drag, double-click and right click
   do what they do on the map (status line, inspector, crosshair and outline
