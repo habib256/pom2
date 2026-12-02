@@ -58,6 +58,8 @@
 #include <arpa/inet.h>
 #include <cassert>
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <cstdint>
 #include <cstdlib>
 #include <cstdio>
@@ -791,7 +793,7 @@ void testDuplicateDiskInsertRefused(EmulationController& ctrl, pom2::AiControlSe
     std::puts("  a disk already in one drive is refused in the other: OK");
 }
 
-void testReset(EmulationController& /*ctrl*/, pom2::AiControlServer& /*srv*/)
+void testReset(EmulationController& /*ctrl*/, pom2::AiControlServer& srv)
 {
     const std::string body = "{\"kind\":\"hard\"}";
     char req[512];
@@ -822,15 +824,34 @@ void testReset(EmulationController& /*ctrl*/, pom2::AiControlServer& /*srv*/)
         assert(noLength.status == 400 && contains(noLength.body, "Content-Length"));
         // ...and when the body comes in a second write, after the headers
         // have been read: that one used to pass as the default HARD reset.
+        // The server tells the test when it has consumed the headers and
+        // begun waiting, and the window is long enough for any runner, so
+        // the body is a second read every time — never one read with the
+        // headers (which passed against the old code too) nor too late.
+        std::mutex waitMtx;
+        std::condition_variable waitCv;
+        int waits = 0;
+        srv.setLateBodyWait(30000, [&] {
+            { std::lock_guard<std::mutex> lk(waitMtx); ++waits; }
+            waitCv.notify_all();
+        });
         const int fd = connectLoopback(kTestPort);
         assert(fd >= 0 && "loopback connect failed");
         bool sent = sendAll(fd, "POST /reset HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        {
+            std::unique_lock<std::mutex> lk(waitMtx);
+            const bool waiting = waitCv.wait_for(lk, std::chrono::seconds(60), [&] { return waits > 0; });
+            assert(waiting && "the server never waited for a late body");
+            (void)waiting;
+        }
         sent = sendAll(fd, "{\"kind\":\"soft\"}") && sent;
         assert(sent && "send failed");
         const HttpResponse late = parseResponse(drainAll(fd));
         ::close(fd);
+        srv.setLateBodyWait(pom2::AiControlServer::kLateBodyWaitMs);
         assert(late.status == 400 && contains(late.body, "Content-Length"));
+        std::lock_guard<std::mutex> lk(waitMtx);
+        assert(waits == 1 && "one wait, for the one request without a length");
     }
     // A bare CRLF after the headers is not a body.
     assert(oneShot(kTestPort,

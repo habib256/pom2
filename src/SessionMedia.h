@@ -74,9 +74,10 @@ bool findSessionCoreSection(const std::vector<uint8_t>& core, const char* name,
 /// ("\\\\server\\share\\…", "//server/share/…"), a Win32 device or
 /// long-path prefix ("\\\\?\\…", "\\\\.\\…", which reach UNC through
 /// "\\\\?\\UNC\\"), and the automounter's "/net/<host>/…" (macOS, and Linux
-/// autofs's -hosts map). A session file is data anyone can hand over: on
-/// Windows merely probing "\\\\attacker\\x" opens an SMB connection that
-/// carries the user's NTLM credentials, and "/net/attacker/x" makes the
+/// autofs's -hosts map; a Mac also spells it on its data volume,
+/// "/System/Volumes/Data/net/<host>/…"). A session file is data anyone
+/// can hand over: on Windows merely probing "\\\\attacker\\x" opens an SMB
+/// connection that carries the user's NTLM credentials, and "/net/attacker/x" makes the
 /// automounter dial out. So such a path is never followed — no file call is
 /// made on it, the caller only reports it skipped.
 enum class HostPathShape { Native, Foreign, Relative, Network };
@@ -99,8 +100,12 @@ std::string unfollowedHostPathReason(const std::string& utf8);
 /// BEFORE the first lookup under /net. Past a missing component the rest is
 /// folded lexically, as weakly_canonical folds it. `inside`: a canonical
 /// directory already on /net (a working directory on a share) — its
-/// ancestors and the paths under it are the user's own choice. Always false
-/// on Windows and for a relative path.
+/// ancestors and the paths under it are the user's own choice. On Windows
+/// the same walk for a drive path ("C:\\…"): a symbolic link or a junction
+/// is read, never followed, and true as soon as one names a share
+/// ("\\\\host\\share", stored as "\\??\\UNC\\…") or cannot be read; `inside`
+/// there spares a link on the way to the working directory. Always false
+/// for a relative path.
 bool physicallyReachesAutomount(const std::string& utf8,
                                 const std::filesystem::path& inside = {});
 /// What a path fence hands back for `given` once it approved its canonical
@@ -126,6 +131,10 @@ std::string sessionDriveName(int slot, int drive);
 /// True for a non-empty, valid UTF-8 string of at most
 /// kMaxSessionHostPathBytes with no control byte.
 bool validSessionHostPathText(const std::string& text);
+/// True when `text` is well-formed UTF-8 (no overlong form, no surrogate,
+/// nothing past U+10FFFF), whatever its length. A path text must pass it
+/// before pom2::fsPath: MSVC's u8path throws on anything else.
+bool wellFormedUtf8(const std::string& text);
 
 /// The drives that hold a FILE now (not a session's detached copy, not a
 /// synthesised host-folder volume), with that file's path as the drive knows
@@ -154,7 +163,9 @@ bool readSessionHostPaths(const std::vector<uint8_t>& core,
 /// II, a card's bay, an on-board Sony drive, each in two phases). The medium
 /// replaced — usually a session's detached copy — is dropped, never written.
 /// A block transfer the guest had in flight on that drive fails
-/// (MountableMediaCard::failInterruptedTransfer).
+/// (MountableMediaCard::failInterruptedTransfer). A Disk II drive the guest is
+/// writing to is refused, the session's copy kept, with a reason that says to
+/// run until the write ends (DiskIICard::beginMediaChange).
 bool mountSessionDrive(EmulationController& controller, int slot, int drive,
                        const std::string& path, std::string& error);
 

@@ -54,6 +54,29 @@ bool DiskIICard::writeSessionOpen(int drive) const
     return validDrive(drive) && drive == activeDrive && writeMode && spinning();
 }
 
+// A disk changed under a write would take the rest of the sector the
+// controller is writing: the old disk keeps its first part, the new one its
+// last, and neither copy decodes. A sector image then refuses every save of
+// that track until the guest rewrites the sector, which DOS never does on its
+// own, and a WOZ saves the torn sector into the user's file. A person needs
+// seconds to change a real floppy, long after RWTS has dropped Q7; a mount
+// here lands between two bus cycles, and a restored session holds the
+// machine still in the middle of a data field. So the change waits for the
+// write to end. The other drive stays free: a mount there never touches
+// this burst, which is committed to its own image as before.
+bool DiskIICard::beginMediaChange(int drive)
+{
+    if (writeSessionOpen(drive)) {
+        mediaErrors[drive] = "drive " + std::to_string(drive + 1) +
+            " is being written to by the program, so its disk was not changed; "
+            "let the program run until the write ends, then mount again "
+            "(a RESET ends a write the program never finishes)";
+        return false;
+    }
+    commitInFlightWrite();
+    return true;
+}
+
 namespace {
 /// A forced capture that was not taken, reported as a commit that failed: the
 /// caller (EmulationController::syncFloppyMedia) waits on it and names the

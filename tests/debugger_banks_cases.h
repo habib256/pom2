@@ -74,7 +74,12 @@ static void testA15FlipCells()
     for (unsigned a=0; a<0x10000; ++a)
         for (int seg : {0, 1, 2}) {
             const A cell=pom2::physicalCell({static_cast<uint16_t>(a),{B::AuxA15,0,static_cast<uint8_t>(seg)}});
-            if (cell.bank.kind==B::AuxA15) { assert(a>=0xC000 && a<0xE000); continue; }
+            if (cell.bank.kind==B::AuxA15) {
+                assert(a>=0xC000 && a<0xE000);
+                assert(!pom2::namesCell({static_cast<uint16_t>(a),{B::AuxA15,0,static_cast<uint8_t>(seg)}}));
+                continue;
+            }
+            assert(pom2::namesCell(cell));
             uint16_t back=0;
             assert(pom2::a15Alias(cell,back) && back==a);
         }
@@ -136,6 +141,17 @@ static void testA15FlipCells()
     d.removeBreakpoint(0x0300,{B::AuxA15,0});           // = aux0:$8300
     assert(d.breakpointCount()==1 && !d.onInstruction(0x0300) && "aux0:$0300 is not fetched");
     d.clearBreakpoints();
+    // An inverted address no access has ($C000-$CFFF, $D000-$DFFF without
+    // its bank) names no cell: refused, nothing kept — the session record
+    // has no place for such a key (SessionDebugger.cpp).
+    D::Condition never; never.value=5;
+    assert(!d.addBreakpoint(0xD123,{B::AuxA15,0}) && !d.addBreakpoint(0xC080,{B::AuxA15,0,1}));
+    assert(!d.addConditionalBreakpoint(0xD123,never,st.cpu(),{B::AuxA15,0}));
+    assert(!d.setWatchpoint(0xD123,D::Write,{B::AuxA15,0}) && !d.setWatchpoint(0xC800,D::Read,{B::AuxA15,0,2}));
+    assert(d.breakpointCount()==0 && d.watchpointCount()==0 && d.bankConditions().empty());
+    assert(d.addBreakpoint(0xD123,{B::AuxA15,0,2}) && d.setWatchpoint(0x0110,D::Read,{B::AuxA15,0}));
+    assert((d.bankBreakpoints()==std::vector<A>{A{0x5123,{B::Aux,0}}}));
+    d.clearBreakpoints(); d.clearWatchpoints(); ctrl.syncDebugHook();
     m.memWrite(0xC002,0); m.memWrite(0xC008,0);
     m.setAuxSlotPort(nullptr);
 }

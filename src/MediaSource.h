@@ -67,7 +67,9 @@ std::vector<std::string> mediaSetOf(const std::string& image, const std::filesys
 std::string mediaDisplayName(const std::string& image);
 
 /// Where a URL's download is cached (before any archive extension the
-/// download adds: a zip or gzip served under a name without one).
+/// download adds: a zip or gzip served under a name without one). A long
+/// last segment is cut so the name fits every host, unless a copy is
+/// already cached under the whole one: looks at the cache, no lock held.
 std::filesystem::path mediaUrlCachePath(const std::string& url,
                                         const std::filesystem::path& cacheDir);
 /// The first bytes of a download are an HTML / XML page (a soft 404, a
@@ -90,11 +92,24 @@ struct MediaSourceResult {
     std::string error;
 };
 
+/// What a resolve does with the copies an older POM2 left in the cache under
+/// names this one no longer gives (a disk under the 32-bit key of before
+/// 2026-11-07, two members of an archive under one name). `Move` takes them
+/// to their new names — once, and never under a disk this process has in a
+/// drive (`mediaFileIsMounted`). `Leave` serves them where they stand and
+/// moves nothing: for a resolve that cannot know which files a drive will
+/// use — the command line's, made before the drives remembered from the
+/// last session are mounted — or one whose drives are not the user's
+/// (`pom2_headless`, beside a POM2 window on the same cache). The move then
+/// waits for an open in the app.
+enum class OlderCacheCopies { Move, Leave };
+
 /// Resolve `source` into `cacheDir`. A source needing nothing comes back as
 /// itself. `abort`, when given, is polled during a download.
 MediaSourceResult resolveMediaSource(const std::string& source,
                                      const std::filesystem::path& cacheDir,
-                                     const std::atomic<bool>* abort = nullptr);
+                                     const std::atomic<bool>* abort = nullptr,
+                                     OlderCacheCopies older = OlderCacheCopies::Move);
 
 /// The source this process last resolved into `localPath` (the archive or
 /// the URL a disk came out of), or "" for a file no resolve produced. Only

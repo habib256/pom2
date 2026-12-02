@@ -55,6 +55,11 @@ struct MemoryHeatSink {
     /// A card's processor holds the bus (SoftCard Z80 DMA, between the two
     /// calls): its accesses are the card's, not the parked 6502's.
     virtual void noteHeatBusMaster(bool /*card*/) {}
+    /// A card's processor reached the aux RAM on its own path, not through
+    /// the Apple's bus (the Premium SoftCard //e's Z80): `phys` in the
+    /// layout of Memory::auxPhysical, in aux backing `auxSlot`. A card's
+    /// access, so DMA like the bus master's.
+    virtual void noteHeatAuxCard(uint8_t /*auxSlot*/, uint16_t /*phys*/) {}
     /// An instruction retired (`spAfter` = SP once it has) / an interrupt
     /// entered (SP after the pushes), in the video frame `frame` — the
     /// heatmap's interrupt-load strip (InterruptLoad.h).

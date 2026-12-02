@@ -94,6 +94,14 @@ bool W5100NameResolver::fresh(const CacheEntry& e) const
     return age < (e.address ? positiveTtl_ : failureTtl_);
 }
 
+bool W5100NameResolver::heldStale(const CacheEntry& e) const
+{
+    if (!e.address || !e.refreshing) return false;
+    const auto now = std::chrono::steady_clock::now();
+    return now - e.refreshSince < failureTtl_ &&
+           now - e.stored < positiveTtl_ + maxStale_;
+}
+
 W5100Resolver::Result W5100NameResolver::peek(const std::string& name)
 {
     Result out;
@@ -101,7 +109,9 @@ W5100Resolver::Result W5100NameResolver::peek(const std::string& name)
     const auto cached = cache_.find(name);
     if (cached == cache_.end()) return out;
     const CacheEntry& e = cached->second;
-    if (!fresh(e)) return out;      // an entry past its lifetime reads as "not known"
+    // An entry past its lifetime reads as "not known" — except an address
+    // whose refresh is under way, which resolve() is serving meanwhile.
+    if (!fresh(e) && !heldStale(e)) return out;
     out.status  = e.address ? Status::Resolved : Status::Failed;
     out.address = e.address;
     return out;
@@ -112,16 +122,30 @@ W5100Resolver::Result W5100NameResolver::resolve(const std::string& name,
 {
     Result out;
 
+    // An address past its lifetime, kept until its refresh answers (see
+    // kPositiveTtl): every way this lookup can fail to answer in time below
+    // serves it instead of failing a name the guest reached a minute ago.
+    uint32_t stale = 0;
     const auto cached = cache_.find(name);
     if (cached != cache_.end()) {
-        const CacheEntry& e = cached->second;
-        if (fresh(e)) {
+        CacheEntry& e = cached->second;
+        if (fresh(e) || heldStale(e)) {
             out.status  = e.address ? Status::Resolved : Status::Failed;
             out.address = e.address;
             return out;
         }
-        cache_.erase(cached);   // an answer past its lifetime: ask again
+        // Past kMaxStale an address is no longer worth serving: the name is
+        // asked afresh, like a "no" past its lifetime.
+        const bool servable = e.address &&
+            std::chrono::steady_clock::now() - e.stored < positiveTtl_ + maxStale_;
+        if (servable) { stale = e.address; e.refreshing = false; }
+        else          cache_.erase(cached);
     }
+    const auto serveStale = [&out, stale] {
+        out.status  = Status::Resolved;
+        out.address = stale;
+        return out;
+    };
 
     // A cache MISS is the only thing that puts a query on the wire, so the
     // meter sits here and nowhere else.
@@ -133,6 +157,7 @@ W5100Resolver::Result W5100NameResolver::resolve(const std::string& name,
                                 "attempted (name of " + std::to_string(name.size()) +
                                 " bytes; said once until the card is power-cycled)");
         rateWarned_ = true;
+        if (stale) return serveStale();
         out.status = Status::Refused;
         return out;
     }
@@ -147,6 +172,7 @@ W5100Resolver::Result W5100NameResolver::resolve(const std::string& name,
     // Check the cap BEFORE a thread exists: a guest looping OPEN over random
     // hostnames must be stopped here rather than after the fact.
     auto mailbox = mailbox_;
+    uint64_t generation = 0;
     {
         std::lock_guard<std::mutex> lk(mailbox->mutex);
         if (mailbox->inFlight >= kMaxInFlight) {
@@ -155,10 +181,12 @@ W5100Resolver::Result W5100NameResolver::resolve(const std::string& name,
                                         "' not attempted (said once until the "
                                         "card is power-cycled)");
             inFlightWarned_ = true;
+            if (stale) return serveStale();
             out.status = Status::Refused;
             return out;
         }
         ++mailbox->inFlight;     // released by the worker, or below if it never starts
+        generation = mailbox->generation;
     }
 
     // ONE detached worker per lookup, and nothing on this side that can
@@ -171,9 +199,10 @@ W5100Resolver::Result W5100NameResolver::resolve(const std::string& name,
     auto job    = std::make_shared<Job>();
     auto lookup = lookup_;
     try {
-        std::thread([name, lookup, job, mailbox]() {
+        std::thread([name, lookup, job, mailbox, generation]() {
             uint32_t address = 0;
             runGuarded("W5100", [&] { address = lookup(name); });
+            const auto answeredAt = std::chrono::steady_clock::now();
             bool abandoned;
             {
                 std::lock_guard<std::mutex> lk(job->mutex);
@@ -185,7 +214,10 @@ W5100Resolver::Result W5100NameResolver::resolve(const std::string& name,
             std::lock_guard<std::mutex> lk(mailbox->mutex);
             // Timed out on the caller's side: poll() folds it into the
             // cache on the CPU thread, which keeps the cache lock-free.
-            if (abandoned) mailbox->pending.push_back({ name, address });
+            // Not if clearCache() ran since this lookup started: the answer
+            // belongs to the machine as it was before the reset.
+            if (abandoned && mailbox->generation == generation)
+                mailbox->pending.push_back({ name, address, answeredAt });
             --mailbox->inFlight;
         }).detach();
     } catch (const std::exception&) {
@@ -196,6 +228,7 @@ W5100Resolver::Result W5100NameResolver::resolve(const std::string& name,
         log().warn("W5100", "could not start a DNS lookup thread");
         std::lock_guard<std::mutex> lk(mailbox->mutex);
         --mailbox->inFlight;
+        if (stale) return serveStale();
         out.status = Status::Refused;
         return out;
     }
@@ -206,7 +239,9 @@ W5100Resolver::Result W5100NameResolver::resolve(const std::string& name,
                                 [&] { return job->done; })) {
             const uint32_t address = job->address;
             lk.unlock();
-            store(name, address);
+            store(name, address, std::chrono::steady_clock::now());
+            // A refresh that failed kept the address (see store()).
+            if (!address && stale) return serveStale();
             out.status  = address ? Status::Resolved : Status::Failed;
             out.address = address;
             return out;
@@ -216,6 +251,16 @@ W5100Resolver::Result W5100NameResolver::resolve(const std::string& name,
         job->abandoned = true;
     }
 
+    if (stale) {
+        // The refresh goes on in the mailbox; until it lands, every ask for
+        // this name gets the old address and starts no second lookup.
+        const auto entry = cache_.find(name);
+        if (entry != cache_.end()) {
+            entry->second.refreshing   = true;
+            entry->second.refreshSince = std::chrono::steady_clock::now();
+        }
+        return serveStale();
+    }
     log().info("W5100", "DNS lookup for '" + name +
                             "' still in flight — retry the connection");
     out.status = Status::Pending;
@@ -230,17 +275,43 @@ void W5100NameResolver::poll()
         if (mailbox_->pending.empty()) return;
         ready.swap(mailbox_->pending);
     }
-    for (const Pending& p : ready) store(p.name, p.address);
+    for (const Pending& p : ready) store(p.name, p.address, p.answeredAt);
 }
 
-void W5100NameResolver::store(const std::string& name, uint32_t address)
+void W5100NameResolver::store(const std::string& name, uint32_t address,
+                              std::chrono::steady_clock::time_point answeredAt)
 {
-    if (cache_.size() >= kMaxCache) cache_.clear();
-    cache_[name] = { address, std::chrono::steady_clock::now() };
+    const auto existing = cache_.find(name);
+    if (existing != cache_.end()) {
+        // Two lookups of one name can overlap (a miss abandoned to the
+        // mailbox, then another miss). The later answer wins whatever the
+        // order they are folded in. (An older answer is never a pending
+        // refresh's: a refresh starts after the entry it refreshes.)
+        if (existing->second.stored > answeredAt) return;
+        // A refresh that failed does not take a known address away: the
+        // host's resolver says "no" for a network that is down as for a name
+        // that is gone. The address is kept and served for kFailureTtl, then
+        // asked again; kMaxStale ends it (see resolve()).
+        if (!address && existing->second.address) {
+            existing->second.refreshing   = true;
+            existing->second.refreshSince = answeredAt;
+            return;
+        }
+    } else if (cache_.size() >= kMaxCache) {
+        cache_.clear();
+    }
+    cache_[name] = { address, answeredAt, false, {} };
 }
 
 void W5100NameResolver::clearCache()
 {
+    {
+        // Lookups still running answer into the past: drop what they have
+        // already posted, and what they will post (see Mailbox::generation).
+        std::lock_guard<std::mutex> lk(mailbox_->mutex);
+        ++mailbox_->generation;
+        mailbox_->pending.clear();
+    }
     cache_.clear();
     // The chip's power-cycle reset is the one call that reaches here, so it
     // re-arms the two refusal warnings as W5100Device::reset re-arms its own.

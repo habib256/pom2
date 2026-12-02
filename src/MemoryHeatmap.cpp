@@ -233,7 +233,7 @@ MemoryHeatmap::MemoryHeatmap(const Memory& mem, const M6502& cpu)
 void MemoryHeatmap::clear()
 {
     HeatData::clear();
-    lastNow_ = 0;
+    lastVideo_ = 0;
     execPending_ = false;
 }
 
@@ -246,17 +246,30 @@ uint32_t MemoryHeatmap::now() const
     return static_cast<uint32_t>(mem_.videoNow() >> kStampShift) + 1u;
 }
 
-uint32_t MemoryHeatmap::stamp()
+void MemoryHeatmap::followClock()
 {
-    const uint32_t t = now();
-    if (t < lastNow_) clear();
-    lastNow_ = t;
-    return t;
+    // The beam's clock moves back only when the machine is restored (rewind,
+    // snapshot, a landed Step Back): a speed change re-anchors it where it
+    // stands. Compared to the cycle, not by stamp: one instruction stepped
+    // back is 2-7 cycles, inside one stamp nearly every time, and left the
+    // undone accesses recorded to be counted again on the re-run.
+    const uint64_t v = mem_.videoNow();
+    if (v < lastVideo_) clear();
+    lastVideo_ = v;
 }
 
 HeatData::Cell MemoryHeatmap::cellNow(const Memory& mem, uint16_t addr, bool write)
 {
     return locate(addr, mem.debugBank(addr, write));
+}
+
+void MemoryHeatmap::noteCell(Kind kind, Cell c)
+{
+    PlaneData& d = planeForWrite(c.plane);
+    const auto k = static_cast<std::size_t>(kind);
+    d.stamp[k][c.phys] = now();
+    uint32_t& n = d.count[k][c.phys];
+    if (n != std::numeric_limits<uint32_t>::max()) ++n;
 }
 
 void MemoryHeatmap::note(Kind kind, uint16_t addr, DebugBank bank)
@@ -265,12 +278,8 @@ void MemoryHeatmap::note(Kind kind, uint16_t addr, DebugBank bank)
     // flip included (AuxA15): locate() files it at the cell it reached.
     const Cell c = locate(addr, bank);
     if (c.plane < 0) return;
-    const uint32_t t = stamp();
+    noteCell(kind, c);
     PlaneData& d = planeForWrite(c.plane);
-    const auto k = static_cast<std::size_t>(kind);
-    d.stamp[k][c.phys] = t;
-    uint32_t& n = d.count[k][c.phys];
-    if (n != std::numeric_limits<uint32_t>::max()) ++n;
     if (kind == Read) {
         d.readPc[c.phys] = pc_;
         d.readPcBank[c.phys] = pcBank_;
@@ -285,6 +294,7 @@ void MemoryHeatmap::note(Kind kind, uint16_t addr, DebugBank bank)
 void MemoryHeatmap::noteHeatRead(uint16_t addr, DebugBank bank)
 {
     if (HeatReplayMute::active()) return;   // history re-executed: not a run
+    followClock();
     if (busMaster_) { note(Dma, addr, bank); return; }
     // The running instruction's own opcode and operand fetches are its
     // execution (noteHeatExec), not data reads.
@@ -298,9 +308,10 @@ void MemoryHeatmap::noteHeatWrite(uint16_t addr, DebugBank bank)
     // drops the write). Stamped at the write's own bus cycle — the in-flight
     // instruction's elapsed cycles included — so two marks made by the same
     // kind of store differ by exactly the cycles between them.
-    // After note(): a clock that went back clears everything there first.
+    // A clock that went back clears everything first, the monitor included.
     // A replayed mark is not one the program made now: muted with the rest.
     if (HeatReplayMute::active()) return;
+    followClock();
     note(busMaster_ ? Dma : Write, addr, bank);
     if (CycleMonitor::isMark(addr) && !busMaster_)
         monitor_.mark(addr, mem_.accessCycle(), mem_.videoAccessCycle());
@@ -309,6 +320,9 @@ void MemoryHeatmap::noteHeatWrite(uint16_t addr, DebugBank bank)
 void MemoryHeatmap::noteHeatExec(uint16_t pc, DebugBank bank)
 {
     if (HeatReplayMute::active()) return;
+    // First: an offer left pending from before a landed Step Back belongs
+    // to the undone future, and the clear drops it.
+    followClock();
     // An offer nobody retired nor interrupted: a hook that reports no
     // retirement (pom2_bench's) — the instruction ran.
     if (execPending_) commitExec();
@@ -331,18 +345,16 @@ void MemoryHeatmap::commitExec()
     const DebugBank bank = execBank_;
     for (int i = 0; i < execLen_; ++i) {
         const Cell c = locate(static_cast<uint16_t>(pc + i), bank);
-        if (c.plane < 0) continue;
-        const uint32_t t = stamp();
-        PlaneData& d = planeForWrite(c.plane);
-        d.stamp[Exec][c.phys] = t;
-        uint32_t& n = d.count[Exec][c.phys];
-        if (n != std::numeric_limits<uint32_t>::max()) ++n;
+        if (c.plane >= 0) noteCell(Exec, c);
     }
 }
 
 void MemoryHeatmap::noteHeatRetired(uint8_t spAfter, int cycles, uint64_t frame)
 {
     if (HeatReplayMute::active()) return;
+    // An instruction with no data access (a stepped NOP) still meets a
+    // clock that went back before its cycles are charged.
+    followClock();
     if (execPending_) commitExec();     // the offered instruction ran
     irq_.stepped(spAfter, cycles, frame);
 }
@@ -350,10 +362,19 @@ void MemoryHeatmap::noteHeatRetired(uint8_t spAfter, int cycles, uint64_t frame)
 void MemoryHeatmap::noteHeatInterrupt(uint8_t spAfter, int cycles, uint64_t frame)
 {
     if (HeatReplayMute::active()) return;
+    followClock();
     // The interrupt was taken in place of the offered instruction: it did
     // not run, and is offered again after the RTI.
     execPending_ = false;
     irq_.entered(spAfter, cycles, frame);
+}
+
+void MemoryHeatmap::noteHeatAuxCard(uint8_t auxSlot, uint16_t phys)
+{
+    // The card advances on the thread that replays history: muted with it.
+    if (HeatReplayMute::active() || auxSlot >= kMaxAuxBanks) return;
+    followClock();
+    noteCell(Dma, Cell{auxPlane(auxSlot), phys});
 }
 
 }  // namespace pom2

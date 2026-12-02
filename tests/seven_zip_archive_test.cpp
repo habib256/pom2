@@ -24,10 +24,14 @@
 //     larger than the caller takes
 //  4. damage: every single byte of an archive flipped in turn, and every
 //     truncation — refused or read, never a crash (run it under ASan)
+//  5. the decoding in all: every block decoded counts, each time, against
+//     the open's ceiling; an empty file does not drop the decoded block
+//     (blocks of MiB of zeros from SevenZipFixtures.h's writer)
 
 #include "SevenZipArchive.h"
 #include "SevenZipFixtures.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -180,6 +184,70 @@ int main()
             pom2::SevenZipArchive z;
             std::string err;
             CHECK(!z.open(shorter, err, kBlock));
+        }
+    }
+
+    // 5. What the reader decodes, in all. It keeps one decoded block, so
+    //    going back to a block decodes it again: that counts, each time,
+    //    against the ceiling, and the read that would pass it is refused.
+    //    An empty file between two reads of one block leaves it decoded.
+    {
+        constexpr std::uint64_t kMiB = 1u << 20;
+        const std::vector<std::uint8_t> a(1000, 'A'), a2(10, 'a'), b(70000, 'B');
+        const std::vector<std::uint8_t> tail = { 't', 'a', 'i', 'l' };
+        const auto archive = pom2test::sevenZipBlocks({
+            { "pad0.txt", 0, 2, {} }, { "a.dsk", 0, 0, a }, { "a2.dsk", 0, 0, a2 },
+            { "e.dsk", -1, 0, {} },
+            { "b.dsk", 1, 0, b },
+            { "pad2.txt", 2, 3, tail } });
+        const std::uint64_t block0 = 2 * kMiB + a.size() + a2.size(), block1 = b.size(), block2 = 3 * kMiB + 4;
+        pom2::SevenZipArchive z;
+        std::string err;
+        CHECK(z.open(archive, err, 8 * kMiB));
+        const auto& e = z.entries();
+        CHECK(e.size() == 6);
+        if (e.size() == 6) {
+            CHECK(e[0].block == 0 && e[1].block == 0 && e[2].block == 0 && e[0].blockBytes == block0);
+            CHECK(e[3].block == pom2::SevenZipArchive::kNoBlock && !e[3].directory && e[3].size == 0);
+            CHECK(e[4].block == 1 && e[4].blockBytes == block1);
+            CHECK(e[5].block == 2 && e[5].blockBytes == block2);
+            CHECK(z.decodedBytes() == 0 && z.cachedBlock() == pom2::SevenZipArchive::kNoBlock);
+            CHECK(z.decodeLimit() == 8 * kMiB);
+            std::vector<std::uint8_t> out;
+            CHECK(z.extract(1, out, err, kMember) && out == a);
+            CHECK(z.decodedBytes() == block0 && z.cachedBlock() == 0);
+            // The empty file in no block: read, and the block stays.
+            CHECK(z.extract(3, out, err, kMember) && out.empty());
+            CHECK(z.extract(2, out, err, kMember) && out == a2);
+            CHECK(z.decodedBytes() == block0 && z.cachedBlock() == 0);
+            // The run of zeros the writer packs, decoded whole.
+            CHECK(z.extract(0, out, err, 4 * kMiB) && out.size() == 2 * kMiB
+                  && std::all_of(out.begin(), out.end(), [](std::uint8_t v) { return v == 0; }));
+            // Back and forth: every return to a block is a decode.
+            CHECK(z.extract(4, out, err, kMember) && out == b);
+            CHECK(z.extract(1, out, err, kMember) && out == a);
+            CHECK(z.decodedBytes() == 2 * block0 + block1);
+            CHECK(z.extract(5, out, err, 4 * kMiB) && out.size() == block2
+                  && std::equal(tail.begin(), tail.end(), out.end() - 4));
+            CHECK(z.extract(4, out, err, kMember) && out == b);
+            CHECK(z.decodedBytes() == 2 * block0 + 2 * block1 + block2);
+            // A third decode of block 0 would pass 8 MiB: refused, as over the
+            // limit and not as unsupported, and nothing counted or dropped.
+            bool unsupported = true;
+            CHECK(!z.extract(1, out, err, kMember, &unsupported) && out.empty() && !unsupported);
+            CHECK(err.find("more than") != std::string::npos);
+            CHECK(z.decodedBytes() == 2 * block0 + 2 * block1 + block2 && z.cachedBlock() == 1);
+            CHECK(z.extract(4, out, err, kMember) && out == b);
+            CHECK(z.extract(3, out, err, kMember) && out.empty());
+        }
+        // The ceiling is the open's: one block of exactly that size reads,
+        // and then nothing more decodes.
+        CHECK(z.open(archive, err, block2));
+        if (z.entries().size() == 6) {
+            std::vector<std::uint8_t> out;
+            CHECK(z.extract(5, out, err, 4 * kMiB) && out.size() == block2);
+            CHECK(!z.extract(4, out, err, kMember) && err.find("more than") != std::string::npos);
+            CHECK(z.extract(5, out, err, 4 * kMiB) && out.size() == block2);   // still decoded
         }
     }
 

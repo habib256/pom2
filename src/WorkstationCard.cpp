@@ -301,7 +301,12 @@ void WorkstationCard::updateIrqLine()
 
 void WorkstationCard::setCpuClock(double hz)
 {
-    if (hz > 0.0) cpuClockHz_ = static_cast<uint64_t>(hz);
+    // The card runs standardClockHz_ / cpuClockHz_ of its own cycles per
+    // host cycle, so a clock no machine runs at is refused and the last one
+    // kept, as on the Z80 cards (ApplicardCard::setCpuClock): at 1 Hz (a
+    // damaged recording's clock entry) one host cycle owed a million card
+    // cycles, and below 1 Hz the integer clock was 0, a division by zero.
+    if (hz >= 1e5 && hz <= 1e9) cpuClockHz_ = static_cast<uint64_t>(hz);
 }
 
 void WorkstationCard::setStandardClock(double hz)

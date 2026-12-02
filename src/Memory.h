@@ -550,13 +550,13 @@ public:
     std::size_t writeWatchCount() const { return writeWatchCount_; }
     /// Where a watched write is reported. Set once, at wiring time.
     void setWatchSink(pom2::MemoryWatchSink* sink) { watchSink_ = sink; }
-    /// The memory heatmap (UI-022): while a sink is set, EVERY access is
-    /// reported to it. It costs nothing while null — it rides the two
-    /// diversions the watchpoints already use: `readDivert_` (folded into
-    /// memRead's gates) and `writable[]` cleared below $C000 (memWrite's own
-    /// test), so no instruction is added to either hot path. MemoryWatch.cpp.
+    /// The memory heatmap (UI-022): while a sink is set, EVERY access is reported to it, at no
+    /// cost while null — it rides the watchpoints' diversions (`readDivert_` folded into memRead's
+    /// gates, `writable[]` cleared below $C000): no instruction on either hot path. MemoryWatch.cpp.
     void setHeatSink(pom2::MemoryHeatSink* sink);
     bool heatArmed() const { return heatSink_ != nullptr; }
+    /// The Premium SoftCard //e's Z80 at auxPhysical(`phys`), off the bus: one test while closed.
+    void noteAuxCardAccess(uint16_t p) { if (heatSink_ && !unattributedAccess_) heatSink_->noteHeatAuxCard(ramWorksBank_, p); }
     /// The address's REAL write permission — what `writable[]` would say if
     /// no watchpoint had diverted it.
     bool ramWritable(uint16_t addr) const {

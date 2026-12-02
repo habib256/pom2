@@ -161,6 +161,18 @@ struct SevenZipArchive::Impl {
     UInt32 blockIndex = 0xFFFFFFFFu;
     Byte* outBuffer = nullptr;
     size_t outBufferSize = 0;
+    // Every decode, counted against the reader's ceiling (SevenZipArchive.h).
+    std::uint64_t decoded = 0;
+    std::uint64_t decodeLimit = 0;
+    std::vector<bool> unsupportedBlocks;   // by block: refused as unsupported once
+
+    void flush()
+    {
+        ISzAlloc_Free(&alloc.vt, outBuffer);
+        outBuffer = nullptr;
+        outBufferSize = 0;
+        blockIndex = 0xFFFFFFFFu;
+    }
 
     Impl() { SzArEx_Init(&db); }
     ~Impl()
@@ -196,6 +208,7 @@ bool SevenZipArchive::open(const std::vector<std::uint8_t>& bytes, std::string& 
     // pack 5 bytes, 7-Zip's own -mx9 for 192 MB. The ceiling is the larger
     // of the two, so a header naming a 4 GiB model is still refused.
     s->alloc.cap = std::max(maxFolderBytes + (std::size_t{1} << 20), kMaxModelBytes);
+    s->decodeLimit = maxFolderBytes;
     LookToRead2_CreateVTable(&s->look, False);
     s->look.buf = s->lookBuffer.data();
     s->look.bufSize = s->lookBuffer.size();
@@ -217,6 +230,8 @@ bool SevenZipArchive::open(const std::vector<std::uint8_t>& bytes, std::string& 
         }
     }
 
+    s->unsupportedBlocks.assign(s->db.db.NumFolders, false);
+
     std::vector<UInt16> name;
     entries_.reserve(s->db.NumFiles);
     for (UInt32 i = 0; i < s->db.NumFiles; ++i) {
@@ -228,8 +243,10 @@ bool SevenZipArchive::open(const std::vector<std::uint8_t>& bytes, std::string& 
         std::replace(e.name.begin(), e.name.end(), '\\', '/');
         e.directory = SzArEx_IsDir(&s->db, i);
         e.size = e.directory ? 0 : SzArEx_GetFileSize(&s->db, i);
-        // (UInt32)-1 for an entry with no stream (7zArcIn.c fills it so).
-        if (const UInt32 folder = s->db.FileToFolder[i]; folder < s->db.db.NumFolders) {
+        // (UInt32)-1 for an entry with no stream (7zArcIn.c fills it so). An
+        // empty file between two members of a block takes that block's index
+        // there; it has no bytes to read all the same, so no block either.
+        if (const UInt32 folder = s->db.FileToFolder[i]; folder < s->db.db.NumFolders && e.size != 0) {
             e.block = folder;
             e.blockBytes = SzAr_GetFolderUnpackSize(&s->db.db, folder);
         }
@@ -246,9 +263,27 @@ bool SevenZipArchive::extract(std::size_t index, std::vector<std::uint8_t>& out,
     if (unsupported) *unsupported = false;
     if (!impl_ || index >= entries_.size()) { err = "no such member in the archive"; return false; }
     const Entry& entry = entries_[index];
-    if (entry.directory) return true;
+    // Nothing to read, and the SDK is not asked: for an entry outside every
+    // block it frees the cached one (7zArcIn.c, SzArEx_Extract), so an empty
+    // file listed between two reads of one block made the second decode it
+    // all again.
+    if (entry.directory || entry.block == kNoBlock) return true;
     if (entry.size > maxBytes) { err = entry.name + " is too large"; return false; }
     Impl& s = *impl_;
+    if (entry.block < s.unsupportedBlocks.size() && s.unsupportedBlocks[entry.block]) {
+        if (unsupported) *unsupported = true;
+        err = describe(SZ_ERROR_UNSUPPORTED);
+        return false;
+    }
+    // The SDK decodes the block again whenever its buffer is not this
+    // block's: that is the work counted, every time, before it is done.
+    if (s.outBuffer == nullptr || s.blockIndex != entry.block) {
+        if (entry.blockBytes > s.decodeLimit - std::min(s.decoded, s.decodeLimit)) {
+            err = "the archive unpacks to more than POM2 allows";
+            return false;
+        }
+        s.decoded += entry.blockBytes;
+    }
     size_t offset = 0, size = 0;
     const SRes r = SzArEx_Extract(&s.db, &s.look.vt, static_cast<UInt32>(index), &s.blockIndex,
                                   &s.outBuffer, &s.outBufferSize, &offset, &size, &s.alloc.vt, &s.alloc.vt);
@@ -257,10 +292,13 @@ bool SevenZipArchive::extract(std::size_t index, std::vector<std::uint8_t>& out,
         // next member of that block would be read from a half-written
         // buffer and fail its CRC — "damaged" where the truth is
         // "unsupported". Flushed (7z.h: free it and set it to 0).
-        ISzAlloc_Free(&s.alloc.vt, s.outBuffer);
-        s.outBuffer = nullptr;
-        s.outBufferSize = 0;
-        s.blockIndex = 0xFFFFFFFFu;
+        s.flush();
+        // A block this decoder cannot unpack stays so: its other members are
+        // refused as such without being tried again — which could count it
+        // past the limit and report "too large" where the truth is
+        // "unsupported".
+        if (r == SZ_ERROR_UNSUPPORTED && entry.block < s.unsupportedBlocks.size())
+            s.unsupportedBlocks[entry.block] = true;
         if (unsupported) *unsupported = r == SZ_ERROR_UNSUPPORTED;
         err = describe(r);
         return false;
@@ -271,6 +309,21 @@ bool SevenZipArchive::extract(std::size_t index, std::vector<std::uint8_t>& out,
     }
     out.assign(s.outBuffer + offset, s.outBuffer + offset + size);
     return true;
+}
+
+std::uint64_t SevenZipArchive::decodedBytes() const
+{
+    return impl_ ? impl_->decoded : 0;
+}
+
+std::uint64_t SevenZipArchive::decodeLimit() const
+{
+    return impl_ ? impl_->decodeLimit : 0;
+}
+
+std::uint32_t SevenZipArchive::cachedBlock() const
+{
+    return impl_ && impl_->outBuffer ? impl_->blockIndex : kNoBlock;
 }
 
 }  // namespace pom2

@@ -82,10 +82,15 @@ bool readBank(In& in, DebugAddress& at)
     const uint8_t kind = in.u8();
     at.bank.index   = in.u8();
     at.bank.segment = in.u8();
-    // Ignored, not AuxA15: the Debugger keeps every breakpoint under its
-    // physical cell (physicalCell), so a record never holds the flipped form,
-    // and an older POM2 reading this file meets only kinds it knows.
-    if (!in.ok || kind > uint8_t(DebugBank::Ignored)) return false;
+    // The Debugger keeps every breakpoint under its physical cell
+    // (physicalCell) and this writer puts down nothing else, so an older
+    // POM2 reading a file written now meets only kinds it knows. The first
+    // build that knew the A15 flip (2026-12-02) kept an `aux0a15` key naming
+    // no cell as it was typed and wrote it as kind AuxA15: that kind is read
+    // here (the caller files a reachable one under its cell and skips the
+    // rest), so those sessions still load. Anything beyond is not a record
+    // any POM2 wrote.
+    if (!in.ok || kind > uint8_t(DebugBank::AuxA15)) return false;
     at.bank.kind = DebugBank::Kind(kind);
     // The qualifier must be one the debugger itself writes and reads back:
     // its text form round-trips (docs/debugger-banks.md).
@@ -152,12 +157,21 @@ void captureSessionDebugger(const Debugger& debugger, SessionDebuggerRecord& out
 void appendSessionDebugger(std::vector<uint8_t>& core, const SessionDebuggerRecord& record)
 {
     if (record.empty()) return;
-    const std::size_t bps = std::min<std::size_t>(record.breakpoints.size(), 65535);
-    const std::size_t wps = std::min<std::size_t>(record.watchpoints.size(), 65535);
+    // Only physical cells are written (readBank): a key spelt through the
+    // A15 flip goes down as the cell it reaches, one that reaches none is
+    // left out, so no reader ever meets kind AuxA15 from this writer.
+    std::vector<SessionDebuggerRecord::Breakpoint> breakpoints;
+    std::vector<SessionDebuggerRecord::Watchpoint> watchpoints;
+    for (auto bp : record.breakpoints)
+        if (namesCell(bp.at)) { bp.at = physicalCell(bp.at); breakpoints.push_back(bp); }
+    for (auto wp : record.watchpoints)
+        if (namesCell(wp.at)) { wp.at = physicalCell(wp.at); watchpoints.push_back(wp); }
+    const std::size_t bps = std::min<std::size_t>(breakpoints.size(), 65535);
+    const std::size_t wps = std::min<std::size_t>(watchpoints.size(), 65535);
     std::vector<uint8_t> o{kVersion};
     put16(o, uint16_t(bps));
     for (std::size_t i = 0; i < bps; ++i) {
-        const auto& bp = record.breakpoints[i];
+        const auto& bp = breakpoints[i];
         putBank(o, bp.at);
         o.push_back(uint8_t((bp.hasCondition ? 1 : 0) | (bp.hasGate ? 2 : 0)));
         if (bp.hasCondition) {
@@ -170,7 +184,7 @@ void appendSessionDebugger(std::vector<uint8_t>& core, const SessionDebuggerReco
     }
     put16(o, uint16_t(wps));
     for (std::size_t i = 0; i < wps; ++i) {
-        const auto& wp = record.watchpoints[i];
+        const auto& wp = watchpoints[i];
         putBank(o, wp.at);
         o.push_back(uint8_t(wp.access));
         o.push_back(uint8_t(wp.hasGate ? 2 : 0));
@@ -217,7 +231,10 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
             bp.condition.compare = Debugger::Compare(compare);
         }
         if (flags & 2) { if (!readGate(in, bp.gate)) return bad(); bp.hasGate = true; }
-        staged.breakpoints.push_back(bp);
+        // Read whole, so the next entry starts where it should; kept only
+        // when it names a cell, and then under that cell (readBank).
+        bp.at = physicalCell(bp.at);
+        if (namesCell(bp.at)) staged.breakpoints.push_back(bp);
     }
     const uint16_t wps = in.u16();
     for (unsigned i = 0; in.ok && i < wps; ++i) {
@@ -227,7 +244,8 @@ bool readSessionDebugger(const std::vector<uint8_t>& core, bool& present,
         if (access < 1 || access > 3 || (flags & ~2u)) return bad();
         wp.access = Debugger::Access(access);
         if (flags & 2) { if (!readGate(in, wp.gate)) return bad(); wp.hasGate = true; }
-        staged.watchpoints.push_back(wp);
+        wp.at = physicalCell(wp.at);
+        if (namesCell(wp.at)) staged.watchpoints.push_back(wp);
     }
     const uint32_t watchBytes = in.u32();
     if (!in.ok || watchBytes > kMaxWatchText) return bad();

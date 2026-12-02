@@ -274,8 +274,10 @@ public:
         udp_.closeAll();
         dns_.clear();
         dns6_.clear();
-        // The resolver cache follows the NIC through a power cycle too: a
-        // name cached before it answered after it.
+        // The resolver cache follows the NIC through a power cycle too, and
+        // so do the lookups still running: otherwise a name cached before
+        // the reset, or looked up before it and answered late, would still
+        // answer after it.
         if (resolver_) resolver_->clearCache();
         dnsGuests6_.clear();
         peers6_.clear();

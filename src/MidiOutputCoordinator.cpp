@@ -20,9 +20,13 @@
 
 #include "HostMidiPort.h"
 #include "ThreadGuard.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <ctime>
+#include <system_error>
 
 namespace pom2 {
 
@@ -183,6 +187,36 @@ void MidiOutputCoordinator::discardRecording()
     std::lock_guard<std::mutex> lk(mtx_);
     recordPending_ = false;
     recorder_.discard();
+}
+
+bool MidiOutputCoordinator::saveRecordingInto(const std::filesystem::path& dir,
+                                              std::filesystem::path& written, std::string& error)
+{
+    written.clear();
+    error.clear();
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        // Armed but nothing played yet, or a take with no event: an empty
+        // file would only be clutter.
+        if (!recorder_.recording() || recorder_.events() == 0) {
+            recordPending_ = false;
+            recorder_.discard();
+            return true;
+        }
+    }
+    char stamp[32];
+    const std::time_t now = std::time(nullptr);
+    const std::tm* local = std::localtime(&now);
+    if (!local || std::strftime(stamp, sizeof stamp, "pom2-%Y%m%d-%H%M%S", local) == 0)
+        std::snprintf(stamp, sizeof stamp, "pom2-%lld", static_cast<long long>(now));
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);   // a failure shows at the write
+    std::filesystem::path path = dir / fsPath(std::string(stamp) + ".mid");
+    for (int n = 2; std::filesystem::exists(path, ec) && n < 1000; ++n)
+        path = dir / fsPath(std::string(stamp) + "-" + std::to_string(n) + ".mid");
+    if (!stopRecording(path, error)) return false;
+    written = path;
+    return true;
 }
 
 void MidiOutputCoordinator::run()

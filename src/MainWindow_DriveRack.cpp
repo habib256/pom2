@@ -214,7 +214,7 @@ void MainWindow::runDriveRackAction(const pom2::DrivePicture& drive,
     }
     pom2::StorageCoordinator::MediaCommandResult command;
     if (type == pom2::DriveRackAction::Type::ToggleWrite)
-        command = storageCoordinator_->setMediaNotch(*controller, drive.path, !drive.writeProtected);
+        command = storageCoordinator_->setDriveMediaNotch(*controller, drive.path, !drive.writeProtected);
     else if (drive.slot < 0)
         command = storageCoordinator_->ejectDisk35(*controller, *settings, drive.bay, true);
     else if (drive.kind == Kind::DiskII)

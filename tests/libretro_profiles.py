@@ -266,6 +266,15 @@ def check_formats(module, system, root, disk):
     require(marker == 0xA5 and "CALL 768" in text, "the binary was not loaded at $0300 and called")
     count, _, text = boot("dirtbike.sdk", 300)
     require(count == 1 and "DIRTBIKE" in text, "the ShrinkIt disk archive did not boot Dirtbike")
+    # A .7z of two blocks of 50 MiB whose disks alternate between them in
+    # name order: read by name, every switch decoded a block again (300 MiB,
+    # past the 256 MiB a .7z may decode). Each block is decoded once: the six
+    # disks load.
+    (content / "blocks.7z").write_bytes(seven_zip_blocks(
+        [[("padA.txt", 50, b"")] + [(f"Game {n}.dsk", 0, disk.read_bytes()) for n in (1, 3, 5)],
+         [("padB.txt", 50, b"")] + [(f"Game {n}.dsk", 0, disk.read_bytes()) for n in (2, 4, 6)]]))
+    count, _, _ = boot("blocks.7z", 60)
+    require(count == 6, f"a .7z of two blocks read by name should hold 6 disks, not {count}")
     _, _, text = boot("hello.aci", 60 * 45)
     require("POM2 TAPE OK" in text and "LOAD" in text, "the Applesoft tape was not LOADed and RUN")
     # The Passport MIDI card (pom2_midi): a note-on through its ACIA in slot
@@ -481,6 +490,68 @@ def seven_zip(members):
               + b"\x05" + num(len(members))                                      # FilesInfo
               + b"\x11" + num(len(names) + 1) + b"\x00" + names + b"\x00"
               + b"\x00")
+    start = struct.pack("<QQI", len(packed), len(header), zlib.crc32(header))
+    return b"7z\xbc\xaf\x27\x1c\x00\x04" + struct.pack("<I", zlib.crc32(start)) + start + packed + header
+
+
+# One LZMA2 chunk of 1 MiB of zeros (liblzma, raw LZMA2, preset 0), after its
+# header: repeated with a state reset and no dictionary reset (control $AF),
+# it decodes to 1 MiB of zeros again after any run of zeros. The C++ tests'
+# writer (SevenZipFixtures.h) uses the same chunk.
+ZERO_CHUNK = bytes.fromhex(
+    "00006ffdffffa3b7ff473e481572396151b89228e6a38607f9eee41e82d32fc53a3c014b"
+    "b17ec98a8a4d2fa30dd97fa6e38c231153e05918c5758ae277f8b6947f0c6ac0de744964"
+    "e2e95c53b204d8f7440cab5f0d6d46e9e5c37688b79657acb64de1691d6ffb4b88106c42"
+    "cb883f5c008fd04eaf262894711f3d8f24e1709ea7235fec28cb85d195988a7e2a91f227"
+    "75f719c006984d98fdd8afd5900fc42553f8f591363105a5b0ee6fc1704d470cd19111aa"
+    "ad601dbaceb127185c5986e9665258bee976ac59e4e55b0508f9c7daadfcfb522af7e495"
+    "2500")
+
+
+def seven_zip_blocks(blocks):
+    """A .7z of several LZMA2 blocks, each a list of (name, MiB of zeros,
+    bytes): the zeros only in a block's first member, before its bytes, and
+    the other bytes in uncompressed chunks. Hundreds of MiB of blocks in a
+    few KB, from 7-Zip's DOC/7zFormat.txt with the standard library only."""
+    import struct
+    import zlib
+
+    def num(v):   # 7zFormat.txt "NUMBER"
+        for n in range(8):
+            if v < 1 << (8 * n + 7 - n):
+                return (bytes([((0xFF << (8 - n)) & 0xFF) | (v >> (8 * n))])
+                        + (v & ((1 << 8 * n) - 1)).to_bytes(n, "little"))
+        return b"\xff" + v.to_bytes(8, "little")
+    mib = 1 << 20
+    packed, pack_sizes, unpack_sizes, counts, sub_sizes, names = b"", [], [], [], [], b""
+    for members in blocks:
+        stream, first, sizes = b"", True, []
+        for name, zeros, body in members:
+            for m in range(zeros):
+                stream += (bytes([0xEF if m == 0 else 0xAF, 0xFF, 0xFF])
+                           + (len(ZERO_CHUNK) - 1).to_bytes(2, "big")
+                           + (b"\x5d" if m == 0 else b"") + ZERO_CHUNK)
+                first = False
+            for at in range(0, len(body), 65536):
+                piece = body[at:at + 65536]
+                stream += bytes([1 if first else 2]) + (len(piece) - 1).to_bytes(2, "big") + piece
+                first = False
+            sizes.append(zeros * mib + len(body))
+            names += name.encode("utf-16-le") + b"\0\0"
+        stream += b"\x00"
+        packed += stream
+        pack_sizes.append(len(stream))
+        unpack_sizes.append(sum(sizes))
+        counts.append(len(members))
+        sub_sizes += sizes[:-1]
+    header = (b"\x01\x04\x06" + num(0) + num(len(blocks))
+              + b"\x09" + b"".join(num(s) for s in pack_sizes) + b"\x00"
+              + b"\x07\x0b" + num(len(blocks)) + b"\x00" + b"\x01\x21\x21\x01\x10" * len(blocks)
+              + b"\x0c" + b"".join(num(s) for s in unpack_sizes) + b"\x00"
+              + b"\x08\x0d" + b"".join(num(n) for n in counts)
+              + b"\x09" + b"".join(num(s) for s in sub_sizes) + b"\x00\x00"
+              + b"\x05" + num(sum(counts))
+              + b"\x11" + num(len(names) + 1) + b"\x00" + names + b"\x00\x00")
     start = struct.pack("<QQI", len(packed), len(header), zlib.crc32(header))
     return b"7z\xbc\xaf\x27\x1c\x00\x04" + struct.pack("<I", zlib.crc32(start)) + start + packed + header
 

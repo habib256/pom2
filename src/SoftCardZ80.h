@@ -94,7 +94,11 @@ public:
     /// The Z80 is clocked from the Apple bus (MAME a2softcard.cpp:41,
     /// 1021800 x 2), not by the 6502 accelerator: under a Zip or TransWarp a
     /// bus cycle costs cpuHz / stockHz cycles of the accelerated budget.
-    void setCpuClock(double hz) override { if (hz > 0.0) { cpuHz_ = hz; } }
+    /// Refused outside [1e5, 1e9] Hz, the last clock kept, as on the other
+    /// Z80 cards (ApplicardCard::setCpuClock): a bus cycle costs
+    /// cpuHz / stockHz cycles, and a clock of 10 GHz made every one of the
+    /// Z80's bus cycles cost ten thousand of the 6502's.
+    void setCpuClock(double hz) override { if (hz >= 1e5 && hz <= 1e9) { cpuHz_ = hz; } }
     // Menu pacing advances the whole machine; only hardware clocks divide Z80 work.
     void setMachineCpuClock(double hz) override { setCpuClock(hz); }
     void setStandardClock(double hz) override { if (hz > 0.0) { stockHz_ = hz; } }

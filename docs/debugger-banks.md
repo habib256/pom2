@@ -17,7 +17,7 @@ shown. Run To Cursor retains the bank selected with the instruction.
 | `lc1`, `lc2` | Main Language Card banks at `$D000–$DFFF` |
 | `lc0` | Shared main Language Card RAM at `$E000–$FFFF` |
 | `aux0lc1`, `aux0lc2`, `aux0lc0` | Auxiliary Language Card; replace `0` after `aux` with the RamWorks index |
-| `aux0a15`, `aux0a15lc1`, `aux0a15lc2` | Not a bank: an aux access while a Premium SoftCard //e inverts A15 (`lc1`/`lc2`: the `$D000` bank). A breakpoint given this way is kept under the cell it reaches |
+| `aux0a15`, `aux0a15lc1`, `aux0a15lc2` | Not a bank: an aux access while a Premium SoftCard //e inverts A15 (`lc1`/`lc2`: the `$D000` bank). A breakpoint given this way is kept under the cell it reaches; one at an address no such access reaches is refused |
 | `rom0`, `rom1` | Motherboard firmware; bank 1 exists on //c models with alternate firmware |
 | `slot1` … `slot7` | Card slot/expansion window, or its active TransWarp firmware shadow |
 | `io` | Soft switches, MIG windows and unclaimed expansion bus |
@@ -377,7 +377,11 @@ by the **physical cell**: `aux0:$4123` stops on a flipped access at `$D123`
 in bank 1 as well as on a plain one at `$4123`, and `aux0lc1:$D123` does not
 stop on that flipped `$D123`, which never touches the language card's RAM.
 `aux0a15:$0123` typed in the breakpoint field is filed as `aux0:$8123`. The
-breakpoint list and the session show the physical form only. The Premium
+breakpoint list and the session show the physical form only. An `aux0a15`
+address no flipped access can have — `$C000-$CFFF`, or `$D000-$DFFF` without
+`lc1`/`lc2` — names no cell and is refused, with a message, rather than kept
+as a breakpoint that never fires; a session that holds one (written by the
+first build that knew the flip) loads with that entry left out. The Premium
 SoftCard's own DRAM under the text page (reached flipped at `$8400-$87FF`) has
 no bank of its own and is still named `aux0:$0400-$07FF`.
 

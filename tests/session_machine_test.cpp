@@ -271,6 +271,32 @@ void sessionSavedMidWrite()
     assert(!target->memory().slotBus().peripheral(4));
     auto* restored = dynamic_cast<DiskIICard*>(target->memory().slotBus().peripheral(6));
     assert(restored && restored->writeSessionOpen(0));
+    // A disk swapped into that drive would take the rest of the sector: the
+    // user's file would keep a torn one. --mount, /program/load's "mount" and
+    // the reopen of the recorded disks are all refused there, the file
+    // untouched, the reason saying how to get past it. The other drive is free.
+    const std::string file = pom2test::tempPath("pom2-midwrite-mount.dsk");
+    {
+        const std::vector<uint8_t> bytes(DiskImage::kBytesPerImage, 0x5C);
+        { std::ofstream o(file, std::ios::binary);
+          o.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size())); }
+        std::string error;
+        assert(!mountSessionDrive(*target, 6, 0, file, error));
+        assert(error.find("being written") != std::string::npos &&
+               error.find("write ends") != std::string::npos);
+        std::vector<std::string> kept;
+        assert(reopenSessionDisks(*target, {SessionHostPath{6, 0, file}}, {}, kept,
+                                  /*screened=*/true) == 0);
+        assert(kept.size() == 1 && kept[0].find("being written") != std::string::npos);
+        assert(!restored->isDiskLoaded(0) && restored->writeSessionOpen(0));
+        std::ifstream in(file, std::ios::binary);
+        assert(std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {}) == bytes);
+        in.close();
+        assert(mountSessionDrive(*target, 6, 1, file, error) && restored->isDiskLoaded(1));
+        assert(restored->writeSessionOpen(0));
+        auto state = target->lockState();
+        assert(restored->ejectDisk(1));
+    }
     // That write is now the running machine's: another load is refused and
     // leaves it as it is.
     auto plain = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
@@ -286,8 +312,10 @@ void sessionSavedMidWrite()
     // program never finishes.
     static_cast<SlotPeripheral*>(restored)->onReset();
     assert(!restored->writeSessionOpen(0));
+    assert(mountSessionDrive(*target, 6, 0, file, error) && restored->isDiskLoaded(0));
     requireLoad(*target, other, hooks);
     assert(published == 2 && !target->memory().slotBus().peripheral(6));
+    std::filesystem::remove(file);
 }
 
 void tapes()
@@ -659,6 +687,77 @@ void debuggerTravelsWithTheSession()
         auto state = target->lockState();
         assert(state.cpu().getProgramCounter() == 0x4321);
     }
+    // Kind 10 (aux0a15) as the first build that knew the Premium SoftCard
+    // //e's A15 flip wrote it, for a typed address no flipped access has:
+    // the session loads, that entry left out, a reachable one filed under
+    // its cell. The Debugger refuses such an address and the writer never
+    // puts kind 10 down.
+    {
+        const std::vector<uint8_t> payload{
+            1,                                          // version
+            3, 0,                                       // three breakpoints
+            0x23, 0xD1, 10, 0, 0, 1, 0, 0, 5, 0, 0xFF, 0xFF,   // aux0a15:$D123, A == 5: no cell
+            0x23, 0x01, 10, 0, 0, 0,                    // aux0a15:$0123 = aux0:$8123
+            0x00, 0x60, 1, 0, 0, 0,                     // main:$6000
+            1, 0,                                       // one watchpoint
+            0x80, 0xC0, 10, 0, 1, 2, 2,                 // aux0a15lc1:$C080, BPMW + gate: no cell
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0,                                 // no Watch text
+            0, 0, 0, 0, 0, 0, 0, 0, 0,                  // no mark
+            0, 0, 0, 0};                                // no symbol file, no source map
+        SessionArchive old = capture(*source);
+        appendSessionCoreSection(old.core, kSessionDebuggerSection, payload);
+        bool present = false; SessionDebuggerRecord record;
+        assert(readSessionDebugger(old.core, present, record, error) && present);
+        assert(record.breakpoints.size() == 2 && record.watchpoints.empty());
+        assert((record.breakpoints[0].at == DebugAddress{0x8123, {DebugBank::Aux, 0, 0}}) &&
+               !record.breakpoints[0].hasCondition);
+        assert((record.breakpoints[1].at == DebugAddress{0x6000, {DebugBank::Main, 0, 0}}));
+        std::vector<uint8_t> encoded;
+        assert(encodeSessionArchive(old, encoded, error));
+        std::ofstream(bundle, std::ios::binary | std::ios::trunc)
+            .write(reinterpret_cast<const char*>(encoded.data()), static_cast<std::streamsize>(encoded.size()));
+        auto target = std::make_unique<EmulationController>();
+        target->setMachineId(id);
+        assert(loadSessionFile(*target, bundle, error) && "an unreachable aux0a15 entry is skipped, not fatal");
+        const auto restored = breakpointsOf(*target);
+        assert(restored.breakpoints.size() == 2 && restored.watchpoints.empty());
+
+        // Written now: never kind 10, whatever the record holds.
+        SessionDebuggerRecord written;
+        SessionDebuggerRecord::Breakpoint unreachable, flipped;
+        unreachable.at = DebugAddress{0xD123, {DebugBank::AuxA15, 0, 0}};
+        flipped.at = DebugAddress{0x0123, {DebugBank::AuxA15, 0, 0}};
+        written.breakpoints = {unreachable, flipped};
+        SessionArchive fresh = capture(*source);
+        appendSessionDebugger(fresh.core, written);
+        SessionDebuggerRecord back;
+        assert(readSessionDebugger(fresh.core, present, back, error) && present && back.breakpoints.size() == 1);
+        assert((back.breakpoints[0].at == DebugAddress{0x8123, {DebugBank::Aux, 0, 0}}));
+        std::vector<uint8_t> section; bool found = false;
+        assert(findSessionCoreSection(fresh.core, kSessionDebuggerSection, 1 << 20, section, found, error) && found);
+        assert(section.size() > 5 && section[5] == uint8_t(DebugBank::Aux) && "the kind byte a reader meets");
+
+        // A typed aux0a15:$D123 is refused by the Debugger: the save of a
+        // machine whose user tried it holds nothing that a load refuses.
+        auto typed = std::make_unique<EmulationController>();
+        typed->setMachineId(id);
+        {
+            auto state = typed->lockState();
+            Debugger& d = typed->debugger();
+            assert(!d.addBreakpoint(0xD123, DebugBank{DebugBank::AuxA15, 0, 0}));
+            assert(!d.setWatchpoint(0xC080, Debugger::Read, DebugBank{DebugBank::AuxA15, 0, 0}));
+            assert(d.addBreakpoint(0x0123, DebugBank{DebugBank::AuxA15, 0, 0}));
+        }
+        SessionSaveOptions keep; keep.debugger = true;
+        assert(saveSessionFile(*typed, bundle, error, keep));
+        auto again = std::make_unique<EmulationController>();
+        again->setMachineId(id);
+        assert(loadSessionFile(*again, bundle, error));
+        const auto reread = breakpointsOf(*again);
+        assert(reread.breakpoints.size() == 1 &&
+               (reread.breakpoints[0].at == DebugAddress{0x8123, {DebugBank::Aux, 0, 0}}));
+    }
     // A machine with no breakpoints writes no DEBUGGER section (the run
     // state, RUNSTATE, is a section of its own: runStateTravelsWithTheSession).
     {
@@ -948,6 +1047,26 @@ void windowsShapedPaths()
     // A case-insensitive volume: "/NET" is the automounter's /net.
     assert(hostPathShape("/NET/server/x.dsk", false) == HostPathShape::Network);
     assert(hostPathShape("/Net/server/x.dsk", false) == HostPathShape::Network);
+    // ...and its physical spelling on the data volume (macOS 10.15+), which
+    // a working directory or a canonical path comes back in.
+    assert(hostPathShape("/System/Volumes/Data/net/server/x.dsk", false) == HostPathShape::Network);
+    assert(hostPathShape("/system/volumes/data/NET/server/x.dsk", false) == HostPathShape::Network);
+    assert(hostPathShape("/System/Volumes/Data/./x/../net/server", false) == HostPathShape::Network);
+    assert(hostPathShape("/System/Volumes/Data/network/x.dsk", false) == HostPathShape::Native);
+    assert(hostPathShape("/System/Volumes/Data/Users/u/net/x.dsk", false) == HostPathShape::Native);
+    assert(reachesNetworkFrom("../../other/x.lbl", "/System/Volumes/Data/net/host/u") && "another host");
+    assert(!reachesNetworkFrom("x.lbl", "/System/Volumes/Data/net/host/u"));
+    // Refused before the lookup that would dial: "/System/Volumes/Data/net"
+    // itself is the last thing stat'ed.
+    assert(physicallyReachesAutomount("/System/Volumes/Data/net/pom2-no-host/x.dsk"));
+    assert(physicallyReachesAutomount("/System/Volumes/Data/net/pom2-other/x.dsk",
+                                      "/System/Volumes/Data/net/pom2-no-host") && "another host");
+    assert(physicallyReachesAutomount("/System/Volumes/Data/net/pom2-other/x.dsk",
+                                      "/net/pom2-no-host") && "another host, the other spelling");
+    assert(unfollowedHostPathReason("/System/Volumes/Data/net/pom2-no-host/x.dsk").find("network path") !=
+           std::string::npos);
+#else
+    assert(hostPathShape("/System/Volumes/Data/net/server/x.dsk", false) == HostPathShape::Native);
 #endif
     // A RELATIVE spelling that climbs to another machine reads as Relative
     // from its text; the lexical resolution against the working directory
@@ -1057,6 +1176,50 @@ void windowsShapedPaths()
            "//pom2-no-such-dir/x.dsk" && "another file: the canonical form stays");
     assert(approvedHostPathSpelling("/pom2-no-such-dir/../x.dsk", "/x.dsk") == "/x.dsk");
 #endif
+#ifdef _WIN32
+    // A symbolic link inside a local folder that names a share: its text is
+    // a drive path, and following it would open an SMB connection carrying
+    // the user's credentials. The link is read, never followed (nothing here
+    // dials "pom2-no-host"). Creating a link needs Developer Mode or an
+    // elevated runner; without it the case is skipped.
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::u8path(pom2test::tempPath("pom2-share-link"));
+        std::error_code ec;
+        fs::remove(dir / "share", ec);
+        fs::remove(dir / "local", ec);
+        fs::remove_all(dir, ec);
+        fs::create_directories(dir / "sub", ec);
+        ec.clear();
+        fs::create_directory_symlink(fs::u8path("\\\\pom2-no-host\\share"), dir / "share", ec);
+        if (!ec) {
+            const std::string through = pom2::utf8(dir / "share" / "x.dsk");
+            assert(hostPathShape(through, true) == HostPathShape::Native);
+            assert(physicallyReachesAutomount(through));
+            assert(unfollowedHostPathReason(through).find("network path") != std::string::npos);
+            auto ctrl = std::make_unique<EmulationController>();
+            std::vector<std::string> kept;
+            const std::vector<SessionHostPath> recorded{{6, 0, through}};
+            assert(reopenSessionDisks(*ctrl, recorded, {}, kept) == 0);
+            assert(kept.size() == 1 && kept[0].find("network path") != std::string::npos);
+            // ".." is folded from the text before any link is followed, as
+            // Win32 does: this one never goes through the link.
+            assert(!physicallyReachesAutomount(pom2::utf8(dir / "share" / ".." / "sub" / "x.dsk")));
+            // A working directory reached through that link is the user's.
+            assert(!physicallyReachesAutomount(through, dir / "share"));
+            assert(physicallyReachesAutomount(through, dir / "sub"));
+        }
+        ec.clear();
+        fs::create_directory_symlink(dir / "sub", dir / "local", ec);
+        if (!ec) {
+            assert(!physicallyReachesAutomount(pom2::utf8(dir / "local" / "x.dsk")));
+            assert(!physicallyReachesAutomount(pom2::utf8(dir / "local" / "missing" / "x.dsk")));
+        }
+        fs::remove(dir / "share", ec);
+        fs::remove(dir / "local", ec);
+        fs::remove_all(dir, ec);
+    }
+#endif
     // The debugger's files a session names: a share is never opened, on any
     // load; nor a RELATIVE spelling — "../../net/host/x" is not a share by
     // its text, and a gate that canonicalises it would stat its way onto the
@@ -1129,6 +1292,13 @@ void windowsShapedPaths()
         assert(AiControlServer::fencedPath("x.bin", true) && "a file in the working directory");
         assert(!AiControlServer::fencedPath("../outside.bin", true));
         assert(!AiControlServer::fencedPath("sub/../../outside.bin", true));
+        // Bytes that are not UTF-8 are refused, not thrown: on Windows u8path
+        // throws on them and the request got no reply at all.
+        assert(wellFormedUtf8("J\xC3\xA9r\xC3\xB4me.dsk") && wellFormedUtf8(""));
+        for (const char* bad : {"\xC0\xAF.dsk", "x\xFF.dsk", "\xED\xA0\x80.dsk", "\xE2\x82.dsk"}) {
+            assert(!wellFormedUtf8(bad));
+            assert(!AiControlServer::fencedPath(bad, false) && !AiControlServer::fencedPath(bad, true));
+        }
         // A share, however spelt, before any file call (an SMB probe on
         // Windows carries the user's credentials).
         for (const char* share : {"\\\\attacker\\share\\x.bin", "//attacker/share/x.bin",

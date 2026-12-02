@@ -60,8 +60,8 @@ struct MediaBayInfo
     /// it opened (MediaAutosave.h, "External change"), "" while they still go
     /// into that image. A 3.5" image keeps `path` on the image and saves to a
     /// `.guest-…` sibling; a block image moves `path` itself to its copy, so
-    /// both name the copy. `path` stays what the panels show and what the
-    /// notch matches; a remount reads `remountPath()`.
+    /// both name the copy. `path` stays what the panels show; a remount and
+    /// the notch read `remountPath()`, the guest's disk.
     std::string divertedTo;
     /// The file a remount must open — a slot rebuild, a machine switch, the
     /// next launch, a session's reopen. Remounting `path` there put the other

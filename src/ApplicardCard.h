@@ -78,7 +78,13 @@ public:
     /// in for it; POM2 does not model the decay.
     void onPowerCycle() override { ram_.fill(0); onReset(); }
     void advanceCycles(int cycles) override;
-    void setCpuClock(double hz) override { if (hz > 0.0) { cpuHz_ = hz; } }
+    /// The Z80 owes kZ80Hz / hz T-states per 6502 cycle, so a clock no
+    /// machine runs at is refused and the last one kept: at 1 Hz (a damaged
+    /// recording's clock entry) one 4096-cycle slice owed 2.5e10 T-states
+    /// and held the CPU thread for minutes. [1e5, 1e9] Hz is the range the
+    /// Echo+ and the Porte Parole accept; the slowest real machine clock is
+    /// a FASTChip's 0.2 MHz. The comparisons refuse NaN and infinities too.
+    void setCpuClock(double hz) override { if (hz >= 1e5 && hz <= 1e9) { cpuHz_ = hz; } }
     // Menu pacing advances the whole machine; only hardware clocks divide Z80 work.
     void setMachineCpuClock(double hz) override { setCpuClock(hz); }
 

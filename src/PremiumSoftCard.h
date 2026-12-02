@@ -116,7 +116,9 @@ public:
     /// in for it; POM2 does not model the decay.
     void onPowerCycle() override { dram0400_.fill(0); onReset(); }
     void advanceCycles(int cycles) override;
-    void setCpuClock(double hz) override { if (hz > 0.0) { cpuHz_ = hz; } }
+    /// Refused outside [1e5, 1e9] Hz, the last clock kept: the Z80 owes
+    /// kZ80Hz / hz T-states per 6502 cycle (ApplicardCard::setCpuClock).
+    void setCpuClock(double hz) override { if (hz >= 1e5 && hz <= 1e9) { cpuHz_ = hz; } }
     // Menu pacing advances the whole machine; only hardware clocks divide Z80 work.
     void setMachineCpuClock(double hz) override { setCpuClock(hz); }
 
@@ -153,8 +155,24 @@ public:
     void   setSessionTOwed(double v) { tOwed_ = v; }
 
 private:
-    uint8_t z80MemRead(uint16_t addr) override { return mem_ ? mem_->auxPhysical(addr) : 0xFF; }
-    void    z80MemWrite(uint16_t addr, uint8_t v) override { if (mem_) mem_->auxPhysical(addr) = v; }
+    // The Z80 works on the aux plane the memory heatmap draws, without the
+    // Apple's bus: each access is reported to it (one pointer test while
+    // the map is closed). Its DRAM under the text page is filed at aux
+    // $0400-$07FF, as the 6502's flipped accesses to it are.
+    uint8_t z80MemRead(uint16_t addr) override
+    {
+        if (!mem_) return 0xFF;
+        mem_->noteAuxCardAccess(addr);
+        return mem_->auxPhysical(addr);
+    }
+    void z80MemWrite(uint16_t addr, uint8_t v) override
+    {
+        if (!mem_) return;
+        mem_->auxPhysical(addr) = v;
+        mem_->noteAuxCardAccess(addr);
+    }
+    // An observer's read (the OS-call trace) is not the Z80's: not reported.
+    uint8_t z80Peek(uint16_t addr) override { return mem_ ? mem_->auxPhysical(addr) : 0xFF; }
 
     void publish() { if (mem_ && mem_->auxSlotPort() == this) mem_->refreshAuxSlotPort(); }
 

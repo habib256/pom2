@@ -701,8 +701,14 @@ int main(int argc, char* argv[])
 
     // An http(s) URL, a .zip, a .7z or a .gz: its local image (MediaSource.h), like
     // the TNFS fetch above — before the window, the lock or the classifier.
+    // Before the window means before the drives remembered from the last
+    // session are mounted, so nothing tells this resolve which cache files
+    // they hold: it leaves an older POM2's copies where they stand (one of
+    // them may be what drive 2 is about to restore) and a later open in the
+    // app moves them.
     if (!plan->bootDiskPath.empty() && pom2::needsMediaResolve(plan->bootDiskPath)) {
-        const auto got = pom2::resolveMediaSource(plan->bootDiskPath, pom2::mediaCacheDir());
+        const auto got = pom2::resolveMediaSource(plan->bootDiskPath, pom2::mediaCacheDir(), nullptr,
+                                                  pom2::OlderCacheCopies::Leave);
         if (got.ok) {
             pom2::log().info("CLI", plan->bootDiskPath + ": " + got.note + " -> " + got.localPath);
             plan->bootDiskPath = got.localPath;

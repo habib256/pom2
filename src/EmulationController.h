@@ -880,15 +880,22 @@ private:
     /// A card with its own processor (one that has a replay pacing,
     /// SlotPeripheral::appendReplayPacing) is witnessed too: its pacing and
     /// its whole blob. Its Z80 or 65C02 can stray where the 6502 sees
-    /// nothing — registers, its own RAM, the aux RAM the CPU view does not
-    /// map — and the next calls to it would then not be the original's.
+    /// nothing — registers, its own RAM — and the next calls to it would
+    /// then not be the original's.
+    /// And the RAM behind the CPU's view (witnessRam): the main 64 KiB with
+    /// the language card's banks, and on a //e the aux 64 KiB with its own —
+    /// what the 6502 wrote where it does not read now (RAMWRT, a language
+    /// card write-enabled under ROM), and the Premium SoftCard's Z80, which
+    /// runs in the aux RAM. Its card's own DRAM is in the card's blob.
     struct ReplayWitness {
         uint64_t cycle = 0;
         uint16_t pc = 0;
         uint8_t a = 0, x = 0, y = 0, p = 0, sp = 0;
         std::vector<uint8_t> memory;
+        std::vector<uint8_t> ram;          ///< witnessRam
         std::vector<uint8_t> processors;   ///< witnessProcessors
     };
+    void witnessRam(std::vector<uint8_t>& out) const;
     void witnessProcessors(std::vector<uint8_t>& out) const;
     ReplayWitness witnessNow() const;
     bool standsOn(const ReplayWitness& witness) const;

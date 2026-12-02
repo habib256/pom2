@@ -258,8 +258,9 @@ void MainWindow::renderDiskPanelWindow()
             // The notch: the file's read-only bit, then the mounted image
             // (MediaNotch.h). It travels with the disk, so nothing to
             // persist here — and no per-card key to forget at restart.
+            // Through the drive: a diverted disk is its copy, not the image.
             const bool protect = !result.writeBackNewValue;
-            const auto n = storageCoordinator_->setMediaNotch(
+            const auto n = storageCoordinator_->setDriveMediaNotch(
                 *controller, snap.diskPath, protect);
             tapeStatusMessage = "slot " + std::to_string(card->getSlot()) +
                 (n.ok ? (protect ? ": disk WRITE-PROTECTED"
@@ -815,7 +816,7 @@ void MainWindow::renderSmartPortPanelWindow()
         if (!r.units[i].writeBackChanged) continue;
         r.units[i].writeBackChanged = false;
         const bool protect = !r.units[i].writeBackOn;
-        const auto n = storageCoordinator_->setMediaNotch(
+        const auto n = storageCoordinator_->setDriveMediaNotch(
             *controller, snap.units[i].path, protect);
         tapeStatusMessage = "SmartPort unit " + std::to_string(i + 1) +
             (n.ok ? (protect ? ": WRITE-PROTECTED" : ": WRITABLE") : ": " + n.error);
@@ -1766,7 +1767,7 @@ void MainWindow::renderDisk35PanelWindow()
         if (result.requestWriteBackToggle[d]) {
             // The tab on the disk (MediaNotch.h): the file's read-only bit.
             const bool protect = !result.newWriteBack[d];
-            const auto n = storageCoordinator_->setMediaNotch(
+            const auto n = storageCoordinator_->setDriveMediaNotch(
                 *controller, snap.drives[d].diskPath, protect);
             tapeStatusMessage = std::string("3.5\" drive ")
                 + std::to_string(d + 1)

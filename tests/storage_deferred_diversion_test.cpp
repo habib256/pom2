@@ -266,7 +266,7 @@ void divertedUnitsComeBackAsTheirCopies(const fs::path& dir) {
         for (int slot : {1, 2}) {
             const auto info = dynamic_cast<pom2::MountableMediaCard*>(bus.peripheral(slot))->bayInfo(0);
             const std::string copy = (slot == 1 ? spCopy : lironCopy).string();
-            // The panels and the notch still see the mounted image...
+            // The panels still show the mounted image...
             assert(info.path == (slot == 1 ? spPath : lironPath).string());
             // ...and a remount opens the copy.
             assert(info.divertedTo == copy && info.remountPath() == copy);
@@ -325,6 +325,66 @@ void divertedUnitsComeBackAsTheirCopies(const fs::path& dir) {
             (void)media->ejectBay(0);
         }
     }
+}
+// The //c+ on-board 3.5" drive whose image another program rewrote, saved by
+// the quit (or the browser heartbeat) within a second of the guest's last
+// write — before the background autosave ran. The quit read the drive's path
+// before its own commit diverted it, wrote the image into `disk35_path_1`,
+// and the next launch mounted the other program's file. And a diversion
+// reached no key at all until the next Apply or clean quit: the key writer
+// the host runs when `mediaDiversionEpoch` moves now names the copy.
+void onboardDriveFollowsItsCopy(const fs::path& dir) {
+    const auto path = dir / "onboard.po";
+    const Bytes original(pom2::Disk35Image::kBytesPerImage, 0);
+    write(path, original);
+    EmulationController controller(AudioDevice::OutputMode::Offline);
+    pom2::StorageCoordinator storage;
+    pom2::Settings settings; settings.setReadOnly(true);
+    settings.setString("disk35_path_1", path.string());   // what the mount wrote
+    assert(controller.mount35(0, path.string(), false));
+    {
+        auto state = controller.lockState();
+        pom2::Disk35Image& image = controller.disk35(0);
+        image.setWriteBackEnabled(true);
+        Bytes block(512, 0x5a);
+        assert(image.writeBlock(3, block.data()));
+    }
+    auto external = original;
+    external[0] = 0x77;
+    write(path, external);
+    fs::last_write_time(path, fs::last_write_time(path) + std::chrono::seconds(5));
+    const auto epoch = pom2::mediaDiversionEpoch().load();
+    std::string error;
+    assert(storage.commitOnboardDisk35(controller, error) && error.empty());
+    fs::path sibling;
+    for (const auto& entry : fs::directory_iterator(dir))
+        if (entry.path().stem().string().find("onboard.guest-") == 0) sibling = entry.path();
+    assert(!sibling.empty());
+    assert(read(path) == external);
+    auto expected = original;
+    std::fill(expected.begin() + 3 * 512, expected.begin() + 4 * 512, 0x5a);
+    assert(read(sibling) == expected);
+    {
+        auto state = controller.lockState();
+        const pom2::Disk35Image& image = controller.disk35(0);
+        // The drive was told: the quit reads its path after this call.
+        assert(image.persistedPath() == sibling.string());
+        assert(image.persistence().state == "diverted");
+        assert(!image.hasUnsavedChanges());
+    }
+    assert(pom2::mediaDiversionEpoch().load() > epoch);
+    // The key writer the host runs when the count moves.
+    storage.persistMediaDiversions(controller, settings);
+    assert(settings.getString("disk35_path_1", "") == sibling.string());
+    // And any later write of the drive's keys (here the write-back toggle).
+    pom2::Settings ticked; ticked.setReadOnly(true);
+    assert(storage.setDisk35WriteBack(controller, ticked, 0, true, true).ok);
+    assert(ticked.getString("disk35_path_1", "") == sibling.string());
+    // Nothing to save: a second commit writes nothing and moves nothing.
+    const auto settled = pom2::mediaDiversionEpoch().load();
+    assert(storage.commitOnboardDisk35(controller, error));
+    assert(pom2::mediaDiversionEpoch().load() == settled);
+    controller.disk35(0).eject();
 }
 int main() {
     const auto dir = fs::temp_directory_path() /
@@ -416,5 +476,6 @@ int main() {
     replacementDuringSmartPortCommand(dir, true, 2);
     smartPortFlushReportsTheDiversion(dir);
     divertedUnitsComeBackAsTheirCopies(dir);
+    onboardDriveFollowsItsCopy(dir);
     fs::remove_all(dir);
 }

@@ -86,9 +86,14 @@
 #include "SlotCardCatalog.h"
 #include "SlotCardFactory.h"
 #include "SlotPeripheral.h"
+#include "Debugger.h"
+#include "EmulationController.h"
+#include "M6502.h"
+#include "Memory.h"
 
 #include <cassert>
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
@@ -390,9 +395,186 @@ void testLironAtomicRejection()
     }
 }
 
+// P5, end to end: Step Back and Run Back with a card that has a processor of
+// its own. A rewind frame holds the card's blob and, beside it, what the
+// processor owed the 6502's time (its replay pacing); a replay must arrive on
+// the present exactly — registers, RAM, the card's blob and pacing bit for
+// bit — or the verb is given up. A field of the blob or of the pacing that
+// did not round-trip, or that followed the host, would refuse every Step
+// Back with that card, and these cases would say so.
+namespace {
+
+struct CardMark {
+    uint64_t cycle = 0;
+    uint16_t pc = 0;
+    uint8_t probe = 0;   // a byte the card's processor keeps changing
+    Blob card;
+    bool operator==(const CardMark& o) const {
+        return cycle == o.cycle && pc == o.pc && probe == o.probe && card == o.card;
+    }
+};
+
+// $0800 INC $10 / JMP $0800: the 6502's side, while the card's processor runs.
+void loadSpinLoop(Memory& mem, M6502& cpu)
+{
+    const uint8_t program[] = {0xE6, 0x10, 0x4C, 0x00, 0x08};
+    for (std::size_t i = 0; i < sizeof program; ++i)
+        mem.memWrite(static_cast<uint16_t>(0x0800 + i), program[i]);
+    cpu.setProgramCounter(0x0800);
+}
+
+void goBackWith(EmulationController& ctl, SlotPeripheral* card, const char* what,
+                const std::function<uint8_t(Memory&)>& probe)
+{
+    using Mode = EmulationController::Mode;
+    const auto mark = [&] {
+        auto st = ctl.lockState();
+        CardMark m;
+        m.cycle = st.memory().getCycleCounter();
+        m.pc = st.cpu().getProgramCounter();
+        m.probe = probe(st.memory());
+        card->appendSnapshotState(m.card);
+        return m;
+    };
+    ctl.rewind().setEnabled(true);
+    ctl.setMode(Mode::Running);
+    for (int i = 0; i < 6; ++i) ctl.tickFrame();
+    ctl.setMode(Mode::Stopped);
+    std::vector<CardMark> forward{mark()};
+    for (int i = 0; i < 40; ++i) { ctl.requestStep(1); ctl.tickFrame(); forward.push_back(mark()); }
+    assert(forward.back().card != forward.front().card && "the card's processor did not run");
+    assert(forward.back().probe != forward.front().probe && "the card's processor did not run");
+    for (std::size_t i = forward.size() - 1; i-- > 0;) {
+        if (!ctl.debugStepBack()) {
+            std::fprintf(stderr, "%s: a Step Back was refused (%zu steps from the stop)\n",
+                         what, forward.size() - 1 - i);
+            assert(false);
+        }
+        assert(ctl.debugger().lastHit().reason == Debugger::Reason::StepBack);
+        assert(mark() == forward[i] && "the card landed where it never was");
+    }
+    // No breakpoint: Run Back replays every frame of the ring, each checked
+    // against the next one's record, and lands on the oldest.
+    ctl.setRunBackBudget(std::chrono::hours(1));
+    uint64_t oldest = 0;
+    { auto st = ctl.lockState(); oldest = ctl.rewind().oldestCycle(); }
+    if (!ctl.debugRunBack()) {
+        std::fprintf(stderr, "%s: Run Back was given up\n", what);
+        assert(false);
+    }
+    assert(ctl.debugger().lastHit().reason == Debugger::Reason::RunBackStart);
+    assert(mark().cycle == oldest);
+    std::printf("[P5] %s: Step Back lands, Run Back reaches the oldest frame\n", what);
+}
+
+// Z80 loop on the card's own RAM: LD HL,$9000 / INC (HL) / JR -3.
+constexpr uint8_t kZ80Spin9000[] = {0x21, 0x00, 0x90, 0x34, 0x18, 0xFD};
+
+// The Applicard runs its 2 KB boot ROM out of reset; this one is the loop,
+// so no dump is needed.
+void testGoingBackWithTheApplicard()
+{
+    EmulationController ctl;
+    std::vector<uint8_t> rom(ApplicardCard::kRomBytes, 0x00);
+    std::copy(std::begin(kZ80Spin9000), std::end(kZ80Spin9000), rom.begin());
+    auto owned = std::make_unique<ApplicardCard>();
+    ApplicardCard* card = owned.get();
+    assert(card->loadRom(rom));
+    {
+        auto st = ctl.lockState();
+        loadSpinLoop(st.memory(), st.cpu());
+        st.memory().slotBus().plug(4, std::move(owned));
+    }
+    goBackWith(ctl, card, "Applicard",
+               [card](Memory&) { Blob b; card->appendSnapshotState(b); return b[4 + 3 + 32 + 0x9000]; });
+}
+
+// The SoftCard II in boot mode: the 6502's latch feeds its Z80 a loader that
+// plants the loop at $8000 (A15 high: its own RAM) and jumps there.
+void testGoingBackWithTheSoftCardII()
+{
+    EmulationController ctl;
+    auto owned = std::make_unique<SoftCardIICard>();
+    SoftCardIICard* card = owned.get();
+    const uint8_t loader[] = {0x21, 0x00, 0x90,                 // LD HL,$9000
+                              0x3E, 0x34, 0x32, 0x00, 0x80,     // $8000 INC (HL)
+                              0x3E, 0x18, 0x32, 0x01, 0x80,     // $8001 JR $8000
+                              0x3E, 0xFD, 0x32, 0x02, 0x80,
+                              0xC3, 0x00, 0x80};                // JP $8000
+    for (uint8_t b : loader) { card->deviceSelectWrite(0, b); card->advanceCycles(20); }
+    assert(card->cardRam(0x8000) == 0x34 && card->cardRam(0x8001) == 0x18 && card->cardRam(0x8002) == 0xFD);
+    assert(card->z80().getState().pc >= 0x8000);
+    {
+        auto st = ctl.lockState();
+        loadSpinLoop(st.memory(), st.cpu());
+        st.memory().slotBus().plug(4, std::move(owned));
+    }
+    goBackWith(ctl, card, "SoftCard II", [card](Memory&) { return card->cardRam(0x9000); });
+}
+
+// The Premium SoftCard //e: its Z80 runs in the //e's aux RAM, which only
+// the RAM witness sees (the card's blob is its registers and its own DRAM).
+void testGoingBackWithThePremiumSoftCard()
+{
+    EmulationController ctl;
+    PremiumSoftCard* card = nullptr;
+    {
+        auto st = ctl.lockState();
+        Memory& mem = st.memory();
+        mem.setIIEMode(true);
+        loadSpinLoop(mem, st.cpu());
+        auto owned = std::make_unique<PremiumSoftCard>();
+        card = owned.get();
+        owned->setMemory(&mem);
+        mem.slotBus().plug(PremiumSoftCard::kAuxSlot, std::move(owned));
+        // Z80 $0000 (aux): LD HL,$6000 / INC (HL) / JR -3.
+        const uint8_t prog[] = {0x21, 0x00, 0x60, 0x34, 0x18, 0xFD};
+        for (std::size_t i = 0; i < sizeof prog; ++i) mem.auxPhysical(static_cast<uint16_t>(i)) = prog[i];
+        mem.memWrite(0xC07E, 0x00);                                    // reset, onto $0000
+        mem.memWrite(0xC07E, PremiumSoftCard::kRun | PremiumSoftCard::kRunOutOfReset);
+    }
+    assert(card->z80Running());
+    goBackWith(ctl, card, "Premium SoftCard //e",
+               [](Memory& mem) { return mem.auxPhysicalPeek(0, 0x6000); });
+}
+
+// The SoftCard holds the bus: the 6502 is parked on the STA that granted it
+// and every step, forward or replayed, is one Z80 instruction.
+void testGoingBackWhileTheSoftCardHoldsTheBus()
+{
+    EmulationController ctl;
+    SoftCardZ80* card = nullptr;
+    {
+        auto st = ctl.lockState();
+        Memory& mem = st.memory();
+        auto owned = std::make_unique<SoftCardZ80>();
+        card = owned.get();
+        owned->setMemory(&mem);
+        owned->setCpu(&st.cpu());
+        mem.slotBus().plug(4, std::move(owned));
+        // Z80 $0000 = 6502 $1000: LD HL,$6000 (6502 $7000) / INC (HL) / JR -3,
+        // never giving the bus back. 6502 $0300: LDA #$00 / STA $C400 / JMP *.
+        const uint8_t z80[] = {0x21, 0x00, 0x60, 0x34, 0x18, 0xFD};
+        for (std::size_t i = 0; i < sizeof z80; ++i) mem.memWrite(static_cast<uint16_t>(0x1000 + i), z80[i]);
+        const uint8_t grant[] = {0xA9, 0x00, 0x8D, 0x00, 0xC4, 0x4C, 0x05, 0x03};
+        for (std::size_t i = 0; i < sizeof grant; ++i) mem.memWrite(static_cast<uint16_t>(0x0300 + i), grant[i]);
+        st.cpu().setProgramCounter(0x0300);
+    }
+    goBackWith(ctl, card, "SoftCard (Z80 holding the bus)", [card](Memory& mem) {
+        assert(card->dmaActive() && "the Z80 gave the bus back");
+        return mem.peekCpuView(0x7000);
+    });
+}
+
+}  // namespace
+
 int main()
 {
     testLironAtomicRejection();
+    testGoingBackWithTheApplicard();
+    testGoingBackWithTheSoftCardII();
+    testGoingBackWithThePremiumSoftCard();
+    testGoingBackWhileTheSoftCardHoldsTheBus();
     std::vector<Entry> cards = {
         { "DiskIICard",        [] { return std::unique_ptr<SlotPeripheral>(new DiskIICard(6)); } },
         { "ProDOSHardDisk",    [] { return std::unique_ptr<SlotPeripheral>(new ProDOSHardDiskCard(7)); } },

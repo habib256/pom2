@@ -1053,7 +1053,7 @@ void MainWindow::renderMediaPanel()
                         bool protect = info.writeProtected;
                         ImGui::BeginDisabled(!typeAllows || !info.loaded);
                         if (ImGui::Checkbox("Write-protect image", &protect)) {
-                            const auto r = storageCoordinator_->setMediaNotch(
+                            const auto r = storageCoordinator_->setDriveMediaNotch(
                                 *controller, info.path, protect);
                             tapeStatusMessage = "Slot " + std::to_string(s) +
                                 (r.ok ? (protect ? ": WRITE-PROTECTED" : ": WRITABLE")

@@ -534,7 +534,10 @@ the sector only on status 0, WRITESLOT's character follows the reply) and
 writes one line per call into the OS-call trace (`SC2  READSEC S6,D1 T17
 sector 0 -> ok`), fed only while the trace's observer is on the Z80. The
 boot's own transfers are 6502 -> Z80 only and an idle decoder ignores them.
-`softcard2_card` also pins the loader's slot table at Z80 `$F3B9-$F3BF`
+The decoder is host-side, not in the blob: every restore (a rewind, Step
+Back's replays, an abandoned one) sets it back to idle, so a call started
+before the restored moment is lost to the trace rather than read into the
+next one (2026-12-02). `softcard2_card` also pins the loader's slot table at Z80 `$F3B9-$F3BF`
 (CCS 7710 = 3, Super Serial = 6, Disk II = 2) and the BIOS extension words
 at `$F38E-$F395` (`$0D54 $0D44 $1600 $DB00`, as sbabcoc measured).
 
@@ -4890,7 +4893,10 @@ or the port changes, every channel gets CC 123 + CC 120. Backends: CoreMIDI
 destinations, a virtual source, and Apple's DLS synth AudioUnit on macOS;
 WinMM on Windows; the ALSA sequencer on Linux when CMake finds ALSA; none in
 the browser (the .mid still works). Setting `midi_out_port` (absent = the
-first output listed, `none` = silence); Audio Mixer > MIDI out.
+first output listed, `none` = silence); Audio Mixer > MIDI out. A take
+still running when POM2 quits is saved, not dropped: the user data folder
+gets `pom2-YYYYmmdd-HHMMSS.mid` (never replacing a file) and the log names it
+(`MidiOutputCoordinator::saveRecordingInto`).
 
 Not modelled: MIDI IN from the host (`receiveMidi` exists for tests), the
 SD MIDI ][+ clone's `$C0nC/$C0nD` alias (Apple2TS answers it), the drum-sync
@@ -5588,9 +5594,21 @@ any Disk II drive, the //c+ on-board 3.5" drives, block cards, every
 `MountableMediaCard` bay (Liron units, the HDV card's drive 2), SmartPort units. The
 paths are matched with `fs::equivalent` first, unlocked (`sameImageFile`), so
 a relative Library path and an absolute CLI mount are one disk (bug hunt
-2026-09-17); under the lock it is string lookups only. The five panel ticks, the Slot Config rows and the Disk
-Library all call it; the checkbox is disabled on an empty drive because a
-notch belongs to a disk.
+2026-09-17); under the lock it is string lookups only. The Disk Library and
+the HDV panel call it with a file; the drive-level ticks (Disk II, 3.5",
+SmartPort panels, Slot Config rows, the drive rack) call
+`setDriveMediaNotch(controller, shownPath, protect)`, which first turns the
+path the drive shows into the file it saves into. The two differ for a
+diverted mount (§ External change below): the copy is then the guest's disk
+and the one notched, and phase 2 matches every medium by the file it saves
+into, so a notch on the image another program rewrote leaves the drive
+alone. Notching the image instead locked the other program out of its own
+file, left the copy writable, and the next rebuild or launch — which
+remounts the copy — brought the protected disk back writable (2026-12-02).
+A protect first runs `syncFloppyMedia`: a diverted mount takes a read-only
+copy for somebody else's file, so a commit landing after the notch would
+have opened yet another, writable, copy. The checkbox is disabled on an
+empty drive because a notch belongs to a disk.
 
 **A notch flipped on a mounted block image never strands what the guest
 already wrote** *(2026-09-09, bug hunt #14)*. `Block512Backing::takeWriteBack`
@@ -5762,7 +5780,18 @@ drives.
   `MediaBayInfo::divertedTo` / `remountPath()`. Those units are rebuilt from
   their bay keys (`smartport_slotN_unitK_path`, `media_slotN_bayK_path`),
   which every key write of the bay and `persistDivertedBayPaths` (Apply after
-  its flush, a machine switch, the quit) point at the sibling. A 3.5"
+  its flush, a machine switch, the quit) point at the sibling. The keys
+  follow at once, not only at those moments: a diversion bumps
+  `pom2::mediaDiversionEpoch()` (a floppy's first sibling in
+  `MediaAutosave::noteDiversion`, a hard disk's copy once it exists), and the
+  host compares it each frame (`MainWindow::persistMediaDiversions`) and runs
+  `StorageCoordinator::persistMediaDiversions` — the Apply keys plus each
+  diverted //c+ on-board drive's `disk35_path_N`, saved off the lock. Before
+  that, a crash after a background autosave diverted relaunched on the other
+  program's file. The quit commits the on-board 3.5" drives through
+  `StorageCoordinator::commitOnboardDisk35`, which tells the drive of a
+  diversion its own commit made, and only then reads the paths (2026-12-02).
+  A 3.5"
   image is stamped by contents only (its bytes may come from phase 1 of a
   two-phase mount, and no stat belongs under the machine lock). Block
   devices (HDV, 2IMG hard disks) are guarded since 2026-11-25 in two steps,
@@ -6412,7 +6441,33 @@ claims the file it was read from (`MountedMediaFileHold`, `MediaAutosave.h`:
 `DiskImage`, `Disk35Image`, `Block512Backing`, so the libretro core and
 `pom2_headless` too) and `mediaFileIsMounted` compares as files; while one
 is held, the open is served the older names as they stand, no marker is
-written, and the next open after the eject makes the move.
+written, and the next open after the eject makes the move. A copy cached
+under the 32-bit key of before 2026-11-07 (`adoptLegacyCopy`) follows the
+same rule: held, or its rename refused, it is served where it stands.
+
+Two resolves never move an older copy (`OlderCacheCopies::Leave`): the
+command line's, which runs before the window — so before the drives
+remembered from the last session are restored, when nothing can say which
+cache files they hold — and `pom2_headless --disk`'s. The registry is
+**per process**: a second POM2 window on the same user data folder is not
+seen, and opening the archive in one window moves a file under a drive of
+the other (its saves then fail, or go to a name nothing serves). That takes
+a cache left by an older POM2 — two disks of one name in an archive before
+2026-12-01, or any copy before 2026-11-07 — that copy in a drive of one
+window and the archive opened in the other; a cross-process claim would need a write per mount, some of them
+made under `stateMutex`, beside every image, so the limit is stated instead.
+
+Two names are one cache file when the host would store them as one:
+`nameFold` compares only the ASCII a name comes down to (an accented Latin
+letter is its base, a ligature its letters, any other character nothing),
+coarser than APFS / HFS+ (any case, either normal form) and NTFS (any case),
+so a composed and a decomposed "Été.dsk", or "été.dsk" and "ÉTÉ.DSK", get
+two files — the second with a `~N`. A name a host could not take with the
+key and a temporary's suffix around it (over about 200 bytes) is cut to 160
+bytes, its extension kept: a zip or 7z member, a gzip's name, a ShrinkIt or
+DiskCopy disk, a URL's last segment (`cacheLeaf`, `mediaUrlCachePath`). A
+gzip's, an exchange disk's or a URL's copy already cached under a whole name
+that fitted keeps it; a member's moves with the layout, as above.
 
 ### .7z archives (`SevenZipArchive`)
 
@@ -6442,6 +6497,20 @@ those words, and the player unpacks it on the host.
   `ISzAlloc`: a PPMd header names its own model size — 16 MiB from
   libarchive for five bytes, 192 MB at 7-Zip's `-mx9`, up to 4 GiB from a
   hostile one — so the cap is `max(block + 1 MiB, 256 MiB)`.
+- **The same ceiling bounds the whole reader, counted per decode.** The
+  reader keeps one decoded block (the SDK's cache), so going back to a block
+  decodes it again; and a few KB of archive can name a thousand blocks of
+  256 MiB of zeros. Every decode is charged its block's size before it runs
+  (`decodedBytes()`), and the read that would pass the ceiling is refused —
+  so no read order and no number of blocks gets past it. An entry with no
+  bytes (a folder, an empty file) never reaches the SDK, which would free
+  the cached block for it. The callers read block by block: the desktop
+  reads the set's other disks grouped by block, the mounted disk's first,
+  and `capSet` stops the set at what the reader will count — what it
+  decoded already (the playlist's block), then each block once; the libretro
+  core goes by name, and before a read leaves a block it copies out that
+  block's members still to come (`SevenZipMembers`). A block refused as
+  UNSUPPORTED stays refused without another decode.
 - **The SDK's block cache is flushed on every failure.** `SzArEx_Extract`
   marks the block cached before decoding it; kept after an UNSUPPORTED, the
   next member of that block was read out of a half-written buffer and
@@ -6461,8 +6530,10 @@ those words, and the player unpacks it on the host.
   image: another side of the set is not what the link would boot.
 
 Pinned by `seven_zip_archive` (LZMA, LZMA2, PPMd and BZip2 archives written
-by bsdtar, every byte of one flipped in turn, every truncation),
-`media_source` § 6 and `pom2_libretro_formats` (7z archives written by
+by bsdtar, every byte of one flipped in turn, every truncation; § 5 the
+decode count, on blocks of MiB of zeros from the writer in
+`tests/SevenZipFixtures.h`), `media_source` §§ 6 and 12 and
+`pom2_libretro_formats` (7z archives written by
 Python's liblzma from `7zFormat.txt`, booted through the core), and in the
 browser by `browser_files`, `wasm_setup_link` and `wasm_links_smoke` (a
 "copy"-method 7z served over HTTP, booted in Chrome, its link copied back).
@@ -11416,6 +11487,18 @@ length limits, and `W5100NameResolver::takeRateToken`
 (`W5100NameResolver.cpp:74`) is a token bucket — `kResolvesPerSecond = 4`,
 burst 16 — consumed only on a cache miss.
 
+**Lifetimes of a cached name.** A "no" is kept 30 s, an address 60 s (the
+TTL the NAT's DNS announces). An address past its 60 s is not erased before
+its replacement exists: the next ask starts one refresh and, while that
+refresh is slower than the bounded wait, refused by the meter or unable to
+start, gets the old address (serve-stale, as RFC 8767 describes). The
+refresh's own answer, yes or no, replaces it when it lands. A late answer is
+stamped when the worker had it, not when `poll()` folds it, and the NAT
+drains the mailbox on every pump, so an answer that came back long after its
+query cannot pass for a new one. `clearCache()` (the chip's power cycle, the
+NAT's NIC reset) bumps a generation: a lookup started before it posts
+nothing after it.
+
 **Declined with reasons** (reviewed, not defects): `Sn_MR` MULTI/ND is a
 feature POM2 does not offer rather than a wrong answer; the PacketPage
 frame-buffer window and `Rdy4TxNOW`-on-the-odd-read are datasheet-correct
@@ -14942,10 +15025,19 @@ changes.
   devices (//c external port, Liron card) already refuse a WRITE whose medium
   changed (`SmartPortBusDevice`, `pendingMedia_` → `$27`); a READ reply
   already built streams the block read before the swap, as a UniDisk that
-  holds the block in its RAM. Disk II: `installDisk` commits a burst in flight
-  to the OUTGOING image (`commitInFlightWrite`) — the detached copy, so to
-  memory, then dropped. [F] for the choice of error on each card (no
-  measurement of a real drive pulled mid-block); pinned in `session_machine`.
+  holds the block in its RAM. Disk II: a drive the controller is writing to
+  (`writeSessionOpen`: selected, turning, Q7 high) refuses the swap
+  (`DiskIICard::beginMediaChange`, the first step of `insertDisk` and
+  `installDisk`, so every route — `--mount`, the reopen, `/program/load`,
+  `/disk/mount`, the drive rack, an ordinary mount with no session — meets
+  it under the lock that swaps): the incoming file would take the rest of
+  the sector, and a torn sector is one a sector image then refuses to save
+  until the guest rewrites it, and one a WOZ saves as it is. The drive keeps its disk and
+  the reason says to run until the write ends (a RESET ends one never
+  finished). A burst on the other drive is committed to that drive's own
+  image (`commitInFlightWrite`) as before. [F] for the choice of error on
+  each card (no measurement of a real drive pulled mid-block); pinned in
+  `session_machine` and `two_phase_mount`.
 
 **Reopening the source disks** *(2026-11-29)*. A session saved by a person
 records, per drive, the path of the file it was reading: the optional
@@ -15525,7 +15617,11 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   PAL machine, a 6522's "flag just set" bit, the sub-tick of an accelerated
   bus clock — and no list of barriers can promise to have fenced them all.
   So before anything the present is witnessed (processor, cycle, the 64 KiB
-  the CPU sees, and every card with a processor of its own — a card with a
+  the CPU sees, the RAM behind that view by physical address — main and,
+  on a //e, the selected aux bank, each with its language card, so a byte
+  stored under RAMWRT or into a write-enabled bank under the ROM counts, and
+  so does the aux RAM the Premium SoftCard's Z80 runs in — and every card
+  with a processor of its own — a card with a
   replay pacing: its pacing and its whole blob, since a Z80 can stray in
   registers or memory the 6502 never sees; other cards' blobs are left out,
   the Echo+'s carries host-side synthesis no replay repeats), and the
@@ -16330,7 +16426,7 @@ while FT's IRQ bar shows only the last span a program brackets.
 | Execution | the opcode byte only (operand fetches bypass the `READ` macro) | every byte of the instruction; its own fetches are not data reads |
 | Banks | MAIN + AUX (no RamWorks) | + every RamWorks bank (a plane allocated on its first access), + a **ROM & I/O** column ($C000-$FFFF by CPU address) on the same rows, at the far right (MAIN, AUX, then ROM & I/O) |
 | $D000 bank 2 vs ROM | mixed in the $D0-$FF rows | apart: the LC's banks in MAIN/AUX, the ROM in its own column |
-| Who | every access; a Z80's reads / writes as the 6502's | the debugger's own pokes left out (`Memory::setUnattributedAccess`); a card's processor holding the bus is **DMA, amber** |
+| Who | every access; a Z80's reads / writes as the 6502's | the debugger's own pokes left out (`Memory::setUnattributedAccess`); a card's processor holding the bus is **DMA, amber**, and so is the Premium SoftCard //e's Z80, which works on the aux RAM without the bus and reports each access itself (`Memory::noteAuxCardAccess`, one pointer test on its path while the map is closed; its DRAM under the text page filed at aux `$0400-$07FF`, as the 6502's flipped accesses to it are) |
 | Rail sampling | one address per region: $0000 ($00-01), $0200 ($02-03, $08-1F, $60-BF), $0400 ($04-07), $2000, $4000, $C000/$D000 ($C0-CF lit for LC bank 1), $D000, $E000 | `Memory::debugBank` for every page — the same answer region by region, exact where a region is split |
 | Rail placement / colours | MAIN's on its right, AUX's on its left, facing; read `0x00FF7000`, write `0x000000FF`, ORed | right of each column; FT's colours with the FT palette, POM2's hues otherwise |
 | Aux text rail | `(TEXT && 80COL) \|\| ((GR \|\| MIXED) && DHIRES)` | `80COL && (TEXT \|\| MIXED \|\| (GR && DHIRES))`: mixed-mode 80-column text is lit, DHIRES without 80COL is not — what POM2's display reads |
@@ -16368,8 +16464,13 @@ RTI). Offered before the stop decision and marked on the offer, an
 instruction stopped at a PC breakpoint counted twice once resumed, and
 every IRQ added a phantom execution to the instruction it pre-empted. A
 hook that reports no retirement (`pom2_bench`'s) has each offer committed
-by the next. A clock that goes back (rewind, snapshot) clears the map and
-the monitor. **Clear** zeroes MAIN, ROM and AUX 0 in place and *releases*
+by the next. A clock that goes back (rewind, snapshot, a landed Step Back /
+Run Back) clears the map, the interrupt load and the monitor at the next
+event — access, offer, retirement or interrupt entry. "Back" is judged on
+the raw beam cycle, not on the 256-cycle stamp: until 2026-12-02 a Step
+Back of one instruction (2-7 cycles) usually stayed inside one stamp, the
+undone accesses stayed recorded and were counted twice when re-run.
+**Clear** zeroes MAIN, ROM and AUX 0 in place and *releases*
 the RamWorks planes (they come back on their next access): with an 8 MB
 RamWorks all touched, filling 130 planes was ~357 MiB written with the
 lock held, on the CPU thread after a rewind. `HeatData` is copyable, but

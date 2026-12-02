@@ -268,6 +268,62 @@ void testOutgoingMediumIsFlushed()
     fs::remove(b, ec);
 }
 
+// ── 5. no disk change under a write ──────────────────────────────────────
+// A drive the controller is writing to (selected, turning, Q7 high) keeps
+// its disk: the new one would take the rest of the sector, and both files a
+// torn one. Both forms refuse, touch nothing and say what to do; the other
+// drive stays free, and the same mount goes through once Q7 drops.
+void testNoMediumChangeUnderAWrite()
+{
+    const fs::path a = tmpPath("pom2_two_phase_writing_a.nib");
+    const fs::path b = tmpPath("pom2_two_phase_writing_b.nib");
+    const fs::path c = tmpPath("pom2_two_phase_writing_c.nib");
+    writeNibImage(a, 0xFF);
+    writeNibImage(b, 0xAA);
+    writeNibImage(c, 0xBB);
+    const std::vector<uint8_t> pristineA = readFile(a);
+    const std::vector<uint8_t> pristineB = readFile(b);
+
+    DiskIICard card(6);
+    card.setWriteBackEnabled(true);
+    assert(card.insertDisk(0, a.string()));
+    card.deviceSelectRead(0x9);            // motor on
+    card.deviceSelectWrite(0xF, 0x00);     // Q7 high → write mode
+    for (int i = 0; i < 200; ++i) {
+        card.deviceSelectWrite(0xC, 0x96);
+        card.advanceCycles(32);
+    }
+    assert(card.writeSessionOpen(0));
+
+    DiskImage   prepared;
+    std::string error;
+    assert(DiskIICard::prepareDisk(b.string(), true, prepared, error));
+    assert(!card.installDisk(0, std::move(prepared)));
+    const std::string why = card.getLastError(0);
+    assert(why.find("being written") != std::string::npos &&
+           why.find("write ends") != std::string::npos);
+    assert(!card.insertDisk(0, b.string()));
+    assert(card.getDiskPath(0) == a.string() && card.writeSessionOpen(0));
+    assert(readFile(a) == pristineA && readFile(b) == pristineB &&
+           "a refused mount saved or changed a file");
+
+    assert(card.insertDisk(1, c.string()));
+    assert(card.writeSessionOpen(0));
+
+    card.deviceSelectRead(0xE);            // Q7 low → the write is over
+    assert(!card.writeSessionOpen(0));
+    DiskImage again;
+    assert(DiskIICard::prepareDisk(b.string(), true, again, error));
+    assert(card.installDisk(0, std::move(again)));
+    assert(card.getDiskPath(0) == b.string());
+
+    std::printf("[ OK ] no disk change under a write\n");
+    std::error_code ec;
+    fs::remove(a, ec);
+    fs::remove(b, ec);
+    fs::remove(c, ec);
+}
+
 } // namespace
 
 int main()
@@ -276,6 +332,7 @@ int main()
     testFailurePaths();
     testSameFileWithUnsavedWritesIsNotRolledBack();
     testOutgoingMediumIsFlushed();
+    testNoMediumChangeUnderAWrite();
     std::printf("two_phase_mount: all assertions passed\n");
     return 0;
 }

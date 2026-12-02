@@ -321,6 +321,19 @@ inline uint64_t nextMediaCaptureSeq()
     return counter.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 
+/// Counts the moments a mounted medium began saving into a file other than
+/// the one its settings key names: a floppy's first `.guest-…` sibling
+/// (`MediaAutosave::noteDiversion`), a hard disk's copy once it exists
+/// (Block512Backing.cpp). The keys used to learn of it only at the next
+/// Apply, machine switch or clean quit, so a crash in between relaunched on
+/// the other program's file. The host compares it once a frame and rewrites
+/// the media keys when it moved (`StorageCoordinator::persistMediaDiversions`).
+inline std::atomic<uint64_t>& mediaDiversionEpoch()
+{
+    static std::atomic<uint64_t> epoch{0};
+    return epoch;
+}
+
 /// The file work of one commit. `target` is where to write: the image, or
 /// the sibling a diverted mount writes to. `wholeSurface` is true for the
 /// sibling — the callee must then write the medium's COMPLETE contents and
@@ -362,6 +375,10 @@ namespace detail {
 /// table for the process, so code with no machine at hand — the media cache
 /// tidying its own files (MediaSource.cpp) — can ask whether a drive uses a
 /// file, whichever host (desktop, libretro core, headless) did the mount.
+/// Of THIS process only: a second POM2 on the same user data folder keeps
+/// its own table, and nothing here sees its drives. A resolve that may run
+/// beside a POM2 window (pom2_headless) leaves older cache copies alone
+/// instead (`OlderCacheCopies::Leave`, MediaSource.h).
 struct MountedMediaFiles {
     struct Entry {
         std::string               path;
@@ -680,6 +697,8 @@ public:
     /// without retiring or replacing any outstanding background operation.
     void noteDiversion(const std::string& path) {
         if (path.empty()) return;
+        if (path != divertedTo_)
+            mediaDiversionEpoch().fetch_add(1, std::memory_order_release);
         divertedTo_ = path;
         holdMediaSideFile(path, holdToken());
     }

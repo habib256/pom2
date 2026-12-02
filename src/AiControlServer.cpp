@@ -122,8 +122,8 @@ std::optional<std::string> safeCwdRelativePath(const std::string& in,
 {
     namespace fs = std::filesystem;
     if (in.empty()) return std::nullopt;
-    // Before anything looks at the string's SHAPE: see pathHasControlBytes.
-    if (pathHasControlBytes(in)) return std::nullopt;
+    // Before its SHAPE is read: pathHasControlBytes; non-UTF-8 (u8path throws on Windows).
+    if (pathHasControlBytes(in) || !wellFormedUtf8(in)) return std::nullopt;
     // ...and a path on another machine before any file call: a UNC share, a
     // "\\?\" or "//host" spelling, the automounter's /net (SessionMedia.h).
     // weakly_canonical below would already PROBE it, and on Windows that
@@ -716,12 +716,12 @@ bool AiControlServer::readRequest(socket_t fd, Request& req)
         // A body with no Content-Length: read as empty, it changed the
         // request — `POST /reset {"kind":"soft"}` became the default HARD
         // reset and answered 200. Refused when the bytes are here, or come
-        // in a second write within 50 ms (a stray CRLF is tolerated).
-        // Not when the bytes begin a request line: a PIPELINED second
-        // request (unread: one per connection) — the first gets its answer.
+        // in a second write within the window (setLateBodyWait; a stray CRLF
+        // is tolerated). Not when the bytes begin a request line: a PIPELINED
+        // second request (unread: one per connection) — the first gets its answer.
         size_t extra = buffer.find_first_not_of("\r\n", bodyStart);
         if (extra == std::string::npos) {
-            aictl::appendLateBytes(fd, buffer, 50);
+            aictl::appendLateBytes(fd, buffer, beginLateBodyWait());
             extra = buffer.find_first_not_of("\r\n", bodyStart);
         }
         if (extra != std::string::npos && !aictl::beginsRequestLine(buffer, extra)) {

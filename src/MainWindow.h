@@ -331,6 +331,7 @@ public:
     /// flushed under the lock in `~MainWindow` moments earlier, and quitting
     /// used to flush twice — once locked, once not.
     void persistSession(bool flushMedia = true);
+    void persistMediaDiversions();   ///< each frame: keys follow a diverted disk
 
     /// Build and mount a ProDOS /HOST/ volume from `path` (guest writes go
     /// back to the folder) on an HDV card, auto-provisioning the card when

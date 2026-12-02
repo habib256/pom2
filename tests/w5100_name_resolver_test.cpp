@@ -139,6 +139,191 @@ void testSuccessExpires()
     std::printf("  a resolved address expires and is asked again: OK\n");
 }
 
+// ── A stale address is served while its refresh runs ─────────────────────
+//
+// The expired entry used to be erased before the refresh was asked: a host
+// slower than the bounded wait, or the rate meter saying no, turned a name
+// the guest had reached a minute ago into DIPR 0.0.0.0.
+void testStaleAddressServedDuringSlowRefresh()
+{
+    std::atomic<int> calls{ 0 };
+    std::atomic<uint32_t> answer{ 0x0100000Au };
+    std::atomic<bool> slow{ false };
+    W5100NameResolver resolver([&](const std::string&) {
+        ++calls;
+        if (slow) std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        return answer.load();
+    });
+    resolver.setPositiveTtl(std::chrono::milliseconds(20 * pom2test::timeScale()));
+
+    assert(resolver.resolve("cdn.test", 1000).address == 0x0100000Au);
+    answer = 0x0200000Au;
+    slow   = true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(40 * pom2test::timeScale()));
+
+    // The refresh cannot answer within 5 ms: the old address, not Pending.
+    auto r = resolver.resolve("cdn.test", 5);
+    assert(r.status == Status::Resolved && r.address == 0x0100000Au);
+    // The refresh runs on its own thread, which a loaded machine may start
+    // late: wait for it rather than for 5 ms of luck.
+    for (int i = 0; i < 2000 && calls < 2; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    assert(calls == 2);
+    // Asked again while the refresh runs: the same, and no second lookup.
+    r = resolver.resolve("cdn.test", 5);
+    assert(r.status == Status::Resolved && r.address == 0x0100000Au);
+    assert(resolver.peek("cdn.test").address == 0x0100000Au);
+    assert(calls == 2);
+
+    // The refresh lands through poll() and replaces it. A long lifetime from
+    // here on, so the new answer cannot go stale while the test looks at it.
+    resolver.setPositiveTtl(std::chrono::seconds(60));
+    for (int i = 0; i < 200 && resolver.peek("cdn.test").address != 0x0200000Au; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        resolver.poll();
+    }
+    r = resolver.resolve("cdn.test", 0);
+    assert(r.status == Status::Resolved && r.address == 0x0200000Au);
+    assert(calls == 2);
+
+    std::printf("  a stale address is served while a slow refresh runs: OK\n");
+}
+
+// ── A refresh that fails keeps the address, for a bounded time ───────────
+//
+// The host's resolver answers "no" for a network that is down as for a name
+// that is gone. A failed refresh used to replace the address with that "no"
+// for 30 s: a laptop waking lost every host the guest was talking to.
+void testFailedRefreshKeepsTheAddress()
+{
+    std::atomic<int> calls{ 0 };
+    std::atomic<uint32_t> answer{ 0x0100000Au };
+    W5100NameResolver resolver([&](const std::string&) {
+        ++calls;
+        return answer.load();
+    });
+    resolver.setPositiveTtl(std::chrono::milliseconds(20 * pom2test::timeScale()));
+    resolver.setFailureTtl(std::chrono::seconds(60));
+    resolver.setMaxStale(std::chrono::seconds(60));
+
+    assert(resolver.resolve("kept.test", 1000).address == 0x0100000Au);
+    answer = 0;                                    // the network goes away
+    std::this_thread::sleep_for(std::chrono::milliseconds(40 * pom2test::timeScale()));
+
+    auto r = resolver.resolve("kept.test", 1000);  // the refresh says "no"
+    assert(calls == 2);
+    assert(r.status == Status::Resolved && r.address == 0x0100000Au);
+    // Held: served again without another lookup while the failure is recent.
+    r = resolver.resolve("kept.test", 1000);
+    assert(r.status == Status::Resolved && r.address == 0x0100000Au);
+    assert(resolver.peek("kept.test").address == 0x0100000Au);
+    assert(calls == 2);
+
+    // Past the bound the name is asked afresh, and a "no" is then a "no".
+    resolver.setMaxStale(std::chrono::milliseconds(0));
+    r = resolver.resolve("kept.test", 1000);
+    assert(calls == 3);
+    assert(r.status == Status::Failed);
+
+    std::printf("  a failed refresh keeps the address, up to a bound: OK\n");
+}
+
+void testStaleAddressServedWhenRateLimited()
+{
+    std::atomic<int> calls{ 0 };
+    W5100NameResolver resolver([&](const std::string&) {
+        ++calls;
+        return 0x0100000Au;
+    });
+    resolver.setPositiveTtl(std::chrono::milliseconds(20 * pom2test::timeScale()));
+    assert(resolver.resolve("known.test", 1000).status == Status::Resolved);
+    std::this_thread::sleep_for(std::chrono::milliseconds(40 * pom2test::timeScale()));
+
+    // Empty the bucket with new names.
+    bool refused = false;
+    for (int i = 0; i < 4 * W5100NameResolver::kResolveBurst && !refused; ++i)
+        refused = resolver.resolve("drain" + std::to_string(i) + ".test", 1000).status ==
+                  Status::Refused;
+    assert(refused);
+    const int before = calls;
+    const auto r = resolver.resolve("known.test", 1000);
+    assert(r.status == Status::Resolved && r.address == 0x0100000Au);
+
+    // A refused refresh is not "under way": once the bucket refills, the
+    // next ask does reach the host.
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    assert(resolver.resolve("known.test", 1000).status == Status::Resolved);
+    assert(calls > before);
+
+    std::printf("  a stale address is served when the meter refuses its refresh: OK\n");
+}
+
+// ── A late answer keeps the time it was given, not the time it was read ──
+//
+// The mailbox entry was stamped when poll() folded it, so an answer that
+// waited there came out fresh and was trusted for a whole lifetime.
+void testLateAnswerKeepsItsAge()
+{
+    std::atomic<bool> answered{ false };
+    W5100NameResolver resolver([&](const std::string&) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        answered = true;
+        return 0x0100000Au;
+    });
+    const auto ttl = std::chrono::milliseconds(50 * pom2test::timeScale());
+    resolver.setPositiveTtl(ttl);
+
+    assert(resolver.resolve("late.answer.test", 1).status == Status::Pending);
+    for (int i = 0; i < 200 && !answered; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    assert(answered);
+    // Its mailbox write, then a whole lifetime, all before anyone polls.
+    std::this_thread::sleep_for(std::chrono::milliseconds(100 * pom2test::timeScale()) + ttl);
+    resolver.poll();
+    assert(resolver.cacheSize() == 1);
+    assert(resolver.peek("late.answer.test").status == Status::Pending);   // already stale
+
+    std::printf("  a late answer is as old as the lookup that gave it: OK\n");
+}
+
+// ── clearCache() also cuts off lookups still running ─────────────────────
+//
+// A NIC reset or a power cycle clears the cache; a lookup abandoned before it
+// used to post its answer after it, and that answer came back into the clean
+// cache (a failure pinned the name for another 30 s).
+void testClearCacheDropsLookupsInFlight()
+{
+    std::atomic<bool> release{ false };
+    W5100NameResolver resolver([&](const std::string& name) -> uint32_t {
+        if (name == "before.reset.test")
+            while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return 0;
+    });
+
+    assert(resolver.resolve("before.reset.test", 1).status == Status::Pending);
+    resolver.clearCache();
+    release = true;
+    // A control lookup abandoned AFTER the reset must still land; it is
+    // started once the first one has been released, and the two are drained
+    // for a while afterwards so a slow post of the first would be seen.
+    assert(resolver.resolve("after.reset.test", 0).status != Status::Refused);
+    bool landed = false;
+    for (int i = 0; i < 200 && !landed; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        resolver.poll();
+        landed = resolver.peek("after.reset.test").status == Status::Failed;
+    }
+    assert(landed);
+    for (int i = 0; i < 20; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        resolver.poll();
+    }
+    assert(resolver.peek("before.reset.test").status == Status::Pending);
+    assert(resolver.cacheSize() == 1);
+
+    std::printf("  clearCache() drops what lookups begun before it answer: OK\n");
+}
+
 // ── A slow lookup times out, then lands via poll() ───────────────────────
 //
 // This is the rule the whole class exists for: resolve() is called on the CPU
@@ -303,6 +488,11 @@ int main()
     testFailureIsCachedToo();
     testFailureExpires();
     testSuccessExpires();
+    testStaleAddressServedDuringSlowRefresh();
+    testFailedRefreshKeepsTheAddress();
+    testStaleAddressServedWhenRateLimited();
+    testLateAnswerKeepsItsAge();
+    testClearCacheDropsLookupsInFlight();
     testSlowLookupTimesOutThenArrives();
     testInFlightLookupsAreCapped();
     testNewLookupsAreRateLimited();

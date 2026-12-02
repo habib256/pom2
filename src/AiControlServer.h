@@ -114,10 +114,12 @@
 #include "SessionMedia.h"    // SessionHostPath (reopenRecordedDisks)
 #include "SessionDebugger.h" // DebuggerRestore (parseDebuggerRestore)
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -227,6 +229,20 @@ public:
     /// Stop the listener and join the worker. Safe to call repeatedly.
     void stop();
 
+    /// How long a POST with no Content-Length waits, once its header block
+    /// is read and nothing follows it, for bytes a client sent in a second
+    /// write (readRequest refuses such a body rather than read the request
+    /// as bodiless). `onWait`, when given, runs on the server's thread as
+    /// that wait begins: a test sends its late body exactly then, under a
+    /// window long enough for any runner, instead of guessing with a sleep.
+    /// Thread-safe; `setLateBodyWait(kLateBodyWaitMs)` is the default back.
+    static constexpr int kLateBodyWaitMs = 50;
+    void setLateBodyWait(int waitMs, std::function<void()> onWait = {}) {
+        std::lock_guard<std::mutex> lk(lateBodyMtx_);
+        lateBodyWaitMs_ = std::clamp(waitMs, 0, 60000);
+        onLateBodyWait_ = std::move(onWait);
+    }
+
     bool     isRunning() const { return running_.load(); }
     uint16_t getPort()   const { return port_;           }
     uint64_t requestsServed() const { return requestsServed_.load(); }
@@ -293,6 +309,24 @@ private:
     mutable std::mutex    authMtx_;
     int                   authFailures_ = 0;
     std::chrono::steady_clock::time_point authWindowStart_{};
+
+    // ─── Late request body (setLateBodyWait) ─────────────────────────────
+    // A leaf lock: both are copied out and the hook runs unlocked.
+    std::mutex            lateBodyMtx_;
+    int                   lateBodyWaitMs_ = kLateBodyWaitMs;
+    std::function<void()> onLateBodyWait_;
+    /// readRequest's late-body wait begins: runs the hook, returns the window.
+    int beginLateBodyWait() {
+        std::function<void()> onWait;
+        int waitMs = kLateBodyWaitMs;
+        {
+            std::lock_guard<std::mutex> lk(lateBodyMtx_);
+            waitMs = lateBodyWaitMs_;
+            onWait = onLateBodyWait_;
+        }
+        if (onWait) onWait();
+        return waitMs;
+    }
 
     // ─── /mouse running state ────────────────────────────────────────────
     // Running Apple-cursor counters mirrored from MainWindow's own
