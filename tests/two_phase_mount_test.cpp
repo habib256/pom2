@@ -35,12 +35,14 @@
 #include "DiskIICard.h"
 #include "DiskImage.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -472,6 +474,204 @@ void testSectorImageAfterAStepBackIntoAWrite()
     fs::remove(recovered, ec);
 }
 
+// ── 9. the other drive selected during the write ─────────────────────────
+// Q7 stays high across a drive select: the write ends on drive 1 and goes
+// on over drive 2, which had no copy of its track, so a save of drive 2 was
+// refused on the sector it was in the middle of. Drive 2 now takes a copy as
+// at a Q7 rise. Each drive keeps its own: a Step Back into the part of the
+// write that was on drive 1 still finds drive 1's.
+void testSectorImageAfterADriveSelectUnderAWrite()
+{
+    fs::path recovered1, recovered2;
+    const fs::path d1 = freshSectorImage("pom2_two_phase_select_1.dsk", recovered1);
+    const fs::path d2 = freshSectorImage("pom2_two_phase_select_2.dsk", recovered2);
+    const std::vector<uint8_t> pristine1 = readFile(d1);
+    const std::vector<uint8_t> pristine2 = readFile(d2);
+
+    DiskIICard card(6);
+    card.setWriteBackEnabled(true);
+    assert(card.insertDisk(0, d1.string()) && card.insertDisk(1, d2.string()));
+    startWriting(card, 100);
+    std::vector<uint8_t> onDrive1;
+    card.appendSnapshotState(onDrive1);      // a rewind frame, mid-sector on drive 1
+    keepWriting(card, 50);
+    card.deviceSelectRead(0xB);              // drive 2, Q7 still high
+    assert(card.writeSessionOpen(1) && !card.writeSessionOpen(0));
+    keepWriting(card, 200);
+    assert(!card.driveImage(1).trackHoldsEverySector(0) &&
+           "test setup failed: the write did not tear drive 2's track");
+
+    assert(card.flushDrive(1) && "a save of the drive selected during the write was refused");
+    assert(readFile(d2) == pristine2 && !fs::exists(recovered2));
+    assert(card.writeSessionOpen(1) && !card.driveImage(1).trackHoldsEverySector(0) &&
+           "the save took the live track away from the write");
+
+    card.loadSnapshotState(onDrive1.data(), onDrive1.size());
+    assert(card.writeSessionOpen(0) && !card.driveImage(0).trackHoldsEverySector(0));
+    assert(card.ejectDisk(0) && "a Step Back into the write on drive 1 lost its copy");
+    assert(readFile(d1) == pristine1 && !fs::exists(recovered1));
+    assert(card.ejectDisk(1) && readFile(d2) == pristine2);
+
+    std::printf("[ OK ] the other drive selected during the write\n");
+    std::error_code ec;
+    for (const auto& p : {d1, d2, recovered1, recovered2}) fs::remove(p, ec);
+}
+
+// A write the way RWTS lays it, nibble for nibble, from where the head is to
+// `until`: track 0 of `from`, whose sync and address fields are the mounted
+// disk's own and whose data fields hold another disk's bytes. The legacy gate
+// writes the slot after the one it stands on.
+void writeTrackOf(DiskIICard& card, int drive, const DiskImage& from, int until)
+{
+    constexpr int n = DiskImage::kNibblesPerTrack;
+    card.deviceSelectRead(0x9);              // motor on
+    card.deviceSelectWrite(0xF, 0x00);       // Q7 high
+    for (int guard = 0; guard < n; ++guard) {
+        const int next = (card.getTrackPosition(drive) + 1) % n;
+        card.deviceSelectWrite(0xC, from.nibbleAt(0, next));
+        card.advanceCycles(32);
+        if (next == until) return;
+    }
+}
+
+// Where the k-th data field (D5 AA AD) of track 0 starts.
+int dataField(const DiskImage& img, int k)
+{
+    for (int i = 1; i + 2 < DiskImage::kNibblesPerTrack; ++i)
+        if (img.nibbleAt(0, i) == 0xD5 && img.nibbleAt(0, i + 1) == 0xAA &&
+            img.nibbleAt(0, i + 2) == 0xAD && k-- == 0) return i;
+    return -1;
+}
+
+// A disk of 0xA7 bytes, the source of the sectors these writes complete.
+std::unique_ptr<DiskImage> otherDisk(const fs::path& p)
+{
+    std::vector<uint8_t> bytes(DiskImage::kBytesPerImage, 0xA7);
+    std::ofstream(p, std::ios::binary | std::ios::trunc)
+        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    auto img = std::make_unique<DiskImage>();
+    assert(img->loadFile(p.string()));
+    return img;
+}
+
+// The file once saved: one sector of track 0 holds the completed write, every
+// other sector — the unfinished one included — what the disk held before.
+void assertOneSectorWritten(const std::vector<uint8_t>& file, const std::vector<uint8_t>& pristine)
+{
+    assert(file.size() == pristine.size());
+    int written = 0;
+    for (std::size_t s = 0; s < file.size() / 256; ++s) {
+        const auto at = static_cast<std::ptrdiff_t>(s * 256);
+        if (std::equal(file.begin() + at, file.begin() + at + 256, pristine.begin() + at)) continue;
+        assert(s < 16 && std::all_of(file.begin() + at, file.begin() + at + 256,
+                                     [](uint8_t b) { return b == 0xA7; }));
+        ++written;
+    }
+    assert(written == 1 && "the completed sector, and only it, reaches the file");
+}
+
+// ── 10. the drive deselected in the middle of a sector ───────────────────
+// The write completes one sector, then the program selects drive 2 with Q7
+// still high, half-way through the next. The head has left drive 1's write:
+// the sector it was in the middle of gets back what it held, the completed
+// one stays, and drive 1's image saves — it used to be refused with a
+// `.recovered.woz` beside it.
+void testDeselectCutsTheWrite()
+{
+    fs::path recovered1, recovered2;
+    const fs::path d1 = freshSectorImage("pom2_two_phase_cut_1.dsk", recovered1);
+    const fs::path d2 = freshSectorImage("pom2_two_phase_cut_2.dsk", recovered2);
+    const fs::path src = tmpPath("pom2_two_phase_cut_src.dsk");
+    const auto other = otherDisk(src);
+    const std::vector<uint8_t> pristine1 = readFile(d1);
+    const std::vector<uint8_t> pristine2 = readFile(d2);
+
+    DiskIICard card(6);
+    card.setWriteBackEnabled(true);
+    assert(card.insertDisk(0, d1.string()) && card.insertDisk(1, d2.string()));
+    writeTrackOf(card, 0, *other, dataField(*other, 1) + 100);
+    assert(!card.driveImage(0).trackHoldsEverySector(0) && "test setup failed: nothing torn");
+    card.deviceSelectRead(0xB);              // drive 2, Q7 still high
+    assert(card.writeSessionOpen(1) && card.driveImage(0).trackHoldsEverySector(0));
+    assert(card.flushDrive(0) && "the drive left in the middle of a sector was refused");
+    assertOneSectorWritten(readFile(d1), pristine1);
+    assert(!fs::exists(recovered1));
+    assert(card.ejectDisk(0) && card.ejectDisk(1) && readFile(d2) == pristine2);
+
+    std::printf("[ OK ] the drive deselected in the middle of a sector\n");
+    std::error_code ec;
+    for (const auto& p : {d1, d2, recovered1, recovered2, src}) fs::remove(p, ec);
+}
+
+// ── 11. the spindle stopping in the middle of a sector ───────────────────
+// Motor off with Q7 still high: the drive coasts (the save during the coast
+// is a save mid-write), then the platter stops under the write. There, and
+// not at the motor-off, the unfinished sector gets back what it held; the
+// completed one stays. A Step Back to before the stop finds the copy again.
+void testSpindleStopCutsTheWrite()
+{
+    fs::path recovered;
+    const fs::path d = freshSectorImage("pom2_two_phase_stop.dsk", recovered);
+    const fs::path src = tmpPath("pom2_two_phase_stop_src.dsk");
+    const auto other = otherDisk(src);
+    const std::vector<uint8_t> pristine = readFile(d);
+
+    DiskIICard card(6);
+    card.setWriteBackEnabled(true);
+    assert(card.insertDisk(0, d.string()));
+    writeTrackOf(card, 0, *other, dataField(*other, 1) + 100);
+    card.deviceSelectRead(0x8);              // motor off: the 556 coast begins
+    std::vector<uint8_t> coasting;
+    card.appendSnapshotState(coasting);      // a rewind frame before the stop
+    assert(card.writeSessionOpen(0) && !card.driveImage(0).trackHoldsEverySector(0) &&
+           "the motor-off already cut the write");
+    card.advanceCycles(3'000'000);           // past the coast: the spindle stops
+    assert(!card.isMotorOn() && !card.writeSessionOpen(0));
+    assert(card.driveImage(0).trackHoldsEverySector(0));
+    assert(card.flushDrive(0) && "the disk the spindle stopped under was refused");
+    assertOneSectorWritten(readFile(d), pristine);
+    assert(!fs::exists(recovered));
+
+    card.loadSnapshotState(coasting.data(), coasting.size());
+    assert(card.writeSessionOpen(0) && !card.driveImage(0).trackHoldsEverySector(0));
+    assert(card.ejectDisk(0) && "a Step Back across the stop lost the copy");
+    assertOneSectorWritten(readFile(d), pristine);
+    assert(!fs::exists(recovered));
+
+    std::printf("[ OK ] the spindle stopping in the middle of a sector\n");
+    std::error_code ec;
+    for (const auto& p : {d, recovered, src}) fs::remove(p, ec);
+}
+
+// ── 12. the program ends its own write in the middle of a sector ─────────
+// Q7 dropped by the program half-way through a data field is the program's
+// write logic, not the head taken away: the torn sector is the program's, a
+// sector image cannot hold it, and its save is still refused, the surface
+// saved beside it (DiskImage_WriteBack.cpp, rule 2).
+void testProgramEndedWriteStillRefused()
+{
+    fs::path recovered;
+    const fs::path d = freshSectorImage("pom2_two_phase_q7low.dsk", recovered);
+    const fs::path src = tmpPath("pom2_two_phase_q7low_src.dsk");
+    const auto other = otherDisk(src);
+    const std::vector<uint8_t> pristine = readFile(d);
+
+    DiskIICard card(6);
+    card.setWriteBackEnabled(true);
+    assert(card.insertDisk(0, d.string()));
+    writeTrackOf(card, 0, *other, dataField(*other, 1) + 100);
+    card.deviceSelectRead(0xE);              // Q7 low: the program ends its write
+    assert(!card.writeSessionOpen(0) && !card.driveImage(0).trackHoldsEverySector(0));
+    assert(!card.flushDrive(0) && "a sector the program tore was saved");
+    assert(readFile(d) == pristine && fs::exists(recovered));
+    card.setWriteBackEnabled(false);
+    assert(card.ejectDisk(0));
+
+    std::printf("[ OK ] a write the program ends mid-sector is still refused\n");
+    std::error_code ec;
+    for (const auto& p : {d, recovered, src}) fs::remove(p, ec);
+}
+
 } // namespace
 
 int main()
@@ -484,6 +684,10 @@ int main()
     testSectorImageUnderAWrite();
     testSectorImageAfterAHeadStepUnderAWrite();
     testSectorImageAfterAStepBackIntoAWrite();
+    testSectorImageAfterADriveSelectUnderAWrite();
+    testDeselectCutsTheWrite();
+    testSpindleStopCutsTheWrite();
+    testProgramEndedWriteStillRefused();
     std::printf("two_phase_mount: all assertions passed\n");
     return 0;
 }

@@ -234,6 +234,8 @@ jobs:
       # bounded-raster jobs and imagewriter_pdf's decimal-comma case must RUN
       # here (2026-11-02: both skipped on the first complete run after the
       # guard was widened). Same rule as libslirp for slirp_loopback_fence.
+      # autofs too: session_machine's /net fence cases need a live automounter
+      # (the "Real automounter maps" step below sets it up).
       - name: Install build dependencies
         run: |
           sudo apt-get -o Acquire::Retries=3 update
@@ -241,7 +243,7 @@ jobs:
           # downloads while keeping every test dependency mandatory.
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
             cmake g++ pkg-config libglfw3-dev libgl1-mesa-dev \
-            libslirp-dev libglib2.0-dev ccache ghostscript locales
+            libslirp-dev libglib2.0-dev ccache ghostscript locales autofs
           sudo locale-gen fr_FR.UTF-8
           pkg-config --exists slirp
           gs --version
@@ -344,6 +346,59 @@ jobs:
           # and still clear 300 — tools/ctest_registered.txt lists every one.
           ../tools/check_ctest_inventory.sh --self-test
           ../tools/check_ctest_inventory.sh .
+
+      # The /net fence (src/SessionMedia.cpp) stops before any lookup in an
+      # autofs mount whose map answers any name, decided by the mount
+      # /proc/self/mountinfo names and not by the folder's name. Proven here on
+      # a live automounter: the built-in -hosts map at /pom2net and a program
+      # map at /pom2prog (neither is called "net"). The program map mounts
+      # nothing and logs every key it is asked for, so session_machine can
+      # show that a refused path was never looked up, and that a lookup made
+      # on purpose is. POM2_TEST_AUTOFS_REQUIRED makes the test FAIL if the
+      # variables did not reach it. If the automounter does not come up, this
+      # step fails; it never skips.
+      - name: Real automounter maps for the /net fence
+        run: |
+          set -euo pipefail
+          sudo install -d -m 0755 /run/pom2-autofs
+          sudo install -m 0644 /dev/null /run/pom2-autofs/keys.log
+          printf '%s\n' '#!/bin/sh' \
+            '# POM2 CI program map: log the key, mount nothing.' \
+            'printf "%s\n" "$1" >> /run/pom2-autofs/keys.log' \
+            'exit 0' | sudo tee /etc/auto.pom2prog > /dev/null
+          sudo chmod 0755 /etc/auto.pom2prog
+          printf '%s\n' '/pom2net -hosts --timeout=60' \
+            '/pom2prog /etc/auto.pom2prog --timeout=60' | sudo tee /etc/auto.master > /dev/null
+          if ! sudo systemctl restart autofs; then
+            echo "::error::the automounter (autofs.service) did not start"
+            sudo journalctl -u autofs --no-pager | tail -n 50 || true
+            exit 1
+          fi
+          mounted() {
+            grep -Eq ' /pom2net .* - autofs -hosts .*indirect' /proc/self/mountinfo &&
+              grep -Eq ' /pom2prog .* - autofs /etc/auto\.pom2prog .*indirect' /proc/self/mountinfo
+          }
+          for _ in $(seq 1 40); do mounted && break; sleep 0.25; done
+          grep autofs /proc/self/mountinfo || true
+          if ! mounted; then
+            echo "::error::the automounter did not mount /pom2net (-hosts) and /pom2prog (program map)"
+            systemctl status autofs --no-pager || true
+            sudo journalctl -u autofs --no-pager | tail -n 50 || true
+            exit 1
+          fi
+          # The map answers: a lookup reaches the program and is logged.
+          ls /pom2prog/pom2-ci-control > /dev/null 2>&1 || true
+          if ! grep -qx 'pom2-ci-control' /run/pom2-autofs/keys.log; then
+            echo "::error::a lookup under /pom2prog did not reach the program map"
+            sudo journalctl -u autofs --no-pager | tail -n 50 || true
+            exit 1
+          fi
+          {
+            echo "POM2_TEST_AUTOFS_HOSTS=/pom2net"
+            echo "POM2_TEST_AUTOFS_PROGRAM=/pom2prog"
+            echo "POM2_TEST_AUTOFS_PROGRAM_LOG=/run/pom2-autofs/keys.log"
+            echo "POM2_TEST_AUTOFS_REQUIRED=1"
+          } >> "$GITHUB_ENV"
 
       # --parallel $(nproc), not the historical 2. The suite used to be green
       # only BECAUSE it ran two-wide: 132 of 189 declared TIMEOUTs were 5 or
@@ -562,6 +617,44 @@ jobs:
       - name: Verify Windows file associations in an isolated registry key
         shell: powershell
         run: ./tests/windows_file_associations_test.ps1
+
+      # The /net fence (src/SessionMedia.cpp) lets a drive letter the user
+      # mapped to a share pass, and refuses the same share named by a link.
+      # Proven here on a real one: share a folder of the job's own, map a free
+      # letter to it over SMB through the loopback, and hand both to
+      # session_machine. POM2_TEST_MAPPED_DRIVE_REQUIRED makes the test FAIL
+      # if the variables did not reach it. A mapping that cannot be made fails
+      # this step; it never skips.
+      - name: Map a network drive for the /net fence
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'pom2-mapped-share'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          net share "pom2share=$dir" "/GRANT:$($env:USERNAME),FULL"
+          if ($LASTEXITCODE -ne 0) { throw "net share failed (exit $LASTEXITCODE)" }
+          $used = [System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpperInvariant() }
+          $free = 'Z', 'Y', 'X', 'W', 'V', 'U' | Where-Object { $used -notcontains $_ } | Select-Object -First 1
+          if (-not $free) { throw 'no free drive letter between U: and Z:' }
+          $letter = "$($free):"
+          $unc = $null
+          foreach ($server in @('localhost', $env:COMPUTERNAME)) {
+            net use $letter "\\$server\pom2share" /persistent:no
+            if ($LASTEXITCODE -eq 0) { $unc = "\\$server\pom2share"; break }
+          }
+          if (-not $unc) { throw "could not map $letter to the share" }
+          $kind = [System.IO.DriveInfo]::new($letter).DriveType
+          if ($kind -ne [System.IO.DriveType]::Network) { throw "$letter is not a network drive ($kind)" }
+          # .NET, not the PowerShell provider: it knows the drives of the
+          # session, mapped a moment ago or not.
+          [System.IO.File]::WriteAllText("$letter\pom2-probe.txt", 'ok')
+          if (-not [System.IO.File]::Exists((Join-Path $dir 'pom2-probe.txt'))) { throw "$letter does not reach $dir" }
+          [System.IO.File]::Delete("$letter\pom2-probe.txt")
+          net use
+          Add-Content -Path $env:GITHUB_ENV -Value @(
+            "POM2_TEST_MAPPED_DRIVE=$letter",
+            "POM2_TEST_MAPPED_SHARE=$unc",
+            'POM2_TEST_MAPPED_DRIVE_REQUIRED=1')
 
       - name: Run portable core tests
         shell: bash

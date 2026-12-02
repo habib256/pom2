@@ -1256,6 +1256,54 @@ void testStatesAgainstBase()
     std::printf("  ok: hard disk states against a base, %zu KiB\n", state.size() >> 10);
 }
 
+// The Disk II beside it, the same contract: a save state taken while the
+// guest writes a sector to a .dsk (motor on, Q7 high) carries the copy of
+// that sector's track as the write found it — the PREWRITE section of the
+// machine snapshot. Restored onto the disk's working copy (the libretro
+// core's restore, its run-ahead and rewind included), a flush or an eject
+// right there keeps the unfinished sector as it was, where it used to be
+// refused with a `.recovered.woz` beside the disk.
+void testDiskIIStateMidWrite()
+{
+    const std::string disk = "pom2_core_hdd_midwrite.dsk";
+    const std::string recovered = disk + ".recovered.woz";
+    Bytes original(143360);
+    for (std::size_t i = 0; i < original.size(); ++i) original[i] = static_cast<std::uint8_t>(i * 7);
+    writeFile(disk, original);
+    std::remove(recovered.c_str());
+
+    pom2::Core core = makeIIe();
+    assert(core.attachDiskII({}));
+    assert(core.insertDisk(0, disk));
+    const std::uint8_t spin[] = {0x4C, 0x00, 0x03};   // JMP $0300: the CPU stays off the disk
+    assert(core.writeRam(pom2::RamBank::Main, 0x0300, spin, sizeof(spin)));
+    pom2::CpuState st = core.cpuState();
+    st.programCounter = 0x0300;
+    st.status = 0x24;
+    core.setCpuState(st);
+    (void)core.read(0xC0E9);                          // motor on
+    core.write(0xC0EF, 0x00);                         // Q7 high: the write begins
+    for (int i = 0; i < 100; ++i) {
+        core.write(0xC0EC, 0x96);                     // a nibble the sector never had
+        core.run(32);
+    }
+    assert(core.diskBeingWritten(0));
+    std::vector<std::uint8_t> state;
+    assert(core.saveState(state));
+    const char section[] = "PREWRITE";
+    assert(std::search(state.begin(), state.end(), section, section + 8) != state.end());
+
+    assert(core.loadState(state.data(), state.size(), disk));
+    assert(core.diskBeingWritten(0));
+    assert(core.flushDisk(0) && "a flush right after a restore inside the write was refused");
+    assert(readFile(disk) == original);
+    assert(core.ejectDisk(0) && "an eject right after a restore inside the write was refused");
+    assert(readFile(disk) == original);
+    assert(!std::ifstream(recovered).good());
+    std::remove(disk.c_str());
+    std::printf("  ok: a Disk II state taken mid-write keeps the sector being written\n");
+}
+
 int main(int argc, char** argv)
 {
     gSource = POM2_TEST_SOURCE_DIR;
@@ -1274,6 +1322,7 @@ int main(int argc, char** argv)
     testBootAndReplay();
     testWritePersistence();
     testStatesAgainstBase();
+    testDiskIIStateMidWrite();
     testCapacityLimit();
     testProtection();
     testRefusals();

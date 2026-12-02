@@ -845,6 +845,24 @@ void MockingboardCard::appendSnapshotState(std::vector<uint8_t>& out) const
     if (ssi_)    ssi_->appendSnapshot(out);
 }
 
+// A replay's check (SlotPeripheral::appendReplayWitness): what a program can
+// read back from the card later — both 6522s whole (ports, timers, IFR/IER:
+// advanceCycles brings them to the instruction boundary, where a frame is
+// captured and a replay checked, and the blob restores them), the AYs'
+// registers and bus latch, the SSI263's registers and phoneme timer. Left
+// out: the 6522s' PB7 and port-A latch (`t1Pb7`, `latchA`), which the blob
+// does not carry, so a restore keeps the live values and a replay could not
+// arrive on them (Via6522.h); the AYs' strobe counters (diagnostics); the
+// SSI263's playback cursor and everything of the AY synthesis and queues
+// (the audio thread's, host samples).
+void MockingboardCard::appendReplayWitness(std::vector<uint8_t>& out) const
+{
+    std::lock_guard<std::mutex> lk(mtx);
+    for (const auto& via : via_) if (via) via->appendSnapshot(out);
+    for (const auto& ay : ay_)   if (ay)  ay->appendWitness(out);
+    if (ssi_) ssi_->appendWitness(out);
+}
+
 void MockingboardCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
     std::lock_guard<std::mutex> lk(mtx);

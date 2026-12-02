@@ -317,6 +317,20 @@ void PorteParoleCard::appendSnapshotState(std::vector<uint8_t>& out) const
     byteio::putU64(out, bits);
 }
 
+// A replay's check (SlotPeripheral.h). A program reads REQ, and when it
+// rises is the chip's whole state — its FIFO, its frame scheduler — which
+// runs on quartz clocks counted from machine cycles (advance), with the
+// remainder that carries a clock's fraction from one span to the next. So
+// both go in: the blob less the CPU frequency, a property of the machine.
+// The host PCM, its phase and its box filter are host side and stay out.
+void PorteParoleCard::appendReplayWitness(std::vector<uint8_t>& out) const
+{
+    std::lock_guard<std::mutex> lock(mtx_);
+    chip_.appendSnapshot(out);
+    uint64_t bits; std::memcpy(&bits, &clockRemainder_, 8);
+    byteio::putU64(out, bits);
+}
+
 void PorteParoleCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
     // A versioned prefix: bytes past it are a later version's tail (the

@@ -211,7 +211,7 @@ contrasting corner shows the other access direction when its colour differs.
 Hover for both bank names, or click to open the address in the Memory Viewer.
 The PC and SP buttons jump to the instruction and stack pointer addresses.
 
-**Tools → Inspectors → Disk Inspector** draws the mounted Disk II disk as concentric rings.
+**Tools → Inspectors → Disk Inspector** draws a mounted disk as concentric rings.
 Track 0 is at the rim. WOZ images show quarter-tracks, while sector and
 nibble images show the whole tracks reconstructed by the emulator. Each
 turn starts at the top and runs clockwise. Hover over a ring to read its
@@ -221,6 +221,18 @@ grayscale. **Show head** marks the head track with a ring and its angular
 position with a coral dot. A tilde marks an angle estimated from the nibble
 cursor. The head updates live. **Refresh** captures writes to the surface.
 **Compare drives** stacks the disks in narrow windows.
+
+**Head trail** (on by default) leaves a ring on every track the head has
+passed over, in the Memory Heatmap's colours: blue where it read, red where
+it wrote. The rings fade over about three seconds of emulated time, so they
+stop fading while the machine is paused. The same window shows 3.5-inch
+disks, one side at a time: a WOZ or MOOF image as it was captured, a `.po`
+or `.2mg` as the nominal layout of its sectors (the window says so). A
+SmartPort unit has no head of its own; its head is placed on the last block
+it served and marked *Derived from block access*. A hard disk (HDV, CFFA,
+SmartPort or Liron hard disk) shows a **block map** instead: every block of
+the volume in order, lit when it is read or written. Hover a block for its
+number.
 
 In **Devices → Internal Disks & Media**, expand a drive to browse for an
 image, mount it or eject it. **Show unassigned units** reveals empty SmartPort

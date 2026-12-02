@@ -10,6 +10,232 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-02 — A Text Editor, the Disk Inspector's head trail, the PAL encoder, and the second open list
+
+### Text Editor (Tools ▸ Creative tools)
+
+A Text Editor joins the Paint Editor under Tools (asked for by Grouik of
+French Touch). It edits either TEXT page, in 40 columns or 80 on a machine
+with an aux bank, live in the Apple II's memory with undo and redo. Click a
+cell and type: the keys go to the page until Esc gives them back to the
+Apple II, and arrows, Return and Backspace work as on a screen. Clicking a
+cell captures the keyboard from that very frame, so no first keystroke slips
+through to the Apple II. Typed characters can be normal, inverse or flashing,
+or MouseText under ALTCHARSET, which a toggle in the editor shows and sets.
+Flashing characters blink in step with the emulated screen, on the canvas and
+in a character grid drawn with the machine's own glyphs (the screen and the
+editor now share one rule, `Apple2Display::textFlashPhase`; the Page
+Inspector's TEXT panes blink with it too). That grid feeds a Pencil, beside
+Fill, Eyedropper, block copy/paste and Clear. Pages load and save as
+NAME#06AAAA binaries, and screen holes are never written.
+
+A picture can be turned into text with the converter from POM1
+(`textpaint/TextArt.*`; its 40 × 24 grid follows RDK Apple-1's Photo → ASCII),
+which matches each cell's shape or brightness against the real glyphs,
+inverse ones included. You choose the character generator to match against,
+among the catalogued dumps present in `roms/`, and only the codes that
+machine can show are used (no lower case on a ][+; flashing codes and
+MouseText only on request). The preview shows the page as that machine would
+draw it. Apply can also switch the machine's ALTCHARSET to match, in the same
+undo step; what it cannot change is the character generator itself, and the
+dialog says so. Pinned by `text_art`; module `src/textpaint/`, keys
+`text_editor_*`.
+
+### Paint Editor
+
+- **Fit really fits.** The button picked the largest whole rung of the zoom
+  ladder that fitted, which could leave close to half the window empty and
+  read as "Fit did nothing". Fit is now a mode: the page fills the window at
+  whatever scale that takes and follows it; any zoom step leaves it for the
+  ladder (`hgr_paint_fit`, on by default).
+- **Removed from the View menu:** the 4:3 display, the flipbook, the ghost of
+  the other page and the onion skin (with its button in the import dialog).
+- **Coordinates are those of the mode's own points** (Grouik): 40 × 48 blocks
+  in GR, 80 × 48 in DGR; they showed the 280 × 192 position.
+- **Picking a page 2 really shows it when 80STORE is on**: 80STORE is
+  switched off for that pick, and the status line says so. When the running
+  program later takes the picked page off the screen — 80STORE back on, the
+  other page, another mode — both editors say so plainly and offer to show it
+  again, without ever fighting the program. Both editors also offer an
+  opt-in "Keep this page on screen", off at every launch: while it is
+  ticked, POM2 puts the picked page back whenever the program takes it off
+  the screen (never otherwise), pauses during an input recording or playback
+  or while the machine is stopped, and lets go at a reset, a profile switch,
+  a session load or any rewind. Pinned by `page_monitor_policy`.
+
+### Disk Inspector: where the head has been, 3.5" disks, hard disks
+
+The Disk Inspector now shows where the head has been. With **Head trail**
+ticked (the default), every track the head passes over leaves a ring that
+fades over about three seconds: one colour where it read, another where it
+wrote, the Memory Heatmap's two. The drive records the trail itself when the
+head steps, the motor stops or a write starts, so a seek that goes out and
+back inside a single frame under disk turbo still shows. The fade runs on the
+emulated machine's clock, so it stands still while the machine is paused and
+follows any speed setting. The trail is never state: no snapshot, session,
+rewind frame or replay check holds it.
+
+The window now also shows 3.5-inch disks, one side at a time. A WOZ or MOOF
+image is drawn from its capture. A `.po` or `.2mg` is drawn as the nominal
+layout of its sectors, and the window says so. For SmartPort units, which
+serve blocks with no modelled head, the head is placed on the last block
+served and labelled as derived from block access. Hard-disk volumes (HDV,
+CFFA, SmartPort or Liron hard disks) get a block map instead of a made-up
+platter: every block in order, lit as it is read or written; a volume's
+blocks are only tracked while the window shows it. Pinned by
+`disk_head_trail`.
+
+### A 3.5" Apple II disk is laid out as Apple's formatters lay it
+
+The Sony 3.5" drive used to lay every block image out as a Macintosh disk
+(MAME's 2:1 sector order, format byte $22). It now lays out an Apple II disk
+the way Apple's own formatters do: 4:1 with $24 ([B] Apple II Tech Note
+UniDisk 3.5 #4, "The Macintosh uses a 2:1 physical block interleave; the
+UniDisk 3.5 uses a 4:1 interleave"; [C] the UniDisk 3.5 and //c Plus ROMs).
+An HFS or MFS volume keeps 2:1 / $22. The drive and the Disk Inspector take
+the order from one function, `sony35::formatFor`; the write-back, which finds
+sectors by their address field, is unchanged. The block-to-track order
+(cylinder order) was confirmed against the same ROMs. A DiskCopy 4.2 image
+formatted by an Apple II (format byte $24) now converts to a POM2 `.2mg`
+that keeps that byte in a creator chunk, so a IIgs-formatted HFS disk is
+laid out 4:1 like the original; other DiskCopy images still convert to
+`.po`, and copies already converted keep the guest's writes. A 400K disk
+stays 2:1 / $02: the only single-sided format Apple II hardware offers is
+that one ([C] 3.5 Disk Controller card ROM). The format byte and the
+interleave are backed by captures: Apple's 1984 drive specification
+(699-0285-A, Appendix B) and decoded flux captures show $02 at 2:1 on a Mac
+400K disk, $22 at 2:1 on a Mac 800K disk and $24 at 4:1 on a IIgs 800K
+disk; captures of two Mac HFS disks and one PC FAT 1.44 MB disk, with
+MS-DOS 4.0's FORMAT source, confirm 1:1 there (hashes in DEV § SmartPort
+3.5" stack). The Inspector's nominal 1.44 MB track uses
+ECMA-125's byte counts — a 146-byte index gap, 675 bytes a sector, a 204-byte
+track gap — replacing a 658-byte guess, at Apple's documented ProDOS default
+of 2:1 ([B] Apple II 3.5 Disk Controller Card Owner's Guide, 1991, p. 37)
+and 1:1 for a FAT or Macintosh volume. A recording of host input
+(`.pom2rec`) made before this change that reads a synthesised 3.5" track no
+longer replays: playback stops at the first fingerprint that differs.
+
+**The disk keeps turning.** A 3.5" disk on the //c Plus or a Liron now keeps
+turning while the firmware looks at another drive. The IWM restarted the
+revolution at every drive select, and the //c Plus deselects after every
+block, so every read began at the index and the sector order made no
+difference. The angle now belongs to the drive: taken at motor spin-up, kept
+across a deselect and a head step, continuous across a speed zone, and saved
+in the drive's snapshot (version 2; older sessions read as before). Measured
+on the //c Plus internal drive, 1600 blocks of an 800K ProDOS disk now read
+in 97.6 s instead of 173.7 s, the ProDOS banner of A2DeskTop comes at 3.8 s
+instead of 5.8 s, and a Macintosh-layout 2:1 disk takes the 248 s the real
+firmware needs for it ([C] //c Plus ROM bank 1 `$EB97`: it denibblises a
+sector after it has passed, about 22 000 cycles — longer than a 2:1 track
+leaves, shorter than a 4:1 one, which is why Apple formats 4:1). Pinned by
+`iicplus_boot35` (rotation check) and `smartport_35_smoke`.
+
+### PAL machines get their colours from a model of the //e's PAL encoder
+
+PAL //e profiles now get their colours from a model of the //e's PAL encoder
+(`PalColourEncoder.h`) instead of an NTSC-style demodulation of the dot
+stream. The circuit is Sather's Fig. 8.6 (the LS175 colour-word latch, its
+summing resistors and the TCA650 used as a modulator) read with the TCA650
+data sheet's pin functions: the net Apple's drawing calls "B-Y" modulates the
+phase-alternated carrier, so it is V (Apple's own "V BAL" label agrees). The
+four HGR colours therefore lie on two unequal, skewed axes. Green and violet
+carry about half the chroma of orange and blue, and the hues are not 90°
+apart. Against [A] photographs of a real PAL //e on a JVC TM-1010PN
+(2026-12-02), all four hues fall within 10° of the model with no fitted
+constant. Applied in the OE composite pipelines (CPU and GPU, kept
+bit-identical) and the LUT pipelines (HGR, DHGR, GR, DLGR). The AppleWin
+pipeline keeps its own NTSC look. NTSC output is unchanged. A //c PAL is not
+given the //e's encoder: owners report its composite output monochrome on a
+PAL monitor, with an NTSC-style burst ([A, reported] lukazi, "IIc PAL
+colour", 2015), so its composite modes follow the NTSC rules with PAL line
+timing; its default RGB picture is unchanged. Pinned by
+`pal_colour_encoder`; the PAL golden hashes and corpus frames were recorded
+again after looking at the pictures.
+
+### The second open list
+
+**Disk II, a write in progress.** A Disk II save state or session taken while
+a program is writing a sector now carries a copy of the tracks that write
+reached, as the write found them. It is an optional `PREWRITE` section, a few
+hundred bytes, written only during a write, and an older POM2 skips it. A
+disk restored there, by the libretro core, the SDK or a session, keeps that
+sector as it was before the write when it is saved or ejected; until now the
+save was refused and a `.recovered.woz` was left beside the disk. The
+libretro core's run-ahead and rewind used to drop the copy on every frame and
+now keep it. When a program selects the other drive with the write still on,
+that drive gets its own copy. Loading a session over a drive being written is
+no longer refused because its disk has unsaved changes: the load first saves
+that disk as the load will leave it, every finished sector plus the
+unfinished one as it was, writing the file with no lock held. Then it ends
+the write and replaces the machine. A save that fails refuses the load with
+the reason and leaves the machine as it was. Pinned by `two_phase_mount`
+(case 9), `session_machine`, `session_writable_media` and `pom2_core_hdd`.
+
+A write cut while its disk stays in the drive now ends the same way a write
+cut by a disk change does. That covers the program selecting the other drive
+with the write still on, and the spindle stopping under an open write: when
+the motor's one-second coast runs out, or at a RESET. On a sector image the
+sector being written gets back what it held before the write, at that
+moment. Every sector the write had completed stays written, and the disk
+saves instead of being refused with a `.recovered.woz` beside it. Disk
+changes, saves during a write and session loads now restore sector by sector
+too, not track by track. The sector being written starts after the last
+address field the head passed, which DOS never rewrites; when that does not
+decode, the whole track goes back as before. A sector the program tore
+itself (by ending its own write in the middle of a sector), or wrote whole
+but wrong, is still refused and saved beside the disk as `.recovered.woz`.
+WOZ and nibble images keep the surface as it is. Pinned by `two_phase_mount`
+(cases 10 to 12).
+
+**The image lock, off the machine lock.** A mounted image's claim on its file
+is now taken and released outside `stateMutex`. The claim is taken in the
+unlocked read that already starts every two-phase mount, and the locked half
+only moves it into the drive. A claim dropped while the lock is held (an
+eject, a guest's own 3.5" eject on the CPU thread, a card torn down) waits in
+a small per-thread list, carried by every `StateAccess`, and is released as
+soon as the lock is let go. The remaining exceptions are claims taken next to
+a whole-file read the lock already does: re-inserting an image into its own
+drive, the inline fallbacks, and the profile switch's remount. Pinned by
+`media_file_lock`, `two_phase_block_mount` and `smartport_card_smoke`.
+
+**The replay check reads the cards' registers.** Step Back and Run Back now
+check more of the machine before they land: the Mockingboard's and the
+Phasor's 6522 timers and AY registers, the speech chips' timers, the two
+Uthernets' registers and transmit buffer, the mouse cards' microcontroller or
+protocol state, the Super Serial Card's settings, and the latches that decide
+what the VidHD and Le Chat Mauve show. Anything the host feeds these cards
+(network data, the pointer, synthesised audio) is left out, so an exact
+replay is never refused for it. Each rewind frame now also remembers the host
+pointer the mice were reading: a pointer moved over the screen while the
+machine is stopped no longer sends the replay down another path. Pinned by
+`card_snapshot_contract`.
+
+**The /net fence against the real thing.** The Linux CI job installs the
+automounter and mounts two maps that answer any name, the built-in `-hosts`
+map and a small program map, at folders not called `net`; `session_machine`
+shows that a recorded path below either map is refused before the automounter
+is asked anything. The Windows job maps a drive letter to a share of its own:
+a file on the letter is accepted, the same file spelt as the share, or
+reached through a link that names the share, is refused. Each job requires
+its cases to run, so they cannot quietly disappear.
+
+### Smaller things
+
+- Help ▸ Thank you: "Cocquière" has its grave accent, and the line under
+  French Touch's logo no longer says it comes from DIX (Grouik).
+
+### Not closed
+
+- The PAL encoder's V/U gain is the TCA650 data sheet's typical value, not a
+  measurement of the board (the photographs do not prefer another), and
+  which of the four dot alignments its latch takes rests on the photographs:
+  Sather's text reads the other way. The //c PAL's board and Apple's PAL
+  modulator for it were not found; what its composite modes should show is
+  an open choice.
+- A block image does not record a UniDisk disk formatted single-sided by a
+  SetSides call (4:1 / $04), nor a ProDOS 800K the 3.5 card formatted 2:1;
+  both are laid out by the default rule.
+
 ## 2026-12-02 — The open list of the fourth round, closed
 
 Five pieces of work on the items the entry below listed as not closed.
@@ -105,20 +331,7 @@ Reset are clicks and stay immediate.
 
 ### Not closed
 
-- A state restored by the libretro core or the SDK, or a session, in the
-  middle of a Disk II write does not carry the pre-write copy: a sector image
-  flushed or ejected right after it can still refuse the unfinished sector.
-  A drive switched during a write has no copy either.
-- The image lock's small file is opened under `stateMutex` on two mount
-  routes (`Block512Backing::adoptImage`, `Disk35Image::loadPrepared`) and
-  removed under it at eject: tens of microseconds, never on the image's own
-  volume, but file work under the lock all the same.
-- The replay witness still does not compare the MAME mouse card's
-  microcontroller RAM, the two Uthernets' buffer memory, or register state
-  such as the Mockingboard's and Phasor's, the VidHD latches and the RVB
-  Graph's colour registers.
-- No test mounts a real `-hosts` or program map on Linux (it needs root and a
-  running automounter), nor a mapped network drive on Windows.
+Taken up in the entry above.
 
 ## 2026-12-02 — The fourth round's list
 

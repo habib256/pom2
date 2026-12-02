@@ -114,6 +114,48 @@ void diskII() {
     assert(!pom2::restoreSession(legacy, state.cpu(), state.memory(), ctrl->machineId(), error));
     std::filesystem::remove(path);
 }
+// A session saved while the controller writes a sector to a sector image
+// carries the copy of each track that write reached, as the write found it
+// (the core's PREWRITE section): restored, the drive has it again, and a
+// recapture is the same file. A session without the section — a POM2 older
+// than it — loads as before, with no copy; one naming a slot that holds no
+// Disk II is refused, the machine untouched.
+void diskIIPreWrite() {
+    const auto path = makeDisk("pom2-session-prewrite.dsk", DiskImage::kBytesPerImage);
+    auto ctrl = std::make_unique<EmulationController>();
+    ctrl->setMachineId(pom2::snapshotMachineId(pom2::SystemProfile::AppleIIe));
+    std::string error;
+    auto state = ctrl->lockState(); state.memory().setIIEMode(true);
+    auto card = std::make_unique<DiskIICard>(6); auto* disk = card.get();
+    card->setWriteBackEnabled(true); assert(card->insertDisk(path));
+    state.memory().slotBus().plug(6, std::move(card));
+    disk->deviceSelectRead(0x9); disk->deviceSelectRead(0xF);   // motor on, Q7 high
+    for (int i = 0; i < 100; ++i) { disk->deviceSelectWrite(0xC, 0x96); disk->advanceCycles(32); }
+    assert(disk->writeSessionOpen(0) && !disk->driveImage(0).trackHoldsEverySector(0));
+    Blob record; disk->appendPreWriteRecord(record); assert(!record.empty());
+    pom2::SessionArchive session;
+    assert(pom2::captureSession(session, state.cpu(), state.memory(), ctrl->machineId(), error));
+    const char name[] = "PREWRITE";
+    const auto at = size_t(std::find_end(session.core.begin(), session.core.end(), name, name + 8) -
+                           session.core.begin());
+    assert(at < session.core.size() && "no PREWRITE section in a session saved mid-write");
+    disk->driveImage(0).eject();   // the test drops its unsaved source, as diskII() does
+    const auto copyNow = [&] { Blob r; disk->appendPreWriteRecord(r); return r; };
+    assert(pom2::restoreSession(session, state.cpu(), state.memory(), ctrl->machineId(), error));
+    assert(disk->writeSessionOpen(0) && copyNow() == record);
+    pom2::SessionArchive recaptured;
+    assert(pom2::captureSession(recaptured, state.cpu(), state.memory(), ctrl->machineId(), error));
+    Blob a, b; assert(pom2::encodeSessionArchive(session, a, error));
+    assert(pom2::encodeSessionArchive(recaptured, b, error) && a == b);
+    auto older = session; older.core.resize(at);   // PREWRITE is the last section a capture writes
+    assert(pom2::restoreSession(older, state.cpu(), state.memory(), ctrl->machineId(), error));
+    assert(disk->writeSessionOpen(0) && copyNow().empty());
+    auto noDisk = session; noDisk.core[at + 8 + 4 + 2] = 5;   // the entry's slot: version, count, slot
+    const auto pc = state.cpu().getProgramCounter();
+    assert(!pom2::restoreSession(noDisk, state.cpu(), state.memory(), ctrl->machineId(), error));
+    assert(error.find("PREWRITE") != std::string::npos && state.cpu().getProgramCounter() == pc);
+    std::filesystem::remove(path);
+}
 void diskIIPendingBurst() {
     const auto path = makeDisk("pom2-session-pending-burst.nib",
                                size_t(DiskImage::kTracks) * DiskImage::kNibblesPerTrack);
@@ -261,6 +303,6 @@ void sonyPartialWrite() {
 }
 }
 int main() {
-    framing(); diskII(); diskIIPendingBurst(); raw35(); captured35(); sonyPartialWrite();
+    framing(); diskII(); diskIIPreWrite(); diskIIPendingBurst(); raw35(); captured35(); sonyPartialWrite();
     std::puts("writable session media: all passed");
 }

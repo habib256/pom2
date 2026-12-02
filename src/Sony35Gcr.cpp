@@ -66,6 +66,52 @@ inline void gcr6Decode(uint8_t e0, uint8_t e1, uint8_t e2, uint8_t e3,
 
 }  // namespace
 
+GcrFormat formatFor(uint32_t blockCount, const uint8_t* block0, const uint8_t* block2, int declaredFormatByte)
+{
+    const bool mac = block2 && ((block2[0] == 0x42 && block2[1] == 0x44) ||    // HFS "BD"
+                                (block2[0] == 0xD2 && block2[1] == 0xD7));     // MFS
+    if (blockCount == 2880) {
+        const bool fat = block0 && block0[510] == 0x55 && block0[511] == 0xAA &&
+                         block0[11] == 0x00 && block0[12] == 0x02;          // 512 bytes a sector
+        return {fat || mac ? 1 : 2, 0x00};
+    }
+    if (blockCount == 800) return {2, 0x02};
+    if (declaredFormatByte == 0x24) return {4, 0x24};
+    return mac ? GcrFormat{2, 0x22} : GcrFormat{4, 0x24};
+}
+
+namespace {
+// Logical sector held by each physical slot (-1 = none), as the formatters
+// build it (Sony35Gcr.h).
+int slotTable(int n, int interleave, int (&owner)[18])
+{
+    for (int& o : owner) o = -1;
+    if (n <= 0 || n > 18 || interleave <= 0) return 0;
+    int x = 0;
+    for (int l = 0; l < n; ++l) {
+        while (owner[x] >= 0) x = (x + 1) % n;
+        owner[x] = l;
+        x = (x + interleave) % n;
+    }
+    return n;
+}
+}  // namespace
+
+int sectorInSlot(int slot, int n, int interleave)
+{
+    int owner[18];
+    return slot >= 0 && slot < slotTable(n, interleave, owner) ? owner[slot] : -1;
+}
+
+int slotOfSector(int sector, int n, int interleave)
+{
+    int owner[18];
+    const int count = slotTable(n, interleave, owner);
+    for (int p = 0; p < count; ++p)
+        if (owner[p] == sector) return p;
+    return -1;
+}
+
 int blockIndexFor(int track, int head, int sector)
 {
     int idx = 0;

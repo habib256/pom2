@@ -282,13 +282,21 @@ public:
     virtual void loadReplayPacing(const uint8_t* /*data*/, std::size_t /*len*/) {}
 
     /// What a replay of a rewind frame must arrive on, for a card holding
-    /// RAM the 6502 can store into and read back later without that RAM
-    /// being in its view at the moment (a RAM card's banks, a RAM disk, a
-    /// video card's own VRAM): a replay that stored other bytes there took
-    /// another path, and the next reads would show it. Only what the snapshot blob restores, so a
-    /// faithful replay matches; nothing host-side. Compact, because Step
-    /// Back and Run Back take it twice per frame under the state lock: the
-    /// RAM goes in as pom2::replayWitnessHash. A card with a replay pacing
+    /// state out of the 6502's view at the moment that a program reads back
+    /// later — RAM it can store into (a RAM card's banks, a RAM disk, a
+    /// video card's own VRAM), registers (a 6522's timers, an AY's, a NIC's,
+    /// a mouse MCU's RAM) — or that chooses what the machine shows or plays
+    /// (the VidHD's latches, the Chat Mauve's colour registers): a replay
+    /// that left other values there took another path, and the next reads
+    /// or the screen would show it. ONLY what the snapshot blob restores
+    /// exactly AND only machine time and the guest's accesses move, so a
+    /// faithful replay matches: never what the host feeds (a host socket's
+    /// bytes, the pointer, the wall clock, audio-thread synthesis, render
+    /// cursors) and never what a restore leaves live. A false refusal of an
+    /// exact replay is worse than a missed difference; each card's
+    /// override says what it leaves out and why. Compact, because Step
+    /// Back and Run Back take it twice per frame under the state lock: RAM
+    /// goes in as pom2::replayWitnessHash. A card with a replay pacing
     /// is witnessed by its whole blob instead (EmulationController::
     /// witnessProcessors). Default: nothing.
     virtual void appendReplayWitness(std::vector<uint8_t>& /*out*/) const {}
@@ -355,6 +363,18 @@ public:
     /// load built new starts them at 0, so the next routeHostMouse banked the
     /// whole counter as one cursor jump (reconstructSession calls this).
     virtual void seedHostMouse(uint8_t x, uint8_t y, bool button) { (void)x; (void)y; (void)button; }
+    /// The host input a mouse holds OUTSIDE its snapshot — where the host
+    /// pointer and button stand, motion banked and not yet polled — as one
+    /// rewind frame found it. EmulationController records it beside each
+    /// frame (keyboardAtFrame_, with the keyboard and the game port) and
+    /// puts it back when Step Back / Run Back restore that frame, so a
+    /// replay polls the input the original run polled: not the pointer as
+    /// it stands now, moved over the screen since the machine stopped, and
+    /// not without the motion banked at the frame. In memory only, never in
+    /// a file; a load counts as no host input (no noteHostIo). Default:
+    /// nothing to record.
+    virtual void appendReplayInput(std::vector<uint8_t>& /*out*/) const {}
+    virtual void loadReplayInput(const uint8_t* /*data*/, std::size_t /*len*/) {}
 
     /// Reads the host's game pads itself, outside Memory's input path (the
     /// 4play, the SNES MAX): a recording of host input cannot keep what it

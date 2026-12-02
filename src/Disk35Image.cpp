@@ -65,6 +65,16 @@ int Disk35Image::sectorsForTrack(int track)
     return kSectorsPerTrackByZone[track / 16];
 }
 
+sony35::GcrFormat Disk35Image::gcrFormat() const
+{
+    const bool whole = blocks_.size() >= 3 * kBlockBytes;
+    const int declared = twoImgDiskCopyFormatByte(twoImgHeaderRaw_.data(), twoImgHeaderRaw_.size(),
+                                                  twoImgTrailerRaw_.data(), twoImgTrailerRaw_.size(),
+                                                  twoImgHeaderRaw_.size() + uint64_t(blocks_.size()));
+    return sony35::formatFor(blockCount(), whole ? blocks_.data() : nullptr,
+                             whole ? blocks_.data() + 2 * kBlockBytes : nullptr, declared);
+}
+
 int Disk35Image::blockIndexFor(int track, int head, int sector) const
 {
     if (track < 0 || track >= kTracks || head < 0 || head >= headCount() ||
@@ -77,6 +87,11 @@ int Disk35Image::blockIndexFor(int track, int head, int sector) const
 
 bool Disk35Image::loadFile(const std::string& imgPath)
 {
+    return loadFileClaimed(imgPath, nullptr);
+}
+
+bool Disk35Image::loadFileClaimed(const std::string& imgPath, MountedMediaFileHold* claim)
+{
     // Loading a replacement is an implicit eject. First make the outgoing
     // medium durable, then parse the candidate into a separate object so any
     // malformed/unreadable file leaves the current disk fully mounted.
@@ -88,12 +103,25 @@ bool Disk35Image::loadFile(const std::string& imgPath)
         lastError_ = replacement.lastError_;
         return false;
     }
+    installReplacement(std::move(replacement), imgPath, claim);
+    return true;
+}
+
+void Disk35Image::installReplacement(Disk35Image&& replacement, const std::string& imgPath,
+                                     MountedMediaFileHold* claim)
+{
+    // The claim is carried, not retaken (MediaAutosave.h): phase 1's when
+    // given, else this one's own when it already names the file — the
+    // same-file re-read under the lock. Anything given up is dropped where
+    // a `DeferMediaFileReleases` holds it until the lock is released, or
+    // handed back through `claim`.
+    MountedMediaFileHold kept = std::move(mountHold_);
     *this = std::move(replacement);
-    mountHold_.hold(imgPath);
+    mountHold_ = std::move(kept);
+    mountHold_.adopt(imgPath, claim);
     // Named at once, not on the first capture: `mountId()` must tell this
     // mount from the next even when it never wrote.
     lineage_ = nextMediaCaptureSeq();
-    return true;
 }
 
 bool Disk35Image::loadFileUnchecked(const std::string& imgPath)
@@ -134,7 +162,7 @@ bool Disk35Image::loadFileUnchecked(const std::string& imgPath)
 }
 
 bool Disk35Image::loadPrepared(std::vector<uint8_t>&& bytes, const std::string& imgPath,
-                               bool hostReadOnly)
+                               bool hostReadOnly, MountedMediaFileHold* claim)
 {
     // loadFile without the file read: phase 2 of a two-phase mount, under the
     // machine lock, on bytes phase 1 read unlocked (MediaMount.h).
@@ -145,7 +173,7 @@ bool Disk35Image::loadPrepared(std::vector<uint8_t>&& bytes, const std::string& 
     // then read the file again here, as Block512Backing::adoptImage,
     // DiskIICard::installDisk and EmulationController::mount35 already do.
     // The rare remount pays the inline read (bug hunt 2026-11-01).
-    if (loaded_ && Block512Backing::sameFile(path_, imgPath)) return loadFile(imgPath);
+    if (loaded_ && Block512Backing::sameFile(path_, imgPath)) return loadFileClaimed(imgPath, claim);
     if (!saveDirty()) return false;
     Disk35Image replacement;
     replacement.writeBackEnabled_ = writeBackEnabled_;
@@ -161,9 +189,7 @@ bool Disk35Image::loadPrepared(std::vector<uint8_t>&& bytes, const std::string& 
         lastError_ = replacement.lastError_;
         return false;
     }
-    *this = std::move(replacement);
-    mountHold_.hold(imgPath);
-    lineage_ = nextMediaCaptureSeq();
+    installReplacement(std::move(replacement), imgPath, claim);
     return true;
 }
 
@@ -359,6 +385,7 @@ void Disk35Image::eject()
 bool Disk35Image::readBlock(uint32_t idx, uint8_t out[kBlockBytes]) const
 {
     if (!loaded_ || idx >= blockCount()) return false;
+    trail_.on(mountId()).block(idx, blockCount(), false);   // the Disk Inspector
     if (bitstream_ && kind_ == ImageKind::Moof1440k) refreshDecodedTrack(int(idx / 18));
     else if (bitstream_) for (int track = 0; track < 80; ++track) {
         const int first = blockIndexFor(track, 0, 0);
@@ -385,6 +412,7 @@ bool Disk35Image::writeBlock(uint32_t idx, const uint8_t in[kBlockBytes])
 {
     if (!loaded_ || idx >= blockCount()) return false;
     if (isBlockWriteProtected()) return false;
+    trail_.on(mountId()).block(idx, blockCount(), true);
     if (kind_ == ImageKind::Moof1440k) return writeMfmBlock(idx, in);
     std::memcpy(blocks_.data() + idx * kBlockBytes, in, kBlockBytes);
     dirty_ = true;

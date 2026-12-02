@@ -184,6 +184,22 @@ public:
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
     void appendSdkInput(std::vector<uint8_t>& out) const;
     bool loadSdkInput(const uint8_t* data, std::size_t size, bool apply);
+    /// A replay's check (SlotPeripheral.h): the whole blob — the 68705's
+    /// registers, its 112 bytes of RAM (where the firmware keeps the
+    /// position, the clamps, the mode), its ports and timer, the PIA, the
+    /// ROM bank and the quadrature state. The host feeds the MCU through
+    /// hostX/hostY/hostButton and the banked motion; those are put back with
+    /// each frame (appendReplayInput), so a replay polls what the original
+    /// run polled and arrives on the same MCU.
+    void appendReplayWitness(std::vector<uint8_t>& out) const override
+    {
+        appendSnapshotState(out);
+    }
+    void appendReplayInput(std::vector<uint8_t>& out) const override { appendSdkInput(out); }
+    void loadReplayInput(const uint8_t* data, std::size_t len) override
+    {
+        (void)loadSdkInput(data, len, /*apply=*/true);
+    }
     void    onUnplug() override;
     /// [B] Apple schematic 050-0101-A (A// Mouse Board): there is NO crystal
     ///     — X1/X2 are jumper pads; the 6805's EXT input (pin 4) takes the

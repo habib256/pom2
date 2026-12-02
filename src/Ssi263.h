@@ -303,6 +303,20 @@ public:
         formantStale_.store(true, std::memory_order_relaxed);
         nativeStale_.store(true, std::memory_order_relaxed);
     }
+    /// For a rewind replay's check (SlotPeripheral::appendReplayWitness):
+    /// the latched registers, the phoneme timer that decides when A/!R rises
+    /// (counted in machine cycles, `advance`), A/!R itself and the latched
+    /// function. NOT the playback cursor, the resampler or the write count:
+    /// the first two belong to the audio thread, the last is a diagnostic.
+    void appendWitness(std::vector<uint8_t>& o) const
+    {
+        byteio::putU8(o, durPhon_); byteio::putU8(o, inflect_);
+        byteio::putU8(o, rateInf_); byteio::putU8(o, cttrAmp_);
+        byteio::putU8(o, filFreq_);
+        byteio::putU32(o, static_cast<uint32_t>(phonemeRemainingCycles_));
+        byteio::putU8(o, static_cast<uint8_t>((aRequest_ ? 1 : 0) | (irqEnabled_ ? 2 : 0) |
+                                              (static_cast<uint8_t>(mode_) << 2)));
+    }
 
     /// The CPU cycle counter rolled back with no blob for this chip (a bare
     /// `setCycleCounter`, a card plugged after the snapshot): the queued

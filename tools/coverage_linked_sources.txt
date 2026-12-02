@@ -50,6 +50,7 @@ src/Disassembler6502.cpp
 src/Disk35Image.cpp
 src/DiskIICard.cpp
 src/DiskImage.cpp
+src/DiskInspectorView.cpp
 src/EchoPlusCard.cpp
 src/EchoPlusTMS5220Card.cpp
 src/EmulationController.cpp
@@ -101,6 +102,7 @@ src/MouseCard.cpp
 src/MouseCardAppleWin.cpp
 src/NoSlotClock.cpp
 src/OpenGLShader.cpp
+src/PalColourEncoder.cpp
 src/PanelRegistry.cpp
 src/PhasorCard.cpp
 src/Pom2Theme.cpp
@@ -187,3 +189,4 @@ src/hgrpaint/HgrConvert.cpp
 src/hgrpaint/HgrPaintModel.cpp
 src/hgrsprite/HgrSpriteBlit.cpp
 src/pom2_headless.cpp
+src/textpaint/TextArt.cpp

@@ -167,6 +167,17 @@ struct Ay3_8910
         latchCount       = r.u32(); writeStrobeCount = r.u32();
         readStrobeCount  = r.u32(); inactiveCount    = r.u32();
     }
+    /// For a rewind replay's check (SlotPeripheral::appendReplayWitness):
+    /// what a program can read back (the registers, through a READ strobe)
+    /// and what steers its next access (the latched address, the last
+    /// command). The four counters are left out: diagnostics, which no
+    /// program reads.
+    inline void appendWitness(std::vector<uint8_t>& o) const
+    {
+        for (int i = 0; i < kAyNumRegs; ++i) byteio::putU8(o, regs[i]);
+        byteio::putU8(o, latchedAddr);
+        byteio::putU8(o, prevCommand);
+    }
 
     enum ApplyResult { NoChange, ResetOnly, Wrote, Read };
 

@@ -521,6 +521,16 @@ public:
     /// had drifted to.
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// A replay's check (SlotPeripheral.h): the 6551's command and control
+    /// registers, which a program writes and reads back at $C0nA / $C0nB.
+    /// Nothing else of the blob: the status errors, the receive latch, the
+    /// held transmit byte and the IRQ sources follow the PEER (a byte in,
+    /// CTS, a connection edge), which a replay does not see again.
+    void appendReplayWitness(std::vector<uint8_t>& out) const override
+    {
+        out.push_back(cmdReg);
+        out.push_back(ctlReg);
+    }
     /// Session form (serial kind 7, defined in SessionCardsNet.cpp): the
     /// rewind blob, then — while a received byte waits for the guest — 1
     /// and that byte (the RDR's; what the host ring holds behind it was

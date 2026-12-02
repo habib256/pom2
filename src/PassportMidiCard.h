@@ -122,6 +122,15 @@ public:
     void    setStandardClock(double hz) override;
     void    appendSnapshotState(std::vector<uint8_t>& out) const override;
     void    loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The 6840 and the 6850 — the whole blob, all of it machine time (the
+    /// PTM counts bus ticks, the ACIA's times are bus ticks too). A replay
+    /// must arrive on the counters and the status a program reads back
+    /// (SlotPeripheral.h). The card's own cycle clock and the bytes queued
+    /// for the host port are not in the blob and stay out.
+    void    appendReplayWitness(std::vector<uint8_t>& out) const override
+    {
+        appendSnapshotState(out);
+    }
 
 private:
     void syncTo(uint64_t cpuCycle);

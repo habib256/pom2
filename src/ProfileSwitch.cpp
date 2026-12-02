@@ -205,8 +205,12 @@ ProfileSwitchResult switchProfile(EmulationController& controller,
     // 7a. Host endpoints are opened with the lock released.
     if (hooks.afterPlug) hooks.afterPlug();
 
-    // 8. The live media go back over what the settings restored.
+    // 8. The live media go back over what the settings restored. Their
+    //    reads, and the claims they take on their files, are this switch's
+    //    documented exception; the claims of the media they replace are
+    //    released after the lock (MediaFileLock.h).
     {
+        DeferMediaFileReleases deferredReleases;
         std::lock_guard<std::mutex> lk(controller.stateMutex());
         storage.restoreRebuildSnapshot(controller.memory().slotBus(), mediaSnapshot);
     }

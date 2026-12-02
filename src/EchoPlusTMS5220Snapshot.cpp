@@ -118,6 +118,24 @@ void EchoPlusTMS5220Card::appendSnapshotState(std::vector<uint8_t>& out) const {
     }
     pom2::byteio::putU32(out, rate_);
 }
+void EchoPlusTMS5220Card::appendReplayWitness(std::vector<uint8_t>& out) const {
+    // A replay's check (SlotPeripheral.h): what the guest reads back — the
+    // TMS5220's status, the 6522, the AYs' registers — and the two phases
+    // that decide on which cycle the 6522 and the speech chip next step,
+    // both counted in machine cycles (advance()). The phases go in as their
+    // bits: the same sequence of advanceCycles in the run and in its replay
+    // sums the same doubles. Left out, as in appendSessionState: the PSG
+    // synthesisers, the host-sample phase, the DC blockers, the sample rate
+    // (all host side); and lastSpeech_ / lastWrite_, an output level and a
+    // panel's echo that no program reads; the AYs' strobe counters.
+    std::lock_guard<std::mutex> lock(mtx_);
+    speech_.appendSnapshot(out);
+    via_.appendSnapshot(out);
+    pom2::byteio::putU8(out, via_.t1Pb7); pom2::byteio::putU8(out, via_.latchA);
+    for (const auto& chip : ay_) chip.appendWitness(out);
+    putDouble(out, viaPhase_);
+    putDouble(out, speechPhase_);
+}
 void EchoPlusTMS5220Card::loadSnapshotState(const uint8_t* data, size_t size) {
     if (!data || size < snapshotSize || data[0] != 'E' || data[1] != 'T' || data[2] != 'S' || data[3] != 2) return;
     const size_t fullSize = size;

@@ -21,7 +21,9 @@
 // hue rotation) and compares on HGR + DHGR, at neutral knobs AND with
 // hue/sharpness/PAL engaged (those used to be GPU-only — the CPU demod
 // silently ignored them). Also pins the textSharp=false path: full-screen
-// TEXT must demodulate on the CPU exactly like the GPU shader does.
+// TEXT must demodulate on the CPU exactly like the GPU shader does. And a PAL
+// //e's own colour encoder (PalColourEncoder.h, the shader's uPalEnc): the
+// same 2x2 map on U/V in both, before the delay line.
 
 #include "Apple2Display.h"
 #include "Memory.h"
@@ -73,7 +75,7 @@ uint32_t packRgb(float r, float g, float b)
 // double-application bug instead of pinning the correct phase.)
 uint32_t demodGpuStyle(const uint8_t* row, const uint8_t* prevRow, int x, int phaseOffset,
                        float hue, float sharpness, bool palMode,
-                       float chromaGain = 1.0f)
+                       float chromaGain = 1.0f, const float* enc = nullptr)
 {
     float sharp = (sharpness - 0.5f) * 2.0f;
     if (sharp < 0.0f) sharp = 0.0f;
@@ -98,6 +100,14 @@ uint32_t demodGpuStyle(const uint8_t* row, const uint8_t* prevRow, int x, int ph
         const float sp = (prevRow && xi >= 0 && xi < 560 && prevRow[xi]) ? 1.0f : 0.0f;
         Up += sp * std::sin(phase) * wc;
         Vp += sp * std::cos(phase) * wc;
+    }
+    if (enc) {   // uPalEnc: this line's chroma and the one before alike
+        const float u0 = U, v0 = V;
+        U = enc[0] * u0 + enc[1] * v0;
+        V = enc[2] * u0 + enc[3] * v0;
+        const float u1 = Up, v1 = Vp;
+        Up = enc[0] * u1 + enc[1] * v1;
+        Vp = enc[2] * u1 + enc[3] * v1;
     }
     if (palMode) {
         U = 0.5f * (U + Up);
@@ -135,6 +145,8 @@ void assertParity(const Apple2Display& disp, int phaseOffset,
     const int w = disp.width();
     const int h = disp.height();
     const uint8_t* sig = disp.signal();
+    float encM[4];
+    const float* enc = disp.palEncoderMatrix(encM) ? encM : nullptr;
     int worst = 0;
     for (int y = 0; y < h; ++y) {
         const uint8_t* row = sig + static_cast<size_t>(y) * 560;
@@ -143,7 +155,7 @@ void assertParity(const Apple2Display& disp, int phaseOffset,
             const uint32_t cpuPx = pxCpu(disp, x, y);
             const uint32_t gpuPx = demodGpuStyle(row, prev, x, phaseOffset,
                                                  p.hue, p.sharpness, p.palMode,
-                                                 chromaGain);
+                                                 chromaGain, enc);
             const int d = maxChannelDelta(cpuPx, gpuPx);
             if (d > worst) worst = d;
             assert(d <= 1 && "GPU-style demod must match OE CPU within 1 LSB");
@@ -216,6 +228,31 @@ int main()
     std::printf("DHGR parity:\n");
     runCase(disp, memDhgr, 1, kNeutral, "neutral");
     runCase(disp, memDhgr, 1, knobs(),  "hue+sharpness+PAL");
+
+    // A PAL //e: the encoder engaged in the CPU twin, mirrored above.
+    Memory memHgrPal;
+    memHgrPal.setVideoStandard(VideoStandard::PAL);
+    setupHgr(memHgrPal);
+    Apple2Display dispPal;
+    dispPal.setHiResMode(Apple2Display::HiResMode::ColorCompositeOECpu);
+    std::printf("PAL //e HGR parity:\n");
+    runCase(dispPal, memHgrPal, 0, kNeutral, "neutral, PAL encoder");
+    {
+        float m[4];
+        assert(dispPal.palEncoderMatrix(m) && "a PAL //e renders through its encoder");
+        assert(m[1] == 0.0f && m[0] > 0.0f && "U is the pin-6 net's alone");
+    }
+    runCase(dispPal, memHgrPal, 0, knobs(),  "hue+sharpness+PAL, PAL encoder");
+    Memory memDhgrPal;
+    memDhgrPal.setVideoStandard(VideoStandard::PAL);
+    setupDhgr(memDhgrPal);
+    dispPal.setAuxMemory(memDhgrPal.auxData());
+    std::printf("PAL //e DHGR parity:\n");
+    runCase(dispPal, memDhgrPal, 1, knobs(),  "hue+sharpness+PAL, PAL encoder");
+    {
+        float m[4];
+        assert(!disp.palEncoderMatrix(m) && "an NTSC machine has no encoder");
+    }
 
     // textSharp=false: full-screen TEXT is demodulated, and it has NO colour
     // burst — [B] Sather, Understanding the Apple IIe p. 8-16, "CLRGATE'

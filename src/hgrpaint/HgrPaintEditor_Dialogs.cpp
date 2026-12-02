@@ -319,7 +319,7 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
     }
     ImGui::Separator();
 
-    // The body scrolls; the footer (Onion skin / Apply / Cancel) stays put.
+    // The body scrolls; the footer (Apply / Cancel) stays put.
     const ImGuiStyle& st = ImGui::GetStyle();
     const float footerH = ImGui::GetFrameHeightWithSpacing() + st.ItemSpacing.y + 1.0f;
     ImGui::BeginChild("##importbody", ImVec2(0.0f, -footerH), ImGuiChildFlags_None);
@@ -600,39 +600,7 @@ void hgrpaint::HgrPaintEditor::renderImportPreview()
     ImGui::EndChild();
     ImGui::Separator();
 
-    // Arm the imported source as an onion-skin tracing layer over the canvas.
-    // Placement mirrors the resampler's fit/letterbox in visual 280-eq space
-    // (and the crop window becomes the texture UVs) so the overlay lines up
-    // with what Apply would put on the page.
     layout::Flow footer;
-    footer.next(layout::buttonWidth("Onion skin"));
-    if (ImGui::Button("Onion skin") && !importSrcRgba.empty() && host) {
-        int cx0 = 0, cy0 = 0, cx1 = importSrcW, cy1 = importSrcH;
-        if ((importCropActive || importCropDragging) && cropUsable()) {
-            cx0 = importCropX0; cy0 = importCropY0;
-            cx1 = importCropX1; cy1 = importCropY1;
-        }
-        const float cw = static_cast<float>(cx1 - cx0), ch = static_cast<float>(cy1 - cy0);
-        if (importStretch) {
-            onionX0 = 0; onionY0 = 0; onionW = 280; onionH = 192;
-        } else {
-            const float s = std::min(280.0f / cw, 192.0f / ch);
-            onionW = cw * s; onionH = ch * s;
-            onionX0 = (280.0f - onionW) * 0.5f;
-            onionY0 = (192.0f - onionH) * 0.5f;
-        }
-        onionU0 = static_cast<float>(cx0) / importSrcW;
-        onionV0 = static_cast<float>(cy0) / importSrcH;
-        onionU1 = static_cast<float>(cx1) / importSrcW;
-        onionV1 = static_cast<float>(cy1) / importSrcH;
-        onionTex = host->uploadTexture(onionTex, importSrcRgba.data(),
-                                       importSrcW, importSrcH, /*linear=*/true);
-        onionShow = true;
-        status = "Onion skin armed: " + importSrcName;
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Keep this source as a tracing overlay on the canvas\n"
-                          "(show / hide + opacity in the View menu).");
     footer.next(layout::buttonWidth("Apply to page"));
     ImGui::BeginDisabled(importDirty);
     if (ImGui::Button("Apply to page") && !importPage.empty()) {

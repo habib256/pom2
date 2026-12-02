@@ -464,6 +464,47 @@ int main()
             auto reopened = pom2::resolveMediaSource((dir / "Game.image").string(), cache);
             CHECK(reopened.ok && reopened.localPath == got.localPath && get(reopened.localPath) == written);
         }
+        // A DiskCopy image an Apple II formatted (format byte $24) holding an
+        // HFS volume: its .2mg keeps the byte, and the 3.5" drive lays it out
+        // 4:1 with $24 — the volume alone would say 2:1 (sony35::formatFor).
+        {
+            std::vector<uint8_t> hfsBlocks = blocks;
+            hfsBlocks[1024] = 0x42; hfsBlocks[1025] = 0x44;          // "BD": an HFS MDB
+            std::vector<uint8_t> hdc(84, 0);
+            hdc[0] = 3; hdc[1] = 'H'; hdc[2] = 'F'; hdc[3] = 'S';
+            be32(hdc, 64, 819200);
+            uint32_t hsum = 0;
+            for (std::size_t i = 0; i < hfsBlocks.size(); i += 2) {
+                hsum += (uint32_t(hfsBlocks[i]) << 8) | hfsBlocks[i + 1];
+                hsum = (hsum >> 1) | (hsum << 31);
+            }
+            be32(hdc, 72, hsum);
+            hdc[80] = 1; hdc[81] = 0x24; hdc[82] = 0x01;
+            hdc.insert(hdc.end(), hfsBlocks.begin(), hfsBlocks.end());
+            put(dir / "IIgsHfs.image", hdc);
+            auto conv = pom2::resolveMediaSource((dir / "IIgsHfs.image").string(), cache);
+            CHECK(conv.ok && endsWith(fs::path(conv.localPath).filename().string(), "IIgsHfs.2mg"));
+            pom2::Disk35Image hfsImg;
+            CHECK(conv.ok && hfsImg.loadFile(conv.localPath) && hfsImg.blockCount() == 1600);
+            CHECK(hfsImg.gcrFormat().interleave == 4 && hfsImg.gcrFormat().formatByte == 0x24);
+            put(dir / "hfs.po", hfsBlocks);                           // the same volume, no byte
+            pom2::Disk35Image bare;
+            CHECK(bare.loadFile((dir / "hfs.po").string()));
+            CHECK(bare.gcrFormat().interleave == 2 && bare.gcrFormat().formatByte == 0x22);
+            // Converted by an older POM2 as a .po (byte $22 stands for it here,
+            // the same file version): that copy holds the guest's writes and
+            // keeps serving them once the conversion says .2mg.
+            std::vector<uint8_t> old = hdc;
+            old[81] = 0x22;
+            put(dir / "Kept.image", old);
+            auto first = pom2::resolveMediaSource((dir / "Kept.image").string(), cache);
+            CHECK(first.ok && endsWith(first.localPath, "Kept.po"));
+            const auto when = fs::last_write_time(dir / "Kept.image");
+            put(dir / "Kept.image", hdc);                             // same size, same date: same key
+            fs::last_write_time(dir / "Kept.image", when);
+            auto kept = pom2::resolveMediaSource((dir / "Kept.image").string(), cache);
+            CHECK(kept.ok && kept.localPath == first.localPath);
+        }
         // A raw 800 KB .image is mounted as it is.
         put(dir / "raw.image", blocks);
         CHECK(!pom2::needsMediaResolve((dir / "raw.image").string()));

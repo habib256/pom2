@@ -22,6 +22,7 @@
 #include "EmulationController.h"
 
 #include "Logger.h"
+#include "MachineRestartEpoch.h"
 
 void EmulationController::hardReset()
 {
@@ -34,6 +35,7 @@ void EmulationController::hardReset()
 
 void EmulationController::hardResetLocked()
 {
+    pom2::noteMachineRestart();   // a held editor page lets go (MachineRestartEpoch.h)
     mem.setIicSmartPortArmed(false);   // reboot → //c sees its real $C500 firmware
     // Same soft-switch policy as softReset (MAME reset_w / machine_reset):
     // II/II+ preserve LC + display switches; IIe-class wipes MMU/IOU/LC.
@@ -81,6 +83,7 @@ void EmulationController::softReset()
 
 void EmulationController::softResetLocked()
 {
+    pom2::noteMachineRestart();
     // Real Apple II Ctrl-Reset: the reset line is asserted briefly. The
     // 6502 latches PC from $FFFC, sets the I flag, and decrements SP by 3
     // (the reset sequence simulates a BRK push of PC + P without storing).
@@ -122,6 +125,7 @@ void EmulationController::coldBoot()
 
 void EmulationController::coldBootLocked()
 {
+    pom2::noteMachineRestart();
     mem.setIicSmartPortArmed(false);   // reboot → //c sees its real $C500 firmware
     mem.clearRam();
     mem.resetSoftSwitches();

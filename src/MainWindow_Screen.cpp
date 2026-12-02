@@ -443,6 +443,13 @@ void MainWindow::drawScreenImage()
                 // before returning, so this is a fresh acquisition, not a
                 // nesting; scoped tight so the CRT stack below runs unlocked.
                 std::lock_guard<std::mutex> demodLk(display->demodMutex());
+                {
+                    // A PAL //e's own colour encoder (PalColourEncoder.h),
+                    // as the frame just rendered says.
+                    float em[4];
+                    const bool palEnc = display->palEncoderMatrix(em);
+                    ntscFx->setPalEncoder(palEnc, em);
+                }
                 demod = ntscFx->process(
                     display->signal(),
                     display->signalWidth(),

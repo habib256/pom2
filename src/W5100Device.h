@@ -434,6 +434,38 @@ public:
         return false;
     }
 
+    // ── Rewind replay witness (SlotPeripheral::appendReplayWitness) ──────
+    // What a replay of a rewind frame must arrive on: the registers the
+    // guest writes and reads back. The host fills the rest — the RX ring
+    // and its cursors (a raw socket receives off the backend in poll(), with
+    // no exchange counted), Sn_RX_RSR, Sn_IR / IR, Sn_SR (a peer's
+    // connection events), the TX ring's pointers (moved as the host drains a
+    // send), UIPR / UPORT (an ICMP unreachable) — and a restore demotes a
+    // socket with a host side to CLOSED, zeroing its pointers, so none of
+    // those could be arrived on. PTIMER is re-asserted from a user setting.
+    // The TX buffer, which only the guest writes, is txBufferBytes(); the
+    // card hashes it (UthernetIICard.cpp). Inline: W5100Device.cpp is at its
+    // line ceiling.
+    void appendReplayWitnessRegisters(std::vector<uint8_t>& out) const
+    {
+        out.push_back(modeRegister_);
+        out.push_back(static_cast<uint8_t>(dataAddress_));
+        out.push_back(static_cast<uint8_t>(dataAddress_ >> 8));
+        for (uint16_t a = kW5100Mr; a < kW5100Ptimer; ++a)
+            if (a != kW5100Ir) out.push_back(mem(a));
+        out.push_back(mem(kW5100Pmagic));
+        for (size_t i = 0; i < kSocketCount; ++i) {
+            const uint16_t base = static_cast<uint16_t>(kW5100S0Base + i * 0x100);
+            out.push_back(mem(static_cast<uint16_t>(base + kW5100SnMr)));
+            for (uint16_t r = kW5100SnPort0; r <= kW5100SnTtl; ++r)
+                out.push_back(mem(static_cast<uint16_t>(base + r)));
+            for (uint16_t r = kW5100SnDnsNameLen; r <= kW5100SnDnsNameEnd; ++r)
+                out.push_back(mem(static_cast<uint16_t>(base + r)));
+        }
+    }
+    const uint8_t* txBufferBytes() const { return memory_.data() + kW5100TxBase; }
+    static constexpr std::size_t kTxBufferBytes = kW5100RxBase - kW5100TxBase;
+
     // ── Session (docs/session-format.md, kind 43) ─────────────────────
     // Defined in SessionCardsNet.cpp (this file's .cpp is at its line
     // ceiling, tools/file_size_budget.txt). Unlike the rewind blob, the

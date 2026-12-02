@@ -108,6 +108,9 @@ public:
 
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The W5100's guest-written registers and TX buffer, as a replay must
+    /// arrive on them; never what the host fills (W5100Device.h).
+    void appendReplayWitness(std::vector<uint8_t>& out) const override;
     /// Session form (kind 43, SessionCardsNet.cpp): the chip's session
     /// state, then the host-service poll phase (u16, < kPollIntervalCycles).
     void appendSessionState(std::vector<uint8_t>& out) const;

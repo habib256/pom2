@@ -1171,7 +1171,15 @@ void resolveExchange(MediaSourceResult& r, const fs::path& cacheDir)
     }
     std::error_code ec;
     for (std::size_t i = 0; i < images.size(); ++i) {
-        const fs::path dest = cacheDir / pom2::fsPath(k + "-" + leaves[i]);
+        fs::path dest = cacheDir / pom2::fsPath(k + "-" + leaves[i]);
+        // A DiskCopy image an older POM2 converted to a .po, now converted to
+        // a .2mg (ExchangeMedia.cpp, its $24 format byte): the .po copy holds
+        // the guest's writes, and keeps serving them.
+        if (dest.extension() == ".2mg" && !fs::is_regular_file(dest, ec)) {
+            fs::path legacy = dest;
+            legacy.replace_extension(".po");
+            if (fs::is_regular_file(legacy, ec)) dest = legacy;
+        }
         // An image already unpacked holds the guest's writes: keep it.
         if (!fs::is_regular_file(dest, ec) && !writeFile(dest, images[i].bytes, r.error)) {
             r.ok = false;

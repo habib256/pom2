@@ -304,6 +304,18 @@ public:
     // The variant and invertBit7 are user settings and stay out.
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// A replay's check: the whole blob — the mode FIFO and the levels it
+    /// samples, the Eve's switches and CPREG, the RVB Graph's control byte
+    /// and colour registers. Nothing on the card drives the data bus, but
+    /// this is what chooses the picture (and the Eve's CPREG is what TXT16
+    /// deposits in aux RAM); all of it moves only on the guest's accesses
+    /// and comes back exactly from a frame, so a replay that latched other
+    /// values would land on a screen the machine never showed. The beam
+    /// ring of latch edges is a render cursor and is not in it.
+    void appendReplayWitness(std::vector<uint8_t>& out) const override
+    {
+        appendSnapshotState(out);
+    }
 
     // ── What the renderers ask ───────────────────────────────────────────
     RenderMode currentMode() const { return mode; }          // raw latch

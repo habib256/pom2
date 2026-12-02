@@ -151,7 +151,7 @@ class Pom2SfxHost;
 namespace sfxbeep { class SfxEditor; }
 class Pom2AyKeysHost;
 namespace aykeys { class AyKeysEditor; }
-namespace hgrpaint { class HgrPaintEditor; class PageMonitorView; }
+namespace hgrpaint { class HgrPaintEditor; class PageMonitorView; } namespace textpaint { class TextEditor; }
 namespace hgrsprite { class HgrSpriteEditor; }
 
 class MainWindow
@@ -477,6 +477,7 @@ private:
     std::unique_ptr<Pom2HgrPaintHost>             hgrPaintHost;
     std::unique_ptr<hgrpaint::HgrPaintEditor>     hgrPaintEditor;
     std::unique_ptr<hgrpaint::PageMonitorView>    pageMonitor_;   // lazy: pageMonitorView()
+    std::unique_ptr<textpaint::TextEditor>        textEditor_;    // Tools > Text Editor (MainWindow_TextEditor.cpp)
     /// Tools > Speaker SFX editor: POM1's beeper editor (src/sfxbeep/) and
     /// POM2's host for it (Pom2SfxHost.h). MainWindow_Thanks.cpp draws it.
     std::unique_ptr<Pom2SfxHost>                  sfxHost_;
@@ -1607,6 +1608,7 @@ private:
     void renderDiskInspectorWindow();
     void renderPageMonitorWindow();   // MainWindow_PageMonitor.cpp, with the three below
     hgrpaint::PageMonitorView& pageMonitorView(); void restorePageMonitorSettings(); void savePageMonitorSettings();
+    void renderTextEditorWindow(); void restoreTextEditorSettings(); void saveTextEditorSettings();   // MainWindow_TextEditor.cpp
     void renderRewindWindow(float deltaSeconds);
     // Drive hold-to-rewind from the combined input sources (F6 key + toolbar
     // button). Edge-detected against rewindHeldPrev_ — call once per frame.

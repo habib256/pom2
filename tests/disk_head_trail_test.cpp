@@ -1,0 +1,431 @@
+// POM2 Apple II Emulator
+// Copyright (C) 2026 VERHILLE Arnaud
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+// The Disk Inspector's head trail and block map (HeadTrail.h,
+// DiskInspectorView.h). What this pins:
+//
+//   1. A trail with no clock records nothing; a step stamps every position
+//      it crosses (quarter-tracks on a 5.25" drive, track * 2 + side on a
+//      3.5", stride 2); a write is stamped apart from a read pass.
+//   2. Fading is in EMULATED time: the level depends on the trail's clock
+//      only (a paused machine keeps it), is gone after ~3 s of machine
+//      cycles, and a stamp a rewind left in the future is dropped.
+//   3. A new medium starts a blank trail (HeadTrail::on, BlockTrail::fit),
+//      and the Disk II card clears its own on a media change.
+//   4. A 3.5" block maps to its track, side and sector and back, for the
+//      400K, 800K and 1.44 MB payloads; the nominal sector arcs tile a turn.
+//   5. The block map pools 65 536 blocks into fewer cells without losing one
+//      access; a Block512Backing stamps blocks only while observed.
+//   6. On a real DiskIICard: a seek with the motor on stamps the tracks it
+//      crossed, a Q7 rise stamps a write, a new disk clears the trail.
+
+#include "Block512Backing.h"
+#include "Disk35Image.h"
+#include "DiskIICard.h"
+#include "DiskInspectorView.h"
+#include "HeadTrail.h"
+#include "Memory.h"
+#include "SlotBus.h"
+#include "Sony35Gcr.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace {
+
+int failures = 0;
+#define CHECK(cond)                                                              \
+    do {                                                                         \
+        if (!(cond)) {                                                           \
+            std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+            ++failures;                                                          \
+        }                                                                        \
+    } while (0)
+
+namespace dv = pom2::diskview;
+using pom2::HeadTrail;
+using pom2::TrailClock;
+
+std::filesystem::path tempFile(const std::string& name, std::size_t bytes, int seed)
+{
+    const auto path = std::filesystem::temp_directory_path() / name;
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    std::vector<char> data(bytes);
+    for (std::size_t i = 0; i < data.size(); ++i) data[i] = static_cast<char>((i * 131 + seed) & 0xFF);
+    f.write(data.data(), static_cast<std::streamsize>(data.size()));
+    return path;
+}
+
+void trailModel()
+{
+    uint64_t cycles = 100'000;
+    HeadTrail t;
+    t.step(0, 8, true, false);
+    CHECK(t.read[4] == 0);                       // no clock: nothing recorded
+
+    t.clock = TrailClock::counter(&cycles);
+    t.step(0, 8, false, false);
+    CHECK(t.read[4] == 0);                       // the disk is not turning: no pass
+    t.step(8, 2, true, false);                   // backwards, both ends included
+    for (int p = 0; p < HeadTrail::kPositions; ++p)
+        CHECK((t.read[p] != 0) == (p >= 2 && p <= 8));
+    CHECK(t.write[5] == 0);
+
+    cycles += 50'000;
+    t.step(20, 26, true, true, 2);              // a 3.5" step: side 0 only
+    CHECK(t.read[22] != 0 && t.write[22] != 0);
+    CHECK(t.read[21] == 0 && t.read[23] == 0);
+    CHECK(t.read[22] > t.read[4]);              // later stamp
+
+    // Fading in emulated cycles; the clock standing still is a pause.
+    auto v = t.take(0);
+    CHECK(dv::trailLevel(v.read[22], v.now) > 0.99f);
+    const float before = dv::trailLevel(v.read[4], v.now);
+    CHECK(before > 0.9f);
+    CHECK(dv::trailLevel(t.take(0).read[4], t.take(0).now) == before);   // paused
+    cycles += 1'530'000;                        // ~1.5 s
+    v = t.take(0);
+    const float half = dv::trailLevel(v.read[22], v.now);
+    CHECK(half > 0.4f && half < 0.75f);
+    cycles += 1'600'000;                        // past ~3 s
+    v = t.take(0);
+    CHECK(dv::trailLevel(v.read[22], v.now) == 0.0f);
+    CHECK(dv::trailLevel(0, v.now) == 0.0f);
+
+    // A rewind: the clock goes back, the stamps after it are dropped.
+    cycles = 120'000;
+    t.stamp(30, true, true);
+    cycles = 110'000;
+    v = t.take(0);
+    CHECK(v.read[30] == 0 && v.write[30] == 0 && t.read[30] == 0);
+    CHECK(v.read[4] != 0);                       // before the rewind point: kept
+
+    // Another medium: a blank trail.
+    t.on(7).stamp(40, true, false);
+    CHECK(t.read[40] != 0 && t.read[4] == 0);
+    v = t.take(8);
+    CHECK(v.read[40] == 0);
+}
+
+void geometry35()
+{
+    // 800K: 12 sectors a side on tracks 0-15, sides interleaved per track.
+    auto p = pom2::placeOf35(0, 1600);
+    CHECK(p.track == 0 && p.side == 0 && p.sector == 0);
+    p = pom2::placeOf35(12, 1600);
+    CHECK(p.track == 0 && p.side == 1 && p.sector == 0);
+    p = pom2::placeOf35(24, 1600);
+    CHECK(p.track == 1 && p.side == 0 && p.sector == 0);
+    p = pom2::placeOf35(1599, 1600);
+    CHECK(p.track == 79 && p.side == 1 && p.sector == 7);
+    CHECK(pom2::placeOf35(1600, 1600).track < 0);
+    // 400K: one side.
+    p = pom2::placeOf35(12, 800);
+    CHECK(p.track == 1 && p.side == 0 && p.sector == 0);
+    p = pom2::placeOf35(799, 800);
+    CHECK(p.track == 79 && p.side == 0 && p.sector == 7);
+    // 1.44 MB: 18 a side.
+    p = pom2::placeOf35(18, 2880);
+    CHECK(p.track == 0 && p.side == 1 && p.sector == 0);
+    p = pom2::placeOf35(37, 2880);
+    CHECK(p.track == 1 && p.side == 0 && p.sector == 1);
+    for (uint32_t count : {800u, 1600u, 2880u}) {
+        bool inverse = true;
+        for (uint32_t b = 0; b < count && inverse; ++b) {
+            const auto q = pom2::placeOf35(b, count);
+            inverse = pom2::blockOf35(q.track, q.side, q.sector, count) == static_cast<int>(b);
+        }
+        CHECK(inverse);                                   // blockOf35 inverts placeOf35
+    }
+    CHECK(pom2::blockOf35(0, 1, 0, 800) == -1);          // no side 1 on a 400K disk
+
+    // The nominal arcs tile a turn without overlap, and the data field of a
+    // sector reads back as that sector.
+    for (uint32_t count : {800u, 1600u, 2880u})
+        for (int il : {2, 4})
+        for (int track : {0, 17, 40, 79}) {
+            const int n = dv::sectorsOnTrack35(track, count);
+            float covered = 0;
+            for (int s = 0; s < n; ++s) {
+                const auto arc = dv::sectorArc35(track, s, count, il);
+                CHECK(arc.start >= 0 && arc.start + arc.length <= 1.0001f);
+                covered += arc.length;
+                const auto spot = dv::spotAt35(track, arc.start + arc.length * 0.6f, count, il);
+                CHECK(spot.field == dv::Field35::Data && spot.sector == s);
+            }
+            CHECK(covered <= 1.0001f && covered > 0.9f);
+        }
+    CHECK(dv::sectorsOnTrack35(0, 1600) == 12 && dv::sectorsOnTrack35(79, 1600) == 8);
+
+    // The physical order around a track, as Apple's formatters lay it down
+    // (UniDisk 3.5 ROM $E3F0, //c Plus ROM $E54F; Tech Note UniDisk 3.5 #4:
+    // 4:1 on an Apple II disk, 2:1 on a Mac one).
+    const auto order = [](int n, int interleave) {
+        std::vector<int> v;
+        for (int p = 0; p < n; ++p) v.push_back(pom2::sony35::sectorInSlot(p, n, interleave));
+        return v;
+    };
+    CHECK(order(12, 4) == (std::vector<int>{0, 3, 6, 9, 1, 4, 7, 10, 2, 5, 8, 11}));
+    CHECK(order(11, 4) == (std::vector<int>{0, 3, 6, 9, 1, 4, 7, 10, 2, 5, 8}));
+    CHECK(order(12, 2) == (std::vector<int>{0, 6, 1, 7, 2, 8, 3, 9, 4, 10, 5, 11}));
+    CHECK(order(11, 2) == (std::vector<int>{0, 6, 1, 7, 2, 8, 3, 9, 4, 10, 5}));
+    // The 1.44 MB format of the Apple II 3.5 Disk Controller (341-0438-A,
+    // $F262 at 2:1): sector numbers 1 10 2 11 … 9 18 after the index.
+    CHECK(order(18, 2) == (std::vector<int>{0, 9, 1, 10, 2, 11, 3, 12, 4, 13, 5, 14, 6, 15, 7, 16, 8, 17}));
+    for (int n = 8; n <= 18; ++n)
+        for (int il : {1, 2, 4}) {
+            auto v = order(n, il);
+            std::sort(v.begin(), v.end());
+            bool permutation = true;
+            for (int i = 0; i < n; ++i) permutation = permutation && v[static_cast<std::size_t>(i)] == i;
+            CHECK(permutation);                           // every sector once
+        }
+    CHECK(pom2::sony35::sectorInSlot(12, 12, 4) == -1 && pom2::sony35::slotOfSector(1, 12, 4) == 4);
+    for (int n = 8; n <= 18; ++n)
+        for (int s = 0; s < n; ++s)
+            CHECK(pom2::sony35::sectorInSlot(pom2::sony35::slotOfSector(s, n, 4), n, 4) == s);
+    // The nominal layout puts logical 1 where the order says: slot 4 at 4:1,
+    // slot 2 at 2:1 (track 0, 12 sectors).
+    CHECK(dv::spotAt35(0, dv::sectorArc35(0, 1, 1600, 4).start + 0.01f, 1600, 4).sector == 1);
+    CHECK(dv::sectorArc35(0, 1, 1600, 4).start > dv::sectorArc35(0, 3, 1600, 4).start);
+    CHECK(dv::sectorArc35(0, 1, 1600, 2).start < dv::sectorArc35(0, 3, 1600, 2).start);
+    // ECMA-125 § 10: 146 bytes of index gap, then 675 a sector (22 + 22 +
+    // 530 + 101), of 12 500 a turn — sector 1 (logical 0) right after it.
+    const auto mfm0 = dv::sectorArc35(0, 0, 2880, 2);
+    CHECK(std::abs(mfm0.start - 146.0f / 12500.0f) < 1e-6f && std::abs(mfm0.length - 675.0f / 12500.0f) < 1e-6f);
+    CHECK(dv::spotAt35(0, (146.0f + 13.0f) / 12500.0f, 2880, 2).field == dv::Field35::Address);
+    CHECK(dv::spotAt35(0, (146.0f + 30.0f) / 12500.0f, 2880, 2).field == dv::Field35::Gap);
+    CHECK(dv::spotAt35(0, (146.0f + 300.0f) / 12500.0f, 2880, 2).field == dv::Field35::Data);
+    CHECK(dv::spotAt35(0, (146.0f + 620.0f) / 12500.0f, 2880, 2).field == dv::Field35::Gap);
+    CHECK(dv::spotAt35(0, (146.0f + 675.0f + 300.0f) / 12500.0f, 2880, 2).sector == 9);
+    CHECK(dv::spotAt35(0, (146.0f + 18 * 675.0f + 100.0f) / 12500.0f, 2880, 2).sector == -1);   // track gap
+    const auto side1 = dv::nominal35(800, 1, 2);
+    bool empty = true;
+    for (unsigned c : side1) empty = empty && c == 0;
+    CHECK(empty);                                         // a 400K disk has no side 1
+    const auto side0 = dv::nominal35(1600, 0, 4);
+    CHECK(side0.size() == 80u * 1024u && side0[512] > 0);
+
+    // A block served by a unit with no head: the derived head.
+    uint64_t cycles = 10'000;
+    HeadTrail t{TrailClock::counter(&cycles)};
+    t.block(13, 1600, false);                             // track 0, side 1, sector 1
+    CHECK(t.lastPos == 1 && t.lastSector == 1 && t.read[1] != 0 && t.write[1] == 0);
+    t.block(25, 1600, true);                              // track 1, side 0, sector 1
+    CHECK(t.lastPos == 2 && t.write[2] != 0 && t.read[2] == 0);
+
+    // The rings and the radius under the mouse agree.
+    for (int slots : {80, 160})
+        for (int s = 0; s < slots; s += 7)
+            CHECK(dv::slotAtRadius(dv::ringRadius(s, slots), slots) == s);
+    CHECK(dv::slotAtRadius(0.1f, 80) == -1);
+}
+
+void blockMap()
+{
+    CHECK(dv::blockMapColumns(280) == 32);
+    CHECK(dv::blockMapColumns(1600) == 64);
+    CHECK(dv::blockMapColumns(65536) == 256);
+    const uint32_t n = 65536;
+    std::vector<uint32_t> read(n, 0), write(n, 0);
+    const uint32_t now = 50'000;
+    read[12345] = now;                                    // one fresh read
+    write[777] = now - 10;                                // one fresh write
+    read[40000] = now - pom2::kTrailHorizon - 1;          // faded away
+    std::vector<dv::BlockCell> cells;
+    dv::poolBlocks(read, write, now, 256, 64, 64, cells);
+    CHECK(cells.size() == 64u * 64u);
+    int lit = 0, written = 0;
+    for (const auto& c : cells) {
+        CHECK(c.used);
+        lit += c.read > 0;
+        written += c.write > 0;
+    }
+    CHECK(lit == 1 && written == 1);                      // pooled, not averaged away
+    const auto& hot = cells[static_cast<std::size_t>((12345 / 256) * 64 / 256) * 64 + (12345 % 256) * 64 / 256];
+    CHECK(hot.read == 255);
+    // A volume that does not fill its last row: those cells are not used.
+    std::vector<uint32_t> small(280, 0);
+    dv::poolBlocks(small, small, now, 32, 32, 9, cells);
+    CHECK(cells.size() == 32u * 9u && cells[8 * 32 + 23].used && !cells[8 * 32 + 24].used);
+    const auto base = dv::blockColour(cells[0], {40, 136, 255}, {255, 56, 48});
+    CHECK((base >> 24) == 0xFF);
+}
+
+void blockBacking()
+{
+    const auto a = tempFile("pom2_head_trail_a.po", 280 * 512, 1);
+    const auto b = tempFile("pom2_head_trail_b.po", 280 * 512, 2);
+    pom2::Block512Backing backing;
+    CHECK(backing.loadImage(a.string()));
+    uint8_t buf[512];
+    pom2::BlockTrail::View v;
+    CHECK(backing.readBlock(5, buf));
+    backing.takeBlockTrail(v);
+    CHECK(v.read.empty() && !backing.blocksObserved());   // not observed: nothing kept
+
+    uint64_t cycles = 1'000'000;
+    backing.observeBlocks(TrailClock::counter(&cycles));
+    backing.takeBlockTrail(v);
+    CHECK(v.read.size() == 280 && v.read[5] == 0);
+    CHECK(backing.readBlock(5, buf));
+    (void)backing.readByte(7 * 512 + 3);                  // the HDV card's byte port
+    backing.takeBlockTrail(v);
+    CHECK(v.read[5] != 0 && v.read[7] != 0 && v.write[5] == 0 && v.last == 7);
+
+    CHECK(backing.loadImage(b.string()));                 // a new medium: blank
+    backing.takeBlockTrail(v);
+    CHECK(v.read.size() == 280 && v.read[5] == 0);
+
+    backing.stopObservingBlocks();
+    CHECK(!backing.blocksObserved());
+    CHECK(backing.readBlock(5, buf));
+    backing.eject();
+    std::filesystem::remove(a);
+    std::filesystem::remove(b);
+}
+
+void disk35Image()
+{
+    const auto path = tempFile("pom2_head_trail_35a.po", 1600 * 512, 3);
+    const auto other = tempFile("pom2_head_trail_35b.po", 1600 * 512, 6);
+    pom2::Disk35Image image;
+    CHECK(image.loadFile(path.string()));
+    uint64_t cycles = 5'000;
+    image.headTrail().clock = TrailClock::counter(&cycles);
+    uint8_t buf[512];
+    CHECK(image.readBlock(12, buf));                      // track 0, side 1, sector 0
+    auto v = image.headTrail().take(image.mountId());
+    CHECK(v.read[1] != 0 && v.lastPos == 1 && v.lastSector == 0);
+    const auto stampBefore = image.headTrail().read;
+    CHECK(image.gcrFormat().interleave == 4);             // no Mac signature: Apple II
+    CHECK(image.headTrail().read == stampBefore);          // asking stamps nothing
+    CHECK(image.loadFile(other.string()));                // another disk: a new medium
+    v = image.headTrail().take(image.mountId());
+    CHECK(v.read[1] == 0 && v.lastPos == -1);
+    image.eject();
+    std::filesystem::remove(path);
+    std::filesystem::remove(other);
+}
+
+// The one decision the Sony drive's encoder and the nominal picture share
+// (sony35::formatFor; sources in Sony35Gcr.h).
+void gcrFormatDecision()
+{
+    using pom2::sony35::formatFor;
+    uint8_t prodos[512] = {};
+    prodos[4] = 0xF5;                                     // a ProDOS volume header
+    uint8_t hfs[512] = {0x42, 0x44};                      // "BD": an HFS MDB
+    uint8_t mfs[512] = {0xD2, 0xD7};                      // an MFS MDB
+    auto is = [](pom2::sony35::GcrFormat f, int il, uint8_t fmt) { return f.interleave == il && f.formatByte == fmt; };
+    CHECK(is(formatFor(1600, nullptr, prodos), 4, 0x24));          // Apple II 800K
+    CHECK(is(formatFor(1600, nullptr, nullptr), 4, 0x24));         // nothing Mac about it
+    CHECK(is(formatFor(1600, nullptr, hfs), 2, 0x22));             // Macintosh 800K
+    CHECK(is(formatFor(1600, nullptr, mfs), 2, 0x22));
+    CHECK(is(formatFor(800, nullptr, prodos), 2, 0x02));           // 400K: the Mac's single-sided disk
+    CHECK(is(formatFor(800, nullptr, mfs), 2, 0x02));
+    // 1.44 MB: the Apple II 3.5 Disk Controller's ProDOS default is 2:1; a
+    // FAT boot sector or a Mac volume, 1:1.
+    uint8_t fat[512] = {};
+    fat[11] = 0x00; fat[12] = 0x02; fat[510] = 0x55; fat[511] = 0xAA;
+    CHECK(is(formatFor(2880, nullptr, prodos), 2, 0x00));
+    CHECK(is(formatFor(2880, fat, prodos), 1, 0x00));
+    CHECK(is(formatFor(2880, nullptr, hfs), 1, 0x00));
+    // DiskCopy 4.2's own byte (File Type Note $E0/$0005): $24 is an Apple II
+    // 800K disk even on an HFS volume (a IIgs formatted it); $12 a 400K one;
+    // $22 is used "even for some" Apple II disks, so the volume decides.
+    CHECK(is(formatFor(1600, nullptr, hfs, 0x24), 4, 0x24));
+    CHECK(is(formatFor(800, nullptr, nullptr, 0x12), 2, 0x02));
+    CHECK(is(formatFor(1600, nullptr, prodos, 0x22), 4, 0x24));
+    CHECK(is(formatFor(1600, nullptr, hfs, 0x22), 2, 0x22));
+}
+
+void diskIICard()
+{
+    const auto a = tempFile("pom2_head_trail_a.dsk", 143'360, 4);
+    const auto b = tempFile("pom2_head_trail_b.dsk", 143'360, 5);
+    Memory mem;
+    auto owned = std::make_unique<DiskIICard>();
+    DiskIICard* card = owned.get();
+    card->setIwmHost(false);                              // a plain Disk II: $C0EF is Q7H
+    CHECK(card->insertDisk(a.string()));
+    card->setWriteBackEnabled(true);
+    mem.slotBus().plug(6, std::move(owned));
+    auto phase = [&](int p, bool on) {
+        (void)mem.memRead(static_cast<uint16_t>(0xC0E0 + p * 2 + (on ? 1 : 0)));
+        card->advanceCycles(4'000);
+    };
+    card->advanceCycles(10'000);
+
+    // Phases with the motor off: the stepper is not powered (the card only
+    // steps an enabled drive), so the head stays and nothing is stamped.
+    phase(1, true);
+    phase(1, false);
+    CHECK(card->getQuarterTrack(0) == 0);
+    CHECK(card->headTrail(0).take(0).read[1] == 0);
+
+    (void)mem.memRead(0xC0E9);                            // motor on
+    card->advanceCycles(10'000);
+    for (int p : {1, 2, 3, 0, 1}) {                       // out to quarter-track 10
+        phase(p, true);
+        phase(p, false);
+    }
+    CHECK(card->getQuarterTrack(0) == 10);
+    auto v = card->headTrail(0).take(0);
+    for (int q = 0; q < 20; ++q)
+        if (q != 0)                                       // 0 is where it started
+            CHECK((v.read[static_cast<std::size_t>(q)] != 0) == (q <= 10));
+    CHECK(v.write[10] == 0);
+
+    // Q7 rise over a writable disk: a write on the track under the head.
+    (void)mem.memRead(0xC0EF);
+    v = card->headTrail(0).take(0);
+    CHECK(v.write[10] != 0);
+    (void)mem.memRead(0xC0EE);
+
+    // A new disk in the drive: the trail was the old disk's.
+    CHECK(card->insertDisk(0, b.string()));
+    v = card->headTrail(0).take(0);
+    CHECK(v.read[6] == 0 && v.write[10] == 0);
+    std::filesystem::remove(a);
+    std::filesystem::remove(b);
+}
+
+}  // namespace
+
+int main()
+{
+    trailModel();
+    geometry35();
+    gcrFormatDecision();
+    blockMap();
+    blockBacking();
+    disk35Image();
+    diskIICard();
+    if (failures) {
+        std::fprintf(stderr, "disk_head_trail: %d failure(s)\n", failures);
+        return 1;
+    }
+    std::printf("disk_head_trail: OK\n");
+    return 0;
+}

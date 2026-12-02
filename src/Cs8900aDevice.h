@@ -161,6 +161,11 @@ public:
     // ── Snapshot / rewind ─────────────────────────────────────────────
     void appendSnapshotState(std::vector<uint8_t>& out) const;
     void loadSnapshotState(const uint8_t* data, std::size_t len);
+    /// For a rewind replay's check (SlotPeripheral::appendReplayWitness):
+    /// the blob less what the host feeds without the guest asking — the
+    /// RxMISS count and BufEvent's RxMiss flag (a frame dropped for want of
+    /// room) — and less the lifetime counters, which no program reads.
+    void appendReplayWitness(std::vector<uint8_t>& out) const;
 
     // ── Session (docs/session-format.md, kind 42) ─────────────────────
     // Defined in SessionCardsNet.cpp. The rewind blob, then what it leaves

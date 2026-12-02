@@ -268,6 +268,22 @@ public:
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
     void appendSdkInput(std::vector<uint8_t>& out) const;
     bool loadSdkInput(const uint8_t* data, std::size_t size, bool apply);
+    /// A replay's check (SlotPeripheral.h): the whole blob — the protocol
+    /// buffer and cursor, the mode and status a program reads, the position,
+    /// the clamp window, the buttons, the PIA. Position and buttons come
+    /// from the host, so the host side is put back with each frame
+    /// (appendReplayInput): restored that way the delta trackers stay
+    /// primed and the motion banked at the frame is applied as it was,
+    /// where loadSnapshotState alone re-primes from the live pointer.
+    void appendReplayWitness(std::vector<uint8_t>& out) const override
+    {
+        appendSnapshotState(out);
+    }
+    void appendReplayInput(std::vector<uint8_t>& out) const override { appendSdkInput(out); }
+    void loadReplayInput(const uint8_t* data, std::size_t len) override
+    {
+        (void)loadSdkInput(data, len, /*apply=*/true);
+    }
     // //c-class punches the forced INTCXROM mask for this card's $Cn00
     // firmware so PR#4 runs the AppleWin EPROM (which drives our PIA at
     // $C0C0) instead of the //c's on-board mouse firmware (which would

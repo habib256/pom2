@@ -79,25 +79,62 @@ bool DiskIICard::writeSessionOpen(int drive) const
 //     (.dsk/.do/.po) cannot hold a sector that does not decode: its save
 //     would be refused until the guest rewrote that sector, which DOS never
 //     does on its own. So, unless every sector of the track still decodes,
-//     it keeps the track as it was when the write began (`preWrite_`): that
-//     one sector's new contents are lost, as on the diskette, and every
-//     other write the guest made is kept.
+//     it gets the sector being written back as it was when the write began
+//     (from `preWrite_`, the track as the write found it): that one
+//     sector's new contents are lost, as on the diskette, and every other
+//     write the guest made is kept.
 //     A head stepped while Q7 is high carries the write onto the next track
 //     and leaves the first one torn: each track the write reaches is kept as
-//     the head first found it (`notePreWriteStep`), and each torn one goes
-//     back. (Whole tracks: a sector the same write had completed on a torn
-//     track before the step goes back with it.)
+//     the head first found it (`notePreWriteStep`), and each torn one gets
+//     its unfinished sector back.
 //     A Step Back or a rewind that lands inside the write keeps the record
-//     (`keepPreWriteAcrossRestore`). A state restored from outside this
-//     timeline does not: no saved format holds the record, and a copy taken
-//     on this timeline is not the other's (applySessionState forgets it). A
-//     session's disk is its own copy, which no save reaches until a mount
-//     replaces it, and that ends the write; an SDK state (the libretro
-//     core's) keeps the part-written sector under the save rules of
-//     DiskImage_WriteBack.cpp, and the core's autosave waits for the write
-//     to end (Core::diskBeingWritten).
+//     (`keepPreWriteAcrossRestore`). A session or an SDK state (the libretro
+//     core's save states, its run-ahead and rewind included) saved during a
+//     write carries the record of the drive being written in its PREWRITE
+//     section (appendPreWriteRecord, DiskIICard_Session.cpp): for each track
+//     the write reached, only the stretch of the copy that differs from the
+//     track as saved — the arc the write has laid down, a few hundred bytes
+//     for a sector — so a disk restored mid-write, then saved or ejected,
+//     keeps that sector as it was before the write. A copy taken on this
+//     timeline is not the restored one's: applySessionState replaces it by
+//     the state's, or by none for a state without the section (an older
+//     POM2's), whose sector image then refuses the part-written sector as
+//     before. The core's autosave still waits for the write to end
+//     (Core::diskBeingWritten).
+//   - the same holds when the head is taken away from a write that stays
+//     in the drive: the drive deselected with Q7 still high (selectDrive;
+//     the write goes on over the drive selected, which takes a record as at
+//     a Q7 rise, `notePreWriteSelect`), or the spindle stopping under an
+//     open write — when it really stops, the 556's coast run out, or at a
+//     RESET, which stops it at once (`cutPreWrite`). The write ends there;
+//     a sector image gets the sector it was in the middle of back as the
+//     write found it, at that moment, and keeps every sector it completed.
+//     Each drive keeps its own record, so a Step Back into the write on the
+//     first drive still finds its copy.
+//   - where the line is: what removes the head from the write (a change of
+//     disk, a session load, a deselect, the spindle stopping) cuts it, and
+//     the host cannot store what is left; what the program's own write
+//     logic does is the program's — Q7 dropped in the middle of a sector, a
+//     sector written whole but wrong — and a sector image still refuses
+//     such a track and saves the surface beside it as `.recovered.woz`
+//     (rule 2 of DiskImage_WriteBack.cpp). So does a track the cut write
+//     never reached, or whose copy does not decode either.
+//   - sector by sector, not track by track: [C] DOS 3.3 RWTS — each sector
+//     is an address field (D5 AA 96, D5 AA B5 on 13 sectors; eight 4-and-4
+//     nibbles; DE AA EB) that WRITE16 ($B82A) never rewrites, then the gap
+//     and data field it lays down once it has read it. The unfinished sector
+//     begins after the last address field before the last nibble the write
+//     changed; from there to that nibble the copy's bytes come back
+//     (`restoreUnfinishedSector`). [F] A write that laid address fields too
+//     (a format) need not line up with the copy: the result is checked, and
+//     when it does not hold every sector the whole track goes back as the
+//     write found it (completed sectors on that track with it, as before
+//     2026-12-02); when neither decodes, the track stays and is refused.
 // A save of a disk that stays in the drive while the write goes on takes the
 // same pre-write tracks and gives the live ones back (flushOutgoingForSwap).
+// So does the save a session load makes before it replaces the machine
+// (captureWriteForLoad, SessionMachine.cpp): the load then ends the write,
+// and goes through only while nothing has been written since that save.
 // The program in the middle of its write goes on storing to the latch, now
 // in read mode, and drops Q7 itself; it could only notice through the data
 // register its loop reads for timing ([C] RWTS's `ORA $C08C,X`), whose value
@@ -119,66 +156,149 @@ void copyTrack(const DiskImage& img, int track, DiskImage::TrackBuffer& out)
 bool onlyTheWrittenArcDiffers(const DiskImage& img, int track,
                               const DiskImage::TrackBuffer& copy, uint64_t elapsed)
 {
-    constexpr int n = DiskImage::kNibblesPerTrack;
     const uint64_t arc = elapsed / 32 + 64;
-    if (arc >= static_cast<uint64_t>(n)) return true;
-    int first = -1, last = -1, widestGap = 0;
-    for (int i = 0; i < n; ++i) {
-        if (img.nibbleAt(track, i) == copy[static_cast<std::size_t>(i)]) continue;
-        if (first < 0) first = i;
-        else widestGap = std::max(widestGap, i - last);
-        last = i;
+    if (arc >= static_cast<uint64_t>(DiskImage::kNibblesPerTrack)) return true;
+    int start = 0, length = 0;
+    DiskIICard::differingArc(img, track, copy, start, length);
+    return static_cast<uint64_t>(length) <= arc;
+}
+
+// The sector a write was in the middle of, back from `copy` (the track as the
+// write found it); the sectors it completed stay. The model and its grades
+// are at the top of this file. True when the track then holds every sector;
+// false leaves it as it was.
+bool restoreUnfinishedSector(DiskImage& img, int track, const DiskImage::TrackBuffer& copy)
+{
+    constexpr int n = DiskImage::kNibblesPerTrack;
+    constexpr int kAddressField = 3 + 8 + 3;   // prologue, 4-and-4 volume/track/sector/sum, epilogue
+    const auto at = [](int i) { return ((i % n) + n) % n; };
+    int start = 0, length = 0;
+    DiskIICard::differingArc(img, track, copy, start, length);
+    if (length == 0) return img.trackHoldsEverySector(track);
+    const int last = at(start + length - 1);
+    const uint8_t kind = img.is13Sector() ? 0xB5 : 0x96;
+    int prologue = -1;
+    for (int back = 0; back < n && prologue < 0; ++back) {
+        const int p = at(last - back);
+        if (img.nibbleAt(track, p) == 0xD5 && img.nibbleAt(track, at(p + 1)) == 0xAA &&
+            img.nibbleAt(track, at(p + 2)) == kind) prologue = p;
     }
-    if (first < 0) return true;
-    widestGap = std::max(widestGap, first + n - last);   // across the index
-    return static_cast<uint64_t>(n - widestGap + 1) <= arc;
+    DiskImage::TrackBuffer live{};
+    copyTrack(img, track, live);
+    const auto put = [&](const DiskImage::TrackBuffer& from, int first, int count) {
+        for (int i = 0; i < count; ++i)
+            img.writeNibbleAt(track, at(first + i), from[static_cast<std::size_t>(at(first + i))]);
+    };
+    if (prologue >= 0) {
+        // Cut inside the address field itself (a format): from its prologue.
+        const int first = at(last - prologue) >= kAddressField ? at(prologue + kAddressField) : prologue;
+        put(copy, first, at(last - first) + 1);
+        if (img.trackHoldsEverySector(track)) return true;
+    }
+    put(copy, 0, n);
+    if (img.trackHoldsEverySector(track)) return true;
+    put(live, 0, n);
+    return false;
 }
 }  // namespace
 
+// The shortest arc of the turn that holds every nibble where `copy` and the
+// track differ: the complement of the widest run between two differences,
+// across the index too. Ties go to the first run found, so the same pair
+// always gives the same arc (the PREWRITE record's canonical form).
+void DiskIICard::differingArc(const DiskImage& img, int track, const DiskImage::TrackBuffer& copy,
+                              int& start, int& length)
+{
+    constexpr int n = DiskImage::kNibblesPerTrack;
+    int first = -1, last = -1, widestGap = 0;
+    start = 0;
+    length = 0;
+    for (int i = 0; i < n; ++i) {
+        if (img.nibbleAt(track, i) == copy[static_cast<std::size_t>(i)]) continue;
+        if (first < 0) first = i;
+        else if (i - last > widestGap) { widestGap = i - last; start = i; }
+        last = i;
+    }
+    if (first < 0) return;
+    if (first + n - last > widestGap) { widestGap = first + n - last; start = first; }
+    length = n - widestGap + 1;
+}
+
+void DiskIICard::takePreWriteRecord(int drive)
+{
+    forgetPreWrite(drive);
+    savedForLoadValid_ = false;
+    const DiskImage& img = images[drive];
+    if (!img.isLoaded() || img.isWoz() || img.isNib()) return;
+    auto& kept = preWrite_[static_cast<std::size_t>(drive)];
+    preWriteReach_ = cpuCycleTotal;
+    kept.reserve(2);
+    kept.emplace_back();
+    kept.back().track = DiskImage::wholeTrackOf(headQuarterTrack[drive]);
+    kept.back().since = cpuCycleTotal;
+    copyTrack(img, kept.back().track, kept.back().nibbles);
+}
+
 void DiskIICard::notePreWriteTrack()
 {
-    forgetPreWrite();
-    const DiskImage& img = images[activeDrive];
-    if (!img.isLoaded() || img.isWoz() || img.isNib()) return;
-    preWriteDrive_ = activeDrive;
-    preWriteReach_ = cpuCycleTotal;
-    preWrite_.reserve(2);
-    preWrite_.emplace_back();
-    preWrite_.back().track = DiskImage::wholeTrackOf(headQuarterTrack[activeDrive]);
-    preWrite_.back().since = cpuCycleTotal;
-    copyTrack(img, preWrite_.back().track, preWrite_.back().nibbles);
+    headTrail_[activeDrive].stamp(headQuarterTrack[activeDrive], spinning(), !writingInhibited());   // Q7 rise
+    takePreWriteRecord(activeDrive);
+}
+
+void DiskIICard::notePreWriteSelect(int previous)
+{
+    headTrail_[previous].stamp(headQuarterTrack[previous], spinning(), writeMode && !images[previous].isWriteProtected());
+    // Q7 low: a drive chosen between two writes, which the next rise records.
+    if (!writeMode || previous == activeDrive) return;
+    if (spinning()) cutPreWrite(previous);   // the head leaves that write
+    takePreWriteRecord(activeDrive);
+}
+
+void DiskIICard::cutPreWrite(int drive)
+{
+    DiskImage& img = images[drive];
+    if (!img.isLoaded() || img.isWoz() || img.isNib() || img.isFileWriteProtected()) return;
+    ++loadSaveEvents_;   // the disk changes under any save made for a load
+    int restored = 0;
+    for (auto& kept : preWrite_[static_cast<std::size_t>(drive)])
+        if (!kept.exchanged && !img.trackHoldsEverySector(kept.track) &&
+            restoreUnfinishedSector(img, kept.track, kept.nibbles)) ++restored;
+    if (restored)
+        pom2::log().info("Disk II", "drive " + std::to_string(drive + 1) +
+            ": a write cut in the middle of a sector (drive deselected or spindle "
+            "stopped); that sector keeps what it held before the write");
 }
 
 void DiskIICard::notePreWriteStep()
 {
     // Q7 low: a seek between two writes, which the next rise records.
-    if (!writeMode || preWriteDrive_ < 0 || preWriteDrive_ != activeDrive) return;
+    auto& kept = preWrite_[static_cast<std::size_t>(activeDrive)];
+    if (!writeMode || kept.empty()) return;
     const int track = DiskImage::wholeTrackOf(headQuarterTrack[activeDrive]);
-    for (const auto& kept : preWrite_) if (kept.track == track) return;
-    preWrite_.emplace_back();
-    preWrite_.back().track = track;
-    preWrite_.back().since = cpuCycleTotal;
-    copyTrack(images[activeDrive], track, preWrite_.back().nibbles);
+    for (const auto& k : kept) if (k.track == track) return;
+    kept.emplace_back();
+    kept.back().track = track;
+    kept.back().since = cpuCycleTotal;
+    copyTrack(images[activeDrive], track, kept.back().nibbles);
 }
 
 bool DiskIICard::usePreWriteTracks(int drive)
 {
-    if (preWriteDrive_ != drive || !writeSessionOpen(drive)) return false;
+    if (!validDrive(drive) || preWrite_[static_cast<std::size_t>(drive)].empty() ||
+        !writeSessionOpen(drive)) return false;
     DiskImage& img = images[drive];
     if (!img.isLoaded() || img.isWoz() || img.isNib() || img.isFileWriteProtected())
         return false;
     bool any = false;
-    for (auto& kept : preWrite_) {
+    for (auto& kept : preWrite_[static_cast<std::size_t>(drive)]) {
         // Q7 is still high for a few nibbles after the epilogue, and a sector
         // rewritten with its own bytes decodes all along: a track that holds
         // every sector is what the diskette would hold, and it is kept.
         if (kept.exchanged || img.trackHoldsEverySector(kept.track)) continue;
-        for (int i = 0; i < DiskImage::kNibblesPerTrack; ++i) {
-            uint8_t& copy = kept.nibbles[static_cast<std::size_t>(i)];
-            const uint8_t live = img.nibbleAt(kept.track, i);
-            img.writeNibbleAt(kept.track, i, copy);
-            copy = live;
-        }
+        DiskImage::TrackBuffer live{};
+        copyTrack(img, kept.track, live);
+        if (!restoreUnfinishedSector(img, kept.track, kept.nibbles)) continue;   // left as it was
+        kept.live.assign(live.begin(), live.end());
         kept.exchanged = any = true;
     }
     return any;
@@ -186,57 +306,102 @@ bool DiskIICard::usePreWriteTracks(int drive)
 
 void DiskIICard::keepLiveTracks(int drive)
 {
-    if (preWriteDrive_ != drive) return;
+    if (!validDrive(drive)) return;
     DiskImage& img = images[drive];
-    for (auto& kept : preWrite_) {
+    for (auto& kept : preWrite_[static_cast<std::size_t>(drive)]) {
         if (!kept.exchanged) continue;
-        for (int i = 0; i < DiskImage::kNibblesPerTrack; ++i) {
-            uint8_t& copy = kept.nibbles[static_cast<std::size_t>(i)];
-            const uint8_t pre = img.nibbleAt(kept.track, i);
-            img.writeNibbleAt(kept.track, i, copy);
-            copy = pre;
-        }
+        for (int i = 0; i < DiskImage::kNibblesPerTrack && !kept.live.empty(); ++i)
+            img.writeNibbleAt(kept.track, i, kept.live[static_cast<std::size_t>(i)]);
+        kept.live.clear();
         kept.exchanged = false;
     }
 }
 
-// A rewind restore (the ring, Step Back, Run Back, the scrub; never a session:
-// applySessionState forgets) lands at card time t. The record was taken at
-// the last Q7 rise of this timeline, at C, and nothing replaced it up to
-// `reach`, the furthest time the card has stood at since: no Q7 rise lies in
-// (C, reach], so at any t of [C, reach] the last write began at C, and its
-// tracks were as the record holds them — whether Q7 is still high at t or
-// has fallen since, as on the live timeline. Outside that span — before C,
-// or ahead of anything this record has seen (an abandoned replay put back on
-// the present after the replay had replaced the record) — it is forgotten.
+// A rewind restore (the ring, Step Back, Run Back, the scrub; a session or an
+// SDK state goes through applySessionState instead) lands at card time t.
+// Each drive's record was taken at the last write start on that drive of
+// this timeline, at C, and nothing replaced it up to `reach`, the furthest
+// time the card has stood at since: no write start on it lies in (C, reach],
+// so at any t of [C, reach] the last write on that drive began at C, and its
+// tracks were as the record holds them — whether the write is still going on
+// at t or has ended since, as on the live timeline. Outside that span —
+// before C, or ahead of anything the record has seen (an abandoned replay put
+// back on the present after the replay had replaced it) — it is forgotten.
 // Each kept track must also differ from the restored one only along the arc
 // the write could have covered since its copy: anything else is another
 // timeline's (a run-up the replay never verified).
 void DiskIICard::keepPreWriteAcrossRestore(uint64_t cardTimeBefore)
 {
-    if (preWriteDrive_ < 0 || preWrite_.empty()) { forgetPreWrite(); return; }
+    ++loadSaveEvents_;   // the tracks are the restored ones: no save holds
     preWriteReach_ = std::max(preWriteReach_, cardTimeBefore);
     const uint64_t t = cpuCycleTotal;
-    bool keep = t >= preWrite_.front().since && t <= preWriteReach_;
-    // A track the head first reached after t: not yet written at t.
-    if (keep) preWrite_.erase(std::remove_if(preWrite_.begin(), preWrite_.end(),
-        [t](const PreWriteTrack& kept) { return kept.since > t; }), preWrite_.end());
-    for (auto& kept : preWrite_) {
-        kept.exchanged = false;
-        keep = keep && onlyTheWrittenArcDiffers(images[preWriteDrive_], kept.track,
-                                                kept.nibbles, t - kept.since);
+    for (int d = 0; d < kDriveCount; ++d) {
+        auto& kept = preWrite_[static_cast<std::size_t>(d)];
+        if (kept.empty()) continue;
+        bool keep = t >= kept.front().since && t <= preWriteReach_;
+        // A track the head first reached after t: not yet written at t.
+        if (keep) kept.erase(std::remove_if(kept.begin(), kept.end(),
+            [t](const PreWriteTrack& k) { return k.since > t; }), kept.end());
+        for (auto& k : kept) {
+            k.exchanged = false;
+            k.live.clear();
+            keep = keep && onlyTheWrittenArcDiffers(images[d], k.track, k.nibbles, t - k.since);
+        }
+        if (!keep) forgetPreWrite(d);
     }
-    if (!keep) forgetPreWrite();
 }
 
 void DiskIICard::endWritesForReplacement()
 {
+    // A disk saved for this load holds in its file what it keeps
+    // (captureWriteForLoad): nothing more reaches the file, so the teardown
+    // neither saves the unfinished sector nor refuses it under the lock.
+    for (int d = 0; d < kDriveCount; ++d)
+        if (writeSavedForLoad(d)) images[d].detachFromHost();
     for (int d = 0; d < kDriveCount; ++d) endWriteForMediaChange(d);
+}
+
+bool DiskIICard::captureWriteForLoad(int drive, DiskImage::PendingWriteBack& out,
+                                     LoadSaveStamp& stamp, std::string& error)
+{
+    out = DiskImage::PendingWriteBack{};
+    if (!writeSessionOpen(drive)) return true;
+    DiskImage& img = images[drive];
+    // An autosave still in flight: nothing is captured behind it, and the
+    // load's own check names the disk.
+    if (!img.hasPendingWriteBack() || !img.sessionCaptureReady()) return true;
+    commitInFlightWrite();                          // the burst so far, as flushDrive folds it
+    const bool preWrite = usePreWriteTracks(drive);
+    const bool ok = img.takeWriteBack(out);
+    if (preWrite) keepLiveTracks(drive);            // the write goes on until the load
+    if (!ok) {
+        error = img.getLastError();
+        out = DiskImage::PendingWriteBack{};
+        return false;
+    }
+    stamp = {writeFlushCount, loadSaveEvents_};
+    return true;
+}
+
+void DiskIICard::noteWriteSavedForLoad(int drive, const LoadSaveStamp& stamp)
+{
+    if (stamp.flushes != writeFlushCount || stamp.events != loadSaveEvents_ ||
+        !writeSessionOpen(drive)) return;
+    savedForLoad_ = stamp;
+    savedForLoadValid_ = true;
+}
+
+bool DiskIICard::writeSavedForLoad(int drive) const
+{
+    return savedForLoadValid_ && savedForLoad_.flushes == writeFlushCount &&
+           savedForLoad_.events == loadSaveEvents_ && writeSessionOpen(drive) &&
+           images[drive].sessionCaptureReady();
 }
 
 void DiskIICard::endWriteForMediaChange(int drive)
 {
-    if (preWriteDrive_ == drive) forgetPreWrite();
+    headTrail_[drive].clear();   // the trail belongs to the outgoing disk
+    forgetPreWrite(drive);
     if (!writeSessionOpen(drive)) return;
     if (active) address = static_cast<uint8_t>(address & ~0x08);   // as $C0nE
     writeMode     = false;
@@ -353,6 +518,7 @@ void DiskIICard::advanceCycles(int cycles)
 
 void DiskIICard::stopSpindle()
 {
+    headTrail_[activeDrive].stamp(headQuarterTrack[activeDrive], spinning(), writeMode && !writingInhibited());
     motorOffDelay = 0;
     motorOn       = false;
     lastReadCycle_.fill(kNeverRead);
@@ -398,6 +564,9 @@ void DiskIICard::stopSpindle()
         rememberStoppedPosition(activeDrive);
         revolutionStartLssCycle[activeDrive] = kNeverRev;
     }
+    // The platter stops under a write still on: the head leaves it here,
+    // the burst above folded in first (the model is at the top of the file).
+    if (writeMode) cutPreWrite(activeDrive);
     if (sound_) sound_->motor(false, images[activeDrive].isLoaded());
 }
 
@@ -440,6 +609,7 @@ void DiskIICard::stopSpindle()
 void DiskIICard::carryAngleAcrossStep(int drive, int fromQt, int toQt)
 {
     if (!validDrive(drive)) return;
+    headTrail_[drive].step(fromQt, toQt, drive == activeDrive && spinning(), writeMode && !writingInhibited());
     const DiskImage& img = images[drive];
     if (!img.isLoaded()) return;
     const auto periodOf = [&img](int qt) -> int64_t {

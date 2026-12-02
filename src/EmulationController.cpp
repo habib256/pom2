@@ -21,6 +21,7 @@
 #include "Logger.h"
 #include "HostIoEpoch.h"
 #include "HostPacing.h"
+#include "MachineRestartEpoch.h"   // pom2::noteMachineRestart
 #include "MachineTimeDevice.h"
 #include "ThreadGuard.h"
 #include "ThreadPriority.h"
@@ -443,11 +444,12 @@ bool EmulationController::mount35(int idx, const std::string& path, bool click)
                     pom2::Block512Backing::sameFile(image->path(), path);
     }
 
-    pom2::Disk35Image staged;
+    pom2::Disk35Image staged;   // takes the file's claim here, unlocked
     staged.setWriteBackEnabled(writeBack);
     if (!skipRead && !staged.loadFile(path)) return false;
 
-    // Phase 2.
+    // Phase 2. The outgoing disk's claim is released after the lock.
+    pom2::DeferMediaFileReleases deferredReleases;
     std::unique_lock<std::mutex> lk(stateMtx);
     pom2::Disk35Image*  image = &disk35(idx);
     pom2::Sony35Drive*  drive = &sony35(idx);
@@ -473,7 +475,8 @@ bool EmulationController::mount35(int idx, const std::string& path, bool click)
     if (staleAfterFlush || !staged.isLoaded()) {
         // Rare: the file the guest just wrote to. The flush above has landed,
         // so read it back here, under the lock, and pay the inline cost.
-        staged = pom2::Disk35Image{};
+        // Into `staged` as it is: a replacement keeps its write-back flag
+        // and, when phase 1 read this path, phase 1's claim on the file.
         staged.setWriteBackEnabled(writeBack);
         if (!staged.loadFile(path)) return false;
     }
@@ -526,6 +529,8 @@ void EmulationController::WriteBackQueue::report(
     if (!item.done) return;
     // `mtx_` MUST be released here: `submit` runs with stateMtx held and takes
     // mtx_, so taking them in the other order would be the classic inversion.
+    // The completion ejects: the claim it drops is released after the lock.
+    pom2::DeferMediaFileReleases deferredReleases;
     std::lock_guard<std::mutex> lk(owner_.stateMtx);
     item.done(ok, error);
 }
@@ -697,6 +702,7 @@ void EmulationController::start()
 
 void EmulationController::tickFrame()
 {
+    pom2::DeferMediaFileReleases deferredReleases;   // as the worker loop's
     pollMediaWriteBacks();
     const Mode m = mode.load();
     if (m == Mode::Stopped) {
@@ -856,6 +862,7 @@ bool EmulationController::bootFromSlot(int slot)
     if (slot < 1 || slot > 7) return false;
     std::lock_guard<std::mutex> lk(stateMtx);
     endInputJournalLocked("the machine was booted from a slot");
+    pom2::noteMachineRestart();   // a held editor page lets go (MachineRestartEpoch.h)
     // Explicit GUI/CLI boot — arm the //c-class on-board SmartPort so its
     // $C500 firmware stub becomes visible for the signature check + boot
     // below (every reset/cold-boot disarms it again). See Memory::
@@ -1290,6 +1297,7 @@ void EmulationController::flushAudioForRewind()
 
 void EmulationController::noteTimeJump(bool keepDebuggerMeasurements)
 {
+    pom2::noteMachineRestart();   // a held editor page lets go (MachineRestartEpoch.h)
     // After the restore, at every caller: the machine already stands
     // elsewhere in time, so the recording closes where it last stood.
     endInputJournalLocked("the machine jumped in time (a rewind, a snapshot, a session)",
@@ -1756,6 +1764,9 @@ void EmulationController::workerLoop()
     };
 
     while (!exitRequested.load()) {
+        // A guest eject drops its image's claim under `stateMtx` (Sony35Drive
+        // EjectOn): released after the iteration's locks (MediaFileLock.h).
+        pom2::DeferMediaFileReleases deferredReleases;
         pollMediaWriteBacks();
         const Mode m = mode.load();
         if (m != Mode::Stopped) workerParked_.store(false);

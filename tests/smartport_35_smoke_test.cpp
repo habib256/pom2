@@ -35,8 +35,10 @@
 #include "IWMDevice.h"
 #include "SmartPortHub.h"
 #include "Sony35Drive.h"
+#include "Sony35Gcr.h"
 
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -384,6 +386,174 @@ void testGcrEncoderZones()
     std::printf("  ok: Sony zone schedule matches MAME ap_dsk35.cpp\n");
 }
 
+// The track a block image is synthesised as takes its sector order and
+// its format byte from the image (Disk35Image::gcrFormat): an Apple II disk
+// at 4:1 with $24, a Macintosh one at 2:1 with $22 — [B] Apple II Tech Note
+// UniDisk 3.5 #4; [C] UniDisk 3.5 ROM $E3F0-$E460, //c Plus ROM $E54F.
+struct AddressField { int track, sector, side, format; };
+
+static std::vector<AddressField> addressFields(const std::vector<uint8_t>& cells)
+{
+    static constexpr uint8_t kFw[64] = {
+        0x96, 0x97, 0x9a, 0x9b, 0x9d, 0x9e, 0x9f, 0xa6, 0xa7, 0xab, 0xac, 0xad, 0xae, 0xaf, 0xb2, 0xb3,
+        0xb4, 0xb5, 0xb6, 0xb7, 0xb9, 0xba, 0xbb, 0xbc, 0xbd, 0xbe, 0xbf, 0xcb, 0xcd, 0xce, 0xcf, 0xd3,
+        0xd6, 0xd7, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xdf, 0xe5, 0xe6, 0xe7, 0xe9, 0xea, 0xeb, 0xec,
+        0xed, 0xee, 0xef, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff,
+    };
+    int bw[256];
+    for (int& v : bw) v = -1;
+    for (int i = 0; i < 64; ++i) bw[kFw[i]] = i;
+    // The stream starts at the index (the pregap first), so the fields come
+    // out in physical order.
+    const auto nib = pom2::sony35::nibblesFromCells(cells);
+    std::vector<AddressField> out;
+    for (std::size_t i = 0; i + 8 < nib.size(); ++i) {
+        if (nib[i] != 0xD5 || nib[i + 1] != 0xAA || nib[i + 2] != 0x96) continue;
+        int v[5];
+        for (int k = 0; k < 5; ++k) v[k] = bw[nib[i + 3 + k]];
+        assert(v[0] >= 0 && v[1] >= 0 && v[2] >= 0 && v[3] >= 0 && v[4] >= 0);
+        assert(((v[0] ^ v[1] ^ v[2] ^ v[3]) & 0x3F) == v[4]);          // checksum
+        out.push_back({v[0] | ((v[2] & 1) << 6), v[1], (v[2] & 0x20) ? 1 : 0, v[3]});
+    }
+    return out;
+}
+
+static void stepOut(pom2::Sony35Drive& drv, int track)
+{
+    auto strobe = [&](uint8_t reg) {
+        drv.seekPhaseW(static_cast<uint8_t>(reg & 0x07));
+        drv.seekPhaseW(static_cast<uint8_t>((reg & 0x07) | 0x08));
+        drv.seekPhaseW(static_cast<uint8_t>(reg & 0x07));
+    };
+    drv.ssW(false);                     // side 0 first: HDSEL is register bit 3
+    strobe(0x0);                        // DirNext — toward track 79
+    for (int guard = 0; drv.track() < track && guard < 100; ++guard) strobe(0x1);
+    assert(drv.track() == track);
+}
+
+void testGcrInterleaveAndFormatByte()
+{
+    struct Case { const char* name; uint8_t sig0, sig1; int interleave; int format; };
+    static constexpr Case kCases[] = {
+        { "ProDOS 800K", 0x00, 0x00, 4, 0x24 },   // makeRaw800k's ProDOS header stays
+        { "HFS 800K",    0x42, 0x44, 2, 0x22 },
+    };
+    for (const auto& c : kCases) {
+        const std::string p = makeRaw800k(0x5A);
+        {
+            // Sign block 2 as an HFS master directory block when asked.
+            std::fstream f(p, std::ios::binary | std::ios::in | std::ios::out);
+            if (c.sig0 || c.sig1) {
+                f.seekp(0x400);
+                const char sig[2] = {static_cast<char>(c.sig0), static_cast<char>(c.sig1)};
+                f.write(sig, 2);
+            }
+        }
+        pom2::Disk35Image img;
+        assert(img.loadFile(p));
+        assert(img.gcrFormat().interleave == c.interleave && img.gcrFormat().formatByte == c.format);
+        pom2::Sony35Drive drv;
+        drv.setImage(&img);
+        drv.notifyMediaChange();
+        for (int track : {0, 16, 32, 48, 64}) {
+            stepOut(drv, track);
+            const int n = pom2::Disk35Image::sectorsForTrack(track);
+            for (int side = 0; side < 2; ++side) {
+                drv.ssW(side == 1);
+                const auto fields = addressFields(drv.debugCellStream());
+                assert(static_cast<int>(fields.size()) == n);
+                for (int slot = 0; slot < n; ++slot) {
+                    const auto& f = fields[static_cast<std::size_t>(slot)];
+                    assert(f.track == track && f.side == side && f.format == c.format);
+                    assert(f.sector == pom2::sony35::sectorInSlot(slot, n, c.interleave));
+                }
+                static constexpr int kRomOrder[12] = {0, 3, 6, 9, 1, 4, 7, 10, 2, 5, 8, 11};
+                if (c.interleave == 4 && n == 12)   // the ROMs' own order
+                    for (int slot = 0; slot < 12; ++slot)
+                        assert(fields[static_cast<std::size_t>(slot)].sector == kRomOrder[slot]);
+            }
+            drv.ssW(false);
+        }
+        fs::remove(p);
+        std::printf("  ok: %s synthesised at %d:1, format byte $%02X, every zone and side\n",
+                    c.name, c.interleave, c.format);
+    }
+}
+
+// The revolution anchor is the disk's (Sony35Drive::revolutionAnchor): taken
+// at spin-up, kept while the controller looks at another drive, re-based so
+// the angle is continuous across a speed-zone step, dropped at MotorOff and
+// on a medium change, and carried by the mechanism snapshot (v2) — a v1 one
+// adopts the IWM's seed as before.
+void testRevolutionAnchorBelongsToTheDisk()
+{
+    const std::string p = makeRaw800k(0x3C);
+    pom2::Disk35Image img;
+    assert(img.loadFile(p));
+    pom2::Sony35Drive drv;
+    drv.setImage(&img);
+    drv.notifyMediaChange();
+    auto strobe = [&](uint8_t reg, uint64_t at) {
+        drv.seekPhaseW(static_cast<uint8_t>(reg & 0x07), at);
+        drv.seekPhaseW(static_cast<uint8_t>((reg & 0x07) | 0x08), at);
+        drv.seekPhaseW(static_cast<uint8_t>(reg & 0x07), at);
+    };
+    drv.ssW(false);
+    assert(!drv.hasRevolutionAnchor());
+    strobe(0x2, 5000);                                  // MotorOn: spin-up at 5000
+    assert(drv.hasRevolutionAnchor() && drv.revolutionAnchor(99) == 5000);
+    strobe(0x2, 7000);                                  // already turning: unchanged
+    assert(drv.revolutionAnchor(99) == 5000);
+
+    // The IWM looks away and back: the disk did not stop.
+    pom2::IWMDevice iwm;
+    iwm.tick(10'000);
+    iwm.setSony35(&drv);
+    iwm.tick(20'000);
+    iwm.releaseSony35();
+    iwm.tick(900'000);
+    iwm.setSony35(&drv);
+    assert(drv.revolutionAnchor(99) == 5000);
+    iwm.releaseSony35();
+
+    // A step into the next speed zone keeps the angle: the fraction of the
+    // turn done at the step is the same on both sides of it.
+    strobe(0x0, 8000);                                  // DirNext: toward track 79
+    for (int t = 0; t < 15; ++t) strobe(0x1, 8000);
+    assert(drv.track() == 15 && drv.revolutionAnchor(99) == 5000);
+    const uint64_t at = 1'234'567;
+    strobe(0x1, at);                                    // track 16: zone 1
+    assert(drv.track() == 16);
+    const double p0 = double(drv.cyclesPerRev());       // zone 1 now
+    const double p15 = double(1022727LL * 60 / 394);      // zone 0, as the drive counts it
+    const double before = std::fmod(double(at - 5000), p15) / p15;
+    const double after  = std::fmod(double(int64_t(at) - drv.revolutionAnchor(99)), p0) / p0;
+    assert(std::fabs(before - after) < 1e-4);
+
+    // The snapshot carries it; a v1 mechanism (no anchor) adopts the seed.
+    std::vector<uint8_t> snap;
+    drv.appendSnapshotState(snap);
+    pom2::Sony35Drive back;
+    back.setImage(&img);
+    assert(back.loadSnapshotState(snap.data(), snap.size()));
+    assert(back.revolutionAnchor(99) == drv.revolutionAnchor(99));
+    std::vector<uint8_t> v1(snap.begin(), snap.end() - 8);
+    v1[4] = 1; v1[5] = 0;                               // version 1, little-endian
+    pom2::Sony35Drive old;
+    old.setImage(&img);
+    assert(old.loadSnapshotState(v1.data(), v1.size()));
+    assert(!old.hasRevolutionAnchor() && old.revolutionAnchor(4242) == 4242);
+
+    strobe(0x6, 2'000'000);                             // MotorOff: the disk coasts down
+    assert(!drv.hasRevolutionAnchor());
+    strobe(0x2, 3'000'000);
+    assert(drv.revolutionAnchor(99) == 3'000'000);
+    drv.notifyMediaChange();                            // another disk: its own angle
+    assert(!drv.hasRevolutionAnchor());
+    fs::remove(p);
+    std::printf("  ok: the revolution anchor is the disk's (spin-up, deselect, zone step, snapshot)\n");
+}
+
 void testIwmForwardsPhases()
 {
     pom2::IWMDevice iwm;
@@ -716,6 +886,8 @@ int main()
     testIwmForwardsPhases();
     testGcrEncoderShape();
     testGcrEncoderZones();
+    testGcrInterleaveAndFormatByte();
+    testRevolutionAnchorBelongsToTheDisk();
     testIwmReadsGcrSyncByte();
     testFluxWriteBackRoundTrip();
     testWriteFluxAtControllerBitPeriod();

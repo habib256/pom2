@@ -48,6 +48,120 @@ namespace sony35 {
 /// (the `apple35_sectors_per_track[]` table went in dc57db5ceb, 2022-09-25).
 constexpr int sectorsForTrack(int track) { return 12 - (track / 16); }
 
+// ── How a block image is laid down on the disk ──────────────────────────────
+//
+// A .po / .2mg holds blocks, not a track: the drive synthesises the track,
+// and two things in it are the FORMAT's, not the drive's — the physical
+// order of the sectors (the interleave) and the format byte every address
+// field carries (interleave | $20 when double-sided). They differ by the
+// machine that formatted the disk:
+//
+// [B] Apple II Technical Note UniDisk 3.5 #4, "Accessing Macintosh Disks"
+//     (rev. November 1988): "The Macintosh uses a 2:1 physical block
+//     interleave; the UniDisk 3.5 uses a 4:1 interleave." — and "Macintosh
+//     MFS disks are single sided; UniDisk 3.5 disks are double sided."
+// [B] Apple, "Specification for 3.5 inch single sided disk drive", drawing
+//     699-0285-A (Dec. 1984), App. B "Sector Format", sheets 33-34 of 39:
+//     the format byte's "decoded bit 5 = 0 for single-sided formats", "decoded
+//     bits 0-4 define the format interleave: standard 2:1 interleave formats
+//     have a 2 in this field"; at 2:1, "0-6-1-7-2-8-3-9-4-10-5-11" (12
+//     sectors) down to "0-4-1-5-2-6-3-7" (8) — sectorInSlot's order.
+// [A] Applesauce flux captures, every address field decoded (files, hashes:
+//     DEV.md § SmartPort 3.5" stack): Macintosh Pascal 1.0 (Apple 690-5010-A,
+//     400K) $02 on all 800 sectors, SimCity 1.2 (800K) $22 on all 1600, both
+//     2:1; Apple IIgs System Disk 3.1 (800K) $24 on all 1600, 4:1 — each in
+//     sectorInSlot's order in all five zones.
+// [B] Apple IIGS Firmware Reference (Addison-Wesley, 1987) p. 141,
+//     SetInterleave: "sets the sector interleave to be layed down on the disk
+//     by the Format call", $01 to $0C; p. 148, WriteTrk: "IntLeave ($62): set
+//     physical interleave"; p. 147, Format: both heads are formatted before
+//     the head steps. p. 140, Fig. 7-8: the address field is track, sector,
+//     sides, format, checksum.
+// [C] UniDisk 3.5 drive ROM (8 KB at $E000): INIT, $E7BC, sets IntLeave ($62)
+//     to 4 and FormSides ($63) to $80; $E3F0-$E416 builds the slot table
+//     (below); $E417-$E460 writes the format byte as $62, OR $20 when $63
+//     says double-sided — $24.
+// [C] Apple //c Plus ROM, bank 1: the formatter sets its interleave ($CE10)
+//     to 4 at $E603, builds the same table at $E54F-$E598 and the format byte
+//     as $CE10 | $20 at $E534-$E54D.
+// [D] MAME ap_dsk35.cpp `apple_gcr_format::load` @ mame0287 lays every image
+//     at 2:1 with $22 / $02 — a Macintosh disk, whatever the volume. POM2
+//     does not follow it for an Apple II disk: B and C above outrank it.
+struct GcrFormat {
+    int interleave = 4;          ///< n:1 — the next sector `interleave` slots on
+    uint8_t formatByte = 0x24;   ///< the address field's format byte
+};
+
+/// The format of a block image, decided from the strongest evidence it holds:
+///  1. `declaredFormatByte` (-1 = none) — DiskCopy 4.2's header byte +081,
+///     which a DiskCopy image converted by POM2 keeps (TwoImgHeader.h).
+///     [B] Apple II File Type Note $E0/$0005 (May 1992): "$12 = 400K",
+///     "$22 = >400K Macintosh (DiskCopy uses this value for all Apple II
+///     disks not 800K in size, and even for some of those)", "$24 = 800K
+///     Apple II disk". Only $24 on 800K is taken: $12 says "400K", not whose,
+///     and $22 is not evidence against an Apple II disk — both fall to 2.
+///     This is DiskCopy's HEADER code, not the address field's format byte:
+///     DiskCopy says $12 for a 400K disk whose address fields carry $02.
+///  2. The volume (`block0`, `block2`: 512 bytes each, or null): a Macintosh
+///     master directory block in block 2 — HFS $4244 ("BD") or MFS $D2D7 at
+///     its first word — means a Macintosh disk. [B] Inside Macintosh: Files
+///     (1992) ch. 2, "Master Directory Blocks": "For HFS volumes, this field
+///     contains $4244; for the obsolete flat MFS volumes, this field contains
+///     $D2D7"; [B] Inside Macintosh (1984), File Manager: "Logical block 2 of
+///     the volume begins the master directory block"; [B] Technical Note
+///     TN1150: "An HFS volume always contains a Master Directory Block (MDB),
+///     at offset 1024 bytes."
+///  3. 800K: a Macintosh volume is 2:1, $22; anything else (ProDOS, Pascal,
+///     CP/M, blank) an Apple II disk, 4:1, $24 — the formatters' default.
+///     [F] The Apple II 3.5 Disk Controller card also offers ProDOS "800K
+///     2:1" (Owner's Guide p. 37, below); a disk made that way is drawn and
+///     synthesised 4:1. No block image records the choice; settled per disk
+///     by a capture.
+///  4. 400K: 2:1, $02, whatever the volume. The single-sided disk is the
+///     Macintosh's (the Tech Note above; $02 at 2:1 is [B] 699-0285-A and [A]
+///     the Macintosh Pascal capture, both above); the one single-sided format Apple's
+///     Apple II 3.5 Disk Controller card offers is that Mac 400K disk at 2:1
+///     ([C] ROM 341-0438-A, format table $EF55 entry 2 = interleave 2, and
+///     $F044 `cpx #$02 / bne / stz $63` = single-sided), and its address fields
+///     carry $62 | ($20 if double-sided) = $02 ([C] $F251-$F25A, the rule
+///     the UniDisk applies at $E43C-$E443). A UniDisk told SetSides(single)
+///     would write 4:1 with $04 — a CONTROL call away from its default, which
+///     no image records. [F] Whether such ProDOS 400K disks exist; settled by
+///     a capture of one.
+///  5. 1.44 MB (2880 blocks, MFM, no format byte): 2:1 — [B] Apple II 3.5 Disk
+///     Controller Card Owner's Guide (Apple, 1991) p. 37: the ProDOS choices
+///     are "1440K 2:1", "1440K 1:1", "800K 2:1", "800K 4:1", and "Make sure
+///     that the default interleave option of 2:1 is highlighted"; [C] its ROM
+///     sets $62 = 2 for that default ($F008), on the branch $EFE9 takes when
+///     the drive's sense register $F reads low — HD media: [D] MAME
+///     floppy.cpp:2926-2927 @ mame0287, register $F = `is_2m()`, which the
+///     SuperDrive model (mfd75w, :3111-3120) answers true for SSDD/DSDD media
+///     and false for DSHD. A FAT boot sector (block 0
+///     ending $55 $AA — [B] Microsoft FAT Specification, 2005, p. 10:
+///     "Set to 0x55 (at byte offset 510) and 0xAA (at byte offset 511)") or
+///     an HFS / MFS volume: 1:1. [A] Flux captures, every ID field decoded:
+///     two Macintosh HFS disks (All The Right Type 1.5.2 HD; Apple's Color
+///     StyleWriter 2500 Disk 1) and a PC FAT one (Simple Simon Says:
+///     Christmas for Windows R2) carry sectors 1..18 in order on all 160
+///     tracks (files, hashes: DEV.md). [C] MS-DOS 4.0 FORMAT (Microsoft's
+///     published source, FORMAT.ASM `LoadSectorTable`) fills the track table
+///     with IDs 1, 2, 3 ...; the BIOS hands it in that order to INT 13h
+///     AH=05h (MSIOCTL.INC `FORMATRETRY`). [F] The Mac's own MFM formatter:
+///     the Mac captures are duplicated disks; settled by a capture of a disk
+///     the Finder initialised.
+GcrFormat formatFor(uint32_t blockCount, const uint8_t* block0, const uint8_t* block2,
+                    int declaredFormatByte = -1);
+
+/// The logical sector in physical `slot` (0 = the first after the index) of a
+/// track of `n` sectors (up to 18) laid down at `interleave`:1, and the
+/// inverse; -1 out of range. The formatters' own algorithm ([C] UniDisk 3.5
+/// ROM $E3F0, //c Plus ROM $E54F): logical 0 in slot 0, each next logical
+/// `interleave` slots on, wrapping, to the next free slot when that one is
+/// taken. 4:1 on 12 sectors: 0 3 6 9 1 4 7 10 2 5 8 11. At 2:1 it is MAME's
+/// `si = (si + 2) % ns; if (si == 0) si++;` on every zone.
+int sectorInSlot(int slot, int n, int interleave);
+int slotOfSector(int sector, int n, int interleave);
+
 /// Block index of (track, head, logical sector) in the flat 1600-block
 /// ProDOS payload. [D] MAME `apple_gcr_format::load` (ap_dsk35.cpp:366-386
 /// @ mame0287):

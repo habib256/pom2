@@ -9,9 +9,12 @@
 #include "DiskCopy42.h"
 #include "NuFxArchive.h"
 #include "ProDOSDiskFs.h"
+#include "TwoImgHeader.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
+#include <cstring>
 #include <set>
 
 namespace pom2::exchange {
@@ -60,14 +63,58 @@ const char* diskExtension(std::size_t bytes)
     return bytes > 1600u * 512u ? ".hdv" : ".po";
 }
 
+// [B] 2MG (2IMG) format, GS WorldView (Summer 2003): a 64-byte prefix, the
+// data, then the optional Comment (raw text) and the Creator-specific chunk.
+std::vector<uint8_t> twoImgOfDiskCopy(const std::vector<uint8_t>& dc42, const std::vector<uint8_t>& blocks,
+                                      const std::string& note)
+{
+    std::vector<uint8_t> out(64, 0);
+    auto le16 = [&out](std::size_t at, uint32_t v) { out[at] = uint8_t(v); out[at + 1] = uint8_t(v >> 8); };
+    auto le32 = [&out](std::size_t at, uint32_t v) {
+        for (int k = 0; k < 4; ++k) out[at + std::size_t(k)] = uint8_t(v >> (8 * k));
+    };
+    char fb[8];
+    std::snprintf(fb, sizeof fb, "$%02X", diskcopy42::formatByte(dc42) & 0xFF);
+    const std::string comment = note + ", format byte " + fb;
+    const auto dataLen = static_cast<uint32_t>(blocks.size());
+    std::memcpy(out.data(), "2IMG", 4);
+    std::memcpy(out.data() + 4, kTwoImgPom2Creator, 4);
+    le16(8, 64);                                   // header size
+    le16(10, 1);                                   // version
+    le32(12, 1);                                   // ProDOS block order
+    le32(20, dataLen / 512);                       // blocks
+    le32(24, 64);                                  // data offset
+    le32(28, dataLen);
+    le32(32, 64 + dataLen);                        // comment
+    le32(36, static_cast<uint32_t>(comment.size()));
+    le32(40, 64 + dataLen + static_cast<uint32_t>(comment.size()));   // creator chunk
+    le32(44, static_cast<uint32_t>(kTwoImgPom2ChunkBytes));
+    out.insert(out.end(), blocks.begin(), blocks.end());
+    out.insert(out.end(), comment.begin(), comment.end());
+    const uint8_t chunk[kTwoImgPom2ChunkBytes] = {'D', 'C', '4', '2', uint8_t(diskcopy42::diskFormat(dc42)),
+                                                 uint8_t(diskcopy42::formatByte(dc42))};
+    out.insert(out.end(), chunk, chunk + kTwoImgPom2ChunkBytes);
+    return out;
+}
+
 bool convertDiskCopy(const std::string& fileName, const std::vector<uint8_t>& bytes,
                      std::vector<Image>& images, std::string& note, std::string& error)
 {
     std::vector<uint8_t> blocks;
     if (!diskcopy42::unwrap(bytes, blocks, error)) return false;
-    images.push_back({hostLeaf(stemOf(fileName)) + ".po", std::move(blocks)});
     const auto name = diskcopy42::diskName(bytes);
     note = "DiskCopy 4.2 image" + (name.empty() ? std::string() : " \"" + name + "\"");
+    // [B] File Type Note $E0/$0005: formatByte "$24 = 800K Apple II disk" —
+    // formatted 4:1 by an Apple II, which a bare .po cannot say (an HFS
+    // volume on it would be laid out 2:1, sony35::formatFor). That byte goes
+    // with the blocks, in a 2IMG of POM2's own (TwoImgHeader.h). $12 and $22
+    // say nothing the volume does not ($22 is used "even for some" Apple II
+    // disks): those stay a plain .po, as before.
+    if (diskcopy42::formatByte(bytes) == 0x24 && blocks.size() == 819200) {
+        images.push_back({hostLeaf(stemOf(fileName)) + ".2mg", twoImgOfDiskCopy(bytes, blocks, note)});
+        return true;
+    }
+    images.push_back({hostLeaf(stemOf(fileName)) + ".po", std::move(blocks)});
     return true;
 }
 

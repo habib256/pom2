@@ -13,7 +13,10 @@
 // table is empty; it sees it no more once the holder lets go — or is KILLED,
 // which is what a marker file would get wrong; two holders of one image
 // (one per process) keep it held until the last lets go; the last one
-// removes the lock file. Nothing here sleeps for a fixed time to be right:
+// removes the lock file. And in one process: a claim moves from phase 1 into
+// the drive without a second one being taken, and one dropped while a
+// `DeferMediaFileReleases` is alive (the machine lock held) keeps its lock
+// until that ends. Nothing here sleeps for a fixed time to be right:
 // the two processes hand over through files, waited for with a bound.
 
 #include "MediaAutosave.h"
@@ -205,7 +208,7 @@ void testInProcess(const fs::path& dir)
         }
     }
 #endif
-    // The cost of a hold, which two routes take under `stateMutex`.
+    // The cost of a hold (taken in phase 1, with no lock held).
     const int n = 200;
     const auto t0 = std::chrono::steady_clock::now();
     for (int i = 0; i < n; ++i) pom2::MediaFileLock lock(a);
@@ -213,6 +216,72 @@ void testInProcess(const fs::path& dir)
                         std::chrono::steady_clock::now() - t0).count();
     std::printf("media_file_lock: hold + release %.1f us on average\n",
                 static_cast<double>(us) / n);
+}
+
+/// Neither end of a claim under `stateMutex` (2026-12-02): phase 1 takes
+/// it, phase 2 only moves it in (`adopt`), and a claim dropped under the
+/// lock waits in the thread's `DeferMediaFileReleases` until the lock is
+/// let go. Nothing is lost: the deferral's end releases every one.
+void testClaimsMoveAndDeferredReleases(const fs::path& dir)
+{
+    const std::string a = pom2::utf8(dir / "old.dsk");
+    const std::string b = pom2::utf8(dir / "new.dsk");
+    touch(dir / "old.dsk");
+    touch(dir / "new.dsk");
+    auto count = [](const std::string& path) {
+        int n = 0;
+        for (const std::string& p : pom2::mountedMediaFiles()) n += p == path;
+        return n;
+    };
+    {
+        pom2::MountedMediaFileHold drive;          // the drive, holding `a`
+        drive.hold(a);
+        pom2::MountedMediaFileHold phaseOne;       // phase 1, no lock: `b`
+        phaseOne.hold(b);
+        CHECK(phaseOne.holds(b) && pom2::mediaFileLockedElsewhere(b));
+        // Phase 2 swaps: no second claim on `b`, the drive's goes back.
+        drive.adopt(b, &phaseOne);
+        CHECK(drive.holds(b) && phaseOne.holds(a));
+        CHECK(count(b) == 1 && count(a) == 1);
+        // Same claim already in place: kept, nothing retaken.
+        pom2::MountedMediaFileHold none;
+        drive.adopt(b, &none);
+        CHECK(drive.holds(b) && !none.holds(b) && count(b) == 1);
+        {
+            pom2::DeferMediaFileReleases deferred;   // "the lock" is held here
+            pom2::DeferMediaFileReleases nested;     // a no-op inside it
+            phaseOne.release();                      // the outgoing claim
+            CHECK(!mountedHere(a));                  // gone from the table at once
+            CHECK(deferred.pending() == 1 && nested.pending() == 0);
+            CHECK(pom2::mediaFileLockedElsewhere(a));   // its lock not yet let go
+            CHECK(lockFileExists(a));
+            // Handed over by a move (a StateAccess is returned by value).
+            pom2::DeferMediaFileReleases moved(std::move(deferred));
+            CHECK(moved.pending() == 1);
+            drive.release();
+            CHECK(moved.pending() == 2 && pom2::mediaFileLockedElsewhere(b));
+        }
+        // "The lock" released: both let go, both files gone.
+        CHECK(!pom2::mediaFileLockedElsewhere(a) && !lockFileExists(a));
+        CHECK(!pom2::mediaFileLockedElsewhere(b) && !lockFileExists(b));
+        // With no deferral alive, a release happens at once, as before.
+        drive.hold(a);
+        drive.release();
+        CHECK(!pom2::mediaFileLockedElsewhere(a) && !lockFileExists(a));
+    }
+    // A claim that is not the last copy releases nothing when dropped.
+    {
+        pom2::MountedMediaFileHold first;
+        first.hold(a);
+        pom2::MountedMediaFileHold copy = first;
+        {
+            pom2::DeferMediaFileReleases deferred;
+            first.release();
+            CHECK(deferred.pending() == 0 && mountedHere(a));
+        }
+        CHECK(pom2::mediaFileLockedElsewhere(a));
+    }
+    CHECK(!pom2::mediaFileLockedElsewhere(a));
 }
 
 /// Another process holds, then lets go.
@@ -310,6 +379,7 @@ int main(int argc, char** argv)
     }
 
     testInProcess(dir);
+    testClaimsMoveAndDeferredReleases(dir);
     testOtherProcessReleases(dir);
     testOtherProcessKilled(dir);
     testBothProcessesHold(dir);

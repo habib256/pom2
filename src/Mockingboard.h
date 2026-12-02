@@ -293,6 +293,10 @@ public:
     // state), including the Sound II SSI263 registers/timer/PCM cursor.
     void    appendSnapshotState(std::vector<uint8_t>& out) const override;
     void    loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The 6522s, the AYs' registers and the SSI263's timer, as a replay
+    /// must arrive on them (SlotPeripheral.h; Mockingboard.cpp says what
+    /// is left out and why).
+    void    appendReplayWitness(std::vector<uint8_t>& out) const override;
     void    appendSdkAudio(std::vector<uint8_t>& out) const;
     bool    loadSdkAudio(const uint8_t* data, std::size_t size, bool apply);
 

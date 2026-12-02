@@ -51,6 +51,16 @@ static_assert(Block512Backing::kMaxBlocks <= 0x10000u,
 bool Block512Backing::readImageFile(const std::string& path, PreparedImage& out,
                                     std::string& error)
 {
+    if (!readImageBytes(path, out, error)) return false;
+    // The claim, here and not in phase 2: its lock is a file opened on the
+    // temporary folder (MediaFileLock.h), no business of `stateMutex`.
+    out.hold.hold(path);
+    return true;
+}
+
+bool Block512Backing::readImageBytes(const std::string& path, PreparedImage& out,
+                                     std::string& error)
+{
     out = PreparedImage{};
 
     const pom2::MediaFileStamp statBefore = pom2::stampMediaFile(path, /*withHash=*/false);
@@ -183,10 +193,11 @@ bool Block512Backing::adoptImage(PreparedImage&& prepared)
     if (sameFileNeedsReread) {
         PreparedImage reread;
         std::string   error;
-        if (!readImageFile(prepared.path, reread, error)) {
+        if (!readImageBytes(prepared.path, reread, error)) {
             lastError_ = error;
             return false;
         }
+        swap(reread.hold, prepared.hold);   // phase 1's claim, same path
         prepared = std::move(reread);
     }
     return adoptPrepared(std::move(prepared));
@@ -311,7 +322,10 @@ bool Block512Backing::adoptPrepared(PreparedImage&& prepared)
     anyDirty_ = false;
     path_     = path;
     mountStamp_ = prepared.stamp;
-    mountHold_.hold(path);
+    // Phase 1's claim moves in; the outgoing medium's goes back into
+    // `prepared`, released by its owner once the lock is let go. A claim is
+    // taken here only for a hand-built `PreparedImage` (MediaAutosave.h).
+    mountHold_.adopt(path, &prepared.hold);
     awaitingDivert_ = false;
     diverted_ = false;
     divertedFrom_.clear();
@@ -915,6 +929,7 @@ bool Block512Backing::readBlock(uint32_t blk, uint8_t* dst512) const
     if (blk >= blockCount()) return false;
     const size_t base = static_cast<size_t>(blk) * kBlockBytes;
     bumpActivity();
+    if (blockTrail_) noteBlockAccess(blk, false);   // the Disk Inspector (HeadTrail.h)
     std::memcpy(dst512, &image_[base], kBlockBytes);
     return true;
 }
@@ -925,6 +940,7 @@ bool Block512Backing::writeBlock(uint32_t blk, const uint8_t* src512)
     if (blk >= blockCount()) return false;   // before 32-bit offset multiplication
     const size_t base = static_cast<size_t>(blk) * kBlockBytes;
     bumpActivity();
+    if (blockTrail_) noteBlockAccess(blk, true);
     if (std::memcmp(&image_[base], src512, kBlockBytes) != 0) {
         std::memcpy(&image_[base], src512, kBlockBytes);
         markDirty(blk);
@@ -942,6 +958,7 @@ uint8_t Block512Backing::readByte(size_t absolute) const
 {
     if (!loaded_) return 0xFF;
     bumpActivity();
+    if (blockTrail_) noteBlockAccess(static_cast<uint32_t>(absolute / kBlockBytes), false);
     return (absolute < image_.size()) ? image_[absolute] : 0xFF;
 }
 
@@ -949,6 +966,7 @@ void Block512Backing::writeByteLatched(size_t absolute, uint8_t v)
 {
     if (!loaded_ || wpHeader_) return;
     bumpActivity();
+    if (blockTrail_) noteBlockAccess(static_cast<uint32_t>(absolute / kBlockBytes), true);
     if (absolute < image_.size() && image_[absolute] != v) {
         image_[absolute] = v;
         markDirty(static_cast<uint32_t>(absolute / kBlockBytes));
@@ -960,6 +978,7 @@ void Block512Backing::writeByte(size_t absolute, uint8_t v)
 {
     if (!loaded_ || isWriteProtected()) return;
     bumpActivity();
+    if (blockTrail_) noteBlockAccess(static_cast<uint32_t>(absolute / kBlockBytes), true);
     if (absolute < image_.size() && image_[absolute] != v) {
         image_[absolute] = v;
         markDirty(static_cast<uint32_t>(absolute / kBlockBytes));

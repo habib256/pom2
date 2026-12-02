@@ -68,7 +68,8 @@ bool SmartPort35Unit::loadImage(const std::string& path)
 bool SmartPort35Unit::adoptImage(Block512Backing::PreparedImage&& p)
 {
     if (!p.valid) { lastError_ = "no image to adopt"; return false; }
-    if (!img_.loadPrepared(std::move(p.bytes), p.path, !p.hostWritable)) {
+    // Phase 1's claim on the file goes in with the bytes (MediaAutosave.h).
+    if (!img_.loadPrepared(std::move(p.bytes), p.path, !p.hostWritable, &p.hold)) {
         lastError_ = img_.lastError();
         if (lastError_.empty()) lastError_ = "3.5-inch mount failed";   // never "unsupported"
         return false;

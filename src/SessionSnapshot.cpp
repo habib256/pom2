@@ -227,6 +227,66 @@ bool describe(SlotPeripheral* card, SessionArchive::Slot& out, std::string& erro
 }
 }
 
+// ── PREWRITE: the copy of a sector being written (docs/session-format.md) ──
+// u8 version (1), u8 entry count (1-7), then per entry u8 slot (1-7, each
+// once, ascending), u32 length and the card's record. An optional core
+// section like BUSCLOCK: written only while a Disk II writes to a sector
+// image, and an older build skips it.
+namespace {
+constexpr char kPreWriteSection[] = "PREWRITE";
+constexpr std::size_t kMaxPreWriteEntry =
+    2 + std::size_t(DiskImage::kTracks) * (1 + 8 + 2 + 2 + DiskImage::kNibblesPerTrack);
+constexpr std::size_t kMaxPreWriteBytes = 2 + 7 * (1 + 4 + kMaxPreWriteEntry);
+}
+
+void appendDiskIIPreWriteSection(Memory& memory, Blob& core)
+{
+    Blob payload{1, 0};
+    for (int slot = 1; slot <= 7; ++slot) {
+        const auto* disk = dynamic_cast<const DiskIICard*>(memory.slotBus().peripheral(slot));
+        if (!disk) continue;
+        Blob entry;
+        disk->appendPreWriteRecord(entry);
+        if (entry.empty()) continue;
+        payload.push_back(uint8_t(slot));
+        for (int i = 0; i < 4; ++i) payload.push_back(uint8_t(entry.size() >> (8 * i)));
+        payload.insert(payload.end(), entry.begin(), entry.end());
+        ++payload[1];
+    }
+    if (payload[1]) appendSessionCoreSection(core, kPreWriteSection, payload);
+}
+
+bool readDiskIIPreWriteSection(const Blob& core, std::array<Blob, 8>& perSlot, std::string& error)
+{
+    for (auto& entry : perSlot) entry.clear();
+    Blob payload;
+    bool found = false;
+    if (!findSessionCoreSection(core, kPreWriteSection, kMaxPreWriteBytes, payload, found, error)) return false;
+    if (!found) return true;
+    const auto refuse = [&] {
+        for (auto& entry : perSlot) entry.clear();
+        error = "invalid session PREWRITE section"; return false;
+    };
+    if (payload.size() < 2 || payload[0] != 1 || payload[1] < 1 || payload[1] > 7) return refuse();
+    std::size_t at = 2;
+    int previous = 0;
+    for (int i = 0; i < payload[1]; ++i) {
+        if (payload.size() - at < 5) return refuse();
+        const int slot = payload[at];
+        uint32_t length = 0;
+        for (int b = 0; b < 4; ++b) length |= uint32_t(payload[at + 1 + std::size_t(b)]) << (8 * b);
+        at += 5;
+        if (slot <= previous || slot > 7 || length == 0 || length > kMaxPreWriteEntry ||
+            payload.size() - at < length) return refuse();
+        perSlot[std::size_t(slot)].assign(payload.begin() + std::ptrdiff_t(at),
+                                          payload.begin() + std::ptrdiff_t(at + length));
+        at += length;
+        previous = slot;
+    }
+    if (at != payload.size()) return refuse();
+    return true;
+}
+
 bool captureSession(SessionArchive& out, M6502& cpu, Memory& memory,
                     uint32_t machineId, std::string& error)
 {
@@ -263,6 +323,7 @@ bool captureSession(SessionArchive& out, M6502& cpu, Memory& memory,
     captureMachineState(writer, cpu, memory);
     if (!writer.finish()) { error = "session core capture failed"; return false; }
     appendBusClock(memory, staged.core);
+    appendDiskIIPreWriteSection(memory, staged.core);
     out = std::move(staged);
     return true;
 }
@@ -308,6 +369,12 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
         }
         if (!prepareAuxSlotSessionCard(p0, memory.isIIE(), session.slots[0], auxCard, error)) return false;
     }
+    std::array<Blob, 8> preWrite;
+    if (!readDiskIIPreWriteSection(session.core, preWrite, error)) return false;
+    for (int slot = 1; slot <= 7; ++slot)
+        if (!preWrite[std::size_t(slot)].empty() && session.slots[slot].kind != Card::DiskII) {
+            error = "invalid session PREWRITE section"; return false;
+        }
     for (int slot = 1; slot <= 7; ++slot) {
         auto* card = memory.slotBus().peripheral(slot);
         SessionArchive::Slot live;
@@ -336,7 +403,8 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
         if (auto* disk = dynamic_cast<DiskIICard*>(card)) {
             disks[slot] = std::make_unique<DiskIICard::SessionRestore>();
             if (!disk->prepareSessionState(record.state.data(), record.state.size(), *disks[slot], error,
-                                          session.version >= 2, session.version >= 5))
+                                          session.version >= 2, session.version >= 5,
+                                          &preWrite[std::size_t(slot)]))
                 return false;
             for (const auto& media : disks[slot]->media) mediaBytes += media->sessionStorageBytes();
             if (mediaBytes > 128u * 1024u * 1024u) {

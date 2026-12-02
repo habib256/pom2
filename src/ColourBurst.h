@@ -90,6 +90,13 @@ inline constexpr int kBurstTextLag = 1;
 ///     1-state burst carry an INVERTED one — the two photographs (BurstMonitor
 ///     .h). Settled by: a scope on TCA650 pin 11 across a CLRGATE' fall, or
 ///     the circuit values of Sather Fig. 8.6.
+/// [B] Philips TCA650 data sheet (1980 data book): the PAL switch reverses
+///     the (R-Y) chrominance OUTPUT, pin 13 — which Fig. 8.6 sends through
+///     the tuned "90 degree phase shift" (C120 27 pF into L8 15 uH with
+///     C121 62 pF: ~4.36 MHz with C120) to pin 9, not pin 15 to pin 11 as
+///     Sather's text has it (PalColourEncoder.h). That tank IS a tuned
+///     coupling; Q ~ 16 asks ~6.7 kOhm across it (pin 9's input and L8's
+///     loss, neither given). The scope point is then pin 9.
 inline constexpr float kVSwitchTauStates = 1.2f;
 
 /// Which machine's burst gate. The //e numbers above are the default; the

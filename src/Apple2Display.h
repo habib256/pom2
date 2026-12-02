@@ -139,6 +139,14 @@ public:
     // the soft-switch state read from `mem`. Frame-counter advances the
     // 2 Hz flash phase used by the text mode.
     void render(Memory& mem);
+    /// The FLASH phase this display draws for `mem` now (true = the flashing
+    /// codes shown inverted from their first phase). Static and pure: the
+    /// Paint host's scratch display reads it off the LIVE machine so a text
+    /// page it renders blinks in step with the screen.
+    static bool textFlashPhase(const Memory& mem);
+    /// -1 (default): the phase follows the rendered Memory's own clock.
+    /// 0 / 1: forced — for a scratch Memory that is never clocked.
+    void setFlashPhaseOverride(int phase) { flashOverride_ = phase < 0 ? -1 : (phase ? 1 : 0); }
 
     /// Drops the static-text frame-skip key, forcing the next render() to
     /// repaint even if nothing the key covers has changed. Every mutation of
@@ -301,6 +309,11 @@ public:
     /// never says keeps the inference (tests, the SDK).
     void setMachineRunning(bool running) { machineRunning_ = running; }
     const OeDemodParams& getOeDemodParams() const { return oeDemod_; }
+    /// The PAL //e's colour encoder as the GPU shader takes it (uu, uv, vu,
+    /// vv of palenc::ChromaMatrix): true, with `m` filled, when the last
+    /// render() was of a PAL //e; false (identity) otherwise. Read under
+    /// demodMutex, like signal().
+    bool palEncoderMatrix(float m[4]) const;
 
     /// Which board's colour-burst gate (ColourBurst.h BurstRules): the //e's
     /// (also the //c's and a Revision 7+ ][+), a ][ before Revision 7, or a
@@ -794,6 +807,7 @@ private:
     /// Set each render(): the //e from frameCounter, the ][/][+ from its
     /// 555 timer (2 Hz in emulated time).
     bool flashPhase_ = false;
+    int  flashOverride_ = -1;   // setFlashPhaseOverride
 
     // `col0`/`col1` bound rendering to the 40-byte column window [col0, col1)
     // for the beam-racing horizontal (mid-scanline) split; default (0, 40) is
@@ -1031,6 +1045,12 @@ private:
     // Apple II lo-res palette (16 colours) — [D] MAME apple2_palette[] @
     // mame0287, from the "Apple II Video Display Theory" spreadsheet.
     static const uint32_t kLoResPalette[16];
+    /// The composite palette of the machine rendered: kLoResPalette, or on
+    /// a PAL //e the colours of its own encoder (PalColourEncoder.h).
+    const uint32_t* compositePalette() const;
+    /// Set by render(): the machine is a PAL //e, whose colour is encoded by
+    /// the circuit of PalColourEncoder.h, not demodulated from the dots.
+    bool palEncoder_ = false;
     // The RVB Graph's own: its resistor DAC, not the Féline's capture.
     static const uint32_t kRvbGraphPalette[16];
     /// The Chat Mauve palette of the card plugged: the RVB Graph's DAC, or

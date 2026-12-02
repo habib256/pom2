@@ -2366,7 +2366,8 @@ the transient of a mode change is not modelled [F].
   switch-on can be delayed by proper choice of the time constant for the
   saturation control setting circuit", saturation being linear over a 2-4 V
   control range; the A.C.C. is "synchronous detection ... followed by a peak
-  detector" (a short burst keeps its peak, so the gain stays 1); the PAL
+  detector" (modelled since 2026-12-02 — § PAL colour encoder: a short burst
+  lets the held peak leak and the gain climb down the picture); the PAL
   switch is a bistable stepped every line and set by the identification; the
   delay line averages each line with the one before. Per line: the decoder's
   switch steps, the Apple's steps once per CLRGATE' fall (an even count leaves
@@ -2394,7 +2395,30 @@ the transient of a mode change is not modelled [F].
   - After a run of 1-state lines, the negated colour holds ~3 lines, then ~12
     lines of grey, then normal colour (two photos: 44.3 / 56.2 after a run
     ending on line 40; 119.4 / 131.4 after one ending on 116).
-  - Fitted (grid search over all cases): integrator 9 lines, flip 0.06, on
+  - **How long the killer takes to ACT** ([A] same machine and monitor,
+    photographs of 2026-12-02, a five-bar test picture, CHROMA at its centre
+    detent; the burst is changed 16 lines before the first visible line and
+    kept to the bottom). With 2-state bursts the first visible line is
+    already grey: 16 lines suffice. That 15 would not is the program
+    author's figure, not a photograph [F]; the model meets it with one line
+    to spare (a 15-line lead leaves visible line 0 coloured). With 1-state
+    bursts the picture is grey down to visible line 8, the negated colour
+    rises over lines 9-12 and holds to the bottom.
+  - Fitted again on 2026-12-02 over the old cases and these: integrator **6
+    lines**, flip 0.06, on **0.05**, off **0.04**, saturation ramp **10 lines**
+    with a **0.70** threshold. The killer now acts 16 lines after full bursts
+    stop (the first fit took 37, so the top 21 lines of such a picture kept
+    their colour). Residuals, re-measured the same way on both sides (chroma
+    half-rise, the end of the dot texture as the run's last line): the
+    1-state colour's half-rise at visible line 8.9 against 10.6 ± 0.6 (four
+    bars, two photographs; first fit 19.0); the 2-state recovery 7.7 lines
+    against 6.4-7.0 (first fit 10.0). What got worse: after 1-state lines
+    the negated colour ends at once (0.2 line; photos 2.4 and 3.9; first fit
+    1.0) and normal colour is back **4.5-5.6 lines early** (9.6 lines after
+    the run against 14.0 and 15.2; first fit 1-2 early). No set of the six
+    constants does better on all four at once (a grid of 21 079 sets that
+    keep the 16-line kill and the steady states).
+  - The first fit (2026-11-28, kept for the record): integrator 9 lines, flip 0.06, on
     0.03, off 0.02, saturation ramp 12 lines with a 0.75 threshold. Residuals:
     the 2-state recovery comes **+3.7 lines late** (162 vs 158.3), the 1-state
     one **~2 lines early** (42 / 54 vs 44.3 / 56.2; 118 / 130 vs 119.4 /
@@ -2478,6 +2502,222 @@ factor before averaging) and in the GLSL (two rows sampled), pinned by
 `oe_demod_gpu_cpu_parity`. It used to flip V on odd rows of a signal that
 never alternated; the SDK forces it on for PAL timing (`Pom2Core.cpp`
 `setDisplayMode`), which is now the right default for a PAL monitor.
+
+### PAL colour encoder (`PalColourEncoder`)
+
+A PAL //e does not send the dot pattern's own chroma: it latches each 4-dot
+word and re-encodes it onto a 4.43 MHz carrier. Until 2026-12-02 POM2's PAL
+profiles demodulated the dot stream as an NTSC machine does (four HGR hues 90°
+apart, equal chroma). `PalColourEncoder.h/.cpp` is the circuit; every colour
+pipeline that can take it does, on a PAL //e only (`palenc::fittedTo`).
+
+**The circuit.** [B] Sather, *Understanding the Apple IIe*, Fig. 8.6 p. 8-18
+(Apple's drawing) and pp. 8-17..8-19: PICTURE' shifts at 14 MHz through an
+LS164 (UC14); "Every time COLOR REFERENCE rises, a new 4-dot pattern is latched
+in an LS175" (UA15: D3, D0, D1, D2 from Q3, Q4, Q5, Q6, /CLR = GR+2); "the
+4-bit color word is converted through summing resistors to DC voltage levels
+... applied to the R-Y and B-Y reference inputs of a TCA650", used backwards as
+a modulator; "no chrominance signal ... when the 4-bit color word is 1111". The
+resistors, read off the figure:
+
+| Net (Apple's name) | TCA650 pin | Branches | To the pin |
+|---|---|---|---|
+| "R-Y" | 6 | Q0 via R47 2.2k, Q2' via R51 2.2k | R54 10k |
+| "B-Y" | 7 | Q0' via R48 2.2k, Q1 via R49 1k, Q2 via R50 2.2k, Q3' via R52 1k | R53 10k |
+| burst | 6, 7 | Q9 collector (down) via R60 56k on 6, emitter (up) via R57 56k on 7 | — |
+
+**Which net is U.** [B] Philips, *Integrated Circuits Part 2, Bipolar ICs for
+video equipment* (1980), TCA650: pin 13 is the "(R-Y) chrominance output" and
+"a PAL switch ... reverses the phase of the (R-Y) component"; pin 15 the (B-Y)
+output; pin 9 feeds the (B-Y) demodulator (reference pin 7), pin 11 the (R-Y)
+one (reference pin 6). Fig. 8.6 crosses them — pin 13 → the 90° network → pin
+9, pin 15 → pin 11 — so the "B-Y" net (pin 7) modulates the ALTERNATING
+carrier: it is V; the "R-Y" net (pin 6) is U. Sather's text has pin 15
+alternating; the data sheet wins, and three things agree with it: Apple's own
+pots (the pin-7 one is "V BAL", the pin-6 one "U BAL"), the burst ("B-Y raises
+and R-Y lowers" is then V up, U down — the standard 135° PAL burst), and the
+photographs (Sather's reading runs the hues the wrong way round the circle).
+The 90° network is a tank (C120 27 pF into L8 15 µH ∥ C121 62 pF, ~4.36 MHz):
+the tuned coupling `kVSwitchTauStates` assumed (`ColourBurst.h`).
+
+**The model.** With d0..d3 the lit dots on D0..D3 (a lit dot is a 0 on the
+flip-flop), a = d0 − d2, b = d1 − d3:
+
+    U = −cU·a        V = −cV·(b − a·R49/R48)
+
+Each pin node is a Millman sum whose conductance divides the colour word and
+the burst on that pin alike, so a scale common to both pins cancels after the
+monitor's A.C.C. and only the two branch currents count. A difference between
+the two nodes does not cancel — it scales V against U like `kVOverU`: R53's
+and R54's sources differ by 0.4 %, but the TCA650's two pin inputs (each
+0.75-1.25 kΩ, [B] data sheet) and the balance pots' wipers are not known
+apart, up to about ±30 % on V/U at the extremes [F].
+Luminance is the window's mean ([B] the trapped, inverted dot stream). HGR's
+green and violet (a = b) take the short combination, orange and blue (a = −b)
+the long one. The latch phase: bit i of a lo-res palette index ↔ D(3 − i)
+([B] the order in time from the wiring; [A] the one alignment of four the
+photographs admit). The [B] check does not close it: Sather p. 8-32 places
+HIRES40 violet on the even dots, "a quarter cycle of COLOR REFERENCE low
+followed by a quarter cycle of COLOR REFERENCE high" — read straight through
+Fig. 8.6 (violet straddling the CLRREF rise, the LS164 sampling on the same
+14M edge) that puts violet on D0/D1, half a CLRREF cycle from where the
+photographs need it. A two-dot (14M) delay or an inverted CLRREF between that
+text's PICTURE and UC14's input would reconcile them; neither is drawn.
+Settled by: SEROUT' and CLRREF on a scope at UC14/UA15.
+It is linear, so for the OE demod it is a 2x2 map on the (U, V) recovered from
+the dots (`palenc::chromaMatrix`, applied before the monitor's per-line gains;
+the shader's `uPalEnc`), and for the LUT/MAME pipelines a 16-entry palette
+(`palenc::palette`, `Apple2Display::compositePalette`).
+
+| Constant | Value | Grade |
+|---|---|---|
+| Resistors, Q9's saturated swing (5.94 V down, 3.96 V up) | Fig. 8.6 | [B]; V_CE(sat) 0.1 V [F] |
+| `kVOverU` — the V half's gain over U's | 1.70 | [B] TCA650 typical demodulator outputs: (B-Y) 1.47 V p-p from 0.22 V at pin 9, (R-Y) 1.1 V from 0.28 V at pin 11; [F] for this board (carriers at pins 9 and 11 taken equal). Not fitted (below) |
+| `kTtlSwingVolts` | 3.0 V | [F] LS175 into 1-2 mA; saturation only |
+| `kMonitorSaturation` (colour control at its detent) | 1.0 | [F]; the photographs cannot pin absolute saturation |
+| Burst reference | 0.15 V / 0.7 V | [B] PAL |
+
+Result (palette index → hue, chroma, luminance): orange 119° 0.376 0.5, blue
+299° 0.376 0.5, green 214° 0.219 0.5, violet 34° 0.219 0.5; dark red 90°,
+dark green 270°, brown and yellow 150°, dark and light blue 330°, all ~0.21-0.23;
+the two greys equal.
+
+**Against the iron.** [A] real PAL //e + JVC TM-1010PN, photographs of
+2026-12-02 (five-bar test picture, private), CHROMA at its centre detent. Each
+bar read in two places on the tube (8×8-pixel block means over the middle half
+of the bar), camera Y'UV with the camera's neutral (its tint on the killed
+picture's grey bars, in proportion to Y) removed; redone through the JPEG's
+linear values, white balance from those greys and a CRT gamma of 2.2-2.8: hues
+move ≤ 2°, the chroma ratio 0.516-0.523.
+
+| Picture | Bar | Photo hue (spread) | Model | Δ |
+|---|---|---|---|---|
+| normal | orange / blue / green / violet | 125 (±1) / 300 (±0) / 225 (±4) / 28 (±5) | 119 / 299 / 214 / 34 | +6 / +1 / +10 / −7 |
+| half-dot delay off | orange bar / blue bar | 228 (±1) / 23 (±2) | green 214 / violet 34 | +14 / −11 |
+| switch locked inverted | orange / blue / green / violet | 256 / 57 / 137 / 315 | 241 / 61 / 146 / 326 | +15 / −4 / −9 / −11 |
+| inverted, delay off | orange bar / blue bar | 137 / 308 | 146 / 326 | −9 / −18 |
+
+Chroma: green + violet over orange + blue 0.51 on the photographs, 0.58 in the
+model (a TCA650 reference input driven into its non-linear range would RAISE
+it — the photographs argue for the linear regime). Pinned by
+`pal_colour_encoder`.
+
+**`kVOverU` against both constraints.** Hue rms over the normal and AN3
+pictures: 9.6° at 1.5, 9.0° at 1.7, 9.4° at 1.9, 9.9° at 2.0, 11.1° at 2.2,
+13.4° at 2.5; the chroma ratio 0.62 / 0.58 / 0.55 / 0.54 / 0.52 / 0.50. The
+ratio would want ~2.2, the hues ~1.7-1.8 — but the ratio is the weaker datum:
+the camera compresses the bright bars (its chroma scale, measured against the
+model, is 0.45-0.49 on orange, blue and green and 0.36 on violet, the
+brightest), and undoing that alone puts the ratio at ~0.60. Counting the
+inverted pictures' six bars too (twelve hues), the rms is 10.4° at 1.70 and
+least, 9.4°, near 2.0 — a shallow minimum on the weakest bars (the inverted
+violet ones, −14° and −20° at 1.70). The two constraints do not pick a value
+apart from 1.70, so it stays the data sheet's.
+Nothing else on the drawing moves it: R48/R49/R50/R52 at 5 % move the ratio by
+±0.02 and the hues by ±1.5°; the Millman loading cancels against the burst
+only as far as the two pin nodes match (above: their unknown pin inputs and
+pot wipers are a V/U spread as large as kVOverU's own); a modulator imbalance
+would add one fixed vector to every colour (white included) that the
+photographs cannot tell from the camera's white balance.
+
+**The inverted lock's chroma (2026-12-02, second pass).** On those pictures the
+bars' chroma against the normal picture is ×1.77 (orange), ×0.67 (blue), ×2.10
+(green), ×1.82 (violet) — not a mirror. Two candidates were worked out:
+
+- *Cross-colour, ruled out as the cause.* The trap is out on those lines (TEXT
+  stood at sync), so the dot pattern's 3.56 MHz fundamental (2/π of white for a
+  two-dots-in-four pattern) reaches the decoder. Numbers: dot clock 14.2505 MHz
+  ([B] Sather Table 3.1 p. 3-5, PAL notes: NTSC × 0.99527; "912 14M periods in
+  a horizontal scan"), so 63.998 µs a line;
+  the pattern is 228 cycles a line, so the same phase on every line; the
+  Apple's free-running 4.43361875 MHz carrier makes 283.743 cycles a line, so
+  the beat (0.871 MHz) advances 0.743 cycle (−92.5°) a line. Across a bar
+  (112 dots, 7.9 µs) the beat turns 6.8 times: its mean is under 2.3 % of its
+  amplitude. The delay line keeps |cos(π·0.743)| = 0.69 of it in U and 0.72 in
+  V, the same in step and inverted (only V's sign changes). Cross-colour is the
+  texture the photographs show, with no mean over a bar and the same on every
+  line — it cannot change a bar's chroma, nor make it change down the screen.
+- *The monitor's A.C.C., supported.* Read line by line, the inverted pictures'
+  chroma RISES down the screen (the orange and violet bars, through the
+  monitor's RGB clipping: a gain of 1.0-1.11 at visible line 14-18,
+  1.29-1.57 at 51-54, 1.9-2.22 at 80-84, ~2.2-2.3 from line 156 to the
+  bottom), while the normal picture's bars are flat. [B] TDA3560: "synchronous
+  detection of the burst signal followed by a peak detector", the key "about
+  4 µs for proper A.C.C. operation", > 30 dB range: a 1-state burst fills a
+  quarter of the key, the peak held from the vertical interval's full bursts
+  leaks away, and the gain climbs. `PalDecoder` now has that stage
+  (`BurstMonitor.h`, its other constants untouched): a detector reading
+  (1 − e^(−n/2))/(1 − e^(−4/2)) for n burst states (0.455 for one, the floor the
+  bottom of the picture settles on, 0.90 for three), a peak that leaks over
+  110 lines, a loop of 30 lines — [F] all three, fitted to the ramp (rms 0.17
+  in gain; model 1.13 / 1.53 / 1.92 / 2.19 at lines 14 / 54 / 84 / 189). Full
+  bursts leave the gain exactly 1, so a normal picture is bit-identical. Its
+  gain rides `LineColour::gain` (above 1 under the code Normal) into every
+  pipeline, whose YUV→RGB clamp is the monitor's clipping.
+
+| Inverted picture | Bar | Photo hue | Before (mirror) | After (A.C.C. ~1.6 over the band, clipped) |
+|---|---|---|---|---|
+| inverted | orange / blue / green / violet | 256 / 57 / 137 / 315 | 241 / 61 / 146 / 326 (Δ +15 / −4 / −9 / −11) | 241 / 61 / 143 / 323 (Δ +15 / −4 / −6 / −8) |
+| inverted, delay off | orange bar / blue bar | 137 / 308 | 146 / 326 (Δ −9 / −18) | 143 / 323 (Δ −6 / −15) |
+
+Chroma against the normal picture, model before ×1.00 everywhere, after ×1.43
+over the band rising to ×1.57 (orange, blue: their R and B clip at the
+monitor) and ×2.1 (green, violet) at the bottom; photographs ×1.77, ×0.67,
+×2.10, ×1.82. Left over [F]: the blue bar (pink when inverted) reads ×0.67
+because the CAMERA clips it (R and B at 247-248 of 255); the green bars are
+already ×2 at the top of the picture where the model gives ×1.1; the orange
+bar's hue stays 15° off. A photograph series with 2- and 3-state bursts and
+the killer held off would separate the detector from the loop.
+
+What the model does not reproduce, and why:
+- **The texture.** Cross-colour from the untrapped luminance (above) is not
+  modelled: it has no mean, but it is visible (DISPLAY-003) [F].
+- **The killed picture's luminance order.** The circuit gives the four
+  patterns one luminance (two dots in four, through the trap); the photograph's
+  greys differ by up to 15 %, and the order follows the bars' places on the
+  tube (both violet bars sit at the screen's edges; the other three trade
+  places between the two rows) — vignetting, not the Apple.
+- **Absolute saturation** and the per-colour light level (CRT gamma, camera
+  tone curve) — to be judged on a real window.
+
+**Where it applies.** OE CPU and GPU (bit-identical, `oe_demod_gpu_cpu_parity`
+now has PAL cases), LUT/MAME (ColorNTSC, CompMedium, Comp4Bit: HGR, DHGR, GR,
+DLGR through the palette; the HGR row cache is keyed on it). Not applied: the
+AppleWin pipeline (static NTSC phase tables — it stays AppleWin's own look,
+[D]), the 3D voxel view's private palette, mono and Le Chat Mauve RGB (no
+encoder on those wires). NTSC is untouched: every NTSC golden hash is
+unchanged.
+
+**The //c PAL.** No Apple document or schematic of the European //c was found
+(web searches; Apple's //c Technical Reference was not read for it).
+What exists, graded: [A, reported] owners — lukazi ("IIc PAL colour", 2015):
+"The PAL version of the Apple IIc only came out with monochrome output", at the
+RCA jack and the expansion port's composite pin; colour needs Apple's A2M4023
+PAL Modulator/Adapter (composite and RF; the A2M4020 colours only an NTSC
+//c); hackaday.io project 183445 the same, colour rebuilt from the expansion
+port's serial video by a CPLD; [E] applefritter node 33920: the onboard output
+"does have the NTSC colour burst", Apple's colour monitor sold there "tap[s] the
+NTSC 3.56 signal", and the PAL encoder (a TCA650 "run backwards") moved from the
+RF modulator into that dongle. So the //c PAL has none of Fig. 8.6: no encoder,
+no LS175 latch, no trap, and its burst is not a PAL burst. What it shows on a
+colour composite monitor depends on the monitor: a 4.43 MHz-only PAL decoder
+cannot lock a 3.5625 MHz burst (870 kHz off; the TDA3560's stated catching
+range is > 500 Hz) and kills the
+colour — monochrome, which POM2's Mono modes show; a monitor made to decode
+that 3.56 MHz signal shows the NTSC-style artifact colours POM2's composite
+modes show. Since 2026-12-02 the composite pipelines treat a //c PAL by the
+NTSC rules except its line count (`Apple2Display_Burst.cpp`): the NTSC
+killer, MIXED text coloured with Sharp text off, no text chroma cut, no trap
+texture — the PAL //e's circuit belongs to the PAL //e. The default picture
+of that profile is its Le Chat Mauve RGB everywhere (desktop, browser,
+libretro "auto"), so it does not change; a composite mode chosen on it changes
+on frames that switch TEXT/MIXED during the frame, and (signal pipelines with
+Sharp text off) on a MIXED screen, whose text band is now demodulated as on
+NTSC. OWNER DECISION, open:
+whether the composite modes on the //c PAL should instead show the monochrome
+picture a PAL-only monitor gives (the JVC class), or the A2M4023's colours
+(if that dongle is Fig. 8.6's circuit, `PalColourEncoder` would apply — not
+established). Settled by: the European //c's and the A2M4023's schematics.
 
 ### Composite NTSC shader (`ColorCompositeOE`)
 
@@ -5931,6 +6171,10 @@ The fix is the API shape, and it dissolves every site at once:
   reads and decodes into a detached `DiskImage`. Touches no card state.
 - **Phase 2**, locked — `DiskIICard::installDisk(drive, std::move(prepared))`
   swaps the finished object in and re-anchors the LSS. A move plus arithmetic.
+  The image's claim on its file (`MountedMediaFileHold`, a lock file another
+  POM2 tests) moves in with it, taken in phase 1; the claim the outgoing disk
+  drops is released after the lock (§ Disks from a URL or an archive,
+  `MediaFileLock.h`).
 
 `pom2::mountDiskII()` wraps the pair so a call site is one line — which also
 keeps the logic out of `MainWindow.cpp`, the god-object the file-size ratchet
@@ -6507,10 +6751,42 @@ waiting. The system drops a lock with its process, so a crash leaves nothing
 to clean, and the last holder removes the file. Best effort: no lock folder,
 a full disk or a file system without `flock` leave the claim to its own
 process, as before; nothing waits, nothing refuses a mount or a save. The
-key is the path's text made absolute (a hold is taken under `stateMutex` on
-two routes, where the image's volume has no business); the tester also tries
-the canonical form. Pinned by `media_file_lock` (a second process holds,
+key is the path's text made absolute, no `stat`; the tester also tries the
+canonical form. Pinned by `media_file_lock` (a second process holds,
 releases, and is killed).
+
+Taking a claim opens a lock file and letting the last one go unlinks it —
+about 150 µs a pair on an APFS laptop — so neither end runs under
+`stateMutex` (CLAUDE.md, the two-phase mount). Phase 1 takes it with the
+read: `Block512Backing::readImageFile` puts it in the `PreparedImage`
+(`hold`), `DiskIICard::prepareDisk` and `mount35`'s staging get it from the
+`loadFile` they already ran unlocked. Phase 2 only moves it in
+(`MountedMediaFileHold::adopt`: swap phase 1's claim in, hand the outgoing
+medium's back to the caller's `PreparedImage`, which dies after the lock;
+`Disk35Image::loadPrepared` takes the same claim pointer from
+`SmartPort35Unit::adoptImage`). A claim DROPPED under the lock — an eject,
+a medium replaced by a move, a card torn down at a slot rebuild or profile
+switch, a guest's 3.5" EjectOn on the CPU worker — is not released there:
+the lock's deleter hands it to the thread's `DeferMediaFileReleases`, which
+lets it go when it ends. Every `StateAccess` carries one, declared before its
+lock so it ends after it; the bare `stateMutex` scopes that move media
+declare their own (`MediaMount.cpp`'s phase 2 and inline fallback,
+`mount35`, `eject35`, the 3.5" write-back completion, the worker loop's
+iteration, `tickFrame`, the profile switch's step 8). The in-process table
+forgets the claim at the drop itself; only the lock file outlives it, by
+the rest of the lock scope. Nothing is lost: a deferral releases what it
+holds when it ends, and with none alive a release is immediate, as before.
+Taking one is still done under the lock only beside a file read already
+there: the same-file re-read of an image re-inserted in its own drive by the
+Disk II's `installDisk` (its re-read stages a new object) and by `mount35`
+when phase 1 skipped the read, the inline `loadImage` / `loadFile`
+fallbacks, and the profile switch's and the settings restore's remounts
+(CLAUDE.md's documented exception). `Block512Backing::adoptImage` and
+`Disk35Image::loadPrepared` keep phase 1's claim across their same-file
+re-read. Pinned by
+`media_file_lock` (the move, the deferral, its hand-over and nesting),
+`two_phase_block_mount` and `smartport_card_smoke` (phase 1's claim moved
+in, the outgoing one handed back).
 
 Two names are one cache file when the host would store them as one:
 `nameFold` compares only the ASCII a name comes down to (an accented Latin
@@ -8674,6 +8950,31 @@ walker; `SW_WINDOW_LOAD/MIDDLE/END/UNDERRUN` for write). Drives flux
 via `DiskImage::getNextTransition` (5.25") or
 `Sony35Drive::nextTransition` (3.5").
 
+**The 3.5" angle is the disk's** (2026-12-02). Where the head is on the
+turning track is `Sony35Drive::revolutionAnchor` — the CPU cycle cell 0 was
+under the head — read by the bit-cell walker (`IWMDevice::nextTransition`)
+and the write splice (`flushWrite` → `Sony35Drive::writeFlux`) alike. The
+drive takes it at spin-up (MotorOn from off, the strobe's cycle; [D] MAME
+`floppy.cpp:781-811` @ mame0287 `mon_w` anchors there), drops it at MotorOff,
+a reset and a medium change, carries it across a deselect and a head step,
+and re-bases it at a step into another speed zone so the ANGLE is continuous
+(MAME's `set_rpm`, `:454-461`, changes only the period, so its angle jumps
+there; [F] the speed change is instantaneous in POM2, settled by a
+tachometer capture across a zone boundary). Until then `setSony35`
+re-anchored on every attach, and the //c Plus firmware deselects after every
+block: every READ started at the index, 173.7 s for 1600 blocks at either
+interleave. Now 97.6 s at 4:1 and 248.0 s at 2:1 (§ SmartPort 3.5" stack,
+"Timing"). `revStart35_` stays as the SEED a drive with no anchor adopts —
+the attach cycle, which is what every read used before — and still travels in
+the IWM's snapshot, so a mechanism restored from a build without the anchor
+(Sony snapshot v1) reads as it did. The Sony snapshot is v2: + the anchor.
+Each mechanism keeps its own (the //c Plus's three, a Liron's two). The
+5.25" path does not use it: `iwm_device_smoke`, `iic_diskii_no_iwm_conflict`
+unchanged. Spin-up and spin-down take no time ([F]: POM2 models the Sony
+motor as at speed on the MotorOn strobe and stopped on MotorOff; /READY
+follows the medium, as before — settled by the Apple 3.5 Drive's spin-up
+figure, not found in a document fetched here).
+
 **Live wiring**:
 
 1. `EmulationController` constructs the IWM, hands it to
@@ -9120,8 +9421,8 @@ and emits garbage bytes with bit-7 set. Lets //c reach **"Check Disk
 Drive."** and //c+ reach **"UNABLE TO FIND A BOOTABLE DISK ONLINE."**
 at power-on. Pinned: `iic_nodisk_boot_trace_smoke`.
 
-*GCR encoder* (verbatim MAME `flopimg.cpp::build_mac_track_gcr
-2017-2106`). Five speed zones (`kCellsPerRev[zone] = 30318342 / RPM` for RPM
+*GCR encoder* (MAME `flopimg.cpp::build_mac_track_gcr
+2017-2106` @ mame0287, but for the sector order and the format byte — below). Five speed zones (`kCellsPerRev[zone] = 30318342 / RPM` for RPM
 {394, 429, 472, 525, 590} = {76950, 70672, 64233, 57749, 51387}, MAME
 `:2019-2027` and its `60.0 / 1.979e-6` at `:2094`), per-zone CPU-cycles-per-rev
 = `60 × clock / RPM` — the clock being the video standard's crystal clock
@@ -9133,7 +9434,115 @@ revolution (`device_standard_clock`), 64-entry `kGcr6fw[]` (MAME line
 Per-sector: 8× self-sync (384 cells) + D5AA96 addr prologue + 5 GCR
 header + DEAAFF addr epilogue + 2× self-sync + D5AAAD data prologue +
 174× 3-in-4-out + 4-byte checksum + DEAAFFFF epilogue = 6208 cells.
-Block-to-physical 2:1 interleave (`si = (si+2) % ns; if(si==0) si++`).
+
+*Sector order and format byte: the image's, not MAME's* (2026-12-02). A
+block image does not record how its disk was formatted, so the encoder asks
+the image (`Disk35Image::gcrFormat` → `sony35::formatFor`, `Sony35Gcr.h`) —
+the same answer the Disk Inspector draws. The slot order is the formatters'
+own table (`sony35::sectorInSlot`: logical 0 in slot 0, each next logical
+`interleave` slots on, wrapping, to the next free slot), so 4:1 on 12
+sectors is 0 3 6 9 1 4 7 10 2 5 8 11.
+
+| Evidence | Grade | What it settles |
+|---|---|---|
+| Apple II Technical Note UniDisk 3.5 #4 (rev. Nov. 1988): "The Macintosh uses a 2:1 physical block interleave; the UniDisk 3.5 uses a 4:1 interleave"; "Macintosh MFS disks are single sided; UniDisk 3.5 disks are double sided." | B | Apple II 800K = 4:1, Mac = 2:1 |
+| Apple, "Specification for 3.5 inch single sided disk drive", drawing 699-0285-A (Dec. 1984; bitsavers `pdf/apple/disk/sony/699-0285-A_400K_Disk_Dec84.pdf`, SHA-256 `6b13f4482524274e70fd6851aad2b51fe819cba4e516077b42a9250d7da2bdcb`), App. B "Sector Format", sheets 33-34 of 39: "Format: encoded format specification: decoded bit 5 = 0 for single-sided formats; decoded bits 0-4 define the format interleave: standard 2:1 interleave formats have a 2 in this field"; "Sectors are typically interleaved 2:1 because of the write recovery time … speed group 1: 0-6-1-7-2-8-3-9-4-10-5-11 … speed group 5: 0-4-1-5-2-6-3-7" | B | the Macintosh format byte ($02 single-sided, so $22 double-sided) and its 2:1 order, which is `sectorInSlot`'s |
+| Applesauce flux captures on archive.org, every address field decoded (scratch 6-and-2 decoder, D5 AA 96 + checksum): *Macintosh Pascal v1.0*, Apple 690-5010-A, 400K (item `moofaday_Macintosh_Pascal`, extras zip, `macintosh pascal 1.0 690-5010a.a2r`, SHA-256 `d2179cfc7a9bc96c426c4fa01103a597d4d116130bce38c951756a7cc1ebdaa7`): $02 on all 800 sectors, 2:1; *SimCity v1.2*, 800K (item `moofaday_SimCity_v12BW`, extras zip, `SimCity - Disk 1.a2r`, `dc10888f02e6be1bf3975c91dd93d61c102044ec97c10c2efbc194bf7a01b224`): $22 on all 1600, 2:1; *Apple IIgs System Disk v3.1*, 800K (item `Antoine_Vignau_3.5_Floppies_Flux_May_2019_Batch`, `Apple IIgs System Disk - Disk 1 - copy 2.a2r`, `0a268498276363157ac63f738592eb9efabd2057ee815fdaf5605016c5f5e210`): $24 on all 1600, 4:1 (track 32 side 0 around the turn: 0 5 3 8 1 6 4 9 2 7). Every track of all three is `sectorInSlot`'s order, rotated (a capture starts anywhere on the turn). All three are duplicated (commercial) disks | A | Mac 400K = $02 at 2:1, Mac 800K = $22 at 2:1, Apple II 800K = $24 at 4:1 |
+| Apple IIGS Firmware Reference (1987) p. 140 Fig. 7-8 (address field: track, sector, sides, format, checksum); p. 141 SetInterleave ($01-$0C); p. 147 Format (both heads before the step); p. 148 WriteTrk ("IntLeave ($62): set physical interleave") | B | the field, and that the interleave is a format parameter |
+| UniDisk 3.5 ROM: `$E7BC` INIT sets $62 = 4, $63 = $80; `$E3F0-$E416` the slot table; `$E417-$E460` format byte = $62 OR $20 if double-sided | C | 4:1, $24, the order |
+| Apple //c Plus ROM bank 1: `$E603` interleave $CE10 = 4; `$E54F-$E598` the same table; `$E534-$E54D` format byte $CE10 OR $20 | C | the same, on the //c+'s own drive |
+| Apple II File Type Note $E0/$0005 (May 1992), DiskCopy 4.2 byte +081: "$12 = 400K", "$22 = >400K Macintosh (DiskCopy uses this value for all Apple II disks not 800K in size, and even for some of those)", "$24 = 800K Apple II disk" | B | what a DC42 header may declare |
+| Inside Macintosh: Files (1992) ch. 2, "Master Directory Blocks": drSigWord $4244 (HFS), $D2D7 (MFS); Inside Macintosh (1984) File Manager: "Logical block 2 of the volume begins the master directory block"; TN1150: the MDB "at offset 1024 bytes" | B | how a Macintosh volume is recognised |
+| MAME `ap_dsk35.cpp` `apple_gcr_format::load` @ mame0287: every image at 2:1, $22 / $02 | D | a Macintosh disk, whatever the volume — outranked above |
+
+| Apple II 3.5 Disk Controller Card Owner's Guide (Apple, 1991) p. 37: the ProDOS choices "1440K 2:1", "1440K 1:1", "800K 2:1", "800K 4:1"; "Make sure that the default interleave option of 2:1 is highlighted"; "Using disks with a non-recommended interleave won't prevent you from reading a disk, though it may slow down data access times." | B | 1.44 MB ProDOS default 2:1 |
+| 341-0438-A card ROM: format table `$EF55` (type 2 = 2:1 single-sided, 4 = 4:1, 6 = 2:1, 8 = 720K 1:1, $0A = 1.44 MB 2:1, $0C = 1.44 MB 1:1); `$F044` type 2 → single-sided; `$F251-$F25A` format byte $62 OR $20; `$F008` $62 = 2 on HD media | C | the Mac 400K disk Apple II hardware writes (2:1, $02); 1.44 MB 2:1 |
+| MAME `floppy.cpp:2926-2927` @ mame0287: register $F = `is_2m()`, true on SSDD/DSDD media for the SuperDrive (`mfd75w`, `:3111-3120`) | D | sense $F low = HD media, the branch the card's `$EFE9` takes |
+| Microsoft FAT Specification (2005) p. 10: "Set to 0x55 (at byte offset 510) and 0xAA (at byte offset 511)" | B | how a FAT 1.44 MB disk is recognised |
+| Flux captures of 1.44 MB disks, every ID field decoded (A1 A1 A1 FE C H R N + CRC): *All The Right Type v1.5.2 HD* (archive.org item `a2r_mac`, `All The Right Type - Disk 1.a2r`, SHA-256 `98f8d0c4744a27faf2eb311aa81241e9586ac373f65f5cc10f9f0dd2d86ce0e7`) and Apple's *Color StyleWriter 2500 Disk 1* (`a2r_mac`, `Color StyleWriter 2500 - Disk 1.a2r`, `6cb388350aaa3b69ea12108d5bd2b08c811f2f1cc458dadeb5bff51a0e841492`), both HFS ($4244 read at block 2 of the capture); *Simple Simon Says: Christmas for Windows R2*, FAT (item `christmas_windows_simon2`, Greaseweazle KryoFlux-stream `flux.zip`, `c3a6dc8ed99766d59b82d74ea53d88674569bcff9502c5eb20a9cbdbdfab4e82`): R = 1, 2 … 18 in order on all 160 tracks of each. All duplicated disks. (An Applesauce *Fast Imager* MOOF is no evidence: it rebuilds the track — Claris Organizer's has the same bit count and first ID at the same cell on all 160 tracks.) | A | Mac and PC 1.44 MB disks are 1:1 |
+| MS-DOS 4.0 source, github.com/microsoft/MS-DOS @ `2d04cacc` (MIT): `v4.0/src/CMD/FORMAT/FORMAT.ASM` `LoadSectorTable` fills `DP_SectorTable` with IDs `mov ax, 1` … `inc ax`, one per `BPB_SectorsPerTrack`, when no layout was given; `v4.0/src/BIOS/MSIOCTL.INC` ("TRACKTABLE CONTAINS A 4-TUPLES (C,H,R,N) FOR EACH SECTOR IN A TRACK") copies it in that order and `FORMATRETRY` hands it to the ROM format call (`AH = ROMFORMAT`, INT 13h 05h) | C | a PC FORMAT lays 1.44 MB down 1:1 |
+| 2MG (2IMG) format, GS WorldView (Summer 2003): "Creator" "refers to application creating the image"; the Comment then the Creator-specific data chunk after the data | B | where a POM2-converted DiskCopy image keeps its byte |
+
+The rule (`sony35::formatFor`):
+
+| Image | Interleave | Format byte | Why |
+|---|---|---|---|
+| 800K, DiskCopy byte $24 carried | 4:1 | $24 | "800K Apple II disk" — even on an HFS volume (a IIgs formatted it) |
+| 800K, HFS $4244 / MFS $D2D7 at block 2 | 2:1 | $22 | a Macintosh disk |
+| 800K, anything else (ProDOS, Pascal, CP/M, blank) | 4:1 | $24 | the Apple II formatters' default; [F] the 3.5 card's optional ProDOS "800K 2:1" is not recorded in a block image |
+| 400K, any volume | 2:1 | $02 | the Mac 400K disk — the one single-sided format Apple II hardware offers (card type 2); a UniDisk after SetSides(single) would write 4:1 / $04, which no image records ([F]) |
+| 1.44 MB, ProDOS or unrecognised | 2:1 | — | the card's documented default |
+| 1.44 MB, FAT boot sector or HFS / MFS | 1:1 | — | what PC and Mac disks carry ([A] the captures above) and what MS-DOS FORMAT writes ([C]); [F] the Mac's own MFM formatter — the Mac captures are duplicated disks; settled by a capture of a disk the Finder initialised |
+
+DiskCopy's header byte is a header CODE, not the address field's byte:
+"$12 = 400K" for a disk whose address fields carry $02 ([C] the card ROM's
+$62 | ($20 if double-sided) rule, which the UniDisk applies at `$E43C`; [D]
+MAME writes $02 too). The Macintosh's own address field says the same:
+[B] Apple's drive specification 699-0285-A, App. B ("decoded bit 5 = 0 for
+single-sided formats … standard 2:1 interleave formats have a 2 in this
+field") and [A] the Macintosh Pascal capture, $02 on all 800 sectors (table
+above). Inside Macintosh and the *Guide to the Macintosh Family Hardware*
+(2nd ed., 1990, ch. 9) describe the drive and the encoding, not the
+address field.
+
+*Carrying DiskCopy's byte* (2026-12-02). A DiskCopy 4.2 image is converted on
+mount (`ExchangeMedia`). With format byte $24 on 800K — the one value the
+rule above takes — it becomes a `.2mg` of POM2's own instead of a `.po`:
+creator `POM2`, a comment ("DiskCopy 4.2 image "NAME", format byte $24") and
+a 6-byte creator chunk `DC42` + diskFormat + formatByte (`TwoImgHeader.h`
+`twoImgDiskCopyFormatByte`), which `Disk35Image::gcrFormat` reads back and
+saves unchanged with the image. Every other DiskCopy image stays a `.po`. A
+copy an older POM2 already converted to `.po` keeps serving the guest's
+writes (`MediaSource.cpp` `resolveExchange`). The tag bytes (12 a sector,
+the Macintosh file system's scavenger data — "Apple II operating systems
+always leave these bytes zeroed", File Type Note $E0/$0005) are checked and
+dropped; the synthesised data field carries 12 zero tag bytes, which no
+Apple II reads. A detached session stores raw blocks: the byte does not
+travel in one, and such a disk restores 2:1 if its volume is HFS.
+
+What it changes: only TRACKS POM2 SYNTHESISES — the //c Plus's own drives
+and a Liron bay with its bus responder off (`Sony35Drive`). A WOZ/MOOF
+capture plays its own cells; the SmartPort / Liron / //c external bus
+responders and the SmartPort card serve blocks. A guest's own format writes
+real cells as before. The write-back decodes by address field
+(`Sony35Drive::decodeAndCommit` → `sony35::decodeSectors`, which keys every
+sector on its address field's track/side/sector, `Sony35Gcr.cpp` "Address-
+field decode"), so nothing there depends on the order.
+
+*Timing, measured* (2026-12-02; a one-off probe, not in the tree; the
+regression is `iicplus_boot35`'s rotation check): the //c Plus ROM boots a block 0 that calls
+its own block driver (`$C50A`) for READ of blocks 0-1599 of A2DeskTop 1.5's
+800K volume, CPU at 1.0227 MHz (no accelerator), signed ProDOS (4:1) or HFS
+(2:1):
+
+| Rotation model | 4:1 | 2:1 |
+|---|---|---|
+| Before 2026-12-02 (`IWMDevice::setSony35` re-anchored cell 0 under the head at every drive select) | 177 681 284 cycles, 173.7 s, 111 051 a block, ~9 turns a 12-sector side | 177 681 095 cycles — the same |
+| Now: the disk keeps turning (`Sony35Drive::revolutionAnchor`, § IWM) | 99 774 259 cycles, 97.6 s, 62 359 a block, 5 turns a side | 253 616 938 cycles, 248.0 s, 158 511 a block, 14 turns a side |
+
+Why the order did not matter before: the //c Plus firmware deselects the drive
+after every block (48 deselects, 0 motor-offs over 48 blocks) and the IWM
+re-anchors the revolution on every reselect, so every READ starts at the
+index; a block then costs a fixed ~47 500 cycles plus its slot's position,
+and over a track the positions sum to the same whatever the permutation.
+Under a disk that keeps turning, the firmware's turnaround decides: [C]
+//c Plus ROM bank 1 `$EB97-$EC3x` denibblises the sector from the MIG's RAM
+into the caller's buffer AFTER the data field has passed (~22 000 cycles,
+~21.5 ms, the largest PC bucket after the address-field wait `$E0C1-$E0DF`)
+— longer than the ~13 ms a 2:1 track leaves before the next logical sector,
+shorter than the ~37.6 ms a 4:1 track leaves, so 2:1 costs a full turn a
+block and 4:1 none: the reason Apple formats Apple II disks 4:1. Boot,
+same harness, A2DeskTop 1.5: the ProDOS 8 banner at 5.784 s before, 3.829 s
+now; the last head movement of the DeskTop load (track 53) at 40.1 s before,
+29.3 s now. `iicplus_boot35` pins the 12 blocks of track 0 side 0: 4.38
+sector times a block at 4:1, 14.52 at 2:1 (9.78 for both before). A session saved mid-write keeps
+the track's old cells (`appendSessionWriteState` stores them); one saved
+otherwise restores onto a track rebuilt at the new order — same angle,
+another sector under it, which an RWTS (it waits for the address field it
+wants) absorbs in at most one revolution. A `.pom2rec` that reads a
+synthesised 3.5" track will leave its recording at the first fingerprint
+check that sees the difference and stop with "the machine left the
+recording before cycle N" (`EmulationController_Input.cpp`).
 
 *Flux write-back*. `Sony35Drive::writeFlux` splices flux into cached
 cell buffer, runs GCR→blocks decoder (MAME `flopimg.cpp:2107
@@ -9157,8 +9566,10 @@ under `disks_3.5/`. Toggle
 Pinned: `smartport_35_smoke` — load + size guard, SENSE
 empty/in-slot, motor strobe, hub recalc (devsel=1+35sel=true AND
 devsel=2+intdrive=true), phase fwd, marker placement (12+12 on track
-0), full encode→flux→splice→decode→block-readback round trip, WP
-short-circuit.
+0), the order and format byte on every zone and side (ProDOS 800K at 4:1
+with $24, HFS at 2:1 with $22), full encode→flux→splice→decode→block-
+readback round trip, WP short-circuit; `disk_head_trail` pins
+`sony35::formatFor` (DiskCopy's byte included) and the slot table.
 
 ### Sony and intelligent UniDisk identification (2026-09-27)
 
@@ -13890,10 +14301,25 @@ POM2's side is `Pom2HgrPaintHost`:
   window to the other: no button, menu item or call opens a page of one in
   the other. `HgrPaintEditor_Monitor.cpp` is gone; the page row is in
   `HgrPaintEditor_Layout.cpp`.
+- **Page 2 under 80STORE** *(2026-12-02)* — a page-2 pick (HGR2, GR2,
+  DHGR2, DLGR2) with 80STORE on used to change nothing on the screen: under
+  80STORE, PAGE2 switches page 1 between main and aux RAM instead ([B]
+  Sather, *Understanding the Apple IIe*, Table 8.7). The host now switches
+  80STORE off for that pick only (`selectShownPage`, shared with the Text
+  editor) and the status line says "80STORE switched off to show page 2"
+  (`IHgrPaintHost::takeDisplayNote`). Page 1 and a ][ / ][+ are untouched.
+  If the program later takes the page off the screen (80STORE back on, the
+  other page, another mode), a non-modal notice says why, with **Show it
+  again** — by default the editor never re-applies a switch behind the
+  program's back. The opt-in View ▸ **Keep this page on screen** (off at
+  every launch, never saved) does, on a loss only and only while the
+  machine runs freely; a reset, a profile switch, a session load or any
+  time jump releases it (same section).
+  → [§ Text editor](#text-editor-textpaint-mainwindow_texteditorcpp).
 
 - **Window layout** *(2026-11-28)* — page row + toolbar (file, undo / redo
-  / clear, zoom, a **View** menu with grid, seams, 4:3, NTSC colour and its
-  pipeline, flipbook, ghost, onion skin), side panel (tools, the current
+  / clear, zoom, a **View** menu with grid, seams, NTSC colour and its
+  pipeline), side panel (tools, the current
   tool's options, navigator), canvas, then the palette and the status line.
   Every row wraps to the window (`PaintLayout.h`: `layout::Flow`, groups
   kept together; `elideMiddle` for paths and messages, whole in a tooltip),
@@ -13905,8 +14331,7 @@ POM2's side is `Pom2HgrPaintHost`:
   scrolling body), `HgrPaintEditorTables.h` (zoom ladder, colours,
   patterns, tool icons). **Probe** `paint_ui_probe` (`make probes`): the
   editor with POM2's real host at 1500x900 / 1180x760 / 960x640 / 800x560,
-  UI zoom 1.0 and 1.5, in every layout state (tools, DHGR + flipbook +
-  ghost + onion, GR, the View menu, both dialogs), then the Page Inspector at
+  UI zoom 1.0 and 1.5, in every layout state (tools, DHGR, GR, the View menu, both dialogs), then the Page Inspector at
   the same sizes (`monitor_*`: one pane on TEXT, one following the screen,
   the split with and without the mouse over pane A, the split at 2x); PNGs
   under `probeOutDir()/paint_ui`, and it fails when one of the editor's windows
@@ -14033,11 +14458,12 @@ scorer now carries row 0 (pinned byte-identical to `renderHiRes` in
   sites (see the gate note above).
 - **Canvas**: pipeline selector (host `canvasPipelines()` — NTSC / Medium /
   4-bit / Chat Mauve RGB; ChatMauve HGR's native 560-wide frame80 output is
-  pair-averaged to the 280 canvas), 4:3 aspect option (all X maths goes
-  through the `xs`/`af` factors; minimap has split X/Y scales), DHGR
-  fringing overlay (rendered dots vs block colour), onion-skin tracing
-  layer (fit/crop-aware placement + UV), flipbook page 1↔2 at N Hz + ghost
-  overlay of the sibling page.
+  pair-averaged to the 280 canvas), DHGR
+  fringing overlay (rendered dots vs block colour). **Fit** is a mode, not
+  a rung: the page fills the canvas area at whatever scale that takes and
+  follows the window; a zoom step leaves it for the ladder (`fitToWindow`,
+  `zoomStep`; setting `hgr_paint_fit`). The 4:3 display, the flipbook, the
+  ghost of the other page and the onion skin were removed on 2026-12-02.
 - **Screen holes**: GR/DLGR bulk ops mask $x78-$x7F per 128-byte group
   (peripheral scratch); text-page loads go through hole-skipping pokes.
 - **Files**: DLGR = 2 KB aux+main pair; `browseDir()` homes to
@@ -14108,6 +14534,102 @@ compile-verified only, since the editor is constructed inside an ImGui TU.
 Noted, not changed: the importers ignore alpha; there is no `HgrRle` module
 in the tree (A2FC's `.RLE` pages are decoded by A2FC itself).
 
+### Disk Inspector (`MainWindow_DiskInspector.cpp`, `DiskInspectorView`, `HeadTrail.h`)
+
+Tools → Inspectors → *Disk Inspector*. One pane (two with *Compare drives*)
+per disk: a **5.25"** Disk II drive, a **3.5"** medium (a SmartPort or
+SuperDrive unit, a Liron bay, the //c+'s on-board drives) or a **block
+device** (HDV, CFFA, SmartPort / Liron hard disk, DAN ][). The inventory is
+`DiskInspectorDevices` (under the lock, ids kept between frames, never
+pointers: a Disk II drive is `slot * 2 + drive`, which Slot Config's
+*Inspect* button sets); the drawing rules are `DiskInspectorView` (GL-free,
+pinned by `disk_head_trail`); the ImGui / GL painting is
+`DiskInspectorPaint`; the 5.25" surface itself is `DiskSurfaceMap.h`.
+
+- **5.25" surface.** Flux transitions per 1/1024 turn, one ring per
+  quarter-track (WOZ) or per track (sector images), track 0 at the rim.
+- **3.5" surface, one side at a time** (a *Side* choice, not the head's
+  side: an 800K read alternates sides track by track). A WOZ / MOOF image is
+  drawn from what it holds (`Disk35Image::originalFluxTicks`, else
+  `originalBitCells`). A block image (`.po`, `.2mg`) has no surface, so the
+  window draws its **nominal layout** and says so — gaps dark, address
+  fields dim, data bright. GCR: five zones of 12..8 sectors, 6208 cells a
+  sector as POM2's Sony drive encodes them ([D] MAME `build_mac_track_gcr`
+  @ mame0287; the field order is [B] *Apple IIGS Firmware Reference* p. 140,
+  Fig. 7-8). The **interleave is the format's**: 4:1 on an 800K disk, as an
+  Apple II formats it, 2:1 on a 400K (Macintosh MFS) one — [B] Apple II
+  Technical Note UniDisk 3.5 #4 (Nov. 1988): "The Macintosh uses a 2:1
+  physical block interleave; the UniDisk 3.5 uses a 4:1 interleave"; [C]
+  the UniDisk 3.5 ROM (`$E7BC` IntLeave = 4, the table at `$E3F0`) and the
+  //c Plus ROM (bank 1 `$E603`, `$E54F`) build the same order, 0 3 6 9 1 4
+  7 10 2 5 8 11 on 12 sectors; [B] Apple's drive specification 699-0285-A
+  App. B gives the Macintosh 2:1 order; [A] flux captures read both, with
+  format bytes $02 (Mac 400K), $22 (Mac 800K) and $24 (IIgs 800K) on every
+  sector. The image decides, through the SAME
+  function the Sony drive's encoder asks (`Disk35Image::gcrFormat` →
+  `sony35::formatFor`; rule and evidence table in § SmartPort 3.5" stack):
+  a Macintosh volume (HFS `$4244` / MFS `$D2D7` at block 2) is 2:1, any
+  other 800K disk 4:1, a 400K disk 2:1. A
+  1.44 MB MFM image follows [B] ECMA-125 (1987) § 10: 146 bytes of index
+  gap, 675 a sector (22 identifier, 22 gap, 530 data block, 101 gap), 204
+  of track gap in 12 500 a turn — the bytes the Apple II 3.5 Disk
+  Controller card writes ([C] ROM 341-0438-A `$F2A3`), at its documented
+  ProDOS default 2:1 ([B] its Owner's Guide p. 37), or 1:1 for a FAT or Mac
+  volume ([A] flux captures of two Mac HFS and one PC FAT disk, IDs 1..18 in
+  order on every track; [C] MS-DOS 4.0 FORMAT's track table; [F] only the
+  Mac's own MFM formatter — the rule's table and sources are in § SmartPort
+  3.5" stack).
+- **Block order** (`placeOf35` / `blockOf35`): cylinder order — side 0 of a
+  track, then side 1, then the next track; sectors by the number in their
+  address field. [C] UniDisk 3.5 ROM `$E69B`, //c Plus ROM bank 1 `$EAB7`,
+  341-0438-A `$DBB0` (MFM); [B] IIGS Firmware Reference p. 147 (the
+  formatter does both heads before stepping). `HeadTrail.h` cites each.
+- **Head.** A Disk II reports its quarter-track and angle; a Sony
+  mechanism (the //c+'s drives, a Liron bay with its bus responder off) its
+  track and side, no angle. A unit that serves blocks has no head: the
+  window puts one on the track, side and sector of the last block it served,
+  labelled *Derived from block access*, while that access is under 3 s old
+  (`placeOf35`, the inverse of `Disk35Image::blockIndexFor`).
+- **Head trail** (ticked by default, beside *Show head*). Each position
+  (quarter-track; `track * 2 + side` on a 3.5") keeps the stamp of the last
+  read pass and of the last write, drawn as FULL rings (at 300 rpm the head
+  sweeps a whole track in 200 ms; a Disk II write is a full ring too, not the
+  arc written) in the Memory Heatmap's read and write colours
+  (`heatview::kindColour`), fading over ~3 s. **Recorded by the drive, at
+  events only** — a head step stamps every position it crosses
+  (`DiskIICard::carryAngleAcrossStep`, `Sony35Drive` StepOn), a motor stop
+  or a drive deselected stamps where the head was (`stopSpindle`,
+  `notePreWriteSelect`, Sony MotorOff / side change), a Q7 rise or a Sony
+  write stamps a write (`notePreWriteTrack`, `writeStart`, `writeFlux`); a
+  3.5" block served stamps its track and side (`Disk35Image::readBlock` /
+  `writeBlock`). Nothing per nibble or per bus access, and the track under a
+  turning head is not stamped: the window draws it as "now" from the live
+  head. Sampling once a frame would miss a seek out and back inside one
+  frame under disk turbo.
+- **Time is the machine's.** A stamp is `(cycles >> 8) + 1` of the OWNER's
+  clock: the Disk II card's stock bus cycles (`cpuCycleTotal`, which an
+  accelerator does not speed up); for the rest, the beam's clock
+  (`Memory::videoNow`), installed by the window the first frame it sees the
+  device — a 3.5" medium or Sony drive records nothing before. Paused, the
+  trail stands still; at any host pacing it fades in emulated seconds. A
+  rewind moves the clock back under it: `take` drops stamps left in the
+  future. **Not state**: no snapshot, session, rewind frame or replay
+  witness carries a trail, and the guest cannot see one. A media change
+  clears it (`endWriteForMediaChange`; the 3.5" and block trails key on
+  `mountId()`).
+- **Block devices: a block map, not a platter.** POM2 models no geometry for
+  an HDV or a CFFA, and drawing cylinders would be a grade-E picture. The
+  volume's blocks are laid out in order on a grid (16 to 256 a row, 65 536
+  blocks: 256 x 256), max-pooled per kind when the window has fewer pixels
+  than blocks (the freshest access of each cell wins), lit in the same two
+  colours; the tooltip gives the block number and its last read / write.
+  Recorded by `Block512Backing` (`readBlock`, `writeBlock`, the HDV card's
+  byte port) only while the window shows that device (`observeBlocks`,
+  512 KiB of stamps for 32 MiB); otherwise the leaf tests one pointer. The
+  window is drawn every frame so the frame it closes releases them. The
+  SDK's hard-disk states read whole volumes through `readBlock`, but no SDK
+  host observes, so nothing is recorded there.
+
 ### Page Inspector (`hgrpaint/PageMonitorView`, `MainWindow_PageMonitor.cpp`)
 
 Tools → Inspectors → *Page Inspector* (Debugging heading, under the Beam Inspector;
@@ -14171,6 +14693,217 @@ is fenarinarsa's page monitor, from French Touch's AppleWin fork
   pane follows incl. TEXT and 80STORE, the settings form and its fallbacks)
   and `dhgr_paint_model` (`scannedVideoPage`, `monitorCellAt`); drawn by
   `paint_ui_probe`.
+
+### Text editor (`textpaint/`, `MainWindow_TextEditor.cpp`)
+
+Tools → Creative tools → *Text Editor* (palette `panel.texteditor`), beside
+the Paint editor. Asked for by Grouik (French Touch, 2026-12-02): edit one
+of the TEXT screens in real time. The owner made it a window of its own,
+the Paint editor's equivalent for the text pages, rather than a fifth mode
+inside the Paint editor (whose tools — lines, patterns, palette bits — mean
+nothing on a character grid).
+
+- **Pages.** TEXT ($0400) or TEXT2 ($0800); 40 columns, or 80 (the aux byte
+  left of the main one) when the host has an aux bank. Picking one drives
+  the machine's switches (`IHgrPaintHost::setDisplayModeText`: TEXT, MIXED
+  off, the page, 80COL) so the screen follows, as the Paint editor's page
+  row does; it clears the history (its addresses are absolute). **Page 2
+  under 80STORE**: with 80STORE on, PAGE2 switches page 1 between main and
+  aux RAM instead of picking the displayed page ([B] Sather, *Understanding
+  the Apple IIe*, Table 8.7; IIe Technical Reference, 80STORE; `Memory.h`'s
+  table), in every mode, 80 columns included — so the pick did nothing
+  visible. The host now switches 80STORE off ($C000) when, and only when,
+  page 2 is picked with 80STORE on on a //e-class machine
+  (`hgrpaint::pagePickNeeds80StoreOff`, one helper `selectShownPage` shared
+  by every `setDisplayMode*`), and the status line says
+  "80STORE switched off to show page 2" (`takeDisplayNote`). Page 1 and a
+  ][ / ][+ are never touched. The Paint editor's page row got the same fix.
+  **When the program takes the page back.** The guest may turn 80STORE on
+  again (the 80-column firmware does), flip PAGE2 or change the mode; the
+  editors do not fight it — no switch is re-applied behind the program's
+  back. After a pick they check each frame, from the live switches
+  (`IHgrPaintHost::liveVideo`), that the picked page is still the one on
+  screen (`hgrpaint::shownPageLoss`, `HgrPaintModel.h`: 80STORE back on,
+  the other page, another mode, or — TEXT only — the other column count);
+  when it is not, a plain non-modal notice in the toolbar row says why
+  (`shownPageNotice`, `PageMonitor.h`: "The program switched 80STORE back
+  on: page 2 is no longer on screen", …) with **Show it again** (redoes the
+  pick) and a cross (stop watching), drawn by `layout::pageNotice`
+  (`PaintLayout.h`). Editing keeps targeting the picked page in memory,
+  which the tooltip says. The notice goes as soon as the page is back. One
+  rule and one wording for both editors.
+  **Opt-in: Keep this page on screen** (Paint: View menu; Text: the page
+  row's "Keep on screen"). OFF at every launch and never saved — it changes
+  how the running machine behaves, so the user arms it deliberately each
+  time; the tooltip says POM2 re-applies the display switches while it is
+  ticked and the program's own page flips are overridden. Armed
+  (`hgrpaint::PageHold`, `HgrPaintModel.h`; one frame of it is
+  `stepPageHold`, `IHgrPaintHost.h`), it redoes the pick on a LOSS only,
+  through the same function every page row uses
+  (`Pom2HgrPaintHost::applyDisplayLocked`, behind `holdShownPage`), which
+  re-reads the switches and writes under ONE lock — never a soft-switch
+  write while the page is shown, so nothing for 80STORE on a ][ / ][+. The
+  status shows a steady "Held on screen (overriding the program)" instead
+  of the notice. **Its writes follow the editors' rule for every write**:
+  each is a change by hand (`EmulationController::noteChangedByHand`,
+  `EmulationController.h:167`) — a replay barrier, so Step Back / Run Back
+  never re-execute across it, and the end of an input recording or
+  playback. So the hold does NOT act while one of those runs (it would end
+  it behind the user's back: "Hold paused: an input recording or playback
+  runs"), nor while the machine is stopped or a rewind scrub owns it — a
+  stopped program flips nothing, and Step Back / Run Back run with the
+  machine stopped (`EmulationController.h:150-162`). **Released at once**
+  by unticking, by the window closing (a frame with no `render()`), and by
+  any machine restart, counted by `MachineRestartEpoch.h`: a reset (soft,
+  hard, cold, a boot from a slot — `EmulationController_Reset.cpp`,
+  `EmulationController::bootFromSlot`), a profile switch (it resets), and
+  every time jump (`EmulationController::noteTimeJump`: a session or
+  snapshot load, a rewind scrub, Step Back / Run Back). The status then
+  says "Keep on screen released: the machine was reset or jumped in time".
+- **Canvas.** The page through the host's own text pipeline
+  (`renderTextPage`, the Page Inspector's seam) with the machine's current
+  character generator and ALTCHARSET, so it reads like the screen.
+  **Flashing codes flash in step with the screen.** The phase is the
+  machine's: `Apple2Display::textFlashPhase(const Memory&)` — the //e's
+  emulated frame count / 16 (MAME's `frame_number() & 0x10`, [D] as
+  `Apple2Display.cpp` cites it), the ][ / ][+'s 2 Hz 555 in emulated time —
+  is now the one rule `render()` uses too, and the host reads it off the
+  LIVE machine (`IHgrPaintHost::textFlashPhase`) and hands it to the
+  never-clocked scratch display (`Apple2Display::setFlashPhaseOverride`).
+  Emulated time, so a paused machine freezes the blink and the speed menu
+  scales it (the universe rule). The character grid and the import preview
+  blink with it (`textpaint::shownGlyph`: a flashing code's second phase is
+  its first with every row XOR $7F, as the renderer does); the Page
+  Inspector's TEXT panes do too, through the same `renderTextPage`. The
+  FIRST phase — what the glyph table and the matcher hold — is the inverse
+  look on a //e generator (code & $3F) and the dump's own normal-looking
+  glyphs on a ][ / ][+ part. Zoom ladder + Fit, which follows the window
+  like the Paint editor's.
+- **Typing.** Type tool: click a cell, then type. Arrows move, Return goes
+  to the next row at the column clicked, Backspace steps back and blanks,
+  Delete blanks. **The keyboard is the Apple II's except while the cursor
+  is on.** Then (and only then) the editor holds it (`holdKeyboard`): it
+  calls `ImGui::SetNextFrameWantCaptureKeyboard(true)` — the Memory
+  Viewer's mechanism — AND sets `io.WantCaptureKeyboard` directly, from the
+  very frame of the click. The override alone lands one frame late: the
+  GLFW callbacks run in `glfwPollEvents` at the start of the next iteration
+  (`main.cpp`), before the `NewFrame` that applies it
+  (`imgui.cpp` `UpdateHoveredWindowAndCaptureFlags`), so the first key
+  after the click used to reach the guest. `main.cpp`'s callbacks give a
+  character to the guest only while ImGui does not capture the keyboard
+  (`glfw_char_callback`) and route a key through
+  `keychord::routeHostKey(WantCaptureKeyboard, isGlobalKey, release)`, so
+  F11 / F12, Ctrl+Alt+F / G and the quick slots (which stop only for
+  `WantTextInput`, left false) keep working while typing. Every printable
+  key is TEXT, no single-key shortcut fires, and the status line says
+  "Typing … — Esc to give the keyboard back to the Apple II". Esc, another
+  tool, the window losing the focus, or the window closed (not drawn a
+  frame) ends it. The Esc itself never reaches the Apple II: it is pressed
+  while the capture is still on (only its release passes, as every release
+  does, and a release types nothing), and the keyboard is the guest's again
+  one frame later (a key in that one frame is swallowed, never leaked). Cursor off, nothing is captured and the tool shortcuts
+  follow the Paint editor's rule (window focused, no text field active). A
+  run of typing is ONE undo step (each key
+  merges into the step the previous key opened; a click, an arrow, Esc or a
+  tool change starts a new one).
+- **Attribute** of typed characters (bottom bar): Normal, Inverse, Flash —
+  and under ALTCHARSET the third button reads **MouseText**, because the
+  flashing codes $40-$5F are MouseText there and nothing flashes ([B] Apple
+  IIe Technical Reference, display character sets). MouseText takes
+  `@ A-Z [ \ ] ^ _` (the glyph's index); a 1983 //e shows inverse capitals
+  at those codes, which the tooltip says. An **ALTCHARSET** checkbox beside
+  the three shows the machine's switch as it is and sets it ($C00F / $C00E,
+  `IHgrPaintHost::setAltCharSet`; greyed on a ][ / ][+) — a switch of the
+  machine, not an edit: Undo leaves it alone. A character the set cannot show in
+  that attribute is refused with a status line, never folded silently —
+  except lower case on a set without it, which folds to capitals as the
+  firmware does.
+- **Tools.** Pencil (stamp the current character), Eraser (spaces $A0),
+  Fill (the 4-connected run of equal codes), Eyedropper (Alt+click too),
+  Select (copy / cut / paste a block of cells — the floating paste is drawn
+  by rendering the page with the block in place — Fill or Blank the
+  selection), Clear page (spaces), right drag = blank. The **character
+  grid** in the side panel draws all 256 screen codes with the machine's
+  glyphs (`characterSetGlyphs(0, ALTCHARSET)`, refreshed twice a second so a
+  character ROM swapped from the toolbar shows up); a click makes the code
+  current. The status line gives x (column), y (row), byte=$addr (aux /
+  main in 80 columns), the screen code, its character and attribute.
+- **Screen holes.** Never written: only the 960 cells are addressed
+  (`textpaint::cellOffset`, whose largest offset is $77 in its 128-byte
+  group), and `poke` refuses a hole address anyway. `everyByteIsACellOrAHole`
+  pins the rule against the row table: 960 cells + 64 holes = 1 KB.
+- **Files.** Load / Save the page as a raw binary named `NAME#06AAAA`
+  (`HostFileTag.h`'s convention: type $06, aux = $0400 / $0800): 1 KB, or the
+  2 KB aux + main pair in 80 columns (`saveDlgrImage`, the same memory). A
+  load is one undo step and writes no hole. A save whose tag retargets the
+  typed name asks before replacing an existing file. Native picker, else a
+  small built-in browser (the browser build).
+- **Import a picture** (`TextEditor_Import.cpp`, `TextArt.{h,cpp}`) — POM1's
+  *Image to Apple-1 Text* converter (same author, same licence; credit to
+  RDK Apple-1's Photo → ASCII kept in the header), ported: SHAPE matching
+  against the real glyphs (blurred, so near misses score) or a DENSITY ramp
+  computed from them, Floyd-Steinberg over cells, invert, brightness /
+  contrast / gamma, the 4:3 frame dragged and zoomed on the original. For
+  the Apple II: any of the 256 codes the caller allows, the INVERSE glyphs
+  too (on by default — the Apple II draws dark on lit, which doubles the
+  shapes and lets a cell be fully lit), all 40 columns of the last row (the
+  page is poked, nothing scrolls), and 80 columns over a 560-dot grid.
+  POM1's BASIC / 6502 outputs are dropped; *Copy as text* stays.
+  - **Character set.** The user picks the generator to match against; the
+    default is the one the running machine shows. The list is
+    `CharRomCatalog`'s rows (the toolbar's picker), each read with
+    `Memory::loadCharRom` — CharRomDump.h's decoders — into a private
+    `Memory`, its glyphs taken off the scratch display's own render
+    (`Pom2HgrPaintHost::characterSetGlyphs`). Absent dumps are listed greyed
+    with "not in roms/". The **preview** is drawn with the CHOSEN set
+    (`renderTextPageInSet`). Two different things are said apart: the
+    GENERATOR (a ROM) is beyond Apply's reach, so when it is not the
+    machine's a plain warning says the page will look different there; the
+    HALF of it (ALTCHARSET, a soft switch) Apply can set — the tick "On
+    Apply, switch the machine's ALTCHARSET on/off to match" (default on,
+    greyed with the reason on a ][ / ][+) sets it, as part of the SAME undo
+    step (an `Edit` with `kAltCharSwitch` instead of an address: Undo puts
+    the switch back with the bytes). Unticked, a differing ALTCHARSET is
+    warned about with what it will show instead. Apply writes screen codes,
+    one undo step.
+  - **Codes allowed** (`textpaint::allowedCodes`, graded in
+    `TextPageModel.h`): normal $A0-$DF always, lower case $E0-$FF only on a
+    set that has it ([C] read off the dump: `charRomHasLowercase`); inverse
+    $00-$3F (option, on); under ALTCHARSET inverse lower case $60-$7F and,
+    on request, MouseText $40-$5F when the set has it ([C]
+    `hasMouseText`: the alternate $40-$5F are not the inverse capitals);
+    flashing $40-$7F only when ticked (off: not a stable shape) and never
+    under ALTCHARSET. Options: inverse glyphs, upper case only, ALTCHARSET,
+    MouseText, flashing. Normal codes come first in the list and flashing
+    ones last, so a flashing code — whose first phase looks like its inverse
+    or normal twin — never wins a tie.
+- **Host seam.** `hgrpaint::IHgrPaintHost`, the Paint editor's, with a
+  "Text editor" block of defaulted virtuals (`setDisplayModeText`,
+  `characterSets`, `characterSetGlyphs`, `renderTextPageInSet`,
+  `textFlashPhase`, `setAltCharSet`, `takeDisplayNote`), so a host
+  without them still links. `Pom2HgrPaintHost` implements them;
+  `MainWindow_TextEditor.cpp` tells it which set the machine shows
+  (`setRunningCharSet`: the toolbar's catalogue pick, or the profile's file).
+- **Settings**: `show_text_editor` (the catalog's), `text_editor_page2`,
+  `text_editor_col80` (ignored without an aux bank), `text_editor_zoom`,
+  `text_editor_fit`, `text_editor_attr` (0 normal, 1 inverse, 2 flashing /
+  MouseText; anything else is normal), `text_editor_char`,
+  `text_editor_dir`.
+- **Name and identity.** The window is `<catalog title>###TextEditor`; the
+  layouts dock it as `TextEditor` in the side group.
+- **Pinned** by `text_art` (the page and its holes, the screen codes both
+  ways, the flash rule — which codes blink, the second phase the first
+  inverted — the allowed-code lists — no lower case on a ][+ list, no
+  flashing by default, MouseText only on request — every allowed glyph
+  recovered from a picture of itself in 40 and 80 columns, the tones, the
+  framing, the page bytes) and `page_monitor_policy` (page 2 under 80STORE
+  is shown after the pick, in every mode, and 80STORE is touched only when
+  it had to be; the page-left-the-screen notice appears exactly when the
+  shown page differs from the picked one, per cause, and never blames
+  80STORE on a ][ / ][+; the hold acts on a loss only and is released by
+  unticking, closing and a restart); drawn by `paint_ui_probe` (`text_*` PNGs: the cursor, a
+  clip with a long status, zoomed, 80 columns page 2, the import dialog,
+  ALTCHARSET on while typing and in the import).
 
 ## Logging (`Logger.h`)
 
@@ -15107,35 +15840,70 @@ changes.
   (`endWriteForMediaChange`): the incoming disk never takes the rest of the
   sector. The outgoing disk keeps what the head laid down: a WOZ or `.nib`
   the part-written sector, as the diskette would; a sector image, which
-  cannot store a sector that does not decode, each track the write tore as
-  it was when the write reached it — at the Q7 rising edge, or, after a head
-  step with Q7 still high, when the head arrived (`preWrite_`,
-  `notePreWriteStep`, `usePreWriteTracks`) — unless the live track still
-  decodes whole (`DiskImage::trackHoldsEverySector`: the few nibbles after
-  the epilogue, a sector rewritten with its own bytes). A save of a disk that stays
+  cannot store a sector that does not decode, the sector the write was in
+  the middle of as it was when the write reached its track — the copy taken
+  at the Q7 rising edge, or, after a head step with Q7 still high, when the
+  head arrived (`preWrite_`, `notePreWriteStep`) — while every sector the
+  write completed stays (`restoreUnfinishedSector`: from the last address
+  field before the last nibble the write changed, which RWTS never rewrites,
+  the copy's bytes come back; [F] a result that does not decode falls back
+  to the whole track as the write found it, and one that still does not is
+  left and refused) — unless the live track still decodes whole
+  (`DiskImage::trackHoldsEverySector`: the few nibbles after the epilogue,
+  a sector rewritten with its own bytes). A save of a disk that stays
   in the drive while the write goes on (`flushDrive`, the libretro flush)
-  takes those pre-write tracks and gives the live ones back
-  (`keepLiveTracks`); the libretro autosave also waits for the write to end
-  (`Core::diskBeingWritten`). The record is not in the snapshot, but a rewind
+  takes those pre-write sectors and gives the live tracks back
+  (`usePreWriteTracks`, `keepLiveTracks`); the libretro autosave also waits
+  for the write to end (`Core::diskBeingWritten`). The same model covers a
+  write the head is taken away from while the disk stays (`cutPreWrite`):
+  the drive deselected with Q7 high (`notePreWriteSelect`; the write goes
+  on over the drive selected, which takes its own record), and the spindle
+  stopping under an open write — when it really stops (`stopSpindle`, the
+  556 coast run out), or at a RESET (`onReset`). At that moment the
+  unfinished sector gets its pre-write contents back in the image itself.
+  The line: what removes the head from the write cuts it; what the
+  program's write logic does — Q7 dropped mid-sector, a sector written whole
+  but wrong — is the program's, and a sector image still refuses such a
+  track and saves the surface beside it (`.recovered.woz`, rule 2 of
+  `DiskImage_WriteBack.cpp`). Each drive keeps its own record, taken when a
+  write starts on it: a Q7 rise, or the drive selected while Q7 is high.
+  The record is not in the rewind snapshot, but a rewind
   restore keeps it (`keepPreWriteAcrossRestore`) when it lands between the
-  write's Q7 rise and the furthest point the card has reached since — no
-  other rise lies there, so that write is the one in progress — and each
-  kept track differs from the restored one only along the arc the write
-  could have covered: a Step Back or Run Back into the middle of a write,
-  even one that has since ended, and the present put back by an abandoned
-  Step Back (unless its replay passed another write's rise first). A session or SDK state restored mid-write forgets it (another
-  timeline's copy would not be its own): a session's disk is its own copy,
-  which no save reaches; the libretro core's keeps the part-written sector
-  under the save rules of `DiskImage_WriteBack.cpp` until the write ends.
-  Loading another session over a drive being written ends the write, as a
-  change of disk does (`endWritesForReplacement` before a rebuild tears the
-  cards down); it is refused only when that drive's disk has unsaved changes
-  (`diskWriteFinished`, SessionMachine.cpp), the rule for every outgoing
-  disk — whose save waits for the write to end. A burst on the
+  write's start on that drive and the furthest point the card has reached
+  since — no other write started on it there, so that write is the one in
+  progress — and each kept track differs from the restored one only along
+  the arc the write could have covered: a Step Back or Run Back into the
+  middle of a write, even one that has since ended, and the present put back
+  by an abandoned Step Back (unless its replay passed another write's start
+  first). A session or SDK state saved mid-write carries the record of the
+  drive being written in the optional `PREWRITE` core section
+  (`appendPreWriteRecord`; in the SDK state, a section of the machine
+  snapshot): for each track, only the stretch of the copy that differs from
+  the track as saved, a few hundred bytes for a sector, and nothing at all
+  when no write is open — the libretro core serialises every frame for
+  run-ahead and rewind, within its fixed `retro_serialize_size`.
+  `applySessionState` puts it on the restored drive (another timeline's copy
+  would not be its own), so a disk restored mid-write and flushed or ejected
+  keeps that sector as it was. A state from a POM2 older than the section
+  restores with no record, as before. Loading another session over a drive
+  being written ends the write, as a change of disk does
+  (`endWritesForReplacement` before a rebuild tears the cards down). Its
+  disk's unsaved changes are saved first, as the load leaves it — finished
+  sectors, and the unfinished one as it was — through the two-phase path:
+  `captureWriteForLoad` under the lock, `DiskImage::commitWriteBack` with
+  none held, `noteWriteSavedForLoad` under the lock the load checks in
+  (`saveDisksBeingWritten`, SessionMachine.cpp). The drive then counts as
+  owing nothing (`owesWriteBack`) for as long as the controller writes
+  nothing more, and its disk is detached from the file at the replacement,
+  so the teardown neither saves the unfinished sector nor refuses it. A
+  save that fails refuses the load with its reason and the machine as it
+  was; a program that went on writing meanwhile refuses it as before
+  (`diskWriteFinished`). A burst on the
   other drive is untouched and committed to that drive's own image
   (`commitInFlightWrite`) as before. [F] for the choice of error on each
   card (no measurement of a real drive pulled mid-block); pinned in
-  `session_machine` and `two_phase_mount`.
+  `session_machine`, `two_phase_mount` (cases 7-12; 12 the program's own
+  torn sector, still refused) and `pom2_core_hdd`.
 
 **Reopening the source disks** *(2026-11-29)*. A session saved by a person
 records, per drive, the path of the file it was reading: the optional
@@ -15733,7 +16501,53 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   digest of its 16 KB — less the renderer's `lastScanlineRendered`, which
   the blob carries but a load re-seats from the beam, so a replay that
   catches up in the lower border holds 191 where the run it repeats held
-  192, and JP2, a setting the blob does not carry). Digests, not copies: Run Back
+  192, and JP2, a setting the blob does not carry; and, since 2026-12-02,
+  every card with state a program reads back later or that chooses what
+  the machine shows or plays — only the part of its blob that machine time
+  and the guest's accesses move and a restore puts back exactly, since a
+  false refusal of an exact replay is worse than a missed difference: the
+  Mockingboard (every variant) and the Phasor their 6522s whole, the AYs'
+  registers and bus latch and the SSI263s' registers and phoneme timer —
+  not the 6522s' PB7 and port-A latch, which their blob does not carry,
+  nor the AYs' strobe counters or anything of the audio thread; the Phasor
+  its mode latch too; the Cricket / Echo its SSI263 the same way; the
+  Echo+ (TMS5220) its speech chip, 6522 (PB7 and latch included, its blob
+  carries them), AYs and the two machine-cycle phases, never the PSG
+  synthesis, the host-sample phase or the DC blockers; the Porte Parole its
+  MEA8000 and quartz remainder; the Passport MIDI its 6840 and 6850; the
+  A.L.F. and the four-DAC S.A.M. their registers (no read-back, but what
+  they play); the VidHD its four latched IIgs registers and the Chat Mauve
+  its FIFO, Eve switches, CPREG and RVB Graph colour registers (no
+  read-back, but the picture); the Uthernet I its registers and a digest
+  of its PacketPage less RxMISS and BufEvent's RxMiss bit (a frame dropped
+  for want of room writes them with no access and no exchange) and its
+  counters; the Uthernet II its guest-written common and socket registers
+  and a digest of its TX buffer — never the RX ring, Sn_RX_RSR, Sn_IR /
+  IR, Sn_SR, the TX pointers, UIPR / UPORT (all host-fed, and zeroed for a
+  socket a restore demotes to CLOSED) nor PTIMER (a user setting); the
+  Super Serial Card its 6551 command and control registers, not what
+  follows the peer; the Grappler+, the Grappler and the Apple Parallel
+  Interface their whole blobs (a byte taken is printed, and printing
+  empties the ring); and the three mice their state — the MAME card its
+  68705 (RAM included) and PIA, the AppleWin card its protocol, position
+  and clamps, the //c IOU mouse its lines and latches but not the queued
+  edge counts, into which setHostMouse banks motion while the machine
+  stands still). The mice are fed by the host, so each frame also records
+  their host side — pointer, button, motion banked and not yet polled
+  (`SlotPeripheral::appendReplayInput`, beside the keyboard and the game
+  port in `keyboardAtFrame_`) — and a replay restores it: it polls what the
+  original run polled, not a pointer moved over the screen since the stop,
+  and the MAME card's banked motion drains into the next frame as it did.
+  Not witnessed, and why: the ThunderClock (it shifts the host's
+  calendar), the CCS 7710 (its control register is write-only; status and
+  data come from the host side), the DAN ][ (its answers are read from the
+  SD image files at command time), the 4play and SNES MAX (the host pads,
+  which no device reports), the TransWarp (every speed change is already a
+  barrier), FujiNet (every call is an exchange), the disk and block cards
+  (the media path) and the original S.A.M. (its blob is empty, so a restore
+  keeps the live DAC). Pinned by `card_snapshot_contract`'s out-of-sight
+  cases, one per card a 6502 program can store into: a changing answer
+  must refuse the Step Back, the same answer must land. Digests, not copies: Run Back
   takes two witnesses per frame under the state lock, and copying the
   10.5 MB of an 8 MB RamWorks twice a frame is what it could not afford;
   `pom2::replayWitnessHash` reads them at about memcpy speed (0.5 ms on an
@@ -15800,9 +16614,11 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   included, and the barrier put on it (`reconcileOutsideBeforeExecuting`),
   so back stays open down to that point. A step that itself sends a byte is
   reconciled the same way as it ends. And every frame restores the input it
-  was captured with: the mouse cards' is in the snapshot; the keyboard's
-  (latch, strobe, held keys) and the game port's (paddles, buttons, Apple
-  keys) are not, and are kept beside the ring (`keyboardAtFrame_`); a card
+  was captured with: the mouse cards' machine side is in the snapshot; their
+  host side (pointer, button, banked motion: `appendReplayInput`), the
+  keyboard's (latch, strobe, held keys) and the game port's (paddles,
+  buttons, Apple keys) are not, and are kept beside the ring
+  (`keyboardAtFrame_`); a card
   processor's pacing rides in the frame itself (`PACEn`, § Rewind). A
   replay that stalls, overshoots, reaches the outside or fails the check is
   abandoned: the machine is put back exactly as it was, the stop the

@@ -29,6 +29,7 @@
 #include "SnapshotIO.h"
 #include "SmartPortCard.h"
 #include "SmartPortHdvUnit.h"
+#include <algorithm>
 #include <array>
 #include "DiskIICard.h"
 #include "Mockingboard.h"
@@ -314,46 +315,59 @@ void sessionSavedMidWrite()
     }
     { std::ifstream in(file, std::ios::binary);
       assert(std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {}) == bytes); }
-    assert(mountSessionDrive(*target, 6, 0, file, error) && restored->isDiskLoaded(0));
-    // Another session over a drive being written. Its disk holds part of a
-    // sector not yet saved (the save waits for the write to end): refused,
-    // saying so, and nothing is touched.
+    // Another session over a drive being written, its disk holding a finished
+    // track and part of a sector, neither saved (the timed autosave waits for
+    // the write to end): the load saves that disk first, as it leaves it — the
+    // finished track, the unfinished sector as before the write — and goes
+    // through. A save that fails refuses the load, saying why, untouched.
+    namespace fs = std::filesystem;
+    const fs::path folder = pom2::fsPath(pom2test::tempPath("pom2-midwrite-load"));
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder);
+    const auto writeDisk = [&](const char* leaf, uint8_t fill) {
+        const std::vector<uint8_t> b(DiskImage::kBytesPerImage, fill);
+        std::ofstream(folder / leaf, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
+        return pom2::utf8(folder / leaf);
+    };
+    const std::string held = writeDisk("held.dsk", 0x5C);
+    auto finished = std::make_unique<DiskImage>();
+    assert(finished->loadFile(writeDisk("finished.dsk", 0xA7)));
+    assert(mountSessionDrive(*target, 6, 0, held, error) && restored->isDiskLoaded(0));
+    std::filesystem::remove(file);
     auto plain = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
     plain->setMachineId(snapshotMachineId(SystemProfile::AppleIIPlus));
     const auto other = capture(*plain);
     {
         auto state = target->lockState();
         restored->setWriteBackEnabled(true);
+        for (int i = 0; i < DiskImage::kNibblesPerTrack; ++i)   // track 2: a write the program finished
+            restored->driveImage(0).writeNibbleAt(2, i, finished->nibbleAt(2, i));
         (void)restored->deviceSelectRead(0x9);
         (void)restored->deviceSelectRead(0xF);
-        for (int i = 0; i < 100; ++i) {
-            restored->deviceSelectWrite(0xC, 0x96);
-            restored->advanceCycles(32);
-        }
+        for (int i = 0; i < 100; ++i) { restored->deviceSelectWrite(0xC, 0x96); restored->advanceCycles(32); }
+        assert(restored->writeSessionOpen(0) && !restored->driveImage(0).trackHoldsEverySector(0));
+    }
+#ifndef _WIN32
+    fs::permissions(folder, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write,
+                    fs::perm_options::remove, ec);
+    if (!std::ofstream(folder / "probe")) {   // as root the folder takes it anyway: nothing to refuse
+        assert(!reconstructSession(*target, other, error, hooks));
+        assert(error.find("could not be saved before the load") != std::string::npos);
+        assert(published == 1 && target->memory().slotBus().peripheral(6) == restored);
         assert(restored->writeSessionOpen(0) && restored->driveImage(0).hasPendingWriteBack());
     }
-    assert(!reconstructSession(*target, other, error, hooks));
-    assert(error.find("being written") != std::string::npos);
-    assert(published == 1 && target->memory().slotBus().peripheral(6) == restored);
-    assert(restored->writeSessionOpen(0));
-    // The disk taken out under that write keeps every finished sector and
-    // the unfinished one as it was; put back, the program raises Q7 again
-    // with nothing unsaved: the load goes through and ends the write.
-    const std::string recovered = file + ".recovered.woz";
-    { auto state = target->lockState(); assert(restored->ejectDisk(0)); }
-    assert(mountSessionDrive(*target, 6, 0, file, error) && restored->isDiskLoaded(0));
-    {
-        auto state = target->lockState();
-        (void)restored->deviceSelectRead(0x9);
-        (void)restored->deviceSelectRead(0xF);
-        assert(restored->writeSessionOpen(0) && !restored->driveImage(0).hasPendingWriteBack());
-    }
+    fs::permissions(folder, fs::perms::owner_write, fs::perm_options::add, ec);
+#endif
     requireLoad(*target, other, hooks);
     assert(published == 2 && !target->memory().slotBus().peripheral(6));
-    { std::ifstream in(file, std::ios::binary);
-      assert(std::vector<uint8_t>(std::istreambuf_iterator<char>(in), {}) == bytes); }
-    assert(!std::filesystem::exists(recovered));
-    std::filesystem::remove(file);
+    std::ifstream in(folder / "held.dsk", std::ios::binary);
+    const std::vector<uint8_t> saved{std::istreambuf_iterator<char>(in), {}};
+    assert(saved.size() == DiskImage::kBytesPerImage && !fs::exists(held + ".recovered.woz"));
+    for (std::size_t i = 0; i < saved.size(); ++i)
+        assert(saved[i] == (i / 4096 == 2 ? 0xA7 : 0x5C));   // track 2 saved, track 0 as before
+    in.close();
+    fs::remove_all(folder, ec);
     // The session's own write, restored (Q7 high over an empty drive): the
     // next load ends it. It used to be refused for as long as the machine
     // was held still.
@@ -1668,11 +1682,184 @@ void windowsShapedPaths()
         std::filesystem::remove_all(dir);
     }
 }
+
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+// The fence against a REAL automounter. The Linux CI job ("Real automounter
+// maps for the /net fence") mounts the -hosts map at $POM2_TEST_AUTOFS_HOSTS
+// (/pom2net) and a program map at $POM2_TEST_AUTOFS_PROGRAM (/pom2prog) that
+// logs each key it is asked for to $POM2_TEST_AUTOFS_PROGRAM_LOG and mounts
+// nothing. A path below either is refused BEFORE the lookup: the map never
+// hears of its key (a lookup made on purpose afterwards is heard), nothing is
+// mounted, and no time is spent on the network. That job sets
+// POM2_TEST_AUTOFS_REQUIRED, so the cases cannot vanish there.
+void realAutomounter()
+{
+    namespace fs = std::filesystem;
+    const std::string hosts = envUtf8("POM2_TEST_AUTOFS_HOSTS"), program = envUtf8("POM2_TEST_AUTOFS_PROGRAM"),
+                      keyLog = envUtf8("POM2_TEST_AUTOFS_PROGRAM_LOG");
+    if (hosts.empty() || program.empty() || keyLog.empty()) {
+        assert(envUtf8("POM2_TEST_AUTOFS_REQUIRED").empty() && "the job that mounts the maps runs these cases");
+        std::puts("real automounter: not run here (POM2_TEST_AUTOFS_HOSTS unset; the Linux CI job mounts one)");
+        return;
+    }
+    std::puts("real automounter: the fence against a live -hosts map and a program map");
+    const auto table = [] {                     // /proc/self/mountinfo: (mount point, line)
+        std::vector<std::pair<std::string, std::string>> rows;
+        std::ifstream in("/proc/self/mountinfo");
+        for (std::string line; std::getline(in, line);) {
+            std::size_t at = 0;
+            for (int i = 0; i < 4 && at != std::string::npos; ++i) at = line.find(' ', at + 1);
+            const std::size_t end = at == std::string::npos ? at : line.find(' ', at + 1);
+            rows.emplace_back(at == std::string::npos ? "" : line.substr(at + 1, end - at - 1), line);
+        }
+        return rows;
+    };
+    const auto mountsBelow = [&] {
+        std::size_t n = 0;
+        for (const auto& row : table())
+            for (const std::string& root : {hosts, program})
+                if (row.first.compare(0, root.size() + 1, root + "/") == 0) ++n;
+        return n;
+    };
+    // Mounted as maps that answer any name, read so by the walk's own parser
+    // from the kernel's own line; their names alone say nothing.
+    for (const std::string& point : {hosts, program}) {
+        int found = 0;
+        for (const auto& row : table()) {
+            unsigned long devMajor = 0, devMinor = 0;
+            LinuxMountKind kind = LinuxMountKind::Other;
+            if (row.first != point) continue;
+            std::printf("  %s\n", row.second.c_str());
+            assert(readMountinfoLine(row.second, devMajor, devMinor, kind) && kind == LinuxMountKind::AutofsAnyHost);
+            ++found;
+        }
+        assert(found >= 1 && hostPathShape(point + "/pom2-no-host.invalid/x.dsk", false) == HostPathShape::Native);
+    }
+    const auto asked = [&](const std::string& key) {
+        std::ifstream in(pom2::fsPath(keyLog));
+        for (std::string line; std::getline(in, line);) if (line == key) return true;
+        return false;
+    };
+    // Keys no earlier run asked for: the automounter caches a failed lookup.
+    const std::string run = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const std::string refusedKey = "pom2-refused-" + run, controlKey = "pom2-control-" + run;
+    const fs::path dir = fs::u8path(pom2test::tempPath("pom2-real-automount"));
+    std::error_code ec;
+    for (const char* link : {"up", "prog"}) fs::remove(dir / link, ec);   // the links, never what they name
+    fs::remove_all(dir, ec);
+    std::error_code made[3];
+    fs::create_directories(dir, made[0]);
+    fs::create_symlink("/", dir / "up", made[1]);
+    fs::create_directory_symlink(pom2::fsPath(program), dir / "prog", made[2]);
+    assert(!made[0] && !made[1] && !made[2]);
+    const std::size_t mountsBefore = mountsBelow();
+    const auto start = std::chrono::steady_clock::now();
+    for (const std::string& p : {hosts + "/" + refusedKey + ".invalid/x.dsk",
+                                 hosts + "/192.0.2.1/x.dsk",          // TEST-NET-1: a lookup would wait
+                                 program + "/" + refusedKey + "/x.dsk",
+                                 program + "/" + refusedKey,          // the key as the last component
+                                 pom2::utf8(dir / "prog" / refusedKey / "x.dsk"),
+                                 pom2::utf8(dir / "up" / program.substr(1) / refusedKey / "x.dsk")}) {
+        const bool refused = physicallyReachesAutomount(p) &&
+                             unfollowedHostPathReason(p).find("network path") != std::string::npos &&
+                             !AiControlServer::fencedPath(p, true) && !AiControlServer::fencedPath(p, false);
+        if (!refused) std::fprintf(stderr, "the fence let %s through\n", p.c_str());
+        assert(refused && hostPathShape(p, false) == HostPathShape::Native);
+    }
+    assert(std::chrono::steady_clock::now() - start < std::chrono::seconds(2) && "no lookup, no network wait");
+    {
+        auto ctrl = std::make_unique<EmulationController>();
+        std::vector<std::string> kept;
+        const std::vector<SessionHostPath> recorded{{6, 0, program + "/" + refusedKey + "/megademo.dsk"}};
+        assert(reopenSessionDisks(*ctrl, recorded, {}, kept) == 0);
+        assert(kept.size() == 1 && kept[0].find("network path") != std::string::npos);
+    }
+    assert(mountsBelow() == mountsBefore && !asked(refusedKey) && "never looked up, nothing mounted");
+    // Nothing is looked up IN a mount point itself; a local path passes.
+    assert(!physicallyReachesAutomount(hosts) && !physicallyReachesAutomount(program));
+    assert(unfollowedHostPathReason(pom2::utf8(dir / "x.dsk")).empty());
+    // The witness: a lookup made on purpose does reach the map, and is logged.
+    (void)fs::status(pom2::fsPath(program + "/" + controlKey + "/x"), ec);
+    for (int i = 0; i < 50 && !asked(controlKey); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    assert(asked(controlKey) && !asked(refusedKey) && "the program map logs a real lookup");
+    for (const char* link : {"up", "prog"}) fs::remove(dir / link, ec);
+    fs::remove_all(dir, ec);
+}
+#elif defined(_WIN32)
+// The fence against a REAL mapped drive. The Windows CI job ("Map a network
+// drive for the /net fence") maps a free letter ($POM2_TEST_MAPPED_DRIVE,
+// "Z:") to a share of its own over the loopback ($POM2_TEST_MAPPED_SHARE,
+// "\\localhost\pom2share"). The letter is the host the user chose and passes,
+// through the HTTP fence too, which hands back the letter's spelling though
+// it canonicalises to UNC; the share's own spelling, or a link naming it, is
+// refused. That job sets POM2_TEST_MAPPED_DRIVE_REQUIRED.
+void realMappedDrive()
+{
+    namespace fs = std::filesystem;
+    const std::string letter = envUtf8("POM2_TEST_MAPPED_DRIVE"), share = envUtf8("POM2_TEST_MAPPED_SHARE");
+    if (letter.empty() || share.empty()) {
+        assert(envUtf8("POM2_TEST_MAPPED_DRIVE_REQUIRED").empty() && "the job that maps the drive runs these cases");
+        std::puts("mapped drive: not run here (POM2_TEST_MAPPED_DRIVE unset; the Windows CI job maps one)");
+        return;
+    }
+    std::puts("mapped drive: the fence against a drive letter mapped to a share");
+    assert(::GetDriveTypeW(pom2::fsPath(letter + "\\").wstring().c_str()) == DRIVE_REMOTE);
+    const fs::path folder = pom2::fsPath(letter + "\\pom2-session-machine"), file = folder / "x.bin";
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+    fs::create_directories(folder, ec);
+    { std::ofstream(file, std::ios::binary).put(1); }
+    const std::string onLetter = pom2::utf8(file), onShare = share + "\\pom2-session-machine\\x.bin";
+    assert(fs::equivalent(file, pom2::fsPath(onShare), ec) && !ec && "the share is the letter's");
+    assert(hostPathShape(onLetter, true) == HostPathShape::Native && unfollowedHostPathReason(onLetter).empty());
+    assert(!physicallyReachesAutomount(onLetter) && !physicallyReachesAutomount(pom2::utf8(folder / "no" / "x")));
+    assert(unfollowedHostPathReason(onShare).find("network path") != std::string::npos);
+    // The letter canonicalises to UNC; the spelling given comes back, for a
+    // file and for one about to be saved — unless it was the share's.
+    const fs::path canonical = fs::weakly_canonical(file, ec), fresh = folder / "new.pom2session";
+    std::printf("  %s canonicalises to %s\n", onLetter.c_str(), pom2::utf8(canonical).c_str());
+    assert(!ec && hostPathShapeHere(pom2::utf8(canonical)) == HostPathShape::Network);
+    assert(approvedHostPathSpelling(onLetter, canonical) == onLetter);
+    assert(hostPathShapeHere(approvedHostPathSpelling(onShare, canonical)) == HostPathShape::Network);
+    assert(approvedHostPathSpelling(pom2::utf8(fresh), fs::weakly_canonical(fresh)) == pom2::utf8(fresh));
+    // End to end: the HTTP fence from a working directory on the letter.
+    const fs::path previous = fs::current_path();
+    fs::current_path(folder);
+    const auto got = AiControlServer::fencedPath("x.bin", true);
+    const bool shareRefused = !AiControlServer::fencedPath(onShare, true);
+    fs::current_path(previous);
+    std::printf("  the HTTP fence hands back %s\n", got ? got->c_str() : "(refused)");
+    assert(got && unfollowedHostPathReason(*got).empty() && fs::equivalent(pom2::fsPath(*got), file) && shareRefused);
+    // A link naming the share is refused, even from a working directory on
+    // the letter: the walk does not ask which share a letter names. A link
+    // naming the letter is the letter. (The CI runner makes symbolic links.)
+    const fs::path dir = fs::u8path(pom2test::tempPath("pom2-mapped-link"));
+    for (const char* link : {"share", "letter"}) fs::remove(dir / link, ec);   // the links only
+    fs::remove_all(dir, ec);
+    std::error_code made[3];
+    fs::create_directories(dir, made[0]);
+    fs::create_directory_symlink(pom2::fsPath(share), dir / "share", made[1]);
+    fs::create_directory_symlink(pom2::fsPath(letter + "\\"), dir / "letter", made[2]);
+    assert(!made[0] && !made[1] && !made[2]);
+    const std::string throughShare = pom2::utf8(dir / "share" / "pom2-session-machine" / "x.bin");
+    assert(physicallyReachesAutomount(throughShare) && physicallyReachesAutomount(throughShare, folder));
+    assert(unfollowedHostPathReason(throughShare).find("network path") != std::string::npos);
+    assert(!physicallyReachesAutomount(pom2::utf8(dir / "letter" / "pom2-session-machine" / "x.bin")));
+    for (const char* link : {"share", "letter"}) fs::remove(dir / link, ec);
+    fs::remove_all(dir, ec);
+    fs::remove_all(folder, ec);
+}
+#endif
 }  // namespace
 
 int main()
 {
     windowsShapedPaths();
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    realAutomounter();
+#elif defined(_WIN32)
+    realMappedDrive();
+#endif
     debuggerTravelsWithTheSession();
     runStateTravelsWithTheSession();
     quickSlots();

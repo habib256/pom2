@@ -663,7 +663,9 @@ public:
 
     /// Capture a synchronous machine snapshot in memory. The destination is
     /// replaced on success. State is versioned and binds the configured
-    /// firmware and device topology.
+    /// firmware and device topology. Taken in the middle of a Disk II sector
+    /// write, it also carries that sector as it was before the write, so the
+    /// restored drive's flushDisk() and ejectDisk() keep it as described there.
     bool saveState(std::vector<std::uint8_t>& out);
 
     /// Restore a snapshot into the same configuration. Embedded disks are

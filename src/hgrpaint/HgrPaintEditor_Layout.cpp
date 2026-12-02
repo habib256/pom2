@@ -31,8 +31,8 @@
 // Every row WRAPS to the window's width (layout::Flow) and every size is in
 // units of the font, so the window works from 800x560 at a 1.5 UI zoom up:
 // tests/paint_ui_probe.cpp draws it at four sizes and two zooms and fails
-// when anything is clipped. The display options (grid, colour pipeline,
-// aspect, flipbook, ghost, onion skin) live in the toolbar's View menu, as
+// when anything is clipped. The display options (grid, palette seams,
+// colour pipeline) live in the toolbar's View menu, as
 // in the Memory Heatmap; the side panel keeps only the tools, the current
 // tool's options and the navigator, so it rarely needs to scroll.
 //
@@ -132,15 +132,61 @@ void hgrpaint::HgrPaintEditor::renderPageButtons(Flow& row)
             // so the screen follows the editor. Done on every click (even
             // re-picking the current page) so it also re-asserts the display
             // if a program had left the machine in text/another page.
-            if (host) {
-                if (b.mode == 2)      host->setDisplayModeDhgr(b.page2);
-                else if (b.mode == 3) host->setDisplayModeDlgr(b.page2);
-                else host->setDisplayMode(b.mode == 1, b.page2);
-            }
+            showPickOnScreen();
         }
         if (sel) ImGui::PopStyleColor();
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s \xE2\x80\x94 switch page/mode (clears undo history)", b.tip);
+    }
+}
+
+void hgrpaint::HgrPaintEditor::showPickOnScreen()
+{
+    if (!host) return;
+    const int mode = dlgrMode ? 3 : dhgrMode ? 2 : grMode ? 1 : 0;
+    if (mode == 2)      host->setDisplayModeDhgr(page2);
+    else if (mode == 3) host->setDisplayModeDlgr(page2);
+    else host->setDisplayMode(mode == 1, page2);
+    // Page 2 under 80STORE: the host switched 80STORE off to show it, and
+    // says so — never silently.
+    const std::string note = host->takeDisplayNote();
+    if (!note.empty()) status = note;
+    watchShown_ = true;
+}
+
+// The picked page left the screen — the running program switched 80STORE,
+// PAGE2 or the mode behind the editor. Not fought (no switch re-applied
+// each frame); said, with a button that redoes the pick. Gone as soon as
+// the page is back. The rule and the wording are shared with the Text
+// editor (shownPageLoss, HgrPaintModel.h; shownPageNotice, PageMonitor.h).
+void hgrpaint::HgrPaintEditor::setKeepOnScreen(bool on)
+{
+    if (!on) { hold_.release(); return; }
+    showPickOnScreen();                                    // the page, now
+    hold_.arm(host ? host->machineRestarts() : 0);
+}
+
+void hgrpaint::HgrPaintEditor::renderShownPageNotice(layout::Flow& row)
+{
+    IHgrPaintHost::LiveVideo v;
+    if (!watchShown_ || !host || !host->liveVideo(v)) return;
+    const int mode = dlgrMode ? 3 : dhgrMode ? 2 : grMode ? 1 : 0;
+    const ShownPageLoss why = shownPageLoss(mode, page2, false, v.text, v.hires, v.page2, v.col80,
+                                            v.an3Off, v.store80, v.iie);
+    // Held: the pick is redone on a loss, and a steady line replaces the notice.
+    std::string released;
+    const std::string held = stepPageHold(host, hold_, why, mode, page2, false, released);
+    if (!released.empty()) status = released;
+    if (!held.empty()) { layout::holdNote(row, held, kKeepOnScreenTip); return; }
+    if (why == ShownPageLoss::None) return;
+    const VideoPage on = scannedVideoPage(v.text, v.hires, v.page2, v.col80, v.an3Off, v.store80, v.iie);
+    const std::string tip = std::string("Editing still targets ") + videoPageLabel(mode, page2) +
+        " in memory, whatever the screen shows. Show it again redoes the pick\n"
+        "(switching 80STORE off if it has to, and saying so).";
+    switch (layout::pageNotice(row, shownPageNotice(why, mode, page2, false, on, v.col80), tip)) {
+    case layout::NoticeAction::ShowAgain: showPickOnScreen(); break;
+    case layout::NoticeAction::Dismiss:   watchShown_ = false; break;
+    case layout::NoticeAction::None:      break;
     }
 }
 
@@ -161,11 +207,12 @@ void hgrpaint::HgrPaintEditor::renderTopBar()
 
     // Zoom: out, the rung, in, fit.
     char rung[8];
-    std::snprintf(rung, sizeof rung, "%dx", kZoomLadder[zoomIdx]);
+    if (fitToWindow) std::snprintf(rung, sizeof rung, "Fit");
+    else std::snprintf(rung, sizeof rung, "%dx", kZoomLadder[zoomIdx]);
     const float rungW = ImGui::CalcTextSize("16x").x;
     row.keep(groupWidth({ib, rungW, ib, ib}));
     if (flowButton(row, ICON_FA_MAGNIFYING_GLASS_MINUS, "Zoom out (-, wheel, pinch)"))
-        zoomIdx = std::max(zoomIdx - 1, 0);
+        zoomStep(-1);
     row.next(rungW);
     ImGui::AlignTextToFramePadding();
     {
@@ -175,22 +222,23 @@ void hgrpaint::HgrPaintEditor::renderTopBar()
         ImGui::TextUnformatted(rung);
     }
     if (flowButton(row, ICON_FA_MAGNIFYING_GLASS_PLUS, "Zoom in (+, wheel, pinch)"))
-        zoomIdx = std::min(zoomIdx + 1, kZoomLadderCount - 1);
-    if (flowButton(row, ICON_FA_EXPAND, "Fit the page to the window")) wantFit = true;
+        zoomStep(+1);
+    if (flowButton(row, ICON_FA_EXPAND, "Fit the page to the window (it then follows the window)")) wantFit = true;
 
     // View menu + help.
     const char* viewLabel = ICON_FA_SLIDERS " View";
     const float helpW = ImGui::CalcTextSize("(?)").x;
     row.keep(groupWidth({buttonWidth(viewLabel), helpW}));
     if (flowButton(row, viewLabel,
-                   "Grid, palette seams, colour pipeline, 4:3 aspect,\n"
-                   "flipbook, ghost of the other page, onion skin."))
+                   "Grid, palette seams, colour pipeline."))
         ImGui::OpenPopup("##paintview");
     renderViewPopup();
     row.next(helpW);
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("(?)");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kHelp);
+
+    renderShownPageNotice(row);
 
     // The last file operation's message: the rest of the line, elided in the
     // middle (whole in its tooltip), or a line of its own when little is left.
@@ -225,7 +273,6 @@ void hgrpaint::HgrPaintEditor::renderFileRow(layout::Flow& row)
 void hgrpaint::HgrPaintEditor::renderViewPopup()
 {
     if (!ImGui::BeginPopup("##paintview")) return;
-    const float sliderW = ImGui::GetFontSize() * 13.0f;
 
     ImGui::SeparatorText("Canvas");
     ImGui::Checkbox("Grid", &showGrid);
@@ -237,10 +284,9 @@ void hgrpaint::HgrPaintEditor::renderViewPopup()
             ? "Outline pixels whose rendered dots deviate from their block\n"
               "colour (NTSC fringing at colour transitions)."
             : "Mark byte pairs that disagree on the palette bit (NTSC bleed).");
-    ImGui::SameLine();
-    ImGui::Checkbox("4:3", &aspect43);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Aspect-correct display (the Apple II filled a 4:3 CRT).");
+    bool keep = hold_.armed;
+    if (ImGui::Checkbox("Keep this page on screen", &keep)) setKeepOnScreen(keep);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kKeepOnScreenTip);
     ImGui::Checkbox("Colour", &ntscColor);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Colour through the pipeline below; untick for the monochrome preview.");
@@ -267,47 +313,6 @@ void hgrpaint::HgrPaintEditor::renderViewPopup()
         }
     }
 
-    // Flipbook (double-buffer animation preview: page 1 <-> page 2) and the
-    // ghost of the other page.
-    ImGui::SeparatorText("Animation");
-    ImGui::Checkbox("Flip", &flipShow);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Alternate the canvas between page 1 and page 2 at the\n"
-                          "chosen rate - previews double-buffered animation.\n"
-                          "Drawing still targets the selected page.");
-    ImGui::SameLine();
-    ImGui::Checkbox("Ghost", &ghostOther);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Overlay the OTHER page at low opacity while drawing\n"
-                          "(classic animation onion-skinning between frames).");
-    if (flipShow) {
-        ImGui::SetNextItemWidth(sliderW);
-        ImGui::SliderFloat("##fliphz", &flipHz, 1.0f, 30.0f, "Flip %.0f Hz");
-    }
-    if (ghostOther && !flipShow) {
-        ImGui::SetNextItemWidth(sliderW);
-        ImGui::SliderFloat("##ghosta", &ghostAlpha, 0.05f, 0.9f, "Ghost %.2f");
-    }
-
-    // Onion skin (armed from the import preview's "Onion skin").
-    ImGui::SeparatorText("Onion skin");
-    if (onionTex) {
-        ImGui::Checkbox("Show", &onionShow);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Tracing overlay of the last imported source.");
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Remove##onion")) {
-            if (host) host->destroyTexture(onionTex);
-            onionTex = nullptr;
-            onionShow = false;
-        }
-        if (onionShow) {
-            ImGui::SetNextItemWidth(sliderW);
-            ImGui::SliderFloat("##onionalpha", &onionAlpha, 0.05f, 0.95f, "Onion %.2f");
-        }
-    } else {
-        ImGui::TextDisabled("Import a picture, then \"Onion skin\".");
-    }
     ImGui::EndPopup();
 }
 
@@ -557,7 +562,11 @@ void hgrpaint::HgrPaintEditor::renderStatusBar(layout::Flow& row, int lx, int ly
 
     char where[96];
     if (hovered && lx >= 0 && ly >= 0 && dlgrMode) {
-        std::snprintf(where, sizeof where, "x=%3d y=%3d  block=%d,%d  colour %d", lx, ly, lx / 7, ly / 4,
+        // The coordinates are those of the smallest point the mode can
+        // change: 80x48 blocks here, 40x48 in GR, 140x192 in DHGR, 280x192
+        // in HGR (Grouik, 2026-12-02: GR showed the 280x192 position).
+        std::snprintf(where, sizeof where, "x=%3d y=%3d  byte=$%04X  colour %d", lx / 7, ly / 4,
+                      baseAddr() + hgrpaint::grBlockOffset(lx / 14, ly / 4),
                       hgrpaint::dlgrBlockColorAt(shadow.data(), lx / 7, ly / 4));
     } else if (hovered && lx >= 0 && ly >= 0 && dhgrMode) {
         // DHGR: fat colour pixel + the MAIN-plane byte of its first dot (the aux
@@ -568,7 +577,7 @@ void hgrpaint::HgrPaintEditor::renderStatusBar(layout::Flow& row, int lx, int ly
         std::snprintf(where, sizeof where, "x=%3d y=%3d  byte=$%04X  colour %d", lx, ly,
                       baseAddr() + mainOff, hgrpaint::dhgrColorAt(shadow.data(), lx, ly));
     } else if (hovered && lx >= 0 && ly >= 0 && grMode) {   // GR: text-page byte (PAINT-3)
-        std::snprintf(where, sizeof where, "x=%3d y=%3d  byte=$%04X  colour %d", lx, ly,
+        std::snprintf(where, sizeof where, "x=%3d y=%3d  byte=$%04X  colour %d", lx / 7, ly / 4,
                       baseAddr() + hgrpaint::grBlockOffset(lx / 7, ly / 4),
                       hgrpaint::grBlockColorAt(shadow.data(), lx / 7, ly / 4));
     } else if (hovered && lx >= 0 && ly >= 0) {
@@ -580,7 +589,8 @@ void hgrpaint::HgrPaintEditor::renderStatusBar(layout::Flow& row, int lx, int ly
     }
     char page[32], zoom[16], undoRedo[40];
     std::snprintf(page, sizeof page, "Page %d ($%04X)", page2 ? 2 : 1, baseAddr());
-    std::snprintf(zoom, sizeof zoom, "Zoom %dx", kZoomLadder[zoomIdx]);
+    if (fitToWindow) std::snprintf(zoom, sizeof zoom, "Zoom fit %.1fx", fitScale);
+    else std::snprintf(zoom, sizeof zoom, "Zoom %dx", kZoomLadder[zoomIdx]);
     std::snprintf(undoRedo, sizeof undoRedo, "Undo:%zu Redo:%zu", undo.size(), redo.size());
 
     const float barW = ImGui::CalcTextSize("|").x + ImGui::GetStyle().ItemSpacing.x;
@@ -625,6 +635,10 @@ void hgrpaint::HgrPaintEditor::renderStatusBar(layout::Flow& row, int lx, int ly
 void hgrpaint::HgrPaintEditor::render(const std::vector<uint8_t>& memory,
                                       const std::vector<uint8_t>* aux)
 {
+    // Not drawn last frame: the window was closed, and the hold let go then.
+    const int frame = ImGui::GetFrameCount();
+    if (frame - lastFrame_ > 1) hold_.release();
+    lastFrame_ = frame;
     handleShortcuts();
 
     renderTopBar();

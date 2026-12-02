@@ -133,6 +133,13 @@ public:
     /// chip all along; this card had been forgotten).
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The SSI263 as a replay must arrive on it: its registers and the
+    /// phoneme timer behind A/!R, never its playback cursor (Ssi263.h).
+    void appendReplayWitness(std::vector<uint8_t>& out) const override
+    {
+        std::lock_guard<std::mutex> lk(mtx_);
+        ssi_.appendWitness(out);
+    }
 
 private:
     struct AudioSrc;

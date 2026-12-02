@@ -18,6 +18,8 @@ constexpr std::size_t kDataSize = 64;
 constexpr std::size_t kTagSize = 68;
 constexpr std::size_t kDataChecksum = 72;
 constexpr std::size_t kTagChecksum = 76;
+constexpr std::size_t kDiskFormat = 80;   // 0 400K, 1 800K, 2 720K, 3 1440K
+constexpr std::size_t kFormatByte = 81;   // $12 / $22 / $24
 constexpr std::size_t kPrivate = 82;      // $0100: "this is a DiskCopy 4.2 image"
 
 bool knownSize(uint32_t data)
@@ -39,6 +41,16 @@ std::string diskName(const std::vector<uint8_t>& b)
 {
     if (b.size() < kHeaderBytes || b[kName] > 63) return {};
     return std::string(reinterpret_cast<const char*>(b.data() + kName + 1), b[kName]);
+}
+
+int diskFormat(const std::vector<uint8_t>& b)
+{
+    return b.size() >= kHeaderBytes ? b[kDiskFormat] : -1;
+}
+
+int formatByte(const std::vector<uint8_t>& b)
+{
+    return b.size() >= kHeaderBytes ? b[kFormatByte] : -1;
 }
 
 uint32_t checksum(const uint8_t* data, std::size_t size)

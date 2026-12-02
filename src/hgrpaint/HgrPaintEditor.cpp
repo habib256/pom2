@@ -109,7 +109,7 @@ hgrpaint::HgrPaintEditor::Session hgrpaint::HgrPaintEditor::session() const
     s.page2 = page2;
     s.zoomIdx = zoomIdx;
     s.ntscColor = ntscColor;
-    s.aspect43 = aspect43;
+    s.fit = fitToWindow;
     s.canvasPipeline = host ? host->canvasPipeline() : 0;
     s.browserDir = browserDir;
     return s;
@@ -121,11 +121,22 @@ void hgrpaint::HgrPaintEditor::restoreSession(const Session& s)
     if ((mode == 2 || mode == 3) && !(host && host->supportsDhgr())) mode = 0;
     switchPage(mode, s.page2);
     zoomIdx = std::clamp(s.zoomIdx, 0, kZoomLadderCount - 1);
-    firstFit = false;   // an explicit zoom was restored — don't refit over it
+    fitToWindow = s.fit;
     ntscColor = s.ntscColor;
-    aspect43 = s.aspect43;
     if (host) host->setCanvasPipeline(s.canvasPipeline);
     browserDir = s.browserDir;
+}
+
+// One rung of the ladder, from the buttons and the keys. Out of Fit, zoomIdx
+// is the largest rung not above the fitted scale: a step down lands there
+// when the fitted scale sat between two rungs, a step up on the next one.
+void hgrpaint::HgrPaintEditor::zoomStep(int dir)
+{
+    const bool between = fitToWindow && fitScale > 0.0f &&
+                         static_cast<float>(kZoomLadder[zoomIdx]) < fitScale;
+    fitToWindow = false;
+    if (dir < 0 && between) return;
+    zoomIdx = std::clamp(zoomIdx + dir, 0, kZoomLadderCount - 1);
 }
 
 void hgrpaint::HgrPaintEditor::releaseGL()
@@ -137,11 +148,9 @@ void hgrpaint::HgrPaintEditor::releaseGL()
         if (texture)          host->destroyTexture(texture);
         if (importPreviewTex) host->destroyTexture(importPreviewTex);
         if (importSrcTex)     host->destroyTexture(importSrcTex);
-        if (onionTex)         host->destroyTexture(onionTex);
-        if (flipTex)          host->destroyTexture(flipTex);
         if (pasteTex)         host->destroyTexture(pasteTex);
     }
-    texture = importPreviewTex = importSrcTex = onionTex = flipTex = nullptr;
+    texture = importPreviewTex = importSrcTex = nullptr;
     pasteTex = nullptr;
 }
 
@@ -822,46 +831,7 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
         texture = host->uploadTexture(texture, canvasRgba.data(),
                                       texW(), kHiresHeight, /*linear=*/false);
 
-    // Flipbook / ghost: render the SIBLING page (page 1↔2) from live RAM the
-    // same way the shadow is built, so the animation preview and the ghost
-    // overlay track external program writes too.
-    if ((flipShow || ghostOther) && host) {
-        const uint16_t otherBase = (grMode || dlgrMode)
-            ? (page2 ? 0x0400 : 0x0800) : (page2 ? 0x2000 : 0x4000);
-        flipShadow.assign(shadow.size(), 0);
-        if (dhgrMode || dlgrMode) {
-            const size_t pb = static_cast<size_t>(planeBytes());
-            if (aux && aux->size() >= static_cast<size_t>(otherBase) + pb)
-                std::copy(aux->begin() + otherBase,
-                          aux->begin() + otherBase + pb, flipShadow.begin());
-            if (memory.size() >= static_cast<size_t>(otherBase) + pb)
-                std::copy(memory.begin() + otherBase,
-                          memory.begin() + otherBase + pb,
-                          flipShadow.begin() + pb);
-        } else if (memory.size() >= static_cast<size_t>(otherBase) + kHiresSize) {
-            std::copy(memory.begin() + otherBase,
-                      memory.begin() + otherBase + kHiresSize, flipShadow.begin());
-        }
-        flipRgba.assign(static_cast<size_t>(texW()) * kHiresHeight, 0);
-        if (dhgrMode)
-            host->renderDhgrPage(flipShadow.data(), flipShadow.data() + kHiresSize,
-                                 flipRgba.data(), !ntscColor);
-        else if (dlgrMode)
-            host->renderDlgrPage(flipShadow.data(), flipShadow.data() + 0x400,
-                                 flipRgba.data(), !ntscColor);
-        else
-            host->renderHgrPage(flipShadow.data(), flipRgba.data(), !ntscColor, grMode);
-        flipTex = host->uploadTexture(flipTex, flipRgba.data(),
-                                      texW(), kHiresHeight, /*linear=*/false);
-    }
-
     float scale = static_cast<float>(kZoomLadder[zoomIdx]);
-    // Optional aspect-correct display: the Apple II active area filled a 4:3
-    // CRT, so its 280-equivalent columns are slightly narrower than square
-    // (192·4/3 = 256 wide for 192 rows). All horizontal maths below goes
-    // through this factor; 1.0 keeps the historical square-pixel canvas.
-    const float af = aspect43 ? (192.0f * 4.0f / 3.0f) / kHiresWidth : 1.0f;
-    ImVec2 imgSize(kHiresWidth * scale * af, kHiresHeight * scale);
 
     ImGui::BeginChild("hgrcanvas", ImVec2(0, 0), false,
                       ImGuiWindowFlags_HorizontalScrollbar);
@@ -870,30 +840,29 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
     if (pendingScrollX >= 0) { ImGui::SetScrollX(pendingScrollX); pendingScrollX = -1; }
     if (pendingScrollY >= 0) { ImGui::SetScrollY(pendingScrollY); pendingScrollY = -1; }
 
-    // First open: fit the image to the viewport rather than leaving a tiny 3x
-    // canvas adrift in a big window (a poor first impression).
-    if (firstFit) { firstFit = false; wantFit = true; }
-
     // Two-finger pinch (host-supplied): Fit, or ladder rungs about the fingers.
     int pinchSteps = 0;
     ImVec2 pinchAt(0.0f, 0.0f);
     bool pinchFit = false;
     if (pinchLadder(host, pinchAcc, pinchSteps, pinchAt, pinchFit) && pinchFit) wantFit = true;
+    if (wantFit) { wantFit = false; fitToWindow = true; }
 
-    // ── Zoom-to-fit (HGR-09): pick the largest ladder step that fits ─────────
-    if (wantFit) {
-        wantFit = false;
-        const ImVec2 avail = ImGui::GetContentRegionAvail();
-        int best = 0;
-        for (int i = 0; i < kZoomLadderCount; ++i) {
-            if (kHiresWidth  * kZoomLadder[i] * af <= avail.x &&
-                kHiresHeight * kZoomLadder[i] <= avail.y)
-                best = i;
-        }
-        zoomIdx = best;
-        scale = static_cast<float>(kZoomLadder[zoomIdx]);
-        imgSize = ImVec2(kHiresWidth * scale * af, kHiresHeight * scale);
+    // ── Fit: the page fills the window, and follows it ──────────────────────
+    // The scale is whatever makes the page touch the window on one axis, not
+    // the largest ladder rung below it: a rung left up to half the window
+    // empty (840 px of page in a 1100 px window), which read as "Fit did
+    // nothing". Measured on the child's own size, not on what the scrollbars
+    // of the previous zoom leave, so it cannot oscillate with them.
+    if (fitToWindow) {
+        const ImVec2 win = ImGui::GetWindowSize();
+        scale = std::max(1.0f, std::min((win.x - 1.0f) / kHiresWidth,
+                                        (win.y - 1.0f) / kHiresHeight));
+        // The rung a later step starts from: the largest one not above.
+        for (int i = 0; i < kZoomLadderCount; ++i)
+            if (static_cast<float>(kZoomLadder[i]) <= scale) zoomIdx = i;
     }
+    fitScale = fitToWindow ? scale : 0.0f;
+    ImVec2 imgSize(kHiresWidth * scale, kHiresHeight * scale);
 
     // ── Mouse-wheel zoom (HGR-09): step the ladder, recentre on the cursor ──
     // A pinch (above) takes the same path, anchored on the fingers.
@@ -906,21 +875,27 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
             anchor = io.MousePos;
         }
         if (step != 0) {
-            const int oldZoom = kZoomLadder[zoomIdx];
-            const int ni = std::clamp(zoomIdx + step, 0, kZoomLadderCount - 1);
-            if (ni != zoomIdx) {
+            const float oldZoom = scale;
+            // Out of Fit, a step up lands on the next rung above the fitted
+            // scale; a step down on the rung at or below it (zoomIdx).
+            int ni = std::clamp(zoomIdx + step, 0, kZoomLadderCount - 1);
+            if (fitToWindow && step < 0 &&
+                static_cast<float>(kZoomLadder[zoomIdx]) < scale)
+                ni = zoomIdx;
+            if (ni != zoomIdx || fitToWindow) {
+                fitToWindow = false;
                 // Logical pixel currently under the anchor, in the OLD scale.
                 const ImVec2 cur = ImGui::GetCursorScreenPos();
-                const float anchorLX = (anchor.x - cur.x) / (oldZoom * af);
+                const float anchorLX = (anchor.x - cur.x) / oldZoom;
                 const float anchorLY = (anchor.y - cur.y) / oldZoom;
                 zoomIdx = ni;
                 const int newZoom = kZoomLadder[zoomIdx];
                 scale = static_cast<float>(newZoom);
-                imgSize = ImVec2(kHiresWidth * scale * af, kHiresHeight * scale);
+                imgSize = ImVec2(kHiresWidth * scale, kHiresHeight * scale);
                 // Keep that logical pixel under the anchor after rescaling.
                 const float mouseInChildX = anchor.x - cur.x + ImGui::GetScrollX();
                 const float mouseInChildY = anchor.y - cur.y + ImGui::GetScrollY();
-                ImGui::SetScrollX(anchorLX * newZoom * af - (mouseInChildX - ImGui::GetScrollX()));
+                ImGui::SetScrollX(anchorLX * newZoom - (mouseInChildX - ImGui::GetScrollX()));
                 ImGui::SetScrollY(anchorLY * newZoom - (mouseInChildY - ImGui::GetScrollY()));
             }
         }
@@ -938,32 +913,9 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
                            ImGuiButtonFlags_MouseButtonMiddle);
     const bool hovered = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    // Flipbook phase: alternate the displayed page at flipHz (editing always
-    // hits the selected page regardless of which phase is on screen).
-    const bool showSibling = flipShow && flipTex &&
-        (static_cast<int>(ImGui::GetTime() * flipHz) & 1);
     if (host)
-        dl->AddImage(host->textureToImTexture(showSibling ? flipTex : texture), origin,
+        dl->AddImage(host->textureToImTexture(texture), origin,
                      ImVec2(origin.x + imgSize.x, origin.y + imgSize.y));
-    // Ghost of the sibling page (onion-skin style) — only when not flipping,
-    // a flicker + ghost together would be unreadable.
-    if (ghostOther && !flipShow && flipTex && host)
-        dl->AddImage(host->textureToImTexture(flipTex), origin,
-                     ImVec2(origin.x + imgSize.x, origin.y + imgSize.y),
-                     ImVec2(0, 0), ImVec2(1, 1),
-                     IM_COL32(255, 255, 255, static_cast<int>(ghostAlpha * 255.0f)));
-
-    // Onion-skin tracing layer (280-eq visual space → screen via zoom·aspect).
-    if (onionShow && onionTex && host) {
-        const float cs = scale * af;
-        const ImVec2 oa(origin.x + onionX0 * cs, origin.y + onionY0 * scale);
-        const ImVec2 ob(origin.x + (onionX0 + onionW) * cs,
-                        origin.y + (onionY0 + onionH) * scale);
-        dl->AddImage(host->textureToImTexture(onionTex), oa, ob,
-                     ImVec2(onionU0, onionV0), ImVec2(onionU1, onionV1),
-                     IM_COL32(255, 255, 255,
-                              static_cast<int>(onionAlpha * 255.0f)));
-    }
 
     // ── Middle-button drag pans the canvas at any zoom. Start when pressed over
     // the canvas, continue via per-frame delta until release — robust while the
@@ -977,13 +929,12 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
     if (ImGui::IsMouseReleased(ImGuiMouseButton_Middle)) panning = false;
 
     // Each logical pixel is pxScreenW()× wider on screen than an HGR one (DHGR
-    // paints 140 fat colour pixels across the same 280·zoom canvas footprint),
-    // narrowed by the optional 4:3 aspect factor.
-    const float xs = scale * pxScreenW() * af;
+    // paints 140 fat colour pixels across the same 280·zoom canvas footprint).
+    const float xs = scale * pxScreenW();
 
     // Optional pixel grid (only at high zoom so it stays readable). HGR/GR mark
     // byte columns (7 px); DHGR marks the 140 colour pixels directly.
-    if (showGrid && kZoomLadder[zoomIdx] >= (dhgrMode ? 4 : 3)) {
+    if (showGrid && scale >= (dhgrMode ? 4.0f : 3.0f)) {
         const ImU32 gcol = IM_COL32(80, 80, 80, 90);
         const int step = dhgrMode ? 1 : 7;   // byte cols / colour px / DLGR blocks
         for (int x = 0; x <= logicalW(); x += step) {
@@ -1339,7 +1290,7 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
     canvasScrollMaxY = ImGui::GetScrollMaxY();
     canvasViewW      = ImGui::GetWindowSize().x;
     canvasViewH      = ImGui::GetWindowSize().y;
-    canvasScale      = scale * af;   // screen px per 280-equivalent column
+    canvasScale      = scale;        // screen px per 280-equivalent column
     canvasScaleY     = scale;
 
     ImGui::EndChild();
@@ -1671,9 +1622,9 @@ void hgrpaint::HgrPaintEditor::handleShortcuts()
 
     // Zoom +/- (main row and keypad).
     if (pressed(ImGuiKey_Equal) || pressed(ImGuiKey_KeypadAdd))
-        zoomIdx = std::min(zoomIdx + 1, kZoomLadderCount - 1);
+        zoomStep(+1);
     if (pressed(ImGuiKey_Minus) || pressed(ImGuiKey_KeypadSubtract))
-        zoomIdx = std::max(zoomIdx - 1, 0);
+        zoomStep(-1);
 
     // Brush size [ ].
     if (pressed(ImGuiKey_LeftBracket))  brushSize = std::max(brushSize - 1, 1);

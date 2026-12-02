@@ -18,7 +18,11 @@
 //   .a2r                 An Applesauce flux capture of a 5.25" disk (A2rFlux.h):
 //                        one revolution a quarter track, as a WOZ 2.1 with
 //                        FLUX tracks.
-//   .dc .dc42 .image     DiskCopy 4.2 (DiskCopy42.h): its sectors as a .po.
+//   .dc .dc42 .image     DiskCopy 4.2 (DiskCopy42.h): its sectors as a .po —
+//                        or, when its format byte says "800K Apple II disk"
+//                        ($24), as a .2mg of POM2's own that keeps that byte
+//                        in its creator chunk (TwoImgHeader.h), the one fact
+//                        a .po loses that the 3.5" drive's layout needs.
 //                        A .image is converted only when its header is
 //                        DiskCopy's; a raw .image mounts as it is.
 

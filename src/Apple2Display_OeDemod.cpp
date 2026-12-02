@@ -29,11 +29,18 @@
 // the monitor answers it (a chroma gain, the R-Y factor, the PAL text
 // columns whose chroma the Apple cut) and the PAL //e's luminance trap.
 //
+// On a PAL //e the chroma is not the dot pattern's own: the Apple latches each
+// 4-dot word and re-encodes it (PalColourEncoder.h). The circuit is linear in
+// the latched bits, so it is a 2x2 map on the (U, V) this demod recovers —
+// applied before the monitor's gains (the encoder is the Apple's, the gains
+// the monitor's). The shader takes the same map (uPalEnc).
+//
 // Optimised: the tap weights depend only on the tap offset i, and the
 // subcarrier sin/cos depend only on (x+i) mod 4 — both hoisted out of the
 // per-pixel loop, so the inner loop is mul/add only (no trig per pixel).
 
 #include "Apple2Display.h"
+#include "PalColourEncoder.h"
 
 #include <algorithm>
 #include <array>
@@ -114,6 +121,8 @@ void Apple2Display::renderCompositeOeCpu(int rows)
     // Until 2026-11-28 this knob flipped V on odd rows of a signal that never
     // alternated — every other row R-Y inverted (DEV § Colour burst).
     const bool delayLine = oeDemod_.palMode;
+    const bool palEnc = palEncoder_;
+    const pom2::palenc::ChromaMatrix em = pom2::palenc::chromaMatrix();
     std::array<float, kSignalWidth> uPrev{}, vPrev{}, uRow{}, vRow{};
 
     for (int y = 0; y < sh; ++y) {
@@ -140,6 +149,11 @@ void Apple2Display::renderCompositeOeCpu(int rows)
                 U += c * sinP[k] * chromaK[a];    // FIR chroma (sum=2 → ×2 gain)
                 V += c * cosP[k] * chromaK[a];
             }
+            if (palEnc) {
+                const float u0 = U, v0 = V;
+                U = em.uu * u0 + em.uv * v0;
+                V = em.vu * u0 + em.vv * v0;
+            }
             U *= uGain;
             V *= vGain;
             uRow[static_cast<std::size_t>(x)] = U;
@@ -163,4 +177,15 @@ void Apple2Display::renderCompositeOeCpu(int rows)
         uPrev = uRow;
         vPrev = vRow;
     }
+}
+
+bool Apple2Display::palEncoderMatrix(float m[4]) const
+{
+    const pom2::palenc::ChromaMatrix id{};
+    const pom2::palenc::ChromaMatrix& em = palEncoder_ ? pom2::palenc::chromaMatrix() : id;
+    m[0] = em.uu;
+    m[1] = em.uv;
+    m[2] = em.vu;
+    m[3] = em.vv;
+    return palEncoder_;
 }

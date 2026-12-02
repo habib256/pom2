@@ -375,6 +375,7 @@ set(SOURCES
     src/Apple2Display_Burst.cpp
     src/Apple2Display_OeDemod.cpp
     src/ColourBurst.cpp
+    src/PalColourEncoder.cpp
     src/BurstMonitor.cpp
     src/AppleWinNtsc.cpp
     src/AtaBlockDevice.cpp
@@ -403,6 +404,9 @@ set(SOURCES
     src/CardShortcutMenu.cpp
     src/MainWindow_DriveRack.cpp
     src/MainWindow_DiskInspector.cpp
+    src/DiskInspectorDevices.cpp
+    src/DiskInspectorPaint.cpp
+    src/DiskInspectorView.cpp
     src/DiskIICard.cpp
     src/DiskIICard_Cycles.cpp
     src/DiskIICard_Sequencer.cpp
@@ -480,6 +484,7 @@ set(SOURCES
     src/MainWindow_CrtPanel.cpp
     src/MainWindow_MiscPanels.cpp
     src/MainWindow_PageMonitor.cpp
+    src/MainWindow_TextEditor.cpp
     src/MainWindow_Thanks.cpp
     src/Pom2SfxHost.cpp
     src/sfxbeep/SfxAsmExport.cpp
@@ -608,6 +613,10 @@ set(SOURCES
     src/hgrpaint/HgrPaintEditor_Layout.cpp
     src/hgrpaint/HgrPaintModel.cpp
     src/hgrpaint/PageMonitorView.cpp
+    src/textpaint/TextArt.cpp
+    src/textpaint/TextEditor.cpp
+    src/textpaint/TextEditor_Import.cpp
+    src/textpaint/TextEditor_Layout.cpp
     src/hgrsprite/HgrSpriteAsmExport.cpp
     src/hgrsprite/HgrSpriteBlit.cpp
     src/hgrsprite/HgrSpriteEditor.cpp
@@ -865,6 +874,7 @@ set(POM2_FOUNDATION_HEADERS
     src/FloppySoundSink.h
     src/Logger.h
     src/HostIoEpoch.h
+    src/MachineRestartEpoch.h
     src/HostClock.h
     src/HostPacing.h
     src/InputEvent.h
@@ -947,6 +957,9 @@ set(POM2_FRONTEND_HEADERS
     src/hgrpaint/ImportCommon.h
     src/hgrpaint/PageMonitor.h
     src/hgrpaint/PageMonitorView.h
+    src/textpaint/TextArt.h
+    src/textpaint/TextEditor.h
+    src/textpaint/TextPageModel.h
     src/hgrpaint/PaintLayout.h
     src/hgrsprite/HgrSpriteLayout.h
     src/sfxbeep/ISfxHost.h
@@ -997,6 +1010,7 @@ set(POM2_FRONTEND_SOURCES
     src/MainWindow_Recording.cpp
     src/MainWindow_MiscPanels.cpp
     src/MainWindow_PageMonitor.cpp
+    src/MainWindow_TextEditor.cpp
     src/MainWindow_Thanks.cpp
     src/Pom2SfxHost.cpp
     src/sfxbeep/SfxAsmExport.cpp
@@ -1066,6 +1080,9 @@ set(POM2_FRONTEND_SOURCES
     src/CardShortcutMenu.cpp
     src/MainWindow_DriveRack.cpp
     src/MainWindow_DiskInspector.cpp
+    src/DiskInspectorDevices.cpp
+    src/DiskInspectorPaint.cpp
+    src/DiskInspectorView.cpp
     src/DiskLibrary_ImGui.cpp
     src/HdvController_ImGui.cpp
     src/JoystickInput.cpp
@@ -1108,6 +1125,10 @@ set(POM2_FRONTEND_SOURCES
     src/hgrpaint/HgrPaintEditor_Layout.cpp
     src/hgrpaint/HgrPaintModel.cpp
     src/hgrpaint/PageMonitorView.cpp
+    src/textpaint/TextArt.cpp
+    src/textpaint/TextEditor.cpp
+    src/textpaint/TextEditor_Import.cpp
+    src/textpaint/TextEditor_Layout.cpp
     src/hgrsprite/HgrSpriteAsmExport.cpp
     src/hgrsprite/HgrSpriteBlit.cpp
     src/hgrsprite/HgrSpriteEditor.cpp
@@ -1185,6 +1206,7 @@ set(POM2_MACHINE_SOURCES
 )
 
 set(POM2_MEDIA_HEADERS
+    src/HeadTrail.h
     src/Disk35Mfm.h
     src/Disk35Bitstream.h
     src/AtomicFileReplace.h
@@ -1328,6 +1350,7 @@ set(POM2_RUNTIME_SOURCES
     src/Apple2Display_Burst.cpp
     src/Apple2Display_OeDemod.cpp
     src/ColourBurst.cpp
+    src/PalColourEncoder.cpp
     src/BurstMonitor.cpp
     src/AudioDevice.cpp
     src/CharRomCatalog.cpp
@@ -1443,6 +1466,10 @@ set(HEADERS
     src/AyTraceReplay.h
     src/DiskInspectorPane.h
     src/DiskSurfaceMap.h
+    src/DiskInspectorDevices.h
+    src/DiskInspectorPaint.h
+    src/DiskInspectorView.h
+    src/HeadTrail.h
     src/DisasmListing.h
     src/BeamPosition.h
     src/ScreenInspector_ImGui.h
@@ -1567,6 +1594,7 @@ set(HEADERS
     src/ProDOSVolume.h
     src/Logger.h
     src/HostIoEpoch.h
+    src/MachineRestartEpoch.h
     src/HostClock.h
     src/HostPacing.h
     src/MachineTimeDevice.h
@@ -2169,6 +2197,7 @@ set(POM2_CORE_SOURCES
     src/Apple2Display_Burst.cpp
     src/Apple2Display_OeDemod.cpp
     src/ColourBurst.cpp
+    src/PalColourEncoder.cpp
     src/BurstMonitor.cpp
     src/AppleWinNtsc.cpp
     src/AtaBlockDevice.cpp
@@ -2618,6 +2647,7 @@ add_executable(pom2_headless
     src/Apple2Display_Burst.cpp
     src/Apple2Display_OeDemod.cpp
     src/ColourBurst.cpp
+    src/PalColourEncoder.cpp
     src/BurstMonitor.cpp
     src/AppleWinNtsc.cpp
     src/CharRomCatalog.cpp
@@ -2858,6 +2888,7 @@ add_executable(pom2_bench
     src/Apple2Display_Burst.cpp
     src/Apple2Display_OeDemod.cpp
     src/ColourBurst.cpp
+    src/PalColourEncoder.cpp
     src/BurstMonitor.cpp
     src/AppleWinNtsc.cpp
     src/AudioDevice.cpp

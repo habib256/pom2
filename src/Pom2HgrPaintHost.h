@@ -113,7 +113,40 @@ public:
     bool saveDlgrImage(const std::string& path, uint16_t baseAddr,
                        std::string& err) override;
 
+    // ── Text editor (textpaint/) ─────────────────────────────────────────────
+    // The character sets are CharRomCatalog's rows (the toolbar's picker),
+    // each read with Memory::loadCharRom — the decoders every other path uses
+    // (CharRomDump.h) — into a private Memory, and its glyphs taken off the
+    // scratch display's own text render: what the screen would draw.
+    void setDisplayModeText(bool col80, bool page2) override;
+    std::vector<CharSetInfo> characterSets() override;
+    bool characterSetGlyphs(int set, bool altChar, CharSetGlyphs& out) override;
+    void renderTextPageInSet(int set, const uint8_t* main1k, const uint8_t* aux1k,
+                             bool col80, bool altChar, uint32_t* outRgba, bool mono) override;
+    /// What the machine's generator is: the catalogue name when the user
+    /// picked one (empty otherwise) and the file it was read from. MainWindow
+    /// knows both; the Text editor's glue sets them before each draw.
+    void setRunningCharSet(const std::string& catalogName, const std::string& path);
+    bool textFlashPhase() const override;
+    bool setAltCharSet(bool on) override;
+    std::string takeDisplayNote() override;
+    uint64_t machineRestarts() const override;
+    HoldResult holdShownPage(int mode, bool page2, bool col80, std::string& why) override;
+
 private:
+    // PAGE2 for a page the editor wants SHOWN: 80STORE off first when it
+    // would stop that (noted in displayNote_). State lock held.
+    void selectShownPage(Memory& mem, bool page2);
+    // Every page row's display switches, and the hold's: one function.
+    void applyDisplayLocked(Memory& mem, int mode, bool page2, bool col80);
+    void showPage(int mode, bool page2, bool col80);   // lock + change by hand + apply
+    std::string displayNote_;
+    // The scratch display takes set `set`'s glyphs (0 = the machine's).
+    bool adoptCharSet(int set);
+    std::unique_ptr<Memory> setRom_;       // the last catalogue set read, lazily
+    int setRomLoaded_ = -1;
+    std::string runningSetName_, runningSetPath_;
+
     // Stage the scratch soft switches for one of the three editor regimes and
     // render it. `page8k`/`aux8k` are page-relative editor bytes.
     enum class ScratchMode { Hgr, Gr, Dhgr, Dlgr, Text40, Text80 };

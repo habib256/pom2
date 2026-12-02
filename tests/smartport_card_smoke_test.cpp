@@ -489,6 +489,40 @@ bool testUnitAdoptsPreparedImage()
     return true;
 }
 
+// The 3.5" unit's two-phase mount carries phase 1's claim on the file
+// (MediaAutosave.h) into the Disk35Image instead of taking one under the
+// lock, and hands the outgoing disk's back to the caller (2026-12-02).
+bool testUnitAdoptCarriesPhaseOneClaim()
+{
+    const std::string a = writeSyntheticPo("claim_a", 0x11);
+    const std::string c = writeSyntheticPo("claim_b", 0x22);
+    const auto claims = [](const std::string& p) {
+        int n = 0;
+        for (const std::string& held : pom2::mountedMediaFiles()) n += held == p;
+        return n;
+    };
+    std::string err;
+    pom2::SmartPort35Unit unit;
+    {
+        pom2::Block512Backing::PreparedImage first;
+        assert(pom2::Block512Backing::readImageFile(a, first, err));
+        assert(unit.adoptImage(std::move(first)) && claims(a) == 1);
+    }
+    {
+        pom2::Block512Backing::PreparedImage prepared;
+        assert(pom2::Block512Backing::readImageFile(c, prepared, err));
+        assert(prepared.hold.holds(c) && claims(c) == 1);
+        assert(unit.adoptImage(std::move(prepared)));
+        // Taken by reference: the outgoing claim is handed back in it.
+        assert(claims(c) == 1 && prepared.hold.holds(a) && claims(a) == 1);
+    }
+    assert(claims(a) == 0 && claims(c) == 1 && unit.path() == c);
+    fs::remove(a);
+    fs::remove(c);
+    std::printf("  ok: a 3.5-inch unit's claim is phase 1's, moved in\n");
+    return true;
+}
+
 // Bug hunt 2026-11-01 #1. Re-mounting the image ALREADY in a 3.5" unit
 // through the two-phase path: phase 1 read the file before the guest's
 // unsaved blocks reached it, phase 2 flushed them and then installed the
@@ -631,6 +665,7 @@ int main() {
     ok &= testIoErrorSoundsOnce();
     ok &= testShrinkHidesSelectedUnit();
     ok &= testUnitAdoptsPreparedImage();
+    ok &= testUnitAdoptCarriesPhaseOneClaim();
     ok &= testUnitAdoptSameFileKeepsGuestWrites();
     ok &= testMountMidWriteDoesNotTouchNewDisk();
     ok &= testAbsentSelectionSurvivesSnapshot();

@@ -576,7 +576,42 @@ void testGoingBackWhileTheSoftCardHoldsTheBus()
 // with the original run whatever the card answered; only that RAM says a
 // replay took another path, and a Step Back must then be refused. A card
 // that answers the same every time replays exactly: it lands.
-enum class OutOfSight { RamWorksBank, Saturn, Slinky, Videoterm, UltraTerm, EzColor };
+// The same for a card's REGISTERS a program reads back later (a 6522's
+// latch, a NIC's PacketPage or TX buffer, a mouse's PIA, a 6551's control
+// register) and for latches that choose what the machine shows or plays
+// (the VidHD's border colour, the RVB Graph's colours, the A.L.F.'s and the
+// four-DAC S.A.M.'s registers): the "same answer" half is the guard against
+// the worse error, a card whose witness refuses an exact replay.
+enum class OutOfSight { RamWorksBank, Saturn, Slinky, Videoterm, UltraTerm, EzColor,
+                        Mockingboard, Phasor, Echo, EchoTms, Alf, MegaSam, PassportMidi,
+                        VidHd, RvbGraph, Uthernet, Uthernet2, Mouse, Ssc, Grappler };
+
+const char* outOfSightName(OutOfSight where)
+{
+    switch (where) {
+    case OutOfSight::RamWorksBank: return "RamWorks bank 1";
+    case OutOfSight::Saturn:       return "Saturn 128K";
+    case OutOfSight::Slinky:       return "Slinky";
+    case OutOfSight::Videoterm:    return "Videoterm VRAM";
+    case OutOfSight::UltraTerm:    return "UltraTerm VRAM";
+    case OutOfSight::EzColor:      return "E-Z Color VRAM";
+    case OutOfSight::Mockingboard: return "Mockingboard 6522 T1 latch";
+    case OutOfSight::Phasor:       return "Phasor 6522 T1 latch";
+    case OutOfSight::Echo:         return "Cricket / Echo SSI263 FILFREQ";
+    case OutOfSight::EchoTms:      return "Echo+ (TMS5220) 6522 T1 latch";
+    case OutOfSight::Alf:          return "A.L.F. SN76489 tone register";
+    case OutOfSight::MegaSam:      return "MEGA Audio S.A.M. DAC latch";
+    case OutOfSight::PassportMidi: return "Passport MIDI 6840 latch";
+    case OutOfSight::VidHd:        return "VidHD border colour";
+    case OutOfSight::RvbGraph:     return "RVB Graph colour registers";
+    case OutOfSight::Uthernet:     return "Uthernet I PacketPage";
+    case OutOfSight::Uthernet2:    return "Uthernet II TX buffer";
+    case OutOfSight::Mouse:        return "Mouse Interface PIA DDRA";
+    case OutOfSight::Ssc:          return "Super Serial 6551 control";
+    case OutOfSight::Grappler:     return "Grappler data latch";
+    }
+    return "?";
+}
 
 void goBackOverRamOutOfSight(OutOfSight where, uint8_t step, bool expectLanding)
 {
@@ -587,13 +622,10 @@ void goBackOverRamOutOfSight(OutOfSight where, uint8_t step, bool expectLanding)
         std::string_view name() const override { return "unrecorded state test"; }
         uint8_t deviceSelectRead(uint8_t) override { const uint8_t v = next; next += step; return v; }
     };
-    const char* what = where == OutOfSight::RamWorksBank ? "RamWorks bank 1"
-                     : where == OutOfSight::Saturn       ? "Saturn 128K"
-                     : where == OutOfSight::Slinky       ? "Slinky"
-                     : where == OutOfSight::Videoterm    ? "Videoterm VRAM"
-                     : where == OutOfSight::UltraTerm    ? "UltraTerm VRAM" : "E-Z Color VRAM";
+    const char* what = outOfSightName(where);
     EmulationController ctl;
     std::function<uint8_t(Memory&)> stored;
+    uint8_t expected = 0x5A;                    // what `stored` reads after the same answer
     uint16_t stop = 0, landing = 0;             // the INC $11, the instruction before it
     uint16_t lastBytes = 0;                     // that instruction's length...
     uint64_t landingCycles = 0;                 // ...and its cycles
@@ -673,6 +705,170 @@ void goBackOverRamOutOfSight(OutOfSight where, uint8_t step, bool expectLanding)
             stored = [ez](Memory&) { return ez->vdp().vramData()[0]; };
             break;
         }
+        case OutOfSight::Mockingboard:
+        case OutOfSight::Phasor: {
+            // LDA $C0B0 / STA $C406 (the first 6522's T1 latch, low: no
+            // timer reload; its timers run on meanwhile) / LDA #0.
+            if (where == OutOfSight::Mockingboard) {
+                auto card = std::make_unique<MockingboardCard>(4);
+                card->setCpu(&st.cpu());
+                const MockingboardCard* mb = card.get();
+                mem.slotBus().plug(4, std::move(card));
+                stored = [mb](Memory&) { return mb->peekViaRegister(0, 6); };
+            } else {
+                auto card = std::make_unique<PhasorCard>(4);
+                card->setCpu(&st.cpu());
+                const PhasorCard* ph = card.get();
+                mem.slotBus().plug(4, std::move(card));
+                stored = [ph](Memory&) { return ph->peekViaRegister(0, 6); };
+            }
+            program = {0xAD,0xB0,0xC0, 0x8D,0x06,0xC4, 0xA9,0x00};
+            lastBytes = 2; landingCycles = 2;
+            break;
+        }
+        case OutOfSight::Echo: {
+            // LDA $C0B0 / STA $C404 (the SSI263's FILFREQ) / LDA #0.
+            auto card = std::make_unique<EchoPlusCard>(4);
+            card->setCpu(&st.cpu());
+            const EchoPlusCard* echo = card.get();
+            mem.slotBus().plug(4, std::move(card));
+            program = {0xAD,0xB0,0xC0, 0x8D,0x04,0xC4, 0xA9,0x00};
+            lastBytes = 2; landingCycles = 2;
+            stored = [echo](Memory&) { return echo->snapshotChip().regs[4]; };
+            break;
+        }
+        case OutOfSight::EchoTms: {
+            // LDA $C0B0 / STA $C406 (the 6522's T1 latch, low) / LDA #0. The
+            // blob: 'ETS' 2, the TMS5220's 170 bytes, then the 6522's
+            // (ORA ORB DDRA DDRB ACR PCR SR, then the T1 latch, low first).
+            auto card = std::make_unique<EchoPlusTMS5220Card>(4);
+            card->setCpu(&st.cpu());
+            const EchoPlusTMS5220Card* tms = card.get();
+            mem.slotBus().plug(4, std::move(card));
+            program = {0xAD,0xB0,0xC0, 0x8D,0x06,0xC4, 0xA9,0x00};
+            lastBytes = 2; landingCycles = 2;
+            stored = [tms](Memory&) { Blob b; tms->appendSnapshotState(b); return b[4 + 170 + 7]; };
+            break;
+        }
+        case OutOfSight::Alf:
+        case OutOfSight::MegaSam: {
+            // LDA $C0B0 / STA $C0C0 / LDA #0. The A.L.F.'s first chip takes
+            // the byte as data for its latched register (R0, a tone): bits
+            // 0-5 land in bits 4-9. The four-DAC S.A.M.'s DAC 0 latches it.
+            if (where == OutOfSight::Alf) {
+                auto card = std::make_unique<AlfMusicCard>(4);
+                const AlfMusicCard* alf = card.get();
+                mem.slotBus().plug(4, std::move(card));
+                stored = [alf](Memory&) {
+                    return static_cast<uint8_t>((alf->registers(0).reg[0] >> 4) & 0x3F); };
+                expected = 0x5A & 0x3F;
+            } else {
+                auto card = std::make_unique<SamCard>(4, SamCard::Variant::MegaAudio);
+                const SamCard* sam = card.get();
+                mem.slotBus().plug(4, std::move(card));
+                stored = [sam](Memory&) { return sam->code(0); };
+            }
+            program = {0xAD,0xB0,0xC0, 0x8D,0xC0,0xC0, 0xA9,0x00};
+            lastBytes = 2; landingCycles = 2;
+            break;
+        }
+        case OutOfSight::PassportMidi: {
+            // LDA $C0B0 / STA $C0C3 (the 6840's timer 1 latch, low byte
+            // behind the MSB buffer) / LDA #0. The blob: 'PMI?' then the
+            // PTM's tag and timer 1's latch, low first.
+            auto card = std::make_unique<PassportMidiCard>(4);
+            const PassportMidiCard* midi = card.get();
+            mem.slotBus().plug(4, std::move(card));
+            program = {0xAD,0xB0,0xC0, 0x8D,0xC3,0xC0, 0xA9,0x00};
+            lastBytes = 2; landingCycles = 2;
+            stored = [midi](Memory&) { Blob b; midi->appendSnapshotState(b); return b[8]; };
+            break;
+        }
+        case OutOfSight::VidHd: {
+            // LDA $C0B0 / STA $C034 (BORDERCOLOR, latched off the bus) /
+            // LDA #0. The blob: tag, version, $C022, $C029, $C034, $C035.
+            auto card = std::make_unique<VidHDCard>(4);
+            const VidHDCard* vid = card.get();
+            mem.slotBus().plug(4, std::move(card));
+            program = {0xAD,0xB0,0xC0, 0x8D,0x34,0xC0, 0xA9,0x00};
+            lastBytes = 2; landingCycles = 2;
+            stored = [vid](Memory&) { Blob b; vid->appendSnapshotState(b); return b[7]; };
+            break;
+        }
+        case OutOfSight::RvbGraph: {
+            // LDA $C0B0 / STA $C0F0 (control: CT = 15 - the high nibble) /
+            // STA $C70F (C0 = 15 - the low nibble) / LDA #0. Slot 7, the
+            // RVB Graph's.
+            auto card = std::make_unique<LeChatMauveCard>(7, LeChatMauveCard::Variant::RvbGraph);
+            const LeChatMauveCard* rvb = card.get();
+            mem.slotBus().plug(7, std::move(card));
+            program = {0xAD,0xB0,0xC0, 0x8D,0xF0,0xC0, 0x8D,0x0F,0xC7, 0xA9,0x00};
+            lastBytes = 2; landingCycles = 2;
+            stored = [rvb](Memory&) {
+                const auto& r = rvb->rvbGraph();
+                return static_cast<uint8_t>(((15 - r.textColour) << 4) | (15 - r.c[0])); };
+            break;
+        }
+        case OutOfSight::Uthernet: {
+            // LDA $C0B0 / LDX #$58 / STX $C0CA / LDX #$01 / STX $C0CB
+            // (PacketPage pointer $0158, the Individual Address) / STA $C0CC
+            // (its low byte) / LDA #0. No backend: nothing from the host.
+            auto card = std::make_unique<UthernetCard>(4);
+            const UthernetCard* nic = card.get();
+            mem.slotBus().plug(4, std::move(card));
+            program = {0xAD,0xB0,0xC0, 0xA2,0x58, 0x8E,0xCA,0xC0, 0xA2,0x01, 0x8E,0xCB,0xC0,
+                       0x8D,0xCC,0xC0, 0xA9,0x00};
+            lastBytes = 2; landingCycles = 2;
+            stored = [nic](Memory&) { return nic->chip().packetPage()[0x158]; };
+            break;
+        }
+        case OutOfSight::Uthernet2: {
+            // LDA $C0B0 / LDX #$40 / STX $C0C5 / LDX #$00 / STX $C0C6
+            // (address $4000, the TX buffer) / STA $C0C7 / LDA #0.
+            auto card = std::make_unique<UthernetIICard>(4);
+            const UthernetIICard* nic = card.get();
+            mem.slotBus().plug(4, std::move(card));
+            program = {0xAD,0xB0,0xC0, 0xA2,0x40, 0x8E,0xC5,0xC0, 0xA2,0x00, 0x8E,0xC6,0xC0,
+                       0x8D,0xC7,0xC0, 0xA9,0x00};
+            lastBytes = 2; landingCycles = 2;
+            stored = [nic](Memory&) { return nic->chip().txBufferBytes()[0]; };
+            break;
+        }
+        case OutOfSight::Mouse:
+        case OutOfSight::Ssc: {
+            // LDA $C0B0 / STA $C0C0 (the mouse's PIA: DDRA while CRA.2 is
+            // clear) or STA $C0CB (the 6551's control register) / LDA #0.
+            // From the blobs: the PIA's DDRA is its byte 10, after the card's
+            // bridge and the 68705; the control register is the SSC's byte 5.
+            const uint8_t low = where == OutOfSight::Mouse ? 0xC0 : 0xCB;
+            if (where == OutOfSight::Mouse) {
+                auto card = std::make_unique<MouseCard>(4);
+                const MouseCard* mouse = card.get();
+                mem.slotBus().plug(4, std::move(card));
+                stored = [mouse](Memory&) {
+                    Blob b; mouse->appendSnapshotState(b);
+                    return b[MouseCard::kSnapshotBytes - MC6821::kSnapshotBytes + 10]; };
+            } else {
+                auto card = std::make_unique<SuperSerialCard>(4);
+                const SuperSerialCard* ssc = card.get();
+                mem.slotBus().plug(4, std::move(card));
+                stored = [ssc](Memory&) { Blob b; ssc->appendSnapshotState(b); return b[5]; };
+            }
+            program = {0xAD,0xB0,0xC0, 0x8D,low,0xC0, 0xA9,0x00};
+            lastBytes = 2; landingCycles = 2;
+            break;
+        }
+        case OutOfSight::Grappler: {
+            // LDA $C0B0 / STA $C0C1 (the data latch, no strobe: nothing is
+            // printed) / LDA #0. The blob: 'GPC' 1, then the latch.
+            auto card = std::make_unique<GrapplerClassicCard>(4);
+            const GrapplerClassicCard* gr = card.get();
+            mem.slotBus().plug(4, std::move(card));
+            program = {0xAD,0xB0,0xC0, 0x8D,0xC1,0xC0, 0xA9,0x00};
+            lastBytes = 2; landingCycles = 2;
+            stored = [gr](Memory&) { Blob b; gr->appendSnapshotState(b); return b[4]; };
+            break;
+        }
         }
         stop = static_cast<uint16_t>(0x0800 + program.size());
         landing = static_cast<uint16_t>(stop - lastBytes);
@@ -708,7 +904,10 @@ void goBackOverRamOutOfSight(OutOfSight where, uint8_t step, bool expectLanding)
     assert(before.pc == stop);
     { auto st = ctl.lockState(); assert(ctl.debugCanStepBack() && "nothing says this stretch cannot be replayed"); }
     if (expectLanding) {
-        assert(before.stored == 0x5A && "the program did not store where the case says");
+        if (before.stored != expected) {
+            std::fprintf(stderr, "%s: stored $%02X, expected $%02X\n", what, before.stored, expected);
+            assert(false && "the program did not store where the case says");
+        }
         if (!ctl.debugStepBack()) {
             std::fprintf(stderr, "%s: an exact replay was refused\n", what);
             assert(false);
@@ -730,7 +929,12 @@ void goBackOverRamOutOfSight(OutOfSight where, uint8_t step, bool expectLanding)
 void testGoingBackOverRamOutOfSight()
 {
     for (OutOfSight where : {OutOfSight::RamWorksBank, OutOfSight::Saturn, OutOfSight::Slinky,
-                             OutOfSight::Videoterm, OutOfSight::UltraTerm, OutOfSight::EzColor}) {
+                             OutOfSight::Videoterm, OutOfSight::UltraTerm, OutOfSight::EzColor,
+                             OutOfSight::Mockingboard, OutOfSight::Phasor, OutOfSight::Echo,
+                             OutOfSight::EchoTms, OutOfSight::Alf, OutOfSight::MegaSam,
+                             OutOfSight::PassportMidi, OutOfSight::VidHd, OutOfSight::RvbGraph,
+                             OutOfSight::Uthernet, OutOfSight::Uthernet2, OutOfSight::Mouse,
+                             OutOfSight::Ssc, OutOfSight::Grappler}) {
         goBackOverRamOutOfSight(where, /*step=*/1, /*expectLanding=*/false);
         goBackOverRamOutOfSight(where, /*step=*/0, /*expectLanding=*/true);
     }
