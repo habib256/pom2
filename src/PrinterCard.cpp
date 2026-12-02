@@ -17,6 +17,7 @@
 // PrinterCard — see header for ROM layout + protocol notes.
 
 #include "PrinterCard.h"
+#include "HostIoEpoch.h"
 #include "Block512Backing.h"   // pom2::noteMediaWrite
 #include "PascalPrinterRom.h"
 #include "SlotRomAsm.h"
@@ -61,6 +62,10 @@ void PrinterCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     // the same byte appears there as the strobe, and spooling both would
     // double every character.
     if (low4 != 0 && low4 != 1) return;
+    // A Step Back replay prints nothing: counted, the byte gives the replay
+    // up (printed output is irreversible), and an exact replay never prints
+    // one — the original run's printing emptied the ring (HostIoEpoch.h).
+    if (pom2::HostReplayMute::active()) { pom2::noteMediaWrite(); return; }
     {
         std::lock_guard<std::mutex> lk(bufferMtx_);
         if (spool_.size() == kMaxSpoolBytes) {

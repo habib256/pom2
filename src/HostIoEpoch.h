@@ -80,6 +80,29 @@ inline void noteHostExchange()
     noteHostIo();
 }
 
+/// While one lives, a card on THIS thread is re-executing the past (Step
+/// Back / Run Back, EmulationController_TimeTravel.cpp) and must not touch
+/// the host: no backend poll, no receive, no byte handed to a peer, a port
+/// or the printer. The replay runs on the caller's thread with the CPU
+/// worker parked, so a thread-local count mutes exactly its accesses (the
+/// shape of HeatReplayMute). What a card would have exchanged it still
+/// COUNTS (noteHostIo / noteHostExchange / the media epoch): that is what
+/// abandons a replay that reached the outside, and an exact replay never
+/// does — every exchange the original run made is a replay barrier, and no
+/// replay starts before one. So the bytes a replay does not send were never
+/// owed to anyone, and what it does not poll stays in the host's queue for
+/// the live machine. Nests.
+class HostReplayMute {
+public:
+    HostReplayMute() { ++depth(); }
+    ~HostReplayMute() { --depth(); }
+    HostReplayMute(const HostReplayMute&) = delete;
+    HostReplayMute& operator=(const HostReplayMute&) = delete;
+    static bool active() { return depth() != 0; }
+private:
+    static int& depth() { static thread_local int d = 0; return d; }
+};
+
 } // namespace pom2
 
 #endif // POM2_HOST_IO_EPOCH_H

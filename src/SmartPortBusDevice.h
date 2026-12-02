@@ -104,6 +104,16 @@ public:
     /// responder answers BADUNIT instead ([F] the exact host error after
     /// the timeout, settled by a //c with a chain unplugged mid-session).
     virtual bool     present() const { return true; }
+    /// Is this unit a drive on the cable when the host's INIT scan comes?
+    /// A unit that is not takes no chain number: the scan numbers the
+    /// drives that ARE there 1, 2, 3… in cable order, with no hole for a
+    /// missing one ([B] Apple IIc Technical Reference, SmartPort; [C] Liron
+    /// INIT scan `$CE00`). Asked only at INIT: once numbered, a unit keeps
+    /// its number until the next bus reset whatever happens to its bay —
+    /// that is `present()`'s business. True by default, so an owner whose
+    /// list is already the chain (`SmartPortCard`, which drops a bay with no
+    /// drive before handing the list over) is numbered exactly as before.
+    virtual bool     joinsChainAtInit() const { return true; }
 };
 
 class SmartPortBusDevice {
@@ -238,7 +248,18 @@ private:
     // internal MIG drive is device 1. A device does not know its number
     // until told, so neither does this one.
     std::array<uint8_t, kMaxUnits> ids_{};   // 0 = not yet assigned
+    // One past the last slot that took a number — the INIT scan's cursor.
+    // On a chain where every slot joins (the //c's, and every chain before
+    // 2026-12-02) it is also the count, so the snapshot's byte is what it
+    // always was; on a Liron whose empty bays sit out (`joinsChainAtInit`)
+    // the table is sparse and this still names the last numbered slot,
+    // which is what `loadSnapshotState`'s truncation check reads.
     int assigned_ = 0;
+    /// A null slot joins, as every slot did before the rule existed.
+    bool joins(int index) const;
+    /// The `n`-th joining slot (1-based), or -1 — "count from 1" for a
+    /// host that never sent INIT.
+    int nthJoining(int n) const;
 
     // Receive side: raw wire bytes since the last packet boundary. The frame
     // is delimited by its own counts — $C8 can also be a data byte ($48 with

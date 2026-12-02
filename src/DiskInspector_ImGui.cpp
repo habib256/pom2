@@ -1,0 +1,420 @@
+// POM2 Apple II Emulator
+// Copyright (C) 2026 VERHILLE Arnaud
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+#include "DiskInspector_ImGui.h"
+
+#include "Block512Backing.h"
+#include "Disk35Image.h"
+#include "DiskIICard.h"
+#include "DiskInspectorDevices.h"
+#include "DiskInspectorPaint.h"
+#include "DiskSurfaceMap.h"
+#include "EmulationController.h"
+#include "HeadTrail.h"
+#include "MemoryHeatmap.h"
+#include "MemoryHeatmapView.h"
+#include "Pom2GL.h"
+
+#include "imgui.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace pom2 {
+namespace {
+using inspector::DriveView;
+using inspector::Kind;
+namespace dv = diskview;
+using namespace inspector::paint;
+
+// The Memory Heatmap's own read and write colours: one language for both tools.
+dv::Rgb heatColour(int kind)
+{
+    const auto c = heatview::kindColour(kind);
+    return {c.r, c.g, c.b};
+}
+
+struct Look {
+    bool showHead = true, showTrail = true;
+    dv::Rgb read, write;
+    const dv::TrailTime* time = nullptr;
+};
+
+// One side of a disc, `size` pixels across: its surface, the trail and the
+// head over it, the tooltip, and (3.5") its caption.
+void drawSide(const DiskInspectorPane& pane, const DriveView& d, int side, float size, const Look& look)
+{
+    using namespace surface;
+    const bool is35 = d.kind == Kind::Floppy35;
+    const auto& counts = side ? pane.counts1 : pane.counts;
+    ImGui::BeginGroup();
+    const auto pos = ImGui::GetCursorScreenPos();
+    ImGui::Image(static_cast<ImTextureID>(side ? pane.texture1 : pane.texture), ImVec2(size, size));
+    const bool hovered = ImGui::IsItemHovered();
+    const ImVec2 center{pos.x + size * .5f, pos.y + size * .5f};
+    const float radius = size * .5f;
+    auto* draw = ImGui::GetWindowDrawList();
+    if (look.showTrail) drawTrail(draw, center, radius, d, side, look.read, look.write, *look.time);
+    const bool headHere = !is35 || d.pos % 2 == side;
+    if (look.showHead && d.headKnown) drawHead(draw, center, radius, d, headHere);
+    if (hovered && !counts.empty()) {
+        const auto m = ImGui::GetMousePos();
+        const float x = 2 * (m.x - pos.x) / size - 1, y = 2 * (m.y - pos.y) / size - 1;
+        float turn = std::atan2(x, -y) / tau;
+        if (turn < 0) turn += 1;
+        const float r = std::sqrt(x * x + y * y);
+        if (!is35) {
+            const int i = index(x, y, static_cast<int>(counts.size()) / bins);
+            const int qt = dv::slotAtRadius(r, DiskImage::kQuarterTracks);
+            if (i >= 0)
+                ImGui::SetTooltip("Track %.2f   %.1f degrees\n%u transitions%s",
+                    double(i / bins * pane.trackStep) / 4, (i % bins) * 360.0 / bins,
+                    counts[static_cast<std::size_t>(i)], qt >= 0 && look.showTrail ? ages(*look.time, d.trail, qt).c_str() : "");
+        } else if (const int t = dv::slotAtRadius(r, dv::kTracks35); t >= 0) {
+            const std::string age = look.showTrail ? ages(*look.time, d.trail, t * 2 + side) : "";
+            if (pane.nominal) {
+                const auto spot = dv::spotAt35(t, turn, pane.blockCount, pane.interleave);
+                const int b = blockOf35(t, side, spot.sector, pane.blockCount);
+                const char* field = spot.field == dv::Field35::Data ? "data field"
+                    : spot.field == dv::Field35::Address ? "address field" : "gap";
+                if (b >= 0)
+                    ImGui::SetTooltip("Side %d, track %d   sector %d, block %d\n%s%s",
+                                      side, t, spot.sector, b, field, age.c_str());
+                else
+                    ImGui::SetTooltip("Side %d, track %d   gap%s", side, t, age.c_str());
+            } else {
+                const int bin = std::min(bins - 1, static_cast<int>(turn * bins));
+                ImGui::SetTooltip("Side %d, track %d   %.1f degrees\n%u transitions%s", side, t,
+                                  turn * 360.0, counts[static_cast<std::size_t>(t * bins + bin)], age.c_str());
+            }
+        }
+    }
+    if (is35) {
+        if (look.showHead && d.headKnown && headHere)
+            ImGui::Text("Side %d  ·  head", side);
+        else
+            ImGui::TextDisabled("Side %d", side);
+    }
+    ImGui::EndGroup();
+}
+
+// The disc(s) of a mounted floppy: one for a 5.25" disk or a 400K 3.5", the
+// two sides of a 3.5" side by side when the pane is wide enough for both at
+// 11 lines across, else one above the other.
+void drawFloppy(const DiskInspectorPane& pane, const DriveView& d, const Look& look)
+{
+    const bool is35 = d.kind == Kind::Floppy35;
+    const int sides = is35 && !pane.counts1.empty() ? 2 : 1;
+    const auto avail = ImGui::GetContentRegionAvail();
+    const float width = std::max(1.f, avail.x);
+    const float gap = ImGui::GetStyle().ItemSpacing.x;
+    const float line = ImGui::GetFrameHeightWithSpacing();
+    // No taller than leaves the lines under the disc(s) and the controls in
+    // view (they scroll in a window too short for even that).
+    const float room = std::max(10 * line, avail.y - 10 * line);
+    const bool across = sides == 2 && (width - gap) * .5f >= 11 * ImGui::GetFontSize();
+    const float size = across ? std::min(std::floor((width - gap) * .5f), room)
+                     : sides == 2 ? std::min(width, std::max(8 * line, room * .5f - line))
+                                  : std::min(width, room);
+    for (int side = 0; side < sides; ++side) {
+        if (side && across) ImGui::SameLine();
+        drawSide(pane, d, side, size, look);
+    }
+    ImGui::TextWrapped("%s", d.label.c_str());
+    if (is35 && pane.nominal) {
+        ImGui::TextDisabled("Nominal layout, not a flux capture");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("This image holds blocks only. The picture is where POM2's drive\n"
+                              "lays them out: five speed zones of 12 to 8 sectors (18 on a\n"
+                              "1.44 MB disk), gaps dark, address fields dim, data bright.");
+    }
+    if (!look.showHead || !d.headKnown) {
+        if (is35 && !d.headKnown && look.showHead)
+            ImGui::TextDisabled("No block read in the last 3 s");
+        return;
+    }
+    if (is35)
+        ImGui::Text("Track %d  side %d", d.pos / 2, d.pos % 2);
+    else
+        ImGui::Text("Track %.2f", d.pos / 4.0);
+    if (d.turn >= 0 && !is35) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s%.1f°", d.estimated ? "~" : "", d.turn * 360);
+        if (d.estimated && ImGui::IsItemHovered())
+            ImGui::SetTooltip("Angle estimated from the nibble cursor.");
+    }
+    if (ImGui::GetContentRegionAvail().x > ImGui::GetFontSize() * 12) ImGui::SameLine();
+    if (d.derived) {
+        ImGui::TextDisabled("Derived from block access");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("This unit serves blocks; POM2 models no head for it.\n"
+                              "The head stands where the last block it served lies\n"
+                              "on a real disk of this format.");
+    } else {
+        ImGui::TextDisabled("%s", d.spinning ? "Spinning" : "Parked");
+    }
+}
+
+// Capture what `d` holds into the pane's counts (both sides of a 3.5") and
+// upload them, under one lock.
+void capturePane(DiskInspectorPane& pane, const DriveView& d, EmulationController& ctl, bool color)
+{
+    pane.counts.clear();
+    pane.counts1.clear();
+    {
+        auto state = ctl.lockState();
+        for (auto& dev : inspector::devices(state, ctl)) {
+            if (dev.id != d.id || !dev.loaded() || dev.path() != d.path) continue;
+            if (dev.card) {
+                const auto& image = dev.card->driveImage(dev.drive);
+                pane.trackStep = image.isWoz() ? 1 : 4;
+                pane.counts = surface::capture(image, pane.trackStep);
+            } else if (dev.image35) {
+                pane.counts = dv::capture35(*dev.image35, 0, pane.nominal);
+                if (dev.image35->headCount() > 1) pane.counts1 = dv::capture35(*dev.image35, 1, pane.nominal);
+                pane.blockCount = dev.image35->blockCount();
+                pane.interleave = dev.image35->gcrFormat().interleave;
+            }
+        }
+    }
+    pane.path = d.path;
+    pane.capturedId = d.id;
+    pane.blockMap = false;
+    pane.colorTexture = color;
+    if (!pane.counts.empty()) uploadSurface(pane.texture, pane.counts, color);
+    if (!pane.counts1.empty()) uploadSurface(pane.texture1, pane.counts1, color);
+}
+
+std::string followLabel(const DiskInspectorPane& pane, const std::vector<DriveView>& drives)
+{
+    for (const auto& d : drives)
+        if (d.id == pane.drive) return "Drive in use: " + d.label;
+    return "Drive in use";
+}
+}  // namespace
+
+DiskInspectorWindow::DiskInspectorWindow()
+{
+    panes_[0].follow = true;
+}
+
+void DiskInspectorWindow::inspect(int id)
+{
+    panes_[0].drive = id;
+    panes_[0].follow = false;
+    panes_[0].counts.clear();
+    followRead_ = true;   // an explicit choice outranks the stored one
+    focus_ = true;
+}
+
+void DiskInspectorWindow::releaseTextures()
+{
+    for (auto& pane : panes_) {
+        if (pane.texture) glDeleteTextures(1, &pane.texture);
+        if (pane.texture1) glDeleteTextures(1, &pane.texture1);
+        pane.texture = pane.texture1 = 0;
+    }
+}
+
+void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
+{
+    auto& panes = panes_;
+    if (!open) {
+        // Closed: stop recording block maps (drawn every frame, so this runs
+        // the frame it closes).
+        if (panes[0].observing) {
+            auto state = ctl.lockState();
+            for (auto& dev : inspector::devices(state, ctl))
+                if (dev.blocks) dev.blocks->stopObservingBlocks();
+            panes[0].observing = false;
+        }
+        return;
+    }
+    ImGui::SetNextWindowSize(ImVec2(640, 640), ImGuiCond_FirstUseEver);
+    if (focus_) { ImGui::SetNextWindowFocus(); focus_ = false; }
+    if (!ImGui::Begin("Disk Inspector", &open)) {
+        ImGui::End();
+        return;
+    }
+    const bool appearing = ImGui::IsWindowAppearing();
+    auto* storage = ImGui::GetStateStorage();
+    const auto headKey = ImGui::GetID("Show head");
+    const auto trailKey = ImGui::GetID("Head trail");
+    const auto colorKey = ImGui::GetID("Color");
+    const ImGuiID followKey[2] = {ImGui::GetID("Drive in use 0"), ImGui::GetID("Drive in use 1")};
+    if (!followRead_) {
+        for (int n = 0; n < 2; ++n) panes[n].follow = storage->GetBool(followKey[n], n == 0);
+        followRead_ = true;
+    }
+    Look look;
+    look.showHead = storage->GetBool(headKey, true);
+    look.showTrail = storage->GetBool(trailKey, true);
+    bool color = storage->GetBool(colorKey, true);
+    look.read = heatColour(HeatData::Read);
+    look.write = heatColour(HeatData::Write);
+    const int paneCount = compare_ ? 2 : 1;
+
+    uint32_t now = 0;
+    std::vector<DriveView> drives;
+    {
+        auto state = ctl.lockState();
+        bool following = false;
+        for (int n = 0; n < paneCount; ++n) following |= panes[n].follow;
+        drives = inspector::gather(state, ctl, look.showHead, panes, paneCount, now, following);
+    }
+    // The disk turbo's frames count at the machine's normal rate (TrailTime).
+    {
+        const int budget = ctl.getCyclesPerFrame(), base = ctl.getBaseCyclesPerFrame();
+        time_.advance(now, ctl.turboOverrideActive() && budget > base && budget > 0
+                               ? static_cast<double>(base) / budget : 1.0);
+    }
+    look.time = &time_;
+    for (auto& d : drives)   // a derived head stands while its access is fresh
+        if (d.derived && time_.level(d.headAt) <= 0) d.headKnown = d.derived = false;
+    std::vector<dv::Activity> activity;
+    activity.reserve(drives.size());
+    for (const auto& d : drives) activity.push_back({d.id, dv::idleOf(d.active, d.lastAccess, time_)});
+    for (int n = 0; n < paneCount; ++n)
+        if (panes[n].follow)
+            if (const int id = dv::follow(follow_[n], activity, time_.shownNow()); id >= 0) panes[n].drive = id;
+
+    const bool stacked = compare_ && ImGui::GetContentRegionAvail().x < 32 * ImGui::GetFontSize();
+    if (drives.empty()) {
+        ImGui::TextWrapped("This machine has no disk drive and no block device with a disk in it.");
+    } else if (ImGui::BeginTable(stacked ? "SurfacesStacked" : "Surfaces", stacked ? 1 : paneCount,
+                                 ImGuiTableFlags_SizingStretchSame)) {
+        for (int n = 0; n < paneCount; ++n) {
+            ImGui::TableNextColumn();
+            ImGui::PushID(n);
+            auto& pane = panes[n];
+            auto selected = std::find_if(drives.begin(), drives.end(),
+                [&](const DriveView& d) { return d.id == pane.drive; });
+            const bool changed = selected == drives.end();
+            if (changed) {
+                const auto preferred = [&](const DriveView& d) {
+                    return d.loaded && (!n || d.id != panes[0].drive);
+                };
+                selected = std::find_if(drives.begin(), drives.end(), preferred);
+                if (selected == drives.end()) {
+                    selected = drives.begin();
+                    if (n && selected->id == panes[0].drive && drives.size() > 1) ++selected;
+                }
+            }
+            pane.drive = selected->id;
+            const DriveView& d = *selected;
+            if (d.kind == Kind::Blocks) {
+                pane.counts.clear();
+                pane.counts1.clear();
+                drawBlockMap(pane, d, look.read, look.write, time_);
+            } else if (!d.loaded) {
+                pane.counts.clear();
+                pane.counts1.clear();
+                ImGui::TextWrapped("%s", d.label.c_str());
+                ImGui::TextWrapped(d.kind == Kind::Floppy35 ? "Insert a 3.5-inch disk in this drive."
+                                                            : "Insert a 5.25-inch disk in this drive.");
+            } else {
+                if (changed || appearing || pane.blockMap || pane.capturedId != d.id || pane.path != d.path ||
+                    pane.counts.empty()) {
+                    capturePane(pane, d, ctl, color);
+                } else if (pane.colorTexture != color) {
+                    uploadSurface(pane.texture, pane.counts, color);
+                    if (!pane.counts1.empty()) uploadSurface(pane.texture1, pane.counts1, color);
+                    pane.colorTexture = color;
+                }
+                if (!pane.counts.empty()) drawFloppy(pane, d, look);
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::Separator();
+    for (int n = 0; n < paneCount && !drives.empty(); ++n) {
+        auto& pane = panes[n];
+        const auto selected = std::find_if(drives.begin(), drives.end(),
+            [&](const DriveView& d) { return d.id == pane.drive; });
+        ImGui::PushID(n);
+        ImGui::SetNextItemWidth(-1);
+        const std::string preview = pane.follow ? followLabel(pane, drives)
+            : selected == drives.end() ? std::string("Select drive") : selected->label;
+        if (ImGui::BeginCombo("##drive", preview.c_str())) {
+            if (ImGui::Selectable("Drive in use", pane.follow)) {
+                pane.follow = true;
+                follow_[n] = dv::Follow{};
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Follow the drive or volume being read or written, in emulated time.");
+            ImGui::Separator();
+            for (const auto& drive : drives) {
+                if (ImGui::Selectable(drive.label.c_str(), !pane.follow && drive.id == pane.drive)) {
+                    pane.follow = false;
+                    if (drive.id != pane.drive) {
+                        pane.drive = drive.id;
+                        pane.counts.clear();
+                    }
+                }
+            }
+            ImGui::EndCombo();
+        }
+        storage->SetBool(followKey[n], pane.follow);
+        ImGui::PopID();
+    }
+    if (ImGui::Checkbox("Compare drives", &compare_) && compare_) panes[1].counts.clear();
+    ImGui::SameLine();
+    if (ImGui::Button("Refresh"))
+        for (auto& pane : panes) pane.counts.clear();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Capture the mounted surfaces again after disk writes.");
+    if (ImGui::Checkbox("Show head", &look.showHead)) storage->SetBool(headKey, look.showHead);
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Head trail", &look.showTrail)) storage->SetBool(trailKey, look.showTrail);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Where the head has been, fading over about 3 s.\n"
+                          "Recorded by the drive at each step, motor stop and write;\n"
+                          "paused, the trail stands still.");
+    ImGui::SameLine();
+    if (ImGui::Checkbox("Color", &color)) storage->SetBool(colorKey, color);
+    const float h = ImGui::GetTextLineHeight();
+    auto swatch = [h](ImU32 tint, float width) {
+        const auto at = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddRectFilled({at.x, at.y + h * .25f}, {at.x + width, at.y + h * .8f}, tint);
+        ImGui::Dummy({width, h});
+        ImGui::SameLine();
+    };
+    const auto scale = ImGui::GetCursorScreenPos();
+    for (unsigned band = 0; band < 6; ++band) {
+        const auto rgb = surface::densityColor(band * 10);
+        const auto gray = band * 51;
+        const auto tint = color ? IM_COL32(rgb[0], rgb[1], rgb[2], 255) : IM_COL32(gray, gray, gray, 255);
+        ImGui::GetWindowDrawList()->AddRectFilled({scale.x + band * h, scale.y + h * .25f},
+            {scale.x + (band + 1) * h, scale.y + h * .8f}, tint);
+    }
+    ImGui::Dummy({6 * h, h});
+    ImGui::SameLine();
+    ImGui::TextWrapped("0 - 50+ transitions per 1/1024 turn");
+    swatch(colour(look.read, 1.f), h);
+    ImGui::TextUnformatted("Read");
+    ImGui::SameLine();
+    swatch(colour(look.write, 1.f), h);
+    ImGui::TextUnformatted("Written");
+    ImGui::SameLine();
+    ImGui::TextDisabled("fading over ~3 s");
+
+    ImGui::End();
+}
+
+}  // namespace pom2

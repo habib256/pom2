@@ -134,17 +134,29 @@ inline std::vector<ConnectorSection> buildConnectorLayout(const ProfileConfig& c
                               "Hand controls (DB-9)",
                               builtInLabel(4), {}});
         // The disk port chains external drives; the drives themselves are
-        // mounted in Internal Disks & Media, not here. On the //c its row is
-        // the SmartPort chain (slot 5) and the internal drive is the 5.25"
-        // (slot 6). The //c+ swapped them: its internal drive is a 3.5"
-        // behind the MIG (slot 5) and the rear port is where a 5.25" goes
-        // (slot 6), SmartPort devices chained after it.
+        // mounted in Internal Disks & Media, not here. 3.5" drives come
+        // first on the cable and a 5.25" last — a 5.25" (and the Disk IIc,
+        // which has no pass-through connector at all) ends the chain.
+        //   //c: the internal drive is the 5.25" (slot 6); the rear port takes
+        //   the UniDisk 3.5 chain (slot 5), then one external 5.25" (slot 6
+        //   drive 2). [B] Apple II UniDisk 3.5 Owner's Manual (1984) p. 3:
+        //   "a maximum of two UniDisk 3.5 drives, or one UniDisk 3.5 and a
+        //   Disk IIc"; p. 8 Fig. 10: the Disk IIc plugs into the UniDisk.
+        //   Only the 32 KB //c ROMs (ROM 0 and later) serve a UniDisk 3.5
+        //   ([B] Apple II Technical Notes, UniDisk 3.5 #2).
+        //   //c+: the internal drive is a 3.5" behind the MIG (slot 5 drive 1);
+        //   the rear port takes Apple 3.5 Drives first, then UniDisk 3.5s,
+        //   then up to two 5.25" — slot 6 drives 1 AND 2 are both EXTERNAL
+        //   there. [B] Apple TIL 03435 "Apple IIc Plus: External Drive
+        //   Configurations" (1988): at most three external drives; [B] Apple
+        //   3.5 Drive Owner's Guide (1986) App. A: "all 3.5-inch drives should
+        //   come before any 5.25-inch drives in the chain".
         ports.rows.push_back({ConnectorKind::ExternalPort, plus ? 6 : 5,
                               "Disk port (DB-19)",
-                              plus ? "external 5.25\" drive (Disk II firmware, "
-                                     "IWM) + SmartPort chain"
-                                   : "external 5.25\" drive (drive 2) + "
-                                     "SmartPort chain", {}});
+                              plus ? "Apple 3.5 / UniDisk 3.5 chain, then the "
+                                     "external 5.25\" drives last (slot 6)"
+                                   : "UniDisk 3.5 / SmartPort chain, then the "
+                                     "external 5.25\" drive last (drive 2)", {}});
         // The one connector on a //c that takes a card the user picks: the
         // video expansion, i.e. the Chat Mauve "Adaptateur IIc". On //c PAL
         // the profile solders it on, and the row becomes read-only by way of

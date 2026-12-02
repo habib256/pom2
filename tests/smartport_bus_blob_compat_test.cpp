@@ -210,6 +210,110 @@ int main()
               "a truncated id table is rejected");
     }
 
+    // ── 4. an empty bay is no drive (the Liron's rule, 2026-12-02) ──────
+    // `joinsChainAtInit` false: the INIT scan skips the slot, so the drives
+    // behind it are numbered on without a hole; once numbered, a slot keeps
+    // its number until the next bus reset whatever its bay does. The bus
+    // blob is unchanged in format — the sparse id table IS the map — so a
+    // session written by 1.3.0 (every slot numbered) and one written now
+    // both restore the numbering their guest saw.
+    {
+        struct Bay final : SmartPortBusUnit {
+            bool media = false;
+            bool     hasMedia()       const override { return media; }
+            uint32_t blockCount()     const override { return media ? 4 : 0; }
+            bool     writeProtected() const override { return false; }
+            bool     isUnidisk35()    const override { return true; }
+            bool     readBlock(uint32_t, uint8_t out[512]) override { std::memset(out, 0x5A, 512); return media; }
+            bool     writeBlock(uint32_t, const uint8_t*) override { return media; }
+            bool     joinsChainAtInit() const override { return media; }
+        };
+        const std::vector<uint8_t> init = { 0x05, 0x01, 0x00 };
+        const std::vector<uint8_t> status = { 0x00, 0x03, 0x00, 0x00, 0x00 };
+        auto wire = [](SmartPortBusDevice& bus, Bay* bays) {
+            for (int i = 0; i < SmartPortBusDevice::kMaxUnits; ++i) bus.setUnit(i, &bays[i]);
+            bus.setUnitCount(SmartPortBusDevice::kMaxUnits);
+            bus.reset();
+        };
+
+        // One disk, in bay 5: ONE device, numbered 1, and it is the last.
+        Bay bays[SmartPortBusDevice::kMaxUnits];
+        bays[5].media = true;
+        SmartPortBusDevice bus;
+        wire(bus, bays);
+        check(transact(bus, frame(0x81, 0x00, init)) == 0x7F,
+              "one disk in bay 5: the first INIT answers \"last device\"");
+        check(bus.bayForChainNumber(1) == 5 && bus.bayForChainNumber(2) == -1,
+              "chain number 1 is bay 5, and there is no number 2");
+        check(transact(bus, frame(0x01, 0x00, status)) == 0x00,
+              "device 1 answers STATUS");
+        check(transact(bus, frame(0x02, 0x00, status)) == 0x11,
+              "device 2 is no device ($11 bad unit)");
+
+        // Bays 0 and 5: two devices, 1 → bay 0, 2 → bay 5.
+        Bay two[SmartPortBusDevice::kMaxUnits];
+        two[0].media = two[5].media = true;
+        SmartPortBusDevice chain;
+        wire(chain, two);
+        check(transact(chain, frame(0x81, 0x00, init)) == 0x00 &&
+              transact(chain, frame(0x82, 0x00, init)) == 0x7F,
+              "bays 0 and 5: two INITs, the second is the last");
+        check(chain.bayForChainNumber(1) == 0 && chain.bayForChainNumber(2) == 5,
+              "numbered in bay order with no hole: 1 = bay 0, 2 = bay 5");
+        // No renumbering under a running guest: a bay emptied keeps its
+        // number (offline), a bay filled waits for the next bus reset.
+        two[0].media = false;
+        two[3].media = true;
+        check(chain.bayForChainNumber(1) == 0 && chain.bayForChainNumber(2) == 5,
+              "an eject and an insert after INIT move no number");
+        check(transact(chain, frame(0x01, 0x00, status)) == 0x00,
+              "the emptied bay still answers STATUS (offline), at its number");
+        check(transact(chain, frame(0x03, 0x00, status)) == 0x11,
+              "the bay filled after INIT has no number until the next scan");
+        chain.busReset();
+        transact(chain, frame(0x81, 0x00, init));
+        transact(chain, frame(0x82, 0x00, init));
+        check(chain.bayForChainNumber(1) == 3 && chain.bayForChainNumber(2) == 5,
+              "after a bus reset the scan numbers the chain as it is now");
+
+        // A blob from a chain numbered the OLD way (every bay, 1..14 — what
+        // POM2 1.3.0 wrote for a Liron with one disk in bay 5), restored
+        // onto bays that follow the new rule: the guest's numbers stand.
+        Unit all[SmartPortBusDevice::kMaxUnits];
+        SmartPortBusDevice old;
+        for (int i = 0; i < SmartPortBusDevice::kMaxUnits; ++i) old.setUnit(i, &all[i]);
+        old.setUnitCount(SmartPortBusDevice::kMaxUnits);
+        old.reset();
+        for (int n = 1; n <= SmartPortBusDevice::kMaxUnits; ++n)
+            transact(old, frame(uint8_t(0x80 | n), 0x00, init));
+        std::vector<uint8_t> oldBlob;
+        old.appendSnapshotState(oldBlob);
+        SmartPortBusDevice restoredOld;
+        wire(restoredOld, bays);                       // only bay 5 holds a disk
+        check(restoredOld.loadSnapshotState(oldBlob.data(), oldBlob.size()) == oldBlob.size(),
+              "a 14-unit blob loads onto a one-disk chain");
+        check(restoredOld.bayForChainNumber(6) == 5 && restoredOld.bayForChainNumber(1) == 0 &&
+              restoredOld.bayForChainNumber(14) == 13,
+              "…and keeps all fourteen numbers its guest saw (6 = bay 5) until a bus reset");
+        check(transact(restoredOld, frame(0x06, 0x00, status)) == 0x00,
+              "device 6 still reaches the disk in bay 5");
+
+        // And the other way: the sparse table this build writes reads back
+        // the same into a bus where every slot joins (an older build).
+        std::vector<uint8_t> newBlob;
+        bus.appendSnapshotState(newBlob);
+        SmartPortBusDevice olderReader;
+        Unit any[SmartPortBusDevice::kMaxUnits];
+        for (int i = 0; i < SmartPortBusDevice::kMaxUnits; ++i) olderReader.setUnit(i, &any[i]);
+        olderReader.setUnitCount(SmartPortBusDevice::kMaxUnits);
+        check(olderReader.loadSnapshotState(newBlob.data(), newBlob.size()) == newBlob.size() &&
+              olderReader.bayForChainNumber(1) == 5,
+              "the sparse table reads back as written: device 1 = bay 5");
+        std::vector<uint8_t> again;
+        olderReader.appendSnapshotState(again);
+        check(again == newBlob, "…and writes back byte for byte (a session's canonical round trip)");
+    }
+
     std::printf(g_failures ? "\nFAILED (%d)\n" : "\nPASS\n", g_failures);
     return g_failures ? 1 : 0;
 }

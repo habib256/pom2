@@ -87,6 +87,10 @@ public:
     /// The //c+ (MIG + shared IWM), as opposed to the plain //c.
     virtual uint8_t debugRomBank() const { return 0; }
     virtual bool isIIcPlus() const { return false; }
+    /// A 32 KB //c-class ROM (bank 1 present). False on the 16 KB ROM 255,
+    /// which has no SmartPort firmware ([C] its $C500 page carries no block-
+    /// device signature; [B] Apple II Technical Notes, UniDisk 3.5 #2).
+    virtual bool hasAltRomBank() const { return false; }
     /// Canonical additional firmware for snapshot compatibility checks.
     /// Must not read the bus, alter ROMBANK, or include volatile state.
     virtual void appendSnapshotFirmware(std::vector<uint8_t>&) const {}

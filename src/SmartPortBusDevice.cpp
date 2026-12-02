@@ -155,11 +155,28 @@ SmartPortBusUnit* SmartPortBusDevice::unitFor(uint8_t chainNumber) const
         if (ids_[static_cast<std::size_t>(i)] != 0 &&
             ids_[static_cast<std::size_t>(i)] == chainNumber)
             u = units_[static_cast<std::size_t>(i)];
-    // No INIT seen (a host that skips the scan): count from 1, as a chain
-    // freshly powered next to a Liron would be numbered.
-    if (!u && assigned_ == 0 && chainNumber >= 1 && chainNumber <= unitCount_)
-        u = units_[static_cast<std::size_t>(chainNumber - 1)];
+    // No INIT seen (a host that skips the scan): count from 1 over the drives
+    // on the cable, as a chain freshly powered next to a Liron would be
+    // numbered.
+    if (!u && assigned_ == 0) {
+        const int i = nthJoining(chainNumber);
+        if (i >= 0) u = units_[static_cast<std::size_t>(i)];
+    }
     return (u && u->present()) ? u : nullptr;
+}
+
+bool SmartPortBusDevice::joins(int index) const
+{
+    const SmartPortBusUnit* u = units_[static_cast<std::size_t>(index)];
+    return !u || u->joinsChainAtInit();
+}
+
+int SmartPortBusDevice::nthJoining(int n) const
+{
+    if (n < 1) return -1;
+    for (int i = 0; i < unitCount_; ++i)
+        if (joins(i) && --n == 0) return i;
+    return -1;
 }
 
 void SmartPortBusDevice::reset()
@@ -226,8 +243,10 @@ bool SmartPortBusDevice::transactionInvolves(unsigned unitMask) const
         if (ids_[static_cast<std::size_t>(i)] != 0 &&
             ids_[static_cast<std::size_t>(i)] == target)
             return (unitMask >> i) & 1u;
-    if (assigned_ == 0 && target >= 1 && target <= unitCount_)
-        return (unitMask >> (target - 1)) & 1u;
+    if (assigned_ == 0) {
+        const int i = nthJoining(target);
+        if (i >= 0) return (unitMask >> i) & 1u;
+    }
     // A number no slot answers to: nothing of ours can be corrupted, but the
     // frame is going nowhere anyway — let it go.
     return true;
@@ -434,9 +453,22 @@ void SmartPortBusDevice::serveCommand(const std::array<uint8_t, 7>& header,
         // host's next scan differently from the chain that was captured
         // (bug hunt #13). A real host never sends it; a guest driving the
         // bus by hand can.
-        if (header[0] != 0 && assigned_ < unitCount_)
-            ids_[static_cast<std::size_t>(assigned_++)] = header[0];
-        const uint8_t status = (assigned_ >= unitCount_) ? 0xFF : 0x00;
+        //
+        // A slot that is no drive at this INIT (`joinsChainAtInit` false: a
+        // Liron bay with no disk) is skipped, so the drives behind it take
+        // the next numbers — the rule `SmartPortCard::ensureChain` applies
+        // to its own list (2026-12-02). Where every slot joins, this is the
+        // old `ids_[assigned_++]` exactly.
+        int next = assigned_;
+        while (next < unitCount_ && !joins(next)) ++next;
+        if (header[0] != 0 && next < unitCount_) {
+            ids_[static_cast<std::size_t>(next)] = header[0];
+            assigned_ = next + 1;
+        }
+        // "Last device" when no drive is left behind the cursor.
+        int more = assigned_;
+        while (more < unitCount_ && !joins(more)) ++more;
+        const uint8_t status = (more >= unitCount_) ? 0xFF : 0x00;
         buildReply(status, nullptr, 0, false);
         break;
     }

@@ -34,13 +34,17 @@
 // longPathAware manifest AND the system switch; POM2.exe carries the first,
 // test binaries and RetroArch neither.
 
+#include "AcmeReport.h"
 #include "AiControlServer.h"
 #include "AtomicFileReplace.h"
+#include "Cc65DebugInfo.h"
+#include "DebuggerSourceMap.h"
 #include "DiskImage.h"
 #include "EmulationController.h"
 #include "PrinterRender.h"
 #include "ProgramLoad.h"
 #include "SessionFiles.h"
+#include "SessionMedia.h"
 #include "SnapshotIO.h"
 #include "SystemProfile.h"
 #include "Utf8Args.h"
@@ -145,6 +149,74 @@ void helpers(const fs::path& dir)
     fs::rename(b, c, ec);
     assert(!ec && fs::exists(c) && !fs::exists(b));
     assert(fs::remove(c, ec) && !ec && !fs::exists(c));
+}
+
+// Bytes that are not UTF-8, where a file name comes from another program's
+// file: cc65 and ACME copy a name as the C runtime handed it to them, the
+// ANSI code page on Windows ("D\xE9mo.s"). u8path threw on it there, from the
+// Debugger's Source pane on the UI thread: the process ended. fsPath and
+// utf8 throw on nothing; the three readers make such a name UTF-8 where it
+// enters (Windows-1252), so the row opens "Démo.s" on every system.
+void foreignBytes(const fs::path& dir)
+{
+    std::puts("names that are not UTF-8");
+    const std::string latin = "D\xE9mo.s";                // é in Windows-1252
+    const std::string named = "D" + kE + "mo.s";           // the same, UTF-8
+    const auto wellFormed = [](const std::string& t) {
+        for (std::size_t i = 0; i < t.size();) {
+            char32_t cp = 0;
+            const std::size_t n = pom2::utf8detail::sequenceAt(t, i, cp);
+            if (!n) return false;
+            i += n;
+        }
+        return true;
+    };
+    assert(pom2::utf8OrWindows1252(latin) == named);
+    assert(pom2::utf8OrWindows1252(named) == named && "UTF-8 is left alone");
+    assert(pom2::utf8OrWindows1252("\x80\x9F") == "\xE2\x82\xAC\xC5\xB8" && "the euro sign, Y with diaeresis");
+    for (const std::string& hostile : {std::string("\xFF"), std::string("\xE6\x97"), std::string("\xC0\xAF"),
+                                      std::string("\xED\xA0\x80"), std::string("a\xF5z"), latin}) {
+        assert(wellFormed(pom2::utf8OrWindows1252(hostile)));
+        const fs::path p = pom2::fsPath(hostile);           // never throws
+        (void)pom2::utf8(p);
+#ifndef _WIN32
+        assert(pom2::utf8(p) == hostile && "POSIX: the bytes reach the system as they are");
+#endif
+    }
+#ifdef _WIN32
+    assert(pom2::fsPath(latin) == pom2::fsPath(named) && "read as Windows-1252");
+    // A lone surrogate (NTFS holds one) comes back from utf8 as three bytes
+    // that fsPath reads back to the same name.
+    const fs::path lone(std::wstring(L"x") + wchar_t(0xD800) + L"y");
+    assert(pom2::fsPath(pom2::utf8(lone)).native() == lone.native());
+#endif
+    // The three readers, the file on disk under its UTF-8 name.
+    { std::ofstream(dir / pom2::fsPath(named)) << "; demo\n"; }
+    const auto row = [&](const std::string& map) {
+        pom2::DebuggerSourceMap sources;
+        std::string error;
+        assert(sources.load(map, error));
+        pom2::DebugAddress at;
+        at.addr = 0x0800;
+        const auto* entry = sources.lookup(at);
+        assert(entry && entry->file == named && fs::exists(dir / pom2::fsPath(entry->file)));
+    };
+    row("$0800-$0801 \"" + latin + "\" 7\n");
+    pom2::cc65dbg::Conversion cc65;
+    std::string error;
+    assert(pom2::cc65dbg::toSourceMap(
+        "version\tmajor=2,minor=0\n"
+        "file\tid=0,name=\"" + latin + "\",size=1,mtime=0x0,mod=0\n"
+        "seg\tid=0,name=\"CODE\",start=0x000800,size=0x0002,addrsize=absolute,type=ro\n"
+        "span\tid=0,seg=0,start=0,size=2\n"
+        "line\tid=0,file=0,line=7,span=0\n", cc65, error));
+    row(cc65.text);
+    pom2::acme::Conversion acme;
+    assert(pom2::acme::toSourceMap("\n; ******** Source: " + latin + "\n"
+                                   "     7  0800 a900               \tlda #$00\n", acme, error));
+    row(acme.text);
+    assert(acme.sourceText.count(named) == 1 && "the listed text is filed under the name the row gives");
+    fs::remove(dir / pom2::fsPath(named));
 }
 
 // The environment: a path variable read through the wide environment.
@@ -257,6 +329,147 @@ void fence(const fs::path& dir)
     fs::current_path(previous);
 }
 
+// The /net fence's edges (SessionMedia.h), where they meet the system.
+// Linux decides by the mount a lookup is made in, as /proc/self/mountinfo
+// names it, not by the folder's name: the -hosts map, a program map (named
+// by path or by bare name) or a FUSE automounter, mounted anywhere, refuses;
+// a map of home folders, a direct trigger and an offset mount (below a host
+// already chosen) do not. No autofs mount is made here: the lines are the
+// kernel's format, fed to the parser the walk uses (the Linux CI job also
+// runs the walk against real maps: session_machine, realAutomounter).
+void fenceEdges(const fs::path& dir)
+{
+    std::puts("the /net fence's edges");
+#ifndef _WIN32
+    {
+        // A link's target is read into a fixed buffer, whatever size the
+        // file system reports for it; a long one still resolves.
+        std::error_code ec;
+        const fs::path link = dir / "long-link";
+        fs::remove(link, ec);
+        std::string target = pom2::utf8(dir);
+        while (target.size() < 900) target += "/.";
+        fs::create_directory_symlink(pom2::fsPath(target), link, ec);
+        assert(!ec);
+        assert(!pom2::physicallyReachesAutomount(pom2::utf8(link / "x.dsk")) && "followed, and local");
+        fs::remove(link, ec);
+    }
+#endif
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    unsigned long devMajor = 0, devMinor = 0;
+    pom2::LinuxMountKind kind = pom2::LinuxMountKind::Other;
+    const auto parse = [&](const std::string& line) {
+        devMajor = devMinor = 9999;
+        kind = pom2::LinuxMountKind::Other;
+        return pom2::readMountinfoLine(line, devMajor, devMinor, kind);
+    };
+    assert(parse("37 25 0:32 / /net rw,relatime shared:20 - autofs -hosts "
+                "rw,fd=7,pgrp=1234,timeout=300,minproto=5,maxproto=5,indirect,pipe_ino=4567"));
+    assert(devMajor == 0 && devMinor == 32 && kind == pom2::LinuxMountKind::AnyHost);
+    assert(parse("90 1 0:91 / /srv/nfs rw - autofs -hosts rw,indirect") &&
+           devMinor == 91 && kind == pom2::LinuxMountKind::AnyHost && "another name, no optional field");
+    assert(parse("38 37 0:33 / /net/h/export rw,relatime shared:21 - autofs -hosts "
+                "rw,fd=7,pgrp=1234,timeout=300,minproto=5,maxproto=5,offset,pipe_ino=4567") &&
+           kind == pom2::LinuxMountKind::Other && "an offset mount: the host is chosen");
+    assert(parse("33 25 0:31 / /proc/sys/fs/binfmt_misc rw,relatime shared:12 - autofs systemd-1 "
+                "rw,fd=29,pgrp=1,timeout=0,minproto=5,maxproto=5,direct,pipe_ino=1234") &&
+           kind == pom2::LinuxMountKind::Other && "a direct trigger");
+    assert(parse("22 27 0:20 / /proc rw,nosuid,nodev,noexec,relatime shared:13 - proc proc rw") &&
+           devMinor == 20 && kind == pom2::LinuxMountKind::Proc);
+    assert(parse("29 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw") &&
+           devMajor == 8 && devMinor == 1 && kind == pom2::LinuxMountKind::Other);
+    assert(parse("40 1 0:40 / /x rw - autofs -hosts rw,indirectly") && kind == pom2::LinuxMountKind::Other &&
+           "an option is a whole word");
+    for (const char* broken : {"", "garbage", "1 2 0:3 / /x rw autofs -hosts rw,indirect",
+                               "1 2 x:3 / /x rw - autofs -hosts rw,indirect",
+                               "1 2 0:3 / /x rw - autofs -hosts"})
+        assert(!parse(broken));
+    // A program map is an executable map file (the key is its argument):
+    // any host it computes. The same file not executable is a file map.
+    // The source is escaped as the kernel writes it ("\040" a space).
+    const fs::path maps = dir / "pom2 automaps";
+    std::error_code ec;
+    fs::remove_all(maps, ec);
+    fs::create_directories(maps, ec);
+    assert(!ec);
+    const fs::path program = maps / "auto.net";
+    std::ofstream(program) << "#!/bin/sh\n";
+    std::string escaped;
+    for (const char c : pom2::utf8(program)) escaped += c == ' ' ? std::string("\\040") : std::string(1, c);
+    const std::string line = "50 25 0:50 / /hosts rw - autofs " + escaped + " rw,fd=7,indirect";
+    fs::permissions(program, fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec,
+                    fs::perm_options::replace, ec);
+    assert(!ec);
+    assert(parse(line) && kind == pom2::LinuxMountKind::AnyHost);
+    fs::permissions(program, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ec);
+    assert(!ec);
+    assert(parse(line) && kind == pom2::LinuxMountKind::Other && "a file map of named entries");
+    fs::remove_all(maps, ec);
+    // Live, on this machine's own table: a procfs link whose target is
+    // absolute ("/proc/self/root", "cwd") is magic — the kernel follows
+    // the object it names, in whatever mount namespace, never its text —
+    // and is not followed; procfs's plain links ("self", "mounts") are.
+    if (fs::exists("/proc/self/mountinfo")) {
+        const std::string viaRoot = "/proc/self/root" + pom2::utf8(fs::temp_directory_path());
+        assert(pom2::physicallyReachesAutomount(viaRoot + "/x.dsk"));
+        assert(pom2::unfollowedHostPathReason(viaRoot + "/x.dsk") == "is missing");
+        assert(pom2::physicallyReachesAutomount("/proc/self/cwd/x.dsk"));
+        assert(!pom2::physicallyReachesAutomount("/proc/mounts"));
+        assert(!pom2::physicallyReachesAutomount("/proc/self/status"));
+        assert(!pom2::physicallyReachesAutomount(pom2::utf8(fs::temp_directory_path() / "x.dsk")));
+    }
+    // Which maps answer any name. Bare names are looked up in /etc and are
+    // proven against the CI job's real maps (realAutomounter).
+    assert(pom2::automountMapTakesAnyName("-hosts"));
+    assert(pom2::automountMapTakesAnyName(pom2::utf8(dir / "no-such-map")) && "a map this process cannot read");
+    assert(!pom2::automountMapTakesAnyName("ou=auto.home,dc=example,dc=com") && "an LDAP map: entries");
+    assert(!pom2::automountMapTakesAnyName("//ldap.example/auto.home"));
+    assert(pom2::automountMapTakesAnyName("maps/auto.x") && "a spelling the automounter does not read");
+    // FUSE automounters: smbnetfs and afuse mount whatever name is looked up.
+    for (const char* type : {"fuse.smbnetfs", "fuse.afuse"})
+        assert(parse(std::string("60 1 0:60 / /smb rw - ") + type + " smbnetfs rw,user_id=1000") &&
+               kind == pom2::LinuxMountKind::AnyHost);
+    assert(parse("61 1 0:61 / /mnt/h rw - fuse.sshfs u@h:/ rw,user_id=1000") && kind == pom2::LinuxMountKind::Other);
+#endif
+#ifdef _WIN32
+    // The working directory's exemption compares the ENTRIES, not names
+    // folded: in a folder made case-sensitive (Windows 10 1803+), "PROJ"
+    // beside the working directory "proj" is another entry, here a link to
+    // a share. Making a folder case-sensitive may need the WSL component:
+    // without it this part says so and stops.
+    std::error_code ec;
+    const fs::path cs = dir / "case-sensitive";
+    fs::create_directories(cs, ec);
+    struct { ULONG Flags; } sensitive{1};                     // FILE_CS_FLAG_CASE_SENSITIVE_DIR
+    const HANDLE h = ::CreateFileW(cs.c_str(), FILE_WRITE_ATTRIBUTES,
+                                   FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                   OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    // [B] Microsoft Learn, FILE_INFO_BY_HANDLE_CLASS: FileCaseSensitiveInfo is 23.
+    const bool made = h != INVALID_HANDLE_VALUE &&
+        ::SetFileInformationByHandle(h, static_cast<FILE_INFO_BY_HANDLE_CLASS>(23), &sensitive, sizeof sensitive);
+    if (h != INVALID_HANDLE_VALUE) ::CloseHandle(h);
+    fs::create_directories(cs / "proj", ec);
+    fs::create_directory_symlink(pom2::fsPath("\\\\pom2-no-host\\share"), cs / "PROJ", ec);
+    if (made && !ec) {
+        assert(fs::is_directory(cs / "proj") && fs::is_symlink(cs / "PROJ") && "two entries");
+        assert(pom2::physicallyReachesAutomount(pom2::utf8(cs / "PROJ" / "x.dsk"), cs / "proj") &&
+               "a planted link beside the working directory is not the working directory");
+    } else {
+        std::puts("  a case-sensitive folder could not be made here: that case did not run");
+    }
+    fs::remove(cs / "PROJ", ec);
+    // In an ordinary folder another spelling of the same entry is that entry.
+    const fs::path mine = dir / "mine";
+    fs::create_directory_symlink(pom2::fsPath("\\\\pom2-no-host\\share"), mine, ec);
+    if (!ec) {
+        assert(!pom2::physicallyReachesAutomount(pom2::utf8(mine / "x.dsk"), dir / "MINE"));
+        assert(pom2::physicallyReachesAutomount(pom2::utf8(mine / "x.dsk"), dir / "other"));
+    }
+    fs::remove(mine, ec);
+    fs::remove_all(cs, ec);
+#endif
+}
+
 // Utf8Args gives back the command line it was given (ASCII under ctest).
 void arguments(int argc, char** argv)
 {
@@ -282,11 +495,13 @@ int main(int argc, char** argv)
     fs::create_directories(dir, ec);
     assert(!ec && fs::is_directory(dir) && "a folder named in four scripts");
     helpers(dir);
+    foreignBytes(dir);
     environment(dir);
     diskImage(dir);
     session(dir);
     png(dir);
     fence(dir);
+    fenceEdges(dir);
     arguments(argc, argv);
     fs::remove_all(dir, ec);
     assert(!fs::exists(dir));

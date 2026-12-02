@@ -33,7 +33,11 @@
 #include "MediaWritePolicy.h"
 #include "ProDOSHardDiskCard.h"
 #include "SmartPort35Unit.h"
+#include "SmartPortCard.h"
 #include "SmartPortHdvUnit.h"
+#include "Settings.h"
+#include "SlotBus.h"
+#include "StorageCoordinator.h"
 
 #include <cassert>
 #include <chrono>
@@ -702,12 +706,63 @@ void runOne(const Leaf& L, void* self)
 
 }  // namespace
 
+// The SuperDrive card is a two-drive card ([B] Apple II 3.5 Disk Controller
+// Card Owner's Guide, 1991, p. 2). A configuration saved with more units is
+// clamped at restore, but nothing the user saved is dropped: the disk in a
+// bay past the count stays mounted (unreachable, the panels list it) and
+// every settings key — the count's and the bay's — is left as it was. A
+// SESSION keeps its own count: the guest in it numbered that chain.
+void testSuperDriveTwoUnitsKeepsKeys()
+{
+    const std::filesystem::path image =
+        std::filesystem::temp_directory_path() / "pom2_superdrive_clamp_800k.po";
+    {
+        std::ofstream f(image, std::ios::binary | std::ios::trunc);
+        const std::vector<char> zeros(819200, 0);
+        f.write(zeros.data(), static_cast<std::streamsize>(zeros.size()));
+    }
+    SlotBus bus;
+    auto made = std::make_unique<pom2::SmartPortCard>(5);
+    pom2::SmartPortCard* card = made.get();
+    card->setSuperDriveMode(true);
+    bus.plug(5, std::move(made));
+    pom2::Settings settings;
+    settings.setReadOnly(true);
+    settings.setInt("smartport_slot5_units", 8);
+    settings.setString("smartport_slot5_unit3_type", "35");
+    settings.setString("smartport_slot5_unit3_path", image.string());
+    pom2::StorageCoordinator coord;
+    (void)coord.restoreMediaFromSettings(bus, settings);
+    assert(card->unitCount() == 2 && "a saved 8 is clamped to the card's two drives");
+    assert(card->unit(3) && card->unit(3)->isLoaded() &&
+           "the disk in bay 3 stays mounted, out of the guest's reach");
+    assert(settings.getInt("smartport_slot5_units", 0) == 8 &&
+           settings.getString("smartport_slot5_unit3_path", "") == image.string() &&
+           settings.getString("smartport_slot5_unit3_type", "") == "35" &&
+           "the restore drops no settings key");
+    card->setUnitCount(14);
+    assert(card->unitCount() == 2 && "a new configuration cannot leave two");
+
+    // A session: the count first, the mode second — what it was saved with.
+    pom2::SmartPortCard restored(5);
+    restored.setUnitCount(8);
+    restored.setSuperDriveMode(true);
+    assert(restored.unitCount() == 8 && "a session's SuperDrive keeps its count");
+    pom2::SmartPortCard plain(5);
+    plain.setUnitCount(14);
+    assert(plain.unitCount() == 14 && "the SmartPort card itself is not clamped");
+    std::error_code ec;
+    std::filesystem::remove(image, ec);
+    std::puts("  ok: SuperDrive = two units; a saved configuration keeps its keys");
+}
+
 int main()
 {
     // ctest sets POM2_MEDIA_WRITE_DEFAULT=protected; this test is the
     // product default. Must run before the first medium is constructed
     // (the policy caches on first use).
     clearWriteDefault();
+    testSuperDriveTwoUnitsKeepsKeys();
 
     const Leaf disk{
         "DiskImage.nib",

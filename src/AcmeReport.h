@@ -74,6 +74,8 @@
 #ifndef POM2_ACME_REPORT_H
 #define POM2_ACME_REPORT_H
 
+#include "Utf8Path.h"
+
 #include <cstdint>
 #include <functional>
 #include <iomanip>
@@ -448,7 +450,10 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
             const bool source = what.substr(0, 8) == "Source: ";
             const bool macro = what.substr(0, 11) == "macro from ";
             if (source || macro) {
-                const std::string_view name = what.substr(source ? 8 : 11);
+                // ACME prints the path as it opened it: on Windows in the
+                // ANSI code page. UTF-8 from here on (utf8OrWindows1252), and
+                // the text kept for the Source pane is filed under that name.
+                const std::string name = utf8OrWindows1252(what.substr(source ? 8 : 11));
                 if (name.empty() || name.size() > kMaxNameBytes) return fail("Bad file name");
                 auto known = fileIndex.find(name);
                 if (known == fileIndex.end()) {

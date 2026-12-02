@@ -14,8 +14,28 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// LironCard — the Apple II 3.5" Disk Controller (Apple 670-0186, "Liron"),
-// running its OWN firmware over a real IWM.
+// LironCard — Apple's UniDisk 3.5 interface card (the "Liron"), running its
+// OWN firmware over a real IWM. Not the 1991 "Apple II 3.5 Disk Controller
+// Card" (catalog `superdrive`), which is another card.
+// [B] Apple II UniDisk 3.5 Owner's Manual (1984) p. 3: "For installation on
+//     an Apple IIe or an Apple II Plus, you need the UniDisk 3.5 interface
+//     card … The interface card supports a maximum of two UniDisk 3.5
+//     drives"; "any Apple II computer that has at least 64 kilobytes of
+//     RAM". p. 8: on a IIe "your second drive must also be a UniDisk 3.5".
+// [B] Apple II Technical Notes, UniDisk 3.5 #3 (Nov. 1988): "the UniDisk 3.5
+//     interface for the Apple ][+ and IIe"; #2: the ][, ][+ and unenhanced
+//     IIe Autostart ROMs do not boot it ($Cn07 = $00) — PR#n does.
+// [C] `roms/liron.rom` (SHA-1 fa94ecc2aa23f336f7da9e18bc8f4a6cfbb4ea60,
+//     the same bytes as the apple2.org.za mirror's "Apple 3.5 Floppy Disk
+//     Drive Interface Card ROM"): every path traced from $Cn00, $Cn0A,
+//     $Cn0D, $CnFF and the $C800 bank is NMOS 6502 code, no 65C02 opcode —
+//     which is why the card is offered on a ][ and a ][+.
+// [F] Its "continue the boot scan" exit is `JMP $FABA` ($CEA1), the
+//     Autostart ROM's SLOOP; on an original ][ (old Monitor) $FABA is the
+//     middle of an instruction. Guarded by $00 = 0 and $01 = $07F8, so
+//     probably reached only from an Autostart scan. Settled by: a Liron
+//     boot with no disk on POM2's Apple ][ profile.
+// The Apple part number of the board is not established here.
 //
 // POM2 already had a card called SmartPortCard on this hardware's name, and
 // the two are not rivals: that one answers ProDOS's block calls from the
@@ -27,13 +47,16 @@
 //   * the real 4 KB EPROM (`roms/liron.rom`, the BMOW/Yellowstone dump)
 //     executing on the 6502, both its $Cn00 page and its $C800 half;
 //   * a real `IWMDevice` behind $C0nX, which the firmware drives itself;
-//   * `Sony35Drive` mechanisms with zoned GCR under the head.
+//   * on the other end of the port, an intelligent drive: the SmartPort bus
+//     responder (`SmartPortBusDevice`), which answers as a UniDisk 3.5.
 //
-// Nothing is served from the host: ProDOS boots because the firmware read
-// the sectors. That is the whole point, and it is only worth having because
-// it is now possible — the IWM's bit-cell walker could not recover a Sony
-// sector until 2026-09-01 (see `sony35_iwm_read_path`), so a card written
-// before that would have been a card that did not boot.
+// Nothing is served from the host: ProDOS boots because the firmware sent
+// its SmartPort packets through the IWM and read the replies. The firmware
+// speaks ONLY that bus — it has no Sony sector reader ([C] no address-field
+// search, no `CMP #$D5` / `#$96` / `#$AD`, anywhere in the dump; the //c
+// Plus ROM, which does drive Sony mechanisms, has them), so a real Liron
+// cannot run the plain Apple 3.5 Drive: [B] Apple 3.5 Drive Owner's Guide
+// (1986) p. vii lists the Apple IIGS and Macintoshes only.
 //
 // **Wiring, and the one thing that differs from the //c+.** On a //c+ the
 // MIG gate array selects the drive and drives head-select. A Liron has no
@@ -42,10 +65,14 @@
 // `{ HDSEL, CA2, CA1, CA0 }`. So SEL is forwarded to `Sony35Drive::ssW`
 // here, where `SmartPortHub` forwards the MIG's $C240/$C260 instead.
 //
+// The two `Sony35Drive` mechanisms behind bays 0-1 are a POM2 construct, not
+// a Liron feature: they see the phase lines only with the bus responder off
+// (`setBusResponderEnabled(false)`, which no menu offers — a restored session
+// and a test reach it), and the firmware never reads a sector from them.
+//
 // Deliberately out of scope, as TODO § Storage has always said: the UniDisk
-// 3.5's drive-side 65C02. This card drives the *dumb* Apple 3.5 Drive, which
-// is what the firmware's GCR path talks to; an intelligent UniDisk would
-// need its own processor emulated inside the drive.
+// 3.5's drive-side 65C02. POM2 answers its PROTOCOL instead
+// (`SmartPortBusDevice`), which is all the controller firmware talks to.
 
 #ifndef POM2_LIRON_CARD_H
 #define POM2_LIRON_CARD_H
@@ -70,8 +97,9 @@ class LironCard : public SlotPeripheral, public MountableMediaCard
 {
 public:
     static constexpr int kDefaultSlot = 5;
-    /// Sony mechanisms behind the IWM — the dumb-drive path, which only the
-    /// bus-responder-off configuration reaches (`setBusResponderEnabled`).
+    /// Sony mechanisms behind the IWM — a POM2 construct, reached only with
+    /// the bus responder off (`setBusResponderEnabled`). The real firmware
+    /// has no Sony sector reader (see the header), so nothing boots there.
     static constexpr int kDrives      = 2;
     /// Units on the SmartPort BUS, the path the firmware actually boots
     /// from: up to FOURTEEN (2026-09-11) — the most ProDOS 8 can list. The
@@ -96,7 +124,7 @@ public:
     ~LironCard() override;
 
     // ── SlotPeripheral ───────────────────────────────────────────────────
-    std::string_view name() const override { return "Apple II 3.5\" (Liron)"; }
+    std::string_view name() const override { return "UniDisk 3.5 interface card (Liron)"; }
 
     /// $C0nX — the IWM, all sixteen registers, no interception. The
     /// firmware's mode/status/handshake dance is its own business.
@@ -117,8 +145,9 @@ public:
         return true;
     }
 
-    /// $C800-$CFFF — the upper 2 KB of the dump, where the GCR routines and
-    /// the SmartPort dispatcher live.
+    /// $C800-$CFFF — the upper 2 KB of the dump, where the SmartPort bus
+    /// send/receive routines (their own 7-bit group encoding, not Sony GCR)
+    /// and the dispatcher live.
     uint8_t expansionRomRead(uint16_t offset) override;
     bool    peekExpansionRom(uint16_t offset, uint8_t& out) const override;   // no side effect
     /// The upper 2 KB of the Liron EPROM IS the /IOSTB window, so the card
@@ -146,9 +175,13 @@ public:
 
     // ── MountableMediaCard ───────────────────────────────────────────────
     // One bay per unit on the daisy chain: 2 to 14 of them (`setUnitCount`).
+    // [B] Apple supports two UniDisk 3.5 per interface card (UniDisk 3.5
+    // Owner's Manual, 1984, p. 3); more units is a modern-device extension
+    // (SmartPort hard-disk emulators), which the firmware's INIT scan
+    // numbers without complaint (`liron_chain`).
     // A unit is whatever disk is put in it (2026-09-11): a 3.5" 800K image
     // (`Disk35Image` — the UniDisk 3.5 the chain was built for, and the only
-    // kind the dumb Sony path behind bays 0-1 can read) or a ProDOS hard-disk
+    // kind POM2's Sony construct behind bays 0-1 could take) or a ProDOS hard-disk
     // image up to 32 MiB (`Block512Backing` — a SmartPort hard disk on the
     // same bus, which is all a block device is to this firmware). No type
     // select: the FILE decides — a `.woz`, or anything that loads as an 800K
@@ -167,9 +200,10 @@ public:
     }
     bool         mountBay(int bay, const std::string& path,
                           std::string& errOut) override;
-    /// Two-phase mount, phase 2 — hard disks only. An image the size of an
-    /// 800K disk is declined with an empty error, so the caller falls back to
-    /// `mountBay` and it mounts as a 3.5" (the kind the dumb path can read).
+    /// Two-phase mount, phase 2 — a hard disk or a 3.5", decided as
+    /// `mountBay` decides, from phase 1's bytes. Declined with an empty
+    /// error (the caller falls back to `mountBay`) for a small image that
+    /// is no 3.5" and a 2IMG whose header does not hold.
     bool         adoptBay(int bay, Block512Backing::PreparedImage&& prepared,
                           std::string& errOut) override;
     bool         ejectBay(int bay) override;
@@ -241,15 +275,19 @@ public:
     /// with a UniDisk 3.5 attached does. It only answers while a bay holds
     /// media; an empty chain is silence on the wire, the scan reports $28
     /// and a //c-class autostart falls through to its internal drive. Off,
-    /// the card is a Liron with nothing plugged in, and the dumb Sony models
-    /// behind the IWM see the phase lines instead (`POM2_TRACE_SMARTPORT_BUS
-    /// =1` prints every byte in both directions either way).
+    /// the card is a Liron with nothing plugged in, and POM2's Sony models
+    /// behind the IWM see the phase lines instead — a construct the real
+    /// firmware never reads a sector from (`POM2_TRACE_SMARTPORT_BUS=1`
+    /// prints every byte in both directions either way).
     void setBusResponderEnabled(bool on) { busEnabled_ = on; }
     bool busResponderEnabled() const { return busEnabled_; }
 
     /// How far the last bus exchange got, for tests and diagnostics.
     using BusProgress = SmartPortBusDevice::Progress;
     BusProgress busProgress() const { return bus_.progress(); }
+    /// The bay the host's chain number `n` reaches as the last INIT numbered
+    /// it, or -1 — "unit n" as the guest sees it, for tests and diagnostics.
+    int busBayForChainNumber(uint8_t n) const { return bus_.bayForChainNumber(n); }
 
     /// What the BUS unit answers when the guest asks "can I write?" — the
     /// value `SmartPortBusDevice` gates WRITE and FORMAT on, which is NOT the
@@ -341,6 +379,15 @@ private:
             return (blk_ && blk_->isLoaded()) ? blk_->mountId() : 0;
         }
         bool hasMedia() const override { return disk() || hard(); }
+        /// An EMPTY bay is no drive (2026-12-02): it takes no chain number
+        /// at INIT, and the drives behind it are numbered on without a hole
+        /// — the rule `SmartPortCard::ensureChain` applies to a bay with no
+        /// unit, here with the medium as the only sign of a drive (this card
+        /// has no type selector: the file decides). A bay emptied AFTER the
+        /// INIT keeps its number and answers "offline" until the next bus
+        /// reset (`present()` stays true); a bay filled after it waits for
+        /// that reset, as a drive plugged into a live chain does.
+        bool joinsChainAtInit() const override { return hasMedia(); }
         uint64_t mediaIdentity() const override
         {
             if (disk()) return img_->mountId();
@@ -432,6 +479,7 @@ private:
     /// Save and drop whichever medium `bay` holds; false (medium kept) when
     /// the save fails, like every sibling eject.
     bool dropBay(int bay);
+    bool retireBlockFor35(std::size_t bay, std::string& errOut);
     /// PH1 + LSTRB high with the port enabled: the host is addressing the
     /// bus, not a drive.
     bool busAddressed() const;

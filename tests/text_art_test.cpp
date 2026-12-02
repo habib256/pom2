@@ -23,13 +23,14 @@
 //   §2  ASCII -> screen code per attribute ([B] Apple IIe Technical
 //       Reference, display character sets) and back;
 //   §3  the flash rule (which codes blink, the second phase = the first
-//       inverted) and the codes the converter may use: a ][+ list has no lower case, the
-//       flashing codes stay out unless asked, MouseText only under
-//       ALTCHARSET and only on request, normal codes first;
+//       inverted) and the codes the converter may use: a ][+ list has no
+//       lower case, a flashing code is never offered (it adds no shape),
+//       MouseText only under ALTCHARSET and only on request, normal first;
 //   §4  SHAPE matching recovers every allowed glyph from a picture of
-//       itself (ported from POM1's ascii_art_smoke §2), and a picture of
-//       lower-case shapes converted with the ][+ list gets no lower-case
-//       code;
+//       itself (ported from POM1's ascii_art_smoke §2); on a 64-glyph ][+
+//       part the $E0-$FF glyphs (repeats of $A0-$BF) come back as the
+//       canonical $A0-$BF codes; and a flashing code's first phase, drawn,
+//       comes back as its steady twin;
 //   §5  black is a blank page, white the densest glyph (an inverse space:
 //       the Apple II draws dark on lit), invert swaps them, empty inputs
 //       give a blank page;
@@ -235,17 +236,23 @@ void testAllowedCodes()
 
     auto plus = tp::allowedCodes(iiPlus, false, def);
     CHECK(!anyIn(plus, 0xE0, 0x100));          // no lower case on a ][+
-    CHECK(!anyIn(plus, 0x40, 0x80));           // no flashing by default
+    CHECK(!anyIn(plus, 0x40, 0x80));           // no flashing code, ever
     CHECK(has(plus, 0xC1) && has(plus, 0x01) && has(plus, 0xA0));
     CHECK(!anyIn(plus, 0x80, 0xA0));           // $80-$9F repeat $C0-$DF
     CHECK(plus.front() == 0xA0);               // normal codes first
     // ALTCHARSET means nothing to a part without an alternate set.
     CHECK(tp::allowedCodes(iiPlus, true, def) == plus);
-    tp::CodeFilter flash = def;
-    flash.flash = true;
-    auto plusFlash = tp::allowedCodes(iiPlus, false, flash);
-    CHECK(has(plusFlash, 0x40) && has(plusFlash, 0x7F));
-    CHECK(plusFlash.back() == 0x7F);           // flashing codes last: never win a tie
+    // Every list: no flashing code, whatever the set and the options —
+    // a flashing code adds no shape (its first phase is a steady twin).
+    for (const tp::CharSet& cs : {iiPlus, iie, iieEnh})
+        for (int alt = 0; alt < 2; ++alt)
+            for (int inv = 0; inv < 2; ++inv) {
+                tp::CodeFilter f = def;
+                f.inverse = inv != 0;
+                f.mouseText = true;
+                for (uint8_t c : tp::allowedCodes(cs, alt != 0, f))
+                    CHECK(!tp::codeFlashes(c, alt != 0, cs.altSet));
+            }
 
     auto e = tp::allowedCodes(iie, false, def);
     CHECK(has(e, 0xE1) && !anyIn(e, 0x40, 0x80));
@@ -256,7 +263,6 @@ void testAllowedCodes()
     CHECK(!anyIn(tp::allowedCodes(iieEnh, true, def), 0x40, 0x60));   // only on request
     CHECK(has(tp::allowedCodes(iieEnh, true, mt), 0x40));
     CHECK(!anyIn(tp::allowedCodes(iieEnh, false, mt), 0x40, 0x80));   // MouseText needs ALTCHARSET
-    CHECK(!anyIn(tp::allowedCodes(iieEnh, true, flash), 0x40, 0x60)); // no flashing there either
     tp::CodeFilter upper = def;
     upper.upperOnly = true;
     auto up = tp::allowedCodes(iie, true, upper);
@@ -309,15 +315,25 @@ void testShapes()
         CHECK(wrong == 0);
     }
 
-    // Lower-case shapes, converted for a ][+: no lower-case code comes out,
-    // and no flashing one either.
-    const tp::GlyphRows prim = makeGlyphs(false, true, false);
-    std::vector<uint8_t> lower;
-    for (int c = 0xE0; c < 0x100; ++c) lower.push_back(static_cast<uint8_t>(c));
+    // A 64-glyph ][+ part: its $E0-$FF draw the $A0-$BF glyphs again. A
+    // picture of them converts to the CANONICAL codes $A0-$BF, code for code
+    // — fails if the list offered $E0-$FF, or put a repeat before its twin.
+    const tp::GlyphRows plusGlyphs = makeGlyphs(false, false, false);
+    std::vector<uint8_t> repeats;
+    for (int c = 0xE0; c < 0x100; ++c) repeats.push_back(static_cast<uint8_t>(c));
     const auto plus = tp::allowedCodes({false, false, false}, false, tp::CodeFilter{});
     p.cols = 40;
-    const ta::Art art = ta::convert(pictureOf(prim, lower, 40), prim, plus, p);
-    CHECK(!anyIn(art.codes, 0xE0, 0x100) && !anyIn(art.codes, 0x40, 0x80));
+    const ta::Art art = ta::convert(pictureOf(plusGlyphs, repeats, 40), plusGlyphs, plus, p);
+    for (std::size_t i = 0; i < repeats.size(); ++i)
+        CHECK(art.codes[i] == static_cast<uint8_t>(repeats[i] - 0x40));
+    // A flashing code's first phase, drawn, comes back as its steady twin
+    // (the //e's inverse, here the ][+-style normal one), never as itself.
+    const tp::GlyphRows prim = makeGlyphs(false, true, false);
+    const auto iieList = tp::allowedCodes({true, true, false}, false, tp::CodeFilter{});
+    const ta::Art twins = ta::convert(pictureOf(prim, {0x41, 0x61}, 40), prim, iieList, p);
+    CHECK(twins.codes[0] == 0xC1 && twins.codes[1] == 0xA1);
+    std::vector<uint8_t> lower;
+    for (int c = 0xE0; c < 0x100; ++c) lower.push_back(static_cast<uint8_t>(c));
     // The same picture with a //e list finds them.
     const auto iie = tp::allowedCodes({true, true, false}, false, tp::CodeFilter{});
     const ta::Art back = ta::convert(pictureOf(prim, lower, 40), prim, iie, p);
@@ -442,6 +458,9 @@ void testPageBytes()
     CHECK(page.size() == 0x400u && page[0] == 0xC1 && page[0x3F7] == 0x01);
     CHECK(page[0x78] == 0x55 && page[0x3FF] == 0x55);   // holes keep their filler
     CHECK(ta::toText(a, false, true).substr(0, 2) == "A\n");
+    a.codes[1] = 0xFF;                 // DEL: a checkerboard, never a raw $7F
+    const std::string withDel = ta::toText(a, false, true);
+    CHECK(withDel.find('\x7F') == std::string::npos && withDel.substr(0, 3) == "A#\n");
 
     ta::Art w;
     w.cols = 80;

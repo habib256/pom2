@@ -122,15 +122,15 @@ public:
     /// write-back is on — same UX as the Disk II / HDV panels).
     virtual bool loadImage(const std::string& path) = 0;
 
-    /// Phase 2 of the two-phase mount, for the unit kinds that have a
-    /// Block512Backing under them (today: the HDV unit). Phase 1 is the static
+    /// Phase 2 of the two-phase mount. Phase 1 is the static
     /// `Block512Backing::readImageFile`, run by the caller WITHOUT
-    /// `stateMutex` — which is the point, since an HDV can be 32 MiB.
+    /// `stateMutex` — which is the point, since an HDV can be 32 MiB — and
+    /// it also takes the file's claim (MediaFileLock.h). Both unit kinds
+    /// implement it today (HDV: the backing; 3.5": `Disk35Image::loadPrepared`).
     ///
-    /// Default is "not supported", not a pure virtual: a 3.5" unit has no
-    /// block backing and nothing sensible to do here, and forcing it to
-    /// implement a stub would be a worse abstraction than letting the caller
-    /// fall back to the inline `loadImage`. Callers MUST honour false.
+    /// Default is "not supported" (false, empty `lastError`), not a pure
+    /// virtual: a future unit kind without the split still mounts, through
+    /// the caller's inline `loadImage` fallback. Callers MUST honour false.
     virtual bool adoptImage(Block512Backing::PreparedImage&& /*prepared*/)
     { return false; }
 

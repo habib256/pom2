@@ -153,9 +153,8 @@ public:
     }
     bool isIWMAuthoritative() const   { return iwmAuthoritative; }
 
-    /// //c+ SmartPort hub — owned by EmulationController, wired here so
-    /// MIG state changes ($C0CC/$C0CE windows) can call
-    /// `recalc_active_device` per MAME `apple2e.cpp:638-679`. Non-owning.
+    /// //c+ SmartPort hub — owned by EmulationController, wired here so MIG state changes
+    /// ($C0CC/$C0CE) can call `recalc_active_device` (MAME `apple2e.cpp:638-679`). Non-owning.
     void setSmartPortHub(pom2::SmartPortHub* hub) {
         smartPortHub = hub;
         if (iicProfile_) iicProfile_->setSmartPortHub(hub);
@@ -179,6 +178,7 @@ public:
     }
     bool isIIcPlus() const { return iicProfile_ && iicProfile_->isIIcPlus(); }
     bool isIIcClass() const { return iicProfile_ != nullptr; }
+    bool isIIcRom255() const { return iicProfile_ && !iicProfile_->hasAltRomBank(); }   // 16 KB ROM: no SmartPort firmware
 
     /// //c-class on-board SmartPort "armed" gate. The slot-5 SmartPort
     /// firmware stub is punched through the INTCXROM mask at $C500-$C5FF

@@ -182,6 +182,7 @@ public:
         /// The pre-write record (appendPreWriteRecord), validated against
         /// the runtime and media above; empty when the state had none.
         std::vector<uint8_t> preWrite;
+        int preWriteVersion = 2;   ///< of the section it came from (1: no write ends)
     };
     bool sessionReplacementReady() const override {
         for (int d = 0; d < kDriveCount; ++d)
@@ -206,7 +207,8 @@ public:
     bool prepareSessionState(const uint8_t* data, size_t len,
                              SessionRestore& out, std::string& error, bool allowWoz = false,
                              bool allowWritable = false,
-                             const std::vector<uint8_t>* preWrite = nullptr) const;
+                             const std::vector<uint8_t>* preWrite = nullptr,
+                             int preWriteVersion = 2) const;
     void applySessionState(SessionRestore&& prepared);
     /// `live`: the drive that holds the same copy now (DiskImage.h).
     static bool bindSdkBacking(SessionRestore& prepared, const std::string& backing, int drive = 0,
@@ -466,7 +468,7 @@ public:
     /// Cycles.cpp): the drive being written to and, for each track the write
     /// reached, the stretch of its copy that differs from the track as it
     /// is. Nothing when no write is open on a sector image.
-    void appendPreWriteRecord(std::vector<uint8_t>& out) const;
+    void appendPreWriteRecord(std::vector<uint8_t>& out, int version = 2) const;
     /// The shortest arc of a turn holding every nibble where `copy` and the
     /// track differ, ties to the first (0, 0 when equal). DiskIICard_Cycles.cpp.
     static void differingArc(const DiskImage& img, int track, const DiskImage::TrackBuffer& copy,
@@ -960,8 +962,12 @@ private:
     /// A session or SDK state's PREWRITE entry (appendPreWriteRecord), onto
     /// the drives and runtime already restored. False, `error` set and no
     /// record kept, on anything this build would not have written.
-    bool loadPreWriteRecord(const uint8_t* data, std::size_t len, std::string& error);
-    void forgetPreWrite(int drive) { preWrite_[std::size_t(drive)].clear(); ++loadSaveEvents_; }
+    bool loadPreWriteRecord(const uint8_t* data, std::size_t len, int version, std::string& error);
+    void forgetPreWrite(int drive) {
+        preWrite_[std::size_t(drive)].clear();
+        preWriteOpen_[std::size_t(drive)] = false;
+        ++loadSaveEvents_;
+    }
     void forgetPreWrite() { for (int d = 0; d < kDriveCount; ++d) forgetPreWrite(d); }
     /// Per drive, the tracks the write that began last on it has reached,
     /// each as it was when the head first wrote over it in that write. Kept
@@ -975,8 +981,19 @@ private:
         bool exchanged = false;   ///< the copy's sector is in the image, `live` aside
         DiskImage::TrackBuffer nibbles{};   ///< the copy, never changed after it is taken
         std::vector<uint8_t> live;          ///< while `exchanged`: the live track
+        int end = -1;   ///< legacy gate: the last slot this write laid here (-1 unknown)
     };
     std::array<std::vector<PreWriteTrack>, kDriveCount> preWrite_{};
+    /// The write that began last on the drive is recorded (a sector image):
+    /// a step with Q7 high adds the track it reaches. Tracks the image does
+    /// not have (35 and on: a 40-track DOS, a copier) are never recorded.
+    std::array<bool, kDriveCount> preWriteOpen_{};
+    /// The last slot the write laid on `kept`'s track: the legacy gate's
+    /// own count (`end`), the LSS burst's framing otherwise; -1 unknown.
+    int writeEndOn(int drive, const PreWriteTrack& kept) const;
+    /// After a legacy-gate advance that wrote: the slot it reached, on the
+    /// current track's record.
+    void noteLegacyWriteEnd();
     /// The furthest card time reached since the last record was taken: a
     /// restore inside [first copy, reach] lands on that record's timeline.
     uint64_t preWriteReach_ = 0;

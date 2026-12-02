@@ -192,8 +192,8 @@ bool appendMediaBaySettingUpdates(
 
 /// `prepared` non-null = the caller already read the image with no lock held
 /// (phase 1); the unit adopts those bytes instead of reading the file a second
-/// time under `stateMutex`. Leave it null for a unit kind with no block
-/// backing (the 3.5" unit), whose phase 1 would be wasted.
+/// time under `stateMutex`, and takes phase 1's claim on the file with them
+/// (MediaFileLock.h). Both unit kinds adopt (the 3.5" one: loadPrepared).
 bool mountSmartPortUnitAs(
     SmartPortCard& card, int bay, std::string_view kind,
     const std::string& path, std::vector<SettingUpdate>& updates,
@@ -695,9 +695,9 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::mountMediaBay(
         Block512Backing::readImageFile(path, prepared, prepareError);
 
     // Phase 2: re-resolve by SLOT — the bus can have been rebuilt while the
-    // read ran — then adopt. A bay with no block backing (the 3.5" SmartPort
-    // unit) reports that with an empty error, and falls back to the one-phase
-    // mountBay(), which is the only form it has.
+    // read ran — then adopt. A bay that declines (a Liron bay given a small
+    // image that is no 3.5") reports that with an empty error, and falls back
+    // to the one-phase mountBay(), which reads and claims under the lock.
     {
         auto state = controller.lockState();
         auto& bus = state.memory().slotBus();
@@ -1256,6 +1256,9 @@ StorageCoordinator::mountDisk35(
             }
         }
     }
+    Block512Backing::PreparedImage prepared;   // the unit's phase 1: read and claim, unlocked
+    std::string readError;
+    const bool preparedOk = smartPortSlot >= 0 && Block512Backing::readImageFile(path, prepared, readError);
     std::vector<SettingUpdate> updates;
     {
         auto state = controller.lockState();
@@ -1273,7 +1276,7 @@ StorageCoordinator::mountDisk35(
             result.bootSlot = cards.primarySmartPort->getSlot();
             result.ok = mountSmartPortUnitAs(
                 *cards.primarySmartPort, drive, SmartPort35Unit::kKindKey,
-                path, updates, result.error, autoSmartPortSlot_);
+                path, updates, result.error, autoSmartPortSlot_, preparedOk ? &prepared : nullptr);
         }
     }
     if (result.usesSmartPort) {
@@ -2224,8 +2227,8 @@ StorageCoordinator::captureSmartPortPanel(
     snapshot.plugged = true;
     snapshot.slot = card->getSlot();
     snapshot.unitCount = card->unitCount();
-    static_assert(SmartPort_ImGui::kMaxUnits == SmartPortCard::kMaxUnits,
-                  "the SmartPort panel mirrors the card's bay count");
+    snapshot.superDrive = card->isSuperDriveMode(); snapshot.iicRom255 = state.memory().isIIcRom255();
+    static_assert(SmartPort_ImGui::kMaxUnits == SmartPortCard::kMaxUnits, "the panel mirrors the card's bays");
     for (std::size_t unitIndex = 0;
          unitIndex < snapshot.units.size(); ++unitIndex) {
         const SmartPortUnit* unit = card->unit(unitIndex);

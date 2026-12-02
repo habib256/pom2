@@ -293,6 +293,21 @@ public:
     void detachFromHost() { detachedSession_ = true; }
     size_t sessionStorageBytes() const;
     bool hasPendingWriteBack() const { return (anyDirty && !detachedSession_) || bool(autosave_.inFlight()); }
+    /// A commit made outside the autosave — the save a session load makes
+    /// first (SessionMachine.cpp) — went to a `.guest-…` sibling: this mount
+    /// saves there from now on, as `saveDirty` does it (MediaAutosave.h,
+    /// "External change"). Only on the mount the capture came from.
+    void noteDiversionFor(uint64_t lineage, const std::string& sibling) {
+        if (loaded && lineage != 0 && lineage == lineage_) autosave_.noteDiversion(sibling);
+    }
+    /// The slot the LSS write burst on `track` laid its last nibble in, when
+    /// that burst was framed at or after LSS cycle `since`; -1 otherwise.
+    int lastFramedSlot(int track, int64_t since) const {
+        if (track < 0 || track >= kTracks) return -1;
+        const auto& fr = writeFraming[static_cast<std::size_t>(track)];
+        if (fr.nibbleIdx < 0 || fr.nextCycle < since) return -1;
+        return (fr.nibbleIdx + kNibblesPerTrack - 1) % kNibblesPerTrack;
+    }
     /// Whether the background autosave would capture this medium now: guest
     /// writes not in the file, and a save allowed to take them. The ONE
     /// expression both polls use (DiskImage_WriteBack.cpp) — the Disk II's

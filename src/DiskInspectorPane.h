@@ -12,15 +12,18 @@ namespace pom2 {
 struct DiskInspectorPane {
     int drive = -1;
     std::string path;
-    unsigned int texture = 0;   // the surface, or the block map (blockMap)
+    int capturedId = -1;        // the device `counts` / `counts1` were captured from
+    /// "Drive in use": the pane follows the device being accessed
+    /// (diskview::follow); off, `drive` is pinned.
+    bool follow = false;
+    unsigned int texture = 0;   // the surface (side 0), or the block map (blockMap)
+    unsigned int texture1 = 0;  // a two-sided 3.5" medium's side 1
     bool colorTexture = true;
     int trackStep = 4;
-    std::vector<unsigned> counts;
-    // A 3.5" medium: the side shown (chosen, not following the head: an 800K
-    // read alternates sides track by track), the side `counts` holds, and
-    // whether it is the nominal layout of a block image.
-    int side = 0;
-    int countsSide = 0;
+    std::vector<unsigned> counts;    // side 0 (a 5.25" disk's only side)
+    std::vector<unsigned> counts1;   // side 1 of a two-sided 3.5" medium
+    // A 3.5" medium: whether the surfaces are the nominal layout of a block
+    // image, not a capture.
     bool nominal = false;
     uint32_t blockCount = 0;
     int interleave = 4;   // the nominal layout's (Disk35Image::gcrFormat)

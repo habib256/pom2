@@ -22,18 +22,86 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
 namespace pom2::diskview {
 
-float trailLevel(uint32_t stamp, uint32_t now)
+namespace {
+float levelOfAge(uint32_t age)
 {
-    if (stamp == 0 || now == 0 || stamp > now) return 0.0f;
-    const uint32_t age = now - stamp;
     if (age >= kTrailHorizon) return 0.0f;
     const float x = 1.0f - static_cast<float>(age) / static_cast<float>(kTrailHorizon);
     return 0.15f + 0.85f * x;
+}
+}  // namespace
+
+float trailLevel(uint32_t stamp, uint32_t now)
+{
+    if (stamp == 0 || now == 0 || stamp > now) return 0.0f;
+    return levelOfAge(now - stamp);
+}
+
+void TrailTime::advance(uint32_t now, double rate)
+{
+    if (knots_.empty() || now < knots_.back().at) {
+        // First frame, or a rewind moved the clock back: start again here.
+        // The trails dropped what the rewind left in the future (take).
+        const double shown = knots_.empty() ? static_cast<double>(now) : knots_.back().shown;
+        knots_.clear();
+        knots_.push_back({now, shown});
+        return;
+    }
+    const Knot last = knots_.back();
+    knots_.push_back({now, last.shown + static_cast<double>(now - last.at) * std::clamp(rate, 0.0, 1.0)});
+    // Keep the frames that cover twice the horizon of shown time; older
+    // stamps are faded whatever their exact age.
+    std::size_t drop = 0;
+    while (knots_.size() - drop > 2 && knots_.back().shown - knots_[drop + 1].shown > 2.0 * kTrailHorizon)
+        ++drop;
+    if (drop) knots_.erase(knots_.begin(), knots_.begin() + static_cast<std::ptrdiff_t>(drop));
+}
+
+TrailTime TrailTime::at(uint32_t now)
+{
+    TrailTime t;
+    t.advance(now);
+    return t;
+}
+
+uint32_t TrailTime::age(uint32_t stamp) const
+{
+    if (stamp == 0 || knots_.empty() || stamp > knots_.back().at) return kNeverAccessed;
+    // The last knot at or before the stamp: its time ran at that knot's rate.
+    auto it = std::upper_bound(knots_.begin(), knots_.end(), stamp,
+                               [](uint32_t s, const Knot& k) { return s < k.at; });
+    double shown;
+    if (it == knots_.begin()) {
+        shown = knots_.front().shown - static_cast<double>(knots_.front().at - stamp);
+    } else {
+        const Knot& a = *(it - 1);
+        if (it == knots_.end() || it->at == a.at) {
+            shown = a.shown + static_cast<double>(stamp - a.at);
+        } else {
+            const double f = static_cast<double>(stamp - a.at) / static_cast<double>(it->at - a.at);
+            shown = a.shown + f * (it->shown - a.shown);
+        }
+    }
+    const double d = knots_.back().shown - shown;
+    return d <= 0 ? 0u : d >= 4.0e9 ? kNeverAccessed - 1 : static_cast<uint32_t>(d + 0.5);
+}
+
+float TrailTime::level(uint32_t stamp) const
+{
+    const uint32_t a = age(stamp);
+    return a == kNeverAccessed ? 0.0f : levelOfAge(a);
+}
+
+double TrailTime::ageSeconds(uint32_t stamp) const
+{
+    const uint32_t a = age(stamp);
+    return a == kNeverAccessed ? -1.0 : static_cast<double>(a) * (1u << TrailClock::kStampShift) / 1020000.0;
 }
 
 double stampAgeSeconds(uint32_t stamp, uint32_t now)
@@ -216,7 +284,8 @@ int blockMapColumns(uint32_t blockCount)
 }
 
 void poolBlocks(const std::vector<uint32_t>& read, const std::vector<uint32_t>& write,
-                uint32_t now, int cols, int outW, int outH, std::vector<BlockCell>& out)
+                const TrailTime& time, int cols, int outW, int outH, std::vector<BlockCell>& out,
+                float touched)
 {
     const auto n = static_cast<uint32_t>(std::min(read.size(), write.size()));
     const int rows = cols > 0 ? static_cast<int>((n + static_cast<uint32_t>(cols) - 1) / static_cast<uint32_t>(cols)) : 0;
@@ -224,8 +293,10 @@ void poolBlocks(const std::vector<uint32_t>& read, const std::vector<uint32_t>& 
     outH = std::clamp(outH, 0, rows);
     out.assign(static_cast<std::size_t>(outW) * static_cast<std::size_t>(outH), BlockCell{});
     if (outW == 0 || outH == 0) return;
-    const auto level = [now](uint32_t s) {
-        return static_cast<uint8_t>(trailLevel(s, now) * 255.0f + 0.5f);
+    const float floor = std::clamp(touched, 0.0f, 1.0f);
+    const auto level = [&time, floor](uint32_t s) {
+        if (s == 0) return uint8_t{0};
+        return static_cast<uint8_t>(std::max(time.level(s), floor) * 255.0f + 0.5f);
     };
     for (uint32_t b = 0; b < n; ++b) {
         const int col = static_cast<int>(b % static_cast<uint32_t>(cols));
@@ -238,9 +309,33 @@ void poolBlocks(const std::vector<uint32_t>& read, const std::vector<uint32_t>& 
     }
 }
 
+void dilateBlocks(std::vector<BlockCell>& cells, int w, int h)
+{
+    if (w <= 0 || h <= 0 || cells.size() != static_cast<std::size_t>(w) * static_cast<std::size_t>(h)) return;
+    const std::vector<BlockCell> src = cells;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const BlockCell& s = src[static_cast<std::size_t>(y * w + x)];
+            if (s.read < 2 && s.write < 2) continue;
+            const auto half = [](uint8_t v) { return static_cast<uint8_t>(v * 9 / 16); };
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const int nx = x + dx, ny = y + dy;
+                    if ((dx == 0 && dy == 0) || nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                    BlockCell& n = cells[static_cast<std::size_t>(ny * w + nx)];
+                    if (!n.used) continue;
+                    n.read = std::max(n.read, half(s.read));
+                    n.write = std::max(n.write, half(s.write));
+                }
+        }
+}
+
 uint32_t blockColour(const BlockCell& c, Rgb readRgb, Rgb writeRgb)
 {
-    unsigned r = c.used ? 34 : 12, g = c.used ? 38 : 14, b = c.used ? 48 : 18;
+    // A block of the volume is a visible slate even never touched — the map
+    // must read as a map before the first access; past the volume's end it
+    // is near black.
+    unsigned r = c.used ? 58 : 14, g = c.used ? 66 : 16, b = c.used ? 84 : 20;
     r += readRgb.r * c.read / 255u + writeRgb.r * c.write / 255u;
     g += readRgb.g * c.read / 255u + writeRgb.g * c.write / 255u;
     b += readRgb.b * c.read / 255u + writeRgb.b * c.write / 255u;
@@ -248,6 +343,45 @@ uint32_t blockColour(const BlockCell& c, Rgb readRgb, Rgb writeRgb)
     g = std::min(g, 255u);
     b = std::min(b, 255u);
     return 0xFF000000u | (b << 16) | (g << 8) | r;
+}
+
+// ── Drive in use ────────────────────────────────────────────────────────────
+
+int follow(Follow& f, const std::vector<Activity>& devices, uint32_t now)
+{
+    int busiest = -1;
+    uint32_t best = kNeverAccessed;
+    uint32_t shownIdle = kNeverAccessed;
+    bool shownPresent = false;
+    for (const auto& d : devices) {
+        if (d.id == f.shown) { shownPresent = true; shownIdle = d.idle; }
+        if (d.idle == kNeverAccessed) continue;
+        // The most recently accessed device. Ties go to the device already
+        // shown, then to the first listed.
+        if (d.idle < best || (d.idle == best && d.id == f.shown)) {
+            best = d.idle;
+            busiest = d.id;
+        }
+    }
+    if (!shownPresent) f.shown = -1;
+    if (f.shown < 0) {
+        f.shown = busiest;
+        f.rival = -1;
+        return f.shown;
+    }
+    if (busiest < 0 || busiest == f.shown) {
+        f.rival = -1;
+        return f.shown;
+    }
+    if (f.rival != busiest || now < f.rivalSince) {
+        f.rival = busiest;
+        f.rivalSince = now;
+    }
+    if (now - f.rivalSince >= kHoldStamps || (shownIdle >= kQuietStamps && best <= kBusyStamps)) {
+        f.shown = busiest;
+        f.rival = -1;
+    }
+    return f.shown;
 }
 
 }  // namespace pom2::diskview

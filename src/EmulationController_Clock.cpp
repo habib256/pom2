@@ -24,6 +24,7 @@
 
 #include "CpuClock.h"
 #include "Debugger.h"
+#include "HostIoEpoch.h"
 #include "HostPacing.h"
 #include "MachineTimeDevice.h"
 
@@ -181,6 +182,7 @@ int EmulationController::chunkCyclesLocked(double remainCpu) const
 
 void EmulationController::runToCycle(uint64_t target)
 {
+    pom2::DeferMediaFileReleases deferredReleases;   // a guest eject's claim (MediaFileLock.h)
     std::lock_guard<std::mutex> lk(stateMtx);
     while (mem.getCycleCounter() < target && mode.load() == Mode::Running) {
         const double mul = chunkMultiplierLocked();
@@ -199,8 +201,10 @@ void EmulationController::setMachineTimeDevice(pom2::MachineTimeDevice* device)
     device->setHostPacing(pom2::hostPacing(cpuClockHz_.load(), machineCpuClockHz_.load()));
     // From inside a card's bus access, with stateMtx held by the CPU thread
     // (or by whoever drives a card's line under the lock).
+    // Not from a Step Back replay: the mechanism is the host's, and a replay
+    // re-reading the cable must not walk its clock back (HostIoEpoch.h).
     mem.slotBus().setPrinterSync([this](int newBytes) {
-        if (timeDevice_) timeDevice_->onCardAccess(mem, newBytes);
+        if (timeDevice_ && !pom2::HostReplayMute::active()) timeDevice_->onCardAccess(mem, newBytes);
     });
 }
 

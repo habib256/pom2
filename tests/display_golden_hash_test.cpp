@@ -766,9 +766,9 @@ const std::map<std::string, uint64_t> kGolden = {
     // (BurstMonitor.h, [A] photographs): the first HGR lines below the band
     // are grey on PAL. NTSC's killer holds colour across a 64-line band.
     // (2026-11-29: the frame stays 280 wide — only the dot stream needs 560.)
-    { "pal/split-bands/ntsc", 0xe6222e3eb487972aULL },
-    { "pal/split-bands/medium", 0x889b02179e2fc40bULL },
-    { "pal/split-bands/4bit", 0xce95a167bbfcfc5eULL },
+    { "pal/split-bands/ntsc", 0x499db86740e4bf01ULL },
+    { "pal/split-bands/medium", 0x37f57d1452d48f4eULL },
+    { "pal/split-bands/4bit", 0xd8290e6af269a5e8ULL },
     { "pal/split-bands/chatmauve", 0xbd4ff91bc04b4bc3ULL },
     { "pal/split-bands/monowhite", 0xd91418a5c6d4a75cULL },
     { "pal/split-bands/monogreen", 0x524fa865f8503c5cULL },

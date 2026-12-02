@@ -82,6 +82,7 @@
 #include "stb_image_write.h"   // implementation: Pom2HgrPaintHost.cpp
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -677,6 +678,57 @@ int main(int argc, char** argv)
         }
     }
     textEd = false;
+
+    // The host's text seams and the hold's guard, through the REAL
+    // Pom2HgrPaintHost and controller (no ROM loaded: the built-in glyphs).
+    // A ctest cannot build the host (it links GL and the native file
+    // dialog), so these are checked here.
+    {
+        auto check = [&](bool ok, const char* what) {
+            if (!ok) { ++failures; std::printf("FAIL host check: %s\n", what); }
+        };
+        auto lit = [](const std::array<uint8_t, 8>& rows) {
+            int n = 0;
+            for (uint8_t r : rows) for (int c = 0; c < 7; ++c) n += (r >> c) & 1;
+            return n;
+        };
+        hgrpaint::IHgrPaintHost::CharSetGlyphs g;
+        check(host.characterSetGlyphs(0, false, g), "characterSetGlyphs(0) reads the machine's glyphs");
+        check(lit(g.rows[0xA0]) == 0, "a normal space is dark");
+        check(lit(g.rows[0x20]) == 56, "an inverse space is all lit");
+        std::vector<uint8_t> pg(0x400, 0xA0);
+        pg[0] = 0x20;                                   // an inverse space at cell (0, 0)
+        std::vector<uint32_t> px(280 * 192, 0);
+        host.renderTextPageInSet(0, pg.data(), nullptr, false, false, px.data(), true);
+        int cellLit = 0;
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 7; ++x) cellLit += (px[static_cast<size_t>(y) * 280 + x] & 0xFF) >= 0x80;
+        check(cellLit == 56, "renderTextPageInSet draws the inverse space lit");
+
+        // The hold: the page shown → NotNeeded and not one switch written;
+        // lost with the machine stopped → Suspended, nothing written; a
+        // reset moves the restart count, and a hold armed before it is
+        // refused under the lock.
+        setScreen(false);                               // TEXT, page 1
+        auto display = [&] {
+            auto st = ctrl.lockState();
+            const Memory::DisplayState d = st.memory().getDisplayState();
+            return std::array<bool, 6>{d.textMode, d.mixedMode, d.page2, d.hiRes, d.eightyStore, d.eightyCol};
+        };
+        std::string why;
+        const uint64_t r0 = host.machineRestarts();
+        const auto before = display();
+        check(host.holdShownPage(4, false, false, r0, why) == hgrpaint::IHgrPaintHost::HoldResult::NotNeeded,
+              "holdShownPage: the page shown -> NotNeeded");
+        check(display() == before, "holdShownPage wrote nothing while the page was shown");
+        check(host.holdShownPage(4, true, false, r0, why) == hgrpaint::IHgrPaintHost::HoldResult::Suspended &&
+              why.find("stopped") != std::string::npos, "holdShownPage: lost, machine stopped -> Suspended");
+        check(display() == before, "holdShownPage wrote nothing while suspended");
+        ctrl.hardReset();
+        check(host.machineRestarts() != r0, "a reset moves the restart count");
+        check(host.holdShownPage(4, true, false, r0, why) == hgrpaint::IHgrPaintHost::HoldResult::Suspended &&
+              why == "the machine restarted", "a hold armed before a reset is refused");
+    }
 
     // The sprite editor, from a docked column up. Its canvas pane is not
     // exempt: with Fit, the canvases must fit it (no scroll bar of its own).

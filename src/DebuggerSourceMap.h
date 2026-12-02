@@ -2,6 +2,7 @@
 #ifndef POM2_DEBUGGER_SOURCE_MAP_H
 #define POM2_DEBUGGER_SOURCE_MAP_H
 #include "DebuggerSymbols.h"
+#include "Utf8Path.h"
 #include <algorithm>
 #include <iterator>
 #include <iomanip>
@@ -26,6 +27,10 @@ public:
             if (words.eof() || words.peek()=='#') continue;
             Entry entry{}; std::string range, extra; uint16_t end=0;
             words >> range >> std::quoted(entry.file) >> entry.line;
+            // A name is the text of another program (an assembler wrote it
+            // as its C runtime got it): UTF-8 from here on, so it reaches the
+            // file system through Utf8Path.h like any other (utf8OrWindows1252).
+            entry.file = utf8OrWindows1252(entry.file);
             const auto dash=range.find('-');
             const bool valid = words && !(words >> extra) && entry.line>0 && entry.line<=1000000 &&
                 !entry.file.empty() && entry.file.size()<=4096 &&

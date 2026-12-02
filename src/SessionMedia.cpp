@@ -141,8 +141,8 @@ bool swapBay(EmulationController& ctrl, int slot, int bay,
     auto* media = dynamic_cast<MountableMediaCard*>(state.memory().slotBus().peripheral(slot));
     if (!media || bay >= media->bayCount()) { error = "the card in slot " + std::to_string(slot) + " went away"; return false; }
     std::string adoptError;
-    // The 3.5" unit has no block backing: its adopt declines and its one-phase
-    // mount is the only form it has — as StorageCoordinator::mountMediaBay.
+    // An adopt that declines or refuses falls back to the one-phase mount,
+    // as StorageCoordinator::mountMediaBay does (MediaFileLock.h lists when).
     if (!(preparedOk && media->adoptBay(bay, std::move(prepared), adoptError)) &&
         !media->mountBay(bay, path, error)) {
         if (error.empty()) error = !adoptError.empty() ? adoptError : prepareError;
@@ -522,6 +522,40 @@ WinLink readWinLink(const std::wstring& at, std::wstring& target, bool& relative
     return WinLink::Link;
 }
 
+// True when `a` and `b` name the same directory entry — the link itself,
+// opened without following it — by volume and file ID. [B] Microsoft
+// Learn, FILE_ID_INFO: "the 128-bit file identifier … together with the
+// volume serial number uniquely identifies a file on a single computer";
+// the 64-bit index of BY_HANDLE_FILE_INFORMATION where a file system has no
+// FileIdInfo (FAT). False when either cannot be opened.
+bool sameWinEntry(const std::wstring& a, const std::wstring& b)
+{
+    const auto open = [](const std::wstring& at) {
+        return ::CreateFileW(at.c_str(), FILE_READ_ATTRIBUTES,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                             FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    };
+    const HANDLE ha = open(a);
+    if (ha == INVALID_HANDLE_VALUE) return false;
+    const HANDLE hb = open(b);
+    if (hb == INVALID_HANDLE_VALUE) { ::CloseHandle(ha); return false; }
+    bool same = false;
+    FILE_ID_INFO ia{}, ib{};
+    if (::GetFileInformationByHandleEx(ha, FileIdInfo, &ia, sizeof ia) &&
+        ::GetFileInformationByHandleEx(hb, FileIdInfo, &ib, sizeof ib)) {
+        same = ia.VolumeSerialNumber == ib.VolumeSerialNumber &&
+               std::memcmp(&ia.FileId, &ib.FileId, sizeof ia.FileId) == 0;
+    } else {
+        BY_HANDLE_FILE_INFORMATION ja{}, jb{};
+        same = ::GetFileInformationByHandle(ha, &ja) && ::GetFileInformationByHandle(hb, &jb) &&
+               ja.dwVolumeSerialNumber == jb.dwVolumeSerialNumber &&
+               ja.nFileIndexHigh == jb.nFileIndexHigh && ja.nFileIndexLow == jb.nFileIndexLow;
+    }
+    ::CloseHandle(ha);
+    ::CloseHandle(hb);
+    return same;
+}
+
 // physicallyReachesAutomount on Windows: a symbolic link inside an allowed
 // folder may name a share ("\\host\share"), and opening the path through it
 // is an SMB connection carrying the user's NTLM credentials. Each link is
@@ -656,7 +690,13 @@ bool reachesShareThroughLinks(const std::string& p, const std::filesystem::path&
         if (wide.find(L'\0') != std::wstring::npos) return true;
         std::string target;
         if (!narrow(wide, target)) return true;
-        const bool cwdLink = onTheWayToCwd(resolved);
+        // The names are compared folded, then the entries themselves: in a
+        // folder made case-sensitive (fsutil file setCaseSensitiveInfo,
+        // Windows 10 1803+), "PROJ" beside the working directory's "proj"
+        // is another entry, perhaps a link someone planted to a share.
+        const bool cwdLink = onTheWayToCwd(resolved) &&
+            sameWinEntry(here, literal(std::vector<std::string>(
+                cwd.begin(), cwd.begin() + static_cast<std::ptrdiff_t>(resolved.size()))));
         resolved.pop_back();
         if (relative) {
             // "..\x" or "\x" from the link's folder; never a drive or a share.
@@ -694,6 +734,10 @@ namespace {
 // could not be looked up from the directory the walk stood in, so what the
 // kernel's own lookup of the text will reach there is not known.
 enum class PosixWalk { Local, Network, Unresolved };
+
+// The longest link target the walk reads: [B] Linux PATH_MAX is 4096 and
+// macOS's 1024, and neither kernel follows a longer one; this leaves room.
+constexpr std::size_t kMaxLinkBytes = 64 * 1024;
 
 // A directory the walk stands in, closed when it moves on.
 class WalkDir {
@@ -801,7 +845,7 @@ public:
         bool known = false;
         const LinuxMountKind kind = kindOf(st.st_dev, known);
         if (!known) return Lookup::Unknown;
-        return kind == LinuxMountKind::AutofsAnyHost ? Lookup::Dials : Lookup::Local;
+        return kind == LinuxMountKind::AnyHost ? Lookup::Dials : Lookup::Local;
     }
 
     // True for a file on procfs: its symlinks with an absolute target
@@ -924,6 +968,7 @@ PosixWalk walkPosixPath(const std::string& p, const std::filesystem::path& insid
     (void)inside;
     (void)p;
     (void)kWalkOpen;
+    (void)kMaxLinkBytes;
     return PosixWalk::Local;      // a browser's file system has no automounter
 #else
     if (p.empty() || p[0] != '/') return PosixWalk::Local;
@@ -970,6 +1015,7 @@ PosixWalk walkPosixPath(const std::string& p, const std::filesystem::path& insid
     const std::vector<std::string> given = pathComponents(p);
     std::vector<std::string> rest(given.rbegin(), given.rend());   // next at the back
     int links = 0;
+    std::vector<char> linkText;                 // kMaxLinkBytes + 1, at the first link
     while (!rest.empty()) {
         std::string part = std::move(rest.back());
         rest.pop_back();
@@ -1006,10 +1052,14 @@ PosixWalk walkPosixPath(const std::string& p, const std::filesystem::path& insid
             // The kernel gives up first (ELOOP: 40 on Linux, 32 on macOS),
             // so nothing past this many links is ever opened.
             if (++links > 40) return PosixWalk::Local;
-            std::vector<char> buffer(static_cast<std::size_t>(st.st_size > 0 ? st.st_size : 0) + 4096);
-            const ssize_t n = ::readlinkat(dir.get(), name.c_str(), buffer.data(), buffer.size());
-            if (n <= 0 || static_cast<std::size_t>(n) >= buffer.size()) return PosixWalk::Unresolved;
-            const std::string target(buffer.data(), static_cast<std::size_t>(n));
+            // A fixed buffer, whatever st_size says: a FUSE or network file
+            // system may report any size for a link, and the walk runs on
+            // the UI thread. A target that does not fit is Unresolved; the
+            // kernel itself follows none longer than PATH_MAX.
+            if (linkText.empty()) linkText.resize(kMaxLinkBytes + 1);
+            const ssize_t n = ::readlinkat(dir.get(), name.c_str(), linkText.data(), linkText.size());
+            if (n <= 0 || static_cast<std::size_t>(n) > kMaxLinkBytes) return PosixWalk::Unresolved;
+            const std::string target(linkText.data(), static_cast<std::size_t>(n));
 #ifdef POM2_WALK_LINUX
             if (target[0] == '/' && mounts.onProc(st.st_dev)) return PosixWalk::Unresolved;
 #endif
@@ -1066,6 +1116,87 @@ PosixWalk walkPosixPath(const std::string& p, const std::filesystem::path& insid
 //     wildcard entry puts the key in the host position ("* &:/export"), and
 //     an amd-format map of type host. Settled by: reading the map, which
 //     is the automounter's business, not a path check's.
+namespace {
+// True when /etc/nsswitch.conf lets the automounter read maps from a
+// directory service (nis, ldap, sss…) as well as files. [C] autofs 5.1.9
+// lib/nss_parse.y: no "automount:" line means "files"; an action ("[…]")
+// is no source.
+bool automountReadsBeyondFiles()
+{
+    const int fd = ::open("/etc/nsswitch.conf", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    std::string text;
+    char chunk[4096];
+    for (;;) {
+        const ssize_t n = ::read(fd, chunk, sizeof chunk);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0 || text.size() > 65536) break;
+        text.append(chunk, static_cast<std::size_t>(n));
+    }
+    ::close(fd);
+    std::size_t at = 0;
+    while (at < text.size()) {
+        std::size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        line.erase(0, line.find_first_not_of(" \t"));
+        if (line.compare(0, 10, "automount:") != 0) continue;
+        line.erase(0, 10);
+        if (const std::size_t hash = line.find('#'); hash != std::string::npos) line.erase(hash);
+        bool action = false;
+        std::size_t i = 0;
+        while (i < line.size()) {
+            while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i;
+            const std::size_t start = i;
+            while (i < line.size() && line[i] != ' ' && line[i] != '\t') ++i;
+            if (i == start) continue;
+            const std::string word = line.substr(start, i - start);
+            if (word.front() == '[') action = true;
+            if (!action && word != "files") return true;
+            if (word.back() == ']') action = false;
+        }
+        return false;
+    }
+    return false;
+}
+}  // namespace
+
+// The map an indirect autofs mount names (its mount source), and whether
+// looking a name up there mounts whatever that name says.
+//   * "-hosts": yes (above).
+//   * A map file — absolute, or a bare name the automounter looks for in
+//     its map directory ([C] autofs 5.1.9 daemon/lookup.c, find_map_path:
+//     AUTOFS_MAP_DIR, which aclocal.m4 AF_MAP_D sets to /etc/autofs, else
+//     /etc): yes when it is a program, the owner's execute bit set
+//     (read_file_source_instance), no when it is a file of entries.
+//   * A bare name found in no map directory comes from a directory service
+//     when nsswitch.conf names one (a map of entries, never a program): no.
+//     When it names files only, the automounter read a file this process
+//     cannot see (a sandbox with its own /etc): YES — unknown refuses. The
+//     cost: a home-folder map in such a sandbox refuses lookups too, as it
+//     does when an LDAP map is named with a "type:" prefix while nsswitch
+//     says files only. [F] Not seen on a real system, inferred from the
+//     daemon's source; a wrong guess refuses, it never lets through.
+//   * A name with "=" (an LDAP distinguished name) or starting "//" (a
+//     server): a directory-service map: no.
+//   * Any other spelling, or an absolute file that cannot be read: yes.
+bool automountMapTakesAnyName(const std::string& source)
+{
+    if (source == "-hosts") return true;
+    if (source.find('=') != std::string::npos || source.compare(0, 2, "//") == 0) return false;
+    struct stat st {};
+    const auto isFile = [&](const std::string& file) {
+        return ::stat(file.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+    };
+    if (!source.empty() && source[0] == '/')
+        return !isFile(source) || (st.st_mode & S_IXUSR) != 0;
+    if (source.empty() || source.find('/') != std::string::npos) return true;
+    for (const char* directory : {"/etc/autofs/", "/etc/"})
+        if (isFile(directory + source)) return (st.st_mode & S_IXUSR) != 0;
+    return !automountReadsBeyondFiles();
+}
+
 bool readMountinfoLine(const std::string& line, unsigned long& devMajor,
                        unsigned long& devMinor, LinuxMountKind& kind)
 {
@@ -1121,16 +1252,22 @@ bool readMountinfoLine(const std::string& line, unsigned long& devMajor,
         }
         return false;
     };
-    const auto programMap = [&] {
-        if (source.empty() || source[0] != '/') return false;
-        struct stat st {};
-        return ::stat(source.c_str(), &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & S_IXUSR) != 0;
-    };
     kind = LinuxMountKind::Other;
     if (type == "proc")
         kind = LinuxMountKind::Proc;
-    else if (type == "autofs" && hasOption("indirect") && (source == "-hosts" || programMap()))
-        kind = LinuxMountKind::AutofsAnyHost;
+    else if (type == "autofs" && hasOption("indirect") && automountMapTakesAnyName(source))
+        kind = LinuxMountKind::AnyHost;
+    // [B] smbnetfs 0.6.3 README: "you can access any computer in the world
+    // by "cd mountpoint/ip-addr""; [B] afuse 0.5.0 README: a directory
+    // "accessed and not already automounted" is mounted by the template
+    // command, with the name looked up (sshfs %r:/). The walk's own lookup
+    // would be that access. [C] libfuse lib/helper.c, add_default_subtype @
+    // a007dfb1 (and fuse-2_9_bugfix): the type reads "fuse." + the
+    // program's name. [F] Run under another name, or with -o fsname= or
+    // -o subtype=, such a daemon is not recognised; other FUSE automounters
+    // are not listed.
+    else if (type == "fuse.smbnetfs" || type == "fuse.afuse")
+        kind = LinuxMountKind::AnyHost;
     devMajor = maj;
     devMinor = mnr;
     return true;
@@ -1140,8 +1277,10 @@ bool readMountinfoLine(const std::string& line, unsigned long& devMajor,
 bool physicallyReachesAutomount(const std::string& p, const std::filesystem::path& inside)
 {
 #ifdef _WIN32
-    // Text that is not UTF-8 throws on MSVC's u8path: such a path is
-    // refused, never thrown through.
+    // Text that is not UTF-8 is refused: fsPath would read it as
+    // Windows-1252 (Utf8Path.h) and the walk would judge another name than
+    // the one given. Anything else that throws (an allocation) refuses too.
+    if (!wellFormedUtf8(p)) return true;
     try { return reachesShareThroughLinks(p, inside); }
     catch (const std::exception&) { return true; }
 #else

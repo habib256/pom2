@@ -44,8 +44,10 @@ double sessionClockMultiplier(const SessionArchive& session);
 void appendDiskIIPreWriteSection(Memory& memory, std::vector<uint8_t>& core);
 /// Each slot's entry (empty: none). False, `error` set, when the section is
 /// malformed; the entries themselves are checked by prepareSessionState.
+/// `version`, when given, receives the section's (1 or 2).
 bool readDiskIIPreWriteSection(const std::vector<uint8_t>& core,
-                               std::array<std::vector<uint8_t>, 8>& perSlot, std::string& error);
+                               std::array<std::vector<uint8_t>, 8>& perSlot, std::string& error,
+                               int* version = nullptr);
 /// The refusal for a card in the //e AUXILIARY slot (SlotBus slot 0) that a
 /// session cannot carry — every one but the Premium SoftCard //e, which is
 /// kind 37 since 2026-11-29 (SessionCardsCpu.h). Shared with SessionMachine's

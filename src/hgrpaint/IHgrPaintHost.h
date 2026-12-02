@@ -344,12 +344,21 @@ public:
     // write when it is shown (NotNeeded). Suspended + `why` when the
     // machine is stopped, scrubbed, recording or replaying host input.
     enum class HoldResult : uint8_t { NotNeeded, Applied, Suspended };
-    virtual HoldResult holdShownPage(int mode, bool page2, bool col80, std::string& why)
+    // `restartsAtArm` = machineRestarts() when the hold was armed: compared
+    // under the host's lock, so a restart racing the editor's check is
+    // never overridden.
+    virtual HoldResult holdShownPage(int mode, bool page2, bool col80, uint64_t restartsAtArm,
+                                     std::string& why)
     {
-        (void)mode; (void)page2; (void)col80;
+        (void)mode; (void)page2; (void)col80; (void)restartsAtArm;
         why = "this host cannot hold a page";
         return HoldResult::Suspended;
     }
+    // ONE hold per host (two editors holding two pages would flip the
+    // screen every frame between them): the editor that arms it takes it,
+    // and the other's hold lets go, visibly (stepPageHold).
+    virtual const void* holdOwner() const { return nullptr; }
+    virtual void setHoldOwner(const void* owner) { (void)owner; }
     // renderTextPage, drawn with set `set`'s glyphs instead of the machine's.
     virtual void renderTextPageInSet(int set, const uint8_t* main1k, const uint8_t* aux1k,
                                      bool col80, bool altChar, uint32_t* outRgba, bool mono)
@@ -372,25 +381,9 @@ public:
     { (void)min; (void)max; (void)out; return false; }
 };
 
-// One frame of an editor's "Keep this page on screen", shared by the Paint
-// and Text editors. `loss` = shownPageLoss for the picked page this frame.
-// Returns the steady status to show while armed ("" when not), and puts a
-// one-time message in `released` when a machine restart let it go.
-inline std::string stepPageHold(IHgrPaintHost* host, PageHold& hold, ShownPageLoss loss,
-                                int mode, bool page2, bool col80, std::string& released)
-{
-    if (!host || !hold.armed) return {};
-    if (hold.releasedByRestart(host->machineRestarts())) {
-        released = "Keep on screen released: the machine was reset or jumped in time";
-        return {};
-    }
-    if (hold.shouldAct(loss)) {
-        std::string why;
-        if (host->holdShownPage(mode, page2, col80, why) == IHgrPaintHost::HoldResult::Suspended)
-            return "Hold paused: " + why;
-    }
-    return "Held on screen (overriding the program)";
-}
+// The editors' "Keep this page on screen" — armPageHold, releasePageHold
+// and stepPageHold — live in HgrPaintModel.h as templates over the host, so
+// page_monitor_policy pins them with a fake host and no ImGui.
 
 // The tick's tooltip, one wording for both editors.
 inline constexpr const char* kKeepOnScreenTip =
@@ -398,9 +391,11 @@ inline constexpr const char* kKeepOnScreenTip =
     "while this is ticked; the program's own page flips are overridden.\n"
     "Only when the page has left the screen (no write while it is shown), and\n"
     "only while the machine runs freely (not stopped, not rewinding, no input\n"
-    "recording or playback). Off at every launch, and released at once by a\n"
+    "recording or playback). One page at a time: ticking it in the other\n"
+    "editor releases this one. Off at every launch, and released at once by a\n"
     "reset, a profile switch, a session or snapshot load, a rewind or Step\n"
-    "Back, or closing the window.";
+    "Back, or by closing or HIDING the window (a tab behind another, collapsed,\n"
+    "kiosk): it lives with the visible window.";
 
 // A pinch over the current ImGui window, as rungs of a discrete zoom ladder:
 // one rung per ×1.25 of gesture, the remainder kept in `acc` (reset when the

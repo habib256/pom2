@@ -336,8 +336,12 @@ std::string toText(const Art& art, bool altChar, bool lowercase)
     std::string out;
     for (int row = 0; row < kRows; ++row) {
         std::string line;
-        for (int col = 0; col < art.cols; ++col)
-            line += decodeScreenCode(art.at(col, row), altChar, lowercase).ascii;
+        for (int col = 0; col < art.cols; ++col) {
+            const char c = decodeScreenCode(art.at(col, row), altChar, lowercase).ascii;
+            // $FF (and inverse $7F) is DEL, a control character on a host
+            // clipboard; the Apple II draws a checkerboard there: '#'.
+            line += (c == 0x7F) ? '#' : c;
+        }
         while (!line.empty() && line.back() == ' ') line.pop_back();
         out += line;
         out += '\n';

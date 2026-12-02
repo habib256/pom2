@@ -929,7 +929,7 @@ bool Block512Backing::readBlock(uint32_t blk, uint8_t* dst512) const
     if (blk >= blockCount()) return false;
     const size_t base = static_cast<size_t>(blk) * kBlockBytes;
     bumpActivity();
-    if (blockTrail_) noteBlockAccess(blk, false);   // the Disk Inspector (HeadTrail.h)
+    if (activityClock_) noteBlockAccess(blk, false);   // the Disk Inspector (HeadTrail.h)
     std::memcpy(dst512, &image_[base], kBlockBytes);
     return true;
 }
@@ -940,7 +940,7 @@ bool Block512Backing::writeBlock(uint32_t blk, const uint8_t* src512)
     if (blk >= blockCount()) return false;   // before 32-bit offset multiplication
     const size_t base = static_cast<size_t>(blk) * kBlockBytes;
     bumpActivity();
-    if (blockTrail_) noteBlockAccess(blk, true);
+    if (activityClock_) noteBlockAccess(blk, true);
     if (std::memcmp(&image_[base], src512, kBlockBytes) != 0) {
         std::memcpy(&image_[base], src512, kBlockBytes);
         markDirty(blk);
@@ -958,7 +958,7 @@ uint8_t Block512Backing::readByte(size_t absolute) const
 {
     if (!loaded_) return 0xFF;
     bumpActivity();
-    if (blockTrail_) noteBlockAccess(static_cast<uint32_t>(absolute / kBlockBytes), false);
+    if (activityClock_) noteBlockAccess(static_cast<uint32_t>(absolute / kBlockBytes), false);
     return (absolute < image_.size()) ? image_[absolute] : 0xFF;
 }
 
@@ -966,7 +966,7 @@ void Block512Backing::writeByteLatched(size_t absolute, uint8_t v)
 {
     if (!loaded_ || wpHeader_) return;
     bumpActivity();
-    if (blockTrail_) noteBlockAccess(static_cast<uint32_t>(absolute / kBlockBytes), true);
+    if (activityClock_) noteBlockAccess(static_cast<uint32_t>(absolute / kBlockBytes), true);
     if (absolute < image_.size() && image_[absolute] != v) {
         image_[absolute] = v;
         markDirty(static_cast<uint32_t>(absolute / kBlockBytes));
@@ -978,7 +978,7 @@ void Block512Backing::writeByte(size_t absolute, uint8_t v)
 {
     if (!loaded_ || isWriteProtected()) return;
     bumpActivity();
-    if (blockTrail_) noteBlockAccess(static_cast<uint32_t>(absolute / kBlockBytes), true);
+    if (activityClock_) noteBlockAccess(static_cast<uint32_t>(absolute / kBlockBytes), true);
     if (absolute < image_.size() && image_[absolute] != v) {
         image_[absolute] = v;
         markDirty(static_cast<uint32_t>(absolute / kBlockBytes));

@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "CentronicsPrinter.h"
+#include "HostIoEpoch.h"
 #include "Block512Backing.h"   // pom2::noteMediaWrite
 
 #include <algorithm>
@@ -42,6 +43,10 @@ void CentronicsPrinter::release()
 
 void CentronicsPrinter::print(uint8_t byte)
 {
+    // A Step Back replay prints nothing: counted, the byte gives the replay
+    // up (printed output is irreversible), and an exact replay never prints
+    // one — the original run's printing emptied the ring (HostIoEpoch.h).
+    if (pom2::HostReplayMute::active()) { pom2::noteMediaWrite(); return; }
     std::lock_guard<std::mutex> lk(spoolMtx_);
     if (spool_.size() == kMaxSpoolBytes) {
         spool_.pop_front();

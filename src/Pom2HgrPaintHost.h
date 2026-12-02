@@ -131,7 +131,11 @@ public:
     bool setAltCharSet(bool on) override;
     std::string takeDisplayNote() override;
     uint64_t machineRestarts() const override;
-    HoldResult holdShownPage(int mode, bool page2, bool col80, std::string& why) override;
+    HoldResult holdShownPage(int mode, bool page2, bool col80, uint64_t restartsAtArm,
+                             std::string& why) override;
+    // ONE hold for the whole host: the editor that armed it last owns it.
+    const void* holdOwner() const override { return holdOwner_; }
+    void setHoldOwner(const void* owner) override { holdOwner_ = owner; }
 
 private:
     // PAGE2 for a page the editor wants SHOWN: 80STORE off first when it
@@ -139,12 +143,14 @@ private:
     void selectShownPage(Memory& mem, bool page2);
     // Every page row's display switches, and the hold's: one function.
     void applyDisplayLocked(Memory& mem, int mode, bool page2, bool col80);
-    void showPage(int mode, bool page2, bool col80);   // lock + change by hand + apply
+    bool showPage(int mode, bool page2, bool col80);   // lock + change by hand + apply; false = refused
+    const void* holdOwner_ = nullptr;
     std::string displayNote_;
     // The scratch display takes set `set`'s glyphs (0 = the machine's).
     bool adoptCharSet(int set);
     std::unique_ptr<Memory> setRom_;       // the last catalogue set read, lazily
     int setRomLoaded_ = -1;
+    int failedSet_ = -1;                   // the set that could not be read, until characterSets()
     std::string runningSetName_, runningSetPath_;
 
     // Stage the scratch soft switches for one of the three editor regimes and

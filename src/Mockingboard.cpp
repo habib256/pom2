@@ -863,6 +863,23 @@ void MockingboardCard::appendReplayWitness(std::vector<uint8_t>& out) const
     if (ssi_) ssi_->appendWitness(out);
 }
 
+void MockingboardCard::appendReplayPacing(std::vector<uint8_t>& out) const
+{
+    std::lock_guard<std::mutex> lk(mtx);
+    if (!ssi_ || ssi_->anchorsUniform()) return;
+    uint64_t w[pom2::Ssi263::kAnchorWords];
+    ssi_->getAnchors(w);
+    pom2::putReplayPacing(out, "MBA", {w[0], w[1], w[2], w[3], w[4]});
+}
+
+void MockingboardCard::loadReplayPacing(const uint8_t* data, std::size_t len)
+{
+    uint64_t w[pom2::Ssi263::kAnchorWords];
+    if (!pom2::getReplayPacing(data, len, "MBA", w, pom2::Ssi263::kAnchorWords)) return;
+    std::lock_guard<std::mutex> lk(mtx);
+    if (ssi_) ssi_->setAnchors(w);
+}
+
 void MockingboardCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
     std::lock_guard<std::mutex> lk(mtx);

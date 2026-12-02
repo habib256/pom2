@@ -865,7 +865,10 @@ void SuperSerialCard::advanceCycles(int cycles)
         pushIrqLine();
     }
     // A peer that is part of the machine (VSDrive) runs on its cycles.
-    if (machinePeerArmed_.load(std::memory_order_relaxed) && cycles > 0)
+    // Not during a Step Back replay: its answers would be delivered into the
+    // receive ring, and the restore after the replay drops them (HostIoEpoch.h).
+    if (machinePeerArmed_.load(std::memory_order_relaxed) && cycles > 0 &&
+        !pom2::HostReplayMute::active())
         serviceMachinePeer(cycles);
 
     // [B] R6551 "Continuous Data Transmit", figure 7: with the transmit
@@ -1122,7 +1125,12 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
         switch (reg) {
             case 0x0: {  // RDR (data register)
                 std::lock_guard<std::mutex> lk(bufferMtx);
-                if (!rxBuf.empty()) {
+                if (!rxBuf.empty() && pom2::HostReplayMute::active()) {
+                    // A Step Back replay takes nothing off the host's ring:
+                    // counted, the take gives the replay up and the byte
+                    // stays for the live machine (HostIoEpoch.h).
+                    pom2::noteHostExchange();
+                } else if (!rxBuf.empty()) {
                     // The receiver's shift register is `wordLength_` bits
                     // wide: at 7 data bits the eighth bit is the parity bit
                     // and never reaches the guest's RDR. (The TRANSMIT side
@@ -1287,6 +1295,9 @@ void SuperSerialCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 void SuperSerialCard::transmitByte(uint8_t v)
 {
     pom2::noteHostIo();             // a byte leaves for the peer: no replay across it
+    // A Step Back replay hands the peer (and the printer tap) nothing: the
+    // count just made gives it up; an exact replay never gets here.
+    if (pom2::HostReplayMute::active()) return;
     if (txBuf.size() >= kBufCap) txBuf.pop_front();
     txBuf.push_back(v);
     txTail.push_back({std::chrono::steady_clock::now(), v});

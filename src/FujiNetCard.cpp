@@ -386,6 +386,12 @@ uint8_t FujiNetCard::deviceSelectRead(uint8_t) { return 0xFF; }
 void FujiNetCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
     if (low4 != 0x02) return;
+    // A Step Back replay calls no device: counted, the call gives it up, and
+    // an exact replay never makes one (HostIoEpoch.h, HostReplayMute).
+    if ((v == kMagicSmartPort || v == kMagicProDOS) && pom2::HostReplayMute::active()) {
+        pom2::noteHostExchange();
+        return;
+    }
     if (v == kMagicSmartPort) handleSmartPortCall();
     else if (v == kMagicProDOS) handleProDosCall();
 }

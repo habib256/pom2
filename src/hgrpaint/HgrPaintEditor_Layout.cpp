@@ -148,10 +148,11 @@ void hgrpaint::HgrPaintEditor::showPickOnScreen()
     else if (mode == 3) host->setDisplayModeDlgr(page2);
     else host->setDisplayMode(mode == 1, page2);
     // Page 2 under 80STORE: the host switched 80STORE off to show it, and
-    // says so — never silently.
+    // says so — never silently. A double mode on a ][ / ][+ was refused
+    // (nothing written): nothing to watch then.
     const std::string note = host->takeDisplayNote();
     if (!note.empty()) status = note;
-    watchShown_ = true;
+    watchShown_ = !(mode >= 2 && !host->supportsDhgr());
 }
 
 // The picked page left the screen — the running program switched 80STORE,
@@ -161,9 +162,9 @@ void hgrpaint::HgrPaintEditor::showPickOnScreen()
 // editor (shownPageLoss, HgrPaintModel.h; shownPageNotice, PageMonitor.h).
 void hgrpaint::HgrPaintEditor::setKeepOnScreen(bool on)
 {
-    if (!on) { hold_.release(); return; }
+    if (!on) { releasePageHold(host, hold_, this); return; }
     showPickOnScreen();                                    // the page, now
-    hold_.arm(host ? host->machineRestarts() : 0);
+    if (watchShown_) armPageHold(host, hold_, this);       // ONE hold per host
 }
 
 void hgrpaint::HgrPaintEditor::renderShownPageNotice(layout::Flow& row)
@@ -175,7 +176,7 @@ void hgrpaint::HgrPaintEditor::renderShownPageNotice(layout::Flow& row)
                                             v.an3Off, v.store80, v.iie);
     // Held: the pick is redone on a loss, and a steady line replaces the notice.
     std::string released;
-    const std::string held = stepPageHold(host, hold_, why, mode, page2, false, released);
+    const std::string held = stepPageHold(host, hold_, this, why, mode, page2, false, released);
     if (!released.empty()) status = released;
     if (!held.empty()) { layout::holdNote(row, held, kKeepOnScreenTip); return; }
     if (why == ShownPageLoss::None) return;
@@ -565,8 +566,11 @@ void hgrpaint::HgrPaintEditor::renderStatusBar(layout::Flow& row, int lx, int ly
         // The coordinates are those of the smallest point the mode can
         // change: 80x48 blocks here, 40x48 in GR, 140x192 in DHGR, 280x192
         // in HGR (Grouik, 2026-12-02: GR showed the 280x192 position).
-        std::snprintf(where, sizeof where, "x=%3d y=%3d  byte=$%04X  colour %d", lx / 7, ly / 4,
+        // The bank too: even block columns are in AUX, odd ones in main
+        // (dlgrBlockOffset) — the same address in both.
+        std::snprintf(where, sizeof where, "x=%3d y=%3d  byte=$%04X %s  colour %d", lx / 7, ly / 4,
                       baseAddr() + hgrpaint::grBlockOffset(lx / 14, ly / 4),
+                      ((lx / 7) % 2 == 0) ? "aux" : "main",
                       hgrpaint::dlgrBlockColorAt(shadow.data(), lx / 7, ly / 4));
     } else if (hovered && lx >= 0 && ly >= 0 && dhgrMode) {
         // DHGR: fat colour pixel + the MAIN-plane byte of its first dot (the aux
@@ -628,6 +632,11 @@ void hgrpaint::HgrPaintEditor::renderStatusBar(layout::Flow& row, int lx, int ly
     seg(page);
     seg(zoom);
     seg(undoRedo);
+    // Where the keys go (the editors' rule, DEV.md: a focused editor owns
+    // its own keys).
+    seg(ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)
+            ? "Keys: this editor (click the Apple II screen to type to it)"
+            : "Keys: the Apple II");
 }
 
 // ── The window ─────────────────────────────────────────────────────────────
@@ -635,10 +644,42 @@ void hgrpaint::HgrPaintEditor::renderStatusBar(layout::Flow& row, int lx, int ly
 void hgrpaint::HgrPaintEditor::render(const std::vector<uint8_t>& memory,
                                       const std::vector<uint8_t>* aux)
 {
-    // Not drawn last frame: the window was closed, and the hold let go then.
+    // Not drawn last frame: the window was closed or hidden (a tab behind
+    // another, collapsed, kiosk) — the hold lives with the visible window,
+    // and says so when it comes back.
     const int frame = ImGui::GetFrameCount();
-    if (frame - lastFrame_ > 1) hold_.release();
+    if (frame - lastFrame_ > 1 && hold_.armed) {
+        releasePageHold(host, hold_, this);
+        status = "Keep on screen released: the window was hidden or closed";
+    }
     lastFrame_ = frame;
+    // The machine restarted (a reset, a profile switch, a session or
+    // snapshot load, a rewind, Step Back): the history's bytes and the page
+    // watch describe the machine that was. Undo would poke them into the
+    // new one (r5 textedit 2), and a notice would blame its program.
+    if (host) {
+        const uint64_t r = host->machineRestarts();
+        if (seenRestarts_ != ~uint64_t(0) && r != seenRestarts_) {
+            flushOpenStroke();
+            if (!undo.empty() || !redo.empty())
+                status = "Undo history cleared: the machine was reset or jumped in time";
+            undo.clear();
+            redo.clear();
+            watchShown_ = false;
+            if (hold_.armed) {
+                releasePageHold(host, hold_, this);
+                status = "Keep on screen released: the machine was reset or jumped in time";
+            }
+        }
+        seenRestarts_ = r;
+        // No double modes here any more (a ][ / ][+ now): back to HGR on the
+        // same page, rather than a page this machine cannot show.
+        if ((dhgrMode || dlgrMode) && !host->supportsDhgr()) {
+            switchPage(0, page2);
+            watchShown_ = false;
+            status = "This machine has no double hi-res / lo-res: back to HGR";
+        }
+    }
     handleShortcuts();
 
     renderTopBar();

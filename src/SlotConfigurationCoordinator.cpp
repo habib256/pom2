@@ -360,7 +360,7 @@ SlotConfigurationCoordinator::resolve(const Settings& settings,
             log().info("Slots",
                 "Slot " + std::to_string(slot) + " left empty on " +
                 std::string(cfg.displayName) +
-                " (the Apple IIe SuperDrive card needs a //e); "
+                " (the Apple II 3.5 Disk Controller Card needs a //e); "
                 "user setting kept");
             dedupCleared_[slot] = effectivePlan_[slot];
             effectivePlan_[slot].clear();

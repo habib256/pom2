@@ -18,6 +18,7 @@
 // is AppleWin `source/Uthernet2.cpp:1411-1472` (GPL-2.0+).
 
 #include "UthernetIICard.h"
+#include "HostIoEpoch.h"
 
 namespace pom2 {
 namespace {
@@ -118,6 +119,10 @@ void UthernetIICard::resetChip(bool powerCycle)
 void UthernetIICard::advanceCycles(int cycles)
 {
     if (chip_.sessionReattachPending()) chip_.reattachSessionSockets();
+    // A Step Back replay must not poll the network: a raw socket would pull
+    // frames off the backend that the restore after it drops for good
+    // (HostIoEpoch.h). The cadence counter is host plumbing.
+    if (pom2::HostReplayMute::active()) return;
     cyclesSincePoll_ += cycles;
     if (cyclesSincePoll_ < kPollIntervalCycles) return;
     cyclesSincePoll_ = 0;

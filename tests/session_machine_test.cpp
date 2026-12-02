@@ -1319,79 +1319,8 @@ void windowsShapedPaths()
            "//pom2-no-such-dir/x.dsk" && "another file: the canonical form stays");
     assert(approvedHostPathSpelling("/pom2-no-such-dir/../x.dsk", "/x.dsk") == "/x.dsk");
 #endif
-#if defined(__linux__) && !defined(__EMSCRIPTEN__)
-    // Linux decides by the mount a lookup is made in, as /proc/self/mountinfo
-    // names it, not by the folder's name: the -hosts map, or a program map,
-    // mounted anywhere (at /nfs, or /net bound under another name) refuses;
-    // a map of home folders, a direct trigger and an offset mount (below a
-    // host already chosen) do not. No autofs mount is made here: the lines
-    // are the kernel's format, fed to the parser the walk uses.
-    {
-        namespace fs = std::filesystem;
-        unsigned long devMajor = 0, devMinor = 0;
-        LinuxMountKind kind = LinuxMountKind::Other;
-        const auto parse = [&](const std::string& line) {
-            devMajor = devMinor = 9999;
-            kind = LinuxMountKind::Other;
-            return readMountinfoLine(line, devMajor, devMinor, kind);
-        };
-        assert(parse("37 25 0:32 / /net rw,relatime shared:20 - autofs -hosts "
-                    "rw,fd=7,pgrp=1234,timeout=300,minproto=5,maxproto=5,indirect,pipe_ino=4567"));
-        assert(devMajor == 0 && devMinor == 32 && kind == LinuxMountKind::AutofsAnyHost);
-        assert(parse("90 1 0:91 / /srv/nfs rw - autofs -hosts rw,indirect") &&
-               devMinor == 91 && kind == LinuxMountKind::AutofsAnyHost && "another name, no optional field");
-        assert(parse("38 37 0:33 / /net/h/export rw,relatime shared:21 - autofs -hosts "
-                    "rw,fd=7,pgrp=1234,timeout=300,minproto=5,maxproto=5,offset,pipe_ino=4567") &&
-               kind == LinuxMountKind::Other && "an offset mount: the host is chosen");
-        assert(parse("33 25 0:31 / /proc/sys/fs/binfmt_misc rw,relatime shared:12 - autofs systemd-1 "
-                    "rw,fd=29,pgrp=1,timeout=0,minproto=5,maxproto=5,direct,pipe_ino=1234") &&
-               kind == LinuxMountKind::Other && "a direct trigger");
-        assert(parse("22 27 0:20 / /proc rw,nosuid,nodev,noexec,relatime shared:13 - proc proc rw") &&
-               devMinor == 20 && kind == LinuxMountKind::Proc);
-        assert(parse("29 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw") &&
-               devMajor == 8 && devMinor == 1 && kind == LinuxMountKind::Other);
-        assert(parse("40 1 0:40 / /x rw - autofs -hosts rw,indirectly") && kind == LinuxMountKind::Other &&
-               "an option is a whole word");
-        for (const char* broken : {"", "garbage", "1 2 0:3 / /x rw autofs -hosts rw,indirect",
-                                   "1 2 x:3 / /x rw - autofs -hosts rw,indirect",
-                                   "1 2 0:3 / /x rw - autofs -hosts"})
-            assert(!parse(broken));
-        // A program map is an executable map file (the key is its argument):
-        // any host it computes. The same file not executable is a file map.
-        // The source is escaped as the kernel writes it ("\040" a space).
-        const fs::path maps = fs::u8path(pom2test::tempPath("pom2 automaps"));
-        std::error_code ec;
-        fs::remove_all(maps, ec);
-        fs::create_directories(maps, ec);
-        assert(!ec);
-        const fs::path program = maps / "auto.net";
-        std::ofstream(program) << "#!/bin/sh\n";
-        std::string escaped;
-        for (const char c : pom2::utf8(program)) escaped += c == ' ' ? std::string("\\040") : std::string(1, c);
-        const std::string line = "50 25 0:50 / /hosts rw - autofs " + escaped + " rw,fd=7,indirect";
-        fs::permissions(program, fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec,
-                        fs::perm_options::replace, ec);
-        assert(!ec);
-        assert(parse(line) && kind == LinuxMountKind::AutofsAnyHost);
-        fs::permissions(program, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ec);
-        assert(!ec);
-        assert(parse(line) && kind == LinuxMountKind::Other && "a file map of named entries");
-        fs::remove_all(maps, ec);
-        // Live, on this machine's own table: a procfs link whose target is
-        // absolute ("/proc/self/root", "cwd") is magic — the kernel follows
-        // the object it names, in whatever mount namespace, never its text —
-        // and is not followed; procfs's plain links ("self", "mounts") are.
-        if (fs::exists("/proc/self/mountinfo")) {
-            const std::string viaRoot = "/proc/self/root" + pom2::utf8(fs::temp_directory_path());
-            assert(physicallyReachesAutomount(viaRoot + "/x.dsk"));
-            assert(unfollowedHostPathReason(viaRoot + "/x.dsk") == "is missing");
-            assert(physicallyReachesAutomount("/proc/self/cwd/x.dsk"));
-            assert(!physicallyReachesAutomount("/proc/mounts"));
-            assert(!physicallyReachesAutomount("/proc/self/status"));
-            assert(!physicallyReachesAutomount(pom2::utf8(fs::temp_directory_path() / "x.dsk")));
-        }
-    }
-#endif
+    // Linux's mount table (readMountinfoLine, /proc links) and the walk's
+    // own edges are proven in utf8_paths (fenceEdges), which Windows CI runs too.
 #ifdef _WIN32
     // A symbolic link inside a local folder that names a share: its text is
     // a drive path, and following it would open an SMB connection carrying
@@ -1730,11 +1659,15 @@ void realAutomounter()
             LinuxMountKind kind = LinuxMountKind::Other;
             if (row.first != point) continue;
             std::printf("  %s\n", row.second.c_str());
-            assert(readMountinfoLine(row.second, devMajor, devMinor, kind) && kind == LinuxMountKind::AutofsAnyHost);
+            assert(readMountinfoLine(row.second, devMajor, devMinor, kind) && kind == LinuxMountKind::AnyHost);
             ++found;
         }
         assert(found >= 1 && hostPathShape(point + "/pom2-no-host.invalid/x.dsk", false) == HostPathShape::Native);
     }
+    // A map named without a path ("/x auto.pom2prog") is looked for in the
+    // map directory, as the automounter looks for it: the job's program map
+    // is executable there, its auto.master a file of entries.
+    assert(automountMapTakesAnyName("auto.pom2prog") && !automountMapTakesAnyName("auto.master"));
     const auto asked = [&](const std::string& key) {
         std::ifstream in(pom2::fsPath(keyLog));
         for (std::string line; std::getline(in, line);) if (line == key) return true;

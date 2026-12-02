@@ -29,7 +29,7 @@
 // forward decl, no SystemProfile.h needed here.
 
 #include "AyTracePanel.h"
-#include "DiskInspectorPane.h"
+#include "DiskInspector_ImGui.h"
 #include "BrowserSessionStore.h"
 #include "M6502.h"
 #include "Apple2Display.h"  // HiResMode (toolbar color/mono toggle remembers submode)
@@ -1602,10 +1602,7 @@ private:
     void renderCassetteDeckWindow(float deltaSeconds);
     void renderHgrPaintWindow();
     void renderHgrSpriteWindow();
-    pom2::DiskInspectorPane diskInspectorPanes_[2];
-    bool compareDiskSurfaces_ = false;
-    bool focusDiskInspector_ = false;
-    void renderDiskInspectorWindow();
+    pom2::DiskInspectorWindow diskInspector_;   // Tools ▸ Disk Inspector
     void renderPageMonitorWindow();   // MainWindow_PageMonitor.cpp, with the three below
     hgrpaint::PageMonitorView& pageMonitorView(); void restorePageMonitorSettings(); void savePageMonitorSettings();
     void renderTextEditorWindow(); void restoreTextEditorSettings(); void saveTextEditorSettings();   // MainWindow_TextEditor.cpp

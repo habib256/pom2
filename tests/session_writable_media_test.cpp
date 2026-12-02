@@ -5,6 +5,7 @@
 #include "EmulationController.h"
 #include "Block512Backing.h"
 #include "MediaAutosave.h"
+#include "SessionMachine.h"
 #include "SessionSnapshot.h"
 #include "SystemProfile.h"
 #include "Sony35Drive.h"
@@ -13,6 +14,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -154,6 +156,106 @@ void diskIIPreWrite() {
     const auto pc = state.cpu().getProgramCounter();
     assert(!pom2::restoreSession(noDisk, state.cpu(), state.memory(), ctrl->machineId(), error));
     assert(error.find("PREWRITE") != std::string::npos && state.cpu().getProgramCounter() == pc);
+    std::filesystem::remove(path);
+}
+// Half a track toward the spindle (dir -1) or the rim (dir +1): the magnet
+// next to the one the head sits under.
+void stepHalfTrack(DiskIICard& card, int dir) {
+    const int phase = (card.getQuarterTrack(0) / 2 + dir) & 3;
+    card.deviceSelectRead(uint8_t(phase * 2 + 1)); card.advanceCycles(2000);
+    card.deviceSelectRead(uint8_t(phase * 2));     card.advanceCycles(2000);
+}
+// A write with the head past the image's last track (a 40-track DOS, a
+// copier stepping beyond 34): the image has no such track, so no copy of it
+// is kept, and a state saved there loads — it was refused, under libretro's
+// run-ahead every frame. A step back onto track 34 with the write still on
+// keeps that track, which the next state carries.
+void diskIIPastTrack34() {
+    for (const int halfTracks : {70, 90}) {
+        const auto path = makeDisk("pom2-session-track35.dsk", DiskImage::kBytesPerImage);
+        auto ctrl = std::make_unique<EmulationController>();
+        ctrl->setMachineId(pom2::snapshotMachineId(pom2::SystemProfile::AppleIIe));
+        std::string error;
+        auto state = ctrl->lockState(); state.memory().setIIEMode(true);
+        auto card = std::make_unique<DiskIICard>(6); auto* disk = card.get();
+        card->setWriteBackEnabled(true); assert(card->insertDisk(path));
+        state.memory().slotBus().plug(6, std::move(card));
+        disk->deviceSelectRead(0x9);
+        for (int i = 0; i < halfTracks; ++i) stepHalfTrack(*disk, +1);
+        if (halfTracks == 90) {   // two magnets on: the last quarter track, 159
+            const int h = disk->getQuarterTrack(0) / 2;
+            disk->deviceSelectRead(uint8_t((h & 3) * 2 + 1));
+            disk->deviceSelectRead(uint8_t(((h + 1) & 3) * 2 + 1)); disk->advanceCycles(4000);
+            assert(disk->getQuarterTrack(0) == 159);
+            disk->deviceSelectRead(uint8_t((h & 3) * 2));
+            disk->deviceSelectRead(uint8_t(((h + 1) & 3) * 2)); disk->advanceCycles(2000);
+        }
+        assert(disk->getQuarterTrack(0) >= 140);
+        disk->deviceSelectRead(0xF);
+        for (int i = 0; i < 100; ++i) { disk->deviceSelectWrite(0xC, 0x96); disk->advanceCycles(32); }
+        Blob record; disk->appendPreWriteRecord(record);
+        assert(disk->writeSessionOpen(0) && record.empty());
+        pom2::SessionArchive session;
+        assert(pom2::captureSession(session, state.cpu(), state.memory(), ctrl->machineId(), error));
+        disk->driveImage(0).eject();   // the test drops its unsaved source, as diskII() does
+        if (!pom2::restoreSession(session, state.cpu(), state.memory(), ctrl->machineId(), error)) {
+            std::fprintf(stderr, "a state saved past track 34: %s\n", error.c_str()); assert(false);
+        }
+        assert(disk->writeSessionOpen(0));
+        while (DiskImage::wholeTrackOf(disk->getQuarterTrack(0)) > 34) stepHalfTrack(*disk, -1);
+        for (int i = 0; i < 20; ++i) { disk->deviceSelectWrite(0xC, 0x96); disk->advanceCycles(32); }
+        record.clear(); disk->appendPreWriteRecord(record);
+        assert(record.size() > 3 && record[1] == 1 && record[2] == 34);
+        assert(pom2::captureSession(session, state.cpu(), state.memory(), ctrl->machineId(), error));
+        assert(pom2::restoreSession(session, state.cpu(), state.memory(), ctrl->machineId(), error));
+        Blob again; disk->appendPreWriteRecord(again);
+        assert(again == record);
+        std::filesystem::remove(path);
+    }
+}
+// The save a load makes first, of a disk being written whose file another
+// program has changed meanwhile: the guest's disk goes to a `.guest-…` copy,
+// and the drive is told, as after any save that diverts — it saves there
+// from then on, its settings key follows, and the log says so. Seen on a load
+// refused for another reason, which leaves the machine running.
+void diskIIDivertedBeforeLoad() {
+    const auto path = makeDisk("pom2-session-divert.dsk", DiskImage::kBytesPerImage);
+    auto ctrl = std::make_unique<EmulationController>();
+    ctrl->setMachineId(pom2::snapshotMachineId(pom2::SystemProfile::AppleIIe));
+    std::string error;
+    DiskIICard* disk = nullptr;
+    pom2::SessionArchive bad;
+    {
+        auto state = ctrl->lockState(); state.memory().setIIEMode(true);
+        auto card = std::make_unique<DiskIICard>(6); disk = card.get();
+        card->setWriteBackEnabled(true); assert(card->insertDisk(path));
+        state.memory().slotBus().plug(6, std::move(card));
+        disk->deviceSelectRead(0x9); disk->deviceSelectRead(0xF);
+        for (int i = 0; i < 100; ++i) { disk->deviceSelectWrite(0xC, 0x96); disk->advanceCycles(32); }
+        assert(disk->writeSessionOpen(0) && disk->driveImage(0).hasPendingWriteBack());
+        assert(pom2::captureSession(bad, state.cpu(), state.memory(), ctrl->machineId(), error));
+    }
+    const char name[] = "PREWRITE";
+    const auto at = size_t(std::find_end(bad.core.begin(), bad.core.end(), name, name + 8) - bad.core.begin());
+    assert(at < bad.core.size());
+    bad.core[at + 8 + 4 + 2] = 5;   // a slot with no Disk II: the load is refused
+    const Blob external(DiskImage::kBytesPerImage, 0x11);
+    { std::ofstream f(path, std::ios::binary); f.write(reinterpret_cast<const char*>(external.data()), std::streamsize(external.size())); }
+    std::filesystem::last_write_time(path, std::filesystem::last_write_time(path) + std::chrono::seconds(5));
+    assert(!pom2::reconstructSession(*ctrl, bad, error) && error.find("PREWRITE") != std::string::npos);
+    assert(read(path) == external);
+    std::vector<std::filesystem::path> copies;
+    const auto stem = std::filesystem::path(path).stem().string();
+    for (const auto& e : std::filesystem::directory_iterator(std::filesystem::path(path).parent_path()))
+        if (e.path().filename().string().rfind(stem + ".guest-", 0) == 0) copies.push_back(e.path());
+    assert(copies.size() == 1);
+    {
+        auto state = ctrl->lockState();
+        assert(disk->driveImage(0).persistence().state == "diverted");
+        disk->setWriteBackEnabled(false);
+    }
+    ctrl.reset();
+    for (const auto& c : copies) std::filesystem::remove(c);
     std::filesystem::remove(path);
 }
 void diskIIPendingBurst() {
@@ -303,6 +405,6 @@ void sonyPartialWrite() {
 }
 }
 int main() {
-    framing(); diskII(); diskIIPreWrite(); diskIIPendingBurst(); raw35(); captured35(); sonyPartialWrite();
+    framing(); diskII(); diskIIPreWrite(); diskIIPastTrack34(); diskIIDivertedBeforeLoad(); diskIIPendingBurst(); raw35(); captured35(); sonyPartialWrite();
     std::puts("writable session media: all passed");
 }

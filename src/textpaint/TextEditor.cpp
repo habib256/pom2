@@ -20,6 +20,8 @@
 
 #include "TextEditor.h"
 
+#include "hgrpaint/PaintLayout.h"   // layout::holdKeyboard: the editors' key rule
+
 #include "imgui.h"
 
 #include <algorithm>
@@ -64,7 +66,7 @@ TextEditor::Session TextEditor::session() const
 {
     Session s;
     s.page2 = page2;
-    s.col80 = col80;
+    s.col80 = col80Wanted;              // the preference, not what this machine allows now
     s.zoomIdx = zoomIdx;
     s.fit = fitToWindow;
     s.attr = attr;
@@ -75,7 +77,11 @@ TextEditor::Session TextEditor::session() const
 
 void TextEditor::restoreSession(const Session& s)
 {
-    // 80 columns need the aux bank; an unknown attribute is normal.
+    // 80 columns need the aux bank: the preference is kept, the live view
+    // clamped (render() widens it again on a machine that has one — the
+    // settings are restored before the profile is applied, r5 textedit 6).
+    // An unknown attribute is normal.
+    col80Wanted = s.col80;
     switchPage(s.page2, s.col80 && host && host->supportsDhgr());
     zoomIdx = std::clamp(s.zoomIdx, 0, kZoomLadderCount - 1);
     fitToWindow = s.fit;
@@ -327,6 +333,7 @@ void TextEditor::pasteAt(int x, int y)
 {
     if (clip.w <= 0) return;
     if (editOpen) endEdit();
+    typingRun = false;   // its own undo step: the next key must not merge into it (r5 textedit 4)
     beginEdit(true);
     for (int cy = 0; cy < clip.h; ++cy)
         for (int cx = 0; cx < clip.w; ++cx)
@@ -338,6 +345,7 @@ void TextEditor::fillSelection(uint8_t code)
 {
     if (!hasSel) return;
     if (editOpen) endEdit();
+    typingRun = false;   // its own undo step (cut and fill come here)
     beginEdit(true);
     for (int y = std::min(selY0, selY1); y <= std::max(selY0, selY1); ++y)
         for (int x = std::min(selX0, selX1); x <= std::max(selX0, selX1); ++x)
@@ -347,46 +355,38 @@ void TextEditor::fillSelection(uint8_t code)
 
 // ── Keys ────────────────────────────────────────────────────────────────────
 
-// The keyboard is the editor's from THIS frame's end on. Two writes, because
-// of when each is read:
-//   * the GLFW callbacks run in glfwPollEvents at the START of the next
-//     iteration (main.cpp:1172), before its ImGui::NewFrame (main.cpp:1299),
-//     and test io.WantCaptureKeyboard as it is now (main.cpp:95 for a
-//     character, main.cpp:179 keychord::routeHostKey for a key);
-//   * SetNextFrameWantCaptureKeyboard only lands at that NewFrame
-//     (imgui.cpp:11234 stores it, :5747-5748 applies it inside
-//     UpdateHoveredWindowAndCaptureFlags, called from NewFrame at :5993).
-// So the flag is ALSO set directly: the very next poll sees it. ImGui
-// recomputes it at every NewFrame (imgui.cpp:5739), where the override keeps
-// it true while typing; nothing else in ImGui reads it.
-void TextEditor::holdKeyboard()
-{
-    ImGui::SetNextFrameWantCaptureKeyboard(true);
-    ImGui::GetIO().WantCaptureKeyboard = true;
-}
+// The keyboard is the editor's from this frame on (layout::holdKeyboard,
+// PaintLayout.h: why it takes two writes).
+void TextEditor::holdKeyboard() { hgrpaint::layout::holdKeyboard(); }
 
 void TextEditor::handleKeys()
 {
-    // The keyboard is the Apple II's except while the text cursor is on.
-    // Losing the focus (another window, a dialog of ours) ends the typing.
-    if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
-        if (cursorOn) { cursorOn = false; typingRun = false; }
-        return;
+    // Typing ends when the window — itself, not one of its pop-ups (the
+    // file browser, the import dialog, "Replace?") — loses the focus.
+    if (cursorOn && !ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows |
+                                            ImGuiFocusedFlags_NoPopupHierarchy)) {
+        cursorOn = false;
+        typingRun = false;
     }
+    if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) return;
+    // THE RULE (both editors, DEV.md): a focused editor window owns its own
+    // keys — the ones it handles (typed text, Ctrl+Z/Y/C/X/V, Del, the tool
+    // letters) never also reach the guest, where Ctrl+C would break a BASIC
+    // program and Ctrl+V paste the host clipboard (r5 textedit 1). POM2's
+    // GLFW callbacks give a key or a character to the guest only while
+    // ImGui does not capture the keyboard (main.cpp glfw_char_callback,
+    // keychord::routeHostKey) and still pass the global chords — F11/F12,
+    // Ctrl+Alt+F/G, the quick slots (which stop only for WantTextInput,
+    // left false here). To type to the Apple II, click its screen.
+    holdKeyboard();
     ImGuiIO& io = ImGui::GetIO();
     if (io.WantTextInput) return;   // one of the editor's own fields has them
-    // Typing: the keys are the editor's. POM2's GLFW callbacks hand a key
-    // or a character to the guest only while ImGui does not capture the
-    // keyboard (main.cpp glfw_char_callback, keychord::routeHostKey), and
-    // they still pass the global chords — F11/F12, Ctrl+Alt+F/G, the quick
-    // slots (which only stop for WantTextInput, left false here). The same
-    // mechanism as the Memory Viewer's hex entry. Cursor off, nothing is
-    // captured: the single-key tool shortcuts below follow the Paint
-    // editor's rule (window focused, no text field active).
-    if (typing()) holdKeyboard();
     auto pressed = [](ImGuiKey k, bool repeat = false) { return ImGui::IsKeyPressed(k, repeat); };
 
-    if (io.KeyCtrl) {
+    // Ctrl chords — not Ctrl+Alt: that is Windows' AltGr, which TYPES (an
+    // '@' on AZERTY), as ImGui's own InputText tells them apart. On a Mac
+    // ImGui maps Cmd to KeyCtrl (ConfigMacOSXBehaviors), so Cmd+Z is undo.
+    if (io.KeyCtrl && !io.KeyAlt) {
         if (pressed(ImGuiKey_Z, true)) { if (io.KeyShift) doRedo(); else doUndo(); }
         if (pressed(ImGuiKey_Y, true)) doRedo();
         if (pressed(ImGuiKey_C)) copySelection(false);
@@ -432,6 +432,9 @@ void TextEditor::handleKeys()
         return;
     }
 
+    // The tool keys are plain keys: a Ctrl+Alt (AltGr) or Super chord is
+    // not one of them.
+    if (io.KeyCtrl || io.KeyAlt || io.KeySuper) return;
     if (pressed(ImGuiKey_Escape)) { pasting = false; hasSel = false; }
     if (pasting) {
         if (pressed(ImGuiKey_LeftArrow, true))  pasteX = std::max(pasteX - 1, 1 - clip.w);
@@ -517,14 +520,13 @@ void TextEditor::renderCanvas()
             if (fitToWindow && step < 0 && static_cast<float>(kZoomLadder[zoomIdx]) < scale) ni = zoomIdx;
             if (ni != zoomIdx || fitToWindow) {
                 const ImVec2 cur = ImGui::GetCursorScreenPos();
-                const float lx = (anchor.x - cur.x) / scale, ly = (anchor.y - cur.y) / scale;
                 fitToWindow = false;
                 zoomIdx = ni;
                 const float ns = static_cast<float>(kZoomLadder[zoomIdx]);
-                // The dot under the anchor stays under it: the page origin
-                // is at window + padding - scroll.
-                ImGui::SetScrollX(lx * ns + ImGui::GetScrollX() - (anchor.x - cur.x));
-                ImGui::SetScrollY(ly * ns + ImGui::GetScrollY() - (anchor.y - cur.y));
+                // The dot under the anchor stays under it (the Paint
+                // editor's rule, one function: zoomAnchorScroll).
+                ImGui::SetScrollX(hgrpaint::zoomAnchorScroll(ImGui::GetScrollX(), anchor.x - cur.x, scale, ns));
+                ImGui::SetScrollY(hgrpaint::zoomAnchorScroll(ImGui::GetScrollY(), anchor.y - cur.y, scale, ns));
                 scale = ns;
             }
         }
@@ -695,15 +697,49 @@ void TextEditor::refreshGlyphs()
 
 void TextEditor::render(const std::vector<uint8_t>& memory, const std::vector<uint8_t>* aux)
 {
-    // A window closed (not drawn last frame) ended the typing: the
-    // keyboard went back to the Apple II with it.
+    // A window closed or hidden (not drawn last frame: a tab behind another,
+    // collapsed, kiosk) ended the typing, and the hold, which lives with the
+    // visible window and says so when it comes back.
     const int frame = ImGui::GetFrameCount();
-    if (frame - lastFrame > 1) { cursorOn = false; typingRun = false; hold.release(); }
+    if (frame - lastFrame > 1) {
+        cursorOn = false;
+        typingRun = false;
+        if (hold.armed) {
+            hgrpaint::releasePageHold(host, hold, this);
+            status = "Keep on screen released: the window was hidden or closed";
+        }
+    }
     lastFrame = frame;
+    // The machine restarted (a reset, a profile switch, a session or
+    // snapshot load, a rewind, Step Back): the history's bytes and the page
+    // watch describe the machine that was — Undo would poke them into the
+    // new one, over a program at $0801 say (r5 textedit 2).
+    if (host) {
+        const uint64_t r = host->machineRestarts();
+        if (seenRestarts != ~uint64_t(0) && r != seenRestarts) {
+            if (editOpen) endEdit();
+            painting = erasingRmb = false;
+            if (!undo.empty() || !redo.empty())
+                status = "Undo history cleared: the machine was reset or jumped in time";
+            undo.clear();
+            redo.clear();
+            cursorOn = typingRun = false;
+            watchShown = false;
+            if (hold.armed) {
+                hgrpaint::releasePageHold(host, hold, this);
+                status = "Keep on screen released: the machine was reset or jumped in time";
+            }
+        }
+        seenRestarts = r;
+    }
     liveKnown = host && host->liveVideo(live);
     if (liveKnown) { liveIie = live.iie; altChar = live.iie && live.altChar; }
     flashOn = host && host->textFlashPhase();
-    if (col80 && !(host && host->supportsDhgr())) switchPage(page2, false);
+    // 80 columns as preferred, when this machine has the aux bank for them.
+    {
+        const bool c80 = col80Wanted && host && host->supportsDhgr();
+        if (c80 != col80) switchPage(page2, c80);
+    }
 
     // The page from live RAM, every frame: what a running program writes
     // shows, and an edit starts from the bytes as they are.

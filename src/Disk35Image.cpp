@@ -65,14 +65,19 @@ int Disk35Image::sectorsForTrack(int track)
     return kSectorsPerTrackByZone[track / 16];
 }
 
+int Disk35Image::declaredFormatByte() const
+{
+    const int carried = twoImgDiskCopyFormatByte(twoImgHeaderRaw_.data(), twoImgHeaderRaw_.size(),
+                                                 twoImgTrailerRaw_.data(), twoImgTrailerRaw_.size(),
+                                                 twoImgHeaderRaw_.size() + uint64_t(blocks_.size()));
+    return carried >= 0 ? carried : declaredFormat_;
+}
+
 sony35::GcrFormat Disk35Image::gcrFormat() const
 {
     const bool whole = blocks_.size() >= 3 * kBlockBytes;
-    const int declared = twoImgDiskCopyFormatByte(twoImgHeaderRaw_.data(), twoImgHeaderRaw_.size(),
-                                                  twoImgTrailerRaw_.data(), twoImgTrailerRaw_.size(),
-                                                  twoImgHeaderRaw_.size() + uint64_t(blocks_.size()));
     return sony35::formatFor(blockCount(), whole ? blocks_.data() : nullptr,
-                             whole ? blocks_.data() + 2 * kBlockBytes : nullptr, declared);
+                             whole ? blocks_.data() + 2 * kBlockBytes : nullptr, declaredFormatByte());
 }
 
 int Disk35Image::blockIndexFor(int track, int head, int sector) const
@@ -361,6 +366,7 @@ bool Disk35Image::parseImageBytes(std::vector<uint8_t>& buf, const std::string& 
 void Disk35Image::eject()
 {
     loaded_              = false;
+    declaredFormat_      = -1;
     dirty_               = false;
     detachedSession_     = false;
     fileWriteProtected_  = false;

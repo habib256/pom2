@@ -78,6 +78,7 @@
 #include "AlfMusicCard.h"
 #include "PorteParoleCard.h"
 #include "PassportMidiCard.h"
+#include "card_replay_witness_cases.h"
 #include "UthernetCard.h"
 #include "UthernetIICard.h"
 #include "VidexVideotermCard.h"
@@ -950,6 +951,7 @@ int main()
     testGoingBackWithThePremiumSoftCard();
     testGoingBackWhileTheSoftCardHoldsTheBus();
     testGoingBackOverRamOutOfSight();
+    replaycases::runAll();
     std::vector<Entry> cards = {
         { "DiskIICard",        [] { return std::unique_ptr<SlotPeripheral>(new DiskIICard(6)); } },
         { "ProDOSHardDisk",    [] { return std::unique_ptr<SlotPeripheral>(new ProDOSHardDiskCard(7)); } },

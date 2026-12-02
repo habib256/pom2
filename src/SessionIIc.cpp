@@ -8,6 +8,7 @@
 #include "LeChatMauveCard.h"
 #include "Memory.h"
 #include "SessionIO.h"
+#include "SessionMedia.h"
 #include "ProDOSHardDiskCard.h"
 #include "SmartPort35Unit.h"
 #include "SmartPortHdvUnit.h"
@@ -215,8 +216,10 @@ bool prepareIIcSessionDevice(SlotPeripheral* card, const SessionArchive::Slot& r
     } else if (record.kind == Card::SmartPort) {
         auto* live = static_cast<SmartPortCard*>(card);
         auto port = std::make_unique<SmartPortCard>(slot);
-        port->setSuperDriveMode(live->isSuperDriveMode());
+        // Count before mode: the live card's count stands even past the
+        // SuperDrive's two (SmartPortCard::setUnitCount keeps a restored one).
         port->setUnitCount(live->unitCount());
+        port->setSuperDriveMode(live->isSuperDriveMode());
         sessionio::Reader r(record.state.data(), record.state.size());
         if (!r.blob(runtime, 1u << 20)) { error = "invalid session SmartPort runtime"; return false; }
         for (size_t i = 0; i < SmartPortCard::kMaxUnits; ++i) {
@@ -326,9 +329,46 @@ bool prepareSessionSonyMedia(Memory& memory, const SessionArchive::Slot& record,
     if (!r.done()) { error = "trailing session motherboard media"; return false; }
     return true;
 }
+namespace {
+constexpr char kSonyFormatSection[] = "D35FMT";
+}
+void appendSessionSonyFormats(Memory& memory, std::vector<uint8_t>& core) {
+    std::vector<uint8_t> payload{1, 0};
+    for (int i = 0; i < 3; ++i) {
+        auto* drive = sony(memory, i);
+        const auto* image = drive ? drive->image() : nullptr;
+        const int declared = image && image->isLoaded() ? image->declaredFormatByte() : -1;
+        if (declared < 0) continue;
+        payload.push_back(uint8_t(i));
+        payload.push_back(uint8_t(declared));
+        ++payload[1];
+    }
+    if (payload[1]) appendSessionCoreSection(core, kSonyFormatSection, payload);
+}
+bool readSessionSonyFormats(const std::vector<uint8_t>& core, SessionSonyMedia& out, std::string& error) {
+    out.declared = {{-1, -1, -1}};
+    std::vector<uint8_t> payload;
+    bool found = false;
+    if (!findSessionCoreSection(core, kSonyFormatSection, 8, payload, found, error)) return false;
+    if (!found) return true;
+    if (payload.size() < 2 || payload[0] != 1 || payload[1] < 1 || payload[1] > 3 ||
+        payload.size() != 2 + 2 * size_t(payload[1])) {
+        error = "invalid session D35FMT section"; return false;
+    }
+    int previous = -1;
+    for (size_t k = 0; k < payload[1]; ++k) {
+        const int drive = payload[2 + 2 * k];
+        if (drive <= previous || drive > 2) { error = "invalid session D35FMT section"; return false; }
+        out.declared[size_t(drive)] = payload[3 + 2 * k];
+        previous = drive;
+    }
+    return true;
+}
 void applySessionSonyMedia(Memory& memory, SessionSonyMedia& prepared) {
     for (int i = 0; i < 3; ++i) {
         if (prepared[size_t(i)]) {
+            if (prepared.declared[size_t(i)] >= 0)
+                prepared[size_t(i)]->setDeclaredFormatByte(prepared.declared[size_t(i)]);
             *sony(memory, i)->image() = std::move(*prepared[size_t(i)]);
             // Core MEX restored the mechanism; replace only its media/cache.
             sony(memory, i)->invalidateSessionCache();

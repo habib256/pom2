@@ -291,6 +291,39 @@ int main()
               "a v1.2.3 save of a renamed archive member is found");
     }
 
+    // A DiskCopy image a core of v1.2.4-v1.3.0 unpacked as NAME.po, unpacked
+    // as NAME.2mg now (its $24 format byte kept): with no copy of the .2mg
+    // yet, the copy made from the .po — the player's writes — is the disk
+    // (StorageNames::previousOriginal), found by the hash of the .2mg's blocks.
+    {
+        const auto folder = work / "dc42";
+        const std::string blocks(1024, 'b');
+        std::string twoImg(64, '\0');
+        twoImg.replace(0, 4, "2IMG");
+        twoImg.replace(4, 4, "POM2");
+        twoImg[8] = 64; twoImg[10] = 1; twoImg[12] = 1;
+        twoImg[20] = 2;                                       // two blocks
+        twoImg[24] = 64;                                      // data at 64
+        twoImg[29] = 4;                                       // 1024 bytes
+        twoImg += blocks;
+        const auto po = folder / "Disk.po", img = folder / "Disk.2mg";
+        write(po, blocks);
+        const auto oldCopy = openDiskStorage(saves, work / "Disk.dc42", po);
+        check(oldCopy.privateCopy, "the v1.3.0 copy of the .po");
+        write(oldCopy.path, std::string(1024, 'p'));          // the player's writes
+        fs::remove(po);
+        write(img, twoImg);
+        pom2::libretro::StorageNames names;
+        names.previousOriginal = po;
+        const auto found = pom2::libretro::openDiskStorage(saves, work / "Disk.dc42", img, lastError,
+                                                          DiskStorageAccess::CreateIfMissing, names);
+        check(found.path == oldCopy.path && read(found.path) == std::string(1024, 'p'),
+              "a DiskCopy image's .po save is still the disk once it unpacks as .2mg");
+        // Without the note, the .2mg gets a copy of its own.
+        const auto ownCopy = openDiskStorage(saves, work / "Other.dc42", img);
+        check(ownCopy.path != oldCopy.path && read(ownCopy.path) == twoImg, "a new .2mg copy without the note");
+    }
+
     // The naming itself: applied twice it changes nothing; every spelling
     // Unicode calls equivalent gives one name.
     {

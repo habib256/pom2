@@ -35,6 +35,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -210,6 +211,61 @@ int count(const std::vector<std::string>& kinds, std::string_view kind)
     return n;
 }
 
+// An EMPTY bay is no drive (2026-12-02): a fourteen-bay Liron with one disk,
+// in bay 5, presents ONE unit — chain number 1 is bay 5, the firmware's
+// INIT count (the screen hole $07F8+slot, which its STATUS unit 0 reports
+// and every unit number is checked against, [C] Liron ROM $CE39 / $CCD1) is
+// 1, ProDOS lists one card device, and the machine boots from it. Before,
+// the chain was all fourteen bays: thirteen offline UniDisks the guest
+// numbered, and a boot that found unit 1 (bay 0) empty.
+void oneDiskInBayFive(const std::string& rom, const std::string& image)
+{
+    Memory mem;
+    M6502  cpu(&mem);
+    mem.setCpu(&cpu);
+    mem.setIIEMode(true);
+    mem.clearRam();
+    mem.resetSoftSwitches();
+    if (!mem.loadAppleIIRom(rom.c_str())) { fail("cannot load apple2e.rom"); return; }
+    auto card = std::make_unique<pom2::LironCard>(5);
+    pom2::LironCard* liron = card.get();
+    if (!liron->romLoaded()) { fail("Liron: " + liron->lastError()); return; }
+    if (liron->bayCount() != 14) fail("the default chain is not fourteen bays");
+    std::string err;
+    if (!liron->mountBay(5, image, err)) { fail("mount bay 5: " + err); return; }
+    mem.slotBus().plug(5, std::move(card));
+    cpu.setCpuMode(M6502::CpuMode::CMOS);
+    cpu.hardReset();
+    cpu.setProgramCounter(0xC500);
+    int devcnt = -1;
+    std::vector<uint8_t> devlst;
+    for (long total = 0; total < 60'000'000; ) {
+        total += cpu.run(4096);
+        if ((total % (1 << 18)) >= 4096 || mem.peekMainRam(0xBF00) != 0x4C) continue;
+        const uint8_t n = mem.peekMainRam(0xBF31);
+        if (n >= 14) continue;
+        devcnt = n;
+        devlst.clear();
+        for (int i = 0; i <= n; ++i) devlst.push_back(mem.peekMainRam(static_cast<uint16_t>(0xBF32 + i)));
+    }
+    const int initCount = mem.peekMainRam(0x07F8 + 5);
+    std::printf("  //e Liron, 14 bays, one disk in bay 5: INIT count %d, unit 1 = bay %d, "
+                "unit 2 = bay %d, DEVCNT=%d, DEVLST: %s (blocks read %d)\n",
+                initCount, liron->busBayForChainNumber(1), liron->busBayForChainNumber(2),
+                devcnt, describe(devlst).c_str(), liron->busProgress().blocksRead);
+    if (liron->busBayForChainNumber(1) != 5) fail("chain number 1 is not bay 5");
+    if (liron->busBayForChainNumber(2) != -1) fail("a second unit is on the chain");
+    if (initCount != 1) fail("the firmware's INIT counted " + std::to_string(initCount) + " devices, want 1");
+    if (devcnt < 0) fail("ProDOS never booted from the disk in bay 5");
+    else {
+        bool s5d1 = false;
+        for (uint8_t d : devlst) s5d1 = s5d1 || (((d >> 4) & 7) == 5 && !(d & 0x80));
+        if (cardDevices(devlst) != 1 || !s5d1)
+            fail("ProDOS does not list exactly one card device, S5,D1");
+    }
+    if (liron->busProgress().blocksRead == 0) fail("nothing was read from bay 5");
+}
+
 // The Liron's IWM drive-disable delay (8388608 ticks of the 7M crystal) is
 // real time. Under a 4x accelerator it was counted in accelerated cycles and
 // dropped the drive after ~0.3 s (bug hunt 2026-10-27).
@@ -284,6 +340,7 @@ int main()
     expect(rom, bootHdv, volumes, 12, 12);
     expect(rom, boot35.string(), volumes, 8, 8);
     expect(rom, boot35.string(), volumes, 2, 2);
+    oneDiskInBayFive(rom, boot35.string());
 
     // A unit is whatever disk is put in it, and a failed mount keeps the old.
     {
@@ -329,6 +386,33 @@ int main()
             card.blockBackings()[3]->isLoaded())
             fail("a 3.5\" did not replace the hard disk in unit 3");
         if (!card.ejectBay(3) || card.bayInfo(3).loaded) fail("eject unit 3");
+
+        // The two-phase form (`adoptBay`, after an unlocked
+        // `readImageFile`) decides the kind the same way from the bytes,
+        // mounts a 3.5" itself instead of declining it to the locked
+        // `mountBay`, and keeps phase 1's claim on the file (MediaFileLock.h).
+        const auto claims = [](const std::string& path) {
+            int n = 0;
+            for (const std::string& held : pom2::mountedMediaFiles()) n += held == path;
+            return n;
+        };
+        const auto adopt = [&](const std::string& path, std::string_view kind) {
+            pom2::Block512Backing::PreparedImage prepared;
+            if (!pom2::Block512Backing::readImageFile(path, prepared, err) ||
+                !card.adoptBay(3, std::move(prepared), err))
+                fail(std::string("two-phase mount of ") + path + ": " + err);
+            else if (card.bayInfo(3).kindLabel != kind || card.bayInfo(3).path != path)
+                fail("two-phase mount of " + path + " is not a " + std::string(kind));
+            else if (claims(path) != 1)
+                fail("two-phase mount of " + path + " holds " +
+                     std::to_string(claims(path)) + " claims, not phase 1's alone");
+        };
+        adopt(smallHdv.string(), "ProDOS HDV");
+        adopt(wrapped35.string(), pom2::SmartPort35Unit::kKindLabel);
+        adopt(volumes[1], "ProDOS HDV");
+        adopt(volumes[0], pom2::SmartPort35Unit::kKindLabel);
+        if (claims(volumes[1]) != 0) fail("the replaced hard disk is still claimed");
+        if (!card.ejectBay(3) || claims(volumes[0]) != 0) fail("eject unit 3 (two-phase)");
     }
 
     // R1 — ONE write-protect rule for both bays of a card: physically

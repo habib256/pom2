@@ -58,6 +58,7 @@ const char* const kPopup = "Picture to text##tximport";
 
 void TextEditor::openImport(const std::string& path)
 {
+    cursorOn = typingRun = false;   // the dialog takes the keys: typing ends
     int w = 0, h = 0;
     std::vector<uint8_t> px;
     std::string err;
@@ -242,18 +243,19 @@ void TextEditor::importOptions()
         tip(imp.alt && t.mouseText ? "Use the MouseText glyphs ($40-$5F)."
             : imp.alt ? "This set has no MouseText (its alternate $40-$5F repeat the inverse capitals)."
                       : "MouseText exists only under ALTCHARSET.");
-        ImGui::BeginDisabled(imp.alt && t.altSet);
-        row.next(checkboxWidth("Flashing"));
-        imp.dirty |= ImGui::Checkbox("Flashing", &imp.filter.flash);
-        ImGui::EndDisabled();
-        tip(imp.alt && t.altSet ? "Nothing flashes under ALTCHARSET."
-                                : "Allow the flashing codes ($40-$7F). Off by default: a flashing\n"
-                                  "cell is not a stable shape (matched on its first phase).");
+        // No flashing codes: one never adds a shape (its first phase is its
+        // inverse or normal twin) — TextPageModel.h CodeFilter.
     }
 }
 
 void TextEditor::renderImport()
 {
+    // The dialog's picture and GPU textures go at the start of the frame
+    // AFTER it closed — never in the frame whose draw list still uses them
+    // (r5 textart 3; the Paint editor's dialog does the same).
+    if (!imp.openNext && !ImGui::IsPopupOpen(kPopup) &&
+        (imp.srcTex || imp.previewTex || !imp.grey.px.empty()))
+        closeImport();
     if (imp.openNext) { ImGui::OpenPopup(kPopup); imp.openNext = false; }
     const ImVec2 c = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(c, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
@@ -265,7 +267,10 @@ void TextEditor::renderImport()
     // The chosen set's glyphs, read again when the set or ALTCHARSET changes.
     if (imp.glyphSet != imp.set || imp.glyphAlt != imp.alt) {
         imp.glyphsOk = host && host->characterSetGlyphs(imp.set, imp.alt, imp.glyphs);
-        imp.traits.altSet = imp.glyphsOk && imp.glyphs.altSet;
+        // The running machine's own set has an ALTCHARSET half only on a
+        // //e-class machine — a //e ROM on a ][+ has none to select (r5
+        // textart 6). Another set is the TARGET machine's: its own part.
+        imp.traits.altSet = imp.glyphsOk && imp.glyphs.altSet && (imp.set != 0 || liveIie);
         imp.traits.lowercase = imp.glyphsOk && imp.glyphs.lowercase;
         if (!imp.traits.altSet) imp.alt = false;   // no alternate half to select
         imp.traits.mouseText = imp.alt && imp.traits.altSet && hasMouseText(imp.glyphs.rows);
@@ -286,6 +291,14 @@ void TextEditor::renderImport()
     if (host && host->textFlashPhase() != imp.previewPhase) {
         imp.previewPhase = !imp.previewPhase;
         imp.redraw = true;
+    }
+    // A set that cannot be read draws nothing (and is not retried every
+    // flash phase: the host remembers the failure).
+    if (imp.redraw && host && !imp.glyphsOk) {
+        imp.redraw = false;
+        imp.previewRgba.assign(static_cast<std::size_t>(cols() * kCellW) * kRows * kCellH, 0xFF000000u);
+        imp.previewTex = host->uploadTexture(imp.previewTex, imp.previewRgba.data(),
+                                             cols() * kCellW, kRows * kCellH, false);
     }
     if (imp.redraw && host) {
         imp.redraw = false;
@@ -386,37 +399,41 @@ void TextEditor::renderImport()
     }
     ImGui::EndChild();
 
+    // Nothing to apply or copy from a set that cannot be read: the page
+    // would be blanked (r5 textart 2).
+    ImGui::BeginDisabled(!imp.glyphsOk);
     if (ImGui::Button("Apply to page")) {
         if (editOpen) endEdit();
         typingRun = false;
         beginEdit(true);
         for (int y = 0; y < kRows; ++y)
             for (int x = 0; x < cols() && x < imp.result.cols; ++x) setCell(x, y, imp.result.at(x, y));
-        // ALTCHARSET to the half the page was made for, in the same step.
-        const bool switching = imp.switchAlt && liveIie && imp.traits.altSet && imp.alt != altChar;
-        if (switching && host && host->setAltCharSet(imp.alt)) {
+        // ALTCHARSET to the half the page was made for, in the same step —
+        // and said only if the switch really happened (r5 textart 7).
+        bool switched = false;
+        if (imp.switchAlt && liveIie && imp.traits.altSet && imp.alt != altChar && host &&
+            host->setAltCharSet(imp.alt)) {
             pending.push_back({kAltCharSwitch, static_cast<uint8_t>(altChar ? 1 : 0),
                                static_cast<uint8_t>(imp.alt ? 1 : 0)});
             altChar = imp.alt;
+            switched = true;
         }
         endEdit();
-        status = "Converted " + imp.name + (switching ? (imp.alt ? ", ALTCHARSET on" : ", ALTCHARSET off") : "") +
+        status = "Converted " + imp.name + (switched ? (imp.alt ? ", ALTCHARSET on" : ", ALTCHARSET off") : "") +
                  " (Undo takes it back)";
-        closeImport();
-        ImGui::CloseCurrentPopup();
+        ImGui::CloseCurrentPopup();   // the textures go next frame
     }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Write the codes into the page: one undo step.");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", imp.glyphsOk ? "Write the codes into the page: one undo step."
+                                             : "This character set cannot be read.");
     ImGui::SameLine();
     if (ImGui::Button("Copy as text")) {
         ImGui::SetClipboardText(art::toText(imp.result, imp.alt, imp.traits.lowercase).c_str());
         status = "The converted page is on the clipboard as text";
     }
+    ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button("Cancel")) {
-        closeImport();
-        ImGui::CloseCurrentPopup();
-    }
+    if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();   // the textures go next frame
     ImGui::EndPopup();
 }
 

@@ -193,6 +193,22 @@ inline void holdNote(Flow& row, const std::string& text, const char* tip)
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n\n%s", text.c_str(), tip);
 }
 
+/// The keyboard is the calling window's from THIS frame's end on — the
+/// editors' rule: a focused editor owns the keys it handles. Two writes,
+/// because of when each is read:
+///   * POM2's GLFW callbacks run in glfwPollEvents at the START of the next
+///     iteration (main.cpp), before its ImGui::NewFrame, and test
+///     io.WantCaptureKeyboard as it is now;
+///   * SetNextFrameWantCaptureKeyboard only lands at that NewFrame
+///     (imgui.cpp UpdateHoveredWindowAndCaptureFlags).
+/// So the flag is ALSO set directly: the very next poll sees it. ImGui
+/// recomputes it at every NewFrame, where the override keeps it true.
+inline void holdKeyboard()
+{
+    ImGui::SetNextFrameWantCaptureKeyboard(true);
+    ImGui::GetIO().WantCaptureKeyboard = true;
+}
+
 /// A size for a dialog opening at the centre of the screen: `want` (in
 /// units of the font size, so it follows the UI zoom), never more than
 /// `frac` of the viewport.

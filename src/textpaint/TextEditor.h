@@ -108,7 +108,9 @@ private:
 
     // ── The page ──────────────────────────────────────────────────────────
     bool page2 = false;
-    bool col80 = false;
+    bool col80 = false;                 // the live view
+    bool col80Wanted = false;           // the preference (the session keeps this one)
+    uint64_t seenRestarts = ~uint64_t(0);   // host->machineRestarts() last frame
     int  cols() const { return col80 ? 80 : kCols; }
     uint16_t base() const { return pageBase(page2); }
     std::vector<uint8_t> shadow;        // 1 KB, or [aux 1 KB][main 1 KB]

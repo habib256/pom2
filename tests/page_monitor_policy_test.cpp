@@ -258,9 +258,12 @@ void testShownPageLoss()
           "The program switched the screen to TEXT: HGR2 is no longer on screen");
 }
 
-// "Keep this page on screen": off until armed, acts on a loss only (so no
-// write while the page is shown, and nothing for 80STORE on a ][ / ][+),
-// released by unticking, by the window closing and by a machine restart.
+// "Keep this page on screen", the PageHold state alone: off until armed,
+// acts on a loss only (nothing for 80STORE on a ][ / ][+), released by
+// release() — what unticking and the window closing or hiding call — and
+// by a machine-restart count that moved. The steps the editors run with the
+// host (testPageHoldSteps) and the host's own guard (paint_ui_probe, which
+// builds the real Pom2HgrPaintHost) are pinned apart.
 void testPageHold()
 {
     using L = hp::ShownPageLoss;
@@ -288,6 +291,98 @@ void testPageHold()
     CHECK(!h.releasedByRestart(12) && h.shouldAct(L::Page));
 }
 
+// The editors' hold steps (armPageHold / stepPageHold / releasePageHold,
+// HgrPaintModel.h) against a fake host that counts its writes: no host call
+// at all while the page is shown; one per frame while it is lost; ONE hold
+// per host (the other editor's lets go, with a message); a restart releases
+// it and drops the ownership; release() by the owner frees the host.
+namespace {
+struct FakeHost {
+    enum class HoldResult : uint8_t { NotNeeded, Applied, Suspended };
+    uint64_t restarts = 0;
+    const void* owner = nullptr;
+    int calls = 0;
+    bool suspend = false;
+    uint64_t lastArmCount = 0;
+    uint64_t machineRestarts() const { return restarts; }
+    const void* holdOwner() const { return owner; }
+    void setHoldOwner(const void* o) { owner = o; }
+    HoldResult holdShownPage(int, bool, bool, uint64_t armedAt, std::string& why)
+    {
+        ++calls;
+        lastArmCount = armedAt;
+        if (suspend) { why = "the machine is stopped"; return HoldResult::Suspended; }
+        return HoldResult::Applied;
+    }
+};
+} // namespace
+
+void testPageHoldSteps()
+{
+    using L = hp::ShownPageLoss;
+    FakeHost host;
+    int paint = 0, text = 0;                       // two editors: their addresses are the owners
+    hp::PageHold a, b;
+    std::string released;
+    host.restarts = 5;
+    hp::armPageHold(&host, a, &paint);
+    CHECK(a.armed && host.owner == &paint && a.restartsAtArm == 5);
+    // Shown: no host call, the steady line.
+    CHECK(hp::stepPageHold(&host, a, &paint, L::None, 0, true, false, released) ==
+          "Held on screen (overriding the program)");
+    CHECK(host.calls == 0 && released.empty());
+    // Lost: one call per frame, with the count taken at arm time.
+    hp::stepPageHold(&host, a, &paint, L::Store80, 0, true, false, released);
+    hp::stepPageHold(&host, a, &paint, L::Page, 0, true, false, released);
+    CHECK(host.calls == 2 && host.lastArmCount == 5);
+    // Suspended by the host: said, still armed.
+    host.suspend = true;
+    CHECK(hp::stepPageHold(&host, a, &paint, L::Mode, 0, true, false, released) ==
+          "Hold paused: the machine is stopped");
+    CHECK(a.armed);
+    host.suspend = false;
+    // The other editor arms: ONE hold — the first lets go, visibly, and
+    // makes no call.
+    hp::armPageHold(&host, b, &text);
+    const int before = host.calls;
+    CHECK(hp::stepPageHold(&host, a, &paint, L::Page, 0, true, false, released).empty());
+    CHECK(!a.armed && host.calls == before && !released.empty() && host.owner == &text);
+    // A restart releases the owner's hold and frees the host.
+    released.clear();
+    host.restarts = 6;
+    CHECK(hp::stepPageHold(&host, b, &text, L::Page, 4, false, false, released).empty());
+    CHECK(!b.armed && host.owner == nullptr && host.calls == before && !released.empty());
+    // Unticking (release) by the owner frees the host; by a non-owner it
+    // leaves the other's ownership alone.
+    hp::armPageHold(&host, b, &text);
+    hp::releasePageHold(&host, a, &paint);
+    CHECK(host.owner == &text);
+    hp::releasePageHold(&host, b, &text);
+    CHECK(!b.armed && host.owner == nullptr);
+    // An unarmed hold does nothing at all.
+    CHECK(hp::stepPageHold(&host, b, &text, L::Mode, 4, false, false, released).empty());
+}
+
+// Zooming a scrolled canvas about a point keeps that point of the page
+// where it is (zoomAnchorScroll; the Paint editor's old formula forgot the
+// scroll and jumped by it — bug hunt r5 paint 1, proof hunt5/paint/wheel.cpp).
+void testZoomAnchor()
+{
+    for (float scroll : {0.0f, 500.0f, 1234.5f})
+        for (float winX : {0.0f, 37.0f})
+            for (float anchor : {10.0f, 300.0f, 799.0f})
+                for (float oldS : {3.0f, 4.0f})
+                    for (float newS : {2.0f, 6.0f, 16.0f}) {
+                        const float origin = winX - scroll;                 // the page origin on screen
+                        const float logical = (anchor - origin) / oldS;      // the page point under the anchor
+                        const float s2 = hp::zoomAnchorScroll(scroll, anchor - origin, oldS, newS);
+                        const float after = (anchor - (winX - s2)) / newS;  // the point under it after
+                        CHECK(after - logical < 1e-3f && logical - after < 1e-3f);
+                    }
+    // The old formula is exactly the one that forgot the scroll.
+    CHECK(hp::zoomAnchorScroll(500.0f, 300.0f, 4.0f, 6.0f) - (300.0f / 4.0f * 6.0f - 300.0f) == 500.0f);
+}
+
 int main()
 {
     testPageList();
@@ -297,6 +392,8 @@ int main()
     testPagePickUnder80Store();
     testShownPageLoss();
     testPageHold();
+    testPageHoldSteps();
+    testZoomAnchor();
     if (failures) {
         std::printf("page_monitor_policy: %d failure(s)\n", failures);
         return 1;

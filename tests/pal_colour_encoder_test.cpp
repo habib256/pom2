@@ -26,12 +26,18 @@
 //     the two readings' spread and the white balance (DEV.md § PAL colour
 //     encoder has every number).
 
+#include "Apple2Display.h"
 #include "BurstMonitor.h"
+#include "ColourBurst.h"
+#include "Memory.h"
 #include "PalColourEncoder.h"
 
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <vector>
 
 // Always evaluated, whatever NDEBUG says.
 #define EXPECT(cond)                                                         \
@@ -153,49 +159,112 @@ int main()
         EXPECT(std::fabs(m.vu * un + m.vv * vn - c.v) < 1e-5f);
     }
 
-    // 9. Who has it: a PAL //e only. NTSC machines and the //c PAL keep the
-    //    NTSC-style decode untouched.
-    EXPECT(pom2::palenc::fittedTo(true, false));
-    EXPECT(!pom2::palenc::fittedTo(false, false));
-    EXPECT(!pom2::palenc::fittedTo(true, true));
+    // 9. Who has it: the PAL //e motherboard only. A ][ / ][+ on PAL timing
+    //    ([B] Sather, Understanding the Apple II pp. 1-5, 8-14: no colour
+    //    without a Eurocolor card) and the //c PAL ([E] owners' reports) keep
+    //    the NTSC rules; NTSC machines are untouched.
+    EXPECT(pom2::palenc::fittedTo(true, true));
+    EXPECT(!pom2::palenc::fittedTo(true, false));
     EXPECT(!pom2::palenc::fittedTo(false, true));
+    EXPECT(!pom2::palenc::fittedTo(false, false));
+    {
+        Memory machine;
+        machine.setVideoStandard(VideoStandard::PAL);
+        EXPECT(!Apple2Display::palEncoderFor(machine));   // a ][+ with 50 Hz timing
+        machine.setIIEMode(true);
+        EXPECT(Apple2Display::palEncoderFor(machine));    // a PAL //e
+        machine.setVideoStandard(VideoStandard::NTSC);
+        EXPECT(!Apple2Display::palEncoderFor(machine));
+    }
+
+    // 9b. A scratch display (the Paint / Text editors, the Page Inspector)
+    //     renders an NTSC scratch Memory; on a PAL //e it is told the live
+    //     machine's answer: setPalEncoderOverride, shaped like
+    //     setFlashPhaseOverride.
+    {
+        Memory scratch;                                // NTSC, as the editors' is
+        scratch.setIIEMode(true);
+        scratch.memRead(0xC050);
+        scratch.memRead(0xC057);
+        for (int a = 0x2000; a < 0x4000; ++a)          // HGR orange: $AA / $D5
+            scratch.memWrite(static_cast<std::uint16_t>(a), (a & 1) ? 0xD5 : 0xAA);
+        Apple2Display d;
+        d.setHiResMode(Apple2Display::HiResMode::ColorNTSC);
+        auto mid = [&]() { return d.pixels()[100 * d.width() + d.width() / 2] | 0xFF000000u; };
+        float m4[4];
+        d.render(scratch);
+        const std::uint32_t ntsc = mid();
+        EXPECT(!d.palEncoderMatrix(m4));
+        d.setPalEncoderOverride(1);
+        d.render(scratch);
+        EXPECT(d.palEncoderMatrix(m4));
+        EXPECT(mid() == pom2::palenc::palette()[kOrange]);
+        EXPECT(mid() != ntsc);
+        d.setPalEncoderOverride(-1);                   // back to the Memory's own
+        d.render(scratch);
+        EXPECT(!d.palEncoderMatrix(m4) && mid() == ntsc);
+        Memory palIIe;
+        palIIe.setVideoStandard(VideoStandard::PAL);
+        palIIe.setIIEMode(true);
+        d.setPalEncoderOverride(0);                    // forced off on a PAL //e
+        d.render(palIIe);
+        EXPECT(!d.palEncoderMatrix(m4));
+    }
 
     // 10. The switch locked inverted, with its chroma: the monitor's A.C.C.
-    //     (BurstMonitor.h PalDecoder) after 1-state bursts from 16 lines
-    //     above the picture to its bottom, full bursts on the rest of the
-    //     frame. The photographs' bars (orange, violet; through the monitor's
-    //     RGB clipping) give a gain of 1.0-1.11 at visible line 14-18,
-    //     1.29-1.57 at 51-54, 1.9-2.22 at 80-84 and ~2.2-2.3 from line 156 to
-    //     the bottom; on full bursts the same bars are flat (gain 1).
+    //     (BurstMonitor.h), through monitorLineChroma — TEXT thrown in HBL on
+    //     every line from 16 lines above the picture to a given line, as the
+    //     photographs were taken. With 1-state bursts to the bottom, the
+    //     photographs' bars (orange, violet; through the monitor's RGB
+    //     clipping) give a gain of 1.0-1.11 at visible line 14-18, 1.29-1.57
+    //     at 51-54, 1.9-2.22 at 80-84 and ~2.2-2.3 from line 156 down; on
+    //     full bursts the same bars are flat (gain 1).
     {
-        pom2::LineBurst full, weak, three;
-        full.mask = 0xF;  full.falls = 1;  full.ident = 0.42f;
-        weak.mask = 0x1;  weak.falls = 1;  weak.ident = -0.089f;
-        three.mask = 0x7; three.falls = 1; three.ident = 0.20f;
-        auto run = [&](const pom2::LineBurst& w, float* gains, float* vs) {
-            pom2::PalDecoder d;
-            auto at = [&](int i) -> const pom2::LineBurst& { return (i < 192 || i >= 296) ? w : full; };
-            for (int pass = 0; pass < 4; ++pass)             // steady state, as
-                for (int i = 0; i < 312; ++i) d.observe(at(i)); // monitorLineChroma
-            for (int y = 0; y < 192; ++y) {
-                const pom2::LineColour c = d.observe(at(y));
-                gains[y] = c.gain;
-                vs[y] = c.v;
-            }
+        using pom2::LineColour;
+        auto at = [](int line, int hpos) {
+            return static_cast<std::uint64_t>(line) * 65u + static_cast<std::uint64_t>(hpos);
         };
-        float g[192], v[192];
-        run(weak, g, v);
-        std::printf("A.C.C. after 1-state bursts: line 14 %.2f, 54 %.2f, 84 %.2f, 189 %.2f\n",
-                    g[14], g[54], g[84], g[189]);
-        EXPECT(v[100] < 0.0f);                       // still the inverted lock
-        EXPECT(g[14] > 1.0f && g[14] < 1.3f);
-        EXPECT(g[54] > 1.3f && g[54] < 1.7f);
-        EXPECT(g[84] > 1.7f && g[84] < 2.3f);
-        EXPECT(g[189] > 2.0f && g[189] < 2.4f);
-        run(three, g, v);                            // 3 states: colour, barely raised
-        EXPECT(v[100] > 0.0f && g[100] >= 1.0f && g[100] < 1.15f);
-        run(full, g, v);                             // full bursts: exactly as before
-        for (int y = 0; y < 192; ++y) EXPECT(g[y] == 1.0f && v[y] == 1.0f);
+        auto picture = [&](int on, int off, int last) {
+            std::vector<pom2::TextEdge> e;
+            for (int y = 312 - 16; y < 312; ++y) e.push_back({at(y, on), true}), e.push_back({at(y, off), false});
+            for (int y = 0; y <= last; ++y) e.push_back({at(y, on), true}), e.push_back({at(y, off), false});
+            const auto f = pom2::computeColourBurst(false, e.data(), e.size(), 312, pom2::kBurstIIe);
+            std::array<pom2::LineChroma, 192> codes{};
+            std::array<LineColour, 192> d{};
+            pom2::monitorLineChroma(f, VideoStandard::PAL, codes, &d);
+            return d;
+        };
+        auto d = picture(3, 15, 191);            // 1 burst state to the bottom
+        std::printf("A.C.C. after 1-state bursts: line 14 %.3f, 54 %.3f, 84 %.3f, 189 %.3f\n",
+                    d[14].gain, d[54].gain, d[84].gain, d[189].gain);
+        EXPECT(d[100].v < 0.0f);                  // still the inverted lock
+        EXPECT(d[14].gain > 1.0f && d[14].gain < 1.3f);
+        EXPECT(d[54].gain > 1.3f && d[54].gain < 1.7f);
+        EXPECT(d[84].gain > 1.7f && d[84].gain < 2.3f);
+        EXPECT(d[189].gain > 2.0f && d[189].gain < 2.4f);
+        d = picture(1, 13, 191);                  // 3 states: colour, barely raised
+        EXPECT(d[100].v > 0.0f && d[100].gain >= 1.0f && d[100].gain < 1.15f);
+        // Full bursts after weak ones: the peak charges at once, so wherever
+        // the photographs show normal colour again the gain is exactly 1 —
+        // the 2-state run ending on line 151 and the 1-state runs ending on
+        // 40 and 116 ([A] photographs of 2026-11-28).
+        for (const auto& run : {std::array<int, 4>{2, 14, 151, 165},
+                                std::array<int, 4>{3, 15, 40, 56},
+                                std::array<int, 4>{3, 15, 116, 132}}) {
+            d = picture(run[0], run[1], run[2]);
+            for (int y = run[3]; y < 192; ++y)
+                EXPECT(d[static_cast<std::size_t>(y)].gain == 1.0f &&
+                       d[static_cast<std::size_t>(y)].v == 1.0f);
+        }
+        // Text on lines 0-159, graphics below with full bursts: no
+        // over-saturation once colour is back (the killer's own return aside).
+        const std::vector<pom2::TextEdge> textTop{{at(160, 30), false}};
+        const auto f = pom2::computeColourBurst(true, textTop.data(), textTop.size(), 312,
+                                                pom2::kBurstIIe);
+        std::array<pom2::LineChroma, 192> codes{};
+        monitorLineChroma(f, VideoStandard::PAL, codes, &d);
+        for (int y = 161; y < 192; ++y) EXPECT(d[static_cast<std::size_t>(y)].gain <= 1.0f);
+        for (int y = 175; y < 192; ++y) EXPECT(d[static_cast<std::size_t>(y)].gain == 1.0f);
     }
 
     std::printf("pal_colour_encoder OK\n");

@@ -135,10 +135,23 @@ const ProfileConfig& cfgAppleIIc()
         SystemProfile::AppleIIc,
         "iic",
         "Apple //c (1984)",
-        // //c shipped with multiple ROM revisions (255, 0, 3, 4, X). The
-        // 16 KB dump = ROM 255 (original), 32 KB Kv0 = ROM 0/3/4 (later
-        // revisions with bigger mousetext + AppleTalk hooks). Try the
-        // larger one first to get the full feature set.
+        // //c shipped with several ROM revisions (255, 0, 3, 4). Both 32 KB
+        // names probed here hold ROM 0, the 16 KB one ROM 255:
+        // [C] the version byte $FBBF (bank 0) reads $00 in
+        //     `apple2c-32Kv0.rom` (SHA-1 fb0d644aafaff1352d0816bc8494f6c9913809d5)
+        //     and in `3420033a.256` (SHA-1 10767e96cc17bad0970afda3a4146564e6272ba1,
+        //     CRC c8b979b3 — the two differ only in their unused $C000 page),
+        //     and $FF in `apple2c-16K.rom` (SHA-1 1a9b8aca5e32bb702ddb7791daddd60a89655729).
+        // [C] The 32 KB $C500 page carries the SmartPort signature ($C501 =
+        //     $20, $C503 = $00, $C505 = $03, $C507 = $00); ROM 255's does not
+        //     ($C503 = $CE) — no UniDisk 3.5 on that machine, as
+        //     [B] Apple II Technical Notes, UniDisk 3.5 #2 ("the UniDisk 3.5
+        //     IIc ROMs and later") says.
+        // ROM 3 / ROM 4 (the memory-expansion revisions) are NOT probed: no
+        // file name of theirs is in this list. A 32 KB dump of either loads if
+        // renamed — the gate is the ROM's size (`hasAltBank_`), not its
+        // revision — but no such dump has been tried here. Try the larger one
+        // first.
         //
         // `3420033a.256` is MAME's `apple2c0` part — the "//c (UniDisk 3.5)"
         // revision, i.e. the ROM whose firmware knows the external UniDisk
@@ -147,7 +160,8 @@ const ProfileConfig& cfgAppleIIc()
         // own firmware drives the external 3.5" as a SmartPort bus device;
         // POM2 answers that bus (IIcExternalSmartPort) for the units of the
         // built-in slot-5 card. The 16 KB rev-255 dump has no 3.5" firmware
-        // and keeps the host-served $C500 substitute.
+        // and keeps the host-served $C500 substitute — a POM2 extension: a
+        // real ROM 255 //c cannot reach a UniDisk 3.5 at all.
         { "roms/apple2c-32Kv0.rom", "roms/apple2c-16K.rom",
           "roms/3420033a.256" },
         { "roms/apple2e_char.rom", "roms/apple2_char.rom" },
@@ -158,7 +172,7 @@ const ProfileConfig& cfgAppleIIc()
         // sl1 + sl2 = the //c's two on-board serial ports, both plugged
         // as `ssc` ("printer port" / "modem port" — see the detailed
         // comment on the sl1 entry below).
-        // sl5 = built-in SmartPort (the 32 KB ROM 0/3/4 //c shipped with
+        // sl5 = built-in SmartPort (the 32 KB ROM 0/3/4 //c has its
         // SmartPort firmware here for an external 3.5"/hard disk). The
         // card holds the units the user mounts; on a 32 KB ROM the //c's
         // own firmware finds them over the SmartPort bus

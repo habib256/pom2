@@ -10,6 +10,172 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-02 — A fifth round of adversarial hunts, the Disk Inspector made to work, and Apple's drive chains
+
+Ten read-only hunts over the entry below, then their fixes; the Disk Inspector
+tried in the real app and repaired; and a check of POM2 against Apple's own
+documents on which drive goes where.
+
+### Sessions written by this build load in 1.3.0 again
+
+Sessions, snapshots and input recordings written by the build of 2026-12-02
+could not be opened by POM2 1.3.0 or older: the Sony drive record had moved to
+version 2, and that record is in every machine's snapshot. It is version 1
+again, and the disk's angle is an optional tail that older builds ignore,
+written only while the disk turns. Proven by building 1.3.0's core from its
+tag and loading states written by the fixed and the unfixed code. The one
+exception is a Liron session saved while one of the card's own Sony mechanisms
+is turning (never the case with its bus responder on, the default). A
+DiskCopy image's "formatted by an Apple II" byte now survives a session and an
+SDK state, in an optional core section (`D35FMT`). A write in progress keeps
+the angle it was aimed with when the motor stops or the head crosses a speed
+zone. In the libretro core and on the desktop, a DiskCopy disk saved by an
+earlier version under `NAME.po` remains the disk that is mounted, played in
+place or from the save folder, long names included.
+
+### The Disk Inspector shows what it promised
+
+The head trail, the derived head of a SmartPort 3.5-inch unit and the
+hard-disk block map were all invisible in the real app because of the disk
+turbo. While a drive streams, POM2 runs about fifty frames of machine time for
+each frame on screen, so a mark that faded over three seconds of machine time
+was gone in a twentieth of a second, before the turbo even stopped. Marks now
+fade over about three seconds as the user sees them, with turbo frames counted
+at the machine's normal rate; they still stand still while the machine is
+paused. The block map no longer looks like a black rectangle: unread blocks
+are drawn as a visible grid, blocks used earlier keep a faint tint, single
+blocks are enlarged and the last one is ringed. A 3.5-inch disk shows both
+sides side by side, with both heads on the same track and the one in use
+highlighted. A new first entry in the drive list, "Drive in use" (the
+default), makes the window follow whichever drive or volume is being read or
+written, for example from the boot floppy to the hard disk, without flipping
+back and forth when two drives are used in turn. The nominal 3.5" layout
+follows Apple's formats (4:1 for an Apple II 800K disk, 2:1 for a Macintosh
+one, ECMA-125's byte counts for 1.44 MB). The tests no longer leave their
+temporary images behind (220 files of 32 MB had filled a disk). Pinned by
+`disk_inspector_devices` and `disk_head_trail`; probe
+`disk_inspector_ui_probe`.
+
+### Drive chains as Apple documents them
+
+Checked against the UniDisk 3.5 Owner's Manual (1984), the Apple 3.5 Drive
+Owner's Guide (1986), the Apple II 3.5 Disk Controller Card Owner's Guide
+(1991), Technical Notes UniDisk 3.5 #2-#4, TIL 03435 and the cards' ROMs.
+
+- A Liron bay with no disk is no longer a drive on the SmartPort chain. The
+  guest numbers only the bays holding a disk, in bay order, at its INIT scan,
+  as the SmartPort card already did. A Liron with one disk in bay 5 presents
+  one unit that ProDOS lists as S5,D1 and boots from, instead of fourteen
+  units of which thirteen were offline. Numbers hold until the next bus
+  reset. The session format is unchanged: sessions from 1.3.0 restore their
+  fourteen numbers and today's sessions load in 1.3.0.
+- The Apple II 3.5 Disk Controller Card (`superdrive`) takes two drives, like
+  the real card. A configuration saved with more units comes back with two; a
+  disk in a bay past them stays mounted with its settings and is listed as
+  "Not reachable on this card" so it can be moved. A saved session keeps the
+  count it was saved with.
+- The slot cards carry Apple's names: the Liron is the "UniDisk 3.5 interface
+  card", the `superdrive` card the "Apple II 3.5 Disk Controller Card
+  (SuperDrive, 1.44 MB)". The catalog keys are unchanged. The Liron's
+  documentation is corrected: its firmware speaks only the SmartPort bus (a
+  read of the 4 KB dump finds no Sony address-field reader), so a real Liron
+  cannot run a plain Apple 3.5 Drive; the same read finds only NMOS 6502 code,
+  which is why the card is offered on a ][ and a ][+.
+- Slot Config's "Disk port" row lists the drives in Apple's order on the //c
+  and //c Plus (3.5-inch first, the 5.25-inch last). On a //c running the
+  16 KB ROM 255, the SmartPort panel says that a real ROM 255 //c cannot reach
+  a UniDisk 3.5 and that POM2 serves its own boot page.
+- The 3.5" format byte and interleave are backed by evidence: $02 at 2:1 on a
+  Mac 400K disk, $22 at 2:1 on a Mac 800K disk, $24 at 4:1 on a IIgs 800K
+  disk (Apple's 1984 drive specification 699-0285-A and decoded flux
+  captures); 1:1 on PC and Mac 1.44 MB disks (flux captures, MS-DOS 4.0's
+  FORMAT source); 2:1 for the SuperDrive card's ProDOS default.
+
+### Disk II
+
+A session or save state taken while a program writes past track 34 of a
+sector image (a 40-track DOS, a copier) now loads; such a state used to be
+refused, under libretro run-ahead on every frame. Which sector a cut write
+leaves unfinished is decided by where the write stopped, not by whether the
+torn sector happens to decode: a torn data field passes its checksum about
+one time in 64, and such a field was saved half new, half old. A write that
+laid address fields as well (a format, a nibble copier) takes its whole track
+back as the write found it. When the save a session load makes first finds
+that another program changed the disk's file, the guest's disk goes to a
+`.guest-…` copy and the drive is told. The `PREWRITE` section is version 2
+and carries where each write stopped; version 1 still loads. Pinned by
+`two_phase_mount` (cases 13 and 14) and `session_writable_media`.
+
+### Step Back and the host
+
+After a Step Back or Run Back lands, every mouse again follows the host
+pointer and button: a release made while the machine was stopped no longer
+leaves the button held and a drag going. A Step Back given up from a frame
+boundary no longer reverts a key or pointer movement given while the machine
+was stopped. Replays no longer touch the host: the Uthernet cards neither
+poll nor receive, and serial, MIDI, FujiNet and printer output is withheld,
+so a network reply that arrived while the machine was stopped is no longer
+swallowed by the replay and lost. A speech chip whose rate was changed twice
+within one phoneme no longer makes an exact Step Back be refused, and on the
+AppleWin mouse a step forward from a landing followed by another Step Back is
+no longer refused. Pinned by `card_snapshot_contract`.
+
+### Editors
+
+- A focused editor owns its own keys: Ctrl+C, Ctrl+V and the tool letters no
+  longer also reach the running program (Ctrl+C broke a running BASIC program,
+  Ctrl+V pasted the host clipboard into it). The status line says where the
+  keys go; click the Apple II screen to type to it.
+- The undo history is cleared when the machine is reset, a session is loaded
+  or time is rewound, so an undo can no longer write old bytes into a new
+  machine.
+- An 80-column page is saved as two BLOAD-able 1 KB files, `NAME#060400` and
+  `NAME.AUX#060400`; the earlier single 2 KB file still loads.
+- "Keep this page on screen" has one owner (arming one editor's releases the
+  other's), refuses a double mode on a ][ / ][+ instead of looping, and no
+  longer blames "the program" after a reset. An action that changes nothing
+  no longer ends an input recording.
+- Zooming a scrolled canvas with the wheel or a pinch no longer jumps.
+- On a PAL //e both editors and the Page Inspector show the PAL encoder's
+  colours, like the screen.
+- The picture converter's "Flashing" option is gone: a flashing character only
+  ever repeats an inverse or normal shape. Apply is disabled when the chosen
+  character set cannot be read, and the running machine's set follows a
+  dual-bank ROM's active bank.
+
+### Smaller things
+
+- On a PAL //e, graphics below a TEXT period came out over-saturated (the
+  monitor model's chroma gain fell as slowly as it rose); it now drops at once
+  when full bursts return.
+- On Windows, the Debugger no longer closes POM2 when a cc65 debug file, an
+  ACME report or a source map names a file in the system's ANSI code page
+  ("Démo.s"); a libretro `.m3u` saved in ANSI loads instead of crashing
+  RetroArch. The path helpers in `Utf8Path.h` no longer throw on any text.
+- On Linux the /net fence also refuses lookups in an automounter program map
+  named without a path, in a map this process cannot read, and in the FUSE
+  automounters smbnetfs and afuse. A symbolic link whose file system reports
+  an enormous size no longer makes the path check allocate that much memory.
+- A mounted image's lock file is kept alive for sessions that last for days
+  (macOS's daily `tmp_cleaner` deletes anything in /tmp untouched for three
+  days, even if open or locked), and a Liron bay and a SmartPort unit take a
+  3.5" disk through the two-phase mount, the image read before the machine
+  lock.
+- Two compile errors of the previous push are fixed: a captureless lambda
+  using a local constant (MSVC) and a shadowed loop variable in a test (GCC).
+
+### Not closed
+
+- The absolute saturation of the PAL //e picture is probably too high (about
+  2.5 to 3 times the photographs at the monitor's CHROMA detent), which makes
+  the gained-up colours clip; phone photographs do not settle the level.
+- The Disk Inspector draws no angle for a real Sony head, only its track.
+- A //c and a //c Plus accept more drives than Apple supports (two UniDisk 3.5
+  on a //c; three external drives on a //c Plus): stated in the tooltips, not
+  enforced.
+- A replay that diverges can still write a block device's in-memory image
+  before it is abandoned.
+
 ## 2026-12-02 — A Text Editor, the Disk Inspector's head trail, the PAL encoder, and the second open list
 
 ### Text Editor (Tools ▸ Creative tools)
@@ -34,8 +200,8 @@ A picture can be turned into text with the converter from POM1
 which matches each cell's shape or brightness against the real glyphs,
 inverse ones included. You choose the character generator to match against,
 among the catalogued dumps present in `roms/`, and only the codes that
-machine can show are used (no lower case on a ][+; flashing codes and
-MouseText only on request). The preview shows the page as that machine would
+machine can show are used (no lower case on a ][+; MouseText only on
+request; flashing codes never, since a flashing character adds no shape). The preview shows the page as that machine would
 draw it. Apply can also switch the machine's ALTCHARSET to match, in the same
 undo step; what it cannot change is the character generator itself, and the
 dialog says so. Pinned by `text_art`; module `src/textpaint/`, keys
@@ -141,14 +307,22 @@ phase-alternated carrier, so it is V (Apple's own "V BAL" label agrees). The
 four HGR colours therefore lie on two unequal, skewed axes. Green and violet
 carry about half the chroma of orange and blue, and the hues are not 90°
 apart. Against [A] photographs of a real PAL //e on a JVC TM-1010PN
-(2026-12-02), all four hues fall within 10° of the model with no fitted
-constant. Applied in the OE composite pipelines (CPU and GPU, kept
-bit-identical) and the LUT pipelines (HGR, DHGR, GR, DLGR). The AppleWin
-pipeline keeps its own NTSC look. NTSC output is unchanged. A //c PAL is not
-given the //e's encoder: owners report its composite output monochrome on a
-PAL monitor, with an NTSC-style burst ([A, reported] lukazi, "IIc PAL
-colour", 2015), so its composite modes follow the NTSC rules with PAL line
-timing; its default RGB picture is unchanged. Pinned by
+(2026-12-02), the four hues fall within about 10° of the model (10.4° rms
+over twelve bars; the encoder's V/U gain is the data sheet's typical value,
+and the latch alignment is the one the photographs admit). Applied in the OE
+composite pipelines and the LUT pipelines (HGR, DHGR, GR, DLGR); the OE CPU
+demodulator is checked against a C++ copy of the shader to within one
+level, the GLSL itself being run by no test. The AppleWin pipeline keeps
+its own NTSC look. NTSC output is unchanged. The encoder is given to the PAL
+//e only. A //c PAL — owners report it monochrome on a PAL-only monitor, its
+signal carrying an NTSC-style 3.56 MHz burst ([E] owners' reports: lukazi,
+"IIc PAL colour", 2015) — and a ][ / ][+ on 50 Hz timing ([B] Sather,
+*Understanding the Apple II*, p. 1-5: "a 'Eurocolor' card in slot seven is
+necessary for European color compatibility") decode their own NTSC-style
+signal with PAL line timing; whether they should show a PAL-only monitor's
+monochrome instead is open. The SDK no longer turns the PAL delay line on
+for machines that send no PAL signal. The //c PAL's default RGB picture is
+unchanged. Pinned by
 `pal_colour_encoder`; the PAL golden hashes and corpus frames were recorded
 again after looking at the pictures.
 

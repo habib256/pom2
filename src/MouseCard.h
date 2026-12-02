@@ -200,6 +200,13 @@ public:
     {
         (void)loadSdkInput(data, len, /*apply=*/true);
     }
+    bool hostMouseStandsAt(uint8_t x, uint8_t y, bool button) const override
+    {
+        return hostSetX_ == x && hostSetY_ == y &&
+               hostButton.load(std::memory_order_relaxed) == button &&
+               hostAcc_[0].load(std::memory_order_relaxed) == 0 &&
+               hostAcc_[1].load(std::memory_order_relaxed) == 0;
+    }
     void    onUnplug() override;
     /// [B] Apple schematic 050-0101-A (A// Mouse Board): there is NO crystal
     ///     — X1/X2 are jumper pads; the 6805's EXT input (pin 4) takes the

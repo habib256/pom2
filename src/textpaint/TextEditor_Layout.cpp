@@ -87,9 +87,10 @@ const char* const kToolNames[] = { "Type", "Pencil", "Eraser", "Fill", "Eyedropp
 
 const char* const kHelp =
     "Type tool\n"
-    "  Click a cell, then type: the keys are text, not shortcuts, and\n"
-    "  none reaches the Apple II until Esc (or another tool, or leaving\n"
-    "  the window). The cursor off, the keys are the Apple II's.\n"
+    "  Click a cell, then type: the keys are text, not shortcuts. Esc,\n"
+    "  another tool or leaving the window ends it.\n"
+    "  While this window has the focus its keys are its own (none reaches\n"
+    "  the Apple II); click the Apple II screen to type to it.\n"
     "  Arrows move, Return = next row at the column clicked,\n"
     "  Backspace = step back and blank, Delete = blank, Esc = done.\n"
     "\n"
@@ -114,6 +115,50 @@ std::string pageTag(uint16_t base)
     return t;
 }
 
+// The name without its "#TTAAAA" tag (HostFileTag.h's form: '#' and six hex
+// digits at the end), so a save re-tags with the CURRENT page's address.
+std::string untagged(std::string name)
+{
+    if (name.size() >= 7 && name[name.size() - 7] == '#' &&
+        std::all_of(name.end() - 6, name.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; }))
+        name.resize(name.size() - 7);
+    return name;
+}
+
+// An 80-column page is TWO files, each a 1 KB BIN that BLOADs at the page:
+// NAME#06AAAA holds the main half (the odd columns), NAME.AUX#06AAAA the
+// aux half (the even ones) — loaded with 80STORE and PAGE2 on, a BLOAD of
+// it lands in aux memory. One 2 KB file under a BIN tag would have BLOADed
+// over $0800-$0BFF (bug hunt r5 textedit 5).
+const char* const kAuxSuffix = ".AUX";
+bool endsWithAux(const std::string& stem)
+{
+    return stem.size() >= 4 && std::equal(stem.end() - 4, stem.end(), kAuxSuffix,
+                                          [](char a, char b) { return std::toupper(static_cast<unsigned char>(a)) == b; });
+}
+struct PagePair { std::string main, aux; };
+// The two halves' paths from either one's.
+PagePair pairOf(const std::string& path, uint16_t base)
+{
+    namespace fs = std::filesystem;
+    const fs::path p(pom2::fsPath(path));
+    std::string stem = untagged(pom2::utf8(p.filename()));
+    if (endsWithAux(stem)) stem.resize(stem.size() - 4);
+    const std::string tag = pageTag(base);
+    return { pom2::utf8(p.parent_path() / pom2::fsPath(stem + tag)),
+             pom2::utf8(p.parent_path() / pom2::fsPath(stem + kAuxSuffix + tag)) };
+}
+
+bool readExactly(const std::string& path, std::size_t want, std::vector<uint8_t>& out)
+{
+    std::ifstream in(pom2::fsPath(path), std::ios::binary);
+    if (!in) return false;
+    out.assign(want + 1, 0);
+    in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()));
+    out.resize(static_cast<std::size_t>(in.gcount()));
+    return out.size() == want;
+}
+
 } // namespace
 
 // ── Top bar ─────────────────────────────────────────────────────────────────
@@ -133,6 +178,7 @@ void TextEditor::renderTopBar()
         // Every pick drives the screen to it; page 2 under 80STORE needs
         // 80STORE off, which the host does and says (showPickOnScreen).
         auto show = [&](bool p2, bool c80) {
+            col80Wanted = c80;
             switchPage(p2, c80);
             showPickOnScreen();
         };
@@ -154,10 +200,15 @@ void TextEditor::renderTopBar()
         const char* kSave = ICON_FA_FLOPPY_DISK " Save";
         const char* kImport = ICON_FA_IMAGE " Import";
         row.keep(groupWidth({buttonWidth(kLoad), buttonWidth(kSave), buttonWidth(kImport)}));
-        if (flowButton(row, kLoad, col80 ? "Load a 2 KB page pair (aux 1 KB, then main)"
+        if (flowButton(row, kLoad, col80 ? "Load an 80-column page: pick NAME#06AAAA or NAME.AUX#06AAAA,\n"
+                                           "the other half is read beside it (1 KB each)"
                                          : "Load a 1 KB text page"))
             openFile(FileKind::LoadPage);
-        if (flowButton(row, kSave, "Save the page as NAME#06AAAA (BLOAD-able at its address)"))
+        if (flowButton(row, kSave, col80
+                ? "Save the page as two 1 KB BIN files, each BLOAD-able at the page:\n"
+                  "NAME#06AAAA = main (the odd columns), NAME.AUX#06AAAA = aux (the even\n"
+                  "columns; BLOAD it with 80STORE and PAGE2 on so it lands in aux memory)"
+                : "Save the page as NAME#06AAAA (BLOAD-able at its address)"))
             openFile(FileKind::SavePage);
         if (flowButton(row, kImport, "Convert a picture to characters of a chosen character set"))
             openFile(FileKind::ImportPicture);
@@ -217,9 +268,9 @@ void TextEditor::showPickOnScreen()
 // — say so, offer it back, never fight it.
 void TextEditor::setKeepOnScreen(bool on)
 {
-    if (!on) { hold.release(); return; }
+    if (!on) { hgrpaint::releasePageHold(host, hold, this); return; }
     showPickOnScreen();                                    // the page, now
-    hold.arm(host ? host->machineRestarts() : 0);
+    hgrpaint::armPageHold(host, hold, this);               // ONE hold per host
 }
 
 void TextEditor::renderShownPageNotice(Flow& row)
@@ -229,7 +280,7 @@ void TextEditor::renderShownPageNotice(Flow& row)
         4, page2, col80, live.text, live.hires, live.page2, live.col80, live.an3Off, live.store80, live.iie);
     // Held: the pick is redone on a loss, and a steady line replaces the notice.
     std::string released;
-    const std::string held = hgrpaint::stepPageHold(host, hold, why, 4, page2, col80, released);
+    const std::string held = hgrpaint::stepPageHold(host, hold, this, why, 4, page2, col80, released);
     if (!released.empty()) status = released;
     if (!held.empty()) { hgrpaint::layout::holdNote(row, held, hgrpaint::kKeepOnScreenTip); return; }
     if (why == hgrpaint::ShownPageLoss::None) return;
@@ -280,8 +331,8 @@ void TextEditor::renderToolPanel()
     switch (tool) {
     case Tool::Type:
         ImGui::TextWrapped("%s", typing()
-            ? "Typing: the keys go to the page, not the Apple II. Esc gives them back."
-            : "Click a cell, then type. Until then the keys are the Apple II's.");
+            ? "Typing: the keys go to the page. Esc ends; click the Apple II screen to type to it."
+            : "Click a cell, then type. To type to the Apple II, click its screen.");
         break;
     case Tool::Pencil:
         ImGui::TextWrapped("Stamps the current character (pick it below).");
@@ -424,11 +475,15 @@ void TextEditor::renderBottom()
     if (fitToWindow) std::snprintf(zoom, sizeof zoom, "Zoom fit %.1fx", fitScale);
     else std::snprintf(zoom, sizeof zoom, "Zoom %dx", kZoomLadder[zoomIdx]);
     std::snprintf(hist, sizeof hist, "Undo:%zu Redo:%zu", undo.size(), redo.size());
+    // Where the keys go, said plainly (the editors' rule, DEV.md).
+    const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     if (typing())
-        std::snprintf(typed, sizeof typed, "Typing %s \xE2\x80\x94 Esc to give the keyboard back to the Apple II",
+        std::snprintf(typed, sizeof typed, "Typing %s \xE2\x80\x94 Esc ends; click the Apple II screen to type to it",
                       attrName(typedAttr()));
+    else if (focused)
+        std::snprintf(typed, sizeof typed, "Keys: this editor (click the Apple II screen to type to it)");
     else
-        std::snprintf(typed, sizeof typed, "Types %s", attrName(typedAttr()));
+        std::snprintf(typed, sizeof typed, "Keys: the Apple II");
 
     const float barW = ImGui::CalcTextSize("|").x + ImGui::GetStyle().ItemSpacing.x;
     bool first = true;
@@ -449,17 +504,20 @@ void TextEditor::renderBottom()
 
 // ── Files ───────────────────────────────────────────────────────────────────
 
+// The file a Save writes: the name typed, re-tagged with THIS page's address
+// (a name kept from page 1 must not carry #060400 to page 2); in 80 columns
+// the main half's file (its .AUX sibling goes beside it).
 std::string TextEditor::saveTarget(const std::string& picked) const
 {
     namespace fs = std::filesystem;
+    if (col80) return pairOf(picked, base()).main;
     const fs::path p(pom2::fsPath(picked));
-    const std::string name = pom2::utf8(p.filename());
-    if (name.find('#') != std::string::npos) return picked;
-    return pom2::utf8(p.parent_path() / pom2::fsPath(name + pageTag(base())));
+    return pom2::utf8(p.parent_path() / pom2::fsPath(untagged(pom2::utf8(p.filename())) + pageTag(base())));
 }
 
 void TextEditor::openFile(FileKind kind)
 {
+    cursorOn = typingRun = false;   // a picker or a dialog takes the keys: typing ends
     browserKind = kind;
     if (browserDir.empty()) {
         if (host) browserDir = host->browseDir();
@@ -472,9 +530,10 @@ void TextEditor::openFile(FileKind kind)
     const bool save = kind == FileKind::SavePage;
     std::string defName;
     if (save) {
-        std::string stem = pom2::utf8(pom2::fsPath(filePath).filename());
+        std::string stem = untagged(pom2::utf8(pom2::fsPath(filePath).filename()));
+        if (endsWithAux(stem)) stem.resize(stem.size() - 4);
         if (stem.empty()) stem = "TEXT";
-        defName = stem.find('#') != std::string::npos ? stem : stem + pageTag(base());
+        defName = stem + pageTag(base());   // always the current page's address
         std::snprintf(browserName, sizeof browserName, "%s", defName.c_str());
     }
     if (host) {
@@ -491,8 +550,10 @@ void TextEditor::openFile(FileKind kind)
             std::error_code ec;
             // The OS asked "replace?" about the name typed; the tag may
             // retarget it to a file nobody confirmed.
-            if (save && saveTarget(picked) != picked &&
-                std::filesystem::exists(pom2::fsPath(saveTarget(picked)), ec)) {
+            const PagePair pair = pairOf(picked, base());
+            if (save && (saveTarget(picked) != picked || col80) &&
+                (std::filesystem::exists(pom2::fsPath(saveTarget(picked)), ec) ||
+                 (col80 && std::filesystem::exists(pom2::fsPath(pair.aux), ec)))) {
                 overwritePath = saveTarget(picked);
                 overwriteOpen = true;
                 return;
@@ -517,19 +578,29 @@ void TextEditor::fileAction(FileKind kind, const std::string& path)
 bool TextEditor::loadPage(const std::string& path)
 {
     const std::string name = pom2::utf8(pom2::fsPath(path).filename());
-    const std::size_t want = static_cast<std::size_t>(col80 ? 2 * kPageBytes : kPageBytes);
-    std::ifstream in(pom2::fsPath(path), std::ios::binary);
-    std::vector<uint8_t> bytes(want + 1);
-    if (in) {
-        in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        bytes.resize(static_cast<std::size_t>(in.gcount()));
+    // The bytes in the editor's buffer order: 1 KB, or [aux 1 KB][main 1 KB].
+    std::vector<uint8_t> bytes;
+    std::string err;
+    if (!col80) {
+        if (!readExactly(path, kPageBytes, bytes))
+            err = name + (bytes.empty() ? " cannot be read" : " is " + std::to_string(bytes.size()) +
+                          " bytes, not a 1 KB text page");
+    } else if (readExactly(path, 2 * kPageBytes, bytes)) {
+        // An earlier POM2 pair in one file ([aux][main]): still read.
     } else {
-        bytes.clear();
+        const PagePair pair = pairOf(path, base());
+        std::vector<uint8_t> mainHalf, auxHalf;
+        if (!readExactly(pair.main, kPageBytes, mainHalf))
+            err = pom2::utf8(pom2::fsPath(pair.main).filename()) + " (the main half) is missing or not 1 KB";
+        else if (!readExactly(pair.aux, kPageBytes, auxHalf))
+            err = pom2::utf8(pom2::fsPath(pair.aux).filename()) + " (the aux half) is missing or not 1 KB";
+        else {
+            bytes = auxHalf;
+            bytes.insert(bytes.end(), mainHalf.begin(), mainHalf.end());
+        }
     }
-    if (bytes.size() != want) {
-        status = "Load failed: " + name + (bytes.empty() ? std::string(" cannot be read")
-               : " is " + std::to_string(bytes.size()) + " bytes, not a " + std::to_string(want) +
-                 "-byte " + (col80 ? "80-column page pair" : "text page"));
+    if (!err.empty()) {
+        status = "Load failed: " + err;
         return false;
     }
     // One undoable step; the holes in the file are not written.
@@ -540,21 +611,32 @@ bool TextEditor::loadPage(const std::string& path)
         for (int x = 0; x < cols(); ++x)
             setCell(x, y, bytes[static_cast<std::size_t>(cellBufferOffset(x, y, cols()))]);
     endEdit();
-    filePath = path;
+    filePath = col80 ? pairOf(path, base()).main : path;
     char at[8];
     std::snprintf(at, sizeof at, "%04X", base());
-    status = "Loaded " + name + " into $" + at;
+    status = "Loaded " + name + (col80 ? " (both halves)" : "") + " into $" + at;
     return true;
 }
 
 bool TextEditor::savePage(const std::string& path)
 {
     std::string err;
-    const bool ok = host && (col80 ? host->saveDlgrImage(path, base(), err)
-                                   : host->saveImage(path, base(), kPageBytes, err));
-    const std::string name = pom2::utf8(pom2::fsPath(path).filename());
-    if (ok) filePath = path;
-    status = ok ? (std::string(col80 ? "Saved 2 KB page pair (aux, main): " : "Saved 1 KB text page: ") + name)
+    bool ok = false;
+    std::string shownName = pom2::utf8(pom2::fsPath(path).filename());
+    if (!col80) {
+        ok = host && host->saveImage(path, base(), kPageBytes, err);
+    } else {
+        // Main half from memory, as for 40 columns; the aux half from this
+        // frame's copy of the aux bank (the host saves main RAM only).
+        const PagePair pair = pairOf(path, base());
+        ok = host && host->saveImage(pair.main, base(), kPageBytes, err) &&
+             host->saveBytes(pair.aux, shadow.data(), kPageBytes, err);
+        shownName = pom2::utf8(pom2::fsPath(pair.main).filename()) + " + " +
+                    pom2::utf8(pom2::fsPath(pair.aux).filename());
+        if (ok) filePath = pair.main;
+    }
+    if (ok && !col80) filePath = path;
+    status = ok ? (std::string(col80 ? "Saved the two 1 KB halves: " : "Saved 1 KB text page: ") + shownName)
                 : "Save failed: " + (err.empty() ? std::string(host ? "(error)" : "no host") : err);
     return ok;
 }
@@ -565,7 +647,8 @@ void TextEditor::renderFileBrowser()
     // A save retargeted to an existing NAME#06xxxx: ask first.
     if (overwriteOpen) { ImGui::OpenPopup("Replace?##txtext"); overwriteOpen = false; }
     if (ImGui::BeginPopupModal("Replace?##txtext", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("%s already exists.", pom2::utf8(pom2::fsPath(overwritePath).filename()).c_str());
+        ImGui::Text("%s%s already exists.", pom2::utf8(pom2::fsPath(overwritePath).filename()).c_str(),
+                    col80 ? " (or its .AUX half)" : "");
         if (ImGui::Button("Replace")) { savePage(overwritePath); ImGui::CloseCurrentPopup(); }
         ImGui::SameLine();
         if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
@@ -604,7 +687,7 @@ void TextEditor::renderFileBrowser()
     std::string chosen;
     for (const auto& d : dirs)
         if (ImGui::Selectable((pom2::utf8(d.path().filename()) + "/").c_str())) browserDir = pom2::utf8(d.path());
-    const std::uintmax_t pageSize = static_cast<std::uintmax_t>(col80 ? 2 * kPageBytes : kPageBytes);
+    const std::uintmax_t pageSize = static_cast<std::uintmax_t>(kPageBytes);   // a half of an 80-column pair too
     for (const auto& f : files) {
         std::error_code e2;
         const std::uintmax_t sz = f.file_size(e2);
@@ -612,7 +695,7 @@ void TextEditor::renderFileBrowser()
         for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         const bool relevant = picture ? (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" ||
                                          ext == ".gif" || ext == ".tga")
-                                      : (!e2 && sz == pageSize);
+                                      : (!e2 && (sz == pageSize || (col80 && sz == 2 * pageSize)));
         const std::string name = pom2::utf8(f.path().filename());
         if (!relevant) ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(150, 150, 150, 255));
         if (ImGui::Selectable(name.c_str())) {
@@ -629,7 +712,9 @@ void TextEditor::renderFileBrowser()
     if (save && ImGui::Button("Save") && browserName[0]) {
         const std::string target = saveTarget(pom2::utf8(pom2::fsPath(browserDir) / pom2::fsPath(browserName)));
         std::error_code e3;
-        if (std::filesystem::exists(pom2::fsPath(target), e3)) { overwritePath = target; overwriteOpen = true; }
+        const bool taken = std::filesystem::exists(pom2::fsPath(target), e3) ||
+                           (col80 && std::filesystem::exists(pom2::fsPath(pairOf(target, base()).aux), e3));
+        if (taken) { overwritePath = target; overwriteOpen = true; }
         else savePage(target);
         ImGui::CloseCurrentPopup();
     }

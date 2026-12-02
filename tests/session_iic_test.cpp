@@ -165,6 +165,40 @@ void roundtrip(pom2::SystemProfile profile) {
     assert(f->encoded() == checkpoint);
     std::filesystem::remove_all(root);
 }
+// A DiskCopy image an Apple II formatted, converted to a POM2 2IMG (creator
+// chunk "DC42" + $24), holding an HFS volume: laid out 4:1 by the drive. A
+// session stores the blocks, not the 2IMG: the byte rides in the optional
+// D35FMT core section and comes back on the restored copy.
+void declaredFormatRoundtrip() {
+    auto f = std::make_unique<Fixture>(pom2::SystemProfile::AppleIIcPlus);
+    const std::string image = pom2test::tempPath("pom2-session-iic-dc42.2mg");
+    Blob blocks(pom2::Disk35Image::kBytesPerImage, 0x11);
+    blocks[1024] = 0x42; blocks[1025] = 0x44;               // "BD": an HFS MDB
+    Blob file(64, 0);
+    auto le32 = [&file](size_t at, uint32_t v) { for (int k = 0; k < 4; ++k) file[at + size_t(k)] = uint8_t(v >> (8 * k)); };
+    std::memcpy(file.data(), "2IMG", 4); std::memcpy(file.data() + 4, "POM2", 4);
+    file[8] = 64; file[10] = 1; le32(12, 1); le32(20, 1600); le32(24, 64); le32(28, uint32_t(blocks.size()));
+    le32(40, 64 + uint32_t(blocks.size())); le32(44, 6);
+    file.insert(file.end(), blocks.begin(), blocks.end());
+    for (uint8_t b : {uint8_t('D'), uint8_t('C'), uint8_t('4'), uint8_t('2'), uint8_t(1), uint8_t(0x24)}) file.push_back(b);
+    { std::ofstream out(image, std::ios::binary); out.write(reinterpret_cast<const char*>(file.data()), std::streamsize(file.size())); }
+    {
+        auto state = f->ctrl.lockState();
+        assert(f->ctrl.disk35(0).loadFile(image));
+        f->ctrl.disk35(0).setHostWriteProtected(true);
+        f->ctrl.sony35(0).notifyMediaChange();
+        assert(f->ctrl.disk35(0).declaredFormatByte() == 0x24 && f->ctrl.disk35(0).gcrFormat().interleave == 4);
+    }
+    assert(pom2::saveSessionFile(f->ctrl, f->session, f->error));
+    { auto state = f->ctrl.lockState(); f->ctrl.disk35(0).eject(); }
+    std::filesystem::remove(image);
+    if (!pom2::loadSessionFile(f->ctrl, f->session, f->error)) {
+        std::fprintf(stderr, "D35FMT restore: %s\n", f->error.c_str()); assert(false);
+    }
+    auto state = f->ctrl.lockState();
+    assert(f->ctrl.disk35(0).isLoaded() && f->ctrl.disk35(0).declaredFormatByte() == 0x24);
+    assert(f->ctrl.disk35(0).gcrFormat().interleave == 4 && f->ctrl.disk35(0).gcrFormat().formatByte == 0x24);
+}
 void writableRoundtrip() {
     auto f = std::make_unique<Fixture>(pom2::SystemProfile::AppleIIcPlus, true);
     uint8_t data[512]; std::memset(data, 0x6D, 512);
@@ -283,6 +317,7 @@ void builtInSwaps(pom2::SystemProfile profile)
 }
 
 int main() {
+    declaredFormatRoundtrip();
     for (auto profile : {pom2::SystemProfile::AppleIIc, pom2::SystemProfile::AppleIIcPAL, pom2::SystemProfile::AppleIIcPlus}) roundtrip(profile);
     for (auto profile : {pom2::SystemProfile::AppleIIc, pom2::SystemProfile::AppleIIcPAL, pom2::SystemProfile::AppleIIcPlus}) builtInSwaps(profile);
     writableRoundtrip();

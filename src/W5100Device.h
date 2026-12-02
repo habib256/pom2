@@ -423,6 +423,10 @@ private:
     void setCommandRegister(size_t i, uint8_t value)
     {
         pom2::noteHostExchange();
+        // A Step Back replay opens, sends and closes nothing on the host: the
+        // exchange just counted gives it up, and an exact one never comes
+        // here (HostIoEpoch.h, HostReplayMute).
+        if (pom2::HostReplayMute::active()) return;
         runSocketCommand(i, value);
     }
     void runSocketCommand(size_t i, uint8_t value);

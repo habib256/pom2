@@ -24,6 +24,7 @@
 #include "HgrConvert.h"          // image → HGR import (ii-pix-style, all in hgrpaint/)
 #include "HgrFont.h"             // bbfont CP437 glyph table for the Text tool
 #include "HgrPaintEditorTables.h"
+#include "PaintLayout.h"            // layout::holdKeyboard: the editors' key rule
 
 #include "imgui.h"
 #include "IconsFontAwesome6.h"   // FA-solid glyphs (merged into the UI font, like bench/)
@@ -884,19 +885,18 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
                 ni = zoomIdx;
             if (ni != zoomIdx || fitToWindow) {
                 fitToWindow = false;
-                // Logical pixel currently under the anchor, in the OLD scale.
+                // The page origin on screen, in the OLD scale and scroll.
                 const ImVec2 cur = ImGui::GetCursorScreenPos();
-                const float anchorLX = (anchor.x - cur.x) / oldZoom;
-                const float anchorLY = (anchor.y - cur.y) / oldZoom;
                 zoomIdx = ni;
                 const int newZoom = kZoomLadder[zoomIdx];
                 scale = static_cast<float>(newZoom);
                 imgSize = ImVec2(kHiresWidth * scale, kHiresHeight * scale);
-                // Keep that logical pixel under the anchor after rescaling.
-                const float mouseInChildX = anchor.x - cur.x + ImGui::GetScrollX();
-                const float mouseInChildY = anchor.y - cur.y + ImGui::GetScrollY();
-                ImGui::SetScrollX(anchorLX * newZoom - (mouseInChildX - ImGui::GetScrollX()));
-                ImGui::SetScrollY(anchorLY * newZoom - (mouseInChildY - ImGui::GetScrollY()));
+                // Keep that logical pixel under the anchor after rescaling
+                // (zoomAnchorScroll: the old scroll counts too).
+                ImGui::SetScrollX(hgrpaint::zoomAnchorScroll(ImGui::GetScrollX(), anchor.x - cur.x,
+                                                             oldZoom, static_cast<float>(newZoom)));
+                ImGui::SetScrollY(hgrpaint::zoomAnchorScroll(ImGui::GetScrollY(), anchor.y - cur.y,
+                                                             oldZoom, static_cast<float>(newZoom)));
             }
         }
     }
@@ -1541,9 +1541,14 @@ std::string hgrpaint::HgrPaintEditor::resolvedSaveTarget(const std::string& full
 void hgrpaint::HgrPaintEditor::handleShortcuts()
 {
     // Keyboard shortcuts (HGR-02). Only act when the editor window (and its
-    // children) is focused and no text widget wants input, so we never steal
-    // keys from the file-path InputText or the main Apple 1 keyboard path.
+    // children) is focused and no text widget wants input.
     if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) return;
+    // THE RULE (both editors, DEV.md): a focused editor window owns its own
+    // keys — the ones it handles never also reach the guest, where Ctrl+C
+    // breaks a BASIC program and Ctrl+V pastes the host clipboard (bug hunt
+    // r5). The global chords (F11/F12, Ctrl+Alt+F/G, quick slots) still
+    // pass (keychord::routeHostKey). To type to the Apple II, click its screen.
+    layout::holdKeyboard();
     ImGuiIO& io = ImGui::GetIO();
     if (io.WantTextInput) return;
 
@@ -1552,7 +1557,10 @@ void hgrpaint::HgrPaintEditor::handleShortcuts()
     // not set prevTool=Eyedropper, which would strand the one-shot eyedropper revert.
     auto pick = [&](Tool t) { if (t != tool) prevTool = tool; tool = t; };
 
-    if (io.KeyCtrl) {
+    // Ctrl chords, not Ctrl+Alt (Windows' AltGr, a typing key). A Ctrl+Alt
+    // or Super chord is nobody's here: it must not fall to the tool letters.
+    if (io.KeyAlt || io.KeySuper || io.KeyCtrl) {
+        if (!io.KeyCtrl || io.KeyAlt) return;
         // Ctrl+Z = undo, Ctrl+Y or Ctrl+Shift+Z = redo, Ctrl+C/X/V = clipboard.
         if (pressed(ImGuiKey_Z)) { if (io.KeyShift) doRedo(); else doUndo(); }
         if (pressed(ImGuiKey_Y)) doRedo();

@@ -318,6 +318,31 @@ public:
                                               (static_cast<uint8_t>(mode_) << 2)));
     }
 
+    /// The rate anchors (`anchorUniform_` .. `anchorSlot_`, below): where the
+    /// last RATEINF re-timing left the phoneme period. Not in the snapshot —
+    /// a load starts the period uniform — so a second RATEINF write after a
+    /// restore re-cut the period another way and moved A/!R. A rewind frame
+    /// carries them beside the blob instead (the owning card's replay
+    /// pacing, SlotPeripheral::appendReplayPacing), never a file: the
+    /// session records keep their layout. Uniform = nothing to carry.
+    static constexpr std::size_t kAnchorWords = 5;
+    bool anchorsUniform() const { return anchorUniform_; }
+    void getAnchors(uint64_t (&w)[kAnchorWords]) const
+    {
+        w[0] = anchorUniform_ ? 1 : 0;
+        w[1] = static_cast<uint64_t>(anchorTicks_); w[2] = static_cast<uint64_t>(anchorRun_);
+        w[3] = static_cast<uint64_t>(anchorAfter_); w[4] = static_cast<uint64_t>(anchorSlot_);
+    }
+    void setAnchors(const uint64_t* w)
+    {
+        // anchorSlot_ divides (rescaleTiming): a zero or negative one is not
+        // a value this chip writes.
+        if (w[0] > 1 || static_cast<int64_t>(w[4]) <= 0) return;
+        anchorUniform_ = w[0] != 0;
+        anchorTicks_ = static_cast<int64_t>(w[1]); anchorRun_ = static_cast<int64_t>(w[2]);
+        anchorAfter_ = static_cast<int64_t>(w[3]); anchorSlot_ = static_cast<int64_t>(w[4]);
+    }
+
     /// The CPU cycle counter rolled back with no blob for this chip (a bare
     /// `setCycleCounter`, a card plugged after the snapshot): the queued
     /// events belong to the abandoned timeline. Left in place, the in-order

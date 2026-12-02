@@ -118,11 +118,14 @@ void Apple2Display::computeBurstResponse(Memory& mem,
     const VideoStandard vstd = mem.videoStandard();
     // `pal` is the PAL //e's video circuit (Sather Fig. 8.6: the TCA650
     // encoder, the LS175 latch GR+2 clears, the gated trap, a PAL burst a PAL
-    // decoder answers). A //c PAL has 50 Hz timing but not that circuit
-    // ([E] owners' reports: its composite carries the NTSC-style 3.56 MHz
-    // burst and artifact colour, PAL colour came from an external adapter —
-    // PalColourEncoder.h fittedTo): its line count is PAL, its colour rules
-    // and its monitor are the NTSC ones.
+    // decoder answers). A //c PAL or a ][ / ][+ on 50 Hz timing has the
+    // timing but not that circuit (PalColourEncoder.h fittedTo, which grades
+    // it: [E] owners' reports for the //c — monochrome on a PAL-only monitor,
+    // a 3.56 MHz NTSC-style burst on the signal; [B] Sather for the ][+). Its
+    // own NTSC-style signal is decoded by the NTSC rules — the colours of a
+    // monitor that decodes 3.56 MHz — with the PAL line count; a PAL-only
+    // monitor's monochrome instead is an open owner question (DEV § PAL
+    // colour encoder). The override (setPalEncoderOverride) applies here too.
     const bool pal = palEncoder_;
     const VideoStandard monitorStd = pal ? VideoStandard::PAL : VideoStandard::NTSC;
     const bool lut = hiResMode == HiResMode::ColorNTSC ||

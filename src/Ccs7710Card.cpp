@@ -18,6 +18,7 @@
 
 #include "Ccs7710Card.h"
 
+#include "HostIoEpoch.h"
 #include "Block512Backing.h"   // pom2::noteMediaWrite
 #include "SlotRomAsm.h"
 
@@ -261,6 +262,10 @@ void Ccs7710Card::deviceSelectWrite(uint8_t low4, uint8_t v)
 // Capped like its siblings: a CP/M `PIP LST:` loop grew it without bound.
 void Ccs7710Card::spoolByte(uint8_t v)
 {
+    // A Step Back replay prints nothing: counted, the byte gives the replay
+    // up (printed output is irreversible), and an exact replay never prints
+    // one — the original run's printing emptied the ring (HostIoEpoch.h).
+    if (pom2::HostReplayMute::active()) { pom2::noteMediaWrite(); return; }
     if (spool_.size() == kMaxSpoolBytes) {
         spool_.pop_front();
         ++spoolBase_;

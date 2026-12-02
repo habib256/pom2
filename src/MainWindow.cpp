@@ -1205,8 +1205,7 @@ MainWindow::~MainWindow()
     // flush above already ran, under the lock.
     persistSession(false);
 
-    for (auto& pane : diskInspectorPanes_)
-        if (pane.texture) glDeleteTextures(1, &pane.texture);
+    diskInspector_.releaseTextures();
     if (aboutImageTex_) {
         GLuint t = aboutImageTex_;
         glDeleteTextures(1, &t);
@@ -1862,9 +1861,10 @@ void MainWindow::render()
             // in place; Apple2Display re-reads `mem.charRom()` on every
             // frame so the new glyphs show up at the next render. No
             // cold reset needed.
-            charRomLocale = tr.setCharRomLocale;
+            // Taken only once loaded: a missing file must not rename the set shown.
+            const pom2::CharRomLocale wanted = tr.setCharRomLocale;
             std::string newPath;
-            if (charRomLocale == pom2::CharRomLocale::ProfileDefault) {
+            if (wanted == pom2::CharRomLocale::ProfileDefault) {
                 // Replay the active profile's probe order (which
                 // already lists path candidates resolvable from both
                 // repo root and build/, via the SystemProfile config).
@@ -1874,7 +1874,7 @@ void MainWindow::render()
                     if (!r.empty()) { newPath = r; break; }
                 }
             } else {
-                newPath = pom2::resolveCharRomPath(charRomLocale);
+                newPath = pom2::resolveCharRomPath(wanted);
             }
             namespace fs = std::filesystem;
             if (!newPath.empty() && fs::exists(pom2::fsPath(newPath))) {
@@ -1890,9 +1890,10 @@ void MainWindow::render()
                 {
                     auto st = controller->lockState();
                     loaded = st.memory().loadCharRom(
-                        newPath.c_str(), pom2::charRomBank(charRomLocale));
+                        newPath.c_str(), pom2::charRomBank(wanted));
                 }
                 if (loaded) {
+                    charRomLocale = wanted;
                     charRomPath = newPath;
                     settings->setString("char_rom_locale",
                         pom2::charRomLocaleKey(charRomLocale));

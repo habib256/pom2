@@ -71,6 +71,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -384,8 +385,8 @@ namespace detail {
 /// its own table says no (`mediaFileIsMounted`).
 struct MountedMediaFiles {
     struct Entry {
-        std::string               path;
-        std::weak_ptr<const void> holder;
+        std::string                        path;
+        std::weak_ptr<const MediaFileLock> holder;
     };
     std::mutex         m;
     std::vector<Entry> entries;
@@ -482,6 +483,35 @@ inline std::vector<std::string> mountedMediaFiles()
     for (const auto& x : t.entries)
         if (!x.holder.expired()) out.push_back(x.path);
     return out;
+}
+
+/// Keep every live claim's lock file seen (`MediaFileLock::refresh`): its
+/// times set to now, and the file made again if a temporary-folder cleaner
+/// removed it — macOS's `tmp_cleaner` deletes what has not been touched for
+/// three days, open or locked (MediaFileLock.h). At most once per `every`;
+/// zero forces it. Call it from a periodic place on a thread that holds no
+/// `stateMutex` and is not the CPU worker: the desktop's frame loop
+/// (main.cpp, between two frames), the libretro core's `retro_run`. The
+/// last copy of a claim dropped meanwhile is released on this thread.
+/// Returns how many claims were looked at.
+inline std::size_t refreshMountedMediaFiles(
+    std::chrono::steady_clock::duration every = std::chrono::hours(1))
+{
+    static std::atomic<std::int64_t> last{std::numeric_limits<std::int64_t>::min()};
+    const std::int64_t now = std::chrono::steady_clock::now().time_since_epoch().count();
+    std::int64_t before = last.load(std::memory_order_relaxed);
+    if (before != std::numeric_limits<std::int64_t>::min() && now - before < every.count())
+        return 0;
+    if (!last.compare_exchange_strong(before, now, std::memory_order_relaxed)) return 0;
+    std::vector<std::shared_ptr<const MediaFileLock>> live;
+    {
+        auto& t = detail::MountedMediaFiles::instance();
+        std::lock_guard<std::mutex> lk(t.m);
+        for (const auto& x : t.entries)
+            if (auto lock = x.holder.lock()) live.push_back(std::move(lock));
+    }
+    for (const auto& lock : live) (void)lock->refresh();   // the I/O, out of the table's mutex
+    return live.size();
 }
 
 /// Whether a live medium holds `path` — the FILE, whatever its spelling: a

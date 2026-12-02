@@ -136,6 +136,8 @@ struct DiskState {
     // And, for members that differ by case only, the one file a case-blind
     // volume gave them all in v1.2.3.
     std::map<std::filesystem::path, std::filesystem::path> legacyTwins;
+    // A DiskCopy image's earlier form (NAME.po for NAME.2mg, ArchiveNotes).
+    std::map<std::filesystem::path, std::filesystem::path> previousForms;
 };
 
 struct InitialDisk {
@@ -1256,6 +1258,8 @@ pom2::libretro::StorageNames storageNames(const DiskState& state, const pom2::li
     const auto wanted = image.path.lexically_normal();
     for (const auto& entry : state.legacyTwins)
         if (entry.first.lexically_normal() == wanted) names.legacyOriginalAlt = entry.second;
+    for (const auto& entry : state.previousForms)
+        if (entry.first.lexically_normal() == wanted) names.previousOriginal = entry.second;
     return names;
 }
 
@@ -1527,6 +1531,7 @@ bool replaceDiskUnguarded(unsigned index, const retro_game_info* game)
         path = pom2::libretro::unpackArchive(path, cache, error, &notes);
         for (auto& entry : notes.legacy) disks.legacyPaths[entry.first] = entry.second;
         for (auto& entry : notes.legacyTwin) disks.legacyTwins[entry.first] = entry.second;
+        for (auto& entry : notes.previousForm) disks.previousForms[entry.first] = entry.second;
         if (error.empty() && !notes.notice.empty()) reportError(notes.notice);
         if (error.empty() && pom2::libretro::isProgramFile(path))
             error = path.filename().u8string() + " is a program, not a disk";
@@ -1801,6 +1806,7 @@ bool loadGame(const retro_game_info* game, const std::optional<InitialDisk>& req
             state.content = pom2::libretro::unpackArchive(state.content, cache, error, &notes);
             state.legacyPaths = std::move(notes.legacy);
             state.legacyTwins = std::move(notes.legacyTwin);
+            state.previousForms = std::move(notes.previousForm);
             if (error.empty() && !notes.notice.empty()) reportError(notes.notice);
         }
         // Nothing here throws on bad content (a zip with no disk, a broken
@@ -2528,6 +2534,9 @@ void retro_run()
     const bool avKnown = environment(RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE, &avEnable);
     sendMidi(!avKnown || (avEnable & RETRO_AV_ENABLE_AUDIO) != 0);
     autosaveMountedDisk();
+    // The mounted images' lock files, kept seen for a session that runs for
+    // days (MediaFileLock.h): at most once an hour, no lock held here.
+    (void)pom2::refreshMountedMediaFiles();
 }
 
 bool retro_load_game(const retro_game_info* game)
