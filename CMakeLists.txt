@@ -1189,6 +1189,7 @@ set(POM2_MEDIA_HEADERS
     src/Disk35Bitstream.h
     src/AtomicFileReplace.h
     src/MediaAutosave.h
+    src/MediaFileLock.h
     src/TwoImg.h
     src/MacBinary.h
 )
@@ -1504,6 +1505,7 @@ set(HEADERS
     src/EmulationController.h
     src/BlockWriteBackExecutor.h
     src/MediaAutosave.h
+    src/MediaFileLock.h
     src/FloppySoundDevice.h
     src/VirtualIISoundCatalog.h
     src/VirtualIISoundLoader.h

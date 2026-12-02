@@ -103,8 +103,13 @@ std::string unfollowedHostPathTextReason(const std::string& utf8);
 /// walk goes from directory descriptors (fstatat, readlinkat, openat with
 /// O_NOFOLLOW — none of which mounts anything), ".." is taken from the
 /// directory itself, and the walk stops BEFORE the first lookup under /net
-/// by name, or (macOS) in an autofs mount whose map takes any host, however
-/// the path got there. Also true when a component before the last cannot be
+/// by name, or in an autofs mount whose map takes any host, however the path
+/// got there (macOS: the map fstatfs names; Linux: the one
+/// /proc/self/mountinfo names for the directory's device — a -hosts map
+/// mounted at /nfs, or /net bind-mounted elsewhere, is caught). Linux: a
+/// procfs link with an absolute target (/proc/<pid>/root, …) is not followed
+/// and counts as a component that cannot be looked up. Also true when a
+/// component before the last cannot be
 /// looked up that way: the kernel may read that text otherwise (macOS
 /// "/.nofollow/…"), and a plain path missing a folder opens nothing anyway.
 /// A missing LAST component is fine (a file about to be made). `inside`: a
@@ -119,6 +124,19 @@ std::string unfollowedHostPathTextReason(const std::string& utf8);
 /// already sits on. Always false for a relative path.
 bool physicallyReachesAutomount(const std::string& utf8,
                                 const std::filesystem::path& inside = {});
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+/// What the Linux walk of physicallyReachesAutomount learns from one line of
+/// /proc/self/mountinfo: AutofsAnyHost for an INDIRECT autofs mount whose
+/// map mounts whatever the looked-up name says — the built-in "-hosts" map,
+/// or a program map (an executable map file, as auto.net and auto.smb are);
+/// Proc for procfs, whose absolute links are not followed; Other for the
+/// rest, a map of home folders included. The walk refuses a lookup in a
+/// directory on an AnyHost mount, matched by its st_dev ("major:minor"),
+/// whatever the directory is called. False for a line that is not one.
+enum class LinuxMountKind { Other, Proc, AutofsAnyHost };
+bool readMountinfoLine(const std::string& line, unsigned long& devMajor,
+                       unsigned long& devMinor, LinuxMountKind& kind);
+#endif
 /// What a path fence hands back for `given` once it approved its canonical
 /// form `canonical` (weakly_canonical of its absolute form). Usually
 /// `canonical`. But a mapped drive letter (Z: on \\nas\dev) canonicalises to

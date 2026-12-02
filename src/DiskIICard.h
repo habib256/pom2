@@ -289,9 +289,10 @@ public:
 private:
     /// Commit a drive's pending write-back before its medium is dropped.
     /// False (with `mediaErrors[drive]` set) means the swap must be refused.
-    /// A sector image the controller is writing to is saved with the track
-    /// under the head as it was when the write began, and keeps its live
-    /// track afterwards (`swapPreWriteTrack`): the write may still go on.
+    /// A sector image the controller is writing to is saved with each track
+    /// that write tore as it was when the write reached it, and keeps its
+    /// live tracks afterwards (`usePreWriteTracks`, `keepLiveTracks`): the
+    /// write may still go on.
     bool flushOutgoingForSwap(int drive);
     /// The state mutation shared by insertDisk() and installDisk(): adopt the
     /// image and re-anchor the LSS, track position and derived media state.
@@ -419,6 +420,11 @@ public:
     /// drive, it turns, and Q7 is high (write mode). Its image then holds
     /// a part-written sector until the guest drops Q7.
     bool writeSessionOpen(int drive) const;
+    /// The machine this card belongs to is being replaced (a session load
+    /// that rebuilds it): a write in progress ends here, as at a change of
+    /// disk, so the card's teardown folds no part of it into a disk the load
+    /// found saved — and writes no file under the state lock.
+    void endWritesForReplacement();
 
 private:
     /// One drive as the autosave poll sees it: the image's own poll, except
@@ -869,24 +875,42 @@ private:
     // ── A disk changed in the middle of a sector write ─────────────────────
     // (DiskIICard_Cycles.cpp has the model and its grades.)
     /// At the Q7 rising edge: keep the track under the head as it is, for a
-    /// sector image only (`preWrite_`).
+    /// sector image only (`preWrite_`), replacing the previous record.
     void notePreWriteTrack();
-    /// Exchange the live track of `drive` and `preWrite_` — its own inverse.
-    /// False, touching nothing, unless the controller is writing to `drive`,
-    /// a writable sector image, on the track that `preWrite_` was taken from;
-    /// with `onlyIfTorn`, also when every sector of the live track decodes.
-    bool swapPreWriteTrack(int drive, bool onlyIfTorn);
+    /// After a head step with Q7 high: keep the track the head arrived on as
+    /// well, the first time this write reaches it.
+    void notePreWriteStep();
+    /// Put the kept copy back on each torn track of `drive` (one where a
+    /// sector no longer decodes) and remember which. False, touching nothing,
+    /// unless the controller is writing to `drive`, a writable sector image.
+    bool usePreWriteTracks(int drive);
+    /// Give the tracks `usePreWriteTracks` exchanged their live contents back
+    /// (the exchange is its own inverse): the write may go on.
+    void keepLiveTracks(int drive);
     /// `drive`'s medium is changing: forget `preWrite_` if it was taken from
     /// it, and end the write in progress there as Q7 falling would, minus
     /// the splice (the burst so far is already on the outgoing medium).
     void endWriteForMediaChange(int drive);
-    /// The track under the head when the write in progress began, and where
-    /// it was taken (`preWriteDrive_` -1 = none). Not in the snapshot: a
-    /// rewind or a session restored mid-write forgets it, and the image then
-    /// keeps its part-written sector.
-    DiskImage::TrackBuffer preWrite_{};
+    /// A rewind restore just landed (loadSnapshotState): keep `preWrite_`
+    /// only for a state inside the same write, back on this timeline.
+    void keepPreWriteAcrossRestore(uint64_t cardTimeBefore);
+    void forgetPreWrite() { preWrite_.clear(); preWriteDrive_ = -1; }
+    /// The tracks the write in progress has reached, each as it was when the
+    /// head first wrote over it in this write (`preWriteDrive_` -1 = none).
+    /// Kept after Q7 falls until the next Q7 rise or media change: a Step
+    /// Back may land inside that write. Not in the snapshot; a session or
+    /// SDK state restored mid-write forgets it (DiskIICard_Cycles.cpp).
+    struct PreWriteTrack {
+        int track = -1;
+        uint64_t since = 0;       ///< card time (`cpuCycleTotal`) of the copy
+        bool exchanged = false;   ///< in the image now, the live one here
+        DiskImage::TrackBuffer nibbles{};
+    };
+    std::vector<PreWriteTrack> preWrite_;
     int preWriteDrive_ = -1;
-    int preWriteTrack_ = -1;
+    /// The furthest card time reached since the record was taken: a restore
+    /// inside [first copy, reach] lands on this record's own timeline.
+    uint64_t preWriteReach_ = 0;
 
     void handleSwitchAccess(uint8_t low4);
     void switchAccess(uint8_t low4);

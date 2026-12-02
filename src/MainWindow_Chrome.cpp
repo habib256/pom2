@@ -1160,12 +1160,21 @@ void MainWindow::renderMenuBar()
             pom2::menuHeading("Zoom");
             // Percent rather than a raw multiplier — "125 %" is the unit
             // every other desktop app uses for this control.
-            int pct = static_cast<int>(uiScale_ * 100.0f + 0.5f);
+            //
+            // The scale is applied when the slider is LET GO, not while it
+            // moves: applying it resizes this menu and the slider with it, so
+            // the grab slid out from under the pointer and the value ran
+            // away. While held, the slider shows the value it will apply.
+            static int heldPct = 0;   // 0 = not held (UI thread only)
+            int pct = heldPct ? heldPct
+                              : static_cast<int>(uiScale_ * 100.0f + 0.5f);
             ImGui::SetNextItemWidth(180.0f);
-            if (ImGui::SliderInt("##uiscale", &pct,
-                                 static_cast<int>(pom2::kUiScaleMin * 100.0f),
-                                 static_cast<int>(pom2::kUiScaleMax * 100.0f),
-                                 "%d %%")) {
+            ImGui::SliderInt("##uiscale", &pct,
+                             static_cast<int>(pom2::kUiScaleMin * 100.0f),
+                             static_cast<int>(pom2::kUiScaleMax * 100.0f),
+                             "%d %%");
+            heldPct = ImGui::IsItemActive() ? pct : 0;
+            if (ImGui::IsItemDeactivatedAfterEdit()) {
                 uiScale_ = std::clamp(static_cast<float>(pct) / 100.0f,
                                       pom2::kUiScaleMin, pom2::kUiScaleMax);
                 applyUiTheme();

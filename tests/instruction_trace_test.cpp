@@ -173,6 +173,41 @@ void testCallgrind()
     std::printf("  ok: callgrind header, totals, routines by nearest label and bank\n");
 }
 
+// Under the Premium SoftCard //e's A15 flip the profiler records an aux
+// fetch as `aux0a15`, and a routine is found by the physical cell it
+// reaches, as the Debugger's own label lookup does (DebuggerSymbols::label):
+// `$0123` flipped is aux `$8123`, `$4123` is `aux0lc1:$D123`.
+void testCallgrindA15Flip()
+{
+    using B = pom2::DebugBank;
+    const B flip{ B::AuxA15, 0, 0 }, aux{ B::Aux, 0, 0 };
+    pom2::DebuggerSymbols syms;
+    std::string err;
+    assert(syms.load("cpmcode = aux0:$8100\n"          // written by its cell
+                     "biosfn = aux0lc1:$D100\n"        // aux LC bank 1, fetched flipped at $4100
+                     "spelt = aux0a15:$0200\n"         // written as the flip spells it: aux0:$8200
+                     "plain = $0080\n", err));         // bank-free, at the address as fetched
+    const auto fnOf = [&](uint16_t pc, B bank) {
+        const std::string text = pom2::callgrindProfile({ { pc, 1, 1, bank } }, &syms, "");
+        const auto at = text.find("fn=");
+        assert(at != std::string::npos);
+        return text.substr(at + 3, text.find('\n', at) - at - 3);
+    };
+    assert(fnOf(0x0123, flip) == "cpmcode");   // aux0:$8123: the label written by the cell
+    assert(fnOf(0x4123, flip) == "biosfn");    // aux0lc1:$D123
+    assert(fnOf(0x0234, flip) == "spelt");     // aux0:$8234, nearer than cpmcode
+    assert(fnOf(0x8234, aux) == "spelt");      // the same cell read plainly
+    assert(fnOf(0x8123, aux) == "cpmcode");
+    // A bank-free label still names the address as fetched, and the nearer
+    // of the two wins: `plain` is $00F0 below $0170, cpmcode only $70 below
+    // its cell aux0:$8170 — and plain is all there is at $0090.
+    assert(fnOf(0x0170, flip) == "cpmcode");
+    assert(fnOf(0x0090, flip) == "plain");
+    // The flip spelling is the recorded bank: `ob=` keeps it.
+    assert(pom2::callgrindProfile({ { 0x0123, 1, 1, flip } }, &syms, "").find("ob=aux0a15\n") != std::string::npos);
+    std::printf("  ok: callgrind routines under the A15 flip, by physical cell\n");
+}
+
 } // namespace
 
 int main()
@@ -181,6 +216,7 @@ int main()
     testFormatTokens();
     testKnownLoop();
     testCallgrind();
+    testCallgrindA15Flip();
     std::printf("instruction_trace: all passed\n");
     return 0;
 }

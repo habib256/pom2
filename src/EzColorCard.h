@@ -122,6 +122,10 @@ public:
     void    setMachineCpuClock(double hz) override { clk_.setCpuClock(hz); }
     void    appendSnapshotState(std::vector<uint8_t>& out) const override;
     void    loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The VDP's registers and latches and a digest of its 16 KB: the 6502
+    /// stores into that DRAM through the data port and reads it back later,
+    /// and a replay must find the same. JP2 is a setting, not in the blob.
+    void    appendReplayWitness(std::vector<uint8_t>& out) const override;
 
     // ─── CardVideoSource ────────────────────────────────────────────────
     bool ownsScreen(bool, bool) const override { return false; }   // its own monitor

@@ -278,6 +278,27 @@ public:
     void appendState(std::vector<uint8_t>& out) const;
     bool loadState(const uint8_t* data, std::size_t len);
     static constexpr std::size_t kStateBytes = 0x4000 + 8 + 1 + 1 + 1 + 2 + 1 + 4 * 4 + 1 + 1 + 1;
+    /// For a rewind replay's check (POM2, EzColorCard::appendReplayWitness):
+    /// appendState's fields but the 16 KB, which the caller digests, as a
+    /// loadState leaves them (a pending access normalised the same way).
+    /// lastScanlineRendered stays out: a render cursor no guest read sees,
+    /// which loadState re-seats from the beam (beamRenderLine) — a replay
+    /// that catches up in the lower border sets it to 191 where the run it
+    /// repeats, painting the bottom border, set 192.
+    void appendWitnessRegisters(std::vector<uint8_t>& w) const
+    {
+        const bool pending = pendingCpuAccess && pendingDrainCycles > 0 && pendingDrainCycles < 4096;
+        w.insert(w.end(), regs.begin(), regs.end());
+        const uint32_t fields[] = {
+            statusReg, controlLatch, latchIsSecond ? 1u : 0u, vramAddr, readAheadBuffer,
+            static_cast<uint32_t>(frameCycleCounter),
+            pending ? static_cast<uint32_t>(pendingDrainCycles) : 0u,
+            pending ? static_cast<uint32_t>(pendingKind) : 0u,
+            static_cast<uint32_t>(lastScanlineProcessed),
+            siliconStrictMode ? 1u : 0u, irqStrapped ? 1u : 0u, static_cast<uint32_t>(chipType) };
+        for (const uint32_t f : fields)
+            for (int shift = 0; shift < 32; shift += 8) w.push_back(static_cast<uint8_t>(f >> shift));
+    }
     /// The live 288×216 picture, borders included (0xAABBGGRR).
     const uint32_t* framebufferData() const { return framebuffer.data(); }
 

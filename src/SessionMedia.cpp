@@ -47,6 +47,15 @@
 #    include <sys/param.h>
 #    include <sys/mount.h>   // fstatfs: f_fstypename, f_mntfromname
 #  endif
+// The Linux walk reads the mount table (a browser build has no automounter,
+// and Emscripten's headers are not Linux's).
+#  if defined(__linux__) && !defined(__EMSCRIPTEN__)
+#    define POM2_WALK_LINUX 1
+#    include <cerrno>
+#    include <sys/sysmacros.h>  // major, minor (glibc >= 2.28 no longer via sys/types.h)
+#    include <sys/types.h>
+#    include <sys/vfs.h>        // fstatfs, only when /proc is not mounted
+#  endif
 #endif
 
 namespace pom2 {
@@ -594,7 +603,13 @@ bool reachesShareThroughLinks(const std::string& p, const std::filesystem::path&
     // spares a link to that share: host, share and the folders in common.
     std::vector<std::string> cwd, shareCwd;
     if (!inside.empty()) {
-        const std::string root = pom2::utf8(inside.lexically_normal());
+        std::string root = pom2::utf8(inside.lexically_normal());
+        // A canonical form may come back literal, "\\?\C:\dev": [B]
+        // Microsoft Learn, GetFinalPathNameByHandleW, whose answer is a
+        // "\\?\" name and on which a standard library's canonical() may
+        // stop. The same folder as "C:\dev".
+        if (root.size() >= 7 && root.compare(0, 4, "\\\\?\\") == 0 && driveRooted(root.substr(4)))
+            root.erase(0, 4);
         if (driveRooted(root)) {
             cwd = split(root.substr(2));
             cwd.insert(cwd.begin(), root.substr(0, 2));
@@ -606,7 +621,7 @@ bool reachesShareThroughLinks(const std::string& p, const std::filesystem::path&
     }
     const auto onTheShareOfCwd = [&](const std::string& uncTail) {   // "host\share\…"
         const std::vector<std::string> share = split(uncTail);
-        const std::size_t n = std::min(share.size(), shareCwd.size());
+        const std::size_t n = (std::min)(share.size(), shareCwd.size());
         if (n < 2) return false;                // a host and a share at least
         for (std::size_t i = 0; i < n; ++i)
             if (folded(share[i]) != folded(shareCwd[i])) return false;
@@ -658,7 +673,7 @@ bool reachesShareThroughLinks(const std::string& p, const std::filesystem::path&
                 resolved.assign(1, target.substr(0, 2));
                 target.erase(0, 2);
             } else if (folded(target.substr(0, 7)) == "volume{") {
-                const std::size_t end = std::min(target.find('\\'), target.size());
+                const std::size_t end = (std::min)(target.find('\\'), target.size());
                 resolved.assign(1, "\\\\?\\" + target.substr(0, end));
                 target.erase(0, end);
             } else {
@@ -738,6 +753,139 @@ bool autofsMountsByName(int dir)
 }
 #endif
 
+#ifdef POM2_WALK_LINUX
+// [B] statfs(2), Linux man-pages: the f_type of an autofs mount.
+constexpr unsigned long kAutofsSuperMagic = 0x0187UL;
+
+// The Linux half of the walk's question — "may a lookup in this directory
+// make the automounter dial whatever host the name says?" — answered from
+// the mount the directory belongs to, as the kernel has it, however the path
+// got there (a bind mount of /net under another name, a -hosts map mounted
+// at /nfs, a symlink to either). statfs alone cannot answer: every autofs
+// mount has the one f_type, and an indirect map of NFS home folders is as
+// legitimate as the -hosts map is dangerous. /proc/self/mountinfo names the
+// map (readMountinfoLine), so a directory is matched to its mount by st_dev.
+//
+// No call here can block on the file systems the walk avoids:
+//   * reading /proc/self/mountinfo prints the kernel's mount table: [B]
+//     Linux fs/proc_namespace.c, show_mountinfo @ 693c2e04, prints fields
+//     of the mount and superblock held in memory, then each file system's
+//     show_options hook — autofs's prints its own fields, NFS's
+//     (fs/nfs/super.c, nfs_show_options) its mount options and the
+//     server's address as already known; neither asks a daemon or a server;
+//   * fstat on a descriptor walks no path, so it triggers no mount; on an
+//     autofs directory the kernel answers it (generic attributes), not the
+//     daemon; on any other file system it repeats the attribute read the
+//     walk's own fstatat/openat of that entry made a moment before (on NFS
+//     a server the user mounted, which those calls already asked);
+//   * the stat of a program map's file (readMountinfoLine) reads the
+//     automounter's own configuration, which it reads at every lookup.
+// fstatfs, which on NFS asks the server, is used only when /proc is not
+// mounted — and then every autofs mount refuses, the maps being unknown.
+class LinuxMounts {
+public:
+    enum class Lookup { Local, Dials, Unknown };
+
+    // What a lookup made in `dir` may do.
+    Lookup lookupIn(int dir)
+    {
+        if (reads_ == 0) load();
+        if (!readable_) {
+            struct statfs info {};
+            if (::fstatfs(dir, &info) != 0) return Lookup::Unknown;
+            return static_cast<unsigned long>(info.f_type) == kAutofsSuperMagic ? Lookup::Dials
+                                                                                : Lookup::Local;
+        }
+        struct stat st {};
+        if (::fstat(dir, &st) != 0) return Lookup::Unknown;
+        bool known = false;
+        const LinuxMountKind kind = kindOf(st.st_dev, known);
+        if (!known) return Lookup::Unknown;
+        return kind == LinuxMountKind::AutofsAnyHost ? Lookup::Dials : Lookup::Local;
+    }
+
+    // True for a file on procfs: its symlinks with an absolute target
+    // (/proc/<pid>/root, cwd, exe, fd/<n>) are "magic": the kernel follows
+    // the object they name — in another mount namespace, possibly — and
+    // never the text readlink returns. Its plain links ("self", "mounts")
+    // have relative targets.
+    bool onProc(dev_t dev)
+    {
+        if (reads_ == 0) load();
+        bool known = false;
+        return readable_ && kindOf(dev, known) == LinuxMountKind::Proc;
+    }
+
+private:
+    struct Mount {
+        unsigned long devMajor;
+        unsigned long devMinor;
+        LinuxMountKind kind;
+    };
+    // A mount the table did not list yet (a submount the walk itself made
+    // the automounter add) sends the walk back to the table, at most this
+    // many times per walk; a device a fresh table does not list is no mount
+    // at all of this namespace's autofs or procfs (a btrfs subvolume's own
+    // device, say).
+    static constexpr int kMaxReads = 16;
+
+    void load()
+    {
+        ++reads_;
+        mounts_.clear();
+        readable_ = false;
+        const int fd = ::open("/proc/self/mountinfo", O_RDONLY | O_CLOEXEC);
+        if (fd < 0) return;
+        std::string text;
+        char chunk[16384];
+        for (;;) {
+            const ssize_t n = ::read(fd, chunk, sizeof chunk);
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0) { ::close(fd); return; }
+            if (n == 0) break;
+            text.append(chunk, static_cast<std::size_t>(n));
+            if (text.size() > (std::size_t(8) << 20)) { ::close(fd); return; }
+        }
+        ::close(fd);
+        std::size_t start = 0;
+        while (start < text.size()) {
+            std::size_t end = text.find('\n', start);
+            if (end == std::string::npos) end = text.size();
+            Mount m{0, 0, LinuxMountKind::Other};
+            if (readMountinfoLine(text.substr(start, end - start), m.devMajor, m.devMinor, m.kind))
+                mounts_.push_back(m);
+            start = end + 1;
+        }
+        readable_ = !mounts_.empty();
+    }
+
+    LinuxMountKind kindOf(dev_t dev, bool& known)
+    {
+        const auto listed = [&](LinuxMountKind& out) {
+            const unsigned long maj = major(dev), mnr = minor(dev);
+            for (const Mount& m : mounts_)
+                if (m.devMajor == maj && m.devMinor == mnr) { out = m.kind; return true; }
+            return false;
+        };
+        LinuxMountKind kind = LinuxMountKind::Other;
+        known = true;
+        if (listed(kind)) return kind;
+        if (std::find(unlisted_.begin(), unlisted_.end(), dev) != unlisted_.end()) return kind;
+        if (reads_ >= kMaxReads) { known = false; return kind; }
+        load();
+        if (!readable_) { known = false; return kind; }
+        if (listed(kind)) return kind;
+        unlisted_.push_back(dev);
+        return kind;
+    }
+
+    std::vector<Mount> mounts_;
+    std::vector<dev_t> unlisted_;
+    int reads_ = 0;
+    bool readable_ = false;
+};
+#endif
+
 // physicallyReachesAutomount on a POSIX host, which tells a missing path
 // from a network one for unfollowedHostPathReason.
 //
@@ -747,7 +895,9 @@ bool autofsMountsByName(int dir)
 // in, a directory is opened with O_NOFOLLOW, ".." is taken from the
 // directory itself. None of these mounts anything, and before each lookup
 // the directory's own file system is asked whether a lookup there is one
-// the automounter answers by dialling the host it names (macOS). Two
+// the automounter answers by dialling the host it names (macOS: the autofs
+// map fstatfs names; Linux: the map /proc/self/mountinfo names for the
+// directory's device, LinuxMounts). Two
 // consequences end the game of spellings: a spelling the kernel reads as
 // the automounter's however it is written (a U+017F long s for the s of
 // "/System" on a case-insensitive volume) is stopped by where it lands; and a
@@ -760,10 +910,14 @@ bool autofsMountsByName(int dir)
 // Users" is /Users). A missing component before the last also makes the
 // kernel's lookup of a plain path fail there, so nothing openable is lost.
 //
+// On Linux a symlink on procfs whose target is absolute is not spliced: it
+// is a "magic" link (/proc/<pid>/root, cwd, fd/<n>), which the kernel follows
+// to the object, perhaps in another mount namespace, never to its text; such
+// a path is Unresolved.
+//
 // The text screen stays first: "/net/<host>" by name is refused before any
-// lookup, on Linux too, where autofs's statistics cannot tell the -hosts
-// map from a map of home folders. `inside`: a working directory already
-// below the automounter — a lookup its own path makes is mounted already.
+// lookup. `inside`: a working directory already below the automounter — a
+// lookup its own path makes is mounted already.
 PosixWalk walkPosixPath(const std::string& p, const std::filesystem::path& inside)
 {
 #ifdef __EMSCRIPTEN__
@@ -778,7 +932,7 @@ PosixWalk walkPosixPath(const std::string& p, const std::filesystem::path& insid
     // Compared past the /net prefix, so its two macOS spellings ("/net",
     // "/System/Volumes/Data/net") name the same host.
     std::vector<std::string> allowed;           // the host and below
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(POM2_WALK_LINUX)
     std::vector<std::string> cwd;               // the whole directory, one /net spelling
 #endif
     if (!inside.empty()) {
@@ -788,7 +942,7 @@ PosixWalk walkPosixPath(const std::string& p, const std::filesystem::path& insid
             const std::size_t depth = automountNetDepth(parts);
             if (depth && parts.size() > depth)
                 allowed.assign(parts.begin() + static_cast<std::ptrdiff_t>(depth), parts.end());
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(POM2_WALK_LINUX)
             cwd = oneNetSpelling(parts);
 #endif
         }
@@ -799,13 +953,16 @@ PosixWalk walkPosixPath(const std::string& p, const std::filesystem::path& insid
         const std::size_t n = std::min(at.size() - depth, allowed.size());
         return std::equal(tail, tail + static_cast<std::ptrdiff_t>(n), allowed.begin());
     };
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(POM2_WALK_LINUX)
     // A lookup the working directory's own path makes (the name is the
     // next component of that path): it is mounted, and it is the user's.
     const auto onCwdPath = [&](const std::vector<std::string>& at) {
         const std::vector<std::string> here = oneNetSpelling(at);
         return here.size() <= cwd.size() && std::equal(here.begin(), here.end(), cwd.begin());
     };
+#endif
+#ifdef POM2_WALK_LINUX
+    LinuxMounts mounts;                         // the table, read at the first lookup
 #endif
     WalkDir dir(::open("/", kWalkOpen));
     if (dir.get() < 0) return PosixWalk::Unresolved;
@@ -831,6 +988,14 @@ PosixWalk walkPosixPath(const std::string& p, const std::filesystem::path& insid
         if (depth && !permitted(resolved, depth)) return PosixWalk::Network;
 #ifdef __APPLE__
         if (autofsMountsByName(dir.get()) && !onCwdPath(resolved)) return PosixWalk::Network;
+#elif defined(POM2_WALK_LINUX)
+        if (!onCwdPath(resolved)) {
+            switch (mounts.lookupIn(dir.get())) {
+            case LinuxMounts::Lookup::Dials:   return PosixWalk::Network;
+            case LinuxMounts::Lookup::Unknown: return PosixWalk::Unresolved;
+            case LinuxMounts::Lookup::Local:   break;
+            }
+        }
 #endif
         const std::string name = resolved.back();
         struct stat st {};
@@ -845,6 +1010,9 @@ PosixWalk walkPosixPath(const std::string& p, const std::filesystem::path& insid
             const ssize_t n = ::readlinkat(dir.get(), name.c_str(), buffer.data(), buffer.size());
             if (n <= 0 || static_cast<std::size_t>(n) >= buffer.size()) return PosixWalk::Unresolved;
             const std::string target(buffer.data(), static_cast<std::size_t>(n));
+#ifdef POM2_WALK_LINUX
+            if (target[0] == '/' && mounts.onProc(st.st_dev)) return PosixWalk::Unresolved;
+#endif
             resolved.pop_back();
             if (target[0] == '/') {
                 dir.reset(::open("/", kWalkOpen));
@@ -865,6 +1033,108 @@ PosixWalk walkPosixPath(const std::string& p, const std::filesystem::path& insid
 #endif
 }
 }  // namespace
+#endif
+
+#ifdef POM2_WALK_LINUX
+// [B] Linux fs/proc_namespace.c, show_mountinfo @ 693c2e04 (and
+// proc_pid_mountinfo(5)): one mount per line, fields separated by a space —
+// mount ID, parent ID, "major:minor" (the st_dev of every file on that
+// mount's file system), root, mount point, mount options, zero or more
+// optional fields, a "-", then file system type, mount source and super
+// options. Space, tab, newline and backslash are written as "\ooo" octal.
+//
+// What makes an autofs mount one whose lookups dial any host:
+//   [B] auto.master(5), autofs 5.1.9: "If "-hosts" is given as the map then
+//       accessing a key under the mount point which corresponds to a
+//       hostname will allow access to the exports of that host"; and a
+//       program map "is an executable program, which is passed a key"
+//       — what it mounts is computed from the name looked up (the
+//       auto.net and auto.smb maps autofs ships do it for any host).
+//   [C] autofs 5.1.9 daemon/indirect.c, do_mount_autofs_indirect: the
+//       mount source is the literal "-hosts" for the hosts map, otherwise
+//       the map's name (an absolute file name for a program map) with no
+//       "type:" prefix — so a program map is told by its file, as the
+//       daemon tells it when no type is given: [C] daemon/lookup.c,
+//       read_file_source_instance, a regular map file with the owner's
+//       execute bit (S_IEXEC) is a program, otherwise a file.
+//   [B] Linux fs/autofs/inode.c, autofs_show_options @ 693c2e04: the super
+//       options end ",indirect", ",direct" or ",offset". Only an INDIRECT
+//       mount looks the next name up as a key. A direct mount is a single
+//       trigger the administrator named; an offset mount sits under a host
+//       already chosen (/net/<host>/<export>).
+// [F] Not recognised, and let through: a file, NIS or LDAP map whose
+//     wildcard entry puts the key in the host position ("* &:/export"), and
+//     an amd-format map of type host. Settled by: reading the map, which
+//     is the automounter's business, not a path check's.
+bool readMountinfoLine(const std::string& line, unsigned long& devMajor,
+                       unsigned long& devMinor, LinuxMountKind& kind)
+{
+    std::vector<std::string> fields;
+    std::size_t i = 0;
+    while (i < line.size()) {
+        while (i < line.size() && line[i] == ' ') ++i;
+        const std::size_t start = i;
+        while (i < line.size() && line[i] != ' ') ++i;
+        if (i > start) fields.push_back(line.substr(start, i - start));
+    }
+    std::size_t dash = 6;
+    while (dash < fields.size() && fields[dash] != "-") ++dash;
+    if (dash + 3 >= fields.size()) return false;   // no "-", or a field missing after it
+    // "major:minor", decimal.
+    const std::string& device = fields[2];
+    const std::size_t colon = device.find(':');
+    if (colon == std::string::npos) return false;
+    const auto number = [](const std::string& s, unsigned long& out) {
+        if (s.empty() || s.size() > 9) return false;
+        out = 0;
+        for (const char c : s) {
+            if (c < '0' || c > '9') return false;
+            out = out * 10 + static_cast<unsigned long>(c - '0');
+        }
+        return true;
+    };
+    unsigned long maj = 0, mnr = 0;
+    if (!number(device.substr(0, colon), maj) || !number(device.substr(colon + 1), mnr)) return false;
+    const std::string& type = fields[dash + 1];
+    std::string source;
+    {
+        const std::string& raw = fields[dash + 2];
+        const auto octal = [](char c) { return c >= '0' && c <= '7'; };
+        for (std::size_t k = 0; k < raw.size(); ++k) {
+            if (raw[k] == '\\' && k + 3 < raw.size() &&
+                octal(raw[k + 1]) && octal(raw[k + 2]) && octal(raw[k + 3])) {
+                source += static_cast<char>(((raw[k + 1] - '0') << 6) | ((raw[k + 2] - '0') << 3) | (raw[k + 3] - '0'));
+                k += 3;
+            } else {
+                source += raw[k];
+            }
+        }
+    }
+    const std::string& options = fields[dash + 3];
+    const auto hasOption = [&](const char* name) {
+        std::size_t at = 0;
+        while (at <= options.size()) {
+            std::size_t end = options.find(',', at);
+            if (end == std::string::npos) end = options.size();
+            if (options.compare(at, end - at, name) == 0) return true;
+            at = end + 1;
+        }
+        return false;
+    };
+    const auto programMap = [&] {
+        if (source.empty() || source[0] != '/') return false;
+        struct stat st {};
+        return ::stat(source.c_str(), &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & S_IXUSR) != 0;
+    };
+    kind = LinuxMountKind::Other;
+    if (type == "proc")
+        kind = LinuxMountKind::Proc;
+    else if (type == "autofs" && hasOption("indirect") && (source == "-hosts" || programMap()))
+        kind = LinuxMountKind::AutofsAnyHost;
+    devMajor = maj;
+    devMinor = mnr;
+    return true;
+}
 #endif
 
 bool physicallyReachesAutomount(const std::string& p, const std::filesystem::path& inside)
@@ -945,9 +1215,25 @@ bool reachesNetworkFrom(const std::string& p, const std::filesystem::path& base)
     const std::vector<std::string> q = oneNetSpelling(pathComponents(pom2::utf8(full)));
     return q.size() < r.size() || !std::equal(r.begin(), r.end(), q.begin());
 #else
+    // Windows names are case-insensitive: "\\SERVER\Share\dir" and
+    // "\\server\share\DIR\x" are one folder. ASCII is folded; another
+    // difference in case reads as another folder, which only refuses.
+    const auto same = [](const fs::path& a, const fs::path& b) {
+        std::string x = pom2::utf8(a), y = pom2::utf8(b);
+        if (x.size() != y.size()) return false;
+        for (std::size_t i = 0; i < x.size(); ++i) {
+            char c = x[i], d = y[i];
+            if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+            if (d >= 'A' && d <= 'Z') d = char(d - 'A' + 'a');
+            if (c == '/') c = '\\';
+            if (d == '/') d = '\\';
+            if (c != d) return false;
+        }
+        return true;
+    };
     auto r = root.begin(), q = full.begin();
     for (; r != root.end(); ++r, ++q)
-        if (q == full.end() || *r != *q) return true;
+        if (q == full.end() || !same(*r, *q)) return true;
     return false;
 #endif
 }

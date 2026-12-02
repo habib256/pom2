@@ -207,6 +207,16 @@ void VidexUltratermCard::appendSnapshotState(std::vector<uint8_t>& out) const
     out.insert(out.end(), vram_.begin(), vram_.end());
 }
 
+void VidexUltratermCard::appendReplayWitness(std::vector<uint8_t>& out) const
+{
+    // The blob's head, then the VRAM as a digest (SlotPeripheral.h).
+    out.push_back(ctrl1_);
+    out.push_back(ctrl2_);
+    out.push_back(uint8_t(block512_ / 512));
+    crtc_.saveState(out);
+    pom2::putReplayWitnessHash(out, vram_.data(), vram_.size());
+}
+
 void VidexUltratermCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
     if (!data || len < kBlobBytes) return;

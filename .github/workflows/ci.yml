@@ -438,7 +438,10 @@ jobs:
     # 90, not 60: on 2026-10-24 three runs took 51, 53 and 60+ minutes (392
     # tests; the build alone reached 58 on one runner, which cut ctest at
     # test 158). 60 was itself raised from 45 on 2026-09-17 (41-minute build).
-    timeout-minutes: 90
+    # 120, not 90: on 2026-12-02 two runs were cut inside ctest with no test
+    # failed (552 tests; the build alone took 83 and 80 minutes, and the suite
+    # needs about 12).
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 

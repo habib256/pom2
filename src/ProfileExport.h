@@ -22,12 +22,15 @@
 // then cost lines `<address> <cost>…` under the current `ob=` / `fl=` /
 // `fn=`. POM2 writes two events — Cycles, Visits — per executed address.
 //
-// The grouping is the Apple's: `ob=` is the physical bank (main, aux0, lc1,
-// rom0, slot6 — DebugAddress.h), so the same address in two banks never
-// merges, and `fn=` is the nearest symbol at or below the address in that
-// bank (a cc65 `.dbg` import or a symbol file, through DebuggerSymbols) —
-// or, with no symbol, the 256-byte page (`page $C6`). Flat costs only: the
-// profiler counts per address, it records no call graph.
+// The grouping is the Apple's: `ob=` is the bank the profiler recorded
+// (main, aux0, lc1, rom0, slot6 — DebugAddress.h; `aux0a15` for an aux
+// fetch under the Premium SoftCard //e's A15 flip), so the same address in
+// two banks never merges, and `fn=` is the nearest symbol at or below the
+// physical cell the address reaches, in that cell's bank, or a bank-free one
+// at or below the address (a cc65 `.dbg` import or a symbol file, through
+// DebuggerSymbols; labels compared by cell, as the Debugger's own lookup
+// does) — or, with no symbol, the 256-byte page (`page $C6`). Flat costs
+// only: the profiler counts per address, it records no call graph.
 
 #ifndef POM2_PROFILE_EXPORT_H
 #define POM2_PROFILE_EXPORT_H

@@ -441,7 +441,11 @@ Before a LOAD replaces the running machine, the same rule applies to what
 is going: an outgoing medium with unsaved changes or pending writes must be
 synced first (detached session disks can be rolled back without writing their
 contents to a host file), and an outgoing host cassette recording must be
-saved or cleared.
+saved or cleared. A Disk II drive the program is writing to does not refuse
+by itself: the write ends with the load, as at any change of disk. Its disk
+follows the same rule, and a disk being written saves only once the write
+ends, so a load over a write with unsaved changes says so (run the machine
+until the write ends, or press RESET).
 
 A card refused as unsupported can only reach a slot by hand, never through
 Slot Config, a profile or the command line: a Workstation Card, a silicon
@@ -718,11 +722,22 @@ its text, before any file call, and reported as not opened; the drive keeps
 its embedded copy. A local path whose symbolic links (on Windows, links and
 junctions) lead to one is refused the same way: each link is read, never
 followed. On macOS and Linux the walk goes from directory descriptors, and
-on a Mac it also stops before any lookup in an automounter map that takes
-any host (`-hosts`, behind `/net`), however the path got there; a folder on
-the way that it cannot look up is reported missing and not followed (the
-kernel may read the text otherwise: `/.nofollow/…`). On Windows it walks
-the text as Win32 normalises it (`GetFullPathNameW`). Over HTTP
+it also stops before any lookup in an automounter map that takes any host,
+however the path got there: on a Mac the map the directory's own `fstatfs`
+names (`-hosts`, behind `/net`); on Linux the map `/proc/self/mountinfo`
+names for the directory's device — an indirect `-hosts` map or a program
+map such as `auto.net` or `auto.smb`, whatever folder it is mounted on or
+bound to, while a map of home folders, a direct trigger and the mounts
+below a host already chosen pass. On Linux a `/proc` link with an absolute
+target (`/proc/<pid>/root`, `cwd`, `fd/<n>`) is not followed either: the
+kernel follows the object it names, perhaps in another mount namespace, not
+its text. A folder on the way that the walk cannot look up is reported
+missing and not followed (the kernel may read the text otherwise:
+`/.nofollow/…`). On Windows it walks the text as Win32 normalises it
+(`GetFullPathNameW`), reads each symbolic link and junction (a volume's own
+`\\?\Volume{…}` name included) without following it, and compares names
+regardless of ASCII case. A drive letter the user mapped to a share is the
+user's own choice and is not refused. Over HTTP
 (`/session/load`, `/program/load`) only the text is screened first; every
 recorded path must then pass the same fence as a path given directly in
 the request, which walks its links, and a refused one is "outside the

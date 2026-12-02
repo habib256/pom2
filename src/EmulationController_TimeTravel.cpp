@@ -500,7 +500,8 @@ void EmulationController::witnessProcessors(std::vector<uint8_t>& out) const
     // synthesis, EchoPlusTMS5220Snapshot.cpp), which steers nothing the
     // guest sees and would turn every Step Back into an abandon.
     // A card without a processor that keeps RAM for the 6502 (a Saturn's
-    // banks, a Slinky's RAM disk) says what to compare instead
+    // banks, a Slinky's RAM disk, the VRAM of a Videoterm, an UltraTerm or
+    // an E-Z Color) says what to compare instead
     // (appendReplayWitness): its slot, a zero where a pacing's length goes,
     // the witness's length on four bytes, then the witness.
     out.clear();

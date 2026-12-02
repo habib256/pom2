@@ -97,8 +97,9 @@ struct MediaSourceResult {
 /// What a resolve does with the copies an older POM2 left in the cache under
 /// names this one no longer gives (a disk under the 32-bit key of before
 /// 2026-11-07, two members of an archive under one name). `Move` takes them
-/// to their new names — once, and never under a disk this process has in a
-/// drive (`mediaFileIsMounted`). `Leave` serves them where they stand and
+/// to their new names — once, and never under a disk in a drive of this
+/// process or of another POM2 on this computer (`mediaFileIsMounted`,
+/// MediaFileLock.h). `Leave` serves them where they stand and
 /// moves nothing: for a resolve that cannot know which files a drive will
 /// use — the command line's, made before the drives remembered from the
 /// last session are mounted — or one whose drives are not the user's

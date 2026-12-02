@@ -127,6 +127,10 @@ public:
     void    onPowerCycle() override;   // VRAM and the 6845 file do not survive power-off
     void    appendSnapshotState(std::vector<uint8_t>& out) const override;
     void    loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// Its window bank, its 6845 file and a digest of its 2 KB of VRAM: the
+    /// 6502 stores there through $CC00 and reads it back later, a quarter
+    /// at a time, and a replay must find the same.
+    void    appendReplayWitness(std::vector<uint8_t>& out) const override;
 
     // ─── pom2::CardVideoSource ───────────────────────────────────────────
     bool ownsScreen(bool textMode, bool an0) const override { return textMode && an0; }

@@ -283,9 +283,9 @@ public:
 
     /// What a replay of a rewind frame must arrive on, for a card holding
     /// RAM the 6502 can store into and read back later without that RAM
-    /// being in its view at the moment (a RAM card's banks, a RAM disk):
-    /// a replay that stored other bytes there took another path, and the
-    /// next reads would show it. Only what the snapshot blob restores, so a
+    /// being in its view at the moment (a RAM card's banks, a RAM disk, a
+    /// video card's own VRAM): a replay that stored other bytes there took
+    /// another path, and the next reads would show it. Only what the snapshot blob restores, so a
     /// faithful replay matches; nothing host-side. Compact, because Step
     /// Back and Run Back take it twice per frame under the state lock: the
     /// RAM goes in as pom2::replayWitnessHash. A card with a replay pacing
