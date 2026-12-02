@@ -50,6 +50,12 @@ public:
     /// by loadSnapshotState.
     void appendSessionState(std::vector<uint8_t>& out) const;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The machine side of the blob, as a replay must arrive on it: the
+    /// TMS5220, the 6522 (its PB7 and port-A latch included: this blob
+    /// carries them), the AYs' registers and the two machine-cycle phases.
+    /// Never the PSG synthesis, the host-sample phase or the DC blockers
+    /// (EchoPlusTMS5220Snapshot.cpp).
+    void appendReplayWitness(std::vector<uint8_t>& out) const override;
     struct Snap { uint8_t tmsStatus, tmsLastWrite, ayRegs[2][16]; };
     Snap snapshot() const;
 private:

@@ -109,6 +109,12 @@ public:
 
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The CS8900A's registers and PacketPage as a replay must arrive on
+    /// them, less what the host feeds unasked (Cs8900aDevice::appendReplayWitness).
+    void appendReplayWitness(std::vector<uint8_t>& out) const override
+    {
+        chip_.appendReplayWitness(out);
+    }
     /// Session form (kind 42, SessionCardsNet.cpp): the chip's session
     /// state, then the host-service poll phase (u16, < kPollIntervalCycles).
     void appendSessionState(std::vector<uint8_t>& out) const;

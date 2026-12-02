@@ -21,6 +21,7 @@
 
 #include "Cs8900aDevice.h"
 #include "HostIoEpoch.h"
+#include "SlotPeripheral.h"   // pom2::putReplayWitnessHash
 
 #include <algorithm>
 #include <cstring>
@@ -1213,6 +1214,45 @@ void Cs8900aDevice::appendSnapshotState(std::vector<uint8_t>& out) const
     // The inbound frame queue is deliberately NOT saved: it mirrors host
     // network state that has moved on by the time a rewind replays, and
     // a stale queue would re-deliver packets the guest already consumed.
+}
+
+// What a replay of a rewind frame must arrive on. Everything here moves only
+// on the guest's own accesses: the registers it writes, the PacketPage (4 KB,
+// so as a digest), the transmit and receive handshakes. The host reaches the
+// chip in two ways. A frame TAKEN (receiveFrame) is an exchange — no replay
+// crosses one (HostIoEpoch.h) — and a frame QUEUED but not taken sits in
+// frameQueue_, which is not in the blob and not here (a queue that is not
+// empty already closes the way back: UthernetCard::holdsHostConnection). The
+// other is a frame DROPPED when the chip has no room (noteMissedFrame): it
+// writes RxMISS and BufEvent's RxMiss bit with no guest access and no
+// exchange, so those two are masked here, as are the frame counters
+// (framesFiltered_ moves with every frame the filter turns away).
+void Cs8900aDevice::appendReplayWitness(std::vector<uint8_t>& out) const
+{
+    out.insert(out.end(), mac_.begin(), mac_.end());
+    putU32(out, hashMask_[0]);
+    putU32(out, hashMask_[1]);
+    out.insert(out.end(), ioRegs_.begin(), ioRegs_.end());
+    std::vector<uint8_t> page(packetPage_);
+    const auto put16 = [&page](uint16_t at, uint16_t v) {
+        page[at] = loByte(v);
+        page[at + 1] = hiByte(v);
+    };
+    put16(kPpSeRxMiss, 0x0010);
+    put16(kPpSeBufEvent, static_cast<uint16_t>(ppRead16(kPpSeBufEvent) & ~kBufEventRxMiss));
+    pom2::putReplayWitnessHash(out, page.data(), page.size());
+    putU16(out, packetPagePtr_);
+    putU16(out, recvControl_);
+    out.push_back(static_cast<uint8_t>(
+        (recvBroadcast_   ? 0x01 : 0) | (recvMac_        ? 0x02 : 0) |
+        (recvMulticast_   ? 0x04 : 0) | (recvCorrect_    ? 0x08 : 0) |
+        (recvPromiscuous_ ? 0x10 : 0) | (recvHashFilter_ ? 0x20 : 0) |
+        (txEnabled_       ? 0x40 : 0) | (rxEnabled_      ? 0x80 : 0)));
+    for (const uint16_t v : { txBuffer_, rxBuffer_, txCount_, rxCount_, txLength_, rxLength_ })
+        putU16(out, v);
+    out.push_back(txState_);
+    out.push_back(rxState_);
+    putU16(out, static_cast<uint16_t>(rxEventReadMask_));
 }
 
 void Cs8900aDevice::loadSnapshotState(const uint8_t* data, std::size_t len)

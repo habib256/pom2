@@ -283,8 +283,10 @@ named constant, nothing structural.
 | `kBurstTextLag = 1` (access → first gate state that sees TEXT) | `ColourBurst.h` | [B] reading of Sather p. 7-3 / 8-16, [A] bounded on both sides by photos (hpos 13 normal, 14 killed, 15 inverted) | a scope on IOU pin 37 (CLRGATE') against a `BIT $C050` |
 | `kVSwitchTauStates = 1.2` (TCA650 R-Y reversal) | `ColourBurst.h` | [F] fitted to two photos | a scope on TCA650 pin 11 across a CLRGATE' fall; the circuit values of Sather Fig. 8.6 |
 | `PalDecoder` integrator (9 lines), thresholds (flip 0.06, on 0.03, off 0.02) and saturation recovery (12 lines, 0.75 threshold) | `BurstMonitor.h` | [B] mechanism (TDA3560 pins 2, 6), [F] values fitted to all the photos (residuals +3.7 / −2 lines on the two recovery bands) | the JVC TM-1010PN's service manual (decoder IC, the ident and saturation RCs); photos of an isolated burst-less line (the model predicts ~20 disturbed lines) |
-| A.C.C. left at gain 1 (peak detector) | `BurstMonitor.h` | [B] TDA3560 pin 5, [F] for this monitor | the photo of the 1-state picture looks brighter and LESS saturated than the launch one (sat 26/44 vs 49/55 on the camera's scale): neither is modelled |
+| A.C.C. — modelled since 2026-12-02 (row below); before, left at gain 1 | `BurstMonitor.h` | [B] TDA3560 pin 5, [F] for this monitor | the 2026-11-28 note that the 1-state picture looked brighter and LESS saturated (HSV saturation 26/44 vs 49/55) is a camera measure dominated by brightness; the 2026-12-02 photographs, read in Y'UV line by line, show the chroma rising down the picture |
 | PAL trap clock edge (hpos 9) and the untrapped luminance kernel (1-2-1) | `ColourBurst.h`, `Apple2Display_OeDemod.cpp` | [B] the gating (Sather Fig. 8.6), [A] the photos (texture exactly on the lines whose sync saw text), [F] edge and response | a scope on UC15 pin 9; a capture of the monitor's response to a 3.56 MHz pattern |
+| PAL encoder: `kVOverU = 1.70`, `kTtlSwingVolts`, `kMonitorSaturation`, the latch alignment | `PalColourEncoder.h` | [B] circuit and data sheet, [F] values for this board, [A] alignment | the TCA650's carrier levels at pins 9/11 on a scope; a vectorscope of the 16 colour words; Sather's CLRREF/14M timing for the alignment |
+| PAL A.C.C.: `kAccDetectStates = 2`, `kAccPeakLines = 110`, `kAccLoopLines = 30` | `BurstMonitor.h` | [B] mechanism (TDA3560 pin 5: synchronous detection + peak detector; 4 µs key), [F] values fitted to the inverted pictures' chroma ramp (rms 0.17 in gain) | photographs with 2- and 3-state bursts and the killer held off; the JVC's decoder IC and its pin-5 network |
 | NTSC killer (GSSquared's constants) | `BurstMonitor.h` | [D] over [A] (AppleColor monitor) | the same photos on another NTSC monitor model |
 | ][ revision per profile (`kBurstIIPreRev7` for the 1977 ][) and the ][ lag | `ColourBurst.h` | [B] windows, [F] mapping | a board-revision setting; a scope on a ][ |
 | //c / //c+ / //c PAL use the //e rule | `ColourBurst.h` | [F] | the //c Technical Reference's video timing, or a scope |
@@ -300,19 +302,24 @@ cannot produce [F].
 
 Not modelled: a TEXT segment on a line that also shows graphics keeps its
 colour fringes on NTSC in the LUT/MAME pipelines (text is crisp there by
-design); the saturation and brightness of the PAL V-inverted picture; the
-photo's B-Y on that picture (its greens are teal: B-Y near 0 where a
-pure R-Y flip keeps it — DEV.md § Colour burst per scanline).
+design); the saturation and brightness of the PAL V-inverted picture (its hues
+follow the encoder + the R-Y flip within 4-18 degrees since 2026-12-02; its
+chroma does not — DEV.md § PAL colour encoder).
 
-The PAL picture's colours themselves are an open gap (2026-11-28, measured on
-the two photographs, which share one camera): orange → green on photo 1 vs
-the AN3 frame is +107° there and in POM2's LUT; but the AN3 frame's violet
-reads ~330-15° on the photo against 43-55° in POM2, and the 1-state picture's
-green reads 277-282° against 232-240°. The PAL //e's colour word is not the
-NTSC dot-stream demodulation POM2 uses: Sather Fig. 8.6 shows it going LS175
-→ resistors → TCA650 (R-Y: Q0 and Q2' through 2.2 kΩ; B-Y: Q0' and Q2 through
-2.2 kΩ, Q1 and Q3' through 1 kΩ), i.e. four bit vectors at roughly 0°, 114°,
-180°, 294° in the U/V plane if the two buses had equal gain — they do not
-(different Millman loads, R53/R54, the balance pots, the TCA650's gains), so
-the mapping is not settled [F]. Settled by: the bus gains from a PAL //e's
-TCA650 pins 6/7 on a scope, or a vectorscope of the 16 colour words.
+The PAL picture's colours (open gap of 2026-11-28) now come from a model of
+the //e's PAL encoder, `PalColourEncoder.h` (DEV.md § PAL colour encoder,
+2026-12-02): Fig. 8.6's resistor nets with the TCA650 data sheet's pin
+functions — the net Apple names "B-Y" (pin 7) modulates the phase-alternated
+carrier, so it is V (R-Y), not the B-Y that Sather's text and the gap's first
+note read. What stays open:
+`kVOverU` (1.70 from the data sheet's typical gains; settled by the carrier
+levels at TCA650 pins 9 and 11 on a scope), absolute saturation, the
+inverted-lock chroma (cross-colour from an untrapped luminance), the latch
+alignment's [B] confirmation (Sather's CLRREF/14M timing), and the //c PAL
+(owners report its composite monochrome on a PAL monitor, colour coming from
+Apple's A2M4023 adapter; POM2 gives it the NTSC rules except its line count,
+and the owner decides between that, a PAL monitor's monochrome, or the
+adapter's colours — DEV.md § PAL colour encoder). A vectorscope of the 16
+colour words would settle all the encoder's numbers at once. The inverted
+lock's chroma is now the monitor's A.C.C. (row above); its cross-colour
+texture is not modelled.

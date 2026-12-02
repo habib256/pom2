@@ -526,6 +526,19 @@ void PhasorCard::appendSnapshotState(std::vector<uint8_t>& out) const
     for (const auto& chip : ssi_) chip.appendSnapshot(out);
 }
 
+// A replay's check: the blob less what MockingboardCard::appendReplayWitness
+// leaves out, for the same reasons (the 6522s' PB7 / port-A latch, the AYs'
+// strobe counters, the SSI263s' playback cursors). The mode latch first: it
+// decides which chip a program's next access reaches.
+void PhasorCard::appendReplayWitness(std::vector<uint8_t>& out) const
+{
+    std::lock_guard<std::mutex> lk(mtx_);
+    out.push_back(static_cast<uint8_t>(mode_));
+    for (const auto& via : via_) if (via) via->appendSnapshot(out);
+    for (const auto& ay : ay_)   if (ay)  ay->appendWitness(out);
+    for (const auto& chip : ssi_) chip.appendWitness(out);
+}
+
 void PhasorCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
     std::lock_guard<std::mutex> lk(mtx_);

@@ -122,6 +122,7 @@ disk_builder
 disk_builder_boot
 disk_cnib2_smoke
 disk_drive2_smoke
+disk_head_trail
 disk_image_smoke
 disk_macbinary_smoke
 disk_media_state
@@ -345,6 +346,7 @@ oe_demod_gpu_cpu_parity
 os_call_trace
 pacing_invisible
 page_monitor_policy
+pal_colour_encoder
 pal_timing
 panel_registry
 parallel_cards
@@ -507,6 +509,7 @@ superdrive_prodos_boot
 system_profile_smoke
 test_property_sweep
 testport_card
+text_art
 text_oecpu_crisp
 text_screen_capture
 thread_guard

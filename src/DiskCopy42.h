@@ -32,6 +32,14 @@ bool looksLikeDiskCopy42(const std::vector<uint8_t>& bytes);
 /// The disk's name, from the header's Pascal string (empty if none).
 std::string diskName(const std::vector<uint8_t>& bytes);
 
+/// The header's diskFormat byte (+080: 0 = 400K, 1 = 800K, 2 = 720K, 3 =
+/// 1440K) and formatByte (+081), -1 when the header is too short.
+/// [B] File Type Note $E0/$0005: formatByte "$12 = 400K", "$22 = >400K
+/// Macintosh (DiskCopy uses this value for all Apple II disks not 800K in
+/// size, and even for some of those)", "$24 = 800K Apple II disk".
+int diskFormat(const std::vector<uint8_t>& bytes);
+int formatByte(const std::vector<uint8_t>& bytes);
+
 /// [B] The DiskCopy checksum: each big-endian 16-bit word added, then the
 /// 32-bit sum rotated right by one.
 uint32_t checksum(const uint8_t* data, std::size_t size);

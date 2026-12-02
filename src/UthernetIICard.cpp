@@ -140,6 +140,14 @@ void UthernetIICard::appendSnapshotState(std::vector<uint8_t>& out) const
     chip_.appendSnapshotState(out);
 }
 
+void UthernetIICard::appendReplayWitness(std::vector<uint8_t>& out) const
+{
+    // The registers, then the 8 KB TX buffer as a digest. While a socket
+    // has a host side no replay is made at all (holdsHostConnection).
+    chip_.appendReplayWitnessRegisters(out);
+    pom2::putReplayWitnessHash(out, chip_.txBufferBytes(), W5100Device::kTxBufferBytes);
+}
+
 void UthernetIICard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
     if (len < 6) return;

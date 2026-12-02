@@ -21,6 +21,7 @@
 #include "SmartPortHdvUnit.h"
 #include "SuperSerialCard.h"
 #include "FujiNetCard.h"
+#include "Logger.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -226,27 +227,86 @@ bool hostWorkerCard(SlotPeripheral* card)
 // load back: the write ends with it, as at any change of disk (the new
 // machine's cards and disks replace the drive; DiskIICard_Cycles.cpp has the
 // model). What can still hold it back is the rule for every outgoing disk:
-// unsaved changes must reach the file first. A disk being written keeps its
-// save back until the write ends (DiskIICard::writeSessionOpen, the
-// autosave's DriveAutosave), so say THAT, not "unsaved changes" — a machine
-// stopped inside RWTS's write has nothing the user can sync, only a write to
-// let finish (or a RESET, which drops Q7: a program that died inside its
-// write never finishes it). An empty or protected drive, a session's own
-// copy, a disk already saved: nothing to wait for. Asked of the live slot bus
-// only, never inside the card's prepareSessionState: the rebuild restores the
-// session onto its cards twice, and the second pass would find the SAVED
-// write — a session taken mid-sector.
+// unsaved changes must reach the file first. The timed autosave keeps a disk
+// being written until the write ends (DiskIICard::writeSessionOpen, the
+// autosave's DriveAutosave), so the load saves it itself, first, as the load
+// will leave it (saveDisksBeingWritten below). Refused only when that save
+// does not hold any more by the time the load runs — the program went on
+// writing, the machine running — and then say THAT, not "unsaved changes":
+// the write ends in a moment, or the machine can be stopped (or reset: a
+// RESET drops Q7, and a program that died inside its write never finishes
+// it). An empty or protected drive, a session's own copy, a disk already
+// saved: nothing to wait for. Asked of the live slot bus only, never inside
+// the card's prepareSessionState: the rebuild restores the session onto its
+// cards twice, and the second pass would find the SAVED write — a session
+// taken mid-sector.
 bool diskWriteFinished(SlotPeripheral* card, int slot, std::string& error)
 {
     if (auto* disk = dynamic_cast<DiskIICard*>(card))
         for (int d = 0; d < 2; ++d)
-            if (disk->writeSessionOpen(d) && disk->driveImage(d).hasPendingWriteBack()) {
+            if (disk->writeSessionOpen(d) && disk->owesWriteBack(d)) {
                 error = "drive " + std::to_string(d + 1) + " of the Disk II in slot " + std::to_string(slot) +
-                        " is being written to and its disk has unsaved changes, saved once the write ends;"
-                        " run the machine until then (or press RESET), then load again";
+                        " is being written to, and its disk has changes its file does not hold (written"
+                        " after the save made for the load, or not savable); let the write end (or stop"
+                        " the machine, or press RESET), then load again";
                 return false;
             }
     return true;
+}
+// Before a load, the disk of every drive being written to that has unsaved
+// changes is saved as the load will leave it: every sector the program
+// finished, and the one it is in the middle of as it was before the write
+// (DiskIICard::captureWriteForLoad). The two-phase path: the capture under
+// the lock, the file written with none held. A save that fails refuses the
+// load with its reason, the running machine as it was (the live tracks never
+// left the write). `saved` lists what landed, for noteDisksSaved, which runs
+// under the lock the load checks in: the card lets the drive go only while
+// nothing has been written since.
+struct SavedDiskWrite {
+    int slot = 0, drive = 0;
+    DiskIICard* card = nullptr;
+    DiskIICard::LoadSaveStamp stamp;
+};
+bool saveDisksBeingWritten(EmulationController& c, std::vector<SavedDiskWrite>& saved, std::string& error)
+{
+    struct Job { SavedDiskWrite at; DiskImage::PendingWriteBack pending; };
+    std::vector<Job> jobs;
+    const auto name = [](int slot, int drive) {
+        return "drive " + std::to_string(drive + 1) + " of the Disk II in slot " + std::to_string(slot);
+    };
+    {
+        auto state = c.lockState();
+        for (int i = 1; i <= 7; ++i) {
+            auto* disk = dynamic_cast<DiskIICard*>(state.memory().slotBus().peripheral(i));
+            for (int d = 0; disk && d < 2; ++d) {
+                Job job;
+                job.at = {i, d, disk, {}};
+                std::string why;
+                if (!disk->captureWriteForLoad(d, job.pending, job.at.stamp, why)) {
+                    error = name(i, d) + " is being written to, and its disk could not be saved before the load: " + why;
+                    return false;
+                }
+                if (job.pending.valid) jobs.push_back(std::move(job));
+            }
+        }
+    }
+    for (auto& job : jobs) {
+        std::string why, divertedTo;
+        if (!DiskImage::commitWriteBack(std::move(job.pending), why, &divertedTo)) {
+            error = name(job.at.slot, job.at.drive) +
+                    " is being written to, and its disk could not be saved before the load: " + why;
+            return false;
+        }
+        if (!divertedTo.empty())
+            pom2::log().info("Session", name(job.at.slot, job.at.drive) + ": saved before the load to " + divertedTo);
+        saved.push_back(job.at);
+    }
+    return true;
+}
+void noteDisksSaved(const StateAccess& state, const std::vector<SavedDiskWrite>& saved)
+{
+    for (const auto& s : saved)
+        if (state.memory().slotBus().peripheral(s.slot) == s.card) s.card->noteWriteSavedForLoad(s.drive, s.stamp);
 }
 // `workersToStop`: the pre-check before stopOutgoingHostWorkers — those
 // cards' workers are about to be joined, so they do not refuse yet.
@@ -283,7 +343,10 @@ bool outgoingSafe(EmulationController& c, std::string& error, bool workersToStop
         if (!card->sessionReplacementReady() && !(workersToStop && hostWorkerCard(card))) {
             error = "outgoing card is busy or requires removal before session replacement: " + std::string(card->name()); return false;
         }
-        for (auto* medium : card->autosavedMedia()) if (medium) {
+        auto* disk = dynamic_cast<DiskIICard*>(card);
+        // A Disk II's drives answer below, a disk saved for the load included
+        // (DiskIICard::owesWriteBack); their persistence says the same.
+        if (!disk) for (auto* medium : card->autosavedMedia()) if (medium) {
             const auto p = medium->persistence();
             if (p.state == "saving" || (p.pending && p.state != "session")) {
                 error = "outgoing medium has unsaved changes or pending writes"; return false;
@@ -292,8 +355,8 @@ bool outgoingSafe(EmulationController& c, std::string& error, bool workersToStop
         for (auto* b : card->blockBackings()) if (b && !b->sessionReplaceable()) {
             error = "outgoing block medium has unsaved changes or pending writes"; return false;
         }
-        if (auto* disk = dynamic_cast<DiskIICard*>(card))
-            for (int d = 0; d < 2; ++d) if (disk->driveImage(d).hasPendingWriteBack()) {
+        if (disk)
+            for (int d = 0; d < 2; ++d) if (disk->owesWriteBack(d)) {
                 error = "outgoing floppy has unsaved changes or pending writes"; return false;
             }
         if (auto* port = dynamic_cast<SmartPortCard*>(card))
@@ -426,9 +489,12 @@ bool reconstructSession(EmulationController& c, const SessionArchive& session,
     }
     if (!c.cassette().loadSessionState(session.cassette, error, false)) return false;
     const double multiplier = sessionClockMultiplier(session);
+    std::vector<SavedDiskWrite> saved;
+    if (!saveDisksBeingWritten(c, saved, error)) return false;
     std::string inPlace;   // why the running machine could not take it
     {
         auto state = c.lockState();
+        noteDisksSaved(state, saved);
         // Neither way can take a session while a drive being written to
         // holds unsaved changes: the rebuild's outgoingSafe refuses it too,
         // so say it once, here.

@@ -1536,7 +1536,7 @@ void AiControlServer::handleDiskInsert(socket_t fd, const Request& req)
     bool changed = false;
     bool ok      = false;
     {
-        std::lock_guard<std::mutex> lk(ctrl_->stateMutex());
+        auto lk = ctrl_->lockState();   // its deferral: the claim installDisk drops
         // IDENTITY, not just null. A slot rebuild between the two locked
         // scopes (profile switch, Slot Config apply) tears the old card down
         // and plugs a new one; the null-check alone then let the mount land
@@ -1608,7 +1608,7 @@ void AiControlServer::handleDiskEject(socket_t fd, const Request& req)
     DiskIICard* card = nullptr;
     bool changed = false;
     {
-        std::lock_guard<std::mutex> lk(ctrl_->stateMutex());
+        auto lk = ctrl_->lockState();   // its deferral: a clean eject's claim
         card = disk6_.load(std::memory_order_acquire);
         if (!card) noCard = true;
         else {
@@ -1632,7 +1632,7 @@ void AiControlServer::handleDiskEject(socket_t fd, const Request& req)
     if (pending) {
         if (!DiskIICard::commitEjectWriteBack(*pending, errMsg)) {
             ejected = false;
-            std::lock_guard<std::mutex> lk(ctrl_->stateMutex());
+            auto lk = ctrl_->lockState();   // a refused restore drops `pending`
             // Identity, not null: the roll-back must go back into the card
             // the medium came OUT of. A slot rebuild during the write would
             // otherwise push a foreign image into a freshly plugged card.

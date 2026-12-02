@@ -21,6 +21,7 @@
 #include "AppleWinNtsc.h"
 #include "LeChatMauveCard.h"
 #include "Memory.h"
+#include "PalColourEncoder.h"
 
 #include <algorithm>
 #include <array>
@@ -505,9 +506,19 @@ void Apple2Display::render(Memory& mem)
         // ][ and ][+ have a 555 astable for it instead, 2 Hz whatever the
         // video standard — MAME apple2video.cpp:1170-1178,
         // `(machine().time() * 4).seconds() & 1`.
-        flashPhase_ = mem.isIIE()
-            ? ((frameCounter / kFlashHalfPeriodFrames) & 1u) != 0
-            : ((mem.videoNow() / static_cast<uint64_t>(vt.cpuClockHz / 4)) & 1u) != 0;
+        // One rule, shared with whoever must blink in step with this
+        // screen (textFlashPhase); a scratch display that is never clocked
+        // takes the live machine's phase instead (setFlashPhaseOverride).
+        flashPhase_ = flashOverride_ >= 0 ? flashOverride_ != 0 : textFlashPhase(mem);
+    }
+    // A PAL //e's colours come out of its own encoder (PalColourEncoder.h).
+    {
+        const bool palEnc = pom2::palenc::fittedTo(
+            mem.videoStandard() == VideoStandard::PAL, mem.isIIcClass());
+        if (palEnc != palEncoder_) {
+            palEncoder_ = palEnc;
+            framebufferMutated();
+        }
     }
     const bool cycleMoved = mem.getCycleCounter() != lastRenderCycle_;
     // Is the machine actually running? (see the cpuIdle_ member comment)
@@ -898,6 +909,21 @@ static const uint8_t kAscii5x7[96 * 8] = {
     // roms/apple2_char.rom for accurate lowercase rendering.
 };
 
+bool Apple2Display::textFlashPhase(const Memory& mem)
+{
+    // [D] MAME apple2video.cpp:1170-1178 (as render() cites it): the //e's
+    // flash is the EMULATED frame count, `frame_number() & 0x10` — 16 frames
+    // a half period at the machine's own 50/60 Hz; the ][ and ][+ have a 555
+    // astable, 2 Hz of emulated time, `(machine().time() * 4).seconds() & 1`.
+    // Emulated time, so a paused machine freezes it and the speed menu's
+    // pacing scales it with everything else (CLAUDE.md, the universe rule).
+    const auto& vt = pom2VideoTiming(mem.videoStandard());
+    if (!mem.isIIE())
+        return ((mem.videoNow() / static_cast<uint64_t>(vt.cpuClockHz / 4)) & 1u) != 0;
+    const uint64_t emuFrame = mem.videoNow() / (65ull * static_cast<uint64_t>(vt.scanlinesPerFrame));
+    return ((static_cast<uint32_t>(emuFrame) / kFlashHalfPeriodFrames) & 1u) != 0;
+}
+
 // Map a screen byte to a glyph row pattern + video attributes.
 //   $00-$3F  inverse   ─ low 6 bits = char index (always inverse)
 //   $40-$7F  flashing  ─ low 6 bits = char index (alternates inverse/normal
@@ -1273,6 +1299,12 @@ const uint32_t Apple2Display::kLoResPalette[16] = {
     0xFFFFFFFF, // 15 White
 };
 
+// A PAL //e re-encodes its colour (PalColourEncoder.h): the same 16 words,
+// other colours. Every composite painter indexes this, never the table above.
+const uint32_t* Apple2Display::compositePalette() const
+{
+    return palEncoder_ ? pom2::palenc::palette().data() : kLoResPalette;
+}
 
 
 
@@ -1301,7 +1333,7 @@ void Apple2Display::renderLoRes(Memory& mem, const Memory::DisplayState& state,
     // single neutral). The "Chat Mauve trademark" actually shows up here,
     // not in HGR.
     const bool useChatMauve = (hiResMode == HiResMode::ChatMauveRGB) && (chatMauve != nullptr);
-    const uint32_t* palette = useChatMauve ? chatMauvePalette() : kLoResPalette;
+    const uint32_t* palette = useChatMauve ? chatMauvePalette() : compositePalette();
 
     // Each lo-res row corresponds to half a text row (4 scanlines).
     for (int blockRow = firstRow; blockRow < lastRow; ++blockRow) {
@@ -1339,7 +1371,7 @@ void Apple2Display::renderLoResDouble(Memory& mem,
     const uint8_t* ram = mem.data();
     const uint8_t* aux = auxRam ? auxRam : ram;   // fall back to main if no aux
     const bool useChatMauve = (hiResMode == HiResMode::ChatMauveRGB) && (chatMauve != nullptr);
-    const uint32_t* palette = useChatMauve ? chatMauvePalette() : kLoResPalette;
+    const uint32_t* palette = useChatMauve ? chatMauvePalette() : compositePalette();
     auto rotl4 = [](uint8_t n) -> uint8_t {
         return static_cast<uint8_t>(((n << 1) | (n >> 3)) & 0x0F);
     };
@@ -1529,7 +1561,8 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
         constexpr int kContextBits = 3;
         const int lutRow = (effMode == HiResMode::ColorCompMedium) ? 1 : 0;
         const bool squareFilter = (effMode == HiResMode::ColorComp4Bit);
-        const uint8_t cacheKey = static_cast<uint8_t>(lutRow | (squareFilter ? 2 : 0));
+        const uint8_t cacheKey = static_cast<uint8_t>(lutRow | (squareFilter ? 2 : 0) |
+                                                      (palEncoder_ ? 4 : 0));
 
         // Decode tables, built once. They fold the three per-sub-pixel
         // steps of the original loop — artifact LUT, `rotl4b` phase select,
@@ -1545,7 +1578,7 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
         struct Tables {
             uint8_t  phaseIdx[2][128][4];
             uint8_t  squareIdx[16][4];
-            uint32_t pairAvg[16][16];
+            uint32_t pairAvg[2][16][16];   // [PAL //e encoder?]
             Tables() {
                 for (int r = 0; r < 2; ++r)
                     for (unsigned w = 0; w < 128; ++w)
@@ -1556,9 +1589,12 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
                     for (unsigned ph = 0; ph < 4; ++ph)
                         squareIdx[n][ph] = static_cast<uint8_t>(
                             rotl4b(static_cast<uint8_t>(n | (n << 4)), ph));
+                const uint32_t* pal = pom2::palenc::palette().data();
                 for (unsigned a = 0; a < 16; ++a)
-                    for (unsigned b = 0; b < 16; ++b)
-                        pairAvg[a][b] = avgRgb(kLoResPalette[a], kLoResPalette[b]);
+                    for (unsigned b = 0; b < 16; ++b) {
+                        pairAvg[0][a][b] = avgRgb(kLoResPalette[a], kLoResPalette[b]);
+                        pairAvg[1][a][b] = avgRgb(pal[a], pal[b]);
+                    }
             }
         };
         static const Tables T;
@@ -1626,7 +1662,7 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
             // decoded (the cache holds whole rows); only the write-back
             // below is clipped to [px0, px1).
             for (int x = 0; x < kWidth; ++x)
-                rc.out[static_cast<size_t>(x)] = T.pairAvg[idx[2 * x]][idx[2 * x + 1]];
+                rc.out[static_cast<size_t>(x)] = T.pairAvg[palEncoder_][idx[2 * x]][idx[2 * x + 1]];
             std::memcpy(rc.words, words, sizeof(words));
             rc.key   = cacheKey;
             rc.valid = true;
@@ -1852,6 +1888,7 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
 
     uint8_t  dots [kWidth80];   // raw 560-dot stream (mono + RGB-card paths)
     uint16_t pairs[40];         // aux+main packed words (composite path)
+    const uint32_t* compPalette = compositePalette();
 
     for (int y = firstScanline; y < lastScanline; ++y) {
         const uint16_t rowAddr = hgrRowAddress(y, videoHgrPage2(state));
@@ -1903,7 +1940,7 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
                         loresIdx = rotl4b(
                             lutEntry, static_cast<unsigned>(absX + 1));
                     }
-                    outRow[absX] = kLoResPalette[loresIdx];
+                    outRow[absX] = compPalette[loresIdx];
                     w >>= 1;
                 }
             }

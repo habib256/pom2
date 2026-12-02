@@ -27,11 +27,17 @@
 //     80STORE pins page 1), a picked page that stays put whatever the screen
 //     does, and a followed pane that keeps its last page;
 //   * the settings form: every pane round-trips, a hand-edited or foreign
-//     value falls back to the default, a page the host cannot draw too.
+//     value falls back to the default, a page the host cannot draw too;
+//   * the editors' page rows: page 2 under 80STORE needs 80STORE off to be
+//     shown, page 1 and a ][ / ][+ never (pagePickNeeds80StoreOff); and the
+//     notice when the program takes the picked page off the screen
+//     (shownPageLoss / shownPageNotice): exactly when it is gone, per cause,
+//     never 80STORE on a ][ / ][+.
 
 #include "hgrpaint/PageMonitor.h"
 
 #include <cstdio>
+#include <string>
 #include <string_view>
 
 namespace hp = hgrpaint;
@@ -166,12 +172,131 @@ void testSettingsForm()
 
 } // namespace
 
+// The editors' page rows (2026-12-02): a page picked to be SHOWN is on the
+// screen afterwards. With 80STORE on, PAGE2 is a memory switch, so page 2
+// needs 80STORE off first; page 1 and a ][ / ][+ never do — in every mode.
+void testPagePickUnder80Store()
+{
+    struct Mode { bool text, hires, col80, an3Off; };
+    const Mode modes[] = {
+        {true, false, false, false},  {true, false, true, false},   // TEXT 40 / 80
+        {false, false, false, false}, {false, true, false, false},  // GR / HGR
+        {false, true, true, true},    {false, false, true, true},   // DHGR / DLGR
+    };
+    for (const Mode& m : modes)
+        for (int iie = 0; iie < 2; ++iie)
+            for (int store80 = 0; store80 < 2; ++store80)
+                for (int page2 = 0; page2 < 2; ++page2) {
+                    const bool off = hp::pagePickNeeds80StoreOff(page2 != 0, store80 != 0, iie != 0);
+                    const bool after80 = store80 && !off;
+                    const hp::VideoPage shown = hp::scannedVideoPage(m.text, m.hires, page2 != 0, m.col80,
+                                                                     m.an3Off, after80, iie != 0);
+                    CHECK(shown.page2 == (page2 != 0));        // the pick is on the screen
+                    // ... and 80STORE is touched only when it had to be.
+                    const hp::VideoPage untouched = hp::scannedVideoPage(m.text, m.hires, page2 != 0, m.col80,
+                                                                         m.an3Off, store80 != 0, iie != 0);
+                    CHECK(off == (untouched.page2 != (page2 != 0)));
+                }
+    CHECK(!hp::pagePickNeeds80StoreOff(false, true, true));   // page 1: never
+    CHECK(!hp::pagePickNeeds80StoreOff(true, true, false));   // a ][+: no 80STORE
+    CHECK(hp::pagePickNeeds80StoreOff(true, true, true));
+}
+
+// After a pick, the program may change a switch behind the editor. The
+// notice appears exactly when the page on screen is not the picked one,
+// says why, and never blames 80STORE on a ][ / ][+.
+void testShownPageLoss()
+{
+    using L = hp::ShownPageLoss;
+    struct Sw { bool text, hires, col80, an3Off; };
+    // The switches each editor mode is shown with (setDisplayMode*).
+    auto shownWith = [](int mode, bool col80Text) -> Sw {
+        switch (mode) {
+        case 0: return {false, true, false, false};
+        case 1: return {false, false, false, false};
+        case 2: return {false, true, true, true};
+        case 3: return {false, false, true, true};
+        default: return {true, false, col80Text, false};
+        }
+    };
+    for (int iie = 0; iie < 2; ++iie)
+        for (int want = 0; want <= 4; ++want)
+            for (int wp = 0; wp < 2; ++wp)
+                for (int wc = 0; wc < 2; ++wc) {
+                    if ((want == 2 || want == 3 || wc) && !iie) continue;   // no aux on a ][+
+                    // Every live state: mode, PAGE2, 80STORE, 80COL for TEXT.
+                    for (int live = 0; live <= 4; ++live)
+                        for (int lp = 0; lp < 2; ++lp)
+                            for (int ls = 0; ls < 2; ++ls)
+                                for (int lc = 0; lc < 2; ++lc) {
+                                    if ((live == 2 || live == 3 || lc || ls) && !iie) continue;
+                                    const Sw s = shownWith(live, lc != 0);
+                                    const L why = hp::shownPageLoss(want, wp != 0, wc != 0, s.text, s.hires,
+                                                                    lp != 0, s.col80, s.an3Off, ls != 0, iie != 0);
+                                    const hp::VideoPage on = hp::scannedVideoPage(s.text, s.hires, lp != 0, s.col80,
+                                                                                  s.an3Off, ls != 0, iie != 0);
+                                    const bool same = on.mode == want && on.page2 == (wp != 0) &&
+                                                      !(want == 4 && iie && s.col80 != (wc != 0));
+                                    CHECK((why == L::None) == same);
+                                    if (why == L::Store80) CHECK(iie && ls && wp);
+                                    if (why == L::Mode) CHECK(on.mode != want);
+                                    if (why == L::Page) CHECK(on.mode == want && on.page2 != (wp != 0));
+                                    const std::string n = hp::shownPageNotice(why, want, wp != 0, wc != 0, on,
+                                                                              s.col80);
+                                    CHECK(n.empty() == (why == L::None));
+                                }
+                }
+    // The causes, one by one.
+    CHECK(hp::shownPageLoss(4, true, false, true, false, true, false, false, true, true) == L::Store80);
+    CHECK(hp::shownPageLoss(0, true, false, false, true, false, false, false, false, true) == L::Page);
+    CHECK(hp::shownPageLoss(0, true, false, true, false, true, false, false, false, true) == L::Mode);
+    CHECK(hp::shownPageLoss(4, false, true, true, false, false, false, false, false, true) == L::Columns);
+    CHECK(hp::shownPageLoss(0, true, false, false, true, true, false, false, true, false) == L::None);  // ][+
+    CHECK(hp::shownPageNotice(L::Store80, 4, true, false, {4, false}, false) ==
+          "The program switched 80STORE back on: page 2 is no longer on screen");
+    CHECK(hp::shownPageNotice(L::Mode, 0, true, false, {4, false}, false) ==
+          "The program switched the screen to TEXT: HGR2 is no longer on screen");
+}
+
+// "Keep this page on screen": off until armed, acts on a loss only (so no
+// write while the page is shown, and nothing for 80STORE on a ][ / ][+),
+// released by unticking, by the window closing and by a machine restart.
+void testPageHold()
+{
+    using L = hp::ShownPageLoss;
+    hp::PageHold h;
+    CHECK(!h.armed);                                       // off by default
+    CHECK(!h.shouldAct(L::Store80) && !h.shouldAct(L::Mode));
+    h.arm(7);
+    CHECK(h.armed && !h.releasedByRestart(7));             // same machine: still held
+    CHECK(!h.shouldAct(L::None));                          // shown: not one write
+    for (L l : {L::Store80, L::Page, L::Mode, L::Columns}) CHECK(h.shouldAct(l));
+    // A ][+ with 80STORE "on" and page 2 picked has no loss: nothing to do.
+    CHECK(!h.shouldAct(hp::shownPageLoss(0, true, false, false, true, true, false, false, true, false)));
+    // A //e that turned 80STORE back on: the hold acts.
+    CHECK(h.shouldAct(hp::shownPageLoss(0, true, false, false, true, true, false, false, true, true)));
+    // Released by a restart — a reset, a profile switch, a session load, a
+    // rewind / Step Back all move the count — once, and for good.
+    CHECK(h.releasedByRestart(8));
+    CHECK(!h.armed && !h.shouldAct(L::Page) && !h.releasedByRestart(9));
+    // Released by unticking / the window closing (both call release()).
+    h.arm(9);
+    h.release();
+    CHECK(!h.armed && !h.shouldAct(L::Mode));
+    // Re-armed later: it takes the count as it is then.
+    h.arm(12);
+    CHECK(!h.releasedByRestart(12) && h.shouldAct(L::Page));
+}
+
 int main()
 {
     testPageList();
     testDefaults();
     testFollow();
     testSettingsForm();
+    testPagePickUnder80Store();
+    testShownPageLoss();
+    testPageHold();
     if (failures) {
         std::printf("page_monitor_policy: %d failure(s)\n", failures);
         return 1;

@@ -569,6 +569,54 @@ void testCaptureReusesPrefaultedBuffer()
     fs::remove(p, ec);
 }
 
+// The image file's claim (MediaAutosave.h) is taken in phase 1, with no lock
+// held, and phase 2 only MOVES it in: its lock is a file opened on the
+// temporary folder (MediaFileLock.h), no business of `stateMutex`
+// (2026-12-02). The claim of the medium it replaces comes back in the
+// PreparedImage, whose owner drops it after the lock.
+void testClaimTakenInPhaseOne()
+{
+    const fs::path a = tmpPath("pom2_twophase_claim_a.hdv");
+    const fs::path c = tmpPath("pom2_twophase_claim_b.hdv");
+    writeFile(a, rawImage(16));
+    writeFile(c, rawImage(16));
+    const auto claims = [](const fs::path& p) {
+        int n = 0;
+        for (const std::string& held : pom2::mountedMediaFiles()) n += held == p.string();
+        return n;
+    };
+    std::string err;
+    pom2::Block512Backing b;
+    assert(twoPhaseMount(b, a, err) && claims(a) == 1);
+    {
+        pom2::Block512Backing::PreparedImage prepared;
+        assert(pom2::Block512Backing::readImageFile(c.string(), prepared, err));
+        assert(prepared.hold.holds(c.string()) && claims(c) == 1 &&
+               "phase 1 holds the file before any lock is taken");
+        assert(b.adoptImage(std::move(prepared)));
+        // adoptImage takes the object by reference and hands the outgoing
+        // claim back in it: reading it after the call is the contract.
+        assert(claims(c) == 1 && "phase 2 took no claim of its own");
+        assert(prepared.hold.holds(a.string()) && claims(a) == 1 &&
+               "the outgoing medium's claim comes back to the caller");
+    }
+    assert(claims(a) == 0 && claims(c) == 1 && b.path() == c.string());
+    // Same file again: the re-read under the lock keeps phase 1's claim.
+    {
+        pom2::Block512Backing::PreparedImage prepared;
+        assert(pom2::Block512Backing::readImageFile(c.string(), prepared, err));
+        assert(b.adoptImage(std::move(prepared)));
+        assert(claims(c) == 2 && prepared.hold.holds(c.string()));
+    }
+    assert(claims(c) == 1 && "the remounted file is still claimed");
+    b.eject();
+    assert(claims(c) == 0);
+    std::printf("[ OK ] the file's claim is taken in phase 1 and moved in\n");
+    std::error_code ec;
+    fs::remove(a, ec);
+    fs::remove(c, ec);
+}
+
 int main()
 {
     testRawImageMatchesInlineLoad();
@@ -582,6 +630,7 @@ int main()
     testWritesDuringPendingWriteBackSurvive();
     testRestoreDirtyAfterFailedCommit();
     testCaptureReusesPrefaultedBuffer();
+    testClaimTakenInPhaseOne();
     std::printf("two_phase_block_mount: all assertions passed\n");
     return 0;
 }

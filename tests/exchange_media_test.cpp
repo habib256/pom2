@@ -28,6 +28,7 @@
 #include "A2rFlux.h"
 #include "DiskBuilder.h"
 #include "DiskCopy42.h"
+#include "TwoImgHeader.h"
 #include "ExchangeMedia.h"
 #include "NuFxArchive.h"
 #include "ProDOSDiskFs.h"
@@ -293,9 +294,27 @@ void testDiskCopy()
     CHECK(!pom2::exchange::isExchangeFile("disk.image", blocks));   // a raw .image is not converted
     std::vector<pom2::exchange::Image> images;
     std::string note, error;
+    // Format byte $24, "800K Apple II disk": the blocks go into a 2IMG of
+    // POM2's own whose creator chunk keeps the byte (TwoImgHeader.h).
     CHECK(pom2::exchange::convert("Disk.dc42", file, images, note, error));
-    CHECK(images.size() == 1 && images[0].name == "Disk.po" && images[0].bytes == blocks);
+    CHECK(images.size() == 1 && images[0].name == "Disk.2mg");
     CHECK(note.find("Test Disk") != std::string::npos);
+    if (images.size() == 1 && images[0].bytes.size() > 64 + 819200) {
+        const Bytes& img = images[0].bytes;
+        CHECK(std::equal(img.begin(), img.begin() + 4, "2IMG") && std::equal(img.begin() + 4, img.begin() + 8, "POM2"));
+        CHECK(Bytes(img.begin() + 64, img.begin() + 64 + 819200) == blocks);
+        CHECK(pom2::twoImgDataLength(img.data()) == 819200);
+        CHECK(pom2::twoImgDiskCopyFormatByte(img.data(), 64, img.data() + 64 + 819200,
+                                             img.size() - 64 - 819200, 64 + 819200) == 0x24);
+        const std::string comment(img.begin() + 64 + 819200, img.end() - 6);
+        CHECK(comment.find("format byte $24") != std::string::npos);
+    }
+    // $22 says nothing the volume does not: a plain .po, as before.
+    Bytes mac = file;
+    mac[81] = 0x22;
+    CHECK(pom2::diskcopy42::formatByte(mac) == 0x22 && pom2::diskcopy42::diskFormat(mac) == 1);
+    CHECK(pom2::exchange::convert("Mac.dc42", mac, images, note, error));
+    CHECK(images.size() == 1 && images[0].name == "Mac.po" && images[0].bytes == blocks);
 
     // The first block's 12 tag bytes are outside the tag checksum.
     Bytes firstTag = file;

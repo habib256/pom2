@@ -41,6 +41,32 @@ public:
     void onReset() override;
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, size_t n) override;
+    /// A replay's check (SlotPeripheral.h): the blob LESS the two queued
+    /// edge counts. Everything else — the enables, the edge selects, the
+    /// X0/Y0/X1/Y1 lines, the latches a program reads at $C015/$C017/$C066/
+    /// $C067, the scanline phase — moves in machine time from the counts a
+    /// frame restores. The counts themselves do not: setHostMouse banks the
+    /// host's motion straight into them, while the machine stands stopped
+    /// too, so the present can hold motion no run made.
+    void appendReplayWitness(std::vector<uint8_t>& out) const override
+    {
+        std::vector<uint8_t> blob;
+        appendSnapshotState(blob);
+        // 'IOU1', 11 flag bytes, then countX_/countY_ (4 bytes), then the tail.
+        constexpr std::size_t kCounts = 4 + 11;
+        out.insert(out.end(), blob.begin(), blob.begin() + kCounts);
+        out.insert(out.end(), blob.begin() + kCounts + 4, blob.end());
+    }
+    /// The host pointer and button as a frame found them: $C063 reads the
+    /// button live, and the next setHostMouse banks motion from hostX_/hostY_.
+    void appendReplayInput(std::vector<uint8_t>& out) const override
+    {
+        out.push_back(hostX_); out.push_back(hostY_); out.push_back(button_ ? 1 : 0);
+    }
+    void loadReplayInput(const uint8_t* data, std::size_t len) override
+    {
+        if (data && len == 3 && data[2] <= 1) restoreSdkInput(data[0], data[1], data[2] != 0);
+    }
     void saveIicMouseState(std::vector<uint8_t>& out) const override { appendSnapshotState(out); }
     bool loadIicMouseState(const uint8_t* data, size_t n) override;
     bool validateIicMouseState(const uint8_t* data, size_t n) const override;

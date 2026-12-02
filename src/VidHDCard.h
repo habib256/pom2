@@ -142,6 +142,15 @@ public:
     }
     void    appendSnapshotState(std::vector<uint8_t>& out) const override;
     void    loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The four latched IIgs registers — the whole blob. The card has no
+    /// read-back, but they choose the picture (Super Hi-Res or the Apple's,
+    /// the text and border colours), they change only on the guest's own
+    /// stores and a restore puts them back exactly: a replay that latched
+    /// others would land on a screen the machine never showed.
+    void    appendReplayWitness(std::vector<uint8_t>& out) const override
+    {
+        appendSnapshotState(out);
+    }
 
     // ─── pom2::CardVideoSource ───────────────────────────────────────────
     bool ownsScreen(bool /*textMode*/, bool /*an0*/) const override

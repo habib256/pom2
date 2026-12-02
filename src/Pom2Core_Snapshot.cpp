@@ -29,6 +29,7 @@
 #include "PassportMidiCard.h"
 #include "ProDOSHardDiskCard.h"
 #include "SessionIIc.h"
+#include "SessionSnapshot.h"
 #include <fstream>
 #include "SessionIO.h"
 #include "SmartPort35Unit.h"
@@ -88,6 +89,10 @@ bool Core::saveState(std::vector<std::uint8_t>& out)
         state.error = "Cannot capture machine snapshot";
         return false;
     }
+    // The copy of the sector a write is in the middle of, so a disk restored
+    // there keeps it (SessionSnapshot.h): a section of the machine snapshot,
+    // which a POM2 older than it skips — the state format stays version 4.
+    appendDiskIIPreWriteSection(state.memory, machine);
     state.speaker.appendSdkState(speaker);
     state.memory.appendSdkKeyboard(keyboard);
     state.memory.appendSdkVideoState(video);
@@ -293,6 +298,14 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
     if (!state.smartPort && !state.plus && !smartPortBacking.empty())
         return fail("SDK snapshot contains unexpected SmartPort backing");
 
+    std::array<std::vector<uint8_t>, 8> preWrite;
+    {
+        std::string why;
+        if (!readDiskIIPreWriteSection(machine, preWrite, why)) return fail(why);
+    }
+    for (int slot = 1; slot <= 7; ++slot)
+        if (!preWrite[std::size_t(slot)].empty() && (!state.diskII || state.diskII->getSlot() != slot))
+            return fail("SDK snapshot contains unexpected Disk II data");
     DiskIICard::SessionRestore prepared;
     if (state.diskII) {
         std::vector<uint8_t> identity;
@@ -306,7 +319,8 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
         DiskIICard validator(state.diskII->getSlot());
         validator.installSessionIdentity(identity);
         if (!validator.prepareSessionState(disk.data(), disk.size(), prepared, state.error,
-                                           /*allowWoz=*/true, /*allowWritable=*/true))
+                                           /*allowWoz=*/true, /*allowWritable=*/true,
+                                           &preWrite[std::size_t(state.diskII->getSlot())]))
             return false;
         for (int drive = 0; drive < 2; ++drive) {
             if (backings.disk[drive].empty()) continue;

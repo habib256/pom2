@@ -41,6 +41,7 @@
 #define HGRPAINT_PAGE_MONITOR_H
 
 #include <cstdint>
+#include <string>
 
 #include "HgrPaintModel.h"   // hgrRowAddress, kHiresBase, VideoPage
 
@@ -213,6 +214,30 @@ inline PaneChoice decodePane(int v, const PaneChoice& fallback, bool dbl, bool t
     // its switches, so its page has to be drawable too, not only a pick's.
     const VideoPageEntry e{nullptr, c.mode, c.page2, nullptr};
     return videoPageOffered(e, dbl, text) ? c : fallback;
+}
+
+/// The editors' notice when the page they were asked to show has left the
+/// screen (shownPageLoss, HgrPaintModel.h), worded per cause; empty for
+/// None. `on` is the page on screen now (scannedVideoPage), `onCol80` the
+/// machine's 80COL. One wording for both editors.
+inline std::string shownPageNotice(ShownPageLoss why, int wantMode, bool wantPage2,
+                                   bool wantCol80, VideoPage on, bool onCol80)
+{
+    const std::string want = videoPageLabel(wantMode, wantPage2);
+    switch (why) {
+    case ShownPageLoss::None:    return {};
+    case ShownPageLoss::Store80: return "The program switched 80STORE back on: page 2 is no longer on screen";
+    case ShownPageLoss::Page:
+        return std::string("The program switched to page ") + (on.page2 ? "2" : "1") + ": " + want +
+               " is no longer on screen";
+    case ShownPageLoss::Mode:
+        return std::string("The program switched the screen to ") + videoPageLabel(on.mode, on.page2) +
+               ": " + want + " is no longer on screen";
+    case ShownPageLoss::Columns:
+        return std::string("The program switched to ") + (onCol80 ? "80" : "40") + " columns: the " +
+               (wantCol80 ? "80" : "40") + "-column page is no longer on screen";
+    }
+    return {};
 }
 
 /// Zoom choices: 0 = fit the window, else a whole factor of 280 x 192.

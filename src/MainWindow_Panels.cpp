@@ -315,7 +315,10 @@ void MainWindow::registerPanelDraws()
     draw(P::MemBarH,      [this] { renderMemoryBarHorizontalWindow(); });
     draw(P::MemGrid,      [this] { renderMemoryGridWindow(); });
     draw(P::HgrPaint,     [this] { renderHgrPaintWindow(); });
-    draw(P::DiskInspector, [this] { renderDiskInspectorWindow(); });
+    draw(P::TextEditor,   [this] { renderTextEditorWindow(); });
+    // Always drawn: the frame it is closed stops the block maps it observes
+    // (MainWindow_DiskInspector.cpp).
+    draw(P::DiskInspector, [this] { renderDiskInspectorWindow(); }, /*always=*/true);
     draw(P::PageMonitor,  [this] { renderPageMonitorWindow(); });
     draw(P::HgrSprite,    [this] { renderHgrSpriteWindow(); });
     // Always drawn: the frame it is closed drops the keyboard grab and pauses
@@ -388,6 +391,7 @@ const char* panelIcon(pom2::PanelId id)
     case P::MemGrid:       return ICON_FA_TABLE_CELLS;
     case P::MemHeatmap:    return ICON_FA_FIRE;
     case P::HgrPaint:      return ICON_FA_PAINTBRUSH;
+    case P::TextEditor:    return ICON_FA_FONT;
     case P::PageMonitor:   return ICON_FA_CLONE;
     case P::HgrSprite:     return ICON_FA_PEN_RULER;
     case P::AyKeys:        return ICON_FA_MUSIC;

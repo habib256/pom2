@@ -44,6 +44,7 @@
 #include <system_error>
 #include <vector>
 
+#include "HgrPaintModel.h"   // PageHold, ShownPageLoss (stepPageHold)
 #include "imgui.h"   // ImTextureID for textureToImTexture()
 #include "Utf8Path.h"
 
@@ -294,6 +295,68 @@ public:
                                std::string& err)
     { (void)path; (void)baseAddr; err = "DLGR is not supported by this host"; return false; }
 
+    // ── Text editor (textpaint/) — POM2 addition ───────────────────────────
+    // The live display to the TEXT page the Text editor edits: TEXT on,
+    // the page, 80COL as asked (IIe-only latches; a ][+ host ignores them).
+    virtual void setDisplayModeText(bool col80, bool page2) { (void)col80; (void)page2; }
+    // The character generators a picture can be converted for. Entry 0 is
+    // the one the running machine shows now; the others are the dumps the
+    // host knows of, present or not (an absent one is listed so the user
+    // sees what could be there). Empty: the host offers no choice.
+    struct CharSetInfo {
+        std::string name;          // the catalogue's name
+        std::string file;          // where it is looked for (roms/...)
+        bool present = false;      // the dump was found
+        bool running = false;      // this is what the machine shows now
+        bool altSet  = false;      // a //e-class part: it has an ALTCHARSET half
+    };
+    virtual std::vector<CharSetInfo> characterSets() { return {}; }
+    // Set `set`'s 256 glyphs as the screen draws them with ALTCHARSET
+    // `altChar` (8 rows a code, dot c in bit c, 1 = lit; inverse codes
+    // dark-on-lit, flashing ones in their first phase), and whether it has
+    // lower case. False when the set cannot be read.
+    struct CharSetGlyphs {
+        std::array<std::array<uint8_t, 8>, 256> rows{};
+        bool lowercase = false;
+        bool altSet = false;
+    };
+    virtual bool characterSetGlyphs(int set, bool altChar, CharSetGlyphs& out)
+    { (void)set; (void)altChar; (void)out; return false; }
+    // The machine's FLASH phase now (true = flashing codes shown inverted
+    // from their first phase), so a page drawn here blinks in step with the
+    // screen. A host whose renderTextPage already draws its own phase, or
+    // has none, keeps the default.
+    virtual bool textFlashPhase() const { return false; }
+    // Set (or clear) the //e's ALTCHARSET switch ($C00F / $C00E). False when
+    // the machine has no alternate set (a ][ / ][+) or the host cannot.
+    virtual bool setAltCharSet(bool on) { (void)on; return false; }
+    // What the last setDisplayMode* call had to change beyond the page the
+    // editor asked for (today: "80STORE switched off to show page 2"), once;
+    // empty when nothing. The editors put it in their status line.
+    virtual std::string takeDisplayNote() { return {}; }
+    // The editors' "Keep this page on screen" (hgrpaint::PageHold). A count
+    // that moves when the machine is reset or jumps in time (a profile
+    // switch, a session or snapshot load, a rewind, Step Back): the hold
+    // lets go then. A host that cannot tell keeps 0 — and cannot hold.
+    virtual uint64_t machineRestarts() const { return 0; }
+    // Under ONE lock: if page `mode` (VideoPage numbering; `col80` for TEXT)
+    // is not on screen AND the machine runs free, redo its pick. Never a
+    // write when it is shown (NotNeeded). Suspended + `why` when the
+    // machine is stopped, scrubbed, recording or replaying host input.
+    enum class HoldResult : uint8_t { NotNeeded, Applied, Suspended };
+    virtual HoldResult holdShownPage(int mode, bool page2, bool col80, std::string& why)
+    {
+        (void)mode; (void)page2; (void)col80;
+        why = "this host cannot hold a page";
+        return HoldResult::Suspended;
+    }
+    // renderTextPage, drawn with set `set`'s glyphs instead of the machine's.
+    virtual void renderTextPageInSet(int set, const uint8_t* main1k, const uint8_t* aux1k,
+                                     bool col80, bool altChar, uint32_t* outRgba, bool mono)
+    {
+        if (set == 0) renderTextPage(main1k, aux1k, col80, altChar, outRgba, mono);
+    }
+
     // Two-finger pinch zoom (touchpad, touch screen; POM2 also maps Ctrl+wheel
     // to it). Asked once a frame by a zoomable canvas, from inside the ImGui
     // window it draws in, with its rect in screen coordinates: true hands it
@@ -308,6 +371,36 @@ public:
     virtual bool takePinch(const ImVec2& min, const ImVec2& max, Pinch& out)
     { (void)min; (void)max; (void)out; return false; }
 };
+
+// One frame of an editor's "Keep this page on screen", shared by the Paint
+// and Text editors. `loss` = shownPageLoss for the picked page this frame.
+// Returns the steady status to show while armed ("" when not), and puts a
+// one-time message in `released` when a machine restart let it go.
+inline std::string stepPageHold(IHgrPaintHost* host, PageHold& hold, ShownPageLoss loss,
+                                int mode, bool page2, bool col80, std::string& released)
+{
+    if (!host || !hold.armed) return {};
+    if (hold.releasedByRestart(host->machineRestarts())) {
+        released = "Keep on screen released: the machine was reset or jumped in time";
+        return {};
+    }
+    if (hold.shouldAct(loss)) {
+        std::string why;
+        if (host->holdShownPage(mode, page2, col80, why) == IHgrPaintHost::HoldResult::Suspended)
+            return "Hold paused: " + why;
+    }
+    return "Held on screen (overriding the program)";
+}
+
+// The tick's tooltip, one wording for both editors.
+inline constexpr const char* kKeepOnScreenTip =
+    "Keep this page on screen: POM2 re-applies the display switches each frame\n"
+    "while this is ticked; the program's own page flips are overridden.\n"
+    "Only when the page has left the screen (no write while it is shown), and\n"
+    "only while the machine runs freely (not stopped, not rewinding, no input\n"
+    "recording or playback). Off at every launch, and released at once by a\n"
+    "reset, a profile switch, a session or snapshot load, a rewind or Step\n"
+    "Back, or closing the window.";
 
 // A pinch over the current ImGui window, as rungs of a discrete zoom ladder:
 // one rung per ×1.25 of gesture, the remainder kept in `acc` (reset when the

@@ -168,9 +168,10 @@ inline void rawW(std::vector<uint8_t>& cells, int n, uint32_t value)
 }
 
 // Build the bit-cell stream for one (track, head) pair using the
-// Sony 800K GCR layout. Verbatim port of MAME
-// `flopimg.cpp:2017-2106 build_mac_track_gcr`. The output is one bit
-// per cell, total = kCellsPerRev[zone].
+// Sony 800K GCR layout. Port of MAME `flopimg.cpp:2017-2106
+// build_mac_track_gcr` @ mame0287, except the sector order and the format
+// byte, which come from the image (see the per-sector loop). The output is
+// one bit per cell, total = kCellsPerRev[zone].
 void buildTrackBits(const Disk35Image& img,
                     int track, int head,
                     std::vector<uint8_t>& cells)
@@ -202,17 +203,17 @@ void buildTrackBits(const Disk35Image& img,
 
     // Per-sector loop. Sectors are laid out in physical order 0..ns-1
     // on disk; the address-field "sector number" carries the LOGICAL
-    // sector that lives at this physical slot (MAME's 2:1 interleave
-    // schedule, `apple_gcr_format::load` lines 372-382).
-    auto physicalToLogical = [sectors](int phys) -> int {
-        // Invert `si = (si + 2) % ns; if (si == 0) si++;` starting si=0.
-        int si = 0;
-        for (int logical = 0; logical < sectors; ++logical) {
-            if (si == phys) return logical;
-            si = (si + 2) % sectors;
-            if (si == 0) si++;
-        }
-        return 0;  // unreachable on valid input
+    // sector that lives at this physical slot. The order and the format
+    // byte are the FORMAT's, decided from the image (Disk35Image::gcrFormat,
+    // sources in Sony35Gcr.h): an Apple II disk is 4:1 with $24 — [B] Apple
+    // II Tech Note UniDisk 3.5 #4; [C] UniDisk 3.5 ROM $E7BC / $E3F0-$E460,
+    // //c Plus ROM bank 1 $E603 / $E54F-$E598 — a Macintosh one 2:1 with
+    // $22 / $02. [D] MAME `apple_gcr_format::load` (ap_dsk35.cpp:372-382
+    // @ mame0287) lays EVERY image at 2:1 with $22 / $02, i.e. as a Mac
+    // disk; POM2 diverges for an Apple II disk because B and C outrank D.
+    const sony35::GcrFormat format = img.gcrFormat();
+    auto physicalToLogical = [sectors, &format](int phys) -> int {
+        return sony35::sectorInSlot(phys, sectors, format.interleave);
     };
 
     // Read all `sectors` blocks for this (track, head) into a flat
@@ -226,7 +227,7 @@ void buildTrackBits(const Disk35Image& img,
                       sectorData.data() + phys * 512);
     }
 
-    const uint8_t kSonyFormatByte = img.headCount() == 1 ? 0x02 : 0x22;
+    const uint8_t kSonyFormatByte = format.formatByte;
     for (int s = 0; s < sectors; ++s) {
         const int logicalSec = physicalToLogical(s);
 
@@ -365,6 +366,32 @@ int64_t Sony35Drive::cyclesPerRevFor(int track, int head) const
     return cyclesPerRevZone_[zoneForTrack(track)];
 }
 
+int64_t Sony35Drive::revolutionAnchor(int64_t seedCycle) const
+{
+    if (revAnchor_ == kNoAnchor) revAnchor_ = seedCycle;
+    return revAnchor_;
+}
+
+void Sony35Drive::rebaseAnchorForStep(int fromTrack, uint64_t now)
+{
+    // The platter is one piece: the head moving to another speed zone does
+    // not move the angle under it, only how fast it turns from then on. So
+    // the fraction of the turn done at `now` is kept and the anchor recomputed
+    // for the new period. [D] MAME `set_rpm` (floppy.cpp:454-461 @ mame0287)
+    // only changes `m_rev_time`, which makes MAME's angle JUMP at a zone
+    // boundary — POM2 does not follow it there. [F] The speed change is
+    // instantaneous here; a real drive's servo takes some time to settle on
+    // the new zone's RPM. Settled by: a tachometer (sense register $B)
+    // capture of an Apple 3.5 Drive stepping across a zone boundary.
+    if (revAnchor_ == kNoAnchor) return;
+    const int head = side1_ ? 1 : 0;
+    const int64_t oldP = cyclesPerRevFor(fromTrack, head), newP = cyclesPerRevFor(track_, head);
+    const int64_t t = static_cast<int64_t>(now);
+    if (oldP <= 0 || newP <= 0 || oldP == newP || t < revAnchor_) return;
+    const int64_t into = (t - revAnchor_) % oldP;
+    revAnchor_ = t - (into * newP + oldP / 2) / oldP;
+}
+
 int64_t Sony35Drive::ticksPerRev() const
 {
     return cyclesPerRev() * POM2_IWM_TICKS_PER_CPU_CYCLE;
@@ -462,6 +489,7 @@ void Sony35Drive::writeStart()
     writeActive_ = true;
     writeTrack_  = track_;
     writeHead_   = side1_ ? 1 : 0;
+    headTrail_.on(trailMedia()).stamp(trailPos(), true, true);   // the Disk Inspector
 }
 
 void Sony35Drive::writeFlux(int64_t startTick, int64_t endTick,
@@ -477,6 +505,7 @@ void Sony35Drive::writeFlux(int64_t startTick, int64_t endTick,
     const int head = writeActive_ ? writeHead_  : (side1_ ? 1 : 0);
     if (trk < 0 || trk >= 80) return;
     if (image_->isWriteProtected()) return;
+    headTrail_.on(trailMedia()).stamp(trk * 2 + head, true, true);
     ensureCacheFor(trk, head);
     if (cells_.empty() || cachedCellsPerRev_ <= 0 ||
         cachedCyclesPerRev_ <= 0) {
@@ -712,6 +741,7 @@ void Sony35Drive::reset()
     track_         = 0;
     phases_        = 0;
     prevPhases_    = 0;
+    revAnchor_     = kNoAnchor;   // the spindle stopped
 }
 
 void Sony35Drive::setImage(Disk35Image* image)
@@ -722,6 +752,7 @@ void Sony35Drive::setImage(Disk35Image* image)
     image_ = image;
     writeActive_     = false;
     writeCursorTick_ = INT64_MIN;
+    revAnchor_       = kNoAnchor;   // another disk: its own angle
     invalidateCache();
 }
 
@@ -734,9 +765,11 @@ void Sony35Drive::notifyMediaChange()
     // boot drive-scan then walked into the read-a-disk path of a drive
     // with no disk and hung the whole cold boot at $F0FC (no banner).
     dskchg_       = image_ && image_->isLoaded();
-    // The medium under the head changed: any write arc in flight is void.
+    // The medium under the head changed: any write arc in flight is void,
+    // and the new disk's angle is its own.
     writeActive_     = false;
     writeCursorTick_ = INT64_MIN;
+    revAnchor_       = kNoAnchor;
     invalidateCache();
     pom2::log().info(
         "Sony35",
@@ -756,6 +789,7 @@ void Sony35Drive::monW(bool motorOffHigh)
 void Sony35Drive::ssW(bool side1)
 {
     if (side1_ != side1) {
+        headTrail_.on(trailMedia()).stamp(trailPos(), motorOn_, false);   // the side it leaves
         side1_ = side1;
         invalidateCache();
     }
@@ -807,6 +841,7 @@ void Sony35Drive::completeEject()
     // side alone kept serving it to the IWM until the head moved.
     invalidateCache();
     dskchg_ = false;   // MAME unload(): m_dskchg = 0
+    revAnchor_ = kNoAnchor;
     writeActive_     = false;
     writeCursorTick_ = INT64_MIN;
     emitInsertClick(false);
@@ -867,24 +902,29 @@ void Sony35Drive::strobeWriteRegister(uint8_t reg)
         case 0x0: directionIn_ = false; break;       // DirNext: step toward cyl+1 (outward)
         case 0x1: {                                   // StepOn
             bool moved = false;
+            const int from = trailPos();
             if (directionIn_ && track_ > 0)  {
                 --track_; invalidateCache(); moved = true;
             }
             if (!directionIn_ && track_ < 79) {
                 ++track_; invalidateCache(); moved = true;
             }
+            if (moved) rebaseAnchorForStep(from / 2, lastStrobeCycle_);
             // Fire one mechanical-step sound per *actual* track motion
             // — head bumps at track 0 or 79 don't click on real
             // hardware. Stamp with the IWM strobe cycle so the
             // FloppySoundDevice can measure step cadence in emulated
             // time (parity with DiskIICard::seekPhaseW).
             if (moved && sound_) sound_->step(track_, lastStrobeCycle_);
+            if (moved) headTrail_.on(trailMedia()).step(from, trailPos(), motorOn_, false, 2);
             break;
         }
         case 0x2:                                     // MotorOn
             if (!motorOn_ && sound_) {
                 sound_->motor(true, image_ && image_->isLoaded());
             }
+            // Spin-up: the disk starts turning here (revolutionAnchor).
+            if (!motorOn_) revAnchor_ = static_cast<int64_t>(lastStrobeCycle_);
             motorOn_ = true;
             break;
         case 0x3: break;                              // EjectOff — no-op (MAME)
@@ -893,7 +933,9 @@ void Sony35Drive::strobeWriteRegister(uint8_t reg)
             if (motorOn_ && sound_) {
                 sound_->motor(false, image_ && image_->isLoaded());
             }
+            headTrail_.on(trailMedia()).stamp(trailPos(), motorOn_, false);
             motorOn_ = false;
+            revAnchor_ = kNoAnchor;   // the disk coasts to a stop
             break;
         case 0x7:                                      // EjectOn
             if (image_ && image_->isLoaded() && !ejectPending_) {
@@ -1050,7 +1092,7 @@ bool Sony35Drive::senseValue(uint8_t reg, uint64_t nowCycles) const
 
 namespace {
 constexpr uint32_t kSonySnapMagic   = 0x594E4F53u;   // 'SONY'
-constexpr uint16_t kSonySnapVersion = 1;
+constexpr uint16_t kSonySnapVersion = 2;   // v2: the revolution anchor
 /// Highest version this reader understands. The reader is TOLERANT — it
 /// accepts anything in [1, kSonySnapVersionMax] and gates every field added
 /// after v1 on `r.has()` — because a strict `!= kSonySnapVersion` makes the
@@ -1079,6 +1121,7 @@ void Sony35Drive::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back(phases_);
     out.push_back(prevPhases_);
     byteio::putU64(out, lastStrobeCycle_);
+    byteio::putU64(out, static_cast<uint64_t>(revAnchor_));   // v2
 }
 
 bool Sony35Drive::loadSnapshotState(const uint8_t* data, std::size_t len, bool commit)
@@ -1106,6 +1149,13 @@ bool Sony35Drive::loadSnapshotState(const uint8_t* data, std::size_t len, bool c
     phases_      = r.u8();
     prevPhases_  = r.u8();
     lastStrobeCycle_ = r.u64();
+    // v2: the disk's angle. A v1 mechanism has none: the IWM's restored
+    // anchor seeds it at the next read (revolutionAnchor), as before v2.
+    revAnchor_ = kNoAnchor;
+    if (version >= 2 && r.has(8)) {
+        const int64_t a = static_cast<int64_t>(r.u64());
+        if (a == kNoAnchor || (a >= 0 && a <= INT64_MAX / POM2_IWM_TICKS_PER_CPU_CYCLE)) revAnchor_ = a;
+    }
     // A restored machine is not mid-write: the arc that was open when the
     // snapshot was taken died with the controller state around it.
     writeActive_     = false;

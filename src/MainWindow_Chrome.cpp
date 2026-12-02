@@ -1229,6 +1229,7 @@ void MainWindow::renderMenuBar()
                               "action. Type \"mock\", \"amber\", \"eject\"...");
         pom2::menuHeading("Creative tools");
         panelMenuItem(pom2::PanelId::HgrPaint);
+        panelMenuItem(pom2::PanelId::TextEditor);
         panelMenuItem(pom2::PanelId::HgrSprite);
         ImGui::MenuItem(ICON_FA_VOLUME_HIGH "  Speaker SFX editor", nullptr, &showSfxEditor_);
         if (ImGui::IsItemHovered())

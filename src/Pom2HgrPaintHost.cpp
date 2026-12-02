@@ -21,13 +21,16 @@
 
 #include "Apple2Display.h"
 #include "AtomicFileReplace.h"
+#include "CharRomCatalog.h"       // the Text editor's character sets
 #include "EmulationController.h"
 #include "HgrPaintModel.h"        // hgrpaint:: geometry constants
 #include "LeChatMauveCard.h"
+#include "MachineRestartEpoch.h"   // the editors' page hold lets go here
 #include "Logger.h"
 #include "Memory.h"
 #include "NativeFileDialog.h"
 #include "PinchZoom_ImGui.h"
+#include "textpaint/TextPageModel.h"   // the text page's cell layout
 
 #include <algorithm>
 #include <array>
@@ -163,60 +166,123 @@ void Pom2HgrPaintHost::pokeAuxByte(uint16_t addr, uint8_t value) { auxWriter_.po
 void Pom2HgrPaintHost::beginBatch() { writer_.begin(); auxWriter_.begin(); }
 void Pom2HgrPaintHost::endBatch()   { auxWriter_.end(); writer_.end(); }
 
+// PAGE2 to the page the editor shows — and, when 80STORE would turn that
+// write into an aux/main memory switch instead, 80STORE off first, SAID in
+// the note the editors put in their status line. The rule is the model's
+// (hgrpaint::pagePickNeeds80StoreOff: [B] Sather Table 8.7, IIe Technical
+// Reference 80STORE); page 1 never needs it, a ][ / ][+ has no 80STORE.
+// Called with the state lock held and unattributed access on.
+void Pom2HgrPaintHost::selectShownPage(Memory& mem, bool page2)
+{
+    if (hgrpaint::pagePickNeeds80StoreOff(page2, mem.getDisplayState().eightyStore, mem.isIIE())) {
+        mem.memWrite(0xC000, 0);                   // 80STORE off ($C000 write)
+        displayNote_ = "80STORE switched off to show page 2";
+    }
+    mem.memWrite(page2 ? 0xC055 : 0xC054, 0);
+}
+
+std::string Pom2HgrPaintHost::takeDisplayNote()
+{
+    std::string n;
+    n.swap(displayNote_);
+    return n;
+}
+
+bool Pom2HgrPaintHost::textFlashPhase() const
+{
+    if (!emu_) return false;
+    auto st = emu_->lockState();
+    return Apple2Display::textFlashPhase(st.memory());
+}
+
+bool Pom2HgrPaintHost::setAltCharSet(bool on)
+{
+    if (!emu_) return false;
+    auto st = emu_->lockState();
+    Memory& mem = st.memory();
+    if (!mem.isIIE()) return false;               // a ][ / ][+ has one character set
+    emu_->noteChangedByHand();     // a Step Back must not silently undo the editor's write
+    mem.setUnattributedAccess(true);
+    mem.memWrite(on ? 0xC00F : 0xC00E, 0);         // ALTCHARSET on / off
+    mem.setUnattributedAccess(false);
+    return true;
+}
+
 // Flip the live machine's video soft switches so the on-screen picture
 // follows the page the editor is editing — the same $C05x writes a program
 // would perform. IIe-only latches (80COL, AN3/DHIRES) are switched off so a
 // previous DHGR selection doesn't linger; Memory ignores them on a II+.
-void Pom2HgrPaintHost::setDisplayMode(bool grMode, bool page2)
+// ONE function for every page row and for the "Keep this page on screen"
+// hold (holdShownPage), so a held page is put back exactly as it was picked.
+// `mode` as hgrpaint::VideoPage numbers it: 0 HGR, 1 GR, 2 DHGR, 3 DLGR,
+// 4 TEXT (`col80` for TEXT only). State lock held.
+void Pom2HgrPaintHost::applyDisplayLocked(Memory& mem, int mode, bool page2, bool col80)
 {
-    if (!emu_) return;
-    auto st = emu_->lockState();
-    emu_->noteChangedByHand();     // a Step Back must not silently undo the editor's write
-    Memory& mem = st.memory();
+    const bool dbl = (mode == 2 || mode == 3);
+    if (dbl && !mem.isIIE()) return;                // no double modes on a ][ / ][+
     mem.setUnattributedAccess(true);       // the editor's switches name no instruction
-    mem.memWrite(0xC050, 0);                       // GRAPHICS
-    mem.memWrite(0xC052, 0);                       // full screen (MIXED off)
-    mem.memWrite(page2 ? 0xC055 : 0xC054, 0);      // page select
-    mem.memWrite(grMode ? 0xC056 : 0xC057, 0);     // LORES / HIRES
+    mem.memWrite(mode == 4 ? 0xC051 : 0xC050, 0);   // TEXT / GRAPHICS
+    mem.memWrite(0xC052, 0);                        // full screen (MIXED off)
+    selectShownPage(mem, page2);                    // page select (80STORE)
+    if (mode != 4)
+        mem.memWrite((mode == 1 || mode == 3) ? 0xC056 : 0xC057, 0);   // LORES / HIRES
     if (mem.isIIE()) {
-        mem.memWrite(0xC00C, 0);                   // 80COL off
-        mem.memWrite(0xC05F, 0);                   // AN3 / DHIRES off
+        const bool c80 = dbl || (mode == 4 && col80);
+        mem.memWrite(c80 ? 0xC00D : 0xC00C, 0);     // 80COL
+        mem.memWrite(dbl ? 0xC05E : 0xC05F, 0);     // AN3: DHIRES on for the double modes only
     }
     mem.setUnattributedAccess(false);
 }
 
-void Pom2HgrPaintHost::setDisplayModeDhgr(bool page2)
+void Pom2HgrPaintHost::showPage(int mode, bool page2, bool col80)
 {
     if (!emu_) return;
     auto st = emu_->lockState();
     emu_->noteChangedByHand();     // a Step Back must not silently undo the editor's write
-    Memory& mem = st.memory();
-    if (!mem.isIIE()) return;
-    mem.setUnattributedAccess(true);       // the editor's switches name no instruction
-    mem.memWrite(0xC050, 0);                       // GRAPHICS
-    mem.memWrite(0xC052, 0);                       // full screen
-    mem.memWrite(page2 ? 0xC055 : 0xC054, 0);      // page select
-    mem.memWrite(0xC057, 0);                       // HIRES
-    mem.memWrite(0xC00D, 0);                       // 80COL on
-    mem.memWrite(0xC05E, 0);                       // AN3 / DHIRES on
-    mem.setUnattributedAccess(false);
+    applyDisplayLocked(st.memory(), mode, page2, col80);
 }
 
-void Pom2HgrPaintHost::setDisplayModeDlgr(bool page2)
+void Pom2HgrPaintHost::setDisplayMode(bool grMode, bool page2) { showPage(grMode ? 1 : 0, page2, false); }
+void Pom2HgrPaintHost::setDisplayModeDhgr(bool page2) { showPage(2, page2, true); }
+void Pom2HgrPaintHost::setDisplayModeDlgr(bool page2) { showPage(3, page2, true); }
+
+uint64_t Pom2HgrPaintHost::machineRestarts() const
 {
-    if (!emu_) return;
+    return pom2::machineRestartEpoch().load(std::memory_order_relaxed);
+}
+
+// The hold, under ONE lock: look, and write only on a loss. Its writes are
+// the editor's like any other — a change by hand (noteChangedByHand,
+// EmulationController.h:167): a replay barrier, so a Step Back does not
+// cross them, and the end of an input recording or playback. So it does
+// not act while one runs (it would end it behind the user's back), nor
+// while the machine is stopped or a rewind scrub owns it — a stopped
+// program flips nothing, and Step Back / Run Back run with the machine
+// stopped (EmulationController.h:150-162) and restart the machine anyway
+// (noteTimeJump → MachineRestartEpoch), which releases the hold.
+hgrpaint::IHgrPaintHost::HoldResult Pom2HgrPaintHost::holdShownPage(int mode, bool page2, bool col80,
+                                                                    std::string& why)
+{
+    if (!emu_) { why = "no machine"; return HoldResult::Suspended; }
     auto st = emu_->lockState();
-    emu_->noteChangedByHand();     // a Step Back must not silently undo the editor's write
+    if (emu_->rewindScrubbing()) { why = "a rewind scrub owns the machine"; return HoldResult::Suspended; }
+    if (emu_->getMode() != EmulationController::Mode::Running) {
+        why = "the machine is stopped";
+        return HoldResult::Suspended;
+    }
+    if (emu_->inputJournalMode() != EmulationController::InputJournalMode::Off) {
+        why = "an input recording or playback runs (a switch written by hand would end it)";
+        return HoldResult::Suspended;
+    }
     Memory& mem = st.memory();
-    if (!mem.isIIE()) return;
-    mem.setUnattributedAccess(true);       // the editor's switches name no instruction
-    mem.memWrite(0xC050, 0);                       // GRAPHICS
-    mem.memWrite(0xC052, 0);                       // full screen
-    mem.memWrite(page2 ? 0xC055 : 0xC054, 0);      // page select
-    mem.memWrite(0xC056, 0);                       // LORES
-    mem.memWrite(0xC00D, 0);                       // 80COL on
-    mem.memWrite(0xC05E, 0);                       // AN3 / double-res on
-    mem.setUnattributedAccess(false);
+    const Memory::DisplayState d = mem.getDisplayState();
+    if (hgrpaint::shownPageLoss(mode, page2, col80, d.textMode, d.hiRes, d.page2, d.eightyCol,
+                                d.dhgr, d.eightyStore, mem.isIIE()) == hgrpaint::ShownPageLoss::None)
+        return HoldResult::NotNeeded;             // shown: not one write
+    emu_->noteChangedByHand();
+    applyDisplayLocked(mem, mode, page2, col80);
+    displayNote_.clear();                         // the editor shows "Held on screen" instead
+    return HoldResult::Applied;
 }
 
 bool Pom2HgrPaintHost::supportsDhgr() const
@@ -442,13 +508,143 @@ void Pom2HgrPaintHost::renderTextPage(const uint8_t* main1k, const uint8_t* aux1
     // The machine's own character generator, so the monitor reads like the
     // screen (the scratch Memory never loads one). Copied under the lock:
     // a hot swap rewrites it in place.
+    // The FLASH phase is the live machine's too: the scratch Memory is never
+    // clocked, so left to its own clock it would never blink.
+    bool phase = false;
     if (emu_) {
         auto st = emu_->lockState();
         scratch_->adoptCharRom(st.memory());
+        phase = Apple2Display::textFlashPhase(st.memory());
     }
+    gfx_->setFlashPhaseOverride(phase ? 1 : 0);
     scratch_->memWrite(altChar ? 0xC00F : 0xC00E, 0);
     renderScratch(col80 ? ScratchMode::Text80 : ScratchMode::Text40,
                   main1k, aux1k, outRgba, mono);
+}
+
+// ── Text editor ──────────────────────────────────────────────────────────────
+
+void Pom2HgrPaintHost::setDisplayModeText(bool col80, bool page2) { showPage(4, page2, col80); }
+
+void Pom2HgrPaintHost::setRunningCharSet(const std::string& catalogName, const std::string& path)
+{
+    runningSetName_ = catalogName;
+    runningSetPath_ = path;
+}
+
+namespace {
+// The catalogue's real parts: every row but the two "Default (per profile)".
+std::vector<const pom2::CharRomEntry*> charSetRows()
+{
+    std::vector<const pom2::CharRomEntry*> rows;
+    for (const pom2::CharRomEntry& e : pom2::charRomCatalog())
+        if (e.locale != pom2::CharRomLocale::ProfileDefault) rows.push_back(&e);
+    return rows;
+}
+} // namespace
+
+std::vector<hgrpaint::IHgrPaintHost::CharSetInfo> Pom2HgrPaintHost::characterSets()
+{
+    std::vector<CharSetInfo> out;
+    CharSetInfo running;
+    const std::string file = pom2::utf8(pom2::fsPath(runningSetPath_).filename());
+    running.name = !runningSetName_.empty() ? runningSetName_
+                 : file.empty() ? std::string("built-in glyphs") : file;
+    running.file = runningSetPath_;
+    running.present = running.running = true;
+    if (emu_) {
+        auto st = emu_->lockState();
+        const Memory& mem = st.memory();
+        running.altSet = mem.isIIE() && mem.charRom().size() >= 4096;
+    }
+    out.push_back(running);
+    for (const pom2::CharRomEntry* e : charSetRows()) {
+        CharSetInfo info;
+        info.name = e->displayName;
+        info.file = e->path;
+        const std::string resolved = pom2::resolveCharRomPath(e->path);
+        info.present = !resolved.empty();
+        info.altSet = e->isIIeClass;
+        info.running = !runningSetName_.empty()
+            ? runningSetName_ == e->displayName
+            : (info.present && e->bank == 0 && resolved == runningSetPath_);
+        out.push_back(std::move(info));
+    }
+    return out;
+}
+
+bool Pom2HgrPaintHost::adoptCharSet(int set)
+{
+    ensureScratch();
+    if (set <= 0) {
+        if (!emu_) return false;
+        auto st = emu_->lockState();
+        scratch_->adoptCharRom(st.memory());
+        return true;
+    }
+    const auto rows = charSetRows();
+    if (static_cast<std::size_t>(set) > rows.size()) return false;
+    if (setRomLoaded_ != set) {
+        const pom2::CharRomEntry& e = *rows[static_cast<std::size_t>(set - 1)];
+        const std::string path = pom2::resolveCharRomPath(e.path);
+        if (path.empty()) return false;
+        // A file read, but on a private Memory and with no lock held.
+        auto m = std::make_unique<Memory>();
+        m->setIIEMode(e.isIIeClass);
+        if (!m->loadCharRom(path.c_str(), e.bank)) return false;
+        setRom_ = std::move(m);
+        setRomLoaded_ = set;
+    }
+    scratch_->adoptCharRom(*setRom_);
+    return true;
+}
+
+bool Pom2HgrPaintHost::characterSetGlyphs(int set, bool altChar, CharSetGlyphs& out)
+{
+    if (!adoptCharSet(set)) return false;
+    // Codes 0-255 in the first 256 cells of a 40-column page, drawn in
+    // monochrome by the scratch display: each cell's 7 x 8 dots are the
+    // glyph exactly as the machine's screen paints it.
+    std::array<uint8_t, textpaint::kPageBytes> page;
+    page.fill(textpaint::kBlank);
+    for (int code = 0; code < 256; ++code)
+        page[static_cast<std::size_t>(textpaint::cellOffset(code % textpaint::kCols,
+                                                            code / textpaint::kCols))] =
+            static_cast<uint8_t>(code);
+    scratch_->memWrite(altChar ? 0xC00F : 0xC00E, 0);
+    gfx_->setFlashPhaseOverride(0);   // the FIRST phase: a stable shape for the table
+    std::vector<uint32_t> rgba(static_cast<std::size_t>(hgrpaint::kHiresWidth) * hgrpaint::kHiresHeight, 0);
+    renderScratch(ScratchMode::Text40, page.data(), nullptr, rgba.data(), /*mono=*/true);
+    for (int code = 0; code < 256; ++code) {
+        const int x0 = (code % textpaint::kCols) * textpaint::kCellW;
+        const int y0 = (code / textpaint::kCols) * textpaint::kCellH;
+        for (int r = 0; r < textpaint::kCellH; ++r) {
+            uint8_t bits = 0;
+            for (int c = 0; c < textpaint::kCellW; ++c) {
+                const uint32_t px = rgba[static_cast<std::size_t>(y0 + r) * hgrpaint::kHiresWidth +
+                                         static_cast<std::size_t>(x0 + c)];
+                const uint32_t lum = std::max({px & 0xFFu, (px >> 8) & 0xFFu, (px >> 16) & 0xFFu});
+                if (lum >= 0x80) bits = static_cast<uint8_t>(bits | (1u << c));
+            }
+            out.rows[static_cast<std::size_t>(code)][static_cast<std::size_t>(r)] = bits;
+        }
+    }
+    out.lowercase = scratch_->charRomHasLowercase();
+    out.altSet = scratch_->charRom().size() >= 4096;
+    return true;
+}
+
+void Pom2HgrPaintHost::renderTextPageInSet(int set, const uint8_t* main1k, const uint8_t* aux1k,
+                                           bool col80, bool altChar, uint32_t* outRgba, bool mono)
+{
+    if (!adoptCharSet(set)) {
+        std::fill(outRgba, outRgba + static_cast<std::size_t>(col80 ? 2 : 1) * hgrpaint::kHiresWidth *
+                               hgrpaint::kHiresHeight, 0xFF000000u);
+        return;
+    }
+    gfx_->setFlashPhaseOverride(textFlashPhase() ? 1 : 0);   // in step with the screen
+    scratch_->memWrite(altChar ? 0xC00F : 0xC00E, 0);
+    renderScratch(col80 ? ScratchMode::Text80 : ScratchMode::Text40, main1k, aux1k, outRgba, mono);
 }
 
 bool Pom2HgrPaintHost::saveDlgrImage(const std::string& path, uint16_t baseAddr,

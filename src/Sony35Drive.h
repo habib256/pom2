@@ -69,6 +69,7 @@
 
 #include "CpuClock.h"
 #include "Disk35Image.h"
+#include "HeadTrail.h"
 
 #include <cstdint>
 #include <memory>
@@ -232,6 +233,10 @@ public:
     }
     int  track()            const { return track_; }
     bool side1()            const { return side1_; }
+    /// Where this head has been (HeadTrail.h: position = track * 2 + side),
+    /// for the Disk Inspector. Host-side only, in no snapshot or session;
+    /// records nothing until the inspector gives it a clock.
+    HeadTrail& headTrail() { return headTrail_; }
 
     // ── Phase 2: flux-source side of the drive ─────────────────────────
     //
@@ -284,6 +289,24 @@ public:
     /// `sony35_iwm_read_path` (POM2_GCR_IWM=1).
     int64_t nextTransition(int64_t fromTick, int64_t revStartTick) const;
 
+    /// The revolution anchor: the CPU cycle (the controller's clock,
+    /// IWMDevice::emuCycles) at which cell 0 of the track under the head was
+    /// under it. A property of THIS spinning disk, not of the controller's
+    /// view of it: a disk keeps turning while its motor is on, whichever
+    /// drive the IWM is looking at. Taken when the spindle starts (MotorOn
+    /// from off, at the strobe's cycle); dropped by MotorOff, a reset and a
+    /// medium change; carried across a head step, re-based when the step
+    /// changes the speed zone so the ANGLE stays continuous. A drive with no
+    /// anchor (never spun up through MotorOn since its medium arrived, or a
+    /// restored mechanism from a build that did not save one) adopts
+    /// `seedCycle` the first time it is asked — the IWM passes the cycle it
+    /// attached the drive at, which is what every read used before.
+    /// [D] MAME floppy.cpp:781-811 @ mame0287 (`mon_w`, off -> on:
+    /// `m_revolution_start_time = machine().time()`; on -> off: never) and
+    /// :625 (load with the motor on).
+    int64_t revolutionAnchor(int64_t seedCycle) const;
+    bool hasRevolutionAnchor() const { return revAnchor_ != kNoAnchor; }
+
     /// Drop the cached bit-cell stream. Called on media swap / head
     /// step so the next access rebuilds.
     void invalidateCache() const;
@@ -300,8 +323,8 @@ public:
     // ── Snapshot / rewind ──────────────────────────────────────────────
     //
     // The MECHANISM state only: head track, side, motor, SEL/phase
-    // latches, the step direction, the disk-change latch, the WP sense and
-    // the sound-cadence stamp. Everything else on the drive either derives
+    // latches, the step direction, the disk-change latch, the WP sense,
+    // the sound-cadence stamp and (v2) the revolution anchor. Everything else on the drive either derives
     // (the bit-cell cache — `loadSnapshotState` invalidates it) or is a
     // host wiring pointer (`image_`, `sound_`, `writeBackSink_`).
     //
@@ -327,6 +350,13 @@ private:
     /// it reports; a capture taken after it (a late guest write) is queued
     /// again, never committed from the completion (no file I/O under the lock).
     void queueEjectWriteBack(Disk35Image::PendingWriteBack&& pending);
+
+    static constexpr int64_t kNoAnchor = INT64_MIN;
+    /// revolutionAnchor(); mutable because the first read adopts the seed.
+    mutable int64_t revAnchor_  = kNoAnchor;
+    /// Keep the angle continuous across a step from `fromTrack` (the head is
+    /// on `track_` now) at CPU cycle `now`.
+    void rebaseAnchorForStep(int fromTrack, uint64_t now);
 
     Disk35Image* image_         = nullptr;
     bool         motorOn_       = false;
@@ -371,6 +401,10 @@ private:
     /// in emulated time (matches the FloppySoundDevice's `emuCycles`
     /// expectation; see FloppySoundSink::step).
     uint64_t     lastStrobeCycle_ = 0;
+    HeadTrail    headTrail_;
+    /// The trail's position and medium for the head as it stands.
+    int      trailPos() const { return track_ * 2 + (side1_ ? 1 : 0); }
+    uint64_t trailMedia() const { return image_ && image_->isLoaded() ? image_->mountId() : 0; }
 
     /// 4-bit register address: { HDSEL, CA2, CA1, CA0 } — MAME
     /// `mac_floppy_device`: `(phases & 7) | (m_actual_ss ? 8 : 0)`.

@@ -52,7 +52,8 @@ enum class LineChroma : uint8_t {
 };
 
 /// The same answer as numbers, for pipelines that scale chroma: `gain` the
-/// chroma amplitude (0 killed, 1 full), `v` the R-Y factor after the PAL
+/// chroma amplitude (0 killed, 1 full; above 1 where the PAL monitor's A.C.C.
+/// raised it after weak bursts — the code stays Normal), `v` the R-Y factor after the PAL
 /// delay line (+1, 0, -1), `relative` the R-Y factor of this line alone
 /// before the delay line (+1 / -1; 0 when killed).
 struct LineColour {
@@ -96,7 +97,7 @@ struct NtscColourKiller {
 /// control range; the PAL switch is a bistable stepped every line and set by
 /// the identification; the delay line averages each line with the one
 /// before. The A.C.C. is "synchronous detection of the burst signal followed
-/// by a PEAK detector": a short burst keeps its peak, so its gain is left at 1).
+/// by a PEAK detector" — see the A.C.C. block below.)
 ///
 /// Per line: the PAL switch steps; the Apple's switch steps once per
 /// CLRGATE' fall (ColourBurst.h), so `relative` — the decoder's phase
@@ -120,8 +121,24 @@ struct NtscColourKiller {
 ///       bring colour back 7 +- 1 lines later (a flat grey band, then a
 ///       ~2.5-line rise); after a run of 1-state lines the negated colour
 ///       lasts ~3 lines, then ~12 lines of grey, then normal colour.
-///     The fit (fit residuals: +3.7 lines on the first band, -2 on the
-///     second) is in DEV § Colour burst per scanline.
+/// [A] Same machine and monitor, photographs of 2026-12-02 (five-bar test
+///     picture, CHROMA at its centre detent), the burst changed 16 lines
+///     before the first visible line, on every line to the bottom:
+///     - 2-state bursts: the first visible line is already grey — the killer
+///       acts within 16 lines of the full bursts stopping (that 15 would not
+///       suffice is the program's author's figure, not a photograph [F]; the
+///       model has one line to spare);
+///     - 1-state bursts: grey down to visible line 8, the negated colour
+///       rises over lines 9-12 and stays to the bottom — killed by line 16,
+///       colour back at ~25, full at ~28.
+///     Refitted on all of it on 2026-12-02 (the integrator was 9 lines and
+///     the thresholds 0.02 / 0.03, which took 36 lines to kill: the top 20
+///     lines of such a picture stayed in colour). Residuals (chroma half-rise
+///     on both sides): -1.7 lines on the 1-state return, +0.7..+1.3 on the
+///     7-line band; after 1-state lines the negated colour ends at once
+///     where the photographs hold it 2.4-3.9 lines, and normal colour is
+///     back 4.5-5.6 lines early (the first fit: 1-2). No set of these six
+///     does better on all of it at once. DEV § Colour burst per scanline.
 /// [F] The values themselves are the IC's internal currents and external
 ///     RCs, which the JVC's schematic would give (its service manual was not
 ///     found; the decoder IC is unidentified). AccurApple's whole-frame killer
@@ -129,18 +146,49 @@ struct NtscColourKiller {
 ///     monitor: this one's killer is per line. AppleWin @ 0aee064a (colour
 ///     off at once on 50 Hz) likewise.
 struct PalDecoder {
-    static constexpr float kIdentLines     = 9.0f;    ///< integrator time constant, lines
+    static constexpr float kIdentLines     = 6.0f;    ///< integrator time constant, lines
     static constexpr float kFlip           = 0.06f;   ///< bistable corrected below -kFlip
-    static constexpr float kOn             = 0.03f;   ///< killer releases above
-    static constexpr float kOff            = 0.02f;   ///< killer acts below
-    static constexpr float kSatRampLines   = 12.0f;   ///< saturation recovery, lines
-    static constexpr float kSatThreshold   = 0.75f;   ///< chroma starts this far up
+    static constexpr float kOn             = 0.05f;   ///< killer releases above
+    static constexpr float kOff            = 0.04f;   ///< killer acts below
+    static constexpr float kSatRampLines   = 10.0f;   ///< saturation recovery, lines
+    static constexpr float kSatThreshold   = 0.70f;   ///< chroma starts this far up
+
+    /// The A.C.C. (added 2026-12-02; independent of the constants above).
+    /// [B] TDA3560 (Philips data book 1986) pin 5: "The A.C.C. is obtained by
+    ///     synchronous detection of the burst signal followed by a peak
+    ///     detector", 2.2 uF on that pin; pin 8: the burst key "should be
+    ///     about 4 us for proper A.C.C. operation" — what the detector reads
+    ///     depends on how much of the key the burst fills; control range
+    ///     > 30 dB. A burst shorter than the key reads weaker, the peak held
+    ///     from the last full bursts leaks away, and the chroma gain climbs.
+    /// [A] Real PAL //e + JVC TM-1010PN, photographs of 2026-12-02 (five-bar
+    ///     test picture, private), 1-state bursts from 16 lines above the
+    ///     picture to its bottom: the chroma is not flat but RISES down the
+    ///     picture — through the monitor's RGB clipping, a gain of ~1.0-1.1
+    ///     at visible line 14-18, ~1.3-1.6 at line 51-54, ~1.9-2.2 at line
+    ///     84 and ~2.2 from line ~150 to the bottom (the orange and violet
+    ///     bars; DEV § PAL colour encoder) — while the same bars on full
+    ///     bursts are flat. Cross-colour cannot do this: it has no mean over a
+    ///     bar and is the same on every line (DEV).
+    /// [F] The detector's own charge time (kAccDetectStates: a 1-state burst
+    ///     reads 0.455 of a full one, the floor the bottom of the picture
+    ///     settles on), the peak detector's leak and the loop's filter (the
+    ///     ramp) — fitted to that ramp, rms 0.17 in gain. The detector's axis
+    ///     is taken as B-Y (the burst's constant part; R-Y is the switch's).
+    ///     Settled by: the JVC's decoder IC and its pin-5 network, or a
+    ///     photograph series with bursts of 2 and 3 states and no killer.
+    static constexpr float kAccDetectStates = 2.0f;    ///< detector charge time, burst states
+    static constexpr float kAccPeakLines    = 110.0f;  ///< peak detector leak, lines
+    static constexpr float kAccLoopLines    = 30.0f;   ///< control loop (pin 5), lines
+    static constexpr float kAccMaxGain      = 31.6f;   ///< [B] the > 30 dB range
 
     int   relative = 1;      ///< decoder switch against the Apple's: +1 / -1
     int   prevRelative = 1;
     float ident  = 0.0f;
     bool  colour = false;
     float saturation = 0.0f; ///< 0 killed .. 1 the user's setting
+    float accPeak = 1.0f;    ///< the A.C.C.'s held burst level (full burst = 1)
+    float accGain = 1.0f;    ///< chroma gain the A.C.C. applies
 
     /// Runs one scanline; returns the line's chroma.
     LineColour observe(const LineBurst& b);

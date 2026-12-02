@@ -70,7 +70,7 @@ public:
         bool page2 = false;
         int zoomIdx = 2;
         bool ntscColor = true;
-        bool aspect43 = false;
+        bool fit = true;          // the page follows the window
         int canvasPipeline = 0;
         std::string browserDir;
     };
@@ -135,6 +135,17 @@ private:
     bool page2 = false;             // false = page 1, true = page 2
 
     void renderPageButtons(layout::Flow& row);   // the page row (HgrPaintEditor_Layout.cpp)
+    // Put the edited page on the live screen (the page row's pick, and the
+    // notice's "Show it again"); from then on `watchShown_` says the editor
+    // checks each frame that it is still there (hgrpaint::shownPageLoss).
+    void showPickOnScreen();
+    bool watchShown_ = false;
+    void renderShownPageNotice(layout::Flow& row);
+    // View ▸ Keep this page on screen (off at every launch, never saved):
+    // the hold redoes the pick on a loss (stepPageHold, IHgrPaintHost.h).
+    PageHold hold_;
+    void setKeepOnScreen(bool on);
+    int lastFrame_ = -10;               // a frame with no render(): the window was closed
     bool grMode = false;            // lo-res GR blocks (40×48)
     bool dhgrMode = false;          // IIe double hi-res (140×192, 16 colours)
     bool dlgrMode = false;          // IIe double lo-res (80×48, 16 colours)
@@ -162,34 +173,17 @@ private:
     bool showGrid = false;
     bool rectFilled = false;
     bool showConflicts = false;     // palette-seam / DHGR-fringing overlay
-    bool aspect43 = false;          // aspect-correct (4:3) canvas display
     bool mirrorX = false;           // symmetric drawing about the vertical axis
     bool mirrorY = false;           // …and about the horizontal axis
-    // Onion-skin tracing layer: the imported source kept as a canvas overlay.
-    void* onionTex = nullptr;
-    bool  onionShow = false;
-    float onionAlpha = 0.40f;
-    // Overlay placement in logical 280-eq space + source UVs (crop window),
-    // computed once when the layer is armed so it aligns with a fit/letterbox
-    // or cropped import.
-    float onionX0 = 0, onionY0 = 0, onionW = 280, onionH = 192;
-    float onionU0 = 0, onionV0 = 0, onionU1 = 1, onionV1 = 1;
-    // Flipbook: preview the double-buffer animation by alternating the canvas
-    // between this page and its sibling (page 1↔2) at flipHz, and/or ghost the
-    // OTHER page over the canvas — the classic way to author page-flipped
-    // animation. Editing always targets the selected page.
-    bool  flipShow = false;
-    float flipHz = 4.0f;
-    bool  ghostOther = false;
-    float ghostAlpha = 0.35f;
-    std::vector<uint8_t>  flipShadow;    // other page's bytes (refreshed per frame)
-    std::vector<uint32_t> flipRgba;
-    void* flipTex = nullptr;
     // Floating-paste preview as one textured quad, used only when the clip
     // has more colour runs than one draw list can hold as rects (renderCanvas).
     std::vector<uint32_t> pasteRgba;
     void* pasteTex = nullptr;
-    bool wantFit = false;           // queued zoom-to-fit
+    bool wantFit = false;           // Fit was asked for (button, pinch)
+    // Fit: the page fills the window and follows its size, at whatever
+    // scale that takes; any zoom step leaves it for the ladder.
+    bool  fitToWindow = true;
+    float fitScale = 0.0f;          // the fitted scale this frame, 0 off Fit
     int  paletteMsbMode = 2;        // PaletteShift sub-mode: 0=clear,1=set,2=toggle
 
     // Text tool: a caret placed by clicking the canvas, then bbfont glyphs stamped
@@ -220,7 +214,7 @@ private:
     float canvasScrollX = 0, canvasScrollY = 0;
     float canvasScrollMaxX = 0, canvasScrollMaxY = 0;
     float canvasViewW = 0, canvasViewH = 0;
-    float canvasScale = 1.0f;       // screen px per 280-eq column (zoom × aspect)
+    float canvasScale = 1.0f;       // screen px per 280-eq column (the zoom)
     float canvasScaleY = 1.0f;      // screen px per scanline (zoom only)
     float pendingScrollX = -1, pendingScrollY = -1;
 
@@ -231,7 +225,6 @@ private:
     bool dragging = false;
     bool rmbErase = false;                // right-button quick-erase drag active
     bool panning  = false;                // middle-button canvas pan active
-    bool firstFit = true;                 // queue a zoom-to-fit on first open
     int dragStartX = 0, dragStartY = 0;   // for Line/Rectangle/Ellipse
     int lastX = -1, lastY = -1;           // for Pencil/Eraser interpolation
     int lastHoverX = -1, lastHoverY = -1; // persisted for the status bar
@@ -433,7 +426,8 @@ private:
     // follows the font, so nothing is clipped at a small window or a large
     // UI zoom; the bottom strip's height is measured, not assumed.
     void renderTopBar();        // page row + toolbar (file · edit · zoom · View · help · status)
-    void renderViewPopup();     // the toolbar's View menu: grid, colour, aspect, animation, onion
+    void zoomStep(int dir);     // one ladder rung; leaves Fit
+    void renderViewPopup();     // the toolbar's View menu: grid, seams, colour
     void renderToolPanel();     // left palette: tool buttons, the tool's options, navigator
     float toolPanelWidth() const;
     void renderColorBar(layout::Flow& row);   // colour palette along the bottom

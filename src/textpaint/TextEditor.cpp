@@ -1,0 +1,752 @@
+// POM2 Apple II Emulator
+// Copyright (C) 2026 VERHILLE Arnaud
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+// TextEditor — the editing core: the page, the edits and their history, the
+// tools, the keys and the canvas. The window around it is
+// TextEditor_Layout.cpp, the picture import TextEditor_Import.cpp.
+
+#include "TextEditor.h"
+
+#include "imgui.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <utility>
+#include <vector>
+
+namespace textpaint {
+
+namespace {
+constexpr int kTexH = kRows * kCellH;    // 192
+constexpr std::size_t kMaxUndo = 64;
+} // namespace
+
+TextEditor::TextEditor(hgrpaint::IHgrPaintHost* host_)
+    : host(host_),
+      shadow(kPageBytes, kBlank),
+      rgba(static_cast<std::size_t>(2 * kCols * kCellW) * kTexH, 0xFF000000u)
+{
+}
+
+TextEditor::~TextEditor()
+{
+    releaseGL();
+}
+
+void TextEditor::releaseGL()
+{
+    if (host) {
+        if (tex)            host->destroyTexture(tex);
+        if (pickerTex)      host->destroyTexture(pickerTex);
+        if (imp.srcTex)     host->destroyTexture(imp.srcTex);
+        if (imp.previewTex) host->destroyTexture(imp.previewTex);
+    }
+    tex = pickerTex = imp.srcTex = imp.previewTex = nullptr;
+    imp.srcDirty = !imp.shown.px.empty();
+}
+
+TextEditor::Session TextEditor::session() const
+{
+    Session s;
+    s.page2 = page2;
+    s.col80 = col80;
+    s.zoomIdx = zoomIdx;
+    s.fit = fitToWindow;
+    s.attr = attr;
+    s.current = current;
+    s.browserDir = browserDir;
+    return s;
+}
+
+void TextEditor::restoreSession(const Session& s)
+{
+    // 80 columns need the aux bank; an unknown attribute is normal.
+    switchPage(s.page2, s.col80 && host && host->supportsDhgr());
+    zoomIdx = std::clamp(s.zoomIdx, 0, kZoomLadderCount - 1);
+    fitToWindow = s.fit;
+    attr = (s.attr >= 0 && s.attr <= 2) ? s.attr : 0;
+    current = static_cast<uint8_t>(s.current & 0xFF);
+    browserDir = s.browserDir;
+}
+
+// ── The page ────────────────────────────────────────────────────────────────
+
+void TextEditor::switchPage(bool toPage2, bool toCol80)
+{
+    if (page2 == toPage2 && col80 == toCol80 &&
+        shadow.size() == static_cast<std::size_t>(toCol80 ? 2 * kPageBytes : kPageBytes)) return;
+    // The history holds ABSOLUTE addresses of the old page: close and drop it.
+    if (editOpen) endEdit();
+    painting = erasingRmb = selecting = false;
+    pasting = hasSel = false;
+    cursorOn = typingRun = false;
+    undo.clear();
+    redo.clear();
+    page2 = toPage2;
+    col80 = toCol80;
+    shadow.assign(static_cast<std::size_t>(col80 ? 2 * kPageBytes : kPageBytes), kBlank);
+    curX = std::min(curX, cols() - 1);
+    homeX = std::min(homeX, cols() - 1);
+}
+
+uint8_t TextEditor::cellAt(int x, int y) const
+{
+    const int off = cellBufferOffset(x, y, cols());
+    return off < 0 ? kBlank : shadow[static_cast<std::size_t>(off)];
+}
+
+uint16_t TextEditor::cellAddress(int x, int y, bool* aux) const
+{
+    const int off = cellBufferOffset(x, y, cols());
+    if (aux) *aux = col80 && off >= 0 && off < kPageBytes;
+    return static_cast<uint16_t>(base() + (off < 0 ? 0 : (off & 0x3FF)));
+}
+
+int TextEditor::shadowOffset(uint32_t addr) const
+{
+    if (addr & kAltCharSwitch) return -1;   // a switch, not a byte of the page
+    const int rel = static_cast<int>(addr & 0xFFFF) - base();
+    if (rel < 0 || rel >= kPageBytes) return -1;
+    if (!col80) return rel;
+    return (addr & kAuxFlag) ? rel : rel + kPageBytes;
+}
+
+void TextEditor::poke(uint32_t addr, uint8_t v)
+{
+    if (!host) return;
+    if (addr & kAltCharSwitch) {             // undo / redo of an import's ALTCHARSET
+        host->setAltCharSet(v != 0);
+        altChar = v != 0;
+        return;
+    }
+    // The hole rule, once more at the last step: nothing here may reach one.
+    if (isScreenHole(static_cast<int>(addr & 0x3FF))) return;
+    if (addr & kAuxFlag) host->pokeAuxByte(static_cast<uint16_t>(addr), v);
+    else                 host->pokeByte(static_cast<uint16_t>(addr), v);
+}
+
+void TextEditor::setCell(int x, int y, uint8_t code)
+{
+    const int off = cellBufferOffset(x, y, cols());
+    if (off < 0 || isScreenHole(off)) return;
+    const uint8_t old = shadow[static_cast<std::size_t>(off)];
+    if (old == code) return;
+    shadow[static_cast<std::size_t>(off)] = code;
+    bool aux = false;
+    const uint32_t addr = cellAddress(x, y, &aux) | (aux ? kAuxFlag : 0u);
+    pending.push_back({addr, old, code});
+    poke(addr, code);
+}
+
+// ── Edits and history ───────────────────────────────────────────────────────
+
+void TextEditor::beginEdit(bool batch)
+{
+    if (editOpen) return;
+    editOpen = true;
+    pending.clear();
+    editBatched = batch && host;
+    if (editBatched) host->beginBatch();
+}
+
+void TextEditor::endEdit(bool mergeWithLast)
+{
+    if (!editOpen) return;
+    editOpen = false;
+    if (editBatched && host) host->endBatch();
+    editBatched = false;
+    if (pending.empty()) return;
+    if (mergeWithLast && !undo.empty()) {
+        undo.back().insert(undo.back().end(), pending.begin(), pending.end());
+    } else {
+        undo.push_back(std::move(pending));
+        if (undo.size() > kMaxUndo) undo.erase(undo.begin());
+    }
+    pending.clear();
+    redo.clear();
+}
+
+void TextEditor::doUndo()
+{
+    if (editOpen) endEdit();
+    painting = erasingRmb = false;
+    typingRun = false;
+    if (undo.empty()) return;
+    std::vector<Edit> ops = std::move(undo.back());
+    undo.pop_back();
+    if (host) host->beginBatch();
+    for (auto it = ops.rbegin(); it != ops.rend(); ++it) {
+        const int off = shadowOffset(it->addr);
+        if (off >= 0) shadow[static_cast<std::size_t>(off)] = it->oldVal;
+        poke(it->addr, it->oldVal);
+    }
+    if (host) host->endBatch();
+    redo.push_back(std::move(ops));
+    if (redo.size() > kMaxUndo) redo.erase(redo.begin());
+}
+
+void TextEditor::doRedo()
+{
+    if (editOpen) endEdit();
+    painting = erasingRmb = false;
+    typingRun = false;
+    if (redo.empty()) return;
+    std::vector<Edit> ops = std::move(redo.back());
+    redo.pop_back();
+    if (host) host->beginBatch();
+    for (const Edit& e : ops) {
+        const int off = shadowOffset(e.addr);
+        if (off >= 0) shadow[static_cast<std::size_t>(off)] = e.newVal;
+        poke(e.addr, e.newVal);
+    }
+    if (host) host->endBatch();
+    undo.push_back(std::move(ops));
+    if (undo.size() > kMaxUndo) undo.erase(undo.begin());
+}
+
+void TextEditor::clearPage()
+{
+    if (editOpen) endEdit();
+    typingRun = false;
+    beginEdit(true);
+    for (int y = 0; y < kRows; ++y)
+        for (int x = 0; x < cols(); ++x) setCell(x, y, kBlank);
+    endEdit();
+    status = "Page cleared to spaces (Undo brings it back)";
+}
+
+// ── Tools ───────────────────────────────────────────────────────────────────
+
+void TextEditor::pickTool(Tool t)
+{
+    if (t == tool) return;
+    if (editOpen) endEdit();
+    painting = erasingRmb = false;
+    if (t != Tool::Type) { cursorOn = false; typingRun = false; }
+    if (t != Tool::Eyedropper) prevTool = t;
+    else prevTool = tool;
+    tool = t;
+}
+
+Attr TextEditor::typedAttr() const
+{
+    if (attr == 1) return Attr::Inverse;
+    if (attr == 2) return altChar ? Attr::MouseText : Attr::Flash;
+    return Attr::Normal;
+}
+
+void TextEditor::fillRun(int x, int y, uint8_t code)
+{
+    const int w = cols();
+    if (x < 0 || x >= w || y < 0 || y >= kRows) return;
+    const uint8_t seed = cellAt(x, y);
+    if (seed == code) return;
+    std::vector<uint8_t> seen(static_cast<std::size_t>(w) * kRows, 0);
+    std::vector<std::pair<int, int>> stack{{x, y}};
+    seen[static_cast<std::size_t>(y * w + x)] = 1;
+    while (!stack.empty()) {
+        const auto [cx, cy] = stack.back();
+        stack.pop_back();
+        setCell(cx, cy, code);
+        const int nb[4][2] = {{cx - 1, cy}, {cx + 1, cy}, {cx, cy - 1}, {cx, cy + 1}};
+        for (const auto& n : nb) {
+            if (n[0] < 0 || n[0] >= w || n[1] < 0 || n[1] >= kRows) continue;
+            const std::size_t i = static_cast<std::size_t>(n[1] * w + n[0]);
+            if (seen[i] || cellAt(n[0], n[1]) != seed) continue;
+            seen[i] = 1;
+            stack.emplace_back(n[0], n[1]);
+        }
+    }
+}
+
+void TextEditor::typeChar(unsigned ch)
+{
+    const Attr a = typedAttr();
+    const int code = screenCode(ch, a, altChar, lowercase());
+    if (code < 0) {
+        char msg[96];
+        std::snprintf(msg, sizeof msg, "No %s glyph for '%c' %s", attrName(a), static_cast<char>(ch),
+                      a == Attr::MouseText ? "(MouseText: @ A-Z [ \\ ] ^ _)" : "");
+        status = msg;
+        return;
+    }
+    beginEdit(true);
+    setCell(curX, curY, static_cast<uint8_t>(code));
+    endEdit(typingRun);
+    typingRun = true;
+    // On to the next cell; the end of a row wraps to the next one, and the
+    // last cell of the page stays put (nothing scrolls).
+    if (curX + 1 < cols()) ++curX;
+    else if (curY + 1 < kRows) { curX = 0; ++curY; }
+}
+
+void TextEditor::moveCursor(int dx, int dy)
+{
+    if (dx < 0) {
+        if (curX > 0) --curX;
+        else if (curY > 0) { curX = cols() - 1; --curY; }
+    } else if (dx > 0) {
+        if (curX + 1 < cols()) ++curX;
+        else if (curY + 1 < kRows) { curX = 0; ++curY; }
+    }
+    curY = std::clamp(curY + dy, 0, kRows - 1);
+}
+
+void TextEditor::copySelection(bool cut)
+{
+    if (!hasSel) return;
+    const int x0 = std::min(selX0, selX1), x1 = std::max(selX0, selX1);
+    const int y0 = std::min(selY0, selY1), y1 = std::max(selY0, selY1);
+    clip.w = x1 - x0 + 1;
+    clip.h = y1 - y0 + 1;
+    clip.codes.assign(static_cast<std::size_t>(clip.w) * static_cast<std::size_t>(clip.h), kBlank);
+    for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x)
+            clip.codes[static_cast<std::size_t>((y - y0) * clip.w + (x - x0))] = cellAt(x, y);
+    if (cut) fillSelection(kBlank);
+    status = std::string(cut ? "Cut " : "Copied ") + std::to_string(clip.w) + " x " +
+             std::to_string(clip.h) + " cells";
+}
+
+void TextEditor::pasteAt(int x, int y)
+{
+    if (clip.w <= 0) return;
+    if (editOpen) endEdit();
+    beginEdit(true);
+    for (int cy = 0; cy < clip.h; ++cy)
+        for (int cx = 0; cx < clip.w; ++cx)
+            setCell(x + cx, y + cy, clip.codes[static_cast<std::size_t>(cy * clip.w + cx)]);
+    endEdit();
+}
+
+void TextEditor::fillSelection(uint8_t code)
+{
+    if (!hasSel) return;
+    if (editOpen) endEdit();
+    beginEdit(true);
+    for (int y = std::min(selY0, selY1); y <= std::max(selY0, selY1); ++y)
+        for (int x = std::min(selX0, selX1); x <= std::max(selX0, selX1); ++x)
+            setCell(x, y, code);
+    endEdit();
+}
+
+// ── Keys ────────────────────────────────────────────────────────────────────
+
+// The keyboard is the editor's from THIS frame's end on. Two writes, because
+// of when each is read:
+//   * the GLFW callbacks run in glfwPollEvents at the START of the next
+//     iteration (main.cpp:1172), before its ImGui::NewFrame (main.cpp:1299),
+//     and test io.WantCaptureKeyboard as it is now (main.cpp:95 for a
+//     character, main.cpp:179 keychord::routeHostKey for a key);
+//   * SetNextFrameWantCaptureKeyboard only lands at that NewFrame
+//     (imgui.cpp:11234 stores it, :5747-5748 applies it inside
+//     UpdateHoveredWindowAndCaptureFlags, called from NewFrame at :5993).
+// So the flag is ALSO set directly: the very next poll sees it. ImGui
+// recomputes it at every NewFrame (imgui.cpp:5739), where the override keeps
+// it true while typing; nothing else in ImGui reads it.
+void TextEditor::holdKeyboard()
+{
+    ImGui::SetNextFrameWantCaptureKeyboard(true);
+    ImGui::GetIO().WantCaptureKeyboard = true;
+}
+
+void TextEditor::handleKeys()
+{
+    // The keyboard is the Apple II's except while the text cursor is on.
+    // Losing the focus (another window, a dialog of ours) ends the typing.
+    if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
+        if (cursorOn) { cursorOn = false; typingRun = false; }
+        return;
+    }
+    ImGuiIO& io = ImGui::GetIO();
+    if (io.WantTextInput) return;   // one of the editor's own fields has them
+    // Typing: the keys are the editor's. POM2's GLFW callbacks hand a key
+    // or a character to the guest only while ImGui does not capture the
+    // keyboard (main.cpp glfw_char_callback, keychord::routeHostKey), and
+    // they still pass the global chords — F11/F12, Ctrl+Alt+F/G, the quick
+    // slots (which only stop for WantTextInput, left false here). The same
+    // mechanism as the Memory Viewer's hex entry. Cursor off, nothing is
+    // captured: the single-key tool shortcuts below follow the Paint
+    // editor's rule (window focused, no text field active).
+    if (typing()) holdKeyboard();
+    auto pressed = [](ImGuiKey k, bool repeat = false) { return ImGui::IsKeyPressed(k, repeat); };
+
+    if (io.KeyCtrl) {
+        if (pressed(ImGuiKey_Z, true)) { if (io.KeyShift) doRedo(); else doUndo(); }
+        if (pressed(ImGuiKey_Y, true)) doRedo();
+        if (pressed(ImGuiKey_C)) copySelection(false);
+        if (pressed(ImGuiKey_X)) copySelection(true);
+        if (pressed(ImGuiKey_V) && clip.w > 0) {
+            pasting = true;
+            pasteX = hasSel ? std::min(selX0, selX1) : 0;
+            pasteY = hasSel ? std::min(selY0, selY1) : 0;
+        }
+        return;
+    }
+
+    if (typing()) {
+        // TEXT: every printable key goes to the page; none is a shortcut.
+        for (const ImWchar c : io.InputQueueCharacters)
+            if (c >= 0x20 && c < 0x7F) typeChar(c);
+        auto step = [&](int dx, int dy) { typingRun = false; moveCursor(dx, dy); };
+        if (pressed(ImGuiKey_LeftArrow, true))  step(-1, 0);
+        if (pressed(ImGuiKey_RightArrow, true)) step(+1, 0);
+        if (pressed(ImGuiKey_UpArrow, true))    step(0, -1);
+        if (pressed(ImGuiKey_DownArrow, true))  step(0, +1);
+        if (pressed(ImGuiKey_Home))             { typingRun = false; curX = 0; }
+        if (pressed(ImGuiKey_Enter) || pressed(ImGuiKey_KeypadEnter)) {
+            curX = homeX;
+            curY = std::min(curY + 1, kRows - 1);
+        }
+        if (pressed(ImGuiKey_Backspace, true)) {
+            if (curX > 0 || curY > 0) {
+                moveCursor(-1, 0);
+                beginEdit(true);
+                setCell(curX, curY, kBlank);
+                endEdit(typingRun);
+                typingRun = true;
+            }
+        }
+        if (pressed(ImGuiKey_Delete, true)) {
+            beginEdit(true);
+            setCell(curX, curY, kBlank);
+            endEdit(typingRun);
+            typingRun = true;
+        }
+        if (pressed(ImGuiKey_Escape)) { cursorOn = false; typingRun = false; }
+        return;
+    }
+
+    if (pressed(ImGuiKey_Escape)) { pasting = false; hasSel = false; }
+    if (pasting) {
+        if (pressed(ImGuiKey_LeftArrow, true))  pasteX = std::max(pasteX - 1, 1 - clip.w);
+        if (pressed(ImGuiKey_RightArrow, true)) pasteX = std::min(pasteX + 1, cols() - 1);
+        if (pressed(ImGuiKey_UpArrow, true))    pasteY = std::max(pasteY - 1, 1 - clip.h);
+        if (pressed(ImGuiKey_DownArrow, true))  pasteY = std::min(pasteY + 1, kRows - 1);
+        if (pressed(ImGuiKey_Enter) || pressed(ImGuiKey_KeypadEnter)) {
+            pasteAt(pasteX, pasteY);
+            pasting = false;
+        }
+    }
+    if (hasSel && !pasting && (pressed(ImGuiKey_Delete) || pressed(ImGuiKey_Backspace)))
+        fillSelection(kBlank);
+    if (pressed(ImGuiKey_T)) pickTool(Tool::Type);
+    if (pressed(ImGuiKey_P)) pickTool(Tool::Pencil);
+    if (pressed(ImGuiKey_E)) pickTool(Tool::Eraser);
+    if (pressed(ImGuiKey_F)) pickTool(Tool::Fill);
+    if (pressed(ImGuiKey_I)) pickTool(Tool::Eyedropper);
+    if (pressed(ImGuiKey_S)) pickTool(Tool::Select);
+    if (pressed(ImGuiKey_G)) showGrid = !showGrid;
+    if (pressed(ImGuiKey_Equal) || pressed(ImGuiKey_KeypadAdd)) zoomStep(+1);
+    if (pressed(ImGuiKey_Minus) || pressed(ImGuiKey_KeypadSubtract)) zoomStep(-1);
+}
+
+// ── The canvas ──────────────────────────────────────────────────────────────
+
+void TextEditor::zoomStep(int dir)
+{
+    // Out of Fit, a step down lands on the rung at or below the fitted scale.
+    const bool between = fitToWindow && fitScale > 0.0f &&
+                         static_cast<float>(kZoomLadder[zoomIdx]) < fitScale;
+    fitToWindow = false;
+    if (dir < 0 && between) return;
+    zoomIdx = std::clamp(zoomIdx + dir, 0, kZoomLadderCount - 1);
+}
+
+void TextEditor::renderCanvas()
+{
+    // What the canvas shows: the page, plus a floating paste where it would land.
+    std::vector<uint8_t> view = shadow;
+    if (pasting && clip.w > 0)
+        for (int cy = 0; cy < clip.h; ++cy)
+            for (int cx = 0; cx < clip.w; ++cx) {
+                const int off = cellBufferOffset(pasteX + cx, pasteY + cy, cols());
+                if (off >= 0) view[static_cast<std::size_t>(off)] =
+                    clip.codes[static_cast<std::size_t>(cy * clip.w + cx)];
+            }
+    const int texW = cols() * kCellW;
+    std::fill(rgba.begin(), rgba.end(), 0xFF000000u);
+    if (host) {
+        host->renderTextPage(col80 ? view.data() + kPageBytes : view.data(),
+                             col80 ? view.data() : nullptr, col80, altChar, rgba.data(), false);
+        tex = host->uploadTexture(tex, rgba.data(), texW, kTexH, /*linear=*/false);
+    }
+
+    ImGui::BeginChild("txcanvas", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
+    const float pageW = static_cast<float>(kCols * kCellW);   // the 280-dot footprint
+    float scale = static_cast<float>(kZoomLadder[zoomIdx]);
+
+    int pinchSteps = 0;
+    ImVec2 pinchAt(0.0f, 0.0f);
+    bool pinchFit = false;
+    if (hgrpaint::pinchLadder(host, pinchAcc, pinchSteps, pinchAt, pinchFit) && pinchFit) wantFit = true;
+    if (wantFit) { wantFit = false; fitToWindow = true; }
+    // Fit: the page fills the window and follows it (as in the Paint editor).
+    if (fitToWindow) {
+        const ImVec2 win = ImGui::GetWindowSize();
+        scale = std::max(1.0f, std::min((win.x - 1.0f) / pageW, (win.y - 1.0f) / static_cast<float>(kTexH)));
+        for (int i = 0; i < kZoomLadderCount; ++i)
+            if (static_cast<float>(kZoomLadder[i]) <= scale) zoomIdx = i;
+    }
+    fitScale = fitToWindow ? scale : 0.0f;
+    {   // The wheel (or a pinch) steps the ladder about the pointer.
+        ImGuiIO& io = ImGui::GetIO();
+        int step = pinchSteps;
+        ImVec2 anchor = pinchAt;
+        if (step == 0 && ImGui::IsWindowHovered() && io.MouseWheel != 0.0f) {
+            step = io.MouseWheel > 0 ? 1 : -1;
+            anchor = io.MousePos;
+        }
+        if (step != 0) {
+            int ni = std::clamp(zoomIdx + step, 0, kZoomLadderCount - 1);
+            if (fitToWindow && step < 0 && static_cast<float>(kZoomLadder[zoomIdx]) < scale) ni = zoomIdx;
+            if (ni != zoomIdx || fitToWindow) {
+                const ImVec2 cur = ImGui::GetCursorScreenPos();
+                const float lx = (anchor.x - cur.x) / scale, ly = (anchor.y - cur.y) / scale;
+                fitToWindow = false;
+                zoomIdx = ni;
+                const float ns = static_cast<float>(kZoomLadder[zoomIdx]);
+                // The dot under the anchor stays under it: the page origin
+                // is at window + padding - scroll.
+                ImGui::SetScrollX(lx * ns + ImGui::GetScrollX() - (anchor.x - cur.x));
+                ImGui::SetScrollY(ly * ns + ImGui::GetScrollY() - (anchor.y - cur.y));
+                scale = ns;
+            }
+        }
+    }
+
+    const ImVec2 size(pageW * scale, static_cast<float>(kTexH) * scale);
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##txcanvasimg", size,
+                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+    const bool hovered = ImGui::IsItemHovered();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (host && tex)
+        dl->AddImage(host->textureToImTexture(tex), origin, ImVec2(origin.x + size.x, origin.y + size.y));
+
+    const float cw = size.x / static_cast<float>(cols());
+    const float ch = static_cast<float>(kCellH) * scale;
+    auto cellMin = [&](int x, int y) { return ImVec2(origin.x + x * cw, origin.y + y * ch); };
+
+    if (showGrid && ch >= 12.0f) {
+        const ImU32 g = IM_COL32(90, 90, 90, 110);
+        for (int x = 0; x <= cols(); ++x)
+            dl->AddLine(cellMin(x, 0), cellMin(x, kRows), g);
+        for (int y = 0; y <= kRows; ++y)
+            dl->AddLine(cellMin(0, y), cellMin(cols(), y), g);
+    }
+
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const int cx = std::clamp(static_cast<int>((mouse.x - origin.x) / cw), 0, cols() - 1);
+    const int cy = std::clamp(static_cast<int>((mouse.y - origin.y) / ch), 0, kRows - 1);
+    if (hovered) { hoverX = cx; hoverY = cy; }
+    else if (!ImGui::IsWindowHovered()) { hoverX = hoverY = -1; }
+
+    const bool phase = (static_cast<int>(ImGui::GetTime() * 3.0) & 1) != 0;
+    if (hovered && !pasting && tool != Tool::Select) {
+        const ImVec2 a = cellMin(cx, cy);
+        dl->AddRect(a, ImVec2(a.x + cw, a.y + ch), IM_COL32(120, 180, 255, 160));
+    }
+    if (hasSel && !pasting) {
+        const ImVec2 a = cellMin(std::min(selX0, selX1), std::min(selY0, selY1));
+        const ImVec2 b = cellMin(std::max(selX0, selX1) + 1, std::max(selY0, selY1) + 1);
+        dl->AddRect(a, b, phase ? IM_COL32(255, 255, 255, 255) : IM_COL32(0, 0, 0, 255));
+        dl->AddRect(ImVec2(a.x - 1, a.y - 1), ImVec2(b.x + 1, b.y + 1),
+                    phase ? IM_COL32(0, 0, 0, 255) : IM_COL32(255, 255, 255, 255));
+    }
+    if (pasting)
+        dl->AddRect(cellMin(pasteX, pasteY), cellMin(pasteX + clip.w, pasteY + clip.h),
+                    IM_COL32(255, 220, 60, 235), 0, 0, 2.0f);
+    if (typing()) {
+        const ImVec2 a = cellMin(curX, curY);
+        dl->AddRect(a, ImVec2(a.x + cw, a.y + ch),
+                    phase ? IM_COL32(255, 220, 60, 255) : IM_COL32(255, 220, 60, 90), 0, 0, 2.0f);
+    }
+
+    // ── The mouse, by tool ────────────────────────────────────────────────
+    auto stampLine = [&](int x0, int y0, int x1, int y1, uint8_t code) {
+        int dx = std::abs(x1 - x0), dy = -std::abs(y1 - y0);
+        const int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+        int err = dx + dy;
+        for (;;) {
+            setCell(x0, y0, code);
+            if (x0 == x1 && y0 == y1) break;
+            const int e2 = 2 * err;
+            if (e2 >= dy) { err += dy; x0 += sx; }
+            if (e2 <= dx) { err += dx; y0 += sy; }
+        }
+    };
+    const bool eyedrop = tool == Tool::Eyedropper || ImGui::GetIO().KeyAlt;
+    if (pasting) {
+        if (hovered) { pasteX = cx; pasteY = cy; }
+        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { pasteAt(pasteX, pasteY); pasting = false; }
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) pasting = false;
+    } else {
+        // Right drag: quick erase to spaces, whatever the tool but Select.
+        if (!painting && tool != Tool::Select && hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+            if (editOpen) endEdit();
+            typingRun = false;
+            erasingRmb = true;
+            beginEdit(false);
+            setCell(cx, cy, kBlank);
+            lastX = cx; lastY = cy;
+        } else if (erasingRmb && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+            if (cx != lastX || cy != lastY) { stampLine(lastX, lastY, cx, cy, kBlank); lastX = cx; lastY = cy; }
+        }
+        if (erasingRmb && !ImGui::IsMouseDown(ImGuiMouseButton_Right)) { endEdit(); erasingRmb = false; }
+
+        if (!erasingRmb && hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            if (eyedrop) {
+                current = cellAt(cx, cy);
+                char msg[48];
+                std::snprintf(msg, sizeof msg, "Picked $%02X", current);
+                status = msg;
+                if (tool == Tool::Eyedropper)
+                    pickTool(prevTool == Tool::Eyedropper ? Tool::Pencil : prevTool);
+            } else if (tool == Tool::Type) {
+                cursorOn = true;
+                typingRun = false;
+                curX = homeX = cx;
+                curY = cy;
+                // From this frame: handleKeys ran before the canvas, so
+                // without this the first key after the click would reach
+                // the Apple II.
+                holdKeyboard();
+            } else if (tool == Tool::Select) {
+                selecting = hasSel = true;
+                selX0 = selX1 = cx;
+                selY0 = selY1 = cy;
+            } else if (tool == Tool::Fill) {
+                if (editOpen) endEdit();
+                beginEdit(true);
+                fillRun(cx, cy, current);
+                endEdit();
+            } else {   // Pencil / Eraser: a drag is one undo step, written live
+                if (editOpen) endEdit();
+                painting = true;
+                beginEdit(false);
+                setCell(cx, cy, tool == Tool::Eraser ? kBlank : current);
+                lastX = cx; lastY = cy;
+            }
+        }
+        if (painting && ImGui::IsMouseDown(ImGuiMouseButton_Left) && (cx != lastX || cy != lastY)) {
+            stampLine(lastX, lastY, cx, cy, tool == Tool::Eraser ? kBlank : current);
+            lastX = cx; lastY = cy;
+        }
+        if (selecting && ImGui::IsMouseDown(ImGuiMouseButton_Left)) { selX1 = cx; selY1 = cy; }
+        // The release — or a release that never came (focus lost mid-drag):
+        // either way the drag ends here, its edits committed.
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            if (painting) { endEdit(); painting = false; }
+            selecting = false;
+        }
+    }
+    ImGui::EndChild();
+}
+
+// ── The machine's glyphs ────────────────────────────────────────────────────
+
+void TextEditor::refreshGlyphs()
+{
+    // Twice a second, or at once when ALTCHARSET flips: a character ROM
+    // swapped from the toolbar shows up in the grid without a reopen.
+    const int frame = ImGui::GetFrameCount();
+    const bool stale = !glyphsOk || glyphsAlt != altChar || frame - glyphsFrame >= 30;
+    if (!stale && pickerPhase == flashOn) return;
+    if (stale) {
+        glyphsFrame = frame;
+        glyphsAlt = altChar;
+        glyphsOk = host && host->characterSetGlyphs(0, altChar, glyphs);
+    }
+    // The grid blinks with the screen: flashing codes in the machine's phase.
+    pickerPhase = flashOn;
+    // The character grid: 16 x 16 codes of 7 x 8 dots.
+    constexpr int W = 16 * kCellW, H = 16 * kCellH;
+    pickerRgba.assign(static_cast<std::size_t>(W) * H, 0xFF141414u);
+    if (glyphsOk)
+        for (int code = 0; code < 256; ++code) {
+            const auto rows = shownGlyph(glyphs.rows, static_cast<uint8_t>(code), altChar,
+                                         glyphs.altSet, flashOn);
+            for (int r = 0; r < kCellH; ++r)
+                for (int c = 0; c < kCellW; ++c)
+                    if ((rows[static_cast<std::size_t>(r)] >> c) & 1)
+                        pickerRgba[static_cast<std::size_t>(((code / 16) * kCellH + r) * W +
+                                                            (code % 16) * kCellW + c)] = 0xFFE8E8E8u;
+        }
+    if (host) pickerTex = host->uploadTexture(pickerTex, pickerRgba.data(), W, H, false);
+}
+
+// ── The window ──────────────────────────────────────────────────────────────
+
+void TextEditor::render(const std::vector<uint8_t>& memory, const std::vector<uint8_t>* aux)
+{
+    // A window closed (not drawn last frame) ended the typing: the
+    // keyboard went back to the Apple II with it.
+    const int frame = ImGui::GetFrameCount();
+    if (frame - lastFrame > 1) { cursorOn = false; typingRun = false; hold.release(); }
+    lastFrame = frame;
+    liveKnown = host && host->liveVideo(live);
+    if (liveKnown) { liveIie = live.iie; altChar = live.iie && live.altChar; }
+    flashOn = host && host->textFlashPhase();
+    if (col80 && !(host && host->supportsDhgr())) switchPage(page2, false);
+
+    // The page from live RAM, every frame: what a running program writes
+    // shows, and an edit starts from the bytes as they are.
+    const std::size_t b = base();
+    if (memory.size() >= b + kPageBytes)
+        std::copy(memory.begin() + static_cast<std::ptrdiff_t>(b),
+                  memory.begin() + static_cast<std::ptrdiff_t>(b + kPageBytes),
+                  shadow.begin() + (col80 ? kPageBytes : 0));
+    if (col80) {
+        if (aux && aux->size() >= b + kPageBytes)
+            std::copy(aux->begin() + static_cast<std::ptrdiff_t>(b),
+                      aux->begin() + static_cast<std::ptrdiff_t>(b + kPageBytes), shadow.begin());
+        else
+            std::fill(shadow.begin(), shadow.begin() + kPageBytes, kBlank);
+    }
+
+    refreshGlyphs();
+    handleKeys();
+    renderTopBar();
+    ImGui::Separator();
+
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float bottomH = bottomStripH > 0.0f
+        ? bottomStripH
+        : ImGui::GetFrameHeightWithSpacing() + ImGui::GetTextLineHeightWithSpacing() + st.ItemSpacing.y * 2.0f;
+    ImGui::BeginChild("txbody", ImVec2(0.0f, -bottomH), ImGuiChildFlags_None);
+    {
+        ImGui::BeginChild("txtools", ImVec2(toolPanelWidth(), 0.0f), ImGuiChildFlags_Borders);
+        renderToolPanel();
+        ImGui::EndChild();
+        ImGui::SameLine();
+        ImGui::BeginChild("txcanvasside", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
+        renderCanvas();
+        ImGui::EndChild();
+    }
+    ImGui::EndChild();
+    const float bodyBottom = ImGui::GetItemRectMax().y;
+    ImGui::Separator();
+    renderBottom();
+    bottomStripH = std::ceil(ImGui::GetCursorScreenPos().y - st.ItemSpacing.y - bodyBottom);
+
+    renderFileBrowser();
+    renderImport();
+}
+
+} // namespace textpaint

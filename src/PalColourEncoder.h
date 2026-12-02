@@ -1,0 +1,153 @@
+// POM2 Apple II Emulator
+// Copyright (C) 2026 VERHILLE Arnaud
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+// The PAL //e's colour encoder — the circuit Apple added to the NTSC
+// motherboard to make the PAL one, from the dot stream to the chroma a PAL
+// monitor decodes. One concern: which colour (Y, U, V) each 4-dot pattern
+// leaves the Apple as. What the monitor then does with the line's burst
+// (killer, switch, delay line) is BurstMonitor.h; the burst's timing is
+// ColourBurst.h.
+//
+// [B] Sather, Understanding the Apple IIe (1985), Fig. 8.6 p. 8-18 ("PAL
+//     Motherboard Video Circuits", an Apple drawing) and pp. 8-17..8-19:
+//     "The dot patterns on the PICTURE' (SEROUT') line are shifted at 14 MHz
+//     to an LS164 ... and sampled as 4-dot patterns ... Every time COLOR
+//     REFERENCE rises, a new 4-dot pattern is latched in an LS175 quad D
+//     flip-flop ... The 4-bit color word is converted through summing
+//     resistors to DC voltage levels representing weighted R-Y ... and B-Y
+//     ... applied to the R-Y and B-Y reference inputs of a TCA650", used
+//     backwards, as a modulator; "The modulation balance controls are
+//     adjusted so there is no chrominance signal ... when the 4-bit color
+//     word is 1111"; the LUMINANCE is the delayed dot pattern, inverted,
+//     through "a gated trap which removes 3.56 MHz variations ... during
+//     GRAPHICS time".
+//     Read off the figure: LS164 (UC14) Q3, Q4, Q5, Q6 -> LS175 (UA15) D3,
+//     D0, D1, D2 (newest to oldest), clocked by CLRREF, /CLR = GR+2. Net
+//     "R-Y" (TCA650 pin 6, through R54 10k): Q0 via R47 2.2k, Q2' via R51
+//     2.2k. Net "B-Y" (pin 7, through R53 10k): Q0' via R48 2.2k, Q1 via
+//     R49 1k, Q2 via R50 2.2k, Q3' via R52 1k (Q1', Q3 unused). Burst: Q9's
+//     emitter (+ step, R57 56k) on pin 7, its collector (- step, R60 56k)
+//     on pin 6 — "B-Y raises and R-Y lowers".
+// [B] Philips, Integrated Circuits Part 2, Bipolar ICs for video equipment
+//     (1980), TCA650: pin 13 is the "(R-Y) chrominance output" and the "PAL
+//     switch ... reverses the phase of the (R-Y) component"; pin 15 the
+//     (B-Y) one; pin 9 feeds the (B-Y) demodulator, whose reference is pin
+//     7; pin 11 the (R-Y) demodulator, reference pin 6. Fig. 8.6 crosses
+//     them: pin 13 -> the 90-degree network -> pin 9, pin 15 -> pin 11. So
+//     the net Apple's drawing calls "B-Y" (pin 7) modulates the
+//     phase-ALTERNATED carrier — it is V — and the "R-Y" net (pin 6) the
+//     constant one — it is U. Sather's text has pin 15 alternating; three
+//     things side with the data sheet: Apple's own balance pots (the one on
+//     the pin-7 net is "V BAL", the pin-6 one "U BAL"), the burst (V raised,
+//     U lowered is the standard PAL burst at 135 degrees), and the
+//     photographs below — Sather's reading puts the hues in the wrong
+//     order around the circle.
+//
+// Consequence, and the reason PAL colours are not NTSC's: with a = d0 - d2
+// and b = d1 - d3 (d = the lit dots on D0..D3),
+//     U = -cU * a,     V = -cV * (b - a * R49/R48)
+// — a skewed, unequal pair of axes, not four hues 90 degrees apart. HGR's
+// green and violet (a = b) land on the short combination, orange and blue
+// (a = -b) on the long one.
+//
+// [A] real PAL //e + JVC TM-1010PN, photographs of 2026-12-02 (five-bar
+//     test picture, private): hue within 10 degrees of the model on all
+//     four HGR colours, green/violet 0.51 of orange/blue's chroma (model
+//     0.58), the half-dot-less path giving green for orange and violet for
+//     blue. DEV.md § PAL colour encoder has the table.
+
+#ifndef POM2_PAL_COLOUR_ENCODER_H
+#define POM2_PAL_COLOUR_ENCODER_H
+
+#include <array>
+#include <cstdint>
+
+namespace pom2::palenc {
+
+/// A colour as the PAL monitor decodes it, its switch in step: luminance
+/// (black 0, white 1) and the chroma's U, V in the same units.
+struct Yuv {
+    float y = 0.0f;
+    float u = 0.0f;
+    float v = 0.0f;
+};
+
+/// The 4-dot window the LS175 latches, as POM2 numbers it everywhere: bit i
+/// is a lit dot at colour-reference phase i — the lo-res palette index
+/// (Apple2Display::kLoResPalette) and the OpenEmulator demod's phase k.
+/// [B] Fig. 8.6's wiring gives the order of the four latch bits in time;
+/// [A] which of the four alignments against the dot stream: the only one
+/// the photographs admit (D0..D3 = phases 3..0). Settled in [B] by Sather's
+/// CLRREF / 14M timing on the LS164.
+Yuv encodeNibble(unsigned nibble);
+
+/// The same colour as POM2's framebuffer pixel (ABGR, R the lowest byte,
+/// like kLoResPalette), through the YUV->RGB matrix the OE demod uses,
+/// clamped to 0..255.
+std::uint32_t rgbOf(const Yuv& c);
+
+/// The 16 lo-res / double-hi-res colours (and HGR's through them).
+const std::array<std::uint32_t, 16>& palette();
+
+/// The encoder as a map on the chroma a 4-phase demodulator recovers from
+/// the dot stream: with Un = (p1 - p3) / 2 and Vn = (p0 - p2) / 2 (what the
+/// OE demod's FIR gives for a steady pattern), the PAL colour is
+///     U = uu * Un + uv * Vn,    V = vu * Un + vv * Vn.
+/// Exact because the circuit is linear in the latched bits. [F] The LS175
+/// holds a word for a whole CLRREF cycle; a sliding FIR instead of that
+/// sample-and-hold differs only on the 4 dots around a colour edge, where
+/// the monitor's chroma bandwidth blurs both alike.
+struct ChromaMatrix {
+    float uu = 1.0f, uv = 0.0f;
+    float vu = 0.0f, vv = 1.0f;
+};
+const ChromaMatrix& chromaMatrix();
+
+/// Which machines have this encoder. [B] Sather p. 8-17: the PAL //e
+/// motherboard ("an American motherboard with ... a built-in Eurocolor
+/// card"). Not the //c PAL: [A, reported] its composite output is
+/// monochrome on a PAL monitor and PAL colour needs Apple's A2M4023
+/// adapter (lukazi, "IIc PAL colour", 2015; hackaday.io project 183445);
+/// [E] its onboard burst is the NTSC-style 3.56 MHz one (applefritter node
+/// 33920). Its composite keeps the NTSC rules (Apple2Display_Burst.cpp);
+/// DEV § PAL colour encoder has the open owner question. Settled by: the
+/// European //c's and the A2M4023's schematics.
+inline bool fittedTo(bool palStandard, bool iicClass)
+{
+    return palStandard && !iicClass;
+}
+
+/// The model's constants, each graded in PalColourEncoder.cpp.
+/// [B] TCA650 typical demodulator outputs: (B-Y) 1.47 V p-p from 0.22 V
+///     p-p at pin 9, (R-Y) 1.1 V p-p from 0.28 V at pin 11 — conversion
+///     gains 6.68 and 3.93. Here the (B-Y) half carries V: V/U = 1.70.
+/// [F] for this board (the carrier levels at pins 9 and 11 are taken
+///     equal; the 90-degree network's gain is not known). Not fitted: the
+///     photographs' hue residuals are smallest near it (rms 9 degrees at
+///     1.70; 1.5 and 1.9 give 9.6 and 9.4).
+inline constexpr float kVOverU = 1.70f;
+/// [F] Swing of an LS175 output into these loads (VOH ~3.3 V sourcing
+///     1-2 mA, VOL ~0.3 V). Scales saturation only.
+inline constexpr float kTtlSwingVolts = 3.0f;
+/// [F] The monitor's colour control at its centre detent taken as nominal
+///     (a burst of 0.15 V against 0.7 V of white gives the burst's
+///     amplitude). The photographs cannot pin absolute saturation (the
+///     camera's own tone curve); the owner's eye on a real window can.
+inline constexpr float kMonitorSaturation = 1.0f;
+
+} // namespace pom2::palenc
+
+#endif // POM2_PAL_COLOUR_ENCODER_H

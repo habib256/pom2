@@ -127,6 +127,9 @@ public:
 
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The MEA8000 and the quartz remainder, as a replay must arrive on them
+    /// (PorteParoleCard.cpp).
+    void appendReplayWitness(std::vector<uint8_t>& out) const override;
 
     /// For tests and the debugger: the chip as it stands (copied under the
     /// lock), and the host-rate samples queued for the mixer.

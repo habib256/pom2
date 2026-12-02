@@ -117,6 +117,15 @@ public:
 
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The four-DAC card's latches — its whole blob, written only by the
+    /// guest's stores and what the DACs hold from here on (AlfMusicCard's
+    /// reason; no program reads them back). The original S.A.M. saves
+    /// nothing, so a restore keeps its live DAC and there is nothing a
+    /// replay could be held to: it gives no witness.
+    void appendReplayWitness(std::vector<uint8_t>& out) const override
+    {
+        appendSnapshotState(out);
+    }
 
     /// The original card: its one DAC is the source (centred). The four-DAC
     /// card: a native-stereo source, DACs 0 + 2 left, 1 + 3 right.

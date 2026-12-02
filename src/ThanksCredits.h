@@ -37,10 +37,11 @@
 // left out (the designers of the //c's case, of the IWM, of the mouse card,
 // and the people behind several card makers, listed by company instead).
 //
-// French Touch's real names (Cyril Lambin = fenarinarsa, Arnaud Cocquiere =
+// French Touch's real names (Cyril Lambin = fenarinarsa, Arnaud Cocquière =
 // GROUiK) were given by the author on 2026-11-27, from his correspondence
-// with them; "Cocquiere" loses its grave accent to the ASCII rule below.
-// ASCII only: the window draws these lines centred, one by one.
+// with them. "Cocquière" keeps its grave accent (Grouik, 2026-12-02): the
+// lines are UTF-8, and the UI font carries Latin-1 (UiFonts.cpp), so an
+// accented Latin letter draws; anything beyond that range would not.
 
 #ifndef POM2_THANKS_CREDITS_H
 #define POM2_THANKS_CREDITS_H
@@ -71,18 +72,19 @@ inline constexpr CreditLine kThanksCredits[] = {
     // French Touch first, before Apple (owner, 2026-11-29): their code, tuned
     // on real machines, is the reference POM2's PAL timing, Le Chat Mauve and
     // SmartPort are held against, and their requests made the debugger and
-    // the developer tools what they are. The logo is theirs, from the DIX
-    // repository (github.com/Fr3nchT0uch/DIX, GPL v3:
-    // _graph/FT-logo-2024-(HGR)-280x64-6-COL_FINAL.png, its 280x64 picture).
+    // the developer tools what they are. The logo is theirs: the group's
+    // original logo, sent by Grouik for these credits on 2026-11-29
+    // (pic/french_touch_logo.png). It replaced the 280x64 one from the DIX
+    // repository, and the "from DIX" line under it went on 2026-12-02.
     {1, "French Touch"},
     {4, "frenchtouch"},
     {2, "their demos, tuned on real Apple IIs, are POM2's reference"},
     {2, "for PAL timing, the Mockingboard's timers and Le Chat Mauve;"},
     {2, "the SmartPort follows the work of fenarinarsa and of BMOW;"},
     {2, "their requests made the debugger and the developer tools"},
-    {0, "Arnaud \"GROUiK\" Cocquiere|founder of French Touch"},
+    {0, "Arnaud \"GROUiK\" Cocqui\xC3\xA8re|founder of French Touch"},
     {0, "Cyril \"fenarinarsa\" Lambin|SmartPort, Le Chat Mauve, the memory heatmap"},
-    {2, "logo by French Touch, from DIX (GPL v3)"},
+    {2, "logo by French Touch"},
     {3, ""}, {3, ""},
 
     // The Apple II logo opens the makers' section (owner, 2026-11-29):
@@ -255,7 +257,7 @@ inline constexpr CreditLine kThanksCredits[] = {
     {1, "Software that keeps POM2 honest"},
     {2, "run on the real machines by their authors"},
     {0, "French Touch"},
-    {0, "Arnaud \"GROUiK\" Cocquiere|French Touch"},
+    {0, "Arnaud \"GROUiK\" Cocqui\xC3\xA8re|French Touch"},
     {0, "Cyril \"fenarinarsa\" Lambin|French Touch"},
     {0, "Dubmood"},
     {0, "z00m"},

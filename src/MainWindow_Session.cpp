@@ -316,11 +316,12 @@ void MainWindow::persistSession(bool flushMedia)
         settings->setBool  ("hgr_paint_page2", hs.page2);
         settings->setInt   ("hgr_paint_zoom",  hs.zoomIdx);
         settings->setBool  ("hgr_paint_ntsc",  hs.ntscColor);
-        settings->setBool  ("hgr_paint_43",    hs.aspect43);
+        settings->setBool  ("hgr_paint_fit",   hs.fit);
         settings->setInt   ("hgr_paint_pipe",  hs.canvasPipeline);
         settings->setString("hgr_paint_dir",   hs.browserDir);
     }
     savePageMonitorSettings();
+    saveTextEditorSettings();
     settings->setBool  ("rewind_enabled",  controller->rewind().enabled());
     // The printer's settings under its own lock: the CPU thread drives it
     // (PrinterMechanism.h).

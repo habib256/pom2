@@ -23,8 +23,10 @@
 #ifndef POM2_DISK35_IMAGE_H
 #define POM2_DISK35_IMAGE_H
 
+#include "HeadTrail.h"
 #include "MediaAutosave.h"
 #include "MediaWritePolicy.h"
+#include "Sony35Gcr.h"
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -83,8 +85,11 @@ public:
     bool loadFile(const std::string& path);
     /// loadFile on bytes already read (phase 1 of a two-phase mount, off the
     /// machine lock); `hostReadOnly` is the file's notch (MediaNotch.h).
+    /// `claim`, when it holds `path`, is phase 1's claim on the file: it is
+    /// swapped in, and the outgoing medium's claim comes back through it,
+    /// for its owner to release once the lock is let go (MediaAutosave.h).
     bool loadPrepared(std::vector<uint8_t>&& bytes, const std::string& path,
-                      bool hostReadOnly);
+                      bool hostReadOnly, MountedMediaFileHold* claim = nullptr);
 
     /// Original MOOF bit cells for the physical track and head. Null when
     /// this is a block image, or when the MOOF track is unformatted. The
@@ -138,6 +143,12 @@ public:
     uint32_t blockCount() const { return static_cast<uint32_t>(blocks_.size() / kBlockBytes); }
     int headCount() const { return blockCount() == kBlockCount400 ? 1 : 2; }
     int blockIndexFor(int track, int head, int sector) const;
+    /// How this block image is laid down on a track — interleave and format
+    /// byte, decided from the DiskCopy format byte a POM2 2IMG carries
+    /// (TwoImgHeader.h), else from its volume (sony35::formatFor,
+    /// Sony35Gcr.h). The one answer the Sony drive's encoder and the Disk
+    /// Inspector share. Reads blocks 0 and 2 directly: no head-trail stamp.
+    sony35::GcrFormat gcrFormat() const;
 
     /// Read 512 bytes from block `idx` (0..blockCount()-1). Returns true on
     /// success. Out-of-range or no-image-loaded → false (out is
@@ -148,6 +159,12 @@ public:
     /// image is loaded, the block index is out of range, or write-back
     /// is disabled. Mark the image dirty for the next `saveDirty()`.
     bool writeBlock(uint32_t idx, const uint8_t in[kBlockBytes]);
+
+    /// Where the guest's block reads and writes landed, as track and side
+    /// (HeadTrail.h) — the Disk Inspector's head for a unit that serves
+    /// blocks with no head modelled. Host-side only; in no snapshot or
+    /// session. Records nothing until the inspector gives it a clock.
+    HeadTrail& headTrail() const { return trail_; }
 
     /// True if any block has been written since the last load/save.
     bool hasUnsavedChanges() const { return dirty_; }
@@ -275,6 +292,11 @@ public:
 
 private:
     bool loadFileUnchecked(const std::string& path);
+    /// loadFile, carrying `claim` (see loadPrepared) instead of taking one.
+    bool loadFileClaimed(const std::string& path, MountedMediaFileHold* claim);
+    /// Install a parsed replacement and its claim (see loadFileClaimed).
+    void installReplacement(Disk35Image&& replacement, const std::string& path,
+                            MountedMediaFileHold* claim);
     bool parseImageBytes(std::vector<uint8_t>& buf, const std::string& path,
                          bool hostReadOnly);
     /// The atomic temp + rename itself, for `commitWriteBack`.
@@ -312,6 +334,7 @@ private:
     // for the controller wiring.
     mutable std::vector<uint8_t> blocks_;
     mutable std::array<bool, kTracks * kSides> decodedTrackDirty_{};
+    mutable HeadTrail trail_;   // headTrail(); keyed to mountId()
 
     using TrackCells = std::array<std::vector<uint8_t>, kTracks * kSides>;
     std::shared_ptr<TrackCells> moofCells_;

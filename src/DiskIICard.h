@@ -70,6 +70,7 @@
 #define POM2_DISK_II_CARD_H
 
 #include "DiskImage.h"
+#include "HeadTrail.h"
 #include "MediaWritePolicy.h"
 #include "SlotBusClock.h"
 #include "SlotPeripheral.h"
@@ -178,10 +179,13 @@ public:
     struct SessionRestore {
         std::vector<uint8_t> runtime;
         std::array<std::unique_ptr<DiskImage>, 2> media;
+        /// The pre-write record (appendPreWriteRecord), validated against
+        /// the runtime and media above; empty when the state had none.
+        std::vector<uint8_t> preWrite;
     };
     bool sessionReplacementReady() const override {
         for (int d = 0; d < kDriveCount; ++d)
-            if (!ejecting_[d].expired() || images[d].hasPendingWriteBack()) return false;
+            if (!ejecting_[d].expired() || owesWriteBack(d)) return false;
         return true;
     }
     bool installSessionIdentity(const std::vector<uint8_t>& bytes);
@@ -197,9 +201,12 @@ public:
                             bool compactSurfaces = true) const;
     void appendSdkTiming(std::vector<uint8_t>& out) const;
     bool loadSdkTiming(const uint8_t* data, size_t size, bool apply);
+    /// `preWrite`: this card's entry of the state's PREWRITE section, when it
+    /// has one — checked against the restored drive and carried in `out`.
     bool prepareSessionState(const uint8_t* data, size_t len,
                              SessionRestore& out, std::string& error, bool allowWoz = false,
-                             bool allowWritable = false) const;
+                             bool allowWritable = false,
+                             const std::vector<uint8_t>* preWrite = nullptr) const;
     void applySessionState(SessionRestore&& prepared);
     /// `live`: the drive that holds the same copy now (DiskImage.h).
     static bool bindSdkBacking(SessionRestore& prepared, const std::string& backing, int drive = 0,
@@ -396,6 +403,9 @@ public:
             ? int(stoppedPosition[drive] % period) : getFluxPosition(drive);
         return float(position) / period;
     }
+    /// Where each head has been, per quarter-track, on the card's own stock
+    /// bus clock (HeadTrail.h) — the Disk Inspector's trail. Host-side only.
+    pom2::HeadTrail& headTrail(int drive) { return headTrail_[validDrive(drive) ? drive : 0]; }
     bool hasUnsavedChanges(int drive = 0) const { return validDrive(drive) && images[drive].hasUnsavedChanges(); }
     /// Both drives, for the background autosave (MediaAutosave.h). A burst
     /// the controller has not folded into the image yet is simply picked up
@@ -423,8 +433,44 @@ public:
     /// The machine this card belongs to is being replaced (a session load
     /// that rebuilds it): a write in progress ends here, as at a change of
     /// disk, so the card's teardown folds no part of it into a disk the load
-    /// found saved — and writes no file under the state lock.
+    /// found saved — and writes no file under the state lock. A disk saved
+    /// for the load (writeSavedForLoad) leaves its file alone from here on.
     void endWritesForReplacement();
+
+    /// ── A session load over a drive being written (SessionMachine.cpp) ──
+    /// The load ends the write, as a change of disk does; the disk then
+    /// keeps every sector the program finished and the one it is in the
+    /// middle of as it was before the write. Its unsaved changes are saved
+    /// BEFORE the load, through the two-phase path:
+    /// Phase 1, with the lock: capture what the disk keeps (a sector image's
+    /// torn tracks as the write found them, `usePreWriteTracks`; the live
+    /// tracks stay with the write). `out.valid` false: nothing to save on
+    /// this drive (not being written, nothing unsaved, an autosave in
+    /// flight). False, `error` set: the capture was refused.
+    struct LoadSaveStamp { uint64_t flushes = 0, events = 0; };
+    bool captureWriteForLoad(int drive, DiskImage::PendingWriteBack& out,
+                             LoadSaveStamp& stamp, std::string& error);
+    /// Phase 3, with the lock, once `DiskImage::commitWriteBack` put the
+    /// capture in the file: if the controller has written nothing since,
+    /// the disk owes nothing the load would lose.
+    void noteWriteSavedForLoad(int drive, const LoadSaveStamp& stamp);
+    /// True while that save still holds: the same write, nothing written
+    /// since, no autosave in flight. The load's checks then let the drive go.
+    bool writeSavedForLoad(int drive) const;
+    /// What a load would lose on `drive`: pending write-back the file does
+    /// not hold, short of a write saved for the load.
+    bool owesWriteBack(int drive) const {
+        return validDrive(drive) && images[drive].hasPendingWriteBack() && !writeSavedForLoad(drive);
+    }
+    /// The PREWRITE record of this card (session and SDK states; DiskIICard_
+    /// Cycles.cpp): the drive being written to and, for each track the write
+    /// reached, the stretch of its copy that differs from the track as it
+    /// is. Nothing when no write is open on a sector image.
+    void appendPreWriteRecord(std::vector<uint8_t>& out) const;
+    /// The shortest arc of a turn holding every nibble where `copy` and the
+    /// track differ, ties to the first (0, 0 when equal). DiskIICard_Cycles.cpp.
+    static void differingArc(const DiskImage& img, int track, const DiskImage::TrackBuffer& copy,
+                             int& start, int& length);
 
 private:
     /// One drive as the autosave poll sees it: the image's own poll, except
@@ -807,6 +853,9 @@ private:
     // converted via clock()*2).
     uint64_t lssCycle       = 0;
     uint64_t cpuCycleTotal  = 0;
+    // Not state: in no snapshot, session or rewind frame (headTrail()).
+    pom2::HeadTrail headTrail_[kDriveCount]{pom2::HeadTrail{pom2::TrailClock::counter(&cpuCycleTotal)},
+                                            pom2::HeadTrail{pom2::TrailClock::counter(&cpuCycleTotal)}};
     static constexpr uint64_t kNeverRead = UINT64_MAX;
     std::array<uint64_t, kDriveCount> lastReadCycle_{kNeverRead, kNeverRead};
 
@@ -875,42 +924,69 @@ private:
     // ── A disk changed in the middle of a sector write ─────────────────────
     // (DiskIICard_Cycles.cpp has the model and its grades.)
     /// At the Q7 rising edge: keep the track under the head as it is, for a
-    /// sector image only (`preWrite_`), replacing the previous record.
+    /// sector image only (`preWrite_`), replacing that drive's record.
     void notePreWriteTrack();
     /// After a head step with Q7 high: keep the track the head arrived on as
     /// well, the first time this write reaches it.
     void notePreWriteStep();
-    /// Put the kept copy back on each torn track of `drive` (one where a
-    /// sector no longer decodes) and remember which. False, touching nothing,
-    /// unless the controller is writing to `drive`, a writable sector image.
+    /// After a drive select (`selectDrive`, from `previous`): with Q7 high
+    /// the write goes on over the drive now selected, which takes a record
+    /// as at a Q7 rise. One line in selectDrive, the rest here.
+    void notePreWriteSelect(int previous);
+    /// The write on `drive` is cut before its sector is complete by what
+    /// takes the head away from it — the drive deselected with Q7 high, the
+    /// spindle stopped under it (a RESET included): on a writable sector
+    /// image, each torn track gets the sector being written back as the
+    /// write found it, every sector it completed staying written.
+    void cutPreWrite(int drive);
+    /// A write starts on `drive` (a Q7 rise, or the drive selected while Q7
+    /// is high): its record is replaced by the track under the head.
+    void takePreWriteRecord(int drive);
+    /// Put the sector being written back from the kept copy on each torn
+    /// track of `drive` (one where a sector no longer decodes), keeping the
+    /// live track aside. False, touching nothing, unless the controller is
+    /// writing to `drive`, a writable sector image.
     bool usePreWriteTracks(int drive);
-    /// Give the tracks `usePreWriteTracks` exchanged their live contents back
-    /// (the exchange is its own inverse): the write may go on.
+    /// Give the tracks `usePreWriteTracks` changed their live contents back:
+    /// the write may go on.
     void keepLiveTracks(int drive);
-    /// `drive`'s medium is changing: forget `preWrite_` if it was taken from
-    /// it, and end the write in progress there as Q7 falling would, minus
-    /// the splice (the burst so far is already on the outgoing medium).
+    /// `drive`'s medium is changing: forget its `preWrite_`, and end the
+    /// write in progress there as Q7 falling would, minus the splice (the
+    /// burst so far is already on the outgoing medium).
     void endWriteForMediaChange(int drive);
     /// A rewind restore just landed (loadSnapshotState): keep `preWrite_`
     /// only for a state inside the same write, back on this timeline.
     void keepPreWriteAcrossRestore(uint64_t cardTimeBefore);
-    void forgetPreWrite() { preWrite_.clear(); preWriteDrive_ = -1; }
-    /// The tracks the write in progress has reached, each as it was when the
-    /// head first wrote over it in this write (`preWriteDrive_` -1 = none).
-    /// Kept after Q7 falls until the next Q7 rise or media change: a Step
-    /// Back may land inside that write. Not in the snapshot; a session or
-    /// SDK state restored mid-write forgets it (DiskIICard_Cycles.cpp).
+    /// A session or SDK state's PREWRITE entry (appendPreWriteRecord), onto
+    /// the drives and runtime already restored. False, `error` set and no
+    /// record kept, on anything this build would not have written.
+    bool loadPreWriteRecord(const uint8_t* data, std::size_t len, std::string& error);
+    void forgetPreWrite(int drive) { preWrite_[std::size_t(drive)].clear(); ++loadSaveEvents_; }
+    void forgetPreWrite() { for (int d = 0; d < kDriveCount; ++d) forgetPreWrite(d); }
+    /// Per drive, the tracks the write that began last on it has reached,
+    /// each as it was when the head first wrote over it in that write. Kept
+    /// after the write ends (Q7 falls, the other drive is selected) until the
+    /// next write starts on that drive or its medium changes: a Step Back may
+    /// land inside that write. Not in the rewind snapshot; a session or SDK
+    /// state carries the open write's record in its PREWRITE section.
     struct PreWriteTrack {
         int track = -1;
         uint64_t since = 0;       ///< card time (`cpuCycleTotal`) of the copy
-        bool exchanged = false;   ///< in the image now, the live one here
-        DiskImage::TrackBuffer nibbles{};
+        bool exchanged = false;   ///< the copy's sector is in the image, `live` aside
+        DiskImage::TrackBuffer nibbles{};   ///< the copy, never changed after it is taken
+        std::vector<uint8_t> live;          ///< while `exchanged`: the live track
     };
-    std::vector<PreWriteTrack> preWrite_;
-    int preWriteDrive_ = -1;
-    /// The furthest card time reached since the record was taken: a restore
-    /// inside [first copy, reach] lands on this record's own timeline.
+    std::array<std::vector<PreWriteTrack>, kDriveCount> preWrite_{};
+    /// The furthest card time reached since the last record was taken: a
+    /// restore inside [first copy, reach] lands on that record's timeline.
     uint64_t preWriteReach_ = 0;
+    /// The save made for a session load (noteWriteSavedForLoad): the stamp
+    /// it holds for, `valid` false = none. `loadSaveEvents_` counts what may
+    /// change the disk besides a splice (a write start, a record dropped, a
+    /// restore), `writeFlushCount` the splices.
+    LoadSaveStamp savedForLoad_{};
+    bool savedForLoadValid_ = false;
+    uint64_t loadSaveEvents_ = 0;
 
     void handleSwitchAccess(uint8_t low4);
     void switchAccess(uint8_t low4);

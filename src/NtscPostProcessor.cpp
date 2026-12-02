@@ -146,7 +146,8 @@ void main() {
 //      tap by sin/cos of the 4×fsc subcarrier phase (π/2 per dot — the
 //      Apple II pixel clock IS the colorburst) under a WIDER gaussian
 //      whose width the sharpness slider sets (chroma bandwidth).
-//   2. PAL: the delay line averages U/V with the line before. Hue rotation
+//   2. A PAL //e: its own encoder, a 2x2 map on U/V (PalColourEncoder.h).
+//      PAL: the delay line averages U/V with the line before. Hue rotation
 //      in the U/V plane, then the YUV→RGB matrix.
 //   3. Output the demodulated RGB (clamped). Grading + CRT glass happen
 //      downstream in CrtEffectStack. Output is 1× (no scanline doubling).
@@ -166,6 +167,9 @@ uniform float uHue;
 uniform float uSharpness;
 uniform int   uPalMode;        // 0=NTSC, 1=PAL (the delay line: chroma of this line + the one before)
 uniform int   uPhaseOffset;  // 0=HGR/text, 1=DHGR (MAME rotl4 absX+1)
+uniform int   uPalEnc;       // 1 = a PAL //e: its colour encoder (PalColourEncoder.h)
+uniform vec2  uPalEncU;      // U' = uPalEncU.x * U + uPalEncU.y * V
+uniform vec2  uPalEncV;      // V' = uPalEncV.x * U + uPalEncV.y * V
 
 const float PI = 3.14159265358979;
 
@@ -253,6 +257,19 @@ void main()
             Vp += sp * cos(phase) * wc;
         }
     }
+    // ── A PAL //e re-encodes the colour it latched ─────────────────
+    // [B] Sather Fig. 8.6: each 4-dot word goes through resistors into a
+    // TCA650 used as a modulator — linear in the word, so a 2x2 map on the
+    // chroma recovered above; this line's and the one before alike. Same
+    // order as the CPU twin (before its per-line gains and the delay line).
+    if (uPalEnc == 1) {
+        float u0 = U, v0 = V;
+        U = uPalEncU.x * u0 + uPalEncU.y * v0;
+        V = uPalEncV.x * u0 + uPalEncV.y * v0;
+        float u1 = Up, v1 = Vp;
+        Up = uPalEncU.x * u1 + uPalEncU.y * v1;
+        Vp = uPalEncV.x * u1 + uPalEncV.y * v1;
+    }
     if (uPalMode == 1) {
         U = 0.5 * (U + Up);
         V = 0.5 * (V + Vp);
@@ -307,6 +324,9 @@ bool NtscPostProcessor::initialize()
     uSharpness   = glGetUniformLocation(program, "uSharpness");
     uPalMode     = glGetUniformLocation(program, "uPalMode");
     uPhaseOffset = glGetUniformLocation(program, "uPhaseOffset");
+    uPalEnc      = glGetUniformLocation(program, "uPalEnc");
+    uPalEncU     = glGetUniformLocation(program, "uPalEncU");
+    uPalEncV     = glGetUniformLocation(program, "uPalEncV");
 
     // Fullscreen quad: two triangles covering NDC [-1..1].
     const float verts[] = {
@@ -490,6 +510,9 @@ unsigned int NtscPostProcessor::process(const uint8_t* signal,
     if (uSharpness  >= 0) glUniform1f(uSharpness, params.sharpness);
     if (uPalMode       >= 0) glUniform1i(uPalMode,       params.palMode ? 1 : 0);
     if (uPhaseOffset   >= 0) glUniform1i(uPhaseOffset,   phaseOffset & 3);
+    if (uPalEnc        >= 0) glUniform1i(uPalEnc,        palEnc_ ? 1 : 0);
+    if (uPalEncU       >= 0) glUniform2f(uPalEncU,       palEncM_[0], palEncM_[1]);
+    if (uPalEncV       >= 0) glUniform2f(uPalEncV,       palEncM_[2], palEncM_[3]);
 
     glBindVertexArray(vao);
     glDrawArrays(GL_TRIANGLES, 0, 6);

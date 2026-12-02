@@ -658,6 +658,7 @@ void DiskIICard::dumpRecentReads(size_t maxEntries) const
 void DiskIICard::onReset()
 {
     lastReadCycle_.fill(kNeverRead);
+    if (writeSessionOpen(activeDrive)) cutPreWrite(activeDrive);   // stops under a write (DiskIICard_Cycles.cpp)
     // The drive really does stop, so the mechanical-sound source has to be
     // told. It only silences its spin loop on an explicit motor(false)
     // command; a Ctrl-Reset (F11) mid-read used to clear `motorOn` behind
@@ -1579,6 +1580,7 @@ void DiskIICard::selectDrive(int newDrive)
         // selection for the next motor-on event.
         activeDrive = newDrive;
     }
+    notePreWriteSelect(oldDrive);   // Q7 high: the write goes on here (DiskIICard_Cycles.cpp)
     if (useBitLss ? active != MODE_IDLE : motorOn.load()) iwmSelectsDrive();
     pushIwmFloppy();
 }

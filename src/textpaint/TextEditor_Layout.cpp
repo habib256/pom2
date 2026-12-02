@@ -1,0 +1,645 @@
+// POM2 Apple II Emulator
+// Copyright (C) 2026 VERHILLE Arnaud
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+// TextEditor_Layout.cpp — the Text editor's window and its files:
+//
+//   ┌─ TEXT TEXT2 · 40 80 · Load Save Import · undo redo clear · zoom · grid ┐
+//   ├───────┬───────────────────────────────────────────────────────────────┤
+//   │ tools │                 the text page                                 │
+//   │ tool's│                                                               │
+//   │options│                                                               │
+//   │ chars │                                                               │
+//   ├───────┴───────────────────────────────────────────────────────────────┤
+//   │ Normal Inverse Flash|MouseText · current character · status line      │
+//   └───────────────────────────────────────────────────────────────────────┘
+//
+// Every row wraps with the window (hgrpaint/PaintLayout.h, the Paint
+// editor's rules) and every size is in font units.
+
+#include "TextEditor.h"
+
+#include "hgrpaint/PageMonitor.h"   // shownPageNotice: the page-left-the-screen wording
+#include "hgrpaint/PaintLayout.h"
+
+#include "imgui.h"
+#include "IconsFontAwesome6.h"
+#include "Utf8Path.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cfloat>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <system_error>
+#include <vector>
+
+using hgrpaint::layout::Flow;
+using hgrpaint::layout::buttonWidth;
+
+namespace textpaint {
+
+namespace {
+
+const ImU32 kSelTint   = IM_COL32(58, 96, 150, 255);
+const ImU32 kSelBorder = IM_COL32(255, 220, 60, 255);
+
+bool flowButton(Flow& row, const char* label, const char* tip, bool selected = false)
+{
+    row.next(buttonWidth(label));
+    if (selected) ImGui::PushStyleColor(ImGuiCol_Button, kSelTint);
+    const bool clicked = ImGui::Button(label);
+    if (selected) ImGui::PopStyleColor();
+    if (tip && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tip);
+    return clicked;
+}
+
+float groupWidth(std::initializer_list<float> widths)
+{
+    float w = 0.0f;
+    for (float x : widths) w += x;
+    return w + ImGui::GetStyle().ItemSpacing.x * static_cast<float>(widths.size() - 1);
+}
+
+const char* const kToolIcons[] = {
+    ICON_FA_I_CURSOR, ICON_FA_PENCIL, ICON_FA_ERASER, ICON_FA_FILL_DRIP,
+    ICON_FA_EYE_DROPPER, ICON_FA_VECTOR_SQUARE };
+const char* const kToolTips[] = {
+    "Type (T): click a cell, then type", "Pencil (P): stamp the current character",
+    "Eraser (E): blank to spaces", "Fill (F): the run of equal characters",
+    "Eyedropper (I): pick the character under the mouse", "Select (S): copy / cut / paste cells" };
+const char* const kToolNames[] = { "Type", "Pencil", "Eraser", "Fill", "Eyedropper", "Select" };
+
+const char* const kHelp =
+    "Type tool\n"
+    "  Click a cell, then type: the keys are text, not shortcuts, and\n"
+    "  none reaches the Apple II until Esc (or another tool, or leaving\n"
+    "  the window). The cursor off, the keys are the Apple II's.\n"
+    "  Arrows move, Return = next row at the column clicked,\n"
+    "  Backspace = step back and blank, Delete = blank, Esc = done.\n"
+    "\n"
+    "Mouse\n"
+    "  Left       the current tool        Right drag  blank to spaces\n"
+    "  Alt+Left   eyedropper              Wheel/pinch zoom\n"
+    "\n"
+    "Keys (cursor off)\n"
+    "  T P E F I S   type pencil eraser fill eyedropper select\n"
+    "  G grid   +/- zoom   Del blank the selection\n"
+    "  Ctrl+Z / Ctrl+Y undo/redo   Ctrl+C/X/V copy/cut/paste\n"
+    "\n"
+    "Every write goes to the Apple II's memory at once; screen holes\n"
+    "($x78-$x7F) are never touched.";
+
+// "NAME#06AAAA": the host exchange convention (HostFileTag.h, hostFileTag):
+// type $06 (binary), aux = the page base — BLOAD-able at its address.
+std::string pageTag(uint16_t base)
+{
+    char t[8];
+    std::snprintf(t, sizeof t, "#06%04X", base);
+    return t;
+}
+
+} // namespace
+
+// ── Top bar ─────────────────────────────────────────────────────────────────
+
+void TextEditor::renderTopBar()
+{
+    Flow row;
+    const bool dbl = host && host->supportsDhgr();
+    {   // The page and the width, one group.
+        const char* pages[2] = { "TEXT", "TEXT2" };
+        const char* tips[2] = { "Text page 1 ($0400) — the screen follows (clears undo)",
+                                "Text page 2 ($0800) — the screen follows (clears undo); with\n"
+                                "80STORE on, 80STORE is switched off to show it, and the status\n"
+                                "line says so" };
+        row.keep(groupWidth({buttonWidth("TEXT"), buttonWidth("TEXT2"), buttonWidth("40 col"),
+                             buttonWidth("80 col"), hgrpaint::layout::checkboxWidth("Keep on screen")}));
+        // Every pick drives the screen to it; page 2 under 80STORE needs
+        // 80STORE off, which the host does and says (showPickOnScreen).
+        auto show = [&](bool p2, bool c80) {
+            switchPage(p2, c80);
+            showPickOnScreen();
+        };
+        for (int i = 0; i < 2; ++i)
+            if (flowButton(row, pages[i], tips[i], page2 == (i == 1))) show(i == 1, col80);
+        if (flowButton(row, "40 col", "40 columns: the 1 KB main page", !col80)) show(page2, false);
+        ImGui::BeginDisabled(!dbl);
+        if (flowButton(row, "80 col", dbl ? "80 columns: aux + main, the aux byte on the left"
+                                          : "80 columns need an aux bank (a //e or //c)", col80))
+            show(page2, true);
+        ImGui::EndDisabled();
+        bool keep = hold.armed;
+        row.next(hgrpaint::layout::checkboxWidth("Keep on screen"));
+        if (ImGui::Checkbox("Keep on screen", &keep)) setKeepOnScreen(keep);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", hgrpaint::kKeepOnScreenTip);
+    }
+    {   // Files.
+        const char* kLoad = ICON_FA_FOLDER_OPEN " Load";
+        const char* kSave = ICON_FA_FLOPPY_DISK " Save";
+        const char* kImport = ICON_FA_IMAGE " Import";
+        row.keep(groupWidth({buttonWidth(kLoad), buttonWidth(kSave), buttonWidth(kImport)}));
+        if (flowButton(row, kLoad, col80 ? "Load a 2 KB page pair (aux 1 KB, then main)"
+                                         : "Load a 1 KB text page"))
+            openFile(FileKind::LoadPage);
+        if (flowButton(row, kSave, "Save the page as NAME#06AAAA (BLOAD-able at its address)"))
+            openFile(FileKind::SavePage);
+        if (flowButton(row, kImport, "Convert a picture to characters of a chosen character set"))
+            openFile(FileKind::ImportPicture);
+    }
+    const float ib = buttonWidth(ICON_FA_TRASH_CAN);
+    row.keep(groupWidth({ib, ib, ib}));
+    if (flowButton(row, ICON_FA_ROTATE_LEFT, "Undo (Ctrl+Z)")) doUndo();
+    if (flowButton(row, ICON_FA_ROTATE_RIGHT, "Redo (Ctrl+Y, Ctrl+Shift+Z)")) doRedo();
+    if (flowButton(row, ICON_FA_TRASH_CAN, "Clear the page to spaces (Undo brings it back)")) clearPage();
+
+    char rung[8];
+    if (fitToWindow) std::snprintf(rung, sizeof rung, "Fit");
+    else std::snprintf(rung, sizeof rung, "%dx", kZoomLadder[zoomIdx]);
+    const float rungW = ImGui::CalcTextSize("16x").x;
+    row.keep(groupWidth({ib, rungW, ib, ib}));
+    if (flowButton(row, ICON_FA_MAGNIFYING_GLASS_MINUS, "Zoom out (-, wheel, pinch)")) zoomStep(-1);
+    row.next(rungW);
+    ImGui::AlignTextToFramePadding();
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (rungW - ImGui::CalcTextSize(rung).x) * 0.5f);
+    ImGui::TextUnformatted(rung);
+    if (flowButton(row, ICON_FA_MAGNIFYING_GLASS_PLUS, "Zoom in (+, wheel, pinch)")) zoomStep(+1);
+    if (flowButton(row, ICON_FA_EXPAND, "Fit the page to the window (it then follows the window)"))
+        wantFit = true;
+
+    const float helpW = ImGui::CalcTextSize("(?)").x;
+    row.keep(groupWidth({hgrpaint::layout::checkboxWidth("Grid"), helpW}));
+    row.next(hgrpaint::layout::checkboxWidth("Grid"));
+    ImGui::Checkbox("Grid", &showGrid);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cell grid over the page (G)");
+    row.next(helpW);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("(?)");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kHelp);
+
+    renderShownPageNotice(row);
+
+    if (!status.empty()) {
+        if (row.room() < ImGui::GetFontSize() * 14.0f) row.breakLine();
+        const float w = std::min(row.room(), ImGui::CalcTextSize(status.c_str()).x);
+        row.next(w);
+        ImGui::AlignTextToFramePadding();
+        hgrpaint::layout::textFitted(status, w);
+    }
+}
+
+void TextEditor::showPickOnScreen()
+{
+    if (!host) return;
+    host->setDisplayModeText(col80, page2);
+    const std::string note = host->takeDisplayNote();   // "80STORE switched off …"
+    if (!note.empty()) status = note;
+    watchShown = true;
+}
+
+// The Paint editor's rule and wording (HgrPaintEditor_Layout.cpp
+// renderShownPageNotice): the program took the picked page off the screen
+// — say so, offer it back, never fight it.
+void TextEditor::setKeepOnScreen(bool on)
+{
+    if (!on) { hold.release(); return; }
+    showPickOnScreen();                                    // the page, now
+    hold.arm(host ? host->machineRestarts() : 0);
+}
+
+void TextEditor::renderShownPageNotice(Flow& row)
+{
+    if (!watchShown || !liveKnown) return;
+    const hgrpaint::ShownPageLoss why = hgrpaint::shownPageLoss(
+        4, page2, col80, live.text, live.hires, live.page2, live.col80, live.an3Off, live.store80, live.iie);
+    // Held: the pick is redone on a loss, and a steady line replaces the notice.
+    std::string released;
+    const std::string held = hgrpaint::stepPageHold(host, hold, why, 4, page2, col80, released);
+    if (!released.empty()) status = released;
+    if (!held.empty()) { hgrpaint::layout::holdNote(row, held, hgrpaint::kKeepOnScreenTip); return; }
+    if (why == hgrpaint::ShownPageLoss::None) return;
+    const hgrpaint::VideoPage on = hgrpaint::scannedVideoPage(live.text, live.hires, live.page2, live.col80,
+                                                              live.an3Off, live.store80, live.iie);
+    const std::string tip = std::string("Editing still targets ") + (page2 ? "TEXT2" : "TEXT") +
+        " in memory, whatever the screen shows. Show it again redoes the pick\n"
+        "(switching 80STORE off if it has to, and saying so).";
+    switch (hgrpaint::layout::pageNotice(
+                row, hgrpaint::shownPageNotice(why, 4, page2, col80, on, live.col80), tip)) {
+    case hgrpaint::layout::NoticeAction::ShowAgain: showPickOnScreen(); break;
+    case hgrpaint::layout::NoticeAction::Dismiss:   watchShown = false; break;
+    case hgrpaint::layout::NoticeAction::None:      break;
+    }
+}
+
+// ── The side panel: tools, the tool's options, the character grid ───────────
+
+float TextEditor::toolPanelWidth() const
+{
+    const ImGuiStyle& st = ImGui::GetStyle();
+    const float btn = std::round(ImGui::GetFrameHeight() * 1.45f);
+    const float inner = std::max(3.0f * btn + 2.0f * st.ItemSpacing.x,
+                                 groupWidth({buttonWidth("Copy"), buttonWidth("Cut"), buttonWidth("Paste")}));
+    return inner + 2.0f * st.WindowPadding.x + st.ScrollbarSize;
+}
+
+void TextEditor::renderToolPanel()
+{
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const float btn = std::round(ImGui::GetFrameHeight() * 1.45f);
+    {
+        Flow tools;
+        for (int i = 0; i < kToolCount; ++i) {
+            tools.next(btn);
+            const bool sel = static_cast<int>(tool) == i;
+            ImGui::PushID(i);
+            if (sel) ImGui::PushStyleColor(ImGuiCol_Button, kSelTint);
+            if (ImGui::Button(kToolIcons[i], ImVec2(btn, btn))) pickTool(static_cast<Tool>(i));
+            if (sel) ImGui::PopStyleColor();
+            if (sel) dl->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), kSelBorder, 0, 0, 2.0f);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kToolTips[i]);
+            ImGui::PopID();
+        }
+    }
+    ImGui::Separator();
+
+    switch (tool) {
+    case Tool::Type:
+        ImGui::TextWrapped("%s", typing()
+            ? "Typing: the keys go to the page, not the Apple II. Esc gives them back."
+            : "Click a cell, then type. Until then the keys are the Apple II's.");
+        break;
+    case Tool::Pencil:
+        ImGui::TextWrapped("Stamps the current character (pick it below).");
+        break;
+    case Tool::Eraser:
+        ImGui::TextWrapped("Blanks cells to spaces ($A0).");
+        break;
+    case Tool::Fill:
+        ImGui::TextWrapped("Fills the run of equal characters with the current one.");
+        break;
+    case Tool::Eyedropper:
+        ImGui::TextWrapped("Click a cell: its code becomes the current character.");
+        break;
+    case Tool::Select: {
+        Flow sel;
+        if (flowButton(sel, "Copy", "Copy the selection (Ctrl+C)")) copySelection(false);
+        if (flowButton(sel, "Cut", "Cut the selection to spaces (Ctrl+X)")) copySelection(true);
+        ImGui::BeginDisabled(clip.w <= 0);
+        if (flowButton(sel, "Paste", "Paste the cells, then place them (Ctrl+V)")) {
+            pasting = true;
+            pasteX = hasSel ? std::min(selX0, selX1) : 0;
+            pasteY = hasSel ? std::min(selY0, selY1) : 0;
+        }
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!hasSel);
+        if (flowButton(sel, "Fill", "Fill the selection with the current character")) fillSelection(current);
+        if (flowButton(sel, "Blank", "Blank the selection to spaces (Del)")) fillSelection(kBlank);
+        ImGui::EndDisabled();
+        break;
+    }
+    }
+
+    ImGui::Separator();
+    renderPicker();
+}
+
+void TextEditor::renderPicker()
+{
+    ImGui::TextDisabled("Characters");
+    if (!glyphsOk || !pickerTex) {
+        ImGui::TextWrapped("(this host does not draw its character set)");
+        return;
+    }
+    const float w = std::max(ImGui::GetContentRegionAvail().x, 32.0f);
+    const float h = w * static_cast<float>(16 * kCellH) / static_cast<float>(16 * kCellW);
+    const ImVec2 p0 = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##txpicker", ImVec2(w, h));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddImage(host->textureToImTexture(pickerTex), p0, ImVec2(p0.x + w, p0.y + h));
+    const float cw = w / 16.0f, ch = h / 16.0f;
+    auto box = [&](int code, ImU32 col, float th) {
+        const ImVec2 a(p0.x + (code % 16) * cw, p0.y + (code / 16) * ch);
+        dl->AddRect(a, ImVec2(a.x + cw, a.y + ch), col, 0, 0, th);
+    };
+    box(current, kSelBorder, 2.0f);
+    if (ImGui::IsItemHovered()) {
+        const ImVec2 m = ImGui::GetIO().MousePos;
+        const int code = std::clamp(static_cast<int>((m.y - p0.y) / ch), 0, 15) * 16 +
+                         std::clamp(static_cast<int>((m.x - p0.x) / cw), 0, 15);
+        box(code, IM_COL32(120, 180, 255, 255), 1.0f);
+        const ScreenChar s = decodeScreenCode(static_cast<uint8_t>(code), altChar, lowercase());
+        ImGui::SetTooltip("$%02X  '%c'  %s", code, s.ascii, attrName(s.attr));
+        if (ImGui::IsItemClicked()) {
+            current = static_cast<uint8_t>(code);
+            if (tool == Tool::Type || tool == Tool::Select || tool == Tool::Eyedropper)
+                pickTool(Tool::Pencil);
+        }
+    }
+    ImGui::TextDisabled("%s", altChar ? "ALTCHARSET on" : "Primary set");
+}
+
+// ── Bottom: the attribute, the current character, the status line ──────────
+
+void TextEditor::renderBottom()
+{
+    Flow row;
+    {   // The attribute typed characters take.
+        const char* third = altChar ? "MouseText" : "Flash";
+        row.keep(groupWidth({buttonWidth("Normal"), buttonWidth("Inverse"), buttonWidth("MouseText")}));
+        if (flowButton(row, "Normal", "Lit on dark: $80-$FF", attr == 0)) attr = 0;
+        if (flowButton(row, "Inverse", altChar
+                ? "Dark on lit: $00-$3F, lower case $60-$7F (ALTCHARSET)"
+                : "Dark on lit: $00-$3F (upper case and punctuation)", attr == 1)) attr = 1;
+        if (flowButton(row, third, altChar
+                ? "ALTCHARSET is on: $40-$5F are MouseText (enhanced //e, //c; a 1983 //e\n"
+                  "shows inverse capitals there), and nothing flashes. Type @ A-Z [ \\ ] ^ _."
+                : liveIie ? "Flashing: $40-$7F (upper case and punctuation). With ALTCHARSET on\n"
+                            "these codes are MouseText instead, and this button follows."
+                          : "Flashing: $40-$7F (upper case and punctuation)", attr == 2)) attr = 2;
+        // The machine's ALTCHARSET, shown and switchable: it decides whether
+        // the third attribute is Flash or MouseText.
+        bool alt = altChar;
+        row.next(hgrpaint::layout::checkboxWidth("ALTCHARSET"));
+        ImGui::BeginDisabled(!liveIie);
+        if (ImGui::Checkbox("ALTCHARSET", &alt) && host && host->setAltCharSet(alt)) altChar = alt;
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", liveIie
+                ? "The machine's ALTCHARSET switch ($C00F on / $C00E off), as it is now.\n"
+                  "On: $40-$5F are MouseText and $60-$7F inverse lower case, nothing\n"
+                  "flashes. A switch of the machine, not an edit: Undo leaves it alone."
+                : "A ][ / ][+ has one character set: no ALTCHARSET.");
+    }
+    {   // The current character: its glyph and its code.
+        const float sw = ImGui::GetFrameHeight();
+        const float hexW = ImGui::CalcTextSize("$FF").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+        row.keep(groupWidth({sw * 0.875f, hexW}));
+        row.next(sw * 0.875f);
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(sw * 0.875f, sw));
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(p, ImVec2(p.x + sw * 0.875f, p.y + sw), IM_COL32(20, 20, 20, 255));
+        if (glyphsOk && pickerTex) {
+            const float u = static_cast<float>(current % 16) / 16.0f, v = static_cast<float>(current / 16) / 16.0f;
+            dl->AddImage(host->textureToImTexture(pickerTex), p, ImVec2(p.x + sw * 0.875f, p.y + sw),
+                         ImVec2(u, v), ImVec2(u + 1.0f / 16.0f, v + 1.0f / 16.0f));
+        }
+        dl->AddRect(p, ImVec2(p.x + sw * 0.875f, p.y + sw), IM_COL32(160, 160, 160, 255));
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The current character (Pencil, Fill)");
+        row.next(hexW);
+        ImGui::SetNextItemWidth(hexW);
+        ImGui::InputScalar("##txcode", ImGuiDataType_U8, &current, nullptr, nullptr, "%02X",
+                           ImGuiInputTextFlags_CharsHexadecimal);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Its screen code, in hex");
+    }
+
+    char where[96];
+    if (hoverX >= 0 && hoverY >= 0) {
+        bool aux = false;
+        const uint16_t a = cellAddress(hoverX, hoverY, &aux);
+        const uint8_t code = cellAt(hoverX, hoverY);
+        const ScreenChar s = decodeScreenCode(code, altChar, lowercase());
+        std::snprintf(where, sizeof where, "x=%2d y=%2d  byte=$%04X%s  $%02X '%c' %s", hoverX, hoverY, a,
+                      col80 ? (aux ? " aux" : " main") : "", code, s.ascii, attrName(s.attr));
+    } else {
+        std::snprintf(where, sizeof where, "x=-- y=--  byte=$----");
+    }
+    char page[48], zoom[24], hist[32], typed[96];
+    std::snprintf(page, sizeof page, "Page %d ($%04X) %d col", page2 ? 2 : 1, base(), cols());
+    if (fitToWindow) std::snprintf(zoom, sizeof zoom, "Zoom fit %.1fx", fitScale);
+    else std::snprintf(zoom, sizeof zoom, "Zoom %dx", kZoomLadder[zoomIdx]);
+    std::snprintf(hist, sizeof hist, "Undo:%zu Redo:%zu", undo.size(), redo.size());
+    if (typing())
+        std::snprintf(typed, sizeof typed, "Typing %s \xE2\x80\x94 Esc to give the keyboard back to the Apple II",
+                      attrName(typedAttr()));
+    else
+        std::snprintf(typed, sizeof typed, "Types %s", attrName(typedAttr()));
+
+    const float barW = ImGui::CalcTextSize("|").x + ImGui::GetStyle().ItemSpacing.x;
+    bool first = true;
+    auto seg = [&](const char* s) {
+        const float w = ImGui::CalcTextSize(s).x;
+        if (first) { first = false; row.keep(w); row.next(w); }
+        else if (row.next(w + barW)) { ImGui::TextDisabled("|"); ImGui::SameLine(); }
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(s);
+    };
+    seg(where);
+    seg(kToolNames[static_cast<int>(tool)]);
+    seg(typed);
+    seg(page);
+    seg(zoom);
+    seg(hist);
+}
+
+// ── Files ───────────────────────────────────────────────────────────────────
+
+std::string TextEditor::saveTarget(const std::string& picked) const
+{
+    namespace fs = std::filesystem;
+    const fs::path p(pom2::fsPath(picked));
+    const std::string name = pom2::utf8(p.filename());
+    if (name.find('#') != std::string::npos) return picked;
+    return pom2::utf8(p.parent_path() / pom2::fsPath(name + pageTag(base())));
+}
+
+void TextEditor::openFile(FileKind kind)
+{
+    browserKind = kind;
+    if (browserDir.empty()) {
+        if (host) browserDir = host->browseDir();
+        if (browserDir.empty()) {
+            std::error_code ec;
+            browserDir = pom2::utf8(std::filesystem::current_path(ec));
+            if (ec || browserDir.empty()) browserDir = ".";
+        }
+    }
+    const bool save = kind == FileKind::SavePage;
+    std::string defName;
+    if (save) {
+        std::string stem = pom2::utf8(pom2::fsPath(filePath).filename());
+        if (stem.empty()) stem = "TEXT";
+        defName = stem.find('#') != std::string::npos ? stem : stem + pageTag(base());
+        std::snprintf(browserName, sizeof browserName, "%s", defName.c_str());
+    }
+    if (host) {
+        const char* title = kind == FileKind::ImportPicture ? "Import picture"
+                          : save ? "Save text page" : "Load text page";
+        const char* desc = kind == FileKind::ImportPicture ? "Images (PNG, JPG, BMP)"
+                                                           : "Raw text page (NAME#06xxxx)";
+        // No filter for a page: tagged names carry no extension.
+        const char* ext = kind == FileKind::ImportPicture ? "png,jpg,jpeg,bmp,gif,tga" : "";
+        std::string picked;
+        if (host->pickFilePath(save, title, desc, ext, browserDir, defName, picked)) {
+            const std::string dir = pom2::utf8(pom2::fsPath(picked).parent_path());
+            if (!dir.empty()) browserDir = dir;
+            std::error_code ec;
+            // The OS asked "replace?" about the name typed; the tag may
+            // retarget it to a file nobody confirmed.
+            if (save && saveTarget(picked) != picked &&
+                std::filesystem::exists(pom2::fsPath(saveTarget(picked)), ec)) {
+                overwritePath = saveTarget(picked);
+                overwriteOpen = true;
+                return;
+            }
+            fileAction(kind, save ? saveTarget(picked) : picked);
+            return;
+        }
+        if (host->nativeFilePickerAvailable()) return;   // cancelled
+    }
+    browserOpen = true;
+}
+
+void TextEditor::fileAction(FileKind kind, const std::string& path)
+{
+    switch (kind) {
+    case FileKind::LoadPage:      loadPage(path); break;
+    case FileKind::SavePage:      savePage(path); break;
+    case FileKind::ImportPicture: openImport(path); break;
+    }
+}
+
+bool TextEditor::loadPage(const std::string& path)
+{
+    const std::string name = pom2::utf8(pom2::fsPath(path).filename());
+    const std::size_t want = static_cast<std::size_t>(col80 ? 2 * kPageBytes : kPageBytes);
+    std::ifstream in(pom2::fsPath(path), std::ios::binary);
+    std::vector<uint8_t> bytes(want + 1);
+    if (in) {
+        in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        bytes.resize(static_cast<std::size_t>(in.gcount()));
+    } else {
+        bytes.clear();
+    }
+    if (bytes.size() != want) {
+        status = "Load failed: " + name + (bytes.empty() ? std::string(" cannot be read")
+               : " is " + std::to_string(bytes.size()) + " bytes, not a " + std::to_string(want) +
+                 "-byte " + (col80 ? "80-column page pair" : "text page"));
+        return false;
+    }
+    // One undoable step; the holes in the file are not written.
+    if (editOpen) endEdit();
+    typingRun = false;
+    beginEdit(true);
+    for (int y = 0; y < kRows; ++y)
+        for (int x = 0; x < cols(); ++x)
+            setCell(x, y, bytes[static_cast<std::size_t>(cellBufferOffset(x, y, cols()))]);
+    endEdit();
+    filePath = path;
+    char at[8];
+    std::snprintf(at, sizeof at, "%04X", base());
+    status = "Loaded " + name + " into $" + at;
+    return true;
+}
+
+bool TextEditor::savePage(const std::string& path)
+{
+    std::string err;
+    const bool ok = host && (col80 ? host->saveDlgrImage(path, base(), err)
+                                   : host->saveImage(path, base(), kPageBytes, err));
+    const std::string name = pom2::utf8(pom2::fsPath(path).filename());
+    if (ok) filePath = path;
+    status = ok ? (std::string(col80 ? "Saved 2 KB page pair (aux, main): " : "Saved 1 KB text page: ") + name)
+                : "Save failed: " + (err.empty() ? std::string(host ? "(error)" : "no host") : err);
+    return ok;
+}
+
+void TextEditor::renderFileBrowser()
+{
+    namespace fs = std::filesystem;
+    // A save retargeted to an existing NAME#06xxxx: ask first.
+    if (overwriteOpen) { ImGui::OpenPopup("Replace?##txtext"); overwriteOpen = false; }
+    if (ImGui::BeginPopupModal("Replace?##txtext", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::Text("%s already exists.", pom2::utf8(pom2::fsPath(overwritePath).filename()).c_str());
+        if (ImGui::Button("Replace")) { savePage(overwritePath); ImGui::CloseCurrentPopup(); }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+
+    // The built-in picker, for a host with no native one (the browser build).
+    if (browserOpen) { ImGui::OpenPopup("Text File##txbrowser"); browserOpen = false; }
+    const ImVec2 c = ImGui::GetMainViewport()->GetCenter();
+    ImGui::SetNextWindowPos(c, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(hgrpaint::layout::dialogSize(40.0f, 30.0f), ImGuiCond_Appearing);
+    if (!ImGui::BeginPopupModal("Text File##txbrowser", nullptr, ImGuiWindowFlags_NoCollapse)) return;
+    const bool save = browserKind == FileKind::SavePage;
+    const bool picture = browserKind == FileKind::ImportPicture;
+    ImGui::TextUnformatted(picture ? "Import a picture" : save ? "Save the text page" : "Load a text page");
+    hgrpaint::layout::textFitted(browserDir, ImGui::GetContentRegionAvail().x);
+    const float footer = ImGui::GetFrameHeightWithSpacing() * (save ? 2.0f : 1.0f);
+    ImGui::BeginChild("##txfiles", ImVec2(0, -footer), ImGuiChildFlags_Borders);
+    if (ImGui::Selectable("../")) {
+        const fs::path up = pom2::fsPath(browserDir).parent_path();
+        if (!up.empty()) browserDir = pom2::utf8(up);
+    }
+    std::vector<fs::directory_entry> dirs, files;
+    std::error_code ec;
+    for (fs::directory_iterator it(pom2::fsPath(browserDir), fs::directory_options::skip_permission_denied, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        std::error_code e2;
+        if (it->is_directory(e2)) dirs.push_back(*it);
+        else if (it->is_regular_file(e2)) files.push_back(*it);
+    }
+    auto byName = [](const fs::directory_entry& a, const fs::directory_entry& b) {
+        return pom2::utf8(a.path().filename()) < pom2::utf8(b.path().filename());
+    };
+    std::sort(dirs.begin(), dirs.end(), byName);
+    std::sort(files.begin(), files.end(), byName);
+    std::string chosen;
+    for (const auto& d : dirs)
+        if (ImGui::Selectable((pom2::utf8(d.path().filename()) + "/").c_str())) browserDir = pom2::utf8(d.path());
+    const std::uintmax_t pageSize = static_cast<std::uintmax_t>(col80 ? 2 * kPageBytes : kPageBytes);
+    for (const auto& f : files) {
+        std::error_code e2;
+        const std::uintmax_t sz = f.file_size(e2);
+        std::string ext = pom2::utf8(f.path().extension());
+        for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        const bool relevant = picture ? (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" ||
+                                         ext == ".gif" || ext == ".tga")
+                                      : (!e2 && sz == pageSize);
+        const std::string name = pom2::utf8(f.path().filename());
+        if (!relevant) ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(150, 150, 150, 255));
+        if (ImGui::Selectable(name.c_str())) {
+            if (save) std::snprintf(browserName, sizeof browserName, "%s", name.c_str());
+            else chosen = pom2::utf8(f.path());
+        }
+        if (!relevant) ImGui::PopStyleColor();
+    }
+    ImGui::EndChild();
+    if (save) {
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputText("##txname", browserName, sizeof browserName);
+    }
+    if (save && ImGui::Button("Save") && browserName[0]) {
+        const std::string target = saveTarget(pom2::utf8(pom2::fsPath(browserDir) / pom2::fsPath(browserName)));
+        std::error_code e3;
+        if (std::filesystem::exists(pom2::fsPath(target), e3)) { overwritePath = target; overwriteOpen = true; }
+        else savePage(target);
+        ImGui::CloseCurrentPopup();
+    }
+    if (save) ImGui::SameLine();
+    if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+    if (!chosen.empty()) {
+        ImGui::CloseCurrentPopup();
+        fileAction(browserKind, chosen);
+    }
+    ImGui::EndPopup();
+}
+
+} // namespace textpaint

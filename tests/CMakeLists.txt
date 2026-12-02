@@ -577,6 +577,7 @@ add_executable(test_videx_lowercase_char_rom
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -2349,6 +2350,7 @@ add_executable(test_hgr_render
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -2398,6 +2400,7 @@ add_executable(test_le_chat_mauve
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -2432,6 +2435,7 @@ add_executable(test_chatmauve_latch_split
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -2466,6 +2470,7 @@ add_executable(test_chatmauve_dot_rules
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -3265,6 +3270,7 @@ add_executable(render_total_replay_modes EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
@@ -4099,6 +4105,7 @@ add_executable(hdv_boot_dump EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -4127,6 +4134,7 @@ add_executable(cffa_boot_dump EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -4307,6 +4315,7 @@ add_executable(test_dhgr_render
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -4338,6 +4347,7 @@ add_executable(test_dhgr_phase_signal
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -4368,6 +4378,7 @@ add_executable(test_beam_race_composite
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -4400,6 +4411,7 @@ add_executable(test_horizontal_split
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -4430,6 +4442,7 @@ add_executable(test_raster_switch_kind_offset
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -4462,6 +4475,7 @@ add_executable(test_horizontal_split_composite
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -4494,6 +4508,7 @@ add_executable(test_horizontal_split_560
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -4529,6 +4544,7 @@ add_executable(test_video_switch_latency
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -4562,6 +4578,7 @@ add_executable(test_dix_modpage_split
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -4630,6 +4647,7 @@ add_executable(madef_phase_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -4697,6 +4715,7 @@ add_executable(dd2_ay_trace EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -4736,6 +4755,7 @@ add_executable(test_pal_timing
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -4800,6 +4820,7 @@ add_executable(test_mixed_band_beam_split
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -4830,6 +4851,7 @@ add_executable(test_drol_pageflip_render
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -4864,6 +4886,7 @@ add_executable(test_beam_view
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -4980,6 +5003,7 @@ add_executable(test_purplesoft_eve_screens
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -5019,6 +5043,7 @@ add_executable(test_chatmauve_feline_screens
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -5060,6 +5085,7 @@ add_executable(test_extasie_mouse_probe
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -5102,6 +5128,7 @@ add_executable(test_purplesoft_eve_probe
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -5164,6 +5191,7 @@ add_executable(test_oe_demod_gpu_cpu_parity
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -5194,6 +5222,7 @@ add_executable(test_text_oecpu_crisp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -5229,6 +5258,7 @@ add_executable(test_dlgr_mame_phase
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -5260,6 +5290,7 @@ add_executable(test_dlgr_render
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -5295,6 +5326,7 @@ add_executable(test_display_golden
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -5358,6 +5390,7 @@ add_executable(test_display_dirty_skip
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -5544,6 +5577,7 @@ add_executable(test_video7_parity
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -5580,6 +5614,7 @@ add_executable(test_display_persistence
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -5611,6 +5646,7 @@ add_executable(test_display_beam_regressions
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -7598,6 +7634,7 @@ add_executable(test_ai_control_server
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -7736,6 +7773,7 @@ add_executable(ntsc_oe_ab EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -7771,6 +7809,7 @@ add_executable(artifact_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -7973,6 +8012,7 @@ add_executable(test_ai_mouse_hle_probe
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -8065,6 +8105,7 @@ add_executable(test_dhgr_paint_model
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -8189,6 +8230,7 @@ add_executable(test_mono_text_phosphor
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -8216,6 +8258,7 @@ add_executable(test_phosphor_decay_zero
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -8243,6 +8286,7 @@ add_executable(test_dhgr_convert
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -9469,6 +9513,7 @@ set(POM2_DD1_AB_COMMON
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -10701,6 +10746,11 @@ pom2_add_headless_test(test_colour_burst
     NAME colour_burst TIMEOUT 10 PORTABLE
     SOURCES colour_burst_test.cpp
     LINK_LIBRARIES pom2_core_test)
+# The PAL //e's colour encoder (PalColourEncoder.h): the palette it gives.
+pom2_add_headless_test(test_pal_colour_encoder
+    NAME pal_colour_encoder TIMEOUT 10 PORTABLE
+    SOURCES pal_colour_encoder_test.cpp
+    LINK_LIBRARIES pom2_core_test)
 # The same through every colour pipeline, driven by a beam-raced 6502 loop of
 # the test's own (TEXT thrown and cleared in HBL), PAL and NTSC.
 pom2_add_headless_test(test_colour_burst_pipelines
@@ -11096,6 +11146,18 @@ pom2_add_headless_test(test_page_monitor_policy
     NAME page_monitor_policy TIMEOUT 10 PORTABLE
     SOURCES page_monitor_policy_test.cpp ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintModel.cpp)
 
+# The Disk Inspector's head trail and block map (HeadTrail.h, DiskInspectorView).
+pom2_add_headless_test(test_disk_head_trail
+    NAME disk_head_trail TIMEOUT 20 PORTABLE
+    SOURCES disk_head_trail_test.cpp ${CMAKE_SOURCE_DIR}/src/DiskInspectorView.cpp
+    LINK_LIBRARIES pom2_core_test)
+
+# The Text editor's model (textpaint/): page cells and screen holes, ASCII <->
+# screen codes, the codes a character set allows, the picture converter.
+pom2_add_headless_test(test_text_art
+    NAME text_art TIMEOUT 10 PORTABLE
+    SOURCES text_art_test.cpp ${CMAKE_SOURCE_DIR}/src/textpaint/TextArt.cpp)
+
 # Display ▸ Graphics card and Devices ▸ Z80 / CP/M cards (2026-11-28) are
 # shortcuts onto the slot plan: what each machine is offered, which slot a
 # click takes, that an occupied slot is never taken without asking — and that
@@ -11427,6 +11489,7 @@ add_executable(test_iiplus_rgb_data_line
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/CharRomCatalog.cpp
@@ -11620,6 +11683,7 @@ add_executable(dix_menu_raster_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -11670,6 +11734,7 @@ add_executable(oldskool_raster_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -11720,6 +11785,7 @@ add_executable(oldskool_crash_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -11865,6 +11931,10 @@ add_executable(paint_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Layout.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintModel.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/PageMonitorView.cpp
+    ${CMAKE_SOURCE_DIR}/src/textpaint/TextArt.cpp
+    ${CMAKE_SOURCE_DIR}/src/textpaint/TextEditor.cpp
+    ${CMAKE_SOURCE_DIR}/src/textpaint/TextEditor_Import.cpp
+    ${CMAKE_SOURCE_DIR}/src/textpaint/TextEditor_Layout.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteAsmExport.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteBlit.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteEditor.cpp
@@ -12264,6 +12334,7 @@ add_executable(test_ai_control_mem_bank
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp
@@ -12495,6 +12566,7 @@ add_executable(test_hgr_paint_fill_edge
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_Burst.cpp
     ${CMAKE_SOURCE_DIR}/src/Apple2Display_OeDemod.cpp
     ${CMAKE_SOURCE_DIR}/src/ColourBurst.cpp
+    ${CMAKE_SOURCE_DIR}/src/PalColourEncoder.cpp
     ${CMAKE_SOURCE_DIR}/src/BurstMonitor.cpp
     ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
     ${CMAKE_SOURCE_DIR}/src/LeChatMauveCard.cpp

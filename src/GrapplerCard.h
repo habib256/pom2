@@ -147,6 +147,16 @@ public:
     /// PrinterCard's).
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// A replay's check (SlotPeripheral.h): the whole blob — the ROM bank,
+    /// the IRQ mask and the ACK latch a program reads back, the byte held
+    /// for an offline printer. Each moves on the guest's own accesses, or
+    /// when a byte is printed, which empties the rewind ring (CLAUDE.md), so
+    /// no replay spans that. The printer's busy and paper lines are the
+    /// mechanism's, read live, and are not in it.
+    void appendReplayWitness(std::vector<uint8_t>& out) const override
+    {
+        appendSnapshotState(out);
+    }
 
     // ─── Spool access (shared shape with PrinterCard for UI reuse) ───────
     std::vector<uint8_t> spoolBytes() const;

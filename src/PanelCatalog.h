@@ -90,7 +90,7 @@ enum class PanelId : std::size_t {
     MemViewer, MemViewer2, MemViewer3, MemViewer4, MemViewer5, MemViewer6, MemViewer7,
     MemViewer8, Debugger, ScreenInspector, Watch, MemBar, MemBarH, MemGrid,
     MemHeatmap,
-    HgrPaint, PageMonitor, HgrSprite, AyKeys, AiControl,
+    HgrPaint, TextEditor, PageMonitor, HgrSprite, AyKeys, AiControl,
     Welcome, RomStatus, Abstraction, DiskInspector,
     Count,
 };
@@ -306,6 +306,10 @@ inline constexpr PanelInfo kPanelCatalog[] = {
   "show_hgr_paint", nullptr,
   "Paint directly into HGR/GR/DHGR/DLGR video RAM through the real NTSC\n"
   "pipeline (image import included)." },
+{ PanelId::TextEditor, "panel.texteditor", "Text Editor", PanelGroup::Tools,
+  "show_text_editor", nullptr,
+  "Edit a TEXT page (40 or 80 columns) live in memory: type, stamp\n"
+  "characters, copy blocks, and turn a picture into characters." },
 // The display name is THIS string and nothing else: the window title, the
 // menus and the palette read it (MainWindow_PageMonitor.cpp), and the window
 // is identified by "###PageMonitor", so renaming it is a one-line change that

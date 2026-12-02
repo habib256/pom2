@@ -41,10 +41,13 @@
 //     while the machine ran — so it is a replay barrier too (HostIoEpoch.h,
 //     and hostIoSeen_ in the header for the rule): no replay is made across
 //     one. And a frame is restored with the input it was captured with,
-//     the keyboard included (keyboardAtFrame_). What is left unreproduced
-//     is input no device reports: the 4play, SNES MAX and joyport contacts,
-//     and a mouse movement banked by the MAME-model mouse card and still
-//     draining into the next frame. [F] Settled by: those devices counting
+//     the keyboard included (keyboardAtFrame_), and the three mice's host
+//     side (the pointer, the button, motion banked and not yet polled:
+//     SlotPeripheral::appendReplayInput) — so a pointer moved over the
+//     screen while the machine stood still is not polled by the replay,
+//     and motion banked at a frame drains into the next one as it did.
+//     What is left unreproduced is input no device reports: the 4play,
+//     SNES MAX and joyport contacts. [F] Settled by: those devices counting
 //     their changes as the others do.
 //   * A card's own processor (a Z80 card, the Workstation Card's 65C02)
 //     runs on with what it owes the 6502's time between two slices; the
@@ -408,10 +411,31 @@ size_t EmulationController::capturePresent()
 void EmulationController::rememberKeyboardForFrame()
 {
     if (rewind_.empty()) { keyboardAtFrame_.clear(); return; }
+    // Six bytes of game port, the keyboard's state behind its length (u32),
+    // then each card's own host input — a mouse's pointer, button and
+    // banked motion, which its snapshot leaves out (SlotPeripheral::
+    // appendReplayInput) — as slot, length (u32), bytes. In memory only.
     std::vector<uint8_t>& state = keyboardAtFrame_[rewind_.newestCycle()];
     const auto gamePort = mem.sdkPaddleState();
     state.assign(gamePort.begin(), gamePort.end());
+    const auto putLength = [&state](std::size_t at) {
+        const uint32_t len = static_cast<uint32_t>(state.size() - at - 4);
+        std::memcpy(state.data() + at, &len, sizeof len);
+    };
+    std::size_t at = state.size();
+    state.resize(at + 4);
     mem.appendSdkKeyboard(state);
+    putLength(at);
+    for (int s = 0; s < SlotBus::kSlotCount; ++s) {
+        const SlotPeripheral* card = mem.slotBus().peripheral(s);
+        if (!card) continue;
+        at = state.size();
+        state.push_back(static_cast<uint8_t>(s));
+        state.resize(at + 1 + 4);
+        card->appendReplayInput(state);
+        if (state.size() == at + 1 + 4) { state.resize(at); continue; }   // nothing of its own
+        putLength(at + 1);
+    }
     // Follow the ring: nothing older than its oldest frame, nothing newer
     // than its newest (a future the machine abandoned).
     keyboardAtFrame_.erase(keyboardAtFrame_.begin(), keyboardAtFrame_.lower_bound(rewind_.oldestCycle()));
@@ -422,10 +446,30 @@ bool EmulationController::restoreFrameForReplay(size_t frame)
 {
     if (!rewind_.restore(frame, processor, mem)) return false;
     const auto found = keyboardAtFrame_.find(rewind_.infoAt(frame).cycle);
-    if (found != keyboardAtFrame_.end() && found->second.size() > 6) {
-        const std::vector<uint8_t>& state = found->second;
-        (void)mem.loadSdkPaddles(state.data(), 6, /*apply=*/true);
-        (void)mem.loadSdkKeyboard(state.data() + 6, state.size() - 6, /*apply=*/true);
+    if (found == keyboardAtFrame_.end()) return true;
+    // The layout rememberKeyboardForFrame writes.
+    const std::vector<uint8_t>& state = found->second;
+    const auto lengthAt = [&state](std::size_t at, std::size_t& len) {
+        if (at + 4 > state.size()) return false;
+        uint32_t v = 0;
+        std::memcpy(&v, state.data() + at, sizeof v);
+        len = v;
+        return at + 4 + len <= state.size();
+    };
+    constexpr std::size_t kGamePort = 6;
+    std::size_t len = 0;
+    if (!lengthAt(kGamePort, len)) return true;
+    if (len > 0) {
+        (void)mem.loadSdkPaddles(state.data(), kGamePort, /*apply=*/true);
+        (void)mem.loadSdkKeyboard(state.data() + kGamePort + 4, len, /*apply=*/true);
+    }
+    // Each card's own host input, after its blob (rewind_.restore above):
+    // a mouse polls, during the replay, what it polled during the frame.
+    for (std::size_t at = kGamePort + 4 + len; at < state.size(); at += 1 + 4 + len) {
+        const int slot = state[at];
+        if (slot >= SlotBus::kSlotCount || !lengthAt(at + 1, len)) break;
+        if (SlotPeripheral* card = mem.slotBus().peripheral(slot))
+            card->loadReplayInput(state.data() + at + 1 + 4, len);
     }
     return true;
 }
@@ -499,11 +543,15 @@ void EmulationController::witnessProcessors(std::vector<uint8_t>& out) const
     // host-side state a replay does not repeat (the Echo+'s carries its PSG
     // synthesis, EchoPlusTMS5220Snapshot.cpp), which steers nothing the
     // guest sees and would turn every Step Back into an abandon.
-    // A card without a processor that keeps RAM for the 6502 (a Saturn's
-    // banks, a Slinky's RAM disk, the VRAM of a Videoterm, an UltraTerm or
-    // an E-Z Color) says what to compare instead
-    // (appendReplayWitness): its slot, a zero where a pacing's length goes,
-    // the witness's length on four bytes, then the witness.
+    // A card without a processor says what to compare instead
+    // (appendReplayWitness): RAM it keeps for the 6502 (a Saturn's banks, a
+    // Slinky's RAM disk, the VRAM of a Videoterm, an UltraTerm or an E-Z
+    // Color), registers a program reads back later (a Mockingboard's or a
+    // Phasor's 6522s and AYs, a NIC's, a mouse MCU's RAM), latches that
+    // choose the picture or the sound — only what machine time and the
+    // guest move, never what the host feeds: its slot, a zero where a
+    // pacing's length goes, the witness's length on four bytes, then the
+    // witness.
     out.clear();
     std::vector<uint8_t> pacing;
     for (int s = 0; s < SlotBus::kSlotCount; ++s) {

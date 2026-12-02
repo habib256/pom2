@@ -401,16 +401,47 @@ struct MountedMediaFiles {
 /// taken when a file is mounted and dropped at eject. It moves with the
 /// medium — a two-phase mount builds the image off the lock and moves it
 /// into the drive; an eject moves it out to be saved, so the file stays
-/// held until that save is done — and a copy shares it. Safe under
-/// `stateMutex`: no I/O on the image's file system; the one I/O is the
-/// cross-process lock's open on the local temporary folder (MediaFileLock.h),
-/// which never waits and, failing, leaves the claim to this process alone.
+/// held until that save is done — and a copy shares it.
+///
+/// Its lock (MediaFileLock.h) is file I/O on the local temporary folder, so
+/// neither end of it belongs under `stateMutex`: `hold` is called in phase 1
+/// of a mount, with no lock held (`Block512Backing::readImageFile` carries
+/// the claim in its `PreparedImage`), and phase 2 only MOVES it in
+/// (`adopt`); a claim dropped under the lock goes to the thread's
+/// `DeferMediaFileReleases`, which releases it after the lock is let go.
 class MountedMediaFileHold {
 public:
+    MountedMediaFileHold() = default;
+    MountedMediaFileHold(const MountedMediaFileHold&) = default;
+    MountedMediaFileHold& operator=(const MountedMediaFileHold&) = default;
+    MountedMediaFileHold(MountedMediaFileHold&& other) noexcept
+        : token_(std::move(other.token_)), path_(std::move(other.path_))
+    {
+        other.path_.clear();
+    }
+    MountedMediaFileHold& operator=(MountedMediaFileHold&& other) noexcept
+    {
+        if (this != &other) {
+            token_ = std::move(other.token_);
+            path_  = std::move(other.path_);
+            other.path_.clear();
+        }
+        return *this;
+    }
+    friend void swap(MountedMediaFileHold& a, MountedMediaFileHold& b) noexcept
+    {
+        a.token_.swap(b.token_);
+        a.path_.swap(b.path_);
+    }
+
+    /// Take a claim on `path` (file I/O: the cross-process lock).
     void hold(const std::string& path) {
         token_.reset();
+        path_.clear();
         if (path.empty()) return;
-        token_ = std::make_shared<const MediaFileLock>(path);
+        token_ = std::shared_ptr<const MediaFileLock>(new MediaFileLock(path),
+                                                      detail::MediaFileLockRelease{});
+        path_ = path;
         auto& t = detail::MountedMediaFiles::instance();
         std::lock_guard<std::mutex> lk(t.m);
         auto& e = t.entries;
@@ -419,9 +450,27 @@ public:
                 e.end());
         e.push_back({path, token_});
     }
-    void release() { token_.reset(); }
+    void release() { token_.reset(); path_.clear(); }
+
+    /// Whether this is a claim on `path`, spelt exactly so (the lock's key is
+    /// the spelling: another spelling of the same file is another claim).
+    bool holds(const std::string& path) const { return token_ && !path.empty() && path_ == path; }
+
+    /// Become the claim on `path` without taking a new one when one exists:
+    /// `incoming`'s (phase 1's, taken with no lock held) is swapped in, and
+    /// the claim given up goes back into `incoming` for its owner to drop;
+    /// failing that, this claim stays when it already names `path`. Only
+    /// when neither does is a claim taken here — the caller is then on an
+    /// inline route (a hand-built image, a same-file re-read).
+    void adopt(const std::string& path, MountedMediaFileHold* incoming = nullptr) {
+        if (incoming && incoming->holds(path)) { swap(*this, *incoming); return; }
+        if (holds(path)) return;
+        hold(path);
+    }
+
 private:
     std::shared_ptr<const MediaFileLock> token_;
+    std::string path_;
 };
 
 /// Every image file a live medium holds, as each mount spelt it.

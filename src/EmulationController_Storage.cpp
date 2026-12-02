@@ -241,6 +241,8 @@ bool EmulationController::eject35(int idx)
         committed = false; error = "write-back threw";
     }
 
+    // The ejected disk's claim on its file is released after the lock.
+    pom2::DeferMediaFileReleases deferredReleases;
     std::unique_lock<std::mutex> lk(stateMtx);
     pom2::Disk35Image* image = &disk35(idx);
     pom2::Sony35Drive* drive = &sony35(idx);

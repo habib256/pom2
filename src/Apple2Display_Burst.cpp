@@ -26,6 +26,7 @@
 //              the colour's luminance elsewhere (LUT/MAME and AppleWin); the
 //              luminance FIR (OpenEmulator demod);
 //   Reduced    PAL: chroma coming back after the killer releases;
+//   (Normal with gain > 1: PAL, the A.C.C. raised after weak bursts;)
 //   VInverted  PAL: R-Y negated (LUT/AppleWin: per pixel in Y'UV; OE: V);
 //   VCancelled PAL: R-Y zero (the delay line averaged opposite phases).
 // Text dots:
@@ -115,7 +116,15 @@ void Apple2Display::computeBurstResponse(Memory& mem,
     lineGain_.fill(1.0f);
     lineV_.fill(1.0f);
     const VideoStandard vstd = mem.videoStandard();
-    const bool pal = vstd == VideoStandard::PAL;
+    // `pal` is the PAL //e's video circuit (Sather Fig. 8.6: the TCA650
+    // encoder, the LS175 latch GR+2 clears, the gated trap, a PAL burst a PAL
+    // decoder answers). A //c PAL has 50 Hz timing but not that circuit
+    // ([E] owners' reports: its composite carries the NTSC-style 3.56 MHz
+    // burst and artifact colour, PAL colour came from an external adapter —
+    // PalColourEncoder.h fittedTo): its line count is PAL, its colour rules
+    // and its monitor are the NTSC ones.
+    const bool pal = palEncoder_;
+    const VideoStandard monitorStd = pal ? VideoStandard::PAL : VideoStandard::NTSC;
     const bool lut = hiResMode == HiResMode::ColorNTSC ||
                      hiResMode == HiResMode::ColorCompMedium ||
                      hiResMode == HiResMode::ColorComp4Bit;
@@ -152,7 +161,7 @@ void Apple2Display::computeBurstResponse(Memory& mem,
 
     std::array<pom2::LineChroma, kHeight> resp{};
     std::array<pom2::LineColour, kHeight> detail{};
-    pom2::monitorLineChroma(burst, vstd, resp, &detail);
+    pom2::monitorLineChroma(burst, monitorStd, resp, &detail);
 
     // Which byte columns of each line show graphics, by the picture's own
     // column rule (forEachBeamSegment / beamColForEvent).
@@ -175,7 +184,10 @@ void Apple2Display::computeBurstResponse(Memory& mem,
         const std::uint64_t gfx = lineGfxCols_[i];
         pom2::LineChroma r = resp[i];
         lineChroma_[i] = static_cast<std::uint8_t>(r);
-        if (gfx != 0 && r != pom2::LineChroma::Normal) burstAllNormal_ = false;
+        // A Normal line can still carry a gain above 1 (the PAL A.C.C. after
+        // weak bursts, BurstMonitor.h): the numbers decide, not the code.
+        if (gfx != 0 && (r != pom2::LineChroma::Normal || detail[i].gain != 1.0f))
+            burstAllNormal_ = false;
         // A line with no graphics dot: on PAL the latch holds the colour word
         // cleared, whatever the burst; on NTSC the monitor decides.
         pom2::LineColour c = detail[i];
@@ -225,8 +237,7 @@ void Apple2Display::finishBurstFrame(Memory& mem,
     // The painters' framebuffer is what is shown (no demod overwrites it).
     const bool painted = lut || aw || ((oeGpu || oeCpu) && pendingCpuDemodRows_ == 0);
     if (!painted) return;
-    const bool palAwCut = aw && signalProducedFlag && !state.textMode &&
-                          mem.videoStandard() == VideoStandard::PAL;
+    const bool palAwCut = aw && signalProducedFlag && !state.textMode && palEncoder_;
     bool work = !burstAllNormal_;
     if (palAwCut)
         work = work || std::any_of(demodChromaCut_.begin(), demodChromaCut_.end(),
@@ -237,13 +248,14 @@ void Apple2Display::finishBurstFrame(Memory& mem,
     // whose dot pattern reaches the monitor: always on NTSC, which has no
     // trap; on PAL where the Apple's trap is out, ColourBurst.h trap), or by
     // scaling its chroma (everything else that is not Normal).
-    const bool palStd = mem.videoStandard() == VideoStandard::PAL;
+    const bool palStd = palEncoder_;   // the PAL //e's circuit (computeBurstResponse)
     std::array<std::uint64_t, kHeight> mono{}, scaled{};
     bool anyMono = false, anyScaled = false;
     for (int y = 0; y < kHeight; ++y) {
         const auto i = static_cast<std::size_t>(y);
         const auto r = static_cast<pom2::LineChroma>(lineChroma_[i]);
-        const std::uint64_t gfx = (r != pom2::LineChroma::Normal) ? lineGfxCols_[i] : 0;
+        const bool touched = r != pom2::LineChroma::Normal || lineGain_[i] != 1.0f;
+        const std::uint64_t gfx = touched ? lineGfxCols_[i] : 0;
         const bool dots = !palStd || demodLumaWide_[i];
         mono[i]   = (r == pom2::LineChroma::Killed && dots ? gfx : 0) |
                     (palAwCut ? demodChromaCut_[i] : 0);

@@ -58,6 +58,7 @@
 #include "MemoryHeatmap_ImGui.h"
 #include "HgrPaintEditor.h"     // portable hgrpaint/ editor (shared with POM1)
 #include "PageMonitorView.h"    // Tools > Page Monitor (MainWindow_PageMonitor.cpp)
+#include "textpaint/TextEditor.h"   // Tools > Text Editor (MainWindow_TextEditor.cpp)
 #include "HgrSpriteEditor.h"    // portable hgrsprite/ editor (same host seam)
 #include "Pom2HgrPaintHost.h"
 #include "Pom2SfxHost.h"
@@ -580,12 +581,13 @@ MainWindow::MainWindow(bool forceIIPlus)
             hs.page2      = settings->getBool  ("hgr_paint_page2", false);
             hs.zoomIdx    = settings->getInt   ("hgr_paint_zoom",  2);
             hs.ntscColor  = settings->getBool  ("hgr_paint_ntsc",  true);
-            hs.aspect43   = settings->getBool  ("hgr_paint_43",    false);
+            hs.fit        = settings->getBool  ("hgr_paint_fit",   true);
             hs.canvasPipeline = settings->getInt("hgr_paint_pipe", 0);
             hs.browserDir = settings->getString("hgr_paint_dir",   "");
             hgrPaintEditor->restoreSession(hs);
         }
         restorePageMonitorSettings();
+        restoreTextEditorSettings();
         controller->rewind().setEnabled(settings->getBool("rewind_enabled", false));
         // History length, in seconds → frames at THIS profile's refresh rate.
         // The panel writes the key (renderRewindWindow); without this read the
@@ -1185,6 +1187,7 @@ MainWindow::~MainWindow()
     // context down — a driver-dependent crash on the way out.
     if (hgrPaintEditor)  hgrPaintEditor->releaseGL();
     if (pageMonitor_)    pageMonitor_->releaseGL();
+    if (textEditor_)     textEditor_->releaseGL();
     if (hgrSpriteEditor) hgrSpriteEditor->releaseGL();
     if (imageWriterPanel) imageWriterPanel->shutdown();
 
@@ -1543,6 +1546,7 @@ void MainWindow::applyDockLayout(DockLayout preset)
     dock("PageMonitor", toolTabs);
     for (int i = 0; i < pom2::memview::kViewerCount; ++i) dock(pom2::memview::windowId(i), toolTabs);
     dock("HGR Paint Editor", rightLower ? rightLower : right);
+    dock("TextEditor", rightLower ? rightLower : right);
     dock("HGR Sprite Editor", rightLower ? rightLower : right);
     dock("Speaker SFX Editor", rightLower ? rightLower : right);
     dock("AY Keyboard", rightLower ? rightLower : right);

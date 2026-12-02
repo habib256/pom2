@@ -2,8 +2,11 @@
 #pragma once
 #include "SessionArchive.h"
 
+#include <array>
+#include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 class M6502;
 class Memory;
@@ -32,6 +35,17 @@ bool restoreSession(const SessionArchive& session, M6502& cpu, Memory& memory,
 /// file from a POM2 older than the section — or when the section is
 /// malformed (restoreSession then refuses the session).
 double sessionClockMultiplier(const SessionArchive& session);
+/// The optional `PREWRITE` section of a session's core, or of an SDK state's
+/// machine snapshot (docs/session-format.md): for each Disk II writing to a
+/// sector image, the copy of every track that write reached
+/// (DiskIICard::appendPreWriteRecord), so the restored disk keeps the sector
+/// being written as it was before the write. Written only then, under the
+/// lock; an older POM2 skips it.
+void appendDiskIIPreWriteSection(Memory& memory, std::vector<uint8_t>& core);
+/// Each slot's entry (empty: none). False, `error` set, when the section is
+/// malformed; the entries themselves are checked by prepareSessionState.
+bool readDiskIIPreWriteSection(const std::vector<uint8_t>& core,
+                               std::array<std::vector<uint8_t>, 8>& perSlot, std::string& error);
 /// The refusal for a card in the //e AUXILIARY slot (SlotBus slot 0) that a
 /// session cannot carry — every one but the Premium SoftCard //e, which is
 /// kind 37 since 2026-11-29 (SessionCardsCpu.h). Shared with SessionMachine's

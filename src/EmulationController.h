@@ -29,6 +29,7 @@
 #include "IIcExternalSmartPort.h"
 #include "IWMDevice.h"
 #include "M6502.h"
+#include "MediaFileLock.h"
 #include "Memory.h"
 #include "NoSlotClock.h"
 #include "FastChip.h"
@@ -849,7 +850,8 @@ private:
     ///     exchanges a byte is reconciled the same way when it ends
     ///     (reconcileOutsideAfterStep).
     /// Every frame restores the input it was captured with: the mouse
-    /// cards' in the snapshot, the keyboard's and the game port's in
+    /// cards' machine side in the snapshot, their host side (pointer,
+    /// button, banked motion), the keyboard's and the game port's in
     /// keyboardAtFrame_.
     uint64_t hostIoSeen_ = 0;
     std::atomic<uint64_t> hostIoAtStop_{0};
@@ -864,10 +866,13 @@ private:
     /// keys, the paddle values, the buttons and the Apple keys are NOT in
     /// the machine snapshot, and a replay that reads `$C000` or `$C061`
     /// must see what the original run saw. Six bytes of game port, then the
-    /// keyboard's own state. Pruned to the ring.
+    /// keyboard's own state, then each card's own host input (a mouse's
+    /// pointer, button and banked motion: SlotPeripheral::appendReplayInput).
+    /// Layout at rememberKeyboardForFrame. Pruned to the ring.
     std::map<uint64_t, std::vector<uint8_t>> keyboardAtFrame_;
     void rememberKeyboardForFrame();
-    /// rewind_.restore, plus the keyboard and the game port that frame had.
+    /// rewind_.restore, plus the keyboard, the game port and the cards' own
+    /// host input (a mouse's pointer) that frame had.
     bool restoreFrameForReplay(size_t frame);
     /// What a replay must arrive on, to be believed: the processor and the
     /// 64 KiB it sees, as they stood when the verb was asked. A rewind
@@ -891,7 +896,11 @@ private:
     /// store, and a RAM card without a processor (Saturn, Slinky) as what
     /// it gives SlotPeripheral::appendReplayWitness: its switches and a
     /// digest of its RAM. Copying megabytes twice a frame is what Run Back
-    /// could not afford; a digest reads them at memcpy speed.
+    /// could not afford; a digest reads them at memcpy speed. Every other
+    /// card with state a program reads back later, or that chooses what the
+    /// machine shows or plays, gives the same hook the part of its blob
+    /// that only machine time and the guest move (a 6522's timers, a NIC's
+    /// registers, a mouse MCU's RAM) — never what the host feeds it.
     struct ReplayWitness {
         uint64_t cycle = 0;
         uint16_t pc = 0;
@@ -1119,7 +1128,9 @@ public:
     M6502&  cpu()    const { return ctl_->processor; }
 
     StateAccess(StateAccess&&) noexcept            = default;
-    StateAccess& operator=(StateAccess&&) noexcept = default;
+    // Never reassigned: a member-wise move would end the old handle's media
+    // deferral (below) before its lock.
+    StateAccess& operator=(StateAccess&&)          = delete;
     StateAccess(const StateAccess&)                = delete;
     StateAccess& operator=(const StateAccess&)     = delete;
 
@@ -1129,6 +1140,10 @@ private:
         : ctl_(c), lk_(c->stateMtx) {}
 
     EmulationController*         ctl_;
+    /// A mounted image's claim dropped under this lock (an eject, a swap, a
+    /// card torn down) is released only once the lock is: declared BEFORE
+    /// `lk_`, so it is destroyed after it (MediaFileLock.h).
+    pom2::DeferMediaFileReleases mediaReleases_;
     std::unique_lock<std::mutex> lk_;
 };
 

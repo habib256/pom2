@@ -258,11 +258,13 @@ private:
     int           qt_    = 0;        // active quarter-track (5.25")
     uint64_t      now_   = 0;        // last `tick()` timestamp
 
-    /// Revolution anchor cycle for 3.5" Sony bit-cell time → CPU cycle
-    /// mapping. Set to the moment motor spin-up completed (= the cycle
-    /// at which cell 0 was nominally under the head). MAME tracks this
-    /// in `floppy_image_device::m_revolution_start_time`. POM2 latches
-    /// it on the `MODE_IDLE → MODE_ACTIVE` transition.
+    /// The SEED of the 3.5" revolution anchor: the cycle the IWM attached
+    /// the current Sony at. The anchor itself is the drive's
+    /// (`Sony35Drive::revolutionAnchor`, taken at spin-up and kept across a
+    /// deselect); this value is used only by a drive that has none yet, and
+    /// by a mechanism restored from a build that did not save one — which
+    /// is why it still travels in the IWM's snapshot. MAME tracks the anchor
+    /// in `floppy_image_device::m_revolution_start_time`.
     uint64_t      revStart35_ = 0;
 
     // Time-tracking state (all in CPU cycles). Mirrors MAME's

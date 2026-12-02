@@ -89,6 +89,14 @@ public:
     void    onReset() override;
     void    appendSnapshotState(std::vector<uint8_t>& out) const override;
     void    loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// A replay's check: the whole blob — the data latch, the autostrobe and
+    /// IRQ bits, the firmware page, the ACK latch and the byte an offline
+    /// printer holds (GrapplerCard's reason: a byte taken is printed, and
+    /// printing empties the ring).
+    void    appendReplayWitness(std::vector<uint8_t>& out) const override
+    {
+        appendSnapshotState(out);
+    }
 
 private:
     int slot_;

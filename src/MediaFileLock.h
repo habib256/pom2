@@ -37,16 +37,27 @@
 // save: the holder never waits (a bounded retry against a tester's
 // microsecond-long exclusive lock, then it gives up).
 //
-// The key is the path's TEXT made absolute and normal — no `stat`: a hold is
-// taken under `stateMutex` on two routes (`Block512Backing::adoptImage`,
-// `Disk35Image::loadPrepared`), where the image's own file system has no
-// business. The lock file itself is the one I/O made there: an open and a
-// lock on the local temporary folder, never on the image's volume, constant
-// whatever the image's size or place. The tester also tries the path's
-// canonical form, so a holder that named the file through its real path is
-// found from a spelling through a link; a holder that named it through a
-// link is found only from that spelling. The media cache names its files
-// from the user data folder in every process, so both sides spell them alike.
+// NEVER UNDER `stateMutex`, BOTH WAYS. Taking a lock opens a file and
+// letting the last one go unlinks it: file I/O, which CLAUDE.md keeps out of
+// the machine lock. A mount takes its claim in phase 1, with no lock held
+// (`Block512Backing::readImageFile`, `DiskImage::loadFile` from
+// `DiskIICard::prepareDisk`, `Disk35Image::loadFile` in `mount35`), and
+// phase 2 only moves it into the drive (`MountedMediaFileHold::adopt`). The
+// claim a drive gives up under the lock — an eject, a replacement, a card
+// torn down — is not released there: a `DeferMediaFileReleases` alive on
+// that thread (every `StateAccess` carries one, declared before its lock and
+// so destroyed after it; the bare `stateMutex` scopes that drop media
+// declare their own) collects it, and lets it go once the lock is released.
+// The same-file re-read under the lock (an image re-inserted in its own
+// drive) and the profile switch's remount are the documented exceptions:
+// they read whole images under the lock already.
+//
+// The key is the path's TEXT made absolute and normal — no `stat`. The tester
+// also tries the path's canonical form, so a holder that named the file
+// through its real path is found from a spelling through a link; a holder
+// that named it through a link is found only from that spelling. The media
+// cache names its files from the user data folder in every process, so both
+// sides spell them alike.
 //
 // Header-only for the same reason as MediaAutosave.h: `DiskImage.cpp` and its
 // siblings are linked by well over a hundred test targets.
@@ -60,8 +71,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <system_error>
+#include <vector>
 
 #if defined(__EMSCRIPTEN__)
 // One process per browser tab and no lock to share: everything is a no-op.
@@ -286,6 +299,81 @@ private:
 
     int fd_ = -1;
     std::filesystem::path file_;
+};
+
+namespace detail {
+/// Where this thread's dropped locks wait while a `DeferMediaFileReleases`
+/// is alive on it; null when none is.
+using MediaFileLockSink = std::vector<std::unique_ptr<const MediaFileLock>>;
+inline MediaFileLockSink*& mediaFileLockSink() noexcept
+{
+    static thread_local MediaFileLockSink* sink = nullptr;
+    return sink;
+}
+
+/// The deleter of a hold's lock (`MountedMediaFileHold`): with a deferral
+/// alive on this thread the lock is handed to it, otherwise it goes now.
+/// The holder's TABLE entry expires either way, at the drop itself.
+struct MediaFileLockRelease {
+    void operator()(const MediaFileLock* lock) const noexcept
+    {
+        if (MediaFileLockSink* sink = mediaFileLockSink()) {
+            try {
+                sink->emplace_back(lock);
+                return;
+            } catch (...) {
+                // No room to defer: release now rather than never.
+            }
+        }
+        delete lock;
+    }
+};
+}  // namespace detail
+
+/// Holds back, for its own lifetime, the release of every `MediaFileLock`
+/// whose last holder is dropped on this thread, and releases them all when
+/// it ends. Declare it BEFORE the lock it protects, so it ends after the
+/// lock is released:
+///
+///     pom2::DeferMediaFileReleases deferred;            // first
+///     std::lock_guard<std::mutex> lk(ctrl.stateMutex()); // then the lock
+///     card.installDisk(drive, std::move(prepared));      // drops the old claim
+///
+/// Nested ones are no-ops: the outermost releases. Moving one hands the
+/// duty over (a `StateAccess` is returned by value) — on the same thread.
+/// Nothing is lost: what it holds is released in its destructor at the
+/// latest, and with none alive a release happens at once, as before.
+class DeferMediaFileReleases {
+public:
+    DeferMediaFileReleases() noexcept
+    {
+        detail::MediaFileLockSink*& sink = detail::mediaFileLockSink();
+        if (!sink) { sink = &pending_; owner_ = true; }
+    }
+    DeferMediaFileReleases(DeferMediaFileReleases&& other) noexcept
+        : pending_(std::move(other.pending_)), owner_(other.owner_)
+    {
+        if (!owner_) return;
+        other.owner_ = false;
+        detail::mediaFileLockSink() = &pending_;
+    }
+    DeferMediaFileReleases& operator=(DeferMediaFileReleases&&) = delete;
+    DeferMediaFileReleases(const DeferMediaFileReleases&) = delete;
+    DeferMediaFileReleases& operator=(const DeferMediaFileReleases&) = delete;
+    ~DeferMediaFileReleases()
+    {
+        if (!owner_) return;
+        detail::MediaFileLockSink*& sink = detail::mediaFileLockSink();
+        if (sink == &pending_) sink = nullptr;
+        pending_.clear();   // the releases: lock files closed, the last unlinked
+    }
+
+    /// How many releases are waiting. For tests.
+    std::size_t pending() const { return pending_.size(); }
+
+private:
+    detail::MediaFileLockSink pending_;
+    bool owner_ = false;
 };
 
 /// Whether ANOTHER process holds `path` through a `MediaFileLock` (also true

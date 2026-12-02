@@ -222,10 +222,16 @@ void IWMDevice::setSony35(Sony35Drive* drive)
     sony_ = drive;
     disk_ = nullptr;
     if (sony_) {
-        // Anchor the revolution: the freshly-attached drive's cell 0
-        // is under the head at "now". MAME re-anchors on `mon_w(false)`
-        // (motor spin-up); POM2 collapses both events to the moment
-        // the SmartPort hub points the IWM at this drive.
+        // The SEED for a drive that has no angle yet: its cell 0 is under
+        // the head at "now". A drive whose disk is already turning keeps
+        // its own anchor (Sony35Drive::revolutionAnchor) — the disk does
+        // not stop turning because the hub pointed the IWM elsewhere. The
+        // //c Plus firmware deselects the drive after every block, and
+        // re-anchoring here started every READ with cell 0 under the head:
+        // 173.7 s for 1600 blocks whatever the interleave, where a turning
+        // disk takes 97.6 s at 4:1 and 248.0 s at 2:1 (DEV § SmartPort 3.5"
+        // stack, "Timing"). [D] MAME anchors on `mon_w` spin-up only
+        // (floppy.cpp:781-811 @ mame0287).
         revStart35_ = now_;
         sony_->invalidateCache();
         if (motorOn) notifyMonW(false); // raise mon_w on new drive
@@ -333,7 +339,7 @@ void IWMDevice::flushWrite(uint64_t when)
                 fluxes.push_back(static_cast<int64_t>(fluxWrite_[i]));
             }
             // Every timestamp here is already in IWM ticks except the
-            // revolution anchor, which is latched from the host clock.
+            // revolution anchor, which the DRIVE keeps in CPU cycles.
             // The controller's own bit period goes with them: the FSM emits
             // one bit every SW_WINDOW_MIDDLE → SW_WINDOW_END → MIDDLE round
             // trip, i.e. `2 × half_window_size()` ticks (MAME iwm.cpp:478-496
@@ -344,7 +350,7 @@ void IWMDevice::flushWrite(uint64_t when)
                              static_cast<int64_t>(when),
                              fluxes.empty() ? nullptr : fluxes.data(),
                              static_cast<int>(fluxes.size()),
-                             static_cast<int64_t>(revStart35_) *
+                             sony_->revolutionAnchor(static_cast<int64_t>(revStart35_)) *
                                  POM2_IWM_TICKS_PER_CPU_CYCLE,
                              static_cast<int64_t>(2 * halfWindowSize()));
         }
@@ -673,7 +679,7 @@ int64_t IWMDevice::nextTransition(int64_t from) const
     //    bit cell.
     if (sony_) {
         const int64_t t = sony_->nextTransition(
-            from, static_cast<int64_t>(revStart35_) *
+            from, sony_->revolutionAnchor(static_cast<int64_t>(revStart35_)) *
                       POM2_IWM_TICKS_PER_CPU_CYCLE);
         if (t != INT64_MAX) return t;
         return noiseTransition(from);

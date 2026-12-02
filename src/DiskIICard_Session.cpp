@@ -185,7 +185,8 @@ bool expandSessionSurfaces(std::vector<uint8_t>& runtime, const DiskImage* const
 }
 
 bool DiskIICard::prepareSessionState(const uint8_t* data, size_t len,
-                                    SessionRestore& out, std::string& error, bool allowWoz, bool allowWritable) const
+                                    SessionRestore& out, std::string& error, bool allowWoz, bool allowWritable,
+                                    const std::vector<uint8_t>* preWrite) const
 {
     // No refusal on a write in progress here: this card may be one a rebuild
     // already restored from this very session, and a session saved mid-sector
@@ -193,9 +194,10 @@ bool DiskIICard::prepareSessionState(const uint8_t* data, size_t len,
     // machine half replaced. The live machine's write ends with the load, as
     // at any change of disk; only a disk with unsaved changes holds it back,
     // and that is said before anything is touched (SessionMachine.cpp,
-    // diskWriteFinished).
+    // diskWriteFinished) — short of the save made for this load, which holds
+    // everything the disk keeps (writeSavedForLoad).
     for (int d = 0; d < kDriveCount; ++d)
-        if (images[d].hasPendingWriteBack() ||
+        if (owesWriteBack(d) ||
             !ejecting_[d].expired()) {
             error = "Disk II has unsaved changes or a pending eject"; return false;
         }
@@ -263,6 +265,15 @@ bool DiskIICard::prepareSessionState(const uint8_t* data, size_t len,
     if (canonical != staged.runtime) {
         error = "invalid or unsupported session Disk II state"; return false;
     }
+    // The PREWRITE entry goes onto the validator, which holds the drives and
+    // the runtime this state restores, and must come back out unchanged.
+    if (preWrite && !preWrite->empty()) {
+        if (!validator->loadPreWriteRecord(preWrite->data(), preWrite->size(), error)) return false;
+        canonical.clear();
+        validator->appendPreWriteRecord(canonical);
+        if (canonical != *preWrite) { error = "invalid session Disk II pre-write record"; return false; }
+        staged.preWrite = *preWrite;
+    }
     for (int d = 0; d < kDriveCount; ++d) {
         staged.media[d] = std::make_unique<DiskImage>(std::move(validator->images[d]));
         // Retire the source mount metadata after transferring its buffers.
@@ -302,6 +313,75 @@ void DiskIICard::applySessionState(SessionRestore&& prepared)
     syncFluxClock();
     loadSnapshotState(prepared.runtime.data(), prepared.runtime.size());
     // A copy of a track taken on this timeline is not the session's (or the
-    // SDK state's): only a rewind keeps it (DiskIICard_Cycles.cpp).
+    // SDK state's): only a rewind keeps it (DiskIICard_Cycles.cpp). The
+    // state's own record replaces it, checked against these very drives by
+    // prepareSessionState; a state without one leaves none.
     forgetPreWrite();
+    std::string ignored;
+    if (!prepared.preWrite.empty())
+        (void)loadPreWriteRecord(prepared.preWrite.data(), prepared.preWrite.size(), ignored);
+}
+
+// ── The PREWRITE entry (docs/session-format.md) ─────────────────────────────
+// The drive the controller is writing to, then for each track the write has
+// reached (in the order it reached them): track u8, the card time of the copy
+// u64, and the stretch of the copy that differs from the track as the state
+// holds it — start u16, length u16 (0-6656, 0 with start 0 when equal), the
+// copy's nibbles from start on, across the index. The restored track with
+// that stretch laid over it is the copy, byte for byte. Never `exchanged` at
+// a capture: an exchange and its undo happen under one lock.
+void DiskIICard::appendPreWriteRecord(std::vector<uint8_t>& out) const
+{
+    using namespace pom2::byteio;
+    const int d = activeDrive;
+    const auto& kept = preWrite_[static_cast<std::size_t>(d)];
+    if (kept.empty() || !writeSessionOpen(d)) return;
+    constexpr int n = DiskImage::kNibblesPerTrack;
+    putU8(out, static_cast<uint8_t>(d));
+    putU8(out, static_cast<uint8_t>(kept.size()));
+    for (const auto& k : kept) {
+        int start = 0, length = 0;
+        differingArc(images[d], k.track, k.nibbles, start, length);
+        putU8(out, static_cast<uint8_t>(k.track));
+        putU64(out, k.since);
+        putU16(out, static_cast<uint16_t>(start));
+        putU16(out, static_cast<uint16_t>(length));
+        for (int i = 0; i < length; ++i)
+            out.push_back(k.nibbles[static_cast<std::size_t>((start + i) % n)]);
+    }
+}
+
+bool DiskIICard::loadPreWriteRecord(const uint8_t* data, std::size_t len, std::string& error)
+{
+    forgetPreWrite();
+    const auto refuse = [&] { error = "invalid session Disk II pre-write record"; return false; };
+    pom2::byteio::Reader r(data, len);
+    if (!data || !r.has(2)) return refuse();
+    const int d = r.u8();
+    const int count = r.u8();
+    // Written only for the drive being written to, a sector image.
+    if (d >= kDriveCount || count < 1 || count > DiskImage::kTracks || !writeSessionOpen(d)) return refuse();
+    const DiskImage& img = images[d];
+    if (!img.isLoaded() || img.isWoz() || img.isNib()) return refuse();
+    constexpr int n = DiskImage::kNibblesPerTrack;
+    std::vector<PreWriteTrack> kept;
+    kept.reserve(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        if (!r.has(1 + 8 + 2 + 2)) return refuse();
+        PreWriteTrack k;
+        k.track = r.u8();
+        k.since = r.u64();
+        const int start = r.u16(), length = r.u16();
+        if (k.track >= DiskImage::kTracks || k.since > cpuCycleTotal ||
+            (!kept.empty() && k.since < kept.back().since) || start >= n || length > n ||
+            !r.has(static_cast<std::size_t>(length))) return refuse();
+        for (const auto& other : kept) if (other.track == k.track) return refuse();
+        for (int j = 0; j < n; ++j) k.nibbles[static_cast<std::size_t>(j)] = img.nibbleAt(k.track, j);
+        for (int j = 0; j < length; ++j) k.nibbles[static_cast<std::size_t>((start + j) % n)] = r.u8();
+        kept.push_back(std::move(k));
+    }
+    if (r.pos != r.n) return refuse();
+    preWrite_[static_cast<std::size_t>(d)] = std::move(kept);
+    preWriteReach_ = cpuCycleTotal;
+    return true;
 }

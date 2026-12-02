@@ -196,8 +196,12 @@ bool mountDiskIICommon(EmulationController& ctrl, DiskIICard& card, int drive,
     // Phase 2 — the lock, held only for the swap. Same mutex the CPU worker
     // takes around softSwitchAccess: installing rebuilds the drive's track
     // buffers, so it must not race the LSS.
+    // The image's claim on its file was taken in phase 1 (prepareDisk) and
+    // moves in with it; the outgoing disk's, dropped by the swap, is
+    // released after the lock (MediaFileLock.h).
     bool ok = false;
     {
+        DeferMediaFileReleases deferredReleases;
         std::lock_guard<std::mutex> lk(ctrl.stateMutex());
         ok = card.installDisk(drive, std::move(*prepared));
         if (ok) {
@@ -389,10 +393,13 @@ bool mountBlockLike(EmulationController& ctrl, const std::string& path,
 
     // Phase 2 — the lock, held for the 2IMG parse and the adopt. No file I/O
     // in there, except in the one documented same-file-still-dirty case where
-    // correctness costs a re-read.
+    // correctness costs a re-read. Not the file's claim either: phase 1 took
+    // it, the adopt swaps it in, and the outgoing medium's lands in
+    // `prepared`, which outlives the lock (MediaFileLock.h).
     bool ok          = false;
     bool unsupported = false;
     {
+        DeferMediaFileReleases deferredReleases;
         std::lock_guard<std::mutex> lk(ctrl.stateMutex());
         ok = adopt(std::move(prepared));
         if (!ok) {
@@ -409,6 +416,7 @@ bool mountBlockLike(EmulationController& ctrl, const std::string& path,
     // costs the stall, and it is the honest behaviour: refusing the mount
     // because the fast path does not apply would be worse.
     {
+        DeferMediaFileReleases deferredReleases;
         std::lock_guard<std::mutex> lk(ctrl.stateMutex());
         if (inlineLoad(path)) {
             error.clear();

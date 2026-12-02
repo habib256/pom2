@@ -189,6 +189,9 @@ public:
     // Rewind/snapshot: VIAs, AYs and both SSI263AP chips (PHS v3).
     void    appendSnapshotState(std::vector<uint8_t>& out) const override;
     void    loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The mode latch, the 6522s, the AYs' registers and the SSI263s'
+    /// timers, as a replay must arrive on them (MockingboardCard's rule).
+    void    appendReplayWitness(std::vector<uint8_t>& out) const override;
 
     /// How AY `chip` (0-3) SOUNDS: AY-3-8910 or AY-3-8913 counters
     /// (AUDIO-014, `AyPsgSynth.h`); unset, it follows `pom2::ay::voicing()`.

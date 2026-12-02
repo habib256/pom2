@@ -223,6 +223,76 @@ struct VideoPage { int mode = 4; bool page2 = false; };
 VideoPage scannedVideoPage(bool text, bool hires, bool page2, bool col80,
                            bool an3Off, bool store80, bool iie);
 
+/// Whether putting `page2` on the screen needs 80STORE switched off first.
+/// [B] Sather, Understanding the Apple IIe, Table 8.7 (the rule above) and
+/// Apple IIe Technical Reference, 80STORE ($C000 off / $C001 on; Memory.h's
+/// table): with 80STORE on, PAGE2 switches page 1 between main and aux RAM
+/// and page 1 stays on screen — in every mode, text, lo-res, hi-res, 80
+/// columns and the double modes alike. So only a //e-class machine, only
+/// with 80STORE on, and only for page 2; page 1 shows either way (the
+/// editors' page rows leave 80STORE alone then).
+inline bool pagePickNeeds80StoreOff(bool page2, bool store80, bool iie)
+{
+    return iie && store80 && page2;
+}
+
+/// Why a page an editor was asked to SHOW is no longer the one on screen —
+/// the running program changed a switch behind it. The editors never fight
+/// it (no switch re-applied behind the program's back); they say so and
+/// offer to show the page again. `None` = it is on screen.
+enum class ShownPageLoss : uint8_t {
+    None = 0,
+    Store80,   ///< page 2 wanted, 80STORE on again (a //e only): PAGE2 is a memory switch now
+    Page,      ///< the other page of the same mode
+    Mode,      ///< another mode altogether (TEXT / GR / HGR / the double modes)
+    Columns,   ///< TEXT, but 40 columns where 80 were wanted, or the reverse
+};
+
+/// The live switches against the pick (`wantMode` as VideoPage numbers it;
+/// `wantCol80` matters for TEXT only, on a //e). MIXED is not a loss: the
+/// graphics page is still the one shown. 80STORE is reported first when it
+/// alone would keep page 2 off the screen whatever PAGE2 says.
+inline ShownPageLoss shownPageLoss(int wantMode, bool wantPage2, bool wantCol80,
+                                   bool text, bool hires, bool page2, bool col80,
+                                   bool an3Off, bool store80, bool iie)
+{
+    const VideoPage on = scannedVideoPage(text, hires, page2, col80, an3Off, store80, iie);
+    if (on.mode != wantMode) return ShownPageLoss::Mode;
+    if (on.page2 != wantPage2)
+        return pagePickNeeds80StoreOff(wantPage2, store80, iie) ? ShownPageLoss::Store80
+                                                                : ShownPageLoss::Page;
+    if (wantMode == 4 && iie && col80 != wantCol80) return ShownPageLoss::Columns;
+    return ShownPageLoss::None;
+}
+
+/// The editors' opt-in "Keep this page on screen". OFF by default and never
+/// saved: it changes how the running machine behaves (the program's own page
+/// flips are overridden), so the user arms it deliberately each time. Armed,
+/// it redoes the pick on a LOSS only — never a write while the page is shown
+/// (and so never for 80STORE on a ][ / ][+, where shownPageLoss has no such
+/// loss) — and only while the machine runs free (the host decides that:
+/// not stopped, not in a rewind scrub, no input recording or playback).
+/// Released at once by: unticking, the window closing, and any machine
+/// restart — a reset, a profile switch (it resets), a session or snapshot
+/// load, a rewind, Step Back / Run Back (MachineRestartEpoch.h counts them).
+struct PageHold {
+    bool armed = false;
+    uint64_t restartsAtArm = 0;
+
+    void arm(uint64_t restarts) { armed = true; restartsAtArm = restarts; }
+    void release() { armed = false; }
+    /// Once a frame, with the restart count now: true when it let go because
+    /// the machine restarted since it was armed.
+    bool releasedByRestart(uint64_t restarts)
+    {
+        if (!armed || restarts == restartsAtArm) return false;
+        armed = false;
+        return true;
+    }
+    /// Whether to redo the pick this frame.
+    bool shouldAct(ShownPageLoss loss) const { return armed && loss != ShownPageLoss::None; }
+};
+
 } // namespace hgrpaint
 
 #endif // HGRPAINT_MODEL_H

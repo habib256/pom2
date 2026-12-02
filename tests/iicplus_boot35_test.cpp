@@ -54,9 +54,12 @@
 #include "SmartPortHub.h"
 #include "Sony35Drive.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 
@@ -253,9 +256,121 @@ int bootOnce(bool writable)
     return 0;
 }
 
+// The disk keeps turning while the firmware looks away. The //c Plus ROM
+// deselects its drive after every block; the angle used to restart at cell
+// 0 on every reselect (IWMDevice::setSony35), so a READ cost the same
+// whatever the interleave. Now the angle is the disk's
+// (Sony35Drive::revolutionAnchor), and two consecutive blocks on one track
+// are as far apart as the format puts them: [C] the ROM denibblises a sector
+// into the caller's buffer after it has passed (bank 1 $EB97, ~22 000
+// cycles), which misses the next sector of a 2:1 track (one slot later) and
+// catches it on a 4:1 one (three slots later). So a block costs about 4
+// sector times at 4:1 and a revolution plus 2 at 2:1.
+//
+// The disk is a scratch copy of the 800K fixture whose block 0 is a boot
+// block of our own: the ROM boots it and it calls the ROM's block driver
+// ($C50A, the entry $C5FF names) for blocks 0-11 (track 0, side 0), counting
+// in $0310. Block 2 keeps the ProDOS volume (4:1) or is signed "BD" (HFS:
+// 2:1) — the image chooses its layout (sony35::formatFor).
+int rotationTiming(bool hfs, double& sectorsPerBlock)
+{
+    const std::string rom  = pom2::findResource("roms/apple2cp.rom");
+    const std::string disk = pom2::findResource("disks_3.5/A2DeskTop-1.5-en_800k.2mg");
+    if (rom.empty() || disk.empty()) return 77;
+    pom2::Disk35Image source;
+    if (!source.loadFile(disk) || source.blockCount() != 1600) return 1;
+    std::vector<uint8_t> bytes(819200);
+    for (uint32_t b = 0; b < 1600; ++b) source.readBlock(b, bytes.data() + b * 512);
+    const uint8_t code[] = {
+        0x78, 0xA9, 0x00, 0x8D, 0x10, 0x03, 0x8D, 0x11, 0x03,  // SEI; counter = 0
+        0xA9, 0x01, 0x85, 0x42, 0xA9, 0x50, 0x85, 0x43,        // $080A: READ, unit $50
+        0xA9, 0x00, 0x85, 0x44, 0xA9, 0x20, 0x85, 0x45,        // buffer $2000
+        0xAD, 0x10, 0x03, 0x85, 0x46, 0xA9, 0x00, 0x85, 0x47,  // block = counter
+        0x20, 0x0A, 0xC5,                                      // $0823: JSR $C50A
+        0xB0, 0x0A,                                            // BCS $0832 (an error stops)
+        0xEE, 0x10, 0x03, 0xAD, 0x10, 0x03, 0xC9, 0x0C,        // counter++ ; 12 yet?
+        0xD0, 0xD8,                                            // $0830: BNE $080A
+        0x4C, 0x32, 0x08,                                      // $0832: JMP $0832
+    };
+    std::fill(bytes.begin(), bytes.begin() + 512, 0);
+    bytes[0] = 0x01;
+    std::copy(std::begin(code), std::end(code), bytes.begin() + 1);
+    if (hfs) { bytes[1024] = 0x42; bytes[1025] = 0x44; }
+    const auto path = std::filesystem::temp_directory_path() /
+                      (hfs ? "pom2_iicplus_rotation_hfs.po" : "pom2_iicplus_rotation_prodos.po");
+    {
+        std::ofstream f(path, std::ios::binary | std::ios::trunc);
+        f.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    }
+
+    Memory mem;
+    M6502  cpu(&mem);
+    mem.setCpu(&cpu);
+    pom2::IWMDevice    iwm;
+    pom2::SmartPortHub hub;
+    pom2::Disk35Image  img, ext;
+    pom2::Sony35Drive  drv, drvExt;
+    drv.setImage(&img);
+    drvExt.setImage(&ext);
+    hub.attach(&iwm);
+    hub.setSony35(&drv, &drvExt);
+    mem.setIWM(&iwm);
+    mem.setSmartPortHub(&hub);
+    auto diskII = std::make_unique<DiskIICard>(6);
+    diskII->setIWM(&iwm);
+    mem.slotBus().plug(6, std::move(diskII));
+    mem.setIIEMode(true);
+    mem.clearRam();
+    mem.resetSoftSwitches();
+    if (!mem.loadAppleIIRom(rom.c_str(), true) || !img.loadFile(path.string())) return 1;
+    if (img.gcrFormat().interleave != (hfs ? 2 : 4)) return 1;
+    drv.notifyMediaChange();
+    cpu.setCpuMode(M6502::CpuMode::CMOS);
+    cpu.hardReset();
+
+    const uint8_t* ram = mem.data();
+    long total = 0, first = -1, last = -1;
+    int seen = 0;
+    while (total < 40'000'000 && seen < 12) {
+        total += cpu.run(8);
+        iwm.tick(mem.getCycleCounter());
+        const int n = ram[0x0310];
+        if (n > seen && n <= 12) {
+            if (seen == 0) first = total;     // block 0 read
+            seen = n;
+            last = total;
+        }
+    }
+    std::filesystem::remove(path);
+    if (seen < 12) return 1;
+    // Blocks 1-11 after block 0, in sector times of zone 0.
+    const double slot = 1022727.0 * 60.0 / 394.0 * 6208.0 / 76950.0;
+    sectorsPerBlock = double(last - first) / 11.0 / slot;
+    return 0;
+}
+
 int main()
 {
     const int wp = bootOnce(false);
     if (wp != 0) return wp;
-    return bootOnce(true);
+    const int rw = bootOnce(true);
+    if (rw != 0) return rw;
+    double at41 = 0, at21 = 0;
+    if (rotationTiming(false, at41) != 0 || rotationTiming(true, at21) != 0) {
+        std::printf("FAIL iicplus_boot35: the rotation-timing read did not complete\n");
+        return 1;
+    }
+    // 4 sector times a block at 4:1 (5.4 where the order wraps past the
+    // index: blocks 3, 6 and 9), a turn (12.39 sector times on zone 0) plus 2
+    // at 2:1 (plus the index gap once): 4.38 and 14.52 over blocks 1-11.
+    // Before the disk kept turning, both read 9.78 (DEV § SmartPort 3.5" stack).
+    if (at41 < 4.2 || at41 > 4.6 || at21 < 14.3 || at21 > 14.8) {
+        std::printf("FAIL iicplus_boot35: %.2f sector times a block at 4:1, %.2f at 2:1 "
+                    "(want 4.38 and 14.52: the disk must keep turning across a deselect)\n",
+                    at41, at21);
+        return 1;
+    }
+    std::printf("iicplus_boot35 (rotation): OK — %.2f sector times a block at 4:1, %.2f at 2:1\n",
+                at41, at21);
+    return 0;
 }

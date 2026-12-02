@@ -24,7 +24,7 @@
 // window size (1500x900, 1180x760, 960x640, 800x560) and each UI scale (1.0,
 // 1.5 — Pom2Theme's zoom, fonts AND geometry) it draws the editor in every
 // state that changes the layout: the Pencil, Select (with a clip), Text and
-// Palette-shift tools, DHGR with flipbook + ghost + onion skin, GR with its
+// Palette-shift tools, DHGR, GR with its
 // 16-colour bar, a long status line, and the two modals (file browser,
 // import preview).
 //
@@ -48,6 +48,13 @@
 // PNGs `sprite_<W>x<H>_s10|s15_<step>.png`, the same CUT / HSCRL checks (its
 // canvas pane is checked too: Fit must make the canvases fit it).
 //
+// Then the TEXT EDITOR (src/textpaint, same host) at the editor's sizes and
+// scales: the Type tool with its cursor, Select with a clip and a long
+// status, the Pencil zoomed past Fit, 80 columns on page 2, the picture
+// import dialog, and ALTCHARSET on (typing, and the import with its switch
+// tick) — PNGs `text_<W>x<H>_s10|s15_<step>.png`, the same checks
+// (its canvas scrolls by design, like the Paint editor's).
+//
 // Not a ctest test: it needs a GL context, and its PNGs are for eyes.
 // `cmake --build build --target paint_ui_probe`, then look in
 // $POM2_PROBE_OUT (or $TMPDIR/pom2_probes)/paint_ui/ — or pass --out DIR.
@@ -63,6 +70,7 @@
 #include "hgrpaint/HgrPaintEditor.h"
 #include "hgrpaint/PageMonitorView.h"
 #include "hgrsprite/HgrSpriteEditor.h"
+#include "textpaint/TextEditor.h"
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -98,13 +106,7 @@ struct HgrPaintEditorTestAccess {
         e.hasSel = true; e.selX0 = 10; e.selY0 = 10; e.selX1 = 34; e.selY1 = 26;
     }
     static void text(E& e) { e.textPlaced = true; e.textX = 40; e.textY = 60; std::strcpy(e.textBuf, "HELLO"); }
-    static void anim(E& e, void* onion)
-    {
-        e.flipShow = false; e.ghostOther = true;
-        e.onionTex = onion; e.onionShow = true;
-    }
-    static void flip(E& e) { e.flipShow = true; }
-    static void zoom(E& e, int idx) { e.zoomIdx = idx; }
+    static void zoom(E& e, int idx) { e.zoomIdx = idx; e.fitToWindow = false; }
     static void fit(E& e) { e.wantFit = true; }
     static void status(E& e, const std::string& s) { e.status = s; }
     static void browser(E& e, const std::string& dir, bool save)
@@ -124,8 +126,6 @@ struct HgrPaintEditorTestAccess {
     static void dhgrModel(E& e, int m) { e.importOutput = 0; e.importDhgrModel = m; }
     static void reset(E& e)
     {
-        e.flipShow = e.ghostOther = e.onionShow = false;
-        e.onionTex = nullptr;   // the probe owns that texture
         e.clip = {}; e.hasSel = false; e.textPlaced = false; e.status.clear();
     }
 };
@@ -153,6 +153,38 @@ struct PageMonitorViewTestAccess {
 };
 
 } // namespace hgrpaint
+
+namespace textpaint {
+
+// The Text editor's state, set directly (its friend, as above).
+struct TextEditorTestAccess {
+    using E = TextEditor;
+    static void reset(E& e)
+    {
+        e.pickTool(E::Tool::Type);
+        e.cursorOn = false; e.hasSel = false; e.pasting = false;
+        e.clip = {}; e.status.clear();
+    }
+    static void page(E& e, bool p2, bool c80) { e.switchPage(p2, c80); }
+    static void cursor(E& e, int x, int y)
+    {
+        e.pickTool(E::Tool::Type);
+        e.cursorOn = true; e.curX = e.homeX = x; e.curY = y;
+    }
+    static void tool(E& e, int t) { e.pickTool(static_cast<E::Tool>(t)); }
+    static void clip(E& e)
+    {
+        e.pickTool(E::Tool::Select);
+        e.hasSel = true; e.selX0 = 2; e.selY0 = 3; e.selX1 = 12; e.selY1 = 7;
+        e.copySelection(false);
+    }
+    static void status(E& e, const std::string& s) { e.status = s; }
+    static void zoom(E& e, int idx) { e.zoomIdx = idx; e.fitToWindow = false; }
+    static void fit(E& e) { e.wantFit = true; }
+    static void importPicture(E& e, const std::string& path) { e.openImport(path); }
+};
+
+} // namespace textpaint
 
 namespace hgrsprite {
 
@@ -198,6 +230,8 @@ constexpr const char* kWindowTitle = "Paint Editor###HGR Paint Editor";
 constexpr const char* kSpriteTitle = "HGR Sprite Editor";
 // The Page Inspector's, as MainWindow_PageMonitor.cpp builds it.
 constexpr const char* kMonitorTitle = "Page Inspector###PageMonitor";
+// The Text editor's, as MainWindow_TextEditor.cpp builds it.
+constexpr const char* kTextTitle = "Text Editor###TextEditor";
 
 struct Overflow { std::string window; float overX, overY; bool sbX, sbY; };
 
@@ -216,7 +250,9 @@ std::vector<Overflow> overflows(const char* title)
         const bool popup = name.rfind("##Popup_", 0) == 0;
         const bool ours = popup || name.rfind(title, 0) == 0 ||
                           name.rfind("Import preview##hgr", 0) == 0 ||
-                          name.rfind("HGR File##browser", 0) == 0;
+                          name.rfind("HGR File##browser", 0) == 0 ||
+                          name.rfind("Picture to text##tximport", 0) == 0 ||
+                          name.rfind("Text File##txbrowser", 0) == 0;
         if (!ours) continue;
         // A window (a menu, a dialog) that hangs off the screen is cut too.
         // Not a CHILD: one that reaches past the screen sits in a parent that
@@ -232,6 +268,7 @@ std::vector<Overflow> overflows(const char* title)
         // The canvas child scrolls by design (zoom), and so do the Page
         // Monitor's panes at a zoom factor (at Fit they must fit).
         if (name.find("/hgrcanvas_") != std::string::npos) continue;
+        if (name.find("/txcanvas_") != std::string::npos) continue;
         if (panesMayScroll && name.find("/##pmpanes_") != std::string::npos) continue;
         const float visW = w->InnerRect.GetWidth() - 2.0f * w->WindowPadding.x;
         const float visH = w->InnerRect.GetHeight() - 2.0f * w->WindowPadding.y;
@@ -329,10 +366,6 @@ int main(int argc, char** argv)
 
     Pom2HgrPaintHost host(&ctrl);
     hgrpaint::HgrPaintEditor ed(&host);
-    // A stand-in for the onion-skin source (any texture: only its presence
-    // changes the layout).
-    std::vector<uint32_t> onionPx(64 * 64, 0xFF3366CCu);
-    void* onionTex = host.uploadTexture(nullptr, onionPx.data(), 64, 64, true);
 
     std::vector<uint8_t> memSnap, auxSnap;
     int failures = 0, frames = 0;
@@ -349,6 +382,8 @@ int main(int argc, char** argv)
     hgrpaint::PageMonitorView mon(&host);
     bool sprite = false;   // frames draw the sprite editor instead of the paint one
     bool monitor = false;  // … or the Page Inspector
+    textpaint::TextEditor ted(&host);
+    bool textEd = false;   // … or the Text editor
 
     bool closeAll = false, openView = false;
     // Where the mouse is for the next frames: nowhere, or (the split's
@@ -366,7 +401,9 @@ int main(int argc, char** argv)
         ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(static_cast<float>(W), static_cast<float>(H)), ImGuiCond_Always);
         bool open = true;
-        if (monitor) {
+        if (textEd) {
+            if (ImGui::Begin(kTextTitle, &open)) ted.render(memSnap, &auxSnap);
+        } else if (monitor) {
             if (ImGui::Begin(kMonitorTitle, &open)) mon.render(memSnap, &auxSnap);
         } else if (sprite) {
             if (ImGui::Begin(kSpriteTitle, &open)) sed.render(memSnap, &auxSnap);
@@ -384,7 +421,8 @@ int main(int argc, char** argv)
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         ++frames;
         if (!shot) return;
-        for (const Overflow& o : overflows(monitor ? kMonitorTitle : sprite ? kSpriteTitle : kWindowTitle)) {
+        for (const Overflow& o : overflows(textEd ? kTextTitle : monitor ? kMonitorTitle
+                                           : sprite ? kSpriteTitle : kWindowTitle)) {
             const bool cut = (o.overX > 1.5f && !o.sbX) || (o.overY > 1.5f && !o.sbY);
             const bool hscroll = o.overX > 1.5f && o.sbX;
             char line[512];
@@ -462,11 +500,8 @@ int main(int argc, char** argv)
             TA::reset(ed);
             TA::page(ed, 2, false);
             TA::tool(ed, Rect);
-            TA::anim(ed, onionTex);
             TA::fit(ed);
-            settle(W, H, name("e_dhgr_rect_ghost_onion"));
-            TA::flip(ed);
-            settle(W, H, name("e2_dhgr_flipbook"));
+            settle(W, H, name("e_dhgr_rect"));
             openView = true;
             settle(W, H, name("e3_view_menu"));
             closePopups(W, H);
@@ -584,6 +619,65 @@ int main(int argc, char** argv)
     panesMayScroll = false;
     monitor = false;
 
+    // The Text editor, at the Paint editor's sizes and scales.
+    textEd = true;
+    using XA = textpaint::TextEditorTestAccess;
+    for (float sc : scales) {
+        pom2::applyTheme(pom2::UiAccent::Amber, sc, 1.0f);
+        for (const Size& s : sizes) {
+            const int W = s.w, H = s.h;
+            char pre[64];
+            std::snprintf(pre, sizeof pre, "text_%dx%d_s%02d_", W, H, static_cast<int>(sc * 10 + 0.5f));
+            auto name = [&](const char* what) { return std::string(pre) + what; };
+
+            XA::reset(ted);
+            XA::page(ted, false, false);
+            XA::cursor(ted, 5, 5);
+            XA::fit(ted);
+            settle(W, H, name("a_type_cursor"));
+
+            XA::clip(ted);
+            XA::status(ted, "Saved /Users/someone/Documents/Apple II/text/A_RATHER_LONG_NAME#060400");
+            settle(W, H, name("b_select_clip_status"));
+
+            XA::reset(ted);
+            XA::tool(ted, 1);      // Pencil
+            XA::zoom(ted, 4);
+            settle(W, H, name("c_pencil_zoomed"));
+
+            XA::page(ted, true, true);
+            XA::tool(ted, 4);      // Eyedropper
+            XA::fit(ted);
+            settle(W, H, name("d_80col_page2"));
+
+            XA::page(ted, false, false);
+            XA::importPicture(ted, files + "/sunset.png");
+            settle(W, H, name("e_import"));
+            closePopups(W, H);
+
+            // ALTCHARSET on: the third attribute reads MouseText, the bottom
+            // bar's toggle is ticked, and the import offers the switch tick.
+            // A row of flashing codes on page 1 for the grid and the canvas.
+            auto altchar = [&](bool on) {
+                auto st = ctrl.lockState();
+                Memory& mem = st.memory();
+                mem.setUnattributedAccess(true);
+                mem.memWrite(on ? 0xC00F : 0xC00E, 0);
+                mem.setUnattributedAccess(false);
+                for (int i = 0; i < 32; ++i)
+                    mem.memWrite(static_cast<uint16_t>(0x0480 + i), static_cast<uint8_t>(0x40 + i));
+            };
+            altchar(true);
+            XA::cursor(ted, 3, 1);
+            settle(W, H, name("f_altcharset_typing"));
+            XA::importPicture(ted, files + "/sunset.png");
+            settle(W, H, name("g_import_altcharset"));
+            closePopups(W, H);
+            altchar(false);
+        }
+    }
+    textEd = false;
+
     // The sprite editor, from a docked column up. Its canvas pane is not
     // exempt: with Fit, the canvases must fit it (no scroll bar of its own).
     sprite = true;
@@ -618,10 +712,10 @@ int main(int argc, char** argv)
     }
     sprite = false;
 
-    host.destroyTexture(onionTex);
     ed.releaseGL();
     sed.releaseGL();
     mon.releaseGL();
+    ted.releaseGL();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui::DestroyContext();
     glfwDestroyWindow(win);

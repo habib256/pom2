@@ -146,6 +146,16 @@ public:
 
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
+    /// The three chips' registers and latches — the whole blob. No
+    /// program reads them back (the card drives no data bus), but they are
+    /// what the card plays from here on, written only by the guest's own
+    /// stores and restored exactly, so a replay that wrote others took
+    /// another path (SlotPeripheral.h). The generators are the audio
+    /// thread's and stay out.
+    void appendReplayWitness(std::vector<uint8_t>& out) const override
+    {
+        appendSnapshotState(out);
+    }
 
     AudioSource* audioSource() override { return &out_; }
 

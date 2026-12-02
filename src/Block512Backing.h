@@ -33,6 +33,7 @@
 #ifndef POM2_BLOCK512_BACKING_H
 #define POM2_BLOCK512_BACKING_H
 
+#include "HeadTrail.h"
 #include "MediaAutosave.h"
 #include "MediaWritePolicy.h"
 #include "Utf8Path.h"
@@ -126,6 +127,11 @@ public:
         /// The file as it was read: a commit refuses to write into a file
         /// another program replaced since (Block512Backing.cpp).
         pom2::MediaFileStamp stamp;
+        /// The claim on `path` (MediaAutosave.h), taken by `readImageFile`
+        /// with no lock held. Phase 2 swaps it into the backing, and the
+        /// claim of the medium it replaces comes back here — so the caller
+        /// releases that one when this object dies, after the lock.
+        pom2::MountedMediaFileHold hold;
     };
 
     /// Two host paths name the same file or folder: equal strings, or
@@ -144,8 +150,9 @@ public:
     }
 
     /// Phase 1, to be called WITHOUT `stateMutex`: read `path` whole, with the
-    /// same size and emptiness gates loadImage() applies. Touches no object
-    /// state — it is static for exactly that reason.
+    /// same size and emptiness gates loadImage() applies, and take the
+    /// file's claim (`PreparedImage::hold`). Touches no object state — it is
+    /// static for exactly that reason.
     static bool readImageFile(const std::string& path, PreparedImage& out,
                               std::string& error);
 
@@ -163,9 +170,13 @@ public:
 
 private:
     /// The parse-and-adopt half both entry points share. Performs NO file
-    /// I/O — everything it needs is already in `prepared` — so it is the part
-    /// that is cheap to run under the lock.
+    /// I/O — everything it needs is already in `prepared`, the file's claim
+    /// included — so it is the part that is cheap to run under the lock.
     bool adoptPrepared(PreparedImage&& prepared);
+    /// `readImageFile` without the claim: the same-file re-read in
+    /// `adoptImage` keeps the one phase 1 took.
+    static bool readImageBytes(const std::string& path, PreparedImage& out,
+                               std::string& error);
 
 public:
 
@@ -453,7 +464,31 @@ public:
         if (v) activityTicks_.store(v - 1, std::memory_order_relaxed);
     }
 
+    /// The Disk Inspector's block map (HeadTrail.h): while observed, every
+    /// block the guest reads or writes is stamped on `clock`. Host-side
+    /// observation only — no snapshot or session carries it, the guest never
+    /// sees it. Off by default; the block paths then test one pointer.
+    /// All four under `stateMutex`.
+    void observeBlocks(const pom2::TrailClock& clock)
+    {
+        if (!blockTrail_) blockTrail_ = std::make_unique<pom2::BlockTrail>();
+        blockTrail_->clock = clock;
+        blockTrail_->fit(mountId(), static_cast<uint32_t>(blockCount()));
+    }
+    void stopObservingBlocks() { blockTrail_.reset(); }
+    bool blocksObserved() const { return blockTrail_ != nullptr; }
+    void takeBlockTrail(pom2::BlockTrail::View& out)
+    {
+        if (blockTrail_) blockTrail_->take(mountId(), static_cast<uint32_t>(blockCount()), out);
+        else out = {};
+    }
+
 private:
+    void noteBlockAccess(uint32_t blk, bool isWrite) const
+    {
+        blockTrail_->note(mountId(), static_cast<uint32_t>(blockCount()), blk, isWrite);
+    }
+    std::unique_ptr<pom2::BlockTrail> blockTrail_;
     void collectWriteBack();
     /// True, with `lastError_` set, while a detached payload is alive.
     bool refusedWhileDetaching();

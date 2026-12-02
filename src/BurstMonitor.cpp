@@ -52,8 +52,23 @@ LineColour PalDecoder::observe(const LineBurst& b)
     // The killer pulls the saturation control down at once; released, it
     // climbs back, and chroma shows only above the control range's floor.
     saturation = colour ? std::min(1.0f, saturation + 1.0f / kSatRampLines) : 0.0f;
+    // The A.C.C. (header): the burst read over the key, a held peak that
+    // leaks, a loop that follows it. Full bursts everywhere leave it at
+    // exactly 1, so an untouched picture is unchanged.
+    {
+        int states = 0;
+        for (unsigned m = b.mask & 0xFu; m; m &= m - 1u) ++states;
+        static const float full = 1.0f - std::exp(-4.0f / kAccDetectStates);
+        const float det = (1.0f - std::exp(-static_cast<float>(states) / kAccDetectStates)) / full;
+        static const float leak = std::exp(-1.0f / kAccPeakLines);
+        accPeak = std::max(states >= 4 ? 1.0f : det, accPeak * leak);
+        const float target = accPeak > 1.0f / kAccMaxGain ? 1.0f / accPeak : kAccMaxGain;
+        accGain += (target - accGain) / kAccLoopLines;
+        if (std::fabs(accGain - 1.0f) < 1e-3f) accGain = 1.0f;   // invisible; keeps 1 exact
+    }
     LineColour c;
     c.gain = std::clamp((saturation - kSatThreshold) / (1.0f - kSatThreshold), 0.0f, 1.0f);
+    if (c.gain > 0.0f) c.gain *= accGain;
     c.v = 0.5f * static_cast<float>(relative + prevRelative);   // the delay line
     c.relative = static_cast<int8_t>(c.gain > 0.0f ? relative : 0);
     prevRelative = relative;

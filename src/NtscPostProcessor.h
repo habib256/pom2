@@ -177,6 +177,16 @@ public:
     void setParams(const NtscParams& p) { params = p; }
     const NtscParams& getParams() const { return params; }
 
+    // The MACHINE's colour encoder, not a user knob: on a PAL //e the chroma
+    // is re-encoded by its own circuit (PalColourEncoder.h), a 2x2 map on
+    // U/V given as (uu, uv, vu, vv) — Apple2Display::palEncoderMatrix.
+    // Off (the default) leaves the NTSC demod exactly as it was.
+    void setPalEncoder(bool on, const float m[4])
+    {
+        palEnc_ = on;
+        for (int i = 0; i < 4; ++i) palEncM_[i] = m[i];
+    }
+
     // Run one frame of the NTSC simulation. `signal` points to a
     // signalWidth × signalHeight R8 buffer (typically 560×192 = the
     // Apple II's 4×-subcarrier sample grid). Returns the GL texture
@@ -221,6 +231,11 @@ private:
     int uSharpness  = -1;
     int uPalMode    = -1;
     int uPhaseOffset = -1;
+    int uPalEnc      = -1;
+    int uPalEncU     = -1;
+    int uPalEncV     = -1;
+    bool  palEnc_      = false;
+    float palEncM_[4]  = {1.0f, 0.0f, 0.0f, 1.0f};
 
     int outW    = 0;
     int outH    = 0;

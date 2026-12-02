@@ -443,9 +443,16 @@ synced first (detached session disks can be rolled back without writing their
 contents to a host file), and an outgoing host cassette recording must be
 saved or cleared. A Disk II drive the program is writing to does not refuse
 by itself: the write ends with the load, as at any change of disk. Its disk
-follows the same rule, and a disk being written saves only once the write
-ends, so a load over a write with unsaved changes says so (run the machine
-until the write ends, or press RESET).
+follows the same rule, but since the timed autosave keeps a disk being
+written until the write ends, the load saves that disk itself, first, as the
+load leaves it: every sector the program finished, and the one it is in the
+middle of as it was before the write (a sector image; a WOZ or `.nib` keeps
+the part-written sector, as the diskette would). The capture is taken under
+the lock and the file written with none held. A save that fails refuses the
+load with its reason, the running machine as it was; a program that went on
+writing between that save and the load (the machine running) refuses it too,
+saying so — let the write end, stop the machine or press RESET, then load
+again.
 
 A card refused as unsupported can only reach a slot by hand, never through
 Slot Config, a profile or the command line: a Workstation Card, a silicon
@@ -524,7 +531,7 @@ older than the container refuses a version-8 file with "unsupported session
 version" — it checks the version before anything else, so it never misreads
 compressed bytes as records; a POM2 that meets a version above 8 says the file
 was "saved by a newer POM2". The records inside are version 7's — kinds,
-identities, states and the optional core sections `BUSCLOCK`, `HOSTPATH`, `DEBUGGER` and `RUNSTATE`,
+identities, states and the optional core sections `BUSCLOCK`, `PREWRITE`, `HOSTPATH`, `DEBUGGER` and `RUNSTATE`,
 which ride inside the compressed core exactly as before (an older reader's
 "skip a section it does not know" no longer matters: it refuses the whole
 file).
@@ -586,7 +593,7 @@ kept it once (2026-11-30, below).
 | Field | Encoding |
 |---|---|
 | Controller configuration | u32 length + bytes (up to 64) |
-| Core snapshot | u32 length + existing ENV/CPU/MEM/MEX snapshot, plus a 1-byte NMI section while an /NMI edge is pending, plus the optional `BUSCLOCK` section, plus the optional `HOSTPATH` section (up to 17 MiB), plus the optional `DEBUGGER` section, plus the optional `RUNSTATE` section |
+| Core snapshot | u32 length + existing ENV/CPU/MEM/MEX snapshot, plus a 1-byte NMI section while an /NMI edge is pending, plus the optional `BUSCLOCK` section, plus the optional `PREWRITE` section, plus the optional `HOSTPATH` section (up to 17 MiB), plus the optional `DEBUGGER` section, plus the optional `RUNSTATE` section |
 | Cassette (v7+) | u32 length + CTS state (magic `CTS` + byte 1) (up to 9 MiB); empty means no tape |
 | Eight slot records | u8 kind + length-prefixed identity (up to 16 KiB) + state (within the 32 MiB content limit; 1 MiB in v1) |
 
@@ -713,6 +720,38 @@ with the machine and its clock untouched, when it appears twice, is not 72
 bytes, holds a multiplier outside (0, 64] or a carry outside [0, 1) (a NaN
 fails both), or holds only the stock values.
 
+The `PREWRITE` section (2026-12-02) follows `BUSCLOCK` and is written only
+while a Disk II controller is writing to a sector image (`.dsk`/`.do`/`.po`:
+selected, turning, Q7 high): the copy of each track that write reached, as
+the write found it, so a disk restored mid-sector and then saved or ejected
+keeps the sector being written as it was before the write, instead of a
+save refused on a sector that does not decode (`DiskIICard_Cycles.cpp` has
+the model). The SDK state (libretro save states, run-ahead and rewind) carries
+the same section at the end of its machine snapshot, its format version
+unchanged at 4. Payload, little-endian: version u8 (1), entry count u8
+(1-7), then per entry slot u8 (1-7, ascending, each once), length u32 and the
+card's record: drive u8 (the one being written), track count u8 (1-35), then
+per track, in the order the write reached them, track u8 (0-34), the card
+time of the copy u64 (not decreasing, not past the restored card's), and the
+stretch of the copy that differs from the track as the state holds it —
+start u16 (0-6655), length u16 (0-6656; 0 when they are equal) and that many
+nibbles from start on, across the index. The restored track with that
+stretch laid over it is the copy, so a sector costs a few hundred bytes and
+an idle drive nothing. A write cut while its disk stays in the drive — the
+drive deselected with Q7 high, the spindle stopping under it — has already
+put the unfinished sector back in the image when it was cut, so a state
+saved after that needs no record and carries none for that drive (the drive
+selected instead, if the write goes on there, carries its own). **Compatibility:** an older POM2 skips it and restores
+as before, with no copy (a sector image then refuses the part-written sector
+until the program rewrites it); a file without it loads the same way. A
+reader that knows it refuses the whole session ("invalid session PREWRITE
+section", "invalid session Disk II pre-write record"), the machine
+untouched, when it appears twice, has another version, a slot out of order,
+out of range or holding no Disk II, an entry for a drive that is not being
+written or holds no sector image, a track out of range or twice, a time out
+of order, a stretch past the end, a byte after the last entry, or an entry
+that does not come back out byte for byte from the drive it restores.
+
 **A recorded path on another machine is never followed** *(2026-12-01)*: a
 path in `HOSTPATH`, or a symbol / source-map path in `DEBUGGER`, that is
 network-shaped — UNC (`\\host\share`), `\\?\`, `//host/…`, `/net/…` (on
@@ -737,14 +776,22 @@ missing and not followed (the kernel may read the text otherwise:
 (`GetFullPathNameW`), reads each symbolic link and junction (a volume's own
 `\\?\Volume{…}` name included) without following it, and compares names
 regardless of ASCII case. A drive letter the user mapped to a share is the
-user's own choice and is not refused. Over HTTP
+user's own choice and is not refused; a link to that letter passes with it,
+while a link naming the share itself (`\\host\share`) is refused even from a
+working directory on the letter (the walk does not ask which share a letter
+names). Both rules run against the real thing in CI: the Linux job mounts a
+live `-hosts` map and a program map at folders not called `net`, and
+`session_machine` shows a refused path was never looked up (the program map
+logs every key it is asked for); the Windows job maps a drive letter to a
+share of its own and checks the letter, the share's spelling, both links and
+the HTTP fence end to end. Over HTTP
 (`/session/load`, `/program/load`) only the text is screened first; every
 recorded path must then pass the same fence as a path given directly in
 the request, which walks its links, and a refused one is "outside the
 allowed folder" whether it exists, or where its links go, or not.
 
 The `HOSTPATH` section (name padded to the snapshot format's 8 bytes) comes
-after the machine's sections and `BUSCLOCK` (only `DEBUGGER` may follow it). Payload, little-endian: version u8 (1), count u8
+after the machine's sections, `BUSCLOCK` and `PREWRITE` (only `DEBUGGER` may follow it). Payload, little-endian: version u8 (1), count u8
 (1-128), then per entry slot u8 (1-7 a card's drive or bay, 0 the //c-class
 on-board Sony drives), drive u8 (0-based: 0-13, 0-2 for slot 0), length u16
 (1-4096) and that many bytes of UTF-8 with no control byte. **Compatibility:**
@@ -828,6 +875,12 @@ written sector; this cache and cursor let the next IWM window continue it.
 Only write-related caches are included, with a 1 MiB cap per mechanism.
 The cache is restored after the core MEX and media commit without issuing
 mechanical events. Legacy v4 records retain the prior mechanism contract.
+The Sony MECHANISM record inside the memory snapshot (`SONY`, the head, side,
+motor, latches and strobe cycle) is version 2 since 2026-12-02: + the
+revolution anchor i64 (the CPU cycle cell 0 was under the head;
+INT64_MIN = the disk is not turning), so a restored drive reads the same cells
+at the same cycles. A version-1 record has none: the drive adopts the IWM's
+restored attach cycle at its next read, which is what every read used before.
 
 Disk II's nibble runtime path hashes are rebased to the private medium name,
 like SmartPort hashes, so the embedded write state can resume.
@@ -1102,7 +1155,13 @@ host policy. Echo+ resamples to the active device's rate on restoration.
 `session_machine` covers all nine profiles, cross-profile firmware/card
 reconstruction, Zip/TransWarp, split ATA transfers, detached folder volumes,
 program-tape playback/recording continuation, malformed payload refusal and
-the owner-thread load queue. The lower-level `restoreSession` remains a
+the owner-thread load queue; a session saved during a Disk II write carries
+its `PREWRITE` section through a load and a recapture, one without it loads
+with no copy, and one naming a slot without a Disk II is refused; a load over
+a drive being written saves its disk first (the finished track kept, the
+unfinished sector as before the write) and is refused, untouched, when that
+save fails. `pom2_core_hdd` restores an SDK state taken mid-write onto the
+disk's file and flushes and ejects it there. The lower-level `restoreSession` remains a
 strict same-configuration primitive used by reconstruction preflight.
 
 `alf_music_card` covers kind 45 and `sam_megaaudio` kind 17 identity `01`:
