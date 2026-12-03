@@ -295,8 +295,7 @@ no longer refused. Pinned by `card_snapshot_contract`.
 
 ### Text Editor (Tools ▸ Creative tools)
 
-A Text Editor joins the Paint Editor under Tools (asked for by Grouik of
-French Touch). It edits either TEXT page, in 40 columns or 80 on a machine
+A Text Editor joins the Paint Editor under Tools. It edits either TEXT page, in 40 columns or 80 on a machine
 with an aux bank, live in the Apple II's memory with undo and redo. Click a
 cell and type: the keys go to the page until Esc gives them back to the
 Apple II, and arrows, Return and Backspace work as on a screen. Clicking a
@@ -331,7 +330,7 @@ dialog says so. Pinned by `text_art`; module `src/textpaint/`, keys
   ladder (`hgr_paint_fit`, on by default).
 - **Removed from the View menu:** the 4:3 display, the flipbook, the ghost of
   the other page and the onion skin (with its button in the import dialog).
-- **Coordinates are those of the mode's own points** (Grouik): 40 × 48 blocks
+- **Coordinates are those of the mode's own points**: 40 × 48 blocks
   in GR, 80 × 48 in DGR; they showed the 280 × 192 position.
 - **Picking a page 2 really shows it when 80STORE is on**: 80STORE is
   switched off for that pick, and the status line says so. When the running
@@ -512,8 +511,8 @@ its cases to run, so they cannot quietly disappear.
 
 ### Smaller things
 
-- Help ▸ Thank you: "Cocquière" has its grave accent, and the line under
-  French Touch's logo no longer says it comes from DIX (Grouik).
+- Help ▸ Thank you: a name is spelled right, and the line under French
+  Touch's logo no longer says it comes from DIX.
 
 ### Not closed
 
