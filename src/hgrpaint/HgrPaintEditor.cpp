@@ -22,7 +22,6 @@
 
 #include "HgrPaintEditor.h"
 #include "HgrConvert.h"          // image → HGR import (ii-pix-style, all in hgrpaint/)
-#include "HgrFont.h"             // bbfont CP437 glyph table for the Text tool
 #include "HgrPaintEditorTables.h"
 #include "PaintLayout.h"            // layout::holdKeyboard: the editors' key rule
 
@@ -112,6 +111,7 @@ hgrpaint::HgrPaintEditor::Session hgrpaint::HgrPaintEditor::session() const
     s.ntscColor = ntscColor;
     s.fit = fitToWindow;
     s.canvasPipeline = host ? host->canvasPipeline() : 0;
+    s.font = textFontSession();
     s.browserDir = browserDir;
     return s;
 }
@@ -125,6 +125,7 @@ void hgrpaint::HgrPaintEditor::restoreSession(const Session& s)
     fitToWindow = s.fit;
     ntscColor = s.ntscColor;
     if (host) host->setCanvasPipeline(s.canvasPipeline);
+    restoreTextFont(s.font);
     browserDir = s.browserDir;
 }
 
@@ -688,42 +689,6 @@ void hgrpaint::HgrPaintEditor::paintPaletteByte(int lx, int ly)
     emitShadowEdit(ch, old);
 }
 
-void hgrpaint::HgrPaintEditor::stampText(const char* text, HgrColor c)
-{
-    if (grMode || dlgrMode) return;   // lo-res blocks are too coarse for glyphs
-    if (!textPlaced || !text || !*text) return;
-    // HGR: chromatic colours occupy a single column parity (Violet/Blue even,
-    // Green/Orange odd); light only the glyph pixels on that parity so the text
-    // renders as one clean artifact colour instead of double-stamping snapped
-    // columns. White/Black light every pixel. DHGR has no parity: glyphs stamp
-    // as fat 140-px colour pixels (~20 chars/line). One undo step per stamp.
-    const int parity = (dhgrMode) ? -1
-                     : (c == HgrColor::Violet || c == HgrColor::Blue)  ? 0
-                     : (c == HgrColor::Green  || c == HgrColor::Orange) ? 1
-                     : -1;
-    beginStroke(true);
-    int cx = textX, cy = textY;
-    for (const char* p = text; *p; ++p) {
-        const unsigned char ch = static_cast<unsigned char>(*p);
-        if (ch == '\n') { cx = textHomeX; cy += kBBFontGlyphH; continue; }
-        // Word-wrap at the right edge so long strings don't run off the page.
-        if (cx + kBBFontGlyphW > logicalW()) { cx = textHomeX; cy += kBBFontGlyphH; }
-        if (cy >= kHiresHeight) break;
-        for (int gy = 0; gy < kBBFontGlyphH; ++gy)
-            for (int gx = 0; gx < kBBFontGlyphW; ++gx) {
-                if (!hgrpaint::bbFontPixel(ch, gx, gy)) continue;
-                const int px = cx + gx;
-                if (parity >= 0 && (px & 1) != parity) continue;
-                applyPlotRaw(px, cy + gy, c);   // region op: no mirror
-            }
-        cx += kBBFontAdvance;
-    }
-    commitStroke();
-    // Drop the caret to the next line so repeated Enter presses stack text.
-    textY = std::min(cy + kBBFontGlyphH, kHiresHeight - 1);
-    textX = textHomeX;
-}
-
 // ─────────────────────────────────────────────────────────────
 // UI
 // ─────────────────────────────────────────────────────────────
@@ -1058,15 +1023,8 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
         }
     }
 
-    // ── Text caret: one glyph-cell box at the stamp origin ───────────────────
-    if (tool == Tool::Text && textPlaced) {
-        const float cxs = origin.x + textX * xs;
-        const float cys = origin.y + textY * scale;
-        const bool phase = (static_cast<int>(ImGui::GetTime() * 2.0) & 1) != 0;
-        dl->AddRect(ImVec2(cxs, cys),
-                    ImVec2(cxs + kBBFontGlyphW * xs, cys + kBBFontGlyphH * scale),
-                    phase ? IM_COL32(255, 220, 60, 235) : IM_COL32(255, 220, 60, 110));
-    }
+    // ── Text tool: the caret, and the typed text as it would be stamped ─────
+    if (tool == Tool::Text && textPlaced) drawTextPreview(dl, origin, xs, scale);
 
     // ── Selection marching-ants (HGR-06) ────────────────────────────────────
     if (hasSel && !pasting) {
@@ -1330,7 +1288,12 @@ void hgrpaint::HgrPaintEditor::openFileBrowser(bool forSave, int saveKind, bool 
     // or a headless/test host). Matches the MainWindow dialogs' native+fallback.
     if (host) {
         std::string title, desc, ext;
-        if (importMode)        { title = "Import picture";  desc = "Images (PNG, JPG, BMP)"; ext = "png,jpg,jpeg,bmp,gif,tga"; }
+        if (!forSave && saveKind == kFontFile) {
+            title = "Load font";
+            desc  = "Fonts (TTF, BDF, or a picture of characters)";
+            ext   = "ttf,ttc,bdf,png,bmp,gif,tga";
+        }
+        else if (importMode)   { title = "Import picture";  desc = "Images (PNG, JPG, BMP)"; ext = "png,jpg,jpeg,bmp,gif,tga"; }
         else if (saveKind == 1){ title = "Export PNG";      desc = "PNG image";             ext = "png"; }
         else                   { title = forSave ? "Save HGR image" : "Load HGR image";
                                  // No extension filter: SD CARD OS images are named
@@ -1380,6 +1343,11 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
     namespace fs = std::filesystem;
     const std::string name = pom2::utf8(pom2::fsPath(fullPath).filename());
 
+    if (!forSave && saveKind == kFontFile) {
+        std::string err;
+        status = loadTextFont(fullPath, err) ? "Font: " + name : "Font not loaded: " + err;
+        return true;
+    }
     if (!forSave && importMode) {
         // Don't touch filePath: openImportPreview takes the path directly, and a
         // .jpg there would poison the next Save's default raw-HGR filename.

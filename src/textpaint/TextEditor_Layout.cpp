@@ -31,7 +31,6 @@
 
 #include "TextEditor.h"
 
-#include "hgrpaint/PageMonitor.h"   // shownPageNotice: the page-left-the-screen wording
 #include "hgrpaint/PaintLayout.h"
 #include "TextPageFiles.h"
 
@@ -239,7 +238,7 @@ void TextEditor::renderTopBar()
     ImGui::TextDisabled("(?)");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kHelp);
 
-    renderShownPageNotice(row);
+    renderHoldStatus(row);
 
     if (!status.empty()) {
         if (row.room() < ImGui::GetFontSize() * 14.0f) row.breakLine();
@@ -259,9 +258,9 @@ void TextEditor::showPickOnScreen()
     watchShown = true;
 }
 
-// The Paint editor's rule and wording (HgrPaintEditor_Layout.cpp
-// renderShownPageNotice): the program took the picked page off the screen
-// — say so, offer it back, never fight it.
+// Keep on screen: the hold redoes the pick when the program takes the page off
+// the screen, and a steady line says it is on. Without the hold nothing is
+// shown (HgrPaintEditor_Layout.cpp renderHoldStatus says why).
 void TextEditor::setKeepOnScreen(bool on)
 {
     if (!on) { hgrpaint::releasePageHold(host, hold, this); return; }
@@ -269,28 +268,15 @@ void TextEditor::setKeepOnScreen(bool on)
     hgrpaint::armPageHold(host, hold, this);               // ONE hold per host
 }
 
-void TextEditor::renderShownPageNotice(Flow& row)
+void TextEditor::renderHoldStatus(Flow& row)
 {
     if (!watchShown || !liveKnown) return;
     const hgrpaint::ShownPageLoss why = hgrpaint::shownPageLoss(
         4, page2, col80, live.text, live.hires, live.page2, live.col80, live.an3Off, live.store80, live.iie);
-    // Held: the pick is redone on a loss, and a steady line replaces the notice.
     std::string released;
     const std::string held = hgrpaint::stepPageHold(host, hold, this, why, 4, page2, col80, released);
     if (!released.empty()) status = released;
-    if (!held.empty()) { hgrpaint::layout::holdNote(row, held, hgrpaint::kKeepOnScreenTip); return; }
-    if (why == hgrpaint::ShownPageLoss::None) return;
-    const hgrpaint::VideoPage on = hgrpaint::scannedVideoPage(live.text, live.hires, live.page2, live.col80,
-                                                              live.an3Off, live.store80, live.iie);
-    const std::string tip = std::string("Editing still targets ") + (page2 ? "TEXT2" : "TEXT") +
-        " in memory, whatever the screen shows. Show it again redoes the pick\n"
-        "(switching 80STORE off if it has to, and saying so).";
-    switch (hgrpaint::layout::pageNotice(
-                row, hgrpaint::shownPageNotice(why, 4, page2, col80, on, live.col80), tip)) {
-    case hgrpaint::layout::NoticeAction::ShowAgain: showPickOnScreen(); break;
-    case hgrpaint::layout::NoticeAction::Dismiss:   watchShown = false; break;
-    case hgrpaint::layout::NoticeAction::None:      break;
-    }
+    if (!held.empty()) hgrpaint::layout::holdNote(row, held, hgrpaint::kKeepOnScreenTip);
 }
 
 // ── The side panel: tools, the tool's options, the character grid ───────────

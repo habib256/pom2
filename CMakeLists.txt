@@ -612,8 +612,11 @@ set(SOURCES
     src/hgrpaint/HgrPaintEditor.cpp
     src/hgrpaint/HgrPaintEditor_Dialogs.cpp
     src/hgrpaint/HgrPaintEditor_Layout.cpp
+    src/hgrpaint/HgrPaintEditor_Text.cpp
     src/hgrpaint/HgrPaintModel.cpp
     src/hgrpaint/PageMonitorView.cpp
+    src/hgrpaint/PaintFont.cpp
+    src/hgrpaint/TrueTypeFace.cpp
     src/textpaint/TextArt.cpp
     src/textpaint/TextEditor.cpp
     src/textpaint/TextEditor_Import.cpp
@@ -959,6 +962,8 @@ set(POM2_FRONTEND_HEADERS
     src/hgrpaint/ImportCommon.h
     src/hgrpaint/PageMonitor.h
     src/hgrpaint/PageMonitorView.h
+    src/hgrpaint/PaintFont.h
+    src/hgrpaint/TrueTypeFace.h
     src/textpaint/TextArt.h
     src/textpaint/TextEditor.h
     src/textpaint/TextPageModel.h
@@ -1127,8 +1132,11 @@ set(POM2_FRONTEND_SOURCES
     src/hgrpaint/HgrPaintEditor.cpp
     src/hgrpaint/HgrPaintEditor_Dialogs.cpp
     src/hgrpaint/HgrPaintEditor_Layout.cpp
+    src/hgrpaint/HgrPaintEditor_Text.cpp
     src/hgrpaint/HgrPaintModel.cpp
     src/hgrpaint/PageMonitorView.cpp
+    src/hgrpaint/PaintFont.cpp
+    src/hgrpaint/TrueTypeFace.cpp
     src/textpaint/TextArt.cpp
     src/textpaint/TextEditor.cpp
     src/textpaint/TextEditor_Import.cpp

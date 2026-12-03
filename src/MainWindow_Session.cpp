@@ -319,6 +319,7 @@ void MainWindow::persistSession(bool flushMedia)
         settings->setBool  ("hgr_paint_fit",   hs.fit);
         settings->setInt   ("hgr_paint_pipe",  hs.canvasPipeline);
         settings->setString("hgr_paint_dir",   hs.browserDir);
+        settings->setString("hgr_paint_font",  hs.font);
     }
     savePageMonitorSettings();
     saveTextEditorSettings();

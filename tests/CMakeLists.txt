@@ -8185,6 +8185,21 @@ target_include_directories(test_hgr_paint_fill_pattern PRIVATE
     ${CMAKE_SOURCE_DIR}/src/hgrpaint)
 add_test(NAME hgr_paint_fill_pattern COMMAND test_hgr_paint_fill_pattern)
 
+# ─── Paint editor fonts: built-in, sheet, BDF, TrueType (issue #28) ───────
+add_executable(test_paint_font
+    paint_font_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/PaintFont.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/TrueTypeFace.cpp
+)
+target_include_directories(test_paint_font PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint)
+target_compile_definitions(test_paint_font PRIVATE
+    POM2_TEST_FONT="${CMAKE_SOURCE_DIR}/fonts/DejaVuSans.ttf")
+add_test(NAME paint_font COMMAND test_paint_font)
+set_tests_properties(paint_font PROPERTIES TIMEOUT 60)
+
 add_executable(test_hgr_sprite_blit
     hgr_sprite_blit_test.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrsprite/HgrSpriteBlit.cpp
@@ -11971,6 +11986,9 @@ add_executable(paint_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Dialogs.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Layout.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Text.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/PaintFont.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/TrueTypeFace.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintModel.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/PageMonitorView.cpp
     ${CMAKE_SOURCE_DIR}/src/textpaint/TextArt.cpp
@@ -11993,6 +12011,8 @@ if(APPLE)
     target_sources(paint_ui_probe PRIVATE ${CMAKE_SOURCE_DIR}/src/NativeFileDialog_mac.mm)
     target_link_libraries(paint_ui_probe PRIVATE "-framework Cocoa")
 endif()
+target_compile_definitions(paint_ui_probe PRIVATE
+    POM2_PROBE_FONT="${CMAKE_SOURCE_DIR}/fonts/DejaVuSans.ttf")
 target_include_directories(paint_ui_probe PRIVATE
     ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/hgrpaint
     ${CMAKE_CURRENT_SOURCE_DIR} ${IMGUI_DIR})

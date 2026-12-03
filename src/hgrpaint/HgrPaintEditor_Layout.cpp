@@ -155,11 +155,11 @@ void hgrpaint::HgrPaintEditor::showPickOnScreen()
     watchShown_ = !(mode >= 2 && !host->supportsDhgr());
 }
 
-// The picked page left the screen — the running program switched 80STORE,
-// PAGE2 or the mode behind the editor. Not fought (no switch re-applied
-// each frame); said, with a button that redoes the pick. Gone as soon as
-// the page is back. The rule and the wording are shared with the Text
-// editor (shownPageLoss, HgrPaintModel.h; shownPageNotice, PageMonitor.h).
+// Keep this page on screen (View menu): the hold redoes the pick when the
+// program takes the page off the screen (shownPageLoss, HgrPaintModel.h) and
+// a steady line says it is on. Without the hold nothing is shown: a program
+// that flips its pages (HGR/HGR2, DHGR/DHGR2) made the "page is no longer on
+// screen" notice blink at its frame rate (removed 2026-12-03, owner).
 void hgrpaint::HgrPaintEditor::setKeepOnScreen(bool on)
 {
     if (!on) { releasePageHold(host, hold_, this); return; }
@@ -167,28 +167,17 @@ void hgrpaint::HgrPaintEditor::setKeepOnScreen(bool on)
     if (watchShown_) armPageHold(host, hold_, this);       // ONE hold per host
 }
 
-void hgrpaint::HgrPaintEditor::renderShownPageNotice(layout::Flow& row)
+void hgrpaint::HgrPaintEditor::renderHoldStatus(layout::Flow& row)
 {
     IHgrPaintHost::LiveVideo v;
     if (!watchShown_ || !host || !host->liveVideo(v)) return;
     const int mode = dlgrMode ? 3 : dhgrMode ? 2 : grMode ? 1 : 0;
     const ShownPageLoss why = shownPageLoss(mode, page2, false, v.text, v.hires, v.page2, v.col80,
                                             v.an3Off, v.store80, v.iie);
-    // Held: the pick is redone on a loss, and a steady line replaces the notice.
     std::string released;
     const std::string held = stepPageHold(host, hold_, this, why, mode, page2, false, released);
     if (!released.empty()) status = released;
-    if (!held.empty()) { layout::holdNote(row, held, kKeepOnScreenTip); return; }
-    if (why == ShownPageLoss::None) return;
-    const VideoPage on = scannedVideoPage(v.text, v.hires, v.page2, v.col80, v.an3Off, v.store80, v.iie);
-    const std::string tip = std::string("Editing still targets ") + videoPageLabel(mode, page2) +
-        " in memory, whatever the screen shows. Show it again redoes the pick\n"
-        "(switching 80STORE off if it has to, and saying so).";
-    switch (layout::pageNotice(row, shownPageNotice(why, mode, page2, false, on, v.col80), tip)) {
-    case layout::NoticeAction::ShowAgain: showPickOnScreen(); break;
-    case layout::NoticeAction::Dismiss:   watchShown_ = false; break;
-    case layout::NoticeAction::None:      break;
-    }
+    if (!held.empty()) layout::holdNote(row, held, kKeepOnScreenTip);
 }
 
 void hgrpaint::HgrPaintEditor::renderTopBar()
@@ -239,7 +228,7 @@ void hgrpaint::HgrPaintEditor::renderTopBar()
     ImGui::TextDisabled("(?)");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kHelp);
 
-    renderShownPageNotice(row);
+    renderHoldStatus(row);
 
     // The last file operation's message: the rest of the line, elided in the
     // middle (whole in its tooltip), or a line of its own when little is left.
@@ -290,7 +279,8 @@ void hgrpaint::HgrPaintEditor::renderViewPopup()
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kKeepOnScreenTip);
     ImGui::Checkbox("Colour", &ntscColor);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Colour through the pipeline below; untick for the monochrome preview.");
+        ImGui::SetTooltip("Colour through the pipeline below; untick for the monochrome preview.\n"
+                          "The toolbar's colour / black & white button sets it too.");
     // Colour pipeline (when the host offers a choice). The mono preview
     // bypasses it, so it is greyed out then rather than hidden.
     if (host) {
@@ -466,34 +456,7 @@ void hgrpaint::HgrPaintEditor::renderToolPanel()
             }
         }
     }
-    if (tool == Tool::Text) {
-        ImGui::TextWrapped("%s", textPlaced
-            ? "Type, Enter to stamp in the current colour. Click to move the caret."
-            : "Click the canvas to place the text caret.");
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        // A freshly placed caret pulls focus here so keystrokes go to this box
-        // (making WantTextInput true) rather than the emulated keyboard.
-        if (focusTextInput) { ImGui::SetKeyboardFocusHere(); focusTextInput = false; }
-        const bool enter = ImGui::InputText("##textbuf", textBuf, sizeof(textBuf),
-                                            ImGuiInputTextFlags_EnterReturnsTrue);
-        Flow row;
-        row.next(buttonWidth("Stamp"));
-        const bool stamp = ImGui::Button("Stamp") || enter;
-        if (stamp && textPlaced && textBuf[0]) {
-            stampText(textBuf, color); textBuf[0] = '\0';
-            // Enter deactivates the InputText (EnterReturnsTrue), which would leak
-            // the next keystrokes to the emulated keyboard. Re-arm focus so the
-            // caret (advanced by stampText) stays hot for continuous typing.
-            // Only for the Enter path — a mouse Stamp click shouldn't steal focus.
-            if (enter) focusTextInput = true;
-        }
-        char at[32];
-        if (textPlaced) std::snprintf(at, sizeof at, "@ %d,%d", textX, textY);
-        else            std::snprintf(at, sizeof at, "(no caret)");
-        row.next(ImGui::CalcTextSize(at).x);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("%s", at);
-    }
+    if (tool == Tool::Text) renderTextOptions();
 
     // Navigator thumbnail (only shown when the zoomed image overflows the
     // canvas viewport).
@@ -663,7 +626,7 @@ void hgrpaint::HgrPaintEditor::render(const std::vector<uint8_t>& memory,
     // The machine restarted (a reset, a profile switch, a session or
     // snapshot load, a rewind, Step Back): the history's bytes and the page
     // watch describe the machine that was. Undo would poke them into the
-    // new one (r5 textedit 2), and a notice would blame its program.
+    // new one (r5 textedit 2).
     if (host) {
         const uint64_t r = host->machineRestarts();
         if (seenRestarts_ != ~uint64_t(0) && r != seenRestarts_) {

@@ -10,6 +10,23 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-03 — Your own fonts in the Paint editor, and no more blinking notice
+
+- **The Text tool loads fonts** (issue #28, bRubble6502): TrueType, BDF, or a
+  picture holding a grid of characters, with a size and a weight for TrueType
+  and the cell grid for a picture. The typed text shows on the page as it will
+  be drawn before it is stamped. The TrueType reader is POM2's own and bounds
+  every read: stb_truetype, which Dear ImGui carries, warns against untrusted
+  files, and a damaged font would have crashed the running machine.
+  `paint_font` feeds it every truncation and a byte sweep under the sanitizers.
+- **Accented letters in the built-in font.** The Text tool read its UTF-8 input
+  byte by byte, so an accented letter came out as two unrelated CP437 glyphs.
+- **The toolbar's colour / black & white button sets the Paint editor too**: its
+  canvas follows the screen; *View ▸ Colour* still changes it alone.
+- **The "page is no longer on screen" notice left the Paint and Text editors**
+  (owner). A program that alternates its pages (HGR/HGR2, DHGR/DHGR2) made it
+  blink. The opt-in *Keep this page on screen* and its steady line stay.
+
 **v1.3.1 marker** — 2026-12-03. Release notes: [v1.3.1](docs/releases/v1.3.1.md). Libretro core released with it: [libretro-v1.3.1](docs/releases/libretro-v1.3.1.md).
 
 ## 2026-12-03 — A sixth round: ten hunts that also fix, one after another

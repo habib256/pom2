@@ -119,13 +119,13 @@ private:
     bool flashOn = false;               // the machine's FLASH phase, this frame
     int  lastFrame = -10;               // the frame render() last ran (a closed window ends typing)
     void switchPage(bool toPage2, bool toCol80);
-    // The page on the live screen (a pick, the notice's "Show it again");
-    // `watchShown` then checks each frame it is still there.
+    // The page on the live screen (a pick, the hold); `watchShown`: it was
+    // shown since the last machine restart.
     void showPickOnScreen();
     bool watchShown = false;
     hgrpaint::IHgrPaintHost::LiveVideo live;   // the switches, this frame
     bool liveKnown = false;
-    void renderShownPageNotice(hgrpaint::layout::Flow& row);
+    void renderHoldStatus(hgrpaint::layout::Flow& row);
     // "Keep on screen" in the page row (off at every launch, never saved).
     hgrpaint::PageHold hold;
     void setKeepOnScreen(bool on);

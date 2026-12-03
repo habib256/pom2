@@ -14582,15 +14582,31 @@ POM2's side is `Pom2HgrPaintHost`:
   80STORE off for that pick only (`selectShownPage`, shared with the Text
   editor) and the status line says "80STORE switched off to show page 2"
   (`IHgrPaintHost::takeDisplayNote`). Page 1 and a ][ / ][+ are untouched.
-  If the program later takes the page off the screen (80STORE back on, the
-  other page, another mode), a non-modal notice says why, with **Show it
-  again** — by default the editor never re-applies a switch behind the
-  program's back. The opt-in View ▸ **Keep this page on screen** (off at
+  By default the editor never re-applies a switch behind the program's back,
+  and says nothing when the program takes the page off the screen: until
+  2026-12-03 a notice with **Show it again** did, and a program flipping its
+  pages (HGR/HGR2, DHGR/DHGR2) made it blink (owner: removed, in the Text
+  editor too). The opt-in View ▸ **Keep this page on screen** (off at
   every launch, never saved) does, on a loss only and only while the
   machine runs freely; a reset, a profile switch, a session load, any time
   jump, hiding or closing the window, or the Text editor taking the hold
   (one per host) releases it (same section).
   → [§ Text editor](#text-editor-textpaint-mainwindow_texteditorcpp).
+- **Fonts of your own** *(2026-12-03, issue #28)* — the Text tool
+  (`HgrPaintEditor_Text.cpp`) writes with the built-in 8x8 or a loaded font:
+  TrueType, BDF, or a picture cut into cells. `PaintFont.h/.cpp` makes
+  one-bit glyphs of any of them and lays a string out; `drawTextPreview`
+  ghosts exactly what Stamp will draw, through the same `layoutText`.
+  `TrueTypeFace.h/.cpp` is POM2's own TrueType reader, not stb_truetype
+  (which ImGui carries): stb says of itself that it must not be given an
+  untrusted file, and a damaged download would have taken the running machine
+  down. Every read is bounded, a composite has a depth and a budget, points
+  are capped. Glyphs are cut from 8x8-sample coverage at the Weight slider's
+  threshold; no hinting, no kerning, no CFF (`.otf` with PostScript outlines
+  is refused by name). Typed text is UTF-8: the built-in font reaches its
+  CP437 half by code point (it used to print two CP437 glyphs for an accented
+  letter). Setting `hgr_paint_font`, read at the tool's first use. Pinned by
+  `paint_font`; the window by `paint_ui_probe`.
 - **Bug hunt r5** *(2026-12-02)* — the keys: a focused Paint editor owns
   its own keys (its Ctrl+Z/C/X/V and tool letters used to reach the guest
   too); click the Apple II screen to type to it, and the status line says
@@ -15083,17 +15099,8 @@ nothing on a character grid).
   **When the program takes the page back.** The guest may turn 80STORE on
   again (the 80-column firmware does), flip PAGE2 or change the mode; the
   editors do not fight it — no switch is re-applied behind the program's
-  back. After a pick they check each frame, from the live switches
-  (`IHgrPaintHost::liveVideo`), that the picked page is still the one on
-  screen (`hgrpaint::shownPageLoss`, `HgrPaintModel.h`: 80STORE back on,
-  the other page, another mode, or — TEXT only — the other column count);
-  when it is not, a plain non-modal notice in the toolbar row says why
-  (`shownPageNotice`, `PageMonitor.h`: "The program switched 80STORE back
-  on: page 2 is no longer on screen", …) with **Show it again** (redoes the
-  pick) and a cross (stop watching), drawn by `layout::pageNotice`
-  (`PaintLayout.h`). Editing keeps targeting the picked page in memory,
-  which the tooltip says. The notice goes as soon as the page is back. One
-  rule and one wording for both editors.
+  back — and say nothing (the notice that did blinked with every page flip;
+  removed 2026-12-03). Editing keeps targeting the picked page in memory.
   **Opt-in: Keep this page on screen** (Paint: View menu; Text: the page
   row's "Keep on screen"). OFF at every launch and never saved — it changes
   how the running machine behaves, so the user arms it deliberately each
@@ -15106,8 +15113,7 @@ nothing on a character grid).
   (`Pom2HgrPaintHost::applyDisplayLocked`, behind `holdShownPage`), which
   re-reads the switches and writes under ONE lock — never a soft-switch
   write while the page is shown, so nothing for 80STORE on a ][ / ][+. The
-  status shows a steady "Held on screen (overriding the program)" instead
-  of the notice. **Its writes follow the editors' rule for every write**:
+  status shows a steady "Held on screen (overriding the program)". **Its writes follow the editors' rule for every write**:
   each is a change by hand (`EmulationController::noteChangedByHand`,
   `EmulationController.h:167`) — a replay barrier, so Step Back / Run Back
   never re-execute across it, and the end of an input recording or
@@ -15135,11 +15141,10 @@ nothing on a character grid).
   every time jump (`EmulationController::noteTimeJump`: a session or
   snapshot load, a rewind scrub, Step Back / Run Back). The status then
   says "Keep on screen released: the machine was reset or jumped in time".
-  **A restart also ends the page watch and empties the undo history**, in
+  **A restart also empties the undo history**, in
   both editors: its bytes describe the machine that was, and an Undo after
   a session load poked them into the new one (over a program at $0801, say
-  — bug hunt r5); the notice would otherwise blame "the program" for the
-  reset's own switches.
+  — bug hunt r5).
 - **Canvas.** The page through the host's own text pipeline
   (`renderTextPage`, the Page Inspector's seam) with the machine's current
   character generator and ALTCHARSET, so it reads like the screen.
