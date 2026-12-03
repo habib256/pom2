@@ -172,6 +172,19 @@ public:
     /// session. Records nothing until the inspector gives it a clock.
     HeadTrail& headTrail() const { return trail_; }
 
+    /// The Disk Inspector's look at the contents, under `stateMutex`: no
+    /// head-trail stamp — not an access the guest made. A flux write leaves
+    /// its track to decode; `refreshDecoded` does at most `tracks` of them and
+    /// says whether the blocks are then current. `contentSerial` moves with
+    /// every write (within one `mountId()`).
+    bool refreshDecoded(int tracks) const;
+    const uint8_t* peekBlock(uint32_t idx) const
+    {
+        return loaded_ && idx < blockCount() ? blocks_.data() + static_cast<size_t>(idx) * kBlockBytes : nullptr;
+    }
+    const std::vector<uint8_t>& peekBlocks() const { return blocks_; }
+    uint64_t contentSerial() const { return autosave_.writeSerial(); }
+
     /// True if any block has been written since the last load/save.
     bool hasUnsavedChanges() const { return dirty_; }
 

@@ -16,9 +16,8 @@
 
 // DiskInspectorView — how the Disk Inspector draws, without ImGui or GL: how
 // fresh a head-trail mark is, where a track's ring sits on the disc, the
-// surface of a 3.5" medium (its flux or bit cells when the image holds them,
-// the nominal layout of its sectors when it holds only blocks), and the block
-// map of a block device, max-pooled when it has more blocks than pixels. The
+// place of a 3.5" medium's sectors (the surface itself is DiskSurface35's),
+// and the block map of a block device, max-pooled when it has more blocks than pixels. The
 // window (MainWindow_DiskInspector.cpp) paints with it; `disk_head_trail`
 // pins it. The 5.25" surface itself is DiskSurfaceMap.h's.
 
@@ -31,8 +30,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
-
-namespace pom2 { class Disk35Image; }
 
 namespace pom2::diskview {
 
@@ -126,14 +123,6 @@ enum class Field35 : uint8_t { Gap, Address, Data };
 struct Spot35 { Field35 field = Field35::Gap; int sector = -1; };
 /// What the nominal layout puts at `turn` (0..1) of `track`.
 Spot35 spotAt35(int track, float turn, uint32_t blockCount, int interleave);
-
-/// The nominal layout of one side, binned like a surface: 80 rows (track 0
-/// first) of surface::bins, gaps dark, address fields mid, data bright.
-std::vector<unsigned> nominal35(uint32_t blockCount, int side, int interleave);
-/// One side of a mounted 3.5" medium, 80 rows of surface::bins: flux
-/// transitions (or 1 cells) per bin when the image holds a capture (WOZ,
-/// MOOF), else the nominal layout — `nominal` says which.
-std::vector<unsigned> capture35(const Disk35Image& img, int side, bool& nominal);
 
 // ── Block map ──────────────────────────────────────────────────────────────
 

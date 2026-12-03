@@ -36,18 +36,24 @@
 #include "BlockVolumeMap.h"
 #include "Disk35Image.h"
 #include "DiskIICard.h"
+#include "Disk35Mfm.h"
 #include "DiskInspectorView.h"
+#include "DiskSurface35.h"
 #include "HeadTrail.h"
 #include "ProDOSDiskFs.h"
 #include "Memory.h"
 #include "SlotBus.h"
+#include "Sony35Drive.h"
 #include "Sony35Gcr.h"
+#include "Woz35Fixture.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -240,13 +246,6 @@ void geometry35()
     CHECK(dv::spotAt35(0, (146.0f + 620.0f) / 12500.0f, 2880, 2).field == dv::Field35::Gap);
     CHECK(dv::spotAt35(0, (146.0f + 675.0f + 300.0f) / 12500.0f, 2880, 2).sector == 9);
     CHECK(dv::spotAt35(0, (146.0f + 18 * 675.0f + 100.0f) / 12500.0f, 2880, 2).sector == -1);   // track gap
-    const auto side1 = dv::nominal35(800, 1, 2);
-    bool empty = true;
-    for (unsigned c : side1) empty = empty && c == 0;
-    CHECK(empty);                                         // a 400K disk has no side 1
-    const auto side0 = dv::nominal35(1600, 0, 4);
-    CHECK(side0.size() == 80u * 1024u && side0[512] > 0);
-
     // A block served by a unit with no head: the derived head.
     uint64_t cycles = 10'000;
     HeadTrail t{TrailClock::counter(&cycles)};
@@ -606,6 +605,151 @@ void gcrFormatDecision()
     CHECK(is(formatFor(1600, nullptr, hfs, 0x22), 2, 0x22));
 }
 
+void surface35()
+{
+    using dv::Field35;
+    std::vector<uint8_t> blocks(1600 * 512);
+    for (std::size_t i = 0; i < blocks.size(); ++i) blocks[i] = static_cast<uint8_t>(i * 2654435761u >> 13);
+
+    // The cells of a block image decode back to its blocks, and their fields
+    // are found where the nominal layout says.
+    const pom2::sony35::GcrFormat format{4, 0x24};
+    std::vector<uint8_t> cells;
+    for (int track : {0, 17, 40, 63, 79})
+        for (int head : {0, 1}) {
+            pom2::Sony35Drive::synthesiseTrack(track, head, format, blocks, cells);
+            const int n = pom2::sony35::sectorsForTrack(track);
+            int good = 0;
+            pom2::sony35::decodeSectors(pom2::sony35::nibblesFromCells(cells), track,
+                [&](int t, int h, int s, const uint8_t* data) {
+                    good += h == head && std::memcmp(data, &blocks[static_cast<std::size_t>(
+                        pom2::blockOf35(t, h, s, 1600)) * 512], 512) == 0;
+                });
+            CHECK(good == n);
+            const auto spans = pom2::sony35::locateSectors(cells);
+            CHECK(static_cast<int>(spans.size()) == n);
+            for (const auto& s : spans) {
+                const auto arc = dv::sectorArc35(track, s.sector, 1600, 4);
+                const auto start = static_cast<std::size_t>(arc.start * static_cast<float>(cells.size()) + 0.5f);
+                CHECK(s.track == track && s.head == head && s.end > s.data && s.data > s.address);
+                CHECK(std::llabs(static_cast<long long>(s.address) - static_cast<long long>(start + 384)) <= 16);
+                CHECK(std::llabs(static_cast<long long>(s.end) - static_cast<long long>(start + 6208)) <= 24);
+            }
+            // Turned: the same sectors, moved — one of them across cell 0.
+            std::vector<uint8_t> turned = cells;
+            std::rotate(turned.begin(), turned.begin() + 5000, turned.end());
+            CHECK(static_cast<int>(pom2::sony35::locateSectors(turned).size()) == n);
+        }
+    CHECK(pom2::sony35::locateSectors(std::vector<uint8_t>(70000, 0)).empty());
+    CHECK(pom2::sony35::locateSectors(std::vector<uint8_t>(70000, 1)).empty());
+    pom2::Sony35Drive::synthesiseTrack(0, 1, {2, 0x02}, std::vector<uint8_t>(800 * 512), cells);
+    CHECK(cells.empty());                                 // a 400K disk has no side 1
+
+    // 1.44 MB: 18 sectors whose CRCs check, each with its block's bytes.
+    std::vector<uint8_t> hd(2880 * 512);
+    for (std::size_t i = 0; i < hd.size(); ++i) hd[i] = static_cast<uint8_t>(i * 2654435761u >> 11);
+    cells = dv::mfmTrackCells(41, 1, 2, hd);
+    CHECK(cells.size() == 12500u * 16u);
+    int sectors = 0;
+    pom2::mfm35::decodeMfmTrack(cells, 41, 1, [&](int s, const uint8_t* data, std::size_t at) {
+        ++sectors;
+        CHECK(std::memcmp(data, &hd[static_cast<std::size_t>(pom2::blockOf35(41, 1, s - 1, 2880)) * 512], 512) == 0);
+        const auto spot = dv::spotAt35(41, (static_cast<float>(at) + 4000.f) / 200000.f, 2880, 2);
+        CHECK(spot.field == Field35::Data && spot.sector == s - 1);
+    });
+    CHECK(sectors == 18);
+
+    // The window's scan of a mounted block image: a bounded step, no stamp.
+    const auto path = tempFile("pom2_head_trail_surface.po", 1600 * 512, 5);
+    pom2::Disk35Image image;
+    CHECK(image.loadFile(path.string()));
+    image.setWriteBackEnabled(true);
+    uint64_t cycles = 5'000;
+    image.headTrail().clock = TrailClock::counter(&cycles);
+    dv::Surface35Scan scan;
+    const auto finish = [&](const pom2::Disk35Image& img) {
+        for (int i = 1; i < 200; ++i) {
+            scan.advance(img);
+            scan.digest();
+            if (scan.finished()) return i;
+        }
+        return -1;
+    };
+    CHECK(finish(image) == 20);                           // 160 track-sides, 8 a call
+    const auto& s = scan.surface();
+    CHECK(s.nominal && s.sides == 2 && s.full == 50 && s.slices[1].size() == 80u * 1024u);
+    for (int side : {0, 1}) {
+        std::vector<int> seen(1600, 0);
+        for (const auto& slice : s.slices[static_cast<std::size_t>(side)])
+            if (slice.field == Field35::Data) ++seen[static_cast<std::size_t>(slice.block)];
+        for (uint32_t b = 0; b < 1600; ++b) CHECK((seen[b] > 0) == (pom2::placeOf35(b, 1600).side == side));
+    }
+    CHECK(image.headTrail().lastPos == -1 && !image.hasUnsavedChanges());
+    // The flux is the data's: a block written changes its arc, once the
+    // writes stop — and nothing is scanned again before that.
+    const auto before = s.counts[0];
+    const auto generation = scan.generation();
+    for (int i = 0; i < 200; ++i) { scan.advance(image); CHECK(!scan.digest()); }
+    uint8_t buf[512];
+    std::memset(buf, 0xFF, sizeof buf);
+    CHECK(image.writeBlock(0, buf));
+    for (int i = 0; i < dv::Surface35Scan::kQuietCalls; ++i) { scan.advance(image); CHECK(!scan.digest()); }
+    for (int i = 0; i < 40; ++i) { scan.advance(image); scan.digest(); }
+    CHECK(scan.generation() == generation + 1 && scan.surface().counts[0] != before);
+    // Contents and flux are two pictures of the same disc.
+    dv::BlockVolumeScan volume;
+    for (int i = 0; i < 20 && !volume.finished(); ++i) {
+        volume.advance(image.mountId(), image.blockCount(), image.contentSerial(),
+                       [&](uint32_t b) { return image.peekBlock(b); });
+        volume.digest();
+    }
+    const auto flux = dv::rasterFlux35(scan.surface(), 0, 256, true);
+    const auto contents = dv::rasterContents35(scan.surface(), 0, volume.map(), 256, true);
+    CHECK(flux.size() == 256u * 256u * 4u && contents.size() == flux.size() && flux != contents);
+    CHECK(flux[3] == 0 && flux[(20 * 256 + 100) * 4 + 3] == 255);   // clear off the disc
+    image.discardDirty();
+    image.eject();
+    scan.advance(image);
+    CHECK(!scan.finished() && scan.surface().sides == 0);
+
+    // A capture: its sectors where they ARE, from the tests' own encoder; a
+    // track it has not stays a gap.
+    std::vector<std::vector<uint8_t>> tracks(160);
+    std::vector<uint8_t> payload(12 * 512, 0x5A);
+    tracks[0] = pom2::test::encodeTrack(0, 0, payload.data());
+    std::rotate(tracks[0].begin(), tracks[0].begin() + 9000, tracks[0].end());
+    const auto woz = pom2::test::writeTemp("pom2_head_trail_surface.woz", pom2::test::buildWoz(tracks));
+    TempImage wozFile(woz);
+    pom2::Disk35Image capture;
+    CHECK(capture.loadFile(wozFile.string()));
+    CHECK(finish(capture) > 0);
+    const auto& w = scan.surface();
+    CHECK(!w.nominal);
+    const auto field = [&](int track, int bin) {
+        return w.slices[0][static_cast<std::size_t>(track * 1024 + bin)];
+    };
+    std::vector<int> bins(12, 0);
+    for (int b = 0; b < 1024; ++b)
+        if (field(0, b).field == Field35::Data) ++bins[static_cast<std::size_t>(field(0, b).block)];
+    for (const int n : bins) CHECK(n > 70 && n < 82);     // 5688 of 76 950 cells: 75 slices
+    const auto spans = pom2::sony35::locateSectors(tracks[0]);
+    CHECK(spans.size() == 12u);
+    for (const auto& span : spans) {
+        const auto mid = static_cast<int>((span.data + span.end) / 2 * 1024 / tracks[0].size()) % 1024;
+        CHECK(field(0, mid).block == span.sector && field(0, mid).field == Field35::Data);
+    }
+    for (int b = 0; b < 1024; ++b) CHECK(field(5, b).block == -1);
+    // A flux write leaves its track to decode: the peek follows, a bounded
+    // number of tracks at a time.
+    capture.setWriteBackEnabled(true);
+    const int64_t tick[] = {500};
+    const auto period = capture.trackPeriod125ns(0, 0);
+    CHECK(capture.writeFlux125ns(0, 0, 0, static_cast<int64_t>(period), tick, 1, period));
+    CHECK(capture.peekBlock(0)[0] == 0x5A && !capture.refreshDecoded(0));
+    CHECK(capture.refreshDecoded(2) && capture.peekBlock(0)[0] == 0);
+    capture.discardDirty();
+}
+
 void diskIICard()
 {
     const auto a = tempFile("pom2_head_trail_a.dsk", 143'360, 4);
@@ -668,6 +812,7 @@ int main()
     followRule();
     blockBacking();
     disk35Image();
+    surface35();
     diskIICard();
     if (failures) {
         std::fprintf(stderr, "disk_head_trail: %d failure(s)\n", failures);

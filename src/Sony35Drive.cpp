@@ -172,11 +172,11 @@ inline void rawW(std::vector<uint8_t>& cells, int n, uint32_t value)
 // build_mac_track_gcr` @ mame0287, except the sector order and the format
 // byte, which come from the image (see the per-sector loop). The output is
 // one bit per cell, total = kCellsPerRev[zone].
-void buildTrackBits(const Disk35Image& img,
-                    int track, int head,
-                    std::vector<uint8_t>& cells)
+// `sectorData`: the track's blocks in physical order (12 x 512 bytes).
+void encodeTrackBits(int track, int head, const sony35::GcrFormat& format,
+                     const std::array<uint8_t, 12 * 512>& sectorData,
+                     std::vector<uint8_t>& cells)
 {
-    if (head >= img.headCount()) { cells.clear(); return; }
     const int zone     = zoneForTrack(track);
     const int sectors  = sectorsForTrack35(track);
     const int cellsRev = kCellsPerRev[zone];
@@ -211,21 +211,9 @@ void buildTrackBits(const Disk35Image& img,
     // $22 / $02. [D] MAME `apple_gcr_format::load` (ap_dsk35.cpp:372-382
     // @ mame0287) lays EVERY image at 2:1 with $22 / $02, i.e. as a Mac
     // disk; POM2 diverges for an Apple II disk because B and C outrank D.
-    const sony35::GcrFormat format = img.gcrFormat();
     auto physicalToLogical = [sectors, &format](int phys) -> int {
         return sony35::sectorInSlot(phys, sectors, format.interleave);
     };
-
-    // Read all `sectors` blocks for this (track, head) into a flat
-    // buffer up front — the encoder walks them in physical order so
-    // grabbing them once avoids repeated random reads on the image.
-    std::array<uint8_t, 12 * 512> sectorData{};
-    for (int phys = 0; phys < sectors; ++phys) {
-        const int logical = physicalToLogical(phys);
-        const int blkIdx  = img.blockIndexFor(track, head, logical);
-        img.readBlock(static_cast<uint32_t>(blkIdx),
-                      sectorData.data() + phys * 512);
-    }
 
     const uint8_t kSonyFormatByte = format.formatByte;
     for (int s = 0; s < sectors; ++s) {
@@ -310,7 +298,39 @@ void buildTrackBits(const Disk35Image& img,
     }
 }
 
+// The same for an image, its blocks read as the guest's drive reads them.
+void buildTrackBits(const Disk35Image& img, int track, int head, std::vector<uint8_t>& cells)
+{
+    if (head >= img.headCount()) { cells.clear(); return; }
+    const sony35::GcrFormat format = img.gcrFormat();
+    const int sectors = sectorsForTrack35(track);
+    std::array<uint8_t, 12 * 512> data{};
+    for (int phys = 0; phys < sectors; ++phys) {
+        const int logical = sony35::sectorInSlot(phys, sectors, format.interleave);
+        img.readBlock(static_cast<uint32_t>(img.blockIndexFor(track, head, logical)),
+                      data.data() + phys * 512);
+    }
+    encodeTrackBits(track, head, format, data, cells);
+}
+
 }  // namespace
+
+void Sony35Drive::synthesiseTrack(int track, int head, const sony35::GcrFormat& format,
+                                  const std::vector<uint8_t>& blocks, std::vector<uint8_t>& cells)
+{
+    cells.clear();
+    const auto count = static_cast<uint32_t>(blocks.size() / 512);
+    if (track < 0 || track >= 80 || blockOf35(track, head, 0, count) < 0) return;
+    const int sectors = sectorsForTrack35(track);
+    std::array<uint8_t, 12 * 512> data{};
+    for (int phys = 0; phys < sectors; ++phys) {
+        const int logical = sony35::sectorInSlot(phys, sectors, format.interleave);
+        const int block = blockOf35(track, head, logical, count);
+        if (block >= 0)
+            std::memcpy(data.data() + phys * 512, blocks.data() + static_cast<std::size_t>(block) * 512, 512);
+    }
+    encodeTrackBits(track, head, format, data, cells);
+}
 
 Sony35Drive::Sony35Drive()
 {

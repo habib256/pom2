@@ -14868,13 +14868,22 @@ pinned by `disk_head_trail`); the ImGui / GL painting is
 - **3.5" surface, both sides at once** (owner, 2026-12-02): side 0 left,
   side 1 right, each with its own surface, trail and caption; one above the
   other when the pane is narrower than two discs of 11 lines (compare mode in
-  a narrow window); a 400K disk shows one disc. The surfaces are captured
-  once per medium (both sides, one lock) and kept as two textures. A WOZ /
-  MOOF image is
-  drawn from what it holds (`Disk35Image::originalFluxTicks`, else
-  `originalBitCells`). A block image (`.po`, `.2mg`) has no surface, so the
-  window draws its **nominal layout** and says so — gaps dark, address
-  fields dim, data bright. GCR: five zones of 12..8 sectors, 6208 cells a
+  a narrow window); a 400K disk shows one disc. **Two pictures**
+  (owner, 2026-12-03; tick *Contents*, the default): what each sector holds —
+  the block map's colours, legend and file names, from the same scan — or the
+  flux, transitions per slice as on a 5.25" disk. `Surface35Scan`
+  (`DiskSurface35.*`) makes both, eight track-sides a window frame: copied
+  under the lock (`gather`), measured unlocked (`digest`); a written disk is
+  scanned again after a second without writes, the finished surface staying
+  on show. A WOZ / MOOF image is drawn from what it holds
+  (`Disk35Image::originalFluxTicks`, else `originalBitCells`), its address and
+  data fields found in the cells wherever they lie (`sony35::locateSectors`,
+  the MFM marks on 1.44 MB). A block image (`.po`, `.2mg`) has no surface, so
+  the window draws its **nominal layout** and says so; its flux is what POM2's
+  drive synthesises for those blocks (`Sony35Drive::synthesiseTrack`, the
+  drive's own encoder; `mfmTrackCells` for 1.44 MB). Blocks are read through
+  `Disk35Image::peekBlock` (no head-trail stamp); tracks a flux write left
+  undecoded are decoded two a frame first (`refreshDecoded`). GCR: five zones of 12..8 sectors, 6208 cells a
   sector as POM2's Sony drive encodes them ([D] MAME `build_mac_track_gcr`
   @ mame0287; the field order is [B] *Apple IIGS Firmware Reference* p. 140,
   Fig. 7-8). The **interleave is the format's**: 4:1 on an 800K disk, as an
@@ -15002,7 +15011,8 @@ pinned by `disk_head_trail`); the ImGui / GL painting is
   (blank, text, code, packed), every other file a shade darker so neighbours
   part. The legend (with counts) stands beside the map, or under it in a narrow
   pane; the tooltip names the file and the byte offset. Not a ProDOS volume:
-  contents only. `BlockVolumeScan` works in slices, one per window frame:
+  contents only, on the density scale (blank dark blue, packed data gold).
+  `BlockVolumeScan` works in slices, one per window frame:
   under the lock (`gather`) at most 48 directory / index blocks followed and
   512 KiB copied, then `digest` unlocked; about a second for 32 MiB, shown as
   it is built. A rescan follows the writes the block trail counts, at most once

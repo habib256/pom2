@@ -134,6 +134,17 @@ void Disk35Image::refreshDecodedTrack(int slot) const {
         });
     decodedTrackDirty_[size_t(slot)] = false;
 }
+bool Disk35Image::refreshDecoded(int tracks) const
+{
+    for (int slot = 0; slot < kTracks * kSides; ++slot) {
+        if (!decodedTrackDirty_[size_t(slot)]) continue;
+        if (tracks-- <= 0) return false;
+        refreshDecodedTrack(slot);
+        // Nothing to decode it with (a side the disk has not): settled.
+        decodedTrackDirty_[size_t(slot)] = false;
+    }
+    return true;
+}
 bool Disk35Image::serializeBitstream(std::vector<uint8_t>& out, std::string& error) const {
     if (!bitstream_) { error = "No captured track data."; out.clear(); return false; }
     return serializeBitstreamOf(*bitstream_, out, error);

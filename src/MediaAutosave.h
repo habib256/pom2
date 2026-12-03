@@ -809,6 +809,7 @@ public:
 
     /// Every guest write (and anything else that changes what the file owes).
     void noteWrite() { ++writeSerial_; }
+    uint64_t writeSerial() const { return writeSerial_; }
     /// A successful inline commit can divert too. Preserve that notice
     /// without retiring or replacing any outstanding background operation.
     void noteDiversion(const std::string& path) {

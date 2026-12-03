@@ -17,7 +17,6 @@
 #include "DiskInspectorView.h"
 
 #include "BlockVolumeMap.h"
-#include "Disk35Image.h"
 #include "DiskSurfaceMap.h"
 #include "Sony35Gcr.h"
 
@@ -267,40 +266,6 @@ Spot35 spotAt35(int track, float turn, uint32_t blockCount, int interleave)
     return s;
 }
 
-std::vector<unsigned> nominal35(uint32_t blockCount, int side, int interleave)
-{
-    std::vector<unsigned> counts(static_cast<std::size_t>(kTracks35) * surface::bins);
-    for (int t = 0; t < kTracks35; ++t) {
-        if (blockOf35(t, side, 0, blockCount) < 0) continue;   // no such side
-        unsigned* row = &counts[static_cast<std::size_t>(t) * surface::bins];
-        for (int b = 0; b < surface::bins; ++b) {
-            const Spot35 s = spotAt35(t, (b + 0.5f) / surface::bins, blockCount, interleave);
-            row[b] = s.field == Field35::Data ? 42u : s.field == Field35::Address ? 26u : 3u;
-        }
-    }
-    return counts;
-}
-
-std::vector<unsigned> capture35(const Disk35Image& img, int side, bool& nominal)
-{
-    nominal = !img.isBitstream();
-    if (nominal) return nominal35(img.blockCount(), side, img.gcrFormat().interleave);
-    std::vector<unsigned> counts(static_cast<std::size_t>(kTracks35) * surface::bins);
-    for (int t = 0; t < kTracks35; ++t) {
-        unsigned* row = &counts[static_cast<std::size_t>(t) * surface::bins];
-        if (const auto* flux = img.originalFluxTicks(t, side)) {
-            const uint64_t period = img.trackPeriod125ns(t, side);
-            for (uint32_t tick : *flux)
-                if (tick < period) ++row[tick * uint64_t(surface::bins) / period];
-        } else if (const auto* cells = img.originalBitCells(t, side)) {
-            const uint64_t n = cells->size();
-            for (uint64_t i = 0; i < n; ++i)
-                if ((*cells)[i]) ++row[i * surface::bins / n];
-        }
-    }
-    return counts;
-}
-
 // ── Block map ───────────────────────────────────────────────────────────────
 
 int blockMapColumns(uint32_t blockCount)
@@ -381,6 +346,11 @@ Rgb volumeColour(const BlockVolumeMap& map, uint32_t block)
     const BlockUse use = map.use[block];
     const Rgb c = useColour(use);
     const unsigned variety = map.variety[block];
+    // No structure to show: the surface's own scale, dark (blank) to gold.
+    if (use == BlockUse::Unknown && !map.prodos && variety) {
+        const auto d = surface::densityColor(7u + variety * 36u / 255u);
+        return {d[0], d[1], d[2]};
+    }
     // In 1/256: the volume's own blocks stand out whatever they hold; the
     // rest goes from dim (blank) to full (packed). Not read yet: the middle.
     unsigned level = variety == 0 ? 150u : 112u + std::min(variety, 220u) * 128u / 220u;
