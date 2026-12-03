@@ -42,6 +42,6 @@ target_include_directories(test_utf8_paths PRIVATE ${CMAKE_SOURCE_DIR}/libretro)
 # The two whose full-suite registration names the source tree.
 target_compile_definitions(test_key_chord_policy PRIVATE POM2_SOURCE_DIR=${CMAKE_SOURCE_DIR})
 target_compile_definitions(test_cli_kiosk PRIVATE POM2_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-if(NOT _pom2_portable_count EQUAL 16)
+if(NOT _pom2_portable_count EQUAL 17)
     message(FATAL_ERROR "Update the portable suite count with its case list")
 endif()
