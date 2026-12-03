@@ -30,8 +30,8 @@
 //     value falls back to the default, a page the host cannot draw too;
 //   * the editors' page rows: page 2 under 80STORE needs 80STORE off to be
 //     shown, page 1 and a ][ / ][+ never (pagePickNeeds80StoreOff); and the
-//     notice when the program takes the picked page off the screen
-//     (shownPageLoss / shownPageNotice): exactly when it is gone, per cause,
+//     loss of the picked page when the program takes it off the screen
+//     (shownPageLoss, what the hold acts on): exactly when it is gone, per cause,
 //     never 80STORE on a ][ / ][+; and a pick whose switches are all in
 //     place already, which writes nothing (pickAlreadyShown).
 
@@ -203,9 +203,9 @@ void testPagePickUnder80Store()
     CHECK(hp::pagePickNeeds80StoreOff(true, true, true));
 }
 
-// After a pick, the program may change a switch behind the editor. The
-// notice appears exactly when the page on screen is not the picked one,
-// says why, and never blames 80STORE on a ][ / ][+.
+// After a pick, the program may change a switch behind the editor. The loss
+// is reported exactly when the page on screen is not the picked one, with
+// its cause, and never blames 80STORE on a ][ / ][+.
 void testShownPageLoss()
 {
     using L = hp::ShownPageLoss;
@@ -242,9 +242,6 @@ void testShownPageLoss()
                                     if (why == L::Store80) CHECK(iie && ls && wp);
                                     if (why == L::Mode) CHECK(on.mode != want);
                                     if (why == L::Page) CHECK(on.mode == want && on.page2 != (wp != 0));
-                                    const std::string n = hp::shownPageNotice(why, want, wp != 0, wc != 0, on,
-                                                                              s.col80);
-                                    CHECK(n.empty() == (why == L::None));
                                 }
                 }
     // The causes, one by one.
@@ -253,10 +250,6 @@ void testShownPageLoss()
     CHECK(hp::shownPageLoss(0, true, false, true, false, true, false, false, false, true) == L::Mode);
     CHECK(hp::shownPageLoss(4, false, true, true, false, false, false, false, false, true) == L::Columns);
     CHECK(hp::shownPageLoss(0, true, false, false, true, true, false, false, true, false) == L::None);  // ][+
-    CHECK(hp::shownPageNotice(L::Store80, 4, true, false, {4, false}, false) ==
-          "The program switched 80STORE back on: page 2 is no longer on screen");
-    CHECK(hp::shownPageNotice(L::Mode, 0, true, false, {4, false}, false) ==
-          "The program switched the screen to TEXT: HGR2 is no longer on screen");
 }
 
 // "Keep this page on screen", the PageHold state alone: off until armed,

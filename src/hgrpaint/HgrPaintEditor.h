@@ -38,11 +38,13 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "HgrPaintModel.h"
 #include "IHgrPaintHost.h"
+#include "PaintFont.h"
 
 namespace hgrpaint {
 
@@ -73,9 +75,14 @@ public:
         bool fit = true;          // the page follows the window
         int canvasPipeline = 0;
         std::string browserDir;
+        std::string font;         // the Text tool's font (textFontSession)
     };
     Session session() const;
     void restoreSession(const Session& s);
+
+    // The canvas in colour or in the monochrome preview (View ▸ Colour), for
+    // a host whose own colour / black & white button drives it too.
+    void setColour(bool on) { ntscColor = on; }
 
     // Destroy GPU textures via the host. Call from the app's shutdown path BEFORE
     // the GL context is destroyed (the destructor runs too late). Idempotent.
@@ -135,12 +142,11 @@ private:
     bool page2 = false;             // false = page 1, true = page 2
 
     void renderPageButtons(layout::Flow& row);   // the page row (HgrPaintEditor_Layout.cpp)
-    // Put the edited page on the live screen (the page row's pick, and the
-    // notice's "Show it again"); from then on `watchShown_` says the editor
-    // checks each frame that it is still there (hgrpaint::shownPageLoss).
+    // Put the edited page on the live screen (the page row's pick, the hold);
+    // `watchShown_`: it was a page the machine can show.
     void showPickOnScreen();
     bool watchShown_ = false;
-    void renderShownPageNotice(layout::Flow& row);
+    void renderHoldStatus(layout::Flow& row);
     // View ▸ Keep this page on screen (off at every launch, never saved):
     // the hold redoes the pick on a loss (stepPageHold, IHgrPaintHost.h).
     PageHold hold_;
@@ -187,7 +193,7 @@ private:
     float fitScale = 0.0f;          // the fitted scale this frame, 0 off Fit
     int  paletteMsbMode = 2;        // PaletteShift sub-mode: 0=clear,1=set,2=toggle
 
-    // Text tool: a caret placed by clicking the canvas, then bbfont glyphs stamped
+    // Text tool: a caret placed by clicking the canvas, then the font's glyphs stamped
     // in the current colour. textHomeX is the line-start column (carriage return /
     // word-wrap target). The buffer is the pending string in the tool-options box.
     bool textPlaced = false;
@@ -198,6 +204,22 @@ private:
     // path sees WantTextInput=false and routes typing to the emulated Apple-1
     // keyboard instead of this InputText.
     bool focusTextInput = false;
+    // The Text tool's font (HgrPaintEditor_Text.cpp): the built-in 8x8, or the
+    // one loaded from textFontPath. The last loaded one stays in the list when
+    // the built-in is chosen. A saved font is read at the tool's first use.
+    enum class FontKind : uint8_t { None, TrueType, Bdf, Sheet };
+    struct SheetPicture { int w = 0, h = 0; std::vector<uint8_t> rgba; };
+    PaintFont textFont = PaintFont::builtin();
+    FontKind fontKind = FontKind::None;   // what is loaded (None: nothing)
+    bool fontBuiltin = true;              // the built-in one is chosen
+    bool fontPending = false;             // restored, not read yet
+    std::string textFontPath, textFontName;
+    std::shared_ptr<const TrueTypeFace> fontFace;
+    int fontPx = 16, fontThreshold = PaintFont::kDefaultThreshold;
+    SheetPicture fontPicture;
+    SheetLayout fontSheet;
+    PaintFont loadedFont;                 // the Bdf font, kept whole
+    static constexpr int kFontFile = 2;   // browserSaveKind: picking a font
     // The navigator thumbnail is always shown when the image overflows the
     // viewport, and Save always stamps the POM1HGR screen-hole tag.
 
@@ -419,8 +441,17 @@ private:
     void pasteFloatingAt(int destX, int destY);   // commit the clip as one stroke
     // Palette-shift tool: flip a whole byte column's high bit.
     void paintPaletteByte(int lx, int ly);
-    // Text tool: stamp `text` as bbfont glyphs from the caret, in colour `c`.
+    // Text tool (HgrPaintEditor_Text.cpp): stamp `text` from the caret, in
+    // colour `c`; the tool's options; the ghost of what Stamp would draw.
     void stampText(const char* text, HgrColor c);
+    void renderTextOptions();
+    void renderFontOptions();
+    void drawTextPreview(struct ImDrawList* dl, const struct ImVec2& origin,
+                         float xs, float ys) const;
+    bool loadTextFont(const std::string& path, std::string& err);
+    void applyTextFont();       // textFont from the choice and its settings
+    std::string textFontSession() const;
+    void restoreTextFont(const std::string& saved);
 
     // ── The window's layout (HgrPaintEditor_Layout.cpp) ──────────────────
     // Every row wraps to the window's width (layout::Flow) and every size

@@ -441,8 +441,8 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
         t.begin(snap.displayIsMono);
         if (iconButton({ ICON_FA_CIRCLE_HALF_STROKE, "MonoColorToggle",
                          snap.displayIsMono
-                             ? "Monochrome — click for color"
-                             : "Color — click for black & white",
+                             ? "Monochrome — click for color (Paint Editor too)"
+                             : "Color — click for black & white (Paint Editor too)",
                          snap.displayIsMono ? pal.accent : 0 })) {
             r.requestMonoColorToggle = true;
         }

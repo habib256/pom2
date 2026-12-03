@@ -585,6 +585,7 @@ MainWindow::MainWindow(bool forceIIPlus)
             hs.fit        = settings->getBool  ("hgr_paint_fit",   true);
             hs.canvasPipeline = settings->getInt("hgr_paint_pipe", 0);
             hs.browserDir = settings->getString("hgr_paint_dir",   "");
+            hs.font       = settings->getString("hgr_paint_font",  "");
             hgrPaintEditor->restoreSession(hs);
         }
         restorePageMonitorSettings();
@@ -1856,6 +1857,9 @@ void MainWindow::render()
                 lastColorHiResMode_ = curHi;
                 display->setHiResModeSynced(lastMonoHiResMode_);
             }
+            // The Paint editor's canvas goes the same way (not just flips:
+            // its own View ▸ Colour may have put it out of step).
+            hgrPaintEditor->setColour(isMonoHiRes(curHi));
         }
         if (tr.setCharRomRequested) {
             // Hot swap: Memory::loadCharRom rewrites the csbits table

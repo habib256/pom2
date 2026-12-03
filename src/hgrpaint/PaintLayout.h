@@ -146,40 +146,7 @@ inline void textFitted(const std::string& text, float maxW, bool disabled = true
     if (shown != text && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", text.c_str());
 }
 
-/// What the user did with a page-left-the-screen notice.
-enum class NoticeAction { None, ShowAgain, Dismiss };
-
-/// The editors' notice that the page they were asked to show has left the
-/// screen (shownPageNotice): the text in amber, then "Show it again" and a
-/// dismiss cross, all in `row` (it wraps); `tip` over all three. Plain and
-/// non-modal: nothing stops, nothing is switched until the button.
-inline NoticeAction pageNotice(Flow& row, const std::string& text, const std::string& tip)
-{
-    NoticeAction act = NoticeAction::None;
-    const char* again = "Show it again";
-    const float x = ImGui::GetFrameHeight();
-    if (row.room() < ImGui::GetFontSize() * 14.0f) row.breakLine();
-    const float bw = buttonWidth(again) + ImGui::GetStyle().ItemSpacing.x + x;
-    const float w = std::max(ImGui::GetFontSize() * 6.0f,
-                             std::min(row.room() - bw - ImGui::GetStyle().ItemSpacing.x,
-                                      ImGui::CalcTextSize(text.c_str()).x));
-    row.next(w);
-    ImGui::AlignTextToFramePadding();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.78f, 0.25f, 1.0f));
-    const std::string shown = elideMiddle(text, w);
-    ImGui::TextUnformatted(shown.c_str());
-    ImGui::PopStyleColor();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n\n%s", text.c_str(), tip.c_str());
-    row.next(buttonWidth(again));
-    if (ImGui::Button(again)) act = NoticeAction::ShowAgain;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip.c_str());
-    row.next(x);
-    if (ImGui::Button("x##pagenotice", ImVec2(x, 0.0f))) act = NoticeAction::Dismiss;
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stop watching: leave the screen as the program set it.");
-    return act;
-}
-
-/// The steady line a held page shows instead of the notice ("Held on screen
+/// The steady line a held page shows ("Held on screen
 /// (overriding the program)", "Hold paused: …"), with `tip` over it.
 inline void holdNote(Flow& row, const std::string& text, const char* tip)
 {

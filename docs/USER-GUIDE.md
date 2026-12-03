@@ -254,6 +254,21 @@ single page. Switch **Preview** between the two to inspect the same bytes.
 DHGR uses 140 colour cells per line for the RGB and shared targets.
 **Apply to page** uses the displayed decoder for the editor canvas.
 
+The toolbar's colour / black & white button switches the Apple II screen and the
+Paint Editor's canvas together; the editor's **View → Colour** changes the canvas
+alone.
+
+The Paint Editor's **Text** tool writes with the built-in 8x8 font or with one
+of yours: **Load font...** takes a TrueType file (`.ttf`), a BDF bitmap font, or
+a picture (PNG, BMP, GIF) holding a grid of characters. A TrueType font has a
+size and a **Weight** (raise it when thin strokes break up); for a picture you
+set the cell size, the code of its first character, **Invert** and
+**Proportional**. Click the page to place the caret and type: the text appears
+on the page as it will be drawn, and **Stamp** or Enter draws it, as one undo
+step. The font and its settings are kept for the next launch. The lo-res pages
+(GR, DLGR) take no text, and OpenType fonts with PostScript outlines (most
+`.otf`) are not read.
+
 **Tools → Inspectors → Page Inspector** shows the video pages as the machine holds them,
 live and read-only: it never writes a byte or a soft switch. It opens with
 two pages side by side, the page on screen and the page not displayed (the

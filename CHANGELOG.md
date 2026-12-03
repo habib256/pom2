@@ -10,6 +10,23 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-03 — Your own fonts in the Paint editor, and no more blinking notice
+
+- **The Text tool loads fonts** (issue #28, bRubble6502): TrueType, BDF, or a
+  picture holding a grid of characters, with a size and a weight for TrueType
+  and the cell grid for a picture. The typed text shows on the page as it will
+  be drawn before it is stamped. The TrueType reader is POM2's own and bounds
+  every read: stb_truetype, which Dear ImGui carries, warns against untrusted
+  files, and a damaged font would have crashed the running machine.
+  `paint_font` feeds it every truncation and a byte sweep under the sanitizers.
+- **Accented letters in the built-in font.** The Text tool read its UTF-8 input
+  byte by byte, so an accented letter came out as two unrelated CP437 glyphs.
+- **The toolbar's colour / black & white button sets the Paint editor too**: its
+  canvas follows the screen; *View ▸ Colour* still changes it alone.
+- **The "page is no longer on screen" notice left the Paint and Text editors**
+  (owner). A program that alternates its pages (HGR/HGR2, DHGR/DHGR2) made it
+  blink. The opt-in *Keep this page on screen* and its steady line stay.
+
 **v1.3.1 marker** — 2026-12-03. Release notes: [v1.3.1](docs/releases/v1.3.1.md). Libretro core released with it: [libretro-v1.3.1](docs/releases/libretro-v1.3.1.md).
 
 ## 2026-12-03 — A sixth round: ten hunts that also fix, one after another
@@ -295,8 +312,7 @@ no longer refused. Pinned by `card_snapshot_contract`.
 
 ### Text Editor (Tools ▸ Creative tools)
 
-A Text Editor joins the Paint Editor under Tools (asked for by Grouik of
-French Touch). It edits either TEXT page, in 40 columns or 80 on a machine
+A Text Editor joins the Paint Editor under Tools. It edits either TEXT page, in 40 columns or 80 on a machine
 with an aux bank, live in the Apple II's memory with undo and redo. Click a
 cell and type: the keys go to the page until Esc gives them back to the
 Apple II, and arrows, Return and Backspace work as on a screen. Clicking a
@@ -331,7 +347,7 @@ dialog says so. Pinned by `text_art`; module `src/textpaint/`, keys
   ladder (`hgr_paint_fit`, on by default).
 - **Removed from the View menu:** the 4:3 display, the flipbook, the ghost of
   the other page and the onion skin (with its button in the import dialog).
-- **Coordinates are those of the mode's own points** (Grouik): 40 × 48 blocks
+- **Coordinates are those of the mode's own points**: 40 × 48 blocks
   in GR, 80 × 48 in DGR; they showed the 280 × 192 position.
 - **Picking a page 2 really shows it when 80STORE is on**: 80STORE is
   switched off for that pick, and the status line says so. When the running
@@ -512,8 +528,8 @@ its cases to run, so they cannot quietly disappear.
 
 ### Smaller things
 
-- Help ▸ Thank you: "Cocquière" has its grave accent, and the line under
-  French Touch's logo no longer says it comes from DIX (Grouik).
+- Help ▸ Thank you: a name is spelled right, and the line under French
+  Touch's logo no longer says it comes from DIX.
 
 ### Not closed
 

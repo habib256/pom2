@@ -87,6 +87,7 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
     ImGui::TextWrapped("%s", browserForSave
         ? (browserSaveKind == 1 ? "Save PNG export"
            : dhgrMode ? "Save DHGR image (16 KB, A2FC)" : "Save HGR image (8 KB)")
+        : browserSaveKind == kFontFile ? "Load font (TTF, BDF, or a picture of characters)"
         : (browserImport ? (dhgrMode ? "Import picture (PNG / JPG / BMP) — converted to DHGR"
                             : grMode ? "Import picture (PNG / JPG / BMP) — converted to GR (lo-res)"
                                      : "Import picture (PNG / JPG / BMP) — converted to HGR")
@@ -146,7 +147,10 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
         for (char& c : ext) c = static_cast<char>(std::tolower(c));
         const bool isImg = (ext == ".png" || ext == ".jpg" || ext == ".jpeg" ||
                             ext == ".bmp" || ext == ".gif" || ext == ".tga");
-        const bool relevant = browserImport
+        const bool isFont = !browserForSave && browserSaveKind == kFontFile;
+        const bool relevant = isFont
+            ? isImg || ext == ".ttf" || ext == ".ttc" || ext == ".bdf"
+            : browserImport
             ? isImg
             : (!ec && (dhgrMode ? (sz >= 16000 && sz <= 16384)
                      : dlgrMode ? (sz >= 2000 && sz <= 2048)

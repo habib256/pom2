@@ -107,6 +107,29 @@ struct HgrPaintEditorTestAccess {
         e.hasSel = true; e.selX0 = 10; e.selY0 = 10; e.selX1 = 34; e.selY1 = 26;
     }
     static void text(E& e) { e.textPlaced = true; e.textX = 40; e.textY = 60; std::strcpy(e.textBuf, "HELLO"); }
+    static bool font(E& e, const std::string& path, int px)
+    {
+        std::string err;
+        if (!e.loadTextFont(path, err)) { std::fprintf(stderr, "font: %s\n", err.c_str()); return false; }
+        e.fontPx = px;
+        e.applyTextFont();
+        // The session string brings the same font back.
+        const std::string saved = e.textFontSession();
+        e.restoreTextFont(saved);
+        return e.fontPending && e.textFontSession() == saved;
+    }
+    static void sheet(E& e)
+    {
+        e.fontPicture.w = e.fontPicture.h = 128;
+        e.fontPicture.rgba.assign(128 * 128 * 4, 255);
+        for (size_t i = 0; i < e.fontPicture.rgba.size(); ++i)
+            if ((i / 4) % 8 == 3 && i % 4 != 3) e.fontPicture.rgba[i] = 0;
+        e.fontSheet = guessSheetLayout(128, 128);
+        e.fontKind = E::FontKind::Sheet;
+        e.fontBuiltin = false;
+        e.applyTextFont();
+    }
+    static void builtinFont(E& e) { e.fontBuiltin = true; e.applyTextFont(); }
     static void zoom(E& e, int idx) { e.zoomIdx = idx; e.fitToWindow = false; }
     static void fit(E& e) { e.wantFit = true; }
     static void status(E& e, const std::string& s) { e.status = s; }
@@ -495,6 +518,12 @@ int main(int argc, char** argv)
             TA::text(ed);
             TA::zoom(ed, 4);       // zoomed past the fit: the navigator shows
             settle(W, H, name("c_text_zoomed"));
+            TA::fit(ed);
+            if (!TA::font(ed, POM2_PROBE_FONT, 40)) return 1;
+            settle(W, H, name("c2_text_truetype"));
+            TA::sheet(ed);
+            settle(W, H, name("c3_text_sheet"));
+            TA::builtinFont(ed);
 
             TA::tool(ed, Palette);
             TA::fit(ed);

@@ -348,6 +348,7 @@ oe_demod_gpu_cpu_parity
 os_call_trace
 pacing_invisible
 page_monitor_policy
+paint_font
 pal_colour_encoder
 pal_timing
 panel_registry
