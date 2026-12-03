@@ -51,9 +51,10 @@ void drawTrail(ImDrawList* draw, ImVec2 c, float radius, const DriveView& d, int
 /// its ring only, dimmed.
 void drawHead(ImDrawList* draw, ImVec2 c, float radius, const DriveView& d, bool active = true);
 /// The block map: the volume's blocks row by row, max-pooled when there are
-/// more of them than pixels, each lit in the read and write colours.
+/// more of them than pixels, each in the colour of what it holds, lit in the
+/// read and write colours; the legend of those colours beside or under it.
 void drawBlockMap(DiskInspectorPane& pane, const DriveView& d, diskview::Rgb read, diskview::Rgb write,
-                  const diskview::TrailTime& time);
+                  const diskview::TrailTime& time, bool color);
 }  // namespace paint
 
 }  // namespace pom2::inspector

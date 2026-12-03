@@ -54,6 +54,7 @@ struct Look {
     bool showHead = true, showTrail = true;
     dv::Rgb read, write;
     const dv::TrailTime* time = nullptr;
+    float fade = dv::kDefaultFadeSeconds;
 };
 
 // One side of a disc, `size` pixels across: its surface, the trail and the
@@ -146,7 +147,7 @@ void drawFloppy(const DiskInspectorPane& pane, const DriveView& d, const Look& l
     }
     if (!look.showHead || !d.headKnown) {
         if (is35 && !d.headKnown && look.showHead)
-            ImGui::TextDisabled("No block read in the last 3 s");
+            ImGui::TextDisabled("No block read in the last %.3g s", static_cast<double>(look.fade));
         return;
     }
     if (is35)
@@ -274,6 +275,8 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
     look.read = heatColour(HeatData::Read);
     look.write = heatColour(HeatData::Write);
     const int paneCount = compare_ ? 2 : 1;
+    if (appearing)   // writes made while nothing was observed are not known
+        for (auto& pane : panes) pane.volume.refresh();
 
     uint32_t now = 0;
     std::vector<DriveView> drives;
@@ -289,6 +292,9 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
         time_.advance(now, ctl.turboOverrideActive() && budget > base && budget > 0
                                ? static_cast<double>(base) / budget : 1.0);
     }
+    time_.setFadeSeconds(fade_);
+    look.fade = fade_;
+    for (int n = 0; n < paneCount; ++n) panes[n].volume.digest();
     look.time = &time_;
     for (auto& d : drives)   // a derived head stands while its access is fresh
         if (d.derived && time_.level(d.headAt) <= 0) d.headKnown = d.derived = false;
@@ -326,7 +332,7 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
             if (d.kind == Kind::Blocks) {
                 pane.counts.clear();
                 pane.counts1.clear();
-                drawBlockMap(pane, d, look.read, look.write, time_);
+                drawBlockMap(pane, d, look.read, look.write, time_, color);
             } else if (!d.loaded) {
                 pane.counts.clear();
                 pane.counts1.clear();
@@ -379,45 +385,65 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
         storage->SetBool(followKey[n], pane.follow);
         ImGui::PopID();
     }
-    if (ImGui::Checkbox("Compare drives", &compare_) && compare_) panes[1].counts.clear();
+    if (ImGui::Checkbox("Compare drives", &compare_) && compare_) {
+        panes[1].counts.clear();
+        panes[1].volume.refresh();
+    }
     ImGui::SameLine();
     if (ImGui::Button("Refresh"))
-        for (auto& pane : panes) pane.counts.clear();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Capture the mounted surfaces again after disk writes.");
+        for (auto& pane : panes) { pane.counts.clear(); pane.volume.refresh(); }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Capture the mounted surfaces again after disk writes.\n"
+                          "A block map follows writes by itself.");
     if (ImGui::Checkbox("Show head", &look.showHead)) storage->SetBool(headKey, look.showHead);
     ImGui::SameLine();
     if (ImGui::Checkbox("Head trail", &look.showTrail)) storage->SetBool(trailKey, look.showTrail);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Where the head has been, fading over about 3 s.\n"
+        ImGui::SetTooltip("Where the head has been, fading over the time below.\n"
                           "Recorded by the drive at each step, motor stop and write;\n"
                           "paused, the trail stands still.");
     ImGui::SameLine();
     if (ImGui::Checkbox("Color", &color)) storage->SetBool(colorKey, color);
     const float h = ImGui::GetTextLineHeight();
-    auto swatch = [h](ImU32 tint, float width) {
+    const float pad = ImGui::GetStyle().FramePadding.y;   // centred on the slider's row
+    auto swatch = [h, pad](ImU32 tint, float width) {
         const auto at = ImGui::GetCursorScreenPos();
-        ImGui::GetWindowDrawList()->AddRectFilled({at.x, at.y + h * .25f}, {at.x + width, at.y + h * .8f}, tint);
+        ImGui::GetWindowDrawList()->AddRectFilled({at.x, at.y + pad + h * .25f}, {at.x + width, at.y + pad + h * .8f}, tint);
         ImGui::Dummy({width, h});
         ImGui::SameLine();
     };
-    const auto scale = ImGui::GetCursorScreenPos();
-    for (unsigned band = 0; band < 6; ++band) {
-        const auto rgb = surface::densityColor(band * 10);
-        const auto gray = band * 51;
-        const auto tint = color ? IM_COL32(rgb[0], rgb[1], rgb[2], 255) : IM_COL32(gray, gray, gray, 255);
-        ImGui::GetWindowDrawList()->AddRectFilled({scale.x + band * h, scale.y + h * .25f},
-            {scale.x + (band + 1) * h, scale.y + h * .8f}, tint);
+    bool floppyShown = false;   // the density scale is a surface's
+    for (int n = 0; n < paneCount; ++n)
+        for (const auto& d : drives)
+            floppyShown |= d.id == panes[n].drive && d.kind != Kind::Blocks && d.loaded;
+    if (floppyShown) {
+        const auto scale = ImGui::GetCursorScreenPos();
+        for (unsigned band = 0; band < 6; ++band) {
+            const auto rgb = surface::densityColor(band * 10);
+            const auto gray = band * 51;
+            const auto tint = color ? IM_COL32(rgb[0], rgb[1], rgb[2], 255) : IM_COL32(gray, gray, gray, 255);
+            ImGui::GetWindowDrawList()->AddRectFilled({scale.x + band * h, scale.y + h * .25f},
+                {scale.x + (band + 1) * h, scale.y + h * .8f}, tint);
+        }
+        ImGui::Dummy({6 * h, h});
+        ImGui::SameLine();
+        ImGui::TextWrapped("0 - 50+ transitions per 1/1024 turn");
     }
-    ImGui::Dummy({6 * h, h});
-    ImGui::SameLine();
-    ImGui::TextWrapped("0 - 50+ transitions per 1/1024 turn");
     swatch(colour(look.read, 1.f), h);
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Read");
     ImGui::SameLine();
     swatch(colour(look.write, 1.f), h);
     ImGui::TextUnformatted("Written");
     ImGui::SameLine();
-    ImGui::TextDisabled("fading over ~3 s");
+    ImGui::SetNextItemWidth(std::max(ImGui::GetFontSize() * 6.f,
+                                     std::min(ImGui::GetFontSize() * 16.f, ImGui::GetContentRegionAvail().x)));
+    ImGui::SliderFloat("##fade", &fade_, dv::kMinFadeSeconds, dv::kMaxFadeSeconds, "fade %.2f s",
+                       ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("How long a read or a write stays on the picture, in emulated time.\n"
+                          "Ctrl+click to type a value, right-click for %.0f s.", double(dv::kDefaultFadeSeconds));
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) fade_ = dv::kDefaultFadeSeconds;
 
     ImGui::End();
 }

@@ -29,6 +29,7 @@ src/AtaBlockDevice.cpp
 src/AudioDevice.cpp
 src/AyMusicExport.cpp
 src/Block512Backing.cpp
+src/BlockVolumeMap.cpp
 src/BurstMonitor.cpp
 src/CardShortcutMenu.cpp
 src/CassetteDevice.cpp

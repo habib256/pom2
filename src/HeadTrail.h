@@ -71,7 +71,8 @@ struct TrailClock {
     }
 };
 
-/// How long a mark stays on the picture: about three seconds of a ~1.02 MHz
+/// How long a mark stays on the picture unless the window's Fade slider says
+/// otherwise (diskview::TrailTime::setHorizon): about three seconds of a ~1.02 MHz
 /// machine (NTSC 1 022 727 Hz, PAL 1 015 625 Hz), in stamp units.
 constexpr uint32_t kTrailHorizon = (3u * 1020000u) >> TrailClock::kStampShift;
 
@@ -260,6 +261,9 @@ struct BlockTrail {
     std::vector<uint32_t> read, write;
     int64_t last = -1;
     bool lastWrite = false;
+    /// Writes noted since this map began: that it moved is what a rescan of
+    /// the volume's structure follows (BlockVolumeMap.h).
+    uint64_t writes = 0;
 
     /// Size the tables for this medium; a new one starts blank.
     void fit(uint64_t mediaId, uint32_t blockCount)
@@ -278,6 +282,7 @@ struct BlockTrail {
         (isWrite ? write : read)[blk] = clock.stamp();
         last = blk;
         lastWrite = isWrite;
+        writes += isWrite;
     }
 
     struct View {
@@ -285,6 +290,7 @@ struct BlockTrail {
         uint32_t now = 0;
         int64_t last = -1;
         bool lastWrite = false;
+        uint64_t writes = 0;
     };
     /// Drop the marks a rewind left in the future, then copy into `out`
     /// (its vectors keep their capacity from frame to frame).
@@ -300,6 +306,7 @@ struct BlockTrail {
         out.write = write;
         out.last = last;
         out.lastWrite = lastWrite;
+        out.writes = writes;
     }
 };
 

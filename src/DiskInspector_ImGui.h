@@ -44,11 +44,15 @@ public:
     void releaseTextures();
     /// The "Compare drives" tick (the probe sets it; a user ticks it).
     void setCompare(bool on) { compare_ = on; }
+    /// The Fade slider, in seconds (setting `disk_inspector_fade`).
+    void setFadeSeconds(float s) { fade_ = diskview::clampFade(s); }
+    float fadeSeconds() const { return fade_; }
 
 private:
     DiskInspectorPane panes_[2];
     diskview::Follow follow_[2];
     diskview::TrailTime time_;   // what the marks fade by (DiskInspectorView.h)
+    float fade_ = diskview::kDefaultFadeSeconds;
     bool compare_ = false;
     bool focus_ = false;
     bool followRead_ = false;   // the follow choices read from ImGui's state storage

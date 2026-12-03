@@ -120,10 +120,78 @@ void drawHead(ImDrawList* draw, ImVec2 c, float radius, const DriveView& d, bool
     draw->AddCircle(head, dot, IM_COL32_WHITE);
 }
 
+namespace {
+// What the colours stand for, with the number of blocks of each, in as many
+// columns as `width` holds.
+void drawVolumeLegend(const diskview::BlockVolumeMap& map, bool finished, bool color, float width)
+{
+    if (!map.prodos) {
+        ImGui::TextDisabled("No ProDOS volume: contents only");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Each block is brighter the more different bytes it holds:\n"
+                              "blank blocks dark, text mid, programs and packed data bright.");
+        return;
+    }
+    ImGui::TextUnformatted(map.path(0).c_str());
+    if (!finished) {
+        ImGui::TextDisabled("Reading the volume...");
+        return;
+    }
+    const float h = ImGui::GetTextLineHeight();
+    const float item = ImGui::GetFontSize() * 11.f;
+    const int columns = std::max(1, static_cast<int>(width / item));
+    int shown = 0;
+    for (int u = static_cast<int>(diskview::BlockUse::Boot); u < static_cast<int>(diskview::BlockUse::Count); ++u) {
+        const uint32_t count = map.counts[static_cast<std::size_t>(u)];
+        if (count == 0) continue;
+        const auto use = static_cast<diskview::BlockUse>(u);
+        if (shown % columns) ImGui::SameLine(static_cast<float>(shown % columns) * item);
+        ++shown;
+        auto c = diskview::useColour(use);
+        if (!color) {
+            const auto grey = static_cast<uint8_t>((c.r * 77u + c.g * 150u + c.b * 29u) / 256u);
+            c = {grey, grey, grey};
+        }
+        const auto at = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddRectFilled({at.x, at.y + h * .2f}, {at.x + h * .7f, at.y + h * .85f},
+                                                  IM_COL32(c.r, c.g, c.b, 255));
+        ImGui::GetWindowDrawList()->AddRect({at.x, at.y + h * .2f}, {at.x + h * .7f, at.y + h * .85f},
+                                            IM_COL32(255, 255, 255, 60));
+        ImGui::Dummy({h * .7f, h});
+        ImGui::SameLine();
+        ImGui::Text("%s", diskview::blockUseName(use));
+        ImGui::SameLine();
+        ImGui::TextDisabled("%u", count);
+    }
+}
+
+// "Directory of /VOL/DIR", "/VOL/FILE, byte $1A00": what block `b` holds.
+std::string holds(const diskview::BlockVolumeMap& map, uint32_t b)
+{
+    if (b >= map.use.size()) return {};
+    using U = diskview::BlockUse;
+    const U use = map.use[b];
+    const std::string path = map.path(map.owner[b]);
+    char off[32];
+    switch (use) {
+        case U::Directory: return "Directory " + path;
+        case U::Index:     return "Index of " + path;
+        case U::Program: case U::Text: case U::Picture: case U::Data:
+            std::snprintf(off, sizeof off, "\nfrom byte $%06X", map.ordinal[b] * 512u);
+            return path + off;
+        case U::Unknown:
+            if (map.variety[b] == 0) return {};
+            std::snprintf(off, sizeof off, "%s", map.variety[b] == 1 ? "Blank" : "Holds data");
+            return off;
+        default: return diskview::blockUseName(use);
+    }
+}
+}  // namespace
+
 // The block map: the volume's blocks row by row, max-pooled when there are
 // more of them than pixels, each lit in the read and write colours.
 void drawBlockMap(DiskInspectorPane& pane, const DriveView& d, diskview::Rgb read, diskview::Rgb write,
-                  const diskview::TrailTime& time)
+                  const diskview::TrailTime& time, bool color)
 {
     // The first frame a pane shows a device, it is not observed yet: draw
     // its blocks unlit rather than nothing.
@@ -143,7 +211,9 @@ void drawBlockMap(DiskInspectorPane& pane, const DriveView& d, diskview::Rgb rea
     // under it (a 32 MiB volume's map is square).
     const auto avail = ImGui::GetContentRegionAvail();
     const float room = std::max(8 * ImGui::GetFrameHeightWithSpacing(),
-                                avail.y - 9 * ImGui::GetFrameHeightWithSpacing());
+                                avail.y - 7.2f * ImGui::GetFrameHeightWithSpacing());
+    // The legend goes beside the map when the pane is wide enough for both.
+    const float legend = ImGui::GetFontSize() * 11.f;
     const float w = std::max(1.f, std::min(avail.x, room * static_cast<float>(cols) / static_cast<float>(rows)));
     const float h = w * static_cast<float>(rows) / static_cast<float>(cols);
     const int outW = std::min(cols, std::max(1, static_cast<int>(w)));
@@ -152,9 +222,20 @@ void drawBlockMap(DiskInspectorPane& pane, const DriveView& d, diskview::Rgb rea
     // the guest used since the window began showing it.
     diskview::poolBlocks(pane.blocks.read, pane.blocks.write, time, cols, outW, outH, pane.pooled, 0.16f);
     if (w / static_cast<float>(outW) < 3.f) diskview::dilateBlocks(pane.pooled, outW, outH);
+    const auto& volume = pane.volume.map();
+    if (pane.baseGeneration != pane.volume.generation() || pane.baseW != outW || pane.baseH != outH ||
+        pane.baseColor != color || pane.base.size() != pane.pooled.size()) {
+        diskview::poolVolume(volume, cols, outW, outH, color, pane.base);
+        pane.baseGeneration = pane.volume.generation();
+        pane.baseW = outW;
+        pane.baseH = outH;
+        pane.baseColor = color;
+        // Not scanned yet (the first frame a pane shows the device).
+        if (pane.base.size() != pane.pooled.size()) pane.base.assign(pane.pooled.size(), {58, 66, 84});
+    }
     pane.pixels.resize(pane.pooled.size());
     for (std::size_t i = 0; i < pane.pooled.size(); ++i)
-        pane.pixels[i] = diskview::blockColour(pane.pooled[i], read, write);
+        pane.pixels[i] = diskview::blockColour(pane.pooled[i], pane.base[i], read, write);
     uploadRgba(pane.texture, pane.pixels.data(), outW, outH, false);
     pane.blockMap = true;
     const auto pos = ImGui::GetCursorScreenPos();
@@ -174,7 +255,15 @@ void drawBlockMap(DiskInspectorPane& pane, const DriveView& d, diskview::Rgb rea
                                                 colour(rgb, lv), 0, 0, 2.5f);
         }
     }
-    if (ImGui::IsItemHovered()) {
+    const bool hovered = ImGui::IsItemHovered();
+    const bool beside = avail.x - w >= legend + ImGui::GetStyle().ItemSpacing.x * 2;
+    if (beside) {
+        ImGui::SameLine();
+        ImGui::BeginGroup();
+        drawVolumeLegend(volume, pane.volume.finished(), color, legend);
+        ImGui::EndGroup();
+    }
+    if (hovered) {
         const auto m = ImGui::GetMousePos();
         const int col = std::clamp(static_cast<int>((m.x - pos.x) / w * cols), 0, cols - 1);
         const int row = std::clamp(static_cast<int>((m.y - pos.y) / h * rows), 0, rows - 1);
@@ -184,6 +273,7 @@ void drawBlockMap(DiskInspectorPane& pane, const DriveView& d, diskview::Rgb rea
             char hex[16];
             std::snprintf(hex, sizeof hex, " ($%04X)", b);
             tip += hex;
+            if (const auto what = holds(volume, b); !what.empty()) tip += "\n" + what;
             const double r = time.ageSeconds(pane.blocks.read[b]);
             const double wr = time.ageSeconds(pane.blocks.write[b]);
             char line[64];
@@ -192,12 +282,14 @@ void drawBlockMap(DiskInspectorPane& pane, const DriveView& d, diskview::Rgb rea
             ImGui::SetTooltip("%s", tip.c_str());
         }
     }
+    if (!beside) drawVolumeLegend(volume, pane.volume.finished(), color, avail.x);
     ImGui::TextWrapped("%s", d.label.c_str());
     ImGui::TextDisabled("%u blocks, %d a row%s", n, cols, outW < cols || outH < rows ? ", pooled" : "");
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("A block device has no geometry POM2 models: this is the volume's blocks\n"
                           "in order, not a platter. Smaller than the volume, each pixel keeps\n"
-                          "the freshest read and write of its blocks. A block touched since the\n"
+                          "the average colour of what its blocks hold and their freshest read\n"
+                          "and write. Brighter: more different bytes. A block touched since the\n"
                           "map began keeps a faint tint after its mark has faded.");
     if (pane.blocks.last >= 0)
         ImGui::TextDisabled("Last: block %lld %s", static_cast<long long>(pane.blocks.last),

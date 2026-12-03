@@ -291,6 +291,15 @@ int main(int argc, char** argv)
             draw(inspector, ctrl, 720, 620, "hdv_3s");
             run(inspector, ctrl, 5 * 60, 720, 620);
             draw(inspector, ctrl, 720, 620, "hdv_8s");
+            draw(inspector, ctrl, 720, 620, nullptr, ImVec2(120, 45));   // hover takes a frame
+            draw(inspector, ctrl, 720, 620, "hdv_8s_hover", ImVec2(120, 45));
+            draw(inspector, ctrl, 1000, 980, nullptr);
+            draw(inspector, ctrl, 1000, 980, "hdv_large");
+            draw(inspector, ctrl, 360, 760, nullptr);
+            draw(inspector, ctrl, 360, 760, "hdv_narrow");
+            // The fade slider at its longest: 8 s after the boot its reads show.
+            inspector.setFadeSeconds(60.0f);
+            draw(inspector, ctrl, 720, 620, "hdv_8s_fade60");
         }
     }
 

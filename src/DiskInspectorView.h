@@ -25,6 +25,7 @@
 #ifndef POM2_DISK_INSPECTOR_VIEW_H
 #define POM2_DISK_INSPECTOR_VIEW_H
 
+#include "BlockVolumeMap.h"
 #include "HeadTrail.h"
 
 #include <cstddef>
@@ -43,6 +44,11 @@ struct Rgb { uint8_t r = 0, g = 0, b = 0; };
 float trailLevel(uint32_t stamp, uint32_t now);
 /// A stamp's age in seconds of a ~1.02 MHz machine, for a tooltip.
 double stampAgeSeconds(uint32_t stamp, uint32_t now);
+
+/// The Fade slider's range, in seconds of the window's time.
+constexpr float kMinFadeSeconds = 0.25f, kDefaultFadeSeconds = 3.0f, kMaxFadeSeconds = 60.0f;
+/// A stored value brought into it (NaN: the default).
+float clampFade(float seconds);
 
 /// The time the window fades its marks by: the machine's, with one
 /// exception. Paused, nothing fades; at the speed menu's pacing the fade
@@ -70,6 +76,11 @@ public:
     /// trailLevel on the shown time.
     float level(uint32_t stamp) const;
     double ageSeconds(uint32_t stamp) const;
+    /// How long a mark takes to fade (the window's Fade slider), in shown
+    /// stamp units; kTrailHorizon until set. Changes how the marks already
+    /// made are drawn, not when they were made.
+    void setHorizon(uint32_t stamps) { horizon_ = stamps ? stamps : 1; }
+    void setFadeSeconds(double seconds);
     /// Now, on the shown time (a stamp count, modulo 2^32 like every stamp):
     /// what `follow` holds by. The shown time never goes back, so after a
     /// rewind it runs ahead of the beam's clock and can pass 2^32 — through
@@ -79,13 +90,14 @@ public:
         return knots_.empty() ? 0 : static_cast<uint32_t>(static_cast<uint64_t>(knots_.back().shown));
     }
     /// How many knots are kept (bounded: one per rate change in the last
-    /// 2 x kTrailHorizon of shown time, plus the ends). For the tests.
+    /// 2 x kMaxFadeSeconds of shown time, plus the ends). For the tests.
     std::size_t knotCount() const { return knots_.size(); }
 
 private:
     /// `rate`: how the segment ENDING at this knot ran (the first knot's is
     /// unused).
     struct Knot { uint32_t at; double shown; double rate; };
+    uint32_t horizon_ = kTrailHorizon;
     std::vector<Knot> knots_;   // rate changes over the last frames, oldest first
 };
 
@@ -142,9 +154,18 @@ void poolBlocks(const std::vector<uint32_t>& read, const std::vector<uint32_t>& 
 /// one block of a 32 MiB volume (a pixel or so) reads as a spot. For a map
 /// drawn under 3 pixels a block.
 void dilateBlocks(std::vector<BlockCell>& cells, int w, int h);
-/// A cell as 0xAABBGGRR: a dim base (darker past the volume's end) with the
+/// What a block holds, as a colour: one hue per use, brighter with the
+/// variety of its bytes, and two shades by owner so neighbouring files part.
+/// Kept dim and off the trail's blue and red, which are drawn over it.
+Rgb volumeColour(const BlockVolumeMap& map, uint32_t block);
+/// The legend's swatch for a use.
+Rgb useColour(BlockUse use);
+/// volumeColour for each cell `poolBlocks` makes, averaged over its blocks
+/// (near black past the volume's end); `color` false: as grey.
+void poolVolume(const BlockVolumeMap& map, int cols, int outW, int outH, bool color, std::vector<Rgb>& out);
+/// A cell as 0xAABBGGRR: what it holds, dimmed under a fresh mark, with the
 /// read and write colours added by level, as the Memory Heatmap adds its own.
-uint32_t blockColour(const BlockCell& c, Rgb readRgb, Rgb writeRgb);
+uint32_t blockColour(const BlockCell& c, Rgb base, Rgb readRgb, Rgb writeRgb);
 
 // ── Drive in use ───────────────────────────────────────────────────────────
 //

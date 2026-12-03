@@ -322,6 +322,7 @@ void MainWindow::persistSession(bool flushMedia)
         settings->setString("hgr_paint_font",  hs.font);
     }
     savePageMonitorSettings();
+    settings->setFloat("disk_inspector_fade", diskInspector_.fadeSeconds());
     saveTextEditorSettings();
     settings->setBool  ("rewind_enabled",  controller->rewind().enabled());
     // The printer's settings under its own lock: the CPU thread drives it

@@ -33,15 +33,18 @@
 //      crossed, a Q7 rise stamps a write, a new disk clears the trail.
 
 #include "Block512Backing.h"
+#include "BlockVolumeMap.h"
 #include "Disk35Image.h"
 #include "DiskIICard.h"
 #include "DiskInspectorView.h"
 #include "HeadTrail.h"
+#include "ProDOSDiskFs.h"
 #include "Memory.h"
 #include "SlotBus.h"
 #include "Sony35Gcr.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -286,8 +289,106 @@ void blockMap()
     std::vector<uint32_t> small(280, 0);
     dv::poolBlocks(small, small, dv::TrailTime::at(now), 32, 32, 9, cells);
     CHECK(cells.size() == 32u * 9u && cells[8 * 32 + 23].used && !cells[8 * 32 + 24].used);
-    const auto base = dv::blockColour(cells[0], {40, 136, 255}, {255, 56, 48});
-    CHECK((base >> 24) == 0xFF);
+    // What a block holds shows through until an access lights it.
+    const dv::Rgb under{90, 100, 60}, blue{40, 136, 255}, red{255, 56, 48};
+    CHECK(dv::blockColour(cells[0], under, blue, red) == 0xFF3C645Au);
+    dv::BlockCell lit1;
+    lit1.read = 255;
+    const auto hotRead = dv::blockColour(lit1, under, blue, red);
+    CHECK(((hotRead >> 16) & 0xFF) > 200 && (hotRead & 0xFF) < 80);   // blue, whatever is under it
+}
+
+// What a hard disk's blocks hold (BlockVolumeMap.h): a ProDOS volume built by
+// the library, scanned the way the window scans it.
+void volumeMap()
+{
+    using U = dv::BlockUse;
+    std::string error;
+    pom2::prodosfs::ProDOSDisk disk;
+    CHECK(disk.open(pom2::prodosfs::ProDOSDisk::format(4096 * 2 + 10, "HD", error), error));
+    CHECK(disk.makeDirectory("SUB", error));
+    std::vector<uint8_t> code(40 * 512);
+    for (std::size_t i = 0; i < code.size(); ++i) code[i] = static_cast<uint8_t>(i * 7);
+    CHECK(disk.writeFile("SUB/PROG", 0xFF, 0x2000, code, error));
+    CHECK(disk.writeFile("NOTE", 0x04, 0, std::vector<uint8_t>(100, 'A'), error));
+    CHECK(disk.writeFile("PIC", 0x06, 0x2000, std::vector<uint8_t>(8192, 0x55), error));
+    CHECK(disk.writeFile("BIG", 0xD6, 0, std::vector<uint8_t>(300 * 512, 0x11), error));   // a tree
+    std::vector<uint8_t> image = disk.image();
+    const auto n = static_cast<uint32_t>(image.size() / 512);
+    int peeks = 0;
+    const dv::BlockVolumeScan::Peek peek = [&](uint32_t b) {
+        ++peeks;
+        return b < image.size() / 512 ? &image[std::size_t{b} * 512] : nullptr;
+    };
+    dv::BlockVolumeScan scan;
+    const auto finish = [&](uint64_t media, uint32_t blocks, uint64_t writes) {
+        for (int i = 0; i < 400; ++i) {
+            scan.advance(media, blocks, writes, peek);
+            scan.digest();
+            if (scan.finished() && !scan.scanning()) return i + 1;
+        }
+        return -1;
+    };
+    scan.advance(7, n, 0, peek);
+    CHECK(peeks < 3000);                                  // a step is bounded: the machine lock is held
+    CHECK(scan.digest() && !scan.finished() && scan.map().variety[5] != 0);   // shown as it is built
+    CHECK(finish(7, n, 0) > 1);
+    const auto& m = scan.map();
+    CHECK(m.prodos && m.totalBlocks == n && m.path(0) == "/HD");
+    CHECK(m.use[0] == U::Boot && m.use[2] == U::Directory && m.use[6] == U::Bitmap && m.use[8] == U::Bitmap);
+    const auto count = [&](U u) { return m.counts[static_cast<std::size_t>(u)]; };
+    CHECK(count(U::Bitmap) == 3 && count(U::Directory) == 5);
+    CHECK(count(U::Program) == 40 && count(U::Text) == 1 && count(U::Picture) == 16 && count(U::Data) == 300);
+    CHECK(count(U::Index) == 1 + 1 + 3);                  // two saplings; a tree's master and two indexes
+    CHECK(count(U::Unowned) == 0 && count(U::Unknown) == 0);
+    CHECK(count(U::Free) == disk.freeBlocks());
+    for (uint32_t b = 0; b < n; ++b)
+        if (m.use[b] == U::Program) {
+            CHECK(m.path(m.owner[b]) == "/HD/SUB/PROG" && m.variety[b] == 255);
+            CHECK(std::equal(code.begin() + m.ordinal[b] * 512, code.begin() + (m.ordinal[b] + 1) * 512,
+                             &image[std::size_t{b} * 512]));
+        }
+    // The picture: a hard disk nobody read shows its structure, free space
+    // included (it was one flat slate).
+    std::vector<dv::Rgb> base;
+    dv::poolVolume(m, 128, 128, 65, true, base);
+    const auto at = [&](U u) {
+        const auto b = static_cast<std::size_t>(std::find(m.use.begin(), m.use.end(), u) - m.use.begin());
+        return std::array<int, 3>{base[b].r, base[b].g, base[b].b};
+    };
+    const U kinds[] = {U::Boot, U::Directory, U::Bitmap, U::Index, U::Program, U::Picture, U::Free};
+    for (const U a : kinds)
+        for (const U b : kinds) CHECK(a == b || at(a) != at(b));
+    // Nothing written: no new scan. A write: one, the finished map on show.
+    const auto generation = scan.generation();
+    for (int i = 0; i < 200; ++i) { scan.advance(7, n, 0, peek); CHECK(!scan.digest()); }
+    CHECK(disk.removeFile("NOTE", error));
+    image = disk.image();
+    scan.advance(7, n, 1, peek);
+    scan.digest();
+    CHECK(scan.finished() && scan.generation() == generation);
+    CHECK(finish(7, n, 1) >= 1 && scan.map().counts[static_cast<std::size_t>(U::Text)] == 0);
+    CHECK(scan.generation() > generation);
+    // Another medium: a fresh start. No ProDOS volume: contents only.
+    std::fill(image.begin(), image.end(), uint8_t{0});
+    image[512 * 100] = 9;
+    CHECK(finish(8, n, 0) > 0 && !scan.map().prodos);
+    CHECK(scan.map().variety[99] == 1 && scan.map().variety[100] == 2);
+    // Hostile: random bytes behind a valid header — every pointer anywhere,
+    // chains that loop. The scan ends, inside the image (the sanitizer runs).
+    uint32_t seed = 12345;
+    for (uint64_t round = 0; round < 16; ++round) {
+        image = disk.image();
+        for (std::size_t i = 512 * 2; i < 512 * 400; ++i) {
+            seed = seed * 1103515245u + 12345u;
+            if (i < 512 * 2 + 4 + 0x27 ? false : (seed >> 24) < 200) image[i] = static_cast<uint8_t>(seed >> 16);
+        }
+        if (round % 2) image.resize(512 * 500);           // and truncated
+        image[512 * 2 + 4 + 0x23] = static_cast<uint8_t>(seed >> 8);   // the bit map's pointer
+        image[512 * 2 + 4 + 0x24] = static_cast<uint8_t>(seed >> 16);
+        CHECK(finish(100 + round, static_cast<uint32_t>(image.size() / 512), 0) > 0);
+        for (std::size_t o = 0; o < scan.map().owners.size(); ++o) (void)scan.map().path(static_cast<int32_t>(o));
+    }
 }
 
 // The window's time: the disk turbo's frames count at the machine's normal
@@ -319,7 +420,7 @@ void trailTime()
     CHECK(held.knotCount() <= 3 && held.age(held.now() - 660) == 660);
     for (int i = 0; i < 10'000; ++i)                      // turbo on and off every frame
         held.advance(held.now() + 4000, i % 2 ? 1.0 : 80.0 / 4000.0);
-    CHECK(held.knotCount() < 64);
+    CHECK(held.knotCount() < 512);                        // two of the longest fades' worth
     // The shown time runs ahead of the clock after a rewind and may pass
     // 2^32: shownNow wraps like a stamp (a double above UINT32_MAX does not
     // convert to uint32_t).
@@ -329,6 +430,24 @@ void trailTime()
     wrap.advance(100);                                    // the clock went back (or wrapped)
     wrap.advance(1000);
     CHECK(wrap.shownNow() == 884u);                       // 0xFFFFFFF0 + 900, modulo 2^32
+    // The Fade slider: how long a mark takes to fade, not when it was made.
+    dv::TrailTime faded = dv::TrailTime::at(1'000'000);
+    const uint32_t fiveSeconds = 5u * 1020000u / 256u;
+    CHECK(faded.level(1'000'000 - fiveSeconds) == 0.0f);  // 3 s by default
+    faded.setFadeSeconds(10.0);
+    CHECK(faded.level(1'000'000 - fiveSeconds) > 0.5f && faded.age(1'000'000 - fiveSeconds) == fiveSeconds);
+    faded.setFadeSeconds(1.0);
+    CHECK(faded.level(1'000'000 - fiveSeconds / 4) == 0.0f);
+    CHECK(dv::clampFade(0.0f) == dv::kMinFadeSeconds && dv::clampFade(1e9f) == dv::kMaxFadeSeconds);
+    CHECK(dv::clampFade(std::nanf("")) == dv::kDefaultFadeSeconds);
+    // A slider pulled up finds the turbo frames it needs: 10 s after a burst
+    // under the turbo, the burst's mark is 10 s old, not minutes.
+    dv::TrailTime burst;
+    burst.advance(1000);
+    for (int i = 0; i < 20; ++i) burst.advance(burst.now() + 4000, 80.0 / 4000.0);
+    const uint32_t mark = burst.now() - 40'000;           // 10 turbo frames back
+    for (int i = 0; i < 600; ++i) burst.advance(burst.now() + 66);
+    CHECK(burst.age(mark) == 600u * 66u + 800u);
     std::vector<uint32_t> r(32, 0), w(32, 0);
     r[3] = 1;                                             // read long ago
     std::vector<dv::BlockCell> cells;
@@ -544,6 +663,7 @@ int main()
     geometry35();
     gcrFormatDecision();
     blockMap();
+    volumeMap();
     trailTime();
     followRule();
     blockBacking();

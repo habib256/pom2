@@ -208,12 +208,24 @@ std::vector<DriveView> gather(const StateAccess& state, EmulationController& ctl
                 dev.blocks->observeBlocks(beam);
                 observing = true;
                 for (int n = 0; n < paneCount; ++n)
-                    if (panes[n].drive == dev.id) dev.blocks->takeBlockTrail(panes[n].blocks);
+                    if (panes[n].drive == dev.id) {
+                        dev.blocks->takeBlockTrail(panes[n].blocks);
+                        panes[n].volume.advance(dev.blocks->mountId(), d.blockCount, panes[n].blocks.writes,
+                            [&](uint32_t b) { return dev.blocks->peekBlock(b); });
+                    }
             } else {
                 dev.blocks->stopObservingBlocks();
             }
         }
         out.push_back(std::move(d));
+    }
+    // A pane that went to a floppy is not told of writes to the volume it
+    // left: it scans afresh when it comes back.
+    for (int n = 0; n < paneCount; ++n) {
+        const bool onBlocks = std::any_of(out.begin(), out.end(), [&](const DriveView& d) {
+            return d.id == panes[n].drive && d.kind == Kind::Blocks;
+        });
+        if (!onBlocks && panes[n].volume.mediaId()) panes[n].volume.reset();
     }
     if (paneCount > 0) panes[0].observing = observing;
     return out;
