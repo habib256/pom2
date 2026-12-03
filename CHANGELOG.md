@@ -10,6 +10,20 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-03 — The Disk Inspector: a 3.5" disk's contents and its flux
+
+A `.po` or `.2mg` was drawn as its empty nominal layout, the same picture for
+every disk. A 3.5" disk now has the two pictures the other kinds have: what its
+sectors hold (tick *Contents*, the default: the hard disk's colours, legend and
+file names, on the disc) and its flux, as a 5.25" disk. A block image's flux is
+what POM2's drive writes for its blocks; on a WOZ or MOOF the sectors are found
+where the capture has them. Both follow the guest's writes. A volume that is
+not ProDOS (DIX) is coloured by the variety of its bytes instead of grey, on a
+hard disk too. The capture no longer takes the machine lock for 160 tracks at
+once: eight a frame are copied, the rest is done unlocked. Pinned by
+`disk_head_trail`, which decodes the synthesised tracks back and checks the
+located sectors against the tests' own encoder.
+
 ## 2026-12-03 — The Disk Inspector: a hard disk's structure, and a Fade slider
 
 - **A hard disk shows what is on it.** Its block map was one flat slate until

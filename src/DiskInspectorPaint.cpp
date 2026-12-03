@@ -16,7 +16,9 @@
 
 #include "DiskInspectorPaint.h"
 
+#include "BlockVolumeMap.h"
 #include "DiskImage.h"
+#include "DiskSurface35.h"
 #include "DiskSurfaceMap.h"
 #include "Pom2GL.h"
 
@@ -120,7 +122,25 @@ void drawHead(ImDrawList* draw, ImVec2 c, float radius, const DriveView& d, bool
     draw->AddCircle(head, dot, IM_COL32_WHITE);
 }
 
-namespace {
+void upload35(DiskInspectorPane& pane, bool contents, bool color)
+{
+    const auto& s = pane.surface35.surface();
+    if (pane.made35 && pane.madeSurface == pane.surface35.generation() && pane.madeContents == contents &&
+        pane.madeColor == color && (!contents || pane.madeVolume == pane.volume.generation()))
+        return;
+    constexpr int size = 768;
+    for (int side = 0; side < s.sides; ++side) {
+        const auto pixels = contents ? diskview::rasterContents35(s, side, pane.volume.map(), size, color)
+                                     : diskview::rasterFlux35(s, side, size, color);
+        uploadRgba(side ? pane.texture1 : pane.texture, pixels.data(), size, size, true);
+    }
+    pane.made35 = true;
+    pane.madeSurface = pane.surface35.generation();
+    pane.madeVolume = pane.volume.generation();
+    pane.madeContents = contents;
+    pane.madeColor = color;
+}
+
 // What the colours stand for, with the number of blocks of each, in as many
 // columns as `width` holds.
 void drawVolumeLegend(const diskview::BlockVolumeMap& map, bool finished, bool color, float width)
@@ -129,7 +149,7 @@ void drawVolumeLegend(const diskview::BlockVolumeMap& map, bool finished, bool c
         ImGui::TextDisabled("No ProDOS volume: contents only");
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Each block is brighter the more different bytes it holds:\n"
-                              "blank blocks dark, text mid, programs and packed data bright.");
+                              "blank blocks dark blue, text blue, programs green, packed data gold.");
         return;
     }
     ImGui::TextUnformatted(map.path(0).c_str());
@@ -186,8 +206,6 @@ std::string holds(const diskview::BlockVolumeMap& map, uint32_t b)
         default: return diskview::blockUseName(use);
     }
 }
-}  // namespace
-
 // The block map: the volume's blocks row by row, max-pooled when there are
 // more of them than pixels, each lit in the read and write colours.
 void drawBlockMap(DiskInspectorPane& pane, const DriveView& d, diskview::Rgb read, diskview::Rgb write,
@@ -238,6 +256,7 @@ void drawBlockMap(DiskInspectorPane& pane, const DriveView& d, diskview::Rgb rea
         pane.pixels[i] = diskview::blockColour(pane.pooled[i], pane.base[i], read, write);
     uploadRgba(pane.texture, pane.pixels.data(), outW, outH, false);
     pane.blockMap = true;
+    pane.made35 = false;   // the texture is the map now
     const auto pos = ImGui::GetCursorScreenPos();
     ImGui::Image(static_cast<ImTextureID>(pane.texture), ImVec2(w, h));
     // The block served last, ringed while fresh: one block of a 32 MiB

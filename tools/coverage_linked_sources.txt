@@ -53,6 +53,7 @@ src/DiskIICard.cpp
 src/DiskImage.cpp
 src/DiskInspectorDevices.cpp
 src/DiskInspectorView.cpp
+src/DiskSurface35.cpp
 src/EchoPlusCard.cpp
 src/EchoPlusTMS5220Card.cpp
 src/EmulationController.cpp

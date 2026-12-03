@@ -70,6 +70,7 @@
 #include "CpuClock.h"
 #include "Disk35Image.h"
 #include "HeadTrail.h"
+#include "Sony35Gcr.h"
 
 #include <cstdint>
 #include <memory>
@@ -83,6 +84,12 @@ class Sony35Drive
 {
 public:
     Sony35Drive();
+
+    /// The bit cells this drive reads off (track, head) of a GCR block image,
+    /// from its blocks alone: the Disk Inspector's surface of a `.po`. Empty
+    /// when the disk has no such side.
+    static void synthesiseTrack(int track, int head, const sony35::GcrFormat& format,
+                                const std::vector<uint8_t>& blocks, std::vector<uint8_t>& cells);
 
     /// Power-on / cold-reset state. Motor off, no disk-change pending,
     /// direction = inward, track 0, head 0.

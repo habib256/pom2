@@ -52,6 +52,7 @@ dv::Rgb heatColour(int kind)
 
 struct Look {
     bool showHead = true, showTrail = true;
+    bool contents = true, color = true;   // 3.5": what the sectors hold, or their flux
     dv::Rgb read, write;
     const dv::TrailTime* time = nullptr;
     float fade = dv::kDefaultFadeSeconds;
@@ -63,7 +64,7 @@ void drawSide(const DiskInspectorPane& pane, const DriveView& d, int side, float
 {
     using namespace surface;
     const bool is35 = d.kind == Kind::Floppy35;
-    const auto& counts = side ? pane.counts1 : pane.counts;
+    const auto& counts = pane.counts;
     ImGui::BeginGroup();
     const auto pos = ImGui::GetCursorScreenPos();
     ImGui::Image(static_cast<ImTextureID>(side ? pane.texture1 : pane.texture), ImVec2(size, size));
@@ -74,7 +75,7 @@ void drawSide(const DiskInspectorPane& pane, const DriveView& d, int side, float
     if (look.showTrail) drawTrail(draw, center, radius, d, side, look.read, look.write, *look.time);
     const bool headHere = !is35 || d.pos % 2 == side;
     if (look.showHead && d.headKnown) drawHead(draw, center, radius, d, headHere);
-    if (hovered && !counts.empty()) {
+    if (hovered && (is35 || !counts.empty())) {
         const auto m = ImGui::GetMousePos();
         const float x = 2 * (m.x - pos.x) / size - 1, y = 2 * (m.y - pos.y) / size - 1;
         float turn = std::atan2(x, -y) / tau;
@@ -89,20 +90,23 @@ void drawSide(const DiskInspectorPane& pane, const DriveView& d, int side, float
                     counts[static_cast<std::size_t>(i)], qt >= 0 && look.showTrail ? ages(*look.time, d.trail, qt).c_str() : "");
         } else if (const int t = dv::slotAtRadius(r, dv::kTracks35); t >= 0) {
             const std::string age = look.showTrail ? ages(*look.time, d.trail, t * 2 + side) : "";
-            if (pane.nominal) {
-                const auto spot = dv::spotAt35(t, turn, pane.blockCount, pane.interleave);
-                const int b = blockOf35(t, side, spot.sector, pane.blockCount);
-                const char* field = spot.field == dv::Field35::Data ? "data field"
-                    : spot.field == dv::Field35::Address ? "address field" : "gap";
-                if (b >= 0)
-                    ImGui::SetTooltip("Side %d, track %d   sector %d, block %d\n%s%s",
-                                      side, t, spot.sector, b, field, age.c_str());
-                else
-                    ImGui::SetTooltip("Side %d, track %d   gap%s", side, t, age.c_str());
-            } else {
-                const int bin = std::min(bins - 1, static_cast<int>(turn * bins));
-                ImGui::SetTooltip("Side %d, track %d   %.1f degrees\n%u transitions%s", side, t,
-                                  turn * 360.0, counts[static_cast<std::size_t>(t * bins + bin)], age.c_str());
+            const auto& disc = pane.surface35.surface();
+            const auto sd = static_cast<std::size_t>(side);
+            const auto at = static_cast<std::size_t>(t * bins + std::min(bins - 1, static_cast<int>(turn * bins)));
+            if (at < disc.slices[sd].size()) {
+                const dv::Slice35 slice = disc.slices[sd][at];
+                const char* field = slice.field == dv::Field35::Data ? "data field"
+                    : slice.field == dv::Field35::Address ? "address field" : "gap";
+                std::string tip = "Side " + std::to_string(side) + ", track " + std::to_string(t);
+                if (slice.block >= 0) {
+                    const auto block = static_cast<uint32_t>(slice.block);
+                    tip += "   sector " + std::to_string(placeOf35(block, disc.blockCount).sector) +
+                           ", block " + std::to_string(block);
+                    if (slice.field == dv::Field35::Data)
+                        if (const auto what = holds(pane.volume.map(), block); !what.empty()) tip += "\n" + what;
+                }
+                tip += std::string("\n") + field + ", " + std::to_string(disc.counts[sd][at]) + " transitions" + age;
+                ImGui::SetTooltip("%s", tip.c_str());
             }
         }
     }
@@ -121,14 +125,16 @@ void drawSide(const DiskInspectorPane& pane, const DriveView& d, int side, float
 void drawFloppy(const DiskInspectorPane& pane, const DriveView& d, const Look& look)
 {
     const bool is35 = d.kind == Kind::Floppy35;
-    const int sides = is35 && !pane.counts1.empty() ? 2 : 1;
+    const int sides = is35 ? std::max(1, pane.surface35.surface().sides) : 1;
     const auto avail = ImGui::GetContentRegionAvail();
     const float width = std::max(1.f, avail.x);
     const float gap = ImGui::GetStyle().ItemSpacing.x;
     const float line = ImGui::GetFrameHeightWithSpacing();
     // No taller than leaves the lines under the disc(s) and the controls in
     // view (they scroll in a window too short for even that).
-    const float room = std::max(10 * line, avail.y - 10 * line);
+    const bool legend = is35 && look.contents;
+    const float below = legend ? 11 * line + 2 * ImGui::GetTextLineHeightWithSpacing() : 10 * line;
+    const float room = std::max(10 * line, avail.y - below);
     const bool across = sides == 2 && (width - gap) * .5f >= 11 * ImGui::GetFontSize();
     const float size = across ? std::min(std::floor((width - gap) * .5f), room)
                      : sides == 2 ? std::min(width, std::max(8 * line, room * .5f - line))
@@ -137,13 +143,14 @@ void drawFloppy(const DiskInspectorPane& pane, const DriveView& d, const Look& l
         if (side && across) ImGui::SameLine();
         drawSide(pane, d, side, size, look);
     }
+    if (legend) drawVolumeLegend(pane.volume.map(), pane.volume.finished(), look.color, width);
     ImGui::TextWrapped("%s", d.label.c_str());
-    if (is35 && pane.nominal) {
+    if (is35 && pane.surface35.surface().nominal) {
         ImGui::TextDisabled("Nominal layout, not a flux capture");
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("This image holds blocks only. The picture is where POM2's drive\n"
+            ImGui::SetTooltip("This image holds blocks only. The sectors are where POM2's drive\n"
                               "lays them out: five speed zones of 12 to 8 sectors (18 on a\n"
-                              "1.44 MB disk), gaps dark, address fields dim, data bright.");
+                              "1.44 MB disk), and the flux is what it writes for these blocks.");
     }
     if (!look.showHead || !d.headKnown) {
         if (is35 && !d.headKnown && look.showHead)
@@ -172,12 +179,11 @@ void drawFloppy(const DiskInspectorPane& pane, const DriveView& d, const Look& l
     }
 }
 
-// Capture what `d` holds into the pane's counts (both sides of a 3.5") and
-// upload them, under one lock.
+// Capture a 5.25" disk into the pane's counts and upload it, under one lock.
+// (A 3.5" one is scanned a few tracks a frame, DiskSurface35.h.)
 void capturePane(DiskInspectorPane& pane, const DriveView& d, EmulationController& ctl, bool color)
 {
     pane.counts.clear();
-    pane.counts1.clear();
     {
         auto state = ctl.lockState();
         for (auto& dev : inspector::devices(state, ctl)) {
@@ -186,11 +192,6 @@ void capturePane(DiskInspectorPane& pane, const DriveView& d, EmulationControlle
                 const auto& image = dev.card->driveImage(dev.drive);
                 pane.trackStep = image.isWoz() ? 1 : 4;
                 pane.counts = surface::capture(image, pane.trackStep);
-            } else if (dev.image35) {
-                pane.counts = dv::capture35(*dev.image35, 0, pane.nominal);
-                if (dev.image35->headCount() > 1) pane.counts1 = dv::capture35(*dev.image35, 1, pane.nominal);
-                pane.blockCount = dev.image35->blockCount();
-                pane.interleave = dev.image35->gcrFormat().interleave;
             }
         }
     }
@@ -198,8 +199,8 @@ void capturePane(DiskInspectorPane& pane, const DriveView& d, EmulationControlle
     pane.capturedId = d.id;
     pane.blockMap = false;
     pane.colorTexture = color;
+    pane.made35 = false;   // the texture is the 5.25" disk now
     if (!pane.counts.empty()) uploadSurface(pane.texture, pane.counts, color);
-    if (!pane.counts1.empty()) uploadSurface(pane.texture1, pane.counts1, color);
 }
 
 std::string followLabel(const DiskInspectorPane& pane, const std::vector<DriveView>& drives)
@@ -263,6 +264,7 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
     const auto headKey = ImGui::GetID("Show head");
     const auto trailKey = ImGui::GetID("Head trail");
     const auto colorKey = ImGui::GetID("Color");
+    const auto contentsKey = ImGui::GetID("Contents");
     const ImGuiID followKey[2] = {ImGui::GetID("Drive in use 0"), ImGui::GetID("Drive in use 1")};
     if (!followRead_) {
         for (int n = 0; n < 2; ++n) panes[n].follow = storage->GetBool(followKey[n], n == 0);
@@ -272,11 +274,16 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
     look.showHead = storage->GetBool(headKey, true);
     look.showTrail = storage->GetBool(trailKey, true);
     bool color = storage->GetBool(colorKey, true);
+    look.color = color;
+    look.contents = storage->GetBool(contentsKey, contents_);
     look.read = heatColour(HeatData::Read);
     look.write = heatColour(HeatData::Write);
     const int paneCount = compare_ ? 2 : 1;
     if (appearing)   // writes made while nothing was observed are not known
-        for (auto& pane : panes) pane.volume.refresh();
+        for (auto& pane : panes) {
+            pane.volume.refresh();
+            pane.surface35.refresh();
+        }
 
     uint32_t now = 0;
     std::vector<DriveView> drives;
@@ -294,7 +301,10 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
     }
     time_.setFadeSeconds(fade_);
     look.fade = fade_;
-    for (int n = 0; n < paneCount; ++n) panes[n].volume.digest();
+    for (int n = 0; n < paneCount; ++n) {
+        panes[n].volume.digest();
+        panes[n].surface35.digest();
+    }
     look.time = &time_;
     for (auto& d : drives)   // a derived head stands while its access is fresh
         if (d.derived && time_.level(d.headAt) <= 0) d.headKnown = d.derived = false;
@@ -331,21 +341,22 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
             const DriveView& d = *selected;
             if (d.kind == Kind::Blocks) {
                 pane.counts.clear();
-                pane.counts1.clear();
                 drawBlockMap(pane, d, look.read, look.write, time_, color);
             } else if (!d.loaded) {
                 pane.counts.clear();
-                pane.counts1.clear();
                 ImGui::TextWrapped("%s", d.label.c_str());
                 ImGui::TextWrapped(d.kind == Kind::Floppy35 ? "Insert a 3.5-inch disk in this drive."
                                                             : "Insert a 5.25-inch disk in this drive.");
+            } else if (d.kind == Kind::Floppy35) {
+                pane.counts.clear();
+                upload35(pane, look.contents, color);
+                drawFloppy(pane, d, look);
             } else {
                 if (changed || appearing || pane.blockMap || pane.capturedId != d.id || pane.path != d.path ||
                     pane.counts.empty()) {
                     capturePane(pane, d, ctl, color);
                 } else if (pane.colorTexture != color) {
                     uploadSurface(pane.texture, pane.counts, color);
-                    if (!pane.counts1.empty()) uploadSurface(pane.texture1, pane.counts1, color);
                     pane.colorTexture = color;
                 }
                 if (!pane.counts.empty()) drawFloppy(pane, d, look);
@@ -385,16 +396,29 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
         storage->SetBool(followKey[n], pane.follow);
         ImGui::PopID();
     }
+    bool floppyShown = false;   // the density scale is a flux picture's
+    bool shown35 = false;
+    for (int n = 0; n < paneCount; ++n)
+        for (const auto& d : drives)
+            if (d.id == panes[n].drive && d.loaded) {
+                shown35 |= d.kind == Kind::Floppy35;
+                floppyShown |= d.kind == Kind::Floppy525 || (d.kind == Kind::Floppy35 && !look.contents);
+            }
     if (ImGui::Checkbox("Compare drives", &compare_) && compare_) {
         panes[1].counts.clear();
         panes[1].volume.refresh();
+        panes[1].surface35.refresh();
     }
     ImGui::SameLine();
     if (ImGui::Button("Refresh"))
-        for (auto& pane : panes) { pane.counts.clear(); pane.volume.refresh(); }
+        for (auto& pane : panes) {
+            pane.counts.clear();
+            pane.volume.refresh();
+            pane.surface35.refresh();
+        }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Capture the mounted surfaces again after disk writes.\n"
-                          "A block map follows writes by itself.");
+                          "A block map and a 3.5\" disk follow writes by themselves.");
     if (ImGui::Checkbox("Show head", &look.showHead)) storage->SetBool(headKey, look.showHead);
     ImGui::SameLine();
     if (ImGui::Checkbox("Head trail", &look.showTrail)) storage->SetBool(trailKey, look.showTrail);
@@ -404,6 +428,13 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
                           "paused, the trail stands still.");
     ImGui::SameLine();
     if (ImGui::Checkbox("Color", &color)) storage->SetBool(colorKey, color);
+    if (shown35) {
+        ImGui::SameLine();
+        if (ImGui::Checkbox("Contents", &look.contents)) storage->SetBool(contentsKey, look.contents);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("A 3.5\" disk's sectors in the colour of what they hold;\n"
+                              "off, the disk's flux.");
+    }
     const float h = ImGui::GetTextLineHeight();
     const float pad = ImGui::GetStyle().FramePadding.y;   // centred on the slider's row
     auto swatch = [h, pad](ImU32 tint, float width) {
@@ -412,10 +443,6 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
         ImGui::Dummy({width, h});
         ImGui::SameLine();
     };
-    bool floppyShown = false;   // the density scale is a surface's
-    for (int n = 0; n < paneCount; ++n)
-        for (const auto& d : drives)
-            floppyShown |= d.id == panes[n].drive && d.kind != Kind::Blocks && d.loaded;
     if (floppyShown) {
         const auto scale = ImGui::GetCursorScreenPos();
         for (unsigned band = 0; band < 6; ++band) {
@@ -427,7 +454,7 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
         }
         ImGui::Dummy({6 * h, h});
         ImGui::SameLine();
-        ImGui::TextWrapped("0 - 50+ transitions per 1/1024 turn");
+        ImGui::TextWrapped("0 - 50+ transitions per 1/1024 turn%s", shown35 ? " (100+ on a 1.44 MB disk)" : "");
     }
     swatch(colour(look.read, 1.f), h);
     ImGui::AlignTextToFramePadding();

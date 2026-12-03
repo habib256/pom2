@@ -50,6 +50,14 @@ void drawTrail(ImDrawList* draw, ImVec2 c, float radius, const DriveView& d, int
 /// drive's two heads move together: the head not in use (`active` false) is
 /// its ring only, dimmed.
 void drawHead(ImDrawList* draw, ImVec2 c, float radius, const DriveView& d, bool active = true);
+/// A 3.5" medium's sides as textures, remade when the surface, what its blocks
+/// hold or the choice of picture changed.
+void upload35(DiskInspectorPane& pane, bool contents, bool color);
+/// The legend of volumeColour's colours with their block counts, in as many
+/// columns as `width` holds.
+void drawVolumeLegend(const diskview::BlockVolumeMap& map, bool finished, bool color, float width);
+/// "Directory /VOL/DIR", "/VOL/FILE, from byte ...": what a block holds.
+std::string holds(const diskview::BlockVolumeMap& map, uint32_t block);
 /// The block map: the volume's blocks row by row, max-pooled when there are
 /// more of them than pixels, each in the colour of what it holds, lit in the
 /// read and write colours; the legend of those colours beside or under it.

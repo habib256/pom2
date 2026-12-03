@@ -197,6 +197,14 @@ std::vector<DriveView> gather(const StateAccess& state, EmulationController& ctl
                 d.turn = arc.start + arc.length * .5f;
             }
             if (!d.loaded) { d.active = false; d.lastAccess = 0; }
+            for (int n = 0; n < paneCount; ++n) {
+                if (panes[n].drive != dev.id || !d.loaded) continue;
+                panes[n].surface35.advance(*dev.image35);
+                // Two tracks a frame at most: decoding flux is a millisecond.
+                if (dev.image35->refreshDecoded(2))
+                    panes[n].volume.advance(dev.image35->mountId(), d.blockCount, dev.image35->contentSerial(),
+                                            [&](uint32_t b) { return dev.image35->peekBlock(b); });
+            }
         } else if (dev.blocks) {
             d.blockCount = static_cast<uint32_t>(dev.blocks->blockCount());
             dev.blocks->setActivityClock(beam);
@@ -219,13 +227,16 @@ std::vector<DriveView> gather(const StateAccess& state, EmulationController& ctl
         }
         out.push_back(std::move(d));
     }
-    // A pane that went to a floppy is not told of writes to the volume it
-    // left: it scans afresh when it comes back.
+    // A pane is not told of writes to a medium it left: it scans afresh when
+    // it comes back.
     for (int n = 0; n < paneCount; ++n) {
-        const bool onBlocks = std::any_of(out.begin(), out.end(), [&](const DriveView& d) {
-            return d.id == panes[n].drive && d.kind == Kind::Blocks;
-        });
-        if (!onBlocks && panes[n].volume.mediaId()) panes[n].volume.reset();
+        const auto on = [&](Kind kind) {
+            return std::any_of(out.begin(), out.end(), [&](const DriveView& d) {
+                return d.id == panes[n].drive && d.kind == kind && d.loaded;
+            });
+        };
+        if (!on(Kind::Floppy35) && panes[n].surface35.mediaId()) panes[n].surface35.reset();
+        if (!on(Kind::Floppy35) && !on(Kind::Blocks) && panes[n].volume.mediaId()) panes[n].volume.reset();
     }
     if (paneCount > 0) panes[0].observing = observing;
     return out;

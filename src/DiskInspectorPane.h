@@ -3,6 +3,7 @@
 
 #include "BlockVolumeMap.h"
 #include "DiskInspectorView.h"
+#include "DiskSurface35.h"
 #include "HeadTrail.h"
 
 #include <cstdint>
@@ -21,18 +22,16 @@ struct DiskInspectorPane {
     unsigned int texture1 = 0;  // a two-sided 3.5" medium's side 1
     bool colorTexture = true;
     int trackStep = 4;
-    std::vector<unsigned> counts;    // side 0 (a 5.25" disk's only side)
-    std::vector<unsigned> counts1;   // side 1 of a two-sided 3.5" medium
-    // A 3.5" medium: whether the surfaces are the nominal layout of a block
-    // image, not a capture.
-    bool nominal = false;
-    uint32_t blockCount = 0;
-    int interleave = 4;   // the nominal layout's (Disk35Image::gcrFormat)
+    std::vector<unsigned> counts;    // a 5.25" disk's surface
+    // A 3.5" medium's (DiskSurface35.h), and what its textures were made from.
+    diskview::Surface35Scan surface35;
+    uint64_t madeSurface = 0, madeVolume = 0;
+    bool madeContents = false, madeColor = false, made35 = false;
     // A block device: its trail, copied each frame, and the pooled map.
     bool blockMap = false;
     BlockTrail::View blocks;
-    // What the blocks hold (BlockVolumeMap.h), and its colours pooled to the
-    // map's cells — remade when the volume map, the size or Color changes.
+    // What the blocks of a block device or a 3.5" disk hold (BlockVolumeMap.h),
+    // and its colours pooled to the block map's cells — remade when the volume map, the size or Color changes.
     diskview::BlockVolumeScan volume;
     std::vector<diskview::Rgb> base;
     uint64_t baseGeneration = 0;

@@ -270,6 +270,14 @@ int main(int argc, char** argv)
             draw(inspector, ctrl, 720, 620, nullptr, ImVec2(560, 160));   // hover takes a frame
             draw(inspector, ctrl, 720, 620, "dix_12s_hover_side1", ImVec2(560, 160));
             draw(inspector, ctrl, 420, 900, "dix_narrow");
+            draw(inspector, ctrl, 1000, 900, nullptr);
+            draw(inspector, ctrl, 1000, 900, "dix_large");
+            pom2::DiskInspectorWindow flux;   // "Contents" unticked
+            flux.setContents(false);
+            run(flux, ctrl, 40, 720, 620);
+            draw(flux, ctrl, 720, 620, "dix_flux");
+            draw(flux, ctrl, 720, 620, nullptr, ImVec2(400, 100));
+            draw(flux, ctrl, 720, 620, "dix_flux_hover", ImVec2(400, 100));
         }
     } else {
         std::printf("  (no disks_3.5/DIX-fix.po: DIX shots skipped)\n");
@@ -357,6 +365,8 @@ int main(int argc, char** argv)
             draw(inspector, ctrl, 720, 620, "iicplus_10s");
             run(inspector, ctrl, 10 * 60, 720, 620);
             draw(inspector, ctrl, 720, 620, "iicplus_20s");
+            draw(inspector, ctrl, 720, 620, nullptr, ImVec2(215, 110));
+            draw(inspector, ctrl, 720, 620, "iicplus_hover", ImVec2(215, 110));
             // Compare: pane 1 on "Drive in use", pane 2 on the next drive
             // (the Disk II). Wide, each pane's two sides sit side by side;
             // narrower, they stack inside the pane.

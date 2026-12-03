@@ -193,6 +193,16 @@ using SectorSink = std::function<void(int track, int head, int sector,
 int decodeSectors(const std::vector<uint8_t>& nib, int expectTrack,
                   const SectorSink& sink);
 
+/// Where a sector lies on a track of bit cells: the cells its address field
+/// (D5 AA 96) and its data field (D5 AA AD, checksum and epilogue included)
+/// begin at and the cell the data ends at, from the track's cell 0; a field
+/// that crosses it ends past `cells.size()`. `data` = `end` = 0: an address
+/// with no data field behind it.
+struct SectorSpan { int track = 0, head = 0, sector = 0; std::size_t address = 0, data = 0, end = 0; };
+/// Every sector whose address field checks, as `decodeSectors` reads it — for
+/// a picture: the data is not checked.
+std::vector<SectorSpan> locateSectors(const std::vector<uint8_t>& cells);
+
 }  // namespace sony35
 }  // namespace pom2
 

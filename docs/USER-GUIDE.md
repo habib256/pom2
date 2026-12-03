@@ -228,9 +228,13 @@ it wrote. The **fade** slider sets how long they last (three seconds unless you 
 it, up to a minute; right-click it for three seconds again). They stop fading
 while the machine is paused, and last as long on screen while a disk loads at
 turbo speed. The same window shows 3.5-inch disks with both
-sides side by side (one above the other in a narrow window): a WOZ or MOOF
-image as it was captured, a `.po` or `.2mg` as the nominal layout of its
-sectors (the window says so). Both heads move together; the one in use is
+sides side by side (one above the other in a narrow window). With
+**Contents** ticked (the default) each sector has the colour of what it holds,
+with the same legend as a hard disk, and the file under the mouse is named;
+unticked, the disc shows its flux like a 5.25-inch disk. A WOZ or MOOF image
+is drawn as it was captured; a `.po` or `.2mg` has no capture, so its sectors
+are at their nominal place and its flux is what the drive writes for them (the
+window says so). Both heads move together; the one in use is
 outlined, the other dimmed. A SmartPort unit has no head of its own; its
 head is placed on the last block it served and marked *Derived from block
 access*. A hard disk (HDV, CFFA, SmartPort or Liron hard disk) shows a

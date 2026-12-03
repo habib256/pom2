@@ -289,5 +289,46 @@ int decodeSectors(const std::vector<uint8_t>& nib, int expectTrack,
     return written;
 }
 
+std::vector<SectorSpan> locateSectors(const std::vector<uint8_t>& cells)
+{
+    std::vector<SectorSpan> out;
+    const std::size_t n = cells.size();
+    if (n < 1024) return out;
+    // The disk bytes and the cell each begins at, one turn and a little more
+    // than a sector: a field may cross cell 0.
+    constexpr std::size_t kOver = 8192;
+    std::vector<uint8_t> nib;
+    std::vector<std::size_t> at;
+    nib.reserve((n + kOver) / 8);
+    at.reserve((n + kOver) / 8);
+    unsigned reg = 0;
+    for (std::size_t i = 0; i < n + kOver; ++i) {
+        reg = ((reg << 1) | (cells[i % n] ? 1u : 0u)) & 0xFFu;
+        if (!(reg & 0x80u)) continue;
+        nib.push_back(static_cast<uint8_t>(reg));
+        at.push_back(i >= 7 ? i - 7 : 0);
+        reg = 0;
+    }
+    constexpr std::size_t kDataNibbles = 3 + 1 + 699 + 4 + 2;
+    for (std::size_t p = 0; p + 8 < nib.size() && at[p] < n; ++p) {
+        if (nib[p] != 0xD5 || nib[p + 1] != 0xAA || nib[p + 2] != 0x96) continue;
+        const uint8_t v2 = kGcr6bw[nib[p + 5]], v3 = kGcr6bw[nib[p + 6]], se = kGcr6bw[nib[p + 4]];
+        const uint8_t tr = static_cast<uint8_t>(kGcr6bw[nib[p + 3]] | ((v2 & 1) ? 0x40 : 0));
+        if (kGcr6bw[nib[p + 7]] != ((tr ^ se ^ v2 ^ v3) & 0x3f) || tr >= 80 || se >= sectorsForTrack(tr)) continue;
+        SectorSpan span{tr, (v2 & 0x20) ? 1 : 0, se, at[p], 0, 0};
+        // The data field follows within a short gap ("5-10 bytes sync").
+        for (std::size_t q = p + 8; q + 2 < nib.size() && q < p + 80; ++q) {
+            if (nib[q] != 0xD5 || nib[q + 1] != 0xAA) continue;
+            if (nib[q + 2] == 0x96) break;
+            if (nib[q + 2] != 0xAD) continue;
+            span.data = at[q];
+            span.end = q + kDataNibbles < at.size() ? at[q + kDataNibbles] : at[q] + kDataNibbles * 8;
+            break;
+        }
+        out.push_back(span);
+    }
+    return out;
+}
+
 }  // namespace sony35
 }  // namespace pom2
