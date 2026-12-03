@@ -373,7 +373,10 @@ GCR WOZ/MOOF captures are write-protected through this block interface; the
 application's native-IWM capture writes are a separate path. A failed explicit
 flush/eject/replacement reports an error and keeps the outgoing medium mounted.
 Flush explicitly when the host needs to observe save errors before destroying
-the core.
+the core. When the destructor's own save fails, the guest's whole disk is
+written to a rescue copy, `<name>.guest-<timestamp><ext>` beside the image,
+never over it, and the log says where (an error line; nothing is written when
+that folder cannot take a file either).
 
 ## Inspecting RAM and the keyboard
 
@@ -476,7 +479,8 @@ it, on an eject, and when the `Core` is destroyed or move-assigned over.
 again saves first and then reads the result. A failed save on a flush, insert,
 eject or `setHardDiskWriteProtected` reports the error, leaves the volume mounted
 and keeps its blocks pending for a retry; only the destructor has nobody to tell,
-so flush first when the host must observe it. There is no background autosave:
+so flush first when the host must observe it (what it cannot save goes to a
+rescue copy, as for a 3.5" disk above). There is no background autosave:
 the facade has no threads, and until a flush the file is exactly as it was. A host
 that needs to keep a disk pristine mounts a private copy.
 
@@ -553,7 +557,7 @@ selects any other CPU renderer the application has, and `displayMode()` reads it
 |---|---|---|
 | `Composite` (default) | `ColorNTSC`, MAME's composite table | 280 or 560 |
 | `CompositeMedium`, `CompositeSharp` | `ColorCompMedium`, `ColorComp4Bit` | 280 or 560 |
-| `CompositeOpenEmulator` | `ColorCompositeOECpu`, the OpenEmulator demodulation on the CPU (PAL line alternation on PAL timing) | 560 |
+| `CompositeOpenEmulator` | `ColorCompositeOECpu`, the OpenEmulator demodulation on the CPU (with a PAL decoder's delay line on a PAL //e; a //c PAL or a ][ / ][+ on PAL timing sends no PAL signal) | 560 |
 | `AppleWinMonitor`, `AppleWinTv`, `AppleWinIdealized` | `ColorAppleWin` and its three sub-modes | 560 |
 | `MonoWhite`, `MonoGreen`, `MonoAmber` | the monochrome monitors (amber with persistence) | 560 |
 | `Rgb` | `ChatMauveRGB`; refused, mode unchanged, without `attachRgbCard()` | 560 |

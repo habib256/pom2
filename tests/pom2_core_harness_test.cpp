@@ -411,6 +411,46 @@ void testDisplayModes()
     std::printf("  ok: display modes\n");
 }
 
+// The OpenEmulator mode's PAL delay line belongs to the PAL //e only
+// (PalColourEncoder.h fittedTo): a //c PAL sends no PAL signal. Which machine
+// a 32 KiB dump is (the //c test) is known once the ROM is loaded, so a host
+// that picks its display mode first must get the same picture as one that
+// picks it after — until bug hunt round 6, setDisplayMode decided the delay
+// line on the spot, and a //c PAL configured display-first averaged every
+// line's chroma with the one above.
+void testPalDelayLineFollowsTheMachine()
+{
+    const std::string rom = gSource + "/roms/apple2c-32Kv0.rom";
+    if (!std::ifstream(rom)) {
+        std::printf("  skip: //c PAL delay line (no //c ROM)\n");
+        return;
+    }
+    auto picture = [&](bool modeFirst) {
+        pom2::CoreConfig config;
+        config.machine = pom2::Machine::AppleIIc;
+        config.timing = pom2::VideoTiming::PAL;
+        pom2::Core core(config);
+        if (modeFirst) assert(core.setDisplayMode(pom2::DisplayMode::CompositeOpenEmulator));
+        assert(core.loadRom(rom));
+        if (!modeFirst) assert(core.setDisplayMode(pom2::DisplayMode::CompositeOpenEmulator));
+        // HGR page 1, full screen: orange rows over violet rows, so a delay
+        // line that averages two lines shows.
+        for (int y = 0; y < 192; ++y) {
+            const auto base = static_cast<std::uint16_t>(0x2000 + ((y & 7) << 10) +
+                                                         (((y >> 3) & 7) << 7) + (y >> 6) * 40);
+            for (int x = 0; x < 40; ++x) {
+                const std::uint8_t b = (y & 1) ? ((x & 1) ? 0x2A : 0x55) : ((x & 1) ? 0xD5 : 0xAA);
+                put(core, pom2::RamBank::Main, static_cast<std::uint16_t>(base + x), b);
+            }
+        }
+        for (std::uint16_t sw : {0xC050, 0xC057, 0xC052, 0xC054}) core.read(sw);
+        const pom2::FramebufferView f = core.renderFrame();
+        return std::vector<std::uint32_t>(f.pixels, f.pixels + f.width * f.height);
+    };
+    assert(picture(true) == picture(false) && "the delay line follows the machine, not the call order");
+    std::printf("  ok: //c PAL delay line, whatever the call order\n");
+}
+
 // attachDriveSounds: a missing sample folder is refused; with the samples, the
 // same boot sounds different from a machine without them, and only because of
 // the drive (the two run identical guests).
@@ -801,6 +841,7 @@ int main()
     testIdentity();
     testRamRegions();
     testDisplayModes();
+    testPalDelayLineFollowsTheMachine();
     testDriveSounds();
     testNoSlotClock();
     testAccelerator();

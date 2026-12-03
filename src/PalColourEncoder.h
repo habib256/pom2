@@ -90,8 +90,10 @@ struct Yuv {
 /// (Apple2Display::kLoResPalette) and the OpenEmulator demod's phase k.
 /// [B] Fig. 8.6's wiring gives the order of the four latch bits in time;
 /// [A] which of the four alignments against the dot stream: the only one
-/// the photographs admit (D0..D3 = phases 3..0). Settled in [B] by Sather's
-/// CLRREF / 14M timing on the LS164.
+/// the photographs admit (D0..D3 = phases 3..0). Sather's text (p. 8-32,
+/// read through Fig. 8.6) puts violet half a CLRREF cycle away, so [B] does
+/// not settle it (DEV § PAL colour encoder). Settled by: SEROUT' and CLRREF
+/// on a scope at UC14 / UA15.
 Yuv encodeNibble(unsigned nibble);
 
 /// The same colour as POM2's framebuffer pixel (ABGR, R the lowest byte,

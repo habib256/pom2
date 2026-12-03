@@ -472,6 +472,14 @@ public:
     /// the dirty bits are cleared.
     bool saveDirty();
 
+    /// For the medium's LAST owner, after its final save (MediaRescue.h):
+    /// when that save failed and the file still lacks the guest's writes, the
+    /// whole disk goes to a rescue copy — the format a diverted save writes,
+    /// a `.recovered.woz` when a sector image's tracks no longer decode —
+    /// and the dirty state is retired. No-op when nothing is owed. Returns
+    /// the copy's path ("" when none was needed or none could be written).
+    std::string rescueUnsaved(const char* tag);
+
     /// One nibble track, as the controller sees it.
     using TrackBuffer = std::array<uint8_t, kNibblesPerTrack>;
 

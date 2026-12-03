@@ -51,6 +51,9 @@ public:
     static constexpr size_t kRomBytes    = 0x1000; // 4 KB EEPROM (MAME ROM_REGION)
 
     explicit CffaCard(int slot = kDefaultSlot) : slot_(slot) {}
+    /// As ~ProDOSHardDiskCard: what the host's last flush could not save
+    /// goes to a rescue copy (MediaRescue.h).
+    ~CffaCard() override { (void)ata_.backing().rescueUnsaved("CFFA"); }
 
     int getSlot() const override { return slot_; }
 

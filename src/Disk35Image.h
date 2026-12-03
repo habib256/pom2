@@ -231,6 +231,15 @@ public:
     static bool commitWriteBack(PendingWriteBack&& pending, std::string& error,
                                 std::string* divertedTo = nullptr);
 
+    /// For the medium's LAST owner, after its final save (MediaRescue.h):
+    /// what the file still lacks goes, whole, to a rescue copy, and the dirty
+    /// flag is retired. No-op when nothing is owed. Returns the copy's path.
+    std::string rescueUnsaved(const char* tag);
+    /// The same for a payload whose final commit failed after its medium was
+    /// gone (the deferred eject queue at shutdown). `why`: that failure.
+    static std::string rescuePending(PendingWriteBack& pending, const char* tag,
+                                     const std::string& why);
+
     /// Phase-2 FAILURE undo: re-mark the medium dirty so a retry re-captures
     /// it. Unlike the block backing there is no per-block set to merge — the
     /// payload is the whole image — so this is one flag.

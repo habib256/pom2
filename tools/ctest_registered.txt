@@ -311,6 +311,7 @@ media_contract
 media_external_change
 media_file_lock
 media_notch
+media_rescue
 media_source
 media_write_default
 mem_paging_latch_snapshot

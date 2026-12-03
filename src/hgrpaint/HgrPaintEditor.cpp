@@ -975,8 +975,10 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
     // ── DHGR fringing overlay: outline colour pixels whose RENDERED dots (the
     // canvas came through the real NTSC pipeline) deviate from their aligned
     // block colour — exactly where the sliding window bleeds across a colour
-    // transition. Only meaningful on the colour canvas.
+    // transition. Only meaningful on the colour canvas. The block colour is
+    // the one the host painted with (a PAL //e's encoder), else kGrPalette.
     if (showConflicts && dhgrMode && ntscColor) {
+        const uint32_t* blockColours = host ? host->canvasBlockColours() : nullptr;
         const float sx = ImGui::GetScrollX(), sy = ImGui::GetScrollY();
         const ImVec2 vis = ImGui::GetContentRegionAvail();
         const int y0 = std::clamp(static_cast<int>(sy / scale), 0, kHiresHeight - 1);
@@ -988,7 +990,7 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
             for (int x = x0; x <= x1; ++x) {
                 const int c = hgrpaint::dhgrColorAt(shadow.data(), x, y);
                 if (c < 0) continue;
-                const uint32_t want = kGrPalette[c] & 0x00FFFFFF;
+                const uint32_t want = (blockColours ? blockColours[c] : kGrPalette[c]) & 0x00FFFFFF;
                 bool fringed = false;
                 for (int d = 0; d < 4 && !fringed; ++d)
                     fringed = (canvasRgba[static_cast<size_t>(y) * 560 + 4 * x + d]
@@ -1095,7 +1097,7 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
             if (clip.sixteen) {
                 const int v = clip.idx[static_cast<size_t>(cy) * clip.w + cx];
                 if (v == 0) return 0;
-                col = kGrPalette[v & 0x0F];
+                col = grSwatch(v & 0x0F);
             } else {
                 const HgrColor c = clip.px[static_cast<size_t>(cy) * clip.w + cx];
                 if (c == HgrColor::Black) return 0;

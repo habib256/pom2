@@ -82,6 +82,9 @@ public:
     void setCanvasPipeline(int idx) override;
     int chatMauveCanvasPipeline() const override { return 3; }
     int  canvasPipeline() const override { return canvasPipe_; }
+    // The PAL //e encoder's palette while the canvas is painted through it
+    // and a palette pipeline (the three LUT ones); nullptr otherwise.
+    const uint32_t* canvasBlockColours() const override;
 
     // File browser home: the ProDOS host folder (prodos_folder/) when present,
     // so a tagged save ("PIC#062000") lands straight in the synthesised ProDOS
@@ -177,6 +180,7 @@ private:
     bool scratchStaged_ = false;           // soft switches staged at least once
     bool nativePickerUnavailable_ = false; // distinguish failure from cancellation
     int canvasPipe_ = 0;                   // index into canvasPipelines()
+    bool canvasPalEnc_ = false;            // the last canvas went through the PAL //e encoder
 };
 
 #endif // POM2_HGRPAINT_HOST_H

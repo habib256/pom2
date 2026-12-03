@@ -25,6 +25,9 @@ SmartPort35Unit::~SmartPort35Unit()
     // Best-effort write-back on destruction (e.g. card unplugged).
     // No-op when write-back is off or nothing is dirty.
     (void)img_.saveDirty();
+    // The unit is the medium's last owner: what that save could not put in
+    // the file goes to a rescue copy (MediaRescue.h).
+    (void)img_.rescueUnsaved("SmartPort");
 }
 
 uint32_t SmartPort35Unit::blockCount() const

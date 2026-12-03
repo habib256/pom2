@@ -96,6 +96,7 @@ bool Disk35Image::writeFlux125ns(int track, int head, int64_t start, int64_t end
     next.insert(next.end(), replacement.begin(), replacement.end());
     std::sort(next.begin(), next.end());
     if (next == bitstream_->transitions[slot] && bitstream_->periods[slot]) return true;
+    if (pom2::replayWithholdsMediaWrite()) return true;   // a diverging replay (Block512Backing.h)
     if (bitstream_.use_count() > 1) bitstream_ = std::make_shared<Disk35Bitstream>(*bitstream_);
     if (moofCells_.use_count() > 1) moofCells_ = std::make_shared<TrackCells>(*moofCells_);
     bitstream_->transitions[slot] = std::move(next);

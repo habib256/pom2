@@ -12871,6 +12871,16 @@ pom2_add_headless_test(test_floppy_autosave
     LINK_LIBRARIES pom2_core_test)
 endif()
 
+# A disk whose LAST save fails when its owner is destroyed (quit, headless
+# end, libretro unload, SDK Core) goes to a rescue copy beside the image or
+# under the host's fallback folder, and the next launch is told (MediaRescue.h).
+if(TARGET pom2_core_test)
+pom2_add_headless_test(test_media_rescue
+    NAME media_rescue TIMEOUT 30 PORTABLE
+    SOURCES media_rescue_test.cpp
+    LINK_LIBRARIES pom2_core_test)
+endif()
+
 # ─── Videx Videoterm 80-column card (][ / ][+) ────────────────────────────
 # MAME a2videoterm port: bus decode + HD6845S register file, the picture
 # (9-dot cells, alternate set, scroll/wrap, cursor blink from emuCycles) and
@@ -13046,6 +13056,9 @@ set_tests_properties(session_machine PROPERTIES TIMEOUT 30)
 # legacy ANSI code page, where a narrow call left anywhere fails it.
 add_executable(test_utf8_paths utf8_paths_test.cpp)
 target_link_libraries(test_utf8_paths PRIVATE pom2_core_test)
+# The libretro core's .m3u reader: a playlist saved in an ANSI code page.
+target_sources(test_utf8_paths PRIVATE ${CMAKE_SOURCE_DIR}/libretro/disk_playlist.cpp)
+target_include_directories(test_utf8_paths PRIVATE ${CMAKE_SOURCE_DIR}/libretro)
 add_test(NAME utf8_paths COMMAND test_utf8_paths WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(utf8_paths PROPERTIES TIMEOUT 60)
 

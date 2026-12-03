@@ -266,6 +266,27 @@ inline ShownPageLoss shownPageLoss(int wantMode, bool wantPage2, bool wantCol80,
     return ShownPageLoss::None;
 }
 
+/// Whether every switch a pick of `wantMode` / `wantPage2` (`wantCol80` for
+/// TEXT) writes already has its value — the set Pom2HgrPaintHost's
+/// applyDisplayLocked writes: TEXT/GRAPHICS, MIXED off, 80STORE off when
+/// page 2 needs it, PAGE2, LORES/HIRES (not for TEXT) and, on a //e, 80COL
+/// and AN3 (DHIRES on for the double modes only). A pick that would write
+/// nothing but the values already there changes nothing, so it must not
+/// count as a change by hand (end an input recording, add a replay
+/// barrier) — re-clicking the page on screen did (bug hunt round 6).
+/// `an3Off` = DHIRES on ($C05E), as LiveVideo reports it.
+inline bool pickAlreadyShown(int wantMode, bool wantPage2, bool wantCol80,
+                             bool text, bool mixed, bool hires, bool page2, bool col80,
+                             bool an3Off, bool store80, bool iie)
+{
+    const bool dbl = wantMode == 2 || wantMode == 3;
+    if (text != (wantMode == 4) || mixed || page2 != wantPage2) return false;
+    if (pagePickNeeds80StoreOff(wantPage2, store80, iie)) return false;
+    if (wantMode != 4 && hires != (wantMode == 0 || wantMode == 2)) return false;
+    if (iie && (col80 != (dbl || (wantMode == 4 && wantCol80)) || an3Off != dbl)) return false;
+    return true;
+}
+
 /// Zooming a scrolled canvas about a point (the wheel under the mouse, a
 /// pinch under the fingers): the scroll that keeps that point of the page
 /// where it is when the scale goes `oldScale` -> `newScale`.

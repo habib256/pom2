@@ -235,21 +235,26 @@ void DiskInspectorWindow::releaseTextures()
 void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
 {
     auto& panes = panes_;
+    // Not shown — closed, collapsed, or a docked tab behind another: stop
+    // recording block maps (drawn every frame, so this runs the frame it
+    // stops showing). No pane shows a block device then, and on "Drive in
+    // use" every loaded one was observed, 512 KiB a 32 MiB volume.
+    const auto release = [&ctl, &panes] {
+        if (!panes[0].observing) return;
+        auto state = ctl.lockState();
+        for (auto& dev : inspector::devices(state, ctl))
+            if (dev.blocks) dev.blocks->stopObservingBlocks();
+        panes[0].observing = false;
+    };
     if (!open) {
-        // Closed: stop recording block maps (drawn every frame, so this runs
-        // the frame it closes).
-        if (panes[0].observing) {
-            auto state = ctl.lockState();
-            for (auto& dev : inspector::devices(state, ctl))
-                if (dev.blocks) dev.blocks->stopObservingBlocks();
-            panes[0].observing = false;
-        }
+        release();
         return;
     }
     ImGui::SetNextWindowSize(ImVec2(640, 640), ImGuiCond_FirstUseEver);
     if (focus_) { ImGui::SetNextWindowFocus(); focus_ = false; }
     if (!ImGui::Begin("Disk Inspector", &open)) {
         ImGui::End();
+        release();
         return;
     }
     const bool appearing = ImGui::IsWindowAppearing();

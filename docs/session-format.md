@@ -894,9 +894,10 @@ mechanical events. Legacy v4 records retain the prior mechanism contract.
 The Sony MECHANISM record inside the memory snapshot (`SONY`, the head, side,
 motor, latches and strobe cycle) stays **version 1**. Since 2026-12-02 it may
 carry an optional 8-byte tail after the 18 bytes 1.3.0 knows: the revolution
-anchor i64 (the CPU cycle cell 0 was under the head), written only while the
-disk turns, so a restored drive reads the same cells at the same cycles. A
-record without it (a stopped disk, an older build) has none, and the drive
+anchor i64 (the CPU cycle cell 0 was under the head), written only while a
+disk is in the drive and turning, so a restored drive reads the same cells at
+the same cycles. A record without it (a stopped or empty drive, an older
+build) has none, and the drive
 adopts the IWM's restored attach cycle at its next read — what every read used
 before. POM2 1.3.0 and older read the record (they check `version <= 1` and a
 minimum length, and ignore the tail); the build of 2026-12-02 that wrote
@@ -907,7 +908,12 @@ card's own Sony mechanisms is turning (bus responder off, motor on). 1.3.0
 compares the Liron's first record byte for byte with what it writes back
 (the canonical round trip), and that record holds the mechanisms: the tail
 makes them differ, so 1.3.0 refuses that session. With the bus responder on
-(the default) the mechanisms never turn and the record is 1.3.0's.
+(the default) the Liron writes its mechanisms without the tail, and the record
+is 1.3.0's: the mechanisms DO turn there — the firmware's presence probe
+(PH1 + LSTRB) strobes MotorOn into them at every boot scan, and the IWM's
+walker anchors a disk mounted later — but their angle is not the chain's, and
+a restore re-seeds it from the IWM's attach cycle as every restore did before
+(`LironCard::appendSnapshotState`; pinned by `smartport_bus_handshake`).
 
 Optional core section `D35FMT` (2026-12-02): the DiskCopy format byte each
 //c-class on-board Sony medium declares (`Disk35Image::declaredFormatByte`: a

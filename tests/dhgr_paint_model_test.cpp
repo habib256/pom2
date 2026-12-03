@@ -29,6 +29,7 @@
 
 #include "Apple2Display.h"
 #include "Memory.h"
+#include "PalColourEncoder.h"
 #include "PaintCardBatcher.h"
 #include "hgrpaint/HgrPaintModel.h"
 #include "hgrpaint/PageMonitor.h"
@@ -172,6 +173,47 @@ int main()
             // Back to DHGR switches for the next iteration.
             mem.memWrite(0xC057, 0); mem.memWrite(0xC00D, 0); mem.memWrite(0xC05E, 0);
         }
+    }
+
+    // ── 3b. On a PAL //e: the encoder's colours, block for block ─────────────
+    // The Paint editor's canvas takes the live machine's PAL encoder
+    // (Apple2Display::setPalEncoderOverride), and its DHGR fringing overlay
+    // compares the canvas against the block colours the host reports
+    // (Pom2HgrPaintHost::canvasBlockColours: palenc::palette() for the three
+    // LUT pipelines). Pinned here: those pipelines paint a solid colour c as
+    // exactly palette()[c] — against kGrPalette, which the overlay used until
+    // bug hunt round 6, every chroma colour read as a fringe.
+    {
+        Memory mem;
+        mem.setIIEMode(true);
+        Apple2Display disp;
+        disp.setAuxMemory(mem.auxData());
+        disp.setPalEncoderOverride(1);
+        mem.memWrite(0xC050, 0); mem.memWrite(0xC052, 0); mem.memWrite(0xC054, 0);
+        mem.memWrite(0xC057, 0); mem.memWrite(0xC00D, 0); mem.memWrite(0xC05E, 0);
+        int differFromNtsc = 0;
+        for (int c = 0; c < 16; ++c) {
+            std::vector<uint8_t> pair(kDhgrPairSize, 0);
+            for (int y = 0; y < 192; ++y)
+                for (int x = 0; x < kDhgrWidth; ++x)
+                    plotDhgrPixel(pair.data(), x, y, c);
+            for (auto mode : {Apple2Display::HiResMode::ColorNTSC,
+                              Apple2Display::HiResMode::ColorCompMedium,
+                              Apple2Display::HiResMode::ColorComp4Bit}) {
+                renderPair(pair, mode, mem, disp);
+                const uint32_t want = pom2::palenc::palette()[static_cast<std::size_t>(c)];
+                for (int y = 0; y < 192; y += 37)
+                    for (int d = 8; d < 552; ++d)
+                        assert(disp.pixels()[y * 560 + d] == want);
+            }
+            disp.setPalEncoderOverride(0);
+            renderPair(pair, Apple2Display::HiResMode::ColorNTSC, mem, disp);
+            if ((disp.pixels()[96 * 560 + 280] & 0x00FFFFFF) !=
+                (pom2::palenc::palette()[static_cast<std::size_t>(c)] & 0x00FFFFFF))
+                ++differFromNtsc;
+            disp.setPalEncoderOverride(1);
+        }
+        assert(differFromNtsc >= 12 && "the PAL //e's chroma colours are not the NTSC table");
     }
 
     // ── 4. DLGR block model vs the real renderLoResDouble ───────────────────

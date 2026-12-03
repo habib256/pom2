@@ -396,6 +396,7 @@ bool DiskIICard::loadPreWriteRecord(const uint8_t* data, std::size_t len, int ve
             const int end = r.u16();
             if (end != 0xFFFF && end >= n) return refuse();
             k.end = end == 0xFFFF ? -1 : end;
+            k.endAt = cpuCycleTotal;   // where the state stands: the count as it was there
         }
         kept.push_back(std::move(k));
     }

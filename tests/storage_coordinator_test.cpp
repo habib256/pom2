@@ -1106,7 +1106,7 @@ int main()
                     command = mediaStorage.setMediaBayCount(
                         mediaController, commandSettings, 1, 2);
                     assert(!command.ok && "no shrink over a loaded bay");
-                    assert(command.error.find("unit 7") != std::string::npos);
+                    assert(command.error.find("bay 7") != std::string::npos && "named as the panel names it");
                     assert(commandSettings.getInt("media_slot1_bays") == 8);
                     {
                         auto state = mediaController.lockState();

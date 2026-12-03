@@ -6,6 +6,7 @@
 #include "Block512Backing.h"
 #include "MediaAutosave.h"
 #include "SessionMachine.h"
+#include "SessionMedia.h"
 #include "SessionSnapshot.h"
 #include "SystemProfile.h"
 #include "Sony35Drive.h"
@@ -152,6 +153,32 @@ void diskIIPreWrite() {
     auto older = session; older.core.resize(at);   // PREWRITE is the last section a capture writes
     assert(pom2::restoreSession(older, state.cpu(), state.memory(), ctrl->machineId(), error));
     assert(disk->writeSessionOpen(0) && copyNow().empty());
+    {   // Version 1 (no write end per track, the build of 2026-12-02 morning)
+        // still loads: the copy comes back, the end unknown (0xFFFF).
+        const size_t p = at + 8 + 4;
+        const Blob v2(session.core.begin() + std::ptrdiff_t(p), session.core.end());
+        assert(v2.size() > 7 && v2[0] == 2 && v2[1] == 1);
+        const Blob rec(v2.begin() + 7, v2.end());   // version, count, slot, u32 length
+        Blob v1rec{rec[0], rec[1]}, expected{rec[0], rec[1]};
+        size_t q = 2;
+        for (int i = 0; i < rec[1]; ++i) {
+            const size_t len = size_t(rec[q + 11]) | size_t(rec[q + 12]) << 8;
+            v1rec.insert(v1rec.end(), rec.begin() + std::ptrdiff_t(q), rec.begin() + std::ptrdiff_t(q + 13 + len));
+            expected.insert(expected.end(), rec.begin() + std::ptrdiff_t(q), rec.begin() + std::ptrdiff_t(q + 13 + len));
+            expected.push_back(0xFF); expected.push_back(0xFF);
+            q += 13 + len + 2;
+        }
+        assert(q == rec.size() && rec == record);
+        Blob v1{1, 1, v2[2]};
+        for (int k = 0; k < 4; ++k) v1.push_back(uint8_t(v1rec.size() >> (8 * k)));
+        v1.insert(v1.end(), v1rec.begin(), v1rec.end());
+        auto first = session; first.core.resize(at);
+        pom2::appendSessionCoreSection(first.core, name, v1);
+        if (!pom2::restoreSession(first, state.cpu(), state.memory(), ctrl->machineId(), error)) {
+            std::fprintf(stderr, "a version-1 PREWRITE section: %s\n", error.c_str()); assert(false);
+        }
+        assert(disk->writeSessionOpen(0) && copyNow() == expected);
+    }
     auto noDisk = session; noDisk.core[at + 8 + 4 + 2] = 5;   // the entry's slot: version, count, slot
     const auto pc = state.cpu().getProgramCounter();
     assert(!pom2::restoreSession(noDisk, state.cpu(), state.memory(), ctrl->machineId(), error));

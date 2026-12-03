@@ -432,6 +432,9 @@ private:
     void renderToolPanel();     // left palette: tool buttons, the tool's options, navigator
     float toolPanelWidth() const;
     void renderColorBar(layout::Flow& row);   // colour palette along the bottom
+    // GR / DHGR colour `i` as the canvas paints it: the host's block colours
+    // (a PAL //e's encoder) when it gives them, else kGrPalette (_Layout.cpp).
+    unsigned grSwatch(int i) const;
     float bottomStripH = 0.0f;  // colour bar + status line, measured last frame
     void openFileBrowser(bool forSave, int saveKind = 0, bool importMode = false);
     // Carry out a Load / Save / Save PNG / Import on `fullPath` (shared by the

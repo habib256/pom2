@@ -50,11 +50,23 @@ void TrailTime::advance(uint32_t now, double rate)
         // The trails dropped what the rewind left in the future (take).
         const double shown = knots_.empty() ? static_cast<double>(now) : knots_.back().shown;
         knots_.clear();
-        knots_.push_back({now, shown});
+        knots_.push_back({now, shown, 1.0});
         return;
     }
+    // No machine time (paused, or under a stamp at slow motion): nothing to
+    // record. A knot a frame here grew the list without bound while paused —
+    // the drop below only counts shown time, which a pause never advances.
+    if (now == knots_.back().at) return;
     const Knot last = knots_.back();
-    knots_.push_back({now, last.shown + static_cast<double>(now - last.at) * std::clamp(rate, 0.0, 1.0)});
+    rate = std::clamp(rate, 0.0, 1.0);
+    const Knot next{now, last.shown + static_cast<double>(now - last.at) * rate, rate};
+    // The same rate as the segment ending at `last`: one straight segment,
+    // extended (age() interpolates it the same). Knots then mark rate
+    // changes — a turbo starting or ending — not frames.
+    if (knots_.size() >= 2 && last.rate == rate)
+        knots_.back() = next;
+    else
+        knots_.push_back(next);
     // Keep the frames that cover twice the horizon of shown time; older
     // stamps are faded whatever their exact age.
     std::size_t drop = 0;

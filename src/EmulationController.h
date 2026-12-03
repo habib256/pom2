@@ -739,6 +739,11 @@ private:
     public:
         explicit WriteBackQueue(EmulationController& owner) : owner_(owner) {}
         ~WriteBackQueue() override;
+        /// After `shutdown()` began, the payload is committed inline, with
+        /// no completion: that is a completion re-queuing the blocks the
+        /// guest wrote while an eject's commit ran (queueEjectWriteBack),
+        /// reported from inside shutdown's join. Dropped, as it used to be,
+        /// those blocks were lost — their capture had retired the flag.
         void submit(pom2::Disk35Image::PendingWriteBack&& pending,
                     Completion onDone = {}) override;
         /// Block until the queue is empty and the in-flight commit is done.

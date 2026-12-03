@@ -2505,8 +2505,9 @@ U/V averaged with the line before's (blanking above line 0), in the CPU demod
 (`Apple2Display_OeDemod.cpp`, which takes the burst model's per-line R-Y
 factor before averaging) and in the GLSL (two rows sampled), pinned by
 `oe_demod_gpu_cpu_parity`. It used to flip V on odd rows of a signal that
-never alternated; the SDK forces it on for PAL timing (`Pom2Core.cpp`
-`setDisplayMode`), which is now the right default for a PAL monitor.
+never alternated; the SDK turns it on for a PAL //e (`Pom2Core.cpp`
+`renderFrame`, by `palenc::fittedTo`, each frame), which is now the right
+default for a PAL monitor.
 
 ### PAL colour encoder (`PalColourEncoder`)
 
@@ -2724,8 +2725,10 @@ unchanged.
 What POM2 shows for both, and why: their own NTSC-style signal, decoded by the
 NTSC rules with PAL line timing (`Apple2Display_Burst.cpp`): the NTSC killer,
 MIXED text coloured with Sharp text off, no text chroma cut, no trap texture,
-and no delay line in the SDK (`Pom2Core.cpp setDisplayMode` follows
-`fittedTo`; the desktop leaves the delay line to the user, `ntsc_pal`, off by
+and no delay line in the SDK (`Pom2Core.cpp renderFrame` follows
+`fittedTo` at every frame, so a host that sets its display mode before
+`loadRom` — when a //c is not yet known to be one — gets the same picture;
+until bug hunt round 6 `setDisplayMode` decided it on the spot; the desktop leaves the delay line to the user, `ntsc_pal`, off by
 default). That is the picture of a monitor that decodes a 3.56 MHz signal; a
 4.43 MHz-only PAL decoder cannot lock it (870 kHz off; the TDA3560's stated
 catching range is > 500 Hz) and shows monochrome, which POM2's Mono modes
@@ -6127,6 +6130,61 @@ drives.
   drives (bay 0 internal, bays 1-2 the two external), and a Disk II's bays are its drives.
   `~EmulationController` drains the worker.
 
+#### When the last save fails: the rescue copy (`MediaRescue.h`)
+
+*(2026-12-03.)* Everything above keeps the guest's writes in memory while a
+save fails, and retries. That holds only while the medium LIVES. The quit
+(`~MainWindow`: `flushSlotMedia`, then `persistSession`'s
+`commitOnboardDisk35`), a headless run's end, the libretro core's
+`retro_unload_game` / `retro_deinit` and an SDK `Core` going away each try a
+last save; when it failed — a full volume, a read-only folder or file, a
+sector image whose file was deleted or renamed (refused by policy, rule 2's
+neighbour above), a hard-disk image that is gone, a Windows file held without
+delete sharing — the medium was destroyed with one log line. Now its **last
+owner** calls the medium's `rescueUnsaved(tag)` after that save, and anything
+still owed is written WHOLE to a rescue copy: `~DiskIICard` (both drives,
+after `flushPendingWrites`; the destructor lives in `DiskIICard_Cycles.cpp`),
+`~LironCard` (every bay, 3.5" and hard disk, past the unit count too),
+`~SmartPort35Unit` / `~SmartPortHdvUnit` (after their own save),
+`~ProDOSHardDiskCard` (so the DAN ][ too) and `~CffaCard` (rescue only: the
+host flushes those cards first, as before), `~EmulationController` (the //c+
+on-board drives, after `drainMediaCommits`; a firmware-eject payload whose
+commit fails in `WriteBackQueue::shutdown` goes through
+`Disk35Image::rescuePending`), and `Core::Impl` (the //c+ drives, after its
+save). Nothing owed → nothing done: a clean quit pays a few flag tests.
+The format is what a diverted save writes: a WOZ or `.nib` its whole payload
+(the WOZ CRC recomputed), a sector image decoded from the WHOLE surface — or,
+when a track no longer decodes, the surface as `….recovered.woz` (rule 3) —, a
+3.5" image its whole file with the 2IMG envelope (a WOZ/MOOF capture whose
+tracks cannot be re-encoded: the decoded volume as a `.po`, as Export writes
+it), a hard disk the bare volume (`.hdv` for a 2IMG). The name is the
+diversion's, `<stem>.guest-<YYYYMMDD-HHMMSS><ext>`, beside the image; when
+that folder cannot take it, the same name in the host's fallback folder
+(`setMediaRescueFallbackDir`: the desktop and pom2_headless
+`<user data>/unsaved-media`, the libretro core `<save dir>/pom2/unsaved-media`,
+an SDK host none unless it sets one). Published with `writeFileAtomic(…,
+replaceExisting=false)` — never over an existing file — and never into the
+image. Both failing is logged with both reasons. The log line is at ERROR
+level and names the copy; on the desktop each rescue also appends a line to
+`<user data>/unsaved-media/pending-notice.txt` (`setMediaRescueNoticeFile`; a
+file, not a setting, so a kiosk session records it too), which the next
+launch reads, shows once in a modal with a button that opens the copy's
+folder, and deletes (`UnsavedMediaNotice_ImGui.cpp`). Headless and libretro
+have no next launch: stderr and the frontend's log callback are the notice.
+What does NOT rescue, because nothing dies dirty there: a profile switch, a
+Slot Config Apply and a session load all REFUSE when the flush before them
+fails (the running machine stays as it was), and the running program keeps
+retrying. The browser build sets no folder (its machine is never destroyed).
+Out of scope: the ProDOS host folder (its decode has its own conflict copies).
+Test: `media_rescue` (also in the Windows portable set) — a `.dsk` whose
+folder became a file → the fallback copy, decoded to the guest's tracks, and
+the notice read back once; a deleted `.dsk` → the sibling; an HDV gone → the
+sibling, a 2IMG hard disk whose folder became a file → the bare volume under
+user data; a SmartPort 3.5" unit whose path became a directory → the sibling;
+the //c+ internal drive → user data; a save that lands → no copy, no notice;
+nowhere to write → nothing recorded, the medium still dirty. Without the fix
+every case but the last two fails.
+
 Test: `floppy_autosave` reads the host files while the disks stay mounted. It
 covers the quiet-period save (5.25" and 3.5"), a write racing a commit held
 on the ordering lock, an older capture committed late, two mounts of one image,
@@ -6713,7 +6771,12 @@ gzip FNAME `#` and `?` are part of the name. A download whose body is an
 HTML / XML page (a soft 404) is refused and never cached — a stale one is
 dropped on the next resolve — and a zip or gzip served under a name without
 the extension gets it, so it is unpacked (`mediaBodyIsWebPage`,
-`mediaArchiveExtension`). Callers: the
+`mediaArchiveExtension`). A downloaded archive (or ShrinkIt / DiskCopy / A2R
+file) that does not open or convert is removed from the cache by the
+resolve that fails on it, so the next try downloads again: a cache hit opens
+no socket, and a truncated zip or a non-HTML error body otherwise refused
+that URL for good (nothing in the UI empties the cache). A local file the
+user gave is never removed. Callers: the
 CLI positional (before the window), `insertAndBootImage` (drops, Insert
 disk and boot), `mountEmptyDrive` (a drive's picker, a drop on a drive),
 and File ▸ Open disk from URL, whose download runs on a guarded thread and
@@ -9043,7 +9106,9 @@ interleave. Now 97.6 s at 4:1 and 248.0 s at 2:1 (§ SmartPort 3.5" stack,
 the attach cycle, which is what every read used before — and still travels in
 the IWM's snapshot, so a mechanism restored from a build without the anchor
 (Sony snapshot v1) reads as it did. The anchor travels as an optional tail of
-the version-1 Sony snapshot, written only while the disk turns, which POM2
+the version-1 Sony snapshot, written only while a disk is in the drive and
+turning (never by a Liron with its bus responder on: the record 1.3.0
+compares byte for byte, docs/session-format.md), which POM2
 1.3.0 and older read and ignore (docs/session-format.md; a version 2, on main
 for a day, made them refuse every session). A write window keeps the anchor
 it was aimed with (`writeAnchorTick_`, latched at `writeStart` with the track
@@ -9289,6 +9354,7 @@ exactly as before.
 | One disk, in bay 5 of 14 | ONE unit: chain number 1 is bay 5, the INIT count (`$07F8`+slot, what STATUS unit 0 reports) is 1, ProDOS lists S5,D1 and boots from it. Boot from bay 5 in the UI is allowed when every bay before it is empty (`MediaBoot.cpp`) |
 | A bay emptied after the INIT | keeps its number and answers "offline" until the next bus reset — the real drive is still on the cable; a disk put back is served at that number |
 | A bay filled after the INIT | no number (a packet to it is refused) until the next bus reset, which the firmware issues before every INIT scan — at the next boot. A drive plugged into a live chain is not seen either |
+| Ctrl-Reset (the Apple's RESET line) | the numbers stay (`LironCard::onReset`; only a power cycle forgets them). The firmware sends no INIT after a RESET — it keeps its count in the screen hole — so a resident ProDOS goes on calling the units it numbered. Until 2026-12-03 the reset cleared the table, and the "count from 1" fallback then named the bays holding a disk NOW: a disk put into bay 0 after a boot from bay 5 took unit 1's reads and writes. Pinned by `smartport_liron_parity` |
 | Bays 0-1's Sony mechanisms (responder off) | unchanged: the bus is not in use |
 
 The UI keeps BAY numbers (Internal Disks & Media, `--mount`, the drive rack,
@@ -14537,8 +14603,15 @@ POM2's side is `Pom2HgrPaintHost`:
   `page_monitor_policy`). The DLGR status line names the byte's bank (aux
   for the even block columns). An editor action that writes nothing (an
   empty batch) is no longer a "change by hand": it ends no input recording
-  and adds no replay barrier. On a PAL //e the canvas shows the PAL
-  encoder's colours, like the screen.
+  and adds no replay barrier — nor is a page pick whose switches are all in
+  place already (re-clicking the page on screen: `pickAlreadyShown`,
+  HgrPaintModel.h, checked in `showPage` under the lock; pinned by
+  `page_monitor_policy`, and by `paint_ui_probe` against a real recording). On a PAL //e the canvas shows the PAL
+  encoder's colours, like the screen, and so do the 16 GR / DHGR swatches
+  and the DHGR fringing overlay's block colours
+  (`IHgrPaintHost::canvasBlockColours`, the encoder's palette for the three
+  LUT pipelines; against the NTSC table the overlay outlined every coloured
+  pixel — pinned by `dhgr_paint_model` § 3b).
 
 - **Window layout** *(2026-11-28)* — page row + toolbar (file, undo / redo
   / clear, zoom, a **View** menu with grid, seams, NTSC colour and its
@@ -14870,8 +14943,11 @@ pinned by `disk_head_trail`); the ImGui / GL painting is
   `diskview::TrailTime` is the window's time: machine time, with each turbo
   frame counted at the machine's normal rate (`rate` = base budget / turbo
   budget, `EmulationController::getBaseCyclesPerFrame` /
-  `getCyclesPerFrame`); a piecewise-linear map from the beam's clock over the
-  last frames. Paused it stands; the speed menu's pacing still scales it.
+  `getCyclesPerFrame`); a piecewise-linear map from the beam's clock, one
+  knot per change of rate (a turbo starting or ending) over the last 6 s of
+  shown time, none for a frame in which the clock did not move — a knot a
+  frame grew without bound while paused. Paused it stands; the speed menu's
+  pacing still scales it.
 - **Block devices: a block map, not a platter.** POM2 models no geometry for
   an HDV or a CFFA, and drawing cylinders would be a grade-E picture. The
   volume's blocks are laid out in order on a grid (16 to 256 a row, 65 536
@@ -14892,7 +14968,10 @@ pinned by `disk_head_trail`); the ImGui / GL painting is
   for the devices a pane shows — and for every loaded block device while a
   pane is on "Drive in use", or the map of the volume it switches to would
   begin after the reads that caused the switch. The window is drawn every
-  frame so the frame it closes releases them. The SDK's hard-disk states
+  frame so the frame it closes, or stops being shown (collapsed, a docked
+  tab behind another), releases them; an eject drops the medium's map
+  (`Block512Backing::eject`), since an empty bay leaves the inventory the
+  window releases from. The SDK's hard-disk states
   read whole volumes through `readBlock`, but no SDK host gives a clock, so
   nothing is recorded there.
 - **Drive in use** (owner, 2026-12-02): the first entry of each pane's
@@ -15156,7 +15235,11 @@ nothing on a character grid).
   it with 80STORE and PAGE2 on, so it lands in aux memory). Until
   2026-12-02 the pair was one 2 KB file under the same BIN tag, which
   BLOADed over $0800-$0BFF (bug hunt r5); Load still reads that form. Load
-  takes either half and reads the other beside it. A load is one undo step
+  takes either half and reads the other beside it — under the PICKED
+  file's tag, so a pair saved from page 1 loads into page 2 too
+  (`textpaint/TextPageFiles.h`, pinned by `text_art`; until round 6 it
+  looked for the current page's tag, and loaded the page-2 pair of the same
+  stem instead, or failed on a name nobody picked). A load is one undo step
   and writes no hole. A save whose tag retargets the typed name, or whose
   `.AUX` half exists, asks before replacing. Native picker, else a small
   built-in browser (the browser build).
@@ -16195,9 +16278,11 @@ changes.
   is read off the WRITE, never off what decodes (a torn 6-and-2 field passes
   its checksum about one time in 64): the one whose data field holds the
   last slot the write laid — the legacy gate's own count
-  (`PreWriteTrack::end`, `noteLegacyWriteEnd`), the LSS burst's framing
-  (`DiskImage::lastFramedSlot`), the last nibble it changed when neither is
-  known — unless the write ran through that field's DE AA; from the end of
+  (`PreWriteTrack::end`, `noteLegacyWriteEnd`; a restore back in time keeps
+  it when it was last set at or before the restored time, `endAt`), the LSS
+  burst's framing (`DiskImage::lastFramedSlot`), the last nibble it changed
+  when neither is known (that stand-in reads a completed sector whose last
+  bytes equal the old ones as unfinished) — unless the write ran through that field's DE AA; from the end of
   its address field, which RWTS never rewrites, to that slot the copy's
   bytes come back. A write that laid address fields too (any address field
   of the track differs from the copy or moved: a format, a nibble copier)
@@ -16907,7 +16992,10 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   replayed the button held). And `capturePresent`, when
   it reuses a frame already stamped on the present, records that frame's
   input again, so an abandon does not revert a key or a pointer given
-  while stopped. An SSI263's rate anchors (where the last RATEINF re-timing
+  while stopped (the //c IOU mouse's input record carries its queued edge
+  counts for that reason: it banks host motion into them, machine state
+  in the blob, and the blob alone dropped motion made while stopped).
+  An SSI263's rate anchors (where the last RATEINF re-timing
   left the phoneme period) are not in its blob, and the session records
   keep their layout — v1.3.0's reader re-captures a loaded card and
   compares it with the record, so a tail would refuse every session — so
@@ -16931,10 +17019,16 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   (a replay's AY and speaker events belong to a timeline the restore
   invalidates), the cassette (refused while it plays; its recording is cut
   to the frame), the clock cards (they read the host's time; a replay that
-  reads another value is refused by the witness), and block-device writes
-  — those images are not in the ring, a diverging replay's write reaches
-  the in-memory image before the abandon empties the ring (pre-existing,
-  in the media path).
+  reads another value is refused by the witness). A write to a medium the
+  ring does not hold — a block image (HDV, CFFA, SmartPort, Liron, DAN ][,
+  the ProDOS host folder), a 3.5" image, a writable WOZ — is counted and
+  NOT made (`pom2::replayWithholdsMediaWrite`, `Block512Backing.h`, at each
+  leaf before it changes a byte): an exact replay never makes one (the
+  original's emptied the ring), so the replay is abandoned, and the medium
+  is as it was. Made, the bytes stayed in the image after the abandon —
+  which restores the machine, never the medium — and the autosave took a
+  timeline the machine never ran to the file. Disk II nibble images are
+  not withheld: the ring captures them, and an exact replay rewrites them.
   Not witnessed, and why: the ThunderClock (it shifts the host's
   calendar), the CCS 7710 (its control register is write-only; status and
   data come from the host side), the DAN ][ (its answers are read from the
@@ -16995,7 +17089,8 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   peer, a network or a MIDI port cannot be rewound, so the cards with a
   host side count their exchanges — `SuperSerialCard` (a byte sent, a
   received byte taken), `PassportMidiCard`, the Uthernet I's CS8900A (a
-  frame sent or taken), the Uthernet II's W5100 (a socket command) and a
+  frame sent or taken), the Uthernet II's W5100 (a socket command, or a
+  frame a raw socket takes off the backend) and a
   FujiNet call; not a register poll, which a network driver does every
   frame — and a rewind capture that sees the count
   moved puts the barrier on itself. It is not the

@@ -29,6 +29,7 @@
 #include "Sony35Gcr.h"
 #include "AtomicFileReplace.h"
 #include "Logger.h"
+#include "MediaRescue.h"
 #include "PersistentFs.h"
 #include "TwoImg.h"
 #include "Utf8Path.h"
@@ -419,6 +420,9 @@ bool Disk35Image::writeBlock(uint32_t idx, const uint8_t in[kBlockBytes])
     if (!loaded_ || idx >= blockCount()) return false;
     if (isBlockWriteProtected()) return false;
     trail_.on(mountId()).block(idx, blockCount(), true);
+    // Every write here moves the media epoch (below), so no exact replay
+    // makes one: a diverging replay's is counted, not made (Block512Backing.h).
+    if (pom2::replayWithholdsMediaWrite()) return true;
     if (kind_ == ImageKind::Moof1440k) return writeMfmBlock(idx, in);
     std::memcpy(blocks_.data() + idx * kBlockBytes, in, kBlockBytes);
     dirty_ = true;
@@ -567,6 +571,47 @@ bool Disk35Image::commitWriteBack(PendingWriteBack&& pending,
         [&pending](const std::string& target, bool, std::string& err) {
             return writeWholeFile(pending, target, err);
         });
+}
+
+// The last copy (MediaRescue.h): the payload a diverted save writes — the
+// whole file, envelope included — under a rescue name.
+std::string Disk35Image::rescuePending(PendingWriteBack& pending, const char* tag,
+                                       const std::string& why)
+{
+    if (!pending.valid) return {};
+    std::string err = pending.error;
+    if (err.empty() && pending.bytes.empty() && pending.bitstream)
+        (void)serializeBitstreamOf(*pending.bitstream, pending.bytes, err);
+    if (pending.bytes.empty()) {
+        log().error(tag, pending.path + " could not be saved (" + why + ") and its contents "
+                    "cannot be written out (" + err + "): the guest's writes are lost.");
+        return {};
+    }
+    const MediaRescueResult r = rescueMediumBytes(pending.path, pending.bytes, {}, {}, tag, why);
+    return r.written ? r.path : std::string();
+}
+
+std::string Disk35Image::rescueUnsaved(const char* tag)
+{
+    if (!loaded_ || !dirty_ || detachedSession_ || !writeBackEnabled_ || fileWriteProtected_)
+        return {};
+    const std::string why = lastError_;
+    PendingWriteBack pending = takeWriteBack();   // retires dirty_
+    if (!pending.valid) return {};
+    std::string err = pending.error;
+    if (err.empty() && pending.bitstream && !serializeBitstreamOf(*pending.bitstream, pending.bytes, err))
+        pending.bytes.clear();
+    std::string ext;
+    if (pending.bytes.empty() || !err.empty()) {
+        // The tracks cannot go back into their own format: the decoded
+        // volume, as File ▸ Export writes it (`exportRawTo`, a bare `.po`).
+        for (int slot = 0; slot < 160; ++slot) refreshDecodedTrack(slot);
+        pending.bytes = blocks_;
+        ext = ".po";
+    }
+    const MediaRescueResult r = rescueMediumBytes(path_, pending.bytes, ext, {}, tag, why);
+    if (!r.written) { restoreDirty(); return {}; }
+    return r.path;
 }
 
 bool Disk35Image::writeWholeFile(const PendingWriteBack& pending,

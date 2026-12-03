@@ -166,7 +166,9 @@ struct TextEditorTestAccess {
         e.cursorOn = false; e.hasSel = false; e.pasting = false;
         e.clip = {}; e.status.clear();
     }
-    static void page(E& e, bool p2, bool c80) { e.switchPage(p2, c80); }
+    // The preference too: render() puts the view back to it every frame, so
+    // a bare switchPage(…, true) drew 40 columns (the "80col" PNGs were not).
+    static void page(E& e, bool p2, bool c80) { e.col80Wanted = c80; e.switchPage(p2, c80); }
     static void cursor(E& e, int x, int y)
     {
         e.pickTool(E::Tool::Type);
@@ -709,6 +711,29 @@ int main(int argc, char** argv)
         // lost with the machine stopped → Suspended, nothing written; a
         // reset moves the restart count, and a hold armed before it is
         // refused under the lock.
+        // A pick of the page already on screen, every switch in place,
+        // writes nothing — so an input recording survives it; a pick that
+        // changes the screen ends it (bug hunt round 6).
+        {
+            host.setDisplayModeText(false, false);      // TEXT page 1, 40 columns
+            std::string err;
+            bool rec = false;
+            {
+                auto st = ctrl.lockState();
+                rec = ctrl.beginInputRecordingLocked(err);
+            }
+            check(rec, "an input recording starts (for the re-pick check)");
+            if (rec) {
+                using J = EmulationController::InputJournalMode;
+                host.setDisplayModeText(false, false);
+                check(ctrl.inputJournalMode() == J::Recording,
+                      "re-picking the page on screen keeps an input recording");
+                host.setDisplayMode(false, false);      // HGR page 1: a change
+                check(ctrl.inputJournalMode() == J::Off, "a pick that changes the screen ends it");
+                std::string whyEnded;
+                (void)ctrl.takeInputRecording(whyEnded);
+            }
+        }
         setScreen(false);                               // TEXT, page 1
         auto display = [&] {
             auto st = ctrl.lockState();

@@ -33,8 +33,9 @@
 //
 // Who bumps: SuperSerialCard (a byte transmitted, a received byte taken),
 // PassportMidiCard (a byte sent), the Uthernet I's CS8900A (a frame sent, a
-// received frame taken), the Uthernet II's W5100 (a socket command) and
-// FujiNetCard (a call to the device). NOT a register read or an address
+// received frame taken), the Uthernet II's W5100 (a socket command, or a
+// frame a raw socket takes off the backend) and FujiNetCard (a call to the
+// device). NOT a register read or an address
 // write: a network driver polls its chip every frame, and counting that
 // closed the way back for the whole session. Printers already count as
 // irreversible media (CLAUDE.md).

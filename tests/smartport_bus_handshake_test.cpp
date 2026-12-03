@@ -64,11 +64,83 @@
 #include "M6502.h"
 #include "Memory.h"
 #include "ResourcePaths.h"
+#include "SmartPortBusDevice.h"
+#include "Sony35Drive.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <vector>
+
+// The Liron's record as POM2 1.3.0 writes it, for a card with its bus
+// responder ON and no disk: every Sony mechanism record 18 bytes, no angle
+// tail. 1.3.0 re-captures a Liron's record and compares it byte for byte
+// (SessionCardsCpu.cpp `comparablePart`), and the firmware's presence probe
+// (PH1 + LSTRB) strobes MotorOn into both mechanisms at every boot scan —
+// so the tail of 2026-12-02 was written for the default card, and 1.3.0
+// refused the session ("invalid session card state"). Then a disk is
+// mounted and served over the bus: the IWM's walker reads the mechanism
+// under it and seeds its angle, which must stay out of the record too.
+int emptyLironRecordIsV130s(const std::string& rom, const std::string& disk)
+{
+    constexpr int kSlot = 5;
+    Memory mem;
+    M6502  cpu(&mem);
+    mem.setCpu(&cpu);
+    mem.setIIEMode(true);
+    mem.clearRam();
+    mem.resetSoftSwitches();
+    if (!mem.loadAppleIIRom(rom.c_str())) { std::printf("FAIL: cannot load %s\n", rom.c_str()); return 1; }
+    auto card = std::make_unique<pom2::LironCard>(kSlot);
+    pom2::LironCard* liron = card.get();
+    if (!liron->romLoaded()) { std::printf("FAIL: %s\n", liron->lastError().c_str()); return 1; }
+    liron->setBusResponderEnabled(true);
+    mem.slotBus().plug(kSlot, std::move(card));
+    cpu.setCpuMode(M6502::CpuMode::CMOS);
+    cpu.hardReset();
+    cpu.setProgramCounter(static_cast<uint16_t>(0xC000 + kSlot * 256));
+    auto mechanismLengths = [&](std::vector<uint32_t>& lengths) {
+        std::vector<uint8_t> s;
+        liron->appendSnapshotState(s);
+        lengths.clear();
+        std::size_t i = 4;
+        auto rd32 = [&]() {
+            uint32_t v = 0;
+            for (int k = 0; k < 4; ++k) v |= static_cast<uint32_t>(s[i++]) << (8 * k);
+            return v;
+        };
+        i += rd32();                                       // the IWM
+        pom2::SmartPortBusDevice probe;
+        i += probe.loadSnapshotState(s.data() + i, s.size() - i);
+        i += 2;                                            // active, mask byte
+        for (int d = 0; d < pom2::LironCard::kDrives; ++d) {
+            const uint32_t n = rd32();
+            lengths.push_back(n);
+            i += n;
+        }
+    };
+    bool turning = false;
+    std::vector<uint32_t> lengths;
+    for (long total = 0; total < 4'000'000; ) {
+        total += cpu.run(4096);
+        mechanismLengths(lengths);
+        for (const uint32_t n : lengths)
+            if (n != 18) { std::printf("FAIL: an empty Liron's mechanism record is %u bytes, not 1.3.0's 18\n", n); return 1; }
+    }
+    turning = liron->sessionDrive(0).isMotorOn();
+    std::string err;
+    if (!liron->mountBay(0, disk, err)) { std::printf("FAIL: %s\n", err.c_str()); return 1; }
+    cpu.setProgramCounter(static_cast<uint16_t>(0xC000 + kSlot * 256));
+    for (long total = 0; total < 4'000'000; ) {
+        total += cpu.run(4096);
+        mechanismLengths(lengths);
+        for (const uint32_t n : lengths)
+            if (n != 18) { std::printf("FAIL: a Liron serving a disk over the bus wrote a %u-byte mechanism record\n", n); return 1; }
+    }
+    std::printf("  ok: an empty Liron's record is 1.3.0's (probe left the motors %s)\n", turning ? "on" : "off");
+    return 0;
+}
 
 int main()
 {
@@ -83,6 +155,8 @@ int main()
                      // genuine failure (ROM/EPROM load, mount) and must
                      // report FAIL, not hide a regression as "Skipped".
     }
+
+    if (emptyLironRecordIsV130s(rom, disk) != 0) return 1;
 
     constexpr int kSlot = 5;
     Memory mem;

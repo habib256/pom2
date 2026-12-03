@@ -99,7 +99,9 @@ SmartPort_ImGui::Result SmartPort_ImGui::render(
         // Card Owner's Guide p. 2): 2 is its only choice
         // (SmartPortCard::setUnitCount clamps a new configuration there).
         const int choices = snap.superDrive ? 1 : 7;
-        int cur = 0;
+        // -1 when the count is none of the choices (a session's SuperDrive
+        // with 8): its "2" must then be selectable, not taken for current.
+        int cur = -1;
         for (int i = 0; i < choices; ++i) if (kCounts[i] == snap.unitCount) cur = i;
         ImGui::SetNextItemWidth(70.0f);
         // The count as it is: a restored session may hold more than the
@@ -137,10 +139,21 @@ SmartPort_ImGui::Result SmartPort_ImGui::render(
         ImGui::TextDisabled("A real ROM 255 //c cannot reach a UniDisk 3.5 (Apple added it "
                             "in ROM 0). POM2 serves its own boot page here.");
     // A bay past the unit count keeps its medium and its settings keys, but
-    // the guest cannot reach it — say which, so the user can move them.
-    if (!unreachable.empty())
+    // the guest cannot reach it — say which, so the user can move them. Its
+    // row is not drawn (and the bay eject refuses a bay past the count), so
+    // the way out is here: empty the bay, its keys with it, then mount the
+    // disk in a reachable unit.
+    if (!unreachable.empty()) {
         ImGui::TextWrapped("Not reachable on this card (%d units): %s",
                            snap.unitCount, unreachable.c_str());
+        for (size_t k = static_cast<size_t>(std::max(snap.unitCount, 0)); k < snap.units.size(); ++k) {
+            if (!snap.units[k].loaded) continue;
+            const std::string label = "Empty bay " + std::to_string(k) + "##unreachable" + std::to_string(k);
+            if (ImGui::SmallButton(label.c_str())) r.units[k].clearType = true;
+            ImGui::SameLine();
+        }
+        ImGui::NewLine();
+    }
     ImGui::Separator();
 
     const size_t shown = std::min<size_t>(

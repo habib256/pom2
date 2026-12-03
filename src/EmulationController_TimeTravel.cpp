@@ -69,7 +69,9 @@
 //     crosses one: it is a replay barrier like a reset, and an exchange
 //     made since the last captured frame closes the way back until the
 //     machine has run on. A replay that reaches the outside all the same
-//     (it left the original's path) is abandoned.
+//     (it left the original's path) is abandoned — and a medium it would
+//     have written is left as it was (pom2::replayWithholdsMediaWrite,
+//     Block512Backing.h): the abandon restores the machine, never a medium.
 //
 //   * An accelerator's speed (Zip Chip, TransWarp, FASTChip, the //c+) is
 //     sampled by the worker every 4096 cycles and not at all by a replay,

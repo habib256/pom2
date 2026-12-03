@@ -45,6 +45,7 @@
 #include "DiskImage.h"
 #include "AtomicFileReplace.h"
 #include "Logger.h"
+#include "MediaRescue.h"
 #include "PersistentFs.h"
 #include "Utf8Path.h"
 
@@ -501,6 +502,77 @@ bool DiskImage::commitWriteBack(PendingWriteBack&& pending, std::string& error,
             : "Saved " + std::to_string(decodedTracks) + pending.summary);
         return true;
     }, holder);
+}
+
+// ── The last copy (MediaRescue.h) ──────────────────────────────────────────
+// What a diverted save writes, under a rescue name: a WOZ or a nibble image
+// is its whole payload; a sector image is decoded from the WHOLE surface (the
+// file at the image's path may be gone — that is one of the reasons the save
+// failed); a sector image whose tracks no longer decode is the surface as a
+// WOZ, `.recovered.woz` after the copy's name, as rule 3 names it.
+std::string DiskImage::rescueUnsaved(const char* tag)
+{
+    if (!autosaveCaptureOwed()) return {};
+    PendingWriteBack pending;
+    std::vector<uint8_t> bytes;
+    std::string suffix;
+    const std::string why = lastError;
+    const bool captured = takeWriteBack(pending);
+    if (captured && !pending.valid) return {};
+    if (captured && pending.kind == PendingWriteBack::Kind::Whole) {
+        if (pending.wozCrc && pending.payload.size() > 12) {
+            const uint32_t crc = wozCrc32(pending.payload.data() + 12, pending.payload.size() - 12);
+            for (int i = 0; i < 4; ++i)
+                pending.payload[8 + static_cast<std::size_t>(i)] = static_cast<uint8_t>(crc >> (8 * i));
+        }
+        bytes = pending.header;
+        bytes.insert(bytes.end(), pending.payload.begin(), pending.payload.end());
+        bytes.insert(bytes.end(), pending.trailer.begin(), pending.trailer.end());
+    } else if (captured && pending.surface.size() == static_cast<std::size_t>(kTracks)) {
+        const bool is13 = pending.kind == PendingWriteBack::Kind::Sectors13;
+        const int perTrack = is13 ? kSectorsPerTrack13 : kSectorsPerTrack;
+        const uint32_t allSectors = (1u << perTrack) - 1u;
+        std::vector<uint8_t> sectorsOut(is13 ? kBytesPerImage13 : kBytesPerImage, 0);
+        const int* skew = logicalForPhysical(pending.order);
+        bool whole = true;
+        for (int t = 0; t < kTracks && whole; ++t) {
+            const TrackBuffer& nibbles = pending.surface[static_cast<std::size_t>(t)];
+            if (isUnformatted(nibbles)) continue;   // zeros in the file (eraseSurface)
+            uint8_t sectors[kSectorsPerTrack][kSectorBytes];
+            uint32_t mask = 0;
+            if (is13) decodeNibbles13(nibbles, t, sectors, &mask);
+            else      decodeNibbles(nibbles, t, sectors, &mask);
+            if (mask != allSectors) { whole = false; break; }
+            for (int p = 0; p < perTrack; ++p)
+                std::memcpy(sectorsOut.data() +
+                                (static_cast<std::size_t>(t) * perTrack + (is13 ? p : skew[p])) * kSectorBytes,
+                            sectors[p], kSectorBytes);
+        }
+        if (whole) {
+            bytes = pending.header;
+            bytes.insert(bytes.end(), sectorsOut.begin(), sectorsOut.end());
+            bytes.insert(bytes.end(), pending.trailer.begin(), pending.trailer.end());
+        } else {
+            bytes  = buildWozFromSurface(pending.surface, is13);
+            suffix = ".recovered.woz";
+        }
+    } else if (!wozFormat) {
+        // The capture itself was refused (a CNib2 track carrying data its
+        // layout cannot hold): the surface as a WOZ, rule 3's lossless form.
+        bytes  = buildWozFromSurface(tracks, is13Sector());
+        suffix = ".recovered.woz";
+    } else {
+        pom2::log().error(tag, path + " could not be saved (" + lastError + ") and its "
+                          "WOZ tracks cannot be written out: the guest's writes are lost.");
+        return {};
+    }
+    const pom2::MediaRescueResult r =
+        pom2::rescueMediumBytes(path, bytes, std::string(), suffix, tag, why);
+    if (!r.written) return {};
+    dirty.fill(false);
+    wozQtDirty.fill(false);
+    anyDirty = false;
+    return r.path;
 }
 
 // ── The background autosave's poll (MediaAutosave.h) ───────────────────────

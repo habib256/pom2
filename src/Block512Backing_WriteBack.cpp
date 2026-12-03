@@ -1,7 +1,11 @@
 // POM2 — GPL-3.0-or-later
 #include "Block512Backing.h"
 #include "Logger.h"
+#include "MediaRescue.h"
+#include "Utf8Path.h"
 #include <algorithm>
+#include <cctype>
+#include <string>
 
 namespace pom2 {
 
@@ -92,6 +96,31 @@ Block512Backing::pollWriteBack(bool force)
         return {};
     }
     return backgroundWrite_;
+}
+
+// The last copy (MediaRescue.h): the bare volume, as a diverted mount's copy
+// is made (takeWriteBack), under a rescue name. A background save still
+// running is waited for first: it may yet land, and its failure is what
+// leaves the blocks dirty (they are kept dirty throughout a commit).
+std::string Block512Backing::rescueUnsaved(const char* tag)
+{
+    if (backgroundWrite_) {
+        (void)backgroundWrite_->wait();   // a shared future: collect reads it again
+        collectWriteBack();
+    }
+    if (detachedSession_ || !loaded_ || synth_ || !anyDirty_ || !writeBack_ ||
+        isMediumLocked() || !supportsWriteBack_)
+        return {};
+    const std::string& image = diverted_ ? divertedFrom_ : path_;
+    std::string ext = pom2::utf8(pom2::fsPath(image).extension());
+    for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (ext == ".2mg" || ext == ".2img" || ext.empty()) ext = ".hdv";   // the bare volume
+    const std::string why = !lastError_.empty() ? lastError_ : persistenceError_;
+    const MediaRescueResult r = rescueMediumBytes(image, image_, ext, {}, tag, why);
+    if (!r.written) return {};
+    std::fill(dirtyBlocks_.begin(), dirtyBlocks_.end(), false);
+    anyDirty_ = false;
+    return r.path;
 }
 
 } // namespace pom2

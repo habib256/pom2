@@ -115,6 +115,14 @@ Orientation **always-loaded index** — keep terse, defer detail to other docs.
   `EmulationController`'s `WriteBackQueue` and only retires the medium when the
   sink reports the file landed. `StorageCoordinator::ejectAllMedia`, the Liron
   `flushAll` and the host-folder mount all use it.
+  **A medium that dies dirty is rescued, not dropped** *(2026-12-03)*: when
+  the last save before a medium is destroyed fails (quit, headless end,
+  libretro unload, SDK `Core`), its last owner calls `rescueUnsaved()` and the
+  guest's whole disk goes to `<name>.guest-<timestamp><ext>` beside the image
+  or under `<user data>/unsaved-media/` (`MediaRescue.h`, never over an
+  existing file, never into the image), and the next desktop launch says
+  where (`UnsavedMediaNotice_ImGui.cpp`); a rebuild, profile switch or session
+  load still refuses instead. Pinned by `media_rescue`.
 - **Media write by default; the write-protect is the notch ON THE DISK**
   *(2026-09-08)*. Every disk image — 5.25", 3.5", HDV, CFFA, SmartPort unit
   — comes up writable. Write-protect is a property of the disk, as on the
@@ -638,7 +646,7 @@ and a cache hit opens no socket, so a second run works offline.
 
 ## Version string locations
 
-Current release: **v1.3.0**. **Single source of truth = `CMakeLists.txt`
+Current release: **v1.3.1**. **Single source of truth = `CMakeLists.txt`
 `project(pom2_imgui VERSION x.y.z ...)`.** A `configure_file` expands it into
 `build/generated/Version.h` (from `src/Version.h.in`); all C++ pulls the
 version from there (`POM2_VERSION` / `POM2_VERSION_STRING` macros + `pom2::

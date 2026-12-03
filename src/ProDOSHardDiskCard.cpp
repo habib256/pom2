@@ -75,6 +75,11 @@ ProDOSHardDiskCard::ProDOSHardDiskCard(int slotNum)
     buildRom();
 }
 
+ProDOSHardDiskCard::~ProDOSHardDiskCard()
+{
+    for (auto& backing : backings_) (void)backing.rescueUnsaved("HDV");
+}
+
 void ProDOSHardDiskCard::mediumChanged(int drive)
 {
     // The firmware-visible cursor ($C0n0/$C0n1 block select + the byte

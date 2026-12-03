@@ -74,6 +74,10 @@ public:
     /// trampolines) so changing it after construction would require
     /// rebuilding the ROM.
     explicit ProDOSHardDiskCard(int slot = kDefaultSlot);
+    /// The last owner of both drives' writes: what the host's flush before
+    /// destroying the card could not save goes to a rescue copy
+    /// (MediaRescue.h). No save of its own — the host flushes first.
+    ~ProDOSHardDiskCard() override;
 
     int getSlot() const override { return slot; }
 

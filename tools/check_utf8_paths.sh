@@ -54,7 +54,7 @@ scan() {
             sub(/\/\/.*$/, "", line)
             bad = ""
             if (line ~ /\.(generic_)?string\(\)/)                                 bad = "path::string() (use pom2::utf8)"
-            else if (line ~ /(^|[^_A-Za-z0-9:])fopen\(|std::fopen\(/)              bad = "fopen (use pom2::fopenUtf8)"
+            else if (line ~ /(^|[^_A-Za-z0-9])fopen[ \t]*\(/)                      bad = "fopen (use pom2::fopenUtf8)"
             else if (line ~ /(std::filesystem::|fs::)path\([ \t]*[^ \t)"]/)        bad = "path(text) (use pom2::fsPath)"
             else if (line ~ /fstream[ \t]*[A-Za-z_0-9]*[ \t]*[({][^,(){}]*\.c_str\(\)/) bad = "stream on .c_str() (use pom2::fsPath)"
             else if (line ~ /getenv\("(HOME|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|XDG_[A-Z_]*)"\)/) bad = "getenv of a path (use pom2::envPath)"
@@ -99,7 +99,8 @@ self_test() {
     run || { cat "$tmp/out"; echo "self-test FAILED: converted code was refused"; exit 1; }
     echo '  ok: helper calls and literal paths pass'
     for bad in 'auto s = p.string();' 'auto s = p.filename().generic_string();' 'FILE* f = std::fopen(name.c_str(), "rb");' \
-               'FILE* f = fopen(name, "rb");' 'auto q = std::filesystem::path(name) / "x";' \
+               'FILE* f = fopen(name, "rb");' 'FILE* f = ::fopen(name, "rb");' 'FILE* f = fopen (name, "rb");' \
+               'auto q = std::filesystem::path(name) / "x";' \
                'std::ifstream in(name.c_str(), std::ios::binary);' 'const char* h = std::getenv("USERPROFILE");'; do
         printf '%s\n' "$bad" > "$tmp/libretro/bad.cpp"
         if run; then echo "self-test FAILED: passed: $bad"; exit 1; fi

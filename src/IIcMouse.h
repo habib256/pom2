@@ -59,13 +59,27 @@ public:
     }
     /// The host pointer and button as a frame found them: $C063 reads the
     /// button live, and the next setHostMouse banks motion from hostX_/hostY_.
+    /// Then the queued edge counts (int16 each): the frame's blob holds them
+    /// too, and for a frame captured as the machine ran the two agree. Not
+    /// for the frame the present reuses (EmulationController::capturePresent,
+    /// a stop on a frame's stamp): its input is taken again at the verb, the
+    /// motion banked since the stop included, and an abandoned replay that
+    /// restores it from the blob alone dropped that motion — the guest cursor
+    /// left behind the host's for good while the pointer was captured.
     void appendReplayInput(std::vector<uint8_t>& out) const override
     {
         out.push_back(hostX_); out.push_back(hostY_); out.push_back(button_ ? 1 : 0);
+        for (const int c : {countX_, countY_}) {
+            out.push_back(static_cast<uint8_t>(c & 0xFF));
+            out.push_back(static_cast<uint8_t>((c >> 8) & 0xFF));
+        }
     }
     void loadReplayInput(const uint8_t* data, std::size_t len) override
     {
-        if (data && len == 3 && data[2] <= 1) restoreSdkInput(data[0], data[1], data[2] != 0);
+        if (!data || len != 7 || data[2] > 1) return;
+        restoreSdkInput(data[0], data[1], data[2] != 0);
+        countX_ = static_cast<int16_t>(data[3] | (data[4] << 8));
+        countY_ = static_cast<int16_t>(data[5] | (data[6] << 8));
     }
     /// The host side only: motion this device banks goes straight into the
     /// queued edge counts, which are machine state.

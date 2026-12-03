@@ -125,6 +125,10 @@ LironCard::~LironCard()
             pom2::log().warn("Liron", "Shutdown flush failed on bay " +
                              std::to_string(bay + 1) + ": " + err);
         }
+        // What that save could not put in its file goes to a rescue copy
+        // (MediaRescue.h). No-op for a bay that saved, or holds nothing.
+        (void)images_[static_cast<std::size_t>(bay)].rescueUnsaved("Liron");
+        (void)blocks_[static_cast<std::size_t>(bay)].rescueUnsaved("Liron");
     }
 }
 
@@ -308,10 +312,30 @@ void LironCard::onReset()
     iwm_.reset();
     for (auto& d : drives_) d.reset();
     active_ = -1;
-    bus_.reset();
+    // The exchange in flight goes; the chain NUMBERS stay. RESET does not
+    // renumber the drives: the firmware's bus reset is a phase pattern it
+    // drives itself before its INIT scan ($C9E5), and the IWM's reset leaves
+    // every phase low, which is no such pattern. Clearing them here was
+    // harmless while every bay took a number (the "count from 1" fallback
+    // gave the same map), but not since an empty bay takes none (2026-12-02):
+    // a disk in bay 5 numbered 1, a disk put into bay 0 later, Ctrl-Reset —
+    // and ProDOS's next call for unit 1 read and WROTE bay 0's disk.
+    // [C] Liron ROM: measured, the firmware sends no INIT after a RESET (it
+    //     keeps the count in its screen hole), only the command for the
+    //     unit number it already holds (`smartport_liron_parity`).
+    // [F] That the UniDisk 3.5 keeps its number across the Apple's RESET
+    //     (no RESET on the disk port, recalled — as SmartPortCard::onReset).
+    //     Settled by: Ctrl-Reset on a real //e with a Liron and two UniDisks.
+    bus_.abortTransaction();
     iwm_.setBusCapture(false);
     busMediaMask_ = 0;
     retargetIwm();
+}
+
+void LironCard::onPowerCycle()
+{
+    onReset();
+    bus_.reset();   // the drives power up unnumbered, as at a bus reset
 }
 
 // ── Snapshot / rewind ────────────────────────────────────────────────────
@@ -344,7 +368,17 @@ void LironCard::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back(static_cast<uint8_t>(busMediaMask_));
     for (int d = 0; d < kDrives; ++d) {
         std::vector<uint8_t> mech;
-        drives_[static_cast<std::size_t>(d)].appendSnapshotState(mech);
+        // The disk's angle (the record's optional tail) only while the bays
+        // ARE these mechanisms. With the bus responder on, the chain is
+        // intelligent drives and the mechanisms only see the firmware's bus
+        // patterns — its presence probe (PH1 + LSTRB) strobes MotorOn into
+        // them at every boot scan, and the IWM's walker then seeds an anchor
+        // on a disk mounted later — so the tail was written for the default
+        // configuration, and 1.3.0, which re-captures this record and
+        // compares it byte for byte (SessionCardsCpu.cpp, comparablePart),
+        // refused the session. Without it, a restore re-seeds the angle from
+        // the IWM's attach cycle, as every restore did before 2026-12-02.
+        drives_[static_cast<std::size_t>(d)].appendSnapshotState(mech, /*withAngle=*/!busEnabled_);
         for (int k = 0; k < 4; ++k)
             out.push_back(static_cast<uint8_t>(mech.size() >> (8 * k)));
         out.insert(out.end(), mech.begin(), mech.end());
