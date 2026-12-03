@@ -127,7 +127,7 @@ bool swapBay(EmulationController& ctrl, int slot, int bay,
                         : (kind == DiskSlotClass::Sony35 || kind == DiskSlotClass::Hdv);
         if (!fits) {
             error = sessionDriveName(slot, bay) + " does not take " +
-                    std::filesystem::u8path(path).filename().u8string();
+                    pom2::utf8(pom2::fsPath(path).filename());
             return false;
         }
     }
@@ -165,7 +165,7 @@ bool swapOnboardSony(EmulationController& ctrl, int drive, const std::string& pa
     if (drive < 0 || drive >= EmulationController::kSony35Drives) { error = "no such 3.5\" drive"; return false; }
     if (classifyDiskForSlot(path) != DiskSlotClass::Sony35) {
         error = sessionDriveName(0, drive) + " does not take " +
-                std::filesystem::u8path(path).filename().u8string();
+                pom2::utf8(pom2::fsPath(path).filename());
         return false;
     }
     // EmulationController::mount35 is the two-phase mount the //c+ path uses:
@@ -282,15 +282,15 @@ void appendSessionHostPaths(std::vector<uint8_t>& core,
             continue;
         }
         std::error_code ec;
-        const auto absolute = std::filesystem::absolute(std::filesystem::u8path(entry.path), ec);
+        const auto absolute = std::filesystem::absolute(pom2::fsPath(entry.path), ec);
         if (ec || !std::filesystem::is_regular_file(absolute, ec) || ec) {
             // A session's own copy, a host-folder label, a medium whose file
             // is gone: nothing to reopen.
             continue;
         }
-        entry.path = absolute.lexically_normal().u8string();
+        entry.path = pom2::utf8(absolute.lexically_normal());
         if (!validSessionHostPathText(entry.path)) {
-            if (dropped) dropped->push_back(name + ": its absolute path is too long");
+            if (dropped) dropped->push_back(name + ": its absolute path is too long, or not plain UTF-8 text");
             continue;
         }
         const bool duplicate = std::any_of(kept.begin(), kept.end(), [&](const SessionHostPath& k) {
@@ -1476,7 +1476,7 @@ int reopenSessionDisks(EmulationController& ctrl,
             }
         }
         std::error_code ec;
-        const auto file = std::filesystem::u8path(entry.path);
+        const auto file = pom2::fsPath(entry.path);
         if (!std::filesystem::is_regular_file(file, ec)) {
             kept.push_back(keeps + entry.path + " is missing");
             continue;

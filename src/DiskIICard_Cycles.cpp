@@ -24,6 +24,18 @@
 #include "FloppySoundSink.h"
 #include "Logger.h"
 
+// The card is the last owner of both drives' writes: `SlotBus` destroys it at
+// quit, at a headless run's end, when an SDK Core or the libretro core goes,
+// and on a rebuild (which flushed first and refuses when that failed). Here
+// rather than in DiskIICard.cpp, which is at its size ceiling.
+DiskIICard::~DiskIICard()
+{
+    (void)flushPendingWrites();
+    // What that last save could not put in a file goes to a rescue copy, and
+    // the user is told where (MediaRescue.h). No-op when it saved.
+    for (int d = 0; d < kDriveCount; ++d) (void)images[d].rescueUnsaved("Disk II");
+}
+
 // Where the platter of `drive` stands, kept for when its spindle turns again
 // — a spindle resumes where it stopped, it does not snap back to index.
 // [D] MAME floppy.cpp:871-876 @ b2a182f0b7: mon_w(true) saves
@@ -306,7 +318,10 @@ void DiskIICard::noteLegacyWriteEnd()
 {
     const int track = DiskImage::wholeTrackOf(headQuarterTrack[activeDrive]);
     for (auto& kept : preWrite_[static_cast<std::size_t>(activeDrive)])
-        if (kept.track == track) kept.end = trackPos[activeDrive];
+        if (kept.track == track) {
+            kept.end = trackPos[activeDrive];
+            kept.endAt = cpuCycleTotal;
+        }
 }
 
 void DiskIICard::notePreWriteTrack()
@@ -417,9 +432,21 @@ void DiskIICard::keepPreWriteAcrossRestore(uint64_t cardTimeBefore)
             k.exchanged = false;
             k.live.clear();
             // The legacy gate's count from the future: at t the gate stood at
-            // trackPos on the track it writes, if it was writing.
+            // trackPos on the track it writes, if it was writing. Otherwise
+            // (the coast, a track the head left with Q7 high) the count holds
+            // when it was last set at or before t on the timeline just run —
+            // a restore back in time: no write moved it in (endAt, t]. Lost
+            // there, the last nibble the write CHANGED stood in, and a
+            // completed sector whose last bytes equal the old ones (a save
+            // that changes a few bytes) read as unfinished and went back to
+            // its old contents at the next save or eject (bug hunt 2026-12-03).
             const bool writing = !useBitLss && d == activeDrive && writeMode && motorOn && motorOffDelay <= 0;
-            k.end = writing && k.track == DiskImage::wholeTrackOf(headQuarterTrack[d]) ? trackPos[d] : -1;
+            if (writing && k.track == DiskImage::wholeTrackOf(headQuarterTrack[d])) {
+                k.end = trackPos[d];
+                k.endAt = t;
+            } else if (!(k.end >= 0 && k.endAt <= t && t <= cardTimeBefore)) {
+                k.end = -1;
+            }
             keep = keep && onlyTheWrittenArcDiffers(images[d], k.track, k.nibbles, t - k.since);
         }
         if (!keep) forgetPreWrite(d);
@@ -575,10 +602,14 @@ void DiskIICard::advanceCycles(int cycles)
     // countdown below whenever the active drive had no disk.
     if (images[activeDrive].isLoaded()) {
         if (!useBitLss) {
-            if (motorOn) legacyAdvance(static_cast<int>(stock));
-            // The gate writes only with the motor on, not through the coast:
-            // where the write reached is the slot it stands on (cutPreWrite).
-            if (motorOn && writeMode && writeBackEnabled && motorOffDelay <= 0) noteLegacyWriteEnd();
+            if (motorOn) {
+                legacyAdvance(static_cast<int>(stock));
+                // The gate writes only with the motor on, not through the
+                // coast: where the write reached is the slot it stands on
+                // (cutPreWrite). Inside the motor test, so an idle drive pays
+                // no second read of the atomic per instruction.
+                if (writeMode && writeBackEnabled && motorOffDelay <= 0) noteLegacyWriteEnd();
+            }
         } else {
             // MAME wozfdc: catch up the LSS to the new CPU time. lss_sync
             // skips when active == MODE_IDLE so a stopped drive is cheap.

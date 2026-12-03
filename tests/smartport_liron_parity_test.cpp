@@ -168,6 +168,13 @@ int main()
         return 77;
     }
     const std::string image = writeImage();
+    // Both 800K images are removed on every exit path (a test leaves no file
+    // behind: TestTempPath names them per process, so they would pile up).
+    const std::string second = pom2test::tempPath("smartport_liron_parity_bay1.po");
+    struct RemoveOnExit {
+        std::vector<std::string> paths;
+        ~RemoveOnExit() { std::error_code ec; for (const auto& p : paths) fs::remove(p, ec); }
+    } removeOnExit{ { image, second } };
 
     // The HLE card, two units, a disk in unit 1.
     Machine hle;
@@ -193,7 +200,6 @@ int main()
     // SmartPort35Unit above. The first call below is the one that INITs.
     Machine real;
     if (!loadIIe(real, rom)) { std::printf("FAIL: //e ROM\n"); return 1; }
-    const std::string second = pom2test::tempPath("smartport_liron_parity_bay1.po");
     std::filesystem::copy_file(image, second, std::filesystem::copy_options::overwrite_existing);
     pom2::LironCard* realLiron = nullptr;
     {
@@ -374,6 +380,56 @@ int main()
         if (!(l2.returned && l2.carry && l2.a == rs.a)) {
             std::printf("FAIL: the Liron's unit 2 (empty bay) is not refused as the HLE card's is\n");
             ++g_failures;
+        }
+    }
+
+    // Ctrl-Reset keeps the Liron's chain numbers (2026-12-03). A disk in bay
+    // 5 is unit 1; a disk put into bay 0 afterwards waits for the next scan.
+    // RESET then: the firmware sends no INIT (it keeps its count), only the
+    // READ for the unit 1 it holds — which must still reach bay 5. The reset
+    // used to clear the numbers, the "count from 1 over the bays with a
+    // disk" fallback then named bay 0, and a resident ProDOS read and wrote
+    // the other disk.
+    {
+        const std::string other = pom2test::tempPath("smartport_liron_parity_other.po");
+        removeOnExit.paths.push_back(other);
+        {
+            std::vector<char> img(1600u * 512u, 0x33);
+            std::ofstream(other, std::ios::binary).write(img.data(), static_cast<std::streamsize>(img.size()));
+        }
+        Machine m;
+        if (!loadIIe(m, rom)) return 1;
+        auto c = std::make_unique<pom2::LironCard>(kSlot);
+        pom2::LironCard* l = c.get();
+        std::string err;
+        const bool mounted = c->mountBay(5, image, err);
+        if (mounted) m.mem.slotBus().plug(kSlot, std::move(c));
+        const Call read1{ "READ unit 1 block 2", 0x01, {3, 1, lo, hi, 2, 0, 0}, 4 };
+        const std::vector<uint8_t> bay5 = { 2, 2, 2, 2 };
+        if (!mounted) {
+            std::printf("FAIL: mount bay 5: %s\n", err.c_str()); ++g_failures;
+        } else {
+            const Result before = spCall(m, read1);
+            const bool inserted = l->mountBay(0, other, err);
+            const Result inserted1 = spCall(m, read1);
+            m.mem.resetSoftSwitchesWarm();          // EmulationController::softReset's order
+            m.mem.slotBus().reset();
+            m.cpu.softReset();
+            const Result after = spCall(m, read1);
+            std::printf("  %-26s %s / %s / after Ctrl-Reset %s (unit 1 = bay %d)\n",
+                        "Liron READ unit 1", hex(before).c_str(), hex(inserted1).c_str(),
+                        hex(after).c_str(), l->busBayForChainNumber(1));
+            if (!inserted || before.bytes != bay5 || inserted1.bytes != bay5) {
+                std::printf("FAIL: unit 1 is not bay 5 before the reset\n"); ++g_failures;
+            } else if (after.carry || after.bytes != bay5 || l->busBayForChainNumber(1) != 5) {
+                std::printf("FAIL: after Ctrl-Reset unit 1 reached another bay's disk\n");
+                ++g_failures;
+            }
+            // A power cycle is the drives powering up: no numbers left.
+            m.mem.slotBus().reset(/*powerCycle=*/true);
+            if (l->busBayForChainNumber(1) != 0) {
+                std::printf("FAIL: a power cycle kept the chain numbers\n"); ++g_failures;
+            }
         }
     }
 

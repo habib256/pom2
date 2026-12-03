@@ -32,7 +32,8 @@
 //     shown, page 1 and a ][ / ][+ never (pagePickNeeds80StoreOff); and the
 //     notice when the program takes the picked page off the screen
 //     (shownPageLoss / shownPageNotice): exactly when it is gone, per cause,
-//     never 80STORE on a ][ / ][+.
+//     never 80STORE on a ][ / ][+; and a pick whose switches are all in
+//     place already, which writes nothing (pickAlreadyShown).
 
 #include "hgrpaint/PageMonitor.h"
 
@@ -383,6 +384,53 @@ void testZoomAnchor()
     CHECK(hp::zoomAnchorScroll(500.0f, 300.0f, 4.0f, 6.0f) - (300.0f / 4.0f * 6.0f - 300.0f) == 500.0f);
 }
 
+// A pick whose switches are all in place writes nothing, so it is no change
+// by hand (Pom2HgrPaintHost::showPage): pickAlreadyShown is true EXACTLY
+// when applying the pick — the host's applyDisplayLocked, modelled here —
+// would leave every switch as it is, over every switch state.
+void testPickAlreadyShown()
+{
+    struct S { bool text, mixed, hires, page2, col80, an3Off, store80; };
+    auto apply = [](S s, int mode, bool p2, bool c80, bool iie) {
+        const bool dbl = mode == 2 || mode == 3;
+        s.text = mode == 4;
+        s.mixed = false;
+        if (hp::pagePickNeeds80StoreOff(p2, s.store80, iie)) s.store80 = false;
+        s.page2 = p2;
+        if (mode != 4) s.hires = mode == 0 || mode == 2;
+        if (iie) { s.col80 = dbl || (mode == 4 && c80); s.an3Off = dbl; }
+        return s;
+    };
+    auto eq = [](const S& a, const S& b) {
+        return a.text == b.text && a.mixed == b.mixed && a.hires == b.hires && a.page2 == b.page2 &&
+               a.col80 == b.col80 && a.an3Off == b.an3Off && a.store80 == b.store80;
+    };
+    int already = 0;
+    for (int iie = 0; iie < 2; ++iie)
+        for (int mode = 0; mode <= 4; ++mode)
+            for (int p2 = 0; p2 < 2; ++p2)
+                for (int c80 = 0; c80 < 2; ++c80)
+                    for (int bits = 0; bits < 128; ++bits) {
+                        if ((mode == 2 || mode == 3) && !iie) continue;   // refused before
+                        const S s{(bits & 1) != 0, (bits & 2) != 0, (bits & 4) != 0, (bits & 8) != 0,
+                                  (bits & 16) != 0, (bits & 32) != 0, (bits & 64) != 0};
+                        if (!iie && (s.col80 || s.an3Off || s.store80)) continue;   // a ][+ has none
+                        const S after = apply(s, mode, p2 != 0, c80 != 0, iie != 0);
+                        const bool shown = hp::pickAlreadyShown(mode, p2 != 0, c80 != 0, s.text, s.mixed,
+                                                                s.hires, s.page2, s.col80, s.an3Off,
+                                                                s.store80, iie != 0);
+                        CHECK(shown == eq(s, after));
+                        CHECK(hp::pickAlreadyShown(mode, p2 != 0, c80 != 0, after.text, after.mixed,
+                                                   after.hires, after.page2, after.col80, after.an3Off,
+                                                   after.store80, iie != 0));
+                        already += shown;
+                    }
+    CHECK(already > 0);
+    // MIXED on is a change (the pick turns it off), though the page is shown.
+    CHECK(!hp::pickAlreadyShown(0, false, false, false, true, true, false, false, false, false, true));
+    CHECK(hp::pickAlreadyShown(0, false, false, false, false, true, false, false, false, false, true));
+}
+
 int main()
 {
     testPageList();
@@ -394,6 +442,7 @@ int main()
     testPageHold();
     testPageHoldSteps();
     testZoomAnchor();
+    testPickAlreadyShown();
     if (failures) {
         std::printf("page_monitor_policy: %d failure(s)\n", failures);
         return 1;

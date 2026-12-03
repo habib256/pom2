@@ -729,7 +729,9 @@ public:
     FramebufferView renderFrame();
     /// Select the renderer renderFrame() runs. False, with the mode left as
     /// it was, for Rgb without an RGB card. Composite at construction. The
-    /// OpenEmulator mode demodulates with PAL line alternation on PAL timing.
+    /// OpenEmulator mode adds a PAL decoder's delay line on a PAL //e (decided
+    /// at each renderFrame, so before or after loadRom alike); a //c PAL or a
+    /// ][ / ][+ on PAL timing sends no PAL signal.
     bool setDisplayMode(DisplayMode mode);
     DisplayMode displayMode() const;
     /// Machine cycle at which the last FINISHED video frame began. It changes

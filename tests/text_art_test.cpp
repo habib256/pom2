@@ -37,7 +37,12 @@
 //   §6  framing (POM1 §6/§7): zoom, pan, wheel about a point, whole
 //       picture, panel fit, shrunk copy;
 //   §7  the page bytes: 40 columns, 80 columns aux first, holes untouched;
-//       and "copy as text".
+//       and "copy as text";
+//   §8  the file names (textpaint/TextPageFiles.h): a save re-tags with the
+//       page's address, an 80-column pair is NAME + NAME.AUX, and a load
+//       reads the half BESIDE the one picked — under ITS tag, not the
+//       current page's (a page-1 pair picked on page 2 used to load the
+//       page-2 pair of the same stem, or fail on a name nobody picked).
 //
 // The glyphs are SYNTHETIC — a stand-in generator built here with the
 // //e's layout (inverse codes the complement of their normal twin) and a
@@ -47,6 +52,7 @@
 
 #include "textpaint/TextArt.h"
 #include "textpaint/TextPageModel.h"
+#include "textpaint/TextPageFiles.h"
 
 #include <algorithm>
 #include <array>
@@ -472,6 +478,30 @@ void testPageBytes()
     CHECK(page[0x78] == 0 && page[0x478] == 0);
 }
 
+void testFileNames()
+{
+    namespace tf = textpaint::files;
+    CHECK(tf::pageTag(0x0400) == "#060400" && tf::pageTag(0x0800) == "#060800");
+    CHECK(tf::untagged("PIC#060400") == "PIC" && tf::untagged("PIC") == "PIC");
+    CHECK(tf::untagged("PIC#06040G") == "PIC#06040G");    // not six hex digits: no tag
+    CHECK(tf::endsWithAux("PIC.AUX") && tf::endsWithAux("pic.aux") && !tf::endsWithAux("AUX"));
+
+    // A save: the page's own tag, whatever name it came under.
+    const tf::PagePair s = tf::savePair("PIC.AUX#060400", 0x0800);
+    CHECK(s.main == "PIC#060800" && s.aux == "PIC.AUX#060800");
+    CHECK(tf::savePair("PIC", 0x0400).main == "PIC#060400");
+
+    // A load: the picked file and the one beside it, under the PICKED tag.
+    tf::PagePair l = tf::loadPair("PIC#060400");          // picked while on page 2
+    CHECK(l.main == "PIC#060400" && l.aux == "PIC.AUX#060400");
+    l = tf::loadPair("PIC.AUX#060400");                   // the aux half picked
+    CHECK(l.main == "PIC#060400" && l.aux == "PIC.AUX#060400");
+    l = tf::loadPair("pic.aux#060800");                   // its case kept
+    CHECK(l.main == "pic#060800" && l.aux == "pic.aux#060800");
+    l = tf::loadPair("PIC");                              // renamed without a tag
+    CHECK(l.main == "PIC" && l.aux == "PIC.AUX");
+}
+
 } // namespace
 
 int main()
@@ -483,6 +513,7 @@ int main()
     testTones();
     testFraming();
     testPageBytes();
+    testFileNames();
     if (failures) {
         std::printf("text_art: %d failure(s)\n", failures);
         return 1;

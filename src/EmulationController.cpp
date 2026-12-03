@@ -265,6 +265,8 @@ EmulationController::~EmulationController()
     // its worker is process-wide, and a commit still running at exit would
     // leave nothing worse than temp debris — but it would lose the write.
     pom2::drainMediaCommits();
+    // The //c+ 3.5" disks the quit's flush could not save: to a rescue copy.
+    for (auto* image : {image35Int.get(), image35Ext.get(), image35Ext2.get()}) if (image) (void)image->rescueUnsaved("Disk35");
 
     // Tear down audio first so the callback thread is drained before the
     // sources it's pulling from go away.
@@ -518,7 +520,7 @@ void EmulationController::WriteBackQueue::shutdown()
     for (auto& item : queue_) {
         std::string error;
         if (!pom2::Disk35Image::commitWriteBack(std::move(item.pending), error))
-            pom2::log().warn("Sony35", "Deferred write-back failed: " + error);
+            (void)pom2::Disk35Image::rescuePending(item.pending, "Sony35", error);   // MediaRescue.h
     }
     queue_.clear();
 }
@@ -555,8 +557,14 @@ void EmulationController::WriteBackQueue::submit(
     if (item.done) item.done(ok, error);
 #else
     {
-        std::lock_guard<std::mutex> lk(mtx_);
-        if (stopping_) return;
+        std::unique_lock<std::mutex> lk(mtx_);
+        if (stopping_) {   // a completion re-queuing late blocks inside shutdown()'s
+            lk.unlock();   // join: dropped, they were lost. Teardown: inline, no completion.
+            std::string error;
+            if (!pom2::Disk35Image::commitWriteBack(std::move(pending), error))
+                (void)pom2::Disk35Image::rescuePending(pending, "Sony35", error);   // MediaRescue.h
+            return;
+        }
         queue_.push_back(Item{ std::move(pending), std::move(onDone) });
         if (!worker_.joinable()) {
             // Guarded: an exception escaping a std::thread callable calls

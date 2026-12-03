@@ -30,6 +30,8 @@ SmartPortHdvUnit::~SmartPortHdvUnit()
     // Best-effort write-back on destruction (e.g. card unplugged). No-op when
     // write-back is off, the medium is WP, or nothing is dirty.
     (void)backing_.saveDirty();
+    // …and what it could not save goes to a rescue copy (MediaRescue.h).
+    (void)backing_.rescueUnsaved("SmartPort");
 }
 
 bool SmartPortHdvUnit::readBlock(uint32_t idx, uint8_t* out) const

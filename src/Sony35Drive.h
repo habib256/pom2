@@ -338,7 +338,14 @@ public:
     // rewind frame). The controller clears the rewind ring on a 3.5" write
     // instead, so a rewind can never cross one — see
     // `EmulationController::noteMediaWrite`.
-    void appendSnapshotState(std::vector<uint8_t>& out) const;
+    ///
+    /// The revolution anchor is an optional 8-byte TAIL (see the .cpp), written
+    /// only while a disk is in the drive and turning — an empty drive's angle
+    /// is dead state, dropped by the next medium change — and only when
+    /// `withAngle`. A host whose record v1.3.0 re-captures and compares byte
+    /// for byte (the Liron's session check) passes false where the angle is
+    /// not its own to keep (LironCard::appendSnapshotState).
+    void appendSnapshotState(std::vector<uint8_t>& out, bool withAngle = true) const;
     /// commit=false validates without clearing caches or the open write arc.
     bool loadSnapshotState(const uint8_t* data, std::size_t len, bool commit = true);
 

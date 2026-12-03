@@ -183,8 +183,8 @@ Core::Impl::~Impl()
     memory.setExternalSmartPort(nullptr);
     // The 3.5" disks' writes, as the application's eject would land them.
     if (plus) {
-        for (auto& image : plus->image35)
-            if (image.isLoaded() && image.hasUnsavedChanges()) (void)image.saveDirty();
+        for (auto& image : plus->image35)   // …and what fails goes to a rescue copy (MediaRescue.h)
+            if (image.isLoaded() && image.hasUnsavedChanges() && !image.saveDirty()) (void)image.rescueUnsaved("SDK");
         memory.setIWM(nullptr);
         memory.setSmartPortHub(nullptr);
     }
@@ -1812,6 +1812,9 @@ void Core::setJoystickAxes(float x, float y)
 
 FramebufferView Core::renderFrame()
 {
+    auto params = impl_->display.getOeDemodParams();   // the PAL delay line: a PAL //e's, per frame
+    params.palMode = Apple2Display::palEncoderFor(impl_->memory);   // (a //c is one only after loadRom)
+    impl_->display.setOeDemodParams(params);
     impl_->display.render(impl_->memory);
     return {
         impl_->display.pixels(),
@@ -1851,9 +1854,6 @@ bool Core::setDisplayMode(DisplayMode mode)
             impl_->error = "The RGB monitor needs an RGB card";
             return false;
         }
-        auto params = impl_->display.getOeDemodParams();
-        params.palMode = Apple2Display::palEncoderFor(impl_->memory);   // PAL //e only (palenc::fittedTo)
-        impl_->display.setOeDemodParams(params);
         impl_->display.setAppleWinSubMode(entry.sub);
         impl_->display.setHiResMode(entry.hiRes);
         impl_->error.clear();

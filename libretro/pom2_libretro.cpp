@@ -8,6 +8,7 @@
 #include "CpuClock.h"
 #include "Logger.h"
 #include "MediaAutosave.h"
+#include "MediaRescue.h"
 #include "archive_content.hpp"
 #include "cheats.hpp"
 #include "core_options.hpp"
@@ -1763,6 +1764,11 @@ bool loadGame(const retro_game_info* game, const std::optional<InitialDisk>& req
         const auto absolute = std::filesystem::absolute(state.saves, relative);
         if (!relative && !state.saves.empty()) state.saves = absolute;
     }
+    // A disk the unload cannot save goes to a rescue copy beside its image,
+    // or here when that folder cannot take it; the log callback says where
+    // (MediaRescue.h). No next launch shows a notice: the log is the notice.
+    pom2::setMediaRescueFallbackDir(pom2::utf8(
+        (state.saves.empty() ? state.firmware : state.saves / "pom2") / "unsaved-media"));
     if (game) {
         if (!game->path || !*game->path) {
             reportError("A filesystem path is required for a disk image or M3U playlist.");

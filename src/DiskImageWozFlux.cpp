@@ -106,6 +106,7 @@ void DiskImage::writeWozFlux(int qt, int64_t start, int64_t end, int count,
     const auto last = std::lower_bound(first, ticks.end(), lastTick);
     if (static_cast<size_t>(last - first) == replacement.size() &&
         std::equal(first, last, replacement.begin())) return;
+    if (pom2::replayWithholdsMediaWrite()) return;   // a diverging replay (Block512Backing.h)
     ticks.erase(first, last);
     ticks.insert(std::lower_bound(ticks.begin(), ticks.end(), firstTick),
                  replacement.begin(), replacement.end());

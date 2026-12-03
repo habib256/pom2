@@ -80,6 +80,7 @@
 
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
 #include "ChildProcess.h"
+#include "UnsavedMediaNotice_ImGui.h"
 #include "Utf8Path.h"
 #include <cerrno>
 #include <cstdlib>
@@ -149,6 +150,9 @@ bool openUrlDetached(const std::string& url)
     return true;
 }
 } // namespace
+// The same opener for a FOLDER (UnsavedMediaNotice_ImGui.cpp): xdg-open on a
+// directory starts a file manager, which may stay in the foreground too.
+bool pom2::openHostPathDetached(const std::string& path) { return openUrlDetached(path); }
 #endif
 
 

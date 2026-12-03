@@ -982,6 +982,10 @@ private:
         DiskImage::TrackBuffer nibbles{};   ///< the copy, never changed after it is taken
         std::vector<uint8_t> live;          ///< while `exchanged`: the live track
         int end = -1;   ///< legacy gate: the last slot this write laid here (-1 unknown)
+        /// Card time of the advance that last set `end`: a restore to a time
+        /// at or after it, on this timeline, finds `end` already there
+        /// (keepPreWriteAcrossRestore). Not in any state.
+        uint64_t endAt = 0;
     };
     std::array<std::vector<PreWriteTrack>, kDriveCount> preWrite_{};
     /// The write that began last on the drive is recorded (a sector image):

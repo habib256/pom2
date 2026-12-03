@@ -27,6 +27,7 @@
 
 #include "HeadTrail.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -69,12 +70,23 @@ public:
     /// trailLevel on the shown time.
     float level(uint32_t stamp) const;
     double ageSeconds(uint32_t stamp) const;
-    /// Now, on the shown time (a stamp count): what `follow` holds by.
-    uint32_t shownNow() const { return knots_.empty() ? 0 : static_cast<uint32_t>(knots_.back().shown); }
+    /// Now, on the shown time (a stamp count, modulo 2^32 like every stamp):
+    /// what `follow` holds by. The shown time never goes back, so after a
+    /// rewind it runs ahead of the beam's clock and can pass 2^32 — through
+    /// uint64_t, as a double above UINT32_MAX does not convert to uint32_t.
+    uint32_t shownNow() const
+    {
+        return knots_.empty() ? 0 : static_cast<uint32_t>(static_cast<uint64_t>(knots_.back().shown));
+    }
+    /// How many knots are kept (bounded: one per rate change in the last
+    /// 2 x kTrailHorizon of shown time, plus the ends). For the tests.
+    std::size_t knotCount() const { return knots_.size(); }
 
 private:
-    struct Knot { uint32_t at; double shown; };
-    std::vector<Knot> knots_;   // the last frames, oldest first
+    /// `rate`: how the segment ENDING at this knot ran (the first knot's is
+    /// unused).
+    struct Knot { uint32_t at; double shown; double rate; };
+    std::vector<Knot> knots_;   // rate changes over the last frames, oldest first
 };
 
 /// The centre of ring `slot` of `slots` (0 = outermost) as a fraction of the

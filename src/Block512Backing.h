@@ -34,6 +34,7 @@
 #define POM2_BLOCK512_BACKING_H
 
 #include "HeadTrail.h"
+#include "HostIoEpoch.h"
 #include "MediaAutosave.h"
 #include "MediaWritePolicy.h"
 #include "Utf8Path.h"
@@ -88,6 +89,23 @@ inline std::atomic<uint64_t>& mediaWriteEpoch()
 inline void noteMediaWrite()
 {
     mediaWriteEpoch().fetch_add(1, std::memory_order_release);
+}
+
+/// Called by a leaf just before it CHANGES a medium the rewind ring does not
+/// hold (a block image, a 3.5" image, a writable WOZ). True inside a Step
+/// Back / Run Back replay (HostReplayMute, HostIoEpoch.h): the change is
+/// counted and NOT made, and the caller leaves the medium as it is. An exact
+/// replay never gets here — the original run's write emptied the ring, so no
+/// replay starts before it — so this replay left the original's path and is
+/// abandoned. Made, its bytes stayed in the in-memory image (the abandon
+/// restores the machine, never the medium) and the autosave took them to the
+/// file: blocks of a timeline the machine never ran. Disk II nibble images
+/// are not this: the ring captures them, and an exact replay rewrites them.
+inline bool replayWithholdsMediaWrite()
+{
+    if (!HostReplayMute::active()) return false;
+    noteMediaWrite();
+    return true;
 }
 
 class Block512Backing
@@ -202,6 +220,12 @@ public:
     /// the deliberate flush-before-destroy in `adoptImage`.
     bool saveDirty();
     bool saveDirtyOnce();   ///< one take + one commit (saveDirty tries twice, see there)
+    /// For the medium's LAST owner, after its final save (MediaRescue.h):
+    /// blocks the file still lacks → the whole volume to a rescue copy (the
+    /// bare volume a diverted save writes), and the dirty set is retired.
+    /// No-op when nothing is owed; a host folder is not rescued (its decode
+    /// has its own conflict copies). Returns the copy's path.
+    std::string rescueUnsaved(const char* tag);
 
     /// ── Two-phase eject ─────────────────────────────────────────────────
     /// The mirror of `PreparedImage`: what phase 1 lifts OUT of the backing so

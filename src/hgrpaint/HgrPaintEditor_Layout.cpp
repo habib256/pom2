@@ -503,6 +503,12 @@ void hgrpaint::HgrPaintEditor::renderToolPanel()
 
 // ── Bottom: the colour palette and the status line ───────────────────────
 
+unsigned hgrpaint::HgrPaintEditor::grSwatch(int i) const
+{
+    const uint32_t* block = host ? host->canvasBlockColours() : nullptr;
+    return block ? static_cast<ImU32>(block[i & 15]) : kGrPalette[i & 15];
+}
+
 void hgrpaint::HgrPaintEditor::renderColorBar(layout::Flow& row)
 {
     // The swatches sit closer than other items: a palette, not buttons.
@@ -518,10 +524,11 @@ void hgrpaint::HgrPaintEditor::renderColorBar(layout::Flow& row)
         for (int i = 0; i < 16; ++i) {
             swatches.next(grSw.x);
             const bool sel = (i == grColor);
+            const ImU32 col = grSwatch(i);   // the canvas's colours (a PAL //e's)
             ImGui::PushID(300 + i);
-            ImGui::PushStyleColor(ImGuiCol_Button, kGrPalette[i]);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kGrPalette[i]);
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, kGrPalette[i]);
+            ImGui::PushStyleColor(ImGuiCol_Button, col);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, col);
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, col);
             if (ImGui::Button("##grsw", grSw)) grColor = i;
             ImGui::PopStyleColor(3);
             if (sel) dl->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), kSelBorder, 0, 0, 2.5f);
@@ -622,7 +629,7 @@ void hgrpaint::HgrPaintEditor::renderStatusBar(layout::Flow& row, int lx, int ly
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 p(ImGui::GetCursorScreenPos().x,
                        ImGui::GetCursorScreenPos().y + ImGui::GetStyle().FramePadding.y);
-        dl->AddRectFilled(p, ImVec2(p.x + h, p.y + h), sixteen ? kGrPalette[gi] : swatchColor(activeColor));
+        dl->AddRectFilled(p, ImVec2(p.x + h, p.y + h), sixteen ? grSwatch(gi) : swatchColor(activeColor));
         dl->AddRect(p, ImVec2(p.x + h, p.y + h), IM_COL32(160, 160, 160, 255));
         ImGui::Dummy(ImVec2(h, ImGui::GetFrameHeight()));
         ImGui::SameLine();

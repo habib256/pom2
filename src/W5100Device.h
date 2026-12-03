@@ -441,8 +441,10 @@ public:
     // ── Rewind replay witness (SlotPeripheral::appendReplayWitness) ──────
     // What a replay of a rewind frame must arrive on: the registers the
     // guest writes and reads back. The host fills the rest — the RX ring
-    // and its cursors (a raw socket receives off the backend in poll(), with
-    // no exchange counted), Sn_RX_RSR, Sn_IR / IR, Sn_SR (a peer's
+    // and its cursors (a raw socket receives off the backend in poll(); each
+    // frame taken counts as an exchange, so no replay spans one: uncounted,
+    // a frame staged between a rewind frame and the present was dropped by
+    // the landing, the witness blind to it), Sn_RX_RSR, Sn_IR / IR, Sn_SR (a peer's
     // connection events), the TX ring's pointers (moved as the host drains a
     // send), UIPR / UPORT (an ICMP unreachable) — and a restore demotes a
     // socket with a host side to CLOSED, zeroing its pointers, so none of

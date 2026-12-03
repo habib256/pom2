@@ -230,6 +230,14 @@ public:
     virtual void setCanvasPipeline(int idx) { (void)idx; }
     virtual int  canvasPipeline() const { return 0; }
     virtual int chatMauveCanvasPipeline() const { return -1; }
+    // The 16 colours the last colour canvas painted a solid GR / DHGR block
+    // with, when they are not the NTSC table (kGrPalette): POM2 on a PAL //e,
+    // whose canvas takes the machine's own PAL encoder (PalColourEncoder.h).
+    // ABGR like the canvas (R the lowest byte). nullptr: kGrPalette. The DHGR
+    // fringing overlay compares the canvas against these — against
+    // kGrPalette on a PAL //e it outlined every coloured pixel (bug hunt
+    // round 6).
+    virtual const uint32_t* canvasBlockColours() const { return nullptr; }
 
     // ── DHGR extension (Apple IIe double hi-res) — POM2 addition ────────────
     // DHGR interleaves TWO 8 KB planes: the AUX byte supplies the left 7 dots

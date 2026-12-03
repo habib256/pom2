@@ -134,11 +134,11 @@ void MainWindow::renderMidiSection()
                 ? pom2::nativeFileDialog(true, "Save MIDI recording", "mid", "", stamp, path)
                 : pom2::FileDialogResult::Unavailable;
             if (r == pom2::FileDialogResult::Unavailable)
-                path = (pom2::userDataDir() / stamp).u8string();
+                path = pom2::utf8(pom2::userDataDir() / stamp);
             if (r != pom2::FileDialogResult::Cancelled) {
                 path = pom2::withDefaultExtension(path, "mid");
                 std::string error;
-                if (midiOut_->stopRecording(std::filesystem::u8path(path), error))
+                if (midiOut_->stopRecording(pom2::fsPath(path), error))
                     midiRecordStatus_ = "saved " + path;
                 else
                     midiRecordStatus_ = midiOut_->recording()

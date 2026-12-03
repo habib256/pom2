@@ -1052,8 +1052,8 @@ std::vector<std::string> mediaSetOf(const std::string& image, const fs::path& ca
 {
     std::vector<std::string> set;
     std::error_code ec;
-    const fs::path p = fs::u8path(image);
-    const std::string name = p.filename().u8string();
+    const fs::path p = pom2::fsPath(image);
+    const std::string name = pom2::utf8(p.filename());
     // A name this file gave a cached image: 32 hex digits of key, then '-'.
     const bool keyed = name.size() > 33 && name[32] == '-'
         && std::all_of(name.begin(), name.begin() + 32, [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
@@ -1066,33 +1066,33 @@ std::vector<std::string> mediaSetOf(const std::string& image, const fs::path& ca
         std::string leaf;
         while (in && std::getline(in, leaf)) {
             if (!leaf.empty() && leaf.back() == '\r') leaf.pop_back();
-            const fs::path disk = cacheDir / fs::u8path(prefix + leaf);
+            const fs::path disk = cacheDir / pom2::fsPath(prefix + leaf);
             if (leaf.empty() || !fs::is_regular_file(disk, ec)) continue;
-            if (std::find(set.begin(), set.end(), disk.u8string()) == set.end()) set.push_back(disk.u8string());
+            if (std::find(set.begin(), set.end(), pom2::utf8(disk)) == set.end()) set.push_back(pom2::utf8(disk));
         }
         if (!set.empty()) {
-            if (std::find(set.begin(), set.end(), p.u8string()) == set.end()) set.insert(set.begin(), image);
+            if (std::find(set.begin(), set.end(), pom2::utf8(p)) == set.end()) set.insert(set.begin(), image);
             return set;
         }
     }
     for (fs::directory_iterator it(cacheDir, ec), end; !ec && it != end; it.increment(ec)) {
-        const std::string other = it->path().filename().u8string();
+        const std::string other = pom2::utf8(it->path().filename());
         if (other.rfind(prefix, 0) != 0 || !it->is_regular_file(ec)) continue;
         // A converted archive's own copy, and the copies a commit set aside
         // (MediaFileStamp: `.guest-`, `.recovered.woz`), are not disks of the set.
         if (other.find(".guest-") != std::string::npos || other.find(".recovered.") != std::string::npos)
             continue;
         if (!mountableName(other) || isCompressedImage(other) || exchange::hasExchangeExtension(other)) continue;
-        set.push_back(it->path().u8string());
+        set.push_back(pom2::utf8(it->path()));
     }
     std::sort(set.begin(), set.end());
-    if (std::find(set.begin(), set.end(), p.u8string()) == set.end()) set.insert(set.begin(), image);
+    if (std::find(set.begin(), set.end(), pom2::utf8(p)) == set.end()) set.insert(set.begin(), image);
     return set;
 }
 
 std::string mediaDisplayName(const std::string& image)
 {
-    const std::string name = fs::u8path(image).filename().u8string();
+    const std::string name = pom2::utf8(pom2::fsPath(image).filename());
     const bool keyed = name.size() > 33 && name[32] == '-'
         && std::all_of(name.begin(), name.begin() + 32, [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
     return keyed ? name.substr(33) : name;
@@ -1216,7 +1216,17 @@ MediaSourceResult resolveMediaSource(const std::string& source, const fs::path& 
     MediaSourceResult r = resolveArchiveOrUrl(source, cacheDir, abort, older);
     // What a URL or an archive gave, or the file itself, may still be an
     // exchange file: converted last.
-    if (r.ok && isExchangeMedia(r.localPath)) resolveExchange(r, cacheDir);
+    if (r.ok && isExchangeMedia(r.localPath)) {
+        const std::string exchangeFile = r.localPath;
+        resolveExchange(r, cacheDir);
+        // A URL's download that does not convert is dropped, as an archive
+        // that does not open is (resolveArchiveOrUrl): cached, it refused
+        // the URL for good. Never a file the user gave (`source` itself).
+        if (!r.ok && isHttpUrl(source) && exchangeFile != source) {
+            std::error_code rmEc;
+            fs::remove(pom2::fsPath(exchangeFile), rmEc);
+        }
+    }
     if (r.ok && r.localPath != source) {
         std::lock_guard<std::mutex> lock(g_sourcesMutex);
         g_sources[r.localPath] = source;
@@ -1238,6 +1248,19 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
 {
     MediaSourceResult r;
     std::string path = source;
+    // The download step 1 cached, if any. An archive in it that cannot be
+    // opened is dropped (`dropBadDownload`): a cache hit opens no socket, so
+    // a truncated zip or a server's error text that was not HTML, cached
+    // once, refused that URL for good — even after the server was fixed —
+    // and nothing in the UI empties the cache (bug hunt 2026-12-03). Only
+    // the downloaded archive goes: the guest writes into the disks unpacked
+    // out of it, never into it, and one that never opened has none.
+    fs::path downloaded;
+    const auto dropBadDownload = [&] {
+        if (downloaded.empty()) return;
+        std::error_code rmEc;
+        fs::remove(downloaded, rmEc);
+    };
 
     // 1. A URL: into the cache, once.
     if (isHttpUrl(source)) {
@@ -1266,6 +1289,7 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
         }
         path = pom2::utf8(got);
         r.note = r.fromCache ? "from the download cache" : "downloaded";
+        downloaded = got;
     }
 
     // 2. An archive: its image into the cache, once per archive version (the
@@ -1280,7 +1304,7 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
         std::string member;
         if (const bool sevenZip = endsWith(lower(path), ".7z"); sevenZip || endsWith(lower(path), ".zip")) {
             ArchiveImages members;
-            if (!members.open(packed, sevenZip, r.error)) return r;
+            if (!members.open(packed, sevenZip, r.error)) { dropBadDownload(); return r; }
             const std::string from = std::string(" from the ") + members.kind;
             member = members.names.front();
             // Each disk has its own leaf (`assignLeaves`); the copies an older
@@ -1368,7 +1392,7 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
                 g_legacySetKeys[at] = k;
             }
             const bool cached = fs::is_regular_file(dest, ec);
-            if (!cached && !members.read(packed, 0, image, r.error)) return r;
+            if (!cached && !members.read(packed, 0, image, r.error)) { dropBadDownload(); return r; }
             if (!cached && !writeFile(dest, image, r.error)) return r;
             // The playlist's order, for mediaSetOf; none, and a stale one goes.
             // Written once the mounted disk is in place: a refused archive
@@ -1454,7 +1478,7 @@ MediaSourceResult resolveArchiveOrUrl(const std::string& source, const fs::path&
             r.note += std::string(r.note.empty() ? "" : ", ") + safeName(member) + from;
         } else {
             std::string inner;
-            if (!gunzip(packed, image, r.error, kMaxImageBytes, &inner)) return r;
+            if (!gunzip(packed, image, r.error, kMaxImageBytes, &inner)) { dropBadDownload(); return r; }
             std::string name = safeName(inner);
             if (inner.empty()) {
                 name = safeName(pom2::utf8(pom2::fsPath(path).filename()));

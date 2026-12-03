@@ -169,7 +169,10 @@ public:
     bool releasesC800OnReset() const override { return true; }
 
     void advanceCycles(int cycles) override;
+    /// The Apple's RESET line: the IWM and the bus exchange in flight go, the
+    /// chain NUMBERS stay (see the .cpp). A power cycle forgets them too.
     void onReset() override;
+    void onPowerCycle() override;
     void appendSnapshotState(std::vector<uint8_t>& out) const override;
     void loadSnapshotState(const uint8_t* data, std::size_t len) override;
 

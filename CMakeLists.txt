@@ -8,7 +8,7 @@ cmake_minimum_required(VERSION 3.16)
 # link exists to prevent. Must be set before project().
 cmake_policy(SET CMP0091 NEW)
 
-project(pom2_imgui VERSION 1.3.0 LANGUAGES CXX)
+project(pom2_imgui VERSION 1.3.1 LANGUAGES CXX)
 
 # The MSVC runtime, linked statically into EVERY target (/MT), before any is
 # created: the desktop exe, pom2_core, the tests that link it, and the libretro
@@ -512,6 +512,7 @@ set(SOURCES
     src/ProDOSDiskFs.cpp
     src/IntegerBasicListing.cpp
     src/MainWindow_RomOffer.cpp
+    src/UnsavedMediaNotice_ImGui.cpp
     src/MainWindow_Slots.cpp
     src/MainWindow_Kiosk.cpp
     src/MainWindow_StoragePanels.cpp
@@ -889,6 +890,7 @@ set(POM2_FOUNDATION_HEADERS
 )
 
 set(POM2_FRONTEND_HEADERS
+    src/UnsavedMediaNotice_ImGui.h
     src/SettingRebuild.h
     src/FujiNetConfigHostClick.h
     src/AudioCoordinator.h
@@ -960,6 +962,7 @@ set(POM2_FRONTEND_HEADERS
     src/textpaint/TextArt.h
     src/textpaint/TextEditor.h
     src/textpaint/TextPageModel.h
+    src/textpaint/TextPageFiles.h
     src/hgrpaint/PaintLayout.h
     src/hgrsprite/HgrSpriteLayout.h
     src/sfxbeep/ISfxHost.h
@@ -1034,6 +1037,7 @@ set(POM2_FRONTEND_SOURCES
     src/MainWindow_BasicListing.cpp
     src/MainWindow_OpenUrl.cpp
     src/MainWindow_RomOffer.cpp
+    src/UnsavedMediaNotice_ImGui.cpp
     src/MainWindow_Panels.cpp
     src/MainWindow_SettingsPanels.cpp
     src/MainWindow_CrtPanel.cpp
@@ -1212,6 +1216,7 @@ set(POM2_MEDIA_HEADERS
     src/AtomicFileReplace.h
     src/MediaAutosave.h
     src/MediaFileLock.h
+    src/MediaRescue.h
     src/TwoImg.h
     src/MacBinary.h
 )
@@ -1414,6 +1419,8 @@ pom2_enforce_mainwindow_line_limit(${CMAKE_CURRENT_SOURCE_DIR} 2000)
 
 set(HEADERS
     src/Utf8Path.h
+    src/MediaRescue.h
+    src/UnsavedMediaNotice_ImGui.h
     src/Utf8Args.h
     src/SessionArchive.h
     src/ZlibStream.h

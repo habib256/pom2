@@ -426,6 +426,11 @@ void Block512Backing::eject()
     wpHeader_ = false;
     hostReadOnly_ = false;
     anyDirty_ = false;
+    // The Disk Inspector's block map was this medium's (keyed to its mount).
+    // An empty backing is not in the window's inventory, so the window can
+    // no longer let it go: a map left here was recorded, with the window
+    // closed, for the next medium mounted in this bay.
+    blockTrail_.reset();
 }
 
 bool Block512Backing::saveDirty()
@@ -942,6 +947,7 @@ bool Block512Backing::writeBlock(uint32_t blk, const uint8_t* src512)
     bumpActivity();
     if (activityClock_) noteBlockAccess(blk, true);
     if (std::memcmp(&image_[base], src512, kBlockBytes) != 0) {
+        if (replayWithholdsMediaWrite()) return true;   // a diverging replay (header)
         std::memcpy(&image_[base], src512, kBlockBytes);
         markDirty(blk);
         // A rewind may not cross a media write — see mediaWriteEpoch() in
@@ -968,6 +974,7 @@ void Block512Backing::writeByteLatched(size_t absolute, uint8_t v)
     bumpActivity();
     if (activityClock_) noteBlockAccess(static_cast<uint32_t>(absolute / kBlockBytes), true);
     if (absolute < image_.size() && image_[absolute] != v) {
+        if (replayWithholdsMediaWrite()) return;        // see writeBlock
         image_[absolute] = v;
         markDirty(static_cast<uint32_t>(absolute / kBlockBytes));
         noteMediaWrite();                       // see writeBlock
@@ -980,6 +987,7 @@ void Block512Backing::writeByte(size_t absolute, uint8_t v)
     bumpActivity();
     if (activityClock_) noteBlockAccess(static_cast<uint32_t>(absolute / kBlockBytes), true);
     if (absolute < image_.size() && image_[absolute] != v) {
+        if (replayWithholdsMediaWrite()) return;        // see writeBlock
         image_[absolute] = v;
         markDirty(static_cast<uint32_t>(absolute / kBlockBytes));
         noteMediaWrite();                       // see writeBlock

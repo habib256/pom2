@@ -10,6 +10,121 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+**v1.3.1 marker** — 2026-12-03. Release notes: [v1.3.1](docs/releases/v1.3.1.md). Libretro core released with it: [libretro-v1.3.1](docs/releases/libretro-v1.3.1.md).
+
+## 2026-12-03 — A sixth round: ten hunts that also fix, one after another
+
+Ten agents, each alone in the tree, each hunting one area of the entry below
+and fixing what it confirmed with a test that fails without the fix. Two of
+the findings were regressions of 2026-12-02 that never reached a release.
+
+### Regressions of the day before, caught before the tag
+
+- **A Ctrl-Reset could send a Liron unit's reads and writes to another bay's
+  disk.** Since an empty bay stopped taking a chain number, a disk put into an
+  earlier bay after the boot took unit 1's commands after a Ctrl-Reset: the
+  reset cleared the numbers, and the card's firmware sends no INIT after a
+  RESET (measured with the real EPROM: one READ, no INIT, the bytes of the
+  wrong bay). A Ctrl-Reset now keeps the numbers; only a power cycle forgets
+  them. Pinned by `smartport_liron_parity`.
+- **A session with an empty Liron card did not load in 1.3.0.** The firmware's
+  presence probe starts both of the card's mechanisms at every boot scan, so
+  their records carried the new angle tail (227 bytes for 1.3.0's 211), and
+  1.3.0 compares that record byte for byte. The angle is no longer written
+  for an empty drive, nor for a Liron with its bus responder on. Pinned at
+  firmware level by `smartport_bus_handshake`.
+
+### Disks and data
+
+- **A disk that still cannot be saved when POM2 closes is no longer lost.**
+  When the last save fails — a full or read-only volume, an image file
+  deleted, renamed or held by another program, a hard-disk image that is
+  gone — the medium's last owner writes the guest's whole disk to a rescue
+  copy, `<name>.guest-<timestamp><ext>`, beside the image or, when that folder
+  cannot take it, in `<user data>/unsaved-media/`. It never writes over an
+  existing file and never touches the image (`MediaRescue.h`). The next
+  desktop launch shows once which disks were kept and where, with a button
+  that opens the folder; the command-line runner and the libretro core report
+  the copy in their log. Disk II (sector images, .nib, WOZ), 3.5" (//c+
+  drives, SmartPort and Liron units, firmware-eject payloads) and block
+  devices (HDV card, CFFA, DAN ][, SmartPort and Liron hard disks). Before,
+  the guest's writes went with one line in the log. A crash or a kill is not
+  covered, and the ProDOS host folder has its own conflict copies. Pinned by
+  `media_rescue`, also in the Windows portable set.
+- A Step Back or Run Back whose replay leaves the original path no longer
+  writes a hard disk, CFFA, SmartPort, Liron, DAN ][ or host-folder volume, a
+  3.5" disk or a WOZ: the write is counted and withheld, and the replay given
+  up. Before, the abandon left the blocks in the image and the autosave saved
+  them to the file. Pinned by `card_snapshot_contract`.
+- A Step Back or Run Back into a Disk II write the program had already
+  completed no longer puts that sector back to its old contents when the disk
+  is then saved or ejected (the motor coasting with the write still on, or a
+  track the head had left): where the write stopped was forgotten at the
+  restore. Pinned by `two_phase_mount` (case 15). A test now shows that a
+  version-1 `PREWRITE` section still loads.
+- A 3.5-inch write restored in the middle (a session or a save state)
+  continues at the restored disk's angle, not at the one the running drive
+  last used, which could put the rest of a sector elsewhere on the track and
+  lose that block. Pinned by `smartport_35_smoke`.
+- A //c Plus 3.5-inch disk ejected by its firmware while POM2 was closing
+  could lose the blocks written during the eject's save; they are now written
+  before the machine goes.
+- A disk archive downloaded from a URL that cannot be opened (a cut-off zip,
+  an error message sent instead of the file) is no longer kept in the media
+  cache: the next try downloads it again. A file opened from your own disk is
+  never removed. Pinned by `media_source`.
+- On the Uthernet II in raw mode (IP65, Contiki), each frame received is a
+  point no Step Back or Run Back crosses: Run Back used to land before a frame
+  the card had already taken from the network, and the frame was lost.
+
+### Windows and the interface
+
+- A disk in a bay past the Apple II 3.5 Disk Controller Card's two units can
+  be taken out from the SmartPort panel ("Empty bay N") — the entry below
+  said it could be moved, and no path allowed it — and the units combo can set
+  a session's eight-unit card back to two.
+- Disk Inspector: with the window open and the machine paused, its clock kept
+  one entry per screen frame without limit (about 3.5 MB an hour); a hard
+  disk's block map is released at an eject and while the window is collapsed
+  or behind another tab (a map left on an ejected bay went on recording the
+  next disk with the window closed); "Drive in use" no longer freezes after
+  about twelve days of emulated time. Pinned by `disk_head_trail`.
+- Text Editor: in 80 columns, loading a pair picked on another page reads the
+  two halves the user picked, not the current page's names. Clicking the page
+  already on screen no longer ends an input recording. A page file of the
+  wrong length is reported with its real size.
+- Paint editor on a PAL //e: the DHGR fringing overlay no longer outlines
+  every coloured pixel, and the swatches, the active colour and the paste
+  preview show the colours the canvas is painted with.
+- On a //c, a Step Back given up from a frame boundary no longer drops mouse
+  motion made while the machine was stopped.
+- SDK: the OpenEmulator mode's PAL delay line is decided at each
+  `renderFrame` from the machine, so a host that picks its display mode before
+  loading the ROM gets the same picture as one that picks it after.
+- Windows: the libretro core no longer closes RetroArch on a `.m3u` line
+  whose ANSI bytes read like an unpaired surrogate (the ANSI playlist case now
+  has a test), and the Disk Inspector, the MIDI recording, the drive menu and
+  the session files no longer throw on a file name holding one. The UTF-8
+  path guard also catches `::fopen(` and `fopen (`.
+
+### Not closed
+
+- Where a Disk II write's end is not known (a restore forward in time, a
+  version-1 `PREWRITE` record, a RESET within 100 µs of a sector's end on the
+  bit-level sequencer), a completed sector whose last bytes did not change can
+  still be taken back.
+- A Super Serial Card receive interrupt can be lost when a byte arrives
+  during the millisecond of a restore.
+- A slot SmartPort card, or a Liron with its bus responder off, does not keep
+  a DiskCopy image's "formatted by an Apple II" byte in a session (the
+  interleave changes, no data).
+- A Linux home under `/net/…` and a Windows profile redirected to a share are
+  refused by the network-path fence for a session's recorded paths (the
+  embedded copy is used); drops, pickers and the command line are not fenced.
+- An 80-column text page is saved as two files, not atomically as a pair.
+- Two POM2 processes can mount one image writable with no warning (the second
+  writer's disk goes to a `.guest-…` copy; nothing is lost).
+
 ## 2026-12-02 — A fifth round of adversarial hunts, the Disk Inspector made to work, and Apple's drive chains
 
 Ten read-only hunts over the entry below, then their fixes; the Disk Inspector
@@ -22,10 +137,12 @@ Sessions, snapshots and input recordings written by the build of 2026-12-02
 could not be opened by POM2 1.3.0 or older: the Sony drive record had moved to
 version 2, and that record is in every machine's snapshot. It is version 1
 again, and the disk's angle is an optional tail that older builds ignore,
-written only while the disk turns. Proven by building 1.3.0's core from its
+written only while a disk is in the drive and turning. Proven by building 1.3.0's core from its
 tag and loading states written by the fixed and the unfixed code. The one
-exception is a Liron session saved while one of the card's own Sony mechanisms
-is turning (never the case with its bus responder on, the default). A
+exception is a Liron session saved with its bus responder off while one of
+the card's own Sony mechanisms holds a disk and turns. With the responder on
+(the default) the card writes its mechanisms' records without the angle (see
+the entry above). A
 DiskCopy image's "formatted by an Apple II" byte now survives a session and an
 SDK state, in an optional core section (`D35FMT`). A write in progress keeps
 the angle it was aimed with when the motor stops or the head crosses a speed
@@ -64,10 +181,10 @@ Owner's Guide (1986), the Apple II 3.5 Disk Controller Card Owner's Guide
 
 - A Liron bay with no disk is no longer a drive on the SmartPort chain. The
   guest numbers only the bays holding a disk, in bay order, at its INIT scan,
-  as the SmartPort card already did. A Liron with one disk in bay 5 presents
+  as the SmartPort card already did for a bay with no drive. A Liron with one disk in bay 5 presents
   one unit that ProDOS lists as S5,D1 and boots from, instead of fourteen
-  units of which thirteen were offline. Numbers hold until the next bus
-  reset. The session format is unchanged: sessions from 1.3.0 restore their
+  units of which thirteen were offline. Numbers hold until the next power
+  cycle (see the entry above for Ctrl-Reset). The session format is unchanged: sessions from 1.3.0 restore their
   fourteen numbers and today's sessions load in 1.3.0.
 - The Apple II 3.5 Disk Controller Card (`superdrive`) takes two drives, like
   the real card. A configuration saved with more units comes back with two; a
@@ -146,8 +263,7 @@ no longer refused. Pinned by `card_snapshot_contract`.
 ### Smaller things
 
 - On a PAL //e, graphics below a TEXT period came out over-saturated (the
-  monitor model's chroma gain fell as slowly as it rose); it now drops at once
-  when full bursts return.
+  monitor model's gain fell as slowly as it rose); it now drops at once.
 - On Windows, the Debugger no longer closes POM2 when a cc65 debug file, an
   ACME report or a source map names a file in the system's ANSI code page
   ("Démo.s"); a libretro `.m3u` saved in ANSI loads instead of crashing
@@ -166,15 +282,14 @@ no longer refused. Pinned by `card_snapshot_contract`.
 
 ### Not closed
 
-- The absolute saturation of the PAL //e picture is probably too high (about
-  2.5 to 3 times the photographs at the monitor's CHROMA detent), which makes
-  the gained-up colours clip; phone photographs do not settle the level.
+- The absolute saturation of the PAL //e picture is probably too high, which
+  makes the strongest colours clip; nothing measured settles the level yet.
 - The Disk Inspector draws no angle for a real Sony head, only its track.
 - A //c and a //c Plus accept more drives than Apple supports (two UniDisk 3.5
   on a //c; three external drives on a //c Plus): stated in the tooltips, not
   enforced.
 - A replay that diverges can still write a block device's in-memory image
-  before it is abandoned.
+  before it is abandoned. (Closed in the entry above.)
 
 ## 2026-12-02 — A Text Editor, the Disk Inspector's head trail, the PAL encoder, and the second open list
 
@@ -241,7 +356,8 @@ emulated machine's clock, so it stands still while the machine is paused and
 follows any speed setting. The trail is never state: no snapshot, session,
 rewind frame or replay check holds it.
 
-The window now also shows 3.5-inch disks, one side at a time. A WOZ or MOOF
+The window now also shows 3.5-inch disks (both sides side by side since the
+entry above). A WOZ or MOOF
 image is drawn from its capture. A `.po` or `.2mg` is drawn as the nominal
 layout of its sectors, and the window says so. For SmartPort units, which
 serve blocks with no modelled head, the head is placed on the last block
@@ -287,7 +403,8 @@ revolution at every drive select, and the //c Plus deselects after every
 block, so every read began at the index and the sector order made no
 difference. The angle now belongs to the drive: taken at motor spin-up, kept
 across a deselect and a head step, continuous across a speed zone, and saved
-in the drive's snapshot (version 2; older sessions read as before). Measured
+in the drive's snapshot (since the entry above: an optional tail of the
+version-1 record, which 1.3.0 reads and ignores). Measured
 on the //c Plus internal drive, 1600 blocks of an 800K ProDOS disk now read
 in 97.6 s instead of 173.7 s, the ProDOS banner of A2DeskTop comes at 3.8 s
 instead of 5.8 s, and a Macintosh-layout 2:1 disk takes the 248 s the real

@@ -7,6 +7,10 @@ set(_pom2_portable_cases
     # _WIN32 branches (MoveFileExW, the read-only attribute, FlushFileBuffers)
     # ran in no CI job until this one (2026-11-01 round-2 audit, item 4).
     atomic_file_replace
+    # A disk the last save could not write goes to a rescue copy (2026-12-03):
+    # the exclusive publish (MoveFileExW without REPLACE_EXISTING) and the
+    # failing saves it rescues from, on the file system that matters most.
+    media_rescue
     # Windows paths, proven where Windows runs (2026-11-29): UTF-8 names in
     # non-ASCII folders through every helper of src/Utf8Path.h, with the
     # runner's ANSI code page left as it is (no manifest on a test binary);
@@ -32,6 +36,9 @@ foreach(_case IN LISTS _pom2_portable_cases)
 endforeach()
 # A failed discovery must not turn a green Windows build into zero tests.
 list(LENGTH _pom2_portable_cases _pom2_portable_count)
+# The libretro core's .m3u reader, as the full suite builds utf8_paths.
+target_sources(test_utf8_paths PRIVATE ${CMAKE_SOURCE_DIR}/libretro/disk_playlist.cpp)
+target_include_directories(test_utf8_paths PRIVATE ${CMAKE_SOURCE_DIR}/libretro)
 # The two whose full-suite registration names the source tree.
 target_compile_definitions(test_key_chord_policy PRIVATE POM2_SOURCE_DIR=${CMAKE_SOURCE_DIR})
 target_compile_definitions(test_cli_kiosk PRIVATE POM2_TEST_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

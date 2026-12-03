@@ -147,10 +147,11 @@ StorageCoordinator::MediaCommandResult StorageCoordinator::setMediaBayCount(
         // A shrink never ejects on its own: the medium would have to be
         // flushed (a whole-file rewrite, not under this lock) and the user
         // did not ask for its bay to go. Name the bay to empty instead — by
-        // the number the media panel shows it under ("Unit 0" is drive 1).
+        // the number the media panel shows it under ("Bay 0" on the Liron,
+        // the one card offering the choice: its chain numbers are not bays).
         for (int bay = count; bay < media->bayCount(); ++bay)
             if (media->bayInfo(bay).loaded)
-                return commandError("eject unit " + std::to_string(bay) +
+                return commandError("eject bay " + std::to_string(bay) +
                                     " of slot " + std::to_string(slot) +
                                     " before shrinking the chain to " +
                                     std::to_string(count));

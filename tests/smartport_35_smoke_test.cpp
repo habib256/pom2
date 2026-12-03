@@ -565,6 +565,37 @@ void testRevolutionAnchorBelongsToTheDisk()
     drv.appendSnapshotState(still);
     assert(v130Accepts(still) && still.size() == 18);   // byte for byte what 1.3.0 wrote
 
+    // No tail for an EMPTY drive that turns — what a firmware's probe of an
+    // empty port leaves (a Liron's at every boot scan): its angle is never
+    // read and the next medium change drops it, and 1.3.0 compares a Liron's
+    // record byte for byte. Nor when the host says the angle is not its own
+    // (withAngle false: a Liron with its bus responder on).
+    {
+        pom2::Disk35Image none;
+        pom2::Sony35Drive empty;
+        empty.setImage(&none);
+        empty.ssW(false);
+        empty.seekPhaseW(0x2, 100); empty.seekPhaseW(0xA, 100); empty.seekPhaseW(0x2, 100);
+        assert(empty.isMotorOn() && empty.hasRevolutionAnchor());
+        std::vector<uint8_t> rec;
+        empty.appendSnapshotState(rec);
+        assert(v130Accepts(rec) && rec.size() == 18);
+        strobe(0x2, 4'000'000);
+        rec.clear();
+        drv.appendSnapshotState(rec, /*withAngle=*/false);
+        assert(v130Accepts(rec) && rec.size() == 18);
+        strobe(0x6, 4'100'000);
+    }
+    // A negative anchor (a zone step re-based it before cycle 0) round-trips.
+    {
+        std::vector<uint8_t> neg = snap;
+        const int64_t a = -12345;
+        for (int k = 0; k < 8; ++k) neg[18 + k] = static_cast<uint8_t>(static_cast<uint64_t>(a) >> (8 * k));
+        pom2::Sony35Drive back2;
+        back2.setImage(&img);
+        assert(back2.loadSnapshotState(neg.data(), neg.size()) && back2.revolutionAnchor(99) == a);
+    }
+
     // A write aimed with one anchor lands with it, whatever the anchor does
     // before the controller flushes (writeStart latches it with the track).
     {
@@ -591,6 +622,40 @@ void testRevolutionAnchorBelongsToTheDisk()
         a.writeFlux(start, start + 28 * 400, flux.data(), int(flux.size()), int64_t(1000) * POM2_IWM_TICKS_PER_CPU_CYCLE, 28);
         b.writeFlux(start, start + 28 * 400, flux.data(), int(flux.size()), int64_t(60'001) * POM2_IWM_TICKS_PER_CPU_CYCLE, 28);
         assert(a.debugCellStream() == b.debugCellStream() && a.debugCellStream() != cellsA);
+    }
+    // A write restored in progress (a session, an SDK state: mechanism record
+    // then the write state) is aimed with the RESTORED disk's angle, not with
+    // the one the live drive latched at its own last writeStart — another
+    // timeline's, which spliced the rest of the field elsewhere on the track.
+    {
+        pom2::Sony35Drive saved, live;
+        pom2::Disk35Image is, il;
+        assert(is.loadFile(p) && il.loadFile(p));
+        is.setWriteBackEnabled(true);
+        il.setWriteBackEnabled(true);
+        for (auto* d : {&saved, &live}) {
+            d->setImage(d == &saved ? &is : &il);
+            d->notifyMediaChange();
+            d->ssW(false);
+        }
+        saved.seekPhaseW(0x2, 1000); saved.seekPhaseW(0xA, 1000); saved.seekPhaseW(0x2, 1000);
+        live.seekPhaseW(0x2, 77'777); live.seekPhaseW(0xA, 77'777); live.seekPhaseW(0x2, 77'777);
+        saved.writeStart();
+        live.writeStart();                        // latches 77'777, another timeline
+        (void)saved.debugCellStream();            // the cache the write state carries
+        std::vector<uint8_t> mech, sws;
+        saved.appendSnapshotState(mech);
+        saved.appendSessionWriteState(sws);
+        assert(live.loadSnapshotState(mech.data(), mech.size()));
+        assert(live.loadSessionWriteState(sws.data(), sws.size()));
+        assert(live.revolutionAnchor(0) == 1000);
+        const int64_t start = 300'000 * POM2_IWM_TICKS_PER_CPU_CYCLE;
+        std::vector<int64_t> flux;
+        for (int k = 0; k < 400; ++k) flux.push_back(start + 14 + 28 * k);
+        const int64_t aim = int64_t(1000) * POM2_IWM_TICKS_PER_CPU_CYCLE;
+        saved.writeFlux(start, start + 28 * 400, flux.data(), int(flux.size()), aim, 28);
+        live.writeFlux(start, start + 28 * 400, flux.data(), int(flux.size()), aim, 28);
+        assert(saved.debugCellStream() == live.debugCellStream());
     }
     strobe(0x2, 3'000'000);
     assert(drv.revolutionAnchor(99) == 3'000'000);

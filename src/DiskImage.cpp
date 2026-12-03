@@ -2260,7 +2260,8 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
         // a nibble buffer. saveDirty() later re-packs the live bits
         // back into wozRaw at wozQtByteOff[qt].
         // A track TMAP leaves out takes the write (STORAGE-012).
-        if (wozQtBitCount[qt] == 0 && !allocateWozTrack(qt)) return;
+        if (wozQtBitCount[qt] == 0 &&
+            (pom2::replayWithholdsMediaWrite() || !allocateWozTrack(qt))) return;
         const int period = trackPeriod(qt);
         if (period <= 0) return;
 
@@ -2353,6 +2354,9 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
             const int dst = ((firstCell + c) % bitCount + bitCount) % bitCount;
             const uint8_t v = newBits[c] ? 1 : 0;
             if (bits[dst] != v) {
+                // A diverging replay changes no WOZ cell (Block512Backing.h):
+                // this is the first, nothing is spliced yet.
+                if (!changed && pom2::replayWithholdsMediaWrite()) return;
                 bits[dst] = v;
                 for (int k = 0; k < nAlias; ++k) bitStream[alias[k]][dst] = v;
                 changed = true;

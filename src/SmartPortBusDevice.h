@@ -134,8 +134,10 @@ public:
     bool unitHasMedia(int index) const;
 
     // ── Bus-side events, from whoever owns the IWM registers ─────────────
-    /// Machine reset, or the bus reset the firmware issues before an INIT
-    /// scan (PH0 + PH2 raised together, $C9E5).
+    /// The bus reset below plus the diagnostics counters: a power cycle, and
+    /// the //c port's RESET (its //c+ ROM INITs again after one —
+    /// `iic_external_smartport` G). Not a Liron's RESET, whose firmware sends
+    /// no INIT after it, so the chain keeps its numbers (LironCard::onReset).
     void reset();
     /// The bus reset alone (PH0 + PH2 raised together, $C9E5): protocol
     /// state AND the host-assigned chain numbers go, the diagnostics

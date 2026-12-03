@@ -309,6 +309,26 @@ void trailTime()
     CHECK(t.level(5080) == before);
     t.advance(2000);                                      // a rewind
     CHECK(t.age(2500) == dv::kNeverAccessed && t.age(1500) == 500);
+    // Bounded: a paused machine drawn for 100 000 frames (half an hour at
+    // 60 Hz) kept a knot a frame, forever — the drop counts shown time only.
+    dv::TrailTime held;
+    held.advance(7000);
+    for (int i = 0; i < 100'000; ++i) held.advance(7000);
+    CHECK(held.knotCount() == 1);
+    for (int i = 0; i < 100'000; ++i) held.advance(held.now() + 66);   // running: one segment
+    CHECK(held.knotCount() <= 3 && held.age(held.now() - 660) == 660);
+    for (int i = 0; i < 10'000; ++i)                      // turbo on and off every frame
+        held.advance(held.now() + 4000, i % 2 ? 1.0 : 80.0 / 4000.0);
+    CHECK(held.knotCount() < 64);
+    // The shown time runs ahead of the clock after a rewind and may pass
+    // 2^32: shownNow wraps like a stamp (a double above UINT32_MAX does not
+    // convert to uint32_t).
+    dv::TrailTime wrap;
+    wrap.advance(0xFFFFFF00u);
+    wrap.advance(0xFFFFFFF0u);
+    wrap.advance(100);                                    // the clock went back (or wrapped)
+    wrap.advance(1000);
+    CHECK(wrap.shownNow() == 884u);                       // 0xFFFFFFF0 + 900, modulo 2^32
     std::vector<uint32_t> r(32, 0), w(32, 0);
     r[3] = 1;                                             // read long ago
     std::vector<dv::BlockCell> cells;
@@ -402,6 +422,15 @@ void blockBacking()
     backing.stopObservingBlocks();
     CHECK(!backing.blocksObserved());
     CHECK(backing.readBlock(5, buf));
+
+    // An eject drops the map: an empty backing leaves the window's inventory,
+    // so the window could not let it go, and the next medium in the bay was
+    // recorded with the window closed.
+    backing.observeBlocks(TrailClock::counter(&cycles));
+    backing.eject();
+    CHECK(!backing.blocksObserved());
+    CHECK(backing.loadImage(a.string()));
+    CHECK(!backing.blocksObserved());
     backing.eject();
 }
 

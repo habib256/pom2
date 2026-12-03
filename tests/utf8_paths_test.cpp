@@ -40,6 +40,7 @@
 #include "Cc65DebugInfo.h"
 #include "DebuggerSourceMap.h"
 #include "DiskImage.h"
+#include "disk_playlist.hpp"
 #include "EmulationController.h"
 #include "PrinterRender.h"
 #include "ProgramLoad.h"
@@ -60,6 +61,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -217,6 +219,36 @@ void foreignBytes(const fs::path& dir)
     row(acme.text);
     assert(acme.sourceText.count(named) == 1 && "the listed text is filed under the name the row gives");
     fs::remove(dir / pom2::fsPath(named));
+
+    // The libretro core's .m3u (libretro/disk_playlist.cpp), saved by a
+    // Windows editor in the ANSI code page. On Windows fsPath reads "\xED\xA0
+    // \x80" as a lone surrogate (utf8()'s spelling of one), and the reader's
+    // u8string() of that path threw out of retro_load_game: the line now
+    // fails with a message, like any missing disk (bug hunt 2026-12-03).
+    const std::string demo = "D" + kE + "mo.dsk";
+    {
+        std::vector<char> zeros(143360, 0);
+        std::error_code ec;
+        assert(pom2::writeFileAtomic(dir / pom2::fsPath(demo), zeros.data(), zeros.size(), ec));
+    }
+    const auto playlist = [&](const std::string& line) {
+        const fs::path list = dir / pom2::fsPath("ansi.m3u");
+        { std::ofstream(list, std::ios::binary) << line << "\r\n"; }
+        std::string why;
+        auto disks = pom2::libretro::loadDiskList(list, why);
+        fs::remove(list);
+        return std::make_pair(std::move(disks), why);
+    };
+    const auto surrogate = playlist("\xED\xA0\x80.dsk");
+    assert(surrogate.first.empty() && !surrogate.second.empty());
+    const auto ansi = playlist("D\xE9mo.dsk");
+#ifdef _WIN32
+    assert(ansi.first.size() == 1 && fs::equivalent(ansi.first[0].path, dir / pom2::fsPath(demo)) &&
+           "the Windows-1252 line opens the disk it names");
+#else
+    assert(ansi.first.empty() && !ansi.second.empty() && "POSIX: the bytes name another file, absent");
+#endif
+    fs::remove(dir / pom2::fsPath(demo));
 }
 
 // The environment: a path variable read through the wide environment.

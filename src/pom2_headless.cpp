@@ -51,6 +51,7 @@
 #include "ClockCard.h"
 #include "DiskIICard.h"
 #include "EmulationController.h"
+#include "MediaRescue.h"
 #include "MediaSource.h"
 #include "Memory.h"
 #include "Mockingboard.h"
@@ -643,6 +644,10 @@ int main(int argc, char** argv)
     // the file, not the machine's memory mode. --iie changes the mode.
     // --wav mixes OFFLINE: no host device, the sample count follows the
     // emulated cycles, so the file does not depend on the host's timing.
+    // A disk the run's end cannot save goes to a rescue copy beside its
+    // image, or under user data when that folder cannot take it; stderr says
+    // where (MediaRescue.h). No next launch to show a notice at.
+    pom2::setMediaRescueFallbackDir(pom2::utf8(pom2::userDataDir() / "unsaved-media"));
     EmulationController controller(wavPath.empty() ? AudioDevice::OutputMode::Host
                                                    : AudioDevice::OutputMode::Offline);
     // Everything from here to `controller.start()` below runs before the

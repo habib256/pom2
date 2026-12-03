@@ -346,11 +346,6 @@ bool DiskIICard::flushDrive(int drive)
     return flushOutgoingForSwap(drive);
 }
 
-DiskIICard::~DiskIICard()
-{
-    (void)flushPendingWrites();
-}
-
 // Phase 1 of the two-phase mount — see the header. Pure file I/O against a
 // detached image: no card state is read or written, so this needs no lock.
 bool DiskIICard::prepareDisk(const std::string& path, bool writeBackEnabled,

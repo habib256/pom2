@@ -1157,7 +1157,7 @@ void W5100Device::receiveOnePacketRaw()
         if (isForUs || isBroadcast || acceptAll) break;
     }
     if (len <= 0) return;
-
+    pom2::noteHostExchange();   // a frame taken for the guest: no replay across it (W5100Device.h)
     // ARP for SIPR. The real chip answers it in hardware; this model invents
     // destination MACs and never spoke ARP, so a peer that has to LEARN the
     // guest's MAC — libslirp does, from ARP only, and drops its queued reply

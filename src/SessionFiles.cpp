@@ -9,6 +9,7 @@
 #include "RewindBuffer.h"
 #include "SnapshotIO.h"
 #include "Memory.h"
+#include "Utf8Path.h"
 
 #include <filesystem>
 #include <memory>
@@ -114,9 +115,10 @@ bool saveSessionFile(EmulationController& ctrl, const std::string& path, std::st
         if (c < 32 || c == 127) { error = "session path contains a control byte"; return false; }
     // Check the canonical destination, not a symlink's reassuring suffix.
     std::error_code ec;
-    // u8path: the path is UTF-8 everywhere POM2 makes one (a picker, the
-    // command line through the UTF-8 code page, JSON), Windows included.
-    const auto target = std::filesystem::weakly_canonical(std::filesystem::u8path(path), ec);
+    // UTF-8 everywhere POM2 makes one (a picker, the command line through
+    // Utf8Args, JSON). fsPath, not u8path: a picker's name holding a lone
+    // surrogate comes back from pom2::utf8 as bytes u8path throws on (MSVC).
+    const auto target = std::filesystem::weakly_canonical(pom2::fsPath(path), ec);
     if (ec || target.extension() != ".pom2session") {
         error = "session path must resolve to a .pom2session file"; return false;
     }

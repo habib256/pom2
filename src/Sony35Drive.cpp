@@ -1119,7 +1119,7 @@ constexpr uint16_t kSonySnapVersion = 1;
 constexpr uint16_t kSonySnapVersionMax = 2;
 }  // namespace
 
-void Sony35Drive::appendSnapshotState(std::vector<uint8_t>& out) const
+void Sony35Drive::appendSnapshotState(std::vector<uint8_t>& out, bool withAngle) const
 {
     byteio::putU32(out, kSonySnapMagic);
     byteio::putU16(out, kSonySnapVersion);
@@ -1138,10 +1138,16 @@ void Sony35Drive::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back(phases_);
     out.push_back(prevPhases_);
     byteio::putU64(out, lastStrobeCycle_);
-    // Optional tail: the disk's angle, only while it turns (a stopped disk
-    // has none, and its record stays byte for byte what 1.3.0 wrote — which
-    // a Liron session's canonical check in 1.3.0 compares).
-    if (motorOn_ && revAnchor_ != kNoAnchor) byteio::putU64(out, static_cast<uint64_t>(revAnchor_));
+    // Optional tail: the disk's angle, only while a disk turns (a stopped
+    // disk has none, and its record stays byte for byte what 1.3.0 wrote —
+    // which a Liron session's canonical check in 1.3.0 compares). An EMPTY
+    // drive's angle is never read (no medium, no transitions; writeFlux
+    // returns) and the next medium change drops it (notifyMediaChange), so
+    // it is not written either: the firmware's probe of an empty drive
+    // strobes MotorOn (a Liron's at every boot scan), and its record has to
+    // stay 1.3.0's.
+    if (withAngle && motorOn_ && revAnchor_ != kNoAnchor && isInserted())
+        byteio::putU64(out, static_cast<uint64_t>(revAnchor_));
 }
 
 bool Sony35Drive::loadSnapshotState(const uint8_t* data, std::size_t len, bool commit)
@@ -1175,12 +1181,19 @@ bool Sony35Drive::loadSnapshotState(const uint8_t* data, std::size_t len, bool c
     revAnchor_ = kNoAnchor;
     if (r.has(8)) {
         const int64_t a = static_cast<int64_t>(r.u64());
-        if (a == kNoAnchor || (a >= 0 && a <= INT64_MAX / POM2_IWM_TICKS_PER_CPU_CYCLE)) revAnchor_ = a;
+        // Negative is legal: a zone step early in a run re-bases the anchor
+        // before cycle 0 (rebaseAnchorForStep). The bound keeps `× ticks`
+        // inside 64 bits.
+        constexpr int64_t kBound = INT64_MAX / POM2_IWM_TICKS_PER_CPU_CYCLE;
+        if (a >= -kBound && a <= kBound) revAnchor_ = a;
     }
     // A restored machine is not mid-write: the arc that was open when the
-    // snapshot was taken died with the controller state around it.
+    // snapshot was taken died with the controller state around it. Its aim
+    // with it — writeAnchorTick_ was the LIVE drive's, latched in a timeline
+    // the restore abandons.
     writeActive_     = false;
     writeCursorTick_ = INT64_MIN;
+    writeAnchorTick_ = INT64_MIN;
     // The bit-cell cache is keyed on (track, side) and is a pure function of
     // the mounted image, so drop it rather than serialise ~100 KB per frame.
     invalidateCache();

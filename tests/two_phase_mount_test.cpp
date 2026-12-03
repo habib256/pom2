@@ -34,6 +34,7 @@
 
 #include "DiskIICard.h"
 #include "DiskImage.h"
+#include "MediaFileLock.h"
 
 #include <algorithm>
 #include <cassert>
@@ -140,6 +141,62 @@ void testPrepareThenInstallMounts()
     std::printf("[ OK ] prepare + install mounts the image\n");
     std::error_code ec;
     fs::remove(img, ec);
+}
+
+#ifndef _WIN32
+std::size_t openDescriptors()
+{
+    std::error_code ec;
+    std::size_t n = 0;
+    for (fs::directory_iterator it("/dev/fd", ec), end; !ec && it != end; it.increment(ec)) ++n;
+    return n;
+}
+#endif
+
+// ── 1b. a claim costs nothing once its disk is gone ──────────────────────
+// Every mount takes a lock file (MediaFileLock.h): one descriptor in phase 1,
+// handed to the drive by the install, closed when the disk leaves — at once,
+// or when the `DeferMediaFileReleases` standing for the machine lock ends.
+// A thousand inserts and ejects, both ways, must leave as many descriptors
+// open as before and no lock file behind.
+void testClaimsDoNotLeak()
+{
+#ifndef _WIN32
+    const fs::path a = tmpPath("pom2_two_phase_leak_a.nib");
+    const fs::path b = tmpPath("pom2_two_phase_leak_b.nib");
+    writeNibImage(a, 0xFF);
+    writeNibImage(b, 0xFF);
+    {
+        DiskIICard card(6);
+        const std::size_t before = openDescriptors();
+        for (int i = 0; i < 1000; ++i) {
+            auto prepared = std::make_unique<DiskImage>();
+            std::string error;
+            assert(DiskIICard::prepareDisk(((i & 1) ? a : b).string(), false, *prepared, error));
+            if (i % 3 == 0) {
+                pom2::DeferMediaFileReleases deferred;   // the machine lock's
+                assert(card.installDisk(0, std::move(*prepared)));
+                if (i % 2 == 0) assert(card.ejectDisk(0));
+            } else {
+                assert(card.installDisk(0, std::move(*prepared)));
+                if (i % 2 == 0) assert(card.ejectDisk(0));
+            }
+        }
+        (void)card.ejectDisk(0);
+        const std::size_t after = openDescriptors();
+        if (after != before)
+            std::printf("descriptors: %zu before, %zu after\n", before, after);
+        assert(after == before && "a mount's claim left a descriptor open");
+    }
+    assert(!pom2::mediaFileLockedElsewhere(a.string()) && !pom2::mediaFileLockedElsewhere(b.string()));
+    std::error_code ec;
+    for (const fs::path& p : {a, b}) {
+        const fs::path lockFile = pom2::detail::mediaLockFileFor(p.string());
+        assert(lockFile.empty() || !fs::exists(lockFile, ec));
+        fs::remove(p, ec);
+    }
+    std::printf("[ OK ] 1000 inserts and ejects leave no descriptor and no lock file\n");
+#endif
 }
 
 // ── 2. the failure paths report rather than half-mount ───────────────────
@@ -767,11 +824,61 @@ void testTornFieldThatDecodesStillGoesBack()
     for (const auto& p : {d1, d2, recovered1, recovered2, src}) fs::remove(p, ec);
 }
 
+// ── 15. a Step Back into the coast after a COMPLETED sector ──────────────
+// The program writes a whole sector (its epilogue laid), then switches the
+// motor off with Q7 still high: the drive coasts, the spindle stops, and the
+// completed sector stays. The debugger goes back to a frame in the coast and
+// the disk is ejected there. The new data differ from the old in the first
+// byte only, so the last nibble the write CHANGED sits early in the field:
+// read as where the write stopped, it made the completed sector look
+// unfinished, and the eject put the old one back — the program's save lost.
+void testStepBackIntoCoastKeepsCompletedSector()
+{
+    fs::path recovered1;
+    const fs::path d1 = freshSectorImage("pom2_two_phase_coast_done.dsk", recovered1);
+    const std::vector<uint8_t> pristine = readFile(d1);
+    const fs::path src = tmpPath("pom2_two_phase_coast_done_src.dsk");
+    std::vector<uint8_t> wanted = pristine;
+    wanted[0] ^= 0x80;   // track 0, sector 0, its first byte
+    std::ofstream(src, std::ios::binary | std::ios::trunc)
+        .write(reinterpret_cast<const char*>(wanted.data()), static_cast<std::streamsize>(wanted.size()));
+    auto other = std::make_unique<DiskImage>();
+    assert(other->loadFile(src.string()));
+    // Sector 0's data field of track 0 (the first one: DOS order, the first
+    // data field of the raw track is physical sector 0 = logical 0).
+    const int field = dataField(*other, 0);
+    const int epilogueDone = field + 3 + 342 + 1 + 3 + 1;   // DE AA EB, then one sync byte
+
+    DiskIICard card(6);
+    card.setWriteBackEnabled(true);
+    assert(card.insertDisk(0, d1.string()));
+    writeTrackOf(card, 0, *other, epilogueDone);
+    card.deviceSelectRead(0x8);              // motor off, Q7 still high: the coast
+    std::vector<uint8_t> coasting;
+    card.appendSnapshotState(coasting);      // a rewind frame in the coast
+    card.advanceCycles(3'000'000);           // the spindle stops under the write
+    assert(!card.writeSessionOpen(0));
+    assert(card.flushDrive(0));
+    const std::vector<uint8_t> saved = readFile(d1);
+    assert(saved == wanted && "test setup failed: the completed sector did not reach the file");
+
+    card.loadSnapshotState(coasting.data(), coasting.size());
+    assert(card.writeSessionOpen(0));
+    assert(card.ejectDisk(0));
+    assert(readFile(d1) == wanted && "a Step Back into the coast rolled a completed sector back");
+    assert(!fs::exists(recovered1));
+
+    std::printf("[ OK ] a Step Back into the coast keeps a completed sector\n");
+    std::error_code ec;
+    for (const auto& p : {d1, recovered1, src}) fs::remove(p, ec);
+}
+
 } // namespace
 
 int main()
 {
     testPrepareThenInstallMounts();
+    testClaimsDoNotLeak();
     testFailurePaths();
     testSameFileWithUnsavedWritesIsNotRolledBack();
     testOutgoingMediumIsFlushed();
@@ -785,6 +892,7 @@ int main()
     testProgramEndedWriteStillRefused();
     testFormatCutGoesBackWhole();
     testTornFieldThatDecodesStillGoesBack();
+    testStepBackIntoCoastKeepsCompletedSector();
     std::printf("two_phase_mount: all assertions passed\n");
     return 0;
 }

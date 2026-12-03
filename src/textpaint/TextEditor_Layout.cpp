@@ -33,6 +33,7 @@
 
 #include "hgrpaint/PageMonitor.h"   // shownPageNotice: the page-left-the-screen wording
 #include "hgrpaint/PaintLayout.h"
+#include "TextPageFiles.h"
 
 #include "imgui.h"
 #include "IconsFontAwesome6.h"
@@ -106,47 +107,32 @@ const char* const kHelp =
     "Every write goes to the Apple II's memory at once; screen holes\n"
     "($x78-$x7F) are never touched.";
 
-// "NAME#06AAAA": the host exchange convention (HostFileTag.h, hostFileTag):
-// type $06 (binary), aux = the page base — BLOAD-able at its address.
-std::string pageTag(uint16_t base)
-{
-    char t[8];
-    std::snprintf(t, sizeof t, "#06%04X", base);
-    return t;
-}
-
-// The name without its "#TTAAAA" tag (HostFileTag.h's form: '#' and six hex
-// digits at the end), so a save re-tags with the CURRENT page's address.
-std::string untagged(std::string name)
-{
-    if (name.size() >= 7 && name[name.size() - 7] == '#' &&
-        std::all_of(name.end() - 6, name.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; }))
-        name.resize(name.size() - 7);
-    return name;
-}
-
-// An 80-column page is TWO files, each a 1 KB BIN that BLOADs at the page:
-// NAME#06AAAA holds the main half (the odd columns), NAME.AUX#06AAAA the
-// aux half (the even ones) — loaded with 80STORE and PAGE2 on, a BLOAD of
-// it lands in aux memory. One 2 KB file under a BIN tag would have BLOADed
+// The file names (TextPageFiles.h: the tag, the ".AUX" half, which pair a
+// save writes and which pair a load reads), joined here to a folder.
+using files::pageTag;
+using files::untagged;
+using files::endsWithAux;
+using files::PagePair;
+// The two halves a SAVE writes, from the name picked: re-tagged with the
+// page's address. An 80-column page is TWO 1 KB BIN files (NAME#06AAAA main,
+// NAME.AUX#06AAAA aux): one 2 KB file under a BIN tag would have BLOADed
 // over $0800-$0BFF (bug hunt r5 textedit 5).
-const char* const kAuxSuffix = ".AUX";
-bool endsWithAux(const std::string& stem)
-{
-    return stem.size() >= 4 && std::equal(stem.end() - 4, stem.end(), kAuxSuffix,
-                                          [](char a, char b) { return std::toupper(static_cast<unsigned char>(a)) == b; });
-}
-struct PagePair { std::string main, aux; };
-// The two halves' paths from either one's.
 PagePair pairOf(const std::string& path, uint16_t base)
 {
-    namespace fs = std::filesystem;
-    const fs::path p(pom2::fsPath(path));
-    std::string stem = untagged(pom2::utf8(p.filename()));
-    if (endsWithAux(stem)) stem.resize(stem.size() - 4);
-    const std::string tag = pageTag(base);
-    return { pom2::utf8(p.parent_path() / pom2::fsPath(stem + tag)),
-             pom2::utf8(p.parent_path() / pom2::fsPath(stem + kAuxSuffix + tag)) };
+    const std::filesystem::path p(pom2::fsPath(path));
+    const PagePair n = files::savePair(pom2::utf8(p.filename()), base);
+    return { pom2::utf8(p.parent_path() / pom2::fsPath(n.main)),
+             pom2::utf8(p.parent_path() / pom2::fsPath(n.aux)) };
+}
+// The two halves a LOAD reads: the one picked and the one beside it, under
+// the picked file's own tag — not the current page's, which loaded another
+// pair of the same stem, or none (bug hunt round 6).
+PagePair loadPairOf(const std::string& path)
+{
+    const std::filesystem::path p(pom2::fsPath(path));
+    const PagePair n = files::loadPair(pom2::utf8(p.filename()));
+    return { pom2::utf8(p.parent_path() / pom2::fsPath(n.main)),
+             pom2::utf8(p.parent_path() / pom2::fsPath(n.aux)) };
 }
 
 bool readExactly(const std::string& path, std::size_t want, std::vector<uint8_t>& out)
@@ -157,6 +143,16 @@ bool readExactly(const std::string& path, std::size_t want, std::vector<uint8_t>
     in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()));
     out.resize(static_cast<std::size_t>(in.gcount()));
     return out.size() == want;
+}
+
+// Why a file is not a 1 KB page, by its real size: readExactly stops one
+// byte past the page, so its count said "1025 bytes" of any longer file.
+std::string notAPage(const std::string& path)
+{
+    std::error_code ec;
+    const std::uintmax_t size = std::filesystem::file_size(pom2::fsPath(path), ec);
+    if (ec) return " cannot be read";
+    return " is " + std::to_string(size) + " bytes, not a 1 KB text page";
 }
 
 } // namespace
@@ -583,12 +579,11 @@ bool TextEditor::loadPage(const std::string& path)
     std::string err;
     if (!col80) {
         if (!readExactly(path, kPageBytes, bytes))
-            err = name + (bytes.empty() ? " cannot be read" : " is " + std::to_string(bytes.size()) +
-                          " bytes, not a 1 KB text page");
+            err = name + notAPage(path);
     } else if (readExactly(path, 2 * kPageBytes, bytes)) {
         // An earlier POM2 pair in one file ([aux][main]): still read.
     } else {
-        const PagePair pair = pairOf(path, base());
+        const PagePair pair = loadPairOf(path);
         std::vector<uint8_t> mainHalf, auxHalf;
         if (!readExactly(pair.main, kPageBytes, mainHalf))
             err = pom2::utf8(pom2::fsPath(pair.main).filename()) + " (the main half) is missing or not 1 KB";
@@ -611,7 +606,7 @@ bool TextEditor::loadPage(const std::string& path)
         for (int x = 0; x < cols(); ++x)
             setCell(x, y, bytes[static_cast<std::size_t>(cellBufferOffset(x, y, cols()))]);
     endEdit();
-    filePath = col80 ? pairOf(path, base()).main : path;
+    filePath = col80 ? loadPairOf(path).main : path;
     char at[8];
     std::snprintf(at, sizeof at, "%04X", base());
     status = "Loaded " + name + (col80 ? " (both halves)" : "") + " into $" + at;

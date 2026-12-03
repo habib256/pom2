@@ -405,6 +405,33 @@ int main()
         CHECK(pom2::mediaArchiveExtension(disk) == nullptr);
     }
 
+    // 4b'. A download that is an archive POM2 cannot open (a truncated zip, a
+    //      server's error text that is not HTML) is dropped from the cache:
+    //      a cache hit opens no socket, and it refused the URL for good
+    //      (bug hunt 2026-12-03). A local archive the user gave stays.
+    {
+        const std::vector<uint8_t> zipped = zipStored({ { "a.dsk", disk } });
+        const std::vector<uint8_t> cut(zipped.begin(), zipped.begin() + 40);   // a cut-off zip
+        const std::string text = "{\"error\":\"quota exceeded\"}";
+        struct Bad { const char* url; std::vector<uint8_t> body; const char* ext; };
+        for (const Bad& broken : { Bad{ "http://127.0.0.1:9/cut.zip", cut, "" },
+                                Bad{ "http://127.0.0.1:9/cut", cut, ".zip" },
+                                Bad{ "http://127.0.0.1:9/junk.gz", std::vector<uint8_t>(text.begin(), text.end()), "" },
+                                Bad{ "http://127.0.0.1:9/junk.shk", std::vector<uint8_t>(text.begin(), text.end()), "" } }) {
+            fs::path stale = pom2::mediaUrlCachePath(broken.url, cache);
+            stale += broken.ext;
+            put(stale, broken.body);
+            r = pom2::resolveMediaSource(broken.url, cache);
+            CHECK(!r.ok && !r.error.empty());
+            CHECK(!fs::exists(stale) && "an archive that cannot open is not kept as the URL's copy");
+        }
+        const fs::path local = dir / "own-broken.zip";
+        put(local, cut);
+        r = pom2::resolveMediaSource(local.string(), cache);
+        CHECK(!r.ok && fs::exists(local) && "the user's own archive is never removed");
+        fs::remove(local, ec);
+    }
+
     // 4c. The cache key (bug hunt 2026-11-07). Two URLs with one last
     //     segment and one 32-bit FNV-1a: the old key gave them one cache
     //     copy, and a hit opens no socket, so whichever came first was

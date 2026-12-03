@@ -800,6 +800,18 @@ physical write-protection flag. Some block controllers can still modify
 their in-memory copy while write-back is disabled. Use the disk's
 **Write-protected** control when the guest must see a protected medium.
 
+If a disk still cannot be saved when POM2 closes — a full drive, a read-only
+folder, an image file that was deleted, moved, or is held open by another
+program — the guest's disk is not thrown away: POM2 writes it whole to a
+**rescue copy** named `<name>.guest-<date>-<time>` next to the image, or, when
+that folder cannot take it, in the `unsaved-media` folder of POM2's user data
+folder (`~/Library/Application Support/POM2` on macOS, `%LOCALAPPDATA%\POM2`
+on Windows, `~/.local/share/POM2` on Linux). The image
+itself is never touched. The next launch opens a window listing each copy,
+with a button that shows its folder; mount a copy to check it, then rename it
+over the image to keep it. The command-line runner and the libretro core write
+the same copy and report it in their log.
+
 You can organise your own collection with these folders:
 
 ```text

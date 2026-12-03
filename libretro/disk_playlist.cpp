@@ -20,7 +20,7 @@ namespace {
 
 std::string extension(const std::filesystem::path& path)
 {
-    std::string suffix = path.extension().u8string();
+    std::string suffix = pom2::utf8(path.extension());
     for (char& c : suffix)
         if (c >= 'A' && c <= 'Z')
             c = static_cast<char>(c + ('a' - 'A'));
@@ -40,11 +40,11 @@ std::ifstream openFile(const std::filesystem::path& path, const std::string& loc
 {
     std::error_code status;
     if (!std::filesystem::is_regular_file(path, status)) {
-        error = location + ": expected a regular file: " + path.u8string();
+        error = location + ": expected a regular file: " + pom2::utf8(path);
         return {};
     }
     std::ifstream stream(path, std::ios::binary);
-    if (!stream) error = location + ": cannot open " + path.u8string();
+    if (!stream) error = location + ": cannot open " + pom2::utf8(path);
     return stream;
 }
 
@@ -53,26 +53,26 @@ DiskEntry diskEntry(std::filesystem::path path, std::string_view label,
 {
     const auto suffix = extension(path);
     if (suffix == ".m3u") {
-        error = location + ": nested playlists are unsupported: " + path.u8string();
+        error = location + ": nested playlists are unsupported: " + pom2::utf8(path);
         return {};
     }
     if (suffix != ".dsk" && suffix != ".do" && suffix != ".po"
             && suffix != ".nib" && suffix != ".woz" && suffix != ".2mg" && suffix != ".2img"
             && suffix != ".hdv" && suffix != ".d13") {
-        error = location + ": unsupported disk image: " + path.u8string();
+        error = location + ": unsupported disk image: " + pom2::utf8(path);
         return {};
     }
     // No Apple II medium is bigger: a multi-gigabyte file named .dsk is not
     // read whole to be hashed (the web build aborts on running out).
     std::error_code size;
     if (std::filesystem::file_size(path, size) > (64ull << 20) && !size) {
-        error = location + ": too large for an Apple II disk image: " + path.u8string();
+        error = location + ": too large for an Apple II disk image: " + pom2::utf8(path);
         return {};
     }
     auto stream = openFile(path, location, error);
     if (!error.empty()) return {};
     const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(stream), {}};
-    std::string name = label.empty() ? path.stem().u8string() : std::string(label);
+    std::string name = label.empty() ? pom2::utf8(path.stem()) : std::string(label);
     return {std::move(path), std::move(name), pom2::hashMediaBytes(bytes.data(), bytes.size())};
 }
 
@@ -111,8 +111,8 @@ DiskEntry loadDiskImage(const std::filesystem::path& path, std::string& error)
     if (path.empty()) { error = "A disk image path is required."; return {}; }
     std::error_code absolute;
     const auto source = std::filesystem::absolute(path, absolute);
-    if (absolute) { error = "Cannot resolve " + path.u8string() + ": " + absolute.message(); return {}; }
-    if (source.u8string().find('\0') != std::string::npos) {
+    if (absolute) { error = "Cannot resolve " + pom2::utf8(path) + ": " + absolute.message(); return {}; }
+    if (pom2::utf8(source).find('\0') != std::string::npos) {
         error = "The content path contains a null byte.";
         return {};
     }
@@ -125,8 +125,8 @@ std::vector<DiskEntry> loadDiskList(const std::filesystem::path& content, std::s
     if (content.empty()) { error = "A disk image or M3U playlist path is required."; return {}; }
     std::error_code absolute;
     const auto source = std::filesystem::absolute(content, absolute);
-    if (absolute) { error = "Cannot resolve " + content.u8string() + ": " + absolute.message(); return {}; }
-    const auto location = source.u8string();
+    if (absolute) { error = "Cannot resolve " + pom2::utf8(content) + ": " + absolute.message(); return {}; }
+    const auto location = pom2::utf8(source);
     if (location.find('\0') != std::string::npos) {
         error = "The content path contains a null byte.";
         return {};

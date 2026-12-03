@@ -96,6 +96,7 @@
 #include "SuperSerialCard.h"
 #include "Toolbar_ImGui.h"
 #include "CommandPalette_ImGui.h"
+#include "UnsavedMediaNotice_ImGui.h"
 
 #include "imgui_internal.h"   // BeginViewportSideBar (status bar)
 #include "Utf8Path.h"
@@ -1940,6 +1941,7 @@ void MainWindow::render()
 
     renderTapeFileDialogs();
     renderRomDownloadOffer();
+    pom2::renderUnsavedMediaNotice();   // disks the last quit could not save
     renderPasteFileDialog();
     renderSessionFileDialog();
     renderHdvFileDialog();

@@ -152,7 +152,7 @@ std::vector<DriveView> gather(const StateAccess& state, EmulationController& ctl
         d.kind = dev.kind;
         d.loaded = dev.loaded();
         d.path = dev.path();
-        d.label = dev.label + "  " + (d.loaded ? fsPath(d.path).filename().u8string() : "Empty");
+        d.label = dev.label + "  " + (d.loaded ? pom2::utf8(fsPath(d.path).filename()) : "Empty");
         if (dev.card) {
             d.pos = dev.card->getQuarterTrack(dev.drive);
             d.turn = angles ? dev.card->headTurn(dev.drive) : -1.f;

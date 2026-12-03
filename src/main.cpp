@@ -45,6 +45,7 @@
 #include "CassetteDevice.h"
 #include "ChildProcess.h"
 #include "Disk35Image.h"
+#include "MediaRescue.h"
 #include "PersistentFs.h"
 #include "ResourcePaths.h"
 #include "SessionLoadQueue.h"
@@ -326,6 +327,16 @@ int main(int argc, char* argv[])
             pom2::log().info("POM2", "swept " + std::to_string(swept) +
                              " stale temp file(s) from " + pom2::utf8(cfgDir));
     }
+#ifndef __EMSCRIPTEN__
+    // A disk the quit cannot save goes to a rescue copy beside its image, or
+    // here when that folder cannot take it, and the next launch says where
+    // (MediaRescue.h, UnsavedMediaNotice_ImGui.cpp). Set before any card.
+    {
+        const std::filesystem::path unsaved = pom2::userDataDir() / "unsaved-media";
+        pom2::setMediaRescueFallbackDir(pom2::utf8(unsaved));
+        pom2::setMediaRescueNoticeFile(pom2::utf8(unsaved / "pending-notice.txt"));
+    }
+#endif
 
     bool helpRequested = false;
     auto plan = pom2::parseCli(argc, argv, helpRequested);

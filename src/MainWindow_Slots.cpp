@@ -916,9 +916,10 @@ void MainWindow::renderMediaPanel()
                     }
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip(
-                            "Units on the card's SmartPort chain — 3.5\" or hard-disk "
-                            "images. 0/1 are drive 1/2 of slot %d;\nProDOS 8 2.4+ shows "
-                            "units 2+ under other slots with no disk device (14 devices "
+                            "Bays on the card's SmartPort chain — 3.5\" or hard-disk "
+                            "images. A bay with no disk is no drive: the first two\nbays "
+                            "holding one are drive 1/2 of slot %d; ProDOS 8 2.4+ shows "
+                            "the others under other slots with no disk device (14 devices "
                             "at most).\nThe firmware counts the chain at boot: reboot to "
                             "see a change.\nApple supports two UniDisk 3.5 per card or "
                             "//c; more is a modern-device extension.", s);

@@ -29,6 +29,7 @@
 #include "Logger.h"
 #include "Memory.h"
 #include "NativeFileDialog.h"
+#include "PalColourEncoder.h"     // the canvas's block colours on a PAL //e
 #include "PinchZoom_ImGui.h"
 #include "textpaint/TextPageModel.h"   // the text page's cell layout
 
@@ -261,6 +262,13 @@ bool Pom2HgrPaintHost::showPage(int mode, bool page2, bool col80)
         displayNote_ = "This machine has no double hi-res / lo-res: the screen was left as it is";
         return false;
     }
+    // Already on screen, every switch as the pick would set it: nothing to
+    // write, and so no change by hand either — re-clicking the page shown
+    // ended an input recording (bug hunt round 6).
+    const Memory::DisplayState d = st.memory().getDisplayState();
+    if (hgrpaint::pickAlreadyShown(mode, page2, col80, d.textMode, d.mixedMode, d.hiRes, d.page2,
+                                   d.eightyCol, d.dhgr, d.eightyStore, st.memory().isIIE()))
+        return true;
     emu_->noteChangedByHand();     // a Step Back must not silently undo the editor's write
     applyDisplayLocked(st.memory(), mode, page2, col80);
     return true;
@@ -391,6 +399,16 @@ void Pom2HgrPaintHost::setCanvasPipeline(int idx)
     canvasPipe_ = std::clamp(idx, 0, 5);
 }
 
+const uint32_t* Pom2HgrPaintHost::canvasBlockColours() const
+{
+    // The three LUT pipelines paint a solid block straight from the display's
+    // composite palette (Apple2Display::compositePalette): on a PAL //e, the
+    // encoder's. The RGB, AppleWin and OE ones never matched kGrPalette and
+    // are left as they were.
+    return (canvasPalEnc_ && canvasPipe_ >= 0 && canvasPipe_ <= 2)
+               ? pom2::palenc::palette().data() : nullptr;
+}
+
 void Pom2HgrPaintHost::renderScratch(ScratchMode m, const uint8_t* main8k,
                                      const uint8_t* aux8k, uint32_t* outRgba,
                                      bool mono)
@@ -461,7 +479,8 @@ void Pom2HgrPaintHost::renderScratch(ScratchMode m, const uint8_t* main8k,
     // colours on a PAL //e (bug hunt r5 palenc 1).
     if (emu_) {
         auto st = emu_->lockState();
-        gfx_->setPalEncoderOverride(Apple2Display::palEncoderFor(st.memory()) ? 1 : 0);
+        canvasPalEnc_ = Apple2Display::palEncoderFor(st.memory());
+        gfx_->setPalEncoderOverride(canvasPalEnc_ ? 1 : 0);
     }
     gfx_->render(*scratch_);
 
