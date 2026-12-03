@@ -11165,6 +11165,7 @@ pom2_add_headless_test(test_page_monitor_policy
 pom2_add_headless_test(test_disk_head_trail
     NAME disk_head_trail TIMEOUT 20 PORTABLE
     SOURCES disk_head_trail_test.cpp ${CMAKE_SOURCE_DIR}/src/DiskInspectorView.cpp
+            ${CMAKE_SOURCE_DIR}/src/BlockVolumeMap.cpp ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
     LINK_LIBRARIES pom2_core_test)
 
 # The Disk Inspector over a real machine (DiskInspectorDevices::gather, once
@@ -11175,7 +11176,7 @@ pom2_add_headless_test(test_disk_head_trail
 pom2_add_headless_test(test_disk_inspector_devices
     NAME disk_inspector_devices TIMEOUT 120
     SOURCES disk_inspector_devices_test.cpp ${CMAKE_SOURCE_DIR}/src/DiskInspectorDevices.cpp
-            ${CMAKE_SOURCE_DIR}/src/DiskInspectorView.cpp
+            ${CMAKE_SOURCE_DIR}/src/DiskInspectorView.cpp ${CMAKE_SOURCE_DIR}/src/BlockVolumeMap.cpp
     LINK_LIBRARIES pom2_core_test)
 
 # The Text editor's model (textpaint/): page cells and screen holes, ASCII <->
@@ -11945,6 +11946,7 @@ add_executable(disk_inspector_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/DiskInspectorDevices.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskInspectorPaint.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskInspectorView.cpp
+    ${CMAKE_SOURCE_DIR}/src/BlockVolumeMap.cpp
     ${CMAKE_SOURCE_DIR}/src/MemoryHeatmap.cpp
     ${CMAKE_SOURCE_DIR}/src/MemoryHeatmapView.cpp
     ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp

@@ -10,6 +10,24 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-03 — The Disk Inspector: a hard disk's structure, and a Fade slider
+
+- **A hard disk shows what is on it.** Its block map was one flat slate until
+  the guest read something. Each block now has the colour of what it holds
+  (boot, directories, bit map, indexes, files by kind, free space) and a
+  brightness from the variety of its bytes; a legend counts them and the
+  tooltip names the file. A volume that is not ProDOS shows its contents only.
+  The scan reads through a peek, not `readBlock`, which is the guest's access:
+  it would have lit the map and started the disk turbo.
+- **Fade slider**: how long a read or a write stays on the picture, 0.25 to
+  60 s, kept between runs (`disk_inspector_fade`). Pulling it up brings back
+  marks already faded, so the time map now keeps the turbo's changes of rate
+  for twice the longest fade, not twice 3 s.
+- The transitions scale is drawn only when a floppy is shown.
+
+Pinned by `disk_head_trail` and `disk_inspector_devices`; probe
+`disk_inspector_ui_probe`.
+
 ## 2026-12-03 — Your own fonts in the Paint editor, and no more blinking notice
 
 - **The Text tool loads fonts** (issue #28, bRubble6502): TrueType, BDF, or a

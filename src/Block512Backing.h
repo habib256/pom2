@@ -508,6 +508,13 @@ public:
         blockTrail_->fit(mountId(), static_cast<uint32_t>(blockCount()));
     }
     void stopObservingBlocks() { blockTrail_.reset(); }
+    /// A block's bytes, for the Disk Inspector's volume scan: no activity,
+    /// no stamp, no turbo — not an access the guest made. Null out of range;
+    /// valid under `stateMutex` only.
+    const uint8_t* peekBlock(uint32_t blk) const
+    {
+        return blk < blockCount() ? &image_[static_cast<size_t>(blk) * kBlockBytes] : nullptr;
+    }
     bool blocksObserved() const { return blockTrail_ != nullptr; }
     void takeBlockTrail(pom2::BlockTrail::View& out)
     {

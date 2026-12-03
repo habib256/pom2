@@ -14912,14 +14912,17 @@ pinned by `disk_head_trail`); the ImGui / GL painting is
   under light, readable on a pale nominal layout), the other dimmed. A unit
   that serves blocks has no head: the window puts one on the track, side and
   sector of the last block it served, labelled *Derived from block access*,
-  while that access is under ~3 s old on the window's time (below)
+  while that access is younger than the fade, on the window's time (below)
   (`placeOf35`, the inverse of `Disk35Image::blockIndexFor`).
 - **Head trail** (ticked by default, beside *Show head*). Each position
   (quarter-track; `track * 2 + side` on a 3.5") keeps the stamp of the last
   read pass and of the last write, drawn as FULL rings (at 300 rpm the head
   sweeps a whole track in 200 ms; a Disk II write is a full ring too, not the
   arc written) in the Memory Heatmap's read and write colours
-  (`heatview::kindColour`), fading over ~3 s. **Recorded by the drive, at
+  (`heatview::kindColour`), fading over the **Fade** slider's
+  time (0.25-60 s, logarithmic, 3 s by default and on a right-click;
+  `TrailTime::setFadeSeconds`, setting `disk_inspector_fade`; it changes how
+  existing marks are drawn, not when they were made). **Recorded by the drive, at
   events only** — a head step stamps every position it crosses
   (`DiskIICard::carryAngleAcrossStep`, `Sony35Drive` StepOn), a motor stop
   or a drive deselected stamps where the head was (`stopSpindle`,
@@ -14960,8 +14963,8 @@ pinned by `disk_head_trail`); the ImGui / GL painting is
   frame counted at the machine's normal rate (`rate` = base budget / turbo
   budget, `EmulationController::getBaseCyclesPerFrame` /
   `getCyclesPerFrame`); a piecewise-linear map from the beam's clock, one
-  knot per change of rate (a turbo starting or ending) over the last 6 s of
-  shown time, none for a frame in which the clock did not move — a knot a
+  knot per change of rate (a turbo starting or ending) over the last 120 s of
+  shown time (twice the longest fade: a slider pulled up must find them), none for a frame in which the clock did not move — a knot a
   frame grew without bound while paused. Paused it stands; the speed menu's
   pacing still scales it.
 - **Block devices: a block map, not a platter.** POM2 models no geometry for
@@ -14970,8 +14973,8 @@ pinned by `disk_head_trail`); the ImGui / GL painting is
   blocks: 256 x 256), max-pooled per kind when the window has fewer pixels
   than blocks (the freshest access of each cell wins), lit in the same two
   colours; the tooltip gives the block number and its last read / write.
-  Unlit blocks are a visible slate (past the volume's end near black), so a
-  map nobody has read yet still reads as a map ("No access yet"); a block
+  Under the marks each block has the colour of **what it holds** (below); a
+  fresh mark dims it, so an access reads blue or red over any of them; a block
   touched since the map began keeps a faint tint once its mark has faded
   (the Memory Heatmap's "trail"); below 3 px a block, lit cells spread to
   their neighbours (`dilateBlocks`) and the last block served is ringed;
@@ -14990,6 +14993,25 @@ pinned by `disk_head_trail`); the ImGui / GL painting is
   window releases from. The SDK's hard-disk states
   read whole volumes through `readBlock`, but no SDK host gives a clock, so
   nothing is recorded there.
+- **What the blocks hold** (`BlockVolumeMap.*`, owner 2026-12-03: a hard disk
+  was a flat slate until the guest read it). Boot blocks, directories, bit
+  map, index blocks, each file's data by kind (program, text, picture, other —
+  by ProDOS type; a BIN of hi-res size on a hi-res page counts as a picture,
+  grade F), free blocks, blocks marked used that no file owns, blocks past the
+  volume's own count; brighter with the number of different bytes in the block
+  (blank, text, code, packed), every other file a shade darker so neighbours
+  part. The legend (with counts) stands beside the map, or under it in a narrow
+  pane; the tooltip names the file and the byte offset. Not a ProDOS volume:
+  contents only. `BlockVolumeScan` works in slices, one per window frame:
+  under the lock (`gather`) at most 48 directory / index blocks followed and
+  512 KiB copied, then `digest` unlocked; about a second for 32 MiB, shown as
+  it is built. A rescan follows the writes the block trail counts, at most once
+  a second, the finished map staying on show; Refresh and the window's
+  reappearance force one. It reads through `Block512Backing::peekBlock`, never
+  `readBlock`: that is the guest's access, which would light the map and start
+  the disk turbo (pinned by `disk_inspector_devices`). Every block is claimed
+  once and every number range-checked, so a hostile volume ends the scan after
+  one visit per block (`disk_head_trail`: random bytes, loops, truncation).
 - **Drive in use** (owner, 2026-12-02): the first entry of each pane's
   selector, the default for pane 1 (pane 2 keeps an explicit choice); an
   explicit drive pins the pane. The choice lives in ImGui's state storage,

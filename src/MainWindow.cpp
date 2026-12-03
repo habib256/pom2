@@ -589,6 +589,7 @@ MainWindow::MainWindow(bool forceIIPlus)
             hgrPaintEditor->restoreSession(hs);
         }
         restorePageMonitorSettings();
+        diskInspector_.setFadeSeconds(settings->getFloat("disk_inspector_fade", pom2::diskview::kDefaultFadeSeconds));
         restoreTextEditorSettings();
         controller->rewind().setEnabled(settings->getBool("rewind_enabled", false));
         // History length, in seconds → frames at THIS profile's refresh rate.

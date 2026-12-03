@@ -407,6 +407,7 @@ set(SOURCES
     src/DiskInspectorDevices.cpp
     src/DiskInspectorPaint.cpp
     src/DiskInspectorView.cpp
+    src/BlockVolumeMap.cpp
     src/DiskIICard.cpp
     src/DiskIICard_Cycles.cpp
     src/DiskIICard_Sequencer.cpp
@@ -1092,6 +1093,7 @@ set(POM2_FRONTEND_SOURCES
     src/DiskInspectorDevices.cpp
     src/DiskInspectorPaint.cpp
     src/DiskInspectorView.cpp
+    src/BlockVolumeMap.cpp
     src/DiskLibrary_ImGui.cpp
     src/HdvController_ImGui.cpp
     src/JoystickInput.cpp
@@ -1485,6 +1487,7 @@ set(HEADERS
     src/DiskInspectorDevices.h
     src/DiskInspectorPaint.h
     src/DiskInspectorView.h
+    src/BlockVolumeMap.h
     src/HeadTrail.h
     src/DisasmListing.h
     src/BeamPosition.h

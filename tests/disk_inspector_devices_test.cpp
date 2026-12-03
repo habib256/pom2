@@ -38,6 +38,7 @@
 //   4. A //c Plus booting its internal Sony drive: the mechanism's own trail
 //      (track and side reported by the drive) is fresh.
 
+#include "Block512Backing.h"
 #include "Disk35Image.h"
 #include "DiskIICard.h"
 #include "DiskInspectorDevices.h"
@@ -56,6 +57,7 @@
 #include "TestTempPath.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -292,6 +294,27 @@ void hardDisk()
         expect(w.found && w.kind == Kind::Blocks && w.loaded, "HDV listed as a loaded block device" + tag);
         if (shown) {
             expect(w.mapLit, "its block map lights fresh reads");
+            // Its structure (BlockVolumeMap.h), read by a scan that is not
+            // an access: nothing lit, no turbo, whatever it reads.
+            pom2::DiskInspectorPane panes[1];
+            panes[0].drive = w.id;
+            auto state = controller.lockState();
+            pom2::Block512Backing* blocks = nullptr;
+            for (auto& dev : pom2::inspector::devices(state, controller))
+                if (dev.id == w.id) blocks = dev.blocks;
+            if (!blocks) { expect(false, "the block device is there"); continue; }
+            while (blocks->isBusy()) blocks->tickActivityDecay();
+            const uint32_t last = blocks->lastAccessStamp();
+            uint32_t now = 0;
+            for (int i = 0; i < 20 && !panes[0].volume.finished(); ++i) {
+                (void)pom2::inspector::gather(state, controller, false, panes, 1, now, false);
+                panes[0].volume.digest();
+            }
+            const auto& map = panes[0].volume.map();
+            expect(panes[0].volume.finished() && map.prodos && map.counts[std::size_t(dv::BlockUse::Directory)] >= 4 &&
+                       map.counts[std::size_t(dv::BlockUse::Program)] > 50,
+                   "its block map shows the volume " + map.path(0));
+            expect(!blocks->isBusy() && blocks->lastAccessStamp() == last, "…and the scan is no access");
             expect(w.visibleFrames >= 60, "its marks stay on screen >= 1 s after the burst");
         }
         expect(w.followed, "Drive in use shows it" + tag);

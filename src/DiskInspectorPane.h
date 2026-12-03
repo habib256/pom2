@@ -1,6 +1,7 @@
 // POM2 — GPL-3.0-or-later
 #pragma once
 
+#include "BlockVolumeMap.h"
 #include "DiskInspectorView.h"
 #include "HeadTrail.h"
 
@@ -30,6 +31,13 @@ struct DiskInspectorPane {
     // A block device: its trail, copied each frame, and the pooled map.
     bool blockMap = false;
     BlockTrail::View blocks;
+    // What the blocks hold (BlockVolumeMap.h), and its colours pooled to the
+    // map's cells — remade when the volume map, the size or Color changes.
+    diskview::BlockVolumeScan volume;
+    std::vector<diskview::Rgb> base;
+    uint64_t baseGeneration = 0;
+    int baseW = 0, baseH = 0;
+    bool baseColor = true;
     std::vector<diskview::BlockCell> pooled;
     std::vector<uint32_t> pixels;
     // Pane 0 only: a block device is being observed (HeadTrail.h), so the

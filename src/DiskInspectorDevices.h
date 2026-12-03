@@ -98,7 +98,8 @@ struct DriveView {
 /// one with `observeAll` (a pane on "Drive in use" may show any of them
 /// next, and a map that only begins at the switch has missed the reads that
 /// caused it) — and stops observing the rest, copies the block trail of
-/// each pane that shows a block device, and says in `panes[0].observing`
+/// each pane that shows a block device and moves its volume scan one step
+/// (BlockVolumeMap.h; the caller runs its unlocked half, `digest`), and says in `panes[0].observing`
 /// whether one is observed. `angles`: read the Disk II head angle. `now`:
 /// the beam's clock, as a stamp.
 std::vector<DriveView> gather(const StateAccess& state, EmulationController& ctl, bool angles,

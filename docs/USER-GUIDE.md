@@ -224,18 +224,23 @@ cursor. The head updates live. **Refresh** captures writes to the surface.
 
 **Head trail** (on by default) leaves a ring on every track the head has
 passed over, in the Memory Heatmap's colours: blue where it read, red where
-it wrote. The rings fade over about three seconds, and stop fading while the
-machine is paused; while a disk loads at turbo speed they still last about
-three seconds on screen. The same window shows 3.5-inch disks with both
+it wrote. The **fade** slider sets how long they last (three seconds unless you move
+it, up to a minute; right-click it for three seconds again). They stop fading
+while the machine is paused, and last as long on screen while a disk loads at
+turbo speed. The same window shows 3.5-inch disks with both
 sides side by side (one above the other in a narrow window): a WOZ or MOOF
 image as it was captured, a `.po` or `.2mg` as the nominal layout of its
 sectors (the window says so). Both heads move together; the one in use is
 outlined, the other dimmed. A SmartPort unit has no head of its own; its
 head is placed on the last block it served and marked *Derived from block
 access*. A hard disk (HDV, CFFA, SmartPort or Liron hard disk) shows a
-**block map** instead: every block of the volume in order, lit when it is
-read or written, with a faint tint on blocks used earlier and a ring on the
-last one. Hover a block for its number.
+**block map** instead: every block of the volume in order, in the colour of
+what it holds (boot blocks, directories, bit map, indexes, programs, texts,
+pictures, other files, free space; the legend counts them), brighter the more
+varied its bytes. It lights up when it is read or written, with a faint tint
+on blocks used earlier and a ring on the last one. Hover a block for its
+number and the file it belongs to. A volume that is not ProDOS shows its
+contents only.
 
 The drive list's first entry, **Drive in use**, is the default: the window
 follows the drive or volume being read or written, and stays on it when the

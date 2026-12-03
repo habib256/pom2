@@ -16,12 +16,14 @@
 
 #include "DiskInspectorView.h"
 
+#include "BlockVolumeMap.h"
 #include "Disk35Image.h"
 #include "DiskSurfaceMap.h"
 #include "Sony35Gcr.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -29,10 +31,10 @@
 namespace pom2::diskview {
 
 namespace {
-float levelOfAge(uint32_t age)
+float levelOfAge(uint32_t age, uint32_t horizon)
 {
-    if (age >= kTrailHorizon) return 0.0f;
-    const float x = 1.0f - static_cast<float>(age) / static_cast<float>(kTrailHorizon);
+    if (age >= horizon) return 0.0f;
+    const float x = 1.0f - static_cast<float>(age) / static_cast<float>(horizon);
     return 0.15f + 0.85f * x;
 }
 }  // namespace
@@ -40,7 +42,18 @@ float levelOfAge(uint32_t age)
 float trailLevel(uint32_t stamp, uint32_t now)
 {
     if (stamp == 0 || now == 0 || stamp > now) return 0.0f;
-    return levelOfAge(now - stamp);
+    return levelOfAge(now - stamp, kTrailHorizon);
+}
+
+float clampFade(float seconds)
+{
+    return std::isfinite(seconds) ? std::clamp(seconds, kMinFadeSeconds, kMaxFadeSeconds) : kDefaultFadeSeconds;
+}
+
+void TrailTime::setFadeSeconds(double seconds)
+{
+    setHorizon(static_cast<uint32_t>(static_cast<double>(clampFade(static_cast<float>(seconds))) * 1020000.0 /
+                                     (1u << TrailClock::kStampShift)));
 }
 
 void TrailTime::advance(uint32_t now, double rate)
@@ -67,10 +80,12 @@ void TrailTime::advance(uint32_t now, double rate)
         knots_.back() = next;
     else
         knots_.push_back(next);
-    // Keep the frames that cover twice the horizon of shown time; older
-    // stamps are faded whatever their exact age.
+    // Keep the frames that cover twice the LONGEST fade of shown time: a
+    // mark past it is faded whatever its exact age, and a slider pulled up
+    // must not find the turbo frames it needs already dropped.
+    constexpr double kept = 2.0 * static_cast<double>(kMaxFadeSeconds) * 1020000.0 / (1u << TrailClock::kStampShift);
     std::size_t drop = 0;
-    while (knots_.size() - drop > 2 && knots_.back().shown - knots_[drop + 1].shown > 2.0 * kTrailHorizon)
+    while (knots_.size() - drop > 2 && knots_.back().shown - knots_[drop + 1].shown > kept)
         ++drop;
     if (drop) knots_.erase(knots_.begin(), knots_.begin() + static_cast<std::ptrdiff_t>(drop));
 }
@@ -107,7 +122,7 @@ uint32_t TrailTime::age(uint32_t stamp) const
 float TrailTime::level(uint32_t stamp) const
 {
     const uint32_t a = age(stamp);
-    return a == kNeverAccessed ? 0.0f : levelOfAge(a);
+    return a == kNeverAccessed ? 0.0f : levelOfAge(a, horizon_);
 }
 
 double TrailTime::ageSeconds(uint32_t stamp) const
@@ -342,19 +357,85 @@ void dilateBlocks(std::vector<BlockCell>& cells, int w, int h)
         }
 }
 
-uint32_t blockColour(const BlockCell& c, Rgb readRgb, Rgb writeRgb)
+Rgb useColour(BlockUse use)
 {
-    // A block of the volume is a visible slate even never touched — the map
-    // must read as a map before the first access; past the volume's end it
-    // is near black.
-    unsigned r = c.used ? 58 : 14, g = c.used ? 66 : 16, b = c.used ? 84 : 20;
-    r += readRgb.r * c.read / 255u + writeRgb.r * c.write / 255u;
-    g += readRgb.g * c.read / 255u + writeRgb.g * c.write / 255u;
-    b += readRgb.b * c.read / 255u + writeRgb.b * c.write / 255u;
-    r = std::min(r, 255u);
-    g = std::min(g, 255u);
-    b = std::min(b, 255u);
-    return 0xFF000000u | (b << 16) | (g << 8) | r;
+    switch (use) {
+        case BlockUse::Boot:      return {196, 120, 214};
+        case BlockUse::Directory: return {240, 196, 70};
+        case BlockUse::Bitmap:    return {236, 150, 120};
+        case BlockUse::Index:     return {150, 160, 60};
+        case BlockUse::Program:   return {70, 150, 120};
+        case BlockUse::Text:      return {150, 150, 140};
+        case BlockUse::Picture:   return {150, 100, 130};
+        case BlockUse::Data:      return {120, 112, 90};
+        case BlockUse::Free:      return {38, 43, 54};
+        case BlockUse::Unowned:   return {120, 70, 50};
+        case BlockUse::Outside:   return {14, 16, 20};
+        default:                  return {110, 122, 140};   // contents only
+    }
+}
+
+Rgb volumeColour(const BlockVolumeMap& map, uint32_t block)
+{
+    if (block >= map.use.size()) return {14, 16, 20};
+    const BlockUse use = map.use[block];
+    const Rgb c = useColour(use);
+    const unsigned variety = map.variety[block];
+    // In 1/256: the volume's own blocks stand out whatever they hold; the
+    // rest goes from dim (blank) to full (packed). Not read yet: the middle.
+    unsigned level = variety == 0 ? 150u : 112u + std::min(variety, 220u) * 128u / 220u;
+    if (use == BlockUse::Boot || use == BlockUse::Directory || use == BlockUse::Bitmap || use == BlockUse::Index)
+        level = std::max(level, 210u);
+    else if (use == BlockUse::Free)           // what a deleted file left shows faintly
+        level = 210u + std::min(variety, 220u) * 110u / 220u;
+    else if (use == BlockUse::Outside)
+        level = 256u;
+    if (map.owner[block] >= 0 && use != BlockUse::Directory && use != BlockUse::Index && (map.owner[block] & 1))
+        level = level * 200u / 256u;          // every other file a shade darker
+    const auto scale = [level](uint8_t v) { return static_cast<uint8_t>(std::min(255u, v * level / 256u)); };
+    return {scale(c.r), scale(c.g), scale(c.b)};
+}
+
+void poolVolume(const BlockVolumeMap& map, int cols, int outW, int outH, bool color, std::vector<Rgb>& out)
+{
+    const auto n = static_cast<uint32_t>(map.use.size());
+    const int rows = cols > 0 ? static_cast<int>((n + static_cast<uint32_t>(cols) - 1) / static_cast<uint32_t>(cols)) : 0;
+    outW = std::clamp(outW, 0, cols);
+    outH = std::clamp(outH, 0, rows);
+    const std::size_t cells = static_cast<std::size_t>(outW) * static_cast<std::size_t>(outH);
+    out.assign(cells, Rgb{14, 16, 20});
+    if (cells == 0) return;
+    struct Sum { uint32_t r = 0, g = 0, b = 0, n = 0; };
+    std::vector<Sum> sums(cells);
+    for (uint32_t b = 0; b < n; ++b) {
+        const int col = static_cast<int>(b % static_cast<uint32_t>(cols));
+        const int row = static_cast<int>(b / static_cast<uint32_t>(cols));
+        auto& s = sums[static_cast<std::size_t>(row * outH / rows) * static_cast<std::size_t>(outW)
+                       + static_cast<std::size_t>(col * outW / cols)];
+        const Rgb c = volumeColour(map, b);
+        s.r += c.r; s.g += c.g; s.b += c.b; ++s.n;
+    }
+    for (std::size_t i = 0; i < cells; ++i) {
+        const Sum& s = sums[i];
+        if (s.n == 0) continue;
+        out[i] = {static_cast<uint8_t>(s.r / s.n), static_cast<uint8_t>(s.g / s.n), static_cast<uint8_t>(s.b / s.n)};
+        if (!color) {
+            const auto grey = static_cast<uint8_t>((out[i].r * 77u + out[i].g * 150u + out[i].b * 29u) / 256u);
+            out[i] = {grey, grey, grey};
+        }
+    }
+}
+
+uint32_t blockColour(const BlockCell& c, Rgb base, Rgb readRgb, Rgb writeRgb)
+{
+    // The structure steps back under a fresh mark: an access must read as
+    // blue or red over any of its colours.
+    const unsigned keep = 255u - std::max(c.read, c.write) * 190u / 255u;
+    const auto mix = [&](uint8_t b, uint8_t r, uint8_t w) {
+        return std::min(255u, b * keep / 255u + r * c.read / 255u + w * c.write / 255u);
+    };
+    return 0xFF000000u | (mix(base.b, readRgb.b, writeRgb.b) << 16) | (mix(base.g, readRgb.g, writeRgb.g) << 8) |
+           mix(base.r, readRgb.r, writeRgb.r);
 }
 
 // ── Drive in use ────────────────────────────────────────────────────────────
