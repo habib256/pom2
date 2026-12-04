@@ -46,7 +46,7 @@ std::string unit(uint8_t u)
 
 } // namespace
 
-// ProDOS 8 Technical Reference Manual § 4.4 (commands), § B.2 (errors).
+// [B] ProDOS 8 Technical Reference Manual §§ 4.4-4.7 (the calls), § 4.8 (MLI Error Codes).
 const char* OsCallTrace::mliName(uint8_t cmd)
 {
     switch (cmd) {
@@ -550,6 +550,13 @@ std::string OsCallTrace::bdosCall(const Z80& z, uint8_t fn, uint16_t de) const
     }
 }
 
+// One stack of BDOS calls in flight PER card Z80, keyed on the Z80 itself:
+// SlotBus hangs this one observer on every card Z80, and two of them can run
+// CP/M at once (a Premium SoftCard //e beside an Applicard). With one stack
+// for all, the second card's entry closed the first's call as "(no return)"
+// and its return could be paired with the other's entry (bug hunt
+// 2026-12-04). A stack leaves the map when it empties, so the map holds at
+// most the cards with a call open.
 void OsCallTrace::onZ80Instruction(const Z80& z)
 {
     if (muted_) return;                 // a replay of history (setMuted)
@@ -558,9 +565,10 @@ void OsCallTrace::onZ80Instruction(const Z80& z)
     if (pc == 0x0005) {
         const uint16_t ret = uint16_t(z.peek(sp) | z.peek(uint16_t(sp + 1)) << 8);
         const uint16_t back = uint16_t(sp + 2);
+        std::vector<Pending>& open = bdosPending_[&z];
         // A card that undoes and replays a stalled instruction shows us the
         // same entry twice.
-        if (!bdosPending_.empty() && bdosPending_.back().sp == back && bdosPending_.back().ret == ret)
+        if (!open.empty() && open.back().sp == back && open.back().ret == ret)
             return;
         Pending c;
         c.ret = ret;
@@ -568,15 +576,23 @@ void OsCallTrace::onZ80Instruction(const Z80& z)
         c.fn  = uint8_t(z.getBC());
         c.arg = z.getDE();
         c.text = fmt("$%04X ", uint16_t(ret - 3)) + bdosCall(z, c.fn, c.arg);
-        abandon(bdosPending_, back, 0xFFFF, "BDOS");
-        if (c.fn == 0) { emit("BDOS " + c.text); return; }   // warm boot
-        if (bdosPending_.size() < 16) bdosPending_.push_back(std::move(c));
+        abandon(open, back, 0xFFFF, "BDOS");
+        if (c.fn == 0) {                                     // warm boot
+            emit("BDOS " + c.text);
+            if (open.empty()) bdosPending_.erase(&z);
+            return;
+        }
+        if (open.size() < 16) open.push_back(std::move(c));
         return;
     }
-    if (bdosPending_.empty() || pc != bdosPending_.back().ret) return;
-    const Pending& c = bdosPending_.back();
+    const auto found = bdosPending_.find(&z);
+    if (found == bdosPending_.end()) return;
+    std::vector<Pending>& open = found->second;
+    if (pc != open.back().ret) return;                       // never empty in the map
+    const Pending& c = open.back();
     if (sp != c.sp) {
-        if (sp > c.sp) abandon(bdosPending_, sp, 0xFFFF, "BDOS");
+        if (sp > c.sp) abandon(open, sp, 0xFFFF, "BDOS");
+        if (open.empty()) bdosPending_.erase(found);
         return;
     }
     const uint8_t a = z.getA();
@@ -596,7 +612,8 @@ void OsCallTrace::onZ80Instruction(const Z80& z)
             break;
     }
     emit("BDOS " + c.text + (r.empty() ? std::string() : " -> " + r));
-    bdosPending_.pop_back();
+    open.pop_back();
+    if (open.empty()) bdosPending_.erase(found);
 }
 
 } // namespace pom2

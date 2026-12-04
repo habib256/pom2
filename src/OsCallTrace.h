@@ -18,7 +18,7 @@
 // call a card Z80 makes, decoded and paired with its result.
 //
 //   MLI   JSR $BF00 / .byte cmd / .word params, return to the JSR + 6 with
-//         A = error and C set on one (ProDOS 8 Technical Reference § 4.1).
+//         A = error and C set on one ([B] ProDOS 8 Technical Reference § 4.2).
 //   BDOS  CALL $0005 with the function in C and the argument in DE, return
 //         in A (= L) and HL (CP/M 2.2 Interface Guide § 5; 3.x adds HL).
 //   SP    JSR dispatch / .byte cmd / .word list (.long list when cmd has
@@ -74,6 +74,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -232,7 +233,10 @@ private:
     bool mli_ = false, bdos_ = false, sp_ = false, pascal_ = false;
     bool muted_ = false;
     bool mon_ = false, acorn_ = false, cpm65_ = false, disk_ = false;
-    std::vector<Pending> mliPending_, bdosPending_, spPending_, monPending_, cpmPending_;
+    std::vector<Pending> mliPending_, spPending_, monPending_, cpmPending_;
+    /// One stack per card Z80 (onZ80Instruction), present only while a call
+    /// is open on it.
+    std::map<const Z80*, std::vector<Pending>> bdosPending_;
     std::string monLine_;                  // COUT output since the last CR
     std::string monEcho_;                  // what the open GETLN echoed
     int monEchoState_ = 0;                 // 0 its prompt, 1 the keys, 2 past the CR

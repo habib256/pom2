@@ -14,8 +14,8 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// SoftCardZ80 implementation. MAME reference:
-// src/devices/bus/a2bus/a2softcard.cpp (master @ 2026-07, 176 lines).
+// SoftCardZ80 implementation. [D] MAME reference:
+// src/devices/bus/a2bus/a2softcard.cpp @ mame0289 (f34f0250), 176 lines.
 
 #include "SoftCardZ80.h"
 
@@ -38,7 +38,7 @@ SoftCardZ80::SoftCardZ80() : z80_(*this)
     z80_.reset();
 }
 
-// MAME a2softcard.cpp:88-109 `write_cnxx` — any $CnXX write flips bus
+// MAME a2softcard.cpp:86-107 `write_cnxx` — any $CnXX write flips bus
 // ownership. Grant side: release the Z80's WAIT line + raise slot DMA
 // (here: enabled_=true and halt the 6502 at its next instruction
 // boundary); the FIRST grant after a reset also resets the Z80 so CP/M's
@@ -62,7 +62,7 @@ void SoftCardZ80::slotRomWrite(uint8_t /*low8*/, uint8_t /*v*/)
     }
 }
 
-// MAME a2softcard.cpp:82-86 `reset_from_bus`: z80 reset + device_reset
+// MAME a2softcard.cpp:80-84 `reset_from_bus`: z80 reset + device_reset
 // (disarm, re-latch FirstZ80Boot, assert WAIT).
 void SoftCardZ80::onReset()
 {
@@ -72,7 +72,7 @@ void SoftCardZ80::onReset()
     tCarry_ = 0;
 }
 
-// MAME a2softcard.cpp:111-176 dma_r/dma_w — six windows, identical math
+// MAME a2softcard.cpp:109-176 dma_r/dma_w — six windows, identical math
 // for reads and writes. Every window is a whole 4 KB page, so the mapping is
 // one base per Z80 page; this table is that if-chain, flattened (ARCH-007):
 //   Z80 $0000-$AFFF → 6502 $1000-$BFFF   (+$1000)
@@ -130,45 +130,94 @@ void SoftCardZ80::stampAccess()
 }
 
 // Run the Z80 for (up to) a 6502-cycle budget slice. 2 Z80 T-states =
-// 1 six-502 cycle (2× clock); the converted count feeds
-// Memory::advanceCycles per instruction so cycle-stamped consumers
-// (video event log, Disk II LSS, speaker queue) see the same emuCycles
-// stream the 6502 would have produced. Returns the 6502 cycles actually
-// consumed (may overshoot by half an instruction, same contract as
-// M6502::run). Exits early when the Z80 writes the toggle window and
-// hands the bus back.
+// 1 Apple bus cycle (2× the bus clock), converted to CPU cycles at the
+// accelerator's ratio; the count feeds Memory::advanceCycles per
+// instruction so cycle-stamped consumers (video event log, Disk II LSS,
+// speaker queue) see the same emuCycles stream the 6502 would have
+// produced. Returns the 6502 cycles actually consumed: it may overshoot by
+// the instruction in progress (the opcode after a DD/FD prefix included),
+// the contract of M6502::run. Exits early when the Z80 writes the toggle
+// window and hands the bus back.
 int SoftCardZ80::dmaRun(int cycles6502)
+{
+    beginSlice();
+    int spent = 0;
+    // A slice never ends between a DD/FD prefix and its opcode: the prefix is
+    // a step() of its own (Z80.h, State::pendingPrefix), and a debugger Step
+    // stopped there, with the Z80 half-way through an instruction (bug hunt
+    // 2026-12-04).
+    while (spent < cycles6502 && enabled_) spent += runInstruction();
+    return spent;
+}
+
+// Exactly one instruction (SlotPeripheral::dmaStepOne). Under a FASTChip
+// slower than the Apple it can advance no whole CPU cycle; the fraction stays
+// in tCarry_ / busCarry_, as between two instructions of a dmaRun.
+int SoftCardZ80::dmaStepOne()
+{
+    beginSlice();
+    return enabled_ ? runInstruction() : 0;
+}
+
+// Inside the current CPU cycle, for Step Back's replay (SlotPeripheral::
+// dmaPhase): the accelerated carry, then the odd T-state. Within one value of
+// the counter, an instruction raises busCarry_ by at least 2 bus cycles x the
+// ratio (>= 0.19, the slowest clock taken being 1e5 Hz), more than the 1e-3
+// the odd T-state weighs; at a ratio of 1 every instruction moves the counter.
+double SoftCardZ80::dmaPhase() const
+{
+    return busCarry_ + (tCarry_ ? 1e-3 : 0.0);
+}
+
+void SoftCardZ80::beginSlice()
 {
     // The 6502 is parked mid-instruction (the STA that granted the bus), and
     // its in-flight cycle count is what getCycleCountNow() /
     // getCurrentInstructionCycles() add to every bus timestamp. Left at that
     // STA's 4, every Z80 access to a VIA, the Disk II or the floating bus
     // was stamped up to 7 cycles off the Z80's own position. MAME's
-    // dma_r/dma_w run on the Z80 timeline (a2softcard.cpp:111-176).
+    // dma_r/dma_w run on the Z80 timeline (a2softcard.cpp:109-176).
     if (cpu_) cpu_->clearInFlightCycles();
     // Bus cycles → the CPU-cycle timebase every stamp uses. Identity with no
     // accelerator; under a 4x Zip the Z80 used to run 4x fast, CP/M's timing
-    // loops with it.
-    const double ratio = (cpuHz_ > 0.0 && stockHz_ > 0.0 && cpuHz_ > stockHz_)
-        ? cpuHz_ / stockHz_ : 1.0;
-    busRatio_ = ratio;
+    // loops with it. Both ways: below 1 under a FASTChip set slower than the
+    // Apple (0.2-0.9 MHz), where the clamp at 1 this had until 2026-12-04
+    // slowed the bus-clocked Z80 down with the 6502 ([B] SoftCardZ80.h: the
+    // Z80 is phase-locked to the Apple's clocks). cpuHz_ is the MACHINE
+    // clock (setMachineCpuClock comes after the paced one), so host pacing
+    // never reaches this ratio.
+    busRatio_ = (cpuHz_ > 0.0 && stockHz_ > 0.0) ? cpuHz_ / stockHz_ : 1.0;
+}
+
+// One Z80 instruction — a DD/FD prefix with its opcode — and the CPU cycles it
+// advanced the bus.
+int SoftCardZ80::runInstruction()
+{
     int spent = 0;
-    while (spent < cycles6502 && enabled_) {
+    do {
         int t = z80_.step() + tCarry_;
         tCarry_ = t & 1;
         int c = t >> 1;
-        if (ratio != 1.0) {
-            const double a = c * ratio + busCarry_;
+        if (busRatio_ != 1.0) {
+            const double a = c * busRatio_ + busCarry_;
             c = static_cast<int>(a);
             busCarry_ = a - c;
         }
-        if (cpu_) cpu_->clearInFlightCycles();   // the counter now covers it
+        // The cards' per-step sync reads "now" as cycleCounter + the CPU's
+        // in-flight cycles MINUS the cycles it is handed (Mockingboard,
+        // Phasor, Echo+, Porte Parole) — the 6502's own step leaves them
+        // equal. With the in-flight count at 0 here, that put every card one
+        // Z80 instruction in the past while CP/M held the bus (bug hunt
+        // 2026-12-03). Present the advance as the 6502 does, then clear: the
+        // counter now covers it.
         if (c > 0) {
+            if (cpu_) cpu_->setInFlightCycles(c);
             if (mem_)
                 mem_->advanceCycles(c);
             spent += c;
         }
-    }
+        if (cpu_) cpu_->clearInFlightCycles();
+    } while (z80_.getState().pendingPrefix && enabled_);
     return spent;
 }
 

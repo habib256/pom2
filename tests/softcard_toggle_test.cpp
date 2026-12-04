@@ -42,13 +42,14 @@
 #include <cstdio>
 #include <memory>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
 
 void testXlate()
 {
-    // MAME a2softcard.cpp:111-176 — six windows, both directions checked
+    // MAME a2softcard.cpp:109-176 @ mame0289 — six windows, both directions checked
     // at the edges.
     assert(SoftCardZ80::xlate(0x0000) == 0x1000);
     assert(SoftCardZ80::xlate(0xAFFF) == 0xBFFF);
@@ -309,11 +310,14 @@ void testZ80AccessStamps()
 }
 
 // Menu changes leave the same DMA budget and retired NOP count; the
-// hardware accelerator remains in the CPU-to-slot-bus conversion.
+// hardware accelerator remains in the CPU-to-slot-bus conversion — both ways:
+// 0.2 is a FASTChip set to 0.20 MHz, where a bus cycle is a fifth of a CPU
+// cycle (until 2026-12-04 the ratio was clamped at 1 and the Z80 slowed down
+// with the 6502).
 void testMachineClock()
 {
     for (double stock : {1022727.0, 1015625.0})
-        for (int accelerator : {1, 4}) {
+        for (double accelerator : {1.0, 4.0, 0.2}) {
             Memory actualMemory, referenceMemory;
             SoftCardZ80 actual, reference;
             actual.setMemory(&actualMemory); reference.setMemory(&referenceMemory);
@@ -341,9 +345,89 @@ void testMachineClock()
         }
 }
 
+// A debugger Step (`dmaStepOne`) is exactly ONE instruction, a DD/FD prefix
+// with its opcode — even under a FASTChip at 0.20 MHz, where an instruction
+// can advance no whole CPU cycle (dmaRun(1), the Step before 2026-12-04, ran
+// on to the next one).
+void testStepRetiresOneInstruction()
+{
+    for (double accelerator : {1.0, 0.2}) {
+        Memory mem;
+        SoftCardZ80 card;
+        card.setMemory(&mem);
+        card.setStandardClock(1022727.0);
+        card.setCpuClock(1022727.0 * accelerator);
+        card.setMachineCpuClock(1022727.0 * accelerator);
+        // Z80 $0000 = Apple $1000: NOP NOP, DD 21 34 12 = LD IX,$1234, then
+        // FD FD 21 78 56 (two prefixes, the last one counts: LD IY,$5678).
+        const uint8_t code[] = { 0x00, 0x00, 0xDD, 0x21, 0x34, 0x12, 0xFD, 0xFD, 0x21, 0x78, 0x56 };
+        card.slotRomWrite(0, 0);   // first grant: Z80 reset, PC $0000
+        for (unsigned i = 0; i < sizeof code; ++i) mem.memWrite(uint16_t(0x1000 + i), code[i]);
+        (void)card.dmaStepOne();
+        assert(card.z80().getState().pc == 0x0001);
+        (void)card.dmaStepOne();
+        assert(card.z80().getState().pc == 0x0002);
+        (void)card.dmaStepOne();
+        assert(card.z80().getState().pendingPrefix == 0);
+        assert(card.z80().getState().pc == 0x0006 && card.z80().getState().ix == 0x1234);
+        (void)card.dmaStepOne();
+        assert(card.z80().getState().pendingPrefix == 0);
+        assert(card.z80().getState().pc == 0x000B && card.z80().getState().iy == 0x5678);
+    }
+}
+
+// N single Steps advance the bus by exactly the cycles one run of the same N
+// instructions does, the fractions carried; every Step moves the position
+// (cycle, then dmaPhase) forward — what Step Back's replay stops on.
+//   0000 00  NOP   0001 2A 00 30  LD HL,($3000)   0004 DD 21 34 12  LD IX,$1234
+//   0008 18 F6  JR $0000
+struct CountInstructions : pom2::Z80Observer {
+    long n = 0;
+    void onZ80Instruction(const pom2::Z80&) override { ++n; }
+};
+void testStepsAdvanceTheBusExactly()
+{
+    for (double accelerator : {1.0, 4.0, 0.2}) {
+        const double stock = 1022727.0;
+        Memory runMem, stepMem;
+        SoftCardZ80 run, steps;
+        run.setMemory(&runMem); steps.setMemory(&stepMem);
+        const uint8_t code[] = { 0x00, 0x2A, 0x00, 0x30, 0xDD, 0x21, 0x34, 0x12, 0x18, 0xF6 };
+        for (auto [card, mem] : {std::pair<SoftCardZ80*, Memory*>{&run, &runMem}, {&steps, &stepMem}}) {
+            card->setStandardClock(stock);
+            card->setCpuClock(stock * accelerator);
+            card->setMachineCpuClock(stock * accelerator);
+            card->slotRomWrite(0, 0);
+            for (unsigned i = 0; i < sizeof code; ++i) mem->memWrite(uint16_t(0x1000 + i), code[i]);
+        }
+        CountInstructions counted;
+        run.z80().setObserver(&counted);
+        const uint64_t runStart = runMem.getCycleCounter();
+        run.dmaRun(3000);
+        const uint64_t stepStart = stepMem.getCycleCounter();
+        int64_t sum = 0;
+        uint64_t lastCycle = stepStart;
+        double lastPhase = steps.dmaPhase();
+        for (long i = 0; i < counted.n; ++i) {
+            sum += steps.dmaStepOne();
+            const uint64_t c = stepMem.getCycleCounter();
+            const double ph = steps.dmaPhase();
+            assert((c > lastCycle || (c == lastCycle && ph > lastPhase)) && "a Step did not move forward");
+            lastCycle = c; lastPhase = ph;
+        }
+        assert(stepMem.getCycleCounter() - stepStart == runMem.getCycleCounter() - runStart);
+        assert(uint64_t(sum) == stepMem.getCycleCounter() - stepStart);
+        assert(steps.dmaPhase() == run.dmaPhase());
+        assert(steps.z80().getState().pc == run.z80().getState().pc);
+        assert(counted.n > 100);
+    }
+}
+
 int main()
 {
     testMachineClock();
+    testStepRetiresOneInstruction();
+    testStepsAdvanceTheBusExactly();
     testZ80AccessStamps();
     testAcceleratorDoesNotSpeedTheZ80();
     testXlate();

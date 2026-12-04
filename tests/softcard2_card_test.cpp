@@ -216,11 +216,13 @@ void testTraceDecoderFollowsARestore()
 // The decoder alone, fed the mailbox bytes. A program polling the console
 // (STATSLOT: 7, slot 3, the 6502's reply $00 "not ready", again and again)
 // and a decoder that starts between the 7 and the 3, as after a reset of the
-// decoder at that moment: the 3 opens a READSEC whose 257-byte reply
-// swallows the polls, and the decoder used to drop the byte that overflowed
-// it — the next 7 — so the following 3 opened a READSEC again, for as long
-// as the polling lasted: an "out of step" line every three polls and never a
-// STATSLOT. It is back in step within a call now, said once.
+// decoder at that moment: the 3 opens a READSEC. Its 257-byte reply used to
+// swallow the polls, and the decoder dropped the byte that overflowed it —
+// the next 7 — so the following 3 opened a READSEC again, for as long as the
+// polling lasted: an "out of step" line every three polls and never a
+// STATSLOT. Since 2026-12-04 the 6502's $00, a reply before the READSEC's
+// parameters, is the out-of-step byte itself. Back in step within a call,
+// said once.
 void testTraceDecoderComesBackInStep()
 {
     std::vector<std::string> lines;
@@ -291,6 +293,23 @@ void testTraceDecoderComesBackInStep()
     CHECK(p.inStep());
     p.z80Sent(0x43);
     CHECK(lines.size() == 2 && lines[1] == "SC2  $43 (not a 6502 BIOS call)");
+
+    // In step, 6502 bytes the call does not take: before its parameters (a
+    // WRITESEC waits for 260 Z80 bytes) or past its reply (a WRITESLOT takes
+    // one status byte). Each is said once and the decoder is lost — it used
+    // to keep every such byte, without bound.
+    lines.clear();
+    p.reset();
+    p.z80Sent(4);                                     // WRITESEC
+    for (int i = 0; i < 100000; ++i) p.appleSent(uint8_t(i));
+    CHECK(lines.size() == 1 && lines[0] == "SC2  $00 from the 6502 (out of step: call abandoned)");
+    CHECK(!p.inStep());
+    p.z80Sent(7); p.z80Sent(3); p.appleSent(0x00);    // STATSLOT: back in step
+    CHECK(p.inStep());
+    lines.clear();
+    p.z80Sent(6); p.z80Sent(3); p.appleSent(0x80); p.appleSent(0x81);
+    CHECK(lines.size() == 1 && lines[0] == "SC2  $81 from the 6502 (out of step: call abandoned)");
+    CHECK(!p.inStep());
 }
 
 uint16_t textRowBase(int row) { return uint16_t(0x0400 + (row % 8) * 0x80 + (row / 8) * 0x28); }

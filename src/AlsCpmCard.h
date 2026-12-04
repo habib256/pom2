@@ -15,11 +15,46 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // AlsCpmCard — Advanced Logic Systems "The CP/M Card" (1982): a 6 MHz Z80B
-// with 64 KB of its own, running ALS's CP/M Plus. No emulator had it; there
-// is no schematic or register list in print. This model is read off ALS's
-// own software (CP/M 3.01C, CPM3.SYSTEM / ZBOOT / CPM3.SYS — disassembly
-// notes in DEV.md § ALS "The CP/M Card", from CARDS-011) and its User's
-// Guide § 5.
+// with 64 KB of its own, running ALS's CP/M Plus. No emulator had it, and
+// this model was first read off ALS's own software (CP/M 3.01C,
+// CPM3.SYSTEM / ZBOOT / CPM3.SYS — disassembly notes in DEV.md § ALS "The
+// CP/M Card", from CARDS-011), grade [C], and its User's Guide § 5, [B].
+//
+// THE SCHEMATIC. ALS's own, "CP/M CARD" rev A, 05-04-83, two sheets, in
+// github.com/mildstorm/TheCPMCard @ aa57c4ef (`CPM/CPM Card Schematic.pdf`;
+// the companion of AppleWin's unmerged PR #1542; no licence stated). Read
+// 2026-12-04 on the page images themselves — `pdfimages` extracts them at
+// 600 dpi, 1 bit (4908 x 6552 and 4854 x 6558 pixels), viewed rotated and
+// cropped at native resolution. What it shows, every [B] below:
+//   Sheet 2, "INTERRUPT REAL TIME CLOCK": U1, a CD4020 14-stage counter,
+//     counts the Apple's phase 1 (edge pin 38, through R8 110 ohm / C7
+//     200 pF into its clock, pin 10); its reset (pin 11) is tied to ground
+//     with VSS, so it is never reset. Its pin 3 is labelled "62Hz" and its
+//     pin 7 "64KHZ". [B] TI CD4020B data sheet SCHS030D (rev. Dec. 2003)
+//     p. 1, terminal assignments, read on the page image: pin 3 = Q14, pin
+//     7 = Q4, pin 10 = the input (counting on its falling edge), pin 11 =
+//     RESET. So the tick is phase 1 / 16384: 62.42 Hz on an NTSC machine,
+//     61.99 Hz on a PAL one. Q14 clocks U27 (74LS74, pins 8-13), D tied to
+//     ground, /CLR to VH: a tick sets the request (Q low), and only /INTAK
+//     clears it, on /PR — U28 (74LS32) ORs /M1 and /IORQ, the interrupt
+//     acknowledge cycle, in every interrupt mode. Neither /RESET nor
+//     anything else reaches U1 or that flip-flop.
+//   Sheet 2: U29 (74LS08) ANDs U27's Q with /APIRQ (edge pin 30): the Z80's
+//     /INT is the tick OR the Apple's /IRQ line.
+//   Sheet 2: U13 (74LS125). During /INTAK it drives D3 low (its input
+//     grounded); during an I/O read (/RD OR /IORQ, U28) it puts /APIRQ on
+//     D0. Sheet 1: RP3, 10 k, pulls D0-D2 and D4-D7 up — not D3. So the
+//     acknowledge reads $F7 (RST 30 in IM 0), and an IN from any port reads
+//     $FF, or $FE while an Apple card asserts /IRQ. [F] D3 in that IN has no
+//     driver and no pull-up: it floats, taken as 1 here.
+//   Sheet 2, "BANK SWITCH": the other half of U27 latches D0, clocked by
+//     U11 (74LS260) from /IORQ, /WR and clock terms — no address line: the
+//     port is not decoded. /RESET clears it to bank 0.
+//   Sheet 1: the Z80B's /NMI (pin 17) is tied to +5 V; its /RESET (pin 26)
+//     comes from the Apple's (edge pin 31).
+// [D] github.com/mildstorm/TheCPMCard @ aa57c4ef, `mame/src/devices/bus/
+// a2bus/a2cpmcard.cpp` (an unmerged MAME port written from the same
+// schematic) reads the clock box the same way.
 //
 //  - **Bus mastery** works as on the SoftCard: any write to the card's
 //    $Cn00-$CnFF page, by either CPU, toggles the Z80 on or off; while it
@@ -27,7 +62,7 @@
 //    after a reset starts the Z80 at $0000.
 //  - **Two banks** chosen by `OUT`, data bit 0 (BIOS SELMEM, $F944: $F0
 //    for bank 0, $FF for bank 1, written to port $00 — the manual's
-//    "0F0H" is the value). The port number is not decoded here.
+//    "0F0H" is the value). [B] The port number is not decoded (above).
 //  - **Bank 0 is the Apple**, through the SoftCard's map with Z80 A15
 //    inverted, below $E000:
 //        Z80 $0000-$2FFF → Apple $9000-$BFFF
@@ -35,27 +70,45 @@
 //        Z80 $6000-$6FFF → Apple $C000-$CFFF   (I/O, slot ROMs)
 //        Z80 $7000-$7FFF → Apple $0000-$0FFF
 //        Z80 $8000-$DFFF → Apple $1000-$6FFF
-//    Evidence: CPM3.SYSTEM loads ZBOOT at Apple $9000 and CPMLDR at $9100
-//    and the Z80 runs them at $0000 and $0100; the 6502/Z80 call page
+//    [C] Evidence: CPM3.SYSTEM loads ZBOOT at Apple $9000 and CPMLDR at
+//    $9100 and the Z80 runs them at $0000 and $0100; the 6502/Z80 call page
 //    lives at Apple $0300 and is entered at Z80 $7300; ZBOOT tells the ALS
 //    from a SoftCard by finding no RAM at Z80 $5000 (Apple $F000, ROM);
 //    CPM3.SYS's banked BDOS/BIOS sit at $2B00-$5FFF, i.e. Apple $B000 and
-//    the language card.
+//    the language card. [F] The schematic does not settle it: the map is
+//    U26, a 4 KB bipolar PROM, not dumped. The mildstorm port [D] puts
+//    Apple $F000 at Z80 $3000 and $D000-$EFFF at $4000-$5FFF, and makes Z80
+//    $E000-$EFFF Apple $7000-$7FFF in bank 0 (common RAM from $F000 only) —
+//    a reading of the same software, not of the PROM. Settled by: a dump of
+//    U26 (Raytheon R29623).
 //  - **Bank 1** is card RAM $0000-$DFFF (56 KB of TPA); **$E000-$FFFF**
 //    is card RAM common to both banks (CP/M's resident BDOS/BIOS at $F200).
 //    56 + 8 = the card's 64 KB. Apple $7000-$8FFF is not reachable from the
 //    Z80 (ALS keeps its 6502 RWTS at $8800).
-//  - **Real-time clock**: a 60 Hz interrupt (the BIOS handler at $FB94
-//    counts 60 ticks to the second), RST 30 in IM 0, acknowledged by the
-//    interrupt cycle — the BIOS reads no port. The BIOS only enables
-//    interrupts in bank 1, where it puts its vectors at $0030 and $0038.
+//  - **Real-time clock**: [B] phase 1 / 16384 (above), RST 30 in IM 0. The
+//    BIOS handler at $FB94 counts 60 ticks to the second [C], so CP/M
+//    Plus's clock GAINS about 4 % (62.42 / 60) on a real card, and here: the
+//    silicon is the reference (until 2026-12-04 this was a 60 Hz tick, the
+//    rate the BIOS counts, so the clock kept true time). The request is
+//    cleared by the acknowledge cycle (z80IntAck), whatever the interrupt
+//    mode — the BIOS puts its vectors at both $0030 and $0038 of bank 1 and
+//    reads no port; until 2026-12-04 it was cleared only when the Z80 landed
+//    on $0030, so an IM 1 or IM 2 entry left it asserted for good. The
+//    Apple's /IRQ joins the tick on /INT, and every IN reads it on D0.
 //  - **Speed**: 6 MHz on its own RAM. An access to the Apple is a DMA cycle
 //    on the Apple's bus: it waits for the next bus-cycle edge and then takes
 //    that whole cycle (~0.98 µs) where its own 3 T-states would take 0.5 —
 //    the manual's "2 MHz for the instant it directly controls" the Apple.
 //    Timing is kept in Apple bus cycles, with the fraction of the cycle the
 //    Z80 has reached carried from one instruction to the next, so the wait
-//    depends on where in the bus cycle each access falls.
+//    depends on where in the bus cycle each access falls. [F] The mildstorm
+//    port [D] reads the clock box differently: the Z80 clock gated by phase
+//    0 in bank 0 (3 MHz on average) and one 12 MHz pulse removed per opcode
+//    fetch in bank 1; and the Z80 WAITed only when it touches the Apple
+//    while the 6502 owns the bus, running on from its own RAM meanwhile
+//    (here it stops). The WAIT/REFRESH and interface boxes of sheet 2 were
+//    looked at, not traced to the end. Settled by: tracing U18, U21, U22
+//    and U6 on sheet 2, or a real card.
 
 #ifndef POM2_ALS_CPM_CARD_H
 #define POM2_ALS_CPM_CARD_H
@@ -73,8 +126,10 @@ class AlsCpmCard : public SlotPeripheral, private pom2::Z80Bus
 {
 public:
     static constexpr double kZ80Hz = 6'000'000.0;
-    static constexpr int    kTickHz = 60;
-    /// The opcode the card drives in the interrupt acknowledge (IM 0).
+    /// [B] The tick: Q14 of a CD4020 counting phase 1 (header).
+    static constexpr uint64_t kTickDivider = 16384;
+    /// [B] The byte the card drives in the interrupt acknowledge: D3 low,
+    /// the rest pulled up — RST 30 in IM 0 (header).
     static constexpr uint8_t kRst30 = 0xF7;
 
     AlsCpmCard();
@@ -87,15 +142,22 @@ public:
 
     /// $CnXX write = bus-ownership toggle.
     void slotRomWrite(uint8_t low8, uint8_t v) override;
+    /// The bus RESET: the Z80 (its /RESET is the Apple's) and the bank latch
+    /// (/CLR) — [B] sheets 1 and 2. NOT the clock: the CD4020's reset is
+    /// grounded and the tick flip-flop's /CLR tied high, so a pending tick and
+    /// the tick's phase survive a Ctrl-Reset (until 2026-12-04 both were
+    /// cleared here).
     void onReset() override;
     /// Power off and on: the card's DRAM does not keep the last session.
     /// Left to the default (onReset), all of it survived a cold boot, so the
     /// card's own firmware could take it for a warm start (bug hunt
     /// 2026-11-17). [F] Real DRAM powers up in no known pattern; the state
     /// of a freshly plugged card (all zero, the array's initialiser) stands
-    /// in for it; POM2 does not model the decay.
-    void onPowerCycle() override { ram_.fill(0); onReset(); }
-    /// The 60 Hz deadline is an absolute cycle: after a jump to a LOWER
+    /// in for it; POM2 does not model the decay. [F] Nor is the power-up
+    /// state of the CD4020 and of the tick flip-flop known: no request, and a
+    /// tick one period after the next run, stand in.
+    void onPowerCycle() override { ram_.fill(0); tickPending_ = false; nextTick_ = 0; onReset(); }
+    /// The tick deadline is an absolute cycle: after a jump to a LOWER
     /// counter no tick came until it climbed back. clockTicks re-arms from 0
     /// — but only a deadline the counter can no longer be heading for (more
     /// than one period ahead). A restore that brought its own deadline back
@@ -105,6 +167,8 @@ public:
 
     bool dmaActive() const override { return enabled_; }
     int  dmaRun(int cycles6502) override;
+    int  dmaStepOne() override;
+    double dmaPhase() const override;
     void setCpuClock(double hz) override;
     // Menu pacing advances the whole machine; only hardware clocks divide Z80 work.
     void setMachineCpuClock(double hz) override;
@@ -139,8 +203,17 @@ private:
     uint8_t z80Peek(uint16_t addr) override;
     void    z80MemWrite(uint16_t addr, uint8_t v) override;
     void    z80IoWrite(uint16_t port, uint8_t v) override;
+    /// [B] Any port: D0 = the Apple's /IRQ, the rest high (header).
+    uint8_t z80IoRead(uint16_t port) override;
+    /// [B] /INTAK presets the tick flip-flop; the card answers $F7 (header).
+    uint8_t z80IntAck(uint8_t latched) override;
 
     bool appleWindow(uint16_t addr) const { return bank_ == 0 && addr < 0xE000; }
+    /// The Apple's /IRQ (edge pin 30): the wire-OR of the slot cards' lines,
+    /// as the 6502 sees them (M6502 sources 1-7).
+    bool appleIrq() const;
+    /// /INT = the tick request OR the Apple's /IRQ (U29).
+    void driveInt();
     void clockTicks();
     uint64_t tickPeriod() const;
     void setTickCpuClock(double hz);
@@ -155,7 +228,7 @@ private:
     bool firstZ80Boot_ = true;
     int  bank_         = 0;
     bool tickPending_  = false;
-    uint64_t nextTick_ = 0;       // Memory cycle of the next 60 Hz tick
+    uint64_t nextTick_ = 0;       // Memory cycle of the next tick (0 = not armed)
     double busPos_     = 0.0;     // where in the current bus cycle the Z80 is (0..1)
     double syncExtra_  = 0.0;     // bus cycles the Apple accesses added, this instruction
     double busCarry_   = 0.0;     // fractional CPU cycles owed (accelerator)
@@ -166,6 +239,8 @@ private:
     double ratio_      = 1.0;     // CPU cycles per bus cycle (accelerator)
     /// Bus-cycle position of the access in progress, synced to an edge.
     double appleAccess();
+    void beginSlice();       // the 6502's in-flight count cleared, ratio_ and busPerT_
+    int  runInstruction();   // one whole instruction; the CPU cycles it advanced
 };
 
 #endif // POM2_ALS_CPM_CARD_H
