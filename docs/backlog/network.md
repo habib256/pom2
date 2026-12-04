@@ -17,7 +17,7 @@ an explicit request before scheduling.
 |---|---|---|---|
 | [NETWORK-001](#network-001) | 🟡 | Needs decision: phases 2-4 | [FujiNet] built-in FujiNet, native in POM2 — DECIDED 2026-08-21. |
 | [NETWORK-004](#network-004) | 🟡 | Partial: needs a live peer, or close | [FujiNet] delayed network-media calls |
-| [NETWORK-013](#network-013) | 🟡 | Partial: three paths never run against a real peer | [FujiNet] the relay's untried paths: TNFS mount, MODEM, USB serial |
+| [NETWORK-014](#network-014) | 🟡 | Partial: three paths never run against a real peer | [FujiNet] the relay's untried paths: TNFS mount, MODEM, USB serial |
 | [NETWORK-005](#network-005) | 🟡 | Confirmed open | [FujiNet] a network-backed SmartPort call freezes the emulator |
 | [NETWORK-007](#network-007) | 🟡 | Needs decision | [FujiNet] //c-class support |
 | [NETWORK-008](#network-008) | 🧊 | Frozen — triage 2026-10-28 | [FujiNet] embedded firmware |
@@ -205,9 +205,9 @@ Remaining: explicit LAN-interface/host-port configuration and libslirp forwardin
   Emscripten build). A websocket-proxied backend would fix both cards'
   raw modes in the browser. *2-3 d.*
 
-<a id="network-013"></a>
+<a id="network-014"></a>
 
-## NETWORK-013 — [FujiNet] the relay's untried paths: TNFS mount, MODEM, USB serial
+## NETWORK-014 — [FujiNet] the relay's untried paths: TNFS mount, MODEM, USB serial
 
 **Priority:** 🟡 · **State:** Partial. Run against FujiNet-PC 1.5.2 on
 2026-12-04 ([audit § 4](../audits/bug-hunt-2026-12-04.md)): enumeration, boot,
