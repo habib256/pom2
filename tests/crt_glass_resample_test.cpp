@@ -116,7 +116,8 @@ pom2::NtscParams neutral()
 }
 
 // A 560-wide 1-on/1-off vertical dot grid: the finest thing a 560-dot mode
-// can put on the wire, and a flat mid-grey once band-limited.
+// can put on the wire, and a flat grey once band-limited — the grey with half
+// the light of white (code 186 at gamma 2.2), the average being taken in light.
 std::vector<uint8_t> dotGrid560()
 {
     std::vector<uint8_t> v(static_cast<size_t>(560) * 192 * 4, 255);
@@ -170,6 +171,17 @@ bool checkMinify(pom2::CrtEffectStack& fx)
         if (span > ceiling) {
             std::printf("FAIL a flat 560-dot grid must not swing more than an "
                         "exact box filter would; span %d > %d\n", span, ceiling);
+            ok = false;
+        }
+        // The average is taken in LIGHT (2026-12-04): half the columns lit is
+        // half the light of white, code 186 on a gamma-2.2 screen — not 128,
+        // which is 22 % of it and made a striped line dimmer in a narrow
+        // window than in a wide one. The centre of the residual swing is
+        // checked, within the swing's own asymmetry.
+        const int centre = (s.lo + s.hi) / 2;
+        if (centre < 160 || centre > 215) {
+            std::printf("FAIL a half-lit 560-dot grid must average to half the "
+                        "LIGHT of white (about 186), got %d\n", centre);
             ok = false;
         }
     }

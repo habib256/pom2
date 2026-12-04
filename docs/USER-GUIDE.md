@@ -132,6 +132,16 @@ translucent so you can see the picture underneath. The active slider and its
 label stay readable. Release the mouse to restore opacity. Docked panels,
 keyboard adjustments and Ctrl-click numeric entry stay opaque.
 
+**CRT Settings → Monitor** names the colour monitor POM2 answers as when a
+beam-synchronised program does unusual things to the video signal. A PAL //e
+chooses between the JVC TM-1010PN (fitted to photographs of a real machine,
+the default) and the Philips CM8802 (the rules another emulator's author drew
+from his own); every other machine, a //c PAL included, has the AppleColor
+Composite Monitor IIe. They
+differ only on such programs — beam-synchronised effects — and an ordinary
+picture is the same on all. On a PAL //e the **Cross-colour** slider under it
+sets how strong the fine coloured texture of such lines is; 0 removes it.
+
 POM2 follows video changes as the emulated CPU makes them. That matters for
 split-screen games and demos that change modes while the beam crosses the
 screen. Monochrome keeps the Apple II's fine light-and-dark dot patterns,

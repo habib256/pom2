@@ -40,6 +40,7 @@
 // per-pixel loop, so the inner loop is mul/add only (no trig per pixel).
 
 #include "Apple2Display.h"
+#include "BurstMonitor.h"
 #include "PalColourEncoder.h"
 
 #include <algorithm>
@@ -70,20 +71,13 @@ void Apple2Display::renderCompositeOeCpu(int rows)
     // photographs show the texture on exactly those lines): the dot pattern
     // reaches the monitor in its luminance. lumaK's fs/4 notch stands for that
     // trap in this pipeline (fs/4 of the dot clock = 3.56 MHz on a PAL //e), so
-    // such a line takes a kernel without it: [F] a 1-2-1 binomial (|H(fs/4)| =
-    // 0.5, the stripes at half contrast). Sum 1, like lumaK.
-    // [A] Real PAL //e + JVC TM-1010PN, photographs of 2026-12-04 (five-bar
-    //     test picture, private; the same picture with full bursts and with
-    //     3-state bursts whose TEXT period covers the sync, read on the
-    //     bars' reflection in the monitor's bezel — the tube itself is
-    //     over-exposed): the bars come out 16-29 % brighter in the camera's
-    //     values with the trap out, white unchanged. Stripes of +-m about
-    //     mid-grey through a tube gamma of 2.2-2.5 give that for m = 0.22-0.37
-    //     of the signal's range, i.e. 0.44-0.74 of the full +-0.5 swing: the
-    //     0.5 kept here is inside it. Not a response curve — one frequency,
-    //     one monitor, through an assumed gamma. Settled by: a capture of
-    //     the monitor's response to a 3.56 MHz pattern.
-    static const float lumaWide[N + 1] = { 0.5f, 0.25f, 0, 0, 0, 0, 0, 0, 0 };
+    // such a line takes a kernel without it: three taps {k, 1-2k, k}, whose
+    // response at fs/4 is 1-2k = pom2::kTrapOutStripeContrast (BurstMonitor.h,
+    // which carries the measurement and its grade; 0.6 since 2026-12-04, a
+    // 1-2-1 binomial's 0.5 before). Sum 1, like lumaK.
+    static const float lumaWideSide = 0.5f * (1.0f - pom2::kTrapOutStripeContrast);
+    static const float lumaWide[N + 1] = { pom2::kTrapOutStripeContrast, lumaWideSide,
+                                           0, 0, 0, 0, 0, 0, 0 };
     static const float chromaSoft[N + 1] = {
         0.26030f, 0.24788f, 0.21373f, 0.16602f, 0.11509f,
         0.07008f, 0.03648f, 0.01543f, 0.00515f
@@ -134,6 +128,8 @@ void Apple2Display::renderCompositeOeCpu(int rows)
     const bool palEnc = palEncoder_;
     const pom2::palenc::ChromaMatrix em = pom2::palenc::chromaMatrix();
     std::array<float, kSignalWidth> uPrev{}, vPrev{}, uRow{}, vRow{};
+    const float xcAmount = crossColour_.load();   // once: one value for the frame
+    pom2::PalCrossColourCache xcCache;            // each line's demodulation serves the next
 
     for (int y = 0; y < sh; ++y) {
         const auto yi = static_cast<std::size_t>(y);
@@ -146,6 +142,18 @@ void Apple2Display::renderCompositeOeCpu(int rows)
         const float uGain = demodUGain_[yi];
         const float vGain = delayLine ? demodRelV_[yi] : demodVGain_[yi];
         const float* lk = demodLumaWide_[yi] ? lumaWide : lumaK;
+        // Cross-colour on a PAL //e line whose trap is out and that keeps
+        // its colour (BurstMonitor.h palCrossColour): the monitor's chroma
+        // demodulator on the pattern left in the luminance. Through
+        // palCrossColour's own delay line, whatever `delayLine` says; scaled
+        // by the line's chroma gain; graphics columns only, as the other
+        // pipelines (a text column's glyph strokes got coloured fringes).
+        const bool xc = palEnc && demodLumaWide_[yi] && uGain != 0.0f && xcAmount > 0.0f &&
+                        sw <= kSignalWidth;
+        std::array<float, kSignalWidth> xcU{}, xcV{};   // read only where filled; {} for GCC
+        if (xc)
+            pom2::palCrossColour(row, (y > 0 && demodLumaWide_[yi - 1]) ? row - sw : nullptr, sw, y,
+                                 xcU.data(), xcV.data(), xcAmount, &xcCache);
         for (int x = 0; x < sw; ++x) {
             float Y = 0.0f, U = 0.0f, V = 0.0f;
             for (int i = -N; i <= N; ++i) {
@@ -171,6 +179,10 @@ void Apple2Display::renderCompositeOeCpu(int rows)
             if (delayLine) {
                 U = 0.5f * (U + uPrev[static_cast<std::size_t>(x)]);
                 V = 0.5f * (V + vPrev[static_cast<std::size_t>(x)]);
+            }
+            if (xc && !(cut && ((cut >> (x / 14)) & 1u))) {
+                U += xcU[static_cast<std::size_t>(x)] * uGain;
+                V += xcV[static_cast<std::size_t>(x)] * uGain;
             }
             const float Ur = U * hueCs - V * hueSn;
             const float Vr = U * hueSn + V * hueCs;

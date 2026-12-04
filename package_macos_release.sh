@@ -121,6 +121,10 @@ ln -s /Applications "$STAGE/Applications"
 cmake -DPOM2_DOC_REF="v${VERSION}" -DPOM2_DOC_OUT="${BUILD_DIR}/package_docs" \
       -P packaging/package_docs.cmake
 cp "${BUILD_DIR}/package_docs/README.md" "$STAGE/README.md"
+# The notices and the licence travel with every package (the DMG carried
+# neither until 2026-12-04).
+cp "${BUILD_DIR}/package_docs/THIRD-PARTY.md" "$STAGE/THIRD-PARTY.md"
+cp LICENSE "$STAGE/LICENSE"
 # hdiutil's automatic estimate can under-size a volume containing sparse
 # disk images (v0.9.6 failed copying the 32 MB A2FC image). Budget logical
 # file lengths, plus 25% and 64 MiB for filesystem and directory overhead.

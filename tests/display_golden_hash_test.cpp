@@ -743,7 +743,7 @@ const std::map<std::string, uint64_t> kGolden = {
     { "cm/feline/hgr-an3off-mono", 0x9cae0da6ceb78b83ULL },
     { "cm/feline/textcolor-plain", 0xe52e00a110661d5cULL },
     { "cm/video7/dhgr-mixed", 0xc5a3a9cab441c1ccULL },
-    { "cm/video7/dhgr-chunky", 0xee2c52b12456d419ULL },
+    { "cm/video7/dhgr-chunky", 0xd675af8cb842a3fbULL },
     { "cm/video7/hgr-an3off-fgbg", 0x2ed79ae7c027d4c3ULL },
     { "cm/video7/textcolor", 0x5505a9f6ca612d83ULL },
     { "cm/eve/dhgr-col140", 0x9adb0fbcb42d8883ULL },
@@ -757,18 +757,18 @@ const std::map<std::string, uint64_t> kGolden = {
     { "cm/eve/hgr-spec1", 0x54c471d499232f03ULL },
     { "cm/eve/hgr-spec2", 0x133d67239b8d9f83ULL },
     { "cm/eve/text-txt16", 0xb9e26c8f1efc3f83ULL },
-    { "cm/eve/text-txtgreen", 0x36f9b05ad1a6645cULL },
-    { "cm/eve/text80-txtgreen", 0x8945e92b00312083ULL },
-    { "cm/eve/hgrmixed-txtgreen", 0xcf82d6f3bdfbce43ULL },
+    { "cm/eve/text-txtgreen", 0x410cfa554e3ec4a6ULL },
+    { "cm/eve/text80-txtgreen", 0x6b1d5c10e24e8003ULL },
+    { "cm/eve/hgrmixed-txtgreen", 0xe9987dd425c80803ULL },
     // PAL beam-raced splits (DISPLAY-002, 2026-11-17).
     // 2026-11-28: the TEXT band (lines 64-127) carries no colour burst, and
     // the PAL decoder brings colour back several lines after it ends
     // (BurstMonitor.h, [A] photographs): the first HGR lines below the band
     // are grey on PAL. NTSC's killer holds colour across a 64-line band.
     // (2026-11-29: the frame stays 280 wide — only the dot stream needs 560.)
-    { "pal/split-bands/ntsc", 0x499db86740e4bf01ULL },
-    { "pal/split-bands/medium", 0x37f57d1452d48f4eULL },
-    { "pal/split-bands/4bit", 0xd8290e6af269a5e8ULL },
+    { "pal/split-bands/ntsc", 0x96081175e57d23a1ULL },
+    { "pal/split-bands/medium", 0x4fe7518e212b56d0ULL },
+    { "pal/split-bands/4bit", 0xc06575bd8e6eba43ULL },
     { "pal/split-bands/chatmauve", 0xbd4ff91bc04b4bc3ULL },
     { "pal/split-bands/monowhite", 0xd91418a5c6d4a75cULL },
     { "pal/split-bands/monogreen", 0x524fa865f8503c5cULL },
@@ -779,9 +779,9 @@ const std::map<std::string, uint64_t> kGolden = {
     // burst and the PAL decoder's killer leaves luminance only: the three
     // colour LUTs now paint the HGR part from the dot stream and equal the
     // white monitor (Apple2Display_Burst.cpp; Sather IIe p. 8-16).
-    { "pal/split-midline/ntsc", 0x7c55c3918af74383ULL },
-    { "pal/split-midline/medium", 0x7c55c3918af74383ULL },
-    { "pal/split-midline/4bit", 0x7c55c3918af74383ULL },
+    { "pal/split-midline/ntsc", 0xa3c492f7821ebc10ULL },
+    { "pal/split-midline/medium", 0xa3c492f7821ebc10ULL },
+    { "pal/split-midline/4bit", 0xa3c492f7821ebc10ULL },
     { "pal/split-midline/chatmauve", 0xaf9146f394f5b543ULL },
     { "pal/split-midline/monowhite", 0x7c55c3918af74383ULL },
     { "pal/split-midline/monogreen", 0x2ff03380baea7183ULL },

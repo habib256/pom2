@@ -57,6 +57,9 @@ foreach(_f IN LISTS _files)
         message(FATAL_ERROR "package_docs.cmake: ${POM2_DOC_ROOT}/${_f} not found")
     endif()
     file(READ "${POM2_DOC_ROOT}/${_f}" _text)
+    # A Windows checkout may hold CRLF; file(WRITE) must not get a CR to
+    # double. The package's copy is LF, which every Markdown reader takes.
+    string(REPLACE "\r\n" "\n" _text "${_text}")
     # Images first: once absolute they no longer match the link rule.
     string(REGEX REPLACE "(!\\[[^]]*\\]\\()(${_path}\\))" "\\1${_raw}\\2" _text "${_text}")
     string(REGEX REPLACE "(\\]\\()(${_path}(#[^)]*)?\\))" "\\1${_blob}\\2" _text "${_text}")

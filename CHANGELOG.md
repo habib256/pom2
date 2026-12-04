@@ -10,6 +10,103 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-04 — PAL //e: the dot pattern in the luminance of a coloured line, in every pipeline
+
+- **A PAL //e line that keeps its colour with the luminance trap out was a
+  flat colour in the LUT/MAME and AppleWin pipelines.** The trap follows GR as
+  it stood at the line's sync (Sather Fig. 8.6), so a line whose sync saw
+  text keeps the 3.56 MHz dot pattern in its luminance; on a tube the stripes
+  go through the gamma and the colours come out brighter and paler. The OE
+  pipelines drew them; the others did not. They now add the same stripes to
+  the colour they paint (`finishBurstFrame`), and on a test picture the
+  result is within a few percent of photographs of a real PAL //e
+  (luminance x1.15-1.22 against x1.16-1.28).
+- **The stripes' contrast is one constant for every pipeline**,
+  `kTrapOutStripeContrast` (`BurstMonitor.h`), and it is 0.6, the middle of
+  the measured 0.44-0.74, where the OE demod's 1-2-1 kernel gave 0.5.
+- **The PAL decoder's colour recovery now follows the photographs.** After
+  lines whose short bursts lock the decoder inverted, normal colour came back
+  5 lines early and the inverted colour ended at once. No single-pole
+  detector fixes that (ten variants tried, and why, in DEV). The mechanism
+  was in the maker's patents: the identification is a Schmitt trigger that
+  **recharges** the killer's capacitor and toggles the flip-flop only when
+  the recharge ends (JP H06-083456, US 4,300,155 — by analogy, neither names
+  the IC), the colour muted meanwhile. Three of the four measured transitions
+  are now within half a line (10.4 / 7.4 / 15.4 against 10.2 / 7.5 /
+  14.9-16.1; before 8.5 / 8.5 / 10.5); the fourth is not — the inverted
+  colour still ends at once where the photographs hold it about three lines
+  (a saturation that falls over nine lines met it, but broke the kill time
+  at a 5 % change of any constant, and is out). Eight fitted constants,
+  graded F, in `BurstMonitor.h`. A first version of the day let the inverted
+  colour back for eight lines during the recharge; the reviewers' pass found
+  it.
+- **The monitor is a choice** (CRT Settings ▸ Monitor). A PAL
+  //e picks between the JVC TM-1010PN — measured for POM2, the default — and
+  the **Philips CM8802**, the rules the author of AccurApple drew from his
+  own monitor (restated from his description, graded D; key `pal_monitor`):
+  a killer that answers for the whole frame — too few burst lines, or an odd
+  number without one — where the JVC answers line by line, and any burst
+  counts, however short. An NTSC machine shows its one monitor, the AppleColor
+  Composite Monitor IIe (GSSquared's fit). Same ordinary picture on all.
+  The research behind it is in DEV: the CM8802's TDA4510 counts fields (its
+  data sheet), the AppleColor IIe's chroma IC is not known. Pinned by
+  `colour_burst`.
+- **Cross-colour is drawn, and its amount is a CRT setting.** The fine
+  coloured texture of a PAL //e line whose luminance carries the dot pattern:
+  that pattern, at 3.56 MHz, demodulated against the monitor's 4.43 MHz
+  reference (0.742 cycle further on each line, through the delay line). No
+  mean over a bar, nothing on a flat area; every colour pipeline. CRT
+  Settings ▸ Monitor ▸ Cross-colour (`pal_cross_colour`, 0-1, default 0.5):
+  its strength on a real monitor was not measured, so it is the user's.
+- **Le Chat Mauve colours, four corrections from the documents.** The
+  Video-7's 160-wide mode fills the 560 dots, two codes per byte (its patent;
+  POM2 followed MAME's 480 between margins). The Eve's green text is palette
+  code 12, not a green outside the palette. The RVB Graph palette is
+  recomputed from the resistors it cites (twelve entries were one or two
+  counts off). The two greys' labels were swapped. DEV § Le Chat Mauve lists
+  what was checked right and what stays open.
+- **Tried and not kept:** the encoder's V/U ratio at 2.0 (better on the
+  rarely seen inverted pictures, worse on the normal ones; DEV § PAL colour
+  encoder).
+- **A window narrower than 560 pixels averaged the picture's columns in
+  encoded values, not in light.** The CRT pass's minification box gave code
+  128 for a 1-on/1-off dot grid — 22 % of white's light, where the grid at
+  full size gives 50 % — so the brightening above vanished in a small window,
+  and 80-column text and DHGR single dots dimmed when minified. The box is now
+  exact (each column weighted by its coverage) and taken in light at gamma
+  2.2 — and, after the second review of the day, on every sampling path:
+  the magnifying ones interpolate in light too (with only the minifying one
+  changed, a striped line was at 50 % of white's light under 557 pixels and
+  31-36 % above). `crt_glass_resample` checks the averaged level (measured
+  184-186, 16 codes of residual swing). With CRT effects off the frame is
+  still point-sampled.
+- **The monitor the PAL decoder is fitted to has a Panasonic AN5625N, not
+  a TDA3560.** Its service manual was found (JVC No. 51180, schematic p. 12):
+  the IC, and its external constants — 159 lines on the colour killer's
+  filter, where the model's fitted integrator is 4.9. The Philips quotations
+  in `BurstMonitor.h` and DEV are regraded as an analogy from another
+  maker's IC; the AN5625N's data sheet describes neither its killer nor its
+  identification, and the passive RC alone does not explain the monitor.
+- **A killed line whose trap is out has one contrast in every pipeline.**
+  The LUT/MAME and AppleWin pipelines painted it as the raw 1-bit dot stream
+  (contrast 1), the OE demod through the monitor's luminance response (0.6):
+  they now all use the latter.
+- Two recorded corpus frames moved, both in `dix-auto`, both re-blessed after
+  comparing old and new row by row: `scroll-scroll-scroll` (the last five
+  lines under its TEXT band, a few codes of chroma) and
+  `crazy-cycles-hgr-left` (the same black-and-white picture, its stripes at
+  the 0.6 contrast). Ten golden hashes re-recorded for the same reasons
+  (`display_golden_hash`, `purplesoft_eve_screens`).
+- **Two reviews of the day's work, eight reviewers, every finding checked
+  against the code before it was fixed** (`docs/audits/BRIEF-bug-hunt.md`).
+  Besides what is said above: the cross-colour cost 6.6 ms a frame under the
+  state lock (a table and one demodulation a line now); the CRT panel
+  offered the PAL monitors on a //c PAL, which has none of that circuit; a
+  value typed into the slider could reach the renderer as a NaN; the
+  packaging guard failed at random (a closed pipe under pipefail) and
+  accepted a comment for a command; the Windows zip and the DMG carried no
+  notices; a test promised a hand-computed check it did not make.
+
 ## 2026-12-04 — A package's README no longer links to files the package does not have
 
 - **Every relative link in a packaged `README.md` was dead.** The three
@@ -23187,7 +23284,7 @@ reaches the file.
 ## 2026-08-14 — Three defects cleared before the 0.8 tag
 
 A pre-release audit of what still stood between `main` and a `v0.8` tag. Two
-of the three came from **`claude/printer-two-email-printing-cj6dj8`**, a
+of the three came from **a printer feature branch**, a
 branch from 18 July whose fixes were never merged: it forked before ~500
 files of subsequent work, so merging it would have reverted more than it
 repaired, and the fixes were re-applied by hand instead. Worth recording as
@@ -25228,7 +25325,7 @@ was covered and how, so it isn't redone blind — and one characterised follow-u
   trusting the name filter. No escapes, no sanitizer reports.
 - **Whole real disk library**: all **4 771** images in the repo through the loader
   and every read path under ASan+UBSan. Zero crashes. 50 refusals, all correct and
-  all the same 7 files (duplicated across leftover `.claude/worktrees/` copies):
+  all the same 7 files (duplicated across leftover worktree copies):
   800K/hard-disk-sized images handed to the 5.25" loader, which correctly says they
   belong on the HDV card.
 - **3.5" / HDV / ATA loaders** (`Disk35Image`, `Block512Backing`) — the untrusted

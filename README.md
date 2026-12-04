@@ -24,7 +24,7 @@ Linux · macOS · Windows · Raspberry Pi · WebAssembly · GPL-3.0
 > **v1.3.1:** [What's new](docs/releases/v1.3.1.md) ·
 > [Downloads and checksums](https://github.com/habib256/pom2/releases/latest)
 
-Untagged changes on `main` after a release are described in [CHANGELOG.md](CHANGELOG.md);
+Untagged changes on `main` after a release are described in [CHANGELOG.md](https://github.com/habib256/pom2/blob/main/CHANGELOG.md);
 tagged packages follow their release notes.
 
 ## Why POM2

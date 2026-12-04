@@ -164,8 +164,9 @@ The card taps the pre-modulation digital stream at the slot connector:
   `$C00C/$C00D` data + `$C05E/$C05F` clock):
   - `BW560` — strict mono 560×192.
   - `Mixed` — per-byte MSB chooses color-cell vs bit-mapped mono.
-  - `Chunky160` — `aux | (main<<8)` → 4 pixels of 4-bit, 3 dots each, 480
-    pixels centered within 560 with 40 dots of black margins.
+  - `Chunky160` — each video byte (aux, then main) is two 4-bit codes, the
+    low nibble on 4 dots then the high nibble on 3, across the full 560
+    (US 4,631,692; the split and the order are [F]).
   - `COL140` — default at reset. 4-dot block → nibble → `rotl4(n,1)` →
     `kChatMauveLoResPalette` (Feline palette with two distinct grays
     at indices 5 and 10 — the Chat Mauve "signature", where MAME collapses
@@ -187,7 +188,7 @@ The card taps the pre-modulation digital stream at the slot connector:
 
 **Tests**: `le_chat_mauve_smoke` (FIFO clocking, COL140 vs BW560,
 distinct palette indices 5 and 10, NTSC fallback without the card),
-`video7_parity_smoke` (4 rgbmodes + fg/bg vs MAME oracle),
+`video7_parity_smoke` (the 560 and 140 modes + fg/bg vs a MAME oracle; the 160 mode vs its patent),
 `dhgr_render_smoke` (two grays).
 
 ![ChatMauveRGB](img/total_replay_04_ChatMauveRGB.png)

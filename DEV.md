@@ -1465,6 +1465,49 @@ Pinned: `dhgr_render_smoke_test`, `video7_parity_smoke_test`,
 
 ### Le Chat Mauve (`LeChatMauveCard`)
 
+**Colour audit of 2026-12-04** — four corrections, each from a primary
+document read again that day; what could not be settled is listed after.
+
+- *Video-7, 160-wide mode.* Each video byte is two 4-bit codes over its own
+  seven dots, across the whole 560. [B] US 4,631,692, "THE 160x192 VIDEO
+  MODE": the latch "holds it for seven 14 MHz pixels", the transfer "must
+  occur twice during the seven 14 MHz pixel duration ... Since 80 such
+  periods exist in a horizontal line ... a total of 160 different four bit
+  codes". POM2 followed [D] MAME @ e1479b7a (three dots a code, 480 wide
+  between black margins — its own comment: the aspect ratio "won't be
+  perfect"). [F] the 4 + 3 split of the seven dots and the low nibble first
+  (the patent: "the reverse order may also be selected"); [D] AppleWin
+  `UpdateDHiRes160Cell` @ 7fd7fd7c makes the same two choices, its cells two
+  dots further right. `video7_parity_smoke` pins the geometry, one case by
+  hand.
+- *Eve, green text.* It is palette code 12, not rgb(0x33, 0xFF, 0x33), which
+  was in no palette [E]: the card can only output one of its sixteen codes
+  ([B] Eve manual § IV-6, "16 couleurs différentes", and p. 122, the 4-bit
+  TTL output; both OCR). [F] which code: 12, the manual's "vert (clair)". The
+  fuse map does not give it — the green-text term drives the same output pair
+  as one of the hi-res terms, but those outputs are not shown to be the
+  code's bits (`docs/chatmauve_plan.md` § 3.5). `le_chat_mauve_smoke` § 9.
+- *RVB Graph palette.* Recomputed from the resistors it cites (FR 2 509 560
+  Fig. 5), each level 255 × the conductances on / all of the gun's: R 145 /
+  110, G 152 / 103, B 78 / 125 / 52. Twelve entries were one or two counts
+  off and the blue did not add up. The "620" of the figure is read 620, not
+  680: the same glyph is the middle digit of "820", and no 880 Ω part exists.
+- *The two greys.* Code 5 is the brighter one ("gris 1"), code 10 the darker
+  ("gris 2") — the labels said the opposite; the values were right.
+
+Checked and found right: the sixteen-colour palette (the Féline capture
+agrees with a linear DAC wired as the patent's — an independent agreement),
+the hi-res colour map and its bit-7 rule, the Eve PLA's hi-res terms, SPEC2,
+the 140-colour double hi-res and the mixed mode's rule, the text colour
+registers, the Péritel levels (no gamma added). Not settled, each with what
+would settle it [F]: the Video-7's own colours (the patent leaves them to the
+monitor's maker: a capture of an AppleColor 100) and its hi-res rule (MAME
+cites a video of a real monitor); lo-res and double lo-res on the //c
+adapter, which has no data bus and must decode the dot stream (a capture);
+double lo-res on the Eve (reported unsupported, [E]); the Eve revision A's
+colour order (manual p. 127); which byte's bit 7 colours a hi-res cell that
+crosses a byte boundary ([D] only).
+
 **Three rules from bug hunt #6** *(2026-09-08)*. `clockFifo` stamps the
 latch ring with `Memory::videoAccessCycle()` — the data cycle the video events
 carry, not the instruction start — so a frame whose first event is the
@@ -1555,7 +1598,9 @@ validated by fenarinarsa on a real //c adapter; pinned dot for dot by
   per-byte selector here and nowhere else.
 - 160 chunky → COL140 (no such mode on the Chat Mauve boards).
 
-**The Video-7** keeps the four patent modes (MAME `dhgr_update` rgbmode 0-3,
+**The Video-7** keeps the four patent modes (MAME `dhgr_update` rgbmode 0
+and 3 for the 560 and 140 modes; the 160 mode follows the patent's geometry,
+not MAME's, since 2026-12-04; the mixed mode the measured rule;
 `video7_parity_smoke`), F/B text (AN3 off, 80COL off, hi = fg — MAME's `m_dhires`) and F/B HGR
 when AN3 is off (MAME `hgr_update`'s `rgb_monitor && m_dhires && !m_80col`).
 
@@ -2296,7 +2341,7 @@ touched. Three files, three concerns:
 | File | Concern |
 |---|---|
 | `ColourBurst.h/.cpp` | the Apple: burst states 0-4 and CLRGATE' falls on every line of the frame |
-| `BurstMonitor.h/.cpp` | the monitor: per visible line, `Normal` / `Killed` / `VInverted` |
+| `BurstMonitor.h/.cpp` | the monitor: per visible line, `Normal` / `Killed` / `VInverted` / `VCancelled` / `Reduced` |
 | `Apple2Display_Burst.cpp` | what each colour pipeline paints for that answer |
 
 **The gate.** [B] Sather, *Understanding the Apple IIe* Fig. 8.5 (p. 8-10):
@@ -2371,7 +2416,14 @@ the //e rule.
 
 **The monitors** (`BurstMonitor.h`, every constant graded there). Both are
 modelled in steady state — the model runs over the frame three times before it
-answers, so a repeated effect is exact and a re-rendered frame byte-identical;
+answers, so a re-rendered frame is byte-identical and a repeated effect is
+shown as the monitor has settled on it — except the patterns that never
+settle. One was found (a fuzz of 6 000 frames, bug hunt 2026-12-04): TEXT on
+every third line with full bursts between — the answer repeats over seven
+frames and moves three lines a frame, and POM2 shows one instant of it, a
+grey picture with nine single inverted lines standing still [F: what a real
+monitor shows there is not known]. An odd number of burst-less lines does
+settle on the JVC model (the Philips one cuts such a frame whole);
 the transient of a mode change is not modelled [F].
 
 - **NTSC** — [D] GSSquared @ e569985e `AppleColorKiller.hpp:21-77`, fitted by
@@ -2381,8 +2433,10 @@ the transient of a mode change is not modelled [F].
   issue #217); an isolated burst-less line keeps colour. [D] AppleWin @
   0aee064a (window h12-15, `NTSC.cpp:98-99, 581-584, 2071-2090`) and MAME @
   20859be2 (no burst model) differ.
-- **PAL** — a TDA3560-class decoder, run line by line (`PalDecoder`). [B]
-  Philips data book 1986, TDA3560: the burst is keyed by the sandcastle "just
+- **PAL** — a decoder of the TDA3560's generation, run line by line
+  (`PalDecoder`); the monitor's own IC is a Panasonic AN5625N (below), whose
+  data sheet describes none of this, so the mechanism is taken by analogy. [B,
+  for that other IC] Philips data book 1986, TDA3560: the burst is keyed by the sandcastle "just
   after the sync pulse", ~4 µs (the Apple's whole window); identification is a
   synchronous H/2 detector on a 330 nF capacitor; "when the colour killer is
   active, the saturation control voltage is reduced to a low level ... Colour
@@ -2395,18 +2449,55 @@ the transient of a mode change is not modelled [F].
   delay line averages each line with the one before. Per line: the decoder's
   switch steps, the Apple's steps once per CLRGATE' fall (an even count leaves
   them one apart); the detector reads `ident` against that relative phase into
-  a one-pole integrator; below −kFlip the bistable is corrected; the killer
-  acts below kOff and releases above kOn; killing drops the saturation voltage
-  at once, releasing lets it climb back over `kSatRampLines`, and chroma only
-  shows above `kSatThreshold` of the way; R-Y comes out as (relative +
+  a one-pole integrator, the voltage on the killer's capacitor; below
+  −`kIdentLow` an identification error is found, the capacitor is recharged
+  and the flip-flop toggles when it is back above `kIdentHigh` (since
+  2026-12-04, "The identification" below); the killer acts below kOff and
+  releases above kOn, and the colour is muted while a recharge runs; killing
+  drops the saturation voltage at once, releasing lets it climb back over
+  `kSatRampLines`, and chroma only shows above `kSatThreshold` of the way; R-Y comes out as (relative +
   previous line's)/2. Codes: `Normal`, `Killed`, `VInverted`, `VCancelled`
   (B-Y only), `Reduced` (colour coming back); the numbers (`LineColour`: gain,
   R-Y factor) go to the pipelines.
 
-  The monitor is a **JVC TM-1010PN** (identified 2026-11-28); its service
-  manual was not found (manualslib lists only its operating instructions), so
-  its decoder IC and RC values are unknown and the constants are fitted [F] to
-  all the photographs at once ([A] real PAL //e + JVC TM-1010PN, photographs,
+  The monitor is a **JVC TM-1010PN** (identified 2026-11-28). Its service
+  manual was found on 2026-12-04, and **its decoder is not a TDA3560**: [B]
+  JVC service manual No. 51180 (Jan. 1997), schematic p. 12 and parts list,
+  read on the page image (archive.org item `manual_TM1010PN_JVC`) — the
+  chroma IC is IC303, a Panasonic **AN5625N**, with a 1H delay line (DL302)
+  and a 4.43 MHz crystal (X301). Around it: pin 13 "colour killer filter"
+  (9.5 V), C325 0.015 µF and R357 680 kΩ to ground — 10.2 ms, **159 lines**;
+  pin 12 "APC filter", C323 0.01 µF and C324 10 µF in series with R350 22 kΩ;
+  pin 10 "ACC filter", C320 0.47 µF with R347 220 kΩ (103 ms; topology not
+  fully traced); pin 14 the burst gate pulse. [B] Panasonic "ICs for TV",
+  AN5625N pp. 292-294 (page images): blocks ACC Det., Burst Gate, Color
+  Killer Det. (pin 13), APC Det., Line Ident., Static Flip-flop, 1H Flip-flop;
+  killer level 38 / 43 / 48 dB under a 150 mV colour bar; APC pull-in ±500 Hz
+  min; **no ident pin** — the identification is internal and the killer's
+  filter is the only external time constant on that path — and no text at
+  all on how the killer decides, its delays, how the identification sets the
+  flip-flop, or short bursts.
+
+  What it changes. The model's structure stands (a detector on one
+  capacitor, a killer, a flip-flop the identification corrects, a delay line,
+  an A.C.C.), and its numbers are measurements of this monitor. The TDA3560
+  quotations above are an **analogy** from another maker's IC — what a PAL
+  decoder of that generation does — not evidence for this one; two details do
+  not carry over (no 330 nF ident capacitor, no sandcastle). And the passive
+  constants are 15-32 times the fitted ones (159 lines against 4.9 on the
+  killer, ~1600 against 110 on the A.C.C.): the IC's own currents set the
+  real rates, and they are not published. The passive RC alone does not
+  explain the monitor either — a clamped leaky integrator at 159 lines,
+  worked through by hand: the 16-line kill squeezes every threshold within
+  10 % under the clamp, the correction and the release then follow within a
+  line or two, and colour comes back after inverted lines as fast as after
+  killed ones, where the photographs show it 8 lines later. [F] Settled by:
+  the AN5625N's internal schematic (a Matsushita patent, a chassis training
+  manual), or a scope on pin 13 across a transition.
+
+  The constants were first fitted [F] to
+  all the photographs at once (the history that follows; the present ones are
+  in "The identification" below) ([A] real PAL //e + JVC TM-1010PN, photographs,
   2026-11-28, private test program; per-line profiles measured on them):
   - 2-state bursts on every line: killer; 1-state: R-Y negated; 3-4 states and
     TEXT ending on hpos 11-13: normal colour.
@@ -2422,9 +2513,9 @@ the transient of a mode change is not modelled [F].
     photographs of 2026-12-02, a five-bar test picture, CHROMA at its centre
     detent; the burst is changed 16 lines before the first visible line and
     kept to the bottom). With 2-state bursts the first visible line is
-    already grey: 16 lines suffice. That 15 would not is the program
-    author's figure, not a photograph [F]; the model meets it with one line
-    to spare (a 15-line lead leaves visible line 0 coloured). With 1-state
+    already grey: 16 lines suffice. That 15 would not is a further report,
+    not a photograph [F]; the 2026-12-02 fit met it with one line to spare,
+    the present one does not (it kills with a 10-line lead). With 1-state
     bursts the picture is grey down to visible line 8, the negated colour
     rises over lines 9-12 and holds to the bottom.
   - Fitted again on 2026-12-02 over the old cases and these: integrator **6
@@ -2451,13 +2542,155 @@ the transient of a mode change is not modelled [F].
     the 2-state recovery comes **+3.7 lines late** (162 vs 158.3), the 1-state
     one **~2 lines early** (42 / 54 vs 44.3 / 56.2; 118 / 130 vs 119.4 /
     131.4). One integrator cannot make the second band (flip + recovery) as
-    much longer than the first as the photos show; an asymmetric detector
-    (charge vs discharge) would, but nothing in the data book supports a
-    choice [F].
-  - Consequence: an isolated burst-less line now costs ~20 lines (the missed
+    much longer than the first as the photos show. An asymmetric detector
+    (charge vs discharge) was supposed to; it does not — tried 2026-12-04,
+    below.
+  - **What was tried on 2026-12-04, and not kept.** The four transitions
+    refitted in a harness that reproduces `PalDecoder` (its figures for the
+    2026-12-02 constants: 1-state colour 8.5, 2-state recovery 8.5, negated
+    colour ending 0.5 line after a 1-state run, normal colour 10.5 after it,
+    against 10.2 / 7.5 / 2.7-4.2 / 14.9-16.1 from the photographs in the
+    same count),
+    over ten variants: separate time constants for a rising and a falling
+    integrator, a saturation voltage that falls over some lines instead of
+    at once, a second pole on the killer's decision, and a bistable
+    correction that leaves the capacitor's voltage where it is (the input's
+    sign flips, the stored value does not: the more physical reading — the
+    code of 2026-12-02 mirrored it). None holds the four. The reason is in the numbers: the
+    kill must take 16 lines from full bursts (ident 0.42 toward 0.013) and
+    the negated colour must survive 3.5 lines of full bursts in the wrong
+    phase (0.089 toward -0.42) — a stronger drive answered more slowly,
+    which no single-pole detector does, whatever its two slopes. The best
+    set (physical correction, six constants refitted) gives 9.85 / 8.85 /
+    0.5 / 11.85: the 1-state rise fitted, normal colour 1.35 lines later
+    (still 3.65 early), the 2-state recovery 0.35 worse, and the 15-line
+    lead no longer leaves line 0 coloured. Not a net gain worth six pinned
+    constants. What the photographs asked for was a mechanism not in the
+    model, and it was found the same day, in the maker's patents.
+  - **The identification: a Schmitt trigger and a recharge (2026-12-04).**
+    The monitor's IC is a Panasonic AN5625N (below); its data sheet shows a
+    "Color Killer Det." feeding a "Line Ident." feeding a "Static Flip-flop",
+    beside a free-running "1H Flip-flop", and says nothing more. Two
+    Matsushita patents describe circuits of that shape — [B, by analogy:
+    neither names the IC]. US 4,300,155 (priority 1979; page images read):
+    two flip-flops, the H/2 one never corrected, the static one reversed
+    "exactly once when detecting a mistaken demodulating polarity", and one
+    filtered node carrying both the killer's level and the identification's.
+    JP H06-083456 B2 (1987; read as OCR of the Japanese text with a machine
+    translation, the drawing not seen), the conventional circuit it starts
+    from: the detection is held on one capacitor; a killer comparator reads
+    it; a Schmitt trigger reads it too, and on an identification error — the
+    voltage having fallen — a transistor **charges the capacitor until the
+    comparator reverts, and only then** is the pulse produced that toggles
+    the flip-flop. `PalDecoder` now does that: below −0.074 an error is
+    found, the capacitor gains 0.135 a line against the detector, and the
+    flip-flop toggles above 0.20. Until then the flip-flop is still wrong
+    and the detector still pulls down — the long grey after inverted lines.
+    **The colour is muted during the recharge.** The first version of that
+    day left it to the killer, which releases at kOn: the still-inverted
+    colour came back for about eight lines before the toggle — a second band
+    of inverted colour no photograph shows. The fit had measured only the
+    half-rise of each colour and did not see it; the reviewers' pass of the
+    same day did (bug hunt, a float copy of the decoder run line by line).
+    [F] that the IC mutes: no document says so; the photographs show grey
+    there.
+
+    | Transition (lines after the run, half rise or fall) | Photographs | Model | Before |
+    |---|---|---|---|
+    | 1-state colour appears (visible line) | 10.2 | 10.4 | 8.5 |
+    | colour back after 2-state lines | 7.5 | 7.4 | 8.5 |
+    | negated colour ends after a 1-state run | 2.7-4.2 | 0.5 | 0.5 |
+    | normal colour back after it | 14.9-16.1 | 15.4 | 10.5 |
+
+    (The model's figures are the decoder's alone; with the A.C.C., whose gain
+    is above 1 on those lines, the first is 10.35.) Three of the four. The
+    third is **not** met: the negated colour ends at once where the
+    photographs hold it about three lines. A saturation voltage falling over
+    nine lines met it, and was in for some hours — but on a knife's edge: a
+    5 % change of any constant broke the 16-line kill, the fall and the kill
+    asking opposite things of one ramp. It is out. The eight constants that
+    remain hold their steady states and the kill under ±5 % on each:
+    detector 4.9 lines, Schmitt −0.074 / +0.20, recharge 0.135 a line, killer
+    on 0.064 / off 0.060, saturation ramp 8.4 lines with a 0.77 floor. The
+    killer acts by the first visible line 16 lines after full bursts stop;
+    the report that 15 would not suffice is not met (the model
+    kills with a 10-line lead). [F] all eight fitted. Not settled: the recharge's real
+    current, the three lines of negated colour, and the isolated burst-less
+    line, still a prediction (about 19 lines disturbed: inverted, then grey).
+    Settled by: a scope on the AN5625N's pin 13
+    across a transition. One recorded corpus frame moved (`dix-auto`
+    `scroll-scroll-scroll`, DIX's Scroll Scroll Scroll: the last five lines,
+    under its TEXT band, by a few codes of chroma on a few pixels);
+    re-blessed after comparing the two frames row by row.
+  - Consequence: an isolated burst-less line now costs ~19 lines (the missed
     V step found, the killer acting, colour coming back) — a prediction, not
     yet photographed [F].
   AppleWin @ 0aee064a kills colour at once on 50 Hz.
+
+**A choice of monitor** *(2026-12-04)*. The Apple's side is one; the monitor's
+answer to a shortened or missing burst is a model per monitor
+(`BurstMonitor.h`). CRT Settings ▸ Monitor shows the ones the
+machine's colour circuit admits (the PAL //e's encoder, `palEncoder_` — a //c
+PAL or a ][+ on 50 Hz has the timing and not the circuit): a PAL //e chooses
+between two (setting
+`pal_monitor`, `Apple2Display::setPalMonitor`, `pom2::PalMonitor`), every other
+machine has the one NTSC monitor, shown and not chosen.
+
+| Monitor | Standard | Model | Grade |
+|---|---|---|---|
+| JVC TM-1010PN (`jvc_tm1010pn`, default) | PAL | `PalDecoder`: line by line — the Schmitt-and-recharge identification, the killer, the A.C.C., above | [A] the photographs taken for POM2; [B, by analogy] the Matsushita patents; [F] the values |
+| Philips CM8802 (`philips_cm8802`) | PAL | `PhilipsCm8802`: for the whole frame — colour cut when fewer than 50 lines carry a burst or an odd number carry none; any burst counts, however short; the identification corrects the V switch at once when its filter is empty, else after 48 wrong lines | [D] AccurApple @ 15ed7739 `src/gfx_tv3.rs:75-336` (AGPL-3.0), its author's fit to his own monitor ("almost pure guess based on tests"), restated from the description — no code taken; [B] TDA4510 product specification (1986) p. 4 for a killer that counts fields |
+| AppleColor Composite Monitor IIe | NTSC | `NtscColourKiller`: a leaky level, +4 per gated burst state (hpos 15-16 only), −5 per line with none, on above 96, off below 60 | [D] GSSquared @ e569985e `AppleColorKiller.hpp:21-77` (GPL-3.0-or-later), its author's fit to photographs of an NTSC //e on that monitor |
+
+What the research of 2026-12-04 adds, monitor by monitor:
+
+- *Philips CM8802.* Its decoder is a **TDA4510** — AccurApple's author says
+  so, and the CM8833's service manual (archive.org `philipscm8833sm`, read on
+  the page image) has a TDA4510V2 as IC501, with 100 nF on the
+  identification/killer filter (pin 14) where the data sheet draws 22 nF.
+  That the CM8802 shares that chassis is **inferred** from their common user
+  guide: no CM8802 schematic was found. [B] the data sheet: "The colour-on
+  delay, two or three field periods after identification of the PAL signal,
+  is achieved by a counter. The colour is switched off immediately or at the
+  latest one field period after disappearance of the identification voltage"
+  — a killer that counts fields, which is the whole-frame answer of the
+  model, and nothing like the JVC's line-by-line one. Not taken from
+  AccurApple: its Apple side (POM2 keeps Sather's rule, the V switch steps on
+  each CLRGATE' fall), and the 40.5° rotation it gives a coloured line that
+  has no burst — its author does not know the mechanism, and POM2's pipelines
+  carry a gain and an R-Y sign per line, not a hue [F, not modelled]. A
+  consequence, not a measurement [F]: 1- and 2-state bursts on every line
+  show NORMAL colour on this monitor (they "have a burst"), where the JVC
+  inverts and kills; one burst-less line cuts the whole frame's colour (an
+  odd count); bands of graphics separated by 2, 1 and 1 burst-less lines come
+  out right, right, inverted, right — the author's real-CRT check ("blue,
+  blue, mauve, blue"), pinned in `colour_burst`. Settled by: photographs of
+  the five-bar picture on a CM8802.
+- *AppleColor Composite Monitor IIe.* GSSquared's file is unchanged at the
+  pinned commit, and POM2's constants are its own. Its author's photographs
+  are of "a IIe with AppleColor IIe monitor" (issue #217) — the platinum
+  A2M6021, which Apple's Service Technical Procedures (vol. 2, rev. Aug 88,
+  page image) list as built by one vendor only, series "H" ([D]
+  crtdatabase: Hitachi). **Its chroma IC is not known**: no schematic is
+  public. The author's own known gap: full-line graphics after text turn
+  colour on at line 7 on the hardware, line 13 in the model; and "other
+  monitors will behave differently and there is no one right answer here".
+  The series "S" Apple monitor (the IIc's; [D] Samsung) is another design: a
+  reverse-engineered schematic (fredsa/apple-color-monitor-iie-a2m2056 @
+  987a6435) shows a Toshiba TA7644BP with a killer filter on pin 13, and the
+  data sheet gives a killer sensitivity (18 / 29 / 45 mV p-p of burst) but no
+  time constant — a monitor that could be offered if someone measures it.
+  [B] the Owner's Guide (p. 11): the 220/240 V AppleColor Composite Monitor
+  IIe decodes NTSC/50 at 3.56 MHz and PAL/50 at 4.43 MHz — an Apple-branded
+  PAL-capable monitor existed (A2M6021X), unmeasured.
+- *Not offered, with why.* A "TDA3560-kind" decoder (the JVC's model as it
+  stood before the recharge mechanism) was written and removed the same day:
+  no monitor stood behind its numbers. AppleWin's immediate kill on 50 Hz is
+  an emulator's shortcut, not a monitor.
+
+Hues, saturation and an ordinary picture are the same on every monitor —
+nothing measured tells two apart there. The SDK, the libretro core and the
+headless tools keep the JVC on a PAL //e.
 
 **AppleWin GH#1443 — Crazy Cycles part II on a PAL //e** (French Touch's public
 demo, DIX's `CC_2015`). The issue's evidence, graded:
@@ -2492,7 +2725,7 @@ check; `finishBurstFrame` at its end.
 
 | Pipeline | `Killed` | `VInverted` / `VCancelled` | PAL text cut |
 |---|---|---|---|
-| LUT/MAME (`ColorNTSC`, `CompMedium`, `Comp4Bit`) | the 1-bit dot stream where the dot pattern reaches the monitor (NTSC; PAL with the Apple's trap out), the colour's luminance elsewhere (frame moved to 560) | per pixel in Y'UV: B-Y × gain, R-Y × gain × factor | text is crisp already |
+| LUT/MAME (`ColorNTSC`, `CompMedium`, `Comp4Bit`) | the dot stream where the dot pattern reaches the monitor (NTSC: the 1-bit stream; PAL with the Apple's trap out: through the monitor's luminance response, contrast 0.6), the colour's luminance elsewhere (frame moved to 560) | per pixel in Y'UV: B-Y × gain, R-Y × gain × factor | text is crisp already |
 | OE CPU (`Apple2Display_OeDemod.cpp`) | chroma gain 0 (luminance FIR; no 3.56 notch where the Apple's trap is out) | gain and R-Y factor per row, or the per-line factor through the delay line | chroma taps of text columns dropped |
 | OE GPU | the frame goes to the CPU twin (as a non-uniform phase does) — parity kept without a shader change | same | same |
 | AppleWin | dot stream, as LUT | per pixel, as LUT | text columns from the dot stream |
@@ -2517,10 +2750,17 @@ the colours where the killer does not act (TEXT ending on hpos 11-13: the same
 hues, paler and striped; luma steps in the colour areas 24.7 / 25.1 against
 15.1 on the untouched picture at the same scale) — and the grey band that
 follows a run is FLAT: the Apple's trap is back there while the monitor still
-kills. The OE demod uses a 1-2-1 luminance kernel instead of `lumaK` (whose fs/4
-notch stands for the trap in this pipeline) on those lines — [F] the monitor's
-luminance response; the LUT/MAME and AppleWin pipelines show a killed line's
-dot stream there and the colour's luminance elsewhere. [F] which SYNC edge
+kills. The OE demod uses a three-tap luminance kernel {k, 1−2k, k} instead of
+`lumaK` (whose fs/4 notch stands for the trap in this pipeline) on those
+lines; its response at fs/4 is `kTrapOutStripeContrast` (`BurstMonitor.h`:
+0.6 since 2026-12-04, measured below; a 1-2-1 binomial's 0.5 before). The
+LUT/MAME and AppleWin pipelines show a killed line's dot stream there —
+through the same response since 2026-12-04, where they painted the raw 1-bit
+stream — and the colour's luminance elsewhere, and on a line that KEEPS its
+colour they add the same stripes to the colour they painted (below). [F] not
+corrected: AppleWin's Monitor and Idealized sub-modes keep about 0.47 of
+fs/4 in their own luminance, so the added stripes are too strong there (its
+default, Tv, keeps 0.02). [F] which SYNC edge
 clocks UC15 (hpos 9 taken).
 [A] The same on the five-bar picture (photographs of 2026-12-04, private:
 full bursts, then 3-state bursts whose TEXT period covers the sync). The tube
@@ -2531,11 +2771,25 @@ With the trap out, orange / blue / green / violet read luminance x1.16 / 1.17 /
 1.28 / 1.21 and chroma x0.88 / 0.80 / 0.92 / 0.79 in the camera's values: the
 "paler" of the first photographs, measured. Stripes of +-m about mid-grey
 through a tube gamma of 2.2-2.5 give that luminance for m = 0.22-0.37 of the
-signal's range — 0.44-0.74 of the full swing, around the 0.5 the 1-2-1 kernel
-keeps — and then predict the chroma within +-0.15 with no change of gain. What
-POM2 shows: the OE pipelines draw those stripes, so a host screen's own gamma
-brightens the bars the same way; the LUT/MAME pipelines keep a flat colour
-there and so stay as saturated as the untouched picture [F, not modelled].
+signal's range — 0.44-0.74 of the full swing — and then predict the chroma
+within +-0.15 with no change of gain. `kTrapOutStripeContrast` is the middle
+of that range, 0.6 ([F] one frequency, one monitor, an assumed gamma).
+What POM2 shows since 2026-12-04: every colour pipeline draws those stripes,
+so a host screen's own gamma brightens the bars the way the tube's does. The
+OE demod gets them from its wide kernel; the LUT/MAME and AppleWin pipelines,
+which kept a flat colour there, add to each painted pixel the dot stream
+through that kernel minus the same stream through {1,2,2,2,1}/8 (null at
+fs/4: the trapped luminance the colour already carries) — ±0.3 on a
+two-dots-in-four pattern, nothing on a flat area (`finishBurstFrame`; the
+frame goes to the 560 domain). The five-bar picture through the LUT pipeline,
+3-state bursts against full ones, averaged as a gamma-2.2 screen does:
+luminance x1.15 / 1.20 / 1.22 / 1.19 and chroma x0.71 / 0.80 / 0.89 / 0.79,
+against the photographs' x1.16 / 1.17 / 1.28 / 1.21 and x0.88 / 0.80 / 0.92 /
+0.79 (the orange bar loses more chroma than the tube's: it clips, POM2's
+saturation being what it is). Pinned by `colour_burst_pipelines`. In a
+window narrower than 560 pixels the CRT pass averages the stripes in light
+(§ CRT effect stack, glass-pass rule 1), so the brightening holds at any
+width; with CRT effects off the frame is point-sampled and it does not.
 
 **The OE "PAL composite" knob is the delay line** (2026-11-28): each line's
 U/V averaged with the line before's (blanking above line 0), in the CPU demod
@@ -2645,6 +2899,14 @@ model (a TCA650 reference input driven into its non-linear range would RAISE
 it — the photographs argue for the linear regime). Pinned by
 `pal_colour_encoder`.
 
+**`kVOverU` = 2.0 was tried on 2026-12-04 and not kept.** The twelve-bar rms
+is least there (9.4° against 10.4°), but the gain is all on the inverted
+violets: the normal lock goes to 115 / 295 / 219 / 39 against the
+photographs' 125 / 300 / 225 / 28 (rms 8.4°, 7.0° at 1.70), the AN3 blue bar
+to 16° off (`pal_colour_encoder`'s 14° bound refuses it), and the
+bezel-reflection reading of 2026-12-04 (130 / 296 / 228 / 21) pulls the same
+way. 1.70 stays.
+
 **`kVOverU` against both constraints.** Hue rms over the normal and AN3
 pictures: 9.6° at 1.5, 9.0° at 1.7, 9.4° at 1.9, 9.9° at 2.0, 11.1° at 2.2,
 13.4° at 2.5; the chroma ratio 0.62 / 0.58 / 0.55 / 0.54 / 0.52 / 0.50. The
@@ -2673,10 +2935,10 @@ bars' chroma against the normal picture is ×1.77 (orange), ×0.67 (blue), ×2.1
   ([B] Sather Table 3.1 p. 3-5, PAL notes: NTSC × 0.99527; "912 14M periods in
   a horizontal scan"), so 63.998 µs a line;
   the pattern is 228 cycles a line, so the same phase on every line; the
-  Apple's free-running 4.43361875 MHz carrier makes 283.743 cycles a line, so
-  the beat (0.871 MHz) advances 0.743 cycle (−92.5°) a line. Across a bar
+  Apple's free-running 4.43361875 MHz carrier makes 283.742 cycles a line, so
+  the beat (0.871 MHz) advances 0.742 cycle (−93°) a line. Across a bar
   (112 dots, 7.9 µs) the beat turns 6.8 times: its mean is under 2.3 % of its
-  amplitude. The delay line keeps |cos(π·0.743)| = 0.69 of it in U and 0.72 in
+  amplitude. The delay line keeps |cos(π·0.742)| = 0.69 of it in U and 0.73 in
   V, the same in step and inverted (only V's sign changes). Cross-colour is the
   texture the photographs show, with no mean over a bar and the same on every
   line — it cannot change a bar's chroma, nor make it change down the screen.
@@ -2725,9 +2987,45 @@ confirmed nor contradicted — it would show as ×1.11 at the bottom of the
 picture, where those photographs clip. Still wanted: the same pair with the
 exposure locked on the tube's white.
 
+**Cross-colour, drawn since 2026-12-04** (`pom2::palCrossColour`,
+`BurstMonitor.h`). On a PAL //e line whose trap is out and that keeps its
+colour, the untrapped luminance (the stripes) is demodulated against the
+4.43 MHz reference — 0.311120 cycle a dot, 0.742 cycle further on each line
+([B] the numbers above) — low-passed (a 13-dot raised cosine [F]), averaged
+with the line before as the delay line does (a line before whose trap was in
+adds nothing), and added to the line's chroma
+at the line's own gain: the LUT/MAME and AppleWin pipelines in
+`finishBurstFrame`, the OE CPU demod in its row loop (a frame with such lines
+already goes to the CPU twin). A texture with no mean — peak 0.09 of white on
+a two-dots-in-four pattern at the default amount, a quarter of orange's own
+chroma — and nothing on a flat area (`colour_burst`). Its **amount is a CRT
+setting**, CRT Settings ▸ Monitor ▸ Cross-colour (`pal_cross_colour`, 0-1,
+default 0.5 = `kCrossColourGain`): how much of a 3.56 MHz component the
+decoder's chroma band-pass passes is the one figure of this model nobody
+measured [F], so it is the user's; 0 draws none. The frame's starting phase
+is fixed: on the iron the Apple's carrier is not locked to its lines and the
+texture crawls from frame to frame — a still picture is one instant of it
+[F]. The five-bar picture's bar means are unchanged by it (luminance x1.15 /
+1.20 / 1.22 / 1.18, chroma x0.70 / 0.79 / 0.85 / 0.78).
+
+**Three residuals looked at for a tuning, and left** (2026-12-04, owner's
+question). (1) The inverted pictures' hues: orange +15°, green −9°, violet
+−11° (blue −4°, its bar clipped by the camera). All three move AWAY from the
+B-Y axis, which a larger R-Y gain in the inverted lock would give — ×1.5
+brings them to +6 / −2 / 0 — but it would also raise the orange bar's chroma
+×1.4 from the first lines, where the photographs read ×1.0-1.1; the same
+hues by a smaller B-Y gain would LOWER the green bar's chroma, which is the
+bar that reads ×2. No gain on either axis fits both. (2) The green bars ×2
+at the top where the violet ones are ×1.0-1.1: green and violet are opposite
+ends of one axis, and any linear decoder treats them alike — it is not a
+linear effect, so no matrix tunes it. (3) The green bar's −8° with 3-state
+bursts: POM2's own stripes, averaged as a screen does, move green +3° and
+violet +13° — the other way. None of the three is tuned: each would
+contradict a measurement that the model now meets. [F] Settled by:
+photographs exposed for the tube (the green and violet bars sit at the
+picture's edges, where the lens and the tube both fall off).
+
 What the model does not reproduce, and why:
-- **The texture.** Cross-colour from the untrapped luminance (above) is not
-  modelled: it has no mean, but it is visible (DISPLAY-003) [F].
 - **The killed picture's luminance order.** The circuit gives the four
   patterns one luminance (two dots in four, through the trap); the photograph's
   greys differ by up to 15 %, and the order follows the bars' places on the
@@ -2735,15 +3033,15 @@ What the model does not reproduce, and why:
   places between the two rows) — vignetting, not the Apple.
 - **Absolute saturation** and the per-colour light level (CRT gamma, camera
   tone curve) — to be judged on a real window. It was, once: [A, by eye,
-  reported] the test program's author put POM2's window on a laptop beside the
-  JVC showing the same five bars (2026-12-04) — the tube "much brighter", its
-  colours "duller"; with the CHROMA knob at maximum still "well below" POM2;
-  a brighter laptop widens the gap. So `kMonitorSaturation` = 1.0 is probably
-  too high for this monitor. By how much is not known, and no number was
-  invented: his photographs of the pair over-expose the tube (29-63 % of each
-  bar's pixels clipped, white 68-94 %) while the laptop is crushed (the camera
-  reads POM2's own colours 1.1-1.9 times more saturated than they are), and
-  the monitor ran for years as a studio monitor. Settled by: one photograph
+  reported 2026-12-04] POM2's window on a laptop beside the JVC showing the
+  same five bars — the tube looked brighter and less saturated than POM2,
+  with its colour control at maximum as well; a brighter laptop widened the
+  gap. So `kMonitorSaturation` = 1.0 is probably too high for this monitor.
+  By how much is not known, and no number was invented: the photographs of
+  the pair over-expose the tube (29-63 % of each bar's pixels clipped, white
+  68-94 %) while the laptop is crushed (the camera reads POM2's own colours
+  1.1-1.9 times more saturated than they are), and the monitor is an old
+  one. Settled by: one photograph
   of both screens with neither clipped (exposure locked on the tube's white),
   or a vectorscope of the //e against a PAL colour-bar generator on that
   monitor. Meanwhile the CRT panel's Saturation slider (Picture, kept per
@@ -3097,8 +3395,17 @@ the real GL stage offscreen)*. (1) `sampleSrc` low-passes on horizontal
 *minification*: a 560-wide frame — DHGR, 80-col, Le Chat Mauve, the OE
 demod output — is minified whenever the screen widget is narrower than 560
 physical pixels while the vertical axis still magnifies, so the pass
-box-averages eight taps across the covered source footprint when
-`outW/srcW < 0.995`; horizontal only (`dstH >= 192` in every aspect mode),
+box-averages the covered source columns when `outW/srcW < 0.995` — an exact
+box (each column weighted by how much of it the output pixel covers, sampled
+at its centre) and, since 2026-12-04, **in light**: each column is raised to
+the screen's gamma (2.2 [F]) before the sum and the mean brought back. In
+encoded values a 1-on/1-off grid averaged to code 128, 22 % of white's light,
+where the grid seen at full size gives 50 % (code 186): a PAL //e line whose
+luminance carries the dot pattern (§ The PAL luminance trap) is brighter and
+paler *because* of that average, and lost the effect in a window narrower
+than 560 pixels; 80-column text and DHGR single dots dimmed the same way.
+Without the CRT pass (CRT effects off) the frame is drawn by a nearest-texel
+sampler and a narrow window still aliases it. Horizontal only (`dstH >= 192` in every aspect mode),
 free on every magnifying path, `crt_barrel_view` byte-identical. (2) On a
 `firstFrame` — every output resize, i.e. every frame of a window drag — the
 ping-pong history is undefined, so persistence is 0 on exactly that frame.
@@ -18785,8 +19092,9 @@ the //c firmware resolves (the browser bundle). The release boot smoke passes
 `--rom` from the checkout, since the package has no ROM to boot.
 
 **The Markdown a package carries links to the repository, not to the tree**
-*(2026-12-04)*. A package ships `README.md`, `THIRD-PARTY.md` (through
-`install()`) and `LICENSE`, and no other documentation: `CHANGELOG.md`,
+*(2026-12-04)*. Every package ships `README.md`, `THIRD-PARTY.md` and
+`LICENSE` (the Windows zip had no notices and the DMG neither notices nor
+licence until the same day's review), and no other documentation: `CHANGELOG.md`,
 `DEV.md` and `TODO.md` no longer ship (owner, 2026-12-04 — 3 MB of text in
 every AppImage and .deb, 1.7 MB in the Windows zip, which the README now
 links to online), and there never was a `docs/`, `libretro/`, `tests/` or

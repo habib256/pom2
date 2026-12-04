@@ -57,7 +57,13 @@ constexpr uint16_t kProg = 0x0300;
 // TEXT on at hpos offHpos-4, off at offHpos, on every line from 20 lines
 // before the picture to its end. `textInHbl` false: the same loop throws
 // $C050 twice (no TEXT at all) — the control frame, same timing, same RAM.
-void setupFrame(Rig& r, VideoStandard vstd, int offHpos, bool textInHbl, bool mixed)
+//
+// `overSync`: TEXT comes on two cycles earlier (hpos offHpos-6), so that with
+// offHpos 13 it already stands when the line's sync samples GR+2 (hpos 7,
+// ColourBurst.h kTrapClockHpos - kGrLagStates): the PAL //e's luminance trap
+// is out on those lines.
+void setupFrame(Rig& r, VideoStandard vstd, int offHpos, bool textInHbl, bool mixed,
+                bool overSync = false)
 {
     Memory& m = *r.mem;
     m.setIIEMode(true);
@@ -77,8 +83,10 @@ void setupFrame(Rig& r, VideoStandard vstd, int offHpos, bool textInHbl, bool mi
     std::vector<uint8_t> p = {0xA2, static_cast<uint8_t>(kLead + 192)};   // LDX #n
     const uint16_t loop = static_cast<uint16_t>(kProg + p.size());
     const uint8_t on = textInHbl ? 0x51 : 0x50;
-    p.insert(p.end(), {0x2C, on, 0xC0, 0x2C, 0x50, 0xC0});               // BIT $C05x x2
-    for (int i = 0; i < 26; ++i) p.push_back(0xEA);                      // NOP x26
+    p.insert(p.end(), {0x2C, on, 0xC0});                                  // BIT $C05x
+    if (overSync) p.push_back(0xEA);                                      // NOP
+    p.insert(p.end(), {0x2C, 0x50, 0xC0});                                // BIT $C050
+    for (int i = 0; i < (overSync ? 25 : 26); ++i) p.push_back(0xEA);    // NOP: 65 cycles a line
     p.push_back(0xCA);                                                    // DEX
     p.push_back(0xD0);                                                    // BNE loop
     p.push_back(static_cast<uint8_t>(loop - (kProg + p.size() + 1)));
@@ -89,7 +97,7 @@ void setupFrame(Rig& r, VideoStandard vstd, int offHpos, bool textInHbl, bool mi
     // BIT $C050 (the second access) lands on hpos offHpos: its instruction
     // starts 7 cycles earlier, the LDX 2 before that.
     const uint64_t start = frame - static_cast<uint64_t>(kLead) * 65 +
-                           static_cast<uint64_t>(offHpos - 7 - 2);
+                           static_cast<uint64_t>(offHpos - 7 - 2 - (overSync ? 2 : 0));
     m.setCycleCounter(start);
     m.beginVideoEventFrame();
     r.cpu->setProgramCounter(kProg);
@@ -104,10 +112,10 @@ struct Shot {
 };
 
 Shot shoot(VideoStandard vstd, Mode mode, int offHpos, bool textInHbl, bool mixed = false,
-           bool textSharp = true)
+           bool textSharp = true, bool overSync = false)
 {
     Rig r;
-    setupFrame(r, vstd, offHpos, textInHbl, mixed);
+    setupFrame(r, vstd, offHpos, textInHbl, mixed, overSync);
     Apple2Display d;
     d.setHiResMode(mode);
     d.setAuxMemory(r.mem->auxData());
@@ -205,6 +213,34 @@ void testPal()
         std::printf("  ok: PAL %s — A.C.C. chroma x%.2f at line 180\n", name,
                     c0 > 0.0f ? c1 / c0 : 0.0f);
         assert(c0 > 0.0f && c1 > 1.2f * c0 && "the A.C.C. gain reaches the pixels");
+
+        // A TEXT period that covers the sync and ends on hpos 13 leaves a
+        // 3-state burst — normal colour — and the Apple's luminance trap out:
+        // the dot pattern stays in the luminance of a line that keeps its
+        // colour. [A] photographs of 2026-12-04: such bars are 16-29 %
+        // brighter in encoded values (BurstMonitor.h kTrapOutStripeContrast).
+        // Every colour pipeline draws the stripes (the LUT/MAME and AppleWin
+        // ones kept a flat colour there until 2026-12-04): as a gamma-2.2
+        // screen averages them, line 100 is brighter than the control's.
+        const Shot three = shoot(pal, mode, 13, true, false, true, true);
+        for (int y = 24; y < 192; ++y) assert(three.chroma[size_t(y)] == 0 && "3 states: colour");
+        auto light = [](const Shot& s, int y) {      // mean linear light of a line
+            double sum = 0.0;
+            for (int x = 0; x < s.w; ++x) {
+                float py, pu, pv;
+                yuv(s.px[size_t(y) * s.w + x], py, pu, pv);
+                sum += std::pow(double(py) / 255.0, 2.2);
+            }
+            return sum / s.w;
+        };
+        const double l0 = light(ctl, 100), l1 = light(three, 100);
+        const double encoded = std::pow(l1 / l0, 1.0 / 2.2);
+        std::printf("  ok: PAL %s — trap out, colour kept: line 100 x%.2f brighter (photos 1.16-1.28)\n",
+                    name, encoded);
+        assert(three.w == 560 && "the stripes need the 560 domain");
+        // x1.11 in the PAL //e's colours (LUT and OE alike), x1.05 in
+        // AppleWin's more saturated NTSC ones, whose stripes clip sooner.
+        assert(encoded > 1.03 && encoded < 1.35 && "the stripes brighten the line");
     }
 
     // OE GPU: the shader cannot vary per line; the frame goes to the CPU twin.

@@ -58,7 +58,11 @@ std::string metadataJson(const ScreenshotMetadata& m, int width, int height)
         out << '"' << crt::info(field).key << "\":" << value;
     }
     out << ",\"pal_mode\":" << (m.crt.palMode ? "true" : "false")
-        << ",\"text_sharp\":" << (m.crt.textSharp ? "true" : "false") << "}}";
+        << ",\"text_sharp\":" << (m.crt.textSharp ? "true" : "false")
+        << ",\"pal_monitor\":\"" << (m.palMonitor == "philips_cm8802" ? "philips_cm8802"
+                                                                     : "jvc_tm1010pn")
+        << "\",\"pal_cross_colour\":" << (std::isfinite(m.crossColour) ? m.crossColour : 0.5f)
+        << "}}";
     return out.str();
 }
 } // namespace

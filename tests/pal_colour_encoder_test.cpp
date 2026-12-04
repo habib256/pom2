@@ -249,14 +249,16 @@ int main()
         // the 2-state run ending on line 151 and the 1-state runs ending on
         // 40 and 116 ([A] photographs of 2026-11-28).
         for (const auto& run : {std::array<int, 4>{2, 14, 151, 165},
-                                std::array<int, 4>{3, 15, 40, 56},
-                                std::array<int, 4>{3, 15, 116, 132}}) {
+                                // normal colour's half-rise is at +15.4 lines
+                                // (photographs 14.9-16.1): full two lines on.
+                                std::array<int, 4>{3, 15, 40, 58},
+                                std::array<int, 4>{3, 15, 116, 134}}) {
             d = picture(run[0], run[1], run[2]);
             for (int y = run[3]; y < 192; ++y)
                 EXPECT(d[static_cast<std::size_t>(y)].gain == 1.0f &&
                        d[static_cast<std::size_t>(y)].v == 1.0f);
         }
-        // Text on lines 0-159, graphics below with full bursts: no
+        // Text on lines 0-160 (161 burst-less lines), graphics below: no
         // over-saturation once colour is back (the killer's own return aside).
         const std::vector<pom2::TextEdge> textTop{{at(160, 30), false}};
         const auto f = pom2::computeColourBurst(true, textTop.data(), textTop.size(), 312,
@@ -264,7 +266,10 @@ int main()
         std::array<pom2::LineChroma, 192> codes{};
         monitorLineChroma(f, VideoStandard::PAL, codes, &d);
         for (int y = 161; y < 192; ++y) EXPECT(d[static_cast<std::size_t>(y)].gain <= 1.0f);
-        for (int y = 175; y < 192; ++y) EXPECT(d[static_cast<std::size_t>(y)].gain == 1.0f);
+        // 161 burst-less lines — an odd number — leave the decoder out of
+        // step: it finds the error, recharges (colour muted), toggles on
+        // line 168 and is at full colour from 176.
+        for (int y = 177; y < 192; ++y) EXPECT(d[static_cast<std::size_t>(y)].gain == 1.0f);
     }
 
     std::printf("pal_colour_encoder OK\n");

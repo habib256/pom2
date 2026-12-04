@@ -82,18 +82,32 @@ fi
 cmake -DPOM2_DOC_REF="$REF" -DPOM2_DOC_OUT="$TMP/out" -P "$ROOT/packaging/package_docs.cmake"
 check_tree "$ROOT" "$TMP/out"
 
-# The packagers must take the written copies. Each names the script; none
-# copies a root Markdown file directly.
-grep -q 'package_docs.cmake' "$ROOT/CMakeLists.txt"               || err "CMakeLists.txt does not run package_docs.cmake"
-grep -q 'package_docs.cmake' "$ROOT/package_windows_release.bat"  || err "package_windows_release.bat does not run package_docs.cmake"
-grep -q 'package_docs.cmake' "$ROOT/package_macos_release.sh"     || err "package_macos_release.sh does not run package_docs.cmake"
-if grep -n -E '^[[:space:]]*copy /y (README|CHANGELOG|DEV|TODO|THIRD-PARTY)\.md' "$ROOT/package_windows_release.bat"; then
-    err "package_windows_release.bat copies a Markdown file unrewritten"
-fi
-if grep -n -E '^[[:space:]]*cp (README|CHANGELOG|DEV|TODO|THIRD-PARTY)\.md' "$ROOT/package_macos_release.sh"; then
-    err "package_macos_release.sh copies a Markdown file unrewritten"
-fi
-if grep -n -E '^install\(FILES .*(README|CHANGELOG|DEV|TODO)\.md' "$ROOT/CMakeLists.txt"; then
+# The packagers must take the written copies. The checks read COMMANDS — a
+# comment naming the script satisfied the first version of this guard, and
+# `copy /y .\README.md` slipped past its anchored patterns (bug hunt
+# 2026-12-04).
+code() { grep -v -E '^[[:space:]]*(#|REM|::)' "$1"; }
+# `grep -q` in a pipeline closes it at the first match, and under pipefail the
+# writer's SIGPIPE then fails the whole test — at random, on a long file.
+# `has` reads to the end.
+has() { code "$1" | grep -E -c -- "$2" >/dev/null; }
+has "$ROOT/CMakeLists.txt" 'packaging/package_docs\.cmake' \
+    || err "CMakeLists.txt does not run package_docs.cmake"
+has "$ROOT/package_windows_release.bat" '^[[:space:]]*cmake .*-P packaging/package_docs\.cmake' \
+    || err "package_windows_release.bat does not run package_docs.cmake"
+code "$ROOT/package_macos_release.sh" | tr '\n' ' ' | grep -E -c -- 'cmake [^;]*-P packaging/package_docs\.cmake' >/dev/null \
+    || err "package_macos_release.sh does not run package_docs.cmake"
+# Any copy of a root Markdown file must come from the written directory.
+for p in package_windows_release.bat package_macos_release.sh; do
+    if code "$ROOT/$p" | grep -E '(^|[[:space:]])(copy|cp|xcopy|robocopy|install)[[:space:]]' \
+         | grep -E '(README|CHANGELOG|DEV|TODO|THIRD-PARTY)\.md' | grep -v 'package_docs'; then
+        err "$p copies a Markdown file that package_docs.cmake did not write"
+    fi
+    # The notices and the licence travel with every package.
+    has "$ROOT/$p" 'THIRD-PARTY\.md' || err "$p does not ship THIRD-PARTY.md"
+    has "$ROOT/$p" 'LICENSE'         || err "$p does not ship LICENSE"
+done
+if code "$ROOT/CMakeLists.txt" | grep -n -E 'install\(FILES[^)]*[[:space:]/](README|CHANGELOG|DEV|TODO|THIRD-PARTY)\.md'; then
     err "CMakeLists.txt installs a Markdown file unrewritten"
 fi
 

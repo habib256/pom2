@@ -153,6 +153,15 @@ inline bool fittedTo(bool palStandard, bool iieMotherboard)
 ///     equal; the 90-degree network's gain is not known). Not fitted: the
 ///     photographs' hue residuals are smallest near it (rms 9 degrees at
 ///     1.70; 1.5 and 1.9 give 9.6 and 9.4).
+///     2.0 was tried on 2026-12-04, because the rms over all twelve bars
+///     photographed (the inverted pictures included) is least there, 9.4
+///     against 10.4. Not kept: on the pictures a program normally shows it
+///     is worse — normal lock orange / blue / green / violet at 115 / 295 /
+///     219 / 39 against the photographs' 125 / 300 / 225 / 28 (rms 8.4, 7.0
+///     at 1.70), the AN3 blue bar 16 degrees off (11 at 1.70) — and the
+///     bezel-reflection reading of 2026-12-04 (130 / 296 / 228 / 21) pulls
+///     the same way. The gain was all on the inverted violets, the weakest
+///     bars.
 inline constexpr float kVOverU = 1.70f;
 /// [F] Swing of an LS175 output into these loads (VOH ~3.3 V sourcing
 ///     1-2 mA, VOL ~0.3 V). Scales saturation only.
@@ -161,15 +170,14 @@ inline constexpr float kTtlSwingVolts = 3.0f;
 ///     (a burst of 0.15 V against 0.7 V of white gives the burst's
 ///     amplitude). The photographs cannot pin absolute saturation (the
 ///     camera's own tone curve); the owner's eye on a real window can.
-/// [A, by eye, reported] The test program's author, POM2's window on a
-///     laptop beside the JVC TM-1010PN showing the same five bars,
-///     2026-12-04: the tube is "much brighter" and its colours "duller";
-///     with its CHROMA knob at maximum it is still "well below" POM2, and
-///     raising the laptop's brightness widens the gap. So 1.0 is probably
-///     too high for this monitor — by how much is not known: his
-///     photographs of the pair over-expose the tube (29-63 % of each bar's
-///     pixels clipped) and crush the laptop, and he notes the monitor ran
-///     for years as a studio monitor. Kept at 1.0; no number was invented.
+/// [A, by eye, reported 2026-12-04] POM2's window on a laptop beside the
+///     JVC TM-1010PN showing the same five bars: the tube looked brighter
+///     and less saturated than POM2, with its colour control at maximum as
+///     well, and a brighter laptop widened the gap. So 1.0 is probably too
+///     high for this monitor — by how much is not known: the photographs of
+///     the pair over-expose the tube (29-63 % of each bar's pixels clipped)
+///     and crush the laptop, and the monitor is an old one. Kept at 1.0; no
+///     number was invented.
 ///     Settled by: one photograph of both screens with neither clipped
 ///     (exposure locked on the tube's white), or a vectorscope reading of
 ///     the //e's output against a PAL colour-bar generator on that monitor.

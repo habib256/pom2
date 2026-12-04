@@ -73,6 +73,10 @@ void MainWindow::saveScreenshot()
         metadata.monitor = pom2::crt::monitorKey(static_cast<pom2::crt::Monitor>(crtMonitor_));
     metadata.crtEnabled = crtEffectsEnabled;
     if (ntscFx) metadata.crt = ntscFx->getParams();
+    if (display) {
+        metadata.palMonitor  = display->palMonitor() == 1 ? "philips_cm8802" : "jvc_tm1010pn";
+        metadata.crossColour = display->crossColour();
+    }
     int w = 0, h = 0;
     std::vector<uint32_t> pixels;
     {

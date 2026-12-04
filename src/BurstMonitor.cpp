@@ -19,6 +19,7 @@
 #include "BurstMonitor.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace pom2 {
@@ -43,15 +44,23 @@ LineColour PalDecoder::observe(const LineBurst& b)
     if ((b.falls & 1u) == 0) relative = -relative;
     static const float a = std::exp(-1.0f / kIdentLines);
     ident = ident * a + (1.0f - a) * b.ident * static_cast<float>(relative);
-    if (ident < -kFlip) {               // identification sets the bistable
-        relative = -relative;
-        ident    = -ident;
+    // The identification (header): an error is found when the capacitor has
+    // fallen below the Schmitt trigger's low level; it is then recharged, the
+    // detector still pulling against it, and the flip-flop toggles when it
+    // has come back above the high level — not before.
+    if (recharging) ident += kRecharge;
+    if (!recharging && ident < -kIdentLow) recharging = true;
+    if (recharging && ident > kIdentHigh) {
+        recharging = false;
+        relative   = -relative;
     }
     if (!colour && ident > kOn)        colour = true;
     else if (colour && ident < kOff)   colour = false;
     // The killer pulls the saturation control down at once; released, it
     // climbs back, and chroma shows only above the control range's floor.
-    saturation = colour ? std::min(1.0f, saturation + 1.0f / kSatRampLines) : 0.0f;
+    // A recharge mutes the colour too: the flip-flop is wrong until it ends.
+    saturation = (colour && !recharging) ? std::min(1.0f, saturation + 1.0f / kSatRampLines)
+                                         : 0.0f;
     // The A.C.C. (header): the burst read over the key, a held peak that
     // leaks, a loop that follows it. Full bursts everywhere leave it at
     // exactly 1, so an untouched picture is unchanged.
@@ -81,6 +90,146 @@ LineColour PalDecoder::observe(const LineBurst& b)
     return c;
 }
 
+void PhilipsCm8802::prepare(const ColourBurstFrame& frame)
+{
+    int bursts = 0;
+    for (int y = 0; y < frame.lineCount; ++y)
+        if (frame.lines[static_cast<std::size_t>(y)].mask != 0) ++bursts;
+    frameKilled = bursts < kMinBurstLines || ((frame.lineCount - bursts) & 1) != 0;
+}
+
+LineColour PhilipsCm8802::observe(const LineBurst& b)
+{
+    // The monitor's switch steps every line, the Apple's once per CLRGATE'
+    // fall (POM2's own Apple side): an even count leaves them one apart.
+    if ((b.falls & 1u) == 0) relative = -relative;
+    if (b.mask == 0) {
+        identLock = std::max(0, identLock - 1);          // nothing to look at
+    } else {
+        if (relative < 0) {
+            ++identWrong;
+            if (identLock == 0 || identWrong >= kIdentSlow) {
+                relative   = 1;                          // the identification corrects it
+                identWrong = 0;
+            }
+        } else {
+            identWrong = std::max(0, identWrong - 1);
+        }
+        identLock = std::min(kIdentLock, identLock + 1);
+        decoded   = relative;                            // burst-less lines keep this
+    }
+    LineColour c;
+    c.gain     = frameKilled ? 0.0f : 1.0f;
+    // LineColour::v is the factor AFTER the delay line, as PalDecoder's: the
+    // line where the switch changes averages the two signs and cancels R-Y.
+    c.v        = 0.5f * static_cast<float>(decoded + prevDecoded);
+    c.relative = static_cast<int8_t>(frameKilled ? 0 : decoded);
+    prevDecoded = decoded;
+    return c;
+}
+
+namespace {
+// One line's untrapped luminance (the stripes: the dot stream through the
+// monitor's response, minus the trapped luminance) demodulated against the
+// 4.43 MHz reference at that line's phase, low-passed. `sw` is the R-Y
+// reference's sign on this line.
+void crossColourOfLine(const std::uint8_t* dots, int width, int line, float sw,
+                       float* u, float* v)
+{
+    constexpr int   kMax = 560;
+    constexpr float kTwoPi = 6.28318530718f;
+    constexpr float kCyclesPerDot  = 4.43361875f / 14.2505f;   // 0.311120
+    constexpr float kCyclesPerLine = kCyclesPerDot * 912.0f - 283.0f;   // frac(283.7416) = 0.7416
+    const float kc = kTrapOutStripeContrast, ks = 0.5f * (1.0f - kc);
+    float pu[kMax], pv[kMax];
+    const int w = std::min(width, kMax);
+    auto dot = [&](int x) { return (x >= 0 && x < w && dots[x]) ? 1.0f : 0.0f; };
+    // The reference's phase is a dot's part plus a line's part: the dots'
+    // sines are a table, the line's one pair — 1120 sin/cos a line cost
+    // 6.6 ms a frame, on pipelines that paint under the state lock (bug hunt
+    // 2026-12-04).
+    struct DotPhase { std::array<float, kMax> s, c; };
+    static const DotPhase tab = [] {
+        DotPhase t{};
+        for (int x = 0; x < kMax; ++x) {
+            const float th = kTwoPi * kCyclesPerDot * static_cast<float>(x);
+            t.s[static_cast<std::size_t>(x)] = std::sin(th);
+            t.c[static_cast<std::size_t>(x)] = std::cos(th);
+        }
+        return t;
+    }();
+    const float line0 = kTwoPi * kCyclesPerLine * static_cast<float>(line);
+    const float ls = std::sin(line0), lc = std::cos(line0);
+    for (int x = 0; x < w; ++x) {
+        const float a = dot(x - 1), b = dot(x), d = dot(x + 1);
+        const float stripes = ks * (a + d) + kc * b
+                            - (dot(x - 2) + 2.0f * (a + b + d) + dot(x + 2)) * 0.125f;
+        const float xs = tab.s[static_cast<std::size_t>(x)], xc = tab.c[static_cast<std::size_t>(x)];
+        pu[x] = 2.0f * stripes * (xs * lc + xc * ls);        // sin(dot + line)
+        pv[x] = 2.0f * stripes * (xc * lc - xs * ls) * sw;   // cos(dot + line)
+    }
+    // The demodulator's low-pass: a 13-dot raised cosine, sum 1.
+    static const std::array<float, 7> k = [] {
+        std::array<float, 7> t{};
+        float sum = 0.0f;
+        for (int i = 0; i <= 6; ++i) {
+            t[static_cast<std::size_t>(i)] = 0.5f * (1.0f + std::cos(3.14159265f * float(i) / 7.0f));
+            sum += (i == 0 ? 1.0f : 2.0f) * t[static_cast<std::size_t>(i)];
+        }
+        for (auto& e : t) e /= sum;
+        return t;
+    }();
+    for (int x = 0; x < w; ++x) {
+        float su = 0.0f, sv = 0.0f;
+        for (int i = -6; i <= 6; ++i) {
+            const int xi = x + i;
+            if (xi < 0 || xi >= w) continue;
+            const float kk = k[static_cast<std::size_t>(i < 0 ? -i : i)];
+            su += pu[xi] * kk;
+            sv += pv[xi] * kk;
+        }
+        u[x] = su;
+        v[x] = sv;
+    }
+}
+} // namespace
+
+void palCrossColour(const std::uint8_t* dots, const std::uint8_t* prev, int width, int line,
+                    float* dU, float* dV, float amount, PalCrossColourCache* cache)
+{
+    constexpr int kMax = 560;
+    const int w = std::clamp(width, 0, kMax);     // a negative width asks for nothing
+    if (!(amount > 0.0f)) {                       // none asked for (or not a number)
+        std::fill(dU, dU + w, 0.0f);
+        std::fill(dV, dV + w, 0.0f);
+        return;
+    }
+    float u1[kMax], v1[kMax], u0[kMax] = {}, v0[kMax] = {};
+    const float sw = (line & 1) ? -1.0f : 1.0f;
+    crossColourOfLine(dots, w, line, sw, u1, v1);
+    // The delay line: this line and the one before, whose reference stood
+    // 0.742 cycle earlier and whose R-Y sign was the other one. A previous
+    // line that carried no pattern (its trap in, or blanking) adds nothing.
+    if (prev) {
+        if (cache && cache->line == line - 1 && cache->dots == prev && w <= 560) {
+            std::copy(cache->u.begin(), cache->u.begin() + w, u0);
+            std::copy(cache->v.begin(), cache->v.begin() + w, v0);
+        } else {
+            crossColourOfLine(prev, w, line - 1, -sw, u0, v0);
+        }
+    }
+    if (cache && w <= 560) {
+        std::copy(u1, u1 + w, cache->u.begin());
+        std::copy(v1, v1 + w, cache->v.begin());
+        cache->line = line;
+        cache->dots = dots;
+    }
+    for (int x = 0; x < w; ++x) {
+        dU[x] = amount * 0.5f * (u1[x] + u0[x]);
+        dV[x] = amount * 0.5f * (v1[x] + v0[x]);   // each already carries its line's sign
+    }
+}
+
 LineChroma lineChromaOf(const LineColour& c)
 {
     if (c.gain <= 0.0f) return LineChroma::Killed;
@@ -92,7 +241,7 @@ LineChroma lineChromaOf(const LineColour& c)
 
 void monitorLineChroma(const ColourBurstFrame& frame, VideoStandard standard,
                        std::array<LineChroma, 192>& out,
-                       std::array<LineColour, 192>* detail)
+                       std::array<LineColour, 192>* detail, PalMonitor palMonitor)
 {
     const int lines = frame.lineCount;
     out.fill(LineChroma::Normal);
@@ -116,6 +265,19 @@ void monitorLineChroma(const ColourBurstFrame& frame, VideoStandard standard,
             if (detail)
                 (*detail)[static_cast<std::size_t>(y)] =
                     c ? LineColour{} : LineColour{0.0f, 0.0f, 0};
+        }
+        return;
+    }
+
+    if (palMonitor == PalMonitor::PhilipsCm8802) {
+        PhilipsCm8802 d;
+        d.prepare(frame);
+        for (int pass = 0; pass < 3; ++pass)
+            for (int y = 0; y < lines; ++y) d.observe(frame.lines[static_cast<std::size_t>(y)]);
+        for (int y = 0; y < 192 && y < lines; ++y) {
+            const LineColour c = d.observe(frame.lines[static_cast<std::size_t>(y)]);
+            out[static_cast<std::size_t>(y)] = lineChromaOf(c);
+            if (detail) (*detail)[static_cast<std::size_t>(y)] = c;
         }
         return;
     }

@@ -178,7 +178,7 @@ const Golden kTexte[] = {
     { "eve=10 an3=1 80col=0 TEXT", 0xd538879524487843ULL },
     { "eve=10 an3=1 80col=0 TEXT", 0xf69ed457e200b7c3ULL },
     { "eve=00 an3=1 80col=1 TEXT", 0x2bf25c769f26715cULL },
-    { "eve=20 an3=1 80col=1 TEXT", 0x8f7fde43dde94603ULL },
+    { "eve=20 an3=1 80col=1 TEXT", 0xd76dd983b7482e43ULL },
     { "eve=00 an3=1 80col=1 TEXT", 0xb46f0ef3a6a5275cULL },
 };
 

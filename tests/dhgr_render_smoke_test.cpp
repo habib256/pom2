@@ -54,6 +54,9 @@ constexpr uint32_t kNtscDark5_Light10 = 0xFF808080u; // NTSC: idx 5 == idx 10
 // Chat Mauve palette = AppleWin `PaletteRGB_Feline` (empirical capture
 // of a real Le Chat Mauve "Feline" board). Indices 5 and 10 are tinted
 // (olive / mauve) but still visibly distinct — the two-grays trademark.
+// The names follow the standard Apple palette's ("dark" 5, "light" 10); on
+// these cards code 5 is the BRIGHTER grey ("gris 1") and 10 the darker
+// ("gris 2") — ChatMauvePalette.h.
 constexpr uint32_t kCmDark5          = 0xFF7E979Fu;  // rgb(0x9f,0x97,0x7e)
 constexpr uint32_t kCmLight10        = 0xFF7F6878u;  // rgb(0x78,0x68,0x7f)
 constexpr uint32_t kNtscMediumBlue6  = 0xFFFF9019u;  // NTSC idx 6 unchanged

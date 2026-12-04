@@ -519,6 +519,7 @@ void Apple2Display::render(Memory& mem)
         const bool palEnc = palEncOverride_ >= 0 ? palEncOverride_ != 0 : palEncoderFor(mem);
         if (palEnc != palEncoder_) {
             palEncoder_ = palEnc;
+            palEncoderActive_.store(palEnc);
             framebufferMutated();
         }
     }
@@ -1992,24 +1993,43 @@ void Apple2Display::renderDhgr(Memory& mem, const Memory::DisplayState& state,
             constexpr uint32_t kBlack = 0xFF000000u;
 
             if (dm == DhgrMode::Chunky160) {
-                // Video-7 "160-wide" chunky mode — [D] MAME `dhgr_update`
-                // @ e1479b7a, rgbmode==2 (:906-930). Each column = aux +
-                // (main<<8) → four 4-bit pixels of three dots each (480
-                // wide), centred in 560 with 40 black margins. Video-7
-                // variant only; the Chat Mauve boards fold this latch value
-                // into COL140 ([B] Manuel Arlequin: 140 / 560 / mixed only).
+                // Video-7 "160-wide" chunky mode: each video byte is two
+                // 4-bit colour codes over its own seven dots, the full 560.
+                // [B] US 4,631,692 (Video-7's patent), "THE 160x192 VIDEO
+                //     MODE": the latch "samples the video bus ... and holds
+                //     it for seven 14 MHz pixels"; the transfer to the RGB
+                //     bus "must occur twice during the seven 14 MHz pixel
+                //     duration. On the first transfer the RGB output BUS
+                //     becomes BUS1 and on the second transfer it becomes BUS2
+                //     (note that the reverse order may also be selected).
+                //     Since 80 such periods exist in a horizontal line ... a
+                //     total of 160 different four bit codes".
+                // [D] MAME `dhgr_update` @ e1479b7a, rgbmode==2 (:906-930),
+                //     which POM2 followed until 2026-12-04, gives each code
+                //     three dots — 480 wide between two 40-dot black margins
+                //     (its own comment: the aspect ratio "won't be perfect").
+                //     The patent wins: no margin, seven dots a byte. [D] AppleWin
+                //     RGBMonitor.cpp @ 7fd7fd7c also fills the 560.
+                // [F] How the seven dots split between the two codes (4 then
+                //     3 here: the second transfer cannot fall on a half dot),
+                //     and which nibble goes first (the low one; the patent
+                //     leaves the order open). [D] AppleWin
+                //     `UpdateDHiRes160Cell`, RGBMonitor.cpp:963-989 @ 7fd7fd7c
+                //     makes the same two choices (4 + 3, low first, aux
+                //     first), its cells two dots further right. Settled by:
+                //     a capture of a Video-7 card in this mode.
+                // Video-7 variant only; the Chat Mauve boards fold this latch
+                // value into COL140 ([B] Manuel Arlequin: 140 / 560 / mixed).
                 int x = 0;
-                for (int b = 0; b < 40; ++b) outRow[x++] = kBlack;
                 for (int c = 0; c < 40; ++c) {
-                    unsigned v = aux_[rowAddr + c]
-                               + (static_cast<unsigned>(main_[rowAddr + c]) << 8);
-                    for (int i = 0; i < 4; ++i) {
-                        const uint32_t col = rgbCardPalette[v & 0x0Fu];
-                        outRow[x++] = col; outRow[x++] = col; outRow[x++] = col;
-                        v >>= 4;
+                    const unsigned bytes[2] = { aux_[rowAddr + c], main_[rowAddr + c] };
+                    for (unsigned v : bytes) {
+                        const uint32_t first  = rgbCardPalette[v & 0x0Fu];
+                        const uint32_t second = rgbCardPalette[(v >> 4) & 0x0Fu];
+                        for (int i = 0; i < 4; ++i) outRow[x++] = first;
+                        for (int i = 0; i < 3; ++i) outRow[x++] = second;
                     }
                 }
-                for (int b = 0; b < 40; ++b) outRow[x++] = kBlack;
             } else if (dm == DhgrMode::BW560) {
                 // 560 dots black and white — the clean version of what a
                 // mono monitor shows ([D] MAME rgbmode 0 forces the mono

@@ -192,20 +192,49 @@ vec3 sampleSrc(vec2 uv)
     // simply dropped out. The vertical axis never minifies (dstH >= 192 in
     // all three aspect modes), so this stays horizontal-only and costs
     // nothing on every path that magnifies.
-    if (mag2.x < 0.995) {
-        const int kBox = 8;
-        float foot = (1.0 / mag2.x) / uSrcSize.x;   // uv covered by one out px
-        vec3 acc = vec3(0.0);
+    //
+    // The average is taken in LIGHT, not in encoded values (2026-12-04): the
+    // columns one output pixel covers add on a screen as light does, so each
+    // tap is raised to the display gamma before the sum and the mean brought
+    // back. In encoded values a 1-on/1-off grid averaged to 128 — 22 % of the
+    // light of white, where the grid itself, seen at full size, gives 50 %
+    // (code 186). That was visible on a PAL //e line whose luminance carries
+    // the dot pattern (BurstMonitor.h kTrapOutStripeContrast): its colours
+    // are brighter and paler than the flat colour because of that very
+    // average, and a window narrower than 560 pixels lost the effect — the
+    // same picture changed brightness with the window's width. Same for
+    // 80-column text and DHGR single dots, which no longer dim when minified.
+    // [F] 2.2 for the host screen (sRGB is close to it; a wide-gamut or HDR
+    // panel differs).
+    // The same box serves up to a slight magnification (it then covers one
+    // or two columns), and the cubic below interpolates in light too: with
+    // only the minifying branch in light, a striped line was at 50 % of
+    // white's light under 557 pixels and 31-36 % above — the brightness jumped
+    // with the window's width the other way (bug hunt 2026-12-04, round 2).
+    const vec3 kGamma = vec3(2.2);
+    if (mag2.x <= 1.25) {
+        const int kBox = 8;                          // columns: enough down to 80 px wide
+        // An exact box: each source column weighted by how much of it the
+        // output pixel covers, and sampled at its CENTRE (the sampler is
+        // bilinear: a tap between two columns would already be their encoded
+        // mean). Eight equal taps did for an encoded average; in light their
+        // rounding to whole columns showed as bands.
+        float w  = 1.0 / mag2.x;                     // columns per output pixel
+        float c  = uv.x * uSrcSize.x;
+        float lo = c - 0.5 * w, hi = c + 0.5 * w;
+        float t0 = floor(lo);
+        vec3  acc  = vec3(0.0);
+        float wsum = 0.0;
         for (int i = 0; i < kBox; ++i) {
-            float o = ((float(i) + 0.5) / float(kBox) - 0.5) * foot;
-            acc += texture(uSrc, vec2(clamp(uv.x + o, 0.0, 1.0), uv.y)).rgb;
+            float t = t0 + float(i);
+            float cover = max(0.0, min(hi, t + 1.0) - max(lo, t));
+            if (cover <= 0.0) continue;
+            float x = clamp((t + 0.5) / uSrcSize.x, 0.5 / uSrcSize.x, 1.0 - 0.5 / uSrcSize.x);
+            acc  += cover * pow(texture(uSrc, vec2(x, uv.y)).rgb, kGamma);
+            wsum += cover;
         }
-        return acc / float(kBox);
+        return pow(acc / max(wsum, 1e-4), 1.0 / kGamma);
     }
-
-    float mag = max(mag2.x, mag2.y);
-    if (mag <= 1.25)
-        return texture(uSrc, uv).rgb;
 
     vec2 coord = uv * uSrcSize - 0.5;
     vec2 f = fract(coord);
@@ -217,11 +246,14 @@ vec3 sampleSrc(vec2 uv)
             vec2 offs = vec2(float(i), float(j));
             vec2 samp = (coord + offs + 0.5) / uSrcSize;
             float w = cubicWeight(offs.x - f.x) * cubicWeight(offs.y - f.y);
-            col += texture(uSrc, clamp(samp, 0.0, 1.0)).rgb * w;
+            // Each tap is a texel centre, so the sampler adds nothing of its
+            // own: the weights apply to light.
+            col += pow(texture(uSrc, clamp(samp, 0.0, 1.0)).rgb, kGamma) * w;
             wsum += w;
         }
     }
-    return col / max(wsum, 1e-4);
+    // The cubic's negative lobes can undershoot: no light is less than none.
+    return pow(max(col / max(wsum, 1e-4), vec3(0.0)), 1.0 / kGamma);
 }
 
 void main()
