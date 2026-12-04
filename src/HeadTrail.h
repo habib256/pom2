@@ -99,7 +99,7 @@ constexpr uint32_t kTrailHorizon = (3u * 1020000u) >> TrailClock::kStampShift;
 /// [B] Apple IIGS Firmware Reference (Addison-Wesley, 1987) p. 147, WriteTrk:
 ///     "If FormSides is set to double sided ($80), both heads are formatted
 ///     before the head is stepped to the next track."
-/// [D] MAME ap_dsk35.cpp:366-386 @ mame0287 (`apple_gcr_format::load`) —
+/// [D] MAME ap_dsk35.cpp:366-386 @ mame0289 (`apple_gcr_format::load`) —
 ///     the same order, as an image file holds it.
 struct Place35 { int track = -1, side = 0, sector = 0; };
 inline Place35 placeOf35(uint32_t blk, uint32_t blockCount)

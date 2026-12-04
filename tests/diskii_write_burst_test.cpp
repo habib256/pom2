@@ -100,7 +100,7 @@ struct Rig {
 
 // `midFlush`  — call flushPendingWrites() half-way through the burst.
 // `midStep`   — pulse phase 2 after the last byte but before Q7L
-//               (quarter-track 2 → 4, i.e. whole track 0 → 1). Phase 1 is
+//               (quarter-track 4 → 8, i.e. whole track 1 → 2). Phase 1 is
 //               deliberately not used here: it is the write-inhibit wire.
 std::vector<uint8_t> runBurst(const Rig& rig, bool midFlush, bool midStep,
                               const char* tag, int& headQtOut)
@@ -119,11 +119,20 @@ std::vector<uint8_t> runBurst(const Rig& rig, bool midFlush, bool midStep,
     card.seekTrack0();
     card.deviceSelectWrite(0x9, 0);            // motor on
     card.advanceCycles(64);
-    // Park the head on quarter-track 2 (still whole track 0) so a later
-    // phase-2 pulse can step it, and drop every magnet again — phase 1 is
-    // the write gate and must be off before the burst starts.
-    card.deviceSelectWrite(0x3, 0); card.advanceCycles(200);   // phase 1 ON
-    card.deviceSelectWrite(0x2, 0); card.advanceCycles(200);   // phase 1 OFF
+    // Park the head ON a track — quarter-track 4, whole track 1 — and drop
+    // every magnet again: phase 1 is the write gate and must be off before
+    // the burst starts. (The rig used to write from quarter-track 2, exactly
+    // between tracks 0 and 1; since 2026-12-03 such a write is not stored on
+    // a whole-track image — DiskImage::betweenTracks.)
+    card.deviceSelectWrite(0x3, 0); card.advanceCycles(200);   // phase 1 ON  → qt 2
+    card.deviceSelectWrite(0x5, 0); card.advanceCycles(200);   // phase 2 ON  → qt 3
+    card.deviceSelectWrite(0x2, 0); card.advanceCycles(200);   // phase 1 OFF → qt 4
+    card.deviceSelectWrite(0x4, 0); card.advanceCycles(200);   // phase 2 OFF
+    if (card.getQuarterTrack(0) != 4) {
+        std::printf("FAIL: the rig parked the head on quarter-track %d, not 4\n",
+                    card.getQuarterTrack(0));
+        std::exit(1);
+    }
 
     card.deviceSelectWrite(0xF, 0);            // Q7H — write mode
     // DOS 3.3's write loop: STA $C0nD (load the latch) / ORA $C0nC (shift).
@@ -142,9 +151,13 @@ std::vector<uint8_t> runBurst(const Rig& rig, bool midFlush, bool midStep,
         // track 1 must come back untouched. (A step in the MIDDLE of a
         // burst legitimately splits it — the head really is over the new
         // track for the rest — which is why the boundary is tested here.)
-        card.deviceSelectWrite(0x5, 0);        // phase 2 ON  → qt 2 steps to 4
+        card.deviceSelectWrite(0x7, 0);        // phase 3 ON  → qt 4 steps to 6
         card.advanceCycles(4);
-        card.deviceSelectWrite(0x4, 0);        // phase 2 OFF
+        card.deviceSelectWrite(0x1, 0);        // phase 0 ON  → qt 7
+        card.advanceCycles(4);
+        card.deviceSelectWrite(0x6, 0);        // phase 3 OFF → qt 8, track 2
+        card.advanceCycles(4);
+        card.deviceSelectWrite(0x0, 0);        // phase 0 OFF
         card.advanceCycles(4);
     }
     card.deviceSelectWrite(0xE, 0);            // Q7L — flush
@@ -252,7 +265,9 @@ int main()
     bool ok = true;
 
     // ── A. a mid-burst commitInFlightWrite must be invisible on the medium
-    const int ctlWritten = countWritten(control, 0);
+    constexpr int kSrc = 1, kDst = 2;   // the burst's track, the step's destination
+    const size_t srcBase = static_cast<size_t>(kSrc) * DiskImage::kNibblesPerTrack;
+    const int ctlWritten = countWritten(control, kSrc);
     if (ctlWritten < 20) {
         std::printf("FAIL: control burst wrote only %d nibbles — the rig is "
                     "not driving the LSS write path\n", ctlWritten);
@@ -260,13 +275,13 @@ int main()
     }
     int diff = 0;
     for (int i = 0; i < DiskImage::kNibblesPerTrack; ++i)
-        if (control[i] != flushed[i]) ++diff;
+        if (control[srcBase + static_cast<size_t>(i)] != flushed[srcBase + static_cast<size_t>(i)]) ++diff;
     if (diff != 0) {
         std::printf("FAIL: flushPendingWrites() mid-burst changed the track: "
                     "%d of %d nibbles differ from the control "
                     "(control wrote %d, mid-flush wrote %d)\n",
                     diff, DiskImage::kNibblesPerTrack,
-                    ctlWritten, countWritten(flushed, 0));
+                    ctlWritten, countWritten(flushed, kSrc));
         dumpHead("control", control);
         dumpHead("midflush", flushed);
         ok = false;
@@ -276,13 +291,13 @@ int main()
     }
 
     // ── B. a step mid-burst must not write to the destination track
-    if (qtStep != 4) {
+    if (qtStep != 8) {
         std::printf("FAIL: the mid-burst phase pulse did not step the head "
-                    "(quarter-track %d, expected 4)\n", qtStep);
+                    "(quarter-track %d, expected 8)\n", qtStep);
         return 1;
     }
-    const int t1 = countWritten(stepped, 1);
-    const int t0 = countWritten(stepped, 0);
+    const int t1 = countWritten(stepped, kDst);   // destination
+    const int t0 = countWritten(stepped, kSrc);   // the burst's own track
     if (t1 != 0) {
         std::printf("FAIL: a head step mid-write put %d nibble(s) on track 1 "
                     "— the guest only ever wrote over track 0 "

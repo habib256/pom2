@@ -168,8 +168,8 @@ inline void rawW(std::vector<uint8_t>& cells, int n, uint32_t value)
 }
 
 // Build the bit-cell stream for one (track, head) pair using the
-// Sony 800K GCR layout. Port of MAME `flopimg.cpp:2017-2106
-// build_mac_track_gcr` @ mame0287, except the sector order and the format
+// Sony 800K GCR layout. Port of MAME `flopimg.cpp:2019-2108
+// build_mac_track_gcr` @ mame0289, except the sector order and the format
 // byte, which come from the image (see the per-sector loop). The output is
 // one bit per cell, total = kCellsPerRev[zone].
 // `sectorData`: the track's blocks in physical order (12 x 512 bytes).

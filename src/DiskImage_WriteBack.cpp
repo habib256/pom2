@@ -141,8 +141,8 @@ bool reportUndecodable(const std::vector<int>& tracks, const std::string& recove
     lastError = "track " + trackList(tracks) + " was modified but its nibble "
                 "stream no longer decodes into a full set of sectors, so it "
                 "cannot be written back to this format. Nothing was saved to "
-                "the image and the changes are kept in memory; retry, or turn "
-                "write-back off to eject without saving.";
+                "the image and the changes are kept in memory; retry (the "
+                "surface is saved beside the image, below).";
     if (!recovered.empty())
         lastError += " The complete disk as the guest sees it was saved to " +
                      recovered + ", which mounts as it is once this disk is "

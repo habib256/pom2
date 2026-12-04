@@ -329,28 +329,53 @@ public:
     // (they probe the latch one byte at a time) but Copy II Plus's RWTS
     // and any copy-protection that bit-bangs $C0EC fails.
     //
-    // Standard .dsk/.do/.po expansion (per MAME `ap2_dsk.cpp`):
-    //   • each $FF in a run of 2+ contiguous $FFs → 10 cells
-    //   • lone $FF                                 → 8 cells
-    //   • everything else                          → 8 cells
-    // .nib raw nibble images have no sync semantics — every byte = 8 cells.
+    // Standard .dsk/.do/.po expansion (computeSyncRunWidths):
+    //   • each $FF in a run of kSyncMinRun (5) or more $FFs → 10 cells
+    //   • any other byte, a shorter $FF run included        → 8 cells
+    // .nib: only the $FFs of a run that ends on $D5 are 10 cells, as in
+    // MAME's a2_nib_format (computeNibSyncWidths, STORAGE-010).
 
     /// The whole track a head at quarter-track `qt` reads and writes on a
     /// format that carries whole tracks only: 4k, 4k+1 and 4k+2 are track
     /// k, 4k+3 is track k+1 — the head is three quarters of the way there.
-    /// AppleWin's `PhaseToTrack` (DiskImageHelper.h:85, `ceil(phase) >> 1`
+    /// AppleWin's `PhaseToTrack` (DiskImageHelper.h:85 @ d3c98bae, `ceil(phase) >> 1`
     /// on half-track phases) gives exactly this. MAME leaves the off-track
     /// positions of a .dsk empty, and their writes never reach the file.
     /// Rounding 4k+3 DOWN (the old `qt & ~3`) wrote fields naming k+1 into
     /// track k, which the sector save then refused to decode.
     static int wholeTrackOf(int qt) { return (qt + 1) >> 2; }
 
+    /// A head EXACTLY between two tracks (4k+2). On a format that carries
+    /// whole tracks only, a write made there has nowhere to go — and it must
+    /// not go to track k: until 2026-12-03 it REPLACED that track's stream
+    /// (a nibble copier or a protection writer stepping to track 2.5 wiped
+    /// track 2, and the next sector save refused the disk).
+    /// [B] Shugart SA400 OEM manual 54102-2 (Sep 1978), § 1.1.2 "48 TPI" and
+    ///     § 2.5 p. 4: a "head with straddle erase elements to provide erased
+    ///     areas between data tracks" — the written band is narrower than
+    ///     the pitch, so a half-track write trims the EDGES of k and k+1 and
+    ///     replaces neither. (Read on bitsavers' page images, bug hunt of
+    ///     2026-12-03; that the Disk II mechanism is SA400-family is the
+    ///     usual account, not sourced here.)
+    /// [D] MAME: a .dsk's off-track writes "never reach the file"; Casso
+    ///     a1553776 (2026-11-26) stopped replacing the whole track too.
+    /// [F] The written width, so how much of k and k+1 survives, and what a
+    ///     read AT the half track returns afterwards: not in that manual.
+    ///     POM2 keeps both tracks whole and does not keep the half-track
+    ///     data — a sector image cannot hold it; a WOZ can, and does.
+    static bool betweenTracks(int qt) { return (qt & 3) == 2; }
+    /// A write refused for that reason: said once per image object, counted
+    /// always (a test reads the count).
+    void noteBetweenTracksWrite();
+    uint64_t betweenTracksWrites() const { return betweenTracksWrites_; }
+
     /// Total bit-cell count for quarter-track `qt` (0..159). For non-WOZ
     /// formats, every quarter-track aliases to the stream of the whole
     /// track the head sits over (`wholeTrackOf`).
     /// For WOZ, each quarter-track has its own bit stream sourced from
     /// the matching TMAP entry. Standard 16-sector .dsk/.do/.po:
-    /// ~54944 cells. .nib raw images: exactly 53248 cells (= 6656 × 8).
+    /// ~54944 cells. .nib raw images: 53248 cells (6656 × 8) plus 2 per
+    /// sync $FF that ends on a $D5.
     int trackBitLength(int qt) const;
 
     /// Read one bit cell (0 or 1) from quarter-track `qt` (0..159) at
@@ -647,6 +672,7 @@ private:
     /// suppressed for WOZ — the splice would clobber the canonical bit
     /// data. Cleared on eject() / non-WOZ load.
     bool wozFormat = false;
+    uint64_t betweenTracksWrites_ = 0;   ///< noteBetweenTracksWrite
     /// Mirror of WOZ INFO byte +2 (`write_protected`). Folded into
     /// `isWriteProtected()` so the per-file flag survives once the WOZ
     /// blanket gate is lifted. Stays false for non-WOZ formats.
@@ -751,7 +777,7 @@ private:
     //     256/65 = 3.938 (PAL), not 4.
     // [D] Casso `Disk2NibbleEngine.h:135-143` @ 2d899adf converts the same
     //     way (176/45 ticks per sequencer clock, revolution = tick sum).
-    //     MAME `as_dsk.cpp:81-101` @ mame0287 instead stretches every flux
+    //     MAME `as_dsk.cpp:81-101` @ mame0289 instead stretches every flux
     //     track to exactly 200 ms.
     // POM2 divided by a flat 4 until 2026-11-06, which played every flux
     // track 2.27 % fast (1.56 % on a PAL machine): a cell an Apple II wrote
@@ -786,6 +812,10 @@ private:
                                        std::vector<uint8_t>& trailer, std::size_t payload);
     void writeWozFlux(int qt, int64_t start, int64_t end, int count,
                       const int64_t* transitions, int64_t revolutionStart);
+    /// writeFlux on a WOZ bit-cell track (DiskImageWozFlux.cpp): the last
+    /// revolution of a longer window, at most one split at the index.
+    void writeWozBits(int qt, int64_t start, int64_t end, int count,
+                      const int64_t* transitions, int64_t revolutionStart);
     bool applyWozFluxWriteBack();
     bool growWozFluxSlot(int qt, size_t bytesNeeded);
     // A write to a quarter-track the WOZ does not carry (TMAP $FF): add a
@@ -805,7 +835,7 @@ private:
     /// True revolution period (LSS cycles) for quarter-tracks populated
     /// from a WOZ FLUX delta stream; 0 everywhere else. A flux capture's
     /// period is the SUM of its tick deltas, converted by `fluxTicksToLss`
-    /// (MAME `as_dsk.cpp:61-81` @ mame0287 accumulates the same stream into
+    /// (MAME `as_dsk.cpp:61-81` @ mame0289 accumulates the same stream into
     /// the track's total time, then rescales it — see fluxBusHz_) — it is
     /// NOT `bit_count × optimal_bit_timing`, so `trackPeriod` must
     /// return this instead of the synthetic-bitstream-derived product

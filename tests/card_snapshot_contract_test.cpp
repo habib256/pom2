@@ -567,6 +567,40 @@ void testGoingBackWhileTheSoftCardHoldsTheBus()
     });
 }
 
+// The ALS card holds the bus with its Z80 on its own RAM, at 6 MHz: a NOP is
+// 0.68 of a bus cycle, so several Steps fall in one CPU cycle — each exactly
+// one instruction (dmaStepOne). Step Back must land on each of them, the
+// replay stopping on the cycle AND the card's place in it (dmaPhase); until
+// 2026-12-04 a Step was dmaRun(1), two NOPs at a time.
+void testGoingBackWhileTheAlsCardHoldsTheBus()
+{
+    EmulationController ctl;
+    AlsCpmCard* card = nullptr;
+    {
+        auto st = ctl.lockState();
+        Memory& mem = st.memory();
+        auto owned = std::make_unique<AlsCpmCard>();
+        card = owned.get();
+        owned->setMemory(&mem);
+        owned->setCpu(&st.cpu());
+        // Z80 $0000 (bank 0 = Apple $9000): JP $E000. Card RAM $E000:
+        // LD HL,$E800 / INC (HL) / NOP / NOP / JR $E003, never giving the bus
+        // back. 6502 $0300: LDA #$00 / STA $C400 / JMP *.
+        const uint8_t boot[] = {0xC3, 0x00, 0xE0};
+        for (std::size_t i = 0; i < sizeof boot; ++i) mem.memWrite(static_cast<uint16_t>(0x9000 + i), boot[i]);
+        const uint8_t loop[] = {0x21, 0x00, 0xE8, 0x34, 0x00, 0x00, 0x18, 0xFB};
+        for (std::size_t i = 0; i < sizeof loop; ++i) owned->pokeCardRam(static_cast<uint16_t>(0xE000 + i), loop[i]);
+        mem.slotBus().plug(4, std::move(owned));
+        const uint8_t grant[] = {0xA9, 0x00, 0x8D, 0x00, 0xC4, 0x4C, 0x05, 0x03};
+        for (std::size_t i = 0; i < sizeof grant; ++i) mem.memWrite(static_cast<uint16_t>(0x0300 + i), grant[i]);
+        st.cpu().setProgramCounter(0x0300);
+    }
+    goBackWith(ctl, card, "ALS CP/M Card (Z80 on its own RAM)", [card](Memory&) {
+        assert(card->dmaActive() && "the Z80 gave the bus back");
+        return card->cardRam(0xE800);
+    });
+}
+
 // RAM the 6502 stores into and reads back later, out of its view when the
 // machine stops: another RamWorks bank, a Saturn bank written under the
 // ROM, a Slinky's RAM disk, a video card's own VRAM (a Videoterm's or an
@@ -943,13 +977,67 @@ void testGoingBackOverRamOutOfSight()
 
 }  // namespace
 
+// A Mockingboard music capture (VGM / YM) keeps a Step Back's replays out:
+// they re-execute the past, not music played now. Each verb adds only the
+// one register re-sync (2 chips x 14) of the machine where it landed; before
+// 2026-12-04 every replayed AY write and every frame restore went into the
+// file. The program writes AY register 0 in a loop through the 6522.
+std::size_t ayCaptureWritesAfter(int stepBacks)
+{
+    using Mode = EmulationController::Mode;
+    EmulationController ctl;
+    MockingboardCard* card = nullptr;
+    {
+        auto st = ctl.lockState();
+        Memory& mem = st.memory();
+        auto owned = std::make_unique<MockingboardCard>(4);
+        card = owned.get();
+        mem.slotBus().plug(4, std::move(owned));
+        const uint8_t program[] = {
+            0xA9, 0xFF, 0x8D, 0x03, 0xC4, 0xA9, 0x07, 0x8D, 0x02, 0xC4,   // DDRA=$FF DDRB=$07
+            0xA9, 0x00, 0x8D, 0x01, 0xC4, 0xA9, 0x07, 0x8D, 0x00, 0xC4,   // $080A latch reg 0
+            0xA9, 0x04, 0x8D, 0x00, 0xC4, 0xE6, 0x10, 0xA5, 0x10,
+            0x8D, 0x01, 0xC4, 0xA9, 0x06, 0x8D, 0x00, 0xC4,               // write ++$10
+            0xA9, 0x04, 0x8D, 0x00, 0xC4, 0x4C, 0x0A, 0x08};
+        for (std::size_t i = 0; i < sizeof program; ++i)
+            mem.memWrite(static_cast<uint16_t>(0x0800 + i), program[i]);
+        st.cpu().setProgramCounter(0x0800);
+    }
+    ctl.rewind().setEnabled(true);
+    { auto st = ctl.lockState(); card->startAyCapture(17030); }
+    ctl.setMode(Mode::Running);
+    for (int i = 0; i < 6; ++i) ctl.tickFrame();
+    ctl.setMode(Mode::Stopped);
+    for (int i = 0; i < stepBacks; ++i) {
+        const bool back = ctl.debugStepBack();
+        assert(back && "a Step Back over a Mockingboard was refused");
+        (void)back;
+    }
+    pom2::aymusic::Capture capture;
+    { auto st = ctl.lockState(); capture = card->stopAyCapture(); }
+    return capture.writes.size();
+}
+
+void testAyCaptureLeavesReplaysOut()
+{
+    const std::size_t plain = ayCaptureWritesAfter(0);
+    const std::size_t back = ayCaptureWritesAfter(3);
+    if (back != plain + 3 * 28) {
+        std::fprintf(stderr, "AY capture: %zu writes, %zu after three Step Backs (want +84)\n", plain, back);
+        assert(false);
+    }
+    std::printf("[P5] Mockingboard: an AY capture records no replayed write\n");
+}
+
 int main()
 {
+    testAyCaptureLeavesReplaysOut();
     testLironAtomicRejection();
     testGoingBackWithTheApplicard();
     testGoingBackWithTheSoftCardII();
     testGoingBackWithThePremiumSoftCard();
     testGoingBackWhileTheSoftCardHoldsTheBus();
+    testGoingBackWhileTheAlsCardHoldsTheBus();
     testGoingBackOverRamOutOfSight();
     replaycases::runAll();
     std::vector<Entry> cards = {

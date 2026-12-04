@@ -249,6 +249,26 @@ void SmartPortCard::appendSnapshotState(std::vector<uint8_t>& out) const
     out.push_back(static_cast<uint8_t>(spResultPos_));
     out.push_back(static_cast<uint8_t>(spResultPos_ >> 8));
     out.insert(out.end(), spResult_.begin(), spResult_.begin() + rn);
+    // v5: the CHAIN — which bay each unit number names. It is frozen at
+    // power-on / INIT and the guest's device table is built on it, so it is
+    // machine state. Left out, a restore renumbered the chain from the bays
+    // AS THEY ARE NOW: with a drive added or removed since the capture, the
+    // rolled-back ProDOS wrote "unit 2" into another disk (bug hunt
+    // 2026-12-03 — the defect onReset closed for Ctrl-Reset on 2026-11-29).
+    // Before the identities, which stay the blob's last bytes (SessionIIc).
+    // A chain not numbered yet is written as $FF (kChainNotNumbered), and
+    // a restore leaves it to the guest's next access, which numbers it from
+    // the bays as they are THEN — as the machine would have. That flag is
+    // guest history only: no host question numbers the chain (chainLength),
+    // so two machines in the same state write the same bytes. (The first
+    // v5 wrote a not-yet-numbered chain as the next access WOULD number it,
+    // and the restore froze it: a drive added after such a frame and before
+    // the guest's first access was never numbered. Those blobs still load,
+    // as numbered.)
+    out.push_back(chainStale_ ? kChainNotNumbered : static_cast<uint8_t>(chainLen_));
+    for (size_t i = 0; i < kMaxUnits; ++i)
+        out.push_back(!chainStale_ && static_cast<int>(i) < chainLen_
+                          ? static_cast<uint8_t>(chain_[i]) : 0xFF);
     // v2 tail: per-unit MEDIA IDENTITY. `writeBuf_`/`writeBufPrimed_` above
     // is a primed 512-byte block waiting for its $C0n3 flush — restoring it
     // onto a bay that now holds a DIFFERENT image (the user swapped disks
@@ -273,11 +293,15 @@ void SmartPortCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     const size_t nUnits = version >= 4 ? kMaxUnits : version == 3 ? 8 : 2;
     const size_t kBase = 4 + nUnits * kPerUnit;
     if (len < kBase) return;
+    // v5 always carries its tails: a blob cut at the unit records is not the
+    // old tail-less layout, it is a truncated one (card_snapshot_contract).
+    if (version >= 5 && len == kBase) return;
     // An absent tail is the original v1 layout. Once any tail byte exists,
     // require its full fixed header and declared result before touching the
     // live call engine or unit state.
     const size_t kTailHeader = spCollect_.size() + 3 + 4;
     size_t identOff = 0;              // v2: offset of the media-identity tail
+    size_t chainOff = 0;              // v5: offset of the chain numbering
     if (len != kBase) {
         if (len - kBase < kTailHeader) return;
         const size_t rnOff = kBase + spCollect_.size() + 3;
@@ -286,13 +310,40 @@ void SmartPortCard::loadSnapshotState(const uint8_t* data, std::size_t len)
         if (rn > len - (kBase + kTailHeader)) return;
         if (version >= 2) {
             identOff = kBase + kTailHeader + rn;
+            if (version >= 5) {
+                if (len - identOff < kChainTail) return;
+                chainOff = identOff;
+                identOff += kChainTail;
+            }
             if (len - identOff < nUnits * 8) return;
         }
     }
     activeUnit_ = std::min<size_t>(data[3] & 0x3F, kMaxUnits - 1);
     activeAbsent_ = (data[3] & 0x80) != 0;
     absentError_  = activeAbsent_ && (data[3] & 0x40) != 0;
-    chainStale_ = true;      // the restored machine's next access numbers it
+    // v5 carries the numbering the guest was running on. A chain recorded
+    // as not numbered yet ($FF), an older blob, or a numbering naming a bay
+    // this card no longer has, is numbered at the guest's next access.
+    chainStale_ = true;
+    // A recorded EMPTY numbering is a numbering too (a card numbered with no
+    // drive, then given one: the guest still counts zero) — restored stale,
+    // the card renumbered itself and no longer matched its own session.
+    if (chainOff && data[chainOff] <= kMaxUnits) {
+        const int n = data[chainOff];
+        bool ok = true;
+        int last = -1;
+        for (int i = 0; i < n && ok; ++i) {
+            const int bay = data[chainOff + 1 + static_cast<size_t>(i)];
+            ok = bay > last && bay < unitCount_;      // strictly rising bays
+            last = bay;
+        }
+        if (ok) {
+            for (int i = 0; i < n; ++i) chain_[static_cast<size_t>(i)] = data[chainOff + 1 + static_cast<size_t>(i)];
+            chainLen_ = n;
+            chainStale_ = false;
+        }
+    }
+    abortStream_.fill(false);   // an interrupted transfer belongs to the timeline left behind
     for (size_t u = nUnits; u < kMaxUnits; ++u) {
         selectedBlock_[u] = 0; streamOffset_[u] = 0;
         writeBufPrimed_[u] = false; ioError_[u] = false;
@@ -410,18 +461,53 @@ uint8_t SmartPortCard::slotRomRead(uint8_t low8)
 
 int SmartPortCard::smartPortBusUnitCount() const
 {
-    return chainLength();
+    return numberedLength();   // the rear port's bus: a guest access
 }
 
+bool SmartPortCard::smartPortBusUnitHasMediaPeek(int index) const
+{
+    const int bay = bayForChainNumber(index + 1);   // numbers nothing
+    return bay >= 0 && guestLoaded(static_cast<size_t>(bay));
+}
+
+// WHEN a drive takes its number. [C] UniDisk 3.5 drive ROM (A2M2053; the
+// da65 disassembly based at $E000 of 2026-12-03, read as text): at the head
+// of its main loop ($E799 JSR $E9A4) the drive clears both IDs ($0B/$0C)
+// and counts the mechanisms still to number ($3D); the INIT command
+// ($E944-$E96D) gives the packet's DESTINATION ($55) to the next of them;
+// and the receive routine ($EA4E-$EA5D) takes a packet addressed to $0B or
+// $0C — or to anyone while $3D is not zero. So "numbered" is a fact of the
+// drive: it has seen an INIT since its own reset, and keeps that number
+// until the next. The host decides when: the Liron's firmware resets the
+// bus and runs its INIT scan ([C] Liron ROM $C9E5 / $CE00). [F] POM2 does
+// not model the scan's moment: it numbers at the GUEST's first access to
+// the card after power-on, the boot entry, an INIT call or a rebuilt card
+// (the firmware's scan precedes its first call) — and nowhere else, so a
+// host's question never numbers anything (chainLength, peekChain). How
+// the bus reset reaches the drive's $E799 was not traced.
 void SmartPortCard::ensureChain() const
 {
     if (!chainStale_) return;
-    chainLen_ = 0;
+    chainLen_ = peekChain(&chain_);
+    chainStale_ = false;
+}
+
+int SmartPortCard::peekChain(std::array<int, kMaxUnits>* out) const
+{
+    if (!chainStale_) {
+        if (out && out != &chain_) *out = chain_;
+        return chainLen_;
+    }
+    // Not numbered yet: the cable as the next guest access will find it. A
+    // daisy chain skips a bay with no drive; fixed slots (CFFA3000) do not.
+    int n = 0;
     const bool compact = compactsChain();
     for (int b = 0; b < unitCount_ && static_cast<size_t>(b) < kMaxUnits; ++b)
-        if (!compact || units_[static_cast<size_t>(b)])
-            chain_[static_cast<size_t>(chainLen_++)] = b;
-    chainStale_ = false;
+        if (!compact || units_[static_cast<size_t>(b)]) {
+            if (out) (*out)[static_cast<size_t>(n)] = b;
+            ++n;
+        }
+    return n;
 }
 
 void SmartPortCard::setUnitCount(int n)
@@ -458,7 +544,7 @@ void SmartPortCard::setUnitCount(int n)
 pom2::SmartPortBusUnit* SmartPortCard::smartPortBusUnit(int index)
 {
     // `index` is the position on the cable; the bay behind it is the chain's.
-    const int bay = bayForChainNumber(index + 1);
+    const int bay = numberedBay(index + 1);   // the rear port's bus: a guest access
     if (bay < 0) return nullptr;
     BusUnit& u = busUnits_[static_cast<size_t>(bay)];
     u.bind(this, static_cast<size_t>(bay));
@@ -618,7 +704,7 @@ void SmartPortCard::deviceSelectWrite(uint8_t low4, uint8_t v)
             // `v` is the chain position the ProDOS decode ($CD80) computed;
             // the bay is the chain's (see chainLength). A position past the
             // chain is no drive: the register path answers "no device".
-            const int bay = bayForChainNumber(static_cast<int>(v) + 1);
+            const int bay = numberedBay(static_cast<int>(v) + 1);
             activeAbsent_ = bay < 0;
             absentError_  = false;
             const size_t u = activeAbsent_ ? 0 : static_cast<size_t>(bay);
@@ -1368,7 +1454,7 @@ uint8_t SmartPortCard::spExecute()
 
     // Chain number → bay (chainLength): a number past the chain, or a drive
     // removed since the INIT that numbered it, is no device ($28).
-    auto bayOf = [&](uint8_t n) { return bayForChainNumber(n); };
+    auto bayOf = [&](uint8_t n) { return numberedBay(n); };
     auto unitFor = [&](uint8_t n) -> SmartPortUnit* {
         const int b = bayOf(n);
         return b < 0 ? nullptr : units_[static_cast<size_t>(b)].get();
@@ -1396,7 +1482,7 @@ uint8_t SmartPortCard::spExecute()
                 // a zero told an interrupt handler polling the chain that
                 // this card wanted service — then vendor $0000
                 // ("undetermined"), interface version, two reserved.
-                spResult_ = { static_cast<uint8_t>(chainLength()),
+                spResult_ = { static_cast<uint8_t>(numberedLength()),
                               0x40, 0, 0, 0, 0, 0, 0 };
                 return ok();
             }

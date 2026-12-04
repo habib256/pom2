@@ -21,6 +21,19 @@ bool sessionWriteSpanSafe(int count, int64_t start, uint64_t end)
     return end >= first ? end - first <= kMaxSessionWriteSpan : first - end <= 32;
 }
 
+// A write window still open with no transition in it (Q7 high, nothing laid
+// yet): its start says how much surface the next splice covers. A live one
+// opened 8.7 minutes ago is no machine anyone saves; a file that claims more
+// is not trusted with the allocation (bug hunt 2026-12-04).
+constexpr uint64_t kMaxOpenWindow = uint64_t{1} << 30;   // LSS cycles
+bool openWindowSafe(bool writeMode, bool spinning, int64_t start, uint64_t now)
+{
+    if (!writeMode || !spinning) return true;   // not a window: the next Q7 rise sets it
+    if (start < 0) return false;
+    const auto first = static_cast<uint64_t>(start);
+    return first <= now + 32 && (first > now || now - first <= kMaxOpenWindow);
+}
+
 void setSnapshotPath(std::vector<uint8_t>& runtime, size_t offset, const std::string& path)
 {
     const auto* data = reinterpret_cast<const uint8_t*>(path.data());
@@ -97,7 +110,8 @@ bool DiskIICard::installSessionIdentity(const std::vector<uint8_t>& bytes)
 bool DiskIICard::appendSessionState(std::vector<uint8_t>& out, std::string& error,
                                     bool compactSurfaces) const
 {
-    if (!sessionWriteSpanSafe(writePosition, writeStartTime, lssCycle)) {
+    if (!sessionWriteSpanSafe(writePosition, writeStartTime, lssCycle) ||
+        !openWindowSafe(writeMode, active != MODE_IDLE, writeStartTime, lssCycle)) {
         error = "Disk II pending write burst exceeds session budget"; return false;
     }
     std::vector<uint8_t> b, runtime;
@@ -248,10 +262,23 @@ bool DiskIICard::prepareSessionState(const uint8_t* data, size_t len,
         valid = valid && (anchor == kNeverRev ||
             (anchor >= 0 && uint64_t(anchor) <= target + 32));
     }
+    // The catch-up a loaded drive owes is run cycle by cycle against its
+    // flux: bounded here. An EMPTY selected drive's is bounded by
+    // stepEmptyDrive itself, which skips whole periods of the sequencer's
+    // pulse-less loop (DiskIICard_Sequencer.cpp), so a stale clock — what
+    // an older POM2 saved for a drive it synced only when read — loads and
+    // costs a few hundred cycles; refusing it would refuse those sessions.
     if (validator->useBitLss && validator->active != MODE_IDLE &&
         validator->images[validator->activeDrive].isLoaded()) {
         valid = valid && (validator->lssCycle >= target || target - validator->lssCycle <= 400000);
     }
+    // A stopped angle is inside one revolution (rememberStoppedPosition): a
+    // negative or huge one overflowed the anchor arithmetic at motor-on.
+    for (int d = 0; d < kDriveCount; ++d)
+        valid = valid && validator->stoppedPosition[d] >= 0 &&
+                validator->stoppedPosition[d] <= INT32_MAX;
+    valid = valid && openWindowSafe(validator->writeMode, validator->active != MODE_IDLE,
+                                    validator->writeStartTime, validator->lssCycle);
     if (validator->writePosition > 0) {
         valid = valid && sessionWriteSpanSafe(validator->writePosition,
             validator->writeStartTime, validator->lssCycle);

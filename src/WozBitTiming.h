@@ -8,7 +8,7 @@
 //     Prisoner 2 boots only when its 32 is patched to 33.
 // [B] Same reference, "When Off Isn't Really Off": the drive turns at 300 RPM,
 //     so one revolution is 200 ms. The TRKS bitstream is one revolution.
-// [D] MAME as_dsk.cpp @ mame0287 never reads +39: it spreads every track over
+// [D] MAME as_dsk.cpp @ mame0289 never reads +39: it spreads every track over
 //     one revolution (200 ms / bit count). AppleWin ignores it too (GH#1022).
 //
 // The two meet in one case: an image that declares a FAST cell (< 32) for

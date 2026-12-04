@@ -25,6 +25,13 @@
 // when present, is preferred (DiskIICard::loadBootRom): a copy protection
 // that leans on its exact internals only works with the real thing.
 //
+// A disk it cannot boot — unformatted (read noise), or whose track-0 address
+// fields name another track — keeps the read routine looking for ever, the
+// drive spinning: it neither prints nor gives up, and neither does Apple's.
+// [C] 341-0027-A (roms/disk2.rom, sha1 d4181c9f046aafc3fb326b381baac809d9e38d16)
+//     $Cn9A-$CnA5: CMP $3D / BNE $Cn5C / LDA $40 / CMP $41 / BNE $Cn5C /
+//     BCS $Cn5D, decoded by hand from the dump's bytes.
+//
 // The contract, from the boot sectors that call back into the PROM:
 //
 //   $Cn01=$20 $Cn03=$00 $Cn05=$03 $Cn07=$3C  the Autostart/ProDOS signature

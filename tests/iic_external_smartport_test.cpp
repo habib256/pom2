@@ -58,6 +58,7 @@
 #include "SmartPort35Unit.h"
 #include "SmartPortCard.h"
 #include "SmartPortHub.h"
+#include "Utf8Path.h"
 #include "Sony35Drive.h"
 #include "Disk35Image.h"
 
@@ -66,6 +67,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <utility>
@@ -374,6 +376,56 @@ int main()
 #else
     setenv("POM2_MEDIA_WRITE_DEFAULT", "protected", 0);
 #endif
+
+    // Needs no ROM: the rear port's chain survives a snapshot (SmartPortCard
+    // v5, bug hunt 2026-12-03). Bays 0 and 2 hold disks, the port binds (the
+    // guest's first $C0Ex access numbers the chain), the card is captured, a
+    // drive is added in bay 1 (no disk: a drive on the cable all the same),
+    // and the capture comes back. The port must still see two units, the
+    // second one bay 2's disk — renumbered from the bays as they stood, it
+    // saw three, and its unit 2 was the empty drive in bay 1.
+    {
+        const auto dir = std::filesystem::temp_directory_path() / "pom2_iic_chain_snapshot";
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        auto image = [&](const char* tag) {
+            std::vector<uint8_t> img(819200, 0x00);
+            for (std::size_t b = 0; b < img.size() / 512; ++b)
+                if (b != 2) std::memcpy(img.data() + b * 512, tag, 8);
+            const auto p = dir / (std::string(tag) + ".po");
+            std::ofstream(p, std::ios::binary | std::ios::trunc)
+                .write(reinterpret_cast<const char*>(img.data()), static_cast<std::streamsize>(img.size()));
+            return pom2::utf8(p);
+        };
+        const std::string a = image("CHAIN-A0"), c = image("CHAIN-C0");
+        SlotBus bus;
+        auto owned = std::make_unique<pom2::SmartPortCard>(5);
+        pom2::SmartPortCard* sp = owned.get();
+        sp->setUnitCount(4);
+        sp->setUnit(0, std::make_unique<pom2::SmartPort35Unit>());
+        sp->setUnit(2, std::make_unique<pom2::SmartPort35Unit>());
+        std::string err;
+        if (!sp->mountBay(0, a, err) || !sp->mountBay(2, c, err)) fail("mount bays 0 and 2");
+        sp->setBayWriteBack(0, false); sp->setBayWriteBack(2, false);
+        bus.plug(5, std::move(owned));
+        pom2::IIcExternalSmartPort port(&bus);
+        (void)port.live();
+        if (port.device().unitCount() != 2 || port.mediaMask() != 0x3)
+            fail("two drives on the rear port's cable before the capture");
+        std::vector<uint8_t> blob;
+        sp->appendSnapshotState(blob);
+        sp->setUnit(1, std::make_unique<pom2::SmartPort35Unit>());
+        sp->loadSnapshotState(blob.data(), blob.size());
+        (void)port.live();
+        if (port.device().unitCount() != 2)
+            fail("restored: the drive added since the capture took no number");
+        if (!port.device().unitHasMedia(1))
+            fail("restored: the rear port's unit 2 is bay 2's disk, not the new drive");
+        std::filesystem::remove_all(dir, ec);
+        // Said before the ROM gate below, whose SKIP would hide it.
+        if (g_failures) { std::printf("FAILED (%d)\n", g_failures); return 1; }
+        std::printf("ok: the rear port's chain survives a snapshot\n");
+    }
 
     const std::string rom    = pom2::findResource("roms/apple2c-32Kv0.rom");
     const std::string disk525 = pom2::findResource("disks_5.4/dsk/ProDOS_2_4_3.po");

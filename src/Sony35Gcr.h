@@ -44,7 +44,7 @@ namespace pom2 {
 namespace sony35 {
 
 /// Sectors on 3.5" track `t` (0..79) — the 5 zones, 12/11/10/9/8.
-/// [D] MAME ap_dsk35.cpp:368 @ mame0287 — `int ns = 12 - (track/16);`
+/// [D] MAME ap_dsk35.cpp:368 @ mame0289 — `int ns = 12 - (track/16);`
 /// (the `apple35_sectors_per_track[]` table went in dc57db5ceb, 2022-09-25).
 constexpr int sectorsForTrack(int track) { return 12 - (track / 16); }
 
@@ -84,7 +84,7 @@ constexpr int sectorsForTrack(int track) { return 12 - (track / 16); }
 // [C] Apple //c Plus ROM, bank 1: the formatter sets its interleave ($CE10)
 //     to 4 at $E603, builds the same table at $E54F-$E598 and the format byte
 //     as $CE10 | $20 at $E534-$E54D.
-// [D] MAME ap_dsk35.cpp `apple_gcr_format::load` @ mame0287 lays every image
+// [D] MAME ap_dsk35.cpp `apple_gcr_format::load` @ mame0289 lays every image
 //     at 2:1 with $22 / $02 — a Macintosh disk, whatever the volume. POM2
 //     does not follow it for an Apple II disk: B and C above outrank it.
 struct GcrFormat {

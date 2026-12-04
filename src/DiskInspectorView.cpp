@@ -156,7 +156,7 @@ int slotAtRadius(float r, int slots)
 // ── 3.5" nominal layout ─────────────────────────────────────────────────────
 //
 // GCR (400K, 800K): the fields as POM2's Sony drive encodes them, which is
-// [D] MAME flopimg.cpp:2017-2106 `build_mac_track_gcr` @ mame0287 as ported in
+// [D] MAME flopimg.cpp:2019-2108 `build_mac_track_gcr` @ mame0289 as ported in
 // Sony35Drive.cpp `buildTrackBits`: a pregap of cellsPerRev - 6208 x sectors
 // cells, then per physical sector 384 cells of sync, an 88-cell address field
 // (D5 AA 96, five GCR bytes, DE AA FF), 48 cells of sync and a 5688-cell data

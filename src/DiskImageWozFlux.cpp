@@ -124,6 +124,97 @@ void DiskImage::writeWozFlux(int qt, int64_t start, int64_t end, int count,
     pom2::noteMediaWrite();
 }
 
+// A bit-cell WOZ track: the window's cells spliced straight into
+// bitStream[qt], which saveDirty() later packs back into wozRaw. Same
+// cell-window rule as the nibble path (a PULSE timestamp picks its cell).
+void DiskImage::writeWozBits(int qt, int64_t start, int64_t end, int count,
+                             const int64_t* transitions, int64_t revolutionStart)
+{
+    // A track TMAP leaves out takes the write (STORAGE-012) — but not an
+    // erase: unformatted surface erased is unformatted surface.
+    if (wozQtBitCount[qt] == 0 &&
+        (count <= 0 || pom2::replayWithholdsMediaWrite() || !allocateWozTrack(qt))) return;
+    const int period = trackPeriod(qt);
+    if (period <= 0 || end <= start) return;
+    // A window longer than one revolution writes the surface over itself:
+    // what stays is the LAST revolution, as in writeWozFlux. Until 2026-12-04
+    // this recursed once per revolution, ~7 KB of stack a level: a write
+    // left on (Q7 high, the motor on) for 15 s overflowed the CPU worker's
+    // 512 KiB stack on macOS and killed the process (bug hunt 2026-12-04,
+    // `diskii_write_window`). Now at most one split, two levels deep.
+    if (end - start > period) start = end - period;
+    // Reduce to angular offset through the revolution anchor — MAME
+    // `find_position`, the same reduction getNextTransition applies.
+    const int64_t origin = (revolutionStart >= 0) ? revolutionStart : int64_t{0};
+    const int64_t startMod = (((start - origin) % period) + period) % period;
+    const int64_t endMod   = startMod + (end - start);
+    if (endMod > period) {   // across the index: two halves, each inside one turn
+        const int64_t split = start + period - startMod;
+        writeWozBits(qt, start, split, count, transitions, revolutionStart);
+        writeWozBits(qt, split, end, count, transitions, revolutionStart);
+        return;
+    }
+    // Bit-cell width in LSS cycles: the read path's (expandTrackFlux), or a
+    // WOZ2 whose optimal_bit_timing != 32 is scattered into the wrong cells.
+    const int firstCell = static_cast<int>(cellAtLss(startMod));
+    const int lastCell  = static_cast<int>(cellAtLss(endMod - 1) + 1);
+    const int spanCells = lastCell - firstCell;
+    std::vector<bool> newBits(static_cast<size_t>(spanCells), false);
+    const int64_t origBase = start - startMod;
+    for (int i = 0; i < count; ++i) {
+        // Only this window's own transitions: a split half, or the earlier
+        // revolutions of a long window, must not fold in.
+        if (transitions[i] < start || transitions[i] >= end) continue;
+        const int64_t t = ((transitions[i] - origBase) % period + period) % period;
+        const int cell  = static_cast<int>(cellAtLss(t)) - firstCell;
+        if (cell >= 0 && cell < spanCells) newBits[static_cast<size_t>(cell)] = true;
+    }
+    auto& bits = bitStream[qt];
+    const int bitCount = static_cast<int>(wozQtBitCount[qt]);
+    // Every TMAP entry that names this TRK is the SAME ring of surface (real
+    // images give a track two or three quarter-track slots — fastloader.woz:
+    // TMAP[3] = TMAP[4] = TMAP[5] = 1), unpacked each into its own bitStream:
+    // mirror each changed cell, or a read a quarter-track off returns the
+    // old surface and saveDirty splices a stale copy over the write. FLUX
+    // slots carry wozQtBitCount == 0 and never join an alias set.
+    int alias[kQuarterTracks];
+    int nAlias = 0;
+    for (int a = 0; a < kQuarterTracks; ++a)
+        if (a != qt && wozQtBitCount[a] == wozQtBitCount[qt] &&
+            wozQtByteOff[a] == wozQtByteOff[qt] && bitStream[a].size() == bits.size())
+            alias[nAlias++] = a;
+    bool changed = false;
+    for (int c = 0; c < spanCells; ++c) {
+        // Seam rule: an edge cell only PARTLY inside the window (a long write
+        // is flushed in ~30-transition chunks) is set by a transition in it,
+        // never cleared — the adjacent chunk owns the rest of that cell.
+        const bool partial = (c == 0 && cellStartLss(firstCell) != startMod) ||
+                             (c == spanCells - 1 && cellStartLss(lastCell) != endMod);
+        if (partial && !newBits[static_cast<size_t>(c)]) continue;
+        const int dst = ((firstCell + c) % bitCount + bitCount) % bitCount;
+        const uint8_t v = newBits[static_cast<size_t>(c)] ? 1 : 0;
+        if (bits[static_cast<size_t>(dst)] == v) continue;
+        // A diverging replay changes no WOZ cell (Block512Backing.h).
+        if (!changed && pom2::replayWithholdsMediaWrite()) return;
+        bits[static_cast<size_t>(dst)] = v;
+        for (int k = 0; k < nAlias; ++k) bitStream[alias[k]][static_cast<size_t>(dst)] = v;
+        changed = true;
+    }
+    if (!changed) return;
+    wozQtDirty[qt] = true;
+    anyDirty       = true;
+    autosave_.noteWrite();
+    // The rewind ring cannot undo a WOZ write (its bits are not in the
+    // media snapshot): bump the epoch so the controller drops the ring.
+    pom2::noteMediaWrite();
+    // The flux caches are stale; the bit streams just edited are not.
+    for (int k = -1; k < nAlias; ++k) {
+        const int a = k < 0 ? qt : alias[k];
+        fluxStreamValid[a] = false;
+        fluxStream[a].clear();
+    }
+}
+
 bool DiskImage::growWozFluxSlot(int qt, size_t bytesNeeded)
 {
     const size_t blocks = (bytesNeeded + 511) / 512;

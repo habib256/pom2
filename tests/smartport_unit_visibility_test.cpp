@@ -171,6 +171,84 @@ int main()
               "after a reset the remaining drive is unit 1");
         check(status(1) == 0x00, "…and answers as unit 1");
     }
+
+    // ── The chain travels with a snapshot (v5, bug hunt 2026-12-03) ───────
+    // Numbered on bays 0 and 2, captured; a drive added in bay 1 afterwards;
+    // the capture restored. The rolled-back guest numbered "unit 2" on bay
+    // 2, and unit 2 must still be bay 2 — before v5 the restore renumbered
+    // from the bays as they stood, and unit 2 became the NEW drive in bay 1.
+    // A chain not numbered yet at the capture stays not numbered: the next
+    // guest access numbers the bays as they are then, the drive added
+    // included (the first v5 froze it at the capture's bays).
+    {
+        const std::string a = makeImage(dir, "SNAP-A00");
+        const std::string b = makeImage(dir, "SNAP-B00");
+        const std::string c = makeImage(dir, "SNAP-C00");
+        const std::string k35(pom2::SmartPort35Unit::kKindKey);
+        auto build = [&](pom2::SmartPortCard& card) {
+            std::string err;
+            card.setUnitCount(4);
+            card.setBayType(0, k35); check(card.mountBay(0, a, err), "mount bay 0");
+            card.setBayType(2, k35); check(card.mountBay(2, c, err), "mount bay 2");
+            card.setBayWriteBack(0, false); card.setBayWriteBack(2, false);
+        };
+        auto status = [](pom2::SmartPortCard& card, uint8_t unit) {
+            card.deviceSelectWrite(0xE, 0);                 // BEGIN
+            const uint8_t call[] = { 0x00, 0x03, unit, 0x00, 0x00, 0x00 };
+            for (uint8_t v : call) card.deviceSelectWrite(0x7, v);
+            return card.deviceSelectRead(0xE);
+        };
+        auto addBay1 = [&](pom2::SmartPortCard& card) {
+            std::string err;
+            card.setBayType(1, k35); check(card.mountBay(1, b, err), "mount bay 1");
+            card.setBayWriteBack(1, false);
+        };
+        // The bus side, as IIcExternalSmartPort::bind reads it: cable
+        // position 1 (unit 2) reads block 0 of the disk the chain names.
+        auto tagAtUnit2 = [](pom2::SmartPortCard& card) {
+            pom2::SmartPortBusUnit* u = card.smartPortBusUnit(1);
+            uint8_t blk[512] = {};
+            if (!u || !u->readBlock(0, blk)) return std::string();
+            return std::string(reinterpret_cast<const char*>(blk), 8);
+        };
+
+        pom2::SmartPortCard card(5);
+        build(card);
+        // A host's questions number nothing: the blob is the same before and
+        // after them (a session saved after a panel looked at the chain used
+        // to differ from its twin's).
+        std::vector<uint8_t> quiet, asked;
+        card.appendSnapshotState(quiet);
+        check(card.chainLength() == 2 && card.bayForChainNumber(2) == 2,
+              "a host's look at the chain sees the would-be numbering");
+        card.appendSnapshotState(asked);
+        check(quiet == asked, "…and changes nothing a snapshot carries");
+        check(quiet[quiet.size() - pom2::SmartPortCard::kMaxUnits * 8 -
+                    pom2::SmartPortCard::kChainTail] == pom2::SmartPortCard::kChainNotNumbered,
+              "a chain no guest has touched is recorded as not numbered");
+
+        check(status(card, 2) == 0x00, "the guest numbers the chain: unit 2 answers");
+        std::vector<uint8_t> numbered;
+        card.appendSnapshotState(numbered);
+        addBay1(card);
+        card.loadSnapshotState(numbered.data(), numbered.size());
+        check(card.chainLength() == 2 && card.bayForChainNumber(2) == 2,
+              "restored: unit 2 is still bay 2, the drive added in bay 1 unnumbered");
+        check(status(card, 2) == 0x00 && status(card, 3) == 0x28,
+              "…the guest's unit 2 answers and there is no unit 3");
+        check(tagAtUnit2(card) == "SNAP-C00", "…and the rear port's unit 2 is bay 2's disk");
+
+        // The same capture taken BEFORE any guest access.
+        pom2::SmartPortCard fresh(5);
+        build(fresh);
+        std::vector<uint8_t> early;
+        fresh.appendSnapshotState(early);
+        addBay1(fresh);
+        fresh.loadSnapshotState(early.data(), early.size());
+        check(status(fresh, 3) == 0x00 && fresh.bayForChainNumber(2) == 1,
+              "not numbered at the capture: the guest numbers the drive added since");
+        check(tagAtUnit2(fresh) == "SNAP-B00", "…on the rear port's bus too");
+    }
     rc = g_failures ? 1 : 0;
     fs::remove_all(dir, ec);
     std::printf(g_failures ? "\nFAILED (%d)\n" : "\nPASS\n", g_failures);

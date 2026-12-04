@@ -77,15 +77,17 @@ bool IIcExternalSmartPort::live()
 bool IIcExternalSmartPort::peekLive() const
 {
     // live()'s answer from the card as it stands, touching nothing: no
-    // rebind, no mediaMask_ update, no mediaChanged() to the bus.
+    // rebind, no mediaMask_ update, no mediaChanged() to the bus — and no
+    // numbering of the card's chain (the *Peek twins): this is the
+    // debugger's peek, and a chain it numbered was guest state a host
+    // observer had changed (bug hunt 2026-12-03).
     if (!enabled_) return false;
-    SlotPeripheral* card = slots_ ? slots_->peripheral(slot_) : nullptr;
-    const int n = card ? card->smartPortBusUnitCount() : 0;
+    const SlotPeripheral* card = slots_ ? slots_->peripheral(slot_) : nullptr;
+    const int n = card ? card->smartPortBusUnitCountPeek() : 0;
     if (n <= 0) return false;
     if (bus_.active()) return true;
     for (int i = 0; i < n && i < SmartPortBusDevice::kMaxUnits; ++i)
-        if (const SmartPortBusUnit* u = card->smartPortBusUnit(i); u && u->hasMedia())
-            return true;
+        if (card->smartPortBusUnitHasMediaPeek(i)) return true;
     return false;
 }
 

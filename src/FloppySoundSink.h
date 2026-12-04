@@ -39,7 +39,8 @@ public:
     /// Wall-clock audio frames are unsuitable: under POM2's disk turbo
     /// (~60× emulated speed) an entire phase sweep lands inside one
     /// audio buffer, so the audio thread sees gap=0 for every step
-    /// after the first. `newTrack` is the destination quarter-track,
+    /// after the first. `newTrack` is the destination TRACK (DiskIICard
+    /// passes its quarter-track / 4; the stamp is its stock bus cycles),
     /// kept for parity with MAME (per-track sample selection is unused
     /// for now since POM2 ships a single `step_1_1` sample).
     virtual void step(int newTrack, uint64_t emuCycles) = 0;
