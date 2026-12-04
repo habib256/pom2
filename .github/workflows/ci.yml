@@ -184,6 +184,13 @@ jobs:
           tools/check_version_strings.sh --self-test
           tools/check_version_strings.sh
 
+      # The Markdown a package carries (README.md and friends) has no link
+      # that needs docs/ or pic/: a package has neither.
+      - name: Packaged documentation links
+        run: |
+          tools/check_package_docs.sh --self-test
+          tools/check_package_docs.sh
+
       # Resolve explicit backlog links and task IDs before the expensive build.
       - name: Documentation references
         run: |

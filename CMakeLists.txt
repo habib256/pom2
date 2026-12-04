@@ -3176,7 +3176,31 @@ if(UNIX AND NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64)$")
 endif()
 
 # Docs + desktop integration.
-install(FILES README.md CHANGELOG.md DEV.md TODO.md LICENSE THIRD-PARTY.md
+# A package carries README.md, THIRD-PARTY.md and LICENSE — not CHANGELOG.md,
+# DEV.md or TODO.md (3 MB of text; the README links to them online), and no
+# docs/. The two Markdown files are installed from
+# packaging/package_docs.cmake's copies, not from the tree: every link written
+# relative to the repository root is made absolute on this version's tag (the
+# README's Documentation section was dead links in every package until
+# 2026-12-04). Guard: tools/check_package_docs.sh (ctest package_docs).
+set(_pom2_pkgdocs_dir "${CMAKE_BINARY_DIR}/generated/package_docs")
+set(_pom2_pkgdocs_src README.md THIRD-PARTY.md)
+set(_pom2_pkgdocs_out "")
+set(_pom2_pkgdocs_in "")
+foreach(_pom2_pd IN LISTS _pom2_pkgdocs_src)
+    list(APPEND _pom2_pkgdocs_out "${_pom2_pkgdocs_dir}/${_pom2_pd}")
+    list(APPEND _pom2_pkgdocs_in  "${CMAKE_SOURCE_DIR}/${_pom2_pd}")
+endforeach()
+add_custom_command(
+    OUTPUT ${_pom2_pkgdocs_out}
+    COMMAND ${CMAKE_COMMAND} -DPOM2_DOC_REF=v${PROJECT_VERSION}
+            -DPOM2_DOC_OUT=${_pom2_pkgdocs_dir}
+            -P ${CMAKE_SOURCE_DIR}/packaging/package_docs.cmake
+    DEPENDS ${_pom2_pkgdocs_in} ${CMAKE_SOURCE_DIR}/packaging/package_docs.cmake
+    COMMENT "Markdown for the package (links made absolute on v${PROJECT_VERSION})"
+    VERBATIM)
+add_custom_target(pom2_package_docs ALL DEPENDS ${_pom2_pkgdocs_out})
+install(FILES ${_pom2_pkgdocs_out} LICENSE
         DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 install(FILES packaging/POM2.desktop
         DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")

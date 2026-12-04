@@ -177,6 +177,19 @@ struct PalDecoder {
     ///     is taken as B-Y (the burst's constant part; R-Y is the switch's).
     ///     Settled by: the JVC's decoder IC and its pin-5 network, or a
     ///     photograph series with bursts of 2 and 3 states and no killer.
+    /// [A] Same machine and monitor, photographs of 2026-12-04 (the five-bar
+    ///     picture with full bursts, then with 3-state bursts from 16 lines
+    ///     above it; read on the bars' reflection in the bezel, which shows
+    ///     the top of the picture unclipped, white equal in both): orange and
+    ///     blue keep their hue within 1 degree (green -8, violet -2 +- 6);
+    ///     chroma x0.88 / 0.80 / 0.92 / 0.79 and luminance x1.16 / 1.17 /
+    ///     1.28 / 1.21 in the camera's values. The luminance is the Apple's
+    ///     trap being out (TEXT stood at sync: the stripes through the tube's
+    ///     gamma), and with it accounted for the chroma GAIN is 1.0 +- 0.15
+    ///     — the model gives 1.03-1.06 there. So a 3-state burst is a normal
+    ///     picture, as fitted; the detector's 0.90 for three states is
+    ///     neither confirmed nor contradicted (it would show as x1.11 at the
+    ///     bottom, where the tube is over-exposed on these photographs).
     ///     The FALL is immediate: a peak detector charges at once ([B] the
     ///     pin-5 note above), so full bursts after weak ones give a gain of
     ///     exactly 1 on their first line. [F] No photograph constrains how

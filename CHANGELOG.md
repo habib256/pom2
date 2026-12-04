@@ -10,6 +10,32 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-04 — A package's README no longer links to files the package does not have
+
+- **Every relative link in a packaged `README.md` was dead.** The three
+  packagers (the CMake `install()` rules behind the AppImages and the .deb,
+  `package_windows_release.bat`, `package_macos_release.sh`) copied the
+  repository's Markdown as it is, and a package has no `docs/`, `libretro/`
+  or `pic/`: the whole Documentation section, the user guide, the command
+  line, the debugger guide and both screenshots pointed at nothing. Reported
+  from the Windows zip by a user who went looking for the command line
+  (2026-12-03). `packaging/package_docs.cmake` now writes the copies a
+  package takes, with those links made absolute on the release's own tag
+  (`…/blob/v<version>/docs/USER-GUIDE.md#command-line`), so they open the page
+  that matches the binary. The repository's files are unchanged — there the
+  relative form is the right one. **Why a rewrite and not shipping `docs/`:**
+  the links do not stop at `docs/` (`libretro/README.md`, `CONTRIBUTING.md`,
+  and from `DEV.md` into `tests/` and `tools/`), and every document shipped
+  brings its own links; only the rewrite closes the set. Guard:
+  `tools/check_package_docs.sh` (ctest `package_docs`, CI step before the
+  build), which also checks that every rewritten link names a path that
+  exists.
+- **A package no longer ships `CHANGELOG.md`, `DEV.md` or `TODO.md`.** The
+  AppImages and the .deb carried all three (3 MB), the Windows zip the
+  changelog (1.7 MB). The README's links to them are URLs now, so they stay
+  online; a package keeps `README.md`, `THIRD-PARTY.md` and `LICENSE`. The
+  same guard refuses a packager that takes one of the three again.
+
 ## 2026-12-04 — Two more hunts on the core, FujiNet against a real peer, POM2 as the host of a real Apple II
 
 Rounds two and three of the hunt below (ten more slices: storage, Disk II,
@@ -7500,7 +7526,7 @@ first remaining transition, so the expectation rotates with it.
 ## 2026-11-01 — A FLUX track lost one transition per revolution
 
 Slice 20 (`flopimg` + `as_dsk` + `wozfdc`), the one MAJEUR of the last wave,
-fixed by an Opus agent against the format references, reviewed and landed
+fixed by a review agent against the format references, reviewed and landed
 here.
 
 [B] WOZ 2.1 reference, TRKS, and the MOOF reference (applesaucefdc.com,
@@ -7533,7 +7559,7 @@ the audit predicted. Mutation: three targets fail. Disk suite 75/75.
 
 ## 2026-11-01 — Two video timings, both measured on real machines
 
-Slice 18 (`apple2video.cpp`), fixed by an Opus agent against the published
+Slice 18 (`apple2video.cpp`), fixed by a review agent against the published
 measurements and Sather, reviewed and landed here. Both findings are grade A.
 
 **A mid-line TEXT or MIXED flip lands one column later than a PAGE2 flip.**
@@ -7569,7 +7595,7 @@ direct check and passes.
 
 ## 2026-11-01 — HD6845S: a reset that kept the cursor, blink counted in fields; and a debugger that showed opcodes the CPU does not run
 
-Slices 16 and 17, fixed by an Opus agent against the Hitachi data books and
+Slices 16 and 17, fixed by a review agent against the Hitachi data books and
 the NCR data sheet, reviewed and landed here.
 
 **HD6845S (Videx Videoterm / UltraTerm).** [B] Hitachi U70 data book (1985),
@@ -7605,7 +7631,7 @@ Four fixes, four mutations. The agent's worktree had no ROMs, so
 
 ## 2026-11-01 — ThunderClock and Slinky: six fixes from the data sheet and the card manuals
 
-Slices 15 and 19, fixed by an Opus agent in its own worktree against the
+Slices 15 and 19, fixed by a review agent in its own worktree against the
 primary documents, reviewed and landed here. All six held.
 
 **ThunderClock Plus (µPD1990AC)** — [B] NEC *1983 Integrated Circuits for
@@ -7641,7 +7667,7 @@ card); no hardware measurement on either.
 ## 2026-11-01 — Slices 10-14: seven fixes, every one checked against the document, and nineteen places where the emulators are wrong
 
 Five more parity slices (`6522via`, `NTSC`, `a2ssc`, `apple2`, `ay8910`) ran
-under Cursor; the fixes were made here, and three Opus agents were sent to the
+in a separate review session; the fixes were made here, and three review agents were sent to the
 **primary documents** before anything landed — the audit's page numbers were
 off by one in two places and a pin number was wrong, which is exactly what
 that pass is for. Two slices found no bug at all (`NTSC`, `6522via`) and said
@@ -8012,7 +8038,7 @@ asserting `iwmModeRegister() == 0`). The first version of the synthetic test
 was on the bit-LSS path; a test that has never failed has not been tested.
 
 **Where it came from, and what else it found.** Two audit campaigns, run by
-Opus agents against the upstream sources and reported in `docs/audits/`:
+review agents against the upstream sources and reported in `docs/audits/`:
 `parite-iwm-2026-11-01.md` (55 citations, this bug) and
 `parite-apple2e-2026-11-01.md` (82 citations, **zero** bugs — the machine core
 is faithful). Both found the same structural defect: **POM2's citations mix at
@@ -14719,7 +14745,7 @@ and the rewind ring (every host path goes through `mountBlankDiskII`, which
 clears it); INIT dropped under `POM2_MEDIA_WRITE_DEFAULT=protected` (the
 same sense fix as the notched SAVE below: DOS answers WRITE PROTECTED).
 
-## 2026-09-16 — Bug hunt: five Opus hunters, twenty-one defects
+## 2026-09-16 — Bug hunt: five hunters, twenty-one defects
 
 Five hunters, one area each — the blank diskette that landed this morning,
 the Disk II controller against MAME's `wozfdc.cpp`, the //c's shared IWM,
@@ -15601,7 +15627,7 @@ actual 816Paint HGR executable from a copy of A2DeskTop-GIST.
 
 ## 2026-09-09 — Bug hunt #17: the cassette, the Workstation Card, the paint editors, the //c
 
-Four Opus hunters on private copies. Same contract.
+Four hunters on private copies. Same contract.
 
 **The cassette round trip through the real ROM works; five loader and
 deck defects around it did not.** Monitor WRITE on one machine and READ on
@@ -15650,7 +15676,7 @@ latch and cadence, IOUDIS, the MIG windows, the 16 KB stub arming and the
 
 ## 2026-09-09 — Bug hunt #16: speech and the PSG, the debugger, Disk II reads, the tooling
 
-Four Opus hunters on private copies. Same contract.
+Four hunters on private copies. Same contract.
 
 **Every SSI263 phoneme played the sound two codes higher.** The phoneme
 table is AppleWin's byte for byte, and AppleWin indexes it by code minus
@@ -15703,7 +15729,7 @@ the other endpoints were cleared with probes.
 
 ## 2026-09-09 — Bug hunt #15: the painters, the 3.5" codec, the printer, the host layer
 
-Four Opus hunters, working on private copies of the sources this time so
+Four hunters, working on private copies of the sources this time so
 the round before could finish its build. Same contract.
 
 **Double lo-res was one dot to the right in mono and in the composite
@@ -15759,7 +15785,7 @@ the coordinators were cleared with probes.
 
 ## 2026-09-09 — Bug hunt #14: the CPU cores, the block stack, the I/O cards, the network
 
-Four Opus hunters on the lots no round had reached. Same contract.
+Four hunters on the lots no round had reached. Same contract.
 
 **The undocumented 6502 read opcodes never touched the bus.** They were
 length- and cycle-correct NOPs whose one bus cycle was missing, so on the
@@ -15824,7 +15850,7 @@ findings are filed in TODO § Network.
 
 ## 2026-09-09 — Bug hunt #13: the GL stage, the audio bus, the paging, the snapshots
 
-Four Opus hunters on the seams the core hunts do not reach. Same contract.
+Four hunters on the seams the core hunts do not reach. Same contract.
 
 **The crackle was the printer — a line's worth of grains on one frame.**
 The printer sound's grain cursor is clamped onto its 0.2 s lead cap, and
@@ -15886,7 +15912,7 @@ only; fixed, unpinned (the file links into POM2 alone).
 
 ## 2026-09-09 — Bug hunt #12: the core — Disk II writes, the SmartPort, the timers
 
-Four Opus hunters on the emulation core, the standing contract (a defect
+Four hunters on the emulation core, the standing contract (a defect
 confirmed by a probe, a fix confirmed by the probe, a pin that fails
 without it).
 
@@ -16242,7 +16268,7 @@ so the tag had no consumers.
 
 ## 2026-09-08 — Bug hunt #11: the controller, the paint editor, the coordinators, the relay
 
-Four Opus hunters on the seams between the machine and its host.
+Four hunters on the seams between the machine and its host.
 
 **The FujiNet serial transport could park the CPU thread for as long as the
 board liked.** `SerialPort::writeAll` re-armed a fresh 1000 ms poll on
@@ -16313,7 +16339,7 @@ the importer's diffusion were probed clean under ASan and UBSan.
 
 ## 2026-09-08 — Bug hunt #10: the picture, the printers, the tape deck, the host
 
-Four Opus hunters on the last untouched runtime: video modes and character
+Four hunters on the last untouched runtime: video modes and character
 generators, the printers, the host audio side and the tape, the CLI / ROM /
 resource plumbing.
 
@@ -16390,7 +16416,7 @@ explicitly ticked write-back off keep their setting.
 
 ## 2026-09-08 — Bug hunt #9: the debugger, the 3.5" stack, the containers, the cards
 
-Four more Opus hunters on the parts no round had reached.
+Four more hunters on the parts no round had reached.
 
 **The debugger, twice.** Step Over decided "is this a JSR" from the
 main-bank mirror while the CPU fetches from Language-Card RAM, aux or a
@@ -16460,7 +16486,7 @@ IWM/Sony snapshots were all probed clean.
 
 ## 2026-09-08 — Bug hunt #8: the rewind ring, the 6522, the MMU and the wire
 
-Four Opus hunters on the runtime the first seven rounds had not reached:
+Four hunters on the runtime the first seven rounds had not reached:
 memory paging and the CPU core, snapshots and the rewind ring, the sound
 chips, serial and network.
 
@@ -16652,7 +16678,7 @@ different pictures, and fails against the pre-fix card.
 
 ## 2026-09-08 — Bug hunt #6: six more hunters on the ground the first six had not walked
 
-Same method as #5 — six Opus hunters, a probe before any claim, a minimal
+Same method as #5 — six hunters, a probe before any claim, a minimal
 diff plus a pin — on six other areas: the 3.5"/SmartPort stack, the input
 chain, the snapshot contract of every card, the video cards, the network
 stack, and the coordinators. Seventeen confirmed defects.
@@ -16749,7 +16775,7 @@ matrix says 3 bytes, 8 cycles, and MAME's `ow65c02.lst` agrees; the Tom
 Harte corpus's 4 is the outlier — recorded as settled, not open. Pinned in
 `display_beam_regressions`, `imagewriter_smoke`, `ata_block_device`.
 
-## 2026-09-08 — Bug hunt #5: six Opus hunters, every finding confirmed by a probe
+## 2026-09-08 — Bug hunt #5: six hunters, every finding confirmed by a probe
 
 Six hunters in parallel — CPU cores and MMU, the video pipeline, the audio
 chain, the storage stack below the file systems, the host side, the slot
@@ -16955,7 +16981,7 @@ executable script in the served folder keeps its `x` through a write-back.
 
 ## 2026-09-07 — Bug hunt #4: the 3.5" writes that never landed, the Play button that did nothing, and a manual we had never read
 
-Seven Opus hunters on subsystems the first three rounds had only skimmed — the
+Seven hunters on subsystems the first three rounds had only skimmed — the
 CPU cores against Tom Harte and MAME's opcode lists, the IIe MMU and the video
 painters, the whole audio chain, the storage stack *above* the parsers, the
 printing stack against the real *ImageWriter II Technical Reference Manual*,
@@ -17175,7 +17201,7 @@ saying plainly rather than dressing up.
 
 ## 2026-09-07 — Bug hunt #3: the guest inside the perimeter, the snapshot that hangs, and six MAME line ranges we had drifted from
 
-Seven Opus agents on new angles: a regression review of round 2's own fixes, a
+Seven review agents on new angles: a regression review of round 2's own fixes, a
 concurrency inventory, every "verbatim port" claim diffed against the upstream
 file it names, the whole disk corpus booted headless, ~45 000 mutants over ten
 parser families, a measured performance bisect, and a defensive security

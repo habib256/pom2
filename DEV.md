@@ -2522,6 +2522,20 @@ notch stands for the trap in this pipeline) on those lines — [F] the monitor's
 luminance response; the LUT/MAME and AppleWin pipelines show a killed line's
 dot stream there and the colour's luminance elsewhere. [F] which SYNC edge
 clocks UC15 (hpos 9 taken).
+[A] The same on the five-bar picture (photographs of 2026-12-04, private:
+full bursts, then 3-state bursts whose TEXT period covers the sync). The tube
+is over-exposed on them, but the bars' reflection in the monitor's bezel is an
+unclipped copy of the top of the picture, with the 2026-12-02 hues (130 / 296 /
+228 / 21 against 125 / 300 / 225 / 28) and the same white in both photographs.
+With the trap out, orange / blue / green / violet read luminance x1.16 / 1.17 /
+1.28 / 1.21 and chroma x0.88 / 0.80 / 0.92 / 0.79 in the camera's values: the
+"paler" of the first photographs, measured. Stripes of +-m about mid-grey
+through a tube gamma of 2.2-2.5 give that luminance for m = 0.22-0.37 of the
+signal's range — 0.44-0.74 of the full swing, around the 0.5 the 1-2-1 kernel
+keeps — and then predict the chroma within +-0.15 with no change of gain. What
+POM2 shows: the OE pipelines draw those stripes, so a host screen's own gamma
+brightens the bars the same way; the LUT/MAME pipelines keep a flat colour
+there and so stay as saturated as the untouched picture [F, not modelled].
 
 **The OE "PAL composite" knob is the delay line** (2026-11-28): each line's
 U/V averaged with the line before's (blanking above line 0), in the CPU demod
@@ -2603,7 +2617,7 @@ the shader's `uPalEnc`), and for the LUT/MAME pipelines a 16-entry palette
 | Resistors, Q9's saturated swing (5.94 V down, 3.96 V up) | Fig. 8.6 | [B]; V_CE(sat) 0.1 V [F] |
 | `kVOverU` — the V half's gain over U's | 1.70 | [B] TCA650 typical demodulator outputs: (B-Y) 1.47 V p-p from 0.22 V at pin 9, (R-Y) 1.1 V from 0.28 V at pin 11; [F] for this board (carriers at pins 9 and 11 taken equal). Not fitted (below) |
 | `kTtlSwingVolts` | 3.0 V | [F] LS175 into 1-2 mA; saturation only |
-| `kMonitorSaturation` (colour control at its detent) | 1.0 | [F]; the photographs cannot pin absolute saturation |
+| `kMonitorSaturation` (colour control at its detent) | 1.0 | [F]; the photographs cannot pin absolute saturation. [A, by eye, reported 2026-12-04] probably too high for the JVC — below |
 | Burst reference | 0.15 V / 0.7 V | [B] PAL |
 
 Result (palette index → hue, chroma, luminance): orange 119° 0.376 0.5, blue
@@ -2703,6 +2717,13 @@ because the CAMERA clips it (R and B at 247-248 of 255); the green bars are
 already ×2 at the top of the picture where the model gives ×1.1; the orange
 bar's hue stays 15° off. A photograph series with 2- and 3-state bursts and
 the killer held off would separate the detector from the loop.
+[A] The 3-state photograph came on 2026-12-04 (above, § the PAL luminance
+trap): hue unchanged (orange and blue within 1°), chroma gain 1.0 ± 0.15 at
+the top of the picture against the model's 1.03-1.06. A 3-state burst is a
+normal picture, as fitted; the detector's 0.90 for three states is neither
+confirmed nor contradicted — it would show as ×1.11 at the bottom of the
+picture, where those photographs clip. Still wanted: the same pair with the
+exposure locked on the tube's white.
 
 What the model does not reproduce, and why:
 - **The texture.** Cross-colour from the untrapped luminance (above) is not
@@ -2713,7 +2734,20 @@ What the model does not reproduce, and why:
   tube (both violet bars sit at the screen's edges; the other three trade
   places between the two rows) — vignetting, not the Apple.
 - **Absolute saturation** and the per-colour light level (CRT gamma, camera
-  tone curve) — to be judged on a real window.
+  tone curve) — to be judged on a real window. It was, once: [A, by eye,
+  reported] the test program's author put POM2's window on a laptop beside the
+  JVC showing the same five bars (2026-12-04) — the tube "much brighter", its
+  colours "duller"; with the CHROMA knob at maximum still "well below" POM2;
+  a brighter laptop widens the gap. So `kMonitorSaturation` = 1.0 is probably
+  too high for this monitor. By how much is not known, and no number was
+  invented: his photographs of the pair over-expose the tube (29-63 % of each
+  bar's pixels clipped, white 68-94 %) while the laptop is crushed (the camera
+  reads POM2's own colours 1.1-1.9 times more saturated than they are), and
+  the monitor ran for years as a studio monitor. Settled by: one photograph
+  of both screens with neither clipped (exposure locked on the tube's white),
+  or a vectorscope of the //e against a PAL colour-bar generator on that
+  monitor. Meanwhile the CRT panel's Saturation slider (Picture, kept per
+  monitor) is where a taste for either look goes.
 
 **Where it applies.** OE CPU and GPU — the same 2x2 map in both;
 `oe_demod_gpu_cpu_parity` (with PAL cases) checks the CPU demod against a C++
@@ -18749,6 +18783,33 @@ from `tools/fetch_test_media.py` in a checkout and from
 constructor probes //e → ][+ → //c and falls back to the //c PAL when only
 the //c firmware resolves (the browser bundle). The release boot smoke passes
 `--rom` from the checkout, since the package has no ROM to boot.
+
+**The Markdown a package carries links to the repository, not to the tree**
+*(2026-12-04)*. A package ships `README.md`, `THIRD-PARTY.md` (through
+`install()`) and `LICENSE`, and no other documentation: `CHANGELOG.md`,
+`DEV.md` and `TODO.md` no longer ship (owner, 2026-12-04 — 3 MB of text in
+every AppImage and .deb, 1.7 MB in the Windows zip, which the README now
+links to online), and there never was a `docs/`, `libretro/`, `tests/` or
+`pic/`. Copied as they were, every relative link in the README was dead — the README's whole Documentation section, reported from the
+Windows zip by a user looking for the command line (2026-12-03).
+`packaging/package_docs.cmake` writes the copies the packagers take: a
+relative link target, with or without an anchor, becomes
+`https://github.com/habib256/pom2/blob/v<version>/…`, and an image's the
+`raw.githubusercontent.com` form, on the release's own tag so the page
+matches the binary; absolute links and same-file anchors are untouched, and
+the files in the repository keep the relative form (GitHub and a checkout
+resolve it). The rewrite is a regular expression, blind to code spans: a
+link-shaped example written in backticks would be rewritten too, and the
+guard then names it as a link to a path not in the tree (it did, on this
+very paragraph's first draft). One script for the three
+packagers — `cmake -P` is the tool all of them already have: the `install()`
+rules take `build/generated/package_docs/` (target `pom2_package_docs`),
+`package_windows_release.bat` and `package_macos_release.sh` run it
+themselves. `tools/check_package_docs.sh` (ctest `package_docs`, and a CI
+step before the build) refuses a relative link left in a written file, a
+rewritten link whose path is not in the tree, a packager that copies a
+root Markdown file directly, and one that ships `CHANGELOG.md`, `DEV.md` or
+`TODO.md` again; `--self-test` carries the negative controls.
 
 **One list, four consumers.** What ships inside a package used to be spelled
 out by hand in four places — `CMakeLists.txt`'s `install()` rules,

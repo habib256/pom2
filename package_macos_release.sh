@@ -115,7 +115,12 @@ STAGE="${BUILD_DIR}/dmg-stage"
 rm -rf "$STAGE"; mkdir -p "$STAGE"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
-cp README.md "$STAGE/README.md"
+# Not the tree's README: the DMG has no docs/ folder, so its relative links
+# would all be dead. package_docs.cmake writes a copy whose links are absolute
+# on this version's tag. Guard: tools/check_package_docs.sh.
+cmake -DPOM2_DOC_REF="v${VERSION}" -DPOM2_DOC_OUT="${BUILD_DIR}/package_docs" \
+      -P packaging/package_docs.cmake
+cp "${BUILD_DIR}/package_docs/README.md" "$STAGE/README.md"
 # hdiutil's automatic estimate can under-size a volume containing sparse
 # disk images (v0.9.6 failed copying the 32 MB A2FC image). Budget logical
 # file lengths, plus 25% and 64 MiB for filesystem and directory overhead.

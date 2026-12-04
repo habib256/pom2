@@ -731,4 +731,9 @@ firmware dump in a desktop tree. `--self-test` runs in CI as
 the `bundle_manifest` ctest, with negative controls. **Payload file names are ASCII**: a Finder copy rewrites an accented name
 (NFC → NFD), which breaks the macOS seal and turns Gatekeeper's dialog into "POM2
 is damaged", with no Open Anyway (2026-11-02). Adding an asset means
-editing the manifest, nothing else. → [DEV § Package payload](DEV.md#package-payload--packagingbundlemanifest)
+editing the manifest, nothing else. **A package carries `README.md`, `THIRD-PARTY.md` and `LICENSE`, no other
+documentation** (no `CHANGELOG.md`, `DEV.md`, `TODO.md`, no `docs/`), and
+those two are not the tree's: `packaging/package_docs.cmake` writes
+copies whose relative links are absolute URLs on the release's tag
+(2026-12-04; guard `tools/check_package_docs.sh`, ctest
+`package_docs`). → [DEV § Package payload](DEV.md#package-payload--packagingbundlemanifest)

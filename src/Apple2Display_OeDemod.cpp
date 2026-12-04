@@ -71,8 +71,18 @@ void Apple2Display::renderCompositeOeCpu(int rows)
     // reaches the monitor in its luminance. lumaK's fs/4 notch stands for that
     // trap in this pipeline (fs/4 of the dot clock = 3.56 MHz on a PAL //e), so
     // such a line takes a kernel without it: [F] a 1-2-1 binomial (|H(fs/4)| =
-    // 0.5, the stripes at half contrast). Settled by: a capture of the
-    // monitor's response to a 3.56 MHz pattern. Sum 1, like lumaK.
+    // 0.5, the stripes at half contrast). Sum 1, like lumaK.
+    // [A] Real PAL //e + JVC TM-1010PN, photographs of 2026-12-04 (five-bar
+    //     test picture, private; the same picture with full bursts and with
+    //     3-state bursts whose TEXT period covers the sync, read on the
+    //     bars' reflection in the monitor's bezel — the tube itself is
+    //     over-exposed): the bars come out 16-29 % brighter in the camera's
+    //     values with the trap out, white unchanged. Stripes of +-m about
+    //     mid-grey through a tube gamma of 2.2-2.5 give that for m = 0.22-0.37
+    //     of the signal's range, i.e. 0.44-0.74 of the full +-0.5 swing: the
+    //     0.5 kept here is inside it. Not a response curve — one frequency,
+    //     one monitor, through an assumed gamma. Settled by: a capture of
+    //     the monitor's response to a 3.56 MHz pattern.
     static const float lumaWide[N + 1] = { 0.5f, 0.25f, 0, 0, 0, 0, 0, 0, 0 };
     static const float chromaSoft[N + 1] = {
         0.26030f, 0.24788f, 0.21373f, 0.16602f, 0.11509f,

@@ -1,6 +1,6 @@
 # Brief permanent — audit de parité amont de POM2
 
-Pour un agent Opus sous Cursor. **Une tranche par conversation.** Les tranches
+Pour un agent de relecture. **Une tranche par conversation.** Les tranches
 sont indépendantes et peuvent tourner en parallèle.
 
 Pour lancer une tranche, il suffit de dire :

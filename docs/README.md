@@ -48,9 +48,26 @@ backlog requires current verification before being treated as an open defect.
 | [Mockingboard review](mockingboard_mame_audit.md) | Pinned-source comparison and the measurements made during that review |
 | [Risk measurements](audits/todo-risk-2026-09-05.md) | Historical coverage/size figures; remeasure before using them |
 | [Documentation reconciliation](audits/documentation-2026-10-20.md) | Scope, source checks, corrections and limits of the documentation review |
+| [Libretro compatibility](audits/libretro-compatibility-2026-11-23.md) | Twelve scenarios through a headless Libretro frontend, with the loading times of that run |
+| [Sirius Joyport](hardware/sirius-joyport.md) | What the Atari side emulates, and how it was validated |
+
+Three standing briefs say how a review of this code is run, and each dated
+report in [audits/](audits/) is one pass of one of them:
+
+| Brief | Its reports |
+|---|---|
+| [Upstream parity](audits/BRIEF-parite-amont.md): every citation of another emulator checked against the revision it names | `audits/parite-<subsystem>-2026-11-01.md`, and the four `parite-queue-*` batches |
+| [Provenance](audits/BRIEF-provenance.md): claims about the hardware that carry no source | [P1a](audits/provenance-P1a-guess-arbitrary-2026-11-06.md), [P1b](audits/provenance-P1b-approximate-tuned-2026-11-06.md), [P2](audits/provenance-P2-unverified-2026-11-06.md), [P3](audits/provenance-P3-datasheets-2026-11-06.md), [P5a](audits/provenance-P5a-measured-2026-11-06.md), [P5b](audits/provenance-P5b-measured-2026-11-06.md) |
+| [Bug hunt](audits/BRIEF-bug-hunt.md): defects, each checked against the code before it is fixed | [2026-11-01](audits/bug-hunt-2026-11-01-round2.md), [11-07](audits/bug-hunt-2026-11-07.md), [11-17](audits/bug-hunt-2026-11-17.md), [11-18](audits/bug-hunt-2026-11-18.md), [11-19](audits/bug-hunt-2026-11-19.md), [11-25](audits/bug-hunt-2026-11-25.md), [12-04](audits/bug-hunt-2026-12-04.md); on the core alone, [the hunt](audits/core-bug-hunt-2026-11-09.md), [its consolidation](audits/core-consolidation-2026-11-09.md) and [the priorities drawn from it](audits/core-priorities-2026-11-17.md) |
+
+A dated report records what was true on its date. The two briefs with French
+names, and the parity reports, are written in French; everything else here is
+in English.
 
 The [FujiNet](fujinet_plan.md), [Chat Mauve](chatmauve_plan.md),
-[first printer](printer_plan.md) and [second printer](printer_plan_2.md) plans
+[first printer](printer_plan.md), [second printer](printer_plan_2.md),
+[real-hardware host (ADT / VSDrive)](adt_server_plan.md) and
+[measurement disk](measurement_disk_plan.md) plans
 retain design rationale and original proposals. Their status notes and current
 DEV/domain entries distinguish completed work, bounded research and proposals.
 

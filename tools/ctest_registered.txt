@@ -348,6 +348,7 @@ no_slot_clock_prodos_driver
 no_slot_clock_smoke
 oe_demod_gpu_cpu_parity
 os_call_trace
+package_docs
 pacing_invisible
 page_monitor_policy
 paint_font

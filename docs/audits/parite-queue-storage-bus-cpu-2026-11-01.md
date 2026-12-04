@@ -37,7 +37,7 @@ Les numéros de ligne POM2 portent sur **`4456fcad`**. Les fichiers `src/`
 audités n'ont aucune modification locale. Aucun fichier du dépôt n'a été
 modifié, sauf ce rapport. Il n'y a eu ni build ni sonde (règle de la tranche :
 le build appartient à un autre processus). Les téléchargements et les scripts
-sont sous `/private/tmp/claude-501/audit_q/` : `up/` pour les historiques
+étaient dans un répertoire de travail temporaire, non conservé : `up/` pour les historiques
 amont, `scripts/date_cites.py` pour la datation, `tw/` pour le manuel
 TransWarp.
 

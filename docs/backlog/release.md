@@ -417,7 +417,7 @@ that takes it from the same places. To fix it at the source:
       new item `pom2_firm_202611`. The test media carry the same file (new
       item `pom2_media_20261119_1827`).
 - [ ] Report it upstream to RetroBIOS (`bios/Apple/Apple II/apple2p.rom`),
-      with the evidence above. No Claude attribution on that PR or issue.
+      with the evidence above. No tool attribution line on that PR or issue.
       **Deferred by the owner (2026-11-19).**
 - [x] Digests moved in ONE commit (2026-11-19): `src/RomFetch.cpp`,
       `kPom2RomArchiveUrl` / `Page` (`RomFetch.h`), `tools/test_media.sha256`

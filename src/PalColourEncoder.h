@@ -161,6 +161,18 @@ inline constexpr float kTtlSwingVolts = 3.0f;
 ///     (a burst of 0.15 V against 0.7 V of white gives the burst's
 ///     amplitude). The photographs cannot pin absolute saturation (the
 ///     camera's own tone curve); the owner's eye on a real window can.
+/// [A, by eye, reported] The test program's author, POM2's window on a
+///     laptop beside the JVC TM-1010PN showing the same five bars,
+///     2026-12-04: the tube is "much brighter" and its colours "duller";
+///     with its CHROMA knob at maximum it is still "well below" POM2, and
+///     raising the laptop's brightness widens the gap. So 1.0 is probably
+///     too high for this monitor — by how much is not known: his
+///     photographs of the pair over-expose the tube (29-63 % of each bar's
+///     pixels clipped) and crush the laptop, and he notes the monitor ran
+///     for years as a studio monitor. Kept at 1.0; no number was invented.
+///     Settled by: one photograph of both screens with neither clipped
+///     (exposure locked on the tube's white), or a vectorscope reading of
+///     the //e's output against a PAL colour-bar generator on that monitor.
 inline constexpr float kMonitorSaturation = 1.0f;
 
 } // namespace pom2::palenc

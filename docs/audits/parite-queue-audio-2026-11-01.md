@@ -26,8 +26,8 @@ il est cité sous ce nom ailleurs.
 
 Comme le brief l'impose, je n'ai modifié aucun fichier de `src/` ou de
 `tests/`, je n'ai rien compilé et je n'ai lancé aucune sonde. Les sources
-amont, les historiques et les scripts de datation sont sous
-`/private/tmp/claude-501/audit_audio/` (`up/`, `revs/`, `awrevs/`,
+amont, les historiques et les scripts de datation étaient dans un répertoire
+de travail temporaire, non conservé (`up/`, `revs/`, `awrevs/`,
 `scripts/date_cites.py`, `scripts/date_aw.py`).
 
 Code POM2 lu : `Ay3_8910.h` (décodeur BDIR/BC1), `Via6522.h` (événements de

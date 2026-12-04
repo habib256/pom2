@@ -16,8 +16,8 @@ grep -rnoE '[A-Za-z0-9_]+\.(cpp|h|lst):[0-9]+(-[0-9]+)?' src/ \
 
 Aucun fichier de code n'a été modifié, aucune compilation ni sonde n'a été
 lancée (l'arbre de build appartient à un autre processus). Les fichiers amont,
-leur historique et le script de datation sont dans le répertoire de travail de
-la session (`…/scratchpad/up/`, `…/scratchpad/tc/`, `…/scratchpad/doc/`).
+leur historique et le script de datation étaient dans un répertoire de travail
+temporaire, non conservé (`up/`, `tc/`, `doc/`).
 
 **Le `printer.cpp` n'est pas MAME.** Les deux citations
 (`FujiNetLink.h:88`, `FujiNetCard.h:189`) écrivent le chemin en entier :
@@ -35,7 +35,7 @@ la session (`…/scratchpad/up/`, `…/scratchpad/tc/`, `…/scratchpad/doc/`).
   `ClockCard.h:62-67`) : introuvable en ligne pendant cette tranche.
 - **ImageWriter II** : *ImageWriter II Technical Reference Manual* (Apple 1985),
   le PDF que la tranche 8 a récupéré (archive.org renvoie aujourd'hui une
-  erreur 500 ; copie locale `/private/tmp/audit_imagewriter/iw2_techref.pdf`).
+  erreur 500 ; lu sur une copie locale temporaire, non conservée).
   Table 2-1 p. 22 et Figure 2-2 p. 24 (PDF pp. 46 et 48), lues sur l'image de la
   page et non sur l'OCR, qui est illisible pour cette figure.
 - **6551** : les lignes de grade B de `parite-mos6551-2026-11-01.md` (R6551,

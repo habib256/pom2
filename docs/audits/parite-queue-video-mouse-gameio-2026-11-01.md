@@ -20,8 +20,7 @@ grep -rnoE '[A-Za-z0-9_]+\.(cpp|h|lst):[0-9]+(-[0-9]+)?' src/ --include='*.cpp' 
 
 **34 citations.** Code POM2 lu à `1495e283`. Aucun fichier de code modifié,
 aucune compilation, aucune sonde. Les téléchargements et le script de
-datation sont sous `/private/tmp/claude-501/audit_vmg/` et
-`/private/tmp/claude-501/audit_vmg_scripts/date.py`.
+datation étaient dans un répertoire de travail temporaire, non conservé.
 
 ## Révision amont
 

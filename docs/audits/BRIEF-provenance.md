@@ -143,7 +143,8 @@ rapport porte son propre bilan.
 
 Beaucoup de fiches techniques sont derrière un mur (403, certificat TLS
 invalide, protection anti-robot). Le réflexe du dépôt est **scrapling**
-(`/Users/gistair/src/scrapling/venv`) dès que `WebFetch` échoue, y compris pour
+(installé dans un environnement Python local, hors du dépôt) dès que la
+récupération directe échoue, y compris pour
 récupérer des octets bruts de `.pdf` ou `.zip`. Il a débloqué des documents que
 plusieurs agents avaient déclarés inaccessibles.
 
