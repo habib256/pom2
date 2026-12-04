@@ -256,6 +256,17 @@ bool imageMountedElsewhere(EmulationController& ctrl, const std::string& path,
                 "the emulated one's would go into one file";
         return true;
     }
+    // The same file served by ANOTHER POM2 on this computer — `pom2_adt`, or
+    // another window's Real hardware server: its "served" lock says so
+    // (ServedMediaFiles.h). Until 2026-12-04 nothing refused it and the two
+    // processes each diverted to a `.guest-…` copy. File I/O (the lock
+    // folder): this function is called with no lock held.
+    if (pom2::mediaFileServedElsewhere(path)) {
+        error = path + " is being served to a real Apple II by another POM2 on this "
+                       "computer (its Real hardware window, or pom2_adt) — stop "
+                       "serving it there first";
+        return true;
+    }
     // The files a mounted disk saves into BESIDE its image — a diverted
     // mount's `.guest-…` copy, a refused save's `.recovered.woz` — are that
     // mount's for as long as it lives. A second drive mounting one saved
@@ -341,7 +352,8 @@ bool remountDiskIIWithOrder(EmulationController& ctrl, DiskIICard& card, int dri
 // into one file. Run after the loads: the first holder in slot order keeps
 // the image, a later one is ejected — it was loaded a moment ago and holds
 // nothing to write back — and the user is told. The //c+ on-board 3.5"
-// drives are not on the bus and are not covered here.
+// drives are not on the bus and are not covered here (a served file they
+// refuse themselves, in `EmulationController::mount35`).
 void dropDuplicateMounts(SlotBus& bus, std::vector<std::string>* warnings)
 {
     std::vector<std::pair<std::string, std::string>> seen;   // path, where

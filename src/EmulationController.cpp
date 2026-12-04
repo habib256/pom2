@@ -23,6 +23,7 @@
 #include "HostPacing.h"
 #include "MachineRestartEpoch.h"   // pom2::noteMachineRestart
 #include "MachineTimeDevice.h"
+#include "ServedMediaFiles.h"      // pom2::servedMountRefused
 #include "ThreadGuard.h"
 #include "ThreadPriority.h"
 #include "BlockWriteBackExecutor.h"   // pom2::drainMediaCommits
@@ -394,6 +395,7 @@ void EmulationController::connectExternalSony35(int idx, bool connected)
 bool EmulationController::mount35(int idx, const std::string& path, bool click)
 {
     if (idx < 0 || idx >= kSony35Drives) return false;
+    if (pom2::servedMountRefused("Sony35", path)) return false;   // unlocked: file I/O
     // The OUTGOING disk is saved first, unlocked, as the Disk II mount does
     // (StorageCoordinator::mountDiskII): phase 2 below flushes a dirty
     // medium inline — 800 KB and an fsync under `stateMtx` — and the floppy
