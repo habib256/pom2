@@ -17,7 +17,7 @@ SmartPort, the Z80 cards, the network cards, the debugger and replay), then
 two reviews of the fixes themselves — which found seven regressions in them,
 all fixed here. Same brief (`docs/audits/BRIEF-bug-hunt.md`), same rule: a
 finding is checked against the code, and against its source, before it is
-fixed. 561 tests.
+fixed. 562 tests.
 
 ### The machine held, started and stepped
 
@@ -94,14 +94,26 @@ fixed. 561 tests.
   (`z80IntAck`).
 - **Step executes exactly one Z80 instruction** on the bus masters
   (`dmaStepOne`); a Step Back lands on the same phase it left (`dmaPhase`).
+  The landing's run-up, which rebuilds the video log, now ends on its
+  frame's phase too, not on the first instruction of the frame's cycle.
+  The gap listed here as not closed was latent, not seen: no frame a run-up
+  can reach stands past the first boundary of its cycle, and at stock speed
+  or faster the instructions that share a cycle touch only the card's RAM.
+  Pinned: 40 Step Backs on the ALS card, each with the forward run's video
+  log (`card_snapshot_contract`).
 - The BDOS call stack of the OS trace is per Z80: two cards mixed theirs.
 
 ### FujiNet, against FujiNet-PC 1.5.2
 
 Run for the first time against a real peer (firmware v1.5.2, a42569f): ten
 devices enumerated, the guest booted CONFIG from unit 1, 117 calls, no
-timeout. Block writes, a TNFS mount and `N:` with a real peer are still
-untried. What the reading and the run found:
+timeout. Then, with the card in slot 5: a CONTROL from the guest ("mount
+all") mounts a writable volume, a BASIC `SAVE` onto it reads back from the
+host file, 24 bytes written to the PRINTER unit reach the peer's output
+file, and OPEN / STATUS / READ on the peer's `N:` bring back an HTTP body
+intact. A TNFS mount with a real server, the MODEM unit and the USB
+transport with a real device are still untried. What the reading and the
+run found:
 
 - **The last device of the chain was dropped**: the firmware answers its
   INIT with `$FF` (end of chain), which POM2 read as "no device" — a
@@ -123,12 +135,20 @@ untried. What the reading and the run found:
 
 - **VSDrive wrote into a file it no longer recognised** (replaced under it by
   another program). It writes only into the file it opened; its range checks
-  read the image in memory, not the file. Limit kept: on the emulated Super
-  Serial Card, writes acknowledged before the replacement is seen are lost.
+  read the image in memory, not the file. A file another program changed or
+  removed is left as it is and the drive is diverted, as a floppy's or a hard
+  disk's mount is: the guest's whole volume as it stands in memory —
+  including the writes the emulated Super Serial Card had acknowledged but
+  not yet committed, which used to be lost — goes to
+  `<name>.guest-<timestamp><ext>` beside the image (or the host's rescue
+  folder), and every later write follows it there; the log names the copy,
+  and the settings reopen it. A copy that cannot be written is logged as an
+  error and retried, and stopping VSDrive saves the volume a last time.
 - The W5100 refused the guest POM2's listener ports from a fixed list of
   defaults, so a guest could LISTEN on an AI control port that had been
   moved; the list is the ports as configured. Its AppleWin citations are
-  pinned at `d3c98bae`, bar one that could not be verified and says so.
+  pinned at `d3c98bae`, the Ctrl-Reset path included (`Utilities.cpp:583-606`
+  → `CardManager.cpp:286-292` → `Uthernet2.cpp:1362-1371`).
 - `$POM2_AI_CONTROL_TOKEN` reached the `--ai-control` flag only; it now wins
   wherever the server starts.
 
@@ -142,6 +162,21 @@ the first version counted loop turns, and a port that returned at once with
 nothing dropped a request still arriving. Plan and what is left (whole
 diskettes, bare-metal bootstrap) in `docs/adt_server_plan.md`. **Not tried
 on real hardware**: `adt_server` drives it through a pseudo-terminal.
+
+- **The emulator could mount a file the server was serving** (only the
+  reverse was refused, at Start), and in one process nothing caught it
+  afterwards: the server's block writes are recorded as this process's own,
+  so a drive's commit took them for its own and wrote its view over them.
+  The server now claims its volumes (`ServedMediaFiles.h`) on the UI thread
+  at Start, until it stops: "one image, one drive"
+  (`imageMountedElsewhere`) refuses a served file on every mount path that
+  obeys it, read-only volumes included, the error naming the Real hardware
+  server, and a slot rebuild's restore empties a drive that took one back.
+  The claim is also a media file lock, so another POM2's window and
+  `pom2_adt` refuse to serve it — but no mount is refused across processes:
+  a POM2 window can still mount what `pom2_adt` serves, and there the
+  two sides each divert to a `.guest-…` copy: both keep their writes, in
+  two files. Pinned `adt_server`, `served_media_mount`.
 
 ### Smaller things
 
@@ -159,14 +194,17 @@ on real hardware**: `adt_server` drives it through a pseudo-terminal.
   +1.0 on every source. The biquad is in double.
 - Windows MIDI: a SysEx's "25 s" wait counted 1 ms sleeps that last 15.6 ms
   each, and a buffer still with the driver at the deadline was freed under
-  it (`midiOutReset` first). Written, **not compiled here**.
+  it (`midiOutReset` first). Compiles under MinGW-w64 with no warning;
+  **never run** (no Windows host here).
 
 ### Not closed
 
-- The emulator can still mount a file the ADT server is serving (the reverse
-  is refused): it needs the server inside the media file locks.
-- Step Back on the ALS card: the rebuilt video log aims at a cycle, not an
-  instruction; the machine state is exact.
+- The ADT server has not met a real Apple II, nor the Windows MIDI fix a
+  Windows machine.
+- The served-file fence stops at the process: a POM2 window still mounts
+  what `pom2_adt` serves (both sides divert). Inside one process, the //c+'s
+  on-board 3.5" drives at a settings restore are outside it, as they are
+  outside "one image, one drive".
 - SoftCard DIP switches and the ALS's bank-0 map (PROM U26 undumped) are not
   modelled.
 - Owner's calls: the ×16 sound ceiling, the modem fence against a mandatory

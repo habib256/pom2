@@ -936,7 +936,7 @@ All //c/+ memory quirks behind `MemoryProfile`
 (iicProfile_)` branch on the hot path, zero virtual calls. Profile
 owns: alt firmware (16 KB), ROMBANK flag, //c+ flag, 2 KB MIG
 gate-array (`migRead`/`migWrite`, ported from [D] MAME
-`apple2e.cpp:593-699` @ `mame0287` — **except** the drive selects:
+`apple2e.cpp:617-723` @ `mame0289` — **except** the drive selects:
 [C] //c+ ROM `$E603`/`$E503`/`$E4F2` writes `$CE40` to select the 3.5" and
 `$CE60` the 5.25", the reverse of MAME's `mig_w`, which kept the firmware
 from finding any Sony on the rear port; POM2 follows the ROM), IWM/SmartPort hub pointers. Dispatcher
@@ -1119,11 +1119,11 @@ key callback routes those even when ImGui has focus.
 `$C078-$C07F` range decodes SET/CLR by parity — every even address
 sets, every odd clears). Init `true` on every reset — a deliberate
 divergence: [D] MAME sets it only in `machine_reset`
-(`apple2e.cpp:1215` @ `mame0287`), not in `reset_w` (Ctrl-Reset). [F]
+(`apple2e.cpp:1234` @ `mame0289`), not in `reset_w` (Ctrl-Reset). [F]
 Unverified: settled by the IIc Technical Reference or a //c read of
 `$C07E` after Ctrl-Reset (`resetSoftSwitches`, audit
 `docs/audits/parite-apple2e-2026-11-01.md`). Writes effective only on //c-class
-(`Memory::iicProfile_` non-null; MAME `:2569-2587` gates `m_isiic`).
+(`Memory::iicProfile_` non-null; MAME `:2621-2639` gates `m_isiic`).
 
 **RDIOUDIS is //c-class only, and it carries the floating bus** *(corrected
 2026-09-07)*. The read lives in MAME's `c000_iic_r` (`apple2e.cpp:2336-2338`,
@@ -1204,7 +1204,7 @@ RamWorks), done at power-on / profile switch / cold boot only; soft + hard
 resets preserve RAM. **It is a deterministic stand-in, not a measurement**
 (regraded 2026-11-06 — the comment used to say real DRAM "settles into" it):
 
-- [D] MAME `apple2.cpp:290-291` @ `mame0287` fills this way, since commit
+- [D] MAME `apple2.cpp:296-297` @ `mame0289` fills this way, since commit
   `b24ab572` (2019-02-17) — "AppleWin-like memory fill; fixes hang in Joust".
   Chosen to make a game start. AppleWin's own default is `FF FF 00 00`.
 - [B] Sather, *Understanding the Apple II* p. 4-19: "at power up, much of RAM
@@ -2002,7 +2002,7 @@ ROM; no-op against the built-in fallback.
 | Upstream commit | Date | What | Taken by POM2? |
 |---|---|---|---|
 | `200b348f59` (= `mame0287`) | 2025-08-22 | Stops resetting the line counter on a parameter change | Not applicable — no raster timer here |
-| `63f4974686` … `11aba59d10` | 2026-07 → 09 | Reorganisation, `started()`, attotime, `map()` | Not applicable (no effect on the model) |
+| `63f4974686` … `11aba59d10` | 2026-07 → 09 | Reorganisation, `started()`, attotime, `map()` (`mame0289` is inside it: lines moved) | Not applicable (no effect on the model) |
 | `0b45ad90c8` | 2026-10-12 | Interlaced half-frames for the `mos8563` (opt-in) | **Done for the HD6845S** on 2026-11-01 — `fieldRateHz()`, see below |
 | `f284e97683` | 2026-10-29 | R1/R6 = 0: black screen, sync kept | Equivalent already: `paintPicture` paints black when `cols <= 0 \|\| rows <= 0` |
 
@@ -3510,7 +3510,7 @@ otherwise. Historical finding: CHANGELOG 2026-09-09 (bug hunt #17).
 revisions, no pin, **no bug**). The timer column is where MAME changed under
 POM2's feet and POM2 had already moved, on hardware evidence:
 
-| Behaviour | `mame0287` | `master` | POM2 | Source above grade D |
+| Behaviour | `mame0287` (timers = `mame0289`) | `master` | POM2 | Source above grade D |
 |---|---|---|---|---|
 | T1/T2 read-back, `e` cycles after the CxH write | T1 `N - e`, T2 `N + 3 - e` | `N + 1 - e` (`33d8aca83c`) | `N + 1 - e` since `c58528ac` (2026-09-02) | [B] WDC § 2.6; [A] TRIBU, mb-audit |
 | IFR.T1 / IFR.T2 raised at | N+3 | N+2 (`33d8aca83c`) | N+2, pin at N+3 (`ifrFresh_`, 2026-10-31) | [A] mb-audit T6522_F/10/11; [B] Rockwell fig. 15 "N + 1.5 cycles" |
@@ -3518,7 +3518,7 @@ POM2's feet and POM2 had already moved, on hardware evidence:
 | Reload after a one-shot | no (`0xffff - elapsed`) | yes (`33d8aca83c`) | yes since `fe596777` (2026-10-27) | [A] mb-audit T6522_9 |
 | ACR → continuous re-arms a stopped T1 | yes (`:1036-1040`) | no (`33d8aca83c`) | no since 2026-10-27 | [A] mb-audit T6522_1 |
 | PB7 on a one-shot | forced 1 | toggled if ACR.7 | toggled if ACR.7 | [B] WDC § 2.6 |
-| PB7, continuous T1, latch `$0000` | frozen (`if (TIMER1_VALUE > 0)`, `:532` @ mame0287) | toggles every 2 cycles (`b850d81a`, 2026-11-11) | toggles every 2 cycles since 2026-12-03 | [B] MOS / Rockwell / WDC / Synertek sheets (no exception for a zero latch), MOS rev 0 die trace (forum.6502.org t=7241 § 16b); [A] mb-audit T6522_B (the counter's period is 2). [F] the pin itself never scoped |
+| PB7, continuous T1, latch `$0000` | frozen (`if (TIMER1_VALUE > 0)`, `:532` @ mame0287, `:540` @ mame0289) | toggles every 2 cycles (`b850d81a`, 2026-11-11) | toggles every 2 cycles since 2026-12-03 | [B] MOS / Rockwell / WDC / Synertek sheets (no exception for a zero latch), MOS rev 0 die trace (forum.6502.org t=7241 § 16b); [A] mb-audit T6522_B (the counter's period is 2). [F] the pin itself never scoped |
 | PB7 when ACR.7 = 0 | unchanged | unchanged | **held at 1** | [B] MOS rev 0 die trace (forum.6502.org t=7241 § 16b: the flip-flop is "set when ACR7=0"); VICE (D). Rockwell / WDC layouts untraced |
 | PA latch after IFR.CA1 is cleared | transparent | **always latched** (`9d7234409c`) | transparent | [B] WDC § 2.1, MOS 1977 § C → **AMONT FAUX 4** (MAME master) |
 | RES | touches neither counters, latches nor SR | same | same | [B] Rockwell "RESET (RES)", WDC § 3.9 (MAME master loses T2: **AMONT FAUX 5**) |
@@ -3614,8 +3614,8 @@ POM2 note claimed the opposite). IER bit 7 set-vs-
 clear (`$C0` enables, `$40` disables). **T1's PB7 square wave (ACR.7) and
 port-A input latching on a CA1 edge (ACR.0) are modelled** as of 2026-09-07 —
 `t1Pb7` (`Via6522.h:131`, MAME `m_t1_pb7`) is OR'd into `readPortB()`
-*ignoring DDRB* (`6522via.cpp:605-630`), forced low by a T1C-H write
-(`:934`) and **toggled** on the armed one-shot underflow (MAME `mame0287`
+*ignoring DDRB* (`6522via.cpp:613-638`), forced low by a T1C-H write
+(`:934`) and **toggled** on the armed one-shot underflow (MAME `mame0289`
 `:544-549` forces it high; die analysis and VICE toggle it — table above);
 the continuous-mode
 toggle handles a lazy sync that crossed several periods at once, which is
@@ -3645,7 +3645,7 @@ and CA2-mode IFR masking are honoured. **T2 underflow: IFR.T2 at N+2, /IRQ at
 N+3.** The T2CH write pre-biases the counter by 2 so `advance()` raises the
 flag at N+2 ([A] mb-audit T6522_11), and `ifrFresh_` holds it off the pin one
 cycle, which lands the interrupt where MAME's `TIMER2_VALUE + IFR_DELAY`
-(`6522via.cpp:959` @ `mame0287`) puts it — see *6522 timer flag vs /IRQ
+(`6522via.cpp:958` @ `mame0289`) puts it — see *6522 timer flag vs /IRQ
 pin* above. This is the per-frame sync French Touch / DIX
 drive: `T2 = 7512 − latency`, IRQ → mid-scanline beam-race. Pinned
 by `via_t2_timing`; PB7 and the port-A latch by `via_t1_continuous_period`.
@@ -5501,7 +5501,7 @@ calls `restoreNmiLevel(bool)`, which sets the level with no edge, because
 the saved machine already took it — like the IRQ lines, the CPU's pending
 NMI is not in the snapshot. The first user is the E-Z Color's jumper JP2;
 in MAME only the TimeMaster H.O. (DIP 3) and the Excel-9 raise it
-(`raise_slot_nmi` @ mame0287). Pinned by `ezcolor_card` § 7.
+(`raise_slot_nmi` @ mame0289). Pinned by `ezcolor_card` § 7.
 
 ### Hand-written slot ROMs (`SlotRomAsm.h`)
 
@@ -7345,10 +7345,10 @@ jittered ±1.5 µs around the cell, Vortex failed under 2 salts of 6 (a fake
 bit too near a real one broke an ordinary sector); on the grid and
 undrifted, the 107 most weak-bit-heavy titles and Vortex booted under every
 salt — which is
-exactly what a weak-bit copy protection measures. [D] MAME @ `mame0287`
+exactly what a weak-bit copy protection measures. [D] MAME @ `mame0289`
 waits 16 µs (`m_amplifier_freakout_time`) and puts its candidates in the
 middle of 4 µs intervals from there (18 µs, 22 µs…), at 50 %
-(`floppy.cpp:1132-1152`); POM2 followed that walk until 2026-11-24, and a
+(`floppy.cpp:1180-1200`); POM2 followed that walk until 2026-11-24, and a
 4-zero run then had one candidate half a cell before the real pulse, so it
 always framed the same way. *Decimal and Percent Word Problems* looks for
 `BF DA EF AF` behind such runs and finds it only on a turn that frames them
@@ -7723,7 +7723,7 @@ Ported from MAME `bus/a2bus/a2cffa.cpp`.
   registers initialised at power-up; [F] only if the shipped `.jed` set the
   power-reset option — POM2 keeps "protected"), zeroes the latches ([F]
   stand-in), then calls `onReset()`. [D] MAME `a2cffa.cpp` `reset_from_bus`
-  @ mame0287 re-locks the EEPROM on every reset; POM2 did too until this
+  @ mame0289 re-locks the EEPROM on every reset; POM2 did too until this
   date — overruled by the CPLD source, do not re-align. Not modelled: JP1
   removed, and the soft-unlock window is wider than the CPLD's
   `$C800-$C81F` (a separate matter).
@@ -9157,7 +9157,7 @@ retries; the WHD write gate still clears on every occurrence. Host logging
 does not change the guest state machine or snapshots.
 
 `IWMDevice.{h,cpp}` — a port of MAME `machine/iwm.{h,cpp}`, identical to
-[D] `mame0287` for the bit windows, `read_register_update_delay`, `mode_w`,
+[D] `mame0289` for the bit windows, `read_register_update_delay`, `mode_w`,
 `data_w` and the read/write state machines, side-effect order included. It
 is **not** verbatim, deliberately: the state machine runs on the controller's
 own 7.16 MHz FCLK (`POM2_IWM_TICKS_PER_CPU_CYCLE`), Q3 is not modelled — on
@@ -9178,10 +9178,10 @@ turning track is `Sony35Drive::revolutionAnchor` — the CPU cycle cell 0 was
 under the head — read by the bit-cell walker (`IWMDevice::nextTransition`)
 and the write splice (`flushWrite` → `Sony35Drive::writeFlux`) alike. The
 drive takes it at spin-up (MotorOn from off, the strobe's cycle; [D] MAME
-`floppy.cpp:781-811` @ mame0287 `mon_w` anchors there), drops it at MotorOff,
+`floppy.cpp:809-839` @ mame0289 `mon_w` anchors there), drops it at MotorOff,
 a reset and a medium change, carries it across a deselect and a head step,
 and re-bases it at a step into another speed zone so the ANGLE is continuous
-(MAME's `set_rpm`, `:454-461`, changes only the period, so its angle jumps
+(MAME's `set_rpm`, `:476-483`, changes only the period, so its angle jumps
 there; [F] the speed change is instantaneous in POM2, settled by a
 tachometer capture across a zone boundary). Until then `setSony35`
 re-anchored on every attach, and the //c Plus firmware deselects after every
@@ -9749,9 +9749,9 @@ Drive."** and //c+ reach **"UNABLE TO FIND A BOOTABLE DISK ONLINE."**
 at power-on. Pinned: `iic_nodisk_boot_trace_smoke`.
 
 *GCR encoder* (MAME `flopimg.cpp::build_mac_track_gcr
-2017-2106` @ mame0287, but for the sector order and the format byte — below). Five speed zones (`kCellsPerRev[zone] = 30318342 / RPM` for RPM
+2019-2107` @ mame0289, but for the sector order and the format byte — below). Five speed zones (`kCellsPerRev[zone] = 30318342 / RPM` for RPM
 {394, 429, 472, 525, 590} = {76950, 70672, 64233, 57749, 51387}, MAME
-`:2019-2027` and its `60.0 / 1.979e-6` at `:2094`), per-zone CPU-cycles-per-rev
+`:2021-2028` and its `60.0 / 1.979e-6` at `:2021`), per-zone CPU-cycles-per-rev
 = `60 × clock / RPM` — the clock being the video standard's crystal clock
 (`Sony35Drive::setStandardClock`, since 2026-09-16; it was the NTSC
 constant on PAL too, 0.7 % long), never the accelerated one: the IWM counts
@@ -9784,7 +9784,7 @@ sectors is 0 3 6 9 1 4 7 10 2 5 8 11.
 
 | Apple II 3.5 Disk Controller Card Owner's Guide (Apple, 1991) p. 37: the ProDOS choices "1440K 2:1", "1440K 1:1", "800K 2:1", "800K 4:1"; "Make sure that the default interleave option of 2:1 is highlighted"; "Using disks with a non-recommended interleave won't prevent you from reading a disk, though it may slow down data access times." | B | 1.44 MB ProDOS default 2:1 |
 | 341-0438-A card ROM: format table `$EF55` (type 2 = 2:1 single-sided, 4 = 4:1, 6 = 2:1, 8 = 720K 1:1, $0A = 1.44 MB 2:1, $0C = 1.44 MB 1:1); `$F044` type 2 → single-sided; `$F251-$F25A` format byte $62 OR $20; `$F008` $62 = 2 on HD media | C | the Mac 400K disk Apple II hardware writes (2:1, $02); 1.44 MB 2:1 |
-| MAME `floppy.cpp:2926-2927` @ mame0287: register $F = `is_2m()`, true on SSDD/DSDD media for the SuperDrive (`mfd75w`, `:3111-3120`) | D | sense $F low = HD media, the branch the card's `$EFE9` takes |
+| MAME `floppy.cpp:3309-3310` @ mame0289: register $F = `is_2m()`, true on SSDD/DSDD media for the SuperDrive (`mfd75w`, `:3494-3503`) | D | sense $F low = HD media, the branch the card's `$EFE9` takes |
 | Microsoft FAT Specification (2005) p. 10: "Set to 0x55 (at byte offset 510) and 0xAA (at byte offset 511)" | B | how a FAT 1.44 MB disk is recognised |
 | Flux captures of 1.44 MB disks, every ID field decoded (A1 A1 A1 FE C H R N + CRC): *All The Right Type v1.5.2 HD* (archive.org item `a2r_mac`, `All The Right Type - Disk 1.a2r`, SHA-256 `98f8d0c4744a27faf2eb311aa81241e9586ac373f65f5cc10f9f0dd2d86ce0e7`) and Apple's *Color StyleWriter 2500 Disk 1* (`a2r_mac`, `Color StyleWriter 2500 - Disk 1.a2r`, `6cb388350aaa3b69ea12108d5bd2b08c811f2f1cc458dadeb5bff51a0e841492`), both HFS ($4244 read at block 2 of the capture); *Simple Simon Says: Christmas for Windows R2*, FAT (item `christmas_windows_simon2`, Greaseweazle KryoFlux-stream `flux.zip`, `c3a6dc8ed99766d59b82d74ea53d88674569bcff9502c5eb20a9cbdbdfab4e82`): R = 1, 2 … 18 in order on all 160 tracks of each. All duplicated disks. (An Applesauce *Fast Imager* MOOF is no evidence: it rebuilds the track — Claris Organizer's has the same bit count and first ID at the same cell on all 160 tracks.) | A | Mac and PC 1.44 MB disks are 1:1 |
 | MS-DOS 4.0 source, github.com/microsoft/MS-DOS @ `2d04cacc` (MIT): `v4.0/src/CMD/FORMAT/FORMAT.ASM` `LoadSectorTable` fills `DP_SectorTable` with IDs `mov ax, 1` … `inc ax`, one per `BPB_SectorsPerTrack`, when no layout was given; `v4.0/src/BIOS/MSIOCTL.INC` ("TRACKTABLE CONTAINS A 4-TUPLES (C,H,R,N) FOR EACH SECTOR IN A TRACK") copies it in that order and `FORMATRETRY` hands it to the ROM format call (`AH = ROMFORMAT`, INT 13h 05h) | C | a PC FORMAT lays 1.44 MB down 1:1 |
@@ -10202,7 +10202,7 @@ W65C51N datasheet p. 13 (same sentence in the Rockwell R6551 and R65C51)
 says a DCD/DSR edge interrupts "unless bit 1 of the Command Register (IRD)
 is set to a 1 to disable IRQB". No 6551 would have interrupted. POM2
 interrupted because MAME tests `m_dtr` alone ([D] `mos6551.cpp:534-555`
-@ `mame0287`) and the port copied it. The gate is now `rxIrqEnable_`
+@ `mame0289`) and the port copied it. The gate is now `rxIrqEnable_`
 (DTR asserted **and** IRD clear) at both sites. Tied lines remain a real
 cable property and keep their switch; they are no longer the fix for
 `RESTART SYSTEM - $01`. The VDrive driver's own IRQ handler, added the same
@@ -11225,7 +11225,7 @@ had drifted by two months before the parity audit caught it
 [B] Zilog Z8030/Z8530 SCC Technical Manual 00-2057-03 (1986) § 7.1.6,
 Table 7-3 — transmit bits/character are WR5 D6-D5, independent of WR3's
 receive length, and "in the Six or Seven Bits/Character modes, unused data
-bits are ignored". MAME's `update_serial` (`z80scc.cpp:2849` @ `mame0287`)
+bits are ignored". MAME's `update_serial` (`z80scc.cpp:2853` @ `mame0289`)
 builds one diserial frame from the RECEIVE length for both directions; POM2
 followed it until `docs/audits/provenance-P1a-guess-arbitrary-2026-11-06.md`
 caught it (Rx 8 / Tx 7 sent `$C1` in 10 bit times instead of `$41` in 9).
@@ -15104,7 +15104,7 @@ pinned by `disk_head_trail`); the ImGui / GL painting is
   `Disk35Image::peekBlock` (no head-trail stamp); tracks a flux write left
   undecoded are decoded two a frame first (`refreshDecoded`). GCR: five zones of 12..8 sectors, 6208 cells a
   sector as POM2's Sony drive encodes them ([D] MAME `build_mac_track_gcr`
-  @ mame0287; the field order is [B] *Apple IIGS Firmware Reference* p. 140,
+  @ mame0289; the field order is [B] *Apple IIGS Firmware Reference* p. 140,
   Fig. 7-8). The **interleave is the format's**: 4:1 on an 800K disk, as an
   Apple II formats it, 2:1 on a 400K (Macintosh MFS) one — [B] Apple II
   Technical Note UniDisk 3.5 #4 (Nov. 1988): "The Macintosh uses a 2:1
@@ -16256,7 +16256,7 @@ renders locked slots disabled with "built-in" badge. Pinned:
 **//c+ MIG + IWM handshake** (//c+-only): alt firmware (bank 1)
 drives a MIG gate-array + IWM. POM2 models the minimum for cold boot:
 
-- **MIG** ([D] MAME `apple2e.cpp:593-699 mig_r/mig_w` @ `mame0287`). Profile hosts
+- **MIG** ([D] MAME `apple2e.cpp:617-723 mig_r/mig_w` @ `mame0289`). Profile hosts
   `migRam[0x800]`, `migPage`, `migIntDrive`, `migHdSel`; routes two
   MIG windows in bank-1 expansion ROM **only when `isIIcPlus &&
   iicRomBank`**:
@@ -17032,11 +17032,32 @@ accelerator's); PAUSE, under which nothing moves. What it took:
   wrote there, through `MediaAutosave.h`'s `mediaFileIsOurs` and the shared
   `own` stamp (each VSDrive commit records itself, time and size). A file
   POM2 itself replaced (an HDV card's autosave of the same image) is
-  therefore followed; one another program changed is never written: the
-  drive answers every later write with the protocol's error, reads go on
-  from the copy, the log says it once, and no `.guest-…` sibling is made
-  (the copy is whole in memory, and the next open starts clean). Writes the
-  transport had already acknowledged and queued are dropped with it.
+  therefore followed; one another program changed — or removed — is never
+  written: the drive is **diverted**, the floppies' and hard disks' rule
+  (`VsDriveProtocol::commitBlock` / `divert`). The commit that finds the
+  stranger saves the memory copy whole — every write the guest was told
+  succeeded, committed or still queued by the transport — to
+  `<name>.guest-<timestamp><ext>` beside the image (or, when that folder
+  cannot take it, `<name>.guest-…` in the host's rescue folder,
+  `MediaRescue.h`), exclusively (`writeFileAtomic`, never over a file), and
+  that block and every later one go to the copy for the rest of the open;
+  reads go on from memory, the log names the copy (WARN), and the transport
+  reports the copy as the drive's path, so the settings saved at quit
+  reopen the guest's volume, as a diverted HDV's key does. The copy is held
+  by the open (`holdMediaSideFile`) and checked like an HDV's
+  (`mediaFileIsOurOwnWrite`): rewritten or removed by another program, it
+  is left alone and the volume goes whole to a fresh one. A copy that
+  cannot be written is an ERROR in the log, once per failing streak; the
+  writes stay in memory and the commit is retried every second, and a
+  transport stopped while commits still fail saves the volume a last time
+  (`rescueUnsaved` → `rescueMediumBytes`). The whole-volume copy is taken
+  under `imageMtx_`, which the CPU thread holds only while it lays a
+  written block into the memory copy: memory only, never file I/O. The real
+  serial port's server (`AdtServer.cpp`) commits each write before its
+  answer through the same `commitBlock`, so it diverts the same way, before
+  the answer; nothing it answered "written" was ever only in memory.
+  Until 2026-12-04 the drive refused every later write instead, and the
+  writes the transport had already acknowledged and queued were dropped.
 - **The cassette** (`Memory::cassetteAdvanceCycles`): the program tape
   counts beam cycles, so an accelerator no longer plays it fast nor records
   a SAVE's pulses long.
@@ -17203,7 +17224,22 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   retires several in one CPU cycle, so "the present" is the cycle AND the
   bus masters' place in it (`dmaPhase`, summed by `dmaPhaseNow`): the
   replay stops there, a Run Back limit is reached there, and the present is
-  captured afresh rather than taken from a frame stamped on its cycle.
+  captured afresh rather than taken from a frame stamped on its cycle. The
+  landing's run-up (the two frames re-executed to rebuild the video log)
+  ends on its frame's position the same way: the caller reads the frame's
+  phase as it restores it and `landAfterReplay` keeps the log only if the
+  run-up stands on that cycle AND that phase. Until 2026-12-04 it aimed at
+  the cycle alone. That was never seen to cost an instruction — no frame a
+  run-up can reach stands past the first boundary of its cycle (a tick's
+  capture follows a slice, which ends on the first boundary at or past its
+  target; the captures made between two Steps carry a replay barrier on
+  their own cycle), and at stock speed or faster an instruction that
+  touches the Apple advances the cycle, so the ones sharing a cycle never
+  reach the log — but the landing no longer rests on either. Pinned by
+  `card_snapshot_contract` (the ALS card toggling PAGE2 and writing the
+  text page between NOPs on its RAM: after each of 40 Step Backs, the
+  video log — events, published frame, write log — equals the forward
+  run's at that instruction).
   Until 2026-12-04 a Step there was `dmaRun(1)`, which ran on to a whole
   cycle: two NOPs on the card's RAM. Pinned by `card_snapshot_contract`
   (Step Back and Run Back with the ALS on its RAM) and by `als_cpm_card` /
