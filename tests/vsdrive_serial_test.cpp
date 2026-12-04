@@ -72,6 +72,27 @@ int main()
     }
     assert(reply[521] == blockXor);
 
+    // Back-pressure (bug hunt 2026-12-04). Forty requests sent at once, no
+    // answer read: the server stops taking requests while it still has more
+    // than one answer to send, so the rest wait in the transmit ring instead
+    // of 40 x 522 bytes piling up host-side. Before, the ring emptied in 200
+    // character times whatever the guest read.
+    for (int n = 0; n < 40; ++n)
+        for (uint8_t b : request) card.deviceSelectWrite(0x8, b);
+    // One long slice (the answers of one call count before they are queued),
+    // then character-sized ones (the queue draining as the line runs).
+    card.advanceCycles(static_cast<int>(perChar * 400.0));
+    assert(card.txQueueDepth() > 150 && "requests wait while the answers are unsent");
+    for (int i = 0; i < 400; ++i) card.advanceCycles(static_cast<int>(perChar));
+    assert(card.txQueueDepth() > 150 && card.rxQueueDepth() < 1600);
+    // Drain the guest side and every request is served, at the line's rate.
+    size_t answered = 0;
+    for (int i = 0; i < 200000 && answered < 40 * 522; ++i) {
+        card.advanceCycles(static_cast<int>(perChar));
+        while (card.rxQueueDepth()) { (void)card.deviceSelectRead(0x8); ++answered; }
+    }
+    assert(answered == 40 * 522 && card.txQueueDepth() == 0);
+
     card.stopListening();
     assert(!card.vsDriveActive());
     fs::remove(path);

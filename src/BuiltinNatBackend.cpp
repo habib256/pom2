@@ -78,10 +78,11 @@ Route routeDestination(uint32_t destination, uint16_t port, bool tcp,
 
     // The virtual DNS server: port 53 only, and only over UDP — it is
     // answered here, there is no server behind it to hold a TCP connection.
-    // (libslirp re-dials this address on the HOST's resolver keeping the
-    // guest's port, which is 127.0.0.1 under dnsmasq and several VPN
-    // clients: 10.0.2.3:<port> reached host services. Nothing is re-dialled
-    // here, so the hole has no counterpart.)
+    // (libslirp 4.1-4.2 re-dial this address on the HOST's resolver keeping
+    // the guest's port, which is 127.0.0.1 under dnsmasq and several VPN
+    // clients: 10.0.2.3:<port> reached host services — SlirpNetworkBackend.cpp
+    // has the source. Nothing is re-dialled here, so the hole has no
+    // counterpart.)
     if (destination == kDnsIp)
         return (!tcp && port == kDnsPort) ? Route::Dns : Route::Refused;
 

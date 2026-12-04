@@ -318,7 +318,7 @@ void Cs8900aDevice::reset()
     //     p. 2: the Uthernet's module ties EEDI to GND — no EEPROM.
     // [F] Keeping it is POM2's stand-in for "undefined". [E] The claim
     //     behind it — "real HW: keeps the last set address", MAME
-    //     cs8900a.cpp:334-337 @ mame0287, inherited from VICE — names no
+    //     cs8900a.cpp:334-337 @ mame0289, inherited from VICE — names no
     //     measurement and no card. Settled by: write an IA, set SelfCTL
     //     ($0114) bit 6 (RESET), read $0158-$015D back on a real card, then
     //     the same across a Ctrl-Reset

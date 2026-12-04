@@ -16,8 +16,8 @@
 
 // W5100Device — see the header for the chip overview and why the TCP/UDP
 // paths map onto host sockets. Reference: AppleWin `source/Uthernet2.cpp`
-// (GPL-2.0+, Andrea Odetti) + WIZnet W5100 datasheet v1.2.8; the citations
-// in comments are AppleWin line numbers.
+// (GPL-2.0+, Andrea Odetti) + WIZnet W5100 datasheet v1.2.8. [D] AppleWin line
+// numbers @ d3c98bae (master, 2026-11-29; the file unchanged since 3e8054b462).
 
 #include "W5100Device.h"
 
@@ -200,17 +200,15 @@ std::string dottedQuad(uint32_t addressNetworkOrder)
 // chooses a port on the HOST, on every interface — so it may not choose one
 // that would let it stand in front of, or siphon from, something else on this
 // machine.
-bool localPortAllowed(uint16_t port)
+bool localPortAllowed(uint16_t port, const std::vector<uint16_t>& ownPorts)
 {
     // Privileged ports: an emulated Apple II has no business owning one, and
     // on a machine where POM2 can bind them it would be shadowing a real
     // service (53, 67/68 as a server, 123, 137-139…).
     if (port < 1024) return false;
-    // POM2's own listeners. Hard-coded rather than included: a device may not
-    // reach up into the UI layer. AiControlServer::kDefaultPort = 6503,
-    // SuperSerialCard::kDefaultPort = 6502, SpTcpTransport::kDefaultPort = 1985.
-    if (port == 6503 || port == 6502 || port == 1985) return false;
-    return true;
+    // POM2's own listeners, as CONFIGURED (setOwnListenerPorts; the defaults
+    // alone until 2026-12-04, so a guest could LISTEN on a moved AI port).
+    return std::find(ownPorts.begin(), ownPorts.end(), port) == ownPorts.end();
 }
 
 // ── IPv4 / Ethernet framing for IPRAW ─────────────────────────────────
@@ -258,7 +256,7 @@ uint16_t internetChecksum(const void* addr, int count)
 }
 
 /// Wrap an IP payload in IPv4 + Ethernet II headers. Mirrors AppleWin's
-/// `createETH2Frame` (`IPRaw.cpp:104-132`).
+/// `createETH2Frame` (`IPRaw.cpp:104-132` @ d3c98bae).
 std::vector<uint8_t> createEth2Frame(const std::vector<uint8_t>& data,
                                      const MacAddress& sourceMac,
                                      const MacAddress& destinationMac,
@@ -299,7 +297,7 @@ std::vector<uint8_t> createEth2Frame(const std::vector<uint8_t>& data,
 
 /// Pull the IP payload out of an Ethernet frame. Sets protocol to 0xFF
 /// (reserved) and payload to null when the frame is not usable IPv4.
-/// Mirrors `IPRaw.cpp:134-162`.
+/// Mirrors `IPRaw.cpp:134-162` @ d3c98bae.
 void getIpPayload(const uint8_t* frame, int lengthOfFrame,
                   const uint8_t*& payload, size_t& lengthOfPayload,
                   uint32_t& source, uint8_t& protocol)
@@ -376,7 +374,7 @@ W5100Device::~W5100Device()
     for (size_t i = 0; i < kSocketCount; ++i) clearSocket(i);
 }
 
-// `Uthernet2.cpp:1362-1409`
+// `Uthernet2.cpp:1362-1409` @ d3c98bae
 void W5100Device::reset(bool powerCycle)
 {
     modeRegister_ = 0;
@@ -417,7 +415,7 @@ void W5100Device::reset(bool powerCycle)
     setTxSizes(0x55);
 
     // PTIMER reads 0 when virtual DNS is available — that is the flag
-    // guest software tests for (`Uthernet2.cpp:32-37`).
+    // guest software tests for (`Uthernet2.cpp:32-37` @ d3c98bae).
     setMem(kW5100Ptimer, virtualDns_ ? 0x00 : 0x28);
 }
 
@@ -448,7 +446,7 @@ uint32_t W5100Device::readAddress(uint16_t a) const
 
 // ── Socket lifecycle ──────────────────────────────────────────────────
 
-// `Uthernet2.cpp:212-234` — the RX header the chip prepends depends on
+// `Uthernet2.cpp:212-234` @ d3c98bae — the RX header the chip prepends depends on
 // the protocol the socket is running.
 void W5100Device::setSocketStatus(size_t i, uint8_t status)
 {
@@ -512,7 +510,7 @@ void W5100Device::clearSocket(size_t i)
     setSocketStatus(i, kW5100SnSrClosed);
 }
 
-// `Uthernet2.cpp:910-945`
+// `Uthernet2.cpp:910-945` @ d3c98bae
 void W5100Device::openSystemSocket(size_t i, W5100SocketKind kind,
                                    uint8_t status)
 {
@@ -565,7 +563,7 @@ void W5100Device::openSystemSocket(size_t i, W5100SocketKind kind,
         // a refused one falls back to the ephemeral port the kernel assigns —
         // outbound request/response still works, which is every exchange an
         // Apple II program is likely to attempt.
-        if (localPort != 0 && localPortAllowed(localPort)) {
+        if (localPort != 0 && localPortAllowed(localPort, ownListenerPorts_)) {
             host->bind(localPort);   // logged, not fatal
         } else if (localPort != 0 && firstWarning(kWarnLocalPort)) {
             log().warn("W5100", "socket " + std::to_string(i) +
@@ -580,7 +578,7 @@ void W5100Device::openSystemSocket(size_t i, W5100SocketKind kind,
 #endif
 }
 
-// `Uthernet2.cpp:947-1001`
+// `Uthernet2.cpp:947-1001` @ d3c98bae
 void W5100Device::openSocket(size_t i)
 {
     Socket& s = sockets_[i];
@@ -630,7 +628,7 @@ void W5100Device::closeSocket(size_t i)
     clearSocket(i);
 }
 
-// `Uthernet2.cpp:1039-1075`
+// `Uthernet2.cpp:1039-1075` @ d3c98bae
 void W5100Device::connectSocket(size_t i)
 {
 #if !POM2_HAS_SOCKETS
@@ -717,7 +715,7 @@ void W5100Device::listenSocket(size_t i)
             readNetworkWord(sockets_[k].registerAddress + kW5100SnPort0) == port)
             ownListener = true;
     if (s.status == kW5100SnSrInit && s.host && allowLoopback_ && !ownListener &&
-        localPortAllowed(port) && s.host->listen(port)) {
+        localPortAllowed(port, ownListenerPorts_) && s.host->listen(port)) {
         setSocketStatus(i, kW5100SnSrListen);
         return;
     }
@@ -734,7 +732,7 @@ void W5100Device::listenSocket(size_t i)
     raiseSocketIrq(i, kW5100SnIrTimeout);
 }
 
-// `Uthernet2.cpp:1077-1102`
+// `Uthernet2.cpp:1077-1102` @ d3c98bae
 void W5100Device::runSocketCommand(size_t i, uint8_t value)
 {
     switch (value) {
@@ -811,7 +809,7 @@ void W5100Device::runSocketCommand(size_t i, uint8_t value)
 
 // ── Buffer geometry ───────────────────────────────────────────────────
 
-// `Uthernet2.cpp:441-485` — RMSR/TMSR pack four 2-bit size codes, one per
+// `Uthernet2.cpp:441-485` @ d3c98bae — RMSR/TMSR pack four 2-bit size codes, one per
 // socket, each selecting 1/2/4/8 KB. Bases are assigned in order and
 // clamped so a greedy allocation cannot run past the 8 KB region.
 namespace {
@@ -876,7 +874,7 @@ void W5100Device::clampRingState(size_t i)
     if (s.rxSize > s.receiveSize) s.rxSize = s.receiveSize;
 }
 
-// `Uthernet2.cpp:487-502`
+// `Uthernet2.cpp:487-502` @ d3c98bae
 uint16_t W5100Device::txDataSize(size_t i) const
 {
     const Socket& s = sockets_[i];
@@ -921,7 +919,7 @@ uint8_t W5100Device::rxDataSizeRegister(size_t i, unsigned shift) const
     return indexByte(sockets_[i].rxSize, shift);
 }
 
-// `Uthernet2.cpp:897-908`
+// `Uthernet2.cpp:897-908` @ d3c98bae
 void W5100Device::resetRxTxBuffers(size_t i)
 {
     Socket& s = sockets_[i];
@@ -932,7 +930,7 @@ void W5100Device::resetRxTxBuffers(size_t i)
         setMem(static_cast<uint16_t>(s.registerAddress + r), 0x00);
 }
 
-// `Uthernet2.cpp:520-547` — RECV re-synchronises the staged size against
+// `Uthernet2.cpp:520-547` @ d3c98bae — RECV re-synchronises the staged size against
 // the read pointer the guest just advanced.
 void W5100Device::updateRsr(size_t i)
 {
@@ -950,7 +948,7 @@ void W5100Device::updateRsr(size_t i)
     s.rxSize = static_cast<uint16_t>(present);
 }
 
-// ── RX ring writers (`Uthernet2.cpp:119-181`) ─────────────────────────
+// ── RX ring writers (`Uthernet2.cpp:119-180` @ d3c98bae) ─────────────────────────
 
 void W5100Device::ringWrite8(size_t i, uint8_t v)
 {
@@ -992,7 +990,7 @@ uint16_t W5100Device::ringFreeRoom(size_t i) const
 
 // ── Receive ───────────────────────────────────────────────────────────
 
-// `Uthernet2.cpp:747-770`
+// `Uthernet2.cpp:747-770` @ d3c98bae
 void W5100Device::receiveOnePacket(size_t i)
 {   // A Step Back replay receives nothing off the host (HostIoEpoch.h, W5100Device.h).
     switch (pom2::HostReplayMute::active() ? kW5100SnSrClosed : sockets_[i].status) {
@@ -1009,7 +1007,7 @@ void W5100Device::receiveOnePacket(size_t i)
     }
 }
 
-// `Uthernet2.cpp:704-745`
+// `Uthernet2.cpp:704-745` @ d3c98bae
 void W5100Device::receiveOnePacketFromSocket(size_t i)
 {
 #if !POM2_HAS_SOCKETS
@@ -1122,7 +1120,7 @@ void W5100Device::receiveOnePacketFromSocket(size_t i)
 #endif
 }
 
-// `Uthernet2.cpp:595-659` — one shared raw-frame path: whichever socket
+// `Uthernet2.cpp:595-659` @ d3c98bae — one shared raw-frame path: whichever socket
 // is in IPRAW gets first refusal (filtered by IP protocol number), and
 // socket 0 in MACRAW is the fallback that takes everything else.
 void W5100Device::receiveOnePacketRaw()
@@ -1226,7 +1224,7 @@ bool W5100Device::answerArp(const uint8_t* frame, int len)
     return true;
 }
 
-// `Uthernet2.cpp:661-680`
+// `Uthernet2.cpp:661-680` @ d3c98bae
 void W5100Device::receiveOnePacketMacRaw(size_t i, const uint8_t* data, int size)
 {
     if (!ringHasRoomFor(i, static_cast<size_t>(size))) return;   // drop
@@ -1241,7 +1239,7 @@ void W5100Device::receiveOnePacketMacRaw(size_t i, const uint8_t* data, int size
     raiseSocketIrq(i, kW5100SnIrRecv);
 }
 
-// `Uthernet2.cpp:682-701`
+// `Uthernet2.cpp:682-701` @ d3c98bae
 void W5100Device::receiveOnePacketIpRaw(size_t i, const uint8_t* payload,
                                         size_t len, uint32_t source)
 {
@@ -1258,7 +1256,7 @@ void W5100Device::receiveOnePacketIpRaw(size_t i, const uint8_t* payload,
 
 // ── Transmit ──────────────────────────────────────────────────────────
 
-// `Uthernet2.cpp:844-895` — SEND drains the TX ring between the read and
+// `Uthernet2.cpp:844-895` @ d3c98bae — SEND drains the TX ring between the read and
 // write pointers, moves the read pointer to meet the write pointer, then
 // dispatches by socket protocol.
 void W5100Device::sendData(size_t i)
@@ -1328,7 +1326,7 @@ void W5100Device::sendData(size_t i)
         raiseSocketIrq(i, kW5100SnIrSendOk);
 }
 
-// `Uthernet2.cpp:812-842`
+// `Uthernet2.cpp:812-842` @ d3c98bae
 bool W5100Device::sendDataToSocket(size_t i, const std::vector<uint8_t>& data)
 {
 #if !POM2_HAS_SOCKETS
@@ -1464,7 +1462,7 @@ void W5100Device::sendDataMacRaw(const std::vector<uint8_t>& data)
     bytesSent_ += data.size();
 }
 
-// `Uthernet2.cpp:772-793`
+// `Uthernet2.cpp:772-793` @ d3c98bae
 void W5100Device::sendDataIpRaw(size_t i, const std::vector<uint8_t>& payload)
 {
     if (!backend_ || payload.empty()) return;
@@ -1493,7 +1491,7 @@ void W5100Device::sendDataIpRaw(size_t i, const std::vector<uint8_t>& payload)
 
 // ── ARP + DNS ─────────────────────────────────────────────────────────
 
-// `Uthernet2.cpp:1487-1525`
+// `Uthernet2.cpp:1487-1525` @ d3c98bae
 void W5100Device::macForAddress(uint32_t ipv4, MacAddress& out)
 {
     const auto it = arpCache_.find(ipv4);
@@ -1539,7 +1537,7 @@ void W5100Device::macForAddress(uint32_t ipv4, MacAddress& out)
     out = mac;
 }
 
-// `Uthernet2.cpp:1012-1037`, but async — see kDnsWaitMs in the header for
+// `Uthernet2.cpp:1012-1037` @ d3c98bae, but async — see kDnsWaitMs in the header for
 // why a plain blocking getaddrinfo() is not acceptable here.
 void W5100Device::resolveDns(size_t i)
 {
@@ -1600,7 +1598,7 @@ void W5100Device::resolveDns(size_t i)
 
 // ── Register decode ───────────────────────────────────────────────────
 
-// `Uthernet2.cpp:1104-1152`
+// `Uthernet2.cpp:1104-1152` @ d3c98bae
 uint8_t W5100Device::readSocketRegister(uint16_t address)
 {
     const size_t i = static_cast<size_t>((address >> 8) - 0x04);
@@ -1614,8 +1612,8 @@ uint8_t W5100Device::readSocketRegister(uint16_t address)
         return sockets_[i].interrupt;
     case kW5100SnTxFsr0: return txFreeSizeRegister(i, 8);
     case kW5100SnTxFsr1: return txFreeSizeRegister(i, 0);
-    // Reading the staged-size register is what pulls data in — the chip
-    // is polled, it has no interrupt line on the Uthernet II.
+    // Reading the staged-size register also pulls data in (poll() receives
+    // on its own too); no slot IRQ is driven yet — see raiseSocketIrq.
     //
     // ONLY ON THE HIGH BYTE. Sn_RX_RSR is one 16-bit value read as two
     // accesses, and pulling on BOTH tore it: the high byte was computed from
@@ -1632,7 +1630,7 @@ uint8_t W5100Device::readSocketRegister(uint16_t address)
     }
 }
 
-// `Uthernet2.cpp:1233-1291`
+// `Uthernet2.cpp:1233-1291` @ d3c98bae
 void W5100Device::writeSocketRegister(uint16_t address, uint8_t value)
 {
     const size_t i = static_cast<size_t>((address >> 8) - 0x04);
@@ -1679,7 +1677,7 @@ void W5100Device::writeSocketRegister(uint16_t address, uint8_t value)
     }
 }
 
-// `Uthernet2.cpp:1293-1332`
+// `Uthernet2.cpp:1293-1332` @ d3c98bae
 void W5100Device::setModeRegister(uint8_t value)
 {
     if (value & kW5100MrRst) {
@@ -1711,9 +1709,9 @@ void W5100Device::writeCommonRegister(uint16_t address, uint8_t value)
         // raises them, so the acknowledgement is simply accepted.
         setMem(address, static_cast<uint8_t>(mem(address) & ~(value & 0xF0)));
     } else if (address == kW5100Imr) {
-        // Plain R/W mask (datasheet §5.1 "IMR"). The Uthernet II leaves INTn
-        // unconnected so nothing is gated by it, but a driver that writes it
-        // and reads it back to confirm the chip is alive has to see its value.
+        // Plain R/W mask (datasheet §5.1 "IMR"). POM2 drives no slot IRQ from
+        // it yet (raiseSocketIrq: the card wires /INT), but a driver that writes
+        // it and reads it back to confirm the chip is alive has to see its value.
         setMem(address, value);
     } else if (address == kW5100Rtr0 || address == kW5100Rtr1 ||
                address == kW5100Rcr) {
@@ -1728,7 +1726,7 @@ void W5100Device::writeCommonRegister(uint16_t address, uint8_t value)
         // PPPoE LCP magic number / echo period — R/W and inert, PPPoE is not
         // modelled. PTIMER is R/W on real silicon too, but while virtual DNS
         // is ON it is this card's extension MARKER (reads 0 = "the DNS
-        // extension is present", `Uthernet2.cpp:32-37`), so a guest write
+        // extension is present", `Uthernet2.cpp:32-37` @ d3c98bae), so a guest write
         // would silently turn the extension off from the software's point of
         // view while it kept working. Writable only when the extension is off.
         setMem(address, value);
@@ -1736,7 +1734,7 @@ void W5100Device::writeCommonRegister(uint16_t address, uint8_t value)
     // Everything else in the common range is read-only or reserved.
 }
 
-// `Uthernet2.cpp:1154-1183`
+// `Uthernet2.cpp:1154-1183` @ d3c98bae
 uint8_t W5100Device::readValueAt(uint16_t address)
 {
     // Fold the >= $8000 mirror FIRST, exactly as writeValueAt does
@@ -1765,7 +1763,7 @@ uint8_t W5100Device::interruptRegister() const
     return value;
 }
 
-// `Uthernet2.cpp:1334-1354`
+// `Uthernet2.cpp:1334-1354` @ d3c98bae
 void W5100Device::writeValueAt(uint16_t address, uint8_t value)
 {
     // Same >= $8000 mirror as readValueAt (Uthernet II manual p.13):
@@ -1806,7 +1804,7 @@ uint8_t W5100Device::peekValueAt(uint16_t address) const
     return mem(address);
 }
 
-// `Uthernet2.cpp:1185-1207`
+// `Uthernet2.cpp:1185-1207` @ d3c98bae
 void W5100Device::autoIncrement()
 {
     if (!(modeRegister_ & kW5100MrAi)) return;
@@ -1835,7 +1833,7 @@ void W5100Device::writeData(uint8_t value)
 
 // ── Per-tick servicing ────────────────────────────────────────────────
 
-// `Uthernet2.cpp:269-306` (Socket::process) + `:1527-1534`
+// `Uthernet2.cpp:269-306` (Socket::process) + `:1527-1534` @ d3c98bae
 void W5100Device::poll()
 {
     // Drain any DNS answer that arrived after its bounded wait expired.
@@ -1985,7 +1983,7 @@ void W5100Device::appendSnapshotState(std::vector<uint8_t>& out) const
 
     // Only the regions the datasheet defines — the reserved holes carry
     // nothing and would just bloat the rewind delta (W5100 memory map
-    // §2, mirrored by `Uthernet2.cpp:1563-1587`).
+    // §2, mirrored by `Uthernet2.cpp:1563-1587` @ d3c98bae).
     out.insert(out.end(), memory_.begin(), memory_.begin() + (kW5100Uport1 + 1));
     out.insert(out.end(), memory_.begin() + kW5100S0Base,
                           memory_.begin() + (kW5100S3Max + 1));
@@ -2070,7 +2068,7 @@ void W5100Device::loadSnapshotState(const uint8_t* data, std::size_t len)
             // Sn_SR, sees CLOSED, re-OPENs and then reads Sn_TX_FSR was told
             // part of its ring was still in flight and staged its request
             // behind bytes that will never leave. Zero the pointers, exactly
-            // as a real OPEN does (`Uthernet2.cpp:897-908`).
+            // as a real OPEN does (`Uthernet2.cpp:897-908` @ d3c98bae).
             resetRxTxBuffers(i);
         }
         setSocketStatus(i, status);

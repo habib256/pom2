@@ -2,6 +2,7 @@
 // Copyright (C) 2026 VERHILLE Arnaud
 #include "VsDriveProtocol.h"
 #include "Block512Backing.h"
+#include "MediaAutosave.h"   // noteOwnMediaWrite: an HDV-shaped commit of POM2's own
 
 #include <array>
 #ifdef NDEBUG
@@ -146,24 +147,111 @@ int main()
     host.feed(read1.data(), read1.size(), reply);
     assert(reply.size() == 522);
 
-    // Another mount of the same image commits by ATOMIC REPLACE (a temp file
-    // renamed over the path). VSDrive must follow the path, not keep writing
-    // to the unlinked old inode where every block was lost.
+    const auto readFile = [](const fs::path& p) {
+        std::vector<uint8_t> bytes(static_cast<size_t>(fs::file_size(p)));
+        std::ifstream(p, std::ios::binary).read(
+            reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        return bytes;
+    };
+    const auto writeBlock0 = [&](uint8_t seed) {
+        auto w = write;                       // block 0, drive 1
+        for (size_t i = 0; i < 512; ++i) w[5 + i] = static_cast<uint8_t>(i * 3 + seed);
+        w.back() = xorBytes(w.data() + 5, 512);
+        reply.clear();
+        feed(host, w, reply);
+        return reply.size() == 5 && reply[4] == w.back();   // accepted
+    };
+
+    // Another mount of the same image (an HDV card's autosave) commits by
+    // ATOMIC REPLACE and records what it wrote in the shared `own` stamp
+    // (Block512Backing: noteOwnMediaWrite). That file is POM2's own: VSDrive
+    // follows the path, not the unlinked old inode where every block was lost.
     {
         const auto tmp = path1.string() + ".replace";
         fs::copy_file(path1, tmp, fs::copy_options::overwrite_existing);
         fs::rename(tmp, path1);
-        auto w = write;
-        for (size_t i = 0; i < 512; ++i) w[5 + i] = static_cast<uint8_t>(i * 3 + 1);
-        w.back() = xorBytes(w.data() + 5, 512);
-        reply.clear();
-        feed(host, w, reply);
-        assert(reply.size() == 5 && reply[4] == w.back());
-        std::array<uint8_t, 512> back{};
-        std::ifstream(path1, std::ios::binary).read(
-            reinterpret_cast<char*>(back.data()), back.size());
+        const auto mine = readFile(path1);
+        pom2::noteOwnMediaWrite(path1.string(), mine.data(), mine.size());
+        assert(writeBlock0(1));
+        const auto back = readFile(path1);
         for (size_t i = 0; i < 512; ++i)
             assert(back[i] == static_cast<uint8_t>(i * 3 + 1) && "the write went to the replaced file");
+    }
+
+    // A second VsDriveProtocol on the same image writes in place through the
+    // protocol's own commit path: still POM2's file, the first stays writable.
+    {
+        pom2::VsDriveProtocol other;
+        assert(other.open({path1.string(), ""}, error));
+        auto w = write;
+        w[2] = 1; w[4] = xorBytes(w.data(), 4);   // block 1
+        for (size_t i = 0; i < 512; ++i) w[5 + i] = static_cast<uint8_t>(0x40 + i);
+        w.back() = xorBytes(w.data() + 5, 512);
+        std::vector<uint8_t> otherReply;
+        other.feed(w.data(), w.size(), otherReply);
+        assert(otherReply.size() == 5 && otherReply[4] == w.back());
+        assert(writeBlock0(2) && "a file POM2 itself wrote is recognised");
+        assert(!host.foreignFile(0));
+    }
+
+    // A file ANOTHER PROGRAM replaced, same size, other bytes (bug hunt
+    // 2026-12-04): CLAUDE.md, "a commit never replaces a file it does not
+    // recognise". The write is refused with the protocol's error answer, the
+    // stranger's file stays byte-identical, and reads go on from the memory
+    // copy. It used to be followed and patched with the guest's blocks.
+    {
+        auto stranger = readFile(path1);
+        for (auto& b : stranger) b = static_cast<uint8_t>(b ^ 0x5A);
+        const auto tmp = path1.string() + ".stranger";
+        std::ofstream(tmp, std::ios::binary).write(
+            reinterpret_cast<const char*>(stranger.data()), static_cast<std::streamsize>(stranger.size()));
+        fs::rename(tmp, path1);
+        assert(!writeBlock0(7) && "a stranger's file is not written");
+        assert(host.foreignFile(0));
+        assert(!writeBlock0(8) && "and the drive stays refused");
+        assert(readFile(path1) == stranger && "the stranger's file is byte-identical");
+        reply.clear();
+        const auto read0 = request(3, 0);
+        host.feed(read0.data(), read0.size(), reply);
+        assert(reply.size() == 522 && reply[9] == 2 && "reads go on from the memory copy");
+    }
+
+    // A replacement of ANOTHER size is another volume, and the range the
+    // client sees is the memory copy's (bug hunt 2026-12-04). Following it
+    // used to re-read the size from the new file while the copy kept the
+    // old one: a read past the copy's end sent heap bytes to the client and
+    // a write past it overran the heap. Both are refused now.
+    {
+        host.close();
+        assert(host.open({path1.string(), path2.string()}, error));
+        const auto opened = readFile(path1);
+        const auto tmp = path1.string() + ".larger";
+        std::vector<uint8_t> larger(8 * 512, 0xEE);
+        std::ofstream(tmp, std::ios::binary).write(
+            reinterpret_cast<const char*>(larger.data()), static_cast<std::streamsize>(larger.size()));
+        fs::rename(tmp, path1);
+        // Past the end first: refused by the range, before any commit has
+        // looked at the file.
+        reply.clear();
+        const auto pastRead = request(3, 5);
+        host.feed(pastRead.data(), pastRead.size(), reply);
+        assert(reply.size() == 9 && reply[8] != xorBytes(reply.data(), 8) &&
+               "a block past the opened image is not served");
+        auto pastWrite = write;
+        pastWrite[2] = 5; pastWrite[3] = 0;
+        pastWrite[4] = xorBytes(pastWrite.data(), 4);
+        pastWrite.back() = xorBytes(pastWrite.data() + 5, 512);
+        reply.clear();
+        feed(host, pastWrite, reply);
+        assert(reply.size() == 5 && reply[4] != pastWrite.back() &&
+               "a block past the opened image is not written");
+        assert(!host.foreignFile(0));
+        assert(!writeBlock0(9) && "the file of another size is a stranger's");
+        assert(readFile(path1) == larger && "the file of another size was left alone");
+        reply.clear();
+        const auto back0 = request(3, 0);
+        host.feed(back0.data(), back0.size(), reply);
+        assert(reply.size() == 522 && reply[9] == opened[0]);
     }
 
     host.close();

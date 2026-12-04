@@ -90,8 +90,8 @@ constexpr int    kRecvTimeoutMs   = 4000;      // per-recv SO_RCVTIMEO
 constexpr int    kRequestDeadlineMs = 10000;   // 10 s — generous for localhost
 
 // ─── Path safety ─────────────────────────────────────────────────────────
-// Canonicalise the caller-supplied path and require it to resolve under
-// the emulator's current working directory. The AI control server is
+// Canonicalise the caller-supplied path and require it to resolve in an
+// allowed folder (the rule is at the end of the function). The server is
 // localhost-only and token-gated, but a compromised agent (or a browser
 // hijacked via DNS-rebinding) could otherwise hand `/etc/passwd` or
 // `~/.ssh/id_rsa` to /disk, or have /snapshot/save overwrite arbitrary
@@ -1327,11 +1327,11 @@ void AiControlServer::handleKeyboard(socket_t fd, const Request& req)
     }
     size_t n = 0;
     // Deliberately NOT under `lockState()`: the keyboard latch and paste
-    // queue have their own finer-grained `Memory::kbMutex`, taken inside
-    // pasteText / pasteRawKeys (both moved to Keyboard.cpp — :64 and :119).
+    // queue have their own finer-grained mutex (`Keyboard::mtx_`), taken in
+    // Keyboard::pasteText / pasteRawKeys (Keyboard.cpp:375 and :396).
     // That is what lets the UI and this HTTP thread inject keys without
     // contending with the worker on every keystroke — see the strobe /
-    // promote-next-byte note at Keyboard.cpp:49-55. The raw
+    // promote-next-byte note at Keyboard.cpp:125-134. The raw
     // `memory()` accessor is correct here and nowhere else in this file.
     if (!text.empty()) n += ctrl_->memory().pasteText(text);
     if (!raw.empty())  n += ctrl_->memory().pasteRawKeys(raw.data(), raw.size());
@@ -1453,8 +1453,8 @@ void AiControlServer::handleDiskInsert(socket_t fd, const Request& req)
     const auto safe = safeCwdRelativePath(path, /*mustExist=*/true);
     if (!safe) {
         sendJsonError(fd, 403,
-            "path rejected: must resolve to a file under the emulator "
-            "working directory (received \"" + path + "\")");
+            "path rejected: must name a file in the working directory (not $HOME "
+            "or above), the user data folder or the install's disks (received \"" + path + "\")");
         return;
     }
     // Two-phase mount: the file read stays OUT of stateMutex. An agent pushing
@@ -1705,8 +1705,8 @@ void AiControlServer::handleSnapshotSave(socket_t fd, const Request& req)
     const auto safe = safeCwdRelativePath(path, /*mustExist=*/false);
     if (!safe) {
         sendJsonError(fd, 403,
-            "path rejected: must resolve under the emulator working "
-            "directory (received \"" + path + "\")");
+            "path rejected: must resolve in the working directory (not $HOME or "
+            "above) or the user data folder (received \"" + path + "\")");
         return;
     }
     // Re-check on the RESOLVED path. The test above ran on the request's
@@ -1773,8 +1773,8 @@ void AiControlServer::handleSnapshotLoad(socket_t fd, const Request& req)
     const auto safe = safeCwdRelativePath(path, /*mustExist=*/true);
     if (!safe) {
         sendJsonError(fd, 403,
-            "path rejected: must resolve to a file under the emulator "
-            "working directory (received \"" + path + "\")");
+            "path rejected: must name a file in the working directory (not $HOME "
+            "or above), the user data folder or the install's disks (received \"" + path + "\")");
         return;
     }
 

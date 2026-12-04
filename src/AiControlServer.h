@@ -18,7 +18,7 @@
 //
 // Inspired by `paleotronic/microm8-cln` (`remint/`, `fastserv/`) and by
 // modern MCP/AI-agent emulator drivers. Lets an external process — typically
-// an AI agent like Claude Code via curl/MCP — drive POM2 the same way a
+// an AI agent via curl/MCP — drive POM2 the same way a
 // human drives it from the UI: type at the keyboard, reset, mount disks,
 // peek/poke RAM, save and load snapshots, scrub speed, grab the framebuffer.
 //
@@ -119,6 +119,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -218,6 +219,16 @@ public:
         const std::size_t first = token.find_first_not_of(kSpace);
         if (first == std::string::npos) return std::string();
         return token.substr(first, token.find_last_not_of(kSpace) - first + 1);
+    }
+    /// `$POM2_AI_CONTROL_TOKEN` when it holds a token in force, else empty.
+    /// It beats `ai_control_token` wherever the server starts — `--ai-control`,
+    /// the panel's Start, the launch that re-arms `ai_control_enable` — and
+    /// MainWindow reads it once, in its constructor. Until 2026-12-04 only
+    /// `--ai-control` read it, and the other two started on the setting alone,
+    /// token-less when it was empty. Only whitespace counts as unset.
+    static std::string environmentToken() {
+        const char* env = std::getenv("POM2_AI_CONTROL_TOKEN");
+        return env && !normalizeToken(env).empty() ? std::string(env) : std::string();
     }
 
     /// Start the TCP listener on `127.0.0.1:port`, and on `[::1]:port` when

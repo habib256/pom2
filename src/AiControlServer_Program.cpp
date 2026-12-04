@@ -153,23 +153,23 @@ void AiControlServer::handleProgramLoad(socket_t fd, const Request& req)
         if (mountPath.empty()) { sendJsonError(fd, 400, "missing mount.path"); return; }
         safeMount = fencedPath(mountPath, /*mustExist=*/true);
         if (!safeMount) {
-            sendJsonError(fd, 403, "mount.path rejected: must resolve to a file under the "
-                                   "emulator working directory (received \"" + mountPath + "\")");
+            sendJsonError(fd, 403, "mount.path rejected: must name a file in the working directory (not "
+                                   "$HOME or above), the user data folder or the install's disks (received \"" + mountPath + "\")");
             return;
         }
     }
     const auto safe = fencedPath(path, /*mustExist=*/true);
     if (!safe) {
-        sendJsonError(fd, 403, "path rejected: must resolve to a file under the "
-                               "emulator working directory (received \"" + path + "\")");
+        sendJsonError(fd, 403, "path rejected: must name a file in the working directory (not "
+                               "$HOME or above), the user data folder or the install's disks (received \"" + path + "\")");
         return;
     }
     std::optional<std::string> safeSession;
     if (!session.empty()) {
         safeSession = fencedPath(session, /*mustExist=*/true);
         if (!safeSession) {
-            sendJsonError(fd, 403, "session rejected: must resolve to a file under the "
-                                   "emulator working directory (received \"" + session + "\")");
+            sendJsonError(fd, 403, "session rejected: must name a file in the working directory (not "
+                                   "$HOME or above), the user data folder or the install's disks (received \"" + session + "\")");
             return;
         }
     }

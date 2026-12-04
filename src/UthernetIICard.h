@@ -23,7 +23,7 @@
 // cross-checked against the Uthernet II manual (2018-11-17). The chip
 // itself is W5100Device; this file is only the bus glue.
 //
-// Address decode (`Uthernet2.cpp:1411-1472`, `W5100.h:5-12`)
+// Address decode (`Uthernet2.cpp:1411-1472` @ d3c98bae, `W5100.h:5-11` @ d3c98bae)
 // ----------------------------------------------------------
 // Only A0 and A1 reach the card, so the four registers repeat four times
 // across the 16-byte $C0nX window. The canonical addresses are the

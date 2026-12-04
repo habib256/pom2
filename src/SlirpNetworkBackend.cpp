@@ -162,10 +162,13 @@ public:
         // `uthernet_allow_loopback` says, exactly as W5100Device's
         // checkDestination, the built-in NAT's routeDestination and the
         // FujiNet N: device refuse them: the opt-in reads "let the guest reach
-        // the host's loopback", and it used to open link-local (the cloud
-        // metadata neighbour 169.254.169.254) and multicast on a libslirp
-        // older than 4.9.6 as well. Only 127/8 and the 10.0.2.3 re-dial below
-        // — the two routes onto the host's own loopback — follow the opt-in.
+        // the host's loopback", and until 2026-12-01 it also opened link-local
+        // (the cloud metadata neighbour 169.254.169.254) and multicast, on
+        // every libslirp: 4.9.6's own martian filter does not cover them.
+        // [D] libslirp v4.9.6 src/ip.h:245-278 (`in_martian_destination`:
+        // 127/8, 0.0.0.0, 240/4 but the broadcast) and src/ip_input.c:139-143.
+        // Only 127/8 and the 10.0.2.3 re-dial below — the two routes onto
+        // the host's own loopback — follow the opt-in.
         if (framesNamesReservedRange(frame, len)) {
             ++framesDropped_;
             if (!reservedWarned_) {
@@ -252,12 +255,15 @@ public:
         if (!ip) return false;
         const uint8_t* d = ip + 16;                                 // dst IP
         if (d[0] == 127) return true;
-        // The virtual DNS server 10.0.2.3: libslirp re-dials a connection to
-        // it on the HOST's resolver, keeping the guest's port — and that
-        // resolver is 127.0.0.1 under dnsmasq / unbound / several VPN
-        // clients, so 10.0.2.3:6503 would reach POM2's own AI server. Only
-        // port 53 is DNS; a fragment past the first carries no port, so it
-        // cannot prove it is DNS either (bug hunt 2026-10-16).
+        // The virtual DNS server 10.0.2.3: libslirp 4.1 and 4.2 re-dial a
+        // connection to it on the HOST's resolver, keeping the guest's port —
+        // and that resolver is 127.0.0.1 under dnsmasq / unbound / several
+        // VPN clients, so 10.0.2.3:6503 would reach POM2's own AI server.
+        // [D] libslirp src/socket.c `sotranslate_out4`: v4.2.0 has no port
+        // test; from v4.3.0 (also read at 4.6.1, 4.9.3) only port 53 goes
+        // through. This drop is for the older library. Only port 53 is DNS; a
+        // fragment past the first carries no port, so it cannot prove it is
+        // DNS either (bug hunt 2026-10-16).
         if (d[0] == 10 && d[1] == 0 && d[2] == 2 && d[3] == 3) {
             const uint8_t proto = ip[9];
             if (proto != 6 && proto != 17) return false;          // ICMP etc.

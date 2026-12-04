@@ -1249,6 +1249,47 @@ void testListenAcceptsLocalConnection()
     assert(!card.chip().socketInfo(0).hasHostSocket);
 }
 
+// POM2's own listening ports as CONFIGURED are off limits, not only their
+// defaults (bug hunt 2026-12-04): with the loopback opt-in, a guest LISTEN on
+// a moved, stopped AI control port would have answered the agent and been
+// handed its X-POM2-Token. The same free port is taken once it is no longer
+// one of POM2's.
+void testListenRefusesConfiguredOwnPort()
+{
+    int reservation = ::socket(AF_INET, SOCK_STREAM, 0);
+    assert(reservation >= 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    assert(::bind(reservation, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+    socklen_t length = sizeof(address);
+    assert(::getsockname(reservation, reinterpret_cast<sockaddr*>(&address), &length) == 0);
+    ::close(reservation);
+    const uint16_t port = ntohs(address.sin_port);
+
+    for (const bool own : { true, false }) {
+        UthernetIICard card(3);
+        card.chip().setSocketFactory(pom2::makeHostW5100SocketFactory());
+        card.chip().setAllowLoopback(true);
+        card.chip().setOwnListenerPorts(own ? std::vector<uint16_t>{ 6503, port }
+                                            : std::vector<uint16_t>{ 6503 });
+        const uint16_t base = socketBase(0);
+        writeAt(card, base + pom2::kW5100SnMr, pom2::kW5100SnMrTcp);
+        writeWordAt(card, base + pom2::kW5100SnPort0, port);
+        writeAt(card, base + pom2::kW5100SnCr, pom2::kW5100SnCrOpen);
+        writeAt(card, base + pom2::kW5100SnCr, pom2::kW5100SnCrListen);
+        const uint8_t sr = readAt(card, base + pom2::kW5100SnSr);
+        if (own) {
+            assert(sr == pom2::kW5100SnSrClosed && "a configured POM2 port is refused");
+            assert(readAt(card, base + pom2::kW5100SnIr) & pom2::kW5100SnIrTimeout);
+        } else {
+            assert(sr == pom2::kW5100SnSrListen);
+            writeAt(card, base + pom2::kW5100SnCr, pom2::kW5100SnCrClose);
+        }
+    }
+    std::printf("  LISTEN refuses POM2's configured listener ports\n");
+}
+
 // A TCP client reconnecting from a FIXED Sn_PORT must succeed.
 //
 // Sn_PORT used to be bound on the host socket for TCP as well as UDP. Nothing
@@ -1430,6 +1471,7 @@ int main()
     testListenIsAnHonestFailure();
     testListenProbeIsBounded();
     testListenAcceptsLocalConnection();
+    testListenRefusesConfiguredOwnPort();
     testFixedLocalPortReconnects();
     testCommonRegisterWritesStick();
     testSocketDestinationMacAndMssWritesStick();

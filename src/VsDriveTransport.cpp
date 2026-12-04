@@ -36,7 +36,8 @@ namespace {
 // whole), so the CPU thread does no file I/O. A write lands in that copy at
 // once and is committed to the file — flushed and synced — by this
 // transport's writer thread, in order, off the machine's lock; a failed
-// commit is retried every second and logged. The guest is told "written"
+// commit is retried every second and logged, unless the file was changed by
+// another program, which is never written (the drive refuses writes). The guest is told "written"
 // when the block is in the copy: the same contract as the block devices'
 // autosave (CLAUDE.md "HDV/CFFA/SmartPort block images autosave").
 class VsDriveTransport final : public SuperSerialTransport, public SerialMachinePeer
@@ -140,7 +141,11 @@ private:
             lk.unlock();
             const bool ok = protocol_.commitBlock(p.drive, p.block, p.data.data());
             lk.lock();
-            if (ok) {
+            // A file another program changed is not retried: the protocol
+            // refuses that drive from here on and has said why, once. The
+            // writes still queued for it were acknowledged to the guest and
+            // are lost — the file is a stranger's (VsDriveProtocol.h).
+            if (ok || protocol_.foreignFile(p.drive)) {
                 writes_.pop_front();
                 failing_ = false;
                 continue;
