@@ -262,7 +262,8 @@ void FujiNetCard::buildRom()
     //
     // $CnFE capability byte (ProDOS 8 TN #21): removable, interruptible,
     // read + write + status. Same value the FujiNet AppleWin fork's ROM
-    // publishes, so a guest that special-cases FujiNet sees what it expects.
+    // publishes ([D] firmware/SPoverSLIP/spoverslip.s tail `.byte $f7`
+    // @ 67a5056), so a guest that special-cases FujiNet sees what it expects.
     a.region("tail", 0xFC, pom2::kSlotRomBytes)
      .emit({ 0x00, 0x00, 0xF7 })
      .byteOf("driver");
@@ -493,6 +494,72 @@ void FujiNetCard::handleSmartPortCall()
         serveBuiltInNetwork(command, unit, params, payload))
         return;
 
+    // A unit the peer does not hold is answered HERE. The peer sends NO
+    // reply for a bus ID it has no device for ([D] FujiNet firmware
+    // lib/bus/iwm/iwm.cpp :514-540 @ v1.5.2 a42569f: the loop finds no
+    // match), so each such call cost a whole budget under the state lock —
+    // 250 ms, or 5 s — and three in a row dropped a healthy peer (bug hunt
+    // 2026-12-03). Only once the chain is known: before that, every call but
+    // OPEN / WRITE / CONTROL (the fence below) is forwarded as before. Unit 0
+    // is no device either, except for the
+    // device-count STATUS answered below.
+    // [F] $28 (no device) is POM2's answer; what a real //c returns for a
+    //     unit past its chain was not looked up.
+    const auto chain = connected ? link().devices() : std::vector<SpDevice>{};
+    const SpDevice* dev = nullptr;
+    for (const auto& d : chain) if (d.unit == unit) dev = &d;
+    if (!chain.empty() && !dev) {
+        const bool deviceCountCall = unit == 0 && command == kSpStatus &&
+                                     paramsSafe(1) && readGuest(params) == 0x00;
+        if (!deviceCountCall) { finish(kSpNoDevice); return; }
+    }
+
+    // THE LOOPBACK FENCE on the peer's MODEM. A FujiNet modem dials any
+    // host:port it is given, with no address filter ([D] fujinet-firmware
+    // lib/device/iwm/modem.cpp:633 @ v1.5.2 a42569f), so a peer on THIS host
+    // would take `ATDT127.0.0.1:6503` to POM2's own AI control server. Today
+    // no peer that reaches POM2 dials: the modem task and its write queue
+    // exist only on ESP_PLATFORM (modem.cpp:99-103, :1458-1461 @ a42569f),
+    // and FujiNet-PC — the only build that speaks SP-over-SLIP — accepts the
+    // bytes and drops them. The fence is defence in depth for a build that
+    // ever combines the two: OPEN / WRITE / CONTROL to the modem are refused
+    // unless `uthernet_allow_loopback` opens every loopback fence (CLAUDE.md,
+    // "The guest is inside the loopback perimeter"). POM2 cannot read the
+    // number inside the bytes, hence the whole unit.
+    const bool dialsOut =
+        command == kSpOpen || command == kSpWrite || command == kSpControl;
+    // While a CONNECTED peer is still being enumerated the chain — and so
+    // which unit is the modem — is unknown, and the fence would be open by
+    // default. The same three calls get $28 there, the "no device" a guest
+    // already gets with no peer and for a unit past the chain: nothing is
+    // known to be at that unit yet. (The built-in N: has had its chance
+    // above.) A peer whose walk found no device at all stays in this state.
+    if (connected && chain.empty() && dialsOut && !allowLoopback_) {
+        finish(kSpNoDevice);
+        return;
+    }
+    if (dev && dev->isModem() && !allowLoopback_ && dialsOut) {
+        if (!warnedModemFence_) {
+            warnedModemFence_ = true;
+            log().warn("FujiNet", "refused a call to the peer's MODEM unit: a FujiNet "
+                                  "modem dials any host, loopback included "
+                                  "(uthernet_allow_loopback opens it)");
+        }
+        finish(kSpIoError);
+        return;
+    }
+
+    // The guest's own parameter count travels with STATUS / CONTROL / READ /
+    // WRITE: one more than the spec's count names a NETWORK unit (FujiNetLink.h,
+    // kSpStatusParams). Any other count is sent as the spec's.
+    const uint8_t guestCount = readGuest(cmdList);
+    const bool netStatusForm = guestCount == kSpStatusParams + 1 && paramsSafe(2);
+    const uint8_t scCount = netStatusForm ? guestCount : kSpStatusParams;
+    const uint8_t scNetUnit = netStatusForm
+        ? readGuest(static_cast<uint16_t>(params + 1)) : 0;
+    const uint8_t rwCount = guestCount == kSpCharRwParams + 1
+        ? guestCount : kSpCharRwParams;
+
     switch (command) {
     case kSpStatus: {
         if (!paramsSafe(1)) { finish(kSpIoError); return; }
@@ -502,7 +569,7 @@ void FujiNetCard::handleSmartPortCall()
         // not stall for a timeout per probe.
         if (unit == 0 && code == 0x00) { answerDeviceCount(payload); return; }
 
-        const auto r = link().status(unit, code);
+        const auto r = link().status(unit, code, scCount, scNetUnit);
         if (!r.ok()) { finish(statusFor(r, connected)); return; }
         const std::size_t n = r.data.size();
         // A STATUS LIST IS NOT UNBOUNDED. Every sibling command caps what the
@@ -516,9 +583,11 @@ void FujiNetCard::handleSmartPortCall()
         // 48 896 bytes — where the guest expects 25 (a DIB) or 4 (general
         // status). The transferred count reported back in Y/X is 16 bits
         // besides, so anything past 65535 was misreported as well.
-        // 512 is the SmartPort block, the ceiling every other command here
-        // already uses, and far above any real STATUS list.
-        if (n > kBlockBytes) { finish(kSpIoError); return; }
+        // The ceiling is kSpMaxPayload (767), the peer's own data buffer: it
+        // was 512 until 2026-12-03, below what the peer can legitimately send
+        // (HEAD's directory block mode answers num_pages x 256 bytes,
+        // fujiDevice.cpp:882-966 @ 3e27b25).
+        if (n > kSpMaxPayload) { finish(kSpIoError); return; }
         if (!writeGuestBlock(payload, r.data.data(), n)) { finish(kSpIoError); return; }
         finish(kSpOk, static_cast<uint8_t>(n & 0xFF),
                       static_cast<uint8_t>(n >> 8));
@@ -574,13 +643,14 @@ void FujiNetCard::handleSmartPortCall()
         // being forwarded, and that is a deliberate, narrow exception to
         // "relay everything".
         //
-        // The peer ABORTS on it. [C] Observed on the FujiNet desktop firmware
-        // (the peer software, not hardware) 2026-08-21, three runs out of
-        // three: the request is byte-identical in shape to the ones its
-        // neighbouring units answer normally (`04 03 0D 00 00 00 …`, empty
-        // control list), yet the firmware throws std::length_error out of
-        // Request::from_packet, does not catch it, and the whole FujiNet
-        // process dies. It is the same unit whose DIB already advertises the
+        // The peer ABORTED on it. [F] Observed on fujinet-go-apple2-desktop
+        // (the peer software, not hardware; build not recorded) 2026-08-21,
+        // three runs out of three: the request is byte-identical in shape to
+        // the ones its neighbouring units answer normally (`04 03 0D 00 00 00
+        // …`, empty control list), yet the whole FujiNet process died. The
+        // mechanism is unknown — Request::from_packet does not depend on the
+        // unit — and v1.5.2 a42569f answers CONTROL to its printer with $21
+        // (iwm_return_badcmd). Settled by: re-running it against v1.5.2. It is the same unit whose DIB already advertises the
         // modem's type byte, so its device code is known-shaky upstream.
         //
         // Why this matters more than it looks: EVERY FujiNet program sweeps
@@ -606,6 +676,8 @@ void FujiNetCard::handleSmartPortCall()
         // The control list is length-prefixed (2 bytes, little-endian) at the
         // pointer the parameter list carries.
         const uint16_t listLen = readGuest16(payload);
+        // Capped at the peer's buffer: a longer list is refused HERE.
+        if (listLen > kSpMaxPayload) { finish(kSpIoError); return; }
         std::vector<uint8_t> list(listLen);
         const uint32_t listAddr = static_cast<uint32_t>(payload) + 2;
         if (listLen && (listAddr > 0xFFFF ||
@@ -613,12 +685,22 @@ void FujiNetCard::handleSmartPortCall()
             finish(kSpIoError);
             return;
         }
-        const auto r = link().control(unit, code, list.data(), list.size());
+        const auto r = link().control(unit, code, list.data(), list.size(),
+                                      scCount, scNetUnit);
         finish(statusFor(r, connected));
         return;
     }
 
     case kSpInit: {
+        // Once the chain is known every device already has its bus ID, and
+        // the peer sends NO reply to an INIT then ([D] fujinet-firmware
+        // handle_init, lib/bus/iwm/iwm.cpp :743-770 @ v1.5.2 a42569f, :880-896
+        // @ HEAD 3e27b25): answered here, as the walk saw it — $FF for the
+        // last device, $00 before it.
+        if (dev) {
+            finish(dev->unit == chain.back().unit ? kSpEndOfChain : kSpOk);
+            return;
+        }
         const auto r = link().init(unit);
         finish(statusFor(r, connected));
         return;
@@ -642,7 +724,7 @@ void FujiNetCard::handleSmartPortCall()
         const uint32_t addr  = static_cast<uint32_t>(readGuest(static_cast<uint16_t>(params + 2))) |
                                (static_cast<uint32_t>(readGuest(static_cast<uint16_t>(params + 3))) << 8) |
                                (static_cast<uint32_t>(readGuest(static_cast<uint16_t>(params + 4))) << 16);
-        const auto r = link().read(unit, count, addr);
+        const auto r = link().read(unit, count, addr, rwCount);
         if (!r.ok()) { finish(statusFor(r, connected)); return; }
         const std::size_t n = std::min<std::size_t>(r.data.size(), count);
         if (n && !writeGuestBlock(payload, r.data.data(), n)) { finish(kSpIoError); return; }
@@ -657,12 +739,14 @@ void FujiNetCard::handleSmartPortCall()
         const uint32_t addr  = static_cast<uint32_t>(readGuest(static_cast<uint16_t>(params + 2))) |
                                (static_cast<uint32_t>(readGuest(static_cast<uint16_t>(params + 3))) << 8) |
                                (static_cast<uint32_t>(readGuest(static_cast<uint16_t>(params + 4))) << 16);
+        if (count > kSpMaxPayload) { finish(kSpIoError); return; }   // see kSpMaxPayload
         std::vector<uint8_t> data(count);
         if (count && !readGuestBlock(payload, data.data(), count)) {
             finish(kSpIoError);
             return;
         }
-        const auto r = link().write(unit, count, addr, data.data(), data.size());
+        const auto r = link().write(unit, count, addr, data.data(), data.size(),
+                                    rwCount);
         // Printer tap: the peer prints its own copy, and POM2's ImageWriter
         // prints one too. Only on success — a write the FujiNet rejected did
         // not reach paper there and must not reach paper here either.
@@ -821,9 +905,9 @@ bool FujiNetCard::serveBuiltInNetwork(uint8_t command, uint8_t unit,
 
     // Only the unit the PEER calls its network device. Keyed on the device
     // table rather than a fixed number because the unit is wherever the
-    // FujiNet's chain happens to put it (11 on the desktop build) — and if no
-    // peer has enumerated yet there is nothing to shadow, so the call falls
-    // through to the normal path and fails the way it always did.
+    // FujiNet's chain happens to put it (11 on the desktop build). With no
+    // peer, builtInNetUnit() picks the first free unit and the built-in
+    // device answers it (see below).
     if (unit != builtInNetUnit()) return false;
 
     // While a CONNECTED peer is still enumerating, its chain is unknown and
@@ -1000,10 +1084,17 @@ void FujiNetCard::handleProDosCall()
         const auto r = link().status(unit, 0x00);
         if (!r.ok()) { finish(statusFor(r, connected)); return; }
         // General status: status byte, then a 3-byte block count. ProDOS
-        // wants the low 16 bits of that count in X/Y.
-        const uint8_t lo = r.data.size() > 1 ? r.data[1] : 0;
-        const uint8_t hi = r.data.size() > 2 ? r.data[2] : 0;
-        finish(kSpOk, lo, hi);
+        // wants the low 16 bits of that count in X/Y — but only from a device
+        // that says it is ONLINE (bit 4): an empty FujiNet slot used to come
+        // back as an online volume of 0 blocks. [D] AppleWin fork @ 67a5056,
+        // SmartPortOverSlip::handle_prodos_status, answers $27 unless the
+        // byte has $70 set and the list holds 3 bytes; POM2 asks for the
+        // online bit alone, so a device that refuses writes still mounts.
+        if (r.data.size() < 3 || (r.data[0] & 0x10) == 0) {
+            finish(kSpIoError);
+            return;
+        }
+        finish(kSpOk, r.data[1], r.data[2]);
         return;
     }
 
@@ -1054,6 +1145,9 @@ void FujiNetCard::onReset()
     // ejects a partial page, and to make sure a response still in flight for
     // the pre-reset request cannot be mistaken for the next answer.
     link().notifyGuestReset();
+    // POM2's own N: channel goes with the reset too, as it does at a session
+    // load: an open connection outlived Ctrl-Reset until 2026-12-03.
+    if (net_) net_->close();
 }
 
 void FujiNetCard::appendSnapshotState(std::vector<uint8_t>& out) const

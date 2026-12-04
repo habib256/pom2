@@ -17,13 +17,22 @@
 // SoftCardZ80 — Microsoft SoftCard (Z-80) slot card. Phase 2 of the
 // CP/M plan; the CPU core itself is the standalone pom2::Z80 (see Z80.h).
 //
-// Ported from MAME src/devices/bus/a2bus/a2softcard.cpp (R. Belmont,
-// BSD-3-Clause) — line references in the .cpp. Hardware model:
+// Ported from [D] MAME src/devices/bus/a2bus/a2softcard.cpp @ mame0289
+// (f34f0250) (R. Belmont, BSD-3-Clause) — line references in the .cpp —
+// and checked against [B] Microsoft's "SoftCard: Software and Hardware
+// Details" manual, pp. 2-30 to 2-35 (mirrors.apple2.org.za, Apple II
+// Documentation Project; a scan without a text layer, read by OCR of the
+// page images at 200 dpi) and the SoftCard rev E schematic (same place,
+// a 1443 x 922 PNG). Hardware model:
 //
 //  - The card is a **DMA bus master**: only one CPU owns the bus at a
 //    time. Any WRITE to the card's $CnXX slot-ROM window toggles
-//    ownership (MAME `write_cnxx`, a2softcard.cpp:88-109). There is no
-//    slot ROM and no DEVSEL behaviour — reads of $CnXX float ($FF).
+//    ownership (MAME `write_cnxx`, a2softcard.cpp:86-107; [B] manual
+//    p. 2-31: "controlled by write commands to the area of memory that
+//    normally contains peripheral read-only-memory", the slot's $Cn00-$CnFF,
+//    and "another write to the same area … from the SoftCard itself will
+//    de-activate" it; the Apple reset forces it off). There is no slot ROM
+//    and no DEVSEL behaviour — reads of $CnXX float ($FF).
 //  - While the Z80 owns the bus the 6502 is halted (MAME
 //    `raise_slot_dma`); toggling back asserts the Z80's WAIT line, so
 //    the Z80 *freezes in place* and resumes exactly there next time —
@@ -31,7 +40,8 @@
 //    PC=$0000 (MAME `m_FirstZ80Boot`).
 //  - Z80 memory map = the 6502 space re-arranged so CP/M gets RAM at
 //    $0000 and its BIOS windows on the Language Card (MAME dma_r/dma_w,
-//    a2softcard.cpp:111-176):
+//    a2softcard.cpp:109-176; [B] the translator table of manual
+//    pp. 2-31/2-32, with switch S1-1 off):
 //        Z80 $0000-$AFFF → 6502 $1000-$BFFF   (+$1000)
 //        Z80 $B000-$BFFF → 6502 $D000-$DFFF   (LC bank)
 //        Z80 $C000-$CFFF → 6502 $E000-$EFFF   (LC)
@@ -42,15 +52,26 @@
 //    so soft-switch side effects, LC paging and IIe aux paging behave
 //    identically for both CPUs. (The Z80 reaches the toggle itself via
 //    the $E000 window: 6502 $Cn00 = Z80 $En00.)
-//  - Z80 clock = 2× the 6502 clock (MAME a2softcard.cpp:41,
-//    `Z80(config, m_z80, 1021800*2)`), so 2 Z80 T-states consume one
-//    6502 cycle of the frame budget; `dmaRun` feeds the converted count
-//    to Memory::advanceCycles so emuCycles stays in the 6502 domain
-//    (video beam / Disk II LSS / audio pacing unchanged).
+//  - Z80 clock = 2× the Apple BUS clock, not the 6502's under an
+//    accelerator. [B] Manual p. 2-30: the Z80 is "synchronized and phase
+//    locked to the Apple clocks … The effective Z-80 clock rate is 2.041
+//    MHz" (MAME a2softcard.cpp:42, `Z80(config, m_z80, 1021800*2)`). So 2
+//    Z80 T-states are one bus cycle, which costs cpuHz / stockHz cycles of
+//    the CPU budget, above or below 1; `dmaRun` feeds the converted count to
+//    Memory::advanceCycles so emuCycles stays in the 6502 domain (video
+//    beam / Disk II LSS / audio pacing unchanged).
 //
-// The Apple IRQ line is NOT wired to the Z80 (matches MAME: no
-// set_input_line from the bus side). CP/M runs with the Z80's own
-// interrupts disabled.
+// Not modelled — the four DIP switches: POM2 behaves as with all four OFF,
+// which is all MAME models. [B] Rev E schematic and manual pp. 2-31..2-34:
+// S1-1 off = the address translation (on, the Z80's addresses reach the bus
+// unchanged); S1-2 on = a higher-priority DMA device may take the bus; S1-3
+// on wires the Apple's /NMI and S1-4 on its /IRQ to the Z80, which then
+// reads $FF in the acknowledge cycle in every interrupt mode ("The interrupt
+// handler program should not attempt to service the interrupt. Instead,
+// control should be passed back to the 6502", p. 2-34). Also not
+// modelled: the 6502 "refresh" — the 6502 is let do one memory fetch after
+// every Z80 opcode fetch (p. 2-33), discarded. [F] The factory positions of
+// the switches are not in the pages read.
 
 #ifndef POM2_SOFTCARD_Z80_H
 #define POM2_SOFTCARD_Z80_H
@@ -85,15 +106,20 @@ public:
     void slotRomWrite(uint8_t low8, uint8_t v) override;
 
     /// Apple II RESET: Z80 reset + card disarmed + first-boot latch
-    /// re-set (MAME reset_from_bus, a2softcard.cpp:82-86).
+    /// re-set (MAME reset_from_bus, a2softcard.cpp:80-84).
     void onReset() override;
 
     // ── DMA bus mastery (consumed by EmulationController) ────────────
     bool dmaActive() const override { return enabled_; }
     int  dmaRun(int cycles6502) override;
-    /// The Z80 is clocked from the Apple bus (MAME a2softcard.cpp:41,
-    /// 1021800 x 2), not by the 6502 accelerator: under a Zip or TransWarp a
-    /// bus cycle costs cpuHz / stockHz cycles of the accelerated budget.
+    int  dmaStepOne() override;
+    double dmaPhase() const override;
+    /// The Z80 is clocked from the Apple bus (MAME a2softcard.cpp:42,
+    /// 1021800 x 2; [B] manual p. 2-30), not by the 6502 accelerator: under a
+    /// Zip or TransWarp a bus cycle costs cpuHz / stockHz cycles of the
+    /// accelerated budget, and under a FASTChip set below 1 MHz less than one
+    /// (bug hunt 2026-12-04: the ratio was clamped at 1, so the Z80 slowed
+    /// down with the 6502).
     /// Refused outside [1e5, 1e9] Hz, the last clock kept, as on the other
     /// Z80 cards (ApplicardCard::setCpuClock): a bus cycle costs
     /// cpuHz / stockHz cycles, and a clock of 10 GHz made every one of the
@@ -144,6 +170,8 @@ private:
     double busCarry_   = 0.0;     // fractional accelerated cycles owed
     double busRatio_   = 1.0;     // dmaRun's CPU cycles per bus cycle, for stampAccess
     void   stampAccess();         // put the Z80's access position in the 6502's in-flight count
+    void   beginSlice();          // the 6502's in-flight count cleared, busRatio_ from the clocks
+    int    runInstruction();      // one whole instruction; the CPU cycles it advanced
 };
 
 #endif // POM2_SOFTCARD_Z80_H

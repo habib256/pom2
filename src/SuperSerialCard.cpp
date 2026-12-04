@@ -574,7 +574,17 @@ void SuperSerialCard::serviceMachinePeer(int cycles)
             peerTxAcc_ += cycles;
             std::vector<uint8_t> replies;
             size_t taken = 0;
-            while (!txBuf.empty() && peerTxAcc_ >= perChar) {
+            // Back-pressure: the peer takes no more while it still holds
+            // more than kPeerRxBackPressure bytes to send down the line. A
+            // VSDrive read request is 5 bytes and its answer 522, so a guest
+            // that sent requests and never took the answers grew this queue
+            // without bound: ~1.2 MB per emulated second at 115 200 baud
+            // (bug hunt 2026-12-04). [F] What a real host does is not
+            // measured: an ADTPro server blocked in its serial write stops
+            // reading, which is the shape taken here; how much its OS
+            // buffers first is the host's, and this bound is POM2's.
+            while (!txBuf.empty() && peerTxAcc_ >= perChar &&
+                   peerRx_.size() + replies.size() <= kPeerRxBackPressure) {
                 const uint8_t b = txBuf.front();
                 txBuf.pop_front();
                 peerTxAcc_ -= perChar;
@@ -582,6 +592,9 @@ void SuperSerialCard::serviceMachinePeer(int cycles)
                 machinePeer_->receiveFromGuest(b, replies);
             }
             if (txBuf.empty()) peerTxAcc_ = 0.0;
+            // Held back, the line is idle: no burst of banked character
+            // times when the peer catches up.
+            else if (peerTxAcc_ > perChar) peerTxAcc_ = perChar;
             if (!replies.empty()) {
                 if (peerRx_.empty()) peerRxAcc_ = 0.0;
                 peerRx_.insert(peerRx_.end(), replies.begin(), replies.end());
@@ -811,7 +824,7 @@ uint8_t SuperSerialCard::connectionEdgeSourcesLocked(bool nowConnected) const
     // the Command Register (IRD) is set to a 1 to disable IRQB**." Same
     // sentence in the Rockwell R6551 and R65C51. So the edge needs DTR
     // asserted AND IRD clear — exactly `rxIrqEnable_`. MAME tests only
-    // `m_dtr` ([D] mos6551.cpp:534-555 @ mame0287) and POM2 copied it, so a
+    // `m_dtr` ([D] mos6551.cpp:534-555 @ mame0289) and POM2 copied it, so a
     // driver using command $0B (DTR on, IRD=1 — what the Apple 341-0065-A
     // firmware, the //c ROM and every polling driver write) took an IRQ no
     // 6551 would raise, with no handler to clear it: ProDOS died with
@@ -877,7 +890,7 @@ void SuperSerialCard::advanceCycles(int cycles)
     // empty transmit register re-interrupts once per character time, so a
     // driver whose queue ran dry is woken again as soon as it refills it.
     // ([D] MAME models it by cycling through STATE_START, mos6551.cpp:725-762
-    // @ mame0287; AppleWin raises nothing, and diverges the other way.)
+    // @ mame0289; AppleWin raises nothing, and diverges the other way.)
     // Held behind an inactive CTS the byte is not sent and TDRE stays 0, so
     // there is nothing to re-announce.
     if (txIrqEnable_ && !tdrHeld_ && bytesPerSecond_ > 0.0 && cycles > 0) {
@@ -1197,7 +1210,7 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
                 // mos6551.cpp:37-39 inits `m_dsr(1), m_dcd(1)` and
                 // device_reset sets both status bits; AppleWin is explicit
                 // ("DSR is active low (see SY6551 datasheet)",
-                // SerialComms.cpp:864 — it returns ST_DSR|ST_DCD when
+                // SerialComms.cpp:818-819, 862-863 @ d3c98bae — it returns ST_DSR|ST_DCD when
                 // nothing is attached). POM2 had the sense inverted, so a
                 // carrier-aware guest saw "online" with an idle listener
                 // and "NO CARRIER" the instant a client connected.

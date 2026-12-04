@@ -20,7 +20,7 @@ namespace pom2 {
 
 uint8_t Hd6845Crtc::writeMask(int n)
 {
-    // MAME mc6845.cpp:237-252.
+    // MAME mc6845.cpp:236-251 @ dc524e15.
     switch (n) {
         case 0: case 1: case 2: case 3: case 8:  return 0xFF;
         case 4: case 6: case 7:                  return 0x7F;
@@ -40,7 +40,7 @@ void Hd6845Crtc::reset()
     //     registers shown in Table 1 (R0-R17) are not affected by RES and
     //     remain unchanged". So the cursor address R14/R15 SURVIVES (and
     //     R16/R17, never strobed here). This class has no counters to clear.
-    // [D] MAME mc6845.cpp:1265-1291 @ mame0287 zeroes the cursor, latch and
+    // [D] MAME mc6845.cpp:1020-1046 @ mame0289 zeroes the cursor, latch and
     //     light pen under its own "TODO: none of these should reset unless
     //     otherwise proven" — contradicted by the datasheet, not followed.
     // [F] The address register (AR) is not in R0-R17 and the datasheet does
@@ -88,7 +88,7 @@ double Hd6845Crtc::fieldRateHz(double charClockHz) const
     //     The UltraTerm's 80x48 table (R0=122, R4=57, R5=1, R9=7, R8=3) gives
     //     262.5 lines, 59.98 Hz — the NTSC field rate a monitor locks to —
     //     where frameRateHz() gives MAME's 30.1 Hz two-field frame.
-    // [D] MAME mc6845.cpp:674-776 @ mame0287 calls update_cursor_state once
+    // [D] MAME mc6845.cpp:564-666 @ mame0289 calls update_cursor_state once
     //     per vertical cycle, i.e. once per FRAME in this mode; its opt-in
     //     m_interlace_fields (0b45ad90c8, mos8563 only) is the field count.
     const bool interlaced = (r_[8] & 0x01) != 0;
@@ -124,7 +124,7 @@ bool Hd6845Crtc::cursorBlinkOn(uint64_t fieldIndex) const
     //     drawing in HLN014 (HD46505R) Table 6-1 note 5 and Table 6-3. So a
     //     16-field blink is 8 fields lit and 8 dark: bit 3 (16) or bit 4 (32)
     //     of the FIELD counter.
-    // [D] MAME mc6845.cpp:885-913 @ mame0287 toggles every 16/32 frames
+    // [D] MAME mc6845.cpp:775-803 @ mame0289 toggles every 16/32 frames
     //     (the Motorola MC6845 sheet's Fig. 15 puts "16 or 32 Times Field
     //     Period" on the lit phase alone) — a different chip's drawing.
     // [F] Hitachi's own Fig. 15 note (p. 461), "changed into display or
@@ -142,7 +142,7 @@ bool Hd6845Crtc::cursorBlinkOn(uint64_t fieldIndex) const
 bool Hd6845Crtc::cursorVisible(int ra, uint16_t lineAddr, bool blinkOn,
                                int& cursorX) const
 {
-    // HD6845S check_cursor_visible, mc6845.cpp:546-569.
+    // HD6845S check_cursor_visible, mc6845.cpp:568-591 @ dc524e15.
     if (!blinkOn) return false;
     const int cursor = cursorAddress();
     if (cursor < lineAddr || cursor >= lineAddr + horizDisplayed())

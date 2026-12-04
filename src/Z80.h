@@ -23,8 +23,9 @@
 // dma_r/dma_w — NOT a plain +$1000 wrap; see SoftCardZ80.h) and routes
 // everything through Memory::memRead/memWrite.
 //
-// Reference: MAME src/devices/cpu/z80/z80.cpp (flag semantics, T-states)
-// and Sean Young's "The Undocumented Z80 Documented" (X/Y flags, MEMPTR,
+// Reference: [D] MAME src/devices/cpu/z80/z80.cpp @ mame0289 (f34f0250)
+// (flag semantics, T-states) and [B] Sean Young's "The Undocumented Z80
+// Documented" v0.91, 2005 — behaviour measured on Z80s (X/Y flags, MEMPTR,
 // IXH/IXL, DD CB result write-back). Validated against Frank Cringle's
 // zexdoc + zexall exercisers — zexall requires the undocumented X/Y flag
 // behaviour *and* MEMPTR (BIT n,(HL) leaks WZ's high byte into X/Y), so
@@ -37,9 +38,17 @@
 //    internal T of (IX+d), the 2 of a DDCB/FDCB op, the 1 before a stack
 //    push). The SoftCard stamps its Apple bus accesses with it. Other
 //    internal T-states come after the last access and move no stamp.
-//  - IM0 assumes the interrupting device places an RST opcode on the bus
-//    (the only IM0 use ever seen on Apple II SoftCard software: none —
-//    CP/M runs with interrupts disabled).
+//  - IM0 assumes the interrupting device places an RST opcode on the bus.
+//    [B] Young § 5.2: any instruction on the bus is executed. [F] Only RST
+//    bytes are modelled: every source POM2 has drives one — the ALS CP/M
+//    Card $F7 (RST 30, its schematic: AlsCpmCard.h); the Microsoft SoftCard
+//    would read $FF (its manual p. 2-34), but its interrupt switches are not
+//    modelled (SoftCardZ80.h).
+//  - HALT: [B] Young § 5.4 — the Z80 keeps re-executing it (M1 cycles, R
+//    counting) until an interrupt; the PC is increased before the routine is
+//    called. Here the PC is already past the HALT and the idle 4-T steps
+//    bump R but make no bus access. [F] Not modelled: the M1 fetches a
+//    halted Z80 still puts on its bus (a SoftCard's would reach the Apple's).
 //  - The SCF/CCF X/Y flags use the "copy from A" NMOS rule (no Q-register
 //    model); this is the behaviour zexall's CRCs were computed against.
 
@@ -67,13 +76,25 @@ public:
     /// Side-effect-free read for an observer (the OS-call trace). A bus whose
     /// reads touch a latch or the 6502's I/O must override it.
     virtual uint8_t z80Peek(uint16_t addr) { return z80MemRead(addr); }
+    /// The interrupt acknowledge cycle (M1 with IORQ), in every interrupt
+    /// mode: returns the byte the interrupting device drives on the data bus
+    /// (IM 0 opcode, IM 2 vector low byte; read and ignored in IM 1).
+    /// `latched` is the byte setIrqLine() was given. A card whose request is
+    /// cleared BY this cycle overrides it — the ALS CP/M Card's tick
+    /// flip-flop is preset by INTAK (AlsCpmCard.h). Same shape as MAME's
+    /// `irq_acknowledge_callback`.
+    virtual uint8_t z80IntAck(uint8_t latched) { return latched; }
 };
 
 class Z80;
 
 /// Told of every instruction before it runs — not of an interrupt entry, a
 /// HALT idle cycle or the opcode behind a DD/FD prefix. Unset, it costs one
-/// pointer test per step().
+/// pointer test per step(). ONE observer watches every card Z80 (SlotBus::
+/// setZ80Observer): it tells them apart by the `Z80&` it is handed — the
+/// OS-call trace keeps its BDOS calls in flight per Z80 (OsCallTrace::
+/// bdosPending_), so two card Z80s running CP/M at once (a Premium SoftCard
+/// //e beside an Applicard) are paired each with its own.
 /// Its `onCardLine` (CardTraceSink.h) takes the card's own lines — the
 /// SoftCard II's 6502 BIOS calls (SoftCard2Protocol.h) — while it is hung.
 class Z80Observer : public CardTraceSink
@@ -108,10 +129,12 @@ public:
         uint8_t  irqData = 0xFF;
         /// A DD/FD prefix retired by the previous step() whose opcode
         /// hasn't been fetched yet (0 = none, 1 = IX, 2 = IY). Each
-        /// prefix is its own interruptible-boundary 4-T M1 cycle — but
-        /// INT/NMI are NOT accepted between a prefix and its opcode
-        /// (hardware defers them), so step() skips the interrupt check
-        /// while this is set. Folding a whole DD/FD run into one step()
+        /// prefix is its own 4-T M1 cycle — but INT/NMI are NOT accepted
+        /// between a prefix and its opcode, so step() skips the interrupt
+        /// check while this is set. [B] Young § 5.5 (p. 22): a long run of
+        /// DDs or FDs accepts no interrupt, tested with INT. [F] For NMI it
+        /// is Young's expectation, untested ("I imagine the same holds");
+        /// settled by an NMI raised into a DD run on a real Z80. Folding a whole DD/FD run into one step()
         /// let a prefix sea consume unbounded T-states in one call.
         uint8_t  pendingPrefix = 0;
     };
@@ -178,7 +201,7 @@ private:
     static void    initTables();
 
     /// Re-derive X/Y/H/PV on the REPEAT branch of INIR/OTIR/INDR/OTDR.
-    /// MAME `z80.cpp:580-604` block_io_interrupted_flags(); `ioByte` is the
+    /// [D] MAME `z80.cpp:580-604` @ mame0289 (f34f0250) block_io_interrupted_flags(); `ioByte` is the
     /// byte just transferred. Must be called AFTER `pc -= 2`.
     void blockIoInterruptedFlags(uint8_t ioByte);
 

@@ -238,9 +238,9 @@ int main()
             assert(c->isMotorOn() && "after a hard reset the motor coasts again");
         }
         {   // The SAME write with the motor running is write DATA, not a
-            // mode: the IWM takes a mode only while idle (MAME iwm.cpp:283
+            // mode: the IWM takes a mode only while idle (MAME iwm.cpp:287-293
             // dispatch, `if(m_active) data_w(data); else mode_w(data);`,
-            // tag mame0287). A 5.25" write opens with an $FF sync byte sent
+            // tag mame0289). A 5.25" write opens with an $FF sync byte sent
             // through $C0nF with Q6 already high; latching it as a mode
             // armed bit 2 and killed the coast for the rest of the session,
             // because nothing ever clears iwmMode

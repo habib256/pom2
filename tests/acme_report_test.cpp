@@ -402,6 +402,35 @@ void testEdges()
     assert(load(m, r));
     assert(m.c.skipped == 1 && m.c.entries == 1 && m.line(0x0000) == 0 && m.line(0x0800) == 2);
 
+    // The last 32-bit address: skipped, and the loop over its bytes ends
+    // (with a 32-bit `unsigned long`, MSVC and wasm32, it never did).
+    r = "\n; ******** Source: a.a\n";
+    r += row(1, "ffffffff", "ea", "\tnop");
+    r += row(2, "fffffff8", "0102030405060708...", "\t!fill 12, 1");
+    r += row(3, "0800", "ea", "\tnop");
+    assert(load(m, r));
+    assert(m.c.skipped == 2 && m.c.entries == 1 && m.line(0x0800) == 3);
+
+    // !pseudopc arithmetic that would overflow is refused before it is
+    // computed (signed overflow is undefined behaviour); in range, it maps.
+    for (const char* expr : {"$ffffffffff * $ffffffffff", "$ffffffffff << 40", "$8000000000 * $10000000"}) {
+        r = "\n; ******** Source: a.a\n";
+        r += row(1, "", "", "\t*= $1000");
+        r += row(2, "", "", (std::string("\t!pseudopc ") + expr + " {").c_str());
+        r += row(3, "1000", "ea", "\tnop");
+        r += row(4, "", "", "\t}");
+        r += row(5, "1001", "ea", "\tnop");
+        assert(load(m, r));
+        assert(m.c.unresolved == 1 && m.line(0x1001) == 5 && m.line(0x1000) == 0);
+    }
+    r = "\n; ******** Source: a.a\n";
+    r += row(1, "", "", "\t*= $1000");
+    r += row(2, "", "", "\t!pseudopc $10 * $100 + (1 << 4) {");
+    r += row(3, "1000", "ea", "\tnop");
+    r += row(4, "", "", "\t}");
+    assert(load(m, r));
+    assert(m.c.unresolved == 0 && m.line(0x1010) == 3);
+
     // Two rows on one address (overlays): the first keeps it.
     r = "\n; ******** Source: a.a\n";
     r += row(1, "", "", "\t*= $0800");

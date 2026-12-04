@@ -198,6 +198,7 @@ bool Debugger::gateOpens(GateMap& gates, const DebugAddress& key, uint64_t video
     if (g.valueOn && value >= 0 && !compare(g.valueCompare, static_cast<unsigned>(value), g.value))
         return false;
     if (replaying_) return true;          // the past, read again: nothing counts
+    if (haltedIdle_ && !haltedArrival_) return false;   // a halted CPU's idle step: not a pass
     s.countedAt = serial_;
     s.countedWrite = write;
     return ++s.passes > g.ignore;
@@ -409,7 +410,12 @@ void Debugger::onStepCompleted(const M6502& cpu, uint16_t pc, int cycles)
     // The resumed instruction has executed: its amnesty is spent (DBG-1).
     if (!amnesties_.empty()) takeAmnesty(pc);
     osCalls_.retire6502();                 // ...and so is its trace offer
-    if (trace_) trace_->after(cpu, cycles);
+    // A halted CPU's idle step (noteHaltedIdle): the time passes — the heat
+    // and the profile's cycles count it — but no instruction ran, so there is
+    // no trace line, no visit and no history entry.
+    const bool ran = !haltedIdle_;
+    haltedArrival_ = false;                // the first idle offer has been made
+    if (trace_ && ran) trace_->after(cpu, cycles);
     if (cycles <= 0) return;
     if (heat_) heat_->noteHeatRetired(cpu.getStackPointer(), cycles, frameOfRetired(cycles));
     if (profiling_) {
@@ -417,10 +423,10 @@ void Debugger::onStepCompleted(const M6502& cpu, uint16_t pc, int cycles)
         auto& entry = profile_[{pc, curBank_}];
         entry.bank = curBank_;
         entry.pc = pc;
-        ++entry.visits;
+        if (ran) ++entry.visits;
         entry.cycles += static_cast<uint64_t>(cycles);
     }
-    if (historyEnabled_) {
+    if (historyEnabled_ && ran) {
         history_[historyHead_] = {pc, cpu.getProgramCounter(), cpu.getAccumulator(),
             cpu.getXRegister(), cpu.getYRegister(), cpu.getStatusRegister(),
             cpu.getStackPointer(), cycles, curBank_};
@@ -466,13 +472,18 @@ void Debugger::onInterruptEntered(const M6502& cpu, uint16_t interruptedPc, int 
 
 std::vector<Debugger::ProfileEntry> Debugger::profile(std::size_t limit) const
 {
+    // The Debugger panel asks for the top 20 every frame, under stateMutex:
+    // only those are ordered (partial_sort), not every PC ever profiled.
     std::vector<ProfileEntry> out;
+    out.reserve(profile_.size());
     for (const auto& entry : profile_)
         if (entry.second.visits) out.push_back(entry.second);
-    std::sort(out.begin(), out.end(), [](const ProfileEntry& a, const ProfileEntry& b) {
+    const auto hotter = [](const ProfileEntry& a, const ProfileEntry& b) {
         return a.cycles != b.cycles ? a.cycles > b.cycles : DebugAddress{a.pc,a.bank} < DebugAddress{b.pc,b.bank};
-    });
-    if (out.size() > limit) out.resize(limit);
+    };
+    const std::size_t keep = std::min(limit, out.size());
+    std::partial_sort(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(keep), out.end(), hotter);
+    out.resize(keep);
     return out;
 }
 
@@ -610,7 +621,7 @@ void Debugger::beginStep(uint16_t pc, bool explicitStep)
     }
     // Both entries reach here — the run loop's onInstruction and F7's
     // explicit step — so a tracer sees every instruction going IN.
-    if (trace_) trace_->before(pc, curBank_);
+    if (trace_ && !haltedIdle_) trace_->before(pc, curBank_);
     // The memory heatmap is offered the instruction only once it is going
     // to run: an explicit step always runs it (or takes an interrupt, which
     // the heatmap is told of); the run loop offers it in onInstruction,

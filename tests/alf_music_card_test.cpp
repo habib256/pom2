@@ -292,6 +292,32 @@ void testNoise()
         for (int t = 0; t < 32 * 500 && same; ++t) { a.stepTick(); b.stepTick(); same = a.output[3] == b.output[3]; }
         expect(same && a.rng == b.rng, "a write to the noise control clears the shift register");
     }
+    // ...and the output follows the cleared register AT ONCE: it is the
+    // register's last stage. The block above only compared after a shift,
+    // so it never saw the old level left standing until the next one.
+    {
+        sn::ChipSynth chip;
+        chip.powerOn(sn::kSN76489);
+        chip.write(0xE4);
+        int guard = 0;
+        while (chip.output[3] == 0 && guard++ < 32 * 40000) chip.stepTick();
+        expect(chip.output[3] == 1, "the white noise reaches a high output");
+        chip.write(0xE4);
+        expect(chip.output[3] == (chip.rng & 1u) && chip.output[3] == 0,
+               "the noise output drops with the cleared register, before any shift");
+    }
+    // The seeded 1 comes out fourteen shifts after the write (periodic, N/512).
+    {
+        sn::ChipSynth chip;
+        chip.powerOn(sn::kSN76489);
+        for (uint8_t b : { 0x9F, 0xBF, 0xDF, 0xF0, 0xE0 }) chip.write(static_cast<uint8_t>(b));
+        int t = 0;
+        while (chip.output[3] == 0 && t < 32 * 16) { chip.stepTick(); ++t; }
+        expect(chip.output[3] == 1 && chip.mix() != 0.0f, "periodic noise reaches its high shift");
+        chip.write(0xE0);                                    // same value: still a restart
+        expect(chip.output[3] == 0 && chip.mix() == 0.0f,
+               "an R6 write drops the noise output at once (the last stage is the output)");
+    }
 }
 
 // ── 6. Stereo routing ─────────────────────────────────────────────────────

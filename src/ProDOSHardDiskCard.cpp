@@ -761,6 +761,8 @@ void ProDOSHardDiskCard::loadSnapshotState(const uint8_t* data, std::size_t len)
     // before the modulo wrap, handing the guest one wrong byte (and
     // corrupting one byte of the wrong block on the write path).
     if (streamOffset >= 512) streamOffset = 0;   // untrusted input
+    // An interrupted transfer belongs to the timeline left behind.
+    abortStream_ = abortFailed_ = false;
     // Not in the blob: a block restored mid-stream is decided again here.
     blockWriteLatched_ = streamOffset != 0 && cur().isLoaded() &&
                          !cur().isWriteProtected();

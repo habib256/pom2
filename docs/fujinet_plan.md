@@ -69,8 +69,11 @@ unit.
 - **TCP** — POM2 listens on `127.0.0.1:1985`; a FujiNet *desktop build* running
   alongside connects in. The everyday case.
 - **USB CDC-ACM serial** — POM2 opens a serial device (`/dev/ttyACM0`,
-  `/dev/cu.usbmodem*`, `COM3`) and talks to a **physical FujiNet board** over
-  its USB port. The spec explicitly blesses this ("any medium providing a
+  `/dev/cu.usbmodem*`, `COM3`). *(Corrected 2026-12-03: no FujiNet board
+  firmware speaks SP-over-SLIP — only the PC build defines `DEV_RELAY_SLIP`,
+  fujinet-firmware `lib/devrelay/README.md` @ 3e27b25 — so the peer here is
+  FujiNet-PC built with `SLIP_PROTOCOL=COM` on a crossed serial link; the
+  "physical board" below is the original plan, not a peer that exists.)* The spec explicitly blesses this ("any medium providing a
   transparent, duplex, lossless byte stream"), and it is what makes POM2 able
   to drive real hardware rather than only a software peer.
 
@@ -656,8 +659,8 @@ the functionality with 0 % of that maintenance burden.
 
 That user feedback arrived in October 2026. Bundling upstream's released
 executables avoids the source-build coupling described above. Linux ARM has
-no stable upstream FujiNet-PC Apple executable, so that package still uses a
-physical FujiNet board or a separately built desktop peer.
+no stable upstream FujiNet-PC Apple executable, so that package needs a
+separately built desktop peer (no board firmware speaks SP-over-SLIP).
 
 ## 9. Threading and the frame-hitch budget
 
@@ -671,7 +674,8 @@ to machine state, for the duration of the round trip.
 
 - On **loopback** (the normal case: FujiNet desktop on the same machine) a
   round trip is well under a millisecond. Invisible.
-- On **USB CDC** (a real FujiNet board) expect single-digit milliseconds per
+- On **USB CDC** (planned for a real board, which turned out not to speak
+  the protocol — see § transports) expect single-digit milliseconds per
   call — under a frame at 60 Hz, and the real machine is slower still, because
   a real SmartPort call is not fast either.
 - On **LAN**, tens of milliseconds are possible: a dropped frame or two during
@@ -855,7 +859,8 @@ what will bite during implementation.
    network, no firmware build, no hardware):
    - **TCP:** against a FujiNet desktop build — boot `CONFIG`, mount a disk
      from a TNFS host, run an `N:` client (weather or telnet app).
-   - **Serial:** against a physical FujiNet board over USB — same three steps,
+   - **Serial:** against FujiNet-PC's COM build on a crossed serial link (no
+     board firmware speaks SP-over-SLIP, see the transports note) — same three steps,
      plus unplug/replug mid-session to exercise hot-plug, plus confirm the
      board does **not** reboot when POM2 opens and closes the port (the DTR/RTS
      check from [6.3](#63-serialport-and-the-usb-cdc-acm-transport)).

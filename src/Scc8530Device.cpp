@@ -1450,8 +1450,8 @@ int Scc8530Device::rxWordLength(int index) const
 }
 
 /// [B] Zilog SCC Technical Manual 00-2057-03 § 7.1.6, Table 7-3 p. 7-8: Tx
-/// bits/char are WR5 D6-D5 (00=5, 01=7, 10=6, 11=8; [D] MAME z80scc.cpp:1413
-/// @ mame0287). [F] "5 or less" taken as 5 — the sub-5-bit encoding is not modelled.
+/// bits/char are WR5 D6-D5 (00=5, 01=7, 10=6, 11=8; [D] MAME z80scc.cpp:1414
+/// @ mame0289). [F] "5 or less" taken as 5 — the sub-5-bit encoding is not modelled.
 int Scc8530Device::txWordLength(int index) const
 {
     static constexpr int kBits[4] = {5, 7, 6, 8};
@@ -1460,7 +1460,7 @@ int Scc8530Device::txWordLength(int index) const
 
 /// The TRANSMIT frame in half-bit periods (1.5 stop bits is legal), sized
 /// from WR5 per the manual — NOT from WR3 as MAME's `update_serial`
-/// (z80scc.cpp:2849 @ mame0287) does for both directions (AMONT FAUX, DEV §
+/// (z80scc.cpp:2853 @ mame0289) does for both directions (AMONT FAUX, DEV §
 /// Z8530). The start bit kept in sync modes (WR4 D3-D2 = 00) is MAME's, [F].
 int Scc8530Device::frameHalfBits(int index) const
 {

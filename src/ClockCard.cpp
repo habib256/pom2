@@ -153,7 +153,7 @@ void ClockCard::onReset()
     //     progress. Until then this function zeroed those four while its own
     //     comment said the chip had no reset: a program that latched TIME
     //     READ, took a Ctrl-Reset and shifted the time out read zeros.
-    // [D] MAME upd1990a.cpp:89 @ mame0287 sets `m_testmode = false` in
+    // [D] MAME upd1990a.cpp:89 @ mame0289 sets `m_testmode = false` in
     //     device_start (power applied to the EMULATED device), which is this
     //     object's construction here, not a bus reset.
     // [F] The chip's state when its battery is first connected: the data
@@ -297,7 +297,7 @@ std::time_t chipFieldsToTime(std::tm desired, int dow, int hostYear)
 void ClockCard::commitTimeSetFromShiftReg()
 {
     // MODE_TIME_SET: the 40 bits go into the time counter as they are
-    // ([D] MAME upd1990a.cpp:257-259 @ mame0287). POM2 has no separate
+    // ([D] MAME upd1990a.cpp:257-259 @ mame0289). POM2 has no separate
     // time counter (we synthesise BCD bytes from `timeFn()` each read), so
     // we decode shiftReg → time_t and HOLD it (NEC p. 797); the delta to
     // the host clock is taken at release (releaseHeldCounter).
@@ -471,7 +471,7 @@ void ClockCard::programTpTimer(uint8_t mode)
         // function mode only" — save the one exception p. 797 writes down:
         // "When TEST MODE is released by Register Hold MODE [000], TP
         // terminal is 64 Hz output." [D] MAME upd1990a.cpp:222-228 @
-        // mame0287 set 64 Hz on EVERY Hold; master 5cc9a8d408:260-264 does
+        // mame0289 sets 64 Hz on EVERY Hold; master 5cc9a8d408:260-264 does
         // what NEC says. Audit parite-upd1990a constat 3.
         if (wasTest) setTpRate(kChipXtalHz / 512);                   // 64 Hz
         break;

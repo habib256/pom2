@@ -56,7 +56,7 @@ void EmulationController::setVideoStandard(VideoStandard s)
     // makes the Disk II boot ROM miss every nibble on its fixed bus clock.
     // Custom 2x/4x CPU-frequency settings retain their existing clock model.
     const int requestedBase = baseCyclesPerFrame_.load();
-    const int base = requestedBase == 1'000'000 ? vt.cyclesPerFrame : requestedBase;
+    const int base = pom2::budgetIsUnpaced(requestedBase, vt.cyclesPerFrame) ? vt.cyclesPerFrame : requestedBase;
     const double hz = static_cast<double>(vt.cpuClockHz) *
         (base > 0 ? static_cast<double>(base) / vt.cyclesPerFrame : 1.0);
     cpuClockHz_.store(hz);
@@ -71,8 +71,8 @@ void EmulationController::setVideoStandard(VideoStandard s)
     // Retune the 1-bit speaker's cycle→sample reconstruction to the standard's
     // actual CPU clock (PAL ≈ 1.0156 MHz vs NTSC ≈ 1.0227 MHz). Without this
     // the audio path assumed NTSC under PAL and starved the reconstructor,
-    // glitching continuous speaker music. (AY/SSI263 device clocks stay at the
-    // NTSC nominal by design — their 0.7 % delta is an inaudible pitch approx.)
+    // glitching continuous speaker music. (The cards' AY / 6522 clocks follow the
+    // standard too: setStandardClock in the slot loop below, SlotBusClock.h.)
     if (spk) spk->setCpuClock(hz);
     // Same starvation applies to the cassette's realtime pulse monitor (its
     // tape-FILE timebase intentionally stays NTSC-nominal — format spec).
@@ -130,7 +130,7 @@ EmulationController::EmulationController(AudioDevice::OutputMode audioMode)
     audioDev = std::make_unique<AudioDevice>(audioMode);
     tape     = std::make_unique<CassetteDevice>();
     tape->setAudioOutputSampleRate(audioDev->getActualSampleRate());
-    tape->setAudioAvailable(audioDev->isAvailable());
+    tape->setAudioAvailable(true);   // not isAvailable(): an output opened LATER (AudioDeviceWatch) left the tape monitor mute for the session; the queue is bounded
     // A host device that failed to open still takes its sources: the output
     // may appear later and be opened then (AudioDeviceWatch.h), and a source
     // left out here would stay silent after that. An offline device never
@@ -255,6 +255,12 @@ EmulationController::~EmulationController()
     if (worker.joinable()) worker.join();
 #endif
 
+    // `debugger_` is destroyed before `mem`'s cards, which may point into its
+    // OS-call trace (setOsCallTrace): unhook them now the worker is joined.
+    mem.slotBus().setCardTrace(nullptr);
+    mem.slotBus().setZ80Observer(nullptr);
+    processor.setDebugHook(nullptr);
+
     // Stop the deferred 3.5" write-back thread while `stateMtx` and the drives
     // are still alive: it takes that lock to report each commit, and member
     // destruction order would have destroyed the mutex first (it is declared
@@ -265,8 +271,7 @@ EmulationController::~EmulationController()
     // its worker is process-wide, and a commit still running at exit would
     // leave nothing worse than temp debris — but it would lose the write.
     pom2::drainMediaCommits();
-    // The //c+ 3.5" disks the quit's flush could not save: to a rescue copy.
-    for (auto* image : {image35Int.get(), image35Ext.get(), image35Ext2.get()}) if (image) (void)image->rescueUnsaved("Disk35");
+    rescueOnboardDisk35();   // the //c+ 3.5" disks the quit's flush could not save
 
     // Tear down audio first so the callback thread is drained before the
     // sources it's pulling from go away.
@@ -823,11 +828,11 @@ void EmulationController::waitUntilParkedHard()
     // Block until the worker has ACTUALLY parked — this is a hard
     // guarantee, not best-effort. stop()'s callers — applyProfile /
     // restartEmulationFromSettings / ~MainWindow — proceed to tear down
-    // slot cards, reload ROMs and re-plug the SlotBus largely OUTSIDE
-    // stateMutex; if this returned with the worker still in flight (as
+    // slot cards, reload ROMs and re-plug the SlotBus in several separate
+    // stateMutex scopes (ProfileSwitch.cpp); if this returned with the worker still in flight (as
     // the earlier bounded 200 ms poll could on a loaded host or behind a
-    // long-held stateMutex), the rebuild would race processor.run() —
-    // use-after-free on the SlotBus. waitUntilParked()'s bounded poll is
+    // long-held stateMutex), the CPU would run on a half-built
+    // machine between two of them. waitUntilParked()'s bounded poll is
     // kept for the rewind scrub path, where overrunning is recoverable
     // and UI responsiveness wins.
     //
@@ -926,18 +931,7 @@ bool EmulationController::bootFromSlot(int slot)
             "SmartPort bus — booting through the ROM's reset scan");
         mem.setIicSmartPortArmed(false);
         processor.hardReset();
-        workerParked_.store(false);
-        // Same invariant setMode() and start() carry, and the same line the
-        // not-bootable branch below already had: the bus is silenced whenever
-        // the machine is not Running, and this path resumes it by storing the
-        // mode directly. Booting from a PAUSED machine (toolbar Pause, a
-        // debugger breakpoint or paused rewind scrub) therefore ran the whole
-        // session mute — every Boot button in the Library reaches here.
-        if (audioDev) audioDev->setSuspended(false);
-        stepsPending.store(0);   // Running cancels queued steps, as setMode()
-        resumeTruncate_.store(pom2::RewindBuffer::kNoFrame);
-        mode.store(Mode::Running);
-        wakeCv.notify_all();
+        runAfterBoot();
         return true;
     }
     if (!hasBootDispatch) {
@@ -950,12 +944,7 @@ bool EmulationController::bootFromSlot(int slot)
         // the //c F8 autostart must see its real $C500 firmware.
         mem.setIicSmartPortArmed(false);
         processor.hardReset();
-        workerParked_.store(false);  // same setter-thread invariant as setMode()
-        if (audioDev) audioDev->setSuspended(false);  // ditto for the bus
-        stepsPending.store(0);   // Running cancels queued steps, as setMode()
-        resumeTruncate_.store(pom2::RewindBuffer::kNoFrame);
-        mode.store(Mode::Running);
-        wakeCv.notify_all();
+        runAfterBoot();
         return false;   // the machine is running, but NOT off this card
     }
     // Prime text page 1 with $A0 (space + high bit set) — what the Monitor
@@ -993,12 +982,7 @@ bool EmulationController::bootFromSlot(int slot)
     if (debugger_) { debugger_->setOwnWrites(false); debugger_->clearForTimeJump(); syncDebugHook(); markReplayBarrier(); }
     processor.hardReset();
     processor.setProgramCounter(cnxx);
-    workerParked_.store(false);  // same setter-thread invariant as setMode()
-    if (audioDev) audioDev->setSuspended(false);   // ditto for the bus
-    stepsPending.store(0);   // Running cancels queued steps, as setMode()
-    resumeTruncate_.store(pom2::RewindBuffer::kNoFrame);
-    mode.store(Mode::Running);
-    wakeCv.notify_all();
+    runAfterBoot();
     pom2::log().info("Emul",
         "Boot via slot " + std::to_string(slot) + " ROM ($C" +
         std::to_string(slot) + "00)");
@@ -1038,10 +1022,21 @@ void EmulationController::holdMachine()
     ++machineHolds_;
 }
 
-bool EmulationController::releaseMachineHold()
+bool EmulationController::releaseMachineHold(bool wantRun, bool* wasLast,
+                                             bool decidedStop, bool* stopDecided)
 {
     std::lock_guard<std::mutex> lk(rebuildMtx_);
-    if (machineHolds_ > 0 && --machineHolds_ > 0) return false;   // the last one gets it
+    if (machineHolds_ > 0 && --machineHolds_ > 0) {
+        // Another sequence still holds: the last one gets this run too — or
+        // this sequence's explicit "end stopped", which outranks any run.
+        runOwedToHolds_ = runOwedToHolds_ || wantRun;
+        stopDecidedByHolds_ = stopDecidedByHolds_ || decidedStop;
+        if (wasLast) *wasLast = false;
+        return false;
+    }
+    if (wasLast) *wasLast = true;
+    if (stopDecided) *stopDecided = stopDecidedByHolds_;
+    stopDecidedByHolds_ = false;
     const bool owed = runOwedToHolds_;
     runOwedToHolds_ = false;
     return owed;
@@ -1157,8 +1152,8 @@ void EmulationController::waitUntilParked()
     // No worker thread (e.g. headless construction without start()) → nothing
     // can run the CPU, so a restore is already safe.
     if (!worker.joinable()) return;
-    // The worker parks within one frame (≤ ~16 ms at 60 Hz; sooner under
-    // turbo). Bounded spin so a stuck worker can't hang the UI thread.
+    // The worker parks within one frame (≤ ~20 ms PAL / ~17 ms NTSC; sooner
+    // under turbo). Bounded spin so a stuck worker can't hang the UI thread.
     for (int i = 0; i < 200 && !workerParked_.load(); ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
@@ -1259,7 +1254,7 @@ void EmulationController::rewindEndAndResume(size_t index)
 
 void EmulationController::captureRewindLocked()
 {
-    // A scrub owns the ring: a worker that overran stop()'s 200 ms park wait
+    // A scrub owns the ring: a worker that overran waitUntilParked's 200 ms wait
     // would otherwise drop the frames after the one on screen.
     if (scrubIndex_.load() != pom2::RewindBuffer::kNoFrame) return;
     noteMediaWrite();   // a rewind may not cross a media write
@@ -1651,8 +1646,8 @@ void EmulationController::debugRunToCursor(uint16_t addr, pom2::DebugBank bank)
 // 6502 executes nothing, so stepping while the SoftCard Z80 owns the bus
 // must advance the Z80 — stepping the parked 6502 instead ran its
 // post-hand-back continuation early and desynced the 6502↔Z80 handshake
-// (2026-07-12 bug hunt). dmaRun(1) retires exactly one Z80 instruction:
-// the per-instruction loop exits as soon as spent >= 1.
+// (2026-07-12 bug hunt). dmaStepOne retires exactly ONE Z80 instruction, a DD/FD prefix with its opcode,
+// however short (SlotPeripheral.h; until 2026-12-04 dmaRun(1), two or more on the ALS card).
 void EmulationController::stepBusMaster()
 {
     (void)inputSliceLocked(1);   // a recording's inputs / a playback's entries on this cycle
@@ -1660,7 +1655,7 @@ void EmulationController::stepBusMaster()
     const uint64_t epochBefore = pom2::hostIoEpoch().load(std::memory_order_relaxed);
     struct AfterStep { EmulationController& c; uint64_t e; ~AfterStep() { c.reconcileOutsideAfterStep(e); } } afterStep{*this, epochBefore};
     if (SlotPeripheral* dma = mem.slotBus().dmaClaimant()) {
-        debugger_->runAsBusMaster([&] { return dma->dmaRun(1); });
+        debugger_->runAsBusMaster([&] { return dma->dmaStepOne(); });
     } else {
         // Keep step()'s cycle/IRQ timing; only instrument its boundaries.
         const uint16_t pc = processor.getProgramCounter();
@@ -1725,7 +1720,7 @@ void EmulationController::workerLoop()
             std::fprintf(stderr, "    $%04X:", static_cast<unsigned>(a));
             for (uint32_t k = 0; k < 16 && (a + k) <= end; ++k)
                 std::fprintf(stderr, " %02X",
-                             mem.memRead(static_cast<uint16_t>(a + k)));
+                             mem.peekCpuView(static_cast<uint16_t>(a + k)));
             std::fprintf(stderr, "\n");
         }
         std::fprintf(stderr,
@@ -1734,10 +1729,10 @@ void EmulationController::workerLoop()
         // Zero-page pointers used by the decompressor + the buffer it reads,
         // so we can compare the in-RAM compressed data against the .hdv to
         // tell data-corruption (disk/paging bug) from a pure logic/CPU bug.
-        const uint8_t z04 = mem.memRead(0x04), z05 = mem.memRead(0x05);
-        const uint8_t z06 = mem.memRead(0x06), z07 = mem.memRead(0x07);
-        const uint8_t zEA = mem.memRead(0xEA), zEB = mem.memRead(0xEB);
-        const uint8_t zEC = mem.memRead(0xEC), zED = mem.memRead(0xED);
+        const uint8_t z04 = mem.peekCpuView(0x04), z05 = mem.peekCpuView(0x05);
+        const uint8_t z06 = mem.peekCpuView(0x06), z07 = mem.peekCpuView(0x07);
+        const uint8_t zEA = mem.peekCpuView(0xEA), zEB = mem.peekCpuView(0xEB);
+        const uint8_t zEC = mem.peekCpuView(0xEC), zED = mem.peekCpuView(0xED);
         std::fprintf(stderr,
             "  ZP: $04=%02X $05=%02X $06=%02X $07=%02X  out($EA/EB)=%02X%02X"
             "  in($EC/ED)=%02X%02X\n",
@@ -1750,7 +1745,7 @@ void EmulationController::workerLoop()
             std::fprintf(stderr, "    $%04X:", base);
             for (int k = 0; k < 16; ++k)
                 std::fprintf(stderr, " %02X",
-                             mem.memRead(static_cast<uint16_t>(base + k)));
+                             mem.peekCpuView(static_cast<uint16_t>(base + k)));
             std::fprintf(stderr, "\n");
         }
         // Decisive: the SAME input addresses in BOTH physical banks. Tells us
@@ -1796,7 +1791,13 @@ void EmulationController::workerLoop()
             // Drain ONE queued step per worker iteration, releasing stateMtx
             // between steps (so the UI thread isn't starved during a long
             // `--step N`), and stay in Step mode until the queue empties.
-            if (stepsPending.load() > 0) {
+            // The step is CLAIMED before it runs: decremented afterwards, a Stop
+            // during the step followed by a new Step ate that new request.
+            int queued = stepsPending.load();
+            bool claimed = false;
+            while (queued > 0 &&
+                   !(claimed = stepsPending.compare_exchange_weak(queued, queued - 1))) {}
+            if (claimed) {
                 {
                     std::lock_guard<std::mutex> lk(stateMtx);
                     stepBusMaster();
@@ -1810,10 +1811,6 @@ void EmulationController::workerLoop()
                     // logic dropped events in a loop, and the synth got stuck
                     // on whatever level survived the drop).
                 }
-                // Never below zero: a Stop that cleared the queue while the
-                // step ran left -1, and the next Step press brought it to 0
-                // and executed nothing (bug hunt 2026-11-18).
-                if (stepsPending.fetch_sub(1) <= 0) stepsPending.store(0);
             }
             if (stepsPending.load() <= 0) {
                 // Retire ONLY the Step we were dispatched on. A plain store
@@ -1868,10 +1865,10 @@ void EmulationController::workerLoop()
         // larger chunks (we tried 16K first) leave the UI noticeably
         // laggy during long disk reads. (kClockSampleCycles, and the chunks
         // end on that grid: chunkCyclesLocked.)
-        // int64 accumulator: cyclesPerFrame is capped only at INT_MAX by the
-        // CLI, and processor.run() may overshoot `chunk`, so an `int done`
-        // could overflow (signed UB) near the ceiling. int64 makes the loop
-        // bound safe without restricting the accepted --speed range.
+        // A double accumulator in BASE cycles (each chunk divided by the
+        // multiplier). cyclesPerFrame is capped at POM2_MAX_CYCLES_PER_FRAME
+        // (2 000 000, CpuClock.h) by the CLI --speed and the AI /speed, and
+        // processor.run() may overshoot `chunk` by one instruction.
         // An accelerator card (TransWarp) multiplies the frame's cycle
         // budget: on this machine "running the 6502 faster" IS giving it
         // more cycles per video frame, which is why POM2 keeps the Apple's
@@ -1935,7 +1932,7 @@ void EmulationController::workerLoop()
         // is the host's pacing (2026-11-30).
 
         // Rewind: capture a full machine snapshot at this quiescent frame
-        // boundary (CPU budget spent, IWM ticked — nothing else mutates
+        // boundary (CPU budget spent — nothing else mutates
         // CPU/Memory until the next frame). enabled() is checked before the
         // lock so a disabled ring costs nothing; held under stateMtx for a
         // consistent view vs. any UI-thread memory write.

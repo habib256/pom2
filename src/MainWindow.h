@@ -149,7 +149,7 @@ namespace pom2 { class ScreenInspector_ImGui; }
 class Pom2HgrPaintHost;
 class Pom2SfxHost;
 namespace sfxbeep { class SfxEditor; }
-class Pom2AyKeysHost;
+class Pom2AyKeysHost; namespace pom2 { class RealHardwarePanel; }
 namespace aykeys { class AyKeysEditor; }
 namespace hgrpaint { class HgrPaintEditor; class PageMonitorView; } namespace textpaint { class TextEditor; }
 namespace hgrsprite { class HgrSpriteEditor; }
@@ -366,13 +366,13 @@ public:
                             const std::string& serialDevice,
                             int tcpPort, std::string& errOut);
 
-    /// Remember a `--fujinet` request WITHOUT plugging it on the live
-    /// bus. `--preset` rebuilds the SlotBus from settings, and the live
-    /// machine may be a //c that cannot take the card — plugFujiNetFromCli
-    /// then returned false, left cliFujiNetSlot_ at 0, and applyProfile
-    /// never installed it on the slotted machine the user asked for.
+    /// Remember a `--fujinet` request WITHOUT plugging it on the live bus:
+    /// `--preset` rebuilds it from settings, and the live machine may be a
+    /// //c that cannot take the card (plugFujiNetFromCli would refuse).
     void rememberCliFujiNet(int slot, bool slotExplicit, bool serial,
                             const std::string& serialDevice, int tcpPort);
+    /// `--slot N=KEY` overrides still to come: a taken slot is not final yet.
+    void setCliSlotOverridesPending(bool p) { cliSlotOverridesPending_ = p; }
 
 #ifdef __EMSCRIPTEN__
     /// Browser UX: toolbar reset should relaunch the boot image that was
@@ -492,6 +492,7 @@ private:
     std::unique_ptr<Pom2AyKeysHost>               ayKeysHost_;
     std::unique_ptr<aykeys::AyKeysEditor>         ayKeysEditor_;
     void renderAyKeysWindow();
+    std::unique_ptr<pom2::RealHardwarePanel> realHardware_; void renderRealHardwareWindow(); bool routeRealHardwareDrop(int count, const char** paths, bool atPointer);   // Tools ▸ Real hardware, built on first use; takes a .po/.hdv dropped on it
     bool routeAyTuneDrop(int count, const char** paths);
     // All plugged Disk II cards, sorted by slot ascending. `diskCard`
     // (below) is the primary alias = `diskCards.empty() ? nullptr :
@@ -1491,10 +1492,10 @@ private:
     /// Drained by `startDeferredSscListeners()`.
     std::vector<std::pair<int, uint16_t>> pendingSscListeners_;
 
-    /// A `--fujinet` request from the command line, kept so every slot
-    /// rebuild can reproduce it. Slot 0 = no request. Deliberately NOT
-    /// persisted to `slot_N_card`: a one-shot CLI card must not leak into the
-    /// user's saved slot configuration.
+    /// A `--fujinet` request from the command line, kept so every slot rebuild
+    /// can reproduce it. Slot 0 = no request. NOT persisted to `slot_N_card`:
+    /// a one-shot CLI card must not leak into the user's saved slot config.
+    bool        cliSlotOverridesPending_ = false;
     int         cliFujiNetSlot_ = 0;
     bool        cliFujiNetSlotExplicit_ = false;
     bool        cliFujiNetSerial_ = false;

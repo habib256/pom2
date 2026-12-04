@@ -640,25 +640,52 @@ bool rebuildFromSession(EmulationController& c, const SessionArchive& session, d
     c.floppySound525().reset(); c.floppySound35().reset();
     c.memory().slotBus().clear();
     for (int i = 0; i < 3; ++i) { c.disk35(i).eject(); c.sony35(i).reset(); }
-    if (!configure(c, state)) return false; // identical, previously validated bytes
-    for (int i = 1; i <= 7; ++i) {
-        auto card = candidate->memory().slotBus().unplug(i);
-        wire(c, card.get(), i);
-        c.memory().slotBus().plug(i, std::move(card));
+    // From here the outgoing machine is gone. Everything below was proven on
+    // the candidate — but it runs AGAIN on the live controller, allocations
+    // included (the media copies, while the candidate's are still alive: on a
+    // 32-bit browser heap a bad_alloc is realistic). A refusal or a throw
+    // used to leave the new cards on the old core, detached and never
+    // published — the "half replaced" class `session_machine` documents for
+    // one cause. There is no going back to the machine that was, so the way
+    // out is forward: the new configuration is cold-booted and published,
+    // and the load reports the failure (bug hunt 2026-12-03).
+    const auto replace = [&]() -> bool {
+        if (!configure(c, state)) return false; // identical, previously validated bytes
+        for (int i = 1; i <= 7; ++i) {
+            auto card = candidate->memory().slotBus().unplug(i);
+            wire(c, card.get(), i);
+            c.memory().slotBus().plug(i, std::move(card));
+        }
+        if (auto aux = candidate->memory().slotBus().unplug(0)) {
+            wire(c, aux.get(), 0);
+            c.memory().slotBus().plug(0, std::move(aux));
+        }
+        c.setVideoStandard(profileConfig(profile).videoStandard);
+        if (!restoreSession(session, state.cpu(), state.memory(), session.machineId, error,
+                            sessionClockFor(c, multiplier))) return false;
+        seedHostMice(c);
+        c.noteTimeJump(); c.rewind().clear();
+        c.noteSessionLoadPath(false);
+        return c.cassette().loadSessionState(session.cassette, error);
+    };
+    bool replaced = false;
+    try {
+        replaced = replace();
+    } catch (const std::exception& e) {
+        error = std::string("the session could not be installed: ") + e.what();
+    } catch (...) {
+        error = "the session could not be installed";
     }
-    if (auto aux = candidate->memory().slotBus().unplug(0)) {
-        wire(c, aux.get(), 0);
-        c.memory().slotBus().plug(0, std::move(aux));
+    if (!replaced) {
+        c.coldBootHeld(state);
+        c.noteTimeJump();
+        c.noteSessionLoadPath(false);
+        error += " (the machine it was replacing is gone: the session's "
+                 "configuration was started from a cold boot instead)";
+        pom2::log().error("Session", error);
     }
-    c.setVideoStandard(profileConfig(profile).videoStandard);
-    if (!restoreSession(session, state.cpu(), state.memory(), session.machineId, error,
-                        sessionClockFor(c, multiplier))) return false;
-    seedHostMice(c);
-    c.noteTimeJump(); c.rewind().clear();
-    c.noteSessionLoadPath(false);
-    if (!c.cassette().loadSessionState(session.cassette, error)) return false;
     if (hooks.publish) hooks.publish(state, profile);
-    return true;
+    return replaced;
 }
 }
 }

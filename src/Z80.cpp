@@ -359,10 +359,13 @@ void Z80::serviceIrq()
     st.halted = false;
     bumpR();
     st.iff1 = st.iff2 = false;
+    // The acknowledge cycle comes first, in every mode: the device sees it
+    // (and may clear its request) whatever the mode makes of the byte.
+    const uint8_t data = bus.z80IntAck(st.irqData);
     switch (st.im) {
     case 2: {
         push16(st.pc);
-        uint16_t vec = uint16_t((st.i << 8) | st.irqData);
+        uint16_t vec = uint16_t((st.i << 8) | data);
         st.pc = rd16(vec);
         cyc = 19;
         break;
@@ -374,8 +377,12 @@ void Z80::serviceIrq()
         break;
     default:
         // IM0: assume the device drives an RST opcode (11ttt111).
+        // [B] Young, "The Undocumented Z80 Documented" v0.91 § 5.2: the
+        // instruction on the bus is executed, "usually an RST instruction,
+        // but it can be anything". [F] Only RST bytes are modelled; every
+        // source POM2 has drives one ($F7 the ALS card, $FF a floating bus).
         push16(st.pc);
-        st.pc = uint16_t(st.irqData & 0x38);
+        st.pc = uint16_t(data & 0x38);
         cyc = 13;
         break;
     }
@@ -976,7 +983,7 @@ void Z80::execIndexedCB(int mode)
 
 // ── ED page ──────────────────────────────────────────────────────────
 
-// Verbatim port of MAME `z80.cpp:580-604` block_io_interrupted_flags(),
+// [D] Verbatim port of MAME `z80.cpp:580-604` @ mame0289 (f34f0250) block_io_interrupted_flags(),
 // which the inir/otir/indr/otdr macros call after `PC -= 2`
 // (`z80.lst:769-880`). The REPEATING block-I/O instructions do NOT simply
 // leave the per-iteration INI/OUTI flags in place: on every iteration that

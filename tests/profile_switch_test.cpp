@@ -316,6 +316,49 @@ int main()
         expect(controller.getMode() == EmulationController::Mode::Running,
                "…and runs the machine a deferred request asked to run");
     }
+    // A Library Boot pressed mid-switch (bootFromSlot, from the UI thread
+    // while the AI server's switch runs): it stored Running directly, and the
+    // CPU ran on the half-built machine until step 11's reset. Now its run
+    // is deferred to the rebuild like setMode's: the worker stays parked
+    // inside the switch, and the switch's end runs the machine.
+    {
+        std::printf("-> a slot boot during the rebuild\n");
+        Recorder rec;
+        auto hooks = rec.hooks();
+        const auto afterPlug = hooks.afterPlug;
+        bool bootHeld = false;
+        hooks.afterPlug = [&] {
+            afterPlug();
+            (void)controller.bootFromSlot(6);
+            bootHeld = controller.getMode() == EmulationController::Mode::Stopped;
+        };
+        const auto r = pom2::switchProfile(controller, storage, settings,
+                                           pom2::SystemProfile::AppleIIe, true, hooks);
+        expect(r.applied, "the switch with a slot boot mid-way is applied");
+        expect(bootHeld, "a slot boot mid-switch leaves the worker parked");
+        expect(controller.getMode() == EmulationController::Mode::Running,
+               "…and the switch's end runs the machine");
+    }
+    // …and on a STOPPED machine whose switch is refused, the boot's run is
+    // deferred, not lost: the old machine is intact and runs.
+    {
+        controller.stop();
+        Recorder rec;
+        rec.refuseFlush = true;
+        auto hooks = rec.hooks();
+        const auto flush = hooks.flushMedia;
+        bool bootHeld = false;
+        hooks.flushMedia = [&](std::string& err) {
+            (void)controller.bootFromSlot(6);
+            bootHeld = controller.getMode() == EmulationController::Mode::Stopped;
+            return flush(err);
+        };
+        const auto r = pom2::switchProfile(controller, storage, settings,
+                                           pom2::SystemProfile::AppleIIcPAL, true, hooks);
+        expect(!r.applied && bootHeld, "a slot boot during a refused switch waits for it");
+        expect(controller.getMode() == EmulationController::Mode::Running,
+               "…and the boot's run is honoured on the intact machine");
+    }
     // A start asked for once the gate is up is REFUSED, not deferred: the
     // check and the store are one step (trySetRunning), so startProgramAt
     // cannot report "started" for a run the rebuild then resets away.
@@ -386,6 +429,46 @@ int main()
         hold.resume();
         expect(controller.getMode() == EmulationController::Mode::Stopped,
                "…and a sequence that settles stopped ends stopped");
+        controller.start();
+    }
+
+    // Two sequences holding the machine at once (an AI /program/load while
+    // a CLI sequence runs): the first to let go must not restart the CPU
+    // under the other. It did until 2026-12-03 — resume() ran the machine
+    // whenever ITS hold had found it running, whatever else was engaged.
+    {
+        std::printf("-> two overlapping holds\n");
+        expect(controller.getMode() == EmulationController::Mode::Running,
+               "the machine runs before the two holds");
+        pom2::MachineHold first(controller);
+        first.engage();                      // found Running, parked it
+        pom2::MachineHold second(controller);
+        second.engage();                     // found Stopped
+        expect(!first.resume(), "the first hold let go starts nothing…");
+        expect(controller.getMode() == EmulationController::Mode::Stopped,
+               "…the worker stays parked for the hold still engaged");
+        expect(second.resume(), "the last hold gets the run the first one owed");
+        expect(controller.getMode() == EmulationController::Mode::Running,
+               "…and the machine runs again");
+    }
+
+    // ...and an explicit "end stopped" wins whichever hold is let go last:
+    // one sequence settles stopped and is let go first; the other found the
+    // machine RUNNING and decides nothing — the machine ends stopped. (It
+    // ended stopped only when the settling hold was released last.)
+    {
+        // `second` is engaged FIRST: it is the one that finds the machine
+        // running, so it is the one that would run it again when let go
+        // last. `first` settles stopped and is let go before it.
+        pom2::MachineHold second(controller);
+        second.engage();                     // found Running
+        pom2::MachineHold first(controller);
+        first.engage();                      // found Stopped
+        first.settle(false);
+        (void)first.resume();
+        (void)second.resume();
+        expect(controller.getMode() == EmulationController::Mode::Stopped,
+               "an explicit stop outranks the run, whichever hold is last");
         controller.start();
     }
 

@@ -15,7 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // UthernetIICard — see the header. Bus glue over W5100Device; reference
-// is AppleWin `source/Uthernet2.cpp:1411-1472` (GPL-2.0+).
+// is AppleWin `source/Uthernet2.cpp:1411-1472` @ d3c98bae (GPL-2.0+).
 
 #include "UthernetIICard.h"
 #include "HostIoEpoch.h"
@@ -52,7 +52,7 @@ void UthernetIICard::setBackend(std::unique_ptr<NetworkBackend> backend)
     chip_.setBackend(backend_.get());
 }
 
-// `Uthernet2.cpp:1439-1456` — read path.
+// `Uthernet2.cpp:1439-1456` @ d3c98bae — read path.
 uint8_t UthernetIICard::deviceSelectRead(uint8_t low4)
 {
     // A session just loaded: its UDP / INIT / LISTEN sockets get their host
@@ -67,7 +67,7 @@ uint8_t UthernetIICard::deviceSelectRead(uint8_t low4)
     }
 }
 
-// `Uthernet2.cpp:1421-1437` — write path.
+// `Uthernet2.cpp:1421-1437` @ d3c98bae — write path.
 void UthernetIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
 {
     if (chip_.sessionReattachPending()) chip_.reattachSessionSockets();
@@ -92,8 +92,10 @@ void UthernetIICard::onReset()
     //
     // POM2 did keep the pointer from 2026-10-27 to 2026-11-01, citing that
     // same p. 10 — but reading the software-reset half of it, and matching
-    // [D] AppleWin, whose CtrlReset calls `Uthernet2::Reset(false)`. A
-    // lower grade does not overrule a higher one: the manual wins.
+    // [D] AppleWin @ d3c98bae: CtrlReset (Utilities.cpp:583-606) reaches
+    // `Uthernet2::Reset(false)` (CardManager.cpp:286-292), which clears the
+    // pointer only on a power cycle (Uthernet2.cpp:1362-1371). The manual is
+    // explicit and is the card's own: it wins.
     // `docs/audits/parite-uthernet2-2026-11-01.md`, constat 1.
     //
     // It matters because manual p. 12 lets a driver rewrite only the LOW
@@ -127,9 +129,9 @@ void UthernetIICard::advanceCycles(int cycles)
     if (cyclesSincePoll_ < kPollIntervalCycles) return;
     cyclesSincePoll_ = 0;
 
-    // Promotes in-flight connects, drains late DNS answers and pumps the
-    // backend. Received *data* is pulled lazily instead, when the guest
-    // reads SN_RX_RSR — that is how the real chip is polled.
+    // Promotes in-flight connects, drains late DNS answers, pumps the
+    // backend and receives for every open socket (NET-2, 2026-11-06); a
+    // guest read of SN_RX_RSR pulls as well.
     chip_.poll();
 }
 

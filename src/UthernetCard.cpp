@@ -72,7 +72,7 @@ void UthernetCard::deviceSelectWrite(uint8_t low4, uint8_t v)
 // [F] Whether the Uthernet's carrier wires slot pin 31 (active LOW) to J1.6
 //     at all is undocumented — it would need an inverter, and the 74LS04 on
 //     the carrier is the only candidate ([E], an inference from the parts
-//     list, not a trace). [D] MAME uthernet.cpp:55 @ mame0287 assumes yes
+//     list, not a trace). [D] MAME uthernet.cpp:55 @ mame0289 assumes yes
 //     (`reset_from_bus() { m_netinf->reset(); }`); [D] AppleWin
 //     Uthernet1.cpp:1033-1039 @ 0aee064a assumes no (it touches the chip
 //     only on a power cycle). POM2 keeps the full chip reset it has always

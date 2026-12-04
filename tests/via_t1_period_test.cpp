@@ -142,6 +142,29 @@ int main()
         v.advance(10);                            // one more → flipped
         assert(((v.read(pom2::Via6522::VIA_ORB) & 0x80) != 0) != before);
 
+        // A latch of ZERO: the period is 2 cycles and PB7 toggles every 2.
+        // POM2 froze it until 2026-12-03 (MAME's old `TIMER1_VALUE > 0`
+        // guard); no 6522 data sheet makes the exception (Via6522.h).
+        pom2::Via6522 z;
+        z.write(pom2::Via6522::VIA_ACR, 0xC0);    // T1 continuous + PB7
+        z.write(pom2::Via6522::VIA_T1CL, 0);
+        z.write(pom2::Via6522::VIA_T1CH, 0);      // arm, PB7 low
+        assert((z.read(pom2::Via6522::VIA_ORB) & 0x80) == 0x00);
+        cyclesToFire(z, 16);                      // the first underflow
+        bool zLevel = true;
+        assert(((z.read(pom2::Via6522::VIA_ORB) & 0x80) != 0) == zLevel &&
+               "a zero latch toggles PB7 at its first underflow");
+        for (int i = 0; i < 5; ++i) {
+            z.advance(2);                         // one period
+            zLevel = !zLevel;
+            assert(((z.read(pom2::Via6522::VIA_ORB) & 0x80) != 0) == zLevel &&
+                   "a zero latch toggles PB7 every 2 cycles");
+        }
+        const bool zBefore = (z.read(pom2::Via6522::VIA_ORB) & 0x80) != 0;
+        z.advance(2 * 7);                         // seven periods collapsed
+        assert(((z.read(pom2::Via6522::VIA_ORB) & 0x80) != 0) != zBefore &&
+               "collapsed zero-latch periods keep the parity");
+
         // One-shot: PB7 goes HIGH at the underflow and stays there.
         pom2::Via6522 os;
         os.write(pom2::Via6522::VIA_DDRB, 0xFF);
@@ -156,6 +179,21 @@ int main()
         os.advance(1000);
         assert((os.read(pom2::Via6522::VIA_ORB) & 0x80) == 0x80 &&
                "one-shot PB7 must stay high");
+
+        // One-shot, latch ZERO: a 2-cycle low pulse, one interrupt, and the
+        // counter keeps reloading 0 — T1CH alternates $00/$FF cycle by cycle
+        // ([A] mb-audit T6522_B @ 3b6eb43f on real Mockingboards).
+        pom2::Via6522 oz;
+        oz.write(pom2::Via6522::VIA_ACR, 0x80);   // one-shot + PB7
+        oz.write(pom2::Via6522::VIA_T1CL, 0);
+        oz.write(pom2::Via6522::VIA_T1CH, 0);     // PB7 low
+        assert(!oz.advance(1) && (oz.read(pom2::Via6522::VIA_ORB) & 0x80) == 0x00);
+        assert(oz.advance(1) && "latch 0: the one-shot fires 2 cycles after T1CH");
+        assert((oz.read(pom2::Via6522::VIA_ORB) & 0x80) == 0x80);
+        for (int i = 0; i < 64; ++i) {
+            assert(!oz.advance(1) && "a fired one-shot stays quiet");
+            assert((oz.read(pom2::Via6522::VIA_ORB) & 0x80) == 0x80 && "PB7 stays high");
+        }
     }
 
     // ── ACR bit 0: port-A input latching on a CA1 edge ─────────────────
@@ -202,6 +240,9 @@ int main()
             {0x40, 100, 1020},    // 1020 = 10 x 102
             {0x40, 7, 900},       // 900 = 100 x 9
             {0xC0, 50, 1234},     // not a multiple: the common case
+            {0xC0, 0, 1000},      // a zero latch: period 2
+            {0xC0, 0, 1001},
+            {0x80, 0, 999},
         };
         for (const Case& c : cases) {
             pom2::Via6522 single, batch;

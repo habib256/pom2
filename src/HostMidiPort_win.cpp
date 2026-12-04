@@ -118,9 +118,19 @@ void HostMidiPort::send(const uint8_t* bytes, std::size_t len)
     if (midiOutPrepareHeader(impl_->out, &hdr, sizeof hdr) != MMSYSERR_NOERROR) return;
     if (midiOutLongMsg(impl_->out, &hdr, sizeof hdr) == MMSYSERR_NOERROR) {
         // The buffer must outlive the transfer: 31 250 baud, 320 µs a byte,
-        // so even a 64 KB SysEx is done in ~21 s. Bounded wait.
-        for (int i = 0; i < 25000 && !(hdr.dwFlags & MHDR_DONE); ++i)
+        // so even a 64 KB SysEx is done in ~21 s. Bounded by the clock, not
+        // by a count of 1 ms sleeps: Windows' default timer tick is ~15.6 ms,
+        // so 25 000 of them were minutes, not the 25 s they read as.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(25);
+        while (!(hdr.dwFlags & MHDR_DONE) && std::chrono::steady_clock::now() < deadline)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        // Still playing at the deadline (a stalled driver): take the buffer
+        // back from the driver first, or `data` is freed under it.
+        // [B] Microsoft Learn, midiOutUnprepareHeader: MIDIERR_STILLPLAYING
+        //     "The buffer ... is still in the queue"; midiOutReset, Remarks:
+        //     "Any pending system-exclusive ... output buffers are returned
+        //     ... and the MHDR_DONE flag is set" (read 2026-12-04).
+        if (!(hdr.dwFlags & MHDR_DONE)) midiOutReset(impl_->out);
     }
     midiOutUnprepareHeader(impl_->out, &hdr, sizeof hdr);
 }

@@ -28,7 +28,8 @@
 // (fetched 2026-11-01 from bitsavers, components/dallasSemiconductor/
 // _dataBooks), and cross-checked against AppleWin's `NoSlotClock.cpp` (itself
 // from Nick Westgate's csa2 post). Where the two differ the data sheet wins:
-// AppleWin drops the write path entirely, and `NoSlotClock.cpp` says where
+// AppleWin drops the write path entirely (NoSlotClock.cpp:139 @ d3c98bae,
+// "our clock register is read-only"), and `NoSlotClock.cpp` says where
 // POM2 follows the silicon instead. The register layout, the 12/24-hour mode
 // bit and the one divergence POM2 keeps on purpose (the DAY register's
 // oscillator / RESET control bits) are all quoted at `endTransfer`.

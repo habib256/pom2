@@ -111,11 +111,36 @@ struct ChipSynth {
     void write(uint8_t data)
     {
         if (regs.write(data)) {
-            // [B] data sheet: loading the noise control clears the shift
-            // register; [D] MAME re-seeds it with the feedback mask (a
-            // single 1 entering at the top), so the first bit out comes a
-            // register length later.
+            // An R6 write resets the noise shift register AND the noise
+            // output: the output is the register's last stage, not a latch,
+            // so it drops at the write. Until 2026-12-03 POM2 held the old
+            // level to the next shift (up to one noise period: 16 ms at
+            // NF = 11, divider 0). The seeded 1 reaches bit 0 fourteen
+            // shifts later.
+            // [B] TI SN76489AN data sheet (whtech SN76489.pdf, sha256
+            //     4e0e11a4…; no text layer — read on the page images), PDF
+            //     p. 2, "Noise generator": "Whenever the noise control
+            //     register is changed, the shift register is cleared."
+            // [B] SN76489 die — digshadow's photo annotated by gac (WORK IN
+            //     PROGRESS; github.com/gchiasso/76489A-analysis @ c552112a,
+            //     76489_r1_big.jpg): Q0's Q is labelled "noise DAC enable";
+            //     Q0-Q13 carry a reset, Q14 a set (the 0x4000 seed). The
+            //     annotator's reading, not a measurement — hence B, as the MOS
+            //     6522 die trace in Via6522.h; the R/S net was not traced.
+            // [D] MAME sn76496.cpp @ 0392dc17 (2026-11-23) :390-391 sets the
+            //     output beside the re-seed, reverting 6fcc0f63 (2010,
+            //     "useless code", no measurement cited; MAME issue #16947,
+            //     the TI-99's Car Wars). openMSX @ c3b7b326, Genesis Plus GX
+            //     @ 0b158a9a and Maxim's core follow at once too; Classic99
+            //     @ 43c38dad holds the level ("TODO: verify"). SMS Power's
+            //     page says both (prose: the bit shifted off; code: SR & 1).
+            // [F] Not seen on a scope. And "changed": whether TI silicon
+            //     resets on a rewrite of the SAME value — POM2 and MAME
+            //     reset on any write. Settled by: a scope on pin 7 of a real
+            //     SN76489N (NF = 11, divider $3FF: a 16 ms pulse; rewrite R6
+            //     4 ms in, with the same value and with another).
             rng = variant.feedbackMask;
+            output[3] = static_cast<uint8_t>(rng & 1u);
         }
         refreshLevels();
     }

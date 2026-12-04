@@ -146,7 +146,7 @@ void CffaCard::onReset()
     //     VCC, VCC) — set by $C0n3, cleared by $C0n4, CLRN = PRN = VCC, and
     //     the CPLD has no RESET input at all. Power-up is the only other
     //     thing that sets it: onPowerCycle.
-    // [D] MAME a2cffa.cpp reset_from_bus() @ mame0287 sets
+    // [D] MAME a2cffa.cpp reset_from_bus() @ mame0289 sets
     //     `m_writeprotect = true` — OVERRULED by the CPLD source above (a
     //     lower grade never overrules a higher one). POM2 followed MAME here
     //     until 2026-11-29; do not "re-align" on it.

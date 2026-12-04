@@ -73,7 +73,8 @@ public:
     /// The stream is no longer known to be between two calls: the card was
     /// restored to a moment the decoder did not watch (a rewind, a session),
     /// or the bytes stopped fitting (a Z80 byte that is no command where one
-    /// should start, said once; one more than the call takes, said once —
+    /// should start, said once; one more than the call takes, said once; a
+    /// 6502 byte before the call's parameters or past its reply, said once —
     /// then nothing until back in step). The mailbox has no
     /// framing, so a parameter read as a command can make a whole call that
     /// never happened. Lost, the decoder prints nothing: it reads the stream

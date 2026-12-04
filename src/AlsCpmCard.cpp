@@ -60,15 +60,15 @@ void AlsCpmCard::slotRomWrite(uint8_t /*low8*/, uint8_t /*v*/)
     }
 }
 
+// The bus RESET (header): the Z80 and the bank latch, not the clock — the
+// tick request and the deadline stay, and /INT is re-driven at the next run.
 void AlsCpmCard::onReset()
 {
     z80_.reset();
-    z80_.setIrqLine(false);
+    z80_.setIrqLine(tickPending_, kRst30);
     enabled_ = false;
     firstZ80Boot_ = true;
     bank_ = 0;
-    tickPending_ = false;
-    nextTick_ = 0;
     busPos_ = 0.0;
     busCarry_ = 0.0;
 }
@@ -107,6 +107,33 @@ void AlsCpmCard::z80IoWrite(uint16_t /*port*/, uint8_t v)
     bank_ = v & 1;
 }
 
+// [B] U13 puts /APIRQ on D0 during an I/O read; RP3 pulls D1, D2, D4-D7 up.
+// [F] D3 has neither: it floats, taken as 1.
+uint8_t AlsCpmCard::z80IoRead(uint16_t /*port*/)
+{
+    return appleIrq() ? 0xFE : 0xFF;
+}
+
+// [B] /INTAK (U28: /M1 OR /IORQ) presets U27 — the tick request is gone,
+// in every interrupt mode — and U13 drives D3 low: $F7. An acknowledge the
+// Apple's /IRQ caused reads the same byte and clears a pending tick too.
+uint8_t AlsCpmCard::z80IntAck(uint8_t /*latched*/)
+{
+    tickPending_ = false;
+    driveInt();
+    return kRst30;
+}
+
+bool AlsCpmCard::appleIrq() const
+{
+    return cpu_ && (cpu_->getIrqSourceMask() & 0xFEu) != 0;
+}
+
+void AlsCpmCard::driveInt()
+{
+    z80_.setIrqLine(tickPending_ || appleIrq(), kRst30);
+}
+
 // An access to the Apple: the Z80 has reached `pos` bus cycles into this
 // instruction (counted from the cycle Memory's counter stands at); the DMA
 // cycle starts on the next edge and lasts one bus cycle, against the 3
@@ -139,14 +166,15 @@ void AlsCpmCard::setMachineCpuClock(double hz)
 void AlsCpmCard::setTickCpuClock(double hz)
 {
     // A clock no machine runs at is refused and the last one kept, as on the
-    // other Z80 cards (ApplicardCard::setCpuClock): the 60 Hz tick is
-    // hz / 60 cycles away, and at 1 Hz (a damaged recording's clock entry)
-    // it fell due on every cycle. The comparisons refuse NaN and infinities.
+    // other Z80 cards (ApplicardCard::setCpuClock): the tick is 16384 bus
+    // cycles = 16384 x hz / stock CPU cycles away, and a 1 Hz clock entry (a
+    // damaged recording's) made it fall due on every cycle. The
+    // comparisons refuse NaN and infinities.
     if (!(hz >= 1e5 && hz <= 1e9) || hz == cpuHz_) return;
     const double oldHz = cpuHz_ > 0.0 ? cpuHz_ : (stockHz_ > 0.0 ? stockHz_ : kStockHz);
     if (mem_ && nextTick_ != 0) {
         const uint64_t now = mem_->getCycleCounter();
-        // The pending edge belongs to the independent 60 Hz oscillator.
+        // The pending edge belongs to the card's own counter on phase 1.
         // Preserve its remaining time when CPU cycles change their duration;
         // an edge already due remains due rather than getting postponed.
         if (nextTick_ > now) {
@@ -160,10 +188,14 @@ void AlsCpmCard::setTickCpuClock(double hz)
     cpuHz_ = hz;
 }
 
+// [B] 16384 Apple bus cycles (header), in CPU cycles: the accelerator's ratio
+// both ways, as dmaRun converts. Below 1 the tick is rarer in CPU cycles.
 uint64_t AlsCpmCard::tickPeriod() const
 {
-    const double hz = cpuHz_ > 0.0 ? cpuHz_ : (stockHz_ > 0.0 ? stockHz_ : kStockHz);
-    return static_cast<uint64_t>(hz / kTickHz);
+    const double stock = stockHz_ > 0.0 ? stockHz_ : kStockHz;
+    const double hz = cpuHz_ > 0.0 ? cpuHz_ : stock;
+    const uint64_t period = static_cast<uint64_t>(static_cast<double>(kTickDivider) * hz / stock);
+    return period > 0 ? period : 1;
 }
 
 // A deadline armed by clockTicks is at most one period ahead of the counter,
@@ -177,8 +209,11 @@ void AlsCpmCard::onTimeJump()
     if (nextTick_ > now && nextTick_ - now > period + 1) nextTick_ = 0;
 }
 
-// 60 Hz from the emulated clock. While the 6502 has the bus the Z80 cannot
-// take the interrupt, so ticks then collapse into one pending request.
+// The tick from the emulated clock. While the 6502 has the bus the Z80 does
+// not run here, so ticks then collapse into the one request the flip-flop
+// holds. The counter is free-running ([B] its reset is grounded): the next
+// deadline stays on its grid, a whole number of periods on, never "now +
+// a period" (which slipped the phase by the time it was late).
 void AlsCpmCard::clockTicks()
 {
     if (!mem_) return;
@@ -186,32 +221,64 @@ void AlsCpmCard::clockTicks()
     const uint64_t now = mem_->getCycleCounter();
     if (nextTick_ == 0) nextTick_ = now + period;
     if (now >= nextTick_) {
-        nextTick_ = now + period;
+        nextTick_ += ((now - nextTick_) / period + 1) * period;
         tickPending_ = true;
-        z80_.setIrqLine(true, kRst30);
     }
 }
 
 int AlsCpmCard::dmaRun(int cycles6502)
 {
+    beginSlice();
+    int spent = 0;
+    // Never stop between a DD/FD prefix and its opcode (SoftCardZ80::dmaRun).
+    while (spent < cycles6502 && enabled_) spent += runInstruction();
+    return spent;
+}
+
+// Exactly one instruction (SlotPeripheral::dmaStepOne). At 6 MHz on the
+// card's own RAM a NOP is 0.68 of a bus cycle: such a Step advances no whole
+// CPU cycle, the fraction staying in busPos_ / busCarry_ as between two
+// instructions of a dmaRun. Until 2026-12-04 a Step was dmaRun(1), which ran
+// on until a whole cycle had passed — two instructions, or more.
+int AlsCpmCard::dmaStepOne()
+{
+    beginSlice();
+    return enabled_ ? runInstruction() : 0;
+}
+
+// Inside the current CPU cycle, for Step Back's replay (SlotPeripheral::
+// dmaPhase): the accelerated carry, then the place in the bus cycle. Within
+// one value of the counter an instruction either stays in its bus cycle
+// (busPos_ grows, busCarry_ unchanged) or crosses one without reaching a CPU
+// cycle (busCarry_ grows by at least the ratio, >= 0.097, far more than
+// busPos_ can lose at a weight of 1e-3).
+double AlsCpmCard::dmaPhase() const
+{
+    return busCarry_ + busPos_ * 1e-3;
+}
+
+void AlsCpmCard::beginSlice()
+{
     if (cpu_) cpu_->clearInFlightCycles();
     const double stock = stockHz_ > 0.0 ? stockHz_ : kStockHz;
-    ratio_ = (cpuHz_ > 0.0 && stockHz_ > 0.0 && cpuHz_ > stockHz_)
-        ? cpuHz_ / stockHz_ : 1.0;
+    // Bus cycles → CPU cycles, both ways (SoftCardZ80::dmaRun): until
+    // 2026-12-04 clamped at 1, so a FASTChip set below 1 MHz slowed the Z80.
+    ratio_ = (cpuHz_ > 0.0 && stockHz_ > 0.0) ? cpuHz_ / stockHz_ : 1.0;
     busPerT_ = stock / kZ80Hz;
+}
+
+// One Z80 instruction — a DD/FD prefix with its opcode — and the CPU cycles it
+// advanced the bus.
+int AlsCpmCard::runInstruction()
+{
     int spent = 0;
-    while (spent < cycles6502 && enabled_) {
+    do {
         clockTicks();
-        const bool couldTake = z80_.getState().iff1;
+        // /INT follows the tick and the Apple's /IRQ, sampled before each
+        // instruction; the acknowledge cycle clears the tick (z80IntAck).
+        driveInt();
         syncExtra_ = 0.0;
         const int t = z80_.step();
-        // The acknowledge cycle: interrupts were on and the Z80 is now at
-        // the RST 30 vector with them off.
-        if (tickPending_ && couldTake && !z80_.getState().iff1
-            && z80_.getState().pc == (kRst30 & 0x38)) {
-            tickPending_ = false;
-            z80_.setIrqLine(false);
-        }
         const double bus = busPos_ + t * busPerT_ + syncExtra_;
         int whole = static_cast<int>(bus);
         busPos_ = bus - whole;
@@ -220,12 +287,17 @@ int AlsCpmCard::dmaRun(int cycles6502)
             whole = static_cast<int>(a);
             busCarry_ = a - whole;
         }
-        if (cpu_) cpu_->clearInFlightCycles();
+        // As SoftCardZ80::runInstruction: the advance is presented the way
+        // the 6502's own step presents it (in-flight == the cycles handed
+        // out), or the cards' per-step sync lands one Z80 instruction in the
+        // past.
         if (whole > 0) {
+            if (cpu_) cpu_->setInFlightCycles(whole);
             if (mem_) mem_->advanceCycles(whole);
             spent += whole;
         }
-    }
+        if (cpu_) cpu_->clearInFlightCycles();
+    } while (z80_.getState().pendingPrefix && enabled_);
     return spent;
 }
 

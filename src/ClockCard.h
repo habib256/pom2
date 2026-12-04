@@ -261,7 +261,7 @@ private:
     // So a Time Set parks the set instant in `heldTime_` and the offset is
     // only taken against the host clock when the next Register Hold /
     // Shift / Time Read strobes (releaseHeldCounter). [D] MAME
-    // upd1990a.cpp:246-283 @ mame0287 (`m_timer_clock->enable(0)`, l. 249);
+    // upd1990a.cpp:246-283 @ mame0289 (`m_timer_clock->enable(0)`, l. 249);
     // master 5cc9a8d408 `m_counter_held`. Audit parite-upd1990a constat 1.
     //
     // For a test injector returning a fixed timestamp, the offset is
@@ -289,7 +289,7 @@ private:
     // for Consumer Use) p. 792, "employs the oscillation of a 32.768 kHz
     // crystal as a reference" and "Provided with timing pulse outputs
     // (Selection of 64 Hz, 256 Hz or 2 048 Hz)"; p. 797, "64 Hz (duty 50 %)
-    // is output from the TP terminal". [D] MAME a2thunderclock.cpp @ mame0287
+    // is output from the TP terminal". [D] MAME a2thunderclock.cpp @ mame0289
     // clocks the chip from that 32.768 kHz crystal, not the bus (audit
     // parite-upd1990a-2026-11-01; `kChipXtalHz`). Nothing the Apple's
     // clock does reaches that crystal, so TP is real time under any

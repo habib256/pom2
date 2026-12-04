@@ -41,6 +41,10 @@ struct InputEvent {
                           // text: the game port and keyboard LEVELS at the start, as bytes —
                           // Memory::sdkPaddleState (6) then appendSdkKeyboard;
                           // b, c: the mouse baseline (below)
+        Wiring,           // a = the //c 40/80 key (0/1), b = the joyport mode
+                          // (SiriusJoyport::Mode): written after Start since
+                          // 2026-12-04; an older recording has none, and plays
+                          // on the playing host's wiring (wiringEntryIsSane)
     };
     Kind kind = Kind::Key;
     int32_t a = 0, b = 0, c = 0;
@@ -91,6 +95,26 @@ inline bool clockEntryIsSane(const InputEvent& e)
     const double pacing = e.hz / e.machineHz;
     if (!(pacing >= 1.0 / 32768.0 && pacing <= 128.0)) return false;
     return std::isfinite(e.ratio) && e.ratio >= 1e-4 && e.ratio <= 64.0;
+}
+
+/// A Wiring entry the playback may apply: the 40/80 key is 0 or 1, the
+/// joyport mode one of SiriusJoyport's four (Off, Left, Centre, Right).
+inline bool wiringEntryIsSane(const InputEvent& e)
+{
+    return (e.a == 0 || e.a == 1) && e.b >= 0 && e.b <= 3;
+}
+
+/// The most entries a recording holds: the file decoder reads no more, and a
+/// recording that reaches it ends there (EmulationController_Input.cpp).
+inline constexpr uint32_t kMaxRecordedEntries = 50u * 1000u * 1000u;
+
+/// The Start entry's host instant and UTC offset, as the decoder accepts
+/// them: a second in [0, 2^40) (34 800 years) and an offset within ±18 h
+/// (the widest an OS reports is +14 h). Larger values overflowed the
+/// clock's `epoch + utcOffset + elapsed`.
+inline bool startClockIsSane(const InputEvent& e)
+{
+    return e.when >= 0 && e.when < (int64_t{1} << 40) && e.a >= -64800 && e.a <= 64800;
 }
 
 /// An input and the CPU cycle it was applied at: one entry of a recording.

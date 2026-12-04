@@ -104,6 +104,7 @@ void WorkstationCard::startCardCpu()
     cardMem_ = std::make_unique<Memory>();
     cardMem_->setForeignBus(bus_.get());
     cardCpu_ = std::make_unique<M6502>(cardMem_.get());
+    cardCpu_->setDiagnostics(false);   // the env traces are the Apple's CPU's
     // The card is a 65C02 board: its firmware is full of STZ / BRA / TSB.
     cardCpu_->setCpuMode(M6502::CpuMode::CMOS);
     // Plugging a card is powering it: its RAM starts from the power-on

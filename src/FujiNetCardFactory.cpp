@@ -30,8 +30,10 @@ std::unique_ptr<FujiNetCard> makeFujiNetCard(int slot, bool allowLoopback)
     SpOverSlipLink& transport = *link;
     auto net = std::make_unique<FujiNetNetDevice>();
     net->setAllowLoopback(allowLoopback);
-    return std::make_unique<FujiNetCard>(slot, std::move(link), transport,
-                                         std::move(net));
+    auto card = std::make_unique<FujiNetCard>(slot, std::move(link), transport,
+                                              std::move(net));
+    card->setAllowLoopback(allowLoopback);   // the MODEM fence, same key
+    return card;
 }
 
 } // namespace pom2

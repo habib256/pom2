@@ -24,11 +24,13 @@
 // What is pinned, worst-consequence first:
 //
 //   1. ENUMERATION STOPS AT THE RIGHT UNIT. The chain is discovered by
-//      INIT-ing units until one answers non-zero. The FujiNet AppleWin fork
-//      registers a device even for the unit whose INIT *failed* (it inserts
-//      before testing its own `still_scanning` flag), so its count runs one
-//      high; POM2 deliberately does not, and this test is what keeps that
-//      divergence from being "fixed" back into a bug.
+//      INIT-ing units 1, 2, … The firmware answers the LAST device with $FF
+//      (ENDOFCHAIN) — a real device — and sends nothing for an INIT past it
+//      ([D] fujinet-firmware lib/bus/iwm/iwm.cpp handle_init @ v1.5.2
+//      a42569f / HEAD 3e27b25). The fake below models exactly that, so the
+//      last device is registered and no INIT goes past it. (Until 2026-12-03
+//      the fake answered a missing unit 3 with $01 — no firmware does — and
+//      pinned POM2 dropping the last device.)
 //   2. A BLOCK ROUND TRIP IS BYTE-EXACT. 512 bytes chosen to contain $C0 and
 //      $DB in quantity, because those are what the framing escapes — a
 //      broken escape corrupts disk data rather than failing loudly.
@@ -183,7 +185,8 @@ std::vector<uint8_t> makeDib(const std::string& name, uint32_t blocks,
     return d;
 }
 
-/// The canonical fake: two block devices, nothing at unit 3.
+/// The canonical fake: two block devices. Unit 2 is the last of the chain and
+/// answers INIT with $FF; an INIT past it gets no reply, as from the firmware.
 void standardHandler(const std::vector<uint8_t>& req, std::vector<uint8_t>& wire)
 {
     assert(req.size() >= 11);
@@ -193,7 +196,7 @@ void standardHandler(const std::vector<uint8_t>& req, std::vector<uint8_t>& wire
 
     switch (cmd) {
     case kSpInit:
-        pushResponse(wire, seq, unit <= 2 ? 0x00 : 0x01);
+        if (unit <= 2) pushResponse(wire, seq, unit == 2 ? kSpEndOfChain : kSpOk);
         return;
 
     case kSpStatus: {
@@ -270,7 +273,7 @@ void testEnumeration()
     assert(waitFor([&] { return link.deviceCount() == 2; }));
 
     const auto devs = link.devices();
-    assert(devs.size() == 2);               // NOT 3 — see header comment
+    assert(devs.size() == 2);               // the $FF unit counts — header
     assert(devs[0].unit == 1);
     assert(devs[0].name == "FUJINET");      // DIB decoded, padding trimmed
     assert(devs[0].blocks == 0x1234);
@@ -623,7 +626,8 @@ void testGuestResetHasAggregateCourtesyBudget()
     FakePeer peer(port, [](const std::vector<uint8_t>& req,
                            std::vector<uint8_t>& wire) {
         if (req[1] == kSpInit) {
-            pushResponse(wire, req[0], req[3] <= 16 ? 0x00 : 0x01);
+            if (req[3] <= 16)
+                pushResponse(wire, req[0], req[3] == 16 ? kSpEndOfChain : kSpOk);
         } else if (req[1] == kSpStatus && req[6] == 0x03) {
             pushResponse(wire, req[0], 0x00, makeDib("SD", 0x1234, 0x02, 0x20));
         } else if (req[1] == kSpControl && req[6] == 0x00) {
@@ -936,11 +940,108 @@ void testSerialReadNoticesShutdown()
 }
 #endif  // !_WIN32 && POM2_HAS_SERIAL
 
+// ── The last device answers $FF, and nothing goes past it ───────────────
+void testEndOfChainIsADevice()
+{
+    SpOverSlipLink link;
+    std::vector<uint8_t> inits;
+    std::mutex initsMtx;
+    const uint16_t port = startLink(link);
+    FakePeer peer(port, [&](const std::vector<uint8_t>& req,
+                            std::vector<uint8_t>& wire) {
+        if (req.size() >= 11 && req[1] == kSpInit) {
+            std::lock_guard<std::mutex> lk(initsMtx);
+            inits.push_back(req[3]);
+        }
+        standardHandler(req, wire);
+    });
+    assert(waitFor([&] { return link.deviceCount() == 2; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    {
+        std::lock_guard<std::mutex> lk(initsMtx);
+        assert(inits.size() == 2 && inits[0] == 1 && inits[1] == 2);
+    }
+    assert(link.devices().back().unit == 2);
+    std::puts("[ OK ] the unit answering INIT with $FF is registered; no INIT past it");
+    peer.stop();
+    link.stop();
+}
+
+// ── The guest's parameter count and network unit reach the wire ─────────
+void testParamCountAndNetworkUnit()
+{
+    SpOverSlipLink link;
+    std::vector<uint8_t> seen;
+    std::mutex seenMtx;
+    const uint16_t port = startLink(link);
+    FakePeer peer(port, [&](const std::vector<uint8_t>& req,
+                            std::vector<uint8_t>& wire) {
+        { std::lock_guard<std::mutex> lk(seenMtx); seen = req; }
+        standardHandler(req, wire);
+    });
+    assert(waitFor([&] { return link.deviceCount() == 2; }));
+    auto last = [&] { std::lock_guard<std::mutex> lk(seenMtx); return seen; };
+
+    assert(link.status(1, 0x53, 4, 2).replied);           // fujinet-lib's form
+    auto got = last();
+    assert(got[1] == kSpStatus && got[2] == 4 && got[6] == 0x53 && got[7] == 2);
+    assert(link.status(1, 0x00).replied);                  // the spec's form
+    got = last();
+    assert(got[2] == 3 && got[7] == 0);
+    const uint8_t list[1] = { 0x00 };
+    assert(link.control(1, 0x4F, list, 1, 4, 3).replied);
+    got = last();
+    assert(got[1] == kSpControl && got[2] == 4 && got[7] == 3);
+    assert(link.read(1, 16, 0x000002, 5).replied);         // unit in address[0]
+    got = last();
+    assert(got[1] == kSpRead && got[2] == 5 && got[8] == 2);
+    std::puts("[ OK ] the guest's count (4/5) and its NETWORK unit are forwarded");
+    peer.stop();
+    link.stop();
+}
+
+// ── A guest reset never waits for the worker's enumeration ──────────────
+void testGuestResetDuringEnumerationDoesNotWait()
+{
+    SpOverSlipLink link;
+    link.setTimeoutMs(2000);
+    const uint16_t port = startLink(link);
+    std::atomic<int> controls{0};
+    FakePeer peer(port, [&](const std::vector<uint8_t>& req,
+                            std::vector<uint8_t>& wire) {
+        if (req.size() >= 11 && req[1] == kSpInit) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(400));
+            if (req[3] <= 2) pushResponse(wire, req[0], req[3] == 2 ? kSpEndOfChain : kSpOk);
+            return;
+        }
+        if (req.size() >= 11 && req[1] == kSpControl) controls.fetch_add(1);
+        standardHandler(req, wire);
+    });
+    assert(waitFor([&] { return link.isConnected(); }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));   // inside INIT 1
+    const auto t0 = std::chrono::steady_clock::now();
+    link.notifyGuestReset();
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - t0).count();
+    assert(ms < 100 && "the reset waited for the worker's call");
+    assert(controls.load() == 0 && "and skipped the courtesy sweep");
+    // The enumeration finishes as if nothing happened, and the next reset,
+    // with the worker idle, does send the courtesy.
+    assert(waitFor([&] { return link.deviceCount() == 2; }, 5000));
+    link.notifyGuestReset();
+    assert(controls.load() == 2);
+    std::puts("[ OK ] a guest reset during enumeration skips the sweep, never waits");
+    peer.stop();
+    link.stop();
+}
+
 } // namespace
 
 int main()
 {
     testEnumeration();
+    testEndOfChainIsADevice();
+    testParamCountAndNetworkUnit();
     testReadWriteBlock();
     testStaleResponseDiscarded();
     testLeftoverBytesAreNotAReply();
@@ -951,6 +1052,7 @@ int main()
     testNoPeer();
     testGuestResetNotifiesDevices();
     testGuestResetHasAggregateCourtesyBudget();
+    testGuestResetDuringEnumerationDoesNotWait();
     testCleanShutdown();
     testStatusReadsAreSafeAgainstStop();
     testIdlePeerDeathIsNoticed();

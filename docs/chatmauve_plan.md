@@ -462,8 +462,8 @@ Signetics **PLS100 / 82S100**, 16 inputs, 8 outputs, 48 product terms,
 1928 fuses. "0 = intact" is pinned: the other reading makes many terms
 contradictory. Which fuse of each input pair is the TRUE literal is **not**
 pinned: inverting every literal also gives 48 clean terms. [D] MAME
-disagrees with itself — `jedutil.cpp` @ mame0287 reads the even fuse as
-true (as POM2's decoder does), `pla.cpp:149-153` @ mame0287 as the
+disagrees with itself — `jedutil.cpp` @ mame0289 reads the even fuse as
+true (as POM2's decoder does), `pla.cpp:149-153` @ mame0289 as the
 complement — and [B] DataIO's «UniSite 82S100 Dumping V1.00» (bitsavers)
 documents the pairs swapped relative to jedutil: the order depends on the
 programmer, and this `.jed` is a Max Loader dump of unknown convention
@@ -990,7 +990,7 @@ Purplesoft need.
   (patents.google.com/patent/US4631692A — FIG. 1 shift register and its
   power-on, the four modes, the MIX mux per seven 14 MHz periods).
 - [B] Bob Sander-Cederlof, *Apple Assembly Line*, 1986-08 (F/B mode).
-- [D] MAME `pla.cpp` and `jedutil.cpp` @ mame0287 (PLS100 fuse order);
+- [D] MAME `pla.cpp` and `jedutil.cpp` @ mame0289 (PLS100 fuse order);
   [B] DataIO «UniSite 82S100 Dumping V1.00» (bitsavers).
 - [B] FR 2 509 560 A1, *Dispositif de décodage couleur*, Chaillat &
   Chaligne, filed 1981-07-10 — the RVB Graph's schematic:

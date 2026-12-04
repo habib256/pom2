@@ -65,7 +65,7 @@ void EmulationController::applyAcceleratorClock(double mul)
     // Every other budget (x2, x4, slow motion, --speed) is host pacing too:
     // it scales the paced clock below and never the machine's.
     const int requestedBase = baseCyclesPerFrame_.load();
-    const int base = requestedBase == 1'000'000 ? vt.cyclesPerFrame : requestedBase;
+    const int base = pom2::budgetIsUnpaced(requestedBase, vt.cyclesPerFrame) ? vt.cyclesPerFrame : requestedBase;
     const double stockHz = static_cast<double>(vt.cpuClockHz) *
         (base > 0 ? static_cast<double>(base) / vt.cyclesPerFrame : 1.0);
     const double hz = stockHz * mul;
@@ -117,7 +117,7 @@ double EmulationController::stockClockHz() const
     // applyAcceleratorClock multiplies (a recording's first entry states it).
     const VideoTiming& vt = pom2VideoTiming(videoStandard_.load());
     const int requestedBase = baseCyclesPerFrame_.load();
-    const int base = requestedBase == 1'000'000 ? vt.cyclesPerFrame : requestedBase;
+    const int base = pom2::budgetIsUnpaced(requestedBase, vt.cyclesPerFrame) ? vt.cyclesPerFrame : requestedBase;
     return static_cast<double>(vt.cpuClockHz) *
         (base > 0 ? static_cast<double>(base) / vt.cyclesPerFrame : 1.0);
 }

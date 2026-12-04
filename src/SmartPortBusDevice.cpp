@@ -222,7 +222,13 @@ void SmartPortBusDevice::abortTransaction()
 
 bool SmartPortBusDevice::active() const
 {
-    return !rx_.empty() || replyArmed_ || replyExposed_ || pendingWrite_ ||
+    // A partial frame counts only while REQ carries it. The drive that keeps
+    // one (reqChanged) is stuck in its own receive loop; it does not hold
+    // the host's bus. Counted whatever REQ said, a frame cut short left the
+    // //c's rear port claiming every $C0E0-$C0EF access: the Disk II read
+    // $FF and its data writes fed this buffer instead of the 5.25" disk,
+    // until a later frame completed it or a RESET came (bug hunt 2026-12-03).
+    return (!rx_.empty() && req_) || replyArmed_ || replyExposed_ || pendingWrite_ ||
            !sense_;
 }
 
@@ -283,6 +289,25 @@ void SmartPortBusDevice::reqChanged(bool high)
         replyExposed_ = true;
         replyPos_     = 0;
     }
+    // A frame the host did not FINISH is NOT dropped when REQ falls: the
+    // drive keeps it, and the bytes of the host's next attempt complete it.
+    // [C] UniDisk 3.5 drive ROM (A2M2053, 8 KB, 65C02; sha256 9f9f9160…3cce,
+    //     mirrors.apple2.org.za › Apple UniDisk 3.5 › ROM Images; read
+    //     2026-12-03 through a da65 disassembly based at $E000). Its receive
+    //     routine waits for REQ at $EC08 (`lda $0A0E / bpl`), then looks for
+    //     $C3 with a TIMED read ($EAF0, 20 polls; on a timeout it waits for
+    //     REQ low at $EA69 and starts over) — but once $C3 is in, the header
+    //     and the data are read by $EAE4 / $EA96 / $EA9E, `lda $0A0C / bpl`
+    //     with NO timeout and NO look at REQ. A host that stops there leaves
+    //     the drive inside that loop; the retry's sync bytes and packet are
+    //     swallowed as the rest of the old one, the checksum fails ($EAFD),
+    //     no ACK is given ($88 to the port is the success path only, $EAD5),
+    //     and the attempt after that is clean. That is this responder's
+    //     behaviour as it stood. (Grade C: the device's own firmware, read,
+    //     not a capture — but the UniDisk IS that firmware. A "fix" of
+    //     2026-12-03 cleared the frame here, on an [F]; it was taken back the
+    //     same day once the ROM was read.)
+    // What must NOT follow from a kept frame is the BUS: see active().
     sense_ = true;
     if (trace()) std::fprintf(stderr, "[SPBUS] REQ low -> ready%s\n",
                               replyExposed_ ? ", reply on the wire" : "");

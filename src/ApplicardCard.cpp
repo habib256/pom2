@@ -14,8 +14,9 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// ApplicardCard implementation — MAME a2applicard.cpp read_c0nx/write_c0nx
-// (:185-250) and z80_io_r/z80_io_w (:252-300); see the header.
+// ApplicardCard implementation — [D] MAME a2applicard.cpp @ mame0289
+// (f34f0250): read_c0nx :176-217, write_c0nx :219-239, z80_io_r :241-269,
+// z80_io_w :271-290; see the header.
 
 #include "ApplicardCard.h"
 
@@ -70,9 +71,10 @@ uint8_t ApplicardCard::deviceSelectRead(uint8_t low4)
     case 2: return toZ80Full_ ? 0x80 : 0x00;
     case 3: return fromZ80Full_ ? 0x80 : 0x00;
     // Nothing drives the data bus on these: the strobes act and the rest
-    // float ([D] MAME a2applicard.cpp read_c0nx, master as fetched
-    // 2026-11-17: 5/6/7 break, 4 and 8-15 fall through, all to
-    // get_open_bus()). POM2 returned $FF (bug hunt 2026-11-17).
+    // float ([D] MAME a2applicard.cpp read_c0nx @ ed697c3087, 2026-08-12 —
+    // after mame0289, which still returned $FF: 5/6/7 break, 4 and 8-15
+    // fall through, all to get_open_bus()). POM2 returned $FF (bug hunt
+    // 2026-11-17).
     case 5: case 6: case 7: control(low4); return openBus();
     default: return openBus();
     }

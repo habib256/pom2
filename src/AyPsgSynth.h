@@ -122,7 +122,7 @@ inline constexpr float kVolumeTable[16] = {
 /// what it READS BACK is `Ay3_8910::chip`, a separate and grade-A matter).
 ///
 ///   Ay8910 — the counter fires when it reaches OR PASSES the period
-///            ([D] MAME `ay8910.cpp` @ mame0288 (2c38dc6e) :1077-1082,
+///            ([D] MAME `ay8910.cpp` @ mame0288 (27a8d9e8) :1077-1082,
 ///            `while (tone->count >= period)`; :1120 for the envelope).
 ///            Lowering a period below the running count fires at once.
 ///            Every emulator does this; it is POM2's default.
@@ -149,7 +149,7 @@ inline constexpr float kVolumeTable[16] = {
 ///      smallest change to the counters that yields all of the above, and
 ///      after a /RESET (periods 0) it leaves every tone counter free-running
 ///      in lock-step, which IS tomcw's "global 12-bit counter" (his working
-///      theory: AppleWin branch GH1330-AY-3-8913 @ 0ebebf93, never merged,
+///      theory: AppleWin branch GH1330-AY-3-8913 @ 99947b6 (2024-10-06, branch head; AY8910.cpp:559-567, 668-693 — at 0ebebf93, cited here until 2026-12-03, any R0-R5 write armed the comparator), never merged,
 ///      mutes the channel instead — the recordings show a HELD level).
 ///      Not modelled: the noise counter (5 bits; no observation either way),
 ///      and FT's remark that with R7=$FF the envelope bass sounded right.

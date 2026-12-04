@@ -44,7 +44,7 @@ namespace pom2 {
 namespace sony35 {
 
 /// Sectors on 3.5" track `t` (0..79) — the 5 zones, 12/11/10/9/8.
-/// [D] MAME ap_dsk35.cpp:368 @ mame0287 — `int ns = 12 - (track/16);`
+/// [D] MAME ap_dsk35.cpp:368 @ mame0289 — `int ns = 12 - (track/16);`
 /// (the `apple35_sectors_per_track[]` table went in dc57db5ceb, 2022-09-25).
 constexpr int sectorsForTrack(int track) { return 12 - (track / 16); }
 
@@ -84,7 +84,7 @@ constexpr int sectorsForTrack(int track) { return 12 - (track / 16); }
 // [C] Apple //c Plus ROM, bank 1: the formatter sets its interleave ($CE10)
 //     to 4 at $E603, builds the same table at $E54F-$E598 and the format byte
 //     as $CE10 | $20 at $E534-$E54D.
-// [D] MAME ap_dsk35.cpp `apple_gcr_format::load` @ mame0287 lays every image
+// [D] MAME ap_dsk35.cpp `apple_gcr_format::load` @ mame0289 lays every image
 //     at 2:1 with $22 / $02 — a Macintosh disk, whatever the volume. POM2
 //     does not follow it for an Apple II disk: B and C above outrank it.
 struct GcrFormat {
@@ -134,8 +134,8 @@ struct GcrFormat {
 ///     that the default interleave option of 2:1 is highlighted"; [C] its ROM
 ///     sets $62 = 2 for that default ($F008), on the branch $EFE9 takes when
 ///     the drive's sense register $F reads low — HD media: [D] MAME
-///     floppy.cpp:2926-2927 @ mame0287, register $F = `is_2m()`, which the
-///     SuperDrive model (mfd75w, :3111-3120) answers true for SSDD/DSDD media
+///     floppy.cpp:3309-3310 @ mame0289, register $F = `is_2m()`, which the
+///     SuperDrive model (mfd75w, :3494-3503) answers true for SSDD/DSDD media
 ///     and false for DSHD. A FAT boot sector (block 0
 ///     ending $55 $AA — [B] Microsoft FAT Specification, 2005, p. 10:
 ///     "Set to 0x55 (at byte offset 510) and 0xAA (at byte offset 511)") or
@@ -164,7 +164,7 @@ int slotOfSector(int sector, int n, int interleave);
 
 /// Block index of (track, head, logical sector) in the flat 1600-block
 /// ProDOS payload. [D] MAME `apple_gcr_format::load` (ap_dsk35.cpp:366-386
-/// @ mame0287):
+/// @ mame0289):
 /// linear by track, then head, then sector.
 int blockIndexFor(int track, int head, int sector);
 

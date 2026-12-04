@@ -21,8 +21,9 @@
 // Uthernet I's CS8900A), so the reference here is AppleWin's
 // `source/Uthernet2.cpp` + `source/W5100.h` (GPL-2.0+, Andrea Odetti),
 // cross-checked against the WIZnet W5100 datasheet v1.2.8 and the
-// Uthernet II manual (2018-11-17). Line citations below are against
-// AppleWin's `Uthernet2.cpp`.
+// Uthernet II manual (2018-11-17). Line citations below are [D] against
+// AppleWin's `Uthernet2.cpp` @ d3c98bae (master of 2026-11-29; that file is
+// unchanged since 3e8054b462), each one read there on 2026-12-04.
 //
 // Why this is NOT a packet-level model
 // ------------------------------------
@@ -55,7 +56,7 @@
 // (datasheet "indirect bus mode"), which UthernetIICard maps onto $C0n4-7
 // and this class implements as modeRegister/dataAddress/readData/writeData.
 //
-// Virtual DNS (`Uthernet2.cpp:32-37`)
+// Virtual DNS (`Uthernet2.cpp:32-37` @ d3c98bae)
 // ----------------------------------
 // An AppleWin extension the real card does not have: setting bit 3 of a
 // socket's protocol nibble means "the destination is a hostname, not an
@@ -85,6 +86,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace pom2 {
@@ -295,14 +297,22 @@ public:
     /// Origin as native and answers /mem, /disk and /reset. Nothing an Apple II
     /// program legitimately does needs the host's loopback interface.
     ///
-    /// The wiring point for the escape hatch is `plugUthernetII` in
-    /// MainWindow_SlotConfig.cpp:
-    ///     card->chip().setAllowLoopback(
-    ///         settings->getBool("uthernet_allow_loopback", false));
+    /// The wiring point for the escape hatch is `configureUthernetII` in
+    /// NetworkCardSettings.cpp:
+    ///     card.chip().setAllowLoopback(
+    ///         settings.getBool("uthernet_allow_loopback", false));
     /// for the user who deliberately runs a server on the host and wants the
     /// guest to reach it.
     void setAllowLoopback(bool allow) { allowLoopback_ = allow; }
     bool allowLoopback() const { return allowLoopback_; }
+    /// POM2's own listening ports on this host, AS CONFIGURED (the AI control
+    /// server, the SSC telnet listeners, the FujiNet relays): Sn_PORT may not
+    /// claim one, and LISTEN may not take one while its server is stopped —
+    /// an agent dialling it would hand its X-POM2-Token to the guest. The
+    /// owner passes them (NetworkCardSettings.cpp); a device may not reach up
+    /// into the UI layer for them. Survives a chip reset: host configuration.
+    void setOwnListenerPorts(std::vector<uint16_t> ports) { ownListenerPorts_ = std::move(ports); }
+    const std::vector<uint16_t>& ownListenerPorts() const { return ownListenerPorts_; }
 
     // ── Introspection for the status panel ────────────────────────────
     struct SocketInfo {
@@ -365,7 +375,7 @@ private:
         /// connection that no longer exists.
         uint8_t interrupt  = 0;
         /// Per-protocol header the chip prepends to received data in the
-        /// RX ring (`Uthernet2.cpp:212-234`): none for TCP, IP+port+len
+        /// RX ring (`Uthernet2.cpp:212-234` @ d3c98bae): none for TCP, IP+port+len
         /// for UDP, IP+len for IPRAW, len for MACRAW.
         uint8_t headerSize = 0;
 
@@ -404,7 +414,7 @@ private:
     uint16_t readNetworkWord(uint16_t a) const;
     uint32_t readAddress(uint16_t a) const;
 
-    // Socket lifecycle (`Uthernet2.cpp:910-1102`).
+    // Socket lifecycle (`Uthernet2.cpp:910-1102` @ d3c98bae).
     void setSocketStatus(size_t i, uint8_t status);
     /// Set bits in Sn_IR. Datasheet §5.2.3: the bit stays set until the host
     /// writes a 1 to it, and the matching IR bit follows it.
@@ -525,7 +535,7 @@ public:
 private:
     bool reattachPending_ = false;
 
-    // Buffer geometry (`Uthernet2.cpp:441-547`).
+    // Buffer geometry (`Uthernet2.cpp:441-547` @ d3c98bae).
     void     setTxSizes(uint8_t value);
     void     setRxSizes(uint8_t value);
     /// Re-fit rxWrite/rxSize to the socket's (possibly just rebuilt)
@@ -539,14 +549,14 @@ private:
     void     resetRxTxBuffers(size_t i);
     void     updateRsr(size_t i);
 
-    // RX ring writers (`Uthernet2.cpp:119-181`).
+    // RX ring writers (`Uthernet2.cpp:119-180` @ d3c98bae).
     void ringWrite8(size_t i, uint8_t v);
     void ringWrite16(size_t i, uint16_t v);
     void ringWriteData(size_t i, const uint8_t* data, size_t len);
     bool ringHasRoomFor(size_t i, size_t len) const;
     uint16_t ringFreeRoom(size_t i) const;
 
-    // Receive paths (`Uthernet2.cpp:549-770`).
+    // Receive paths (`Uthernet2.cpp:549-770` @ d3c98bae).
     void receiveOnePacket(size_t i);
     void receiveOnePacketFromSocket(size_t i);
     void receiveOnePacketRaw();
@@ -557,7 +567,7 @@ private:
     void receiveOnePacketIpRaw(size_t i, const uint8_t* payload, size_t len,
                                uint32_t source);
 
-    // Transmit paths (`Uthernet2.cpp:772-895`).
+    // Transmit paths (`Uthernet2.cpp:772-895` @ d3c98bae).
     void sendData(size_t i);
     /// False when the datagram was refused (TIMEOUT raised, no SEND_OK).
     bool sendDataToSocket(size_t i, const std::vector<uint8_t>& data);
@@ -568,7 +578,7 @@ private:
     void sendDataMacRaw(const std::vector<uint8_t>& data);
     void sendDataIpRaw(size_t i, const std::vector<uint8_t>& payload);
 
-    // Register decode (`Uthernet2.cpp:1104-1354`).
+    // Register decode (`Uthernet2.cpp:1104-1354` @ d3c98bae).
     uint8_t readSocketRegister(uint16_t address);
     /// The common IR register — DERIVED from the four Sn_IR bytes, never
     /// stored (datasheet §5.1 "IR": IR(0)-IR(3) clear when Sn_IR clears).
@@ -577,7 +587,7 @@ private:
     void    writeCommonRegister(uint16_t address, uint8_t value);
     void    autoIncrement();
 
-    // Virtual DNS + ARP (`Uthernet2.cpp:1012-1037`, `:1487-1525`).
+    // Virtual DNS + ARP (`Uthernet2.cpp:1012-1037`, `:1487-1525` @ d3c98bae).
     void resolveDns(size_t i);
     void macForAddress(uint32_t ipv4, MacAddress& out);
 
@@ -592,6 +602,9 @@ private:
     uint16_t                          dataAddress_  = 0;
     bool                              virtualDns_   = true;
     bool                              allowLoopback_ = false;
+    /// The defaults until the owner says (AiControlServer 6503, SuperSerialCard
+    /// 6502, SpTcpTransport 1985 — kDefaultPort each).
+    std::vector<uint16_t>             ownListenerPorts_{ 6503, 6502, 1985 };
     NetworkBackend*                   backend_      = nullptr;
 
     /// The real card has no ARP cache — this one exists purely so an

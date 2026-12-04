@@ -143,7 +143,7 @@ public:
         // resistors in a paddle set are installed in the plug" — two, for
         // PB0 and PB1). [A] (by report) AppleWin GH#1234, users' machines: a bare ][+ reads
         // 1 1 1 1 on $C061-$C063, a //e enhanced 1 0 0 1, a Kraft joystick
-        // leaves SW2 high. [D] MAME 14c441d5 and AppleWin agree. POM2 read 0
+        // leaves SW2 high. [D] MAME 14c441d5 and AppleWin Joystick.cpp:622-656 @ d3c98bae agree. POM2 read 0
         // here — the mame0287 rule, since corrected upstream — so a program
         // reading the Shift mod on SW2 saw Shift held for ever.
         // `button_[2]` keeps one meaning, by POM2 convention [F]: a
@@ -197,7 +197,7 @@ public:
     // sweep is recorded here so the choice is visible.
     //
     // The RC network is still charging — bit 7 high — while fewer than
-    // `armed_` STOCK cycles The 558 is an
+    // `armed_` STOCK cycles have elapsed since the trigger. The 558 is an
     // RC timer: real time, not CPU cycles — the caller converts
     // (Memory::stockCyclesBetween), or under a Zip with its paddle slow-down
     // off the paddles read 3-4x low. The count is the value AT the trigger,

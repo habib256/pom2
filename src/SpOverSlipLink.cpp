@@ -264,14 +264,14 @@ void SpOverSlipLink::enumerateDevices()
     // place to start the clock on that peer's session.
     notePeerConnected();
 
-    // SmartPort daisy-chain enumeration: INIT unit 1, then 2, … until a
-    // non-zero status says "no more devices". Same sweep the FujiNet AppleWin
-    // fork does in Listener::create_connection.
-    //
-    // DELIBERATE DIVERGENCE from that reference: AppleWin registers a device
-    // even on the iteration whose INIT *failed* (it inserts before testing
-    // `still_scanning`), so its device count runs one high. POM2 registers
-    // only units that answered with status $00.
+    // SmartPort daisy-chain enumeration: INIT unit 1, then 2, … The firmware
+    // answers the LAST device's INIT with $FF (ENDOFCHAIN) — that device
+    // exists and has its bus ID — and sends nothing at all for an INIT once
+    // every device has one ([D] fujinet-firmware lib/bus/iwm/iwm.cpp
+    // handle_init :743-770 @ v1.5.2 a42569f, :880-896 @ HEAD 3e27b25). So
+    // the unit answering $FF is registered, then the walk stops. The AppleWin
+    // fork registers it too (Listener::create_connection @ 67a5056); POM2
+    // called that "one high" and dropped the last device until 2026-12-03.
     std::vector<SpDevice> found;
 
     for (uint8_t unit = 1; unit <= kMaxUnits; ++unit) {
@@ -323,7 +323,12 @@ void SpOverSlipLink::enumerateDevices()
                                   " device(s) already enumerated");
             break;
         }
-        if (r.status != kSpOk) break;      // end of the chain
+        // The LAST device answers $FF and is a device like the others: it
+        // was dropped until 2026-12-03 (a FujiNet's MODEM never appeared, and
+        // a one-device peer looked empty). Any other non-zero status ends the
+        // walk with nothing to register.
+        const bool lastOfChain = r.status == kSpEndOfChain;
+        if (r.status != kSpOk && !lastOfChain) break;
 
         SpDevice dev;
         dev.unit = unit;
@@ -348,6 +353,7 @@ void SpOverSlipLink::enumerateDevices()
                        "\" type=" + std::to_string(dev.type) +
                        " blocks=" + std::to_string(dev.blocks));
         found.push_back(dev);
+        if (lastOfChain) break;
     }
 
     {
@@ -544,13 +550,22 @@ SpOverSlipLink::transact(uint8_t command, uint8_t paramCount, uint8_t unit,
                          const uint8_t* data, std::size_t dataLen,
                          int maxBudgetMs)
 {
-    Response out;
-
     // Read the transport UNDER callMtx_, never before it. stop() destroys it
     // with this same mutex held, so a pointer sampled outside the lock can be
     // dangling by the time the lock is granted — the window the emulator's
     // stateMutex used to hide.
     std::lock_guard<std::mutex> lk(callMtx_);
+    return transactLocked(command, paramCount, unit, fields, data, dataLen,
+                          maxBudgetMs);
+}
+
+SpOverSlipLink::Response
+SpOverSlipLink::transactLocked(uint8_t command, uint8_t paramCount, uint8_t unit,
+                               const uint8_t fields[5],
+                               const uint8_t* data, std::size_t dataLen,
+                               int maxBudgetMs)
+{
+    Response out;
     SpTransport* t = transport_.get();
     if (!t || !t->isOpen()) return out;      // replied = false → no device
 
@@ -738,19 +753,24 @@ SpOverSlipLink::transact(uint8_t command, uint8_t paramCount, uint8_t unit,
 
 // ── Typed calls ──────────────────────────────────────────────────────────
 //
-// Field layouts are the spec's tables, verbatim. Parameter counts likewise —
-// they are what the guest's own parameter list carries, and the peer checks
-// them.
+// Field layouts are the spec's tables, verbatim. The parameter count is the
+// guest's own for STATUS / CONTROL / READ / WRITE (FujiNetCard reads it):
+// fujinet-lib's one-larger form carries a NETWORK unit (kSpStatusParams,
+// FujiNetLink.h). The other commands send the spec's fixed count.
 
 namespace {
 
 /// Repair an upstream malformation in the DIB name, in place.
 ///
-/// fujinet-firmware builds a disk's SmartPort ID string as
+/// The fujinet-go-apple2-desktop build measured on 2026-08-21 (revision not
+/// recorded) built a disk's SmartPort ID string as
 ///
-///     char disk_num;                                        // disk.h:33
+///     char disk_num;
 ///     std::string name = "FUJINET_DISK_" + std::to_string(disk_num);
-///                                                           // disk.cpp:106
+///
+/// [D] Neither revision checked has it: v1.5.2 a42569f builds
+/// `std::string("FUJINET_DISK_") + disk_num` (lib/device/iwm/disk.cpp:170),
+/// HEAD 3e27b25 `"FUJINET_DISK_" + std::string(1, disk_num)` (:104).
 ///
 /// `disk_num` holds an ASCII DIGIT ('0'..'7'), and `std::to_string` has no
 /// `char` overload, so the char promotes to int: the device that means to
@@ -791,10 +811,11 @@ void repairDibName(std::vector<uint8_t>& dib)
 
 } // namespace
 
-SpOverSlipLink::Response SpOverSlipLink::status(uint8_t unit, uint8_t statusCode)
+SpOverSlipLink::Response SpOverSlipLink::status(uint8_t unit, uint8_t statusCode,
+                                                uint8_t paramCount, uint8_t netUnit)
 {
-    const uint8_t fields[5] = { statusCode, 0, 0, 0, 0 };
-    Response r = transact(kSpStatus, 0x03, unit, fields, nullptr, 0);
+    const uint8_t fields[5] = { statusCode, netUnit, 0, 0, 0 };
+    Response r = transact(kSpStatus, paramCount, unit, fields, nullptr, 0);
     // Status code $03 is the DIB. Repaired here rather than at either call
     // site so POM2's own device table and the bytes the guest reads cannot
     // disagree about what a device is called.
@@ -832,9 +853,10 @@ SpOverSlipLink::Response SpOverSlipLink::format(uint8_t unit)
 
 SpOverSlipLink::Response
 SpOverSlipLink::control(uint8_t unit, uint8_t controlCode,
-                        const uint8_t* list, std::size_t n)
+                        const uint8_t* list, std::size_t n,
+                        uint8_t paramCount, uint8_t netUnit)
 {
-    const uint8_t fields[5] = { controlCode, 0, 0, 0, 0 };
+    const uint8_t fields[5] = { controlCode, netUnit, 0, 0, 0 };
 
     // The control list goes on the wire WITH its 2-byte little-endian length
     // prefix — the shape the guest already laid out in its own memory, and
@@ -844,7 +866,9 @@ SpOverSlipLink::control(uint8_t unit, uint8_t controlCode,
     //         // +2 for control list length bytes we need to skip
     //         std::vector<uint8_t> payload(packet.begin() + 11+2, packet.end());
     //
-    // (FujiNetWIFI/AppleWin, source/devrelay/types/Request.cpp.)
+    // ([D] FujiNetWIFI/AppleWin source/devrelay/types/Request.cpp @ 67a5056,
+    // the same line in fujinet-firmware lib/devrelay/types/Request.cpp
+    // @ v1.5.2 a42569f and HEAD 3e27b25 — the peer's own parser.)
     //
     // Sending the bare list was a protocol bug with two faces, and it cost
     // most of a day to corner. A list SHORTER than two bytes made that
@@ -862,7 +886,7 @@ SpOverSlipLink::control(uint8_t unit, uint8_t controlCode,
     framed.push_back(static_cast<uint8_t>((n >> 8) & 0xFF));
     if (list && n) framed.insert(framed.end(), list, list + n);
 
-    return transact(kSpControl, 0x03, unit, fields, framed.data(), framed.size());
+    return transact(kSpControl, paramCount, unit, fields, framed.data(), framed.size());
 }
 
 SpOverSlipLink::Response SpOverSlipLink::init(uint8_t unit)
@@ -884,7 +908,8 @@ SpOverSlipLink::Response SpOverSlipLink::close(uint8_t unit)
 }
 
 SpOverSlipLink::Response
-SpOverSlipLink::read(uint8_t unit, uint16_t byteCount, uint32_t address)
+SpOverSlipLink::read(uint8_t unit, uint16_t byteCount, uint32_t address,
+                     uint8_t paramCount)
 {
     const uint8_t fields[5] = {
         static_cast<uint8_t>(byteCount & 0xFF),
@@ -892,12 +917,12 @@ SpOverSlipLink::read(uint8_t unit, uint16_t byteCount, uint32_t address)
         static_cast<uint8_t>(address & 0xFF),
         static_cast<uint8_t>((address >> 8) & 0xFF),
         static_cast<uint8_t>((address >> 16) & 0xFF) };
-    return transact(kSpRead, 0x04, unit, fields, nullptr, 0);
+    return transact(kSpRead, paramCount, unit, fields, nullptr, 0);
 }
 
 SpOverSlipLink::Response
 SpOverSlipLink::write(uint8_t unit, uint16_t byteCount, uint32_t address,
-                      const uint8_t* data, std::size_t n)
+                      const uint8_t* data, std::size_t n, uint8_t paramCount)
 {
     const uint8_t fields[5] = {
         static_cast<uint8_t>(byteCount & 0xFF),
@@ -905,30 +930,48 @@ SpOverSlipLink::write(uint8_t unit, uint16_t byteCount, uint32_t address,
         static_cast<uint8_t>(address & 0xFF),
         static_cast<uint8_t>((address >> 8) & 0xFF),
         static_cast<uint8_t>((address >> 16) & 0xFF) };
-    return transact(kSpWrite, 0x04, unit, fields, data, n);
+    return transact(kSpWrite, paramCount, unit, fields, data, n);
 }
 
 // ── Guest reset ──────────────────────────────────────────────────────────
 
 void SpOverSlipLink::resync()
 {
-    std::lock_guard<std::mutex> lk(callMtx_);
+    // try_lock: a rewind or a session load calls this under the emulator's
+    // state lock, and the worker can hold callMtx_ for a whole call budget
+    // while it enumerates. Nothing is lost by not waiting: every transact()
+    // already starts with a fresh sequence number and a reset framer, so
+    // the call in flight ends the same way and the next one starts clean.
+    std::unique_lock<std::mutex> lk(callMtx_, std::try_to_lock);
+    if (!lk.owns_lock()) return;
     nextSequence();
     rx_.reset();
 }
 
 void SpOverSlipLink::notifyGuestReset()
 {
-    // The correctness-critical half, and it is cheap: move the sequence
-    // number on so any response still in flight for the pre-reset request is
-    // rejected as stale by the next transact().
-    resync();
+    // NEVER WAITS. This runs in onReset, under the emulator's state lock, and
+    // the worker can hold callMtx_ for a whole call budget (250 ms, or 5 s)
+    // while it enumerates a peer that just connected. So the lock is only
+    // tried: when the worker has it, the reset skips both halves below. That
+    // loses nothing — the stale-reply safety does not depend on them, since
+    // every exchange already starts with a new sequence number and a reset
+    // framer (transactLocked), and a peer still being enumerated has just
+    // connected: no modem line or printer page of this guest's is open on it
+    // yet. (Until 2026-12-04 the sweep waited for the lock.)
+    std::unique_lock<std::mutex> lk(callMtx_, std::try_to_lock);
+    if (!lk.owns_lock()) return;
+    nextSequence();      // tidiness: the next exchange takes a fresh one anyway
+    rx_.reset();
 
-    if (!isConnected()) return;
+    if (!transport_ || !transport_->isOpen()) return;
 
-    // The courtesy half: tell ordinary devices the machine reset, so a modem
+    // The courtesy: tell ordinary devices the machine reset, so a modem
     // drops its connection (the spec asks the Apple II side to send Control
     // code $00 for this; the printer exception is explained below).
+    // [D] What the bundled FujiNet-PC v1.5.2 a42569f answered (live run,
+    // 2026-12-04, 10-device chain): $21 from the disks and the clock, $27
+    // from CPM, $00 from NETWORK and MODEM.
     //
     // This courtesy must not hold the CPU thread for one timeout PER unit.
     // A slow but responsive chain can contain 32 devices, so cap the whole
@@ -937,13 +980,14 @@ void SpOverSlipLink::notifyGuestReset()
     const auto deadline = std::chrono::steady_clock::now() + kCourtesyBudget;
     const auto list = devices();
     for (const auto& d : list) {
-        // NOT the printer. Sending it the reset the spec asks for ABORTS the
-        // peer: measured three runs out of three, the firmware throws
-        // std::length_error out of Request::from_packet on this exact call
-        // and the whole FujiNet process dies, while units either side answer
-        // a byte-identical request normally. Same unit whose DIB already
-        // advertises the modem's type byte — its device code is shaky
-        // upstream.
+        // NOT the printer. Sending it the reset the spec asks for ABORTED the
+        // peer: measured three runs out of three on fujinet-go-apple2-desktop
+        // (2026-08-21, build not recorded), the whole FujiNet process died,
+        // while units either side answered a byte-identical request normally.
+        // [F] Mechanism unknown: Request::from_packet does not depend on the
+        // unit, so it cannot be the culprit for one unit alone, and v1.5.2
+        // a42569f answers CONTROL to its printer with $21 (iwm_return_badcmd).
+        // Settled by: re-running the reset against the bundled v1.5.2.
         //
         // This mattered far more than a skipped courtesy: POM2 sends this
         // broadcast on EVERY guest reset, so every Ctrl-Reset and every boot
@@ -966,9 +1010,9 @@ void SpOverSlipLink::notifyGuestReset()
         // prefix on the wire, just like control().
         const uint8_t fields[5] = { 0, 0, 0, 0, 0 };
         const uint8_t emptyList[2] = { 0, 0 };
-        const Response r = transact(kSpControl, 0x03, d.unit, fields,
-                                    emptyList, sizeof emptyList,
-                                    static_cast<int>(remaining));
+        const Response r = transactLocked(kSpControl, 0x03, d.unit, fields,
+                                          emptyList, sizeof emptyList,
+                                          static_cast<int>(remaining));
         if (!r.replied) break;
     }
 }

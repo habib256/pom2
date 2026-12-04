@@ -18,7 +18,7 @@
 //     fed its next byte) is in its blob.
 //   * ALS CP/M Card (35): bus master as the SoftCard, timed in Apple bus
 //     cycles with the Z80's position inside the current one (`busPos_`) and
-//     the accelerated carry (`busCarry_`), both added; its 60 Hz deadline is
+//     the accelerated carry (`busCarry_`), both added; its tick deadline is
 //     an absolute cycle, in the blob, and survives the load's time jump
 //     (AlsCpmCard::onTimeJump).
 //   * Workstation Card (38): its 65C02's registers and halt latch are in the

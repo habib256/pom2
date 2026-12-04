@@ -30,7 +30,7 @@
 // no interrupt at all. POM2 models the jumper (`setInterruptWiring`,
 // setting `ezcolor_interrupt`): `Nmi` — the DEFAULT — is the published
 // wiring, `Open` the card with JP2 left off, and `Irq` a card rewired to pin
-// 30, which is how [D] MAME ezcgi.cpp:123 @ mame0287 wires it. The default
+// 30, which is how [D] MAME ezcgi.cpp:123 @ mame0289 wires it. The default
 // was IRQ until 2026-11-16, when pom2games, the software written for POM2's
 // card, asked for the schematic's (CARDS-016). The NMI is the bus's /NMI
 // line (SlotPeripheral::assertNmi): edge-triggered, wire-OR'd.

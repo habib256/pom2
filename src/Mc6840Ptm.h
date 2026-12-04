@@ -42,7 +42,7 @@
 //     its gate independence differ).
 //   * RESET: latches $FFFF, every control bit clear except CR10, counters
 //     preset, flags clear.
-// [D] MAME 6840ptm.cpp @ mame0287 (bda3b2e5): same register map; it reads
+// [D] MAME 6840ptm.cpp @ mame0289 (f34f0250): same register map; it reads
 // RS0 as 0, as POM2 does ([F] the chip leaves its bus undriven there).
 //
 // Not modelled, deliberately:

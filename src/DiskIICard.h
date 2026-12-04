@@ -32,7 +32,7 @@
 //   $C0nC      Q6L  — shift / read data register
 //   $C0nD      Q6H  — load / write-protect probe
 //   $C0nE      Q7L  — read mode
-//   $C0nF      Q7H  — write mode (we acknowledge but never alter media)
+//   $C0nF      Q7H  — write mode (the sequencer writes flux to the medium)
 //
 // Each drive owns its own DiskImage, head position (in quarter-tracks),
 // and nibble-buffer cursor. Phase magnet energization is controller
@@ -56,15 +56,15 @@
 // energized the head settles at that magnet's well; with two adjacent
 // magnets energized the head settles between them; opposing magnets
 // (0+2 or 1+3) cancel and the head holds. State is held in
-// *quarter-tracks* (0..139 = 35 tracks × 4) so disks with quarter-track
+// *quarter-tracks* (0..159 = 40 tracks × 4, kQuarterTrackMax) so disks with quarter-track
 // copy protection step accurately. The same algorithm is what MAME's
 // `apple2_floppy_image_device` uses (see its phase-to-target lookup).
 //
 // Timing: at 1.0227 MHz with 4 µs bit cells, the LSS shift register
 // outputs one nibble every ~32 CPU cycles. We accumulate cycles via
 // advanceCycles() and step the track-buffer cursor accordingly. Reads of
-// $C0nC return the current nibble; bit-7 is implicitly always set
-// because every valid GCR nibble has it set.
+// $C0nC return the latched nibble; between two nibbles bit 7 reads clear
+// (byteReady), so a `BPL` loop waits for the next one.
 
 #ifndef POM2_DISK_II_CARD_H
 #define POM2_DISK_II_CARD_H
@@ -586,13 +586,13 @@ public:
     /// Power-on also clears the IWM mode shadow: IWMDevice::reset() zeroes
     /// its own on a cold boot, and this copy of the same register kept its
     /// bits (bit 2 = no 1 s motor coast) into the next machine.
-    /// [D] MAME iwm.cpp device_reset @ mame0287 (m_mode = 0).
+    /// [D] MAME iwm.cpp device_reset @ mame0289 (m_mode = 0).
     void    onPowerCycle() override { iwmMode = 0; onReset(); }
     /// A hard reset zeroes the IWM's mode register (IWMDevice::reset, from
     /// EmulationController::hardReset) and used to leave this copy of it:
     /// bit 2 set by the previous program kept the 5.25" motor from coasting
     /// under the next one. A soft reset resets neither.
-    /// [D] MAME iwm.cpp device_reset @ mame0287 (m_mode = 0).
+    /// [D] MAME iwm.cpp device_reset @ mame0289 (m_mode = 0).
     void    onIwmReset() override { iwmMode = 0; }
 
     // Rewind/snapshot: serialize the mechanical + LSS runtime state (head
@@ -647,8 +647,8 @@ private:
     std::array<std::string, kDriveCount> mediaErrors{};
     /// Drive currently routed to the LSS / legacy gate. Set by control()
     /// in response to $C0nA ($activeDrive=0) or $C0nB ($activeDrive=1).
-    /// Persists across onReset() — matches the 74LS259 latch on real
-    /// hardware which is not cleared by 6502 RES.
+    /// RESET selects drive 1: [B] Sather, Understanding the Apple II, Table
+    /// 9.1 note 1, "RESET' forces all switches off" (onReset has the rest).
     int activeDrive = 0;
     std::array<uint8_t, 256> bootRom{};
     bool bootRomLoaded = false;
@@ -674,7 +674,10 @@ private:
     /// The 556's motor-control half (D2 on Apple's 050-0005-00 schematic):
     /// C2 = 22 uF charges through R5 = 47 kOhm from 0 to the 2/3 Vcc
     /// threshold, T = R5 * C2 * ln 3 = 1.136 s. MAME's wozfdc uses a round
-    /// 1 s. Nominal parts; a real card's electrolytic is +/-20 %. An IWM
+    /// 1 s. Nominal parts; a real card's electrolytic is +/-20 %.
+    /// [B] Sather, Understanding the Apple II (1983), p. 9-13 (archive.org
+    ///     OCR text): the NE556 delays "drive turn-off until one second after
+    ///     a reference to $C088,X" — the nominal, not the parts. An IWM
     /// host has the IWM's own timer instead, "about 1 second" (IWM device
     /// specification rev 19, 1982, p. 6): 2^23 ticks of its 7.16 MHz clock,
     /// 1.172 s — MAME `iwm.cpp` `cycles_to_time(8388608)`, and POM2's own
@@ -760,9 +763,9 @@ private:
     /// sense through magnets that drive had last seen and answered STATUS
     /// with $2B (STORAGE-014).
     void iwmSelectsDrive();
-    // Head position in quarter-tracks, per drive. 35 tracks × 4 qt = 140;
-    // the head can sit at any qt from 0 (track 0) to 4*(kTracks-1) = 136
-    // (track 34). Quarter-tracks are needed for some copy protections;
+    // Head position in quarter-tracks, per drive: from 0 (track 0) to
+    // kQuarterTrackMax = 159 (track 39.75, DiskIICard.cpp), past a .dsk's 35
+    // tracks as on the drive. Quarter-tracks are needed for some copy protections;
     // the standard DOS 3.3 / ProDOS skew uses whole tracks (qt mod 4 == 0).
     int headQuarterTrack[kDriveCount] = {0, 0};
 
@@ -850,9 +853,9 @@ private:
     // `advanceCycles(n)` bumps before calling `lss_sync(0)`. The LSS limit
     // is `cpuCycleTotal*2 + extra`.
     //
-    // This is a verbatim port of MAME's algorithm; only the time-base
-    // substrate changes (LSS cycles directly, instead of attotime
-    // converted via clock()*2).
+    // A port of MAME's algorithm on LSS cycles instead of attotime; POM2
+    // adds the per-revolution anchor roll, the noise of a flux-less track,
+    // the empty drive and its own sequencer (lssSync).
     uint64_t lssCycle       = 0;
     uint64_t cpuCycleTotal  = 0;
     // Not state: in no snapshot, session or rewind frame (headTrail()).
@@ -862,7 +865,7 @@ private:
     std::array<uint64_t, kDriveCount> lastReadCycle_{kNeverRead, kNeverRead};
 
     // MAME `floppy_image_device::m_revolution_start_time`, one per drive.
-    // Set to the current `lssCycle` on a motor-on transition (MAME's
+    // Set on a motor-on transition to `lssCycle - stoppedPosition[d]` (MAME's
     // `mon_w(false)` — fires from `control() case 0x9 MODE_IDLE→ACTIVE`
     // and on the *new* drive in `selectDrive()` when the controller is
     // already spinning). Kept `kNeverRev` while the drive's motor is off
@@ -920,8 +923,10 @@ private:
     /// paths that abandon a write outside the normal Q7 falling edge —
     /// `insertDisk`, `flushPendingWrites` — must do it too, or the sector the
     /// controller is mid-way through writing is lost. No-op unless a write
-    /// session is actually open on a loaded, write-back-enabled drive.
-    void commitInFlightWrite();
+    /// session is actually open on a loaded, write-back-enabled drive. A WOZ
+    /// takes a window with no transition too (an erase), any image does
+    /// with `evenEmpty` (a head step); DiskIICard_Cycles.cpp.
+    void commitInFlightWrite(bool evenEmpty = false);
 
     // ── A disk changed in the middle of a sector write ─────────────────────
     // (DiskIICard_Cycles.cpp has the model and its grades.)
@@ -1062,9 +1067,9 @@ private:
     // forwards floppy + head-position changes via `iwm_->setFloppy`
     // so the IWM state machine stays in lock-step with the active
     // drive. This mirroring has NO upstream counterpart: MAME's
-    // `phases_w` (`apple2e.cpp:701-707` @ tag `mame0287`) only calls
+    // `phases_w` (`apple2e.cpp:725-731` @ tag `mame0289`) only calls
     // `seek_phase_w`, and `set_floppy` happens solely in
-    // `recalc_active_device` (754) on a DRIVE change, never on a head
+    // `recalc_active_device` (778) on a DRIVE change, never on a head
     // step. POM2 needs it because it splits the 5.25" path
     // (DiskIICard) from the IWM, which upstream does not
     // (`docs/audits/parite-apple2e-2026-11-01.md`).
@@ -1081,7 +1086,8 @@ private:
     void lssStart();
     void lssSync(uint64_t extraCycles = 0);
     void control(int offset);
-    /// MAME `floppy_image_device::writing_disabled` (floppy.cpp:1254-1259):
+    /// MAME `floppy_image_device::writing_disabled` (floppy.cpp:1202-1207 @
+    /// f34f0250):
     ///
     ///     return m_wpt || (m_phases & 2);
     ///
@@ -1091,19 +1097,22 @@ private:
     /// stops a head in motion from scribbling across the surface. POM2
     /// checked the write-protect half (`DiskImage::writeFlux` bails on a
     /// physically protected medium) and not the phase half.
+    /// [B] Sather, Understanding the Apple II (1983), p. 9-13 (archive.org
+    ///     OCR text): "if phase-1 is left on, the drive will behave as if a
+    ///     write protected disk is installed."
     ///
-    /// Divergence, deliberate: MAME samples this once in `write_start` and
-    /// latches it in `m_writing`; POM2 samples it at each splice, which
-    /// needs no new snapshot field. The two differ only if a phase moves
-    /// mid-write, which no controller does — the head is parked before the
-    /// write current comes on.
+    /// Sampled at each splice, as MAME @ f34f0250 does (write_flux tests
+    /// writing_disabled() on every call, floppy.cpp:1214). MAME master
+    /// (after mame0289) samples it once in `write_start` and latches it in
+    /// `m_writing` (floppy.cpp:1310-1321 @ 734fee1168). The two differ only
+    /// if a phase moves mid-write, which no controller does.
     bool writingInhibited() const {
         return (drivePhases_[activeDrive] & 0x2) != 0 ||
                images[activeDrive].isWriteProtected();
     }
 
     /// The WPT line as the CONTROLLER senses it — MAME
-    /// `floppy_image_device::wpt_r()` (floppy.cpp:817-820):
+    /// `floppy_image_device::wpt_r()` (floppy.cpp:803-806 @ f34f0250):
     ///
     ///     return m_wpt || (m_phases & 2);
     ///
@@ -1115,23 +1124,33 @@ private:
     /// its write current silently gated off. RWTS drops all four phases
     /// before it asks, which is exactly why the divergence went unnoticed.
     ///
-    /// Empty-drive policy is NOT folded in here: the LSS shift-in opcode and
-    /// the $C0nD/$C0nE register hooks disagree about it deliberately (see the
-    /// note at the $C0nD hook), so each site adds `!isLoaded()` itself.
+    /// An empty drive has no medium to inhibit anything: it reads write-
+    /// ENABLED at every site, whatever the host's write policy (see
+    /// senseWriteProtect below) — the measurement is at the $C0nE gate in
+    /// DiskIICard.cpp ([A] AppleWin issue #1433). Until 2026-12-03 the
+    /// register hooks added `!isLoaded()` and disagreed with the sequencer.
     bool senseWriteProtect() const {
-        return writingInhibited();
+        // The MEDIUM's sense, not the write gate: writingInhibited() folds in
+        // the host's write policy (`!writeBackEnabled`), which an EMPTY drive
+        // must not report — it read "protected" under
+        // POM2_MEDIA_WRITE_DEFAULT=protected, i.e. under every ctest.
+        const DiskImage& img = images[activeDrive];
+        return (drivePhases_[activeDrive] & 0x2) != 0 ||
+               (img.isLoaded() && img.isWriteProtected());
     }
 
     /// The IWM status register an IWM host reads at $C0nE with Q6 high:
-    /// bit 7 the sense (an empty drive reads protected), bit 5 the drive
+    /// bit 7 the sense (an empty drive reads write-enabled, as the Disk II
+    /// measured in AppleWin issue #1433 does — [F] for the //c's own drive
+    /// mechanism, which nobody measured; MAME's `!m_floppy` in iwm.cpp means
+    /// NO DRIVE SELECTED, not no disk, and was misread here), bit 5 the drive
     /// enabled, bits 0-4 the mode — MAME `iwm.cpp:126` returns
     /// `(m_status & 0x7f) | wpt`, and `m_status` carries $20 from the moment
     /// the drive goes active (:157-159) until it is idle again (:199). The
     /// //c+ ROM's slot-6 block driver ($C64E) reads it and answered STATUS
     /// with $2B, write-protected, without that bit.
     uint8_t iwmStatus() const {
-        const DiskImage& img = images[activeDrive];
-        const uint8_t wpt = (!img.isLoaded() || senseWriteProtect()) ? 0x80 : 0x00;
+        const uint8_t wpt = senseWriteProtect() ? 0x80 : 0x00;
         return static_cast<uint8_t>(wpt | (motorOn ? 0x20 : 0x00) | (iwmMode & 0x1F));
     }
 
@@ -1187,12 +1206,11 @@ private:
 
     /// MAME `wozfdc_device::control()` cases 0xa/0xb — drive_select
     /// switch. When the motor is on (`active != MODE_IDLE`), MAME calls
-    /// `floppy->mon_w(true)` on the old drive (commits in-flight writes
-    /// and freezes the flux cursor) and `floppy->mon_w(false)` on the
-    /// new drive (sets `revolution_start_time = now`, so the new drive
-    /// resumes reading from position 0 of its current track). POM2's
-    /// equivalent: flush the write buffer to the old drive, then reset
-    /// the LSS-cycle base so the new drive's flux stream starts fresh.
+    /// `floppy->mon_w(true)` on the old drive (commits in-flight writes,
+    /// remembers its angle) and `floppy->mon_w(false)` on the new drive,
+    /// which resumes at the angle it stopped at (MAME bc9aec5a). POM2's
+    /// equivalent: flush the write window to the old drive, remember its
+    /// angle, anchor the new one at its own; `lssCycle` keeps running.
     /// No-op if `newDrive == activeDrive`.
     void selectDrive(int newDrive);
 

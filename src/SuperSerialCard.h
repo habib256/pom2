@@ -699,6 +699,9 @@ private:
     double                   peerTxAcc_ = 0.0;
     double                   peerRxAcc_ = 0.0;
     std::deque<uint8_t>      peerRx_;
+    /// serviceMachinePeer feeds the peer nothing while `peerRx_` holds more
+    /// than this (one 522-byte VSDrive answer and change): back-pressure.
+    static constexpr std::size_t kPeerRxBackPressure = 1024;
     void serviceMachinePeer(int cycles);
     /// deliverRxBytes' body, bufferMtx held (rxCount not counted).
     void deliverRxBytesLocked(const uint8_t* data, size_t n);

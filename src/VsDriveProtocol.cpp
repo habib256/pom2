@@ -2,8 +2,12 @@
 // Copyright (C) 2026 VERHILLE Arnaud
 #include "VsDriveProtocol.h"
 
+#include "AtomicFileReplace.h"  // writeFileAtomic: a copy is published, never over a file
 #include "Block512Backing.h"   // pom2::noteMediaWrite
 #include "HostClock.h"
+#include "Logger.h"
+#include "MediaRescue.h"       // the host's rescue folder, and the last copy
+#include "PersistentFs.h"
 #include "Utf8Path.h"
 
 #include <sys/stat.h>
@@ -15,6 +19,10 @@
 
 #include <algorithm>
 #include <ctime>
+#include <filesystem>
+#include <mutex>
+#include <string>
+#include <system_error>
 #include <utility>
 
 namespace pom2 {
@@ -35,6 +43,15 @@ std::array<uint8_t, 4> prodosDateTime()
         (local.tm_mon + 1) << 5 | ((local.tm_year + 1900) % 100) << 9);
     return {static_cast<uint8_t>(clock), static_cast<uint8_t>(clock >> 8),
             static_cast<uint8_t>(date), static_cast<uint8_t>(date >> 8)};
+}
+
+// Definitely not there (a stat that fails for another reason — a permission,
+// a stick being re-mounted — is not taken for a removal).
+bool fileIsGone(const std::string& path)
+{
+    std::error_code ec;
+    return std::filesystem::symlink_status(pom2::fsPath(path), ec).type() ==
+           std::filesystem::file_type::not_found;
 }
 
 } // namespace
@@ -80,7 +97,10 @@ bool VsDriveProtocol::open(const std::array<std::string, 2>& paths,
             return false;
         }
         // The whole image in memory (at most 32 MiB): the client's reads
-        // are then served on the CPU thread with no file I/O (feed).
+        // are then served on the CPU thread with no file I/O (feed). Stat
+        // FIRST, then read: a writer slipping in between is then seen as a
+        // change at the first commit instead of being missed.
+        MediaFileStamp stamp = stampMediaFile(paths[i], /*withHash=*/false);
         std::vector<uint8_t> image(static_cast<std::size_t>(length));
         if (std::fseek(file, 0, SEEK_SET) != 0 ||
             std::fread(image.data(), 1, image.size(), file) != image.size()) {
@@ -89,13 +109,20 @@ bool VsDriveProtocol::open(const std::array<std::string, 2>& paths,
             close();
             return false;
         }
+        if (stamp.known) stamp.hash = hashMediaBytes(image.data(), image.size());
+        // A record of an earlier write of ours that no longer describes the
+        // file must not answer for this open (Block512Backing does the same).
+        forgetStaleOwnMediaStamp(paths[i], stamp);
+        mounted_[i] = stamp;
         images_[i] = std::move(image);
         files_[i] = file;
-        blocks_[i] = static_cast<uint32_t>(length / 512);
         writable_[i] = writable;
         readOnly_[i] = !writable;
         paths_[i] = paths[i];
+        std::lock_guard<std::mutex> lk(divertMtx_);
+        target_[i] = paths[i];
     }
+    holdToken_ = std::make_shared<int>(0);
     error.clear();
     resetPacket();
     return true;
@@ -103,25 +130,44 @@ bool VsDriveProtocol::open(const std::array<std::string, 2>& paths,
 
 std::FILE* VsDriveProtocol::liveFile(std::size_t drive)
 {
+    // The commit thread is the only writer of target_: read here unlocked.
+    const std::string& target = target_[drive];
+    // A diverted drive whose copy could not be opened after it was written
+    // (divert): tried again at each commit.
+    if (!files_[drive] && diverted_[drive] && writable_[drive])
+        files_[drive] = pom2::fopenUtf8(target, "r+b");
     std::FILE* f = files_[drive];
 #if !defined(_WIN32)
-    if (!f || paths_[drive].empty()) return f;
+    if (!f || target.empty()) return f;
     struct stat open{}, named{};
-    if (::fstat(fileno(f), &open) != 0 || ::stat(paths_[drive].c_str(), &named) != 0)
+    if (::fstat(fileno(f), &open) != 0 || ::stat(target.c_str(), &named) != 0)
         return f;
     if (open.st_dev == named.st_dev && open.st_ino == named.st_ino) return f;
-    std::FILE* fresh = pom2::fopenUtf8(paths_[drive], writable_[drive] ? "r+b" : "rb");
+    std::FILE* fresh = pom2::fopenUtf8(target, writable_[drive] ? "r+b" : "rb");
     if (!fresh) return f;
-    if (std::fseek(fresh, 0, SEEK_END) == 0) {
-        const long length = std::ftell(fresh);
-        if (length >= 512 && length % 512 == 0 && length <= 65536L * 512L) {
-            std::fclose(f);
-            files_[drive] = fresh;
-            blocks_[drive] = static_cast<uint32_t>(length / 512);
-            return fresh;
-        }
+    // Followed only when it is the same size as the copy being served. The
+    // range the guest sees is the copy's (respond, imageBlocks), and until
+    // 2026-12-04 this re-read the size into the counter respond tested — a
+    // larger replacement let a guest read and write past the copy's end, and
+    // that counter was written here, on the writer thread, while the CPU
+    // thread read it. A file of another size is another volume: the old
+    // handle is kept, and its blocks keep going to the inode it names. (A
+    // stranger's file of another size never gets here: commitBlock diverts
+    // first. This is a replacement this process recorded as its own.)
+    if (std::fseek(fresh, 0, SEEK_END) == 0 &&
+        std::ftell(fresh) == static_cast<long>(images_[drive].size())) {
+        std::fclose(f);
+        files_[drive] = fresh;
+        refusedReplacement_[drive] = false;
+        return fresh;
     }
     std::fclose(fresh);
+    if (!refusedReplacement_[drive]) {
+        refusedReplacement_[drive] = true;
+        log().warn("VSDrive", "drive " + std::to_string(drive + 1) + ": " + target +
+                              " was replaced by a file of another size; writes stay on the "
+                              "image that was opened (said once)");
+    }
 #endif
     return f;
 }
@@ -132,12 +178,52 @@ void VsDriveProtocol::close()
         if (file) std::fclose(file);
         file = nullptr;
     }
-    blocks_.fill(0);
     for (auto& image : images_) image.clear();
+    refusedReplacement_.fill(false);
+    mounted_.fill(MediaFileStamp{});
+    for (auto& f : foreign_) f.store(false, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lk(divertMtx_);
+        target_ = {};
+        diverted_.fill(false);
+    }
+    divertFailing_.fill(false);
+    holdToken_.reset();   // the copies it held are free again
     writable_.fill(false);
     readOnly_.fill(false);
     paths_ = {};
     resetPacket();
+}
+
+std::string VsDriveProtocol::divertedTo(std::size_t drive) const
+{
+    if (drive >= target_.size()) return {};
+    std::lock_guard<std::mutex> lk(divertMtx_);
+    return diverted_[drive] ? target_[drive] : std::string{};
+}
+
+std::string VsDriveProtocol::servedPath(std::size_t drive) const
+{
+    if (drive >= target_.size()) return {};
+    std::lock_guard<std::mutex> lk(divertMtx_);
+    return diverted_[drive] ? target_[drive] : paths_[drive];
+}
+
+std::vector<uint8_t> VsDriveProtocol::snapshot(std::size_t drive)
+{
+    // Sized (and its pages touched) before the lock: the CPU thread waits on
+    // imageMtx_ only for the copy itself, never for 32 MiB of page faults.
+    std::vector<uint8_t> out(images_[drive].size());
+    std::lock_guard<std::mutex> lk(imageMtx_);
+    std::copy(images_[drive].begin(), images_[drive].end(), out.begin());
+    return out;
+}
+
+bool VsDriveProtocol::rescueUnsaved(std::size_t drive, const std::string& why)
+{
+    if (drive >= images_.size() || images_[drive].empty() || !writable_[drive]) return false;
+    return rescueMediumBytes(servedPath(drive), snapshot(drive), /*ext=*/"", /*suffix=*/"",
+                             "VSDrive", why).written;
 }
 
 void VsDriveProtocol::resetPacket()
@@ -173,9 +259,46 @@ void VsDriveProtocol::feed(const uint8_t* bytes, size_t count,
 
 bool VsDriveProtocol::commitBlock(std::size_t drive, uint32_t block, const uint8_t* data)
 {
-    if (drive >= files_.size()) return false;
+    if (drive >= files_.size() || !writable_[drive] || block >= imageBlocks(drive)) return false;
+    // Recognised, or not written at all (CLAUDE.md, "A commit never replaces
+    // a file it does not recognise"; bug hunt 2026-12-04): the file must still
+    // be what `open` read, or what a commit of THIS process last left there —
+    // this protocol's own writes (noteOwnBlockWrite below) and any other
+    // mount's, such as an HDV card's autosave of the same image, which
+    // commits by atomic replace and records itself in the shared `own`
+    // stamp. A file another program wrote is left byte-identical, and so is
+    // one that is gone (the open handle names an unlinked inode: a block
+    // written there is lost at close).
+    //
+    // Until 2026-12-04 such a drive then refused every write — and with the
+    // emulated Super Serial Card's queue (VsDriveTransport.cpp), the writes
+    // the guest had already been told were done, still queued behind the one
+    // that found out, were dropped. Now the drive is DIVERTED, the floppies'
+    // and hard disks' rule (MediaAutosave.h "External change",
+    // Block512Backing.cpp): the memory copy — every write answered so far,
+    // committed or queued — goes whole to a new file beside the image, and
+    // this block and every later one follow it there.
+    std::string why;
+    if (!diverted_[drive]) {   // commit thread: its own writes, read unlocked
+        if (foreignFile(drive))   // a diversion that failed, tried again: never the image
+            why = "was changed or removed by another program while VSDrive served it";
+        else if (fileIsGone(paths_[drive]))
+            why = "was removed while VSDrive served it";
+        else if (!mediaFileIsOurs(paths_[drive], mounted_[drive]))
+            why = "was changed by another program while VSDrive served it";
+    } else {
+        // The copy is a file like any other (Block512Backing.cpp, the same
+        // test): rewritten or removed by another program, it is left as it
+        // is, and the volume goes whole to a fresh copy.
+        if (fileIsGone(target_[drive]))
+            why = "had its copy " + target_[drive] + " removed";
+        else if (!mediaFileIsOurOwnWrite(target_[drive]))
+            why = "had its copy " + target_[drive] + " changed by another program";
+    }
+    if (!why.empty() && !divert(drive, why)) return false;
+
     std::FILE* file = liveFile(drive);
-    bool ok = file && writable_[drive] && block < blocks_[drive] &&
+    bool ok = file &&
               std::fseek(file, static_cast<long>(block * 512), SEEK_SET) == 0 &&
               std::fwrite(data, 1, 512, file) == 512 &&
               std::fflush(file) == 0;
@@ -186,7 +309,101 @@ bool VsDriveProtocol::commitBlock(std::size_t drive, uint32_t block, const uint8
 #else
     if (ok) ok = ::fsync(fileno(file)) == 0;
 #endif
+    if (ok) noteOwnBlockWrite(target_[drive]);
     return ok;
+}
+
+bool VsDriveProtocol::divert(std::size_t drive, const std::string& why)
+{
+    namespace fs = std::filesystem;
+    const std::string& image = paths_[drive];
+    const std::string label = "drive " + std::to_string(drive + 1) + ": " + image + " " + why;
+    // The image itself is never written again by this open, whatever follows.
+    foreign_[drive].store(true, std::memory_order_release);
+
+    // Everything the guest was told is written, whether its commit already
+    // ran or still waits in the transport's queue: the memory copy holds it.
+    const std::vector<uint8_t> volume = snapshot(drive);
+
+    // Beside the image first, with the diversion's own name; then the host's
+    // rescue folder (MediaRescue.h), for a folder that cannot take it (read-
+    // only, full, unplugged). Never over an existing file: the publish is
+    // exclusive (writeFileAtomic, replaceExisting=false).
+    const fs::path imagePath = pom2::fsPath(image);
+    std::string copy, failures;
+    for (int attempt = 0; attempt < 2 && copy.empty(); ++attempt) {
+        fs::path target;
+        if (attempt == 0) {
+            target = pom2::fsPath(detail::divertedSiblingFor(image));
+        } else {
+            const std::string fallback = mediaRescueFallbackDir();
+            if (fallback.empty()) break;
+            std::error_code mk;
+            fs::create_directories(pom2::fsPath(fallback), mk);
+            std::string stem = pom2::utf8(imagePath.stem());
+            if (stem.empty()) stem = "vsdrive";
+            target = detail::rescueNameIn(pom2::fsPath(fallback), stem,
+                                          pom2::utf8(imagePath.extension()), "");
+        }
+        const std::string name = pom2::utf8(target);
+        // Held by this open before its first byte lands ("one image, one
+        // drive": nothing else mounts the copy while this server saves to it).
+        holdMediaSideFile(name, holdToken_);
+        std::error_code ec;
+        if (pom2::writeFileAtomic(target, volume.data(), volume.size(), ec,
+                                  /*replaceExisting=*/false)) {
+            copy = name;
+        } else {
+            unholdMediaSideFile(name, holdToken_);
+            failures += (failures.empty() ? "" : "; ") + name + ": " +
+                        (ec ? ec.message() : std::string("write failed"));
+        }
+    }
+    if (copy.empty()) {
+        // Visible, not silent; and not repeated at every retry.
+        if (!divertFailing_[drive])
+            log().error("VSDrive", label + ". POM2 does not write into it, and the copy of the "
+                        "guest's volume could not be written either (" + failures + "). The "
+                        "guest's writes are kept in memory and the copy is tried again; "
+                        "stopping VSDrive saves them a last time if it can.");
+        divertFailing_[drive] = true;
+        return false;
+    }
+    divertFailing_[drive] = false;
+    noteOwnMediaWrite(copy, volume.data(), volume.size());   // the copy's next commit knows it
+    markPersistentStateDirty();
+
+    // The writes to come go to the copy.
+    if (files_[drive]) std::fclose(files_[drive]);
+    files_[drive] = pom2::fopenUtf8(copy, "r+b");   // null: liveFile tries again
+    refusedReplacement_[drive] = false;
+    std::string previous;
+    {
+        std::lock_guard<std::mutex> lk(divertMtx_);
+        if (diverted_[drive]) previous = target_[drive];
+        target_[drive] = copy;
+        diverted_[drive] = true;
+    }
+    // An abandoned copy is another program's now (MediaAutosave.h).
+    if (!previous.empty()) unholdMediaSideFile(previous, holdToken_);
+    log().warn("VSDrive", label + ". It was left as it is; the volume as the guest sees it "
+               "(every write it was told succeeded) was saved to " + copy +
+               ", and this drive's writes go there from now on. VSDrive serves the changed "
+               "file again only when it is started on it.");
+    return true;
+}
+
+// What this process left at `path`, for the next `mediaFileIsOurs` — here
+// and in any other mount of the same image. Time and size only: the file is
+// not read back (up to 32 MiB per 512-byte block), so a later `touch` of it
+// reads as a change, the safe side.
+void VsDriveProtocol::noteOwnBlockWrite(const std::string& path)
+{
+    const MediaFileStamp stamp = stampMediaFile(path, /*withHash=*/false);
+    if (!stamp.known) return;
+    auto& order = detail::MediaCommitOrder::instance();
+    std::lock_guard<std::mutex> lk(order.m);
+    order.own[mediaPathKey(path)] = stamp;
 }
 
 void VsDriveProtocol::respond(std::vector<uint8_t>& replies)
@@ -194,7 +411,7 @@ void VsDriveProtocol::respond(std::vector<uint8_t>& replies)
     const uint8_t cmd = packet_[1];
     const size_t drive = cmd == 1 ? 0 : static_cast<size_t>((cmd - 2) >> 1);
     const uint32_t block = static_cast<uint32_t>(packet_[2] | packet_[3] << 8);
-    const bool inRange = !images_[drive].empty() && block < blocks_[drive];
+    const bool inRange = block < imageBlocks(drive);
     std::array<uint8_t, 512> data{};
 
     if (cmd & 1) {
@@ -217,12 +434,22 @@ void VsDriveProtocol::respond(std::vector<uint8_t>& replies)
     } else {
         const uint8_t dataXor = checksum(packet_.data() + 5, 512);
         const bool valid = packet_[517] == dataXor;
+        // A file another program changed does not refuse the write: the
+        // commit diverts the drive to a copy beside it (commitBlock), on the
+        // writer's thread with a sink, here without one.
         bool ok = valid && inRange && writable_[drive];
+        // Without a sink the file comes first: a refused commit must leave
+        // the memory copy as the client believes it is.
+        if (ok && !writeSink_) ok = commitBlock(drive, block, packet_.data() + 5);
         if (ok) {
-            std::copy_n(packet_.begin() + 5, 512,
-                        images_[drive].begin() + static_cast<std::ptrdiff_t>(block) * 512);
-            ok = writeSink_ ? writeSink_(drive, block, packet_.data() + 5)
-                            : commitBlock(drive, block, packet_.data() + 5);
+            {
+                // A diversion copying the volume on the writer's thread
+                // (snapshot) never sees half of this block.
+                std::lock_guard<std::mutex> lk(imageMtx_);
+                std::copy_n(packet_.begin() + 5, 512,
+                            images_[drive].begin() + static_cast<std::ptrdiff_t>(block) * 512);
+            }
+            if (writeSink_) ok = writeSink_(drive, block, packet_.data() + 5);
         }
         // In place on the host file: a rewind must not cross it (CLAUDE.md).
         if (ok) noteMediaWrite();

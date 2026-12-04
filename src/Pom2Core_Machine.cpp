@@ -83,6 +83,13 @@ bool Core::setRamWorksBanks(int banks)
         impl_->error = "RamWorks III needs a //e and 1 to 128 banks";
         return false;
     }
+    // The aux slot may be taken (a Premium SoftCard //e, whose Z80 lives in
+    // that RAM): refused BEFORE Memory is touched — setRamWorksBanks wipes
+    // the auxiliary memory, and a refusal must leave the running CP/M alone.
+    if (impl_->memory.auxSlotPort() && banks != 1) {
+        impl_->error = "the auxiliary slot is taken: no RamWorks III beside that card";
+        return false;
+    }
     impl_->memory.setRamWorksBanks(static_cast<std::uint32_t>(banks));
     impl_->error.clear();
     return true;

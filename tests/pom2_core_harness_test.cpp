@@ -748,6 +748,14 @@ void testRamWorks()
     runGuest(core, {0xA9, 0x02, 0x8D, 0x73, 0xC0});
     assert(aux2000() == 0x5A && "the state restored bank 2");
 
+    // Re-seating the card with bank 2 SELECTED wipes what is visible too:
+    // until 2026-12-03 the selected bank's bytes were relabelled bank 0.
+    assert(core.setRamWorksBanks(4));
+    assert(aux2000() == 0x00 && "the visible bank is wiped (power-on fill)");
+    runGuest(core, {0xA9, 0x02, 0x8D, 0x73, 0xC0});
+    assert(aux2000() == 0x00 && "…and so is bank 2");
+    runGuest(core, {0xA9, 0x00, 0x8D, 0x73, 0xC0});
+
     // The card's largest size, 8 MiB, round-trips too.
     pom2::Core big(config);
     assert(big.setRamWorksBanks(128) && big.loadRom(gSource + "/roms/apple2e.rom"));

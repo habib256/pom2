@@ -794,7 +794,13 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
         lastError_ = "Disk35Image: 1.44M MFM requires an Apple IIe SuperDrive controller";
         return false;
     }
-    if (diskType != 2 && !singleSide && !mfm) {
+    // A WOZ must SAY it is a 3.5" disk. `singleSide` alone let every 5.25"
+    // WOZ 2 through — [B] WOZ 2 reference, INFO +37 "Disk Sides … A 5.25
+    // disk will always be 1" (applesaucefdc.com/woz/reference2, re-read
+    // 2026-12-03) — and one with a FLUX chunk then skipped the later
+    // "nothing decoded" refusal: it mounted as a blank, WRITABLE 400K disk,
+    // and a guest write was saved into the user's 5.25" capture.
+    if (!moof ? diskType != 2 : (diskType != 2 && !singleSide && !mfm)) {
         lastError_ = "Disk35Image: " + imgPath + " has unsupported " +
                      (moof ? "MOOF" : "WOZ") + " disk type " +
                      std::to_string(diskType) +
@@ -877,7 +883,7 @@ bool Disk35Image::loadBitstream(const std::vector<uint8_t>& buf,
                 // [B] MOOF / WOZ 2.1 references (applesaucefdc.com, fetched
                 // 2026-11-01): every non-255 byte is a transition, the last
                 // one included — it closes the loop at tick == period, i.e.
-                // angular position 0. [D] MAME as_dsk.cpp:81-102 @ mame0287
+                // angular position 0. [D] MAME as_dsk.cpp:81-102 @ mame0289
                 // pushes it as MG_F|0. Dropping it lost one transition per
                 // revolution (audit parite-flopimg-as_dsk-wozfdc, constat 1).
                 if (delta == 255) continue;

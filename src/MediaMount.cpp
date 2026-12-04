@@ -31,6 +31,7 @@
 #include "EmulationController.h"
 #include "ProDOSBlockCard.h"
 #include "RewindBuffer.h"
+#include "ServedMediaFiles.h"
 #include "SmartPortUnit.h"
 #include "Utf8Path.h"
 
@@ -243,6 +244,18 @@ bool imageMountedElsewhere(EmulationController& ctrl, const std::string& path,
                        "image would each write their own view of the disk into it";
         return true;
     }
+    // A file this process SERVES to a real Apple II (Tools > Real hardware,
+    // ServedMediaFiles.h) is in no drive, and the server writes the Apple's
+    // blocks into it: a drive mounting it made two writers of one file, and
+    // the server's writes, recorded as this process's own, were then taken
+    // by the drive's commit for its own (2026-12-04). Refused whatever the
+    // drive and whatever the volume's "Read only" tick, as a second mount.
+    if (std::string server; pom2::mediaFileServed(path, &server)) {
+        error = path + " is being served to a real Apple II by " + server +
+                " — stop serving it there first: the real Apple's writes and "
+                "the emulated one's would go into one file";
+        return true;
+    }
     // The files a mounted disk saves into BESIDE its image — a diverted
     // mount's `.guest-…` copy, a refused save's `.recovered.woz` — are that
     // mount's for as long as it lives. A second drive mounting one saved
@@ -333,6 +346,16 @@ void dropDuplicateMounts(SlotBus& bus, std::vector<std::string>* warnings)
 {
     std::vector<std::pair<std::string, std::string>> seen;   // path, where
     auto claim = [&](const std::string& path, const std::string& where) {
+        // A file the Real hardware server is serving is no drive's either
+        // (ServedMediaFiles.h): a slot rebuild or a profile switch that
+        // reloads a remembered path must not take it back while it is served.
+        if (std::string server; pom2::mediaFileServed(path, &server)) {
+            if (warnings)
+                warnings->push_back(where + ": " + path + " is being served to a real Apple II by " +
+                                    server + " — left empty");
+            log().warn("Storage", where + ": " + path + " is served by " + server + "; left empty");
+            return false;
+        }
         for (const auto& held : seen) {
             if (sameImageFile(held.first, path)) {
                 if (warnings)

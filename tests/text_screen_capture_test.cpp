@@ -50,6 +50,9 @@ int main()
 
     Memory m;
     m.setIIEMode(true);
+    // Seated BEFORE the screen is written: it wipes the auxiliary memory,
+    // the visible bank included (since 2026-12-03 — it used to keep it).
+    m.setRamWorksBanks(4);
     for (uint16_t a = 0x400; a < 0xC00; ++a) m.memWrite(a, 0xA0);
     std::fill(m.auxDataMutable() + 0x400, m.auxDataMutable() + 0xC00, 0xA0);
     m.memWrite(0x400, 0xC1); m.memWrite(0x800, 0xC2);
@@ -67,7 +70,6 @@ int main()
     m.memWrite(0xC001, 0); // 80STORE: scanner uses page 1, not aux-only
     captured = captureTextScreen(m);
     assert(captured.page == 1 && captured.text == "CA" + std::string(24, '\n'));
-    m.setRamWorksBanks(4);
     m.memWrite(0xC073, 1);
     m.auxDataMutable()[0x400] = 0xDA;
     assert(captureTextScreen(m).text == captured.text); // video bank stays 0

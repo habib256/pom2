@@ -145,7 +145,7 @@ void M6502::handleIRQ(void)
     stackPointer--;
     cycles++;
     statusRegister |= M6502::Status::I;
-    // 65C02 clears D on interrupt entry (MAME ow65c02.lst:259 brk_c_imp:
+    // 65C02 clears D on interrupt entry ([B] W65C02S data sheet Table 7-1 p. 30; [D] MAME ow65c02.lst:280 @ mame0289:
     // `m_P = (m_P | F_I) & ~F_D;`). NMOS leaves D untouched.
     if (cpuMode == CpuMode::CMOS) statusRegister &= ~M6502::Status::D;
     memory->noteInterruptEntry();
@@ -209,7 +209,7 @@ void M6502::Abs(void)
 
 // NMOS indexed-access dummy READ. A 6502 adds the index to the LOW byte
 // first and performs a real bus READ at that un-fixed address before it
-// corrects the high byte (SingleStepTests/65x02 `6502/v1` bus traces:
+// corrects the high byte (SingleStepTests/65x02 @ 2f6980a2 `6502/v1` bus traces:
 // 9d/99/91/fe do it on EVERY access, bd/b9/b1 only when the page is
 // crossed). Same class of hidden bus cycle as the RMW double-write that
 // `rmwSecondBusCycle` already models, and it matters for the same reason:
@@ -284,8 +284,8 @@ void M6502::Ind(void)
     // JMP ($abs) indirect. The NMOS 6502 has a famous page-wrap bug:
     // when the pointer's low byte is $FF, the high byte is read from
     // the SAME page rather than the next page. The 65C02 fixes that at
-    // the cost of one extra cycle (5 → 6). MAME `om6502.lst:649-656`
-    // (jmp_ind, NMOS, buggy) vs `ow65c02.lst:387-395` (jmp_c_ind, CMOS,
+    // the cost of one extra cycle (5 → 6). MAME `om6502.lst:721-728` @ mame0289
+    // (jmp_ind, NMOS, buggy) vs `ow65c02.lst:422-430` (jmp_c_ind, CMOS,
     // fixed + extra cycle).
     const uint16_t ptr = vectorRead(programCounter);   // cycles 1-2
     programCounter += 2;
@@ -330,7 +330,7 @@ void M6502::IndZero(void)
 
 // 65C02 (abs,X) for JMP. Reads the 16-bit pointer at base+X, no page-wrap
 // bug (the 6502 JMP () bug doesn't apply on 65C02). MAME
-// `ow65c02.lst:377-386` charges 6 cycles.
+// `ow65c02.lst:411-420` @ mame0289 (jmp_iax) charges 6 cycles.
 void M6502::IndAbsX(void)
 {
     uint16_t base = memory->memRead(programCounter++);
@@ -720,7 +720,7 @@ void M6502::rmwSecondBusCycle(uint16_t addr, uint8_t origValue)
 void M6502::ASL(void)
 {
     const uint8_t orig = memory->memRead(op);
-    // RMW bus pattern (MAME `om6502.lst:161-164` for NMOS,
+    // RMW bus pattern (MAME `om6502.lst:178-181` @ mame0289 (asl_aba) for NMOS,
     // `ow65c02.lst` for CMOS). The third bus cycle is a write of the
     // original on NMOS, a dummy read on CMOS. Both cases dispatch the
     // intermediate cycle through `softSwitchAccess` when `op` is in
@@ -988,14 +988,14 @@ void M6502::BRK(void)
     if (cpuMode == CpuMode::CMOS) statusRegister &= ~M6502::Status::D;
     memory->noteInterruptEntry();
     // BRK = 7 cycles on both NMOS and CMOS (MAME `om6502.lst` /
-    // `ow65c02.lst:234-261`). fetch(1)+Imp(1)+pushPC(2)+P(1)+vector(2) = 7.
+    // `ow65c02.lst:255-282` @ mame0289). fetch(1)+Imp(1)+pushPC(2)+P(1)+vector(2) = 7.
     programCounter = vectorRead(0xFFFE);
 }
 
 void M6502::RTI(void)
 {
     // RTI = 6 cycles. fetch(1)+Imp(1)+PLP body(2)+popPC body(2) = 6,
-    // matching MAME `om6502.lst:1050-1059`. The previous extra
+    // matching MAME `om6502.lst:1170-1179` @ mame0289 (rti_imp). The previous extra
     // `cycles++` over-counted by 1.
     PLP();
     popProgramCounter();
@@ -1225,7 +1225,7 @@ void M6502::BIT_imm(void)
     // BIT #imm (65C02 only). Unlike BIT zp/abs, the immediate variant only
     // affects Z — V and N stay put. (Imm() set op to the PC of the
     // immediate byte, so memRead(op) reads the value.) MAME
-    // `ow65c02.lst:210-217` charges 2 cycles; we add 1 here to bring
+    // `ow65c02.lst:228-235` @ mame0289 (bit_imm) charges 2 cycles; we add 1 here to bring
     // fetch(1)+Imm(0)+BIT_imm(1) to MAME's 2.
     const uint8_t val = memory->memRead(op);
     if (!(val & accumulator)) statusRegister |= M6502::Status::Z;
@@ -1360,7 +1360,7 @@ template void M6502::BBSn<6>(); template void M6502::BBSn<7>();
 void M6502::WAI(void)
 {
     // WDC `WAI` suspends the CPU until an IRQ or NMI is asserted. Crucial
-    // detail ([D] MAME `ow65c02.lst:875-881` @ mame0287, `wai_imp`): WAI wakes even when I=1 —
+    // detail ([D] MAME `ow65c02.lst:875-881` @ mame0289, `wai_imp`): WAI wakes even when I=1 —
     // the wake is unconditional on the interrupt line, only the
     // vectoring step honours the I flag. Concretely, if WAI runs with
     // I=1 and IRQ is then asserted, execution continues at PC+1
@@ -1384,7 +1384,7 @@ void M6502::WAI(void)
 void M6502::STP(void)
 {
     // WDC `STP` ($DB) halts the CPU until a RESET. Per MAME
-    // `ow65c02.lst:715-718` this is a `for(;;) { eat_all_cycles; }`
+    // `ow65c02.lst:784-787` @ mame0289 (stp_imp) this is a `for(;;) { eat_all_cycles; }`
     // loop inside the dispatch handler — only `reset_c` (RESET line)
     // can break out. NMI does **not** wake STP (unlike WAI).
     //
@@ -1901,14 +1901,9 @@ const M6502::OpcodeEntry M6502::kCmosTable[256] = {
 // 24 most recent control-flow transfers leading up to a BRK.
 namespace {
 constexpr int kPcTraceSize = 256;
-struct PcEdge {
-    uint16_t from;   // PC of the last instruction before the transfer
-    uint16_t to;     // PC landed on after the transfer
-};
-PcEdge   g_pcTrace[kPcTraceSize] = {};
-int      g_pcTraceIdx = 0;
-uint16_t g_prevPc = 0;
-bool     g_prevValid = false;
+using PcEdge = M6502::PcEdge;
+// The ring is per CPU (M6502::pcTrace_): a card's own 65C02 shared it.
+static_assert(kPcTraceSize == M6502::kPcTraceSize);
 
 // Opt-in diagnostics, resolved once at load. They used to be function-local
 // statics inside step()/executeOpcode(); a function-local static costs an
@@ -1938,15 +1933,15 @@ void M6502::executeOpcode(void)
     // few bytes of the previous instruction's start (covers 1..3 byte opcodes
     // plus taken short branches within the same page). Anything else is a
     // control-flow event worth recording.
-    if (g_prevValid) {
-        int delta = static_cast<int>(programCounter) - static_cast<int>(g_prevPc);
+    if (prevValid_) {
+        int delta = static_cast<int>(programCounter) - static_cast<int>(prevPc_);
         if (delta < 0 || delta > 3) {
-            g_pcTrace[g_pcTraceIdx] = {g_prevPc, programCounter};
-            g_pcTraceIdx = (g_pcTraceIdx + 1) % kPcTraceSize;
+            pcTrace_[pcTraceIdx_] = {prevPc_, programCounter};
+            pcTraceIdx_ = (pcTraceIdx_ + 1) % kPcTraceSize;
         }
     }
-    g_prevPc = programCounter;
-    g_prevValid = true;
+    prevPc_ = programCounter;
+    prevValid_ = true;
 
     // Trap any landing on the IIe Enhanced ROM reset entry ($FA62).
     // Triggered by hard/soft reset (PC fetched from $FFFC) *and* by any
@@ -1958,7 +1953,7 @@ void M6502::executeOpcode(void)
         std::ostringstream oss;
         oss << std::hex << std::uppercase << std::setfill('0');
         oss << "IIe reset entry $FA62 hit"
-            << " prevPC=$" << std::setw(4) << static_cast<int>(g_prevPc)
+            << " prevPC=$" << std::setw(4) << static_cast<int>(prevPc_)
             << " A=" << std::setw(2) << static_cast<int>(accumulator)
             << " X=" << std::setw(2) << static_cast<int>(xRegister)
             << " Y=" << std::setw(2) << static_cast<int>(yRegister)
@@ -1981,7 +1976,7 @@ void M6502::executeOpcode(void)
 
     // DIAGNOSTIC (POM2_TRACE_PC=path): log every instruction (PC, opcode,
     // A/X/Y) to a file for trace-diffing against a MAME reference. Capped.
-    if (g_pcTrace_file) {
+    if (g_pcTrace_file && diagnostics_) {
         FILE* const pcTrace  = g_pcTrace_file;
         long&       pcTraceN = g_pcTraceN;
         if (pcTraceN < g_pcTraceMax) {
@@ -2037,8 +2032,8 @@ void M6502::dumpPcTrace(const char* tag)
     std::ostringstream oss;
     oss << std::hex << std::uppercase << std::setfill('0') << tag << " (from->to):";
     for (int i = 0; i < kPcTraceSize; ++i) {
-        int idx = (g_pcTraceIdx + i) % kPcTraceSize;
-        const PcEdge& e = g_pcTrace[idx];
+        int idx = (pcTraceIdx_ + i) % kPcTraceSize;
+        const PcEdge& e = pcTrace_[idx];
         if (e.from == 0 && e.to == 0) continue;
         oss << " $" << std::setw(4) << static_cast<int>(e.from)
             << "->$" << std::setw(4) << static_cast<int>(e.to);
@@ -2088,7 +2083,7 @@ uint64_t M6502::getCycleCountNow() const
 void M6502::softReset(void)
 {
     statusRegister |= M6502::Status::I;
-    // 65C02 (CMOS) reset also clears D — MAME `ow65c02.lst:814`:
+    // 65C02 (CMOS) reset also clears D — [B] W65C02S data sheet § 3.11 p. 10 (WDC's; the Apple's is NCR's); [D] MAME `ow65c02.lst:893` @ mame0289:
     // `m_P = (m_P | F_I) & ~F_D;`. NMOS leaves D undefined; the safer
     // behaviour is to NOT touch D in NMOS mode.
     if (cpuMode == CpuMode::CMOS) {
@@ -2145,7 +2140,7 @@ void M6502::step(void)
     // jump/return after the city decompression. Catch the first such PC and
     // dump the trail of the last 32 PCs so we see WHERE the bad jump came from.
     {
-        const bool crashTrap = g_crashTrap;
+        const bool crashTrap = g_crashTrap && diagnostics_;
         if (crashTrap) {
             static const int RN = 512;
             static uint16_t ring[512] = {0};
@@ -2216,7 +2211,7 @@ void M6502::step(void)
 
     // NMI has higher priority than IRQ on real silicon. MAME models
     // this by picking the NMI vector inside `brk_c_imp` when both are
-    // pending (ow65c02.lst:247 + m6502.cpp prefetch_end). The previous
+    // pending (ow65c02.lst:268-272 @ mame0289 + m6502.cpp prefetch_end). The previous
     // order here let an IRQ run first when both fired in the same
     // instruction window, masking the NMI for one instruction.
     //
@@ -2324,10 +2319,14 @@ int M6502::run(int maxCycles)
     // 4096-cycle chunk. Measured as unchanged on all three pom2_bench
     // workloads — see docs/PERFORMANCE.md § Debugger hooks.
     if (debugHook_) {
+        // A halted CPU idles 2 cycles a step: not instructions (noteHaltedIdle).
+        bool toldIdle = false; int lastPc = -1;   // lastPc: the step before, in THIS call
         while (running && cyclesExecuted < maxCycles) {
+            const bool idle = halted && !(waiting_ && (NMI || irqSourceMask.load(std::memory_order_relaxed) != 0u));
+            if (idle != toldIdle) { debugHook_->noteHaltedIdle(idle, lastPc >= 0 && lastPc != programCounter); toldIdle = idle; }
             // Stop before execution; instrumentation stays off the fast loop.
             if (debugHook_->onInstruction(programCounter)) break;
-            const uint16_t pcBefore = programCounter;
+            const uint16_t pcBefore = programCounter; lastPc = pcBefore;
             interruptEntered_ = false;
             step();
             if (takeInterruptEntered()) debugHook_->onInterruptEntered(*this, pcBefore, cycles);
@@ -2338,6 +2337,7 @@ int M6502::run(int maxCycles)
             // hook reports that through the same `running` flag stop() uses.
             if (!running) break;
         }
+        if (toldIdle) debugHook_->noteHaltedIdle(false, false);
         return cyclesExecuted;
     }
 

@@ -148,7 +148,10 @@ std::vector<std::string> mountedImagePaths(EmulationController& ctrl);
 /// copy ever held (bug hunt 2026-09-16). Also true for a file a mounted disk
 /// saves into beside its image — a diverted mount's `.guest-…` copy, a
 /// refused save's `.recovered.woz` (`pom2::heldMediaSideFiles`) — until that
-/// disk is ejected, whatever the target. The mount helpers below call it;
+/// disk is ejected, whatever the target — and for a file this process's ADT
+/// server is serving to a real Apple II (Tools > Real hardware,
+/// `pom2::mediaFileServed`, ServedMediaFiles.h) until it stops, the error
+/// naming the server. The mount helpers below call it;
 /// a caller that drives the two phases itself (the AI control server) calls
 /// it before phase 1. Takes the state lock only to copy path strings, so it
 /// is safe from any thread; the comparison runs unlocked.
@@ -177,7 +180,10 @@ bool hostFolderMountedElsewhereAt(EmulationController& ctrl, int slot, int bay,
 /// The restore-time half of the same rule: after every persisted path has
 /// been loaded inline, keep each image in the first drive or bay (slot
 /// order) that holds it and eject it from the others, appending a line per
-/// ejection to `warnings` when non-null. Caller holds the state lock, or
+/// ejection to `warnings` when non-null. A file this process's ADT server
+/// is serving (`pom2::mediaFileServed`) is ejected from every drive that
+/// took it back. Not the //c+ on-board 3.5" drives (not on the bus).
+/// Caller holds the state lock, or
 /// owns a bus nothing else can reach yet. Does a `stat` per pair.
 void dropDuplicateMounts(SlotBus& bus, std::vector<std::string>* warnings);
 

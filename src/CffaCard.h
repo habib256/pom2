@@ -136,7 +136,7 @@ public:
     ///     The flip-flops are declared with CLRN = PRN = VCC: no RESET.
     /// [C] The firmware agrees: $CFEF is a lone $FF between a table and the
     ///     routine at $CFF0-$CFFE — the one byte it steps around.
-    /// [D] MAME `a2cffa.cpp` @ mame0287 releases on $CFFF alone.
+    /// [D] MAME `a2cffa.cpp` @ mame0289 releases on $CFFF alone.
     bool    releasesC800At(uint16_t offset) const override
     { return offset == 0x7FF || offset == 0x7EF; }
     void    expansionRomWrite(uint16_t offset, uint8_t v) override; // write_c800

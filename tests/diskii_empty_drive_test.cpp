@@ -166,9 +166,13 @@ long pollUntilByteReady(bool useBitLss, const std::string& p6Rom,
 // 2026-10-31), and the two once disagreed about an empty drive. The
 // `shortcut` field now carries the canonical answer.
 //
-// Protected is the right answer, and not merely for consistency: the sense is
-// a phototransistor watching the write-enable notch, and with no disk in the
-// way the light reaches it, which IS the protected state.
+// An empty drive reads write-ENABLED. This test pinned the opposite until
+// 2026-12-03, on a picture of the sensor nobody had sourced ("a
+// phototransistor the light reaches"). The measurement says otherwise:
+// [A] (by report) tomcw, AppleWin issue #1433, 2025-10-03 — real Disk II card
+// and Disk II drive (A2M00003), door open, motor on: protected disk $FF, disk
+// removed $00. The Disk II's sense is a spring-loaded switch (Sather, UtA
+// IIe p. 9-7, as quoted in that issue).
 struct WpAnswers {
     uint8_t shortcut;    ///< read $C0nD
     uint8_t canonical;   ///< read $C0nD (Q6 high), then $C0nE (Q7 low)
@@ -401,9 +405,10 @@ int main()
             if (!w.ok) return 1;
             const char* gate = bitLss ? "bit-LSS" : "legacy ";
             const char* what = loaded ? "loaded, write-enabled" : "empty drive";
-            // The point of the loaded case: the fix must not turn every drive
-            // into a protected one. It has to still distinguish them.
-            const bool wantProtected = !loaded;
+            // Empty and loaded write-enabled both read writable; the
+            // "phase 1 reads protected" cases below keep a constant 0 from
+            // passing. A protected medium is `disk_wp`'s subject.
+            const bool wantProtected = false;   // empty or write-enabled: both read writable
             const bool sProt = (w.shortcut  & 0x80) != 0;
             const bool cProt = (w.canonical & 0x80) != 0;
             if (sProt != cProt) {

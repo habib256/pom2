@@ -10,6 +10,264 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-04 — Two more hunts on the core, FujiNet against a real peer, POM2 as the host of a real Apple II
+
+Rounds two and three of the hunt below (ten more slices: storage, Disk II,
+SmartPort, the Z80 cards, the network cards, the debugger and replay), then
+two reviews of the fixes themselves — which found seven regressions in them,
+all fixed here. Same brief (`docs/audits/BRIEF-bug-hunt.md`), same rule: a
+finding is checked against the code, and against its source, before it is
+fixed. 562 tests.
+
+### The machine held, started and stepped
+
+- **A hold that decided "stopped" lost to one that did not.** The run/stop
+  answer now travels with the holds (`releaseMachineHold`'s `decidedStop`) and
+  the last one out applies it. The boot's own start (`runAfterBoot`) waits for
+  a pending rebuild and for the holds, where it used to start the CPU under
+  both.
+- **A queued Step could be claimed twice**: the claim is a compare-exchange.
+- **`--speed` far above ×16 paid for sound nobody could hear**: every source
+  rendered k times the samples and threw them away. Past ×16
+  (`kHostPacingSoundCeiling`, a judgement, [F]) k is 1.0 for sound, as under
+  MAX; the machine's own time is untouched (`budgetIsUnpaced`).
+- **A breakpoint on the instruction after WAI / STP was skipped**: the halted
+  CPU's idle steps and its arrival there were one case (`noteHaltedIdle`).
+
+### Disks and data
+
+- **The //c+'s 3.5" swap wrote the outgoing disk under the state lock**, and a
+  disk whose last save failed at that moment was dropped. It goes through the
+  eject rounds (`eject35Round`) and, failing that, the rescue copy
+  (`rescueOnboardDisk35`). A first version of the restart test looked at the
+  wrong mount; the review caught it.
+- **A rescue copy was written for a disk that had been saved**, and a `.woz`
+  mounted on a Liron unit was routed as a block image.
+- **A 5.25" WOZ 2 mounted in a 3.5" drive as a blank, writable 400K disk**,
+  and a guest write was saved into the user's 5.25" capture: "one side" was
+  taken for "3.5\"". A WOZ must say disk type 2 ([B] WOZ 2 reference, INFO).
+- **A block image POM2 itself had rewritten was "changed by another
+  program"** at the next mount: the stamp of the previous mount outlived it.
+  The stale stamp is forgotten when the file is read — unlocked, in
+  `Block512Backing`'s phase 1; the first fix did it under `stateMutex`.
+- **RamWorks from the SDK wiped the aux memory and then refused the count.**
+  It refuses first.
+
+### Disk II
+
+- **A WOZ write longer than a revolution recursed once per revolution**; it
+  keeps the last revolution's window, iteratively.
+- **Q6 and Q7 are kept when the motor comes on.** They are an LS259's
+  latches and follow the CPU with the drive off ([B] Sather, *Understanding
+  the Apple II* pp. 9-12, 9-14, read from OCR); MAME clears them there, and
+  POM2 did: a Q7 set with the drive off left the sequencer in READ states
+  with the write gate open, and it laid a periodic pattern on the disk. A
+  deliberate divergence from the grade-D source.
+- RESET selects drive 1 ([B] Sather Table 9.1 note 1; AppleWin and MAME
+  agree). A write window open across a head step is committed before the
+  step — it landed on the track the head arrived at — and one that closes
+  with no bit written still erases (`commitInFlightWrite(evenEmpty)`). A
+  session's Disk II record is bounded before it is believed.
+- **An empty drive under the "protected" write default** read protected
+  again — the first round's fix forgot the policy: the sense is phase 1, or a
+  loaded and protected disk, and nothing else. Pinned `diskii_write_window`,
+  `diskii_empty_drive`.
+
+### SmartPort
+
+- **A frame cut by REQ falling is kept, not cleared.** The first fix cleared
+  it; the UniDisk 3.5's own ROM does not ([C] drive ROM `$EC08`, `$EAF0`,
+  `$EAE4`, `$EA96`, `$EA9E`, `$EAD5`, `$EAFD`, disassembled for this). What
+  was wrong was `active()`, which counted received bytes with REQ low and kept
+  the bus claimed.
+- **The chain's numbering is the guest's**: a unit is numbered when the
+  firmware's INIT reaches it, not when the host looks. The snapshot (v5)
+  carries the chain and says "not numbered" (`$FF`) where that is the truth —
+  the first version recorded the host's lazy cache and three session tests
+  failed on it.
+
+### Z80 cards
+
+- **ALS CP/M Card**: its tick is φ1 / 16384 and raises /IRQ, read off the
+  schematic ([B] mildstorm/TheCPMCard), so CP/M Plus's clock now runs 4 %
+  fast, as on the card. The Z80's interrupt acknowledge is its own bus cycle
+  (`z80IntAck`).
+- **Step executes exactly one Z80 instruction** on the bus masters
+  (`dmaStepOne`); a Step Back lands on the same phase it left (`dmaPhase`).
+  The landing's run-up, which rebuilds the video log, now ends on its
+  frame's phase too, not on the first instruction of the frame's cycle.
+  The gap listed here as not closed was latent, not seen: no frame a run-up
+  can reach stands past the first boundary of its cycle, and at stock speed
+  or faster the instructions that share a cycle touch only the card's RAM.
+  Pinned: 40 Step Backs on the ALS card, each with the forward run's video
+  log (`card_snapshot_contract`).
+- The BDOS call stack of the OS trace is per Z80: two cards mixed theirs.
+
+### FujiNet, against FujiNet-PC 1.5.2
+
+Run for the first time against a real peer (firmware v1.5.2, a42569f): ten
+devices enumerated, the guest booted CONFIG from unit 1, 117 calls, no
+timeout. Then, with the card in slot 5: a CONTROL from the guest ("mount
+all") mounts a writable volume, a BASIC `SAVE` onto it reads back from the
+host file, 24 bytes written to the PRINTER unit reach the peer's output
+file, and OPEN / STATUS / READ on the peer's `N:` bring back an HTTP body
+intact. A TNFS mount with a real server, the MODEM unit and the USB
+transport with a real device are still untried. What the reading and the
+run found:
+
+- **The last device of the chain was dropped**: the firmware answers its
+  INIT with `$FF` (end of chain), which POM2 read as "no device" — a
+  FujiNet's MODEM never appeared ([D] fujinet-firmware `iwm.cpp` handle_init
+  @ v1.5.2). A payload above 767 bytes, the peer's own buffer, was sent on;
+  unit 0 and an unknown unit are answered by the card.
+- **The peer's MODEM could dial out from the host**, past the loopback fence.
+  `uthernet_allow_loopback` false closes it, by name or by type — and closes
+  every unit while the chain is still unknown.
+- `N2:`–`N8:` were not forwarded to the peer's network units; a reset blocked
+  the CPU thread on the socket, under the state lock, and left POM2's own
+  `N:` connection open. The TNFS client failed a whole fetch on one `EAGAIN`
+  (it waits the back-off the server names), and on Windows its 5 s socket
+  timeout was 5 ms (Winsock takes a DWORD, not a `timeval`).
+- `--fujinet-slot 7` on the command line printed "slot taken" for a slot the
+  same command line had just freed.
+
+### The network cards and VSDrive
+
+- **VSDrive wrote into a file it no longer recognised** (replaced under it by
+  another program). It writes only into the file it opened; its range checks
+  read the image in memory, not the file. A file another program changed or
+  removed is left as it is and the drive is diverted, as a floppy's or a hard
+  disk's mount is: the guest's whole volume as it stands in memory —
+  including the writes the emulated Super Serial Card had acknowledged but
+  not yet committed, which used to be lost — goes to
+  `<name>.guest-<timestamp><ext>` beside the image (or the host's rescue
+  folder), and every later write follows it there; the log names the copy,
+  and the settings reopen it. A copy that cannot be written is logged as an
+  error and retried, and stopping VSDrive saves the volume a last time.
+- The W5100 refused the guest POM2's listener ports from a fixed list of
+  defaults, so a guest could LISTEN on an AI control port that had been
+  moved; the list is the ports as configured. Its AppleWin citations are
+  pinned at `d3c98bae`, the Ctrl-Reset path included (`Utilities.cpp:583-606`
+  → `CardManager.cpp:286-292` → `Uthernet2.cpp:1362-1371`).
+- `$POM2_AI_CONTROL_TOKEN` reached the `--ai-control` flag only; it now wins
+  wherever the server starts.
+
+### POM2 as the host of a real Apple II (new)
+
+`pom2_adt serve --port DEV volume.po` and Tools ▸ Real hardware: the VSDrive
+block protocol POM2 already serves to its emulated Super Serial Card, on a
+real serial port, so a real machine sees host images as two ProDOS drives.
+A half-sent request is dropped after a second of silence — measured as time:
+the first version counted loop turns, and a port that returned at once with
+nothing dropped a request still arriving. Plan and what is left (whole
+diskettes, bare-metal bootstrap) in `docs/adt_server_plan.md`. **Not tried
+on real hardware**: `adt_server` drives it through a pseudo-terminal.
+
+- **The emulator could mount a file the server was serving** (only the
+  reverse was refused, at Start), and in one process nothing caught it
+  afterwards: the server's block writes are recorded as this process's own,
+  so a drive's commit took them for its own and wrote its view over them.
+  The server now claims its volumes (`ServedMediaFiles.h`) on the UI thread
+  at Start, until it stops: "one image, one drive"
+  (`imageMountedElsewhere`) refuses a served file on every mount path that
+  obeys it, read-only volumes included, the error naming the Real hardware
+  server, and a slot rebuild's restore empties a drive that took one back.
+  The claim is also a media file lock, so another POM2's window and
+  `pom2_adt` refuse to serve it — but no mount is refused across processes:
+  a POM2 window can still mount what `pom2_adt` serves, and there the
+  two sides each divert to a `.guest-…` copy: both keep their writes, in
+  two files. Pinned `adt_server`, `served_media_mount`.
+
+### Smaller things
+
+- Replay: the Mockingboard no longer captures AY writes while a recording
+  plays back; the control-flow trace is per CPU.
+- An ALTCHAR thrown during HBL took effect at column 1, and byte 0 of the
+  line kept the old character set ([F] its placement is unmeasured). A line
+  whose last video event sat at column 40 produced an empty segment that
+  re-phased a DHGR line in the composite path: hue off by 90°.
+- A crafted session could make the E-Z Color's VDP loop 2^31 times under the
+  state lock; its three counters are checked before it takes anything.
+- **Printer sound under slow motion**: at 0.1 % a grain's filter is designed
+  at 48 MHz, and float coefficients put a pole outside the unit circle — the
+  carriage-return high-pass ran to infinity and the bus clamp made that
+  +1.0 on every source. The biquad is in double.
+- Windows MIDI: a SysEx's "25 s" wait counted 1 ms sleeps that last 15.6 ms
+  each, and a buffer still with the driver at the deadline was freed under
+  it (`midiOutReset` first). Compiles under MinGW-w64 with no warning;
+  **never run** (no Windows host here).
+
+### Not closed
+
+- The ADT server has not met a real Apple II, nor the Windows MIDI fix a
+  Windows machine.
+- The served-file fence stops at the process: a POM2 window still mounts
+  what `pom2_adt` serves (both sides divert). Inside one process, the //c+'s
+  on-board 3.5" drives at a settings restore are outside it, as they are
+  outside "one image, one drive".
+- SoftCard DIP switches and the ALS's bank-0 map (PROM U26 undumped) are not
+  modelled.
+- Owner's calls: the ×16 sound ceiling, the modem fence against a mandatory
+  token, and `DiskImage.cpp`'s ceiling, which can come down.
+
+## 2026-12-03 — Bug hunt on the core, and the references brought up to date
+
+Five reviewers over the CPU, the memory, the worker loop, capture/restore and
+the bus, then three over MAME, AppleWin and the other emulators; they changed
+nothing, and each finding was checked against the code before it was fixed.
+The brief they were given is now `docs/audits/BRIEF-bug-hunt.md`. Nothing a
+guest's own timing could crash was found; a crafted session file could (the
+E-Z Color's restored counters, below). What was:
+
+- **Two scripted sequences holding the machine at once**: the first to let go
+  restarted the CPU under the other (`MachineHold::resume`). A leaving hold
+  now hands its run to the last one. `bootFromSlot` respects a hold too.
+- **`eject35` wrote the whole 800 KB image under the state lock** when the
+  guest had written during the unlocked commit; it starts over instead (two
+  restarts, then inline as before).
+- **`setRamWorksBanks` kept the selected bank and called it bank 0**; the
+  SDK's header promised a wipe. It wipes, and refuses a count the aux slot
+  cannot take.
+- **A half-track write on a sector or nibble image replaced the track beside
+  it.** It is no longer stored: a straddle-erase head trims the edges of the
+  two tracks and replaces neither ([B] Shugart SA400 manual § 2.5). The
+  written width is [F]; a WOZ keeps half tracks, as before.
+- **An empty Disk II drive read "write-protected"** on two of the card's
+  three paths. Measured on a real card and drive, it reads write-enabled
+  ([A] tomcw, AppleWin issue #1433). `diskii_empty_drive` pinned the old
+  answer on an unsourced picture of the sensor. The //c's own drive is [F].
+- **6522: PB7 froze with a T1 latch of 0 in free-run mode** — an old MAME
+  guard, itself inferred from emulated audio. Four data sheets and the MOS
+  die trace make no such exception. T1's counter, period and interrupt are
+  untouched, and no French Touch title sets ACR.7 (they write `%01000000`).
+- **SN76489: the noise output kept its old level after an R6 write** until
+  the next shift (up to 16 ms); it is the register's last stage and drops
+  with it ([B] TI data sheet, a die photo, MAME 0392dc17).
+- A session rebuild that failed after the outgoing machine was gone left new
+  cards on the old core: it now cold-boots the new configuration and says
+  so. A Step Back whose frame does not restore puts the present back.
+- A halted CPU's idle steps were counted as instructions by the debugger; the
+  Z80 bus masters presented their advance one instruction late to the cards'
+  per-step sync; the control-flow trace ring was shared by every 6502; a
+  paste hold could release early after a rewind; a wrong-size ROM on a //e
+  kept the previous machine's `$C100-$CFFF`; a queued Step could be eaten.
+
+**Grades raised.** The PAL //e clock has a measurement: 1 015 650 Hz on a
+logic analyser, a 16-period long cycle every 65 (AccurApple's captures) —
+POM2's constant is 25 ppm below it. TRIBU and MAD EFFECT are [A], not [C].
+The W65C02S data sheet now backs the 65C02's D flag at reset and interrupt.
+
+**Pins.** MAME's latest release is `mame0289`: 53 citations of files
+unchanged since `mame0287` moved to it; POM2 was already ahead of that
+release on video, the //e, the SCC, the 6522 and the 6845. AppleWin's
+`NTSC.cpp` line numbers counted non-blank lines only and designated nothing
+upstream: renumbered at `d3c98bae`. izapple2 never had a `dan2.go`.
+
+**The rule about grades changed**: a higher grade is presumed right, not
+proved right — a data sheet can be wrong, or misread from a poor scan. And
+about thirty comments described code that was no longer there; the doc
+describes the code that exists (`CLAUDE.md`, the brief's § 5).
+
 ## 2026-12-03 — The Disk Inspector: a 3.5" disk's contents and its flux
 
 A `.po` or `.2mg` was drawn as its empty nominal layout, the same picture for

@@ -62,7 +62,14 @@ void AlfMusicCard::queue(int chip, uint8_t data, uint64_t stamp)
     e.stamp = stamp;
     e.chip  = static_cast<uint8_t>(chip);
     e.data  = data;
-    out_.push(e);
+    // A full ring drops its OLDEST byte, and the audio side replays bytes:
+    // a lost latch byte sends the next data bytes to the wrong register, and
+    // a volume set once stays wrong until a power cycle. So an overflow (no
+    // audio callback for ~16 000 writes: an output device gone for a while)
+    // re-primes the audio side from the registers, which already hold this
+    // write — what the Mockingboard, the Phasor and the SSI263 do on theirs
+    // (bug hunt 2026-12-03).
+    if (!out_.push(e)) out_.prime(regs_, false);
 }
 
 std::size_t AlfMusicCard::queuedWrites() const { return out_.queued(); }
@@ -157,11 +164,12 @@ void AlfMusicCard::Output::setSampleRate(uint32_t hz)
     sampleRate_.store(hz ? hz : kAudioSampleRate, std::memory_order_relaxed);
 }
 
-void AlfMusicCard::Output::push(const Event& e)
+bool AlfMusicCard::Output::push(const Event& e)
 {
     std::lock_guard<std::mutex> lk(mutex_);
-    queue_.push_back(e);
+    const bool kept = queue_.push_back(e);
     latest_.store(e.stamp, std::memory_order_relaxed);
+    return kept;
 }
 
 void AlfMusicCard::Output::prime(const sn::Registers (&regs)[kChips], bool powerOn)

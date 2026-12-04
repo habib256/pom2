@@ -326,6 +326,7 @@ int Memory::loadAppleIIRomImpl(const AppleIIRomImage& image, bool pickLower16KFo
         iieMemMode |= MF_INTCXROM;
     } else {
         iicProfile_.reset();
+        if (!iieMode) iieMemMode = 0;   // a //c's forced MF_INTCXROM must not follow into a ][
         }
     refreshReadFastFlags();   // romFastRead_ follows iicProfile_
 
@@ -345,6 +346,8 @@ int Memory::loadAppleIIRomImpl(const AppleIIRomImage& image, bool pickLower16KFo
     } else {
         // II+ path (or non-16-KB): linear load, skipping the I/O page so
         // soft switches keep working when a 16 KB II+ image is provided.
+        if (iieMode) { std::fill(internalIORom.begin(), internalIORom.end(), uint8_t{0});   // not the PREVIOUS machine's $C100-$CFFF
+            pom2::log().warn("ROM", std::string(filename) + ": not a 16 KB //e image — no internal $C100-$CFFF firmware"); }
         for (size_t i = 0; i < payloadSize; ++i) {
             uint16_t addr = static_cast<uint16_t>(loadAddr + i);
             if (addr >= 0xC000 && addr <= 0xC0FF) continue;
@@ -745,14 +748,12 @@ void Memory::resetSoftSwitches(bool warm)
     // firmware sees when probing the switch.
     if (iicProfile_ && iicProfile_->forcesIntCxRom()) iieMemMode |= MF_INTCXROM;
     // IOUDIS = true. Upstream sets it ONLY in `machine_reset`
-    // (`apple2e.cpp:1215` @ tag `mame0287`): `reset_w`, the Ctrl-Reset
-    // path, leaves it alone (1440-1511, unchanged on master). POM2
+    // (`apple2e.cpp:1234` @ tag `mame0289`): `reset_w`, the Ctrl-Reset
+    // path, leaves it alone (1404-1476 @ mame0289, and still on master). POM2
     // applies it on EVERY reset — the //c's end state: [B] IIc Technical Ref.
     // 2nd ed. p. 50 (reset turns IOUDis on, "the same for any type of reset");
     // [C] //c ROM $FA62 -> $C41C, STA $C078 at $C467. The FIRMWARE sets it; [F]
     // whether the IOU itself presets it is unknown (probe a //c's IOU at reset).
-    // The comment here used to claim upstream did the same —
-    // caught by `docs/audits/parite-apple2e-2026-11-01.md`.
     // It gates the IOU/mouse softswitches off until the firmware clears
     // it via $C07F. Shared by IIe, IIc, IIc+; a plain //e ignores SET/CLR
     // and its $C07E read is the floating bus (RDIOUDIS is //c-class only).
@@ -797,7 +798,7 @@ void Memory::clearRam()
     // Power-on RAM: `00 FF 00 FF…`. A deterministic stand-in — NOT what a
     // real machine holds, because no single pattern is (DEV § Power-on RAM
     // pattern has the reports).
-    // [D] MAME `apple2.cpp:290-291` @ mame0287, from commit b24ab572 (2019),
+    // [D] MAME `apple2.cpp:296-297` @ mame0289, from commit b24ab572 (2019),
     //     "AppleWin-like memory fill; fixes hang in Joust": never measured.
     // [B] Sather, UtA II p. 4-19: "much of RAM goes to a state of all zeroes".
     // [A] (by report) Real machines disagree: AppleWin #206 (Michael Mahon,
@@ -878,7 +879,7 @@ void Memory::ramWorksSwapToBank(uint8_t newBank)
     //     that only counts right if a bank that is not there answers neither
     //     with another bank's bytes nor with what was just written to it
     //     under another number.
-    // [D] AppleWin Memory.cpp MemSetPaging @ master 2026-11: ignores the
+    // [D] AppleWin Memory.cpp:2553-2560 (MemSetPaging, $C071/$C073) @ d3c98bae: ignores the
     //     write (the previous bank stays selected). MAME a2eramworks3.cpp
     //     always has all 8 MB. Three emulators, three answers.
     // [F] What the absent bank READS: no chip drives the bus; $FF here, not
@@ -1415,7 +1416,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         //     2nd ed. Fig. 11-52: input I0 of the 74LS251 driving D7.
         // [B] 2nd ed.: "The Apple IIc Plus has no 80/40-column switch", and
         //     $C060 is "reserved" there — so bit 7 reads 0 on a //c Plus
-        //     whatever the setting says ([D] MAME @ mame0287, same; [F] the
+        //     whatever the setting says ([D] MAME @ mame0289, same; [F] the
         //     level of that input with nothing on it. Settled by: PEEK(49248)
         //     on a real //c Plus).
         // It must never reach the deck: a read used to start an armed PLAY.
@@ -1699,8 +1700,8 @@ uint8_t Memory::floatingBus() const
 uint8_t Memory::floatingBus(uint64_t absCycle) const
 {
     // MAME `apple2video.cpp:124-201 scanner_address`, vs Sather's maps.
-    // Input: h_clock [0..64] (active video from 25), v_clock [0..261]
-    // (active video from 0). Output: 16-bit DRAM address the video
+    // Input: h_clock [0..64] (active video from 25), v_clock [0..261] NTSC /
+    // [0..311] PAL (active video from 0). Output: 16-bit DRAM address the video
     // scanner is currently fetching. Used by reads of unimplemented
     // soft switches ($C040, $C050-$C05F mirrors during VBL, $C019 in
     // II/II+, etc.) which let the floating bus byte through. Software
@@ -1752,8 +1753,8 @@ uint8_t Memory::floatingBus(uint64_t absCycle) const
     const int h_5 = (h_state >> 5) & 1;
 
     // MAME `apple2video.cpp:149`: V[543210CBA] = 100000000 = 256+v.
-    // The overflow compensation uses screen().height() in MAME; POM2's
-    // frame is 262 lines so we subtract the screen height when v wraps.
+    // The overflow compensation uses screen().height() in MAME; POM2
+    // subtracts the frame's line count (262 NTSC / 312 PAL) when v wraps.
     int v_state = 256 + v_clock;
     if (v_clock >= 256) v_state -= static_cast<int>(kLinesPerFrame);
     const int v_A = (v_state >> 0) & 1;
@@ -1880,7 +1881,7 @@ inline uint8_t Memory::memReadSlowBody(uint16_t addr)
     if (addr >= 0xD000) {
         uint8_t v = languageCardRead(addr);
         // Dallas DS1216E "SmartWatch" on Apple II / II+ ONLY. AppleWin
-        // parity (Memory.cpp:IO_F8xx — "NSC for Apple II/II+, GH#827"):
+        // parity (Memory.cpp:1089 IO_F8xx @ d3c98bae — "NSC for Apple II/II+, GH#827"):
         // II/II+ have no internal slot-3/8 ROM, so the chip sits under
         // the Monitor ROM at $F800 instead. //e / //c-class hook the
         // NSC inside the INTCXROM/SLOTC3ROM branches at $C300 + $C800

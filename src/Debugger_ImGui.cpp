@@ -1477,6 +1477,24 @@ namespace pom2 {
 
 // UI-017: every instruction to a file, and the profiler as a callgrind file.
 // Both ask for the name; without a dialog they land in the user data folder.
+bool Debugger_ImGui::closeTrace(EmulationController& ctrl)
+{
+    if (!trace_) return true;
+    {
+        auto st = ctrl.lockState();
+        ctrl.debugger().setInstructionTrace(nullptr);
+        ctrl.syncDebugHook();
+    }
+    const bool ok = trace_->close();   // file I/O, with the lock released
+    trace_.reset();
+    return ok;
+}
+
+void Debugger_ImGui::detachTrace(EmulationController& ctrl)
+{
+    (void)closeTrace(ctrl);
+}
+
 void Debugger_ImGui::drawTraceAndExport(EmulationController& ctrl)
 {
     auto pick = [](const char* title, const char* ext, const char* name) {
@@ -1495,7 +1513,7 @@ void Debugger_ImGui::drawTraceAndExport(EmulationController& ctrl)
 #endif
     };
 #ifndef __EMSCRIPTEN__
-    // Not in the browser: ~50 MB an emulated second, in the page's memory,
+    // Not in the browser: ~20-25 MB an emulated second, in the page's memory,
     // with nowhere to stream it (bug hunt 2026-11-19).
     if (!trace_ || !trace_->isOpen()) {
         if (ImGui::Button("Trace to file...")) {
@@ -1522,7 +1540,7 @@ void Debugger_ImGui::drawTraceAndExport(EmulationController& ctrl)
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Every executed instruction, one line each: PC, physical bank,\n"
                               "bytes, disassembly, the registers going in, cycles.\n"
-                              "Large: about 50 bytes per instruction, 50 MB per emulated second.");
+                              "Large: about 80 bytes per instruction, 20-25 MB per emulated second.");
     } else {
         ImGui::TextColored(ImVec4(0.9f, 0.3f, 0.3f, 1.0f), "TRACE");
         ImGui::SameLine();
@@ -1534,16 +1552,10 @@ void Debugger_ImGui::drawTraceAndExport(EmulationController& ctrl)
         }
         ImGui::SameLine();
         if (ImGui::Button("Stop trace")) {
-            {
-                auto st = ctrl.lockState();
-                ctrl.debugger().setInstructionTrace(nullptr);
-                ctrl.syncDebugHook();
-            }
             const auto lines = trace_->lines();
-            traceStatus_ = trace_->close()
-                ? std::to_string(lines) + " lines written"
-                : "the trace could not be written in full (disk full?)";
-            trace_.reset();
+            const bool ok = closeTrace(ctrl);
+            traceStatus_ = ok ? std::to_string(lines) + " lines written"
+                              : "the trace could not be written in full (disk full?)";
         }
     }
     ImGui::SameLine();

@@ -241,7 +241,11 @@ void OsCallTrace::acornStep(uint16_t pc)
             }
             case 0xFFF7: s = "OSCLI \"" + terminated(xy, 0x0D) + "\""; break;
             case 0xFFFE: {
-                const uint16_t at = uint16_t(word(uint16_t(0x0100 + uint8_t(cpu_->getStackPointer() + 2))) - 1);
+                // PCL at S+2, PCH at S+3, each wrapped in page 1: word()
+                // read $0200 for PCH when S+2 was $FF.
+                const uint8_t s2 = uint8_t(cpu_->getStackPointer() + 2);
+                const uint16_t at = uint16_t((peek(uint16_t(0x0100 + s2)) |
+                                              peek(uint16_t(0x0100 + uint8_t(s2 + 1))) << 8) - 1);
                 s = fmt("BRK %d \"", peek(at)) + terminated(uint16_t(at + 1), 0) + "\"";
                 break;
             }

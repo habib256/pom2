@@ -262,9 +262,10 @@ public:
         foreignBus_ = bus;
         refreshBusFlags();
         // A card's CPU has no beam. Park the video event threshold at the end
-        // of time so advanceCycles() never runs Apple II scanline bookkeeping
+        // of time so advanceCycles() skips the Apple II scanline bookkeeping
         // — which it would otherwise do on every emulated instruction of a
-        // machine that has no display.
+        // machine that has no display. Every re-derivation keeps it parked
+        // (rederiveVideoThreshold; setCycleCounter used to write 0).
         // …and DETACHING must un-park it, or the Memory keeps skipping video
         // bookkeeping forever. 0 is the "re-derive on the next advanceCycles"
         // sentinel every other reseat uses (setCycleCounter, setVideoStandard).
@@ -874,7 +875,7 @@ public:
     };
     struct VideoEvent {
         uint64_t       emuCycle = 0;
-        uint16_t       scanline = 0;   // 0..191 visible band
+        uint16_t       scanline = 0;   // 0..191 visible, 192 = thrown in VBL
         VideoEventKind kind     = VideoEventKind::TextMode;
         bool           value    = false;
         /// Address of the instruction that threw the switch, for the Screen
@@ -907,7 +908,7 @@ public:
     /// Video standard (NTSC 262 lines / PAL 312 lines). Set on profile load.
     /// Used by pushVideoEventLocked to stamp each soft-switch edge with the
     /// correct scanline geometry, so beam-racing positions PAL effects right.
-    void          setVideoStandard(VideoStandard s) { videoStandard_.store(s); vblNextEventCycle_ = 0; }
+    void          setVideoStandard(VideoStandard s) { videoStandard_.store(s); rederiveVideoThreshold(); }
     VideoStandard videoStandard() const { return videoStandard_.load(); }
 
     /// LEGACY synchronous bracket (tests only): snapshot display state and
@@ -1116,10 +1117,10 @@ public:
         return keyboard_.pasteKeyStream(data, length, /*foldToUpper=*/!iieMode);
     }
 
-    /// How many bytes are still waiting in the paste queue. UI shows this
-    /// in the Edit menu so the user knows the paste is
-    /// in flight.
+    /// How many bytes are still waiting in the paste queue (the Edit menu
+    /// shows it); a held key auto-repeating (Keyboard::repeatingHeldKey).
     size_t pendingPasteSize() const { return keyboard_.pendingPasteSize(); }
+    bool   keyRepeating() const     { return keyboard_.repeatingHeldKey(); }
     void   cancelPaste()            { keyboard_.cancelPaste(); }
 
     // Speaker — $C030 toggles the flip-flop. The attached SpeakerDevice
@@ -1220,8 +1221,9 @@ public:
     const uint8_t* internalIORomData() const { return internalIORom.data(); }
 
     /// Applied Engineering RamWorks III — IIe aux-slot RAM expansion up
-    /// to 8 MB (128 × 64 KB banks). Verbatim port of MAME
-    /// src/devices/bus/a2bus/a2eramworks3.cpp. `banks == 1` = stock IIe
+    /// to 8 MB (128 × 64 KB banks). Modelled on MAME
+    /// a2eramworks3.cpp, with the manual's bank numbering and absent banks
+    /// (ramWorksSwapToBank). `banks == 1` = stock IIe
     /// 64 KB aux (no RamWorks). Standard tiers: 1 (stock), 4 (256K),
     /// 8 (512K), 16 (1M), 48 (3M), 128 (8M). Clamped to [1, 128].
     /// Only meaningful in IIe mode — call after setIIEMode(true) and
@@ -1306,7 +1308,7 @@ public:
         vAnchorVideo_ = videoNow();
         vAnchorCpu_   = cycleCounter;
         vRatio_       = r;
-        vblNextEventCycle_ = 0;
+        rederiveVideoThreshold();
     }
     /// The cycle the IN-FLIGHT bus access lands on — `cycleCounter` plus the
     /// current instruction's elapsed cycles. This is the stamp
@@ -1452,13 +1454,11 @@ private:
     bool                 readDivert_ = false;
     // memRead's fast-path gates, each a test the function already made with
     // `readDivert_` folded in (so a read watch costs the hot path nothing):
-    //   plainRead_   = (!iieMode || testMode) && !readDivert_
-    //   iieFastRead_ = iieMode && !testMode && !bankTrace_ && !readDivert_
-    //   romFastRead_ = !iicProfile_ && !readDivert_
-    // Every writer of iieMode / testMode / bankTrace_ / iicProfile_ /
-    // readDivert_ calls refreshReadFastFlags(); forgetting one does not
-    // crash, it silently takes the slow path (or skips a watch) — pinned by
-    // `debugger` case 10 and the fast-path parity tests.
+    //   plainRead_   = (!iieMode || testMode) && !readDivert_ && !foreignBus_
+    //   iieFastRead_ = iieMode && !testMode && !bankTrace_ && !readDivert_ && !foreignBus_ && !auxDivert_
+    //   romFastRead_ = !iicProfile_ && !readDivert_ && !foreignBus_ && !inhRead_
+    // Every writer of any of those flags calls refreshReadFastFlags(); forgetting one silently takes
+    // the slow path (or skips a watch) — pinned by `debugger` case 10 and the fast-path parity tests.
     bool                 plainRead_   = true;
     bool                 iieFastRead_ = false;
     bool                 romFastRead_ = true;
@@ -1623,6 +1623,7 @@ private:
     // First cycle at which advanceCyclesVideo() has work (the VBL edge of the
     // current frame, then its end). 0 = run it on the next call.
     uint64_t vblNextEventCycle_ = 0;
+    void rederiveVideoThreshold() { vblNextEventCycle_ = foreignBus_ ? ~uint64_t{0} : 0; }   // 0 = re-derive; a foreign bus stays parked
     uint64_t cycleCounter     = 0;       // hand-rolled, see advanceCycles()
     // videoCycleAt's anchor and slope. In the snapshot (the beam's-clock
     // section, MemorySnapshot.cpp); an empty section leaves the identity
@@ -1822,10 +1823,9 @@ private:
     std::array<bool, 4> irqWindowStack_{};
     uint8_t irqWindowDepth_ = 0;
 
-    // VBL (vertical-blank) state. Apple II frame = 262 NTSC scanlines
-    // × 65 CPU cycles = 17030 cycles (the long-cycle stretch is not
-    // modelled here; nominal 17046 cycles/frame is close enough).
-    // Visible video = scanlines 0..191; vertical blank = 192..261.
+    // VBL state. A frame = 65 CPU cycles × 262 lines (NTSC, 17030) or × 312
+    // (PAL, 20280); the long cycle is not modelled here. Visible video =
+    // scanlines 0..191; vertical blank = 192..261 (NTSC) / 192..311 (PAL).
     // `vblIrqMask` gates the IRQ — the //c's VBL interrupt ($C05B enable,
     // $C05A disable, decoded while IOUDIS is clear). The pending flag is set
     // when entering VBL with the mask on and cleared by $C070-$C07F or

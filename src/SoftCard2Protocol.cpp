@@ -114,11 +114,18 @@ void SoftCard2Protocol::z80Sent(uint8_t b)
 void SoftCard2Protocol::appleSent(uint8_t b)
 {
     if (cmd_ < 0) return;           // the bootstrap's transfers
-    if (lost_ && int(z80_.size()) < z80Count(cmd_)) {
-        // A reply before the parameters are in: not the call being read.
-        cmd_ = -1;
-        z80_.clear();
-        apple_.clear();
+    // A reply before the call's parameters are in, or a byte more than the
+    // reply takes (WRITESLOT's is its one console status, before the
+    // character): not
+    // the call being read. Lost, that was already the rule; in step the byte
+    // was kept, every one, for as long as the 6502 kept writing — a program
+    // using the mailbox its own way grew the reply without bound while the
+    // trace was on (bug hunt 2026-12-04). Said once, then read as lost.
+    const bool early = int(z80_.size()) < z80Count(cmd_);
+    const bool extra = int(apple_.size()) >= appleCount(cmd_, apple_);
+    if (early || extra) {
+        if (!lost_) emit("SC2  " + hex2(b) + " from the 6502 (out of step: call abandoned)");
+        loseStep();
         return;
     }
     apple_.push_back(b);

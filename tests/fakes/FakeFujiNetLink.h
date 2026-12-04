@@ -44,9 +44,12 @@ public:
     std::vector<SpDevice> devices() const override { return deviceList; }
     std::size_t deviceCount() const override { return deviceList.size(); }
 
-    Response status(uint8_t unit, uint8_t statusCode) override
+    Response status(uint8_t unit, uint8_t statusCode,
+                    uint8_t paramCount = kSpStatusParams,
+                    uint8_t netUnit = 0) override
     {
         record(Operation::Status, unit, statusCode, 0, nullptr, 0);
+        lastParamCount = paramCount; lastNetUnit = netUnit;
         return takeResponse();
     }
 
@@ -70,9 +73,12 @@ public:
     }
 
     Response control(uint8_t unit, uint8_t controlCode,
-                     const uint8_t* list, std::size_t n) override
+                     const uint8_t* list, std::size_t n,
+                     uint8_t paramCount = kSpStatusParams,
+                     uint8_t netUnit = 0) override
     {
         record(Operation::Control, unit, controlCode, 0, list, n);
+        lastParamCount = paramCount; lastNetUnit = netUnit;
         return takeResponse();
     }
 
@@ -94,17 +100,21 @@ public:
         return takeResponse();
     }
 
-    Response read(uint8_t unit, uint16_t byteCount, uint32_t address) override
+    Response read(uint8_t unit, uint16_t byteCount, uint32_t address,
+                  uint8_t paramCount = kSpCharRwParams) override
     {
         record(Operation::Read, unit, 0, address, nullptr, byteCount);
+        lastParamCount = paramCount;
         requestedByteCount = byteCount;
         return takeResponse();
     }
 
     Response write(uint8_t unit, uint16_t byteCount, uint32_t address,
-                   const uint8_t* data, std::size_t n) override
+                   const uint8_t* data, std::size_t n,
+                   uint8_t paramCount = kSpCharRwParams) override
     {
         record(Operation::Write, unit, 0, address, data, n);
+        lastParamCount = paramCount;
         requestedByteCount = byteCount;
         return takeResponse();
     }
@@ -120,6 +130,8 @@ public:
     uint8_t lastCode = 0;
     uint32_t lastAddressOrBlock = 0;
     uint16_t requestedByteCount = 0;
+    uint8_t lastParamCount = 0;
+    uint8_t lastNetUnit = 0;
     std::vector<uint8_t> lastPayload;
     int callCount = 0;
     int guestResetCount = 0;

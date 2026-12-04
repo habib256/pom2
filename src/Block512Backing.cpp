@@ -109,6 +109,10 @@ bool Block512Backing::readImageBytes(const std::string& path, PreparedImage& out
     // The stat taken BEFORE the read (`statBefore`): a writer that slips in
     // during a long read is then seen as a change at the first commit.
     out.stamp = statBefore;
+    // Here, in phase 1 and UNLOCKED: it takes the media order's mutex, which a
+    // floppy commit holds across its whole write (it was called under
+    // stateMutex at the adopt, and a mount then waited for that commit).
+    pom2::forgetStaleOwnMediaStamp(path, out.stamp);
     if (out.stamp.known) out.stamp.hash = pom2::hashMediaBytes(out.bytes.data(), out.bytes.size());
     out.path  = path;
     out.valid = true;

@@ -118,7 +118,9 @@ bool DiskIICard::writeSessionOpen(int drive) const
 //     the write goes on over the drive selected, which takes a record as at
 //     a Q7 rise, `notePreWriteSelect`), or the spindle stopping under an
 //     open write — when it really stops, the 556's coast run out, or at a
-//     RESET, which stops it at once (`cutPreWrite`). The write ends there;
+//     RESET, which stops it at once ([B] Sather, Understanding the Apple
+//     II, p. 9-13: RESET "turns off the drive almost immediately";
+//     `cutPreWrite`). The write ends there;
 //     a sector image gets the sector it was in the middle of back as the
 //     write found it, at that moment, and keeps every sector it completed.
 //     Each drive keeps its own record, so a Step Back into the write on the
@@ -554,6 +556,53 @@ pom2::MediumPersistence DiskIICard::DriveAutosave::persistence() const
     return card_.images[drive_].persistence();
 }
 
+// ── The write head's window, spliced outside a Q7 fall ───────────────────
+// Splice the burst the controller is part-way through into the ACTIVE
+// drive's image: the paths that abandon a write outside the Q7 falling edge
+// (insert, eject, flush, a session load's capture, RESET, a head step) used
+// to just zero the cursor, losing the sector.
+//
+// A window with NO transition is spliced too on a WOZ, since it erases:
+// [B] Sather, Understanding the Apple II (1983), p. 9-8 (archive.org OCR
+//     text): "the high/low state of the WRITE signal determines the
+//     direction of the magnetic field set up in the read/write head", and
+//     the erase head carries a direct current while writing — a window
+//     with no reversal leaves no flux behind.
+// [D] MAME wozfdc.cpp:306-314 @ f34f0250 splices on Q7 falling whatever
+//     write_position holds. POM2 needed a transition until 2026-12-04, so a
+//     pure erase left the old surface (bug hunt 2026-12-04).
+// A nibble image has no cell to erase (its framing skips zero cells), so it
+// takes an empty window only at a step (`evenEmpty`), where the window must
+// not run on: a window opened on one track and spliced after a step erased
+// the new track (WOZ) or framed the first nibble at the OLD start's angle.
+void DiskIICard::commitInFlightWrite(bool evenEmpty)
+{
+    if (active == MODE_IDLE || !writeMode || !writeBackEnabled) return;
+    DiskImage& img = images[activeDrive];
+    if (writePosition <= 0 && !img.isWoz() && !evenEmpty) return;
+    // MAME's write gate — see `writingInhibited()`.
+    if (writingInhibited()) {
+        writePosition = 0; writeLineActive = false;
+        writeStartTime = static_cast<int64_t>(lssCycle);   // re-based, as below
+        return;
+    }
+    if (!img.isLoaded()) return;
+    // Same call, same anchors as the drive-swap splice in selectDrive():
+    // the burst is timed against the drive's own revolution start.
+    img.writeFlux(headQuarterTrack[activeDrive], writeStartTime,
+                  static_cast<int64_t>(lssCycle), writePosition, writeBuffer,
+                  revolutionStartLssCycle[activeDrive]);
+    if (writePosition > 0 || img.isWoz()) ++writeFlushCount;
+    writePosition = 0;
+    // `writeLineActive` is NOT reset: it is the level the head is writing,
+    // and the burst goes on after this commit. Dropping it inverted one bit
+    // of the sector in flight (bug hunt 2026-09-16); MAME resets it only in
+    // lss_start. The window IS re-based, as every flush site does: a burst
+    // that continued was otherwise re-spliced from the old start, taken for
+    // a new burst by writeFlux and shifted one nibble early (same hunt).
+    writeStartTime = static_cast<int64_t>(lssCycle);
+}
+
 void DiskIICard::advanceCycles(int cycles)
 {
     // A caller's batch can straddle the spindle-stop deadline. Catch up
@@ -594,27 +643,30 @@ void DiskIICard::advanceCycles(int cycles)
     // called once per emulated instruction through the slot fan-out.
     if (useBitLss && active == MODE_IDLE && motorOffDelay <= 0) return;
 
-    // The DATA path (nibble/LSS) only runs with media present. The motor
-    // spin-down delay, however, must tick REGARDLESS of media: a motor-off on
+    // The legacy gate only runs with media present (the sequencer runs on an
+    // empty drive too, below). The spin-down delay must tick REGARDLESS of
+    // media: a motor-off on
     // an empty selected drive still has to time out and stop, otherwise
     // motorOn / active stay stuck on forever (drive LED never clears, the
     // spin-down sound never fires). The early `return` here used to skip the
     // countdown below whenever the active drive had no disk.
-    if (images[activeDrive].isLoaded()) {
-        if (!useBitLss) {
-            if (motorOn) {
-                legacyAdvance(static_cast<int>(stock));
-                // The gate writes only with the motor on, not through the
-                // coast: where the write reached is the slot it stands on
-                // (cutPreWrite). Inside the motor test, so an idle drive pays
-                // no second read of the atomic per instruction.
-                if (writeMode && writeBackEnabled && motorOffDelay <= 0) noteLegacyWriteEnd();
-            }
-        } else {
-            // MAME wozfdc: catch up the LSS to the new CPU time. lss_sync
-            // skips when active == MODE_IDLE so a stopped drive is cheap.
-            lssSync();
+    if (!useBitLss) {
+        if (motorOn && images[activeDrive].isLoaded()) {
+            legacyAdvance(static_cast<int>(stock));
+            // The gate writes only with the motor on, not through the
+            // coast: where the write reached is the slot it stands on
+            // (cutPreWrite). Inside the motor test, so an idle drive pays
+            // no second read of the atomic per instruction.
+            if (writeMode && writeBackEnabled && motorOffDelay <= 0) noteLegacyWriteEnd();
         }
+    } else {
+        // MAME wozfdc: catch up the LSS to the new CPU time. lss_sync
+        // skips when active == MODE_IDLE so a stopped drive is cheap. An
+        // EMPTY drive is caught up too (stepEmptyDrive): it was only on a
+        // read until 2026-12-04, and its clock then stood as far behind as
+        // the guest had been quiet — a select of the other drive ran that
+        // whole gap through the flux walker under the state lock.
+        lssSync();
     }
 
     // Tick the spin-down delay. When it expires the motor truly stops
@@ -648,8 +700,9 @@ void DiskIICard::stopSpindle()
         // mixed-anchor corruption the writeFlux anchor exists
         // to eliminate.
         DiskImage& img = images[activeDrive];
+        // A WOZ takes an empty window too: an erase (commitInFlightWrite).
         if (writeMode && writeBackEnabled && img.isLoaded()
-            && writePosition > 0 && !writingInhibited()) {
+            && (writePosition > 0 || img.isWoz()) && !writingInhibited()) {
             img.writeFlux(headQuarterTrack[activeDrive],
                           writeStartTime,
                           static_cast<int64_t>(lssCycle),
@@ -692,7 +745,7 @@ void DiskIICard::stopSpindle()
 //     new_track_length / current_track_length. Remember to maintain the bit
 //     position even when on an empty track (TMAP value of 0xFF) … using a
 //     fake length of 51,200 bits (6400 bytes) works very well."
-// [D] MAME imagedev/floppy.cpp find_position @ mame0287 — gets the same
+// [D] MAME imagedev/floppy.cpp find_position @ mame0289 — gets the same
 //     result for free: every track is stretched to one fixed `m_rev_time`,
 //     so an offset in TIME is already a fraction of a turn.
 //

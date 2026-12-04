@@ -1,0 +1,176 @@
+// POM2 Apple II Emulator
+// Copyright (C) 2026 VERHILLE Arnaud
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+// served_media_mount — one image, one writer (2026-12-04). A file the Real
+// hardware window's ADT server serves to a real Apple II is in no drive, so
+// "one image, one drive" did not see it, and any mount path put it in a
+// drive while the real Apple wrote into it. The server's claim
+// (ServedMediaFiles.h, taken by AdtServer::claim) is now read by that rule:
+//
+//   1. a slot drive that took a served file back at a restore is emptied
+//      again (`dropDuplicateMounts`), with a warning naming the server;
+//   2. the raw helpers (`mountDiskII`, `mountBlockCard`) and the
+//      coordinator's commands (`mountDiskII`, `mountMediaBay`) refuse it,
+//      the error naming the server — whatever drive, its own bay included;
+//   3. another spelling of the file is the same file;
+//   4. the server stopped, the file is free again.
+//
+// The claim itself (what the server refuses at Start, the claim's life) is
+// pinned by `adt_server`. A claim here is taken by hand: no serial port.
+
+#include "DiskIICard.h"
+#include "EmulationController.h"
+#include "MediaMount.h"
+#include "ProDOSHardDiskCard.h"
+#include "ServedMediaFiles.h"
+#include "Settings.h"
+#include "SlotBus.h"
+#include "StorageCoordinator.h"
+#include "Utf8Path.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <system_error>
+#include <vector>
+
+namespace {
+
+int failures = 0;
+
+void expect(bool ok, const std::string& what)
+{
+    std::cout << (ok ? "[ OK ] " : "FAIL: ") << what << "\n";
+    if (!ok) ++failures;
+}
+
+bool has(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
+
+std::string writeImage(const std::string& name, std::size_t bytes, std::uint8_t fill)
+{
+    const auto path = std::filesystem::temp_directory_path() / pom2::fsPath(name);
+    const std::vector<std::uint8_t> contents(bytes, fill);
+    std::ofstream stream(path, std::ios::binary | std::ios::trunc);
+    stream.write(reinterpret_cast<const char*>(contents.data()),
+                 static_cast<std::streamsize>(contents.size()));
+    return pom2::utf8(path);
+}
+
+}  // namespace
+
+int main()
+{
+    const std::string disk = writeImage("pom2_served_mount.dsk", 35u * 16u * 256u, 0x77);
+    const std::string hdv = writeImage("pom2_served_mount.hdv", 8u * 512u, 0x78);
+    const std::string ownHdv = writeImage("pom2_served_mount_own.hdv", 8u * 512u, 0x79);
+    const std::string by = "the Real hardware server (Tools > Real hardware)";
+
+    EmulationController ctrl;
+    pom2::StorageCoordinator storage;
+    pom2::Settings settings;
+    settings.setReadOnly(true);   // the coordinator persists: never the real state.cfg
+    DiskIICard* card = nullptr;
+    ProDOSHardDiskCard* hdvCard = nullptr;
+    {
+        auto state = ctrl.lockState();
+        state.memory().slotBus().plug(6, std::make_unique<DiskIICard>(6));
+        state.memory().slotBus().plug(5, std::make_unique<ProDOSHardDiskCard>(5));
+        card = dynamic_cast<DiskIICard*>(state.memory().slotBus().peripheral(6));
+        hdvCard = dynamic_cast<ProDOSHardDiskCard*>(state.memory().slotBus().peripheral(5));
+    }
+    if (!card || !hdvCard) { std::cout << "FAIL: the cards did not plug\n"; return 1; }
+
+    std::string err;
+    expect(pom2::mountBlockCard(ctrl, *hdvCard, ownHdv, err), "an HDV of its own in bay 1 (" + err + ")");
+    // Mounted BEFORE it is served, as a slot rebuild's restore would put it
+    // back in its remembered drive.
+    err.clear();
+    expect(pom2::mountDiskII(ctrl, *card, 1, disk, err), "the disk mounts while not served (" + err + ")");
+
+    pom2::ServedMediaFileHold servedDisk, servedHdv;
+    servedDisk.hold(disk, by);
+    servedHdv.hold(hdv, by);
+
+    // 1. The restore-time half.
+    std::vector<std::string> warnings;
+    bool stillThere = true;
+    {
+        auto state = ctrl.lockState();
+        pom2::dropDuplicateMounts(state.memory().slotBus(), &warnings);
+        stillThere = card->isDiskLoaded(1);
+    }
+    expect(!stillThere, "a restore that took a served file back empties the drive");
+    expect(warnings.size() == 1 && has(warnings[0], "Real hardware"),
+           "...and says why (" + (warnings.empty() ? std::string("no warning") : warnings[0]) + ")");
+    {
+        auto state = ctrl.lockState();
+        expect(hdvCard->isImageLoaded(), "...leaving a drive that holds another file alone");
+    }
+
+    // 2. Every mount refuses it, naming the server.
+    err.clear();
+    expect(!pom2::mountDiskII(ctrl, *card, 1, disk, err) && has(err, "Real hardware"),
+           "mountDiskII refuses a served file (" + err + ")");
+    auto dup = storage.mountDiskII(ctrl, settings, 6, 1, disk, false);
+    expect(!dup.ok && has(dup.error, "Real hardware"),
+           "StorageCoordinator::mountDiskII refuses it (" + dup.error + ")");
+    dup = storage.mountMediaBay(ctrl, settings, 5, 1, hdv);
+    expect(!dup.ok && has(dup.error, "Real hardware"),
+           "StorageCoordinator::mountMediaBay refuses it (" + dup.error + ")");
+    err.clear();
+    expect(!pom2::mountBlockCard(ctrl, *hdvCard, hdv, err) && has(err, "Real hardware"),
+           "mountBlockCard refuses it in place of its bay's own medium (" + err + ")");
+    {
+        auto state = ctrl.lockState();
+        expect(!card->isDiskLoaded(1), "...and the refusals mounted nothing");
+    }
+
+    // 3. Another spelling.
+    const std::string dotted = pom2::utf8(pom2::fsPath(disk).parent_path() / "." /
+                                          pom2::fsPath(disk).filename());
+    err.clear();
+    expect(pom2::imageMountedElsewhere(ctrl, dotted, "", err) && has(err, "Real hardware"),
+           "another spelling of the served file is the same file");
+
+    // 4. The server stops.
+    servedDisk.release();
+    servedHdv.release();
+    err.clear();
+    expect(!pom2::imageMountedElsewhere(ctrl, disk, "", err) &&
+               !pom2::imageMountedElsewhere(ctrl, hdv, "", err),
+           "the server stopped, the files are free again (" + err + ")");
+    err.clear();
+    expect(pom2::mountDiskII(ctrl, *card, 1, disk, err), "...and the disk mounts (" + err + ")");
+
+    {
+        // The cards save nothing (no guest write); empty them before the
+        // files go, so no claim outlives its file.
+        auto state = ctrl.lockState();
+        (void)card->ejectDisk(1);
+        (void)hdvCard->ejectImage();
+    }
+    std::error_code ec;
+    std::filesystem::remove(pom2::fsPath(disk), ec);
+    std::filesystem::remove(pom2::fsPath(hdv), ec);
+    std::filesystem::remove(pom2::fsPath(ownHdv), ec);
+    if (failures) { std::cout << "FAILED: " << failures << "\n"; return 1; }
+    std::cout << "PASS: served_media_mount\n";
+    return 0;
+}

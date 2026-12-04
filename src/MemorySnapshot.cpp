@@ -317,7 +317,7 @@ bool Memory::loadSnapshotState(const uint8_t* data, size_t n,
     ds.altChar     = getU8() != 0; ds.dhgr      = getU8() != 0; ds.eightyStore = getU8() != 0;
     cycleCounter     = getU64();
     vAnchorCpu_ = vAnchorVideo_ = cycleCounter;   // the beam re-anchors (Memory.h)
-    vblNextEventCycle_ = 0;     // re-derive the VBL/frame gate from the new counter
+    rederiveVideoThreshold();     // re-derive the VBL/frame gate from the new counter
     paddles_.setLatchCycle(getU64());
     {
         std::lock_guard<std::mutex> lk(stateMutex);
@@ -525,8 +525,12 @@ bool Memory::loadSnapshotState(const uint8_t* data, size_t n,
                 for (int i = 0; i < 8; ++i) v[j] |= static_cast<uint64_t>(p[8 * j + i]) << (8 * i);
             double r = 1.0;
             std::memcpy(&r, &v[2], sizeof r);
+            // A capture always holds a finite ratio > 0; a 0, NaN or inf here
+            // would reach a float→uint64 cast (undefined) in videoCycleAt.
+            // (validateSnapshotState refuses it first; kept beside the use.)
+            if (!std::isfinite(r) || !(r > 0.0)) return false;
             vAnchorCpu_ = v[0]; vAnchorVideo_ = v[1]; vRatio_ = r;
-            vblNextEventCycle_ = 0;
+            rederiveVideoThreshold();
             return true;
         })) return false;
     if (!readSection([&](const uint8_t* p, size_t) {

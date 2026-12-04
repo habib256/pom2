@@ -52,9 +52,10 @@
 // theoldnet.com — the reason this exists — speaks). No TLS: that would mean
 // carrying a TLS stack, and `docs/fujinet_plan.md` § 2 is right that
 // reimplementing the firmware's whole network stack buys nothing. No SSH, no
-// JSON parser, no `N:` filesystem verbs. A real FujiNet board over USB
-// remains the way to get all of those; this exists so that the machine can
-// browse at all when the peer's own `N:` cannot.
+// JSON parser, no `N:` filesystem verbs. A peer whose own `N:` works
+// remains the way to get all of those (outside POM2's loopback fence: DEV.md
+// § FujiNet); this exists so that the machine can browse at all when the
+// peer's own `N:` cannot.
 
 #ifndef POM2_FUJINET_NET_DEVICE_H
 #define POM2_FUJINET_NET_DEVICE_H

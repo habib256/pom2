@@ -967,7 +967,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     // [B] WOZ 2.1 reference, "Header" (applesaucefdc.com/woz/reference2/) —
     //     "CRC32 of all remaining data in the file … A crc of 0x00000000
     //     indicates that no CRC has been calculated for the file."
-    // [D] MAME as_dsk.cpp:275-277 @ mame0287 — rejects the image on a
+    // [D] MAME as_dsk.cpp:323-326 @ mame0289 — rejects the image on a
     //     mismatch. POM2 did the same until 2026-11-05, and that was the
     //     wrong default for a preservation format: one flipped byte in a
     //     META chunk made every track of the disk unreachable. A mismatch
@@ -1173,7 +1173,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     //     transition and its value is the number of ticks since the
     //     previous flux transition"; 255 continues the delta; the streams
     //     "are properly looped so there is no time warp when wrapping".
-    // [D] MAME as_dsk.cpp:81-102 @ mame0287 — load_flux_track pushes
+    // [D] MAME as_dsk.cpp:81-102 @ mame0289 — load_flux_track pushes
     //     MG_F|0 ("There is always a pulse at index, and it's the last one
     //     in the stream"; MG_F is a flux orientation change, flopimg.h:471).
     //   - The TRK header at trks_off + fidx*8 has the same layout as
@@ -1261,7 +1261,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         fluxStreamValid[qt] = false;
         // Record the TRUE revolution period — the tick-delta sum, the
         // same total MAME accumulates for a flux track (`as_dsk.cpp:
-        // 61-81` @ mame0287). `trackPeriod` must serve this rather than
+        // 87-89` @ mame0289). `trackPeriod` must serve this rather than
         // `cellCount × cyc`: the ceil-rounded synthetic cell count
         // multiplied back out overshoots by up to `cyc-1` LSS cycles,
         // and for optimal_bit_timing ≠ 32 the old 8-cycle hard-coding
@@ -1533,6 +1533,14 @@ void DiskImage::eject()
     wozQtFluxHeaderOff.fill(0);
     autosave_.reset();
     lineage_ = 0;
+}
+
+void DiskImage::noteBetweenTracksWrite()
+{
+    if (betweenTracksWrites_++ == 0)
+        pom2::log().warn("Disk II",
+            "a write from between two tracks (a half track) is not stored: this image format "
+            "holds whole tracks only. The tracks on either side are kept; a WOZ keeps half tracks.");
 }
 
 void DiskImage::writeNibbleAt(int track, int index, uint8_t value)
@@ -2005,9 +2013,9 @@ namespace {
 //     2026-11-06 (`kWeakOnes`); it was MAME's 50 %.
 // [B] MC3470 data sheet: fixed gain, no AGC — the "amplifier hunts" story
 //     has no support in the chip.
-// [D] MAME `floppy.cpp` @ mame0287: freakout time 16 µs (:275),
-//     `cache_weakness_setup` (:1110-1125), the walk below (:1132-1152) at
-//     50 %. AppleWin @ 4a43bcdb and Casso @ 2d899adf use 30 %.
+// [D] MAME `floppy.cpp` @ mame0289: freakout time 16 µs (:297),
+//     `cache_weakness_setup` (:1158-1173), the walk below (:1180-1200) at
+//     50 %. AppleWin Disk.cpp:1440 @ d3c98bae and Casso @ 2d899adf use 30 %.
 // [A] None found; no known protection counts the ones.
 // [B] And its PLACEMENT (2026-11-24): a 4-cell window, so a 4-zero run
 //     (20 µs) is weak from its 3rd zero, 12 µs after the last transition.
@@ -2247,149 +2255,17 @@ void DiskImage::writeFlux(int qt, int64_t startLssCycle, int64_t endLssCycle,
     // (The write-back TOGGLE is still honoured separately via saveDirty(); a
     // non-fileWriteProtected image can still splice in-memory for unit tests.)
     if (isFileWriteProtected()) return;
-    if (wozFormat) {
-        if (wozQtFluxPeriodTicks[qt] != 0) {
-            writeWozFlux(qt, startLssCycle, endLssCycle, count,
-                         transitions, revolutionStart);
-            return;
-        }
-        // WOZ canonical storage = bitStream[qt]. The flux→bit-cell
-        // conversion is the same cell-window logic as the non-WOZ path
-        // (PULSE timestamp / 8 → cell index), but we splice straight
-        // into bitStream rather than re-deriving the whole track from
-        // a nibble buffer. saveDirty() later re-packs the live bits
-        // back into wozRaw at wozQtByteOff[qt].
-        // A track TMAP leaves out takes the write (STORAGE-012).
-        if (wozQtBitCount[qt] == 0 &&
-            (pom2::replayWithholdsMediaWrite() || !allocateWozTrack(qt))) return;
-        const int period = trackPeriod(qt);
-        if (period <= 0) return;
-
-        // Reduce to angular offset through the revolution anchor —
-        // MAME `find_position`: `(when - m_revolution_start_time) mod
-        // m_rev_time`. The read path (`getNextTransition`) applies the
-        // identical reduction, so spliced cells land where reads will
-        // look for them.
-        const int64_t origin = (revolutionStart >= 0) ? revolutionStart
-                                                      : int64_t{0};
-        int64_t startMod = (((startLssCycle - origin) % period) + period)
-                           % period;
-        int64_t endMod   = startMod + (endLssCycle - startLssCycle);
-        // Handle revolution wrap by recursing on the two halves —
-        // mirrors the non-WOZ split below.
-        if (endMod > period) {
-            std::vector<int64_t> firstHalf, secondHalf;
-            firstHalf.reserve(count);
-            secondHalf.reserve(count);
-            const int64_t origBase = startLssCycle - startMod;
-            const int64_t splitAt  = origBase + period;
-            for (int i = 0; i < count; ++i) {
-                if (transitions[i] < splitAt) firstHalf.push_back(transitions[i]);
-                else                          secondHalf.push_back(transitions[i]);
-            }
-            writeFlux(qt, startLssCycle, splitAt,
-                      static_cast<int>(firstHalf.size()), firstHalf.data(),
-                      revolutionStart);
-            writeFlux(qt, splitAt, endLssCycle,
-                      static_cast<int>(secondHalf.size()), secondHalf.data(),
-                      revolutionStart);
-            return;
-        }
-
-        // Bit-cell width in LSS cycles. MUST match the read path
-        // (expandTrackFlux: cell i is centred at `i*lssCyclesPerCell()`),
-        // else a write-back to a WOZ2 image whose optimal_bit_timing != 32
-        // (cyc != 8) scatters transitions into the wrong cells and
-        // corrupts the track. Previously hard-coded to 8.
-        const int firstCell = static_cast<int>(cellAtLss(startMod));
-        const int lastCell  = static_cast<int>(cellAtLss(endMod - 1) + 1);
-        const int spanCells = lastCell - firstCell;
-        std::vector<bool> newBits(spanCells, false);
-        const int64_t origBase = startLssCycle - startMod;
-        for (int i = 0; i < count; ++i) {
-            const int64_t t = ((transitions[i] - origBase) % period + period) % period;
-            const int cell  = static_cast<int>(cellAtLss(t)) - firstCell;
-            if (cell >= 0 && cell < spanCells) newBits[cell] = true;
-        }
-
-        // Splice cell-by-cell into bitStream[qt]. The LSS writes a full
-        // cell at a time (every PULSE/no-PULSE event is one cell), so
-        // both 1s and 0s in `newBits` overwrite whatever was there
-        // before. Partial cells at the edges are dropped — same policy
-        // as the non-WOZ branch below (which drops partial bytes for
-        // the same reason).
-        auto& bits = bitStream[qt];
-        const int bitCount = static_cast<int>(wozQtBitCount[qt]);
-        // Every TMAP entry that names this TRK is the SAME ring of surface —
-        // real images give a whole track two or three quarter-track slots
-        // (fastloader.woz: TMAP[3] = TMAP[4] = TMAP[5] = 1) and loadWoz
-        // unpacked each into its own bitStream. Splicing into one of them
-        // only meant a read a quarter-track off returned the pre-write
-        // surface, and — worse — if two ever went dirty, saveDirty spliced
-        // both into the same wozQtByteOff and the higher qt's stale copy
-        // landed last, silently discarding the other's writes. Mirror per
-        // changed cell, not per track: the whole-vector copy would be ~50 KB
-        // on every ~30-transition flush. FLUX-chunk slots carry
-        // wozQtBitCount == 0 and never join an alias set.
-        int alias[kQuarterTracks];
-        int nAlias = 0;
-        for (int a = 0; a < kQuarterTracks; ++a)
-            if (a != qt && wozQtBitCount[a] == wozQtBitCount[qt] &&
-                wozQtByteOff[a] == wozQtByteOff[qt] &&
-                bitStream[a].size() == bits.size())
-                alias[nAlias++] = a;
-        bool changed = false;
-        for (int c = 0; c < spanCells; ++c) {
-            // Seam rule: the window's first/last cells may be only
-            // PARTIALLY covered (startMod/endMod mid-cell) — routine
-            // when DiskIICard flushes a long write in ~30-transition
-            // chunks. A captured transition in a partial cell is
-            // authoritative (sets the bit); the absence of one is NOT
-            // (the adjacent chunk owns the rest of that cell) — clearing
-            // here would erase the bit the previous chunk just spliced.
-            const bool partial =
-                (c == 0 && cellStartLss(firstCell) != startMod) ||
-                (c == spanCells - 1 && cellStartLss(lastCell) != endMod);
-            if (partial && !newBits[c]) continue;
-            const int dst = ((firstCell + c) % bitCount + bitCount) % bitCount;
-            const uint8_t v = newBits[c] ? 1 : 0;
-            if (bits[dst] != v) {
-                // A diverging replay changes no WOZ cell (Block512Backing.h):
-                // this is the first, nothing is spliced yet.
-                if (!changed && pom2::replayWithholdsMediaWrite()) return;
-                bits[dst] = v;
-                for (int k = 0; k < nAlias; ++k) bitStream[alias[k]][dst] = v;
-                changed = true;
-            }
-        }
-        if (changed) {
-            wozQtDirty[qt] = true;
-            anyDirty       = true;
-            autosave_.noteWrite();
-            // A WRITABLE WOZ is the one medium the rewind media snapshot
-            // cannot undo: its authoritative bits live in `wozRaw`, a
-            // different store from the nibble buffers `appendMediaSnapshot`
-            // captures (DEV.md § Rewind "Known gap"). So the write bumps the
-            // media epoch and the controller clears the ring — a rewind can
-            // no longer land on a .woz whose bits moved under it. Non-WOZ
-            // nibble writes deliberately do NOT bump: those ARE captured,
-            // and a rewind is expected to undo them.
-            pom2::noteMediaWrite();
-            // Flux cache for this qt is now stale — drop it. Do NOT
-            // call invalidateBitStream(qt): that would clear the bit
-            // stream we just edited.
-            fluxStreamValid[qt] = false;
-            fluxStream[qt].clear();
-            for (int k = 0; k < nAlias; ++k) {
-                fluxStreamValid[alias[k]] = false;
-                fluxStream[alias[k]].clear();
-            }
-        }
+    if (wozFormat) {   // DiskImageWozFlux.cpp: a FLUX track, or a bit-cell one
+        if (wozQtFluxPeriodTicks[qt] != 0)
+            writeWozFlux(qt, startLssCycle, endLssCycle, count, transitions, revolutionStart);
+        else
+            writeWozBits(qt, startLssCycle, endLssCycle, count, transitions, revolutionStart);
         return;
     }
     // Non-WOZ: write-back lands on the whole track under the head.
     // Quarter-track sub-positions on standard .dsk/.do/.po share their
     // nibble buffer with the parent whole track (`qtSlot` alias).
+    if (betweenTracks(qt)) { noteBetweenTracksWrite(); return; }   // replaces neither
     const int track = wholeTrackOf(qt);
     if (track < 0 || track >= kTracks) return;
 
@@ -2890,7 +2766,7 @@ bool reportUnsplicableWoz(const std::vector<int>& qts, std::string& lastError)
     lastError = "track " + list + " was modified but has no writable slot in "
                 "this WOZ's TRKS table, so its bit cells cannot be written "
                 "back. Nothing was saved and the changes are kept in memory; "
-                "retry, or turn write-back off to eject without saving.";
+                "retry (a quit keeps the disk as the guest left it in a `.guest-` copy beside the image).";
     pom2::log().warn("Disk II", "Save refused — " + lastError);
     return false;
 }

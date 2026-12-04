@@ -331,7 +331,7 @@ int runScenario(Scenario sc, const std::string& rom, const std::string& po)
     //     (about 1 second) after the LMotor-On state bit is reset to zero".
     // POM2's Disk II card arms its write head on that rule (`control()`
     // case $F, `active` true through the coast). MAME's iwm.cpp gates the
-    // write state on the LMotor-On BIT instead ([D], mame0287) and must not
+    // write state on the LMotor-On BIT instead ([D], mame0289) and must not
     // be followed here. What makes the rule safe is that the //c firmware
     // never does it: this counter proves so for the whole copy.
     const uint64_t floppyFlushesBefore = floppyCard->getWriteFlushCount();

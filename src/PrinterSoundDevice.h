@@ -144,17 +144,23 @@ public:
 private:
     /// Direct-form-I biquad. Two per grain (bandpass then highpass), which is
     /// what turns white noise into an impact rather than a hiss.
+    /// In DOUBLE: under slow motion a grain is designed at the paced render
+    /// rate (4.8e7 Hz at 0.1 %), and at that f/fs rounding a1/a2 to float
+    /// put a pole outside the unit circle — the carriage-return high-pass
+    /// ran away to inf, and the bus clamp turned that into +1.0 on every
+    /// source for the rest of the grain (bug hunt 2026-12-03).
     struct Biquad {
-        float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
-        float x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+        double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+        double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
         void  bandpass(double f0, double q, double fs);
         void  highpass(double f0, double fs);
-        float run(float x)
+        float run(float xin)
         {
-            const float y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+            const double x = xin;
+            const double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
             x2 = x1; x1 = x;
             y2 = y1; y1 = y;
-            return y;
+            return static_cast<float>(y);
         }
     };
 

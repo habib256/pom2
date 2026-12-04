@@ -238,6 +238,7 @@ public:
     /// while profiling is on (InterruptLoad.h). Cleared with the measurements.
     const InterruptLoad& interruptLoad() const { return interruptLoad_; }
     void onStepCompleted(const M6502& cpu, uint16_t pc, int cycles) override;
+    void noteHaltedIdle(bool idle, bool arrival) override { haltedIdle_ = idle; haltedArrival_ = idle && arrival; }
     void onInterruptEntered(const M6502& cpu, uint16_t interruptedPc, int cycles) override;
     /// Disarm without firing. Safe to call from a thread that does NOT hold
     /// `stateMutex` — the only member of this class for which that is true,
@@ -388,6 +389,8 @@ private:
     void uncountPass(GateMap& gates, const DebugAddress& key);
     uint64_t beamTarget_ = 0;             // setRunToBeam
     bool replaying_ = false;              // see setReplaying
+    bool haltedIdle_ = false;             // M6502DebugHook::noteHaltedIdle
+    bool haltedArrival_ = false;          // ...its first offer reaches a new PC: still a pass
     uint64_t hitSerial_ = 0;              // instruction that latched hit_ (memory hits)
     bool ownWrite_ = false;               // patchMemory in progress: not the guest's access
     // (A halted CPU — an NMOS JAM; the 65C02 of POM2's machines is run as

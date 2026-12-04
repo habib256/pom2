@@ -87,8 +87,9 @@ public:
     /// what it wrote is closed cleanly. Readable from another thread.
     bool stopped() const { return stopped_.load(std::memory_order_relaxed); }
     std::string stopReason() const;
-    /// Lines before the trace stops by itself. ~50 bytes a line: the default
-    /// 20 000 000 is about 1 GB, a few emulated seconds — the cap a forgotten
+    /// Lines before the trace stops by itself. ~80 bytes a line (the default
+    /// format): the default 20 000 000 is about 1.5 GB, a minute or two of
+    /// emulated time at 1 MHz — the cap a forgotten
     /// trace needs (the CPU writes it under the machine lock, and a disk turbo
     /// runs ~60x). 0 = no cap.
     void setMaxLines(uint64_t lines) { maxLines_ = lines; }

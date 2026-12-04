@@ -375,6 +375,13 @@ static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
         // Computed from hpos (not col+1) so a switch at hpos 25 lands at
         // column 1 and one in HBL (hpos <= 24) at column 0.
         // Audit: docs/audits/parite-apple2video-2026-11-01.md, Rapport 2.
+        // ALTCHAR is the video ROM's input like TEXT's GR+2 and is placed
+        // with it — from hpos, so that one thrown in HBL lands at column 0.
+        // As `min(col + 1, 40)` on the clamped column it landed at column 1,
+        // and byte 0 of that line kept the old character set (bug hunt
+        // 2026-12-03). [F] Its own placement is unmeasured; settled by a
+        // logic-analyser trace like TEXT's.
+        case Memory::VideoEventKind::AltChar:
         case Memory::VideoEventKind::TextMode:
         case Memory::VideoEventKind::MixedMode: {
             const VideoTiming& t = pom2VideoTiming(vstd);
@@ -383,11 +390,6 @@ static int beamColForEvent(const Memory::VideoEvent& e, VideoStandard vstd,
             col = std::clamp(hpos - (kVideoAccessColumnOffset - 1), 0, 40);   // PAGE2 + 1
             break;
         }
-        case Memory::VideoEventKind::AltChar:
-            // The video ROM's input, like TEXT's GR+2: it moved with TEXT
-            // (was the page-calibrated -24, TEXT's old value). Unmeasured.
-            col = std::min(col + 1, 40);
-            break;
         default:
             // An2 (no video effect on a //e) and Cut (a renderer band edge
             // placed by the video write log's own rule) stay on the base.
@@ -497,7 +499,12 @@ void Apple2Display::forEachBeamSegment(
             applyVideoEvent(cur, events[ei].kind, events[ei].value);
             ++ei;
         }
-        segs.push_back({40, cur, latch});
+        // No EMPTY [40,40) segment when the line's last event sits at column
+        // 40: the composite path sets a band's demodulation phase from every
+        // segment before it looks at the columns, so a zero-width one
+        // re-phased a DHGR line (hue off by 90 degrees) or flagged a mixed
+        // band for nothing (bug hunt 2026-12-03). `cur` carries the state on.
+        if (prevCol < 40 || segs.empty()) segs.push_back({40, cur, latch});
         perLine[y] = std::move(segs);
     }
 

@@ -110,7 +110,9 @@ public:
     /// the capture. Older blobs still load. v3 (2026-09-08) carries
     /// eight per-unit records instead of two; v4 carries fourteen.
     /// Older blobs keep their original record count; extra bays are reset.
-    static constexpr uint8_t kSnapVersion  = 4;
+    static constexpr uint8_t kSnapVersion  = 5;   // v5: the chain numbering (kChainTail)
+    static constexpr size_t  kChainTail    = 1 + kMaxUnits;   ///< length (0-14, or kChainNotNumbered) + bays, $FF-padded
+    static constexpr uint8_t kChainNotNumbered = 0xFF;        ///< v5 length byte: no guest access since the last bus reset
 
     /// `slot` is baked into the slot ROM (signature byte, driver
     /// address, soft-switch trampolines). All units start empty;
@@ -157,16 +159,27 @@ public:
     /// so a drive plugged later waits for the next reset, and a drive
     /// removed since answers "no device" ($28) at its old number — the
     /// numbers never move under a transaction (bug hunt 2026-11-07).
-    int  chainLength() const { ensureChain(); return chainLen_; }
+    ///
+    /// These two are a HOST's questions (a panel, a test, the debugger's
+    /// peek) and number nothing: before the guest's first access they answer
+    /// with the chain that access would number. Only the guest's own paths
+    /// (the call engine, the $C0n0 select, the //c rear port's bus) take the
+    /// numbering, so whether the chain is numbered yet is a fact of the
+    /// guest's history, and a snapshot can carry it (v5) without depending
+    /// on who last asked (session_cards, bug hunt 2026-12-03).
+    int  chainLength() const { return peekChain(nullptr); }
     /// The bay behind chain number `n` (1-based), or -1.
     int  bayForChainNumber(int n) const
     {
-        ensureChain();
-        return (n >= 1 && n <= chainLen_) ? chain_[static_cast<size_t>(n - 1)] : -1;
+        std::array<int, kMaxUnits> chain{};
+        const int len = peekChain(&chain);
+        return (n >= 1 && n <= len) ? chain[static_cast<size_t>(n - 1)] : -1;
     }
 
     int                    smartPortBusUnitCount() const override;
     pom2::SmartPortBusUnit* smartPortBusUnit(int index) override;
+    int                    smartPortBusUnitCountPeek() const override { return chainLength(); }
+    bool                   smartPortBusUnitHasMediaPeek(int index) const override;
 
     /// Borrowed access for the panel UI. Nullable.
     SmartPortUnit*       unit(size_t idx)
@@ -342,8 +355,19 @@ private:
     bool     activeAbsent_               = false;
     bool     absentError_                = false;   // its error latch
     int      unitCount_                  = kDefaultUnits;   // see setUnitCount
-    // The chain latched at INIT (chainLength): bays in cable order.
+    // The chain latched at INIT (chainLength): bays in cable order. The
+    // GUEST's paths only: it numbers the chain when it is not numbered yet.
     void ensureChain() const;
+    int  numberedLength() const { ensureChain(); return chainLen_; }
+    int  numberedBay(int n) const
+    {
+        ensureChain();
+        return (n >= 1 && n <= chainLen_) ? chain_[static_cast<size_t>(n - 1)] : -1;
+    }
+    /// The chain as it stands, or — not numbered yet — as the next guest
+    /// access would number it; caches nothing. Returns its length and fills
+    /// `out` when given.
+    int  peekChain(std::array<int, kMaxUnits>* out) const;
 protected:
     /// A daisy chain of drives (true): bays with no drive are not on it. A
     /// card whose devices are fixed slots (the CFFA3000) numbers every bay.

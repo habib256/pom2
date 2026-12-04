@@ -45,7 +45,7 @@
 // their ratio, through `hostPacing` below and nowhere else; the controller
 // hands the devices it owns (the drive sounds, the cassette deck, the
 // printer's noise through its MachineTimeDevice) the same ratio. At x1
-// and under MAX the two clocks are ONE number, so k is exactly 1.0 and
+// and under MAX (or past kHostPacingSoundCeiling) the two clocks are ONE number, so k is exactly 1.0 and
 // every source is bit for bit what it was: MAX is uncapped, k is unknown
 // there, and each source plays at x1 and drops what the host cannot play in
 // time (its own backlog rule). The disk turbo never reaches the clocks at
@@ -66,6 +66,27 @@
 #include <cstdint>
 
 namespace pom2 {
+
+/// The pacing above which the sound sources stop following the law and are
+/// handled as under MAX: k is 1.0 for them, each plays at x1 and drops what
+/// the host cannot play in time. `--speed` and the AI `/speed` accept a
+/// budget of up to 2 000 000 cycles a frame (k ~ 100 PAL, ~ 117 NTSC), and
+/// rendering emulated time costs k times the work — 30 M generator ticks a
+/// second for one Mockingboard, the SSI263 some 2 500 steps a host sample
+/// UNDER its card mutex, which the CPU's own accesses wait for — for tones
+/// that are far above hearing by then. Owner's decision, 2026-12-03 (bug
+/// hunt of that day). The guest cannot tell: its timers count the machine
+/// clock. The speed menu's own steps are all below it.
+inline constexpr double kHostPacingSoundCeiling = 16.0;
+
+/// A frame budget that reaches the clocks as x1: the MAX bucket (1 000 000),
+/// or one past the ceiling above. The ONE test the controller's clock
+/// derivations share.
+inline bool budgetIsUnpaced(int requestedBase, int cyclesPerFrame)
+{
+    return requestedBase == 1'000'000 ||
+           static_cast<double>(requestedBase) > kHostPacingSoundCeiling * cyclesPerFrame;
+}
 
 /// k: emulated seconds per host second, from the two clocks a card is
 /// handed. 1.0 when either is unknown (a hand-built card, the SDK), and

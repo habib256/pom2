@@ -28,6 +28,7 @@
 #include "MainWindow.h"
 #include "Memory.h"
 #include "PrinterPortControl.h"
+#include "FujiNetCard.h"
 #include "SlotBus.h"
 #include "HostOpenFiles.h"
 #include "InputRecording.h"
@@ -846,6 +847,9 @@ int main(int argc, char* argv[])
             case pom2::CliPreset::Default: break;
         }
         mainWindow.setLaunchProfile(sp);
+        // A `--slot` override may still free the --fujinet slot: the
+        // preset's rebuild only reports it taken (MainWindow_SlotConfig.cpp).
+        mainWindow.setCliSlotOverridesPending(!plan->slotCards.empty());
         mainWindow.applyProfile(sp);
     }
     // --slot N=KEY: after the profile, so the key lands in that profile's
@@ -857,6 +861,27 @@ int main(int argc, char* argv[])
                              (key.empty() ? "empty" : key));
         else
             pom2::log().error("CLI", "--slot " + std::to_string(slot) + ": " + err);
+    }
+    // The verdict the preset's rebuild deferred: was the --fujinet card
+    // plugged once every --slot override ran? (Before 2026-12-04 the rebuild
+    // warned "not restored" and the next --slot rebuild then plugged it.)
+    mainWindow.setCliSlotOverridesPending(false);
+    if (plan->preset != pom2::CliPreset::Default && !plan->slotCards.empty() &&
+        plan->fujiNet != pom2::CliPlan::FujiNetTransport::None &&
+        plan->preset != pom2::CliPreset::AppleIIc &&          // refused above
+        plan->preset != pom2::CliPreset::AppleIIcPlus &&
+        plan->preset != pom2::CliPreset::AppleIIcPAL) {
+        bool plugged = false;
+        {
+            auto st = mainWindow.emul().lockState();
+            for (int s = 1; s <= 7 && !plugged; ++s)
+                plugged = dynamic_cast<pom2::FujiNetCard*>(
+                              st.memory().slotBus().peripheral(s)) != nullptr;
+        }
+        if (!plugged)
+            pom2::log().warn("CLI", "--fujinet: slot " + std::to_string(plan->fujiNetSlot) +
+                                        " is still taken after the --slot overrides "
+                                        "— card not plugged");
     }
     // --printer-port N:k=v,...: on the cards the rebuild above left in place.
     for (const auto& spec : plan->printerPortSpecs) {

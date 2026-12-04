@@ -168,8 +168,8 @@ inline void rawW(std::vector<uint8_t>& cells, int n, uint32_t value)
 }
 
 // Build the bit-cell stream for one (track, head) pair using the
-// Sony 800K GCR layout. Port of MAME `flopimg.cpp:2017-2106
-// build_mac_track_gcr` @ mame0287, except the sector order and the format
+// Sony 800K GCR layout. Port of MAME `flopimg.cpp:2019-2108
+// build_mac_track_gcr` @ mame0289, except the sector order and the format
 // byte, which come from the image (see the per-sector loop). The output is
 // one bit per cell, total = kCellsPerRev[zone].
 // `sectorData`: the track's blocks in physical order (12 x 512 bytes).
@@ -209,7 +209,7 @@ void encodeTrackBits(int track, int head, const sony35::GcrFormat& format,
     // II Tech Note UniDisk 3.5 #4; [C] UniDisk 3.5 ROM $E7BC / $E3F0-$E460,
     // //c Plus ROM bank 1 $E603 / $E54F-$E598 — a Macintosh one 2:1 with
     // $22 / $02. [D] MAME `apple_gcr_format::load` (ap_dsk35.cpp:372-382
-    // @ mame0287) lays EVERY image at 2:1 with $22 / $02, i.e. as a Mac
+    // @ mame0289) lays EVERY image at 2:1 with $22 / $02, i.e. as a Mac
     // disk; POM2 diverges for an Apple II disk because B and C outrank D.
     auto physicalToLogical = [sectors, &format](int phys) -> int {
         return sony35::sectorInSlot(phys, sectors, format.interleave);
@@ -397,7 +397,7 @@ void Sony35Drive::rebaseAnchorForStep(int fromTrack, uint64_t now)
     // The platter is one piece: the head moving to another speed zone does
     // not move the angle under it, only how fast it turns from then on. So
     // the fraction of the turn done at `now` is kept and the anchor recomputed
-    // for the new period. [D] MAME `set_rpm` (floppy.cpp:454-461 @ mame0287)
+    // for the new period. [D] MAME `set_rpm` (floppy.cpp:476-483 @ mame0289)
     // only changes `m_rev_time`, which makes MAME's angle JUMP at a zone
     // boundary — POM2 does not follow it there. [F] The speed change is
     // instantaneous here; a real drive's servo takes some time to settle on

@@ -268,56 +268,7 @@ void DiskIICard::refreshMediaDerivedState(bool warnMissing13Rom)
     }
 }
 
-// Splice the write burst the controller is part-way through into the ACTIVE
-// drive's image. selectDrive() already does this when a drive swap abandons
-// a write (see its `mon_w(true) → commit_image` block); the other paths that
-// abandon one outside the normal Q7 falling edge — insertDisk,
-// flushPendingWrites — used to just zero the cursor, losing the sector.
-void DiskIICard::commitInFlightWrite()
-{
-    if (active == MODE_IDLE || !writeMode || !writeBackEnabled) return;
-    if (writePosition <= 0) return;
-    // MAME's write gate — see `writingInhibited()`.
-    if (writingInhibited()) {
-        writePosition = 0; writeLineActive = false;
-        // Re-base for the same reason the committed path below does.
-        writeStartTime = static_cast<int64_t>(lssCycle);
-        return;
-    }
-    DiskImage& img = images[activeDrive];
-    if (!img.isLoaded()) return;
-    // Same call, same anchors as the drive-swap splice in selectDrive():
-    // the burst is timed against the drive's own revolution start.
-    img.writeFlux(headQuarterTrack[activeDrive],
-                  writeStartTime,
-                  static_cast<int64_t>(lssCycle),
-                  writePosition, writeBuffer,
-                  revolutionStartLssCycle[activeDrive]);
-    ++writeFlushCount;
-    writePosition   = 0;
-    // `writeLineActive` is NOT reset here. It is the level the head is
-    // writing, and the burst goes on after this commit: dropping it made the
-    // next edge look like a transition that never happened, one bit of the
-    // sector in flight came out inverted, and a SAVE interrupted by a flush,
-    // an eject on the other drive or a stepper access failed its verify
-    // (bug hunt 2026-09-16). MAME resets `write_line_active` only in
-    // lss_start (wozfdc.cpp:348); the 30-transition flush in lssSync already
-    // left it alone.
-    // RE-BASE the window. Every other flush site does (`lssSync`'s
-    // 30-transition pre-emptive flush, the motor-off flush in
-    // advanceCycles, selectDrive's swap splice); this one did not, so a
-    // burst that CONTINUED after the commit was flushed again as
-    // [old writeStartTime, now) — the already-committed window re-spliced
-    // with only the new transitions in it. DiskImage::writeFlux saw a
-    // start that no longer matched `writeFraming.nextCycle`, treated it as
-    // a NEW burst, re-anchored on the angular position of the OLD start and
-    // dropped the half-assembled nibble: two nibbles lost and the whole
-    // rest of the burst shifted one slot early. Reachable from
-    // StorageCoordinator::flushAll (the WASM session heartbeat runs it
-    // mid-session) and from an insert/eject on the other drive while this
-    // one is writing.
-    writeStartTime  = static_cast<int64_t>(lssCycle);
-}
+// commitInFlightWrite: DiskIICard_Cycles.cpp.
 
 // Flush every drive's pending write-back without ejecting. The eject and
 // swap paths already do this, but process shutdown / profile switch tears
@@ -652,13 +603,22 @@ void DiskIICard::dumpRecentReads(size_t maxEntries) const
 
 void DiskIICard::onReset()
 {
+    // [B] Sather, Understanding the Apple II (1983), archive.org OCR text:
+    //     Table 9.1 note 1 (p. 9-12), "RESET' forces all switches off" —
+    //     phases, drives off, DRIVE 1 selected, Q6 and Q7 low; and p. 9-13,
+    //     RESET "causes the delay timer to clear and turns off the drive
+    //     almost immediately" — no 556 coast.
+    // [D] AppleWin Disk.cpp:1797-1830 @ d3c98bae (ResetSwitches) and MAME
+    //     wozfdc.cpp diskii_fdc_device::device_reset @ f34f0250 (floppy0)
+    //     agree. POM2 kept the selected drive until 2026-12-04. [F] The
+    //     //c's IWM, which this card stands in for there, is not sourced.
     lastReadCycle_.fill(kNeverRead);
-    if (writeSessionOpen(activeDrive)) cutPreWrite(activeDrive);   // stops under a write (DiskIICard_Cycles.cpp)
-    // The drive really does stop, so the mechanical-sound source has to be
-    // told. It only silences its spin loop on an explicit motor(false)
-    // command; a Ctrl-Reset (F11) mid-read used to clear `motorOn` behind
-    // its back and leave the motor hum looping for the rest of the session
-    // — nothing else would ever emit the matching motor-off.
+    // What the head laid down before RESET stays on the disk: the burst
+    // first, then the cut write keeps its sector (DiskIICard_Cycles.cpp).
+    commitInFlightWrite();
+    if (writeSessionOpen(activeDrive)) cutPreWrite(activeDrive);
+    // The sound source silences its spin loop only on motor(false): a
+    // Ctrl-Reset mid-read used to leave the hum looping for the session.
     if (motorOn && sound_)
         sound_->motor(false, images[activeDrive].isLoaded());
     motorOn   = false;
@@ -671,28 +631,21 @@ void DiskIICard::onReset()
     dataLatch  = 0;
     byteReady  = false;
     active    = MODE_IDLE;
-    // LSS state. Real Disk II hardware does NOT lose the head's bit-
-    // stream alignment on a soft (Ctrl-Reset) — the disk keeps spinning
-    // and the LSS shift register settles back to a stable value within
-    // the next sync gap. We zero the address (state=0, QA=0) and data
-    // register to start from a clean PROM state, with bit 4 of address
-    // (!PULSE) high — no pulse pending. lssCycle survives (the PROM
-    // re-syncs naturally on the next sync run).
+    activeDrive = 0;
+    // A clean sequencer: state 0, QA 0, no pulse (bit 4 high), the data
+    // register zeroed. lssCycle survives; the next motor-on re-anchors it.
     address          = 0x10;
     lssData          = 0;
     writePosition    = 0;
     writeLineActive  = false;
-    // Active is now MODE_IDLE on both drives — the equivalent of MAME
-    // `floppy_image_device::mon_w(true)`, which sets
-    // `m_revolution_start_time = attotime::never`. The next lssStart
-    // re-anchors the active drive's `revolutionStartLssCycle` to "now".
+    // Both drives stopped: MAME `mon_w(true)` (anchor = never).
     revolutionStartLssCycle[0] = kNeverRev;
     revolutionStartLssCycle[1] = kNeverRev;
     stoppedPosition[0] = stoppedPosition[1] = 0;   // MAME device_reset
     trace = {};
-    // Head position and trackPos are intentionally NOT reset — a real
-    // Disk II loses neither when the host CPU is reset; the boot PROM
-    // re-recalibrates by stepping phase 0 a bunch of times anyway.
+    // Head positions and trackPos are NOT reset: the head stays where it
+    // is, and the boot PROM recalibrates against track 0 anyway.
+    pushIwmFloppy();   // the drive selected may have changed
 }
 
 void DiskIICard::seekPhaseW(int phases)
@@ -1137,7 +1090,10 @@ void DiskIICard::legacyAdvance(int cycles)
             // //c+ IWM forwarding leaves the shadow Disk II in write
             // mode while the 3.5" boots, and its 5.25" must take ZERO
             // flux from that traffic.
-            if (writeBackEnabled) {
+            // Between two tracks: not stored (DiskImage::betweenTracks).
+            if (DiskImage::betweenTracks(headQuarterTrack[activeDrive])) {
+                img.noteBetweenTracksWrite();
+            } else if (writeBackEnabled && !writingInhibited()) {   // phase 1: see there
                 img.writeNibbleAt(track, pos, writeLatch);
                 ++writeFlushCount;
             }
@@ -1177,22 +1133,30 @@ uint8_t DiskIICard::legacyNoiseNibble() const
     return static_cast<uint8_t>(static_cast<uint8_t>(h) | 0x80);
 }
 
-// MAME `wozfdc_device::lss_start` — called from control() when the motor
-// transitions to MODE_ACTIVE. Resets the LSS bookkeeping so we don't
-// carry stale state from the last spin-up. Note we explicitly do NOT
-// re-pin the data register on a MODE_DELAY → MODE_ACTIVE transition
-// (real hardware preserves it across the spin-down window).
+// MAME `wozfdc_device::lss_start` — called when the motor goes from idle to
+// MODE_ACTIVE (not from MODE_DELAY: the coast keeps the data register).
+//
+// Q6 and Q7 are KEPT in the sequencer's address. [B] Sather, Understanding
+// the Apple II (1983), archive.org OCR text: the eight soft switches are an
+// LS259 (p. 9-12) and A2/A3 of the sequencer ROM ARE its $C08C/$C08D and
+// $C08E/$C08F switches (p. 9-14) — latches that follow the CPU whether a
+// drive is enabled or not. [D] MAME wozfdc.cpp:346-355 @ f34f0250 clears
+// them here (`address &= ~0x0e`) while mode_load/mode_write stay set, and
+// POM2 did until 2026-12-04: a Q7 set with the drive off left the P6 running
+// READ states with the write gate open, and the state bit it watches laid
+// a periodic garbage pattern on the disk (bug hunt 2026-12-04). This is a
+// deliberate divergence from that grade-D source, on the grade-B one.
+// [F] Sather p. 9-13 adds "DRIVES OFF forces the control flip-flops to
+//     clear": read here as the sequencer's state flip-flops (item 2 of that
+//     list); AppleWin Disk.cpp:507-514 @ d3c98bae reads it as the stepper
+//     magnets. The state bits are left as MAME leaves them until a page
+//     image of the schematic settles which flip-flops those are.
 //
 // This also models MAME's `floppy_image_device::mon_w(false)` for the
-// currently-selected drive: anchor its `revolution_start_time` to "now",
-// so the disk's angular position reads as zero immediately after spin-up.
-// [D] MAME changed this on 2026-10-03 (`bc9aec5a`) to RESUME at the
-// stopped angle, which is what a real spindle does. **POM2 has not taken
-// it**: the change was implemented on 2026-11-01 and reverted the same
-// day because it hangs the //c boot at $FD20, even applied once — some
-// other part of this model depends on index alignment at spin-up, and
-// that dependency was not isolated. `docs/audits/parite-floppy-2026-11-01.md`,
-// constat 1, has the attempt and what it revealed.
+// currently-selected drive: its revolution RESUMES at the angle it stopped
+// at (`stoppedPosition`, below), which is what a real spindle does.
+// [D] MAME `bc9aec5a` (2026-10-03) — TAKEN (a first attempt on 2026-11-01
+// was reverted: `docs/audits/parite-floppy-2026-11-01.md`, constat 1).
 // The other drive (if any) keeps whatever `revolutionStartLssCycle` it
 // had — MAME never touches an idle drive's revolution state from the
 // controller side.
@@ -1201,7 +1165,8 @@ void DiskIICard::lssStart()
     DiskImage& img = images[activeDrive];
     lssCycle        = cpuCycleTotal * 2;
     lssData         = 0;
-    address         = static_cast<uint8_t>(address & ~0x0E);
+    address         = static_cast<uint8_t>((address & ~0x0E) |
+                          (loadMode ? 0x04 : 0x00) | (writeMode ? 0x08 : 0x00));
     writePosition   = 0;
     writeStartTime  = writeMode ? static_cast<int64_t>(lssCycle) : 0;
     writeLineActive = false;
@@ -1226,7 +1191,7 @@ void DiskIICard::lssStart()
 // same wire that the empty-drive fix already rescued. MAME reaches the same
 // place from the other end — `floppy_image_device::cache_weakness_setup`
 // flags a cell buffer of one entry or less as weak and serves hash-drawn
-// blips ([D] MAME floppy.cpp:1110-1152 @ mame0287).
+// blips ([D] MAME floppy.cpp:1158-1200 @ mame0289).
 // [F] A BYTE-level stand-in (about 56 % ones), not the WOZ 2.1 reference's
 //     30 % bit stream that a weak zone gets. Settled by: feeding the
 //     sequencer a 30 % pulse train here too.
@@ -1249,11 +1214,13 @@ void DiskIICard::advanceNoise(uint64_t extraCycles)
         h *= 0xBF58476D1CE4E5B9ull;
         h ^= h >> 32;
         lssData = static_cast<uint8_t>(static_cast<uint8_t>(h) | 0x80);
+        // Inside the test: the sequencer clock never goes back (it used to).
+        lssCycle = target;
     }
-    lssCycle = target;
 }
 
-// MAME `wozfdc_device::lss_sync(extra_cycles)` — verbatim port. The LSS
+// MAME `wozfdc_device::lss_sync(extra_cycles)`, plus POM2's anchor roll, the
+// flux-less noise and the empty drive (below). The LSS
 // runs at 2× CPU clock; one PROM lookup per LSS cycle. We catch up from
 // the persistent `lssCycle` counter to a target derived from the CPU
 // total, optionally with an `extra` LSS-cycle bump to model the read-
@@ -1266,6 +1233,8 @@ void DiskIICard::advanceNoise(uint64_t extraCycles)
 //     Its 1.12-1.51 us delay is uniform, unobservable, not modelled.
 void DiskIICard::lssSync(uint64_t extraCycles)
 {
+    // [B] Sather p. 9-13 (OCR): "DRIVES OFF forces the data register to hold
+    //     its present state."
     if (active == MODE_IDLE) return;
     DiskImage& img = images[activeDrive];
     if (!img.isLoaded()) {
@@ -1497,34 +1466,19 @@ void DiskIICard::lssSync(uint64_t extraCycles)
 }
 
 // MAME `wozfdc_device::control()` cases 0xa/0xb — drive_select switch.
-// When motor is active, mon_w(true) is sent to the old drive (commits
-// in-flight writes, freezes the flux cursor; sets
-// `revolution_start_time = attotime::never`) and mon_w(false) to the
-// new drive (revolution_start_time = now, restart spin). The equivalent
-// in POM2's model:
-//   1. If `writeMode` and there are pending events in the write buffer,
-//      flush them to the OLD drive's track at the current LSS cycle.
-//      (Real silicon: the write head stops driving the surface; any
-//      flux events captured since the last splice land in the track.)
-//   2. Mark the OLD drive's `revolutionStartLssCycle` as `kNeverRev`
-//      (MAME's `attotime::never`) — its disk stops contributing to flux
-//      reads. Leave the controller's `lssCycle` alone; MAME keeps
-//      `cycles` running across drive swaps.
-//   3. Anchor the NEW drive's `revolutionStartLssCycle` to the current
-//      `lssCycle`. MAME `floppy_image_device::mon_w(false)` sets
-//      `m_revolution_start_time = machine().time()`; the new spin-up
-//      conceptually starts now. (For a single-drive system this is
-//      academic — the only motor-on transition came from `lssStart`
-//      itself, which already set the anchor — but the multi-drive
-//      $C0EA / $C0EB swap path must do it explicitly.)
-//   4. Re-init the write-state cursor for the new drive so a write that
-//      survives the drive swap (rare but legal: WRITE mode + drive swap
-//      mid-burst) splices into the right track at the right LSS cycle.
-//   5. Clear PULSE in the LSS address — the new drive's flux stream is
-//      fresh, the previous-drive's pending pulse no longer applies.
-//
-// Reference: MAME `wozfdc.cpp:219-241`,
-// `floppy.cpp:809-839` (mon_w).
+// With the motor active, mon_w(true) goes to the old drive (commit the
+// writes, remember the angle, anchor = never) and mon_w(false) to the new
+// one, which resumes at the angle IT stopped at — MAME bc9aec5a (2026-10-03,
+// later than mame0289; master floppy.cpp:850-882). POM2's model:
+//   1. Flush the write window to the OLD drive's track, on its own anchor.
+//   2. OLD drive: angle remembered, `revolutionStartLssCycle` = kNeverRev.
+//      `lssCycle` keeps running, as MAME's `cycles` does.
+//   3. NEW drive: anchored at `lssCycle - stoppedPosition[new]`.
+//   4. The write cursor re-based, so a write that survives the swap
+//      (Q7 high across it) splices onto the new drive at the right cycle.
+//   5. PULSE cleared: the old drive's pending pulse no longer applies.
+// [D] MAME wozfdc.cpp:264-291 @ f34f0250 (cases 0xa/0xb), floppy.cpp:809
+//     (mon_w) @ f34f0250 — before the stopped-angle change.
 void DiskIICard::selectDrive(int newDrive)
 {
     if (newDrive == activeDrive) return;
@@ -1532,8 +1486,8 @@ void DiskIICard::selectDrive(int newDrive)
     if (active != MODE_IDLE) {
         // Flush in-flight writes to OLD drive (mon_w(true) → commit_image).
         DiskImage& oldImg = images[oldDrive];
-        if (writeMode && oldImg.isLoaded() && writeBackEnabled
-            && writePosition > 0 && !writingInhibited()) {
+        if (writeMode && oldImg.isLoaded() && writeBackEnabled   // a WOZ: an erase too
+            && (writePosition > 0 || oldImg.isWoz()) && !writingInhibited()) {
             // Anchored on the OLD drive's revolution start (read before
             // it's reset to kNeverRev below) — same anchor its reads used.
             oldImg.writeFlux(headQuarterTrack[oldDrive],
@@ -1559,7 +1513,7 @@ void DiskIICard::selectDrive(int newDrive)
         // running continuously across the swap (`a3_update_drive_sel`
         // calls `lss_sync()` but never touches the controller's clock).
         activeDrive = newDrive;
-        // NEW drive: mon_w(false). Anchor angular position to "now".
+        // NEW drive: mon_w(false), resumed at its stopped angle (lssStart).
         revolutionStartLssCycle[newDrive] =
             (static_cast<int64_t>(lssCycle) >= stoppedPosition[newDrive])
                 ? static_cast<int64_t>(lssCycle) - stoppedPosition[newDrive]
@@ -1597,18 +1551,13 @@ void DiskIICard::control(int offset)
     if (offset < 8) {
         const int  phase = offset >> 1;
         const bool on    = (offset & 1) != 0;
-        // A stepper pulse can move the head. The transitions already in
-        // `writeBuffer` were laid down on the quarter-track the head is over
-        // RIGHT NOW, but every flush site (Q7L, the 30-transition
-        // pre-emptive flush, the motor-off flush) reads
-        // `headQuarterTrack[activeDrive]` at flush time — so a step taken
-        // mid-burst spliced them onto the track the head has just ARRIVED
-        // at, corrupting nibbles on a track the guest never wrote. Commit
-        // first, BEFORE `phaseOn` changes (so `writingInhibited()` still
-        // sees the pre-step magnets) and before the head moves. This is the
-        // same rule selectDrive / insertDisk / eject already follow; the
-        // stepper was the one path that abandoned a burst silently.
-        if (active && writeMode && writePosition > 0) commitInFlightWrite();
+        // A stepper pulse can move the head, and every flush site reads the
+        // head's quarter-track at flush time: a burst (or, since 2026-12-04,
+        // an empty window) open across a step landed on the track the head
+        // ARRIVED at. Commit first, BEFORE `phaseOn` changes (so
+        // `writingInhibited()` sees the pre-step magnets) and before the
+        // head moves (commitInFlightWrite, DiskIICard_Cycles.cpp).
+        if (active && writeMode) commitInFlightWrite(/*evenEmpty=*/true);
         phaseOn[phase]   = on;
         int mask = 0;
         for (int i = 0; i < 4; ++i) if (phaseOn[i]) mask |= (1 << i);
@@ -1670,21 +1619,13 @@ void DiskIICard::control(int offset)
             }
             break;
         case 0xa:
-            // Drive 1 select. MAME `wozfdc.cpp:219-227`: when active,
-            // mon_w(true) on the old drive (commit writes, freeze flux)
-            // + mon_w(false) on the new drive (revolution_start_time =
-            // now). `selectDrive()` models both halves of the swap.
+            // Drive 1 / drive 2 select: MAME wozfdc.cpp:264-291 @ f34f0250.
+            // `selectDrive()` models both halves of the swap (each drive
+            // keeps its own angle; drive 2 once read at the shared lssCycle
+            // modulo its period, which no swap does).
             selectDrive(0);
             break;
         case 0xb:
-            // Drive 2 select. MAME `wozfdc.cpp:229-241`. Same as 0xa
-            // but onto images[1]. The TODO regression we fix here: the
-            // previous `activeDrive = 1` direct assignment left the LSS
-            // cycle base unchanged, so drive 2 was reading flux at the
-            // shared lssCycle modulo its track period — not from
-            // position 0 of its current track the way MAME models it.
-            // Multi-drive copy protections (Locksmith, Copy II Plus)
-            // that switch drive mid-spin depend on this.
             selectDrive(1);
             break;
         case 0xc:
@@ -1706,9 +1647,9 @@ void DiskIICard::control(int offset)
                 // MAME: `floppy->write_flux(write_start_time, now,
                 // write_position, write_buffer);` — splice the in-flight
                 // events into the track on Q7 falling edge.
-                DiskImage& img = images[activeDrive];
-                if (img.isLoaded() && writeBackEnabled
-                    && writePosition > 0 && !writingInhibited()) {
+                DiskImage& img = images[activeDrive];   // a WOZ: an erase too
+                if (active && img.isLoaded() && writeBackEnabled
+                    && (writePosition > 0 || img.isWoz()) && !writingInhibited()) {
                     // Same revolution anchor as the read path (MAME
                     // write_flux → find_position, floppy.cpp ~:1050-1125).
                     img.writeFlux(headQuarterTrack[activeDrive],
@@ -1733,7 +1674,7 @@ void DiskIICard::control(int offset)
                 //     synonomous with either /ENBL1 or /ENBL2 being low",
                 //     held low "about 1 second after the LMotor-On state bit
                 //     is reset to zero".
-                // [D] MAME iwm.cpp @ mame0287 gates its write state on the
+                // [D] MAME iwm.cpp @ mame0289 gates its write state on the
                 //     LMotor-On BIT instead (and so does POM2's port of it,
                 //     IWMDevice.cpp, which only matters for 3.5" media). Do
                 //     not "align" this on it. The //c firmware never arms a
@@ -1977,9 +1918,11 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
             }
             return lssData;
         }
-        // Odd reads drive nothing (MAME: $FF): the Disk II's '323 output
-        // enable takes A0 (UTAIIe Table 9.1, AppleWin IORead); the IWM's A0
-        // is its /READ input (IWM spec rev 19, p. 5). No $C0nD WP shortcut.
+        // Odd reads drive nothing (MAME: $FF). [B] Sather, Understanding the
+        // Apple II, Table 9.1 note 2 (p. 9-12, OCR): "Access to even addresses
+        // causes the data register contents to be transferred to the data
+        // bus" ('323 enable on A0; AppleWin IORead); the IWM's A0 is its
+        // /READ input (IWM spec rev 19, p. 5). No $C0nD WP shortcut.
         return openBus();
     }
 
@@ -2013,8 +1956,14 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
         byteReady = false;
         return out;
     }
-    // Same wire, same answer as the bit-LSS path and as $C0nE: no disk reads
-    // as write-protected.
+    // Same wire, same answer as the bit-LSS path: the medium's sense, and an
+    // EMPTY drive reads write-ENABLED ("protected" until 2026-12-03, on an
+    // unsourced picture of the sensor; CHANGELOG 2026-12-03, DiskIICard.h).
+    // [A] (by report) tomcw, AppleWin issue #1433, 2025-10-03 — real Disk II
+    //     card + drive A2M00003, motor on: protected $FF, disk removed $00.
+    // [D] AppleWin ae28de0; MAME floppy.cpp:731-737 @ mame0289 agree.
+    // [F] Motor off (the latch holds, same report) is not modelled; other
+    //     drives' photo switches (Sather p. 9-48) are not measured.
     if (low4 & 1) return openBus();   // odd: undriven, as above
     // $C0nE with Q6 still high is the SECOND half of the sense: DOS 3.3 does
     // `LDA $C08D,X / LDA $C08E,X / BMI`, so the flags it branches on come
@@ -2025,7 +1974,7 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
     // byte (bug hunt 2026-09-16). Q7 is already low here: this very access
     // cleared it.
     if (low4 == 0xE && loadMode) {
-        return (!img.isLoaded() || senseWriteProtect()) ? 0x80 : 0x00;
+        return senseWriteProtect() ? 0x80 : 0x00;
     }
     return 0;
 }
@@ -2042,8 +1991,8 @@ void DiskIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
         lssSync(0);
         const bool wasQ6 = loadMode;
         handleSwitchAccess(low4);
-        // IWM mode_w hook (MAME `iwm.cpp:283` dispatch + `mode_w` 289-302,
-        // tag `mame0287`): a write to an odd address with Q6=Q7=1 reaches
+        // IWM mode_w hook (MAME `iwm.cpp:287-293` dispatch + `mode_w` 296-309,
+        // tag `mame0289`): a write to an odd address with Q6=Q7=1 reaches
         // the mode register ONLY while the IWM is idle —
         // `if(m_active) data_w(data); else mode_w(data);`. With the motor
         // running the byte is write DATA, never a mode. `IWMDevice::write`

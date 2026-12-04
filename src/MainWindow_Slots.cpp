@@ -1646,10 +1646,10 @@ bool MainWindow::restartEmulationTransaction()
 
     slotRebuildCoordinator_->stopHostWorkers();
 
-    // 2. Tear down all cards and clear our raw pointers. Holding the
-    //    state mutex isn't strictly necessary now that the worker is
-    //    stopped, but it's cheap insurance against any UI thread that
-    //    might be peeking — AND it serialises with the AI control
+    // 2. Tear down all cards and clear our raw pointers. The state
+    //    mutex is REQUIRED: even parked, the CPU worker takes it every
+    //    50 ms for pollMediaWriteBacks (workerLoop), which walks every
+    //    card's media — AND it serialises with the AI control
     //    server's handlers (which take the same mutex around card
     //    pointer reads). aiServer->detach() must happen under this
     //    lock to safely null disk6_/hdv5_ before slotBus.clear()

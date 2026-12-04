@@ -27,8 +27,11 @@
 //
 // This card is a RELAY, not an emulation. It presents a SmartPort controller
 // to the guest and forwards every call, verbatim, to a real FujiNet over
-// SP-over-SLIP (SpOverSlipLink) — either a FujiNet desktop build over loopback
-// TCP, or a physical board over USB CDC-ACM.
+// SP-over-SLIP (SpOverSlipLink) — a FujiNet desktop build (FujiNet-PC) over
+// loopback TCP, or, over a serial line, FujiNet-PC built with
+// SLIP_PROTOCOL=COM. No ESP32 board firmware speaks SP-over-SLIP on its USB
+// port ([D] fujinet-firmware lib/devrelay/README.md @ HEAD 3e27b25: "ESP:
+// globbed, but DEV_RELAY_SLIP is never defined there").
 //
 // ── Sources ───────────────────────────────────────────────────────────────
 //
@@ -38,8 +41,9 @@
 //   * the protocol spec: FujiNet wiki "Apple II SP over SLIP", revision of
 //     2025-01-25 — normative for framing and the request/response tables;
 //   * the working reference implementation in the FujiNet fork of AppleWin
-//     (`source/SmartPortOverSlip.cpp`, `source/devrelay/**`,
-//     `firmware/SPoverSLIP/spoverslip.s`), GPL-2.0-or-later, so
+//     ([D] FujiNetWIFI/AppleWin @ 67a5056: `source/SmartPortOverSlip.cpp`,
+//     `source/devrelay/**`, `firmware/SPoverSLIP/spoverslip.s`),
+//     GPL-2.0-or-later, so
 //     GPLv3-compatible — consulted, not copied;
 //   * Apple IIc Technical Reference ch. 6 (Block Device I/O) and Apple IIgs
 //     Firmware Reference ch. 7 (SmartPort Firmware) for the call convention
@@ -171,9 +175,18 @@ public:
     //
     // It exists because the FujiNet desktop build's own N: answers the
     // guest's open with success and then never opens a socket, so relaying
-    // faithfully to it means the guest can never fetch anything. A real
-    // FujiNet board over USB has a working N:; leave this OFF for one.
+    // faithfully to it means the guest can never fetch anything. Turn it OFF
+    // for a peer whose own N: works — and know that the peer's N: is NOT
+    // behind POM2's loopback fence (DEV.md § FujiNet).
     void setBuiltInNetwork(bool on) { builtInNetwork_ = on; }
+
+    /// `uthernet_allow_loopback`: false (the default) closes the peer's MODEM
+    /// unit — and every unit while the chain is still being enumerated — to
+    /// OPEN / WRITE / CONTROL: a FujiNet modem dials any host, loopback
+    /// included (defence in depth: FujiNet-PC's does not dial; see
+    /// handleSmartPortCall). The built-in N: has its own copy of the key.
+    void setAllowLoopback(bool allow) { allowLoopback_ = allow; }
+    bool allowLoopback() const        { return allowLoopback_; }
     bool builtInNetwork() const     { return builtInNetwork_; }
     /// The built-in N: itself, for the host's settings (its loopback fence).
     FujiNetNetwork& network() { return *net_; }
@@ -191,7 +204,8 @@ public:
     //
     // WHICH UNIT IS THE PRINTER: by its DIB **name**, not its type byte.
     // The FujiNet firmware's `iwmPrinter::create_dib_reply_packet`
-    // (lib/device/iwm/printer.cpp:32) sets `dib.type =
+    // ([D] lib/device/iwm/printer.cpp:41 @ HEAD 3e27b25; correct in v1.5.2
+    // a42569f) sets `dib.type =
     // SP_TYPE_BYTE_FUJINET_MODEM` — the printer advertises itself as a
     // MODEM, which is an upstream copy-paste bug. The name is "PRINTER" and
     // is right, so that is what POM2 keys on; the correct type byte ($14) is
@@ -266,8 +280,8 @@ public:
 
 private:
     /// Which unit the built-in N: answers on: whatever the peer calls its
-    /// network device, or 11 — where every current FujiNet build puts it —
-    /// when no peer has enumerated. Sticky, because the device list is
+    /// network device, or, when the peer has none or no peer has enumerated,
+    /// the unit just past the peer's last device (1 with no peer). Sticky, because the device list is
     /// cleared when a peer dies and the built-in N: must not die with it.
     uint8_t builtInNetUnit() const;
 
@@ -348,6 +362,10 @@ private:
     /// Logged once, not once per access: a program poking a bad parameter
     /// list would otherwise flood the log.
     bool     warnedUnsafeRange_ = false;
+    /// The loopback fence on the peer's MODEM (handleSmartPortCall): the
+    /// `uthernet_allow_loopback` key, via makeFujiNetCard / configureFujiNet.
+    bool     allowLoopback_ = false;
+    bool     warnedModemFence_ = false;
 };
 
 } // namespace pom2

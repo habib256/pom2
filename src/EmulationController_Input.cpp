@@ -45,8 +45,11 @@
 // that come in from a peer (serial, network, FujiNet — HostIoEpoch.h's
 // exchange counter), a change made by hand (noteChangedByHand: the Memory
 // viewer, the PC, a mount), a jump in time (rewind, snapshot, session), a
-// profile switch, a boot from a slot. What it records up to there stays
-// good. A time jump and a change by hand are reported AFTER the fact, so
+// profile switch, a change of the machine's cards (Slot Config's Apply, a
+// card shortcut: MainWindow's slot rebuild), a game-port or keyboard wiring
+// changed by hand (noteWiringChangedLocked), a boot from a slot, and the
+// entry cap (kMaxRecordedEntries, what the file decoder reads back). What
+// it records up to there stays good. A time jump and a change by hand are reported AFTER the fact, so
 // that recording closes at its own last slice boundary, without a closing
 // fingerprint (endInputJournalLocked, machineAlreadyChanged).
 //
@@ -147,11 +150,14 @@ std::shared_ptr<EmulationController::InputJournalState> EmulationController::mak
 
 namespace {
 // The recording's clock: its start instant, in the recording's time zone,
-// plus the EMULATED seconds since (HostClock.h). On the CPU thread.
+// plus the EMULATED seconds since (HostClock.h). On the CPU thread. Counted
+// on the beam's clock (Memory::videoNow), not the CPU's cycle counter: an
+// accelerator (the //c Plus's 4 MHz, a Zip, a TransWarp) runs more CPU
+// cycles a second, and the date ran that much fast until 2026-12-04.
 std::tm journalTime(void* context)
 {
     auto* j = static_cast<EmulationController::InputJournalState*>(context);
-    const uint64_t now = j->memory ? j->memory->getCycleCounter() : j->epochCycle;
+    const uint64_t now = j->memory ? j->memory->videoNow() : j->epochCycle;
     const double elapsed = static_cast<double>(now - std::min(now, j->epochCycle)) / j->epochHz;
     return pom2::utcTime(static_cast<std::time_t>(j->epoch + j->utcOffset + static_cast<int64_t>(elapsed)));
 }
@@ -231,6 +237,10 @@ const char* EmulationController::inputRecordingRefusalLocked() const
                "with bytes waiting): what it receives cannot be replayed.";
     if (mem.pendingPasteSize() != 0)
         return "A paste is being typed into the machine: wait for it to finish.";
+    // The repeat's timing is not in the start's levels (Keyboard.h): a
+    // playback would hold the key without repeating it.
+    if (mem.keyRepeating())
+        return "A key is held down and repeating: release it first.";
     if (tape && tape->isPlaybackActive())
         return "A cassette is playing: stop the deck first.";
     for (int s = 0; s < SlotBus::kSlotCount; ++s) {
@@ -261,7 +271,7 @@ bool EmulationController::beginInputRecordingLocked(std::string& error)
     const std::time_t host = std::time(nullptr);
     j.epoch = static_cast<int64_t>(host);
     j.utcOffset = pom2::utcOffsetSeconds(host);
-    j.epochCycle = now;
+    j.epochCycle = mem.videoNow();       // journalTime's clock
     j.epochHz = static_cast<double>(pom2VideoTiming(videoStandard_.load()).cpuClockHz);
     j.memory = &mem;
     pom2::TimedInput start;
@@ -297,6 +307,14 @@ bool EmulationController::beginInputRecordingLocked(std::string& error)
     clock.event.machineHz = machineCpuClockHz_.load();
     clock.event.ratio = 1.0 / mem.videoClockRatio();
     j.entries.push_back(clock);
+    // The wiring the guest reads that the levels do not carry: the //c's
+    // 40/80 key ($C060) and the joyport's mode (InputEvent.h, Wiring).
+    pom2::TimedInput wiring;
+    wiring.cycle = now;
+    wiring.event.kind = pom2::InputEvent::Kind::Wiring;
+    wiring.event.a = mem.iic40ColumnSwitch() ? 1 : 0;
+    wiring.event.b = static_cast<int32_t>(mem.joyportMode());
+    j.entries.push_back(wiring);
     j.nextCheckpoint = now + static_cast<uint64_t>(kCheckpointFrames) *
         static_cast<uint64_t>(pom2VideoTiming(videoStandard_.load()).cyclesPerFrame);
     pom2::setHostTimeOverride(&journalTime, &j);
@@ -382,8 +400,22 @@ std::vector<pom2::TimedInput> EmulationController::takeInputRecording(std::strin
     if (inputRecordingWaiting_.exchange(false)) {
         out.swap(j.entries);
         why = j.endWhy;
+        inputRecordingHeld_.store(false);
     }
     return out;
+}
+
+bool EmulationController::putBackInputRecording(std::vector<pom2::TimedInput> entries, std::string why)
+{
+    std::lock_guard<std::mutex> lk(stateMtx);
+    InputJournalState& j = *inputJournal_;
+    // Only into an empty place: nothing started or ended since it was taken.
+    if (entries.empty() || j.mode.load() != kOff || inputRecordingWaiting_.load()) return false;
+    j.entries = std::move(entries);
+    j.endWhy = std::move(why);
+    inputRecordingHeld_.store(true);
+    inputRecordingWaiting_.store(true);
+    return true;
 }
 
 bool EmulationController::beginInputPlaybackLocked(std::vector<pom2::TimedInput> entries, std::string& error)
@@ -403,6 +435,10 @@ bool EmulationController::beginInputPlaybackLocked(std::vector<pom2::TimedInput>
         error = "This recording's mouse baseline is damaged.";
         return false;
     }
+    if (!pom2::startClockIsSane(entries[0].event)) {
+        error = "This recording's start time is damaged.";
+        return false;
+    }
     if (!loadStartLevels(mem, levels, /*apply=*/false)) {
         error = "This recording's game port and keyboard levels are damaged.";
         return false;
@@ -410,11 +446,16 @@ bool EmulationController::beginInputPlaybackLocked(std::vector<pom2::TimedInput>
     // The clocks too (InputEvent.h, clockEntryIsSane): a ratio of 0 would
     // reach the beam as an infinite clock ratio, a 1 Hz machine clock every
     // Z80 card as millions of T-states per 6502 cycle.
-    for (const pom2::TimedInput& t : entries)
+    for (const pom2::TimedInput& t : entries) {
         if (t.event.kind == pom2::InputEvent::Kind::Clock && !pom2::clockEntryIsSane(t.event)) {
             error = "This recording's changes of speed are damaged.";
             return false;
         }
+        if (t.event.kind == pom2::InputEvent::Kind::Wiring && !pom2::wiringEntryIsSane(t.event)) {
+            error = "This recording's game-port wiring is damaged.";
+            return false;
+        }
+    }
     if (entries[0].cycle != now) {
         error = "The machine does not stand where the recording starts (its session did not\n"
                 "load the same machine).";
@@ -432,7 +473,7 @@ bool EmulationController::beginInputPlaybackLocked(std::vector<pom2::TimedInput>
     j.applied = 0; j.checks = 0;
     j.epoch = j.entries[0].event.when;
     j.utcOffset = j.entries[0].event.a;
-    j.epochCycle = now;
+    j.epochCycle = mem.videoNow();       // journalTime's clock
     j.epochHz = static_cast<double>(pom2VideoTiming(videoStandard_.load()).cpuClockHz);
     j.memory = &mem;
     inputPlaybackDiverged_.store(false);
@@ -517,6 +558,10 @@ void EmulationController::applyJournalInputLocked(const pom2::InputEvent& e)
         }
         break;
     }
+    case K::Wiring:
+        mem.setIic40ColumnSwitch(e.a != 0);
+        mem.setJoyportMode(e.b);
+        break;
     case K::Start: case K::Checkpoint: case K::End: break;
     default:           mem.applyInput(e); break;
     }
@@ -565,6 +610,14 @@ int EmulationController::inputSliceLocked(int chunk)
         if (pom2::hostExchangeEpoch().load(std::memory_order_relaxed) != j.exchangeAtStart) {
             endInputJournalLocked("bytes came in from outside (a serial peer, the network): "
                                   "a playback could not reproduce them");
+            return chunk;
+        }
+        // Room left for this slice's inputs and the closing entries: past
+        // the cap the file would save and never load again.
+        std::size_t waiting = 0;
+        { std::lock_guard<std::mutex> lk(j.mtx); waiting = j.pending.size(); }
+        if (j.entries.size() + waiting + 64 > pom2::kMaxRecordedEntries) {
+            endInputJournalLocked("the recording reached its size limit (50 million entries)");
             return chunk;
         }
         std::vector<pom2::InputEvent> take;

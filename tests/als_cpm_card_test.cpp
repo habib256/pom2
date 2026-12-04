@@ -474,11 +474,14 @@ int testProdosHardDisk()
 } // namespace
 
 // Menu changes leave the same DMA budget and retired NOP count; the
-// hardware accelerator remains in the CPU-to-slot-bus conversion.
+// hardware accelerator remains in the CPU-to-slot-bus conversion — both ways:
+// 0.2 is a FASTChip set to 0.20 MHz (until 2026-12-04 the ratio was clamped
+// at 1 and the Z80 slowed down with the 6502). Each round restarts at $E000:
+// at 0.2 the five rounds retire more NOPs than common RAM holds.
 void testMachineClock()
 {
     for (double stock : {1022727.0, 1015625.0})
-        for (int accelerator : {1, 4}) {
+        for (double accelerator : {1.0, 4.0, 0.2}) {
             Memory actualMemory, referenceMemory;
             AlsCpmCard actual, reference;
             actual.setMemory(&actualMemory); reference.setMemory(&referenceMemory);
@@ -495,6 +498,11 @@ void testMachineClock()
             for (double pacing : {1.0, 2.0, 4.0, 1.0, 0.5}) {
                 actual.setCpuClock(stock * accelerator * pacing);
                 actual.setMachineCpuClock(stock * accelerator);
+                for (auto* card : {&actual, &reference}) {
+                    auto state = card->z80().getState();
+                    state.pc = 0xE000;
+                    card->z80().setState(state);
+                }
                 const uint16_t before = actual.z80().getState().pc;
                 const int spent = actual.dmaRun(256);
                 const int referenceSpent = reference.dmaRun(256);
@@ -509,7 +517,7 @@ void testMachineClock()
 }
 
 // A live accelerator transition preserves the time left before the next
-// 60 Hz interrupt. IFF1 stays clear so the pending line is observable.
+// tick. IFF1 stays clear so the pending line is observable.
 void testPendingTickClockTransition()
 {
     for (double stock : {1022727.0, 1015625.0})
@@ -528,8 +536,8 @@ void testPendingTickClockTransition()
             state.pc = 0xE000;
             card.z80().setState(state);
             const uint64_t start = mem.getCycleCounter();
-            card.dmaRun(1); // schedules the first tick at start + oldHz/60
-            const uint64_t period = uint64_t(oldHz / 60);
+            card.dmaRun(1); // schedules the first tick: 16384 bus cycles on
+            const uint64_t period = uint64_t(16384.0 * oldHz / stock);
             const uint64_t now = start + period / 4;
             mem.advanceCycles(int(now - mem.getCycleCounter()));
             card.setCpuClock(newHz * 2); // controller sends paced, then machine
@@ -543,15 +551,204 @@ void testPendingTickClockTransition()
                 static_cast<long double>(start + period - now) * newHz / oldHz));
             mem.advanceCycles(int(deadline - 32 - mem.getCycleCounter()));
             card.dmaRun(1);
-            CHECK(!card.z80().getState().irqLine && "accelerator transition fired the 60 Hz tick early");
+            CHECK(!card.z80().getState().irqLine && "accelerator transition fired the tick early");
             mem.advanceCycles(int(deadline - mem.getCycleCounter()));
             card.dmaRun(1);
-            CHECK(card.z80().getState().irqLine && "accelerator transition delayed the pending 60 Hz tick");
+            CHECK(card.z80().getState().irqLine && "accelerator transition delayed the pending tick");
         }
+}
+
+// A card granted the bus with its Z80 at `pc`, the program in card RAM.
+void startAt(AlsCpmCard& card, uint16_t pc, std::initializer_list<uint8_t> code, uint16_t at = 0xE000)
+{
+    uint16_t a = at;
+    for (uint8_t b : code) card.pokeCardRam(a++, b);
+    if (!card.dmaActive()) card.slotRomWrite(0, 0);
+    auto state = card.z80().getState();
+    state.pc = pc;
+    card.z80().setState(state);
+}
+
+// [B] The schematic's clock: phase 1 / 16384 — 62.42 Hz on an NTSC machine,
+// 61.99 Hz on a PAL one, not the 60 the BIOS counts to a second. CP/M Plus's
+// clock therefore gains about 4 % on the real card, and here. In CPU cycles
+// the period follows the accelerator both ways.
+void testTickRate()
+{
+    for (double stock : {1022727.0, 1015625.0})
+        for (double accelerator : {1.0, 4.0, 0.2}) {
+            Memory mem;
+            AlsCpmCard card;
+            card.setMemory(&mem);
+            card.setStandardClock(stock);
+            card.setCpuClock(stock * accelerator);
+            card.setMachineCpuClock(stock * accelerator);
+            startAt(card, 0xE000, { 0x18, 0xFE });           // JR $ (DI: the line stays up)
+            const uint64_t start = mem.getCycleCounter();
+            card.dmaRun(1);                                  // arms the first tick
+            const uint64_t period = uint64_t(16384.0 * accelerator);
+            mem.advanceCycles(int(start + period - 64 - mem.getCycleCounter()));
+            card.dmaRun(1);
+            CHECK(!card.z80().getState().irqLine && "tick before 16384 bus cycles");
+            mem.advanceCycles(int(start + period - mem.getCycleCounter()));
+            card.dmaRun(1);
+            CHECK(card.z80().getState().irqLine && "no tick after 16384 bus cycles");
+        }
+    // 62.42 ticks a second: 16384 cycles of a 1.0227 MHz bus.
+    CHECK(std::fabs(1022727.0 / 16384 - 62.42) < 0.01);
+}
+
+// [B] /INTAK clears the tick in EVERY interrupt mode (U27 preset by /M1 OR
+// /IORQ), and the card answers $F7. The BIOS puts its handler at $0030 and
+// $0038 of bank 1; an IM 2 vector is read at I x 256 + $F7. Until 2026-12-04
+// the request was cleared only when the Z80 landed on $0030: under IM 1 and
+// IM 2 it stayed asserted and the handler ran back to back (a storm).
+//   E000 3E FF  LD A,$FF     E002 D3 00  OUT ($00),A   (bank 1)
+//   E004 21 00 E8  LD HL,$E800   E007 31 00 EF  LD SP,$EF00
+//   E00A ED xx  IM n         E00C 3E E9  LD A,$E9      E00E ED 47  LD I,A
+//   E010 FB  EI              E011 18 FE  JR $
+//   0030, 0038, E100: 34 INC (HL) / FB EI / ED 4D RETI; E9F7: $E100
+void testInterruptAcknowledgeEveryMode()
+{
+    const uint8_t imOp[3] = { 0x46, 0x56, 0x5E };
+    for (int im = 0; im < 3; ++im) {
+        Memory mem;
+        AlsCpmCard card;
+        card.setMemory(&mem);
+        card.setStandardClock(1022727.0);
+        startAt(card, 0xE000, { 0x3E, 0xFF, 0xD3, 0x00, 0x21, 0x00, 0xE8, 0x31, 0x00, 0xEF,
+                                0xED, imOp[im], 0x3E, 0xE9, 0xED, 0x47, 0xFB, 0x18, 0xFE });
+        for (uint16_t h : {uint16_t(0x0030), uint16_t(0x0038), uint16_t(0xE100)}) {
+            card.pokeCardRam(h, 0x34); card.pokeCardRam(uint16_t(h + 1), 0xFB);
+            card.pokeCardRam(uint16_t(h + 2), 0xED); card.pokeCardRam(uint16_t(h + 3), 0x4D);
+        }
+        card.pokeCardRam(0xE9F7, 0x00); card.pokeCardRam(0xE9F8, 0xE1);
+        card.pokeCardRam(0xE800, 0);
+        int64_t spent = 0;
+        while (spent < 5 * 16384 + 1000) spent += card.dmaRun(4096);
+        CHECK(card.bank() == 1);
+        const int ticks = card.cardRam(0xE800);
+        CHECK(ticks == 5 && "one handler run per tick");
+        if (ticks != 5) std::fprintf(stderr, "  IM %d: %d handler runs in 5 ticks\n", im, ticks);
+        CHECK(card.z80().getState().im == im);
+    }
+}
+
+// [B] The Apple's /IRQ (edge pin 30) is ANDed onto the Z80's /INT, and every
+// IN reads it on D0 ($FE asserted, $FF not). A Ctrl-Reset clears neither a
+// pending tick nor the tick's phase: the CD4020's reset is grounded and the
+// tick flip-flop's /CLR tied high.
+//   E000 DB 00  IN A,($00)   E002 32 00 E8  LD ($E800),A   E005 18 F9  JR $E000
+void testAppleIrqAndReset()
+{
+    Memory mem;
+    M6502 cpu{&mem};
+    AlsCpmCard card;
+    card.setMemory(&mem);
+    card.setCpu(&cpu);
+    card.setStandardClock(1022727.0);
+    startAt(card, 0xE000, { 0xDB, 0x00, 0x32, 0x00, 0xE8, 0x18, 0xF9 });
+    card.dmaRun(200);
+    CHECK(card.cardRam(0xE800) == 0xFF && !card.z80().getState().irqLine);
+    cpu.setIrqLine(M6502::IRQ_SRC_SLOT2, true);           // a card in slot 2 asserts /IRQ
+    card.dmaRun(200);
+    CHECK(card.cardRam(0xE800) == 0xFE && card.z80().getState().irqLine);
+    cpu.setIrqLine(M6502::IRQ_SRC_SLOT2, false);
+    card.dmaRun(200);
+    CHECK(card.cardRam(0xE800) == 0xFF && !card.z80().getState().irqLine);
+
+    int64_t spent = 0;
+    while (spent < 16384 + 100) spent += card.dmaRun(512);  // a tick, interrupts off
+    CHECK(card.z80().getState().irqLine);
+    card.onReset();
+    CHECK(card.z80().getState().irqLine && "Ctrl-Reset cleared the tick request");
+    startAt(card, 0xE000, { 0x18, 0xFE });
+    card.dmaRun(1);
+    CHECK(card.z80().getState().irqLine);
+    card.onPowerCycle();
+    startAt(card, 0xE000, { 0x18, 0xFE });
+    card.dmaRun(1);
+    CHECK(!card.z80().getState().irqLine);
+}
+
+// A debugger Step (`dmaStepOne`, EmulationController::stepBusMaster) is
+// exactly ONE instruction: a NOP on card RAM, 0.68 of a bus cycle, is a Step
+// of its own (until 2026-12-04 a Step was dmaRun(1), which ran on to a whole
+// cycle: two NOPs), and a DD/FD prefix goes with its opcode.
+void testStepRetiresOneInstruction()
+{
+    Memory mem;
+    AlsCpmCard card;
+    card.setMemory(&mem);
+    card.setStandardClock(1022727.0);
+    startAt(card, 0xE000, { 0x00, 0x00, 0x00, 0xDD, 0x21, 0x34, 0x12 });
+    for (uint16_t pc : {uint16_t(0xE001), uint16_t(0xE002), uint16_t(0xE003)}) {
+        card.dmaStepOne();
+        CHECK(card.z80().getState().pc == pc);
+    }
+    card.dmaStepOne();
+    CHECK(card.z80().getState().pendingPrefix == 0);
+    CHECK(card.z80().getState().ix == 0x1234 && card.z80().getState().pc == 0xE007);
+}
+
+struct CountInstructions : pom2::Z80Observer {
+    long n = 0;
+    void onZ80Instruction(const pom2::Z80&) override { ++n; }
+};
+
+// N single Steps advance the bus by exactly the cycles one run of the same N
+// instructions does — the fraction of a cycle each Step leaves is carried —
+// and every Step moves the position (cycle, then dmaPhase) forward, which is
+// what Step Back's replay stops on. A NOP, an Apple access (bank 0: Z80
+// $0000 = Apple $9000) and an LD IX: card RAM and DMA cycles mixed.
+//   E000 00  NOP   E001 3A 00 00  LD A,($0000)   E004 DD 21 34 12  LD IX,$1234
+//   E008 18 F6  JR $E000
+void testStepsAdvanceTheBusExactly()
+{
+    for (double accelerator : {1.0, 4.0, 0.2}) {
+        const double stock = 1022727.0;
+        Memory runMem, stepMem;
+        AlsCpmCard run, steps;
+        run.setMemory(&runMem); steps.setMemory(&stepMem);
+        for (AlsCpmCard* card : {&run, &steps}) {
+            card->setStandardClock(stock);
+            card->setCpuClock(stock * accelerator);
+            card->setMachineCpuClock(stock * accelerator);
+            startAt(*card, 0xE000, { 0x00, 0x3A, 0x00, 0x00, 0xDD, 0x21, 0x34, 0x12, 0x18, 0xF6 });
+        }
+        CountInstructions counted;
+        run.z80().setObserver(&counted);
+        const uint64_t runStart = runMem.getCycleCounter();
+        run.dmaRun(3000);
+        const uint64_t stepStart = stepMem.getCycleCounter();
+        int64_t sum = 0;
+        uint64_t lastCycle = stepStart;
+        double lastPhase = steps.dmaPhase();
+        bool forward = true;
+        for (long i = 0; i < counted.n; ++i) {
+            sum += steps.dmaStepOne();
+            const uint64_t c = stepMem.getCycleCounter();
+            const double ph = steps.dmaPhase();
+            if (!(c > lastCycle || (c == lastCycle && ph > lastPhase))) forward = false;
+            lastCycle = c; lastPhase = ph;
+        }
+        CHECK(forward && "a Step left the position where it was, or moved it back");
+        CHECK(stepMem.getCycleCounter() - stepStart == runMem.getCycleCounter() - runStart);
+        CHECK(uint64_t(sum) == stepMem.getCycleCounter() - stepStart);
+        CHECK(steps.dmaPhase() == run.dmaPhase());
+        CHECK(steps.sessionBusPos() == run.sessionBusPos() && steps.sessionBusCarry() == run.sessionBusCarry());
+        CHECK(steps.z80().getState().pc == run.z80().getState().pc);
+        CHECK(counted.n > 300);
+    }
 }
 
 int main()
 {
+    testTickRate();
+    testInterruptAcknowledgeEveryMode();
+    testAppleIrqAndReset();
+    testStepRetiresOneInstruction();
+    testStepsAdvanceTheBusExactly();
     testPendingTickClockTransition();
     testMachineClock();
     testWindow();

@@ -47,8 +47,10 @@ void captureMachineState(SnapshotWriter& w, M6502& cpu, Memory& mem,
         w.writeSection("ENV", environment.data(), environment.size());
     }
     // CPU: PC(2) A X Y P SP cpuMode (6) + absolute cycle counter (8) +
-    // STP halt latch (1) = 17 B. The IRQ line is a level and self-corrects
-    // within a frame, so it is not persisted; the /NMI edge latch is, in
+    // halt code (1: 0 running / 1 STP / 2 WAI, M6502::haltCode) = 17 B. The IRQ line is a level and is not
+    // persisted here: each source drives it again at restore (a card's
+    // loader, e.g. MockingboardCard's updateIrq(); the //c VBL source in
+    // MemorySnapshot.cpp's setIrqLine). The /NMI edge latch is persisted, in
     // its own section below (see SnapshotIO.h); `halted` is NOT transient — only RESET clears it.
     {
         SnapshotWriter::SectionHandle h = w.beginSection("CPU");

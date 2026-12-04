@@ -7,8 +7,10 @@ walkthrough → `README.md`. Fix history + rationale → `CHANGELOG.md`.
 Convention: the silicon is the reference, and every hardware claim carries
 its evidence grade and source — `[A]` measured … `[F]` unknown, the table
 and the rules are in `CLAUDE.md` § Conventions. MAME is one grade-D source
-among several: a MAME citation names its revision (tag or commit), and it
-never overrules a datasheet, a ROM or a measurement. Older sections still
+among several: a MAME citation names its revision (tag or commit), and a
+datasheet, a ROM or a measurement is presumed right against it — presumed,
+because a document can be wrong or misread; a conflict is investigated and
+both readings written down. Older sections still
 carry bare `file:line` MAME references from before that rule; the standing
 audit `docs/audits/BRIEF-parite-amont.md` pins them a subsystem at a time.
 
@@ -147,9 +149,9 @@ systematic offset, not drift — and no pin. What the core actually follows:
 
 | Upstream file | Revision followed | Taken | Deliberately NOT taken |
 |---|---|---|---|
-| `ow65c02.lst` | `370d8dffb7` (= `mame0287` = `master`) | decimal ADC/SBC +1 cycle with valid N/Z; RMW read-read-write; `JMP (a)` 6 cycles, `JMP (a,X)` 6; `BIT #imm` Z only; TRB/TSB; D cleared by BRK/IRQ/NMI/RESET; NMI chosen in `brk_c_imp`; `nop_c_imp` 1 cycle, `nop_c_aba` 8; WAI/STP and the Rockwell bits (superset table only) | the dummy read at the *invalid* address on an indexed page cross (**AMONT FAUX 1**: the 65C02 re-reads the base, not the wrong page — [B] data sheet); shift RMW abs,X fixed at 7 cycles with three reads (**AMONT FAUX 2**: 6 cycles, two reads on the chip; MAME `82c9bfb6bb` says "page boundaries do not figure into cycle timings for indexed modes"); `nop_c_abx` reading `base+X` (POM2 = AppleWin, unsettled); `JMP (a)`/`(a,X)` dummy reads (unmodelled, latent) |
-| `om6502.lst` | `6e04a8591e` (= `mame0287`); `master` `e59c49eb85` is bus-neutral (probed) | NMOS: RMW read-write-write, indexed dummy reads, undocumented opcodes, the `JMP ($xxFF)` bug | its `sta_idy` as reused by MAME's 65C02 table, which reads the target before writing it (**AMONT FAUX 3**, PLAUSIBLE: Sather 4-23 and the hoglet captures were relayed, not re-read); IRQ sampled on the penultimate cycle and the NMOS BRK/NMI hijack — **WANTED** (§ CPU, "instruction-granular") |
-| `dw65c02.lst` | `mame0287` = `master` | the NCR table: `$x3`/`$x7`/`$xB`/`$xF`, `$CB`, `$DB` = `nop_c_imp` | — |
+| `ow65c02.lst` | `370d8dffb7` (= `mame0289` = `master`) | decimal ADC/SBC +1 cycle with valid N/Z; RMW read-read-write; `JMP (a)` 6 cycles, `JMP (a,X)` 6; `BIT #imm` Z only; TRB/TSB; D cleared by BRK/IRQ/NMI/RESET; NMI chosen in `brk_c_imp`; `nop_c_imp` 1 cycle, `nop_c_aba` 8; WAI/STP and the Rockwell bits (superset table only) | the dummy read at the *invalid* address on an indexed page cross (**AMONT FAUX 1**: the 65C02 re-reads the base, not the wrong page — [B] data sheet); shift RMW abs,X fixed at 7 cycles with three reads (**AMONT FAUX 2**: 6 cycles, two reads on the chip; MAME `82c9bfb6bb` says "page boundaries do not figure into cycle timings for indexed modes"); `nop_c_abx` reading `base+X` (POM2 = AppleWin, unsettled); `JMP (a)`/`(a,X)` dummy reads (unmodelled, latent) |
+| `om6502.lst` | `6e04a8591e` (= `mame0289`); `master` `e59c49eb85` is bus-neutral (probed) | NMOS: RMW read-write-write, indexed dummy reads, undocumented opcodes, the `JMP ($xxFF)` bug | its `sta_idy` as reused by MAME's 65C02 table, which reads the target before writing it (**AMONT FAUX 3**, PLAUSIBLE: Sather 4-23 and the hoglet captures were relayed, not re-read); IRQ sampled on the penultimate cycle and the NMOS BRK/NMI hijack — **WANTED** (§ CPU, "instruction-granular") |
+| `dw65c02.lst` | `mame0289` = `master` | the NCR table: `$x3`/`$x7`/`$xB`/`$xF`, `$CB`, `$DB` = `nop_c_imp` | — |
 | `w65c02.cpp` | `370d8dffb7` | `do_sbc_cd` | — |
 
 The three `AMONT FAUX` are against MAME's Apple 65C02 table; the core is
@@ -224,7 +226,7 @@ because file `02` poisoned the other 254. Curated-subset runs never noticed
 `halted` plus `waiting_`; `step()`'s halted branch — the one test the hot path
 already makes — lifts it when NMI or any IRQ source is asserted and falls into
 the normal interrupt poll: NMI or an unmasked IRQ vectors, a masked IRQ
-resumes after the WAI ([D] MAME `ow65c02.lst:875-881` `wai_imp` @ `mame0287`). It used to fall through
+resumes after the WAI ([D] MAME `ow65c02.lst:875-881` `wai_imp` @ `mame0289`). It used to fall through
 after three cycles. A snapshot stores `M6502::haltCode()` — 0 running, 1
 STP/KIL, 2 WAI — in the byte that was a bool, so an older reader sees a
 waiting CPU as halted. `bench_identity` unchanged; pinned in
@@ -610,7 +612,8 @@ Catalog key `alscpm`; moved here from the backlog entry
 **Asked for by:** a letter about a Z80 card run in "ALS CP/M Card" mode with
 an SSC-compatible serial card. No emulator had this card (MAME's
 `a2bus/cards.cpp`: `softcard`, `applicard`; AppleWin: `CT_Z80` = SoftCard),
-and its register map is in no manual: it was read off ALS's software.
+and its register map is in no manual: it was read off ALS's software, then
+checked against ALS's schematic when one surfaced (below).
 `als_boot_probe` (probes target) boots a disk against a logging stub card.
 
 **Sources (opened, not in the tree except Disk 1).** The User's Guide is
@@ -623,6 +626,17 @@ grade **[C]** — the contract the card must meet, not a measurement of it:
   on-card clock interrupting with RST 30).
 - CP/M 3.01C, VintageWare via Asimov `images/cpm/os/` — the 5.25" disks
   and the ProDOS `/BOOT` (`CPM3.SYSTEM`, `ZBOOT`, `CPMLDR`, `RWTS`, `APPLE`).
+- **[B] The schematic** — ALS "CP/M CARD" rev A, 05-04-83, two sheets,
+  github.com/mildstorm/TheCPMCard @ aa57c4ef, `CPM/CPM Card Schematic.pdf`
+  (no licence stated). Read 2026-12-04 on the page images: `pdfimages`
+  extracts them at 600 dpi, viewed in crops at native resolution. It settles
+  the clock (a CD4020 on phase 1, Q14 = phase 1 / 16384, never reset; TI's
+  CD4020B data sheet SCHS030D gives the pinout), the acknowledge ($F7 from
+  U13 driving D3 low, the request cleared by /INTAK in every mode), the
+  Apple's /IRQ ANDed onto the Z80's /INT and readable on D0 of any IN, the
+  undecoded bank port, and the Z80's /NMI tied high. Each reading, gate by
+  gate, is in `AlsCpmCard.h`. It does not settle the bank-0 map: that is
+  U26, a 4 KB bipolar PROM, not dumped.
 
 **How the card works, and where each fact comes from:**
 - **Detection.** CPM3.SYSTEM ($237D) / Disk 1 boot ($0900) clear $08FE,
@@ -645,9 +659,14 @@ grade **[C]** — the contract the card must meet, not a measurement of it:
   6502 loops at $035C saving A/X/Y/P/S in $45-$49, `STA $Cn00`, then
   `JSR ($03C7)`; the Z80 side ($7312/$7335) stores the target and toggles
   through $6n00. $7388/$7392 read and write any Apple byte via the 6502.
-- **Clock.** 60 Hz: the BIOS handler at $FB94 counts $3C ticks to a second;
-  vectors at $0030 and $0038 of bank 1; interrupts only enabled in bank 1;
-  no port read to acknowledge.
+- **Clock.** [B] Phase 1 / 16384 (schematic): 62.42 Hz on an NTSC machine,
+  61.99 Hz on a PAL one. [C] The BIOS handler at $FB94 counts $3C ticks to a
+  second, so CP/M Plus's clock gains about 4 % on the real card — and in
+  POM2 since 2026-12-04, which ticked at 60 Hz before. Vectors at $0030 and
+  $0038 of bank 1; interrupts only enabled in bank 1; no port read to
+  acknowledge: the acknowledge cycle clears the request in every interrupt
+  mode (before 2026-12-04 POM2 cleared it only on an entry at $0030, so an
+  IM 1 or IM 2 entry left it asserted).
 - **Console.** The ALS BIOS keeps an IOBYTE: each character entry copies
   $0003 from the TPA bank and dispatches on the field (banked BIOS $5B6F):
   slot per value at Apple $08F5-$08F8, driver per card type. CONST follows
@@ -667,9 +686,13 @@ the real card too, so the test takes INITRAM from the 3.01C ProDOS disk
 (`disks_5.4/dsk/als_cpm3_prodos_disk_301c.cpm`, CP/M sector order, now
 read by `pom2_cpm`) and PIP from Disk 1.
 
-**Left:** [F] the RTC's rate on a PAL machine is assumed 60 Hz (a crystal on
-the card; nothing in the software says otherwise). Settled by: the crystal's
-marking on a real card, or a PAL machine timing CP/M's clock.
+**Left:** [F] the bank-0 map, until U26 is dumped (the unmerged MAME port in
+the same repository [D] reads the software differently: Apple $F000 at Z80
+$3000, and Z80 $E000-$EFFF = Apple $7000-$7FFF in bank 0); the Z80's clock
+in bank 0 and whether it runs on from its own RAM while the 6502 owns the
+bus (that port says it does; POM2 stops it) — the WAIT logic of sheet 2 was
+not traced to the end. Settled earlier by the schematic: the RTC's rate on a
+PAL machine, which this paragraph used to give as an assumed 60 Hz.
 
 ### E-Z Color Graphics Interface (`EzColorCard`)
 
@@ -683,7 +706,7 @@ Catalog `ezcolor`, any slot, no ROM. Steve Ciarcia's card from BYTE, August
 1982: a TMS9918A with 16 KB of VRAM on a 10.738635 MHz crystal and its own
 video output. [B] Its Fig. 4 (p. 65) decodes /DS, R/W and **A0 only**, so
 every even `$C0nX` is the data port and every odd one the register port —
-[D] MAME `a2bus/ezcgi.cpp:234-260` @ mame0287 reads `$FF` above `$C0n1`, and
+[D] MAME `a2bus/ezcgi.cpp:234-260` @ mame0289 reads `$FF` above `$C0n1`, and
 POM2 did too until 2026-11-16. The VDP's /INT goes where **jumper JP2**
 takes it (`EzColorCard::setInterruptWiring`, setting `ezcolor_interrupt`,
 Card Monitor ▸ "E-Z Color /INT (JP2)", SDK `setEzColorInterrupt`): the
@@ -746,7 +769,7 @@ serves two SD cards as ProDOS block devices. Catalog `dan2`; any slot.
   (`$C0n3`) takes the mode word `$FA` (ignored) and the *bit set/reset* form
   (bit 7 = 0), whose bit 0 is the EPROM's A8 — the slot page shown. Reset
   clears it.
-- **The ATmega (HLE, izapple2 `dan2.go`).** `$AC`, then command, unit ($42/$43
+- **The ATmega (HLE, izapple2 `cardDan2Controller.go`).** `$AC`, then command, unit ($42/$43
   in ProDOS's order), buffer (ignored), block. Unit bit 7 picks SD slot B. 0
   STATUS / 3 FORMAT answer one code; 1 READ / 10 SAFEREAD a code + 512 bytes;
   2 WRITE a code, then takes 512 bytes; 4-9 the volume commands (one image per
@@ -913,7 +936,7 @@ All //c/+ memory quirks behind `MemoryProfile`
 (iicProfile_)` branch on the hot path, zero virtual calls. Profile
 owns: alt firmware (16 KB), ROMBANK flag, //c+ flag, 2 KB MIG
 gate-array (`migRead`/`migWrite`, ported from [D] MAME
-`apple2e.cpp:593-699` @ `mame0287` — **except** the drive selects:
+`apple2e.cpp:617-723` @ `mame0289` — **except** the drive selects:
 [C] //c+ ROM `$E603`/`$E503`/`$E4F2` writes `$CE40` to select the 3.5" and
 `$CE60` the 5.25", the reverse of MAME's `mig_w`, which kept the firmware
 from finding any Sony on the rear port; POM2 follows the ROM), IWM/SmartPort hub pointers. Dispatcher
@@ -1096,11 +1119,11 @@ key callback routes those even when ImGui has focus.
 `$C078-$C07F` range decodes SET/CLR by parity — every even address
 sets, every odd clears). Init `true` on every reset — a deliberate
 divergence: [D] MAME sets it only in `machine_reset`
-(`apple2e.cpp:1215` @ `mame0287`), not in `reset_w` (Ctrl-Reset). [F]
+(`apple2e.cpp:1234` @ `mame0289`), not in `reset_w` (Ctrl-Reset). [F]
 Unverified: settled by the IIc Technical Reference or a //c read of
 `$C07E` after Ctrl-Reset (`resetSoftSwitches`, audit
 `docs/audits/parite-apple2e-2026-11-01.md`). Writes effective only on //c-class
-(`Memory::iicProfile_` non-null; MAME `:2569-2587` gates `m_isiic`).
+(`Memory::iicProfile_` non-null; MAME `:2621-2639` gates `m_isiic`).
 
 **RDIOUDIS is //c-class only, and it carries the floating bus** *(corrected
 2026-09-07)*. The read lives in MAME's `c000_iic_r` (`apple2e.cpp:2336-2338`,
@@ -1181,7 +1204,7 @@ RamWorks), done at power-on / profile switch / cold boot only; soft + hard
 resets preserve RAM. **It is a deterministic stand-in, not a measurement**
 (regraded 2026-11-06 — the comment used to say real DRAM "settles into" it):
 
-- [D] MAME `apple2.cpp:290-291` @ `mame0287` fills this way, since commit
+- [D] MAME `apple2.cpp:296-297` @ `mame0289` fills this way, since commit
   `b24ab572` (2019-02-17) — "AppleWin-like memory fill; fixes hang in Joust".
   Chosen to make a game start. AppleWin's own default is `FF FF 00 00`.
 - [B] Sather, *Understanding the Apple II* p. 4-19: "at power up, much of RAM
@@ -1979,7 +2002,7 @@ ROM; no-op against the built-in fallback.
 | Upstream commit | Date | What | Taken by POM2? |
 |---|---|---|---|
 | `200b348f59` (= `mame0287`) | 2025-08-22 | Stops resetting the line counter on a parameter change | Not applicable — no raster timer here |
-| `63f4974686` … `11aba59d10` | 2026-07 → 09 | Reorganisation, `started()`, attotime, `map()` | Not applicable (no effect on the model) |
+| `63f4974686` … `11aba59d10` | 2026-07 → 09 | Reorganisation, `started()`, attotime, `map()` (`mame0289` is inside it: lines moved) | Not applicable (no effect on the model) |
 | `0b45ad90c8` | 2026-10-12 | Interlaced half-frames for the `mos8563` (opt-in) | **Done for the HD6845S** on 2026-11-01 — `fieldRateHz()`, see below |
 | `f284e97683` | 2026-10-29 | R1/R6 = 0: black screen, sync kept | Equivalent already: `paintPicture` paints black when `cols <= 0 \|\| rows <= 0` |
 
@@ -2449,7 +2472,7 @@ demo, DIX's `CC_2015`). The issue's evidence, graded:
   throws `$C051` at hpos 23 and `$C050` at hpos 29-57; HGR-left throws `$C050`
   at hpos 21-23 and `$C051` at hpos 29-57, so TEXT stays on through the next
   line's burst window.
-- [D] AppleWin's fix (bc7c6b2150, 9fb8bdef30 @ AppleWin master): its PAL
+- [D] AppleWin's fix (bc7c6b2150 @ AppleWin master): its PAL
   colour TV no longer kills colour the instant TEXT is set — "TV's can take
   many lines" — the colour is decided from the burst window, as here.
 - [E] MJ Mahon, quoted in AppleWin GH#763: analogue sets "take many lines of no
@@ -3061,7 +3084,7 @@ Charlesworth / Michael Pohoreski — GPL v2+). This display mode *is*
 AppleWin's filter by definition, so for this mode only, AppleWin's code is
 the reference for the algorithm (a [D] source — faithfulness to AppleWin,
 not evidence about what a real monitor shows): the IIR filter coefficients
-(`NTSC.cpp:115-132`), YIQ→RGB matrix and white/black/grey special-casing
+(`NTSC.cpp:151-170 @ d3c98bae`), YIQ→RGB matrix and white/black/grey special-casing
 are ported line-for-line and cited inline in `src/AppleWinNtsc.cpp`.
 
 Consumes the same 14.318 MHz luminance bitstream `fillCompositeSignal`
@@ -3487,7 +3510,7 @@ otherwise. Historical finding: CHANGELOG 2026-09-09 (bug hunt #17).
 revisions, no pin, **no bug**). The timer column is where MAME changed under
 POM2's feet and POM2 had already moved, on hardware evidence:
 
-| Behaviour | `mame0287` | `master` | POM2 | Source above grade D |
+| Behaviour | `mame0287` (timers = `mame0289`) | `master` | POM2 | Source above grade D |
 |---|---|---|---|---|
 | T1/T2 read-back, `e` cycles after the CxH write | T1 `N - e`, T2 `N + 3 - e` | `N + 1 - e` (`33d8aca83c`) | `N + 1 - e` since `c58528ac` (2026-09-02) | [B] WDC § 2.6; [A] TRIBU, mb-audit |
 | IFR.T1 / IFR.T2 raised at | N+3 | N+2 (`33d8aca83c`) | N+2, pin at N+3 (`ifrFresh_`, 2026-10-31) | [A] mb-audit T6522_F/10/11; [B] Rockwell fig. 15 "N + 1.5 cycles" |
@@ -3495,7 +3518,8 @@ POM2's feet and POM2 had already moved, on hardware evidence:
 | Reload after a one-shot | no (`0xffff - elapsed`) | yes (`33d8aca83c`) | yes since `fe596777` (2026-10-27) | [A] mb-audit T6522_9 |
 | ACR → continuous re-arms a stopped T1 | yes (`:1036-1040`) | no (`33d8aca83c`) | no since 2026-10-27 | [A] mb-audit T6522_1 |
 | PB7 on a one-shot | forced 1 | toggled if ACR.7 | toggled if ACR.7 | [B] WDC § 2.6 |
-| PB7 when ACR.7 = 0 | unchanged | unchanged | **held at 1** | VICE (D); POM2 cites a die analysis — unsettled |
+| PB7, continuous T1, latch `$0000` | frozen (`if (TIMER1_VALUE > 0)`, `:532` @ mame0287, `:540` @ mame0289) | toggles every 2 cycles (`b850d81a`, 2026-11-11) | toggles every 2 cycles since 2026-12-03 | [B] MOS / Rockwell / WDC / Synertek sheets (no exception for a zero latch), MOS rev 0 die trace (forum.6502.org t=7241 § 16b); [A] mb-audit T6522_B (the counter's period is 2). [F] the pin itself never scoped |
+| PB7 when ACR.7 = 0 | unchanged | unchanged | **held at 1** | [B] MOS rev 0 die trace (forum.6502.org t=7241 § 16b: the flip-flop is "set when ACR7=0"); VICE (D). Rockwell / WDC layouts untraced |
 | PA latch after IFR.CA1 is cleared | transparent | **always latched** (`9d7234409c`) | transparent | [B] WDC § 2.1, MOS 1977 § C → **AMONT FAUX 4** (MAME master) |
 | RES | touches neither counters, latches nor SR | same | same | [B] Rockwell "RESET (RES)", WDC § 3.9 (MAME master loses T2: **AMONT FAUX 5**) |
 | SR, 8-bit T2 in SR mode | partial | redone (`33d8`, `d59e`) | **not modelled** (documented) | — |
@@ -3590,8 +3614,8 @@ POM2 note claimed the opposite). IER bit 7 set-vs-
 clear (`$C0` enables, `$40` disables). **T1's PB7 square wave (ACR.7) and
 port-A input latching on a CA1 edge (ACR.0) are modelled** as of 2026-09-07 —
 `t1Pb7` (`Via6522.h:131`, MAME `m_t1_pb7`) is OR'd into `readPortB()`
-*ignoring DDRB* (`6522via.cpp:605-630`), forced low by a T1C-H write
-(`:934`) and **toggled** on the armed one-shot underflow (MAME `mame0287`
+*ignoring DDRB* (`6522via.cpp:613-638`), forced low by a T1C-H write
+(`:934`) and **toggled** on the armed one-shot underflow (MAME `mame0289`
 `:544-549` forces it high; die analysis and VICE toggle it — table above);
 the continuous-mode
 toggle handles a lazy sync that crossed several periods at once, which is
@@ -3621,7 +3645,7 @@ and CA2-mode IFR masking are honoured. **T2 underflow: IFR.T2 at N+2, /IRQ at
 N+3.** The T2CH write pre-biases the counter by 2 so `advance()` raises the
 flag at N+2 ([A] mb-audit T6522_11), and `ifrFresh_` holds it off the pin one
 cycle, which lands the interrupt where MAME's `TIMER2_VALUE + IFR_DELAY`
-(`6522via.cpp:959` @ `mame0287`) puts it — see *6522 timer flag vs /IRQ
+(`6522via.cpp:958` @ `mame0289`) puts it — see *6522 timer flag vs /IRQ
 pin* above. This is the per-frame sync French Touch / DIX
 drive: `T2 = 7512 − latency`, IRQ → mid-scanline beam-race. Pinned
 by `via_t2_timing`; PB7 and the port-A latch by `via_t1_continuous_period`.
@@ -3950,7 +3974,7 @@ separately:
   no `SettingRebuild`, nothing in a snapshot or a session.
 
 **The model.** An 8910's counters fire when they reach *or pass* the period
-([D] MAME `ay8910.cpp` @ mame0288 (2c38dc6e) :1077-1082, :1120). The 8913's
+([D] MAME `ay8910.cpp` @ mame0288 (27a8d9e8) :1077-1082, :1120). The 8913's
 fire on **equality** and otherwise wrap: 12 bits for a tone, 16 (behind the
 /2 prescaler, so 17 bits of clock/8 ticks) for the envelope. A period
 lowered below the running count is missed: the output **holds** for
@@ -5089,7 +5113,7 @@ Passport's sequencers look there). No ROM: an MC6840 timer at `$C0n0-$C0n7`
 and an MC6850 ACIA at `$C0n8-$C0n9`, both from their Motorola data sheets
 ([B], read 2026-11-18; the scans are in the 6800 catalogue at
 alshapton.github.io/MC6800Catalogue). The card map, the 500 kHz ACIA clock
-(31 250 × 16) and the 1 MHz timer clocks are MAME `a2midi.cpp` @ mame0287
+(31 250 × 16) and the 1 MHz timer clocks are MAME `a2midi.cpp` @ mame0289
 ([D]); RESET reaches the PTM and not the ACIA, as there.
 
 | Taken from `a2midi.cpp` | Deliberately not |
@@ -5477,7 +5501,7 @@ calls `restoreNmiLevel(bool)`, which sets the level with no edge, because
 the saved machine already took it — like the IRQ lines, the CPU's pending
 NMI is not in the snapshot. The first user is the E-Z Color's jumper JP2;
 in MAME only the TimeMaster H.O. (DIP 3) and the Excel-9 raise it
-(`raise_slot_nmi` @ mame0287). Pinned by `ezcolor_card` § 7.
+(`raise_slot_nmi` @ mame0289). Pinned by `ezcolor_card` § 7.
 
 ### Hand-written slot ROMs (`SlotRomAsm.h`)
 
@@ -6648,7 +6672,7 @@ byte represents a single flux transition and its value is the number of
 ticks since the previous flux transition"*; 255 continues the delta; the
 streams *"are properly looped so there is no time warp when wrapping"*. So
 the **last** non-255 byte is a transition — at cumulative tick == period,
-i.e. angular position 0 — and [D] MAME `as_dsk.cpp:81-102` @ `mame0287`
+i.e. angular position 0 — and [D] MAME `as_dsk.cpp:81-102` @ `mame0289`
 pushes a pulse there (*"There is always a pulse at index, and it's the last
 one in the stream"*). Both POM2 loaders (`DiskImage.cpp`, `Disk35Image.cpp`)
 treated it as a time marker and dropped it until 2026-11-01: one transition
@@ -6674,7 +6698,7 @@ per bus cycle (Sather), so an LSS cycle is **488.9 ns** on an NTSC machine
 31.3 ticks — came back as 7.82 LSS cycles where the same cell on a BIT track
 is 8. [D] Casso converts the same way (`Disk2NibbleEngine.h:135-143` @
 `2d899adf`); MAME instead stretches every flux track to exactly 200 ms
-(`as_dsk.cpp:81-101` @ `mame0287`).
+(`as_dsk.cpp:81-101` @ `mame0289`).
 
 `DiskImage::fluxTicksToLss` / `lssToFluxTicks` (`DiskImage.h`) carry the
 ratio as the bus clock, `setFluxClockHz`. The drive tells its medium:
@@ -7124,16 +7148,23 @@ from live cards before tear-down. **IWM wiring**: only slot-6
   nibble every 32 cycles, `byteReady` toggles for BPL spins.
   2–3× faster than LSS in stock boots.
 
-**An empty drive delivers noise, not silence.** Both gates have to answer a
-guest that polls `LDA $C08C,X / BPL -3` on a drive with nothing in it — every
-multi-disk game does this on drive 2. The legacy gate returns `$FF`
-(`deviceSelectRead`); the LSS branch in `lssSync`'s `!isLoaded()` case
-synthesises one pseudo-random byte per 8 bit cells (64 LSS cycles) with bit 7
-set, hashed from the cycle cursor so snapshot restore and rewind replay it
-identically. Freezing the data register instead hangs the machine: bit 7
-never comes up, so the guest never reaches the timeout that would have
-turned this into an I/O error (Ultima V's *Save Music Configuration*;
-history: CHANGELOG 2026-08-21). Pinned: `diskii_empty_drive`.
+**An empty drive keeps its register; it does not freeze the sequencer.** Both
+gates have to answer a guest that polls `LDA $C08C,X / BPL -3` on a drive with
+nothing in it — every multi-disk game does this on drive 2. The legacy gate
+returns `$FF` (`deviceSelectRead`); the LSS branch steps the sequencer with no
+read pulse (`stepEmptyDrive`, DiskIICard_Sequencer.cpp): a byte in progress
+shifts on until bit 7 comes up and the register then holds, so the poll exits
+and the guest reaches its own timeout (Ultima V's *Save Music Configuration*),
+while a register that does not change is what Anti-M reads as "no disk in
+drive 2" (the random byte served until then made it wait for a `$D5`).
+Since 2026-12-04 an empty spinning drive is caught up on every
+`advanceCycles`, like a loaded one: it used to be caught up only when read,
+so its clock stood as far behind as the guest had been quiet, and a select of
+the other drive ran that gap through the flux walker under the state lock. A
+long catch-up (a state an older POM2 saved that way) skips whole periods of
+the sequencer's pulse-less loop, measured, so it lands on the same state for
+a few hundred cycles of work. Pinned: `diskii_empty_drive`,
+`diskii_write_window`.
 
 ### Bit-stream expansion
 
@@ -7141,7 +7172,8 @@ history: CHANGELOG 2026-08-21). Pinned: `diskii_empty_drive`.
 cells per non-FF byte + 2 trailing zero cells per `$FF` inside a
 run ≥ `kSyncMinRun = 5` consecutive `$FF`. Sync-FF padding lets
 the LSS lose alignment in sync gaps and resync on the next prologue.
-`.nib` path skips padding (every byte = 8 cells, total 53248). Cache
+`.nib` path pads only the `$FF`s of a run that ends on `$D5`, as MAME's
+`a2_nib_format` does (`computeNibSyncWidths`, STORAGE-010). Cache
 invalidates on `writeNibbleAt`.
 
 The ≥5 threshold avoids matching the naturally-occurring 2-byte
@@ -7313,10 +7345,10 @@ jittered ±1.5 µs around the cell, Vortex failed under 2 salts of 6 (a fake
 bit too near a real one broke an ordinary sector); on the grid and
 undrifted, the 107 most weak-bit-heavy titles and Vortex booted under every
 salt — which is
-exactly what a weak-bit copy protection measures. [D] MAME @ `mame0287`
+exactly what a weak-bit copy protection measures. [D] MAME @ `mame0289`
 waits 16 µs (`m_amplifier_freakout_time`) and puts its candidates in the
 middle of 4 µs intervals from there (18 µs, 22 µs…), at 50 %
-(`floppy.cpp:1132-1152`); POM2 followed that walk until 2026-11-24, and a
+(`floppy.cpp:1180-1200`); POM2 followed that walk until 2026-11-24, and a
 4-zero run then had one candidate half a cell before the real pulse, so it
 always framed the same way. *Decimal and Percent Word Problems* looks for
 `BF DA EF AF` behind such runs and finds it only on a turn that frames them
@@ -7394,6 +7426,37 @@ contract. Pinned by `diskii_write_burst` (real LSS through
 `diskii_p6.rom`). `DiskImage::writeNibbleAt` refuses a WOZ: its surface is
 the bit stream, and `expandTrackBits` will not rebuild `bitStream[qt]` for a
 WOZ (`woz_nibble_write`).
+
+**The write window, its length and what an empty one does** *(bug hunt
+2026-12-04)*. A window longer than one revolution keeps only its LAST
+revolution on a WOZ bit track (`DiskImage::writeWozBits`, as `writeWozFlux`
+already did for FLUX tracks): the splice used to recurse once per
+revolution at ~7 KB of stack a level, and a write left on for ~15 s with
+the motor running overflowed the CPU worker's 512 KiB stack on macOS. A
+window with NO transition is spliced on a WOZ too — an erase, as the head
+writes a constant field ([B] Sather, *Understanding the Apple II*, p. 9-8;
+[D] MAME `wozfdc.cpp:306-314` @ f34f0250 splices on Q7 falling whatever it
+holds); a nibble image has no cell to erase. A stepper access with Q7 high
+always splices and re-bases the window (`commitInFlightWrite(true)`), so a
+window opened on one track never runs onto the next. RESET splices the
+burst in flight before it clears it. The legacy gate honours the phase-1
+write inhibit like the sequencer ([B] Sather p. 9-13). Pinned by
+`diskii_write_window`.
+
+**Q6 and Q7 survive the drive being off; RESET selects drive 1** *(bug hunt
+2026-12-04)*. The eight soft switches are an LS259 and the sequencer ROM's
+A2/A3 ARE its `$C08C/$C08D` and `$C08E/$C08F` latches ([B] Sather pp. 9-12,
+9-14), so `lssStart` ORs `loadMode`/`writeMode` back into the address after
+MAME's mask — a deliberate divergence from [D] MAME `wozfdc.cpp:346-355` @
+f34f0250, which clears them: a Q7 set with the drive off left Apple's P6
+running read states with the write gate open (a periodic garbage pattern on
+the disk) and POM2's own sequencer writing nothing. Which "control
+flip-flops" DRIVES OFF clears (p. 9-13) is read two ways — the sequencer
+state here, the stepper magnets in AppleWin `Disk.cpp:507-514` @ d3c98bae —
+and stays [F]. RESET forces every switch off, drive 1 included ([B] Sather
+Table 9.1 note 1; [D] AppleWin `Disk.cpp:1797-1830` @ d3c98bae, MAME
+`diskii_fdc_device::device_reset` @ f34f0250). Pinned by
+`diskii_write_window`.
 
 **Write-back plumbing** (an opt-in until 2026-09-08, an opt-out since —
 an absent key now restores a WRITABLE drive, pinned in
@@ -7660,7 +7723,7 @@ Ported from MAME `bus/a2bus/a2cffa.cpp`.
   registers initialised at power-up; [F] only if the shipped `.jed` set the
   power-reset option — POM2 keeps "protected"), zeroes the latches ([F]
   stand-in), then calls `onReset()`. [D] MAME `a2cffa.cpp` `reset_from_bus`
-  @ mame0287 re-locks the EEPROM on every reset; POM2 did too until this
+  @ mame0289 re-locks the EEPROM on every reset; POM2 did too until this
   date — overruled by the CPLD source, do not re-align. Not modelled: JP1
   removed, and the soft-unlock window is wider than the CPLD's
   `$C800-$C81F` (a separate matter).
@@ -8553,7 +8616,11 @@ the event type: `InputEvent.h`.
   ProDOS date) go through `pom2::hostLocalTimeNow()` (`HostClock.h`); a
   recording or a playback overrides it with the recording's start second and
   UTC offset plus the EMULATED time since, so a date replays the same bytes
-  anywhere. While that clock is in place, its fields are the recording's
+  anywhere. The emulated time is counted on the beam's clock
+  (`Memory::videoNow`), not the CPU's cycle counter: under an accelerator the
+  date ran up to 4x fast until 2026-12-04 (bug hunt). The decoder refuses a
+  Start whose second is outside [0, 2^40) or whose offset is beyond ±18 h
+  (`startClockIsSane`). While that clock is in place, its fields are the recording's
   local time carried as UTC, so the clocks' offset arithmetic (a set
   No-Slot Clock, a ThunderClock Time Set) goes through
   `pom2::hostClockToTime` / `hostClockFromTime` — `timegm` / `gmtime`
@@ -8565,7 +8632,10 @@ the event type: `InputEvent.h`.
   PB0-2, Apple / Shift / Ctrl wires) then `appendSdkKeyboard` (key latch and
   strobe, held keys) — the bytes Step Back keeps per frame. The playback
   applies them before it checks the start's fingerprint; a Start without
-  them is refused.
+  them is refused. A `Wiring` entry follows Start *(2026-12-04)*: the //c's
+  40/80 key and the joyport mode, which neither the levels nor the session
+  carry (`wiringEntryIsSane`). A recording made before it has none and plays
+  on the playing host's wiring, as it always did.
 - **The mouse baseline** *(2026-11-29)*. A Mouse entry is the host's
   running counters, and a mouse turns the DIFFERENCE from the last ones it
   was given into motion, so the first entry means something only against the
@@ -8592,11 +8662,22 @@ the event type: `InputEvent.h`.
   by itself): bytes coming IN from a peer (`pom2::noteHostExchange`, a
   counter apart from `noteHostIo`: SSC receive, Uthernet, FujiNet),
   `noteChangedByHand`, a disk change (`noteHostMediaSwap`), `noteTimeJump`,
-  a profile switch, `bootFromSlot`, quitting POM2 (saved at quit, `main.cpp`,
-  *2026-11-29*). Refused at start: a scrub, a card holding
-  a host connection, a paste or a cassette playing, a 4play or SNES MAX
-  card (they read the host's pads themselves). Step Back is refused while
-  one runs.
+  a profile switch, a change of the machine's cards (the slot rebuild's
+  `invalidateHistoricalState` hook, `MainWindow.cpp`: Slot Config's Apply,
+  a card shortcut — before 2026-12-04 the recording went on over other
+  cards, and a 4play plugged mid-recording fed it unrecorded pad bytes), a
+  wiring the guest reads changed by hand (`noteWiringChangedLocked`: a
+  Shift-key mod, the game port plugged, the //c 40/80 key, the joyport
+  mode), the entry cap (`kMaxRecordedEntries`, 50 million — what the
+  decoder reads back), `bootFromSlot`, quitting POM2 (saved at quit,
+  `main.cpp`, *2026-11-29*). Refused at start: a scrub, a card holding
+  a host connection, a paste or a cassette playing, a held key
+  auto-repeating (the repeat's timing is not in the start's levels), a
+  4play or SNES MAX card (they read the host's pads themselves). Step Back
+  is refused while one runs. A save that cannot be written (a full disk, a
+  read-only folder) keeps the recording, held: File ▸ Save the last
+  recording tries again, and quitting does (`putBackInputRecording`,
+  *2026-12-04*; before, it was lost).
 - **Ended after the fact.** `noteTimeJump` runs AFTER the restore at every
   caller, `noteChangedByHand` after the edit: the machine is no longer the
   recorded one, and after a jump back its cycle is earlier than the last
@@ -8621,7 +8702,9 @@ the event type: `InputEvent.h`.
   session with typing, a paddle and a Ctrl-Reset, played on a fresh machine;
   then one altered key, caught; a recording ended by a jump back and by a
   change by hand, both played to their end; the start's paddle level, and a
-  start without it refused; a 2 MiB paste; the zone-free clock arithmetic; a
+  start without it refused; the start's wiring, a wiring changed by hand
+  ending the recording, a failed save kept; a 2 MiB paste; the zone-free
+  clock arithmetic; a
   guest polling the AppleWin Mouse Card through its PIA, recorded from
   mid-drag and played under another, moving pointer on every fingerprint —
   and off the recording once its baseline is the playing host's; the 68705 and //c
@@ -8630,7 +8713,9 @@ the event type: `InputEvent.h`.
   older reading path, and a file of another version is refused with a
   message asking for a new recording — the encoded session (`.pom2session`
   payload, disks embedded), then fixed-layout entries (cycle, kind, three
-  ints, four doubles, hash, a second count, text). Written unlocked, at stop,
+  ints, four doubles, hash, a second count, text). The `Wiring` kind joined
+  version 2 on 2026-12-04: every older file still reads, and a POM2 from
+  before refuses a new one as an entry it does not know. Written unlocked, at stop,
   to `<user data>/recordings/rec-YYYYMMDD-HHMMSS.pom2rec`
   (`pom2::newInputRecordingPath`). Not in the browser build yet.
 
@@ -8945,7 +9030,7 @@ restoring CPU + RAM against devices left on the abandoned timeline:
 **Declined, and documented in place**: `Ay3_8910::busOut` (consumed within one
 `applyControl`; the VIA's `portAIn`, which *is* saved, already carries what
 survives the call) and the keyboard latch / paste FIFO (host input in flight,
-and it lives in the wrong lock domain — `Memory::kbMutex`, not `stateMutex`).
+and it lives in the wrong lock domain — `Memory::kbMutex` then, `Keyboard::mtx_` now, not `stateMutex`).
 
 **Known gap**: writable-WOZ writes still aren't *undone* — they are only made
 un-crossable by the epoch policy above. WOZ originals are typically
@@ -9072,7 +9157,7 @@ retries; the WHD write gate still clears on every occurrence. Host logging
 does not change the guest state machine or snapshots.
 
 `IWMDevice.{h,cpp}` — a port of MAME `machine/iwm.{h,cpp}`, identical to
-[D] `mame0287` for the bit windows, `read_register_update_delay`, `mode_w`,
+[D] `mame0289` for the bit windows, `read_register_update_delay`, `mode_w`,
 `data_w` and the read/write state machines, side-effect order included. It
 is **not** verbatim, deliberately: the state machine runs on the controller's
 own 7.16 MHz FCLK (`POM2_IWM_TICKS_PER_CPU_CYCLE`), Q3 is not modelled — on
@@ -9093,10 +9178,10 @@ turning track is `Sony35Drive::revolutionAnchor` — the CPU cycle cell 0 was
 under the head — read by the bit-cell walker (`IWMDevice::nextTransition`)
 and the write splice (`flushWrite` → `Sony35Drive::writeFlux`) alike. The
 drive takes it at spin-up (MotorOn from off, the strobe's cycle; [D] MAME
-`floppy.cpp:781-811` @ mame0287 `mon_w` anchors there), drops it at MotorOff,
+`floppy.cpp:809-839` @ mame0289 `mon_w` anchors there), drops it at MotorOff,
 a reset and a medium change, carries it across a deselect and a head step,
 and re-bases it at a step into another speed zone so the ANGLE is continuous
-(MAME's `set_rpm`, `:454-461`, changes only the period, so its angle jumps
+(MAME's `set_rpm`, `:476-483`, changes only the period, so its angle jumps
 there; [F] the speed change is instantaneous in POM2, settled by a
 tachometer capture across a zone boundary). Until then `setSony35`
 re-anchored on every attach, and the //c Plus firmware deselects after every
@@ -9664,9 +9749,9 @@ Drive."** and //c+ reach **"UNABLE TO FIND A BOOTABLE DISK ONLINE."**
 at power-on. Pinned: `iic_nodisk_boot_trace_smoke`.
 
 *GCR encoder* (MAME `flopimg.cpp::build_mac_track_gcr
-2017-2106` @ mame0287, but for the sector order and the format byte — below). Five speed zones (`kCellsPerRev[zone] = 30318342 / RPM` for RPM
+2019-2107` @ mame0289, but for the sector order and the format byte — below). Five speed zones (`kCellsPerRev[zone] = 30318342 / RPM` for RPM
 {394, 429, 472, 525, 590} = {76950, 70672, 64233, 57749, 51387}, MAME
-`:2019-2027` and its `60.0 / 1.979e-6` at `:2094`), per-zone CPU-cycles-per-rev
+`:2021-2028` and its `60.0 / 1.979e-6` at `:2021`), per-zone CPU-cycles-per-rev
 = `60 × clock / RPM` — the clock being the video standard's crystal clock
 (`Sony35Drive::setStandardClock`, since 2026-09-16; it was the NTSC
 constant on PAL too, 0.7 % long), never the accelerated one: the IWM counts
@@ -9695,11 +9780,11 @@ sectors is 0 3 6 9 1 4 7 10 2 5 8 11.
 | Apple //c Plus ROM bank 1: `$E603` interleave $CE10 = 4; `$E54F-$E598` the same table; `$E534-$E54D` format byte $CE10 OR $20 | C | the same, on the //c+'s own drive |
 | Apple II File Type Note $E0/$0005 (May 1992), DiskCopy 4.2 byte +081: "$12 = 400K", "$22 = >400K Macintosh (DiskCopy uses this value for all Apple II disks not 800K in size, and even for some of those)", "$24 = 800K Apple II disk" | B | what a DC42 header may declare |
 | Inside Macintosh: Files (1992) ch. 2, "Master Directory Blocks": drSigWord $4244 (HFS), $D2D7 (MFS); Inside Macintosh (1984) File Manager: "Logical block 2 of the volume begins the master directory block"; TN1150: the MDB "at offset 1024 bytes" | B | how a Macintosh volume is recognised |
-| MAME `ap_dsk35.cpp` `apple_gcr_format::load` @ mame0287: every image at 2:1, $22 / $02 | D | a Macintosh disk, whatever the volume — outranked above |
+| MAME `ap_dsk35.cpp` `apple_gcr_format::load` @ mame0289: every image at 2:1, $22 / $02 | D | a Macintosh disk, whatever the volume — outranked above |
 
 | Apple II 3.5 Disk Controller Card Owner's Guide (Apple, 1991) p. 37: the ProDOS choices "1440K 2:1", "1440K 1:1", "800K 2:1", "800K 4:1"; "Make sure that the default interleave option of 2:1 is highlighted"; "Using disks with a non-recommended interleave won't prevent you from reading a disk, though it may slow down data access times." | B | 1.44 MB ProDOS default 2:1 |
 | 341-0438-A card ROM: format table `$EF55` (type 2 = 2:1 single-sided, 4 = 4:1, 6 = 2:1, 8 = 720K 1:1, $0A = 1.44 MB 2:1, $0C = 1.44 MB 1:1); `$F044` type 2 → single-sided; `$F251-$F25A` format byte $62 OR $20; `$F008` $62 = 2 on HD media | C | the Mac 400K disk Apple II hardware writes (2:1, $02); 1.44 MB 2:1 |
-| MAME `floppy.cpp:2926-2927` @ mame0287: register $F = `is_2m()`, true on SSDD/DSDD media for the SuperDrive (`mfd75w`, `:3111-3120`) | D | sense $F low = HD media, the branch the card's `$EFE9` takes |
+| MAME `floppy.cpp:3309-3310` @ mame0289: register $F = `is_2m()`, true on SSDD/DSDD media for the SuperDrive (`mfd75w`, `:3494-3503`) | D | sense $F low = HD media, the branch the card's `$EFE9` takes |
 | Microsoft FAT Specification (2005) p. 10: "Set to 0x55 (at byte offset 510) and 0xAA (at byte offset 511)" | B | how a FAT 1.44 MB disk is recognised |
 | Flux captures of 1.44 MB disks, every ID field decoded (A1 A1 A1 FE C H R N + CRC): *All The Right Type v1.5.2 HD* (archive.org item `a2r_mac`, `All The Right Type - Disk 1.a2r`, SHA-256 `98f8d0c4744a27faf2eb311aa81241e9586ac373f65f5cc10f9f0dd2d86ce0e7`) and Apple's *Color StyleWriter 2500 Disk 1* (`a2r_mac`, `Color StyleWriter 2500 - Disk 1.a2r`, `6cb388350aaa3b69ea12108d5bd2b08c811f2f1cc458dadeb5bff51a0e841492`), both HFS ($4244 read at block 2 of the capture); *Simple Simon Says: Christmas for Windows R2*, FAT (item `christmas_windows_simon2`, Greaseweazle KryoFlux-stream `flux.zip`, `c3a6dc8ed99766d59b82d74ea53d88674569bcff9502c5eb20a9cbdbdfab4e82`): R = 1, 2 … 18 in order on all 160 tracks of each. All duplicated disks. (An Applesauce *Fast Imager* MOOF is no evidence: it rebuilds the track — Claris Organizer's has the same bit count and first ID at the same cell on all 160 tracks.) | A | Mac and PC 1.44 MB disks are 1:1 |
 | MS-DOS 4.0 source, github.com/microsoft/MS-DOS @ `2d04cacc` (MIT): `v4.0/src/CMD/FORMAT/FORMAT.ASM` `LoadSectorTable` fills `DP_SectorTable` with IDs `mov ax, 1` … `inc ax`, one per `BPB_SectorsPerTrack`, when no layout was given; `v4.0/src/BIOS/MSIOCTL.INC` ("TRACKTABLE CONTAINS A 4-TUPLES (C,H,R,N) FOR EACH SECTOR IN A TRACK") copies it in that order and `FORMATRETRY` hands it to the ROM format call (`AH = ROMFORMAT`, INT 13h 05h) | C | a PC FORMAT lays 1.44 MB down 1:1 |
@@ -9855,7 +9940,18 @@ SmartPortCard now supports fourteen logical units (default remains eight).
 ProDOS has fourteen device-table entries total, shared with /RAM and other
 controllers; the configured chain size is not a promise that all volumes
 will be visible. Snapshot v4 carries fourteen records; v3 retains its eight
-and v1/v2 their two when loaded.
+and v1/v2 their two when loaded. v5 (2026-12-03) adds the CHAIN numbering
+(`kChainTail`): which bay each unit number names, so a rewind or a session
+across a drive added or removed keeps the numbers the guest's device table
+was built on — or `kChainNotNumbered` ($FF) when no guest access has numbered
+it since the last bus reset, and the guest's next access numbers the bays as
+they are then. Only the guest numbers it: `chainLength` / `bayForChainNumber`
+and the debugger's peek (`IIcExternalSmartPort::peekLive`) answer with the
+would-be chain and cache nothing, so a host's question never shows in a
+blob. A v5 blob from before that rule (a not-numbered chain written as its
+would-be numbering) still loads, as numbered. [C] When a drive takes its
+number: the UniDisk 3.5 drive ROM's INIT ($E944-$E96D) — `SmartPortCard.cpp`
+`ensureChain`.
 
 ## Peripherals
 
@@ -10106,7 +10202,7 @@ W65C51N datasheet p. 13 (same sentence in the Rockwell R6551 and R65C51)
 says a DCD/DSR edge interrupts "unless bit 1 of the Command Register (IRD)
 is set to a 1 to disable IRQB". No 6551 would have interrupted. POM2
 interrupted because MAME tests `m_dtr` alone ([D] `mos6551.cpp:534-555`
-@ `mame0287`) and the port copied it. The gate is now `rxIrqEnable_`
+@ `mame0289`) and the port copied it. The gate is now `rxIrqEnable_`
 (DTR asserted **and** IRD clear) at both sites. Tied lines remain a real
 cable property and keep their switch; they are no longer the fix for
 `RESTART SYSTEM - $01`. The VDrive driver's own IRQ handler, added the same
@@ -10682,18 +10778,23 @@ limits exposure to local processes.
   secret, not an origin proof.
 - **No CORS header is emitted anywhere** — a native client needs none, and
   `Access-Control-Allow-Origin: *` would make a cross-origin brute force
-  readable. The compare is constant-time (`checkAuth`, `:750-798`), and
+  readable. The compare is constant-time (`checkAuth`, `:853-901`), and
   `kAuthFailureLimit = 5` failures inside `kAuthWindowMs = 5000` arm a 429
   lockout for the rest of the window (`authBackoffArmed` /
-  `noteAuthFailure`, `:263-300`), so a human-typed secret cannot be ground
-  down. The panel's **Generate** button — `generateToken()` (`:302-314`)
+  `noteAuthFailure`, `:292-317`), so a human-typed secret cannot be ground
+  down. The panel's **Generate** button — `generateToken()` (`:331-343`)
   draws 32 characters from a 31-symbol ambiguity-free alphabet (~160 bits)
   out of `std::random_device` — and it warns below `kMinTokenLength = 16`.
 - **`--ai-control` honours the configured token.**
-  `MainWindow::startAiControlFromCli` (`MainWindow.cpp:965-1004`) uses
+  `MainWindow::startAiControlFromCli` (`MainWindow.cpp:1078-1118`) uses
   `ai_control_token`, with `$POM2_AI_CONTROL_TOKEN` overriding it; with
   neither set it runs the way the panel does — token-less on loopback behind
-  the fence — and **says so in the log**.
+  the fence — and **says so in the log**. The variable overrides the setting
+  wherever the server starts *(2026-12-04)*: `AiControlServer::environmentToken`,
+  read once by the `MainWindow` constructor, also arms the panel's Start and
+  the launch that re-arms `ai_control_enable`. Before, only the flag read it,
+  and those two started on `ai_control_token` alone — token-less when it was
+  empty, whatever the environment said.
 
 The other half of this threat model is not in this file: the **emulated
 machine** was inside the loopback perimeter, through the Uthernet II's host
@@ -11124,7 +11225,7 @@ had drifted by two months before the parity audit caught it
 [B] Zilog Z8030/Z8530 SCC Technical Manual 00-2057-03 (1986) § 7.1.6,
 Table 7-3 — transmit bits/character are WR5 D6-D5, independent of WR3's
 receive length, and "in the Six or Seven Bits/Character modes, unused data
-bits are ignored". MAME's `update_serial` (`z80scc.cpp:2849` @ `mame0287`)
+bits are ignored". MAME's `update_serial` (`z80scc.cpp:2853` @ `mame0289`)
 builds one diserial frame from the RECEIVE length for both directions; POM2
 followed it until `docs/audits/provenance-P1a-guess-arbitrary-2026-11-06.md`
 caught it (Rx 8 / Tx 7 sent `$C1` in 10 bit times instead of `$41` in 9).
@@ -11326,6 +11427,70 @@ reaches POM2's own AI control server. `parseSpec` refuses control bytes and
 spaces, since the devicespec is spliced into the request line and the
 `Host:` header. Pinned in `fujinet_net_device`.
 
+**The PEER dials from this host too — and only part of it is fenced**
+*(2026-12-03, FujiNet bug hunt; corrected 2026-12-04)*. The relay forwards
+every SmartPort call to the peer, usually the FujiNet-PC helper POM2 started
+on the same machine, and some peer devices open connections on the guest's
+say-so. A FujiNet modem connects to any host:port it is handed ([D]
+fujinet-firmware `lib/device/iwm/modem.cpp:633` @ v1.5.2 a42569f,
+`tcpClient.connect(host, portInt)`, no address filter) — but only on
+ESP_PLATFORM: the modem task and the queue its WRITE feeds exist only there
+(`modem.cpp:99-103` and `:1458-1461` @ a42569f), and FujiNet-PC, the only
+build that speaks SP-over-SLIP, accepts the bytes and drops them. So no peer
+that reaches POM2 today dials through its modem; an earlier version of this
+paragraph said `ATDT127.0.0.1:6503` reached the AI control server, which the
+code does not support. The fence stays as defence in depth for a build that
+ever combines the two: while `uthernet_allow_loopback` is false (the
+default), `FujiNetCard` answers OPEN, WRITE and CONTROL to the modem with $27
+and one log line (STATUS and READ still go through). The modem is the unit
+named `MODEM`, or one sending type `$15` unless it is named `PRINTER` —
+HEAD's printer sends `$15` (`printer.cpp:41` @ 3e27b25), the modem is
+`MODEM`/`$15` in both revisions read (`modem.cpp:1366-1371` @ a42569f,
+`:1397-1399` @ 3e27b25). While a connected peer is still being enumerated
+the modem's unit is unknown, so the same three calls to ANY unit get $28
+then — the "no device" a guest gets with no peer or past the chain (the
+built-in N: answers first, as always). The key reaches the card through
+`makeFujiNetCard` and `configureFujiNet`, as it reaches the built-in N:.
+Pinned by `fujinet_card` (testModemIsFencedByDefault) and
+`fujinet_link_seam` (name and type; the enumeration window).
+**Still open, stated rather than fenced:** the peer's OWN `N:` (reached when
+POM2's built-in N: is off, `fujinet_builtin_network_slot<N> = false`) and its
+TNFS client (host slots the guest writes through the Fuji device, then
+mounts) connect wherever the guest asks, loopback included — [F] whether
+FujiNet-PC v1.5.2's own `N:` opens real sockets was not checked (the older
+desktop build's did not). Fencing them would mean parsing Fuji and N:
+commands POM2 otherwise only relays; until then, a peer whose `N:` or TNFS
+client works is outside the perimeter, and so is the AI control server
+without a token while such a peer is attached.
+
+**What the card answers itself** *(2026-12-03)*. The peer sends NO reply for
+a bus ID it holds no device for ([D] fujinet-firmware `lib/bus/iwm/iwm.cpp`
+:514-540 @ v1.5.2 a42569f; HEAD 3e27b25 `remapDeviceAddress`), and none to an
+INIT once every device has its ID (`handle_init`). Each such call used to cost
+a whole budget under `stateMutex` and three in a row dropped a healthy peer.
+Once the chain is known, a unit not in it — unit 0 included, except the
+device-count STATUS — gets $28 locally ([F]: what a real //c answers was not
+looked up), and a guest INIT to a known unit is answered as the walk saw it
+($00, $FF for the last). A CONTROL list or a WRITE over 767 bytes is refused
+with $27: FujiNet-PC copies the payload into a 767-byte buffer with no bound
+([D] `iwm.h` `MAX_DATA_LEN 767`, :148,250 @ v1.5.2, :100 @ HEAD 3e27b25), so a
+guest could write past it inside a host process. A STATUS list coming back is
+held to the same 767 (it was 512, below what HEAD's directory block mode can
+send). The guest's parameter count travels: fujinet-lib names a NETWORK unit
+(N1:-N8:) with STATUS/CONTROL count 4 (unit at cmdList+5 → request byte 7)
+and READ/WRITE count 5 (unit = the first address byte) — [C] fujinet-lib
+`bus/apple2/sp_status_control_dispatch.s`, `sp_read_nw.s`, `sp_write_nw.s`
+@ 7c2d960; [D] the firmware reads it in `lib/device/iwm/network.cpp`
+:530-535/683-689/734-740/775-780 @ v1.5.2 — and POM2 sent 3/4 with byte 7
+zero until 2026-12-03, collapsing every unit onto N1:. (POM2's built-in N:
+still has one channel and ignores the unit.) The ProDOS STATUS entry now
+wants the online bit (b4) before it reports a size: an empty FujiNet slot
+was a 0-block online volume ([D] AppleWin fork @ 67a5056,
+`handle_prodos_status`, wants $70; POM2 asks for b4 alone, so a device that
+refuses writes still mounts). The ProDOS entry does NOT apply the
+unit-not-in-chain rule: units 3/4 are its mirrors and a FujiNet chain always
+holds them.
+
 [FujiNet](https://fujinet.online/) is an ESP32 peripheral whose headline
 feature is the **`N:` network device**: a deported TCP/IP stack the guest
 drives with simple commands, so an Apple II gets HTTP(S), TNFS, FTP, SSH,
@@ -11343,8 +11508,11 @@ peer-backed. See the implementation details below for the network seam.
 
 **Sources.** MAME has no FujiNet device, so there is no [D] MAME port to
 follow here (`FujiNetCard.h` says so). The references are the FujiNet wiki
-page *"Apple II SP over SLIP"* (revision of 2025-01-25, normative for framing
-and the request/response tables), the FujiNet fork of AppleWin
+page *"Apple II SP over SLIP"* (revision of 2025-01-25 = wiki commit
+`21268d5`, normative for framing and the request/response tables), the peer
+itself (fujinet-firmware `lib/devrelay/`, `lib/bus/iwm/`, `lib/device/iwm/`
+@ tag v1.5.2 = `a42569f`, the build POM2 bundles, and HEAD `3e27b25` of
+2026-12-03), the FujiNet fork of AppleWin (@ `67a5056`)
 (`source/SmartPortOverSlip.cpp`, `source/devrelay/**`,
 `firmware/SPoverSLIP/spoverslip.s` — GPL-2.0-**or-later**, so GPLv3-compatible;
 consulted, not copied), and the Apple IIc Technical Reference ch. 6 / IIgs
@@ -11355,7 +11523,7 @@ Firmware Reference ch. 7 for the call convention the spec supplements.
 | File | Concern |
 |---|---|
 | `SlipFramer.h` | SLIP encode/decode. No I/O, no threads, no protocol. |
-| `SpTransport.h` + `SpTcpTransport.cpp` / `SpSerialTransport.cpp` | Byte pipe. TCP (POM2 listens on `127.0.0.1:1985`, a FujiNet *desktop build* connects in) or USB CDC-ACM (POM2 opens a serial device, a *physical board* answers). |
+| `SpTransport.h` + `SpTcpTransport.cpp` / `SpSerialTransport.cpp` | Byte pipe. TCP (POM2 listens on `127.0.0.1:1985`, a FujiNet *desktop build* connects in) or a serial line (POM2 opens a serial device; the peer is FujiNet-PC built with `SLIP_PROTOCOL=COM` on a crossed link — no board firmware speaks SP-over-SLIP, see below). |
 | `SpOverSlipLink.*` | Session: sequence numbers, the bounded round trip, device enumeration, the peer-watching worker. |
 | `FujiNetCard.*` | `SlotPeripheral`: synthetic slot ROM, the `$C0n2` trap, RAM/register marshalling. |
 
@@ -11390,12 +11558,22 @@ machine with a FujiNet attached boots straight into its CONFIG — but on a fres
 install slot 7 holds Le Chat Mauve, and `--fujinet` then falls back to the
 first free slot (`--fujinet-slot N` to choose).
 
-**Enumeration** is the SmartPort daisy-chain sweep: INIT unit 1, 2, … until one
-answers non-zero. *Deliberate divergence from the reference:* the AppleWin fork
-registers a device even on the iteration whose INIT failed (it inserts before
-testing its own `still_scanning` flag), so its count runs one high; POM2
-registers only units that answered `$00`. `sp_over_slip_link_test` keeps that
-from being "fixed" back into a bug.
+**Enumeration** is the SmartPort daisy-chain sweep: INIT unit 1, 2, … The
+firmware answers the LAST device's INIT with `$FF` (ENDOFCHAIN) — that device
+exists and has its bus ID — and sends nothing at all for an INIT past it
+([D] fujinet-firmware `lib/bus/iwm/iwm.cpp` `handle_init` :743-770 @ v1.5.2
+`a42569f`, :880-896 @ HEAD `3e27b25`). So the `$FF` unit is registered and
+the walk stops there; any other non-zero status stops it with nothing
+registered. The AppleWin fork registers the `$FF` unit too. Until 2026-12-03
+POM2 called that "one high" and dropped the last device: the chain ends with
+the MODEM (DISK0-3 on v1.5.2, `fuji.h:27-30` `MAX_SP_DEVICES` 4; DISK0-7 on
+HEAD, `iwmFuji.h:14`; then CPM, CLOCK, NETWORK, FUJINET, PRINTER, MODEM), and
+the MODEM never appeared. Against the bundled FujiNet-PC v1.5.2 (live run,
+2026-12-04) the chain was 10 devices — FUJINET_DISK_0..3, CPM, FN_CLOCK,
+NETWORK, THE_FUJI, PRINTER, MODEM — the tenth INIT answered 255, and the
+guest then booted CONFIG from unit 1 in 117 calls with no timeout.
+`sp_over_slip_link`'s fake peer models the firmware (`$FF` last, silence
+past it).
 
 **Threading.** `transact()` blocks the CPU thread under `stateMutex` — the
 emulated 6502 is parked inside its `JSR` for the whole round trip, so this is
@@ -11429,8 +11607,9 @@ write and read share ONE budget (`setWriteDeadlineMs`,
 CHANGELOG 2026-09-09) — otherwise a wedged peer holds `stateMutex` for the
 sum of the two. `FujiNetCard`'s `STATUS` has a ceiling like every sibling
 command (`READ_BLOCK` exactly 512, `READ` clamped to the guest's count): a
-STATUS list has no count in its parameter list, so a reply over 512 bytes
-is an I/O error rather than a write over guest RAM.
+STATUS list has no count in its parameter list, so a reply over
+`kSpMaxPayload` (767, the peer's own buffer; 512 until 2026-12-03) is an I/O
+error rather than a write over guest RAM.
 
 **The SP listener authenticates nobody, and that is recorded rather than
 fixed.** The first process to connect to `127.0.0.1:1985` *is* the SmartPort
@@ -11479,7 +11658,8 @@ unchanged. Ranked between the parallel cards (which outrank it) and the SSC tap
 (which it outranks). The peer still prints its own copy — this is a tap.
 
 The unit is identified by its DIB **name**, not its type byte: the firmware's
-`iwmPrinter::create_dib_reply_packet` (lib/device/iwm/printer.cpp:32) sets
+`iwmPrinter::create_dib_reply_packet` ([D] lib/device/iwm/printer.cpp:41 @
+HEAD 3e27b25; v1.5.2 a42569f sends the printer type, printer.cpp:51) sets
 `dib.type = SP_TYPE_BYTE_FUJINET_MODEM`, so **the printer advertises itself as
 a modem**. That is an upstream copy-paste bug; the name ("PRINTER") is right.
 The correct type byte ($14) is accepted too, so this survives an upstream fix,
@@ -11531,7 +11711,9 @@ the `fujinet-go-apple2-desktop` firmware serving a TNFS-hosted image):
   `fujinet_desktop_start_runtime(root, config, sd, data, port)` (non-zero =
   started), with `fujinet_desktop_stop_runtime()` to match. Its stock
   `fnconfig.ini` already carries `[BOIP] host=127.0.0.1 port=1985`, which is
-  exactly what this card listens on. Do NOT poll
+  exactly what this card listens on. (The bundled FujiNet-PC v1.5.2 runtime
+  says `host=localhost` and an empty `port=`, which falls back to
+  `CONFIG_DEFAULT_BOIP_PORT` 1985 — `lib/config/fnConfig.h:42` @ a42569f.) Do NOT poll
   `fujinet_desktop_copy_recent_log()` on a timer to tail its log — doing so
   killed the runtime a few seconds after every start, right after it answered
   the device enumeration.
@@ -11547,21 +11729,25 @@ the `fujinet-go-apple2-desktop` firmware serving a TNFS-hosted image):
     bytes to the length field, which is why CONFIG showed empty host and
     drive slots while the peer's web UI showed them populated. Fixed in
     `SpOverSlipLink::control`, pinned by `sp_over_slip_link`.
-  - **The DIB name arrives malformed from upstream.** `disk.cpp:106` builds
+  - **The DIB name arrived malformed from that build.** It built
     it as `"FUJINET_DISK_" + std::to_string(disk_num)` where `disk_num` is a
     `char` holding an ASCII digit, so `std::to_string` promotes it to int and
     the device that means to be `FUJINET_DISK_0` calls itself
     **`FUJINET_DISK_48`**. Guest software looks for the exact name, so NETCAT
     printed "FUJINET_DISK_0 NOT FOUND" and stopped. Repaired in the relayed
     status (`repairDibName`), narrowly enough that it evaporates when
-    upstream fixes the `to_string`.
-  - **`kMaxUnits` was 8, and 8 is not a FujiNet.** Its SmartPort chain is the
-    disk slots FOLLOWED BY the Fuji control device, `NETWORK`, the clock, the
-    printer and CP/M. The sweep stopped after the disks, and because the
+    upstream fixes the `to_string`. [D] Neither revision checked on
+    2026-12-03 has the bug: v1.5.2 a42569f `disk.cpp:170` and HEAD 3e27b25
+    `disk.cpp:104` both build the name from the character itself.
+  - **`kMaxUnits` was 8, and 8 is not a FujiNet.** Its SmartPort chain is
+    the disks (4 on v1.5.2 a42569f, 8 on HEAD 3e27b25), then CPM, CLOCK,
+    NETWORK, the Fuji control device, PRINTER, MODEM ([D] v1.5.2
+    `lib/device/iwm/fuji.cpp:1339-1354` + `src/main.cpp:428-432`, added with
+    `push_front`; 10 devices measured live on 2026-12-04). The sweep stopped after the disks, and because the
     guest's "how many devices?" is answered locally from that count the guest
     never probed further either — so every non-disk function was invisible.
-    Raised to 32; the sweep still stops at the first unit that does not
-    answer, so a short chain costs nothing.
+    Raised to 32; the sweep still stops at the unit that answers `$FF`, so a
+    short chain costs nothing.
   Verified end to end afterwards: NETCAT reports `NET DEV IS 11` and reaches
   `CONNECTED to N:HTTP://THEOLDNET.COM/`, and the panel lists all 13 devices.
 - **`POM2_TRACE_FUJINET=1` traces every call, and peer death is now loud.**
@@ -11586,13 +11772,15 @@ the `fujinet-go-apple2-desktop` firmware serving a TNFS-hosted image):
   DIB name, so a fixed firmware needs no change here. FujiNet's own control
   unit is skipped too: its CONTROL $00 means REBOOT, which disconnects the
   CONFIG boot disk during an Apple II reset.
-- **A `CONTROL` to the peer's PRINTER unit kills it** (upstream). The packet
-  is byte-identical in shape to the ones the neighbouring units answer
-  normally, yet the peer aborts out of `Request::from_packet`. Same unit
-  whose DIB already carries the modem's type byte. Nothing to fix here — but
-  expect it, and expect the trace to name it.
+- **A `CONTROL` to the peer's PRINTER unit killed it** (that build). The
+  packet is byte-identical in shape to the ones the neighbouring units answer
+  normally, yet the peer died. [F] The mechanism is unknown: it was put down
+  to `Request::from_packet`, which does not depend on the unit and so cannot
+  fail for one unit alone, and v1.5.2 a42569f answers CONTROL to its printer
+  with $21 (`iwm_return_badcmd`). Settled by: the same reset against the
+  bundled v1.5.2.
 - **POM2 serves `N:` ITSELF now** (`FujiNetNetDevice`, on by default;
-  `fujinet_builtin_network<slot> = false` turns it off). The peer's own `N:`
+  `fujinet_builtin_network_slot<N> = false` turns it off). The peer's own `N:`
   is inert on the desktop build (below), so relaying faithfully to it means
   the guest can never fetch anything — this is the difference between a
   machine that browses and one that does not. Disks, CONFIG and the clock
@@ -11683,11 +11871,31 @@ exact wall-clock cutoff. `SIGINT` is wired to the fetch's abort flag because
 there is no UI yet to press cancel in; a second interrupt restores default
 termination. A failed/cancelled download publishes no partial image, logs
 the error and lets startup continue without the positional disk.
+A busy server's EAGAIN (`0x07` + a 16-bit back-off in ms) is waited out and
+the request re-sent under a NEW sequence number — tnfsd replays its cached
+reply for a repeated one ([B] tnfs-protocol.md header section and error table
+@ spectranet 5a82b42; tnfsd/datagram.c:363) — at most `kMaxEagainRetries` (8)
+times, each wait capped at 5 s and cut short by the abort flag or the
+deadline; it failed the whole fetch until 2026-12-03. The MOUNT reply's
+"minimum retry time", which "clients must respect" ([B] same, MOUNT), now
+floors every back-off and raises the UDP resend interval (capped at 10 s, [F]).
+Pinned by `tnfs_client_hostile`.
 
 CLI: `--fujinet[=PORT]`, `--fujinet-serial[=DEVICE]`, `--fujinet-slot N`.
 Panel: View ▸ FujiNet. Design notes and the remaining phases:
 [docs/fujinet_plan.md](docs/fujinet_plan.md).
 
+
+**What answers on the serial transport** *(2026-12-03)*. No FujiNet board
+does: SP-over-SLIP is compiled only into the PC build ([D] fujinet-firmware
+`lib/devrelay/README.md` @ HEAD 3e27b25, "ESP: globbed, but `DEV_RELAY_SLIP`
+is never defined there"; `fujinet_pc.cmake` @ v1.5.2 a42569f). The peer that
+speaks it over a serial line is FujiNet-PC built with `SLIP_PROTOCOL=COM`,
+which opens the first USB serial port ITSELF as the device side
+(`lib/bus/iwm/connector_com.cpp`) — so it reaches POM2 only across a crossed
+serial link — and drops any frame split across two reads (`COMConnection.cpp`
+clears its buffer after each split), which a line at 115 200 baud makes
+likely. The transport stays; its labels no longer promise a board.
 
 **The serial transport's write is bounded** *(2026-09-08, bug hunt #11)*.
 `SerialPort::writeAll(p, n, timeoutMs, abort)` takes one deadline for the
@@ -11852,10 +12060,12 @@ Same decision and same setting (`uthernet_allow_loopback`) as
   only). 224/4 and 240/4: refused — DHCP's broadcast is intercepted before the
   fence. The rest of 10.0.2.0/24: nobody, refused. `uthernet_slirp_restricted`
   refuses everything but the virtual services.
-- the DNS address is DNS over UDP port 53 and nothing else. libslirp re-dials
-  that address on the host's resolver keeping the guest's port — 127.0.0.1
-  under dnsmasq and several VPN clients (the hole `framesNamesHostLoopback`
-  closes). Nothing is re-dialled here, so the hole has no counterpart.
+- the DNS address is DNS over UDP port 53 and nothing else. libslirp 4.1
+  and 4.2 re-dial that address on the host's resolver keeping the guest's
+  port — 127.0.0.1 under dnsmasq and several VPN clients (the hole
+  `framesNamesHostLoopback` closes); from 4.3.0 libslirp itself passes port
+  53 only ([D] libslirp `src/socket.c` `sotranslate_out4`, read at v4.2.0,
+  v4.3.0 and v4.9.3). Nothing is re-dialled here, so the hole has no counterpart.
 
 A refused TCP connection is **reset** and opens no host socket; a refused
 datagram is dropped.
@@ -11908,10 +12118,10 @@ guest carrying its own IP stack could open `10.0.2.2:<port>` and slirp
 re-opened it as `127.0.0.1:<port>` on the host — the Uthernet II's SSRF
 (§ [Uthernet II](#uthernet-ii-w5100)) by a second route, and the two had to
 be closed together or the escape simply moves cards. `SlirpOptions`
-(`SlirpNetworkBackend.h:70-95`) carries the two knobs, both defaulting to the
+(`SlirpNetworkBackend.h:70-99`) carries the two knobs, both defaulting to the
 safe answer: `allowHostLoopback` (false → `cfg.disable_host_loopback = 1`)
 and `restricted` (false — the guest may still reach the LAN and the
-internet). `makeEthernetBackend` (`MainWindow_SlotConfig.cpp:451-484`) reads
+internet). `makeEthernetBackend` (`NetworkCardSettings.cpp:32-70`) reads
 them from `uthernet_allow_loopback` and `uthernet_slirp_restricted`; the
 first key is shared with `W5100Device::setAllowLoopback`, because it is one
 user decision about one perimeter. Nothing else changes: the LAN, the
@@ -11940,7 +12150,11 @@ must pass the backend and would fail `checkDestination`).
 
 **libslirp 4.9.6 closed the direct route itself** *(2026-10-25 upstream,
 found 2026-11-08)*. Its "Reject martians" fix drops a guest packet naming
-127/8 or 0/8 whatever `disable_host_loopback` says, so with the opt-in a
+127/8 or 0.0.0.0 (and 240/4 other than the broadcast) whatever
+`disable_host_loopback` says — not the rest of 0/8, nor 169.254/16 or 224/4
+([D] libslirp v4.9.6 `src/ip.h:245-278` `in_martian_destination`,
+`src/ip_input.c:139-143`, read 2026-12-04 from the qemu/libslirp GitHub
+mirror's tag; it also refuses martian *sources*: 127/8, multicast, 240/4) — so with the opt-in a
 guest reaches the host only through the gateway alias `10.0.2.2` — which is
 the route libslirp documents. `slirp_loopback_fence` failed on Homebrew's
 4.9.7 because its opt-in case dialled 127.0.0.1 directly; it now checks the
@@ -12058,7 +12272,7 @@ boot. `onReset()` is unchanged — a full chip reset that **keeps** the IA —
 and both halves are graded, not settled: [F] whether the carrier wires slot
 pin 31 (active low) to the module's RESET (J1.6, active high, so through its
 74LS04 — [E], an inference from the parts list) is undocumented, and [D]
-MAME `uthernet.cpp:55` @ mame0287 resets the chip on Ctrl-Reset while
+MAME `uthernet.cpp:55` @ mame0289 resets the chip on Ctrl-Reset while
 AppleWin `Uthernet1.cpp:1033` @ 0aee064a does nothing; the kept IA is [F]
 (MAME/VICE's "real HW keeps the last set address" is [E]). No driver found
 cares: [C] IP65's `reset:` rewrites the IA every time. The software test
@@ -12212,20 +12426,25 @@ which reads a loopback peer with no `Origin` as native. The same escape
 exists through libslirp's virtual router at `10.0.2.2`, so the two are
 fenced together (§ [Network backends](#network-backends)).
 
-`checkDestination(addr, allowLoopback)` (`W5100Device.cpp:170`) refuses
+`checkDestination(addr, allowLoopback)` (`W5100Device.cpp:168`) refuses
 `0/8`, `127/8`, `169.254/16`, `224/4` and `240/4`; RFC 1918 stays allowed,
 because a LAN is what a period network client is for. A refusal is reported
 in the chip's own language — `clearSocket()` → `SOCK_CLOSED` plus `TIMEOUT`
 in `Sn_IR` — the failure every driver already handles. `localPortAllowed()`
-(`:205`) additionally refuses a guest-chosen source port below 1024 or
-one POM2 itself listens on (6503 AI server, 6502 SSC telnet, 1985 FujiNet SP);
-it falls back to an ephemeral port and logs once rather than failing the
-socket. The UDP bind no longer carries `SO_REUSEADDR`
+(`:203`) additionally refuses a guest-chosen source port below 1024 or
+one POM2 itself listens on — as configured since 2026-12-04
+(`setOwnListenerPorts`, fed by `configureUthernetII` from `ai_control_port`,
+`ssc_port[_slotN]` and `fujinet_port_slotN`, the defaults 6503 / 6502 / 1985
+included). It used to know the defaults only, so with the loopback opt-in a
+guest LISTEN on a moved, stopped AI port answered the agent and took its
+token. The same list gates LISTEN (refused as `SOCK_CLOSED` + `TIMEOUT`); a
+refused UDP source port falls back to an ephemeral one and logs once rather
+than failing the socket. The UDP bind no longer carries `SO_REUSEADDR`
 (`W5100HostSockets.cpp`): on BSD that let a guest socket bound to
 `INADDR_ANY` share a port a host program already held, and siphon its
 datagrams.
 
-The opt-in is `setAllowLoopback(bool)` (`W5100Device.h:303`), default
+The opt-in is `setAllowLoopback(bool)` (`W5100Device.h:305`), default
 **false**, driven by the `uthernet_allow_loopback` setting
 (`MainWindow_SlotConfig.cpp:516-517`) — the same key that opens libslirp's, since
 opting one card out only moves the escape to the other.
@@ -13188,7 +13407,7 @@ register — it spins until `status & (DCD|TDRE)` reads "carrier present,
 transmitter empty". DCD/DSR are active-low *device-present* pins, so the
 status read reports them **inactive when nothing is attached** (MAME
 `mos6551.cpp:37-39` inits `m_dsr(1), m_dcd(1)`; AppleWin
-`SerialComms.cpp:864` returns `ST_DSR|ST_DCD`). "Nothing attached" is the
+`SerialComms.cpp:817-818, 862-863` @ d3c98bae returns `ST_DSR|ST_DCD`). "Nothing attached" is the
 operative phrase: an ImageWriter cabled to the port *is* a DCE sitting
 there, and a printer has no carrier to acquire. Answering those pins from
 the telnet connection alone told the //c its printer was absent —
@@ -14885,7 +15104,7 @@ pinned by `disk_head_trail`); the ImGui / GL painting is
   `Disk35Image::peekBlock` (no head-trail stamp); tracks a flux write left
   undecoded are decoded two a frame first (`refreshDecoded`). GCR: five zones of 12..8 sectors, 6208 cells a
   sector as POM2's Sony drive encodes them ([D] MAME `build_mac_track_gcr`
-  @ mame0287; the field order is [B] *Apple IIGS Firmware Reference* p. 140,
+  @ mame0289; the field order is [B] *Apple IIGS Firmware Reference* p. 140,
   Fig. 7-8). The **interleave is the format's**: 4:1 on an 800K disk, as an
   Apple II formats it, 2:1 on a 400K (Macintosh MFS) one — [B] Apple II
   Technical Note UniDisk 3.5 #4 (Nov. 1988): "The Macintosh uses a 2:1
@@ -16037,7 +16256,7 @@ renders locked slots disabled with "built-in" badge. Pinned:
 **//c+ MIG + IWM handshake** (//c+-only): alt firmware (bank 1)
 drives a MIG gate-array + IWM. POM2 models the minimum for cold boot:
 
-- **MIG** ([D] MAME `apple2e.cpp:593-699 mig_r/mig_w` @ `mame0287`). Profile hosts
+- **MIG** ([D] MAME `apple2e.cpp:617-723 mig_r/mig_w` @ `mame0289`). Profile hosts
   `migRam[0x800]`, `migPage`, `migIntDrive`, `migHdSel`; routes two
   MIG windows in bank-1 expansion ROM **only when `isIIcPlus &&
   iicRomBank`**:
@@ -16741,11 +16960,17 @@ plays its samples k times faster and classifies steps in machine time. What
 stays in HOST time on purpose: the DC blockers (the host's coupling: in
 emulated time a slow-motion step would hold its level for minutes), the
 mute/volume ramps, the backlog leads and the level meters. Nothing stored in
-a card's state or a session record depends on k. Within 1 % of x1 and
-under MAX the two clocks are one number, k is exactly 1.0, and every source
-is bit for bit what it was; the disk turbo never reaches the clocks, so k
+a card's state or a session record depends on k. At exactly x1 (a budget
+of one video frame; a band within 1 % of it ended on 2026-12-02), under MAX
+and past x16 (`kHostPacingSoundCeiling`, `budgetIsUnpaced`: a budget of more
+than 16 frames of the standard in force reaches the clocks as MAX does —
+owner's decision, 2026-12-03, pinned by `device_clock_fanout`) the two
+clocks are one number, k is exactly 1.0, and every source is bit for bit
+what it was; the disk turbo never reaches the clocks, so k
 stays the speed menu's. MAX and the turbo are uncapped, so the real factor
-is unknown there and the one rule is each source's backlog rule — the one
+is unknown there (past x16 it is known but not rendered: emulated time at
+k over 16 costs k times the work, for tones far above hearing), and the one
+rule is each source's backlog rule — the one
 place where what one hears departs from the law (the guest still cannot
 tell: its time bases are cycles): it plays at the pitch of k and drops what
 the host cannot play in time (the speaker purges past its lead, the AY cursors re-anchor when starved,
@@ -16794,7 +17019,45 @@ accelerator's); PAUSE, under which nothing moves. What it took:
 - **VSDrive** (`VsDriveTransport.cpp`): POM2's own server is part of the
   machine, a `SerialMachinePeer` the SSC hands each byte as it leaves the
   6551, answering at the line's rate in machine cycles; its images in
-  memory, its writes committed off the lock by a writer thread.
+  memory, its writes committed off the lock by a writer thread. The line
+  back-pressures *(2026-12-04)*: the SSC feeds the peer nothing while more
+  than `kPeerRxBackPressure` (1024) answer bytes wait to go down — a guest
+  that sent read requests (5 bytes, 522 back) and never took the answers
+  grew that queue without bound, ~1.2 MB per emulated second at 115 200
+  baud. [F] How much a real ADTPro host buffers before its serial write
+  blocks is the host's; the bound is POM2's. The range a client sees is the
+  memory copy's (a larger replacement file let a client read and write past
+  the copy until that date). And a block reaches the file only while the
+  file is still recognised — what `open` read, or what this process last
+  wrote there, through `MediaAutosave.h`'s `mediaFileIsOurs` and the shared
+  `own` stamp (each VSDrive commit records itself, time and size). A file
+  POM2 itself replaced (an HDV card's autosave of the same image) is
+  therefore followed; one another program changed — or removed — is never
+  written: the drive is **diverted**, the floppies' and hard disks' rule
+  (`VsDriveProtocol::commitBlock` / `divert`). The commit that finds the
+  stranger saves the memory copy whole — every write the guest was told
+  succeeded, committed or still queued by the transport — to
+  `<name>.guest-<timestamp><ext>` beside the image (or, when that folder
+  cannot take it, `<name>.guest-…` in the host's rescue folder,
+  `MediaRescue.h`), exclusively (`writeFileAtomic`, never over a file), and
+  that block and every later one go to the copy for the rest of the open;
+  reads go on from memory, the log names the copy (WARN), and the transport
+  reports the copy as the drive's path, so the settings saved at quit
+  reopen the guest's volume, as a diverted HDV's key does. The copy is held
+  by the open (`holdMediaSideFile`) and checked like an HDV's
+  (`mediaFileIsOurOwnWrite`): rewritten or removed by another program, it
+  is left alone and the volume goes whole to a fresh one. A copy that
+  cannot be written is an ERROR in the log, once per failing streak; the
+  writes stay in memory and the commit is retried every second, and a
+  transport stopped while commits still fail saves the volume a last time
+  (`rescueUnsaved` → `rescueMediumBytes`). The whole-volume copy is taken
+  under `imageMtx_`, which the CPU thread holds only while it lays a
+  written block into the memory copy: memory only, never file I/O. The real
+  serial port's server (`AdtServer.cpp`) commits each write before its
+  answer through the same `commitBlock`, so it diverts the same way, before
+  the answer; nothing it answered "written" was ever only in memory.
+  Until 2026-12-04 the drive refused every later write instead, and the
+  writes the transport had already acknowledged and queued were dropped.
 - **The cassette** (`Memory::cassetteAdvanceCycles`): the program tape
   counts beam cycles, so an accelerator no longer plays it fast nor records
   a SAVE's pulses long.
@@ -16920,7 +17183,12 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   restarts at the next real access, as after any rewind. And the landing's
   run-up — the frames replayed BEFORE the landing frame — is abandoned like
   the main replay when it reaches the outside (`outsideEpoch()` moved): it
-  used to land anyway, behind a write the medium keeps.
+  used to land anyway, behind a write the medium keeps. A Mockingboard
+  music capture (VGM / YM) and its AY inspector trace take no replayed write
+  and no frame restore's register dump either (`HostReplayMute`); once the
+  verb is over, `SlotPeripheral::onReplayEnded` has the capture record the
+  registers where the machine now stands, once *(2026-12-04; before, a Run
+  Back wrote the whole ring's music into the file again)*.
 - **Step Back and Run Back** (`EmulationController_TimeTravel.cpp`). A 6502
   does not run backwards and POM2 keeps no undo log; it has the rewind ring,
   the whole machine once per video frame. *Step Back* restores the newest
@@ -16950,7 +17218,33 @@ condition** *(2026-11-27, French Touch's second round)*. Grouik's report:
   instruction only when a hook is present, and a breakpoint on a handler's
   first instruction — the usual place — would otherwise sit inside a step
   no replay could see or land on. While a card's processor holds the bus
-  the parked 6502's PC is not probed. Measured on a Mockingboard T1 IRQ
+  the parked 6502's PC is not probed, and the unit of Step, Step Back and
+  Run Back is one instruction of that processor (`SlotPeripheral::
+  dmaStepOne`, a DD/FD prefix with its opcode). The ALS card's 6 MHz Z80
+  retires several in one CPU cycle, so "the present" is the cycle AND the
+  bus masters' place in it (`dmaPhase`, summed by `dmaPhaseNow`): the
+  replay stops there, a Run Back limit is reached there, and the present is
+  captured afresh rather than taken from a frame stamped on its cycle. The
+  landing's run-up (the two frames re-executed to rebuild the video log)
+  ends on its frame's position the same way: the caller reads the frame's
+  phase as it restores it and `landAfterReplay` keeps the log only if the
+  run-up stands on that cycle AND that phase. Until 2026-12-04 it aimed at
+  the cycle alone. That was never seen to cost an instruction — no frame a
+  run-up can reach stands past the first boundary of its cycle (a tick's
+  capture follows a slice, which ends on the first boundary at or past its
+  target; the captures made between two Steps carry a replay barrier on
+  their own cycle), and at stock speed or faster an instruction that
+  touches the Apple advances the cycle, so the ones sharing a cycle never
+  reach the log — but the landing no longer rests on either. Pinned by
+  `card_snapshot_contract` (the ALS card toggling PAGE2 and writing the
+  text page between NOPs on its RAM: after each of 40 Step Backs, the
+  video log — events, published frame, write log — equals the forward
+  run's at that instruction).
+  Until 2026-12-04 a Step there was `dmaRun(1)`, which ran on to a whole
+  cycle: two NOPs on the card's RAM. Pinned by `card_snapshot_contract`
+  (Step Back and Run Back with the ALS on its RAM) and by `als_cpm_card` /
+  `softcard_toggle` (N Steps advance the bus exactly as one run of the
+  same N instructions). Measured on a Mockingboard T1 IRQ
   every 1000 cycles: 3000 forward steps then back, every boundary identical
   (64 KiB as the CPU sees them, registers, cycle), and a run of five frames
   replayed back and forward lands on the same cycle and state.
@@ -18267,7 +18561,7 @@ writes the line; an interrupt taken instead writes `---- interrupt ->
 $XXXX`. A breakpoint-stopped instruction is announced and never written.
 Tokens: `%PC %BANK %BYTES %DIS %A %X %Y %P %SP %FLAGS %CYC %TOTAL %LABEL %%`
 (`%BYTES` 8 wide, `%DIS` 16 wide, longest token matched first). An attached
-trace arms the debugger like profiling (the debugged loop, ~50 bytes per
+trace arms the debugger like profiling (the debugged loop, ~80 bytes per
 instruction on disk).
 
 `callgrindProfile` ([B] Valgrind callgrind format): `positions: instr`,
@@ -18315,7 +18609,12 @@ BDOS $94C3 F_SFIRST ????????.??? -> A=$00
   (6502 space), the ALS card (its Apple window) and the SoftCard II (its
   boot-mode latch) override so a trace never takes a byte or stamps an
   access. The SoftCard II replays a stalled instruction; a second entry at
-  the same depth with the same return address is ignored.
+  the same depth with the same return address is ignored. The calls in
+  flight are kept per Z80 (keyed on the `Z80&` the observer is handed): two
+  card Z80s running CP/M at once (a Premium SoftCard //e beside an
+  Applicard) each pair their own. Until 2026-12-04 one stack served all, and
+  the second card's entry closed the first's call as `(no return)`. Pinned
+  by `os_call_trace`.
 - **SmartPort** (`SP`). Entry = a 6502 instruction at `$Cn00 + $CnFF + 3`
   of a page whose ID bytes say SmartPort (`$Cn01/03/05/07` = `$20/00/03/00`),
   read in the CPU's view — so INTCXROM and the //c's own `$C500` count as

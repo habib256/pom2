@@ -48,7 +48,7 @@ int EzColorCard::inFlight() const
 //     p. 65 and text p. 66: /DS (bus pin 41) and R/W (18) form CSR/CSW
 //     through the 74LS00, A0 (pin 2) goes straight to MODE — "one address
 //     line (typically A0)". No other address line reaches the card.
-// [D] MAME a2bus/ezcgi.cpp:234-260 @ mame0287 decodes offsets 0 and 1 only
+// [D] MAME a2bus/ezcgi.cpp:234-260 @ mame0289 decodes offsets 0 and 1 only
 //     and reads $FF elsewhere; overruled by the schematic above (POM2 did
 //     the same until 2026-11-16).
 uint8_t EzColorCard::deviceSelectRead(uint8_t low4)
@@ -142,5 +142,23 @@ void EzColorCard::appendReplayWitness(std::vector<uint8_t>& out) const
 void EzColorCard::loadSnapshotState(const uint8_t* data, std::size_t len)
 {
     if (!data || len < 4 + TMS9918::kStateBytes || std::memcmp(data, kMagic, 4) != 0) return;
+    {   // The VDP's three counters, checked BEFORE it takes anything: from a
+        // corrupt or crafted session a scanline of 0x80000000 made its sprite
+        // scan loop 2^31 times under the state lock, INT_MAX overflowed on
+        // `+ 1`, and a far-off frame counter held VBlank back for 2^31 cycles
+        // (bug hunt 2026-12-03). A capture never writes any of these. The
+        // offsets are TMS9918::appendState's: VRAM, 8 registers, 6 bytes,
+        // then frame / pending / scanned / rendered as little-endian int32.
+        const uint8_t* q = data + 4 + TMS9918::kVramSize + 8 + 6;
+        const auto i32 = [q](int n) {
+            const uint8_t* b = q + 4 * n;
+            return static_cast<int32_t>(uint32_t(b[0]) | uint32_t(b[1]) << 8 |
+                                        uint32_t(b[2]) << 16 | uint32_t(b[3]) << 24);
+        };
+        constexpr int32_t kFrameMax = 262 * 228;   // CPU cycles: a frame is far shorter
+        if (i32(0) < 0 || i32(0) > kFrameMax) return;
+        if (i32(2) < -1 || i32(2) > TMS9918::kScreenHeight) return;
+        if (i32(3) < -1 || i32(3) > TMS9918::kScreenHeight) return;
+    }
     if (vdp_.loadState(data + 4, len - 4)) updateIrq(/*restoring=*/true);
 }

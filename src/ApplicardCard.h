@@ -16,7 +16,7 @@
 
 // ApplicardCard — PCPI Appli-Card: a 6 MHz Z80B with 64 KB of its own and a
 // 2 KB boot ROM, running beside the 6502 (no bus mastery, no shared memory).
-// Ported from MAME `src/devices/bus/a2bus/a2applicard.cpp` (R. Belmont,
+// Ported from [D] MAME `src/devices/bus/a2bus/a2applicard.cpp` @ mame0289 (R. Belmont,
 // BSD-3-Clause), with the port decode of izapple2's `cardApplicard.go`
 // (GPL-3.0), which follows the Applicard OEM manual chapter 4.
 //

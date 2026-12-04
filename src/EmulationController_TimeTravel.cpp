@@ -23,7 +23,12 @@
 // then re-execute forward to the instruction before this one. The replay is
 // counted, not timed — run to the present counting instructions, restore
 // again, run one fewer — so it lands on an instruction boundary whatever the
-// instruction lengths are.
+// instruction lengths are. "Reaching the present" is the cycle counter AND,
+// inside that cycle, the bus masters' phase (dmaPhaseNow): a card Z80 can
+// retire several instructions in one cycle (the ALS card at 6 MHz on its own
+// RAM), each a Step of its own since 2026-12-04. The landing's run-up (the
+// frames re-executed to rebuild the video log) ends on its frame's position
+// the same way, cycle and phase (landAfterReplay).
 //
 // THE REPLAY IS CHECKED. Before anything, the present is witnessed (the
 // processor, the cycle, the 64 KiB the CPU sees, the RAM behind that view,
@@ -102,7 +107,9 @@
 // clock clearing the map, replayed $C066-$C069 marks reaching its
 // CycleMonitor. Landed, the clock is earlier than the map's newest stamp:
 // it restarts at the next access, as after any rewind. Abandoned, the
-// machine is back at the present and the map is as it was.
+// machine is back at the present and the map is as it was. A Mockingboard
+// music capture keeps the replay out too (HostReplayMute), and records the
+// registers where the verb left the machine once it is over (noteReplayEnded).
 
 #include "EmulationController.h"
 
@@ -138,11 +145,22 @@ uint64_t EmulationController::outsideEpoch() const
 void EmulationController::replayOne()
 {
     if (SlotPeripheral* dma = mem.slotBus().dmaClaimant()) {
-        debugger_->runAsBusMaster([&] { return dma->dmaRun(1); });
+        debugger_->runAsBusMaster([&] { return dma->dmaStepOne(); });
     } else {
         (void)processor.takeInterruptEntered();
         processor.step();
     }
+}
+
+double EmulationController::dmaPhaseNow() const
+{
+    // Every card, not only the one holding the bus: a card's phase stays
+    // where it was while the 6502 runs, so the sum only grows within a cycle
+    // and a hand-over moves no position backwards.
+    double phase = 0.0;
+    for (int s = 0; s < SlotBus::kSlotCount; ++s)
+        if (const SlotPeripheral* card = mem.slotBus().peripheral(s)) phase += card->dmaPhase();
+    return phase;
 }
 
 bool EmulationController::cardHoldsHostConnection() const
@@ -293,9 +311,20 @@ bool EmulationController::debugCanStepBack(const char** why) const
 
 void EmulationController::beginReplay()
 {
+    replayStarted_ = true;                      // noteReplayEnded tells the cards
     processor.setDebugHook(debugger_.get());    // attached, never called: see the header
     debugger_->setReplaying(true);
     suspendDriveSounds(true);                   // no click burst from re-executed history
+}
+
+void EmulationController::noteReplayEnded()
+{
+    // A card that kept host-side output out of the replay (the Mockingboard's
+    // music capture, HostReplayMute) records the machine as it now stands.
+    if (!replayStarted_) return;
+    replayStarted_ = false;
+    for (int s = 0; s < SlotBus::kSlotCount; ++s)
+        if (SlotPeripheral* p = mem.slotBus().peripheral(s)) p->onReplayEnded();
 }
 
 void EmulationController::suspendDriveSounds(bool on)
@@ -304,18 +333,21 @@ void EmulationController::suspendDriveSounds(bool on)
     if (floppy35)  floppy35->setSuspended(on);
 }
 
-bool EmulationController::replayTo(uint64_t cycle, long& count)
+bool EmulationController::replayTo(uint64_t cycle, long& count, double phase)
 {
-    while (mem.getCycleCounter() < cycle) {
+    while (mem.getCycleCounter() < cycle ||
+           (mem.getCycleCounter() == cycle && dmaPhaseNow() < phase)) {
         const uint64_t before = mem.getCycleCounter();
+        const double phaseBefore = dmaPhaseNow();
         replayOne();
         ++count;
-        if (mem.getCycleCounter() == before || count >= kReplayInstructionCap) return false;
+        if ((mem.getCycleCounter() == before && dmaPhaseNow() == phaseBefore) ||
+            count >= kReplayInstructionCap) return false;
     }
     return true;
 }
 
-bool EmulationController::landAfterReplay(size_t frame, long instructions)
+bool EmulationController::landAfterReplay(size_t frame, long instructions, double framePhase)
 {
     // The frame itself first, handled as a rewind "resume here" handles it:
     // audio and the debugger's per-timeline state follow the jump, the
@@ -330,7 +362,20 @@ bool EmulationController::landAfterReplay(size_t frame, long instructions)
     // for a program that flips pages mid-frame) would show the landing
     // point with no page flip above or below the beam. Re-executing the
     // two frames that lead to `frame` rebuilds that log; it is kept across
-    // the restore below only if the run-up ends ON `frame`'s own cycle.
+    // the restore below only if the run-up ends ON `frame`'s own position:
+    // its cycle and, in that cycle, the bus masters' phase it was captured
+    // at (`framePhase`). A card Z80 can retire several instructions in one
+    // cycle (the ALS card's 6 MHz on its own RAM), so the cycle alone names
+    // the first of them, and a frame standing on a later one would have been
+    // reached early. (No frame a run-up can reach is such a frame today: a
+    // tick's capture follows a slice, which ends on the first boundary at or
+    // past its target, and the captures made between two Steps — input that
+    // arrived while stopped, a Step that exchanged bytes with a peer — put a
+    // replay barrier on their own cycle, which no run-up crosses. And with
+    // the bus at its stock speed or faster, an instruction that touches the
+    // Apple advances the cycle, so those that share one touch only the
+    // card's RAM, never the log. The target makes the landing exact by
+    // itself instead of resting on both.)
     // The machine's STATE still comes from `frame` itself.
     bool logRebuilt = false;
     {
@@ -347,7 +392,8 @@ bool EmulationController::landAfterReplay(size_t frame, long instructions)
         if (from != frame && restoreFrameForReplay(from)) {
             long count = 0;
             const uint64_t epoch = outsideEpoch();
-            logRebuilt = replayTo(target, count) && mem.getCycleCounter() == target;
+            logRebuilt = replayTo(target, count, framePhase) && mem.getCycleCounter() == target &&
+                         dmaPhaseNow() == framePhase;
             // A run-up that reached the outside took another path than the
             // original (a deterministic one cannot: what it would repeat is
             // fenced by a barrier, and it never starts before one) — and,
@@ -366,6 +412,12 @@ bool EmulationController::landAfterReplay(size_t frame, long instructions)
     mem.setKeepVideoLogOnRestore(logRebuilt);
     const bool ok = restoreFrameForReplay(frame);
     mem.setKeepVideoLogOnRestore(false);
+    // A frame that does not restore (a corrupt ring — the encoder cannot
+    // produce one, so this is defensive) may have been applied in part. Do
+    // not land on it and do not cut the ring: the caller abandons, which
+    // puts the present back. Until the bug hunt of 2026-12-03 the ring was
+    // truncated and the verb returned on whatever state the failure left.
+    if (!ok) return false;
     noteTimeJump(/*keepDebuggerMeasurements=*/true);   // the caller trims the history
     rewindTapeTo(frame);
     rewind_.truncateAfter(frame);
@@ -428,7 +480,11 @@ size_t EmulationController::capturePresent()
     const uint64_t now = mem.getCycleCounter();
     for (size_t i = rewind_.size(); i-- > 0;) {
         const uint64_t stamp = rewind_.infoAt(i).cycle;
-        if (stamp == now) {               // a tick's end, or a scrub's frame
+        // A bus master inside a cycle (dmaPhaseNow) may stand past the frame
+        // stamped on it, a Step or more later: capture the present instead,
+        // which replaces that frame (RewindBuffer::capture drops the stamps
+        // it reaches).
+        if (stamp == now && dmaPhaseNow() == 0.0) {   // a tick's end, or a scrub's frame
             // The frame stands on this cycle, but input may have arrived
             // since it was captured (a key, the pointer, while stopped): an
             // abandoned replay puts the machine back from it, and must put
@@ -513,6 +569,7 @@ EmulationController::ReplayWitness EmulationController::witnessNow() const
 {
     ReplayWitness w;
     w.cycle = mem.getCycleCounter();
+    w.phase = dmaPhaseNow();
     w.pc = processor.getProgramCounter();
     w.a = processor.getAccumulator();
     w.x = processor.getXRegister();
@@ -708,6 +765,8 @@ bool EmulationController::debugStepBack()
     // here, released after the lock (MediaFileLock.h).
     pom2::DeferMediaFileReleases deferredReleases;
     std::lock_guard<std::mutex> lk(stateMtx);
+    // Before the mutes, so it runs after them: the cards hear the verb ended.
+    struct AfterReplay { EmulationController& c; ~AfterReplay() { c.noteReplayEnded(); } } afterReplay{*this};
     const pom2::HeatReplayMute heatMute;   // to the end of the verb, every exit (header)
     const pom2::HostReplayMute hostMute;   // no card touches the host meanwhile (HostIoEpoch.h)
     noteMediaWrite();               // a pending irreversible write empties the ring
@@ -722,7 +781,9 @@ bool EmulationController::debugStepBack()
     beginReplay();
     // Count the instructions from the frame to the present...
     long count = 0;
-    const bool reached = restoreFrameForReplay(frame) && replayTo(now, count);
+    bool reached = restoreFrameForReplay(frame);
+    const double framePhase = dmaPhaseNow();   // where in its cycle the frame stands
+    reached = reached && replayTo(now, count, witness.phase);
     // ON the present — the same cycle, the same registers, the same 64 KiB.
     // A replay that arrives anywhere else took another path than the
     // original run, and one instruction before its end is a state the
@@ -730,9 +791,10 @@ bool EmulationController::debugStepBack()
     if (!reached || !standsOn(witness) || outsideEpoch() != epoch)
         return abandonReplay(present, epoch, stopBefore);
     // ...and run one fewer. (count is at least 1: the frame is before now.)
-    if (!landAfterReplay(frame, count - 1))
-        // The landing's run-up reached the outside: the present goes back.
-        return outsideEpoch() != epoch ? abandonReplay(present, epoch, stopBefore) : false;
+    if (!landAfterReplay(frame, count - 1, framePhase))
+        // The landing's run-up reached the outside, or the frame did not
+        // restore: either way the present goes back.
+        return abandonReplay(present, epoch, stopBefore);
     debugger_->dropHistoryOf(processor.getProgramCounter());   // the step just un-done
     pom2::Debugger::Hit hit;
     hit.reason = pom2::Debugger::Reason::StepBack;
@@ -751,6 +813,8 @@ bool EmulationController::debugRunBack()
     // here, released after the lock (MediaFileLock.h).
     pom2::DeferMediaFileReleases deferredReleases;
     std::lock_guard<std::mutex> lk(stateMtx);
+    // Before the mutes, so it runs after them: the cards hear the verb ended.
+    struct AfterReplay { EmulationController& c; ~AfterReplay() { c.noteReplayEnded(); } } afterReplay{*this};
     const pom2::HeatReplayMute heatMute;   // to the end of the verb, every exit (header)
     const pom2::HostReplayMute hostMute;   // no card touches the host meanwhile (HostIoEpoch.h)
     noteMediaWrite();
@@ -783,13 +847,20 @@ bool EmulationController::debugRunBack()
     // The recorded state of the frame that starts at `limit` (when it is not
     // the present): the replay of the frame before it must arrive on it.
     ReplayWitness limitWitness;
+    double framePhase = 0.0;   // the landing frame's place in its cycle (landAfterReplay)
     for (;;) {
         if (!restoreFrameForReplay(frame)) return abandonReplay(present, epoch, stopBefore);
         ReplayWitness thisFrame = witnessNow();
+        framePhase = thisFrame.phase;
         debugger_->clearHit();
         long count = 0;
+        const ReplayWitness& target = limit == now ? witness : limitWitness;
         for (;;) {
             const uint64_t cycle = mem.getCycleCounter();
+            const double phase = dmaPhaseNow();
+            // At the limit: its cycle, and in it the bus masters' phase (a
+            // card Z80 can retire several instructions in one cycle).
+            const bool atLimit = cycle == limit && phase >= target.phase;
             // The boundary AT the limit belongs to this frame's replay (the
             // next frame starts on it, its snapshot knowing nothing of an
             // access just made) — unless it is the present: where the
@@ -801,9 +872,9 @@ bool EmulationController::debugRunBack()
             // ReplayWitness): the newest one on the present, an older one on
             // the next frame's own recorded state — a replay that strays in
             // an old frame would otherwise put a stop where none happened.
-            if (cycle == limit && !standsOn(limit == now ? witness : limitWitness))
+            if (atLimit && !standsOn(target))
                 return abandonReplay(present, epoch, stopBefore);
-            if (cycle == limit && limit == now && !boundaryOpen) break;
+            if (atLimit && limit == now && !boundaryOpen) break;
             // Past the next frame's stamp: the replay left the original's
             // path, and nothing it finds from here on is history.
             if (cycle > limit) return abandonReplay(present, epoch, stopBefore);
@@ -817,10 +888,11 @@ bool EmulationController::debugRunBack()
                 hit = debugger_->lastHit();   // with its own beam cycle: the access's
                 debugger_->clearHit();
             }
-            if (cycle == limit) break;
+            if (atLimit) break;
             replayOne();
             ++count;
-            if (mem.getCycleCounter() == cycle || count >= kReplayInstructionCap)
+            if ((mem.getCycleCounter() == cycle && dmaPhaseNow() == phase) ||
+                count >= kReplayInstructionCap)
                 return abandonReplay(present, epoch, stopBefore);
         }
         if (outsideEpoch() != epoch) return abandonReplay(present, epoch, stopBefore);
@@ -833,9 +905,10 @@ bool EmulationController::debugRunBack()
         --frame;
     }
     // Land: the frame again, then `at` instructions (none: its first cycle).
-    if (!landAfterReplay(frame, at < 0 ? 0 : at))
-        // The landing's run-up reached the outside: the present goes back.
-        return outsideEpoch() != epoch ? abandonReplay(present, epoch, stopBefore) : false;
+    if (!landAfterReplay(frame, at < 0 ? 0 : at, framePhase))
+        // The landing's run-up reached the outside, or the frame did not
+        // restore: either way the present goes back.
+        return abandonReplay(present, epoch, stopBefore);
     runBackPausedAt_ = (paused && at < 0) ? mem.getCycleCounter() : ~uint64_t(0);
     debugger_->clearHistory();              // it described a future now gone
     if (at < 0) {

@@ -22,7 +22,9 @@
 //     decodes each call and pairs it with its result.
 //  2. QUIT never returns and is reported at entry; a call whose stack the
 //     program unwinds without returning is reported "(no return)".
-//  3. BDOS: a Z80 program makes three CALL 5s into a stub BDOS.
+//  3. BDOS: a Z80 program makes three CALL 5s into a stub BDOS; two Z80s
+//     under the one observer, their calls interleaved, each paired with its
+//     own return (one stack per Z80).
 //  5. SmartPort: a slot page with the SmartPort ID and a dispatch at
 //     $CnFF + 3 that answers like a Liron (steps over the inline command and
 //     list pointer, 3 bytes or 5 in the extended set); a JSR to the same
@@ -544,6 +546,43 @@ void testApplecorn()
     if (l.size() != 1) dump(dbg.osCalls());
 }
 
+// Applecorn's BRK names its error from the address BRK pushed: PCL at S+2,
+// PCH at S+3, each in page 1. With S+2 = $FF the high byte was read from
+// $0200 (bug hunt 2026-12-04), so the error number and text came from
+// another page. BRK run at SP=$00 pushes PCH at $0100 and PCL at $01FF.
+void testApplecornBrkStackWrap()
+{
+    for (uint8_t sp : { uint8_t(0x00), uint8_t(0xFF) }) {
+        Memory mem;
+        M6502 cpu(&mem);
+        mem.setCpu(&cpu);
+        mem.setIIEMode(true);
+        mem.memWrite(0xC003, 0);                 // RAMRD aux
+        mem.memWrite(0xC005, 0);                 // RAMWRT aux
+        mem.memWrite(0xC009, 0);                 // ALTZP aux
+        (void)mem.memRead(0xC08B); (void)mem.memRead(0xC08B);
+        poke(mem, 0xFFFE, { 0x00, 0xD1 });       // BRK -> $D100
+        poke(mem, 0xD100, { 0x40 });             // RTI
+        poke(mem, 0x0200, { 0x77 });             // what a page-2 read would take
+        poke(mem, 0x0800, { 0x00, 0x2A, 'H', 'I', 0x00, 0x4C, 0x05, 0x08 });
+        pom2::Debugger dbg;
+        dbg.setMemory(&mem);
+        dbg.osCalls().bind(&cpu, &mem);
+        dbg.osCalls().setApplecorn(true);
+        cpu.setDebugHook(&dbg);
+        cpu.setStackPointer(sp);
+        cpu.setProgramCounter(0x0800);
+        for (int i = 0; i < 4; ++i) cpu.run(1);
+        const auto l = lines(dbg.osCalls());
+        const std::string want = "MOS  BRK 42 \"HI\"";
+        CHECK(l.size() >= 1 && l[0].compare(0, want.size(), want) == 0);
+        if (l.empty() || l[0].compare(0, want.size(), want) != 0) {
+            std::fprintf(stderr, "  (at SP=$%02X)\n", sp);
+            dump(dbg.osCalls());
+        }
+    }
+}
+
 // CP/M-65: the BDOS ENTRY of src/bdos/dispatch.S and the BIOS jmpdispatch of
 // src/lib/biosentry.S, at addresses the trace has to find for itself.
 void testCpm65()
@@ -628,6 +667,41 @@ void testBdos()
     if (l.size() != 3) dump(t);
 }
 
+// Two card Z80s under the one observer (SlotBus hangs it on every card),
+// stepped in turn so that each enters the BDOS while the other's call is
+// open, with the same stack level and the same BDOS: every call is paired
+// with its own return. With one stack for all of them the second entry
+// closed the first as "(no return)" (bug hunt 2026-12-04).
+void testBdosTwoZ80s()
+{
+    auto busA = std::make_unique<FlatBus>();
+    auto busB = std::make_unique<FlatBus>();
+    pom2::Z80 a(*busA), b(*busB);
+    pom2::OsCallTrace t;
+    t.setBdos(true);
+    a.setObserver(&t);
+    b.setObserver(&t);
+    for (FlatBus* bus : {busA.get(), busB.get()}) {
+        bus->put(0x0005, { 0xC3, 0x00, 0xF0 });                 // JP BDOS
+        bus->put(0xF000, {
+            0x79, 0xFE, 0x0F, 0x20, 0x03,                       // LD A,C  CP 15  JR NZ,+3
+            0x3E, 0xFF, 0xC9,                                   // LD A,$FF  RET
+            0x21, 0x22, 0x00, 0x7D, 0xC9,                       // LD HL,$0022  LD A,L  RET
+        });
+        bus->ram[0x5C] = 1;
+        std::memcpy(bus->ram + 0x5D, "HELLO   COM", 11);
+    }
+    busA->put(0x0100, { 0x0E, 0x0C, 0xCD, 0x05, 0x00, 0x18, 0xFE });             // S_BDOSVER
+    busB->put(0x0100, { 0x0E, 0x0F, 0x11, 0x5C, 0x00, 0xCD, 0x05, 0x00, 0x18, 0xFE });   // F_OPEN
+    for (pom2::Z80* z : {&a, &b}) { z->reset(); z->setPC(0x0100); z->setSP(0xFF00); }
+    for (int i = 0; i < 40; ++i) { a.step(); b.step(); }
+    const auto l = lines(t);
+    CHECK(l.size() == 2);
+    CHECK(l.size() > 0 && l[0] == "BDOS $0102 S_BDOSVER -> HL=$0022");
+    CHECK(l.size() > 1 && l[1] == "BDOS $0105 F_OPEN A:HELLO.COM -> A=$FF");
+    if (l.size() != 2) dump(t);
+}
+
 void testSlotBusObserver()
 {
     pom2::OsCallTrace t;
@@ -706,6 +780,7 @@ int main()
     testMliEntryOfferedTwice();
     testMliNoReturn();
     testBdos();
+    testBdosTwoZ80s();
     testSmartPort();
     testPascal();
     testDiskHead();
@@ -713,6 +788,7 @@ int main()
     testMonitorNxtchar();
     testCoutOfferedTwice();
     testApplecorn();
+    testApplecornBrkStackWrap();
     testCpm65();
     testSlotBusObserver();
     if (g_fail) {

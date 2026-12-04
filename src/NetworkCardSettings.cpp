@@ -6,6 +6,7 @@
 
 #include "NetworkCardSettings.h"
 
+#include "AiControlServer.h"   // kDefaultPort: a port the W5100 may not claim
 #include "BuiltinNatBackend.h"
 #include "FujiNetCard.h"
 #include "FujiNetNetDevice.h"
@@ -21,7 +22,10 @@
 #include "W5100HostSockets.h"
 #include "W5100NameResolver.h"
 
+#include <cstdint>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace pom2 {
 
@@ -92,6 +96,22 @@ void configureUthernetII(UthernetIICard& card, const Settings& settings)
     // sockets, so a guest could CONNECT to 127.0.0.1:6503 and drive the AI
     // control server. Loopback is refused unless the user opts in here.
     card.chip().setAllowLoopback(settings.getBool("uthernet_allow_loopback", false));
+    // ...and POM2's own listening ports as configured, not only their
+    // defaults: with the opt-in, a guest LISTEN on a moved AI port while the
+    // server was stopped took the agent's token (bug hunt 2026-12-04).
+    std::vector<uint16_t> own{ AiControlServer::kDefaultPort, SuperSerialCard::kDefaultPort,
+                               SpTcpTransport::kDefaultPort };
+    const auto add = [&own, &settings](const std::string& key, int fallback) {
+        const int port = settings.getInt(key, fallback);
+        if (port > 0 && port <= 0xFFFF) own.push_back(static_cast<uint16_t>(port));
+    };
+    add("ai_control_port", AiControlServer::kDefaultPort);
+    add("ssc_port", SuperSerialCard::kDefaultPort);
+    for (int s = 1; s <= 7; ++s) {
+        add("ssc_port_slot" + std::to_string(s), SuperSerialCard::kDefaultPort);
+        add("fujinet_port_slot" + std::to_string(s), SpTcpTransport::kDefaultPort);
+    }
+    card.chip().setOwnListenerPorts(std::move(own));
 }
 
 bool configureFujiNet(FujiNetCard& card, const Settings& settings, int slot)
@@ -101,6 +121,7 @@ bool configureFujiNet(FujiNetCard& card, const Settings& settings, int slot)
     // host-socket door out of the guest, so it opens and closes with them.
     if (auto* net = dynamic_cast<FujiNetNetDevice*>(&card.network()))
         net->setAllowLoopback(settings.getBool("uthernet_allow_loopback", false));
+    card.setAllowLoopback(settings.getBool("uthernet_allow_loopback", false));
 
     auto& link = card.transportLink();
     link.setTimeoutMs(settings.getInt("fujinet_timeout_ms" + sk,
@@ -111,8 +132,10 @@ bool configureFujiNet(FujiNetCard& card, const Settings& settings, int slot)
     // socket, so relaying faithfully to it means the guest can never fetch
     // anything; POM2 serving N: itself is the difference between a machine
     // that browses and one that does not. Everything else still goes to the
-    // peer. Set `fujinet_builtin_network<slot> = false` for a real FujiNet
-    // board over USB, whose N: works and does far more than plain HTTP.
+    // peer. Set `fujinet_builtin_network_slot<N> = false` for a peer whose
+    // own N: works and does far more than plain HTTP (no board firmware
+    // speaks SP-over-SLIP: DEV.md § FujiNet) — that N: is outside POM2's
+    // loopback fence.
     card.setBuiltInNetwork(settings.getBool("fujinet_builtin_network" + sk, true));
 
     const std::string transport = settings.getString("fujinet_transport" + sk, "tcp");

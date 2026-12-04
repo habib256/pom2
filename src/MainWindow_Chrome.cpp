@@ -819,7 +819,9 @@ void MainWindow::renderMenuBar()
             if (ImGui::MenuItem(ICON_FA_KEYBOARD "  Shift key mod (Shift on $C063)", nullptr, &shiftMod)) {
                 settings->setBool("keyboard_shift_key_mod", shiftMod);
                 if (!settingsReadOnly()) settings->save();
-                controller->lockState().memory().setShiftKeyMod(shiftMod);
+                auto st = controller->lockState();
+                controller->noteWiringChangedLocked();   // a recording cannot keep it
+                st.memory().setShiftKeyMod(shiftMod);
             }
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip(
@@ -833,7 +835,9 @@ void MainWindow::renderMenuBar()
             if (ImGui::MenuItem(ICON_FA_GAMEPAD "  Joystick plugged into the game port", nullptr, &plugged)) {
                 settings->setBool("game_port_connected", plugged);
                 if (!settingsReadOnly()) settings->save();
-                controller->lockState().memory().setGamePortConnected(plugged);
+                auto st = controller->lockState();
+                controller->noteWiringChangedLocked();
+                st.memory().setGamePortConnected(plugged);
             }
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip(
@@ -851,11 +855,12 @@ void MainWindow::renderMenuBar()
             const int cur = std::clamp(settings->getInt("keyboard_shift_key_mod_ii", 0), 0, 3);
             if (ImGui::BeginMenu(ICON_FA_KEYBOARD "  Shift key mod")) {
                 for (int i = 0; i < 4; ++i)
-                    if (ImGui::MenuItem(kWirings[i], nullptr, cur == i)) {
+                    if (ImGui::MenuItem(kWirings[i], nullptr, cur == i) && i != cur) {
                         settings->setInt("keyboard_shift_key_mod_ii", i);
                         if (!settingsReadOnly()) settings->save();
-                        controller->lockState().memory().setIiShiftWiring(
-                            pom2::PaddleInputs::IiShiftWiring(i));
+                        auto st = controller->lockState();
+                        controller->noteWiringChangedLocked();
+                        st.memory().setIiShiftWiring(pom2::PaddleInputs::IiShiftWiring(i));
                     }
                 ImGui::EndMenu();
             }
@@ -876,7 +881,9 @@ void MainWindow::renderMenuBar()
             if (ImGui::MenuItem(ICON_FA_TOGGLE_ON "  40/80 switch in the 40-column position", nullptr, &forty)) {
                 settings->setBool("iic_40col_switch", forty);
                 if (!settingsReadOnly()) settings->save();
-                controller->lockState().memory().setIic40ColumnSwitch(forty);
+                auto st = controller->lockState();
+                controller->noteWiringChangedLocked();
+                st.memory().setIic40ColumnSwitch(forty);
             }
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip(

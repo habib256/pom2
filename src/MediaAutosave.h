@@ -60,6 +60,7 @@
 #include "Logger.h"
 #include "MediaFileLock.h"
 #include "MediaNotch.h"
+#include "ServedMediaFiles.h"
 #include "Utf8Path.h"
 
 #include <algorithm>
@@ -248,7 +249,10 @@ inline std::string divertedSiblingFor(const std::string& path)
     char stamp[32];
     std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
     const std::string base = pom2::utf8(p.stem()) + ".guest-" + stamp;
-    for (int n = 1; n < 1000; ++n) {
+    // A million names: the directory runs out of room long before the loop
+    // does, so the unchecked `-x` name below is not reached in practice (it
+    // was after 999, and a diverted commit then replaced an existing file).
+    for (int n = 1; n < 1000000; ++n) {
         fs::path candidate = p.parent_path() /
             pom2::fsPath(base + (n > 1 ? "-" + std::to_string(n) : std::string()) +
              pom2::utf8(p.extension()));
@@ -514,14 +518,14 @@ inline std::size_t refreshMountedMediaFiles(
     return live.size();
 }
 
-/// Whether a live medium holds `path` — the FILE, whatever its spelling: a
-/// symlink, a relative path, or another case on a case-insensitive host
-/// (`equivalent` asks the file system), and the same key as `mediaPathKey`
-/// when the file is gone. Then whether a drive of ANOTHER POM2 process on
-/// this computer holds it (`mediaFileLockedElsewhere`, by the path's text and
-/// its canonical form; "no" whenever that cannot be told). Stats: never call
-/// it with `stateMutex` held.
-inline bool mediaFileIsMounted(const std::string& path)
+/// Whether a live medium of THIS process holds `path` — the FILE, whatever
+/// its spelling: a symlink, a relative path, or another case on a
+/// case-insensitive host (`equivalent` asks the file system), and the same
+/// key as `mediaPathKey` when the file is gone. The table only: no lock file
+/// is asked, so a holder that also took one (the ADT server's claim,
+/// ServedMediaFiles.h) can ask it after its own claim. Stats: never call it
+/// with `stateMutex` held.
+inline bool mediaFileHeldByDrive(const std::string& path)
 {
     if (path.empty()) return false;
     const std::string key = mediaPathKey(path);
@@ -530,7 +534,19 @@ inline bool mediaFileIsMounted(const std::string& path)
         if (std::filesystem::equivalent(pom2::fsPath(held), pom2::fsPath(path), ec) && !ec) return true;
         if (mediaPathKey(held) == key) return true;
     }
-    return mediaFileLockedElsewhere(path);
+    return false;
+}
+
+/// `mediaFileHeldByDrive`, or a file this process's ADT server serves
+/// (`mediaFileServed`, ServedMediaFiles.h), then whether ANOTHER POM2
+/// process on this computer holds it — a drive, or a file its ADT server
+/// serves (`mediaFileLockedElsewhere`, by the path's text and its canonical
+/// form; "no" whenever that cannot be told). Stats: never call it with
+/// `stateMutex` held.
+inline bool mediaFileIsMounted(const std::string& path)
+{
+    if (path.empty()) return false;
+    return mediaFileHeldByDrive(path) || mediaFileServed(path) || mediaFileLockedElsewhere(path);
 }
 
 /// What a commit finds at a side file it is about to write (see
@@ -616,6 +632,21 @@ inline void noteMediaSideFileNotch(const std::string& path, bool notched)
     if (it != order.sideFiles.end()) it->second.notched = notched;
 }
 
+/// A mount read `path` and found `mounted`. If this process wrote that file
+/// EARLIER and it no longer looks like what was written, the record of that
+/// write describes a file that is gone: forgotten, so that mediaFileIsOurs's
+/// "has this process written since the mount?" is not answered from another
+/// mount's history (a backup put back with an older date, then remounted,
+/// had every save diverted — bug hunt 2026-12-03, second pass).
+inline void forgetStaleOwnMediaStamp(const std::string& path, const MediaFileStamp& mounted)
+{
+    if (!mounted.known) return;
+    auto& order = detail::MediaCommitOrder::instance();
+    std::lock_guard<std::mutex> lk(order.m);
+    const auto it = order.own.find(mediaPathKey(path));
+    if (it != order.own.end() && !it->second.sameTimeAndSize(mounted)) order.own.erase(it);
+}
+
 /// Whether the file at `path` is still the one a mount read (`mounted`) or
 /// the one this process last wrote there: false means another program
 /// replaced it. A hard disk's commit asks this (Block512Backing.cpp); a
@@ -624,7 +655,7 @@ inline bool mediaFileIsOurs(const std::string& path, const MediaFileStamp& mount
 {
     if (!mounted.known) return true;
     MediaFileStamp now = stampMediaFile(path, /*withHash=*/false);
-    if (!now.known || now.sameTimeAndSize(mounted)) return true;
+    if (!now.known) return true;
     auto& order = detail::MediaCommitOrder::instance();
     MediaFileStamp own;
     {
@@ -632,9 +663,20 @@ inline bool mediaFileIsOurs(const std::string& path, const MediaFileStamp& mount
         const auto it = order.own.find(mediaPathKey(path));
         if (it != order.own.end()) own = it->second;
     }
+    // The file as it was AT MOUNT stops being ours once this process has
+    // written it since: found like that again, it was put back from outside
+    // (a backup restored with its date, a sync client's older version), and
+    // patching the guest's dirty blocks onto it cross-links the volume —
+    // the very case this test exists for, accepted for the whole life of
+    // the mount until 2026-12-03 (commitMediaInOrder has the floppies'
+    // half). "Since" is read off the two dates: this function is not told
+    // which mount wrote.
+    const bool atMount = !own.known || own.mtime <= mounted.mtime;
+    if (atMount && now.sameTimeAndSize(mounted)) return true;
     if (own.known && now.sameTimeAndSize(own)) return true;
     now = stampMediaFile(path, /*withHash=*/true);
-    return (mounted.hash != 0 && now.hash == mounted.hash) || (own.known && own.hash != 0 && now.hash == own.hash);
+    return (atMount && mounted.hash != 0 && now.hash == mounted.hash) ||
+           (own.known && own.hash != 0 && now.hash == own.hash);
 }
 
 /// After a commit this process made outside commitMediaInOrder (a hard
@@ -722,13 +764,22 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
         MediaFileStamp now = stampMediaFile(path, /*withHash=*/false);
         const auto ownIt = order.own.find(pathKey);
         const MediaFileStamp* own = ownIt != order.own.end() ? &ownIt->second : nullptr;
+        // The file as it was AT MOUNT is ours only until this mount has
+        // written it once. After that, a file that looks like the mount-time
+        // one again was put back from outside (a backup restored with its
+        // date, a sync client's older version) — exactly the case this check
+        // exists for — and until 2026-12-03 it was taken as ours for the
+        // whole life of the mount: the next commit laid the guest's dirty
+        // tracks over the restored base (a sector image: catalog from now,
+        // data from then), or replaced the restore whole.
+        const bool atMount = mount.landed == 0 || !own;
         bool ours = !now.known                       // gone: recreating loses nothing
-                 || now.sameTimeAndSize(mounted)
+                 || (atMount && now.sameTimeAndSize(mounted))
                  || (own && now.sameTimeAndSize(*own));
         if (!ours) {
             now  = stampMediaFile(path, /*withHash=*/true);
             ours = !now.known
-                || (mounted.hash != 0 && now.hash == mounted.hash)
+                || (atMount && mounted.hash != 0 && now.hash == mounted.hash)
                 || (own && own->hash != 0 && now.hash == own->hash);
         }
         if (!ours) {

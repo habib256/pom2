@@ -232,7 +232,7 @@ void RewindBuffer::capture(M6502& cpu, Memory& mem, uint64_t sideMark)
     dropAbandonedFuture(mem.getCycleCounter());
 
     // Serialize current state into captureScratch_ (the memory-backed writer
-    // assigns the blob on scope exit).
+    // writes straight into it; the scope only ends the writer).
     {
         SnapshotWriter w(captureScratch_);
         captureMachineState(w, cpu, mem, /*includeSlots=*/true);

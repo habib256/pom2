@@ -952,7 +952,7 @@ private:
 
     // Populate signalBuf from RAM for the active display state. Returns
     // true on success (HGR / DHGR / 40-col text / lo-res / DLGR).
-    // Always called from render() when hiResMode == ColorCompositeOE.
+    // Called from render() for ColorCompositeOE, ColorCompositeOECpu and ColorAppleWin, and from finishBurstFrame for a killed-burst line on the LUT pipelines.
     // `events` is the mid-frame video soft-switch log: when non-empty the
     // signal is recomposed band-by-band (beam-racing) so mid-scanline mode
     // switches land in the composite waveform; when empty the whole frame is
@@ -1052,7 +1052,7 @@ private:
     static uint16_t hgrRowAddress(int y, bool page2);
 
     // Apple II lo-res palette (16 colours) — [D] MAME apple2_palette[] @
-    // mame0287, from the "Apple II Video Display Theory" spreadsheet.
+    // mame0289, from the "Apple II Video Display Theory" spreadsheet.
     static const uint32_t kLoResPalette[16];
     /// The composite palette of the machine rendered: kLoResPalette, or on
     /// a PAL //e the colours of its own encoder (PalColourEncoder.h).

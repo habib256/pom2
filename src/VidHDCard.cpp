@@ -70,7 +70,7 @@ bool VidHDCard::textColours(uint32_t& fg, uint32_t& bg) const
 
 void VidHDCard::onVideoSoftSwitchWrite(uint16_t addr, uint8_t value)
 {
-    // AppleWin VidHD.cpp:93-99 (`VideoIOWrite`, the IIgs registers). The
+    // AppleWin VidHD.cpp:94-98 @ d3c98bae (`VideoIOWrite`, the IIgs registers). The
     // broadcast also carries the Chat Mauve's switches; the card ignores
     // every address but these four.
     switch (addr) {
@@ -105,7 +105,7 @@ void VidHDCard::paintPicture(uint32_t* dst, uint32_t /*lit*/, uint32_t dark,
             // 320 mode (pom2gs VGC.cpp drawShrLine): high nibble first, each
             // dot doubled. Colour fill (SCB bit 5): index 0 repeats the
             // previous dot's colour. The colour a fill line STARTS from is the
-            // IIgs VGC's — [D] MAME apple2video.cpp:922-929 @ mame0287, relaying
+            // IIgs VGC's — [D] MAME apple2video.cpp:1070-1077 @ mame0289, relaying
             // "hardware testing by John Brooks" (unpublished, not seen) —
             // `fillmode_init[scb & 0x1f]` (SCB bits 0-4: the palette and the
             // reserved bit 4) — entry 2 for palette 0 with bit 4 clear, else
@@ -129,7 +129,7 @@ void VidHDCard::paintPicture(uint32_t* dst, uint32_t /*lit*/, uint32_t dark,
             }
         } else {
             // 640 mode: four 2-bit dots, MSB pair first, each column of four
-            // from its own palette quarter (VidHD.cpp:143-157; IIgs HW Ref
+            // from its own palette quarter (VidHD.cpp:152-168 @ d3c98bae; IIgs HW Ref
             // table 4-21).
             static constexpr int kOff[4] = { 8, 12, 0, 4 };
             for (int b = 0; b < kBytesPerLine; ++b) {

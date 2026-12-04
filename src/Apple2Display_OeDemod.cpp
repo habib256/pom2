@@ -164,7 +164,7 @@ void Apple2Display::renderCompositeOeCpu(int rows)
             }
             const float Ur = U * hueCs - V * hueSn;
             const float Vr = U * hueSn + V * hueCs;
-            // YUV → RGB (OpenEmulator libemulation OpenGLCanvas.cpp).
+            // YUV → RGB (libemulation OpenGLCanvas.cpp:949-951 @ 8288db41).
             float r = Y                  + 1.139883f * Vr;
             float g = Y - 0.394642f * Ur - 0.580622f * Vr;
             float b = Y + 2.032062f * Ur;

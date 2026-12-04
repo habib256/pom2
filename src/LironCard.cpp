@@ -560,6 +560,10 @@ bool looksLike35(const std::string& path)
     std::string ext = pom2::utf8(pom2::fsPath(path).extension());
     for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (ext == ".hdv") return false;
+    // A .woz goes to the 3.5" loader WHATEVER it says it is: "not 3.5" here
+    // means "a hard disk", and a 5.25" capture read as raw blocks would be
+    // worse. Disk35Image refuses it by its INFO disk type, with the message
+    // that says where it belongs (it did not until 2026-12-03).
     if (ext == ".woz" || ext == ".moof") return true;
     if (ext == ".2mg") return classifyDiskForSlot(path) == DiskSlotClass::Sony35;
     std::error_code ec;
@@ -575,7 +579,7 @@ int looksLike35Read(const std::string& path, const std::vector<uint8_t>& bytes)
     std::string ext = pom2::utf8(pom2::fsPath(path).extension());
     for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (ext == ".hdv") return 0;
-    if (ext == ".woz" || ext == ".moof") return 1;
+    if (ext == ".woz" || ext == ".moof") return 1;   // the loader sorts a 5.25" WOZ out (looksLike35)
     if (ext == ".2mg") {
         if (bytes.size() < 64 || std::memcmp(bytes.data(), "2IMG", 4) != 0) return -1;
         const std::uint64_t off = bytes[24] | (bytes[25] << 8) | (bytes[26] << 16) |

@@ -409,8 +409,10 @@ void testSmartPortMediaIdentity()
         constexpr size_t current = pom2::SmartPortCard::kMaxUnits;
         std::vector<uint8_t> v3(blob.begin(), blob.begin() + 4 + 8 * kPerUnit);
         v3[2] = 3;
+        // The call-engine tail only: v5's chain numbering sits between it and
+        // the identities, and a v3 blob has none.
         v3.insert(v3.end(), blob.begin() + 4 + current * kPerUnit,
-                  blob.end() - current * 8);
+                  blob.end() - current * 8 - pom2::SmartPortCard::kChainTail);
         v3.insert(v3.end(), blob.end() - current * 8,
                   blob.end() - (current - 8) * 8);
         pom2::SmartPortCard restored(5);

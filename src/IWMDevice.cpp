@@ -231,7 +231,7 @@ void IWMDevice::setSony35(Sony35Drive* drive)
         // 173.7 s for 1600 blocks whatever the interleave, where a turning
         // disk takes 97.6 s at 4:1 and 248.0 s at 2:1 (DEV § SmartPort 3.5"
         // stack, "Timing"). [D] MAME anchors on `mon_w` spin-up only
-        // (floppy.cpp:781-811 @ mame0287).
+        // (floppy.cpp:809-839 @ mame0289).
         revStart35_ = now_;
         sony_->invalidateCache();
         if (motorOn) notifyMonW(false); // raise mon_w on new drive

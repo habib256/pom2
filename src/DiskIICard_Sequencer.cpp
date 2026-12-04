@@ -141,7 +141,7 @@ void DiskIICard::applyLssOp(uint8_t op)
             break;
         case 0xA: case 0xE:
             // The WPT line, not the medium's flag: MAME
-            // `floppy_image_device::wpt_r()` (floppy.cpp:817-820) is
+            // `floppy_image_device::wpt_r()` (floppy.cpp:803-806 @ f34f0250) is
             // `m_wpt || (m_phases & 2)` — stepper phase 1 drives the
             // same wire, which is why RWTS drops all phases before it
             // asks. POM2 already modelled the WRITE half of this
@@ -177,11 +177,19 @@ void DiskIICard::applyLssOp(uint8_t op)
 //     only a register already at $00 stays $00. POM2's own sequencer has the
 //     same shape (DiskIICard_Sequencer.cpp). Nothing here writes: there is no
 //     medium to take the flux.
+//
+// With no pulse and the switches still, the sequencer is a closed loop of a
+// few states. A long catch-up — a state restored from an older POM2, which
+// synced an empty drive only when it was read (a session's clock could stand
+// minutes behind, and a crafted one 2^62 cycles: an endless loop under the
+// state lock, bug hunt 2026-12-04) — settles, measures that loop's period
+// and skips whole periods of it: the same state, exactly, for a few hundred
+// cycles of work.
 void DiskIICard::stepEmptyDrive(uint64_t extraCycles)
 {
     const uint64_t target = cpuCycleTotal * 2 + extraCycles;
     address = static_cast<uint8_t>(address | 0x10);   // PULSE inactive
-    while (lssCycle < target) {
+    const auto step = [this] {
         if (lssTable_) {
             applyLssOp(p6Rom[address]);
         } else {
@@ -189,5 +197,22 @@ void DiskIICard::stepEmptyDrive(uint64_t extraCycles)
             ownSequencerStep(images[activeDrive], headQuarterTrack[activeDrive], 0);
         }
         ++lssCycle;
+    };
+    // Everything the next step depends on (lssCycle aside: no op reads it).
+    const auto state = [this] {
+        return uint64_t{address} | uint64_t{lssData} << 8 |
+               uint64_t(static_cast<uint8_t>(seqCount_)) << 16 |
+               uint64_t((seqSeen_ ? 1 : 0) | (seqPending_ ? 2 : 0) |
+                        (seqWriteBit_ ? 4 : 0) | (writeLineActive ? 8 : 0)) << 24;
+    };
+    constexpr uint64_t kSettle = 256, kLongestLoop = 64;
+    if (lssCycle < target && target - lssCycle > 4 * (kSettle + kLongestLoop)) {
+        for (uint64_t i = 0; i < kSettle; ++i) step();
+        const uint64_t mark = state();
+        for (uint64_t p = 1; p <= kLongestLoop; ++p) {
+            step();
+            if (state() == mark) { lssCycle += (target - lssCycle) / p * p; break; }
+        }
     }
+    while (lssCycle < target) step();
 }

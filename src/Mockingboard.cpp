@@ -19,6 +19,7 @@
 #include "AyPsgSynth.h"
 #include "ByteIO.h"
 #include "CpuClock.h"
+#include "HostIoEpoch.h"
 #include "HostPacing.h"
 #include "M6502.h"
 
@@ -266,7 +267,7 @@ struct MockingboardCard::AudioSrc : public AudioSource, public RateAware
     // speech chip to BOTH channels at unity (`:186-189`) — so speech sits
     // centred while the two PSGs are hard-panned. AppleWin splits it the
     // same way, and says so in terms of the slot window rather than the
-    // chips: `MockingboardCardManager.cpp:388-407`, "L = Address.b7=0,
+    // chips: `MockingboardCardManager.cpp:431-450` @ d3c98bae (388-407 @ 6c579da5), "L = Address.b7=0,
     // R = Address.b7=1" — i.e. VIA1's AY ($Cn00) left, VIA2's ($Cn80)
     // right, which is the pairing POM2 indexes as ay_[0] / ay_[1].
     //
@@ -1598,10 +1599,13 @@ void MockingboardCard::queueAyEvent(int chip, uint8_t reg, uint8_t val)
     ayEvents_.push_back(AyRegEvent{ busNow_,
                                     static_cast<uint8_t>(chip), reg, val });
     // AUDIO-013: kRegAyReset and aymusic::kResetReg are the same $FF.
-    if (ayCapture_)
+    // A Step Back / Run Back re-executes the past: not music played now
+    // (onReplayEnded re-syncs the capture once it is over).
+    const bool live = !pom2::HostReplayMute::active();
+    if (ayCapture_ && live)
         ayCapture_->writes.push_back(pom2::aymusic::Write{
             ayCaptureStamp(), static_cast<uint8_t>(chip), reg, val });
-    if (inspectorTrace_ && busNow_ < inspectorTrace_->endCycle) {
+    if (inspectorTrace_ && live && busNow_ < inspectorTrace_->endCycle) {
         auto& trace = *inspectorTrace_;
         // The instruction-boundary correction can step back a few cycles.
         const auto last = trace.writes.empty() ? trace.startCycle : trace.writes.back().cycle;
@@ -1636,7 +1640,7 @@ uint64_t MockingboardCard::ayCaptureStamp()
 void MockingboardCard::ayCaptureResync(bool timeJump)
 {
     inspectorTrace_.reset();
-    if (!ayCapture_) return;
+    if (!ayCapture_ || pom2::HostReplayMute::active()) return;   // a replay's restore
     // A load from ANOTHER moment may be far ahead too (a session from a
     // longer run): left to ayCaptureStamp, that became hours of silence in
     // the VGM (bug hunt round 2). Re-anchor so the capture goes on from its
@@ -1647,6 +1651,14 @@ void MockingboardCard::ayCaptureResync(bool timeJump)
         for (uint8_t r = 0; r < 14; ++r)
             ayCapture_->writes.push_back(pom2::aymusic::Write{
                 stamp, static_cast<uint8_t>(chip), r, ay_[chip]->regs[r] });
+}
+
+void MockingboardCard::onReplayEnded()
+{
+    std::lock_guard<std::mutex> lk(mtx);
+    if (!ayCapture_) return;
+    (void)syncedBusNow();
+    ayCaptureResync(/*timeJump=*/true);   // the registers where the verb left them
 }
 
 void MockingboardCard::startAyCapture(int cyclesPerFrame)
