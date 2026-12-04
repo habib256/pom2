@@ -23,6 +23,7 @@ a2osx_boot
 abstraction_catalog
 accelerator_clock_chunk
 acme_report
+adt_server
 ai_control_json
 ai_control_mem_bank
 ai_control_server_smoke
@@ -160,6 +161,7 @@ diskii_track_reach_weak
 diskii_unformatted_disk
 diskii_write_burst
 diskii_write_integrity
+diskii_write_window
 display_beam_regressions
 display_dirty_skip
 display_golden_hash

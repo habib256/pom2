@@ -64,6 +64,7 @@
 #include "Pom2SfxHost.h"
 #include "sfxbeep/SfxEditor.h"
 #include "Pom2AyKeysHost.h"
+#include "RealHardware_ImGui.h"   // Tools > Real hardware (MainWindow_RealHardware.cpp)
 #include "aykeys/AyKeysEditor.h"
 #include "MouseCoordinator.h"
 #include "NetworkCoordinator.h"
@@ -197,6 +198,8 @@ MainWindow::MainWindow(bool forceIIPlus)
                       // can clear the same ring from another thread.
                       std::lock_guard<std::mutex> lk(controller->stateMutex());
                       controller->rewind().clear();
+                      // A recording of host input cannot follow its cards out.
+                      controller->endInputJournalLocked("the machine's cards were changed");
                   }
                   storageCoordinator_->clearAutoProvisioned();
               },
@@ -912,8 +915,9 @@ MainWindow::MainWindow(bool forceIIPlus)
     // the last session left it on — fresh users opt in via the panel.
     aiPortInput   = settings->getInt   ("ai_control_port",   aiPortInput);
     aiTokenInput  = settings->getString("ai_control_token",  "");
+    aiEnvToken_   = pom2::AiControlServer::environmentToken();   // beats it, every start
     aiServer->attach(controller.get(), display.get(), primaryDiskII(), primaryHdvCard());
-    aiServer->setAuthToken(aiTokenInput);
+    aiServer->setAuthToken(aiEnvToken_.empty() ? aiTokenInput : aiEnvToken_);
     aiServer->setProfileLabel(std::string(pom2::profileConfig(activeProfile).displayName));
     if (settings->getBool("ai_control_enable", false)) {
         aiServer->start(static_cast<uint16_t>(aiPortInput));
@@ -1082,17 +1086,11 @@ bool MainWindow::startAiControlFromCli(unsigned short port, std::string& errOut)
     // Origin/Host rebinding fence in checkAuth — and says so in the log.
     //
     // Precedence: POM2_AI_CONTROL_TOKEN (a CI step that must not write the
-    // settings file) beats `ai_control_token` from state.cfg.
-    // Every test is on the token the server will ENFORCE (trimmed): a variable
-    // that is only whitespace (`"${TOKEN} "` with TOKEN unset) counts as
-    // unset rather than silently replacing the configured secret with none.
-    std::string token = aiTokenInput;
-    if (const char* envTok = std::getenv("POM2_AI_CONTROL_TOKEN")) {
-        if (!pom2::AiControlServer::normalizeToken(envTok).empty()) {
-            token = envTok;
-            aiEnvToken_ = envTok;
-        }
-    }
+    // settings file) beats `ai_control_token` from state.cfg — here as at
+    // every start (AiControlServer::environmentToken, read by the ctor).
+    // A variable that is only whitespace counts as unset.
+    if (aiEnvToken_.empty()) aiEnvToken_ = pom2::AiControlServer::environmentToken();
+    const std::string token = aiEnvToken_.empty() ? aiTokenInput : aiEnvToken_;
     const std::string enforced = pom2::AiControlServer::normalizeToken(token);
     if (!enforced.empty() && enforced.size() < pom2::AiControlServer::kMinTokenLength) {
         pom2::log().warn("CLI",
@@ -1130,6 +1128,7 @@ MainWindow::~MainWindow()
     aiServer->stop();
     controller->stop();
     memHeatmap_->detach(*controller);   // Memory and the debugger point into it
+    debuggerPanel->detachTrace(*controller);   // so does the debugger's trace
     // A WAV take in progress: the audio thread must stop pushing into the
     // ring before the ring dies. The take itself is dropped (no name chosen).
     if (wavRing_) controller->audio().setCaptureRing(nullptr);

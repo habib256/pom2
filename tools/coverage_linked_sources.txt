@@ -15,6 +15,7 @@
 # and they can never appear in the measured set — the first armed run
 # (2026-09-15) failed on exactly those three.
 src/AbstractionCatalog.cpp
+src/AdtServer.cpp
 src/AiControlServer.cpp
 src/AiControlServer_Program.cpp
 src/AlfMusicCard.cpp

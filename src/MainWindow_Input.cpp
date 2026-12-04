@@ -1280,6 +1280,8 @@ void MainWindow::onFileDrop(int count, const char** paths, bool atPointer)
     // An AY tune (.pt3/.vgm/.vgz/.ym) goes to Tools > AY Keyboard, which plays
     // it on its own chips: it is no disk, and nothing to mount or boot.
     if (routeAyTuneDrop(count, paths)) return;
+    // A .po/.hdv dropped ON the Real hardware window is a volume to serve.
+    if (routeRealHardwareDrop(count, paths, atPointer)) return;
     if (atPointer && window) {
         double x = 0, y = 0;
         glfwGetCursorPos(window, &x, &y);

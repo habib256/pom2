@@ -90,7 +90,7 @@ enum class PanelId : std::size_t {
     MemViewer, MemViewer2, MemViewer3, MemViewer4, MemViewer5, MemViewer6, MemViewer7,
     MemViewer8, Debugger, ScreenInspector, Watch, MemBar, MemBarH, MemGrid,
     MemHeatmap,
-    HgrPaint, TextEditor, PageMonitor, HgrSprite, AyKeys, AiControl,
+    HgrPaint, TextEditor, PageMonitor, HgrSprite, AyKeys, RealHardware, AiControl,
     Welcome, RomStatus, Abstraction, DiskInspector,
     Count,
 };
@@ -330,6 +330,11 @@ inline constexpr PanelInfo kPanelCatalog[] = {
   "A piano on an AY-3-8910, and a PT3 / VGM / YM player, through POM2's\n"
   "own Mockingboard synthesis on private chips: no card, no running\n"
   "machine needed. The registers show live; the notes light up." },
+{ PanelId::RealHardware, "panel.realhardware", "Real hardware", PanelGroup::Tools,
+  "show_real_hardware", nullptr,
+  "Serve disk images to a REAL Apple II over a serial cable: POM2 as the\n"
+  "host of a VSDrive driver (A2 File Cmd's, ADTPro's). Not a part of the\n"
+  "emulated machine." },
 { PanelId::AiControl, "panel.aicontrol", "AI Control (HTTP)...", PanelGroup::Tools,
   "show_ai_control", nullptr,
   "Loopback HTTP control server: keys, screenshots, snapshots, reset." },

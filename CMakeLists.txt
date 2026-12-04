@@ -495,6 +495,10 @@ set(SOURCES
     src/sfxbeep/SfxPulse.cpp
     src/Pom2AyKeysHost.cpp
     src/MainWindow_AyKeys.cpp
+    src/MainWindow_RealHardware.cpp
+    src/RealHardware_ImGui.cpp
+    src/AdtHost.cpp
+    src/AdtServer.cpp
     src/aykeys/AyKeysEditor.cpp
     src/aykeys/AyKeysEngine.cpp
     src/aykeys/AyRegisterStream.cpp
@@ -1029,6 +1033,10 @@ set(POM2_FRONTEND_SOURCES
     src/sfxbeep/SfxPulse.cpp
     src/Pom2AyKeysHost.cpp
     src/MainWindow_AyKeys.cpp
+    src/MainWindow_RealHardware.cpp
+    src/RealHardware_ImGui.cpp
+    src/AdtHost.cpp
+    src/AdtServer.cpp
     src/aykeys/AyKeysEditor.cpp
     src/aykeys/AyKeysEngine.cpp
     src/aykeys/AyRegisterStream.cpp
@@ -1053,6 +1061,7 @@ set(POM2_FRONTEND_SOURCES
     # anywhere lower would just be a lie the guard then enforces.
     src/pom2_bench.cpp
     src/pom2_corpus.cpp
+    src/pom2_adt.cpp
     src/pom2_cpm.cpp
     src/pom2_disk.cpp
     src/pom2_dos33.cpp
@@ -2822,6 +2831,20 @@ add_executable(pom2_cpm
 target_include_directories(pom2_cpm PRIVATE ${POM2_SRC_DIR})
 endif()
 
+# ─── pom2_adt ─────────────────────────────────────────────────────────────
+# Host tool: POM2 as the host of a REAL Apple II over a serial cable — serve
+# ProDOS-order images as VSDrive volumes (src/AdtServer.h,
+# docs/adt_server_plan.md).
+if(NOT EMSCRIPTEN)
+add_executable(pom2_adt
+    src/pom2_adt.cpp
+    src/AdtServer.cpp
+    src/VsDriveProtocol.cpp
+    src/SerialPort.cpp
+)
+target_include_directories(pom2_adt PRIVATE ${POM2_SRC_DIR})
+endif()
+
 # ─── pom2_dos33 ───────────────────────────────────────────────────────────
 # Host tool: catalog / get / put / rm on a DOS 3.3 disk image, and an
 # Applesoft file as a text listing (src/Dos33DiskFs.h, ApplesoftListing.h).
@@ -3072,6 +3095,10 @@ if(TARGET pom2_headless)
 endif()
 if(TARGET pom2_cpm)
     install(TARGETS pom2_cpm
+            RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+endif()
+if(TARGET pom2_adt)
+    install(TARGETS pom2_adt
             RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 endif()
 if(TARGET pom2_dos33)

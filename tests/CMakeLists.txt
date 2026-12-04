@@ -9828,6 +9828,19 @@ endif()
 add_test(NAME diskii_insert_thread_stack COMMAND test_diskii_insert_thread_stack)
 set_tests_properties(diskii_insert_thread_stack PROPERTIES TIMEOUT 15)
 
+# ─── The Disk II write head's window (bug hunt 2026-12-04) ───────────────
+# A 30 s write window on a 512 KiB thread (the macOS CPU worker's stack): the
+# WOZ splice recursed once per revolution and overflowed it. Also: an erase
+# with no transition, a step with Q7 high, Q6/Q7 kept at motor-on (both
+# sequencers), RESET selects drive 1 and keeps the burst, the legacy gate's
+# phase-1 inhibit, and the session clocks (a hostile empty-drive catch-up, a
+# negative stopped angle, an ancient open window).
+add_executable(test_diskii_write_window diskii_write_window_test.cpp)
+target_include_directories(test_diskii_write_window PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_diskii_write_window PRIVATE pom2_core_test)
+add_test(NAME diskii_write_window COMMAND test_diskii_write_window)
+set_tests_properties(diskii_write_window PROPERTIES TIMEOUT 60)
+
 # ─── Mockingboard emuCycles timeline test ──────────────────────────────
 # The two ways the cycle-stamped stream stops describing the machine: a
 # backward jump of the cycle counter (rewind / snapshot load), which used
@@ -9956,6 +9969,22 @@ endif()
 add_test(NAME serial_port COMMAND test_serial_port
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_tests_properties(serial_port PROPERTIES TIMEOUT 20)
+
+# 2b. AdtServer: the VSDrive protocol served on a host serial port, for a
+# real Apple II (docs/adt_server_plan.md). Same pty harness, same SKIP.
+add_executable(test_adt_server
+    adt_server_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/AdtServer.cpp
+    ${CMAKE_SOURCE_DIR}/src/VsDriveProtocol.cpp
+    ${CMAKE_SOURCE_DIR}/src/SerialPort.cpp
+)
+target_include_directories(test_adt_server PRIVATE ${CMAKE_SOURCE_DIR}/src)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(test_adt_server PRIVATE Threads::Threads)
+endif()
+add_test(NAME adt_server COMMAND test_adt_server
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_tests_properties(adt_server PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
 
 # 3. The SP-over-SLIP session layer against an in-process fake FujiNet.
 # The FujiNet serial transport over a pty (TODO G5-13). POSIX only.
