@@ -136,10 +136,13 @@ namespace {
 void crossColourOfLine(const std::uint8_t* dots, int width, int line, float sw,
                        float* u, float* v)
 {
-    constexpr int   kMax = 560;
-    constexpr float kTwoPi = 6.28318530718f;
-    constexpr float kCyclesPerDot  = 4.43361875f / 14.2505f;   // 0.311120
-    constexpr float kCyclesPerLine = kCyclesPerDot * 912.0f - 283.0f;   // frac(283.7416) = 0.7416
+    // `static`: the table's initialiser below is a capture-less lambda, and
+    // MSVC (C3493) does not let one read a local constexpr float — GCC and
+    // Clang do. A static needs no capture on any of the three.
+    static constexpr int   kMax = 560;
+    static constexpr float kTwoPi = 6.28318530718f;
+    static constexpr float kCyclesPerDot  = 4.43361875f / 14.2505f;   // 0.311120
+    static constexpr float kCyclesPerLine = kCyclesPerDot * 912.0f - 283.0f;   // frac(283.7416) = 0.7416
     const float kc = kTrapOutStripeContrast, ks = 0.5f * (1.0f - kc);
     float pu[kMax], pv[kMax];
     const int w = std::min(width, kMax);
