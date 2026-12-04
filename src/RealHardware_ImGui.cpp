@@ -17,7 +17,6 @@
 #include "RealHardware_ImGui.h"
 
 #include "FilePathPicker.h"
-#include "MediaAutosave.h"   // mediaFileIsMounted
 #include "Settings.h"
 #include "Utf8Path.h"
 #include "imgui.h"
@@ -138,16 +137,16 @@ void RealHardwarePanel::render(bool& open, Settings& settings, bool readOnly)
             c.baud     = baud_;
             c.volumes  = {std::string(volume_[0].data()), std::string(volume_[1].data())};
             c.readOnly = readOnly_;
-            // Never an image the EMULATOR has in a drive: the protocol serves
-            // its own copy of the file, and the two sets of writes — the real
+            // Never an image the EMULATOR has in a drive, and, while it is
+            // served, never one a drive can take: the protocol serves its
+            // own copy of the file, and the two sets of writes — the real
             // Apple's and the emulated one's — would be interleaved in it.
-            refusal_.clear();
-            for (const std::string& v : c.volumes)
-                if (!v.empty() && mediaFileIsMounted(v))
-                    refusal_ = v + " is mounted in the emulator: eject it there first.";
-            if (refusal_.empty()) host_.start(c);
+            // Both halves are the server's claim, taken by start() on this
+            // thread (AdtServer::claim, ServedMediaFiles.h); a refusal is
+            // the Failed state below, with its reason.
+            const bool started = host_.start(c);
             // The choices are kept once the user has acted on them.
-            if (!readOnly && refusal_.empty()) {
+            if (!readOnly && started) {
                 settings.setString("real_hw_port", c.port);
                 settings.setInt("real_hw_baud", c.baud);
                 settings.setString("real_hw_volume1", c.volumes[0]);
@@ -165,7 +164,6 @@ void RealHardwarePanel::render(bool& open, Settings& settings, bool readOnly)
     case AdtHost::State::Idle:    ImGui::TextDisabled(ready ? "Stopped" : "Choose a port and a volume"); break;
     }
     if (host_.state() == AdtHost::State::Failed) ImGui::TextWrapped("%s", host_.lastError().c_str());
-    if (!refusal_.empty()) ImGui::TextWrapped("%s", refusal_.c_str());
     if (!busy) ImGui::TextDisabled("The Apple's writes go into the image files, block by block.");
 
     // ── What has happened ──────────────────────────────────────────────

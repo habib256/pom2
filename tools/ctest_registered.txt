@@ -425,6 +425,7 @@ sdk_component_excluded
 sector_order_smoke
 serial_panel_boundary
 serial_port
+served_media_mount
 session_block_media
 session_cards
 session_cards_cpu

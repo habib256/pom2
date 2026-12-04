@@ -17,7 +17,9 @@
 // Tools ▸ Real hardware — POM2 as the host of a REAL Apple II over a serial
 // cable: pick the port and its speed, one or two ProDOS-order volumes, Start.
 // The window is the face of AdtHost (which is AdtServer on a thread); it
-// holds no protocol and never touches the emulated machine.
+// holds no protocol and never touches the emulated machine. A volume POM2
+// already uses is refused at Start, and a served volume is refused to every
+// drive until the server stops (AdtServer.h, "one image, one writer").
 // docs/adt_server_plan.md, step 2.
 
 #ifndef POM2_REAL_HARDWARE_IMGUI_H
@@ -69,7 +71,6 @@ private:
     int                            baud_ = SerialPort::kDefaultBaud;
     std::array<std::array<char, 1024>, 2> volume_{};
     std::array<bool, 2>            readOnly_{false, false};
-    std::string                    refusal_;   ///< why Start did not start (a volume the emulator has mounted)
     bool                           shown_   = false;   ///< drawn, and not collapsed, last frame
     bool                           focused_ = false;   ///< in front, last frame
     float                          x0_ = 0, y0_ = 0, x1_ = 0, y1_ = 0;   ///< its rectangle, last frame

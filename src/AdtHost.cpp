@@ -33,6 +33,20 @@ bool AdtHost::start(const AdtServer::Config& config)
         error_.clear();
         log_.clear();
     }
+    // The volumes are claimed HERE, on the caller's thread (the UI thread,
+    // for the window), before Start returns: a mount the user makes the
+    // next frame already finds the file served and is refused, and a volume
+    // POM2 already uses is refused now, not a moment later on the thread
+    // (AdtServer::claim). serve() keeps the claim and drops it when it ends.
+    {
+        std::string refusal;
+        if (!server_->claim(config_, refusal)) {
+            { std::lock_guard<std::mutex> lk(mutex_); error_ = refusal; }
+            note(refusal);
+            state_.store(State::Failed);
+            return false;
+        }
+    }
     state_.store(State::Serving);
     // A long-lived thread: behind the exception barrier (ThreadGuard.h). If
     // the body throws, the barrier logs it and the state is left Serving —

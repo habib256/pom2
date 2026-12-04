@@ -16,8 +16,9 @@
 
 // AdtHost — AdtServer on a thread of its own, for a window: start, stop, and
 // what to show meanwhile (state, last error, the recent log lines, the
-// counters). No ImGui, no emulated machine. No test drives it yet
-// (`adt_server` covers AdtServer only). docs/adt_server_plan.md, step 2.
+// counters). No ImGui, no emulated machine. `adt_server` drives AdtServer
+// and its claim (the step this class takes before its thread), not the
+// thread itself. docs/adt_server_plan.md, step 2.
 
 #ifndef POM2_ADT_HOST_H
 #define POM2_ADT_HOST_H
@@ -43,9 +44,13 @@ public:
     AdtHost(const AdtHost&)            = delete;
     AdtHost& operator=(const AdtHost&) = delete;
 
-    /// Start serving. False (nothing changed) while a server is running.
-    /// The outcome is read from state(): opening the port or the volumes
-    /// happens on the thread, so a refusal shows up as Failed a moment later.
+    /// Start serving. False while a server is running (nothing changed), and
+    /// when a volume is refused at its claim — one POM2 already uses, in a
+    /// drive or served elsewhere (AdtServer::claim), decided here on the
+    /// caller's thread: state() is then Failed and lastError() says which.
+    /// Otherwise true, and the rest is read from state(): opening the port
+    /// or the volumes happens on the thread, so a failure there shows up as
+    /// Failed a moment later.
     bool start(const AdtServer::Config& config);
     /// Stop and join. Safe when idle. A Failed state is kept, with its error,
     /// until the next start.

@@ -11036,6 +11036,14 @@ pom2_add_headless_test(test_host_folder_one_bay
     SOURCES host_folder_one_bay_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
+# One image, one writer (2026-12-04): a file the Real hardware window's ADT
+# server serves (ServedMediaFiles.h) is refused to every drive, and a restore
+# that took one back empties that drive. The claim itself: `adt_server`.
+pom2_add_headless_test(test_served_media_mount
+    NAME served_media_mount TIMEOUT 20
+    SOURCES served_media_mount_test.cpp
+    LINK_LIBRARIES pom2_core_test)
+
 # A persisted media path that no longer resolves is warned about by EVERY
 # card kind (bug hunt #15): the Disk II, HDV and CFFA restore branches used
 # to skip the mount silently, and persistSessionSettings then erased the key.

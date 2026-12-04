@@ -60,6 +60,7 @@
 #include "Logger.h"
 #include "MediaFileLock.h"
 #include "MediaNotch.h"
+#include "ServedMediaFiles.h"
 #include "Utf8Path.h"
 
 #include <algorithm>
@@ -517,14 +518,14 @@ inline std::size_t refreshMountedMediaFiles(
     return live.size();
 }
 
-/// Whether a live medium holds `path` — the FILE, whatever its spelling: a
-/// symlink, a relative path, or another case on a case-insensitive host
-/// (`equivalent` asks the file system), and the same key as `mediaPathKey`
-/// when the file is gone. Then whether a drive of ANOTHER POM2 process on
-/// this computer holds it (`mediaFileLockedElsewhere`, by the path's text and
-/// its canonical form; "no" whenever that cannot be told). Stats: never call
-/// it with `stateMutex` held.
-inline bool mediaFileIsMounted(const std::string& path)
+/// Whether a live medium of THIS process holds `path` — the FILE, whatever
+/// its spelling: a symlink, a relative path, or another case on a
+/// case-insensitive host (`equivalent` asks the file system), and the same
+/// key as `mediaPathKey` when the file is gone. The table only: no lock file
+/// is asked, so a holder that also took one (the ADT server's claim,
+/// ServedMediaFiles.h) can ask it after its own claim. Stats: never call it
+/// with `stateMutex` held.
+inline bool mediaFileHeldByDrive(const std::string& path)
 {
     if (path.empty()) return false;
     const std::string key = mediaPathKey(path);
@@ -533,7 +534,19 @@ inline bool mediaFileIsMounted(const std::string& path)
         if (std::filesystem::equivalent(pom2::fsPath(held), pom2::fsPath(path), ec) && !ec) return true;
         if (mediaPathKey(held) == key) return true;
     }
-    return mediaFileLockedElsewhere(path);
+    return false;
+}
+
+/// `mediaFileHeldByDrive`, or a file this process's ADT server serves
+/// (`mediaFileServed`, ServedMediaFiles.h), then whether ANOTHER POM2
+/// process on this computer holds it — a drive, or a file its ADT server
+/// serves (`mediaFileLockedElsewhere`, by the path's text and its canonical
+/// form; "no" whenever that cannot be told). Stats: never call it with
+/// `stateMutex` held.
+inline bool mediaFileIsMounted(const std::string& path)
+{
+    if (path.empty()) return false;
+    return mediaFileHeldByDrive(path) || mediaFileServed(path) || mediaFileLockedElsewhere(path);
 }
 
 /// What a commit finds at a side file it is about to write (see

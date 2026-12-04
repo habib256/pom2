@@ -27,9 +27,40 @@
 // NOT verified on real hardware (docs/adt_server_plan.md § 4): the test
 // drives it through a pseudo-terminal, which proves the plumbing and says
 // nothing about a cable, a baud rate or an adapter's handshake lines.
+//
+// ONE IMAGE, ONE WRITER. A served volume is a file the real Apple writes
+// into, so the server CLAIMS each one before it reads it (`claim`,
+// ServedMediaFiles.h) and keeps the claim until serve() returns:
+//   * refused at the claim: a file a drive of this process holds or saves
+//     into beside its image, one another POM2 process on this computer has
+//     in a drive or serves (its lock, MediaFileLock.h), and one file on both
+//     of the Apple's drives;
+//   * refused while served, in THIS process: every mount that obeys "one
+//     image, one drive" (`pom2::imageMountedElsewhere`, MediaMount.h — the
+//     drive pickers, a drop, the Disk Library, `--mount`, the AI control
+//     server, a session's reopened disks), the error naming `servedBy`;
+//     a slot rebuild's settings restore that takes it back empties that
+//     drive again (`pom2::dropDuplicateMounts`). Read-only volumes too: the
+//     rule refuses a second mount whatever its protection;
+//   * NOT refused across processes: a POM2 window may mount a file
+//     `pom2_adt` serves (nothing refuses a mount across processes,
+//     MediaFileLock.h). There the two writers' own checks stand: the
+//     drive's commit sees another program's change and diverts the guest's
+//     disk to a `.guest-…` sibling (MediaAutosave.h), and the server diverts
+//     too: its volume, every answered write included, goes to a `.guest-…`
+//     copy (`VsDriveProtocol::commitBlock`) — nothing lost silently, but
+//     the writes end up in two files.
+// A claim is checked against the drives AFTER it is registered, so a mount
+// whose own claim already landed is seen; what remains is a mount on
+// another thread (the AI control server) that read the served table just
+// before the claim and takes its own just after the check — two actions in
+// the same few milliseconds. Not closed: that would take one lock held
+// across a mount's check and its phase-1 read.
 
 #ifndef POM2_ADT_SERVER_H
 #define POM2_ADT_SERVER_H
+
+#include "ServedMediaFiles.h"
 
 #include <array>
 #include <atomic>
@@ -47,6 +78,8 @@ public:
         int                        baud = 115200;
         std::array<std::string, 2> volumes;            ///< "" = no volume on that drive
         std::array<bool, 2>        readOnly{false, false};
+        /// Who serves, as a refused mount names it (ServedMediaFiles.h).
+        std::string                servedBy = "the Real hardware server (Tools > Real hardware)";
     };
 
     /// What the server has done so far; read from any thread.
@@ -66,16 +99,30 @@ public:
     /// One line per event worth telling the user (opened, a port error).
     using Log = std::function<void(const std::string&)>;
 
+    /// Claim `config`'s volumes (see the file comment); false, with `error`
+    /// saying which and why, when one is refused — nothing is then held.
+    /// serve() claims by itself; a caller that wants the refusal at once, on
+    /// its own thread (AdtHost::start, from the window), claims first, and
+    /// serve() keeps that claim for the same volumes. File I/O (the claims'
+    /// locks, the `stat`s): never under `stateMutex`.
+    bool claim(const Config& config, std::string& error);
+    /// Give the claims up (serve() does, when it returns).
+    void releaseClaims();
+
     /// Serve until `stop` is set or the port goes away. Returns false with
-    /// `error` filled when the volumes or the port cannot be opened, or when
-    /// the device disappears; true on a clean stop.
+    /// `error` filled when a volume is refused (`claim`), when the volumes
+    /// or the port cannot be opened, or when the device disappears; true on
+    /// a clean stop. The claims end with it.
     bool serve(const Config& config, const std::atomic<bool>& stop,
                std::string& error, const Log& log = {});
 
     const Counters& counters() const { return counters_; }
 
 private:
-    Counters counters_;
+    Counters                           counters_;
+    std::array<ServedMediaFileHold, 2> claims_;
+    std::array<std::string, 2>         claimedFor_;   ///< the volumes `claims_` hold
+    bool                               claimed_ = false;
 };
 
 } // namespace pom2

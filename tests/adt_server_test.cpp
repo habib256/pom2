@@ -14,13 +14,21 @@
 //   2. a block write lands in the image FILE;
 //   3. a read-only volume refuses the write and keeps its bytes;
 //   4. a request cut short is dropped after a second, and the next request
-//      is answered instead of being swallowed as its tail.
+//      is answered instead of being swallowed as its tail;
+//   5. one image, one writer (AdtServer::claim, ServedMediaFiles.h): a
+//      volume a drive holds or saves into, or another server serves, or one
+//      file on both drives, is refused; a served volume is in the served
+//      table — under another spelling too — while serve() runs, and only
+//      then. The mounts that table refuses are pinned by
+//      `served_media_mount`.
 //
 // What this does NOT prove: anything about a real cable, a baud rate or an
 // adapter's handshake lines (the plan's § 4 checklist).
 
 #include "AdtServer.h"
+#include "MediaAutosave.h"
 #include "SerialPort.h"
+#include "ServedMediaFiles.h"
 
 #include <cstdio>
 #include <cstdint>
@@ -109,20 +117,88 @@ std::vector<uint8_t> fileBlock(const std::filesystem::path& p, int block)
     return b;
 }
 
+bool has(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
+
+/// 5. The claims, with no port: they are taken before any is opened.
+void testClaims(const std::filesystem::path& vol1, const std::filesystem::path& vol2)
+{
+    const std::string a = vol1.string(), b = vol2.string();
+    pom2::AdtServer::Config config;
+    config.volumes = {a, ""};
+    std::string error;
+    {
+        pom2::AdtServer server;
+        expect(server.claim(config, error), "a free volume is claimed");
+        std::string by;
+        expect(pom2::mediaFileServed(a, &by) && by == config.servedBy,
+               "...and is in the served table, with who serves it");
+        const std::string dotted = (vol1.parent_path() / "." / vol1.filename()).string();
+        expect(pom2::mediaFileServed(dotted), "...under another spelling too");
+        expect(pom2::mediaFileIsMounted(a), "...and reads as in use (the media cache leaves it)");
+        pom2::AdtServer second;
+        expect(!second.claim(config, error) && has(error, "already served"),
+               "a second server is refused the same volume");
+        server.releaseClaims();
+        expect(!pom2::mediaFileServed(a), "...and released, it is free again");
+    }
+    {
+        pom2::AdtServer server;
+        expect(!pom2::mediaFileServed(a), "a server destroyed takes its claim with it");
+        config.volumes = {a, (vol1.parent_path() / "." / vol1.filename()).string()};
+        expect(!server.claim(config, error) && has(error, "both drives"),
+               "one file on both drives is refused");
+        expect(!pom2::mediaFileServed(a), "...and nothing is held after a refusal");
+    }
+    {
+        // A drive of this process holds it (MediaAutosave.h's table).
+        pom2::MountedMediaFileHold drive;
+        drive.hold(b);
+        pom2::AdtServer server;
+        config.volumes = {a, b};
+        expect(!server.claim(config, error) && has(error, "mounted in the emulator"),
+               "a volume a drive holds is refused");
+        expect(!pom2::mediaFileServed(a) && !pom2::mediaFileServed(b),
+               "...and the other volume is not left claimed");
+        // serve() makes the same refusal before it opens any port.
+        std::atomic<bool> stop{false};
+        config.port = "/nonexistent/pom2-adt-port";
+        error.clear();
+        expect(!server.serve(config, stop, error) && has(error, "mounted in the emulator"),
+               "serve() refuses it before the port");
+        config.port.clear();
+    }
+    {
+        // A drive SAVES into it beside its own image (a .guest- copy).
+        auto mount = std::make_shared<int>(0);
+        pom2::holdMediaSideFile(a, mount);
+        pom2::AdtServer server;
+        config.volumes = {a, ""};
+        expect(!server.claim(config, error) && has(error, "mounted in the emulator"),
+               "a file a drive saves into is refused");
+        mount.reset();
+        expect(server.claim(config, error), "...and claimed once that drive is gone");
+    }
+}
+
 } // namespace
 
 int main()
 {
+    const std::string tag = std::to_string(static_cast<long>(::getpid()));   // two runs at once
+    const auto vol1 = makeVolume(("pom2_adt_" + tag + "_1.po").c_str(), 0x10);
+    const auto vol2 = makeVolume(("pom2_adt_" + tag + "_2.po").c_str(), 0x80);
+    testClaims(vol1, vol2);
+
     const int master = ::posix_openpt(O_RDWR | O_NOCTTY);
     if (master < 0 || ::grantpt(master) != 0 || ::unlockpt(master) != 0) {
+        std::error_code ec;
+        std::filesystem::remove(vol1, ec);
+        std::filesystem::remove(vol2, ec);
+        if (failures) { std::printf("FAILED: %d\n", failures); return 1; }
         std::puts("SKIP: no pseudo-terminal available");
         return 77;
     }
     const std::string slave = ::ptsname(master);
-
-    const std::string tag = std::to_string(static_cast<long>(::getpid()));   // two runs at once
-    const auto vol1 = makeVolume(("pom2_adt_" + tag + "_1.po").c_str(), 0x10);
-    const auto vol2 = makeVolume(("pom2_adt_" + tag + "_2.po").c_str(), 0x80);
 
     pom2::AdtServer server;
     pom2::AdtServer::Config config;
@@ -141,6 +217,8 @@ int main()
     });
     for (int i = 0; i < 300 && !up.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     expect(up.load(), "the server opens the port");
+    expect(pom2::mediaFileServed(vol1.string()) && pom2::mediaFileServed(vol2.string()),
+           "both volumes are claimed while served, the read-only one too");
 
     // 1. Read block 3 of drive 1 (command 3): 4 echo + 4 date + XOR, then
     //    512 bytes + XOR.
@@ -198,6 +276,8 @@ int main()
     stop.store(true);
     host.join();
     expect(served, ("the server stops cleanly (" + error + ")").c_str());
+    expect(!pom2::mediaFileServed(vol1.string()) && !pom2::mediaFileServed(vol2.string()),
+           "...and its claims end with it");
     expect(server.counters().requests.load() == 4, "four requests were answered");
 
     ::close(master);
