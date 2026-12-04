@@ -17,6 +17,7 @@ an explicit request before scheduling.
 |---|---|---|---|
 | [VALIDATION-001](#validation-001) | 🟡 | Needs hardware oracle | Disk II opposing-magnet response on a real //c |
 | [VALIDATION-003](#validation-003) | 🟡 | Partial: automated boot/gameplay checks | Spiradisc / RWTS18 |
+| [VALIDATION-008](#validation-008) | 🟡 | Needs hardware, or one schematic page | Disk II and Z80-card facts the 2026-12 hunts left at grade F |
 | [VALIDATION-004](#validation-004) | 🟢 | Needs oracle: hardware or MAME romsets | DOS 3.1 / 3.1.1 `]` anomaly |
 | [VALIDATION-005](#validation-005) | 🟢 | Unknown: GUI-only, retest on the current release | A2 File Cmd one-in-three GUI-only DHGR failure |
 | [VALIDATION-007](#validation-007) | 🟠 | Ready | A wide three-way corpus: POM2, MAME, AppleWin — //e, //c, PAL |
@@ -197,3 +198,37 @@ AppleWin alone fails is recorded there as evidence.
 **Acceptance criterion:** a published table of at least 200 titles across
 ][+, //e, //c and PAL, with a pass count per emulator. The tool lives in
 `tools/`, and each POM2-only failure is filed.
+
+<a id="validation-008"></a>
+
+## VALIDATION-008 — Disk II and Z80-card facts the 2026-12 hunts left at grade F
+
+**Priority:** 🟡 · **State:** Open. Each is marked `[F]` in the code with
+what would settle it ([audit § 5](../audits/bug-hunt-2026-12-04.md)).
+
+Needs a real machine:
+
+- the **written width of a half-track write** on a sector image (the SA400
+  manual gives the straddle-erase geometry, not what a neighbouring track
+  reads back);
+- the **//c's own drive with no disk** — what the write-protect sense
+  reads (the Disk II card case is settled: AppleWin issue #1433);
+- the **write-protect latch with the motor off**;
+- where an **ALTCHAR change thrown during HBL** takes effect.
+
+Needs a document, doable alone:
+
+- **which flip-flops** Sather's "DRIVES OFF forces the control flip-flops
+  to clear" names — a page image of the Disk II schematic settles it (the
+  text was read from OCR).
+
+Needs a dump or a manual:
+
+- **SoftCard DIP switches** are not modelled;
+- the **ALS CP/M Card's bank-0 map**: PROM U26 is not dumped.
+
+Not a measurement: the **×16 sound ceiling** (`kHostPacingSoundCeiling`) is
+a judgement, the owner's to confirm or move.
+
+**Acceptance criterion:** each line either raised from F with its source in
+the code comment, or kept with the reason it cannot be.

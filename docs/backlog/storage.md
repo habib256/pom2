@@ -21,6 +21,7 @@ an explicit request before scheduling.
 | [STORAGE-007](#storage-007) | 🧊 | Frozen | Half-tracked NIB (88) |
 | [STORAGE-008](#storage-008) | 🧊 | Frozen | Floppy Emu Dual-5.25" + Smartport-Unit-2 modes |
 | [STORAGE-017](#storage-017) | 🟢 | Partial: A2R 3 on a real capture | A2R 3.x flux import, ShrinkIt archives, multi-disk archives |
+| [STORAGE-019](#storage-019) | 🟡 | Built, never on a real Apple II; steps 3-4 need a decision | POM2 as the host of a real Apple II (ADT / VSDrive server) |
 | [STORAGE-018](#storage-018) | 🧊 | Frozen: the speed drift shipped 2026-11-24; the clock half waits for a title | 5.25" timeline on the true LSS clock |
 
 <a id="storage-014"></a>
@@ -267,3 +268,28 @@ per-interval normalisation, as Applesauce does.
 **Scheduling condition:** a title that fails because of the 2.2 % and passes
 at 8.17 cycles a cell; then re-bless the corpus with the reason recorded.
 
+<a id="storage-019"></a>
+
+## STORAGE-019 — POM2 as the host of a real Apple II (ADT / VSDrive server)
+
+**Priority:** 🟡 · **State:** Steps 1-2 built 2026-12-03/04 (`pom2_adt serve`,
+Tools ▸ Real hardware); nothing tried on a real machine.
+
+Plan and detail: [adt_server_plan.md](../adt_server_plan.md). Left, from the
+[hunt of 2026-12-04](../audits/bug-hunt-2026-12-04.md):
+
+- **A real Apple II on the cable** — the manual checklist of the plan's § 4
+  (adapter chipset, baud rates, DTR/RTS, a pulled cable). A pseudo-terminal
+  proves the plumbing only. *Needs the machine.*
+- **Steps 3 and 4** (whole diskettes, bare-metal bootstrap) wait for the
+  owner's choice of client on the Apple: ADTPro's protocol and client, or
+  A2FILECMD grown a transfer mode (plan § 3).
+- **One "served volumes" panel** for the real port and the emulated Super
+  Serial Card's VSDrive, which today sits inside the Super Serial panel.
+- The served-file fence across two POM2 processes rests on advisory lock
+  files: with no lock folder, or two user sessions, both sides divert to a
+  `.guest-…` copy instead of one refusing. A limit, not a task, unless
+  reported.
+
+**Acceptance criterion:** the § 4 checklist filled in on one real //e or
+//c, with a file copied each way and the result recorded in the plan.
