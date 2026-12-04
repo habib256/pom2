@@ -17,6 +17,7 @@ an explicit request before scheduling.
 |---|---|---|---|
 | [NETWORK-001](#network-001) | 🟡 | Needs decision: phases 2-4 | [FujiNet] built-in FujiNet, native in POM2 — DECIDED 2026-08-21. |
 | [NETWORK-004](#network-004) | 🟡 | Partial: needs a live peer, or close | [FujiNet] delayed network-media calls |
+| [NETWORK-013](#network-013) | 🟡 | Partial: three paths never run against a real peer | [FujiNet] the relay's untried paths: TNFS mount, MODEM, USB serial |
 | [NETWORK-005](#network-005) | 🟡 | Confirmed open | [FujiNet] a network-backed SmartPort call freezes the emulator |
 | [NETWORK-007](#network-007) | 🟡 | Needs decision | [FujiNet] //c-class support |
 | [NETWORK-008](#network-008) | 🧊 | Frozen — triage 2026-10-28 | [FujiNet] embedded firmware |
@@ -203,3 +204,28 @@ Remaining: explicit LAN-interface/host-port configuration and libslirp forwardin
   no transport there (no raw sockets, and libslirp isn't in the
   Emscripten build). A websocket-proxied backend would fix both cards'
   raw modes in the browser. *2-3 d.*
+
+<a id="network-013"></a>
+
+## NETWORK-013 — [FujiNet] the relay's untried paths: TNFS mount, MODEM, USB serial
+
+**Priority:** 🟡 · **State:** Partial. Run against FujiNet-PC 1.5.2 on
+2026-12-04 ([audit § 4](../audits/bug-hunt-2026-12-04.md)): enumeration, boot,
+CONTROL, block writes, the printer and the peer's `N:` over TCP all work.
+
+Never run against a real peer:
+
+- a **TNFS mount** from a real server through the peer's host slots
+  (see also [NETWORK-004](#network-004));
+- the **MODEM** unit — fenced by default since 2026-12-04
+  (`uthernet_allow_loopback` false closes it to OPEN / WRITE / CONTROL);
+- the **USB serial transport** with a real FujiNet device
+  (`SpSerialTransport.cpp`). *Needs the device.*
+
+**Owner's call:** the peer's MODEM and `N:` can dial from the host. Today
+the modem is fenced by a setting and the peer's own `N:` and TNFS slots are
+an open, documented exposure. The alternative is a mandatory token on the
+relay. Decide, or record the fence as final.
+
+**Acceptance criterion:** each of the three paths run once and recorded, or
+closed under the Supported rule with the reason.

@@ -1,9 +1,10 @@
 # POM2 — TODO
 
-Action queue reconciled **2026-11-23**, after the three-way round against MAME
+Action queue reconciled **2026-11-23** (the leftovers of the 2026-12-04
+[bug hunts](docs/audits/bug-hunt-2026-12-04.md) added since), after the three-way round against MAME
 and AppleWin ([protected WOZ](docs/audits/protected-woz-three-way-2026-11-23.md))
 and the [ROM gap audit](docs/audits/rom-gaps-vs-mame-2026-11-23.md). Current
-release: **v1.2.2**. The index covers **47 active domain entries**, **11
+release: **v1.2.2**. The index covers **50 active domain entries**, **11
 release items** and **29 frozen entries**. Each task's acceptance criterion
 and evidence live in its domain entry, not here. The Apple IIgs is not
 POM2's: it is the separate **pom2gs** program
@@ -54,7 +55,7 @@ expression conditions / access counters / code-data log, and
 
 | Task | Concrete next action |
 |---|---|
-| [AUDIO-009](docs/backlog/audio.md#audio-009) | Passport MIDI is implemented: run Ultima V with the card in slot 2 and record a song; then run the WinMM and ALSA backends (both compile in CI). |
+| [AUDIO-009](docs/backlog/audio.md#audio-009) | Passport MIDI is implemented: run Ultima V with the card in slot 2 and record a song; then run the WinMM and ALSA backends (both compile in CI). The WinMM SysEx fix of 2026-12-04 compiles under MinGW and has **never run**: a Windows machine, one SysEx longer than a buffer. |
 | [RELEASE-013](docs/backlog/release.md#release-013) | Personal Homebrew tap, AUR `pom2-bin`, Scoop and winget manifests. |
 | [STORAGE-017](docs/backlog/storage.md#storage-017) | Left: A2R 3 checked on a real capture (A2R 2/3, ShrinkIt, DiskCopy and multi-disk archives shipped 2026-11-24). |
 | [UI-020](docs/backlog/ui-debugger.md#ui-020) | Speak what changes on screen, from the existing screen-text decoder. |
@@ -85,6 +86,7 @@ correctness before cleanup):
 
 | Order | Task | Concrete next action / completion gate |
 |---|---|---|
+| 0 | [VALIDATION-008](docs/backlog/validation.md#validation-008) | One line of it needs no machine: fetch a page image of the Disk II schematic and name the flip-flops "DRIVES OFF" clears (Sather was read from OCR). |
 | 1 | [AUDIO-003](docs/backlog/audio.md#audio-003) | Re-record isolated AY and speaker streams through one output mapping; compare with the 0.30 stereo setting. |
 | 2 | [ARCH-003](docs/backlog/architecture-tooling.md#arch-003), [ARCH-009](docs/backlog/architecture-tooling.md#arch-009) | Extend the existing replug/ImGui harness to another card panel and screenshot/`demodMutex`; collect Linux TSan evidence. No second concurrency framework. |
 | 3 | [ARCH-016](docs/backlog/architecture-tooling.md#arch-016) | Typed references for ctest names/card keys before extending the documentation guard. |
@@ -127,6 +129,10 @@ by an allow-list (the outside-world exceptions are named in the test).
 | [STORAGE-002](docs/backlog/storage.md#storage-002) | Whether a slot+bay `/media` API is needed (fold into UI-015's verbs if so). Secondary-bay boot refusal is a safeguard, not a bug. |
 | [ARCH-011](docs/backlog/architecture-tooling.md#arch-011) | Close Apply's lock as intentional unless ARCH-003 finds a concrete problem. |
 | [NETWORK-001](docs/backlog/network.md#network-001), [NETWORK-007](docs/backlog/network.md#network-007) | Name a use case for native FujiNet phases 2–4 or //c support, or freeze them. |
+| [NETWORK-013](docs/backlog/network.md#network-013) | FujiNet peer's MODEM and `N:` dial from the host: keep the setting's fence as final, or require a token on the relay. |
+| [STORAGE-019](docs/backlog/storage.md#storage-019) | Which client runs on the real Apple for whole-diskette transfer and bootstrap: ADTPro's, or A2FILECMD grown a transfer mode. |
+| [VALIDATION-008](docs/backlog/validation.md#validation-008) | Confirm or move the ×16 sound ceiling (`kHostPacingSoundCeiling`, a judgement). |
+| [ARCH-004](docs/backlog/architecture-tooling.md#arch-004) | `DiskImage.cpp`'s ceiling can come down after the hunts; the budget file is the owner's to edit. |
 | [NETWORK-004](docs/backlog/network.md#network-004) | Name a live delayed TNFS peer, or close the extra validation under the Supported rule. |
 | [RELEASE-010](docs/backlog/release.md#release-010) | A pre-push check and GL-call guard beyond the existing CI guards — implement one concrete guard or close. |
 
@@ -152,6 +158,9 @@ Release obligations: rerun the candidate checklist for each real release.
 
 | Task | Missing evidence |
 |---|---|
+| [STORAGE-019](docs/backlog/storage.md#storage-019) | The ADT / VSDrive server on a real //e or //c: the checklist of `docs/adt_server_plan.md` § 4. Only a pseudo-terminal so far. |
+| [NETWORK-013](docs/backlog/network.md#network-013) | FujiNet against a real peer: a TNFS mount, the MODEM unit, the USB serial transport with a real device. |
+| [VALIDATION-008](docs/backlog/validation.md#validation-008) | Half-track write width, the //c drive with no disk, the motor-off write-protect latch, ALTCHAR in HBL; SoftCard DIP switches and the ALS PROM U26 (a dump). |
 | [VALIDATION-001](docs/backlog/validation.md#validation-001) | Real //c head movement for PH1→PH3 gaps of 4…512 cycles during motor coast. |
 | [VALIDATION-003](docs/backlog/validation.md#validation-003) | Gameplay-level protected checks against hardware (Captain, Prince, Bandits, Phantasie, Prisoner 2, Mr. Do, Lady Tut, Cyclod boot/entry exist). |
 | [VALIDATION-004](docs/backlog/validation.md#validation-004) | DOS 3.1/3.1.1 on a ][+ with 13-sector PROMs, or an independent setup. |
