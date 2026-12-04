@@ -960,7 +960,16 @@ void MainWindow::plugSlotsFromSettings(const pom2::StateAccess& st)
                     cliFujiNetSlot_ = free;
                 }
             }
-            if (bus.peripheral(s) != nullptr) {
+            if (bus.peripheral(s) != nullptr && cliSlotOverridesPending_) {
+                // Not final: a `--slot N=KEY` still to come may free it (the
+                // `--slot 7=empty --fujinet-slot 7` case, whose preset rebuild
+                // still has the Chat Mauve in 7). main.cpp says whether the
+                // card was plugged once the overrides are done.
+                pom2::log().info("CLI", "--fujinet: slot " + std::to_string(s) +
+                                            " holds " +
+                                            std::string(bus.peripheral(s)->name()) +
+                                            " until the --slot overrides run");
+            } else if (bus.peripheral(s) != nullptr) {
                 pom2::log().warn("CLI", "--fujinet: slot " + std::to_string(s) +
                                             " is taken after the rebuild — card "
                                             "not restored");

@@ -16,15 +16,16 @@
 
 // TnfsClient — a TNFS (Trivial Network File System) client.
 //
-// This is the transport under POM2's BUILT-IN FujiNet: the native
-// `FujiNetDevice` mounts a TNFS server with it and serves the images it finds
-// to the guest as SmartPort block devices, with no external firmware and no
-// SP-over-SLIP relay in the path. The relay stays for a real USB board or a
-// full external firmware — see TODO § [Network].
+// Its one user is TnfsMedia: the positional `tnfs://host/path/image.po` is
+// fetched with it into a local cache and booted like any image file. (A
+// native FujiNet device serving TNFS images to the guest was planned on top
+// of it; it does not exist — TODO § [Network].)
 //
 // ── Protocol ──────────────────────────────────────────────────────────────
 //
-// Reference: the TNFS specification and the FujiNet firmware's own client,
+// Reference: the TNFS specification ([B] FujiNetWIFI/spectranet
+// tnfs/tnfs-protocol.md @ 5a82b42, read as text) and the FujiNet firmware's
+// own client,
 // `lib/TNFSlib/tnfslib.{h,cpp}` (GPLv3, consulted not copied). Every packet is
 //
 //     session_id_lo | session_id_hi | sequence | command | payload...
@@ -81,6 +82,11 @@ enum : uint8_t {
     kTnfsOpen     = 0x29,
 };
 
+/// TNFS result "try again": a 16-bit LE back-off in ms follows the status
+/// byte ([B] tnfs-protocol.md error table + header section @ 5a82b42;
+/// tnfsd/errortable.h:36 TNFS_EAGAIN 0x07).
+inline constexpr uint8_t kTnfsEagain = 0x07;
+
 class TnfsClient {
 public:
     static constexpr uint16_t kDefaultPort   = 16384;
@@ -99,6 +105,18 @@ public:
 
     /// Out-of-sequence datagrams tolerated per attempt before re-sending.
     static constexpr int      kMaxStragglers = 8;
+    /// EAGAIN (0x07 + a 16-bit back-off in ms) answers honoured per request,
+    /// and the longest back-off waited out. [B] tnfs-protocol.md (header
+    /// section) @ 5a82b42: "Clients should retry as normal once the back-off
+    /// time expires". [F] Both caps are POM2's: a server is not trusted to
+    /// park the caller, and the whole fetch has its deadline anyway.
+    static constexpr int      kMaxEagainRetries = 8;
+    static constexpr int      kMaxBackoffMs     = 5000;
+    /// Ceiling on the server's MOUNT "minimum retry time" applied to the UDP
+    /// resend interval ([B] tnfs-protocol.md, MOUNT: "Clients must respect
+    /// this minimum retry value"). [F] Capped: the interval is a blocking
+    /// recv, checked against the deadline only between attempts.
+    static constexpr int      kMaxMinRetryMs    = 10000;
     /// Directory entries accepted before a listing is called truncated. No
     /// real folder of disk images approaches this.
     static constexpr std::size_t kMaxDirEntries = 4096;
@@ -115,6 +133,8 @@ public:
     /// True when the session ended up on TCP rather than UDP. Diagnostic: it
     /// is the single most useful thing to show a user whose UDP is filtered.
     bool usingTcp() const { return tcp_; }
+    /// The minimum retry time the server announced in MOUNT, in ms.
+    int  minRetryMs() const { return minRetryMs_; }
 
     struct DirEntry {
         std::string name;
@@ -185,6 +205,12 @@ private:
     uint16_t  replySession_ = 0;
     uint8_t   sequence_ = 0;
     int       timeoutMs_ = 5000;
+    /// The server's minimum retry time from MOUNT (0 = none given).
+    int       minRetryMs_ = 0;
+    /// Re-arm SO_RCVTIMEO / SO_SNDTIMEO on the open socket.
+    void applySocketTimeout(int ms);
+    /// Sleep `ms` in short slices, returning false as soon as stopped().
+    bool waitOut(int ms);
     int       retries_   = 5;
     std::string host_;
     uint16_t    port_ = kDefaultPort;

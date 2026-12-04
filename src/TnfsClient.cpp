@@ -18,8 +18,10 @@
 
 #include "SocketUtil.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 
 #ifndef _WIN32
 #include <netdb.h>
@@ -193,14 +195,8 @@ bool TnfsClient::openTransport(const std::string& host, uint16_t port,
                 continue;
             }
         }
-        timeval tv{};
-        tv.tv_sec  = timeoutMs_ / 1000;
-        tv.tv_usec = (timeoutMs_ % 1000) * 1000;
-        ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO,
-                     reinterpret_cast<const char*>(&tv), sizeof tv);
-        ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO,
-                     reinterpret_cast<const char*>(&tv), sizeof tv);
         fd_  = s;
+        applySocketTimeout(timeoutMs_);
         tcp_ = wantTcp;
         ok   = true;
         break;
@@ -212,6 +208,36 @@ bool TnfsClient::openTransport(const std::string& host, uint16_t port,
                  ":" + portStr + " failed: " + lastSocketErrorText();
     }
     return ok;
+}
+
+void TnfsClient::applySocketTimeout(int ms)
+{
+    if (!isValidSocket(fd_)) return;
+#ifdef _WIN32
+    // Winsock reads a DWORD of milliseconds here, not a timeval: 5000 ms
+    // passed as one became 5 ms, and anything under a second no timeout at
+    // all (AiControlServer.cpp, applyRecvTimeout, has the same note).
+    const DWORD tv = static_cast<DWORD>(ms);
+#else
+    timeval tv{};
+    tv.tv_sec  = ms / 1000;
+    tv.tv_usec = (ms % 1000) * 1000;
+#endif
+    ::setsockopt(fd_, SOL_SOCKET, SO_RCVTIMEO,
+                 reinterpret_cast<const char*>(&tv), sizeof tv);
+    ::setsockopt(fd_, SOL_SOCKET, SO_SNDTIMEO,
+                 reinterpret_cast<const char*>(&tv), sizeof tv);
+}
+
+bool TnfsClient::waitOut(int ms)
+{
+    const auto until = std::chrono::steady_clock::now() +
+                       std::chrono::milliseconds(ms);
+    while (std::chrono::steady_clock::now() < until) {
+        if (stopped()) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return !stopped();
 }
 
 void TnfsClient::closeTransport()
@@ -366,49 +392,60 @@ bool TnfsClient::transact(uint8_t command, const uint8_t* payload,
     if (!isValidSocket(fd_)) { errOut = "TNFS: not connected"; return false; }
     if (n > kMaxPayload)     { errOut = "TNFS: payload too large"; return false; }
 
-    std::vector<uint8_t> pkt;
-    pkt.reserve(kHeaderSize + n);
-    pkt.push_back(static_cast<uint8_t>(session_ & 0xFF));
-    pkt.push_back(static_cast<uint8_t>(session_ >> 8));
-    pkt.push_back(sequence_++);
-    pkt.push_back(command);
-    pkt.insert(pkt.end(), payload, payload + n);
+    // EAGAIN: the server is busy and names a back-off; the request is sent
+    // again once it expires ([B] tnfs-protocol.md header section @ 5a82b42).
+    // Under a NEW sequence number: tnfsd replays its cached last reply for a
+    // repeated one (tnfsd/datagram.c:363 @ 5a82b42), which would be the same
+    // EAGAIN. Until 2026-12-03 an EAGAIN failed the whole fetch.
+    for (int busy = 0; ; ++busy) {
+        std::vector<uint8_t> pkt;
+        pkt.reserve(kHeaderSize + n);
+        pkt.push_back(static_cast<uint8_t>(session_ & 0xFF));
+        pkt.push_back(static_cast<uint8_t>(session_ >> 8));
+        pkt.push_back(sequence_++);
+        pkt.push_back(command);
+        pkt.insert(pkt.end(), payload, payload + n);
 
-    std::vector<uint8_t> raw;
-    const bool ok = tcp_ ? sendRecvTcp(pkt.data(), pkt.size(), raw, errOut)
-                         : sendRecvUdp(pkt.data(), pkt.size(), raw, errOut);
-    if (!ok) return false;
-    if (raw.size() < static_cast<std::size_t>(kHeaderSize)) {
-        errOut = "TNFS: runt response";
-        return false;
+        std::vector<uint8_t> raw;
+        const bool ok = tcp_ ? sendRecvTcp(pkt.data(), pkt.size(), raw, errOut)
+                             : sendRecvUdp(pkt.data(), pkt.size(), raw, errOut);
+        if (!ok) return false;
+        if (raw.size() < static_cast<std::size_t>(kHeaderSize)) {
+            errOut = "TNFS: runt response";
+            return false;
+        }
+        // The server assigns the session id in the MOUNT response HEADER, so the
+        // header is stripped here rather than in the transports -- both of them
+        // hand back the whole packet and this is the one place that knows what
+        // the header means.
+        replySession_ = get16(raw.data());
+        if (raw[2] != pkt[2]) {
+            errOut = "TNFS: reply for another sequence";
+            return false;
+        }
+        // The header echoes the command and the session id, and both must match
+        // what went out. Over TCP this is not a nicety: sendRecvTcp keys its
+        // "top up to the declared count" framing on the command byte, so one reply
+        // carrying a different command leaves its tail in the socket buffer and
+        // every later request parses it as a fresh header. From then on the
+        // handles, sizes and byte counts the client acts on are read at whatever
+        // stream offset the server chose.
+        if (raw[3] != command) {
+            errOut = "TNFS: reply for command 0x" + hex8(raw[3]) +
+                     " answering 0x" + hex8(command);
+            return false;
+        }
+        if (mounted_ && replySession_ != session_) {
+            errOut = "TNFS: reply for another session";
+            return false;
+        }
+        reply.assign(raw.begin() + kHeaderSize, raw.end());
+        if (reply.empty() || reply[0] != kTnfsEagain || busy >= kMaxEagainRetries)
+            return true;                      // an answer, or EAGAIN out of patience
+        const int backoff = reply.size() >= 3 ? get16(reply.data() + 1) : 0;
+        const int waitMs = std::min(std::max(backoff, minRetryMs_), kMaxBackoffMs);
+        if (!waitOut(waitMs)) { errOut = "TNFS: cancelled"; return false; }
     }
-    // The server assigns the session id in the MOUNT response HEADER, so the
-    // header is stripped here rather than in the transports -- both of them
-    // hand back the whole packet and this is the one place that knows what
-    // the header means.
-    replySession_ = get16(raw.data());
-    if (raw[2] != pkt[2]) {
-        errOut = "TNFS: reply for another sequence";
-        return false;
-    }
-    // The header echoes the command and the session id, and both must match
-    // what went out. Over TCP this is not a nicety: sendRecvTcp keys its
-    // "top up to the declared count" framing on the command byte, so one reply
-    // carrying a different command leaves its tail in the socket buffer and
-    // every later request parses it as a fresh header. From then on the
-    // handles, sizes and byte counts the client acts on are read at whatever
-    // stream offset the server chose.
-    if (raw[3] != command) {
-        errOut = "TNFS: reply for command 0x" + hex8(raw[3]) +
-                 " answering 0x" + hex8(command);
-        return false;
-    }
-    if (mounted_ && replySession_ != session_) {
-        errOut = "TNFS: reply for another session";
-        return false;
-    }
-    reply.assign(raw.begin() + kHeaderSize, raw.end());
-    return true;
 }
 
 // ── Session ───────────────────────────────────────────────────────────────
@@ -470,6 +507,11 @@ bool TnfsClient::mount(const std::string& host, uint16_t port,
         // round to recognise, because MOUNT itself still reports success.
         session_ = replySession_;
         mounted_ = true;
+        // Reply: status, version (2), minimum retry time (2, ms, LE). The
+        // UDP resend interval is the recv timeout, so it is raised to it.
+        minRetryMs_ = reply.size() >= 5 ? get16(reply.data() + 3) : 0;
+        if (!tcp_ && minRetryMs_ > timeoutMs_)
+            applySocketTimeout(std::min(minRetryMs_, kMaxMinRetryMs));
         return true;
     }
 
@@ -488,6 +530,7 @@ void TnfsClient::unmount()
     }
     mounted_ = false;
     session_ = 0;
+    minRetryMs_ = 0;
     closeTransport();
 }
 

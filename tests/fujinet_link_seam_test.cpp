@@ -33,6 +33,8 @@
 #include "FujiNetCard.h"
 #include "FujiNetNetwork.h"
 #include "FujiNetTransport.h"
+#include "M6502.h"
+#include "Memory.h"
 
 #include "fakes/FakeFujiNetLink.h"
 
@@ -145,6 +147,102 @@ void testNullTransportRefusesToStart()
     std::printf("  a card with no transport refuses to start: OK\n");
 }
 
+// ── A SmartPort call driven straight at the trap, against the fake ───────
+//
+// No ROM walk: the stack holds the return address a `JSR` would have pushed
+// ($0302, so the inline command is at $0303), and the card is handed the
+// magic byte the ROM stores to $C0n2.
+struct CallRig : Rig {
+    Memory mem;
+    std::unique_ptr<M6502> cpu;
+    CallRig()
+    {
+        mem.clearRam();
+        mem.resetSoftSwitches();
+        cpu = std::make_unique<M6502>(&mem);
+        mem.setCpu(cpu.get());
+        cpu->hardReset();
+        card->setMemory(&mem);
+        card->setCpu(cpu.get());
+    }
+    uint8_t call(uint8_t cmd, const std::vector<uint8_t>& plist)
+    {
+        mem.memWrite(0x0303, cmd);
+        mem.memWrite(0x0304, 0x10); mem.memWrite(0x0305, 0x03);   // list at $0310
+        for (std::size_t i = 0; i < plist.size(); ++i)
+            mem.memWrite(static_cast<uint16_t>(0x0310 + i), plist[i]);
+        cpu->setStackPointer(0xFD);
+        mem.memWrite(0x01FE, 0x02); mem.memWrite(0x01FF, 0x03);
+        card->deviceSelectWrite(0x02, FujiNetCard::kMagicSmartPort);
+        return cpu->getAccumulator();
+    }
+};
+
+// fujinet-lib's network form reaches the link: STATUS/CONTROL count 4 with
+// the unit at cmdList+5, READ/WRITE count 5 ([C] fujinet-lib
+// bus/apple2/sp_status_control_dispatch.s, sp_read_nw.s @ 7c2d960).
+void testParamCountAndNetworkUnitReachTheLink()
+{
+    CallRig rig;
+    rig.fake->deviceList = { SpDevice{ 1, "NETWORK", kSpTypeNetwork, 0, 0 } };
+    assert(rig.call(kSpStatus, {0x04, 0x01, 0x00, 0x40, 0x53, 0x03}) == kSpOk);
+    assert(rig.fake->lastOperation == test::FakeFujiNetLink::Operation::Status);
+    assert(rig.fake->lastParamCount == 4 && rig.fake->lastNetUnit == 3);
+    assert(rig.call(kSpStatus, {0x03, 0x01, 0x00, 0x40, 0x00}) == kSpOk);
+    assert(rig.fake->lastParamCount == 3 && rig.fake->lastNetUnit == 0);
+    rig.mem.memWrite(0x4000, 0x00); rig.mem.memWrite(0x4001, 0x00);
+    assert(rig.call(kSpControl, {0x04, 0x01, 0x00, 0x40, 0x4F, 0x02}) == kSpOk);
+    assert(rig.fake->lastParamCount == 4 && rig.fake->lastNetUnit == 2);
+    assert(rig.call(kSpRead, {0x05, 0x01, 0x00, 0x40, 0x08, 0x00, 0x02, 0, 0}) == kSpOk);
+    assert(rig.fake->lastOperation == test::FakeFujiNetLink::Operation::Read);
+    assert(rig.fake->lastParamCount == 5 && rig.fake->lastAddressOrBlock == 2);
+    assert(rig.call(kSpWrite, {0x04, 0x01, 0x00, 0x40, 0x01, 0x00, 0, 0, 0}) == kSpOk);
+    assert(rig.fake->lastParamCount == 4);
+    std::printf("  the guest's count and network unit reach the link: OK\n");
+}
+
+// The modem fence keys on the name AND the type, but a $15 named PRINTER is
+// HEAD's printer ([D] fujinet-firmware printer.cpp:41 @ 3e27b25).
+void testModemFenceByNameAndType()
+{
+    CallRig rig;
+    rig.fake->deviceList = {
+        SpDevice{ 1, "MODEM",   kSpTypeModem, 0, 0 },
+        SpDevice{ 2, "R:",      kSpTypeModem, 0, 0 },   // a renamed modem
+        SpDevice{ 3, "PRINTER", kSpTypeModem, 0, 0 },   // HEAD's printer
+    };
+    const std::vector<uint8_t> w{0x04, 0x01, 0x00, 0x40, 0x01, 0x00, 0, 0, 0};
+    const int before = rig.fake->callCount;
+    assert(rig.call(kSpWrite, w) == kSpIoError);
+    auto w2 = w; w2[1] = 2;
+    assert(rig.call(kSpWrite, w2) == kSpIoError);
+    assert(rig.fake->callCount == before && "neither reached the link");
+    auto w3 = w; w3[1] = 3;
+    assert(rig.call(kSpWrite, w3) == kSpOk && rig.fake->callCount == before + 1);
+    rig.card->setAllowLoopback(true);
+    assert(rig.call(kSpWrite, w) == kSpOk);
+    std::printf("  the modem fence: name or type, not HEAD's $15 printer: OK\n");
+}
+
+// While a connected peer is enumerating (no chain yet), nothing that could
+// dial out is forwarded; STATUS still is.
+void testFenceHoldsWhileTheChainIsUnknown()
+{
+    CallRig rig;
+    rig.fake->connected = true;                 // deviceList empty: enumerating
+    const int before = rig.fake->callCount;
+    assert(rig.call(kSpOpen, {0x01, 0x05}) == kSpNoDevice);
+    assert(rig.call(kSpWrite, {0x04, 0x05, 0x00, 0x40, 0x01, 0x00, 0, 0, 0}) == kSpNoDevice);
+    rig.mem.memWrite(0x4000, 0x00); rig.mem.memWrite(0x4001, 0x00);
+    assert(rig.call(kSpControl, {0x03, 0x05, 0x00, 0x40, 0x00}) == kSpNoDevice);
+    assert(rig.fake->callCount == before);
+    assert(rig.call(kSpStatus, {0x03, 0x05, 0x00, 0x40, 0x00}) == kSpOk);
+    assert(rig.fake->callCount == before + 1);
+    rig.card->setAllowLoopback(true);
+    assert(rig.call(kSpOpen, {0x01, 0x05}) == kSpOk);
+    std::printf("  no dial-out call is forwarded before the chain is known: OK\n");
+}
+
 } // namespace
 
 int main()
@@ -155,6 +253,9 @@ int main()
     testPrinterDetectedByType();
     testEnumerationIsLive();
     testNullTransportRefusesToStart();
+    testParamCountAndNetworkUnitReachTheLink();
+    testModemFenceByNameAndType();
+    testFenceHoldsWhileTheChainIsUnknown();
     std::printf("OK\n");
     return 0;
 }

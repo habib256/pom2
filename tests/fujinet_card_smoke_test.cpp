@@ -176,7 +176,9 @@ void standardHandler(const std::vector<uint8_t>& req, std::vector<uint8_t>& wire
 
     switch (cmd) {
     case kSpInit:
-        pushResponse(wire, seq, unit <= 2 ? 0x00 : 0x01);
+        // The firmware's model: the last device answers $FF, nothing past it
+        // answers at all (FujiNet firmware handle_init @ v1.5.2 a42569f).
+        if (unit <= 2) pushResponse(wire, seq, unit == 2 ? kSpEndOfChain : kSpOk);
         return;
     case kSpStatus: {
         const uint8_t code = req[6];
@@ -987,6 +989,242 @@ void testProDosUnitByteKeepsTheSlotBits()
     std::puts("  ProDOS $43 slot bits pick units 3/4: OK");
 }
 
+// ═════════════════════════════════════════════════════════════════════════
+// Bug hunt 2026-12-03: what the card answers itself, and what it forwards
+// ═════════════════════════════════════════════════════════════════════════
+
+/// A peer that records every request it receives.
+struct Recorder {
+    std::mutex mtx;
+    std::vector<std::vector<uint8_t>> reqs;
+    void add(const std::vector<uint8_t>& r) { std::lock_guard<std::mutex> lk(mtx); reqs.push_back(r); }
+    std::vector<std::vector<uint8_t>> all() { std::lock_guard<std::mutex> lk(mtx); return reqs; }
+    void clear() { std::lock_guard<std::mutex> lk(mtx); reqs.clear(); }
+    int count(uint8_t cmd)
+    {
+        std::lock_guard<std::mutex> lk(mtx);
+        int n = 0;
+        for (const auto& r : reqs) if (r.size() >= 2 && r[1] == cmd) ++n;
+        return n;
+    }
+};
+
+std::vector<uint8_t> dibFor(const char* nm, uint8_t type)
+{
+    const uint8_t nlen = static_cast<uint8_t>(std::strlen(nm));
+    std::vector<uint8_t> dib{ 0x70, 0x00, 0x00, 0x00, nlen };
+    for (int i = 0; i < 16; ++i)
+        dib.push_back(i < nlen ? static_cast<uint8_t>(nm[i]) : ' ');
+    dib.push_back(type); dib.push_back(0x00); dib.push_back(0x01); dib.push_back(0x00);
+    return dib;
+}
+
+/// Write `plist` at $0310, make the SmartPort call, return A.
+uint8_t spCall(Machine& m, uint8_t cmd, const std::vector<uint8_t>& plist)
+{
+    for (std::size_t i = 0; i < plist.size(); ++i)
+        m.mem.memWrite(static_cast<uint16_t>(0x0310 + i), plist[i]);
+    placeSmartPortCall(m, cmd, 0x0310);
+    m.run(20000);
+    assert(m.cpu->getProgramCounter() == 0x0306);
+    return m.cpu->getAccumulator();
+}
+
+void testOversizePayloadRefused()
+{
+    Machine m;
+    m.startLink();
+    Recorder rec;
+    FakePeer peer(m.port, [&](const std::vector<uint8_t>& req, std::vector<uint8_t>& wire) {
+        rec.add(req); standardHandler(req, wire);
+    });
+    assert(waitFor([&] { return m.card->link().deviceCount() == 2; }));
+    rec.clear();
+    // CONTROL with a 768-byte list (one past the peer's 767-byte buffer).
+    m.mem.memWrite(0x4000, 0x00); m.mem.memWrite(0x4001, 0x03);
+    assert(spCall(m, kSpControl, {0x03, 0x01, 0x00, 0x40, 0x10}) == kSpIoError);
+    // WRITE of 768 bytes.
+    assert(spCall(m, kSpWrite, {0x04, 0x01, 0x00, 0x40, 0x00, 0x03, 0, 0, 0}) == kSpIoError);
+    assert(rec.count(kSpControl) == 0 && rec.count(kSpWrite) == 0);
+    // 767 still goes through.
+    m.mem.memWrite(0x4000, 0xFF); m.mem.memWrite(0x4001, 0x02);
+    assert(spCall(m, kSpControl, {0x03, 0x01, 0x00, 0x40, 0x10}) == kSpOk);
+    assert(rec.count(kSpControl) == 1);
+    peer.stop();
+    m.card->transportLink().stop();
+    std::puts("  ok: CONTROL/WRITE over 767 bytes refused locally, 767 forwarded");
+}
+
+void testUnitPastTheChainIsAnsweredLocally()
+{
+    Machine m;
+    m.startLink();
+    Recorder rec;
+    FakePeer peer(m.port, [&](const std::vector<uint8_t>& req, std::vector<uint8_t>& wire) {
+        rec.add(req); standardHandler(req, wire);
+    });
+    assert(waitFor([&] { return m.card->link().deviceCount() == 2; }));
+    rec.clear();
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 3; ++i)
+        assert(spCall(m, kSpStatus, {0x03, 0x05, 0x00, 0x40, 0x00}) == kSpNoDevice);
+    assert(spCall(m, kSpControl, {0x03, 0x00, 0x00, 0x40, 0x00}) == kSpNoDevice);
+    // Guest INIT: answered as the walk saw it — $00, then $FF for the last.
+    assert(spCall(m, kSpInit, {0x01, 0x01}) == kSpOk);
+    assert(spCall(m, kSpInit, {0x01, 0x02}) == kSpEndOfChain);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - t0).count();
+    assert(rec.all().empty() && "nothing reached the peer");
+    assert(ms < 200 && "no call waited for a reply that never comes");
+    assert(m.card->link().isConnected() && "the healthy peer was not dropped");
+    // The device-count call is still answered.
+    assert(spCall(m, kSpStatus, {0x03, 0x00, 0x00, 0x40, 0x00}) == kSpOk);
+    assert(m.mem.memRead(0x4000) == 2);
+    peer.stop();
+    m.card->transportLink().stop();
+    std::puts("  ok: units past the chain, unit 0 and INIT answered locally");
+}
+
+/// Three units: two block devices (both DIBs say FUJINET_DISK_0; the names do
+/// not matter here) and the MODEM last, answering INIT with $FF — where the
+/// MODEM sits in a real chain too (FujiNet-PC v1.5.2, live run 2026-12-04:
+/// FUJINET_DISK_0..3, CPM, FN_CLOCK, NETWORK, THE_FUJI, PRINTER, MODEM).
+void modemChainHandler(Recorder& rec, const std::vector<uint8_t>& req,
+                       std::vector<uint8_t>& wire)
+{
+    rec.add(req);
+    if (req.size() < 11) return;
+    const uint8_t seq = req[0], cmd = req[1], unit = req[3];
+    if (cmd == kSpInit) {
+        if (unit <= 3) pushResponse(wire, seq, unit == 3 ? kSpEndOfChain : kSpOk);
+        return;
+    }
+    if (cmd == kSpStatus && req[6] == 0x03) {
+        pushResponse(wire, seq, 0x00, unit == 3 ? dibFor("MODEM", kSpTypeModem)
+                                                : dibFor("FUJINET_DISK_0", 0x02));
+        return;
+    }
+    standardHandler(req, wire);
+}
+
+void testModemIsFencedByDefault()
+{
+    Machine m;
+    m.startLink();
+    Recorder rec;
+    FakePeer peer(m.port, [&](const std::vector<uint8_t>& req, std::vector<uint8_t>& wire) {
+        modemChainHandler(rec, req, wire);
+    });
+    assert(waitFor([&] { return m.card->link().deviceCount() == 3; }));
+    assert(m.card->link().devices().back().isModem());
+    rec.clear();
+    // `ATDT127.0.0.1:6503` would go out in a WRITE: refused by default (a
+    // FujiNet-PC modem would drop it anyway — the fence is for a build whose
+    // modem dials, see FujiNetCard.cpp).
+    const char dial[] = "ATDT127.0.0.1:6503\r";
+    for (std::size_t i = 0; i < sizeof dial - 1; ++i)
+        m.mem.memWrite(static_cast<uint16_t>(0x4000 + i), static_cast<uint8_t>(dial[i]));
+    const std::vector<uint8_t> write{0x04, 0x03, 0x00, 0x40,
+                                     static_cast<uint8_t>(sizeof dial - 1), 0x00, 0, 0, 0};
+    assert(spCall(m, kSpWrite, write) == kSpIoError);
+    assert(spCall(m, kSpOpen, {0x01, 0x03}) == kSpIoError);
+    m.mem.memWrite(0x4000, 0x00); m.mem.memWrite(0x4001, 0x00);
+    assert(spCall(m, kSpControl, {0x03, 0x03, 0x00, 0x40, 0x00}) == kSpIoError);
+    // STATUS stays open: it dials nothing.
+    assert(spCall(m, kSpStatus, {0x03, 0x03, 0x00, 0x40, 0x00}) == kSpOk);
+    assert(rec.count(kSpWrite) == 0 && rec.count(kSpOpen) == 0 && rec.count(kSpControl) == 0);
+    // `uthernet_allow_loopback` opens it.
+    m.card->setAllowLoopback(true);
+    assert(spCall(m, kSpWrite, write) == kSpOk);
+    assert(rec.count(kSpWrite) == 1);
+    peer.stop();
+    m.card->transportLink().stop();
+    std::puts("  ok: the peer's MODEM is closed unless the loopback fence is opened");
+}
+
+void testNetworkUnitForwarded()
+{
+    Machine m;
+    m.startLink();
+    Recorder rec;
+    FakePeer peer(m.port, [&](const std::vector<uint8_t>& req, std::vector<uint8_t>& wire) {
+        rec.add(req); standardHandler(req, wire);
+    });
+    assert(waitFor([&] { return m.card->link().deviceCount() == 2; }));
+    rec.clear();
+    // fujinet-lib's _sp_status_nw: count 4, network unit at cmdList+5.
+    assert(spCall(m, kSpStatus, {0x04, 0x01, 0x00, 0x40, 0x53, 0x02}) == kSpOk);
+    // _sp_read_nw: count 5, network unit at cmdList+6 (the address's low byte).
+    assert(spCall(m, kSpRead, {0x05, 0x01, 0x00, 0x40, 0x10, 0x00, 0x03, 0x00, 0x00}) == kSpOk);
+    // The spec's own form stays the spec's.
+    assert(spCall(m, kSpStatus, {0x03, 0x01, 0x00, 0x40, 0x00}) == kSpOk);
+    const auto reqs = rec.all();
+    assert(reqs.size() == 3);
+    assert(reqs[0][1] == kSpStatus && reqs[0][2] == 4 && reqs[0][6] == 0x53 && reqs[0][7] == 2);
+    assert(reqs[1][1] == kSpRead && reqs[1][2] == 5 && reqs[1][8] == 3);
+    assert(reqs[2][2] == 3 && reqs[2][7] == 0);
+    peer.stop();
+    m.card->transportLink().stop();
+    std::puts("  ok: the guest's count (4/5) and its NETWORK unit reach the peer");
+}
+
+void testStatusListCeiling()
+{
+    Machine m;
+    m.startLink();
+    std::atomic<int> size{600};
+    FakePeer peer(m.port, [&](const std::vector<uint8_t>& req, std::vector<uint8_t>& wire) {
+        if (req.size() >= 11 && req[1] == kSpStatus && req[6] == 0xF6) {
+            pushResponse(wire, req[0], 0x00, std::vector<uint8_t>(size.load(), 0x5A));
+            return;
+        }
+        standardHandler(req, wire);
+    });
+    assert(waitFor([&] { return m.card->link().deviceCount() == 2; }));
+    assert(spCall(m, kSpStatus, {0x03, 0x01, 0x00, 0x40, 0xF6}) == kSpOk);
+    assert(m.cpu->getXRegister() == (600 & 0xFF) && m.cpu->getYRegister() == (600 >> 8));
+    assert(m.mem.memRead(0x4000 + 599) == 0x5A);
+    size.store(768);
+    assert(spCall(m, kSpStatus, {0x03, 0x01, 0x00, 0x40, 0xF6}) == kSpIoError);
+    peer.stop();
+    m.card->transportLink().stop();
+    std::puts("  ok: a 600-byte STATUS list is accepted, 768 refused");
+}
+
+void testProDosStatusNeedsOnline()
+{
+    Machine m;
+    m.startLink();
+    std::atomic<uint8_t> statusByte{0xE8};        // block device, NOT online
+    FakePeer peer(m.port, [&](const std::vector<uint8_t>& req, std::vector<uint8_t>& wire) {
+        if (req.size() >= 11 && req[1] == kSpStatus && req[6] == 0x00) {
+            pushResponse(wire, req[0], 0x00, { statusByte.load(), 0x40, 0x06, 0x00 });
+            return;
+        }
+        standardHandler(req, wire);
+    });
+    assert(waitFor([&] { return m.card->link().deviceCount() == 2; }));
+    const uint16_t prodosEntry = kSlotRom + m.mem.memRead(kSlotRom + 0xFF);
+    auto status = [&] {
+        m.mem.memWrite(0x42, 0x00);
+        m.mem.memWrite(0x43, kSlot << 4);
+        m.mem.memWrite(0x0300, 0x20);
+        m.mem.memWrite(0x0301, static_cast<uint8_t>(prodosEntry & 0xFF));
+        m.mem.memWrite(0x0302, static_cast<uint8_t>(prodosEntry >> 8));
+        m.mem.memWrite(0x0303, 0x4C); m.mem.memWrite(0x0304, 0x03); m.mem.memWrite(0x0305, 0x03);
+        m.cpu->setProgramCounter(0x0300);
+        m.run(20000);
+        assert(m.cpu->getProgramCounter() == 0x0303);
+        return m.cpu->getAccumulator();
+    };
+    assert(status() == kSpIoError && "an empty slot is not a 0-block volume");
+    statusByte.store(0xF8);
+    assert(status() == kSpOk && m.cpu->getXRegister() == 0x40 && m.cpu->getYRegister() == 0x06);
+    peer.stop();
+    m.card->transportLink().stop();
+    std::puts("  ok: ProDOS STATUS needs the online bit");
+}
+
 } // namespace
 
 int main()
@@ -1010,6 +1248,12 @@ int main()
     testPrinterTap();
     testWriteBlockBumpsMediaEpoch();
     testProDosUnitByteKeepsTheSlotBits();
+    testOversizePayloadRefused();
+    testUnitPastTheChainIsAnsweredLocally();
+    testModemIsFencedByDefault();
+    testNetworkUnitForwarded();
+    testStatusListCeiling();
+    testProDosStatusNeedsOnline();
 
     std::puts("fujinet_card: OK");
     return 0;

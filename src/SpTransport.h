@@ -25,8 +25,15 @@
 //
 //   SpTcpTransport     POM2 listens on 127.0.0.1:1985; a FujiNet *desktop
 //                      build* connects in. The everyday case.
-//   SpSerialTransport  POM2 opens a serial device; a *physical FujiNet board*
-//                      answers over its USB CDC-ACM port.
+//   SpSerialTransport  POM2 opens a serial device; FujiNet-PC built with
+//                      SLIP_PROTOCOL=COM answers across a crossed serial
+//                      link. No ESP32 FujiNet firmware speaks SP-over-SLIP
+//                      on its USB port ([D] fujinet-firmware
+//                      lib/devrelay/README.md @ HEAD 3e27b25, fujinet_pc.cmake
+//                      @ v1.5.2 a42569f: only the PC build defines
+//                      DEV_RELAY_SLIP), and FujiNet-PC's COM side opens the
+//                      first USB serial port itself and drops a frame split
+//                      across two reads (COMConnection.cpp).
 //
 // This mirrors the split the FujiNet AppleWin fork uses (`devrelay/service/
 // Connection.h` + `TCPConnection` / `COMConnection`), for the same reason:
@@ -144,12 +151,15 @@ public:
 // ── TCP ───────────────────────────────────────────────────────────────────
 
 /// Listens on loopback and accepts ONE peer at a time. A second connection
-/// while one is live is closed immediately rather than queued: two peers
-/// would mean two SmartPort device-number spaces to merge, which no real
-/// configuration needs.
+/// waits in the listen backlog (listen(fd, 2)) until the live peer is
+/// dropped: pollForPeer() runs only while !isOpen(), so its refusal branch is
+/// defensive. Two live peers would mean two SmartPort device-number spaces to
+/// merge, which no real configuration needs.
 ///
 /// Default port 1985 — the port `fujinet-go-apple2-desktop` uses, so an
-/// existing FujiNet configuration works against POM2 untouched.
+/// existing FujiNet configuration works against POM2 untouched. [D]
+/// fujinet-firmware lib/config/fnConfig.h `CONFIG_DEFAULT_BOIP_PORT 1985` for
+/// Apple (:51 @ HEAD 3e27b25, :42 @ v1.5.2 a42569f).
 class SpTcpTransport final : public SpTransport
 {
 public:

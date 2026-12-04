@@ -150,7 +150,7 @@ FujiNet_ImGui::Result FujiNet_ImGui::render(const char* title, bool& open,
     // number spaces to merge, which no real configuration needs.
     int mode = snap.transport == Transport::Serial ? 1
              : snap.transport == Transport::Tcp    ? 0 : 2;
-    constexpr const char* transports[] = {"TCP (FujiNet desktop)", "Serial (FujiNet board)", "Off"};
+    constexpr const char* transports[] = {"TCP (FujiNet desktop)", "Serial (FujiNet-PC, COM build)", "Off"};
     ImGui::TextUnformatted("Transport");
     ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, 20.0f * ImGui::GetFontSize()));
     if (ImGui::Combo("##transport", &mode, transports, 3)) {

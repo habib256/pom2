@@ -24,9 +24,11 @@
 //
 // Protocol reference: the FujiNet wiki page "Apple II SP over SLIP"
 // (https://github.com/FujiNetWIFI/fujinet-firmware/wiki/Apple-II-SP-over-SLIP,
-// revision of 2025-01-25), which supplements the Apple IIc Technical Reference
-// ch. 6 and the Apple IIgs Firmware Reference ch. 7. Cross-checked against the
-// FujiNet AppleWin fork's `source/devrelay/`.
+// revision of 2025-01-25 = wiki commit 21268d5), which supplements the Apple
+// IIc Technical Reference ch. 6 and the Apple IIgs Firmware Reference ch. 7.
+// Cross-checked against the FujiNet AppleWin fork's `source/devrelay/`
+// ([D] FujiNetWIFI/AppleWin @ 67a5056) and the peer's own parser
+// ([D] fujinet-firmware lib/devrelay/ @ v1.5.2 a42569f and HEAD 3e27b25).
 //
 // ── Wire format ───────────────────────────────────────────────────────────
 //
@@ -97,17 +99,19 @@ public:
     /// Ceiling on the INIT enumeration sweep.
     ///
     /// This was 8, and 8 is wrong for the device POM2 exists to talk to. A
-    /// FujiNet's SmartPort chain is not "up to eight drives": it is the disk
-    /// slots FOLLOWED BY the Fuji control device, the `N:` network device,
-    /// the clock, the printer, the modem and CP/M (lib/device/iwm/ in the
-    /// firmware — disk, iwmFuji, network, clock, modem, cpm). With the sweep
+    /// FujiNet's SmartPort chain is not "up to eight drives": it is the disks
+    /// (4 on v1.5.2 a42569f, 8 on HEAD 3e27b25), then CPM, CLOCK, NETWORK,
+    /// the Fuji control device, PRINTER, MODEM ([D] FujiNet firmware v1.5.2
+    /// lib/device/iwm/fuji.cpp:1339-1354 + src/main.cpp:428-432, added with
+    /// push_front; 10 devices against v1.5.2, live 2026-12-04). With the sweep
     /// stopping at 8 the enumeration saw eight FUJINET_DISK_* units and
     /// nothing else, and — because the guest's "how many devices?" call is
     /// answered locally from that count — the guest never probed past unit 8
     /// either. Every non-disk FujiNet function was therefore invisible to
     /// guest software: NETCAT got as far as "NETWORK NOT FOUND".
     ///
-    /// The sweep stops on the first unit whose INIT does not answer $00, so
+    /// The sweep stops at the unit whose INIT answers $FF (the last device,
+    /// registered) or any other non-zero status, so
     /// this is only a safety ceiling, not a cost: a chain of two still costs
     /// two round trips. SmartPort itself addresses up to 127 units; 32 is far
     /// past anything a FujiNet presents while still bounding a peer that
@@ -165,25 +169,31 @@ public:
     // `unit` is the SmartPort unit number, 1-based. Unit 0 addresses the bus
     // itself and is answered locally (see FujiNetCard), never forwarded.
 
-    Response status(uint8_t unit, uint8_t statusCode) override;
+    Response status(uint8_t unit, uint8_t statusCode,
+                    uint8_t paramCount = kSpStatusParams,
+                    uint8_t netUnit = 0) override;
     Response readBlock(uint8_t unit, uint32_t block) override;
     Response writeBlock(uint8_t unit, uint32_t block,
                         const uint8_t* data, std::size_t n) override;
     Response format(uint8_t unit) override;
     Response control(uint8_t unit, uint8_t controlCode,
-                     const uint8_t* list, std::size_t n) override;
+                     const uint8_t* list, std::size_t n,
+                     uint8_t paramCount = kSpStatusParams,
+                     uint8_t netUnit = 0) override;
     Response init(uint8_t unit) override;
     Response open(uint8_t unit) override;
     Response close(uint8_t unit) override;
-    Response read(uint8_t unit, uint16_t byteCount, uint32_t address) override;
+    Response read(uint8_t unit, uint16_t byteCount, uint32_t address,
+                  uint8_t paramCount = kSpCharRwParams) override;
     Response write(uint8_t unit, uint16_t byteCount, uint32_t address,
-                   const uint8_t* data, std::size_t n) override;
+                   const uint8_t* data, std::size_t n,
+                   uint8_t paramCount = kSpCharRwParams) override;
 
-    /// Guest reset. Bumps the sequence number so a response in flight for the
-    /// pre-reset request can never be mistaken for an answer to the next one,
-    /// then sends bounded Control code $00 notifications to ordinary devices
-    /// so a modem can drop its connection without holding guest reset for
-    /// one timeout per unit.
+    /// Guest reset. Sends bounded Control code $00 notifications to ordinary
+    /// devices so a modem can drop its connection, within 400 ms in all.
+    /// Never waits for the call lock: with the worker mid-enumeration it does
+    /// nothing (a stale reply is still refused — every exchange takes a new
+    /// sequence number).
     void notifyGuestReset() override;
 
     /// Move the sequence number on and drop any half-decoded frame, WITHOUT
@@ -191,7 +201,8 @@ public:
     /// clock went backwards, so an in-flight response must not be matched to
     /// the next request — but the peer did not reset, and telling a modem to
     /// hang up because the *user* rewound would be wrong. See
-    /// FujiNetCard::loadSnapshotState.
+    /// FujiNetCard::loadSnapshotState. Never waits for an exchange in flight
+    /// (try_lock; every transact() starts fresh anyway).
     void resync() override;
 
 private:
@@ -202,6 +213,12 @@ private:
                       const uint8_t fields[5],
                       const uint8_t* data, std::size_t dataLen,
                       int maxBudgetMs = 0);
+    /// The same exchange, for a caller that already holds callMtx_
+    /// (notifyGuestReset, which only try_locks it).
+    Response transactLocked(uint8_t command, uint8_t paramCount, uint8_t unit,
+                            const uint8_t fields[5],
+                            const uint8_t* data, std::size_t dataLen,
+                            int maxBudgetMs);
 
     void workerLoop();
     void enumerateDevices();

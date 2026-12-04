@@ -80,6 +80,8 @@ enum class Evil {
     DirError,          ///< an I/O error after one valid directory entry
     DirEmptyReply,     ///< a READDIR response with no status byte (UDP)
     DirMissingNul,     ///< a successful READDIR name without its terminator (UDP)
+    BusyOnce,          ///< the first READ answers EAGAIN (0x07 + back-off), then data
+    BusyForever,       ///< every READ answers EAGAIN
 };
 
 std::vector<uint8_t> reply(const uint8_t* req, const std::vector<uint8_t>& payload,
@@ -99,6 +101,7 @@ struct Hostile {
     std::atomic<bool> stop{false};
     std::atomic<int>  requests{0};
     std::atomic<int>  readDirs{0};
+    std::atomic<int>  reads{0};
 
     /// Returns the payload, or empty to send nothing.
     std::vector<uint8_t> handle(const uint8_t* req, std::size_t n)
@@ -106,8 +109,12 @@ struct Hostile {
         requests.fetch_add(1);
         const uint8_t cmd = req[3];
         (void)n;
+        const bool busy = evil == Evil::BusyOnce || evil == Evil::BusyForever;
         switch (cmd) {
-        case pom2::kTnfsMount:   return {0x00, 0x00, 0x01, 0x00, 0x00};
+        case pom2::kTnfsMount:
+            // The busy servers announce a minimum retry time of 300 ms.
+            if (busy) return {0x00, 0x00, 0x01, 0x2C, 0x01};
+            return {0x00, 0x00, 0x01, 0x00, 0x00};
         case pom2::kTnfsUnmount: return {0x00};
         case pom2::kTnfsOpen:    return {0x00, kHnd};
         case pom2::kTnfsClose:   return {0x00};
@@ -133,6 +140,16 @@ struct Hostile {
         }
 
         case pom2::kTnfsRead: {
+            if (busy) {
+                const int index = reads.fetch_add(1);
+                if (evil == Evil::BusyForever || index == 0)
+                    return {pom2::kTnfsEagain, 0x32, 0x00};     // back off 50 ms
+                const std::size_t want = n >= 7 ? (req[5] | (req[6] << 8)) : 0;
+                std::vector<uint8_t> p{0x00, static_cast<uint8_t>(want & 0xFF),
+                                       static_cast<uint8_t>(want >> 8)};
+                p.insert(p.end(), want, 0x42);
+                return p;
+            }
             // The lie: the maximum a reply can carry, whatever was requested.
             const std::size_t got = pom2::TnfsClient::kMaxReadChunk;
             std::vector<uint8_t> p{0x00};
@@ -418,6 +435,50 @@ int main()
         // The old code re-sent on every straggler: 446 000 requests in 6 s.
         std::printf("       (%d requests in %lld ms)\n", sent, (long long)ms);
         check(sent < 200, "sends a bounded number of requests, not a storm");
+        stub.shutdownStub();
+    }
+
+    // ── EAGAIN is a back-off, not a failure ([B] tnfs-protocol.md @ 5a82b42) ──
+    {
+        TcpStub stub(Evil::BusyOnce);
+        if (!stub.start()) { std::printf("FAIL: stub\n"); return 1; }
+        pom2::TnfsClient c;
+        std::string err;
+        check(c.mount("127.0.0.1", stub.port, "/", err), "mounts a busy server");
+        check(c.minRetryMs() == 300, "keeps the MOUNT reply's minimum retry time");
+        const int h = c.openFile("/GAME.PO", err);
+        std::vector<uint8_t> buf(16, 0);
+        const auto t0 = std::chrono::steady_clock::now();
+        const bool ok = c.readAt(h, 0, buf.data(), 16, err);
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - t0).count();
+        check(ok && buf[0] == 0x42 && buf[15] == 0x42,
+              "a READ answered EAGAIN once is retried and succeeds");
+        check(ms >= 250, "after waiting out at least the minimum retry time");
+        check(stub.s.reads.load() == 2, "with exactly one retry");
+        stub.shutdownStub();
+    }
+    {
+        TcpStub stub(Evil::BusyForever);
+        if (!stub.start()) { std::printf("FAIL: stub\n"); return 1; }
+        pom2::TnfsClient c;
+        std::string err;
+        check(c.mount("127.0.0.1", stub.port, "/", err), "mounts a server busy for ever");
+        const int h = c.openFile("/GAME.PO", err);
+        std::vector<uint8_t> buf(16, 0);
+        const auto t0 = std::chrono::steady_clock::now();
+        check(!c.readAt(h, 0, buf.data(), 16, err), "an endless EAGAIN fails the READ");
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - t0).count();
+        check(stub.s.reads.load() == 1 + pom2::TnfsClient::kMaxEagainRetries,
+              "after a bounded number of retries");
+        check(ms < 10000, "in bounded time");
+        std::atomic<bool> abort{true};
+        c.setAbortFlag(&abort);
+        const auto t1 = std::chrono::steady_clock::now();
+        check(!c.readAt(h, 0, buf.data(), 16, err), "a cancelled READ stops");
+        check(std::chrono::steady_clock::now() - t1 < std::chrono::seconds(2),
+              "without waiting out the back-off ladder");
         stub.shutdownStub();
     }
 

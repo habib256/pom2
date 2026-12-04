@@ -45,8 +45,9 @@
 //     `plugFujiNet`, and `startDeferredFujiNetLinks` re-checks that the slot
 //     really holds a FujiNetCard before calling start(). A machine with no
 //     FujiNet in any slot opens no socket.
-//   * ONE peer at a time; a second connection is closed immediately
-//     (pollForPeer below), so nothing can displace a live link.
+//   * ONE peer at a time; a second connection waits in the listen backlog
+//     until the live peer is dropped (pollForPeer runs only while no peer is
+//     open), so nothing can displace a live link.
 //   * A CONNECTOR THAT DOES NOT SPEAK THE PROTOCOL IS DROPPED. The worker
 //     enumerates the moment a peer appears, and `enumerateDevices()` calls
 //     `handlePeerLost()` when NOTHING answers INIT — three attempts at the

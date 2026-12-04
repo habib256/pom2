@@ -17,8 +17,9 @@
 // The FujiNet USB-serial transport over a pseudo-terminal (TODO G5-13).
 //
 // `serial_port` pins the SerialPort underneath; `SpSerialTransport` — the
-// SpTransport a FujiNet board is reached through — had no test at all. The
-// pty's master plays the board:
+// SpTransport a serial SP-over-SLIP peer is reached through (FujiNet-PC's
+// COM build; no board firmware speaks it, DEV.md § FujiNet) — had no test at
+// all. The pty's master plays the peer (called "the board" below):
 //   1. an unopenable path is refused with a reason, and nothing is open;
 //   2. pollForPeer opens the slave, and a second poll does not reopen it;
 //   3. writeAll reaches the board, the board's bytes reach readSome;
