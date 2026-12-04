@@ -36,10 +36,16 @@ namespace {
 // whole), so the CPU thread does no file I/O. A write lands in that copy at
 // once and is committed to the file — flushed and synced — by this
 // transport's writer thread, in order, off the machine's lock; a failed
-// commit is retried every second and logged, unless the file was changed by
-// another program, which is never written (the drive refuses writes). The guest is told "written"
+// commit is retried every second and logged. The guest is told "written"
 // when the block is in the copy: the same contract as the block devices'
-// autosave (CLAUDE.md "HDV/CFFA/SmartPort block images autosave").
+// autosave (CLAUDE.md "HDV/CFFA/SmartPort block images autosave"), and the
+// same answer when the file was changed by another program meanwhile: it is
+// never written, and the drive is diverted — the memory copy, every write
+// already answered included, goes whole to `<name>.guest-<timestamp><ext>`
+// beside it, and the queue goes on into that copy (VsDriveProtocol::
+// commitBlock). Until 2026-12-04 the drive refused writes instead, and the
+// ones still queued — answered "written" — were dropped. A transport stopped
+// while commits still fail saves the volume a last time (MediaRescue.h).
 class VsDriveTransport final : public SuperSerialTransport, public SerialMachinePeer
 {
 public:
@@ -108,7 +114,10 @@ public:
     bool isVsDrive() const override { return true; }
     std::string vsDrivePath(int drive) const override
     {
-        return drive >= 0 && drive < 2 ? protocol_.paths()[drive] : std::string{};
+        // The copy once the drive is diverted: the settings then name the
+        // guest's volume, as a diverted hard disk's key does.
+        return drive >= 0 && drive < 2 ? protocol_.servedPath(static_cast<std::size_t>(drive))
+                                       : std::string{};
     }
     bool vsDriveReadOnly(int drive) const override
     {
@@ -141,11 +150,11 @@ private:
             lk.unlock();
             const bool ok = protocol_.commitBlock(p.drive, p.block, p.data.data());
             lk.lock();
-            // A file another program changed is not retried: the protocol
-            // refuses that drive from here on and has said why, once. The
-            // writes still queued for it were acknowledged to the guest and
-            // are lost — the file is a stranger's (VsDriveProtocol.h).
-            if (ok || protocol_.foreignFile(p.drive)) {
+            // A file another program changed is a commit like any other: the
+            // protocol diverts the drive to a copy and writes the block
+            // there (true), or could not write the copy (false: retried,
+            // the guest's writes whole in the memory copy meanwhile).
+            if (ok) {
                 writes_.pop_front();
                 failing_ = false;
                 continue;
@@ -155,7 +164,24 @@ private:
                                       std::to_string(p.block) +
                                       " could not be written to the image (retrying every second)");
             failing_ = true;
-            if (stopRequested_) break;            // the image is gone: reported, not retried for ever
+            if (stopRequested_) {
+                // Not retried for ever: the blocks still queued were answered
+                // "written", and the memory copy holds them. Each drive they
+                // belong to goes, whole, to a last copy (MediaRescue.h: beside
+                // its file or in the host's rescue folder, logged at ERROR).
+                // The CPU thread no longer reaches the protocol (stop).
+                std::array<bool, 2> owed{};
+                for (const Pending& q : writes_)
+                    if (q.drive < owed.size()) owed[q.drive] = true;
+                writes_.clear();
+                lk.unlock();
+                for (std::size_t d = 0; d < owed.size(); ++d)
+                    if (owed[d])
+                        protocol_.rescueUnsaved(d, "VSDrive stopped while its writes still "
+                                                   "could not be saved");
+                lk.lock();
+                break;
+            }
             writeCv_.wait_for(lk, std::chrono::seconds(1), [this] { return stopRequested_; });
         }
     }
