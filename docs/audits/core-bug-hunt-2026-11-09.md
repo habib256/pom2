@@ -2,7 +2,7 @@
 
 Follow-up to the [core consolidation](core-consolidation-2026-11-09.md), on
 the same uncommitted working tree. Existing unrelated CI/PLASMA changes were
-preserved. Three focused reviews used GPT-6.1 Sol agents; findings below are
+preserved. Three focused reviews used review agents; findings below are
 local executable regressions, not physical-hardware measurements.
 
 ## ALS CP/M: pending interrupt after an accelerator change

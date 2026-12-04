@@ -134,8 +134,8 @@ Plus 7 INTROUVABLE on the SSI263.
 
 **Constats:** 0.
 
-**Comment edits proposed:** 18, in
-`/private/tmp/claude-501/-Users-gistair-src-pom2/5aefd4ce-6f18-48e9-ad76-d341fe6f98ab/scratchpad/prov_P3.json`.
+**Comment edits proposed:** 18, listed in a working file of that pass
+(`prov_P3.json`, temporary, not kept).
 Each one changes comment text only and is unique in its file.
 
 **Not examined (time box):**

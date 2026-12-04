@@ -79,10 +79,11 @@ race) needs none.
 
 Fetching sources on the Internet is expected, and **scrapling in stealth mode
 is authorised without asking** (owner, 2026-12-03) for reading public
-documents. It is at `/Users/gistair/src/scrapling/venv`:
+documents. Run it from the Python environment it is installed in (a local
+virtual environment, outside the repository):
 
 ```bash
-/Users/gistair/src/scrapling/venv/bin/python - <<'PY'
+python - <<'PY'
 from scrapling.fetchers import Fetcher, StealthyFetcher
 r = Fetcher.get(url, timeout=25, stealthy_headers=True)   # r.body = raw bytes
 print(r.status, [a.attrib.get('href') for a in r.css('a')])

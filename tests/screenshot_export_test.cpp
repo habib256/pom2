@@ -93,6 +93,8 @@ int main(int argc, char** argv)
             assert(json.find("\"crt_enabled\":true") != std::string::npos);
             assert(json.find("\"pal_mode\":true") != std::string::npos);
             assert(json.find("\"text_sharp\":false") != std::string::npos);
+            assert(json.find("\"pal_monitor\":\"jvc_tm1010pn\"") != std::string::npos);
+            assert(json.find("\"pal_cross_colour\":0.5") != std::string::npos);
             for (size_t f = 0; f < pom2::crt::kFields; ++f)
                 assert(json.find(std::string("\"") + pom2::crt::info(static_cast<pom2::crt::Field>(f)).key + "\":") != std::string::npos);
         }

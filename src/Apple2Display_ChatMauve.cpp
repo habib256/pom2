@@ -196,27 +196,34 @@ void Apple2Display::renderHiResChatMauve80(Memory& mem,
 // a resistor network per channel — M1: R 470 Ω, B 1 kΩ; M2: B 620 Ω; M3:
 // G 560 Ω, B 1k5; M4: R 620 Ω, G 820 Ω — into the Péritel's 75 Ω. These are
 // the relative levels (white = 1 per channel), with [F] assumptions: TTL
-// high ≈ 3.4 V (the ratios do not depend on it), the "620" read as 620 not
-// 680, and the CRT's own gamma left to the CRT stage. The production board
+// high ≈ 3.4 V (the ratios do not depend on it) and the CRT's own gamma left
+// to the CRT stage. (The "620" is read 620, not 680: its middle glyph is the
+// "820"'s, and no 880 Ω part exists — settled on the page image, 2026-12-04.
+// The drivers are a 74LS244's totem-pole outputs, so an OFF bit sinks to
+// ground and the level is proportional to the conductances switched on.) The production board
 // adds three 1 kΩ trim pots (manual p. 7: "jusqu'à ce que le texte
 // apparaisse blanc") — the per-channel gain is the user's. Settled by: a
 // capture of a real card's output. ABGR, like kLoResPalette.
+// Each level is 255 x (the conductances switched on) / (all of the gun's),
+// rounded once: R 145 / 110, G 152 / 103, B 78 / 125 / 52. Until 2026-12-04
+// twelve entries were one or two counts off that sum and the blue did not
+// add up (B of 1 plus B of 2 was 201, B of 3 was 204).
 const uint32_t Apple2Display::kRvbGraphPalette[16] = {
     0xFF000000, //  0 Black       rgb(  0,   0,   0)
-    0xFF4C0091, //  1 Magenta     rgb(145,   0,  76)
+    0xFF4E0091, //  1 Magenta     rgb(145,   0,  78)
     0xFF7D0000, //  2 Dark blue   rgb(  0,   0, 125)
-    0xFFCC0091, //  3 Violet      rgb(145,   0, 204)
-    0xFF339600, //  4 Dark green  rgb(  0, 150,  51)
-    0xFF829691, //  5 Grey 1      rgb(145, 150, 130)
-    0xFFB29600, //  6 Blue        rgb(  0, 150, 178)
-    0xFFFF9691, //  7 Light blue  rgb(145, 150, 255)
-    0xFF00696E, //  8 Brown       rgb(110, 105,   0)
-    0xFF4C69FF, //  9 Orange      rgb(255, 105,  76)
-    0xFF7D696E, // 10 Grey 2      rgb(110, 105, 125)
-    0xFFCC69FF, // 11 Pink        rgb(255, 105, 204)
-    0xFF33FF6E, // 12 Light green rgb(110, 255,  51)
+    0xFFCB0091, //  3 Violet      rgb(145,   0, 203)
+    0xFF349800, //  4 Dark green  rgb(  0, 152,  52)
+    0xFF829891, //  5 Grey 1      rgb(145, 152, 130)
+    0xFFB19800, //  6 Blue        rgb(  0, 152, 177)
+    0xFFFF9891, //  7 Light blue  rgb(145, 152, 255)
+    0xFF00676E, //  8 Brown       rgb(110, 103,   0)
+    0xFF4E67FF, //  9 Orange      rgb(255, 103,  78)
+    0xFF7D676E, // 10 Grey 2      rgb(110, 103, 125)
+    0xFFCB67FF, // 11 Pink        rgb(255, 103, 203)
+    0xFF34FF6E, // 12 Light green rgb(110, 255,  52)
     0xFF82FFFF, // 13 Yellow      rgb(255, 255, 130)
-    0xFFB2FF6E, // 14 Aqua        rgb(110, 255, 178)
+    0xFFB1FF6E, // 14 Aqua        rgb(110, 255, 177)
     0xFFFFFFFF, // 15 White       rgb(255, 255, 255)
 };
 
@@ -369,9 +376,18 @@ void Apple2Display::textTintPass(const Memory& mem, const Memory::DisplayState& 
     if (chatMauveActive()) {
         const auto tm = chatMauve->textMode(state.eightyCol, /*an3On=*/!state.dhgr);
         if (tm == LeChatMauveCard::TextMode::Green)
-            tintText(state, scanY0, scanY1,
-                     0xFF000000u | (uint32_t{0x33} << 16) | (uint32_t{0xFF} << 8) | 0x33u,
-                     0, x0, x1);
+            // Green text is one of the card's sixteen colours: [B] Eve manual
+            // § IV-6, "Nous disposons au total de 16 couleurs différentes",
+            // and p. 122, the 4-bit code on XRGB1/2/4/8 (both read as OCR);
+            // [E] that the Péritel's analogue output comes from that code
+            // alone. Code 12, "vert (clair)" — [F]: the manual's light
+            // green. The fuse map does NOT give the code: the PLA's term for
+            // green text drives the same output pair as one of its hi-res
+            // terms, but those outputs are not shown to be the code's bits
+            // (docs/chatmauve_plan.md § 3.5). Until 2026-12-04 this was
+            // rgb(0x33, 0xFF, 0x33), a colour in no palette [E].
+            // Settled by: a capture of an Eve with TXTGREEN on.
+            tintText(state, scanY0, scanY1, chatMauvePalette()[12], 0, x0, x1);
         else if (tm == LeChatMauveCard::TextMode::Tinted)
             tintText(state, scanY0, scanY1,
                      chatMauvePalette()[chatMauve->textTintColour() & 0x0F], 0, x0, x1,

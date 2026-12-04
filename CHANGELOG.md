@@ -10,6 +10,129 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-04 — PAL //e: the dot pattern in the luminance of a coloured line, in every pipeline
+
+- **A PAL //e line that keeps its colour with the luminance trap out was a
+  flat colour in the LUT/MAME and AppleWin pipelines.** The trap follows GR as
+  it stood at the line's sync (Sather Fig. 8.6), so a line whose sync saw
+  text keeps the 3.56 MHz dot pattern in its luminance; on a tube the stripes
+  go through the gamma and the colours come out brighter and paler. The OE
+  pipelines drew them; the others did not. They now add the same stripes to
+  the colour they paint (`finishBurstFrame`), and on a test picture the
+  result is within a few percent of photographs of a real PAL //e
+  (luminance x1.15-1.22 against x1.16-1.28).
+- **The stripes' contrast is one constant for every pipeline**,
+  `kTrapOutStripeContrast` (`BurstMonitor.h`), and it is 0.6, the middle of
+  the measured 0.44-0.74, where the OE demod's 1-2-1 kernel gave 0.5.
+- **The PAL decoder's colour recovery now follows the photographs.** After
+  lines whose short bursts lock the decoder inverted, normal colour came back
+  5 lines early and the inverted colour ended at once. No single-pole
+  detector fixes that (ten variants tried, and why, in DEV). The mechanism
+  was in the maker's patents: the identification is a Schmitt trigger that
+  **recharges** the killer's capacitor and toggles the flip-flop only when
+  the recharge ends (JP H06-083456, US 4,300,155 — by analogy, neither names
+  the IC), the colour muted meanwhile. Three of the four measured transitions
+  are now within half a line (10.4 / 7.4 / 15.4 against 10.2 / 7.5 /
+  14.9-16.1; before 8.5 / 8.5 / 10.5); the fourth is not — the inverted
+  colour still ends at once where the photographs hold it about three lines
+  (a saturation that falls over nine lines met it, but broke the kill time
+  at a 5 % change of any constant, and is out). Eight fitted constants,
+  graded F, in `BurstMonitor.h`. A first version of the day let the inverted
+  colour back for eight lines during the recharge; the reviewers' pass found
+  it.
+- **The monitor is a choice** (CRT Settings ▸ Monitor). A PAL
+  //e picks between the JVC TM-1010PN — measured for POM2, the default — and
+  the **Philips CM8802**, the rules the author of AccurApple drew from his
+  own monitor (restated from his description, graded D; key `pal_monitor`):
+  a killer that answers for the whole frame — too few burst lines, or an odd
+  number without one — where the JVC answers line by line, and any burst
+  counts, however short. An NTSC machine shows its one monitor, the AppleColor
+  Composite Monitor IIe (GSSquared's fit). Same ordinary picture on all.
+  The research behind it is in DEV: the CM8802's TDA4510 counts fields (its
+  data sheet), the AppleColor IIe's chroma IC is not known. Pinned by
+  `colour_burst`.
+- **Cross-colour is drawn, and its amount is a CRT setting.** The fine
+  coloured texture of a PAL //e line whose luminance carries the dot pattern:
+  that pattern, at 3.56 MHz, demodulated against the monitor's 4.43 MHz
+  reference (0.742 cycle further on each line, through the delay line). No
+  mean over a bar, nothing on a flat area; every colour pipeline. CRT
+  Settings ▸ Monitor ▸ Cross-colour (`pal_cross_colour`, 0-1, default 0.5):
+  its strength on a real monitor was not measured, so it is the user's.
+- **Le Chat Mauve colours, four corrections from the documents.** The
+  Video-7's 160-wide mode fills the 560 dots, two codes per byte (its patent;
+  POM2 followed MAME's 480 between margins). The Eve's green text is palette
+  code 12, not a green outside the palette. The RVB Graph palette is
+  recomputed from the resistors it cites (twelve entries were one or two
+  counts off). The two greys' labels were swapped. DEV § Le Chat Mauve lists
+  what was checked right and what stays open.
+- **Tried and not kept:** the encoder's V/U ratio at 2.0 (better on the
+  rarely seen inverted pictures, worse on the normal ones; DEV § PAL colour
+  encoder).
+- **A window narrower than 560 pixels averaged the picture's columns in
+  encoded values, not in light.** The CRT pass's minification box gave code
+  128 for a 1-on/1-off dot grid — 22 % of white's light, where the grid at
+  full size gives 50 % — so the brightening above vanished in a small window,
+  and 80-column text and DHGR single dots dimmed when minified. The box is now
+  exact (each column weighted by its coverage) and taken in light at gamma
+  2.2 — and, after the second review of the day, on every sampling path:
+  the magnifying ones interpolate in light too (with only the minifying one
+  changed, a striped line was at 50 % of white's light under 557 pixels and
+  31-36 % above). `crt_glass_resample` checks the averaged level (measured
+  184-186, 16 codes of residual swing). With CRT effects off the frame is
+  still point-sampled.
+- **The monitor the PAL decoder is fitted to has a Panasonic AN5625N, not
+  a TDA3560.** Its service manual was found (JVC No. 51180, schematic p. 12):
+  the IC, and its external constants — 159 lines on the colour killer's
+  filter, where the model's fitted integrator is 4.9. The Philips quotations
+  in `BurstMonitor.h` and DEV are regraded as an analogy from another
+  maker's IC; the AN5625N's data sheet describes neither its killer nor its
+  identification, and the passive RC alone does not explain the monitor.
+- **A killed line whose trap is out has one contrast in every pipeline.**
+  The LUT/MAME and AppleWin pipelines painted it as the raw 1-bit dot stream
+  (contrast 1), the OE demod through the monitor's luminance response (0.6):
+  they now all use the latter.
+- Two recorded corpus frames moved, both in `dix-auto`, both re-blessed after
+  comparing old and new row by row: `scroll-scroll-scroll` (the last five
+  lines under its TEXT band, a few codes of chroma) and
+  `crazy-cycles-hgr-left` (the same black-and-white picture, its stripes at
+  the 0.6 contrast). Ten golden hashes re-recorded for the same reasons
+  (`display_golden_hash`, `purplesoft_eve_screens`).
+- **Two reviews of the day's work, eight reviewers, every finding checked
+  against the code before it was fixed** (`docs/audits/BRIEF-bug-hunt.md`).
+  Besides what is said above: the cross-colour cost 6.6 ms a frame under the
+  state lock (a table and one demodulation a line now); the CRT panel
+  offered the PAL monitors on a //c PAL, which has none of that circuit; a
+  value typed into the slider could reach the renderer as a NaN; the
+  packaging guard failed at random (a closed pipe under pipefail) and
+  accepted a comment for a command; the Windows zip and the DMG carried no
+  notices; a test promised a hand-computed check it did not make.
+
+## 2026-12-04 — A package's README no longer links to files the package does not have
+
+- **Every relative link in a packaged `README.md` was dead.** The three
+  packagers (the CMake `install()` rules behind the AppImages and the .deb,
+  `package_windows_release.bat`, `package_macos_release.sh`) copied the
+  repository's Markdown as it is, and a package has no `docs/`, `libretro/`
+  or `pic/`: the whole Documentation section, the user guide, the command
+  line, the debugger guide and both screenshots pointed at nothing. Reported
+  from the Windows zip by a user who went looking for the command line
+  (2026-12-03). `packaging/package_docs.cmake` now writes the copies a
+  package takes, with those links made absolute on the release's own tag
+  (`…/blob/v<version>/docs/USER-GUIDE.md#command-line`), so they open the page
+  that matches the binary. The repository's files are unchanged — there the
+  relative form is the right one. **Why a rewrite and not shipping `docs/`:**
+  the links do not stop at `docs/` (`libretro/README.md`, `CONTRIBUTING.md`,
+  and from `DEV.md` into `tests/` and `tools/`), and every document shipped
+  brings its own links; only the rewrite closes the set. Guard:
+  `tools/check_package_docs.sh` (ctest `package_docs`, CI step before the
+  build), which also checks that every rewritten link names a path that
+  exists.
+- **A package no longer ships `CHANGELOG.md`, `DEV.md` or `TODO.md`.** The
+  AppImages and the .deb carried all three (3 MB), the Windows zip the
+  changelog (1.7 MB). The README's links to them are URLs now, so they stay
+  online; a package keeps `README.md`, `THIRD-PARTY.md` and `LICENSE`. The
+  same guard refuses a packager that takes one of the three again.
+
 ## 2026-12-04 — Two more hunts on the core, FujiNet against a real peer, POM2 as the host of a real Apple II
 
 Rounds two and three of the hunt below (ten more slices: storage, Disk II,
@@ -7500,7 +7623,7 @@ first remaining transition, so the expectation rotates with it.
 ## 2026-11-01 — A FLUX track lost one transition per revolution
 
 Slice 20 (`flopimg` + `as_dsk` + `wozfdc`), the one MAJEUR of the last wave,
-fixed by an Opus agent against the format references, reviewed and landed
+fixed by a review agent against the format references, reviewed and landed
 here.
 
 [B] WOZ 2.1 reference, TRKS, and the MOOF reference (applesaucefdc.com,
@@ -7533,7 +7656,7 @@ the audit predicted. Mutation: three targets fail. Disk suite 75/75.
 
 ## 2026-11-01 — Two video timings, both measured on real machines
 
-Slice 18 (`apple2video.cpp`), fixed by an Opus agent against the published
+Slice 18 (`apple2video.cpp`), fixed by a review agent against the published
 measurements and Sather, reviewed and landed here. Both findings are grade A.
 
 **A mid-line TEXT or MIXED flip lands one column later than a PAGE2 flip.**
@@ -7569,7 +7692,7 @@ direct check and passes.
 
 ## 2026-11-01 — HD6845S: a reset that kept the cursor, blink counted in fields; and a debugger that showed opcodes the CPU does not run
 
-Slices 16 and 17, fixed by an Opus agent against the Hitachi data books and
+Slices 16 and 17, fixed by a review agent against the Hitachi data books and
 the NCR data sheet, reviewed and landed here.
 
 **HD6845S (Videx Videoterm / UltraTerm).** [B] Hitachi U70 data book (1985),
@@ -7605,7 +7728,7 @@ Four fixes, four mutations. The agent's worktree had no ROMs, so
 
 ## 2026-11-01 — ThunderClock and Slinky: six fixes from the data sheet and the card manuals
 
-Slices 15 and 19, fixed by an Opus agent in its own worktree against the
+Slices 15 and 19, fixed by a review agent in its own worktree against the
 primary documents, reviewed and landed here. All six held.
 
 **ThunderClock Plus (µPD1990AC)** — [B] NEC *1983 Integrated Circuits for
@@ -7641,7 +7764,7 @@ card); no hardware measurement on either.
 ## 2026-11-01 — Slices 10-14: seven fixes, every one checked against the document, and nineteen places where the emulators are wrong
 
 Five more parity slices (`6522via`, `NTSC`, `a2ssc`, `apple2`, `ay8910`) ran
-under Cursor; the fixes were made here, and three Opus agents were sent to the
+in a separate review session; the fixes were made here, and three review agents were sent to the
 **primary documents** before anything landed — the audit's page numbers were
 off by one in two places and a pin number was wrong, which is exactly what
 that pass is for. Two slices found no bug at all (`NTSC`, `6522via`) and said
@@ -8012,7 +8135,7 @@ asserting `iwmModeRegister() == 0`). The first version of the synthetic test
 was on the bit-LSS path; a test that has never failed has not been tested.
 
 **Where it came from, and what else it found.** Two audit campaigns, run by
-Opus agents against the upstream sources and reported in `docs/audits/`:
+review agents against the upstream sources and reported in `docs/audits/`:
 `parite-iwm-2026-11-01.md` (55 citations, this bug) and
 `parite-apple2e-2026-11-01.md` (82 citations, **zero** bugs — the machine core
 is faithful). Both found the same structural defect: **POM2's citations mix at
@@ -14719,7 +14842,7 @@ and the rewind ring (every host path goes through `mountBlankDiskII`, which
 clears it); INIT dropped under `POM2_MEDIA_WRITE_DEFAULT=protected` (the
 same sense fix as the notched SAVE below: DOS answers WRITE PROTECTED).
 
-## 2026-09-16 — Bug hunt: five Opus hunters, twenty-one defects
+## 2026-09-16 — Bug hunt: five hunters, twenty-one defects
 
 Five hunters, one area each — the blank diskette that landed this morning,
 the Disk II controller against MAME's `wozfdc.cpp`, the //c's shared IWM,
@@ -15601,7 +15724,7 @@ actual 816Paint HGR executable from a copy of A2DeskTop-GIST.
 
 ## 2026-09-09 — Bug hunt #17: the cassette, the Workstation Card, the paint editors, the //c
 
-Four Opus hunters on private copies. Same contract.
+Four hunters on private copies. Same contract.
 
 **The cassette round trip through the real ROM works; five loader and
 deck defects around it did not.** Monitor WRITE on one machine and READ on
@@ -15650,7 +15773,7 @@ latch and cadence, IOUDIS, the MIG windows, the 16 KB stub arming and the
 
 ## 2026-09-09 — Bug hunt #16: speech and the PSG, the debugger, Disk II reads, the tooling
 
-Four Opus hunters on private copies. Same contract.
+Four hunters on private copies. Same contract.
 
 **Every SSI263 phoneme played the sound two codes higher.** The phoneme
 table is AppleWin's byte for byte, and AppleWin indexes it by code minus
@@ -15703,7 +15826,7 @@ the other endpoints were cleared with probes.
 
 ## 2026-09-09 — Bug hunt #15: the painters, the 3.5" codec, the printer, the host layer
 
-Four Opus hunters, working on private copies of the sources this time so
+Four hunters, working on private copies of the sources this time so
 the round before could finish its build. Same contract.
 
 **Double lo-res was one dot to the right in mono and in the composite
@@ -15759,7 +15882,7 @@ the coordinators were cleared with probes.
 
 ## 2026-09-09 — Bug hunt #14: the CPU cores, the block stack, the I/O cards, the network
 
-Four Opus hunters on the lots no round had reached. Same contract.
+Four hunters on the lots no round had reached. Same contract.
 
 **The undocumented 6502 read opcodes never touched the bus.** They were
 length- and cycle-correct NOPs whose one bus cycle was missing, so on the
@@ -15824,7 +15947,7 @@ findings are filed in TODO § Network.
 
 ## 2026-09-09 — Bug hunt #13: the GL stage, the audio bus, the paging, the snapshots
 
-Four Opus hunters on the seams the core hunts do not reach. Same contract.
+Four hunters on the seams the core hunts do not reach. Same contract.
 
 **The crackle was the printer — a line's worth of grains on one frame.**
 The printer sound's grain cursor is clamped onto its 0.2 s lead cap, and
@@ -15886,7 +16009,7 @@ only; fixed, unpinned (the file links into POM2 alone).
 
 ## 2026-09-09 — Bug hunt #12: the core — Disk II writes, the SmartPort, the timers
 
-Four Opus hunters on the emulation core, the standing contract (a defect
+Four hunters on the emulation core, the standing contract (a defect
 confirmed by a probe, a fix confirmed by the probe, a pin that fails
 without it).
 
@@ -16242,7 +16365,7 @@ so the tag had no consumers.
 
 ## 2026-09-08 — Bug hunt #11: the controller, the paint editor, the coordinators, the relay
 
-Four Opus hunters on the seams between the machine and its host.
+Four hunters on the seams between the machine and its host.
 
 **The FujiNet serial transport could park the CPU thread for as long as the
 board liked.** `SerialPort::writeAll` re-armed a fresh 1000 ms poll on
@@ -16313,7 +16436,7 @@ the importer's diffusion were probed clean under ASan and UBSan.
 
 ## 2026-09-08 — Bug hunt #10: the picture, the printers, the tape deck, the host
 
-Four Opus hunters on the last untouched runtime: video modes and character
+Four hunters on the last untouched runtime: video modes and character
 generators, the printers, the host audio side and the tape, the CLI / ROM /
 resource plumbing.
 
@@ -16390,7 +16513,7 @@ explicitly ticked write-back off keep their setting.
 
 ## 2026-09-08 — Bug hunt #9: the debugger, the 3.5" stack, the containers, the cards
 
-Four more Opus hunters on the parts no round had reached.
+Four more hunters on the parts no round had reached.
 
 **The debugger, twice.** Step Over decided "is this a JSR" from the
 main-bank mirror while the CPU fetches from Language-Card RAM, aux or a
@@ -16460,7 +16583,7 @@ IWM/Sony snapshots were all probed clean.
 
 ## 2026-09-08 — Bug hunt #8: the rewind ring, the 6522, the MMU and the wire
 
-Four Opus hunters on the runtime the first seven rounds had not reached:
+Four hunters on the runtime the first seven rounds had not reached:
 memory paging and the CPU core, snapshots and the rewind ring, the sound
 chips, serial and network.
 
@@ -16652,7 +16775,7 @@ different pictures, and fails against the pre-fix card.
 
 ## 2026-09-08 — Bug hunt #6: six more hunters on the ground the first six had not walked
 
-Same method as #5 — six Opus hunters, a probe before any claim, a minimal
+Same method as #5 — six hunters, a probe before any claim, a minimal
 diff plus a pin — on six other areas: the 3.5"/SmartPort stack, the input
 chain, the snapshot contract of every card, the video cards, the network
 stack, and the coordinators. Seventeen confirmed defects.
@@ -16749,7 +16872,7 @@ matrix says 3 bytes, 8 cycles, and MAME's `ow65c02.lst` agrees; the Tom
 Harte corpus's 4 is the outlier — recorded as settled, not open. Pinned in
 `display_beam_regressions`, `imagewriter_smoke`, `ata_block_device`.
 
-## 2026-09-08 — Bug hunt #5: six Opus hunters, every finding confirmed by a probe
+## 2026-09-08 — Bug hunt #5: six hunters, every finding confirmed by a probe
 
 Six hunters in parallel — CPU cores and MMU, the video pipeline, the audio
 chain, the storage stack below the file systems, the host side, the slot
@@ -16955,7 +17078,7 @@ executable script in the served folder keeps its `x` through a write-back.
 
 ## 2026-09-07 — Bug hunt #4: the 3.5" writes that never landed, the Play button that did nothing, and a manual we had never read
 
-Seven Opus hunters on subsystems the first three rounds had only skimmed — the
+Seven hunters on subsystems the first three rounds had only skimmed — the
 CPU cores against Tom Harte and MAME's opcode lists, the IIe MMU and the video
 painters, the whole audio chain, the storage stack *above* the parsers, the
 printing stack against the real *ImageWriter II Technical Reference Manual*,
@@ -17175,7 +17298,7 @@ saying plainly rather than dressing up.
 
 ## 2026-09-07 — Bug hunt #3: the guest inside the perimeter, the snapshot that hangs, and six MAME line ranges we had drifted from
 
-Seven Opus agents on new angles: a regression review of round 2's own fixes, a
+Seven review agents on new angles: a regression review of round 2's own fixes, a
 concurrency inventory, every "verbatim port" claim diffed against the upstream
 file it names, the whole disk corpus booted headless, ~45 000 mutants over ten
 parser families, a measured performance bisect, and a defensive security
@@ -23161,7 +23284,7 @@ reaches the file.
 ## 2026-08-14 — Three defects cleared before the 0.8 tag
 
 A pre-release audit of what still stood between `main` and a `v0.8` tag. Two
-of the three came from **`claude/printer-two-email-printing-cj6dj8`**, a
+of the three came from **a printer feature branch**, a
 branch from 18 July whose fixes were never merged: it forked before ~500
 files of subsequent work, so merging it would have reverted more than it
 repaired, and the fixes were re-applied by hand instead. Worth recording as
@@ -25202,7 +25325,7 @@ was covered and how, so it isn't redone blind — and one characterised follow-u
   trusting the name filter. No escapes, no sanitizer reports.
 - **Whole real disk library**: all **4 771** images in the repo through the loader
   and every read path under ASan+UBSan. Zero crashes. 50 refusals, all correct and
-  all the same 7 files (duplicated across leftover `.claude/worktrees/` copies):
+  all the same 7 files (duplicated across leftover worktree copies):
   800K/hard-disk-sized images handed to the 5.25" loader, which correctly says they
   belong on the HDV card.
 - **3.5" / HDV / ATA loaders** (`Disk35Image`, `Block512Backing`) — the untrusted

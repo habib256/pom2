@@ -18,6 +18,10 @@ struct ScreenshotMetadata {
     std::string videoStandard;
     bool crtEnabled = false;
     NtscParams crt;
+    /// The two monitor settings that shape the framebuffer before the glass
+    /// (BurstMonitor.h): which PAL monitor, how much cross-colour.
+    std::string palMonitor = "jvc_tm1010pn";
+    float crossColour = 0.5f;
 };
 
 // Native, top-down 0xAABBGGRR framebuffer. Alpha is discarded, as in the

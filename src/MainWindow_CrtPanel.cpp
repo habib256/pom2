@@ -13,6 +13,8 @@
 // are always `Overrides::resolve(current monitor)` — nothing writes a look
 // into them directly, or the next change of display mode would lose it.
 
+#include "BurstMonitor.h"
+#include "EmulationController.h"
 #include "MainWindow.h"
 
 #include "Apple2Display.h"
@@ -107,6 +109,13 @@ void MainWindow::loadCrtSettings()
     pom2::NtscParams global;
     global.palMode   = settings->getBool("ntsc_pal",        global.palMode);
     global.textSharp = settings->getBool("ntsc_text_sharp", global.textSharp);
+    // Which PAL monitor answers the colour burst (BurstMonitor.h PalMonitor).
+    // Machine-facing like the two above: one setting, not one per monitor.
+    if (display)
+        display->setPalMonitor(settings->getString("pal_monitor", "jvc_tm1010pn") ==
+                               "philips_cm8802" ? 1 : 0);
+    if (display)
+        display->setCrossColour(settings->getFloat("pal_cross_colour", pom2::kCrossColourGain));
 
     // The display mode may not be restored yet at this point of the
     // constructor; `syncCrtMonitor` corrects the choice on the first frame.
@@ -432,6 +441,78 @@ void MainWindow::renderNtscSettingsWindow()
                "detail (DHGR, COL280) softens, 280-dot HGR barely moves.\n"
                "Above a mode's Nyquist the filter is skipped entirely.",
                "%.1f MHz");
+
+        // The PAL monitor: how the killer and the identification answer a
+        // shortened or missing colour burst (BurstMonitor.h). Every composite
+        // pipeline (mono and RGB carry no burst), PAL //e only; live with the glass off, like the knobs
+        // below. Only the JVC was measured: the tooltip says so.
+        demodLive([&] {
+            ImGui::SeparatorText("Monitor");
+            // The PAL //e's colour circuit, not the video standard: a //c PAL
+            // or a ][+ on 50 Hz has the timing and none of it, and the
+            // renderer answers them with the NTSC monitor (palEncoder_).
+            const bool palMachine = display && display->palEncoderActive();
+            bool monitorHovered = false;
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+            if (palMachine) {
+                static const char* const kPalMonitors[] = {
+                    "JVC TM-1010PN (PAL)",
+                    "Philips CM8802 (PAL)",
+                };
+                int which = display ? display->palMonitor() : 0;
+                if (ImGui::Combo("##burstmonitor", &which, kPalMonitors, 2) && display) {
+                    display->setPalMonitor(which);
+                    settings->setString("pal_monitor",
+                                        which == 1 ? "philips_cm8802" : "jvc_tm1010pn");
+                }
+                monitorHovered = ImGui::IsItemHovered();
+                // Cross-colour: the fine coloured texture of a line whose
+                // luminance carries the dot pattern. Its amount is the one
+                // unmeasured figure of that model, so it is the user's.
+                float xc = display ? display->crossColour() : pom2::kCrossColourGain;
+                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+                if (ImGui::SliderFloat("Cross-colour", &xc, 0.0f, 1.0f, "%.2f",
+                                       ImGuiSliderFlags_AlwaysClamp) && display) {
+                    display->setCrossColour(xc);   // clamps, and refuses a NaN
+                    settings->setFloat("pal_cross_colour", display->crossColour());
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip(
+                        "The fine coloured texture a PAL monitor shows on lines where\n"
+                        "the Apple's luminance filter is out: the dot pattern, at\n"
+                        "3.56 MHz, beating against the monitor's 4.43 MHz colour\n"
+                        "reference.\n\n"
+                        "0 = none. 0.50 = the model's figure. How strong it really is on\n"
+                        "a given monitor was not measured. Nothing else in the picture\n"
+                        "changes.");
+            } else {
+                // One NTSC monitor is modelled: shown, not chosen.
+                static const char* const kNtscMonitors[] = {
+                    "AppleColor Composite IIe (NTSC)",
+                };
+                int only = 0;
+                ImGui::BeginDisabled();
+                ImGui::Combo("##burstmonitor", &only, kNtscMonitors, 1);
+                ImGui::EndDisabled();
+                monitorHovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+            }
+            if (monitorHovered)
+                ImGui::SetTooltip(
+                    "Which colour monitor POM2 answers as when a beam-synchronised\n"
+                    "program disturbs the colour reference of some lines: when colour\n"
+                    "is cut, and how it comes back. An ordinary picture is the same on\n"
+                    "all of them.\n\n"
+                    "JVC TM-1010PN (PAL): fitted to photographs of a real PAL //e on\n"
+                    "that monitor. It answers line by line.\n\n"
+                    "Philips CM8802 (PAL): the rules the author of AccurApple drew\n"
+                    "from his own monitor. It answers for the whole frame.\n\n"
+                    "AppleColor Composite IIe (NTSC): the rules the author of\n"
+                    "GSSquared fitted to photographs. Colour holds through many\n"
+                    "disturbed lines.\n\n"
+                    "The machine's colour circuit picks the list: a PAL //e has the\n"
+                    "two PAL monitors; every other machine, a //c PAL included, the\n"
+                    "NTSC one.");
+        });
 
         ImGui::SeparatorText("Demodulation (OpenEmulator pipelines only)");
         // PAL composite — line-phase alternation. Off by default (POM2 ships

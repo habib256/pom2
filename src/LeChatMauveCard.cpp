@@ -388,8 +388,9 @@ LeChatMauveCard::DhgrMode LeChatMauveCard::dhgrModeFor(RenderMode latch) const
 {
     switch (variant_) {
     case Variant::Video7:
-        // [B] The four patent modes (US 4,631,692), as [D] MAME's
-        // `dhgr_update` rgbmode 0-3 @ e1479b7a.
+        // [B] The four patent modes (US 4,631,692); the latch value picks
+        // them as [D] MAME's `dhgr_update` rgbmode 0-3 @ e1479b7a does (the
+        // 160 mode is then painted by the patent's geometry, not MAME's).
         switch (latch) {
             case RenderMode::BW560:     return DhgrMode::BW560;
             case RenderMode::Mixed:     return DhgrMode::Mixed;

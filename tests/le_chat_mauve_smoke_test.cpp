@@ -648,7 +648,7 @@ int main()
         mem.memWrite(0xC00C, 0);
         mem.memWrite(loresAddr(0), 0x20);            // inverse space = a white block
         mem.memWrite(loresAddr(1), 0xA0);            // normal space below it (RAM is $00 = inverse '@')
-        const uint32_t green = pack(0x33, 0xFF, 0x33);
+        const uint32_t green = pack(0x6F, 0xE6, 0x2C);   // palette code 12, "vert (clair)"
 
         display.render(mem);
         assert(*pixelAt(display, 0, 0) == kWhite);
@@ -865,15 +865,15 @@ int main()
         // The lo-res colours the manual's examples use — the RVB Graph's
         // own palette (its resistor DAC, FR 2 509 560 Fig. 5; Apple2Display's
         // table is private, these are its entries).
-        const uint32_t kMagenta = 0xFFCC0091u;   //  3 "violet"
-        const uint32_t kBlue    = 0xFFB29600u;   //  6
-        const uint32_t kOrange  = 0xFF4C69FFu;   //  9
-        const uint32_t kPink    = 0xFFCC69FFu;   // 11 "rose"
-        const uint32_t kGreen   = 0xFF33FF6Eu;   // 12 "vert clair"
+        const uint32_t kMagenta = 0xFFCB0091u;   //  3 "violet"
+        const uint32_t kBlue    = 0xFFB19800u;   //  6
+        const uint32_t kOrange  = 0xFF4E67FFu;   //  9
+        const uint32_t kPink    = 0xFFCB67FFu;   // 11 "rose"
+        const uint32_t kGreen   = 0xFF34FF6Eu;   // 12 "vert clair"
         const uint32_t kYellow  = 0xFF82FFFFu;   // 13
         const uint32_t kDkBlue  = 0xFF7D0000u;   //  2
-        const uint32_t kBrown   = 0xFF00696Eu;   //  8
-        const uint32_t kRed     = 0xFF4C0091u;   //  1
+        const uint32_t kBrown   = 0xFF00676Eu;   //  8
+        const uint32_t kRed     = 0xFF4E0091u;   //  1
 
         Memory mem;                       // a ][+-class machine: no IIe mode
         Apple2Display display;
@@ -1135,7 +1135,7 @@ int main()
         (void)mem.memRead(0xC050); (void)mem.memRead(0xC057); (void)mem.memRead(0xC054);
         (void)mem.memRead(0xC052);
         clearHgrLine(mem, 0);
-        const uint32_t kViolet = 0xFFCC0091u, kGreen = 0xFF33FF6Eu;
+        const uint32_t kViolet = 0xFFCB0091u, kGreen = 0xFF34FF6Eu;
         auto dot = [&](int x) { return *pixelAt(display, 2 * x, 0); };
 
         // Fig. 3: the colour registers answer the WHOLE $C7 page (A6/A7 not

@@ -1,6 +1,6 @@
 # Bug hunt — 2026-11-01, round 2 (eleven domains) + a test-quality audit
 
-Eleven Opus agents swept eleven domains **read-only** on `b9818f5d`, then every
+Eleven review agents swept eleven domains **read-only** on `b9818f5d`, then every
 finding was re-verified by hand in the sources before anything was changed.
 Seven domains were bug hunts, four were audits of the test suite itself. This
 page is the dated record: what landed, what was verified and deferred, and what

@@ -149,7 +149,7 @@ public:
         BW560,      // 560 dots, black and white
         COL140,     // 140 cells of 4 dots, 16 colours
         Mixed,      // per-byte 560/140 mux over a free-running 4-dot cell latch
-        Chunky160,  // Video-7 160 × 4-bit, three dots each
+        Chunky160,  // Video-7 160 × 4-bit: two codes per video byte, 4 + 3 dots
         COL280A,    // Eve: the 560 stream in 2-dot cells, black/orange/green/white
         COL280B,    // Eve: the 560 stream in 2-dot cells, black/lt-blue/pink/yellow
         CP280,      // Eve: 280 dots fg/bg per 7-dot byte, colours in aux (hi = bg) — with

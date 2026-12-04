@@ -322,6 +322,10 @@ public:
     /// render() was of a PAL //e; false (identity) otherwise. Read under
     /// demodMutex, like signal().
     bool palEncoderMatrix(float m[4]) const;
+    /// The same yes/no for a thread that holds no lock (the CRT panel): the
+    /// last render() was of a PAL //e. Atomic — render() also runs on the AI
+    /// server's thread.
+    bool palEncoderActive() const { return palEncoderActive_.load(); }
 
     /// Which board's colour-burst gate (ColourBurst.h BurstRules): the //e's
     /// (also the //c's and a Revision 7+ ][+), a ][ before Revision 7, or a
@@ -329,6 +333,20 @@ public:
     /// because the AI server's /screen renders on its own thread.
     enum class BurstBoard : std::uint8_t { IIe = 0, IIPreRev7 = 1, IIRev0 = 2 };
     void setBurstBoard(BurstBoard b) { burstBoard_.store(static_cast<std::uint8_t>(b)); }
+    /// Which PAL monitor answers the colour burst (BurstMonitor.h
+    /// pom2::PalMonitor, as its integer: 0 the JVC TM-1010PN, 1 the Philips
+    /// CM8802). A PAL //e only; atomic for the same reason.
+    void setPalMonitor(int m) { palMonitor_.store(static_cast<std::uint8_t>(m == 1 ? 1 : 0)); }
+    int  palMonitor() const { return palMonitor_.load(); }
+    /// How much cross-colour a PAL //e line shows when the Apple's luminance
+    /// trap is out (BurstMonitor.h palCrossColour): 0 none, 0.5 the model's
+    /// own figure, up to 1. The CRT panel's knob; atomic like the above.
+    void  setCrossColour(float a)
+    {
+        // `!(a >= 0)` also takes a NaN (a hand-edited setting, a typed value).
+        crossColour_.store(!(a >= 0.0f) ? 0.0f : (a > 1.0f ? 1.0f : a));
+    }
+    float crossColour() const { return crossColour_.load(); }
     /// The monitor's answer (BurstMonitor.h pom2::LineChroma) for each
     /// visible line's graphics dots in the last render(), and the byte
     /// columns that showed graphics there (bit c = column c). For tests and
@@ -608,6 +626,9 @@ private:
     bool burstDemodTouched_ = false;  // some demod row is not (1, 1, no cut)
     bool mixedTextDots_    = false;   // NTSC + Sharp text off: band demodulated
     std::atomic<std::uint8_t> burstBoard_{0};
+    std::atomic<std::uint8_t> palMonitor_{0};   // pom2::PalMonitor
+    std::atomic<float> crossColour_{0.5f};      // pom2::kCrossColourGain
+    std::atomic<bool>  palEncoderActive_{false}; // palEncoder_, readable unlocked
     void computeBurstResponse(Memory& mem, const std::vector<Memory::VideoEvent>& events);
     void finishBurstFrame(Memory& mem, const std::vector<Memory::VideoEvent>& events,
                           const Memory::DisplayState& state);
@@ -946,13 +967,13 @@ private:
     // case, nothing painted. (The window came out white on black.)
     bool renderChatMauveMixedColourText(Memory& mem, const Memory::DisplayState& state,
                                         int scanY0, int scanY1);
-    // Horizontally double `frame[firstRow*8 .. lastRow*8)` into `frame80`.
+    // Horizontally double scanlines [first, last) of `frame` into `frame80`.
     // Used when mixed-mode HGR is on top and 80-col text is at the bottom.
     void upscaleFrameToFrame80(int firstScanline, int lastScanline);
 
     // Populate signalBuf from RAM for the active display state. Returns
     // true on success (HGR / DHGR / 40-col text / lo-res / DLGR).
-    // Called from render() for ColorCompositeOE, ColorCompositeOECpu and ColorAppleWin, and from finishBurstFrame for a killed-burst line on the LUT pipelines.
+    // Called from render() for ColorCompositeOE, ColorCompositeOECpu and ColorAppleWin, and from finishBurstFrame on the LUT pipelines for a line whose dot stream reaches the monitor (a killed burst, or a PAL //e line whose trap is out).
     // `events` is the mid-frame video soft-switch log: when non-empty the
     // signal is recomposed band-by-band (beam-racing) so mid-scanline mode
     // switches land in the composite waveform; when empty the whole frame is

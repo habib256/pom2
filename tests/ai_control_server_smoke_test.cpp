@@ -30,7 +30,7 @@
 //   * 404 on unknown endpoints; 405 on wrong methods.
 //
 // Why this matters: the AI control endpoint is the single integration
-// point an external agent (Claude Code MCP bridge, a curl-driven CI step,
+// point an external agent (an MCP bridge, a curl-driven CI step,
 // etc.) leans on. Regressions in the HTTP shape break every agent at
 // once, so the contract gets pinned line-by-line.
 

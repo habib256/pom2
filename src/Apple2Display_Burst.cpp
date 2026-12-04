@@ -25,6 +25,9 @@
 //              reaches the monitor (NTSC; PAL with the Apple's trap out),
 //              the colour's luminance elsewhere (LUT/MAME and AppleWin); the
 //              luminance FIR (OpenEmulator demod);
+//   any coloured line whose trap is out (PAL): the dot pattern's stripes in
+//              its luminance — the OE demod's wide kernel; added to the
+//              painted colour by the LUT/MAME and AppleWin pipelines;
 //   Reduced    PAL: chroma coming back after the killer releases;
 //   (Normal with gain > 1: PAL, the A.C.C. raised after weak bursts;)
 //   VInverted  PAL: R-Y negated (LUT/AppleWin: per pixel in Y'UV; OE: V);
@@ -164,7 +167,8 @@ void Apple2Display::computeBurstResponse(Memory& mem,
 
     std::array<pom2::LineChroma, kHeight> resp{};
     std::array<pom2::LineColour, kHeight> detail{};
-    pom2::monitorLineChroma(burst, monitorStd, resp, &detail);
+    pom2::monitorLineChroma(burst, monitorStd, resp, &detail,
+                            static_cast<pom2::PalMonitor>(palMonitor_.load()));
 
     // Which byte columns of each line show graphics, by the picture's own
     // column rule (forEachBeamSegment / beamColForEvent).
@@ -191,6 +195,9 @@ void Apple2Display::computeBurstResponse(Memory& mem,
         // weak bursts, BurstMonitor.h): the numbers decide, not the code.
         if (gfx != 0 && (r != pom2::LineChroma::Normal || detail[i].gain != 1.0f))
             burstAllNormal_ = false;
+        // So does a coloured line whose trap is out: its luminance carries the
+        // dot pattern (the stripes finishBurstFrame adds).
+        if (gfx != 0 && pal && !burst.lines[i].trap) burstAllNormal_ = false;
         // A line with no graphics dot: on PAL the latch holds the colour word
         // cleared, whatever the burst; on NTSC the monitor decides.
         pom2::LineColour c = detail[i];
@@ -252,22 +259,36 @@ void Apple2Display::finishBurstFrame(Memory& mem,
     // trap; on PAL where the Apple's trap is out, ColourBurst.h trap), or by
     // scaling its chroma (everything else that is not Normal).
     const bool palStd = palEncoder_;   // the PAL //e's circuit (computeBurstResponse)
+    //
+    // A PAL line that keeps its colour with the Apple's trap out also keeps
+    // the dot pattern in its luminance ([B] Sather Fig. 8.6; [A] the
+    // photographs: "the same hues, paler and striped"). Such columns get the
+    // stripes added to the colour they were painted — the dot stream through
+    // the monitor's luminance response (BurstMonitor.h
+    // kTrapOutStripeContrast) minus the trapped luminance the colour already
+    // has — which is what the OE demod's wide kernel draws. On a screen with
+    // a gamma the stripes average brighter than the flat colour: that is the
+    // "paler". Until 2026-12-04 these pipelines kept the flat colour there.
     std::array<std::uint64_t, kHeight> mono{}, scaled{};
-    bool anyMono = false, anyScaled = false;
+    std::array<std::uint8_t, kHeight> stripes{};
+    bool anyMono = false, anyScaled = false, anyStripes = false;
     for (int y = 0; y < kHeight; ++y) {
         const auto i = static_cast<std::size_t>(y);
         const auto r = static_cast<pom2::LineChroma>(lineChroma_[i]);
-        const bool touched = r != pom2::LineChroma::Normal || lineGain_[i] != 1.0f;
+        const bool trapOut = palStd && demodLumaWide_[i];
+        const bool touched = r != pom2::LineChroma::Normal || lineGain_[i] != 1.0f || trapOut;
         const std::uint64_t gfx = touched ? lineGfxCols_[i] : 0;
         const bool dots = !palStd || demodLumaWide_[i];
         mono[i]   = (r == pom2::LineChroma::Killed && dots ? gfx : 0) |
                     (palAwCut ? demodChromaCut_[i] : 0);
         scaled[i] = (r != pom2::LineChroma::Killed || !dots) ? gfx : 0;
-        anyMono   = anyMono || mono[i] != 0;
-        anyScaled = anyScaled || scaled[i] != 0;
+        stripes[i] = (trapOut && r != pom2::LineChroma::Killed && scaled[i] != 0) ? 1 : 0;
+        anyMono    = anyMono || mono[i] != 0;
+        anyScaled  = anyScaled || scaled[i] != 0;
+        anyStripes = anyStripes || stripes[i] != 0;
     }
     if (!anyMono && !anyScaled) return;
-    if (anyMono) {
+    if (anyMono || anyStripes) {
         // The dot stream: build it if this pipeline has none (the LUT/MAME
         // paths; rows it blanks — a mixed band — are text, never touched).
         // It is 560 samples a line and an HGR stripe is one sample wide where
@@ -287,17 +308,76 @@ void Apple2Display::finishBurstFrame(Memory& mem,
     uint32_t* fb = w560 ? frame80.data() : frame.data();
     const int width = w560 ? kWidth80 : kWidth, perCol = w560 ? 14 : 7;
     constexpr std::uint32_t kLit = 0xFFFFFFFFu, kDark = 0xFF000000u;
+    // The stripes: the dot stream through {k, 1-2k, k} (what the monitor's
+    // luminance keeps with the trap out) minus the same stream through
+    // {1,2,2,2,1}/8, which is null at fs/4 — the trapped luminance, the one
+    // the painted colour carries. [F] Not so in AppleWin's Monitor and
+    // Idealized sub-modes, whose own luminance keeps about 0.47 of fs/4 on
+    // every line (computed from AppleWinNtsc.cpp's filter): the stripes come
+    // out too strong there. Its default, Tv, keeps 0.02. Not corrected. Zero on a flat area, +-0.3 on a 2-in-4
+    // pattern at the contrast of 0.6.
+    const float kc = pom2::kTrapOutStripeContrast, ks = 0.5f * (1.0f - kc);
+    const float xcAmount = crossColour_.load();   // once: one value for the frame
+    pom2::PalCrossColourCache xcCache;            // each line's demodulation serves the next
     for (int y = 0; y < kHeight; ++y) {
         const auto i = static_cast<std::size_t>(y);
         if (!mono[i] && !scaled[i]) continue;
         const float ku = lineGain_[i], kv = lineGain_[i] * lineV_[i];
+        const bool uv = ku != 1.0f || kv != 1.0f;
         const uint8_t* sig = signalBuf.data() + i * kSignalWidth;
         uint32_t* row = fb + i * static_cast<std::size_t>(width);
+        auto dot = [&](int x) {
+            return (x >= 0 && x < kSignalWidth && sig[x]) ? 1.0f : 0.0f;
+        };
+        // Cross-colour: the same untrapped pattern through the monitor's
+        // chroma demodulator (BurstMonitor.h palCrossColour), scaled by the
+        // line's chroma gain.
+        std::array<float, kSignalWidth> xcU{}, xcV{};   // read only where filled; {} for GCC
+        if (stripes[i])
+            pom2::palCrossColour(sig, (i > 0 && demodLumaWide_[i - 1]) ? sig - kSignalWidth : nullptr,
+                                 kSignalWidth, y, xcU.data(), xcV.data(), xcAmount, &xcCache);
         for (int c = 0; c < 40; ++c) {
             const bool m = (mono[i] >> c) & 1u, v = (scaled[i] >> c) & 1u;
             if (!m && !v) continue;
-            for (int x = c * perCol; x < (c + 1) * perCol; ++x)
-                row[x] = m ? (sig[x] ? kLit : kDark) : scaleUV(row[x], ku, kv);
+            for (int x = c * perCol; x < (c + 1) * perCol; ++x) {
+                if (m) {
+                    // A killed line shows its dot stream. On a PAL //e line
+                    // whose trap is out that is the stream through the
+                    // monitor's luminance response (kTrapOutStripeContrast,
+                    // the OE demod's wide kernel) — one figure for every
+                    // pipeline; it was the raw 1-bit stream here until
+                    // 2026-12-04. NTSC has no trap: the stream as it is.
+                    if (palStd && demodLumaWide_[i]) {
+                        const float g = (ks * (dot(x - 1) + dot(x + 1)) + kc * dot(x)) * 255.0f;
+                        const std::uint32_t v8 =
+                            static_cast<std::uint32_t>(std::clamp(g, 0.0f, 255.0f) + 0.5f);
+                        row[x] = 0xFF000000u | (v8 << 16) | (v8 << 8) | v8;
+                    } else {
+                        row[x] = sig[x] ? kLit : kDark;
+                    }
+                    continue;
+                }
+                std::uint32_t px = uv ? scaleUV(row[x], ku, kv) : row[x];
+                if (stripes[i]) {
+                    const float a = dot(x - 1), b = dot(x), d = dot(x + 1);
+                    const float wide = ks * (a + d) + kc * b;
+                    const float trapped = (dot(x - 2) + 2.0f * (a + b + d) + dot(x + 2)) * 0.125f;
+                    const float add = (wide - trapped) * 255.0f;
+                    const float du = xcU[static_cast<std::size_t>(x)] * ku * 255.0f;
+                    const float dv = xcV[static_cast<std::size_t>(x)] * ku * 255.0f;
+                    auto ch = [](float v8) {
+                        return static_cast<std::uint32_t>(std::clamp(v8, 0.0f, 255.0f) + 0.5f);
+                    };
+                    const float r0 = static_cast<float>(px & 0xFFu);
+                    const float g0 = static_cast<float>((px >> 8) & 0xFFu);
+                    const float b0 = static_cast<float>((px >> 16) & 0xFFu);
+                    px = (px & 0xFF000000u) |
+                         (ch(b0 + add + 2.032062f * du) << 16) |
+                         (ch(g0 + add - 0.394642f * du - 0.580622f * dv) << 8) |
+                         ch(r0 + add + 1.139883f * dv);
+                }
+                row[x] = px;
+            }
         }
     }
     framebufferMutated();

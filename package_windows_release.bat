@@ -59,13 +59,19 @@ python packaging/fujinet/stage.py --target windows --dest "dist/POM2-Windows" --
 
 REM --- docs -----------------------------------------------------------------
 copy /y packaging\windows\FileAssociations.ps1 "%STAGE%\" >nul || goto :fail
-copy /y README.md    "%STAGE%\" >nul || goto :fail
-copy /y CHANGELOG.md "%STAGE%\" >nul || goto :fail
+REM README.md is NOT copied from the tree: the zip has no docs\ folder, so
+REM its relative links would all be dead (reported 2026-12-03).
+REM package_docs.cmake writes a copy whose links are absolute on this
+REM version's tag. CHANGELOG.md (1.7 MB) no longer ships: the README links to
+REM it online. Guard: tools/check_package_docs.sh.
+cmake -DPOM2_DOC_REF=v%POM2_VERSION% -DPOM2_DOC_OUT=build/package_docs -P packaging/package_docs.cmake || goto :fail
+copy /y build\package_docs\README.md      "%STAGE%\" >nul || goto :fail
+copy /y build\package_docs\THIRD-PARTY.md "%STAGE%\" >nul || goto :fail
 copy /y LICENSE      "%STAGE%\" >nul || goto :fail
 
 REM The binary and the docs are this script's own concern, so they get their
 REM own check; the payload was already verified by stage_data.sh above.
-for %%F in (POM2.exe FileAssociations.ps1 README.md CHANGELOG.md LICENSE) do (
+for %%F in (POM2.exe FileAssociations.ps1 README.md THIRD-PARTY.md LICENSE) do (
     if not exist "%STAGE%\%%F" (
         echo ERROR: staged package is missing %%F
         exit /b 1

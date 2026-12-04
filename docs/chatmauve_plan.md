@@ -166,7 +166,7 @@ renderHiResChatMauve80 / renderHgrDuochrome / renderTextChatMauveFgBg`.
 | Area | POM2 today | Hardware | Verdict |
 |---|---|---|---|
 | Mode latch | 2-bit FIFO, shifts 80COL on the `$C05E→$C05F` edge, resets to `11` (COL140), `an3Prev` starts high | Patent: 2-bit shift register, clock AN3, data **/80COL**, power-on **set** (F1=F2=1). No precondition on MIXED/HIRES (measured). | Correct up to the data polarity convention (POM2 clocks 80COL and numbers its enum accordingly; AppleWin clocks /80COL). Keep, document. *2026-11-28: not quite — the patent's F1=F2=1 is **560 mono**, not COL140 (§ 3.1).* |
-| DHGR interpretations | MAME `dhgr_update` port: COL140, Mixed (per **source byte** MSB), Chunky160, BW560 | Féline/IIc: no 160 mode — falls back to COL140. Mixed: 4-dot grid, byte-boundary rules (§ 3.3). | 160 must fall back on Féline; mixed boundary rules are the byte-level approximation, not the measured dot rules. |
+| DHGR interpretations | MAME `dhgr_update` port for COL140 and BW560; Mixed (per **source byte** MSB); Chunky160 by the patent's geometry since 2026-12-04 | Féline/IIc: no 160 mode — falls back to COL140. Mixed: 4-dot grid, byte-boundary rules (§ 3.3). | 160 must fall back on Féline; mixed boundary rules are the byte-level approximation, not the measured dot rules. |
 | HGR with the card | 280-wide LCM path (`renderHiResChatMauve80`) — check against § 3.4 | 2-bit cell colour + 3-bit window: only `010` / `101` are coloured | Verify pixel-for-pixel; AN3 off → HGR **mono** on Féline/IIc (`POKE -16290,0`). |
 | TEXT colour | Video-7 F/B: aux byte **hi = fg, lo = bg**, enabled when AN3 **off** + 80COL off; "Eve" toggle `$C0B8/9` | Eve TXT16: aux byte **hi = background, lo = foreground** (manual IV-2.2, III-2: `POKE -16199,16*F+C`), needs 80COL **off**, `$C0B9` on / `$C0B8` off, and CPREG auto-writes the aux byte | Nibble order is inverted for the Eve; CPREG mechanism absent. |
 | `$C0BA/$C0BB` | "HGR Duochrome" toggle | **TXTGREEN**: green monochrome text 40/80 (`POKE -16197,0` on, `-16198` off) | Mislabelled; the fg/bg HGR the code renders is the Eve's **CP280** (AN3 off, HR1+HR2+HR3 on, 80COL on), selected elsewhere. |
@@ -708,7 +708,8 @@ two agree it is [B]:
 **Still [F]**: a dot stretched to 3 ticks, or a 1-tick gap, at a bit-7 byte
 boundary (where the 7 MHz sample falls); the 74LS258A's B-input order (the
 drawing's letters vs its pin numbers — the pin numbers fit the manual);
-"620 Ω" vs 680 Ω; the absence of R/W (missing from the drawing and the
+"620 Ω" vs 680 Ω (settled 2026-12-04: 620 — the same glyph is the middle
+digit of "820", and no 880 Ω part exists); the absence of R/W (missing from the drawing and the
 signal list, both readers agree; a continuity check on finger 18 settles
 it); S1-S3 re-latched only on video edges (POM2 applies them per frame);
 the colour registers' power-on contents («indéterminé», p. 9 — POM2 starts
@@ -948,7 +949,7 @@ Purplesoft need.
 | Eve palette (any revision); rev A's rotation direction (§ 1) [F] | a capture from an owner (system-cfg, WDA forums); disassembling Purplesoft's `& CLEAR` |
 | ~~RVB Graph HGR colour registers~~ **Closed 2026-10-20**: its manual (§ 3.6) | — |
 | ~~RVB Graph: `$C740-$C7FF`, a read of `$C0Fx`, the fill, the video stream~~ **Closed 2026-11-28 by its patent FR 2 509 560** (§ 3.6) | — |
-| RVB Graph: a 3-tick dot / 1-tick gap at a bit-7 byte boundary; the 74LS258A input order; 620 vs 680 Ω; R/W truly absent [F] | a real card's RGB output; a continuity check on finger 18 |
+| RVB Graph: a 3-tick dot / 1-tick gap at a bit-7 byte boundary; the 74LS258A input order; R/W truly absent [F] | a real card's RGB output; a continuity check on finger 18 |
 | RVB Graph in DHGR on a //e: POM2 shows COL140 / BW560 from the latch [F] — the manual is a ][ / ][+ one | an RVB Graph in a //e |
 | //c adapter internals — how it turns the LDPS\* cadence (P5 table, measured on a //e) into AN3 and 80COL, having neither line ([B] IIc TRM Table 11-17) | a schematic said to exist in a clone thread on forum.silicium.org (not found 2026-11-28); or PoP's attract loop on a real adapter |
 | Which byte a Féline/Eve applies a new latch value to, after the AN3 edge (the edge itself is measured: 0.8 us into the access cycle, `test_p_line88`) | a capture of the card's RGB output around a mid-line `$C05E→$C05F`; POM2 keeps the column checked by eye on DIX |

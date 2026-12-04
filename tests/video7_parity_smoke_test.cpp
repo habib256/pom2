@@ -18,7 +18,10 @@
 //
 // Pins POM2's Apple2Display Video-7 rendering against a self-contained port
 // of MAME `src/mame/apple/apple2video.cpp`:
-//   * dhgr_update() rgbmode 0/1/2/3   (:885-980)
+//   * dhgr_update() rgbmode 0 and 3   (:885-980) — the 560 and 140 modes.
+//     Mode 1 (mixed) is pinned elsewhere against the measured rule; mode 2
+//     (160-wide) follows the card's PATENT, not MAME, and is checked here
+//     against a dot-side statement of the rule and one case by hand.
 //   * render_line_color_array()       (:571-583)  — fg/bg colored text
 //   * an3_w() 2-bit FIFO mode register (:283-296) — exercised via the card
 //
@@ -27,7 +30,8 @@
 // compare every one of the 560 dots per line.
 //
 // Mode mapping (POM2 RenderMode == MAME rgbmode):
-//   BW560(0)=mono DHR   Chunky160(2)=160-wide   COL140(3)=full color
+//   BW560(0)=mono DHR   Chunky160(2)=160-wide (the patent's geometry, not
+//   MAME's, since 2026-12-04)   COL140(3)=full color
 // The card is the VIDEO-7 variant: it is the one with the 160-wide mode (the
 // Chat Mauve boards fold that latch value into COL140) and the one MAME's
 // rgb_monitor semantics describe. Mixed(1) is NOT pinned against MAME any
@@ -85,18 +89,23 @@ void mameDhgrRow(Mode mode, const uint8_t aux[40], const uint8_t main[40],
                  uint32_t out[560])
 {
     if (mode == Mode::Chunky160) {
-        // rgbmode==2 (apple2video.cpp:906-930).
-        int x = 0;
-        for (int b = 0; b < 40; ++b) out[x++] = kBlack;
-        for (int c = 0; c < 40; ++c) {
-            unsigned v = aux[c] + (static_cast<unsigned>(main[c]) << 8);
-            for (int i = 0; i < 4; ++i) {
-                const uint32_t col = kFeline[v & 0x0Fu];
-                out[x++] = col; out[x++] = col; out[x++] = col;
-                v >>= 4;
-            }
+        // NOT MAME's rgbmode==2 any more (three dots a code, 480 wide between
+        // black margins): the card's patent, US 4,631,692, has each video
+        // byte held "for seven 14 MHz pixels" and transferred twice — two
+        // codes a byte, 160 across the whole 560 (Apple2Display.cpp, same
+        // place; the 4 + 3 split and the low nibble first are [F]).
+        // Written from the DOT's side, not as the painter's loop (a copy of
+        // the production code would prove nothing): dot d belongs to video
+        // byte d / 7 — even bytes aux, odd bytes main, the order they are
+        // shifted out — and shows that byte's low code on its first four
+        // dots, its high code on the last three.
+        for (int d = 0; d < 560; ++d) {
+            const int byteIndex = d / 7, within = d % 7;
+            const uint8_t v = (byteIndex & 1) ? main[byteIndex >> 1] : aux[byteIndex >> 1];
+            out[d] = kFeline[within < 4 ? (v & 0x0Fu) : (v >> 4)];
         }
-        for (int b = 0; b < 40; ++b) out[x++] = kBlack;
+        // (This restates the rule; the case worked by hand is asserted in
+        // runDhgrMode, on row 0.)
         return;
     }
     if (mode == Mode::BW560) {
@@ -188,6 +197,15 @@ void runDhgrMode(Mode mode, const char* name)
     assert(disp.height() == 192);
 
     const uint32_t* pix = disp.pixels();
+    if (mode == Mode::Chunky160) {
+        // By hand, not through the oracle: row 0, column 0 holds aux $55 and
+        // main $14 (the rest of the row is 0). Two codes a byte over seven
+        // dots, the low one on four: 5 5 5 5 | 5 5 5 || 4 4 4 4 | 1 1 1, then
+        // black to dot 559 — no margin, and nothing outside its own 14 dots.
+        static const int want[14] = { 5, 5, 5, 5, 5, 5, 5, 4, 4, 4, 4, 1, 1, 1 };
+        for (int d = 0; d < 14; ++d) assert(pix[d] == kFeline[want[d]]);
+        for (int d = 14; d < 560; ++d) assert(pix[d] == kFeline[0]);
+    }
     uint32_t ref[560];
     for (int r = 0; r < 8; ++r) {
         mameDhgrRow(mode, auxRows[r], mainRows[r], ref);

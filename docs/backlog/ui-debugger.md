@@ -267,7 +267,7 @@ Prior art: AppleWin [PR #1519](https://github.com/AppleWin/AppleWin/pull/1519)
 (2026-09, unmerged), apple2-mcp (Bobbin), vice-mcp, mesen-agent; microM8
 announced one on 2025-08-03.
 
-**Acceptance criterion:** Claude Code (`claude mcp add --transport http`)
+**Acceptance criterion:** an MCP client connected over HTTP
 boots a disk, sets a bank-qualified breakpoint, runs to it, reads registers
 and memory and waits for a screen string, in a ctest that drives `/mcp` over
 loopback; the fence and token tests pass unchanged for `/mcp`.

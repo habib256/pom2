@@ -10388,6 +10388,11 @@ if(UNIX)
              COMMAND bash ${CMAKE_SOURCE_DIR}/packaging/stage_data.sh --self-test)
     set_tests_properties(bundle_manifest PROPERTIES TIMEOUT 60
                          RESOURCE_LOCK source_payload)
+    # The Markdown a package carries: no link that needs the source tree
+    # (packaging/package_docs.cmake). Self-test first, then the real files.
+    add_test(NAME package_docs
+             COMMAND bash -c "${CMAKE_SOURCE_DIR}/tools/check_package_docs.sh --self-test && ${CMAKE_SOURCE_DIR}/tools/check_package_docs.sh")
+    set_tests_properties(package_docs PROPERTIES TIMEOUT 60)
     # The other two manifest parsers, run for real: CMake's parse against the
     # script's, `cmake --install` of this tree with leaks planted in roms/,
     # and the emcc exclude patterns through Emscripten's packager walk.

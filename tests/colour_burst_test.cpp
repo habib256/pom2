@@ -35,7 +35,9 @@
 #include "BurstMonitor.h"
 #include "ColourBurst.h"
 
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <vector>
 
@@ -172,13 +174,14 @@ void testNtscKiller()
 // A TEXT period on every line from 16 lines before the picture to its end
 // (the blanking lines before the picture carry it too).
 std::array<LineChroma, 192> palPicture(int on, int off, int lastLine = 191,
-                                       std::array<LineColour, 192>* detail = nullptr)
+                                       std::array<LineColour, 192>* detail = nullptr,
+                                       PalMonitor monitor = PalMonitor::JvcTm1010pn)
 {
     std::vector<TextEdge> e = textInHbl(0, lastLine + 1, on, off);
     std::vector<TextEdge> lead = textInHbl(kPal - 16, kPal, on, off);
     e.insert(e.begin(), lead.begin(), lead.end());
     std::array<LineChroma, 192> out{};
-    monitorLineChroma(frameOf(e, kPal), VideoStandard::PAL, out, detail);
+    monitorLineChroma(frameOf(e, kPal), VideoStandard::PAL, out, detail, monitor);
     return out;
 }
 
@@ -225,13 +228,66 @@ void testPalDecoder()
     const int back = firstLine(d, 152, [](const LineColour& c) { return c.gain >= 0.5f; });
     for (int y = 24; y <= 151; ++y) assert(d[static_cast<std::size_t>(y)].gain == 0.0f);
     std::printf("  2-state run to 151: colour back at %d (photo: 158.3)\n", back);
-    assert(back >= 155 && back <= 164);
+    assert(back >= 157 && back <= 160);
     palPicture(3, 15, 40, &d);
     const int off = firstLine(d, 41, [](const LineColour& c) { return c.gain < 0.5f; });
     const int normal = firstLine(d, 41, [](const LineColour& c) { return c.gain >= 0.5f && c.v > 0.5f; });
     std::printf("  1-state run to 40: negated until %d (photo 44.3), normal from %d (photo 56.2)\n",
                 off, normal);
-    assert(off >= 41 && off <= 47 && normal >= 50 && normal <= 60);
+    // The identification's recharge (BurstMonitor.h, 2026-12-04): the flip-
+    // flop toggles at its end, so the grey lasts — a correction at the low
+    // crossing gave normal colour from 51. The negated colour still ends at
+    // once (41; the photographs hold it to 44.3: the residual the header
+    // names).
+    // (`off` is bounded only from below: the model's 41 is the residual, and a
+    // fix toward the photographs' 44 must not fail here.)
+    assert(off >= 41 && off <= 46 && normal >= 54 && normal <= 58);
+    // And once the colour has gone, no negated colour comes back before the
+    // normal one: the recharge is muted. The first version of the day showed
+    // eight lines of it (47-54), which no photograph has.
+    {
+        bool gone = false;
+        for (int y = 41; y < 192; ++y) {
+            const LineColour& c = d[static_cast<std::size_t>(y)];
+            if (c.gain == 0.0f) gone = true;
+            else if (gone) assert(c.v >= 0.0f && "no second band of inverted colour");
+        }
+        assert(gone);
+    }
+
+    // The other PAL monitor: the Philips CM8802 as AccurApple's author
+    // modelled his own (BurstMonitor.h PhilipsCm8802, [D]). A frame's answer,
+    // not a line's; any burst counts, however short.
+    const auto ph = PalMonitor::PhilipsCm8802;
+    // Shortened bursts on every line: they "have a burst" — normal colour,
+    // where the JVC kills (2 states) and inverts (1 state).
+    assertAll(palPicture(2, 14, 191, nullptr, ph), LineChroma::Normal, "CM8802: 2 states");
+    assertAll(palPicture(3, 15, 191, nullptr, ph), LineChroma::Normal, "CM8802: 1 state");
+    {
+        std::array<LineChroma, 192> o{};
+        std::array<LineColour, 192> dd{};
+        // One burst-less line: an ODD number without burst — the whole frame
+        // is cut, line 0 included.
+        monitorLineChroma(frameOf(textInHbl(120, 121, 4, 16), kPal), VideoStandard::PAL, o, &dd, ph);
+        for (int y = 0; y < 192; ++y) assert(o[static_cast<std::size_t>(y)] == LineChroma::Killed);
+        // Fewer than 50 burst lines in the frame: cut. TEXT from the frame's
+        // start, graphics for 40 lines only.
+        monitorLineChroma(frameOf({{at(100, 30), false}, {at(140, 30), true}}, kPal, true),
+                          VideoStandard::PAL, o, &dd, ph);
+        assert(o[120] == LineChroma::Killed && "40 burst lines: too few");
+        // Bands of graphics separated by 2, 1 and 1 burst-less lines (an even
+        // number: colour stays): right, right, INVERTED, right — the author's
+        // real-CRT check ("blue, blue, mauve, blue"). The 2-line gap leaves
+        // the switches in step, each 1-line gap flips them.
+        std::vector<TextEdge> e = textInHbl(40, 42, 4, 16);
+        auto g1 = textInHbl(80, 81, 4, 16), g2 = textInHbl(120, 121, 4, 16);
+        e.insert(e.end(), g1.begin(), g1.end());
+        e.insert(e.end(), g2.begin(), g2.end());
+        monitorLineChroma(frameOf(e, kPal), VideoStandard::PAL, o, &dd, ph);
+        assert(o[20] == LineChroma::Normal && o[60] == LineChroma::Normal);
+        assert(o[100] == LineChroma::VInverted && o[150] == LineChroma::Normal);
+        std::printf("  ok: Philips CM8802 (whole-frame killer, parity, 2-1-1 gaps: right right inverted right)\n");
+    }
 
     // An isolated burst-less line: the Apple misses one V step, the decoder
     // finds it out within a few lines; colour stays on around it.
@@ -248,6 +304,45 @@ void testPalDecoder()
     std::printf("  ok: PAL decoder (2 states killed, 1 inverted, 0 killed, 3+ normal)\n");
 }
 
+// Cross-colour (BurstMonitor.h palCrossColour): the dot pattern left in the
+// luminance, demodulated by the monitor's 4.43 MHz reference. A texture with
+// no mean; nothing on a flat area; scaled by the user's amount.
+void testCrossColour()
+{
+    std::array<std::uint8_t, 560> dots{}, flat{};
+    for (int x = 0; x < 560; ++x) dots[static_cast<std::size_t>(x)] = ((x >> 1) & 1) ? 1 : 0;   // 2 lit in 4
+    flat.fill(1);
+    std::array<float, 560> u{}, v{};
+    double peak = 0.0, meanU = 0.0, meanV = 0.0;
+    for (int line = 40; line < 44; ++line) {
+        palCrossColour(dots.data(), dots.data(), 560, line, u.data(), v.data());
+        for (int x = 20; x < 540; ++x) {
+            peak = std::max({peak, std::fabs(double(u[static_cast<std::size_t>(x)])),
+                             std::fabs(double(v[static_cast<std::size_t>(x)]))});
+            meanU += u[static_cast<std::size_t>(x)];
+            meanV += v[static_cast<std::size_t>(x)];
+        }
+    }
+    meanU /= 4.0 * 520.0;
+    meanV /= 4.0 * 520.0;
+    std::printf("  cross-colour on a 2-in-4 pattern: peak %.3f, mean %.4f / %.4f (white = 1)\n",
+                peak, meanU, meanV);
+    assert(peak > 0.03 && peak < 0.30 && "a visible texture, well under a colour's own chroma");
+    assert(std::fabs(meanU) < 0.1 * peak && std::fabs(meanV) < 0.1 * peak && "no mean over a bar");
+    // The amount is linear, and 0 is nothing.
+    std::array<float, 560> u2{}, v2{};
+    palCrossColour(dots.data(), dots.data(), 560, 40, u.data(), v.data(), 0.5f);
+    palCrossColour(dots.data(), dots.data(), 560, 40, u2.data(), v2.data(), 1.0f);
+    assert(std::fabs(u2[280] - 2.0f * u[280]) < 1e-5f);
+    palCrossColour(dots.data(), dots.data(), 560, 40, u.data(), v.data(), 0.0f);
+    for (int x = 0; x < 560; ++x) assert(u[static_cast<std::size_t>(x)] == 0.0f && v[static_cast<std::size_t>(x)] == 0.0f);
+    // A flat area carries no pattern: nothing (away from its edges).
+    palCrossColour(flat.data(), flat.data(), 560, 40, u.data(), v.data());
+    for (int x = 20; x < 540; ++x)
+        assert(std::fabs(u[static_cast<std::size_t>(x)]) < 1e-4f && std::fabs(v[static_cast<std::size_t>(x)]) < 1e-4f);
+    std::printf("  ok: PAL cross-colour (a texture with no mean, none on a flat area, linear in its amount)\n");
+}
+
 } // namespace
 
 int main()
@@ -260,6 +355,7 @@ int main()
     testOldBoards();
     testNtscKiller();
     testPalDecoder();
+    testCrossColour();
     std::printf("colour_burst OK\n");
     return 0;
 }
