@@ -745,7 +745,7 @@ void DiskIICard::stopSpindle()
 //     new_track_length / current_track_length. Remember to maintain the bit
 //     position even when on an empty track (TMAP value of 0xFF) … using a
 //     fake length of 51,200 bits (6400 bytes) works very well."
-// [D] MAME imagedev/floppy.cpp find_position @ mame0287 — gets the same
+// [D] MAME imagedev/floppy.cpp find_position @ mame0289 — gets the same
 //     result for free: every track is stretched to one fixed `m_rev_time`,
 //     so an offset in TIME is already a fraction of a turn.
 //

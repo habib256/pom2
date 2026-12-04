@@ -19,7 +19,7 @@
 // to live in Memory (alt-firmware bank, ROMBANK flag, //c+ MIG gate
 // array) and the on-board IWM / SmartPort hub pointers. The MIG decode
 // (`migRead`/`migWrite`) is a port of [D] MAME
-// `apple2e.cpp:593-699` @ mame0287 (apple2e_state::mig_r / mig_w);
+// `apple2e.cpp:617-723` @ mame0289 (apple2e_state::mig_r / mig_w);
 // the 3.5"/5.25" selects deliberately follow the //c+ ROM instead [C].
 #pragma once
 
@@ -89,7 +89,7 @@ private:
     bool     romBank_    = false;   // false = bank 0 (cold-start), true = bank 1
     bool     isPlus_     = false;   // //c+ — gates the MIG windows
 
-    // Apple MIG gate array (//c+). See MAME `apple2e.cpp:593-699` @ mame0287.
+    // Apple MIG gate array (//c+). See MAME `apple2e.cpp:617-723` @ mame0289.
     std::array<uint8_t, 0x800> migRam_{};
     uint16_t migPage_     = 0;
     bool     migIntDrive_ = false;

@@ -471,7 +471,7 @@ void ClockCard::programTpTimer(uint8_t mode)
         // function mode only" — save the one exception p. 797 writes down:
         // "When TEST MODE is released by Register Hold MODE [000], TP
         // terminal is 64 Hz output." [D] MAME upd1990a.cpp:222-228 @
-        // mame0287 set 64 Hz on EVERY Hold; master 5cc9a8d408:260-264 does
+        // mame0289 sets 64 Hz on EVERY Hold; master 5cc9a8d408:260-264 does
         // what NEC says. Audit parite-upd1990a constat 3.
         if (wasTest) setTpRate(kChipXtalHz / 512);                   // 64 Hz
         break;

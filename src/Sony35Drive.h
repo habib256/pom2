@@ -308,9 +308,9 @@ public:
     /// restored mechanism from a build that did not save one) adopts
     /// `seedCycle` the first time it is asked — the IWM passes the cycle it
     /// attached the drive at, which is what every read used before.
-    /// [D] MAME floppy.cpp:781-811 @ mame0287 (`mon_w`, off -> on:
+    /// [D] MAME floppy.cpp:809-839 @ mame0289 (`mon_w`, off -> on:
     /// `m_revolution_start_time = machine().time()`; on -> off: never) and
-    /// :625 (load with the motor on).
+    /// :651 (load with the motor on).
     int64_t revolutionAnchor(int64_t seedCycle) const;
     bool hasRevolutionAnchor() const { return revAnchor_ != kNoAnchor; }
 

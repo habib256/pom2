@@ -146,7 +146,7 @@ struct PhasorCard::AudioSrc : public AudioSource, public RateAware
     /// Two-pole 20 Hz Butterworth high-pass per side (`ay::DcBlocker`,
     /// shared with the Mockingboard since 2026-08-02) — MAME's per-speaker
     /// filter ([D] `src/emu/audio_effects/filter.cpp:39-44` @ a2b6ba2d,
-    /// `:37-42` @ mame0287), and MAME really
+    /// the same lines @ mame0289), and MAME really
     /// does put one on each of the Phasor's two speakers.
     /// Implementation in AyPsgSynth.h.
     pom2::ay::DcBlocker dcL;

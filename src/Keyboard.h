@@ -158,7 +158,7 @@ public:
     //        power-on). Settled by: a scope on AUTOSTRB of a real //e. On a
     //        PAL //e the same counts give 640-960 ms and 12.5 Hz — Sather's
     //        formula, not a measurement [F].
-    //        [D] MAME apple2e.cpp @ mame0287 L5080-5082 / L3710-3723: a free
+    //        [D] MAME apple2e.cpp @ mame0289 L5078-5080 / L3673-3686: a free
     //        15 Hz timer, 10 ticks of delay (667-733 ms), also on PAL.
     //   //c, //c+  [B] Apple IIc Technical Reference Manual (1st ed.) p. 239,
     //        Fig. 11-17, and 2nd ed. Fig. 11-26: "0.8 to 1.07 seconds" before

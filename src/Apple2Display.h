@@ -1052,7 +1052,7 @@ private:
     static uint16_t hgrRowAddress(int y, bool page2);
 
     // Apple II lo-res palette (16 colours) — [D] MAME apple2_palette[] @
-    // mame0287, from the "Apple II Video Display Theory" spreadsheet.
+    // mame0289, from the "Apple II Video Display Theory" spreadsheet.
     static const uint32_t kLoResPalette[16];
     /// The composite palette of the machine rendered: kLoResPalette, or on
     /// a PAL //e the colours of its own encoder (PalColourEncoder.h).

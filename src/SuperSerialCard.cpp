@@ -890,7 +890,7 @@ void SuperSerialCard::advanceCycles(int cycles)
     // empty transmit register re-interrupts once per character time, so a
     // driver whose queue ran dry is woken again as soon as it refills it.
     // ([D] MAME models it by cycling through STATE_START, mos6551.cpp:725-762
-    // @ mame0287; AppleWin raises nothing, and diverges the other way.)
+    // @ mame0289; AppleWin raises nothing, and diverges the other way.)
     // Held behind an inactive CTS the byte is not sent and TDRE stays 0, so
     // there is nothing to re-announce.
     if (txIrqEnable_ && !tdrHeld_ && bytesPerSecond_ > 0.0 && cycles > 0) {

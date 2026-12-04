@@ -1261,7 +1261,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         fluxStreamValid[qt] = false;
         // Record the TRUE revolution period — the tick-delta sum, the
         // same total MAME accumulates for a flux track (`as_dsk.cpp:
-        // 61-81` @ mame0287). `trackPeriod` must serve this rather than
+        // 87-89` @ mame0289). `trackPeriod` must serve this rather than
         // `cellCount × cyc`: the ceil-rounded synthetic cell count
         // multiplied back out overshoots by up to `cyc-1` LSS cycles,
         // and for optimal_bit_timing ≠ 32 the old 8-cycle hard-coding
@@ -2013,8 +2013,8 @@ namespace {
 //     2026-11-06 (`kWeakOnes`); it was MAME's 50 %.
 // [B] MC3470 data sheet: fixed gain, no AGC — the "amplifier hunts" story
 //     has no support in the chip.
-// [D] MAME `floppy.cpp` @ mame0287: freakout time 16 µs (:275),
-//     `cache_weakness_setup` (:1110-1125), the walk below (:1132-1152) at
+// [D] MAME `floppy.cpp` @ mame0289: freakout time 16 µs (:297),
+//     `cache_weakness_setup` (:1158-1173), the walk below (:1180-1200) at
 //     50 %. AppleWin Disk.cpp:1440 @ d3c98bae and Casso @ 2d899adf use 30 %.
 // [A] None found; no known protection counts the ones.
 // [B] And its PLACEMENT (2026-11-24): a 4-cell window, so a 4-zero run

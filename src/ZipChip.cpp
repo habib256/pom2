@@ -92,8 +92,8 @@ ZipChip::ioRead(uint8_t low, uint64_t now, uint8_t stateByte, uint64_t stockNow)
     //     millisecond synchronous sequence" — $C070 is the only address named.
     // [D] MAME master b2a182f0b7 apple2e.cpp:2042-2046: accel_temp_delay on
     //     `case 0x70`, then a fall-through to 0x71-0x7f WITHOUT it. Tag
-    //     mame0287 :2012-2025 still took it on all sixteen; #15387 is the
-    //     change.
+    //     mame0287 :2012-2025 took it on all sixteen; #15387 is the
+    //     change, already in mame0289 (:2008-2011).
     if (low == 0x70) {
         tempDelay(kShortDelayMs, (gameIo_ & 0x40) != 0, now);
         return r;

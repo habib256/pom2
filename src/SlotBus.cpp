@@ -378,7 +378,7 @@ void SlotBus::reset(bool powerCycle)
     //     until 2026-11-06 as a rule with no source.
     // [B] Cards that add the input say so: SSC manual p. 45 — the latch "is
     //     reset by access to the $CFxx space or by a reset".
-    // [D] MAME `reset_w` leaves `m_cnxx_slot` alone (mame0287), for every card.
+    // [D] MAME `reset_w` leaves `m_cnxx_slot` alone (mame0289), for every card.
     const int owner = activeExpansionSlot;
     if (powerCycle ||
         (owner >= 1 && owner <= 7 && slots[owner] && slots[owner]->releasesC800OnReset()))

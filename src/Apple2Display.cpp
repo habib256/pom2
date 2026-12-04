@@ -1274,7 +1274,7 @@ void Apple2Display::renderTextChatMauveFgBg(Memory& mem,
 
 // ─── Lo-res mode ──────────────────────────────────────────────────────────
 
-// [D] MAME `apple2video.cpp:832-854` @ mame0287 (`apple2_palette[]`) —
+// [D] MAME `apple2video.cpp:980-1002` @ mame0289 (`apple2_palette[]`) —
 // values identical. MAME's own source line is the "Apple II Video Display
 // Theory" spreadsheet (a derivation from the NTSC signal), NOT a
 // calibration against hardware as this comment used to say; POM2 has not

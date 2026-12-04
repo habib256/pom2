@@ -586,13 +586,13 @@ public:
     /// Power-on also clears the IWM mode shadow: IWMDevice::reset() zeroes
     /// its own on a cold boot, and this copy of the same register kept its
     /// bits (bit 2 = no 1 s motor coast) into the next machine.
-    /// [D] MAME iwm.cpp device_reset @ mame0287 (m_mode = 0).
+    /// [D] MAME iwm.cpp device_reset @ mame0289 (m_mode = 0).
     void    onPowerCycle() override { iwmMode = 0; onReset(); }
     /// A hard reset zeroes the IWM's mode register (IWMDevice::reset, from
     /// EmulationController::hardReset) and used to leave this copy of it:
     /// bit 2 set by the previous program kept the 5.25" motor from coasting
     /// under the next one. A soft reset resets neither.
-    /// [D] MAME iwm.cpp device_reset @ mame0287 (m_mode = 0).
+    /// [D] MAME iwm.cpp device_reset @ mame0289 (m_mode = 0).
     void    onIwmReset() override { iwmMode = 0; }
 
     // Rewind/snapshot: serialize the mechanical + LSS runtime state (head
@@ -1067,9 +1067,9 @@ private:
     // forwards floppy + head-position changes via `iwm_->setFloppy`
     // so the IWM state machine stays in lock-step with the active
     // drive. This mirroring has NO upstream counterpart: MAME's
-    // `phases_w` (`apple2e.cpp:701-707` @ tag `mame0287`) only calls
+    // `phases_w` (`apple2e.cpp:725-731` @ tag `mame0289`) only calls
     // `seek_phase_w`, and `set_floppy` happens solely in
-    // `recalc_active_device` (754) on a DRIVE change, never on a head
+    // `recalc_active_device` (778) on a DRIVE change, never on a head
     // step. POM2 needs it because it splits the 5.25" path
     // (DiskIICard) from the IWM, which upstream does not
     // (`docs/audits/parite-apple2e-2026-11-01.md`).

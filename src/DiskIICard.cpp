@@ -1191,7 +1191,7 @@ void DiskIICard::lssStart()
 // same wire that the empty-drive fix already rescued. MAME reaches the same
 // place from the other end — `floppy_image_device::cache_weakness_setup`
 // flags a cell buffer of one entry or less as weak and serves hash-drawn
-// blips ([D] MAME floppy.cpp:1110-1152 @ mame0287).
+// blips ([D] MAME floppy.cpp:1158-1200 @ mame0289).
 // [F] A BYTE-level stand-in (about 56 % ones), not the WOZ 2.1 reference's
 //     30 % bit stream that a weak zone gets. Settled by: feeding the
 //     sequencer a 30 % pulse train here too.
@@ -1674,7 +1674,7 @@ void DiskIICard::control(int offset)
                 //     synonomous with either /ENBL1 or /ENBL2 being low",
                 //     held low "about 1 second after the LMotor-On state bit
                 //     is reset to zero".
-                // [D] MAME iwm.cpp @ mame0287 gates its write state on the
+                // [D] MAME iwm.cpp @ mame0289 gates its write state on the
                 //     LMotor-On BIT instead (and so does POM2's port of it,
                 //     IWMDevice.cpp, which only matters for 3.5" media). Do
                 //     not "align" this on it. The //c firmware never arms a
@@ -1961,7 +1961,7 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
     // unsourced picture of the sensor; CHANGELOG 2026-12-03, DiskIICard.h).
     // [A] (by report) tomcw, AppleWin issue #1433, 2025-10-03 — real Disk II
     //     card + drive A2M00003, motor on: protected $FF, disk removed $00.
-    // [D] AppleWin ae28de0; MAME floppy.cpp:705-711 @ mame0287 agree.
+    // [D] AppleWin ae28de0; MAME floppy.cpp:731-737 @ mame0289 agree.
     // [F] Motor off (the latch holds, same report) is not modelled; other
     //     drives' photo switches (Sather p. 9-48) are not measured.
     if (low4 & 1) return openBus();   // odd: undriven, as above
@@ -1991,8 +1991,8 @@ void DiskIICard::deviceSelectWrite(uint8_t low4, uint8_t v)
         lssSync(0);
         const bool wasQ6 = loadMode;
         handleSwitchAccess(low4);
-        // IWM mode_w hook (MAME `iwm.cpp:283` dispatch + `mode_w` 289-302,
-        // tag `mame0287`): a write to an odd address with Q6=Q7=1 reaches
+        // IWM mode_w hook (MAME `iwm.cpp:287-293` dispatch + `mode_w` 296-309,
+        // tag `mame0289`): a write to an odd address with Q6=Q7=1 reaches
         // the mode register ONLY while the IWM is idle —
         // `if(m_active) data_w(data); else mode_w(data);`. With the motor
         // running the byte is write DATA, never a mode. `IWMDevice::write`

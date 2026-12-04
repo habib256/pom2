@@ -160,7 +160,7 @@ public:
     ///     S = I/O SELECT, R = $CFFF — and no RESET. The //e manuals repeat
     ///     the figure (Fig. 6-1). A card built to it keeps its enable across
     ///     a RESET, and so do [D] MAME (`reset_w` leaves `m_cnxx_slot`,
-    ///     mame0287) and AppleWin (4a43bcdb).
+    ///     mame0289) and AppleWin (4a43bcdb).
     /// There is no general rule beyond that — a card may add the input, and
     /// some did, so this too is read off each schematic:
     ///         clears on RESET:  Super Serial Card, Liron

@@ -798,7 +798,7 @@ void Memory::clearRam()
     // Power-on RAM: `00 FF 00 FF…`. A deterministic stand-in — NOT what a
     // real machine holds, because no single pattern is (DEV § Power-on RAM
     // pattern has the reports).
-    // [D] MAME `apple2.cpp:290-291` @ mame0287, from commit b24ab572 (2019),
+    // [D] MAME `apple2.cpp:296-297` @ mame0289, from commit b24ab572 (2019),
     //     "AppleWin-like memory fill; fixes hang in Joust": never measured.
     // [B] Sather, UtA II p. 4-19: "much of RAM goes to a state of all zeroes".
     // [A] (by report) Real machines disagree: AppleWin #206 (Michael Mahon,
@@ -1416,7 +1416,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
         //     2nd ed. Fig. 11-52: input I0 of the 74LS251 driving D7.
         // [B] 2nd ed.: "The Apple IIc Plus has no 80/40-column switch", and
         //     $C060 is "reserved" there — so bit 7 reads 0 on a //c Plus
-        //     whatever the setting says ([D] MAME @ mame0287, same; [F] the
+        //     whatever the setting says ([D] MAME @ mame0289, same; [F] the
         //     level of that input with nothing on it. Settled by: PEEK(49248)
         //     on a real //c Plus).
         // It must never reach the deck: a read used to start an armed PLAY.

@@ -92,8 +92,10 @@ void UthernetIICard::onReset()
     //
     // POM2 did keep the pointer from 2026-10-27 to 2026-11-01, citing that
     // same p. 10 — but reading the software-reset half of it, and matching
-    // [D] AppleWin, whose CtrlReset calls `Uthernet2::Reset(false)`. A
-    // lower grade does not overrule a higher one: the manual wins.
+    // [D] AppleWin @ d3c98bae: CtrlReset (Utilities.cpp:583-606) reaches
+    // `Uthernet2::Reset(false)` (CardManager.cpp:286-292), which clears the
+    // pointer only on a power cycle (Uthernet2.cpp:1362-1371). The manual is
+    // explicit and is the card's own: it wins.
     // `docs/audits/parite-uthernet2-2026-11-01.md`, constat 1.
     //
     // It matters because manual p. 12 lets a driver rewrite only the LOW

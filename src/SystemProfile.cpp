@@ -83,8 +83,8 @@ const ProfileConfig& cfgAppleIIeUnenhanced()
         // whatever `_2k` in its file name suggests). The
         // Enhanced char ROM is rejected for fidelity — the mousetext
         // glyphs at $40-$5F when ALTCHAR=on would be wrong on Unenhanced.
-        // [D] MAME apple2e.cpp:5584 @ mame0287 — ROM_START(apple2e) loads
-        //     "342-0133-a.chr"; "341-0265-a.chr" (:5788) is the //c's, the
+        // [D] MAME apple2e.cpp:5604 @ mame0289 — ROM_START(apple2e) loads
+        //     "342-0133-a.chr"; "341-0265-a.chr" (:5808) is the //c's, the
         //     same bytes as the Enhanced //e's 342-0265-A (CRC 2651014d).
         // The second probe here was `341-0265-a.chr.rom` until 2026-11-05:
         // the MouseText ROM this very comment rejects, reachable whenever
@@ -219,7 +219,7 @@ const ProfileConfig& cfgAppleIIcPlus()
         "Apple //c Plus (1988)",
         // //c+ shipped with a 32 KB ROM X4 (`apple2cp.rom`). The boot
         // path needs the MIG (Multidrive Interface Glue, MAME
-        // `apple2e.cpp:593-699 mig_r/mig_w` @ mame0287) and a proper IWM at
+        // `apple2e.cpp:617-723 mig_r/mig_w` @ mame0289) and a proper IWM at
         // $C0E0-$C0EF — see Memory's $CC00/$CE00 MIG window in
         // romswitch=on mode and the IWM hooks on DiskIICard. Falls
         // back to the older //c 32 KB dump if no //c+-specific ROM
