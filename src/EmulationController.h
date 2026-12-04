@@ -965,8 +965,11 @@ private:
     ReplayWitness witnessNow() const;
     bool standsOn(const ReplayWitness& witness) const;
     /// Put the machine `instructions` instructions after rewind frame
-    /// `frame`, as the live state. False when the frame did not restore.
-    bool landAfterReplay(size_t frame, long instructions);
+    /// `frame`, as the live state. `framePhase` is dmaPhaseNow() as that
+    /// frame restores (the caller has just restored it): the video log's
+    /// run-up must end on the frame's cycle AND that phase. False when the
+    /// frame did not restore.
+    bool landAfterReplay(size_t frame, long instructions, double framePhase);
     void beginReplay();
     /// The verb's mutes are gone: each card's onReplayEnded, once per replay.
     void noteReplayEnded();

@@ -26,7 +26,9 @@
 // instruction lengths are. "Reaching the present" is the cycle counter AND,
 // inside that cycle, the bus masters' phase (dmaPhaseNow): a card Z80 can
 // retire several instructions in one cycle (the ALS card at 6 MHz on its own
-// RAM), each a Step of its own since 2026-12-04.
+// RAM), each a Step of its own since 2026-12-04. The landing's run-up (the
+// frames re-executed to rebuild the video log) ends on its frame's position
+// the same way, cycle and phase (landAfterReplay).
 //
 // THE REPLAY IS CHECKED. Before anything, the present is witnessed (the
 // processor, the cycle, the 64 KiB the CPU sees, the RAM behind that view,
@@ -345,7 +347,7 @@ bool EmulationController::replayTo(uint64_t cycle, long& count, double phase)
     return true;
 }
 
-bool EmulationController::landAfterReplay(size_t frame, long instructions)
+bool EmulationController::landAfterReplay(size_t frame, long instructions, double framePhase)
 {
     // The frame itself first, handled as a rewind "resume here" handles it:
     // audio and the debugger's per-timeline state follow the jump, the
@@ -360,7 +362,20 @@ bool EmulationController::landAfterReplay(size_t frame, long instructions)
     // for a program that flips pages mid-frame) would show the landing
     // point with no page flip above or below the beam. Re-executing the
     // two frames that lead to `frame` rebuilds that log; it is kept across
-    // the restore below only if the run-up ends ON `frame`'s own cycle.
+    // the restore below only if the run-up ends ON `frame`'s own position:
+    // its cycle and, in that cycle, the bus masters' phase it was captured
+    // at (`framePhase`). A card Z80 can retire several instructions in one
+    // cycle (the ALS card's 6 MHz on its own RAM), so the cycle alone names
+    // the first of them, and a frame standing on a later one would have been
+    // reached early. (No frame a run-up can reach is such a frame today: a
+    // tick's capture follows a slice, which ends on the first boundary at or
+    // past its target, and the captures made between two Steps — input that
+    // arrived while stopped, a Step that exchanged bytes with a peer — put a
+    // replay barrier on their own cycle, which no run-up crosses. And with
+    // the bus at its stock speed or faster, an instruction that touches the
+    // Apple advances the cycle, so those that share one touch only the
+    // card's RAM, never the log. The target makes the landing exact by
+    // itself instead of resting on both.)
     // The machine's STATE still comes from `frame` itself.
     bool logRebuilt = false;
     {
@@ -377,7 +392,8 @@ bool EmulationController::landAfterReplay(size_t frame, long instructions)
         if (from != frame && restoreFrameForReplay(from)) {
             long count = 0;
             const uint64_t epoch = outsideEpoch();
-            logRebuilt = replayTo(target, count) && mem.getCycleCounter() == target;
+            logRebuilt = replayTo(target, count, framePhase) && mem.getCycleCounter() == target &&
+                         dmaPhaseNow() == framePhase;
             // A run-up that reached the outside took another path than the
             // original (a deterministic one cannot: what it would repeat is
             // fenced by a barrier, and it never starts before one) — and,
@@ -765,7 +781,9 @@ bool EmulationController::debugStepBack()
     beginReplay();
     // Count the instructions from the frame to the present...
     long count = 0;
-    const bool reached = restoreFrameForReplay(frame) && replayTo(now, count, witness.phase);
+    bool reached = restoreFrameForReplay(frame);
+    const double framePhase = dmaPhaseNow();   // where in its cycle the frame stands
+    reached = reached && replayTo(now, count, witness.phase);
     // ON the present — the same cycle, the same registers, the same 64 KiB.
     // A replay that arrives anywhere else took another path than the
     // original run, and one instruction before its end is a state the
@@ -773,7 +791,7 @@ bool EmulationController::debugStepBack()
     if (!reached || !standsOn(witness) || outsideEpoch() != epoch)
         return abandonReplay(present, epoch, stopBefore);
     // ...and run one fewer. (count is at least 1: the frame is before now.)
-    if (!landAfterReplay(frame, count - 1))
+    if (!landAfterReplay(frame, count - 1, framePhase))
         // The landing's run-up reached the outside, or the frame did not
         // restore: either way the present goes back.
         return abandonReplay(present, epoch, stopBefore);
@@ -829,9 +847,11 @@ bool EmulationController::debugRunBack()
     // The recorded state of the frame that starts at `limit` (when it is not
     // the present): the replay of the frame before it must arrive on it.
     ReplayWitness limitWitness;
+    double framePhase = 0.0;   // the landing frame's place in its cycle (landAfterReplay)
     for (;;) {
         if (!restoreFrameForReplay(frame)) return abandonReplay(present, epoch, stopBefore);
         ReplayWitness thisFrame = witnessNow();
+        framePhase = thisFrame.phase;
         debugger_->clearHit();
         long count = 0;
         const ReplayWitness& target = limit == now ? witness : limitWitness;
@@ -885,7 +905,7 @@ bool EmulationController::debugRunBack()
         --frame;
     }
     // Land: the frame again, then `at` instructions (none: its first cycle).
-    if (!landAfterReplay(frame, at < 0 ? 0 : at))
+    if (!landAfterReplay(frame, at < 0 ? 0 : at, framePhase))
         // The landing's run-up reached the outside, or the frame did not
         // restore: either way the present goes back.
         return abandonReplay(present, epoch, stopBefore);

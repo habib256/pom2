@@ -601,6 +601,100 @@ void testGoingBackWhileTheAlsCardHoldsTheBus()
     });
 }
 
+// A Step Back's landing re-executes the frames before the one it restores, to
+// rebuild the video log (soft-switch events, the published frame, the beam-
+// time write log), and keeps that log only if the run-up ends ON the frame:
+// its cycle and, in it, the card's phase. Here the ALS Z80 flips PAGE2 and
+// writes the text page between NOPs on its own RAM, so Steps share cycles and
+// every frame has events. After each Step Back the video log must be the
+// forward run's at that instruction — not a log the restore emptied, nor one
+// that stopped short of the frame.
+void testAlsStepBackRebuildsTheVideoLog()
+{
+    using Mode = EmulationController::Mode;
+    EmulationController ctl;
+    AlsCpmCard* card = nullptr;
+    {
+        auto st = ctl.lockState();
+        Memory& mem = st.memory();
+        auto owned = std::make_unique<AlsCpmCard>();
+        card = owned.get();
+        owned->setMemory(&mem);
+        owned->setCpu(&st.cpu());
+        // Z80 $0000 (bank 0 = Apple $9000): JP $E000. Card RAM $E000:
+        // LD HL,$7400 (Apple $0400) / INC (HL) / LD ($6055),A (PAGE2 on) /
+        // 4 NOPs / LD ($6054),A (PAGE2 off) / 3 NOPs / JR $E003.
+        const uint8_t boot[] = {0xC3, 0x00, 0xE0};
+        for (std::size_t i = 0; i < sizeof boot; ++i) mem.memWrite(static_cast<uint16_t>(0x9000 + i), boot[i]);
+        const uint8_t loop[] = {0x21, 0x00, 0x74, 0x34, 0x32, 0x55, 0x60, 0x00, 0x00, 0x00, 0x00,
+                                0x32, 0x54, 0x60, 0x00, 0x00, 0x00, 0x18, 0xF0};
+        for (std::size_t i = 0; i < sizeof loop; ++i) owned->pokeCardRam(static_cast<uint16_t>(0xE000 + i), loop[i]);
+        mem.slotBus().plug(4, std::move(owned));
+        const uint8_t grant[] = {0xA9, 0x00, 0x8D, 0x00, 0xC4, 0x4C, 0x05, 0x03};
+        for (std::size_t i = 0; i < sizeof grant; ++i) mem.memWrite(static_cast<uint16_t>(0x0300 + i), grant[i]);
+        st.cpu().setProgramCounter(0x0300);
+    }
+    struct Mark {
+        uint64_t cycle = 0;
+        double phase = 0.0;
+        Blob card, video;
+        uint64_t publishedStart = 0, validFrom = 0;
+    };
+    const auto mark = [&] {
+        auto st = ctl.lockState();
+        Mark m;
+        m.cycle = st.memory().getCycleCounter();
+        m.phase = card->dmaPhase();
+        card->appendSnapshotState(m.card);
+        st.memory().appendSdkVideoState(m.video);
+        // Memory::appendSdkVideoState: frame start, published start, valid-
+        // from (u64 each), quiet frames (u32), armed (u8), ... The last two
+        // fields before `armed` count the log's history, not what it holds
+        // (a restore re-bases them), so they are compared by meaning below.
+        assert(m.video.size() > 29);
+        for (int i = 0; i < 8; ++i) {
+            m.publishedStart |= uint64_t(m.video[8 + i]) << (8 * i);
+            m.validFrom |= uint64_t(m.video[16 + i]) << (8 * i);
+        }
+        std::fill(m.video.begin() + 16, m.video.begin() + 28, uint8_t{0});
+        return m;
+    };
+    ctl.rewind().setEnabled(true);
+    ctl.setMode(Mode::Running);
+    for (int i = 0; i < 6; ++i) ctl.tickFrame();
+    ctl.setMode(Mode::Stopped);
+    std::vector<Mark> forward{mark()};
+    for (int i = 0; i < 40; ++i) { ctl.requestStep(1); ctl.tickFrame(); forward.push_back(mark()); }
+    int shared = 0;
+    for (std::size_t i = 1; i < forward.size(); ++i)
+        if (forward[i].cycle == forward[i - 1].cycle) ++shared;
+    assert(shared > 0 && "no two Steps shared a cycle: the case tests nothing");
+    {
+        auto st = ctl.lockState();
+        std::size_t page2 = 0;
+        for (const Memory::VideoEvent& e : st.memory().displayFrame().events)
+            if (e.kind == Memory::VideoEventKind::Page2) ++page2;
+        assert(page2 > 100 && "the Z80 flipped no page in the published frame");
+    }
+    for (std::size_t i = forward.size() - 1; i-- > 0;) {
+        if (!ctl.debugStepBack()) {
+            std::fprintf(stderr, "ALS video log: a Step Back was refused (%zu steps from the stop)\n",
+                         forward.size() - 1 - i);
+            assert(false);
+        }
+        const Mark back = mark();
+        assert(back.cycle == forward[i].cycle && back.phase == forward[i].phase &&
+               back.card == forward[i].card && "the Step Back landed on another instruction");
+        if (back.video != forward[i].video) {
+            std::fprintf(stderr, "ALS video log: after the Step Back to step %zu the video log is not "
+                                 "the forward run's\n", i);
+            assert(false);
+        }
+        assert(back.validFrom <= back.publishedStart && "the rebuilt write log does not cover the published frame");
+    }
+    std::printf("[P5] ALS CP/M Card: every Step Back rebuilds the forward run's video log\n");
+}
+
 // RAM the 6502 stores into and reads back later, out of its view when the
 // machine stops: another RamWorks bank, a Saturn bank written under the
 // ROM, a Slinky's RAM disk, a video card's own VRAM (a Videoterm's or an
@@ -1038,6 +1132,7 @@ int main()
     testGoingBackWithThePremiumSoftCard();
     testGoingBackWhileTheSoftCardHoldsTheBus();
     testGoingBackWhileTheAlsCardHoldsTheBus();
+    testAlsStepBackRebuildsTheVideoLog();
     testGoingBackOverRamOutOfSight();
     replaycases::runAll();
     std::vector<Entry> cards = {
