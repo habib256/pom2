@@ -1507,12 +1507,9 @@ void AiControlServer::handleDiskInsert(socket_t fd, const Request& req)
     // copies that each wrote their own view back into one file (bug hunt
     // 2026-09-16). Checked before the read; the window until the install is
     // the same one every two-phase mount has.
-    {
-        std::string dupErr;
-        if (pom2::imageMountedElsewhere(*ctrl_, *safe, current, dupErr)) {
-            sendJsonError(fd, 409, "insert refused: " + dupErr);
-            return;
-        }
+    if (std::string e; pom2::imageMountedElsewhere(*ctrl_, *safe, current, e)) {
+        sendJsonError(fd, 409, "insert refused: " + e);
+        return;
     }
 
     // The HTTP worker can have a 512 KB stack. Keep the ~242 KB image on the
@@ -1523,6 +1520,8 @@ void AiControlServer::handleDiskInsert(socket_t fd, const Request& req)
         sendJsonError(fd, 400, "insert failed: " + errMsg);
         return;
     }
+    // Again, now `prepared` holds its claim: a server started in between is seen (AdtServer.h).
+    if (std::string e; pom2::imageMountedElsewhere(*ctrl_, *safe, current, e)) { sendJsonError(fd, 409, "insert refused: " + e); return; }
 
     // Save the OUTGOING disk now, unlocked, through the floppy autosave:
     // `installDisk` flushes a dirty outgoing medium inline, a sector

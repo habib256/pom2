@@ -173,10 +173,13 @@ on real hardware**: `adt_server` drives it through a pseudo-terminal.
   obeys it, read-only volumes included, the error naming the Real hardware
   server, and a slot rebuild's restore empties a drive that took one back.
   The claim is also a media file lock, so another POM2's window and
-  `pom2_adt` refuse to serve it — but no mount is refused across processes:
-  a POM2 window can still mount what `pom2_adt` serves, and there the
-  two sides each divert to a `.guest-…` copy: both keep their writes, in
-  two files. Pinned `adt_server`, `served_media_mount`.
+  `pom2_adt` refuse to serve it, and a second lock that says "served": a
+  POM2 window refuses to mount what `pom2_adt` or another window serves
+  (two windows may still share a mounted image). The //c+'s on-board 3.5"
+  drives refuse a served file in `mount35` itself, and a Disk II mount from
+  the AI control server asks again once its image holds its claim, so a
+  Start landing in between is seen. Pinned `adt_server`,
+  `served_media_mount`.
 
 ### Smaller things
 
@@ -201,10 +204,9 @@ on real hardware**: `adt_server` drives it through a pseudo-terminal.
 
 - The ADT server has not met a real Apple II, nor the Windows MIDI fix a
   Windows machine.
-- The served-file fence stops at the process: a POM2 window still mounts
-  what `pom2_adt` serves (both sides divert). Inside one process, the //c+'s
-  on-board 3.5" drives at a settings restore are outside it, as they are
-  outside "one image, one drive".
+- The served-file fence across processes rests on advisory lock files:
+  with no lock folder, or two user sessions, both sides divert to their own
+  copy instead.
 - SoftCard DIP switches and the ALS's bank-0 map (PROM U26 undumped) are not
   modelled.
 - Owner's calls: the ×16 sound ceiling, the modem fence against a mandatory

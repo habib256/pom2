@@ -26,7 +26,11 @@
 //      coordinator's commands (`mountDiskII`, `mountMediaBay`) refuse it,
 //      the error naming the server — whatever drive, its own bay included;
 //   3. another spelling of the file is the same file;
-//   4. the server stopped, the file is free again.
+//   4. the server stopped, the file is free again;
+//   5. a file ANOTHER POM2 process serves is refused too, by its "served"
+//      lock — taken here by hand, as a second process would hold it;
+//   6. the //c+'s on-board 3.5" drives, which are not on the slot bus,
+//      refuse a served file in `EmulationController::mount35` itself.
 //
 // The claim itself (what the server refuses at Start, the claim's life) is
 // pinned by `adt_server`. A claim here is taken by hand: no serial port.
@@ -158,6 +162,50 @@ int main()
            "the server stopped, the files are free again (" + err + ")");
     err.clear();
     expect(pom2::mountDiskII(ctrl, *card, 1, disk, err), "...and the disk mounts (" + err + ")");
+
+    // 5. Served by another POM2: only the "served" lock says so.
+    {
+        const std::string other = writeImage("pom2_served_mount_other.hdv", 8u * 512u, 0x7A);
+        auto lock = std::make_unique<pom2::MediaFileLock>(other + pom2::kServedLockSuffix);
+        if (!lock->locked()) {
+            std::cout << "note: no lock folder here, the cross-process refusal is not exercised\n";
+        } else {
+            err.clear();
+            expect(pom2::imageMountedElsewhere(ctrl, other, "", err) && has(err, "another POM2"),
+                   "a file another POM2 serves is refused (" + err + ")");
+            err.clear();
+            expect(!pom2::mountBlockCard(ctrl, *hdvCard, other, err) && has(err, "another POM2"),
+                   "...by a mount too (" + err + ")");
+            lock.reset();
+            err.clear();
+            expect(!pom2::imageMountedElsewhere(ctrl, other, "", err),
+                   "...and free once that server stopped (" + err + ")");
+        }
+        // A plain mount elsewhere is NOT a refusal: two windows may share an image.
+        pom2::MediaFileLock plain(other);
+        err.clear();
+        expect(!pom2::imageMountedElsewhere(ctrl, other, "", err),
+               "a file another POM2 merely mounts is not refused (" + err + ")");
+        std::error_code ec2;
+        std::filesystem::remove(pom2::fsPath(other), ec2);
+    }
+
+    // 6. The on-board 3.5" drives.
+    {
+        const std::string po = writeImage("pom2_served_mount_35.po", 1600u * 512u, 0x00);
+        pom2::ServedMediaFileHold served35;
+        served35.hold(po, by);
+        expect(!ctrl.mount35(0, po, /*click=*/false), "mount35 refuses a served file");
+        {
+            auto state = ctrl.lockState();
+            expect(!ctrl.disk35(0).isLoaded(), "...and the bay stays empty");
+        }
+        served35.release();
+        expect(ctrl.mount35(0, po, /*click=*/false), "...and takes it once the server stopped");
+        (void)ctrl.eject35(0);
+        std::error_code ec2;
+        std::filesystem::remove(pom2::fsPath(po), ec2);
+    }
 
     {
         // The cards save nothing (no guest write); empty them before the

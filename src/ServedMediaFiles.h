@@ -41,15 +41,24 @@
 //   * a `MediaFileLock` (MediaFileLock.h), so ANOTHER POM2 process on this
 //     computer sees the file as held (`mediaFileIsMounted`): its media cache
 //     does not move it, its Real hardware window and `pom2_adt` refuse to
-//     serve it. Its MOUNTS do not ask — nothing refuses a mount across
-//     processes (MediaFileLock.h: two POM2 windows may mount one image) —
-//     so across processes the two sides' own checks are what stands: a
-//     drive's commit finds the file changed by another program and diverts
-//     the guest's disk to a `.guest-…` sibling (MediaAutosave.h), and the
-//     server diverts too: its volume, every answered write included, goes
-//     to a `.guest-…` copy (`VsDriveProtocol::commitBlock`). Nothing is lost silently, but the
-//     writes end up in two files. The lock is advisory and best effort (its
-//     blind spots are MediaFileLock.h's); the table is not.
+//     serve it;
+//   * a second `MediaFileLock`, on a name no drive ever locks (the path +
+//     `kServedLockSuffix`), which says "served" where the first says only
+//     "held": two POM2 windows may mount one image (MediaFileLock.h), so
+//     the first lock refuses no mount, and until 2026-12-04 a POM2 window
+//     mounted what `pom2_adt` or another window was serving. Every mount
+//     that obeys "one image, one drive" now asks `mediaFileServedElsewhere`
+//     and refuses. Taken on the path's text and on its canonical form, so a
+//     server that named the file through a link is seen by a mount that
+//     named it directly.
+//
+// The locks are advisory and best effort (their blind spots are
+// MediaFileLock.h's: no lock folder, a cleaner, another user's session);
+// the table is not. Where a lock is missed, the two sides' own checks still
+// stand: a drive's commit finds the file changed by another program and
+// diverts the guest's disk to a `.guest-…` sibling (MediaAutosave.h), and
+// the server diverts too (`VsDriveProtocol::commitBlock`) — nothing lost
+// silently, the writes in two files.
 //
 // Taking a claim is file I/O (the lock file): never under `stateMutex`. The
 // server takes it on the thread that starts it (AdtHost::start, the UI
@@ -73,6 +82,10 @@
 #include <vector>
 
 namespace pom2 {
+
+/// What a served file's second lock is taken on: the image's path and this.
+/// No file of that name is ever made — a lock is keyed on the text.
+inline constexpr const char* kServedLockSuffix = ".pom2-served";
 
 /// One served file: the path as the server named it, and who serves it, in
 /// words a refusal can show ("the Real hardware server (Tools > Real
@@ -114,6 +127,12 @@ public:
         release();
         if (path.empty()) return;
         token_ = std::make_shared<MediaFileLock>(path);
+        served_ = std::make_unique<MediaFileLock>(path + kServedLockSuffix);
+        std::error_code ec;
+        const auto real = std::filesystem::weakly_canonical(pom2::fsPath(path), ec);
+        if (!ec && !real.empty() &&
+            detail::mediaLockKey(pom2::utf8(real)) != detail::mediaLockKey(path))
+            servedReal_ = std::make_unique<MediaFileLock>(pom2::utf8(real) + kServedLockSuffix);
         auto& t = detail::ServedMediaFileTable::instance();
         std::lock_guard<std::mutex> lk(t.m);
         auto& e = t.entries;
@@ -124,11 +143,18 @@ public:
     }
     /// The table entry expires at once; the lock file is let go here too
     /// (file I/O: not under `stateMutex`).
-    void release() { token_.reset(); }
+    void release()
+    {
+        token_.reset();
+        served_.reset();
+        servedReal_.reset();
+    }
     bool held() const { return token_ != nullptr; }
 
 private:
     std::shared_ptr<const MediaFileLock> token_;
+    std::unique_ptr<MediaFileLock>       served_;       // "served", by the path's text
+    std::unique_ptr<MediaFileLock>       servedReal_;   // and by its canonical form
 };
 
 /// Every file a live claim of this process serves.
@@ -161,6 +187,32 @@ inline bool mediaFileServed(const std::string& path, std::string* server = nullp
         return true;
     }
     return false;
+}
+
+/// Whether a server holds `path`'s "served" lock — another POM2 process on
+/// this computer (a Real hardware window, `pom2_adt`), or this one: ask
+/// `mediaFileServed` first, which also names the server. File I/O: never
+/// with `stateMutex` held. False whenever it cannot tell.
+inline bool mediaFileServedElsewhere(const std::string& path)
+{
+    return !path.empty() && mediaFileLockedElsewhere(path + kServedLockSuffix);
+}
+
+/// For a drive that is not on the slot bus (the //c+'s on-board 3.5"
+/// drives, `EmulationController::mount35`): the settings restore and a
+/// session's reopened disks reach it without `imageMountedElsewhere`, so the
+/// one function every such mount ends in asks here. True, with a warning
+/// under `tag`, when `path` is served by this process or another: the mount
+/// must not happen. File I/O: never with `stateMutex` held.
+inline bool servedMountRefused(const char* tag, const std::string& path)
+{
+    std::string by;
+    if (!mediaFileServed(path, &by)) {
+        if (!mediaFileServedElsewhere(path)) return false;
+        by = "another POM2 on this computer";
+    }
+    log().warn(tag, path + " is being served to a real Apple II by " + by + ": not mounted");
+    return true;
 }
 
 }  // namespace pom2

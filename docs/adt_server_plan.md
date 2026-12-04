@@ -74,19 +74,22 @@ volumes too, as that rule refuses any second mount whatever its protection.
 The claim ends when the server stops. The settings restore of a slot
 rebuild or a launch, and the remount after a rebuild, load each remembered
 file inline and then run `dropDuplicateMounts`, which now also empties a
-slot drive that took a served file back, with a warning. Not covered: the
-//c+ on-board 3.5" drives at that restore (not on the slot bus, as for the
-drive-against-drive rule), and a mount on the AI control server's thread
-that slips between its own check and the claim within a few milliseconds
-of Start. Across processes the fence is one-way: `pom2_adt` and another
-POM2's window refuse a file a POM2 drive holds, but a POM2 window does not
-refuse to mount a file `pom2_adt` serves (no mount is refused across
-processes). There the two sides' own checks keep the data: the drive's
-commit sees another program's change and diverts to a `.guest-…` sibling,
-the server diverts too: its volume, every answered write included, goes to
-a `.guest-…` copy (`VsDriveProtocol::commitBlock`) — nothing lost silently,
-the writes split into two files. Pinned by `adt_server` (the claim) and
-`served_media_mount` (the refused mounts).
+slot drive that took a served file back, with a warning. The //c+'s
+on-board 3.5" drives are not on the slot bus: they refuse a served file in
+`EmulationController::mount35` itself, whatever the caller. A Disk II mount
+on the AI control server's thread asks twice, before the read and again once
+its image holds its claim, so a Start that lands between the two is seen by
+one side or the other. Across processes: `pom2_adt` and another POM2's
+window refuse a file a POM2 drive holds (the media file lock), and a POM2
+window refuses to mount a file `pom2_adt` or another window serves — the
+server holds a second lock that says "served"
+(`mediaFileServedElsewhere`), since two windows may still share a mounted
+image. The locks are advisory (no lock folder, another user's session):
+where one is missed, the two sides' own checks keep the data — the drive's
+commit and the server each divert to a `.guest-…` copy, nothing lost
+silently, the writes in two files. Pinned by `adt_server` (the claim) and
+`served_media_mount` (the refused mounts, both processes' and the 3.5"
+drives').
 
 Not built: the same "served volumes" panel driving the emulated Super Serial
 Card's VSDrive too (today buried in the Super Serial panel) — one panel, two

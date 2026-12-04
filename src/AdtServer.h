@@ -42,20 +42,23 @@
 //     a slot rebuild's settings restore that takes it back empties that
 //     drive again (`pom2::dropDuplicateMounts`). Read-only volumes too: the
 //     rule refuses a second mount whatever its protection;
-//   * NOT refused across processes: a POM2 window may mount a file
-//     `pom2_adt` serves (nothing refuses a mount across processes,
-//     MediaFileLock.h). There the two writers' own checks stand: the
-//     drive's commit sees another program's change and diverts the guest's
-//     disk to a `.guest-…` sibling (MediaAutosave.h), and the server diverts
-//     too: its volume, every answered write included, goes to a `.guest-…`
-//     copy (`VsDriveProtocol::commitBlock`) — nothing lost silently, but
-//     the writes end up in two files.
+//   * refused while served, in ANOTHER POM2 process on this computer: the
+//     claim holds a second lock that says "served"
+//     (`pom2::mediaFileServedElsewhere`, ServedMediaFiles.h), which the same
+//     rule reads — two windows may still share a MOUNTED image. A lock file
+//     is advisory: where it is missed, the two writers' own checks stand —
+//     the drive's commit sees another program's change and diverts the
+//     guest's disk to a `.guest-…` sibling (MediaAutosave.h), and the
+//     server diverts too (`VsDriveProtocol::commitBlock`): nothing lost
+//     silently, the writes in two files;
+//   * the //c+'s on-board 3.5" drives, which are not on the slot bus,
+//     refuse a served file in `EmulationController::mount35`.
 // A claim is checked against the drives AFTER it is registered, so a mount
-// whose own claim already landed is seen; what remains is a mount on
-// another thread (the AI control server) that read the served table just
-// before the claim and takes its own just after the check — two actions in
-// the same few milliseconds. Not closed: that would take one lock held
-// across a mount's check and its phase-1 read.
+// whose own claim already landed is seen. The one mount that runs its two
+// phases on another thread (the AI control server's Disk II insert) asks
+// the rule again once its image holds its claim: the server claims and
+// then looks at the drives, the mount claims and then looks at the
+// servers, and one of the two sees the other.
 
 #ifndef POM2_ADT_SERVER_H
 #define POM2_ADT_SERVER_H

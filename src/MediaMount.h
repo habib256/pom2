@@ -151,9 +151,10 @@ std::vector<std::string> mountedImagePaths(EmulationController& ctrl);
 /// disk is ejected, whatever the target — and for a file this process's ADT
 /// server is serving to a real Apple II (Tools > Real hardware,
 /// `pom2::mediaFileServed`, ServedMediaFiles.h) until it stops, the error
-/// naming the server. The mount helpers below call it;
-/// a caller that drives the two phases itself (the AI control server) calls
-/// it before phase 1. Takes the state lock only to copy path strings, so it
+/// naming the server — and for one ANOTHER POM2 on this computer is serving
+/// (`pom2::mediaFileServedElsewhere`, a lock file). The mount helpers below
+/// call it; a caller that drives the two phases itself (the AI control
+/// server) calls it before phase 1, and again once phase 1 holds the claim. Takes the state lock only to copy path strings, so it
 /// is safe from any thread; the comparison runs unlocked.
 bool imageMountedElsewhere(EmulationController& ctrl, const std::string& path,
                            const std::string& targetPath, std::string& error);
@@ -182,7 +183,9 @@ bool hostFolderMountedElsewhereAt(EmulationController& ctrl, int slot, int bay,
 /// order) that holds it and eject it from the others, appending a line per
 /// ejection to `warnings` when non-null. A file this process's ADT server
 /// is serving (`pom2::mediaFileServed`) is ejected from every drive that
-/// took it back. Not the //c+ on-board 3.5" drives (not on the bus).
+/// took it back. Not the //c+ on-board 3.5" drives (not on the bus): two
+/// of them may still hold one image after a restore; a SERVED file they
+/// refuse themselves (`EmulationController::mount35`).
 /// Caller holds the state lock, or
 /// owns a bus nothing else can reach yet. Does a `stat` per pair.
 void dropDuplicateMounts(SlotBus& bus, std::vector<std::string>* warnings);
