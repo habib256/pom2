@@ -136,7 +136,7 @@ public:
     ///     to U2A and U2C only.
     /// [C] The EPROM agrees: $CFF0-$CFFF is filler (00 FF FF 00 …) in both
     ///     banks — sixteen bytes the card cannot serve.
-    /// [D] MAME `grappler.cpp` @ mame0287 releases on $CFFF alone.
+    /// [D] MAME `grappler.cpp` @ mame0289 releases on $CFFF alone.
     bool releasesC800At(uint16_t offset) const override { return offset >= 0x7F0; }
     void    onReset() override;
 

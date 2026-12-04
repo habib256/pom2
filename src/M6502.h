@@ -51,6 +51,15 @@ public:
     /// Reported as a step it once was, the profiler counted a visit and 7
     /// cycles to an instruction that had not run, and history logged it.
     virtual void onInterruptEntered(const M6502&, uint16_t /*interruptedPc*/, int /*cycles*/) {}
+    /// Debugged loop only. True while the steps offered are the 2-cycle IDLE
+    /// steps of a halted CPU (KIL, STP, a WAI with no interrupt pending):
+    /// the instruction at the PC is not executing again, so they are neither
+    /// passes of a breakpoint there nor visits, history entries or trace
+    /// lines. Called on a change only, and with false when the loop ends.
+    /// `arrival`: the halting instruction left the PC somewhere NEW (WAI,
+    /// STP — a KIL stays on itself), so the first idle offer is the first
+    /// time that address is reached and a breakpoint there still counts.
+    virtual void noteHaltedIdle(bool /*idle*/, bool /*arrival*/) {}
 };
 
 class M6502
@@ -177,7 +186,8 @@ public:
     void step(void);  // Exécuter une instruction
     /// Run until at least `maxCycles` 6502 cycles have elapsed (or `stop()`
     /// is called). Per-instruction granularity means we typically overshoot
-    /// by 1-6 cycles; the actual cycle count is returned so callers pacing
+    /// by up to 14 cycles (one step() can be a 7-cycle interrupt entry plus
+    /// the handler's first instruction); the actual cycle count is returned so callers pacing
     /// against a wallclock budget can deduct what was really consumed
     /// (otherwise the overshoot accumulates and the CPU runs faster than
     /// the nominal POM2_CPU_CLOCK_HZ rate).
@@ -232,6 +242,10 @@ public:
     /// used by the speaker to timestamp $C030 toggles. The error is
     /// bounded by a single opcode (≤ 7 cycles, ~7 µs), well under one
     /// audio sample at 44 kHz.
+    /// BETWEEN instructions it still holds the last instruction's total,
+    /// which cycleCounter already includes: a caller there subtracts it
+    /// (MockingboardCard::advanceCycles), and a bus master that advances
+    /// the counter itself presents the same pair (SoftCardZ80::dmaRun).
     int getCurrentInstructionCycles() const { return cycles; }
     /// Zero the in-flight count while another bus master (the SoftCard's
     /// Z80) owns the bus; executeOpcode sets it back to 1 at the next fetch.
@@ -404,7 +418,7 @@ private :
     // WDC 65C02 WAI / STP (superset table only; the NCR part the Apple
     // runs decodes $CB/$DB as 1-cycle NOPs). WAI parks on the `halted`
     // latch with `waiting_` set until NMI or an IRQ line is asserted
-    // ([D] MAME ow65c02.lst:875-881 @ mame0287, `wai_imp`; MEMORY-004, 2026-10-24).
+    // ([D] MAME ow65c02.lst:875-881 @ mame0289, `wai_imp`; MEMORY-004, 2026-10-24).
     // STP sets the sticky halted latch, ignoring IRQ/NMI until reset.
     void WAI(void);
     void STP(void);
@@ -439,7 +453,7 @@ private :
     bool interruptEntered_ = false;   // debugged loop: see onInterruptEntered
 
     /// Emit the intermediate RMW bus cycle between the initial read and
-    /// the modified-value write. On NMOS (MAME `om6502.lst:161-164`)
+    /// the modified-value write. On NMOS (MAME `om6502.lst:178-181` @ mame0289 (asl_aba))
     /// it's a write of the *original* value; on CMOS (`ow65c02.lst`)
     /// it's a dummy read. Both dispatch through `softSwitchAccess`
     /// when the address is in $C000-$C07F, which is what makes
@@ -480,11 +494,26 @@ private :
     /// Set by `STP` ($DB on 65C02 / W65C02). When true, `step()` skips
     /// opcode dispatch *and* IRQ/NMI service — only `softReset()` /
     /// `hardReset()` can clear it (matches WDC + MAME
-    /// `ow65c02.lst:715-718` where STP is a `for(;;)` loop that only
+    /// `ow65c02.lst:784-787` @ mame0289 (stp_imp) where STP is a `for(;;)` loop that only
     /// `reset_c` can exit). Previously POM2 parked PC and let NMI vector
     /// out, which woke STP spuriously.
     bool halted = false;
     bool waiting_ = false;   // WAI: `halted` until an interrupt line rises
+
+public:
+    /// The control-flow ring a BRK dump prints (M6502.cpp): per CPU.
+    struct PcEdge { uint16_t from; uint16_t to; };
+    static constexpr int kPcTraceSize = 256;
+    /// The opt-in file trace and hang trap (POM2_TRACE_PC, POM2_TRACE_HANG)
+    /// keep process-wide state and describe the APPLE's CPU: a card's own
+    /// CPU turns them off for itself.
+    void setDiagnostics(bool on) { diagnostics_ = on; }
+private:
+    PcEdge   pcTrace_[kPcTraceSize] = {};
+    int      pcTraceIdx_ = 0;
+    uint16_t prevPc_ = 0;
+    bool     prevValid_ = false;
+    bool     diagnostics_ = true;
 
 
 

@@ -312,7 +312,7 @@ void main()
     // makes scanAA 0), which is why eyeballing never caught it.
     //
     // OpenEmulator's own glass shader is the oracle
-    // (libemulation/src/libemulation-hal/OpenGLCanvas.cpp, fetched and quoted
+    // (libemulation/src/libemulation-hal/OpenGLCanvas.cpp:128-129 @ 8288db41, fetched and quoted
     // 2026-11-01): `float scanline = sin(PI * textureSize.y * q.y);
     // c *= mix(1.0, scanline * scanline, scanlineLevel);`. sin^2(pi*H*y) is 1
     // at the row centre and 0 at the seams, and by the half-angle identity it
@@ -398,7 +398,7 @@ void main()
     // the glass every frame, crushing the afterglow to near-invisible.
     // Decaying the displayed colour instead gives a clean exponential
     // afterglow that the slider visibly controls in every mode.
-    // The -0.5/256 floor (OpenEmulator) drags faint trails all the way to
+    // The -0.5/256 floor (OpenEmulator, OpenGLCanvas.cpp:140 @ 8288db41) drags faint trails all the way to
     // black in finite time instead of lingering forever at the quantization
     // step. (Slider stays a per-frame retention factor — POM2's documented
     // punchy model — rather than OE's seconds time-constant.)

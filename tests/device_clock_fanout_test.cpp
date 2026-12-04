@@ -23,6 +23,7 @@
 // buckets have the same rule: "1×" is the profile's stock speed, so a stock
 // //c+ does not read as "4×" and picking 1× does not un-solder it.
 
+#include "CassetteDevice.h"
 #include "CpuClock.h"
 #include "DiskIICard.h"
 #include "TestTempPath.h"
@@ -32,6 +33,8 @@
 #include <fstream>
 #include <vector>
 #include "EmulationController.h"
+#include "FloppySoundDevice.h"
+#include "HostPacing.h"
 #include "SystemProfile.h"
 #include "TranswarpCard.h"
 #include "M6502.h"
@@ -73,6 +76,41 @@ int main()
         ctrl.applyAcceleratorClock(3.5);
         assert(near(ctrl.emulatedCpuClockHz(), 3.5 * pom2VideoTiming(standard).cpuClockHz) &&
                "MAX must retain an installed accelerator's multiplier");
+    }
+    // The sound ceiling (HostPacing.h, kHostPacingSoundCeiling, owner's
+    // decision of 2026-12-03): a budget past x16 reaches the clocks as MAX
+    // does — paced == machine, k exactly 1.0 — on both standards and under
+    // an accelerator, which still multiplies both. x16 itself is paced (k =
+    // 16): the test is "more than 16 frames", against the frame of the
+    // standard in force.
+    for (auto standard : {VideoStandard::NTSC, VideoStandard::PAL}) {
+        const auto& vt = pom2VideoTiming(standard);
+        const double crystal = static_cast<double>(vt.cpuClockHz);
+        EmulationController ctrl(AudioDevice::OutputMode::Offline);
+        for (double mul : {1.0, 3.5}) {
+            ctrl.setCyclesPerFrame(17 * vt.cyclesPerFrame);
+            ctrl.setVideoStandard(standard);
+            ctrl.applyAcceleratorClock(mul);
+            assert(ctrl.emulatedCpuClockHz() == ctrl.machineCpuClockHz() &&
+                   near(ctrl.machineCpuClockHz(), mul * crystal) &&
+                   "past x16 the paced clock IS the machine clock");
+            assert(pom2::hostPacing(ctrl.emulatedCpuClockHz(), ctrl.machineCpuClockHz()) == 1.0 &&
+                   "past x16 the sound sources are handed k = 1.0");
+            ctrl.setCyclesPerFrame(16 * vt.cyclesPerFrame);
+            ctrl.setVideoStandard(standard);
+            ctrl.applyAcceleratorClock(mul);
+            assert(near(ctrl.machineCpuClockHz(), mul * crystal) &&
+                   near(ctrl.emulatedCpuClockHz(), 16.0 * mul * crystal) &&
+                   "x16 is still host pacing: paced = 16 x machine");
+            assert(std::fabs(pom2::hostPacing(ctrl.emulatedCpuClockHz(),
+                                              ctrl.machineCpuClockHz()) - 16.0) < 1e-9 &&
+                   "x16 hands the sound sources k = 16");
+        }
+        ctrl.setCyclesPerFrame(17 * vt.cyclesPerFrame);
+        ctrl.setVideoStandard(standard);
+        assert(ctrl.floppySound525().hostPacing() == 1.0 &&
+               ctrl.cassette().hostPacing() == 1.0 &&
+               "the controller's own sources get k = 1.0 past x16 too");
     }
     // The //c+: its 4 MHz is its built-in accelerator since 2026-10-21 (a
     // ZipChip its ROM sets fast at reset), on a 1x budget — and the devices

@@ -259,7 +259,12 @@ void MainWindow::renderJoystickPanelWindow()
     }
     if (result.centreMask) joystick->centrePaddles(result.centreMask);
     if (result.changed) {
-        controller->lockState().memory().setJoyportMode(result.joyportMode);
+        {
+            auto st = controller->lockState();
+            if (static_cast<int>(st.memory().joyportMode()) != result.joyportMode)
+                controller->noteWiringChangedLocked();   // a recording cannot keep it
+            st.memory().setJoyportMode(result.joyportMode);
+        }
         auto& bind = joystick->binding();
         if (bind.keyboard != result.keyboard) keyboardJoystick_.setActive(false);
         bind.keyboard = result.keyboard;

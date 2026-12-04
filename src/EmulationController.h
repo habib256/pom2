@@ -75,7 +75,8 @@ public:
     /// Continuous state-recording ring buffer behind the rewind feature.
     /// Disabled by default (zero overhead); enable via
     /// rewind().setEnabled(true). The worker thread captures one frame at
-    /// each 60 Hz boundary while enabled — see workerLoop().
+    /// the end of each tick — a video-frame boundary (50.08 Hz PAL /
+    /// 60.05 Hz NTSC at x1) — while enabled; see workerLoop().
     pom2::RewindBuffer& rewind() { return rewind_; }
 
     /// Run-control debugger — breakpoints and the stop reason. Always
@@ -200,6 +201,16 @@ public:
     /// True when a recording stopped by itself (an outside change) and its
     /// entries wait for takeInputRecording.
     bool inputRecordingEndedWaiting() const { return inputRecordingWaiting_.load(); }
+    /// A save that failed hands its entries back (saveInputRecording): they
+    /// wait again, HELD — saved when the user asks or at quit, not retried
+    /// every frame. False when another recording took the place meanwhile.
+    bool putBackInputRecording(std::vector<pom2::TimedInput> entries, std::string why);
+    bool inputRecordingHeld() const { return inputRecordingHeld_.load(); }
+    /// A wiring the guest reads (a Shift-key mod, the game port plugged, the
+    /// //c 40/80 key, the joyport mode) is about to be changed by hand: a
+    /// recording or a playback cannot keep that, and ends here. Caller holds
+    /// `stateMutex`.
+    void noteWiringChangedLocked() { endInputJournalLocked("a game-port or keyboard wiring was changed by hand"); }
     /// Play `entries` from this cycle: the session must already be loaded,
     /// and the machine must stand on the recording's first checkpoint.
     /// Caller holds `stateMutex`.
@@ -316,6 +327,14 @@ public:
     /// meanwhile (Sony35Drive::reserveHostEject): a guest EjectOn strobed
     /// during the unlocked commit is held until it is known to have landed.
     bool eject35(int idx);
+private:
+    /// eject35's body. `round` bounds the restarts made when the guest wrote
+    /// again during the unlocked commit; a restarted round ejects only the
+    /// mount it was started for (`expectMount`).
+    bool eject35Round(int idx, int round, uint64_t expectMount);
+    void runAfterBoot();   ///< bootFromSlot's start, respecting a rebuild and a MachineHold
+    void rescueOnboardDisk35();   ///< the destructor's last save of the //c+ 3.5" disks
+public:
     /// Test seam: called by eject35 at the start of its unlocked phase 2,
     /// with no lock held — where a concurrent guest strobe would land.
     void setEject35CommitHook(std::function<void()> hook) { eject35CommitHook_ = std::move(hook); }
@@ -387,9 +406,10 @@ public:
     /// Park the worker: sets Mode::Stopped, wakes it, then blocks UNTIL the
     /// worker has actually parked at the Stopped idle wait — a hard
     /// guarantee (unbounded wait with a periodic warn log), because after
-    /// stop() returns callers (applyProfile / restartEmulationFromSettings /
-    /// shutdown) rebuild ROMs/SlotBus outside stateMutex(); a best-effort
-    /// timeout returning early would hand them a use-after-free. The worker
+    /// stop() returns callers (pom2::switchProfile /
+    /// restartEmulationFromSettings / shutdown) rebuild ROMs and the SlotBus
+    /// over several separate stateMutex() scopes; a worker running between
+    /// two of them would execute on a half-built machine. The worker
     /// re-checks the mode between its 4096-cycle chunks and the per-frame
     /// budget is capped (CLI/AI clamp at 2 M cycles), so parking is prompt
     /// in practice.
@@ -439,6 +459,10 @@ public:
     void hardReset();   // EmulationController_Reset.cpp
     void softReset();
     void coldBoot();
+    /// coldBoot() for a caller that already holds the state lock (the handle
+    /// proves it): the session rebuild's way out of a replacement that
+    /// failed after the outgoing machine was gone (SessionMachine.cpp).
+    void coldBootHeld(const pom2::StateAccess&) { coldBootLocked(); }
     /// Returns true when launched into the slot ROM, or through the //c+
     /// reset scan required to initialise its external SmartPort. That scan
     /// retains native boot priority. Use bootMountedMedia for a named image.
@@ -510,8 +534,19 @@ public:
     /// engaged just before or just after that store is seen either way: the
     /// store sees the hold, or the hold sees Running and stops it. setMode
     /// is not affected: the sequence's own start goes through it.
+    ///
+    /// A hold that leaves while ANOTHER is still engaged must not run the
+    /// machine itself (it did until the bug hunt of 2026-12-03: the first of
+    /// two overlapping sequences restarted the CPU under the second). It
+    /// hands its wish over instead — `wantRun` joins the owed run — and
+    /// `*wasLast` tells it so. Pinned by `profile_switch`.
     void holdMachine();
-    bool releaseMachineHold();
+    /// `decidedStop`: this hold's sequence asked to END STOPPED (settle(false):
+    /// `--stop`, `"stopped":true`). An explicit stop outranks every run owed
+    /// to the holds, whichever hold is let go last — `*stopDecided` tells the
+    /// last one. (Until 2026-12-03 it held only if released last.)
+    bool releaseMachineHold(bool wantRun = false, bool* wasLast = nullptr,
+                            bool decidedStop = false, bool* stopDecided = nullptr);
 
     // ─── Rewind transport (UI-facing) ────────────────────────────────────
     // Coordinate the rewind ring buffer with the worker thread. While
@@ -688,8 +723,8 @@ public:
     void          setMachineId(uint32_t id) { machineId_.store(id); }
     uint32_t      machineId() const { return machineId_.load(); }
 
-    // Block for up to `timeoutMs` until the CPU is paused at an
-    // instruction boundary. Cheap: the worker holds `stateMutex` only
+    // Taking this lock pauses the CPU at a slice (instruction) boundary.
+    // Cheap: the worker holds `stateMutex` only
     // while running a slice, releases it on every iteration.
     //
     // Two spellings, one mutex, and the choice is not stylistic:
@@ -796,8 +831,14 @@ private:
 
     pom2::RewindBuffer rewind_;
     /// One instruction of whichever processor holds the bus, with no
-    /// debugger bookkeeping: the unit Step Back and Run Back replay in.
+    /// debugger bookkeeping: the unit Step Back and Run Back replay in — a
+    /// bus master's is SlotPeripheral::dmaStepOne, Step's own unit.
     void replayOne();
+    /// The bus masters' place inside the current CPU cycle (the sum of every
+    /// card's SlotPeripheral::dmaPhase). With the cycle counter it is the
+    /// machine's position: a card Z80 can retire several instructions in one
+    /// cycle, so the counter alone does not tell where a replay stands.
+    double dmaPhaseNow() const;
     /// Newest rewind frame stamped strictly before `cycle` that a replay may
     /// start from (not older than `replayBarrierCycle_`), or kNoFrame.
     size_t rewindFrameBefore(uint64_t cycle) const;
@@ -912,6 +953,7 @@ private:
     /// registers, a mouse MCU's RAM) — never what the host feeds it.
     struct ReplayWitness {
         uint64_t cycle = 0;
+        double phase = 0.0;                ///< dmaPhaseNow
         uint16_t pc = 0;
         uint8_t a = 0, x = 0, y = 0, p = 0, sp = 0;
         std::vector<uint8_t> memory;
@@ -926,9 +968,13 @@ private:
     /// `frame`, as the live state. False when the frame did not restore.
     bool landAfterReplay(size_t frame, long instructions);
     void beginReplay();
+    /// The verb's mutes are gone: each card's onReplayEnded, once per replay.
+    void noteReplayEnded();
+    bool replayStarted_ = false;
     // Host input recording (EmulationController_Input.cpp).
     std::shared_ptr<InputJournalState> inputJournal_ = makeInputJournalState();   // kept for life: Memory's tap points at it
     std::atomic<bool> inputRecordingWaiting_{false};
+    std::atomic<bool> inputRecordingHeld_{false};   ///< putBackInputRecording
     std::vector<uint8_t> inputRecordingSession_;
     std::atomic<bool> inputPlaybackDiverged_{false};
     HostMouseInput lastHostMouse_;   // under stateMutex: lastHostMouseLocked
@@ -956,9 +1002,10 @@ private:
     /// goes back to exactly this state. May evict the oldest frame: take
     /// every other index afterwards.
     size_t capturePresent();
-    /// Replay until the cycle counter reaches `cycle`, adding to `count`.
-    /// False when the machine stopped advancing or the replay ran away.
-    bool replayTo(uint64_t cycle, long& count);
+    /// Replay until the machine reaches `cycle` and, in that cycle, the
+    /// bus masters' `phase` (dmaPhaseNow), adding to `count`. False when the
+    /// machine stopped advancing or the replay ran away.
+    bool replayTo(uint64_t cycle, long& count, double phase = 0.0);
     /// Give a replay up: the machine exactly as `presentFrame` holds it,
     /// and the ring emptied if the replay wrote to a medium. Always false
     /// (the verb's result).
@@ -1012,6 +1059,7 @@ private:
     std::mutex        rebuildMtx_;
     std::atomic<bool> machineRebuilding_{false};
     bool              runDeferredByRebuild_ = false;   ///< under rebuildMtx_
+    bool              stopDecidedByHolds_ = false;     ///< under rebuildMtx_ (releaseMachineHold)
     int               machineHolds_ = 0;               ///< under rebuildMtx_ (holdMachine)
     bool              runOwedToHolds_ = false;         ///< under rebuildMtx_
     /// setMode's body; `refuseRun` makes a Running asked during a rebuild a

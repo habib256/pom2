@@ -952,7 +952,7 @@ private:
 
     // Populate signalBuf from RAM for the active display state. Returns
     // true on success (HGR / DHGR / 40-col text / lo-res / DLGR).
-    // Always called from render() when hiResMode == ColorCompositeOE.
+    // Called from render() for ColorCompositeOE, ColorCompositeOECpu and ColorAppleWin, and from finishBurstFrame for a killed-burst line on the LUT pipelines.
     // `events` is the mid-frame video soft-switch log: when non-empty the
     // signal is recomposed band-by-band (beam-racing) so mid-scanline mode
     // switches land in the composite waveform; when empty the whole frame is

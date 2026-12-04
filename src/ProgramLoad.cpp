@@ -236,8 +236,16 @@ bool MachineHold::resume()
     // A start() owed to the holds (a rebuild that ended while this one was
     // engaged) runs the machine as the rebuild meant to — unless the
     // sequence decided how it ends (settle).
-    const bool owed = emu_.releaseMachineHold();
-    const bool run = decided_ ? wasRunning_ : (wasRunning_ || owed);
+    // Not the last hold: another sequence still needs the worker parked, so
+    // this one's run is handed to it (releaseMachineHold) and nothing starts.
+    // An explicit "end stopped" (settle(false)) outranks every run, whichever
+    // hold is the last let go: it is handed on like a run is, and the last
+    // hold honours it unless its own sequence decided otherwise.
+    bool last = true, stopDecided = false;
+    const bool owed = emu_.releaseMachineHold(wasRunning_, &last,
+                                              decided_ && !wasRunning_, &stopDecided);
+    if (!last) return false;
+    const bool run = decided_ ? wasRunning_ : ((wasRunning_ || owed) && !stopDecided);
     if (run) emu_.setMode(EmulationController::Mode::Running);
     return run;
 }

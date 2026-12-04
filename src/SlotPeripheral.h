@@ -186,6 +186,10 @@ public:
     /// The CPU/RAM just jumped in time (rewind, snapshot load). A card that
     /// queues cycle-stamped output and has no snapshot state drops it here.
     virtual void onTimeJump() {}
+    /// A Step Back / Run Back just ended, landed or abandoned, with no
+    /// HostReplayMute left (EmulationController_TimeTravel.cpp). A card that
+    /// kept host-side output out of the replay takes the machine as it is.
+    virtual void onReplayEnded() {}
 
     /// The motherboard ROM is about to be rewritten (`Memory::loadAppleIIRom`,
     /// e.g. Reload ROM) and has just been. A card that maps something OVER
@@ -398,7 +402,7 @@ public:
     /// True while this card's own processor runs the machine IN PLACE of
     /// the one in the 6502 socket — an accelerator card holding DMA, not a
     /// coprocessor doing separate work (that is `dmaActive()`).
-    /// [D] MAME transwarp.cpp @ mame0287 — the card raises slot DMA at reset
+    /// [D] MAME transwarp.cpp @ mame0289 — the card raises slot DMA at reset
     /// and lowers it only on $C074 = 3 (`lower_slot_dma()`), so between the
     /// two the socket CPU does not execute, whatever speed the card runs at.
     /// Memory reads it to make a SOCKET accelerator (Zip Chip, FASTChip)
@@ -426,6 +430,22 @@ public:
 
     virtual bool dmaActive() const { return false; }
     virtual int  dmaRun(int /*cycles6502*/) { return 0; }
+    /// One debugger Step of the bus master's processor (Step, and the unit
+    /// Step Back and Run Back replay in): exactly ONE instruction — a Z80
+    /// DD/FD prefix with its opcode. Returns the CPU cycles it advanced,
+    /// which may be 0: a 6 MHz Z80 on its own RAM (the ALS card) retires an
+    /// instruction inside one bus cycle, and a bus-clocked one under a
+    /// FASTChip slower than the Apple does too. The fraction is carried, so
+    /// N Steps advance the bus exactly as one run of the same N instructions.
+    /// The default, dmaRun(1), is at least one instruction.
+    virtual int  dmaStepOne() { return dmaRun(1); }
+    /// Where the card's processor stands inside the current CPU cycle. With
+    /// the cycle counter it makes a position that grows with every
+    /// instruction (the cycle first, then this), so a replay stops on the
+    /// instruction a Step stopped on when several share one cycle
+    /// (EmulationController::dmaPhaseNow). 0 for a card whose every
+    /// instruction moves the counter.
+    virtual double dmaPhase() const { return 0.0; }
 
     /// On //c-class machines the forced INTCXROM masks ALL slot ROM
     /// ($C100-$CFFF). POM2 punches a single hole for a built-in SmartPort
@@ -478,6 +498,13 @@ public:
 
     virtual int smartPortBusUnitCount() const { return 0; }
     virtual pom2::SmartPortBusUnit* smartPortBusUnit(int /*index*/) { return nullptr; }
+    /// Side-effect-free twins of the two above, for a host observer (the
+    /// debugger's peek through IIcExternalSmartPort::peekLive): the unit
+    /// count, and whether the unit at `index` holds media, as the chain
+    /// names them — or would at its next numbering — WITHOUT numbering it
+    /// (the numbering is the guest's: SmartPortCard::chainLength).
+    virtual int  smartPortBusUnitCountPeek() const { return smartPortBusUnitCount(); }
+    virtual bool smartPortBusUnitHasMediaPeek(int /*index*/) const { return false; }
 
     /// Slot number assigned by the bus at plug-time (1..7), or -1 before
     /// `SlotBus::plug()` adopts the card. Concrete cards may still carry

@@ -72,7 +72,12 @@ uint8_t Memory::readKeyLatch()
             }
             return h;
         };
-        if (!pasteSettle_.tracking) {
+        // `now < lastSample`: the clock went BACK (a rewind, a session load —
+        // the paste FIFO is deliberately not in a snapshot, so the hold
+        // survives the jump). The unsigned differences below then wrap to a
+        // huge figure and let the line go at once, unpaced — what the hold
+        // exists to prevent. Start the watch again (bug hunt 2026-12-03).
+        if (!pasteSettle_.tracking || now < pasteSettle_.lastSample) {
             pasteSettle_ = { true, now, now, now, textPageHash() };
         } else if (now - pasteSettle_.lastSample >= kSampleCycles) {
             pasteSettle_.lastSample = now;

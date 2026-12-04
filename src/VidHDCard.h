@@ -22,14 +22,14 @@
 //
 // What the card is, at the level POM2 models:
 //
-//   • A detection signature. AppleWin `VidHDCard::IORead` (VidHD.cpp:68-79):
+//   • A detection signature. AppleWin `VidHDCard::IORead` (VidHD.cpp:69-79 @ d3c98bae):
 //     READS of $Cn00 / $Cn01 / $Cn02 answer $24 $EA $4C — bytes the real
 //     card's firmware carries — and every other device-select access is an
 //     unclaimed read (`IO_Null`, the floating bus).
 //   • Four IIgs video registers latched off the motherboard bus — the card
 //     sees every WRITE to $C022 SCREENCOLOR, $C029 NEWVIDEO, $C034
-//     BORDERCOLOR and $C035 SHADOW (VidHD.cpp:82-102 `VideoIOWrite`;
-//     Memory.cpp:622-650 `IOWrite_C02x` / `IOWrite_C03x`). The motherboard
+//     BORDERCOLOR and $C035 SHADOW (VidHD.cpp:82-100 @ d3c98bae `VideoIOWrite`;
+//     Memory.cpp:623-651 @ d3c98bae `IOWrite_C02x` / `IOWrite_C03x`). The motherboard
 //     keeps its own meaning for those addresses: $C02x still toggles the
 //     cassette output, $C03x still clicks the speaker. The card has no
 //     read-back ("VidHD has no support for reading the IIgs video
@@ -96,8 +96,8 @@ public:
     static constexpr int kPictureHeight  = 2 * kShrLines;   ///< each line doubled
     static constexpr uint16_t kPixelBase   = 0x2000;   ///< NTSC.cpp:911
     static constexpr uint16_t kBytesPerLine = 160;
-    static constexpr uint16_t kScbBase     = 0x9D00;   ///< NTSC.cpp:1877
-    static constexpr uint16_t kPaletteBase = 0x9E00;   ///< NTSC.cpp:1885
+    static constexpr uint16_t kScbBase     = 0x9D00;   ///< NTSC.cpp:1879 @ d3c98bae
+    static constexpr uint16_t kPaletteBase = 0x9E00;   ///< NTSC.cpp:1887 @ d3c98bae
 
     explicit VidHDCard(int slot) : slot_(slot) {}
 

@@ -197,7 +197,7 @@ private:
         void setSampleRate(uint32_t hz) override;
 
         // CPU side (under `mutex`).
-        void push(const Event& e);
+        bool push(const Event& e);   ///< false: the ring was full and dropped its oldest write
         /// The stream is discontinuous: drop what is queued and restart the
         /// audio side from `regs` (generators too, when `powerOn`).
         void prime(const sn::Registers (&regs)[kChips], bool powerOn);

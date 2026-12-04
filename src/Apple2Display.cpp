@@ -384,7 +384,9 @@ Apple2Display::RasterPos Apple2Display::frameCycleToPos(uint64_t emuCycle,
     // c+1. Hence the effective mapping is one cycle earlier than the raw
     // window offset.
     //
-    // [C] Measured in POM2, not on hardware: replaying French Touch's MAD EFFECT (GPLv3
+    // [A] French Touch's MAD EFFECT, code tuned on the iron (ruling of
+    // 2026-11-08, CLAUDE.md) — read by REPLAY in POM2, not by a capture on
+    // hardware: replaying it (GPLv3
     // sources in disks_5.4/demo/madef/) and sweeping all 65 candidate
     // phases, the demo's 192 per-scanline lit-run starts ($C055 — their
     // column IS the silhouette it draws) land wholly inside the 40-column

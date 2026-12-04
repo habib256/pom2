@@ -91,7 +91,7 @@ public:
     ///     decoded. /RES reaches another section of U3 only.
     /// [C] The EPROM agrees: $CFF0-$CFFF holds a copyright string
     ///     ("(C) SEC 08/16/81") no code reads.
-    /// [D] MAME `grappler.cpp` @ mame0287 releases on $CFFF alone.
+    /// [D] MAME `grappler.cpp` @ mame0289 releases on $CFFF alone.
     bool    releasesC800At(uint16_t offset) const override { return offset >= 0x7F0; }
     void    onReset() override;
     void    appendSnapshotState(std::vector<uint8_t>& out) const override;

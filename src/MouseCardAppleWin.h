@@ -208,9 +208,9 @@ public:
     /// view of the HLE'd MCU's working set: clamp window, current
     /// position iX/iY (firmware-resolved cursor inside the clamp),
     /// last-MOUSE_READ snapshot nX/nY, button shadows, mode/state bytes,
-    /// and the PIA port latches. Read on the UI thread; the underlying
-    /// fields are scalars touched by the CPU thread, so values may be
-    /// momentarily stale but never torn for the purposes of a UI panel.
+    /// and the PIA port latches. Read under the state lock
+    /// (MouseCoordinator::capture) or by the SDK's Core::setMouse on the
+    /// thread that runs the CPU, so the values are consistent.
     struct DebugSnapshot {
         int iX, iY;
         int nX, nY;

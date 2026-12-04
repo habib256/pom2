@@ -70,7 +70,7 @@ bool VidHDCard::textColours(uint32_t& fg, uint32_t& bg) const
 
 void VidHDCard::onVideoSoftSwitchWrite(uint16_t addr, uint8_t value)
 {
-    // AppleWin VidHD.cpp:93-99 (`VideoIOWrite`, the IIgs registers). The
+    // AppleWin VidHD.cpp:94-98 @ d3c98bae (`VideoIOWrite`, the IIgs registers). The
     // broadcast also carries the Chat Mauve's switches; the card ignores
     // every address but these four.
     switch (addr) {
@@ -129,7 +129,7 @@ void VidHDCard::paintPicture(uint32_t* dst, uint32_t /*lit*/, uint32_t dark,
             }
         } else {
             // 640 mode: four 2-bit dots, MSB pair first, each column of four
-            // from its own palette quarter (VidHD.cpp:143-157; IIgs HW Ref
+            // from its own palette quarter (VidHD.cpp:152-168 @ d3c98bae; IIgs HW Ref
             // table 4-21).
             static constexpr int kOff[4] = { 8, 12, 0, 4 };
             for (int b = 0; b < kBytesPerLine; ++b) {

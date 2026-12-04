@@ -202,7 +202,7 @@ void main()
     float prevY = sigY - 1.0;
 
     // ── Y / U / V accumulation over a small kernel ────────────────
-    // OpenEmulator-faithful decode (libemulation OpenGLCanvas.cpp):
+    // OpenEmulator-faithful decode ([D] libemulation src/libemulation-hal/OpenGLCanvas.cpp:79 demod, :892-1003 decoderMatrix @ 8288db41):
     // chroma = composite·(sin φ, cos φ) → U,V, then a YUV→RGB decoder
     // matrix. The earlier code demodulated the same sin/cos but fed a YIQ
     // matrix (axes rotated ~33° from YUV) — that mis-rotated the wheel:

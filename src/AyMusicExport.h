@@ -36,7 +36,7 @@
 //
 // An AY /RESET is recorded as `kResetReg` and written out as fourteen zero
 // stores, which is what the reset does to registers 0-13 ([D] MAME
-// ay8910.cpp ay8910_reset_ym @ mame0287, Ay3_8910.h).
+// ay8910.cpp ay8910_reset_ym @ mame0289, Ay3_8910.h).
 
 #ifndef POM2_AY_MUSIC_EXPORT_H
 #define POM2_AY_MUSIC_EXPORT_H

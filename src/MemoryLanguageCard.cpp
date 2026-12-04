@@ -164,12 +164,25 @@ void Memory::setRamWorksBanks(uint32_t banks)
     ramWorksBanks_ = banks;
     ramWorksBank_  = 0;
     ramWorksAbsent_ = false;
+    // "Wipes aux contents" (Memory.h, and the SDK's core.hpp) — and until the
+    // bug hunt of 2026-12-03 it did not: the VISIBLE arrays kept whatever
+    // bank the guest had selected (or the $FF of an absent one) and that
+    // became bank 0, the bank the display reads. Same power-on fill as
+    // clearRam, for the visible bank and every backed one.
+    auto fill00FF = [](auto& span) {
+        for (size_t i = 0; i < span.size(); ++i) span[i] = (i & 1) ? 0xFF : 0x00;
+    };
+    fill00FF(aux);
+    fill00FF(auxLcBank1);
+    fill00FF(auxLcBank2);
+    fill00FF(auxLcHigh);
     // Backing holds ONE slot per bank (including bank 0 — we snapshot
     // the visible buffers into it whenever leaving bank 0). When
     // banks == 1 the backing is empty — stock IIe path, no swap.
     if (banks > 1) {
         ramWorksBacking_.assign(
             static_cast<size_t>(banks) * kRamWorksBankStride, 0u);
+        fill00FF(ramWorksBacking_);
     } else {
         ramWorksBacking_.clear();
         ramWorksBacking_.shrink_to_fit();

@@ -96,7 +96,7 @@ void testCodec()
 {
     InputRecordingFile f;
     f.session = {1, 2, 3, 4, 5};
-    for (int k = static_cast<int>(InputEvent::Kind::Key); k <= static_cast<int>(InputEvent::Kind::Start); ++k) {
+    for (int k = static_cast<int>(InputEvent::Kind::Key); k <= static_cast<int>(InputEvent::Kind::Wiring); ++k) {
         TimedInput t;
         t.cycle = 1000u + static_cast<uint64_t>(k) * 7u;
         t.event.kind = static_cast<InputEvent::Kind>(k);
@@ -107,6 +107,10 @@ void testCodec()
         t.event.hash = 0x0123456789ABCDEFULL ^ static_cast<uint64_t>(k);
         t.event.when = -1234567 * k;
         t.event.text = std::string(static_cast<size_t>(k), 'x');
+        // Start: a host second and UTC offset in range (startClockIsSane);
+        // Wiring: the 40/80 key down, the joyport centred (wiringEntryIsSane).
+        if (t.event.kind == InputEvent::Kind::Start) t.event.when = 1234567 * k;
+        if (t.event.kind == InputEvent::Kind::Wiring) { t.event.a = 1; t.event.b = 2; }
         f.entries.push_back(t);
     }
     std::vector<uint8_t> bytes;
@@ -174,6 +178,24 @@ void testCodec()
         assert(decodeInputRecording(bytes, back, error) == k.sane &&
                "a damaged change of speed is refused, a sane one read");
     }
+    // A Start whose host second or UTC offset is out of range, a Wiring
+    // whose values no machine has: refused (their arithmetic overflowed).
+    const auto refuses = [&](InputEvent::Kind kind, int64_t when, int32_t a, int32_t b) {
+        InputRecordingFile g;
+        TimedInput t;
+        t.event.kind = kind; t.event.when = when; t.event.a = a; t.event.b = b;
+        t.event.text = "levels";
+        g.entries.push_back(t);
+        encodeInputRecording(g, bytes);
+        return !decodeInputRecording(bytes, back, error);
+    };
+    assert(!refuses(InputEvent::Kind::Start, 1782864000, 14 * 3600, 0));
+    assert(refuses(InputEvent::Kind::Start, std::numeric_limits<int64_t>::max(), 0, 0));
+    assert(refuses(InputEvent::Kind::Start, -1, 0, 0));
+    assert(refuses(InputEvent::Kind::Start, 1782864000, std::numeric_limits<int32_t>::max(), 0));
+    assert(!refuses(InputEvent::Kind::Wiring, 0, 0, 3));
+    assert(refuses(InputEvent::Kind::Wiring, 0, 2, 0));
+    assert(refuses(InputEvent::Kind::Wiring, 0, 0, 4));
     std::printf("[ OK ] the .pom2rec codec round-trips and refuses a damaged file\n");
 }
 
@@ -406,6 +428,81 @@ void testStartLevels(const std::string& rom)
     assert(!decodeInputRecording(bytes, back, error) && "a start without its levels is refused");
     std::filesystem::remove(path);
     std::printf("[ OK ] a start without its levels is refused\n");
+}
+
+// The //c 40/80 key and the joyport's mode travel in the recording (a
+// Wiring entry after Start); changing a wiring by hand ends one; a held
+// key auto-repeating refuses to start one; a save that cannot be written
+// keeps the recording (bug hunt 2026-12-04).
+void testWiringAndKeptSaves(const std::string& rom)
+{
+    const std::string path = pom2test::tempPath("input-recording-wiring.pom2rec");
+    std::string error, why;
+    auto a = makeIIe(rom);
+    frames(*a, 120);
+    { auto st = a->lockState(); st.memory().setIic40ColumnSwitch(true); st.memory().setJoyportMode(2); }
+    assert(startInputRecording(*a, error));
+    type(*a, "PRINT 1\n");
+    frames(*a, 20);
+    assert(saveInputRecording(*a, path, why, error));
+    InputRecordingFile file;
+    assert(decodes(path, file));
+    assert(file.entries.size() > 2 && file.entries[2].event.kind == InputEvent::Kind::Wiring &&
+           file.entries[2].event.a == 1 && file.entries[2].event.b == 2);
+    auto b = makeIIe(rom);
+    frames(*b, 7);
+    assert(playInputRecording(*b, path, error));
+    {
+        auto st = b->lockState();
+        assert(st.memory().iic40ColumnSwitch() && st.memory().joyportMode() == 2 &&
+               "the recording's wiring, not the playing host's");
+    }
+    for (int i = 0; i < 3000 && b->inputJournalMode() != EmulationController::InputJournalMode::Off; ++i)
+        b->tickFrame();
+    assert(!b->inputPlaybackDiverged());
+    // An older recording (no Wiring entry) still loads and plays.
+    file.entries.erase(file.entries.begin() + 2);
+    std::vector<uint8_t> bytes;
+    encodeInputRecording(file, bytes);
+    std::error_code ec;
+    assert(writeFileAtomic(std::filesystem::path(path), bytes.data(), bytes.size(), ec));
+    assert(playsToTheEnd(rom, path) && "a recording made before the Wiring entry plays");
+    std::printf("[ OK ] the //c 40/80 key and the joyport mode travel in the recording\n");
+
+    // A wiring changed by hand ends the recording, which then plays to its end.
+    assert(startInputRecording(*a, error));
+    frames(*a, 10);
+    { auto st = a->lockState(); a->noteWiringChangedLocked(); }
+    assert(a->inputJournalMode() == EmulationController::InputJournalMode::Off);
+    assert(a->inputRecordingEndedWaiting());
+    assert(saveInputRecording(*a, path, why, error));
+    assert(why.find("wiring") != std::string::npos);
+    assert(playsToTheEnd(rom, path));
+    std::printf("[ OK ] a wiring changed by hand ends the recording\n");
+
+    // A held key auto-repeating: refused at start, accepted once released.
+    a->memory().setKeyHeld(65, true);
+    a->memory().queueKey('A');
+    frames(*a, 1);
+    assert(!startInputRecording(*a, error) && error.find("repeating") != std::string::npos);
+    a->memory().setKeyHeld(65, false);
+    assert(startInputRecording(*a, error));
+    std::printf("[ OK ] a held key auto-repeating refuses to start a recording\n");
+
+    // A save that cannot be written keeps the recording, held: a second
+    // save, to a place that can be written, gets all of it.
+    const std::string blocker = pom2test::tempPath("input-recording-not-a-dir");
+    { std::FILE* f = std::fopen(blocker.c_str(), "wb"); assert(f); std::fclose(f); }
+    frames(*a, 10);
+    assert(!saveInputRecording(*a, blocker + "/rec.pom2rec", why, error));
+    assert(error.find("kept") != std::string::npos);
+    assert(a->inputRecordingEndedWaiting() && a->inputRecordingHeld());
+    assert(saveInputRecording(*a, path, why, error) && "the kept recording is saved");
+    assert(!a->inputRecordingHeld() && !a->inputRecordingEndedWaiting());
+    assert(playsToTheEnd(rom, path));
+    std::filesystem::remove(blocker);
+    std::filesystem::remove(path);
+    std::printf("[ OK ] a save that cannot be written keeps the recording\n");
 }
 
 void testHugePaste(const std::string& rom)
@@ -750,6 +847,7 @@ int main()
     testCassetteEndsTheRecording(rom);
     testStartLevels(rom);
     testHugePaste(rom);
+    testWiringAndKeptSaves(rom);
     testMouseBaseline(rom);
     testMouseBaselineOtherModels(rom);
     testPlaybackKeepsTheLivePacing(rom);

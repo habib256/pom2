@@ -146,3 +146,29 @@ void EmulationController::coldBootLocked()
     if (floppy525) floppy525->powerSwitch();
     pom2::log().debug("Emul", "Cold boot (RAM wiped)");
 }
+
+// bootFromSlot's three ways out run the machine. The invariants are setMode's
+// and start()'s — clear workerParked_ on the setter thread BEFORE the mode
+// leaves Stopped; the bus is silenced whenever the machine is not Running
+// (booting from a PAUSED machine used to run the whole session mute) — and
+// so is the hold: a Boot pressed while a scripted sequence holds the machine
+// (MachineHold) owes it the run instead of starting the worker under it.
+// And so is the REBUILD gate (setModeGated's rule): a Boot pressed while a
+// profile switch rebuilds the machine — between two of its lock scopes —
+// defers the run to the rebuild's end (`runDeferredByRebuild_`), which
+// starts the machine (or, refused, honours the run on the intact one).
+// Until the bug hunt of 2026-12-03 these stored Running directly; the hold
+// check came first, the rebuild check in its second pass.
+void EmulationController::runAfterBoot()
+{
+    stepsPending.store(0);   // Running cancels queued steps, as setMode()
+    resumeTruncate_.store(pom2::RewindBuffer::kNoFrame);
+    std::lock_guard<std::mutex> gate(rebuildMtx_);   // leaf lock, as in start()
+    // The rebuild first, as setModeGated: its own start() then meets the hold.
+    if (machineRebuilding_.load()) { runDeferredByRebuild_ = true; return; }
+    if (machineHolds_ > 0) { runOwedToHolds_ = true; return; }
+    workerParked_.store(false);
+    if (audioDev) audioDev->setSuspended(false);
+    mode.store(Mode::Running);
+    wakeCv.notify_all();
+}

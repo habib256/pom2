@@ -20,7 +20,7 @@ namespace pom2 {
 
 uint8_t Hd6845Crtc::writeMask(int n)
 {
-    // MAME mc6845.cpp:237-252.
+    // MAME mc6845.cpp:236-251 @ dc524e15.
     switch (n) {
         case 0: case 1: case 2: case 3: case 8:  return 0xFF;
         case 4: case 6: case 7:                  return 0x7F;
@@ -142,7 +142,7 @@ bool Hd6845Crtc::cursorBlinkOn(uint64_t fieldIndex) const
 bool Hd6845Crtc::cursorVisible(int ra, uint16_t lineAddr, bool blinkOn,
                                int& cursorX) const
 {
-    // HD6845S check_cursor_visible, mc6845.cpp:546-569.
+    // HD6845S check_cursor_visible, mc6845.cpp:568-591 @ dc524e15.
     if (!blinkOn) return false;
     const int cursor = cursorAddress();
     if (cursor < lineAddr || cursor >= lineAddr + horizDisplayed())

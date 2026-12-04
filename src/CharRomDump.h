@@ -58,7 +58,7 @@ struct CharRomFacts {
     /// Whether the generator actually carries lowercase glyphs. A 4 KB
     /// IIe-class part always does; a 2 KB one usually does NOT — except
     /// the Videx chip, which is why this is a fact about the dump rather
-    /// than about its size. The renderer folds a-z to A-Z when false.
+    /// than about its size. Reported for the loader's log and the Paint host; the renderer no longer folds a-z (Apple2Display.cpp lookupCsbitsGlyph).
     ///
     /// The test comes from the Videx manual's own description of the part
     /// it replaces (§ Discussion of character display): on a stock

@@ -145,9 +145,9 @@ public:
     // counted on the beam's clock (Memory::videoNow), so they are the
     // machine's at any pacing and under any accelerator.
     //
-    //   //e  [B] Sather, *Understanding the Apple IIe* p. 3-17: "When a key
+    //   //e  [B] Sather, *Understanding the Apple IIe* p. 3-18: "When a key
     //        is held for 534-801 milliseconds, the AUTOSTRB starts to
-    //        alternate at 15 Hz"; p. 3-19 Table 3.3: delay "32-48 vertical
+    //        alternate at 15 Hz"; p. 3-20 Table 3.3: delay "32-48 vertical
     //        scans", frequency "Vertical freq./4"; p. 7-15: both are
     //        "functions of the display vertical scan rate", and F3 of the
     //        flash counter clocks the delay. So: the first repeat on the
@@ -178,6 +178,15 @@ public:
     // not in any snapshot.
     bool repeatStampDue() const { return repeatStampDue_.load(std::memory_order_relaxed); }
     bool repeatArmed() const { return repeatArmed_.load(std::memory_order_relaxed); }
+    /// A held key's auto-repeat is armed or about to be (its key still down).
+    /// Not in appendSdkState: a recording refuses to START then
+    /// (EmulationController::inputRecordingRefusalLocked).
+    bool repeatingHeldKey() const {
+        std::lock_guard<std::mutex> lk(mtx_);
+        return (repeatArmed_.load(std::memory_order_relaxed) ||
+                repeatStampDue_.load(std::memory_order_relaxed)) &&
+               repeatToken_ < heldKeys_.size() && heldKeys_.test(repeatToken_);
+    }
     /// `delayEdges`: 0 = no auto-repeat; else the 16-frame edge that starts it.
     void stampRepeat(uint64_t beamNow, uint64_t frameCycles, int delayEdges);
     void serviceRepeat(uint64_t beamNow);

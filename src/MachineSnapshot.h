@@ -22,8 +22,9 @@
 // (RewindBuffer) need, so the two never drift. The byte layout is the
 // SnapshotIO section roster (see SnapshotIO.h):
 //
-//   CPU   17 bytes  PC A X Y P SP cpuMode + cycle counter + STP halt latch
-//                   (16 in v1.0 blobs, which predate the halt latch and are
+//   CPU   17 bytes  PC A X Y P SP cpuMode + cycle counter + halt code
+//                   (0 running, 1 STP, 2 WAI waiting — M6502::haltCode;
+//                   16 in v1.0 blobs, which predate it and are
 //                   still accepted)
 //   MEM   64 KiB    main RAM (restored through Memory::restoreMainRam, ROM
 //                   mirror preserved)
@@ -80,14 +81,18 @@ struct RestoreResult {
 
 /// Apply the CPU / MEM / MEX sections found in `r` to `cpu` + `mem`.
 /// Tolerant by design (mirrors the original AI-control loader):
-///   • CPU honoured only at a full 16/17-byte length — a short, crafted
-///     section is skipped (the "round 10 #3" over-read hardening).
+///   • CPU: the transactional path refuses any length but 16 or 17, and a
+///     duplicate; the rewind path (transactional=false) applies a section of
+///     16 bytes or more and skips a shorter one (the "round 10 #3" over-read
+///     hardening).
 ///   • MEM honoured only at exactly 0x10000 bytes, restored through
 ///     Memory::restoreMainRam so the ROM mirror is preserved.
 ///   • MEX bounded to 16 MiB; an oversized section aborts the restore with
 ///     ok == false so HTTP callers can surface a 400. RewindBuffer feeds its
 ///     own data and never hits this.
-/// Unknown / wrong-length sections are skipped (forward compatibility).
+/// Unknown sections are skipped (forward compatibility). On the transactional
+/// path a wrong-length or duplicate CPU / MEM section, or a wrong-length NMI,
+/// refuses the load; on the rewind path a wrong-length one is skipped.
 /// With `transactional=true` (the default for files/API input), ENV and CPU
 /// compatibility are checked before live mutation, SLOT sections are refused,
 /// and MEX is validated before applying CPU/memory. A defensive checkpoint

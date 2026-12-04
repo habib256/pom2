@@ -32,7 +32,7 @@
 //             512-byte VRAM block from A2-A3, as on the Videoterm.
 //             [D] MAME a2ultraterm.cpp:258-315 @ b2a182f0b7: `switch (offset)`
 //             cases 1-3 / 0-3, other reads $FF. [D] izapple2
-//             cardVidexUltraterm.go mirrors A0-A1 in both directions.
+//             cardVidexUltraterm.go:104-146 @ 9d8aafa5 mirrors A0-A1 in both directions.
 //             [F] The real card's decode is unknown; settled by a schematic
 //             (DEVSEL / RS wiring) or a card. POM2 had read-mirror +
 //             exact-write after VID-2, a hybrid neither emulator has; it

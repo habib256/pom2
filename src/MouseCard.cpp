@@ -78,7 +78,7 @@ void mtrace(const char* fmt, ...)
 }
 
 // MCU machine cycles per Apple II cycle. The 68705 divides its 2043600 Hz
-// crystal by 4 (M68705P3.h; MAME's m6805 core, execute_clock_to_cycles), so
+// clock input by 4 (M68705P3.h; MAME's m6805 core, execute_clock_to_cycles), so
 // it retires 510 900 machine cycles a second — half the 1.02 MHz bus. POM2
 // ran it at 2:1, four times too fast, and the VBL-mode interrupt came at
 // 240 Hz instead of 60 (bug hunt 2026-09-17).
@@ -259,7 +259,7 @@ void MouseCard::advanceCycles(int cycles)
 {
     if (!isReady() || cycles <= 0) return;
 
-    // MCU runs at 2× the Apple II clock — accumulate fractional cycles to
+    // MCU retires half a machine cycle per bus cycle (its 2 MHz clock input ÷ 4) — accumulate fractional cycles to
     // keep the ratio exact across calls. `mcu.run()` finishes whatever
     // instruction is in flight when the budget runs out (2..11 machine
     // cycles on the 68705; the firmware's idle loop is all 10-cycle
@@ -270,9 +270,9 @@ void MouseCard::advanceCycles(int cycles)
     // `while (m_icount > 0)` and leaves `m_icount` negative, and the
     // scheduler advances the device's local time by
     // `cycles_running - m_icount`, i.e. by what actually ran.
-    // advanceCycles is called per 6502 instruction, so budgets are 4-14
+    // advanceCycles is called per 6502 instruction, so budgets are 1-4
     // MCU cycles here; dropping the overshoot instead ran the 68705 at
-    // 1.26-1.50× its 2043600 Hz ([D] MAME mouse.cpp:188 @ mame0287
+    // 1.26-1.50× its 2043600 Hz ([D] MAME mouse.cpp:188 @ mame0289
     // `M68705P3(config, m_mcu, 2043600);`; [B] MC68705P5 Advance
     // Information, Motorola 1983 — internal clock = fOSC ÷ 4).
     const int ticks = static_cast<int>(busClock_.busTicks(static_cast<uint64_t>(cycles)));

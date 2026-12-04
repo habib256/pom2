@@ -332,12 +332,20 @@ private:
             case 2: v &= rhs; break;
             case 3:
                 if (rhs < 0 || rhs > 40) return false;
+                // Bounded BEFORE the shift: |v| <= 2^40 shifted by 40 was
+                // signed overflow, undefined behaviour.
+                if (op == '<' && (v > (kLimit >> rhs) || v < -(kLimit >> rhs))) return false;
                 v = op == '<' ? v * (1LL << rhs) : v >> rhs;
                 break;
             case 4: v = op == '+' ? v + rhs : v - rhs; break;
             default:
                 if (op == '/') { if (rhs == 0) return false; v /= rhs; }
-                else v *= rhs;
+                else {
+                    // Bounded before the multiply, as the shift above.
+                    const long long m = rhs < 0 ? -rhs : rhs;
+                    if (m != 0 && (v > kLimit / m || v < -(kLimit / m))) return false;
+                    v *= rhs;
+                }
             }
             if (v < -kLimit || v > kLimit) return false;
         }
@@ -615,9 +623,12 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
             offset = b.offset;
         }
         bool lost = false;
-        const unsigned long last = p.extendTo > p.address ? p.extendTo : p.address + p.known - 1;
-        for (unsigned long a = p.address; a <= last; ++a) {
-            const uint8_t mine = a < p.address + p.known ? 2 : 1;
+        // 64-bit: where `unsigned long` is 32 bits (MSVC, wasm32) a row at
+        // $FFFFFFFF made `a <= last` always true and the loop never ended.
+        const uint64_t first = p.address;
+        const uint64_t last = p.extendTo > p.address ? uint64_t{p.extendTo} : first + p.known - 1;
+        for (uint64_t a = first; a <= last; ++a) {
+            const uint8_t mine = a < first + p.known ? 2 : 1;
             const long long runtime = static_cast<long long>(a) + offset;
             if (runtime < 0 || runtime > 0xFFFF) { if (mine == 2) lost = true; continue; }
             const auto r = static_cast<std::size_t>(runtime);

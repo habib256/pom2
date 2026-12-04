@@ -126,7 +126,8 @@ void FastChip::ioWrite(uint8_t low, uint8_t value, uint64_t now)
     switch (low) {
         case 0x6A:
             if (value == 0x6A) {
-                if (++unlockCount_ >= 4) unlocked_ = true;
+                if (unlockCount_ < 4) ++unlockCount_;   // saturates: a guest loop cannot overflow it
+                if (unlockCount_ >= 4) unlocked_ = true;
             } else {                     // $A6 locks; anything else too (see the header)
                 unlockCount_ = 0;
                 unlocked_ = false;

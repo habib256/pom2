@@ -23,9 +23,10 @@ constexpr char kMagic[8] = {'P', 'O', 'M', '2', 'I', 'N', 'P', 'T'};
 // One format, no older reading path: a file of another version is refused.
 // 2 (2026-11-29) is the first that left the machine — the Start entry always
 // carries its game port and keyboard levels and the mouse baseline. (1 was
-// the same layout without them, never in users' hands.)
+// the same layout without them, never in users' hands.) The Wiring kind
+// joined version 2 on 2026-12-04: every version-2 file still reads.
 constexpr uint32_t kVersion = 2;
-constexpr uint32_t kMaxEntries = 50u * 1000u * 1000u;
+constexpr uint32_t kMaxEntries = kMaxRecordedEntries;
 constexpr uint32_t kMaxText = 1u << 20;
 
 void putU8(std::vector<uint8_t>& o, uint8_t v) { o.push_back(v); }
@@ -115,13 +116,17 @@ bool decodeInputRecording(const std::vector<uint8_t>& bytes, InputRecordingFile&
         e.text.assign(reinterpret_cast<const char*>(bytes.data() + r.at), len);
         r.at += len;
         if (kind < static_cast<uint8_t>(InputEvent::Kind::Key) ||
-            kind > static_cast<uint8_t>(InputEvent::Kind::Start)) {
+            kind > static_cast<uint8_t>(InputEvent::Kind::Wiring)) {
             error = "an input recording with an entry this POM2 does not know"; return false;
         }
         e.kind = static_cast<InputEvent::Kind>(kind);
         if (e.kind == InputEvent::Kind::Start &&
-            (e.b < 0 || e.b > 0xFFFF || e.c < 0 || e.c > 1 || e.text.empty())) {
-            error = "an input recording whose start (mouse baseline, levels) is damaged"; return false;
+            (e.b < 0 || e.b > 0xFFFF || e.c < 0 || e.c > 1 || e.text.empty() ||
+             !startClockIsSane(e))) {
+            error = "an input recording whose start (mouse baseline, levels, clock) is damaged"; return false;
+        }
+        if (e.kind == InputEvent::Kind::Wiring && !wiringEntryIsSane(e)) {
+            error = "an input recording with a damaged game-port wiring"; return false;
         }
         if (e.kind == InputEvent::Kind::Clock && !clockEntryIsSane(e)) {
             error = "an input recording with a damaged change of speed"; return false;
@@ -136,6 +141,9 @@ bool decodeInputRecording(const std::vector<uint8_t>& bytes, InputRecordingFile&
 
 bool startInputRecording(EmulationController& controller, std::string& error)
 {
+    // `error` is the failure signal below: one left by an earlier call (a
+    // refusal) discarded a recording that had started.
+    error.clear();
     SessionArchive captured;
     {
         auto state = controller.lockState();
@@ -179,6 +187,11 @@ bool saveInputRecording(EmulationController& controller, const std::string& path
     std::error_code ec;
     if (!writeFileAtomic(pom2::fsPath(path), bytes.data(), bytes.size(), ec)) {
         error = "the recording could not be written: " + ec.message();
+        // Kept, not lost (a full disk, a read-only folder): it waits again,
+        // saved when the user asks (File > Save the last recording) or at quit.
+        controller.inputRecordingSession() = std::move(file.session);
+        if (controller.putBackInputRecording(std::move(file.entries), why))
+            error += " - it is kept: File > Save the last recording tries again";
         return false;
     }
     return true;

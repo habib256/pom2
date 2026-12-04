@@ -70,6 +70,10 @@ public:
     /// window's close button in the usual ImGui way; when false this returns
     /// immediately having taken no lock.
     void render(EmulationController& ctrl, bool* open);
+    /// Take an instruction trace in progress off the machine and close its
+    /// file. At teardown, as the heatmap's detach: the Debugger must not
+    /// keep a pointer to a trace this panel is about to free.
+    void detachTrace(EmulationController& ctrl);
 
     /// The Watch window (Debugger_ImGui_Watch.cpp): addresses and the values
     /// they hold, live. It never stops the machine — a stop on an access is
@@ -340,6 +344,8 @@ private:
     std::unique_ptr<InstructionTrace> trace_;
     std::string traceStatus_;
     void drawTraceAndExport(EmulationController& ctrl);
+    /// Detach the trace (under the lock), then close its file (without it).
+    bool closeTrace(EmulationController& ctrl);
     char assemblyAddress_[8] = {"0300"};
     char assemblySource_[128] = {"LDA #$00"};
     std::string assemblyStatus_;

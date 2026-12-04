@@ -32,13 +32,17 @@
 // luma/chroma separation, which is what actually produces saturated
 // artifact colour.
 //
-// Pipeline (NTSC.cpp:781-907). For each (colour phase 0..3, 12-bit signal
+// [D] Every `NTSC.cpp:line` below is AppleWin @ d3c98bae (master, 2026-11-29;
+// NTSC.cpp unchanged since 3e8054b462). Re-numbered 2026-12-03: the numbers
+// here used to count non-blank lines only and designated nothing upstream.
+//
+// Pipeline (NTSC.cpp:919-1080). For each (colour phase 0..3, 12-bit signal
 // history 0..4095):
 //   walk the 12 history bits (oldest first), 2× oversampled, through
 //   three cascaded 2-pole IIR filters —
-//     initFilterSignal  input low-pass              (NTSC.cpp:974-981)
-//     initFilterChroma  band-pass @ fs/4 subcarrier (NTSC.cpp:941-948)
-//     initFilterLuma0/1 luma low-pass               (NTSC.cpp:952-970)
+//     initFilterSignal  input low-pass              (NTSC.cpp:1153-1162)
+//     initFilterChroma  band-pass @ fs/4 subcarrier (NTSC.cpp:1111-1120)
+//     initFilterLuma0/1 luma low-pass               (NTSC.cpp:1125-1148)
 //   quadrature-demodulate the chroma (cos→I, sin→Q, single-pole /8
 //   smoothing), then YIQ→RGB via the FCC matrix. y0 → "Color Monitor"
 //   table, y1 (= luma of signal-minus-chroma, a comb) → "Color TV" table.
@@ -58,17 +62,17 @@ namespace pom2 {
 
 namespace {
 
-constexpr int kPhases   = 4;            // NTSC_NUM_PHASES        (NTSC.cpp:104)
+constexpr int kPhases   = 4;            // NTSC_NUM_PHASES        (NTSC.cpp:137)
 constexpr int kSeqBits  = 12;           // 12-bit signal history
-constexpr int kSeqCount = 1 << kSeqBits; // NTSC_NUM_SEQUENCES 4096 (NTSC.cpp:105)
+constexpr int kSeqCount = 1 << kSeqBits; // NTSC_NUM_SEQUENCES 4096 (NTSC.cpp:138)
 
-// Angles — NTSC.cpp:45-52.
+// Angles — NTSC.cpp:58-68.
 constexpr double kPi         = 3.14159265358979323846;
 constexpr double kRad45      = kPi * 0.25;   // RAD_45
 constexpr double kRad90      = kPi * 0.5;    // RAD_90
 constexpr double kCycleStart = kPi * 0.25;   // CYCLESTART = DEG_TO_RAD(45)
 
-// 2-pole IIR filter coefficients — verbatim AppleWin NTSC.cpp:115-132.
+// 2-pole IIR filter coefficients — verbatim AppleWin NTSC.cpp:151-170.
 // GAINs are chosen so the low-pass DC gain is unity (4/(gain*(1-a0-a1)) == 1)
 // and the chroma band-pass blocks DC.
 constexpr double kChromaGain = 7.438011255;   // CHROMA_GAIN
@@ -103,7 +107,7 @@ double g_cycleStartOffset = 0.0;
 // phases — it streams continuously through the whole table build. We mirror
 // that quirk faithfully by holding one instance of each filter across the
 // entire buildPhaseTables() pass (fresh, zero-initialised, per rebuild — the
-// canonical "first call" state). NTSC.cpp:941-981.
+// canonical "first call" state). NTSC.cpp:1111-1162.
 struct Iir2
 {
     double x0 = 0, x1 = 0, x2 = 0, y0 = 0, y1 = 0, y2 = 0;
@@ -116,7 +120,7 @@ struct Iir2
         return y2;
     }
     // Band-pass: numerator (-x0 + x2) — the inverted x0 zero makes it a
-    // band-pass centred on fs/4. initFilterChroma (NTSC.cpp:946).
+    // band-pass centred on fs/4. initFilterChroma (NTSC.cpp:1117).
     double bandpass(double z, double gain, double a0, double a1)
     {
         x0 = x1; x1 = x2; x2 = z / gain;
@@ -127,7 +131,7 @@ struct Iir2
 
 inline double clamp01(double x) { return x < 0.0 ? 0.0 : (x > 1.0 ? 1.0 : x); }
 
-// YIQ → RGB, FCC NTSC matrix — NTSC.cpp:833-841. (AppleWin labels the
+// YIQ → RGB, FCC NTSC matrix — NTSC.cpp:969-990. (AppleWin labels the
 // chroma axes I/Q but uses the standard coefficients.)
 inline void yiqToRgb(double y, double i, double q,
                      uint8_t& r, uint8_t& g, uint8_t& b)
@@ -149,7 +153,7 @@ inline uint32_t packRGBA(uint8_t r, uint8_t g, uint8_t b)
 }
 
 // Build all three phase tables in one pass, mirroring AppleWin's loop
-// nesting and continuous filter state — NTSC.cpp:781-907.
+// nesting and continuous filter state — NTSC.cpp:919-1080.
 void buildPhaseTables()
 {
     // One filter set, streamed across the whole build (see Iir2 note).
@@ -157,7 +161,7 @@ void buildPhaseTables()
 
     for (int phase = 0; phase < kPhases; ++phase) {
         // phi is seeded once per phase and accumulates across all 4096
-        // sequences (NTSC.cpp:791). Each sequence advances phi by 24*45° =
+        // sequences (NTSC.cpp:930). Each sequence advances phi by 24*45° =
         // 1080° ≡ 0° (mod 360°), so every sequence starts at the same
         // effective angle; we keep accumulating to match AppleWin exactly.
         double phi = phase * kRad90 + kCycleStart + g_cycleStartOffset;
@@ -184,18 +188,18 @@ void buildPhaseTables()
             const int color = s & 15;
             uint8_t r, g, b;
 
-            // ── Color Monitor (luma y0) — NTSC.cpp:839-881 ─────────────────
+            // ── Color Monitor (luma y0) — NTSC.cpp:988-1037 ─────────────────
             yiqToRgb(y0, I, Q, r, g, b);
             // NTSC_REMOVE_WHITE_RINGING / BLACK_GHOSTING / GRAY_CHROMA all =1
-            // (NTSC.cpp:30-32). White (15) → pure white; black (0) → pure
-            // black; the two greys (5,10) → fixed neutrals (NTSC.cpp:862-876).
+            // (NTSC.cpp:38-40). White (15) → pure white; black (0) → pure
+            // black; the two greys (5,10) → fixed neutrals (NTSC.cpp:1016-1032).
             if      (color == 15) { r = g = b = 255; }
             else if (color == 0)  { r = g = b = 0;   }
             else if (color == 5)  { r = g = b = 0x83; }
             else if (color == 10) { r = g = b = 0x78; }
             g_hueMonitor[phase][s] = packRGBA(r, g, b);
 
-            // ── Color TV (luma y1, comb) — NTSC.cpp:882-907 ────────────────
+            // ── Color TV (luma y1, comb) — NTSC.cpp:1039-1068 ────────────────
             // The TV table applies only white/black removal, not grey.
             yiqToRgb(y1, I, Q, r, g, b);
             if      (color == 15) { r = g = b = 255; }

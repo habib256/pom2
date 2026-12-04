@@ -19,11 +19,11 @@
 // $C0nX window, no ROM. Catalog key `passportmidi`. Ultima V, Master Tracks
 // and Passport's own sequencers find it in slot 2.
 //
-// [D] MAME bus/a2bus/a2midi.cpp @ mame0287 (bda3b2e5), which this follows:
+// [D] MAME bus/a2bus/a2midi.cpp @ mame0289 (f34f0250), which this follows:
 //   $C0n0-$C0n7  the 6840 (RS2..RS0 = A2..A0)
 //   $C0n8-$C0n9  the 6850 (RS = A0: control/status, then data)
 //   $C0nA-$C0nF  nothing; reads 0 ([F] MAME's "drum sync (?)" at A-B;
-//                Apple2TS also answers $C0nC/D, for the SD MIDI ][+ clone,
+//                Apple2TS also answers $C0nC/D (passport.ts:84-85 @ 6b94cf82cd), for the SD MIDI ][+ clone,
 //                not modelled here).
 //   the ACIA clocked at 31 250 × 16 = 500 kHz (÷16 -> MIDI's 31 250 baud);
 //   the PTM on the bus 1 MHz, internal or "external" — MAME wires all three

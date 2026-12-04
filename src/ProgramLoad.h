@@ -124,6 +124,13 @@ public:
     /// (EmulationController::beginMachineRebuild). True when it asked for
     /// the run — what a reply must report, rather than the mode read just
     /// after, which a deferred run has not changed yet.
+    /// When ANOTHER hold is still engaged, nothing starts: this hold's run is
+    /// handed to the last one let go (EmulationController::
+    /// releaseMachineHold), and false is returned though the machine may run
+    /// later. A Boot pressed under a hold owes it the run too (runAfterBoot).
+    /// settle(false) — an explicit "end stopped" — outranks every run owed,
+    /// whichever hold is let go last; handOver() discards an owed run (its
+    /// sequence set the mode itself).
     bool resume();
     /// The sequence decided the mode itself (a start, a step): forget it.
     void handOver();

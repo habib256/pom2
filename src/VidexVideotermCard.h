@@ -49,7 +49,7 @@
 // it again (LCA89), the return-to-40 escape does `STA $C058` (LC987), and the
 // II+ RESET handler reads $C058 (Autostart $FA6F), so Ctrl-Reset gives the
 // Apple picture back. izapple2 implements the same rule
-// (cardVidexVideotern.go:131-139). `ownsScreen()` below is that rule.
+// ([D] izapple2 cardVidexVideotern.go:131-139 @ 9d8aafa5). `ownsScreen()` below is that rule.
 
 #ifndef POM2_VIDEX_VIDEOTERM_CARD_H
 #define POM2_VIDEX_VIDEOTERM_CARD_H

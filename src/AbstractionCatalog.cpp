@@ -323,7 +323,7 @@ const std::vector<AbsEntry>& abstractionCatalog()
     { "dan2", "Storage", "DAN ][ Controller — the card's EPROM", AbsLevel::L2,
       "The real 512-byte EPROM executes (both pages, switched by the 8255's "
       "port C bit 0) against an 8255 in mode 2 and the ATmega's command set "
-      "(izapple2 dan2.go): status, read, write, SAFEREAD, version",
+      "(izapple2 cardDan2Controller.go): status, read, write, SAFEREAD, version",
       "The ATmega is answered at the protocol, not executed; the line is "
       "infinitely fast; one image per SD slot (the volume commands report 1) "
       "and its boot-menu program is not served.", "Dan2Card.h/.cpp" },

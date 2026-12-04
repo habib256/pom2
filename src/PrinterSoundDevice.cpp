@@ -131,12 +131,12 @@ void PrinterSoundDevice::Biquad::bandpass(double f0, double q, double fs)
     const double a0    = 1.0 + alpha;
     // Constant skirt gain — peak gain = Q, which keeps the wide-Q grains
     // from collapsing in level as the jitter moves the centre.
-    b0 = static_cast<float>( alpha / a0);
-    b1 = 0.0f;
-    b2 = static_cast<float>(-alpha / a0);
-    a1 = static_cast<float>(-2.0 * std::cos(w0) / a0);
-    a2 = static_cast<float>((1.0 - alpha) / a0);
-    x1 = x2 = y1 = y2 = 0.0f;
+    b0 =  alpha / a0;
+    b1 = 0.0;
+    b2 = -alpha / a0;
+    a1 = -2.0 * std::cos(w0) / a0;
+    a2 = (1.0 - alpha) / a0;
+    x1 = x2 = y1 = y2 = 0.0;
 }
 
 void PrinterSoundDevice::Biquad::highpass(double f0, double fs)
@@ -145,12 +145,12 @@ void PrinterSoundDevice::Biquad::highpass(double f0, double fs)
     const double alpha = std::sin(w0) / (2.0 * 0.707);
     const double c     = std::cos(w0);
     const double a0    = 1.0 + alpha;
-    b0 = static_cast<float>(((1.0 + c) / 2.0) / a0);
-    b1 = static_cast<float>((-(1.0 + c)) / a0);
+    b0 = ((1.0 + c) / 2.0) / a0;
+    b1 = (-(1.0 + c)) / a0;
     b2 = b0;
-    a1 = static_cast<float>((-2.0 * c) / a0);
-    a2 = static_cast<float>((1.0 - alpha) / a0);
-    x1 = x2 = y1 = y2 = 0.0f;
+    a1 = (-2.0 * c) / a0;
+    a2 = (1.0 - alpha) / a0;
+    x1 = x2 = y1 = y2 = 0.0;
 }
 
 // ─────────────────────────────────────────────────────────────────────────

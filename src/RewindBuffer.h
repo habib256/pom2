@@ -25,9 +25,10 @@
 // copies its nearest keyframe-at-or-below and XORs the intervening deltas
 // forward. A 30 s ring drops from ~315 MB of full snapshots to ~10 MB.
 //
-// Eviction is oldest-first but rebases as it goes: the front is always a
-// keyframe, so when it is dropped the next frame (if a delta) is first
-// promoted to a keyframe — the delta chain never dangles.
+// Eviction is oldest-first and keeps a keyframe at the front: it drops the
+// front keyframe together with every delta that hangs off it, up to the next
+// keyframe (no copy). Only when no later keyframe exists is frame 1 promoted
+// to a keyframe before the front goes — the delta chain never dangles.
 //
 // Threading contract: `enabled()` is atomic and may be toggled from any
 // thread. Every other method touches `frames_` and MUST be called with

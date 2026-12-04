@@ -27,7 +27,8 @@
 //          reading or writing to the location", Operations Manual p. 70;
 //          "accessed twice", p. 72); an even access drops the pre-write
 //          latch and write-enable. MAME's ramcard128k sets write-enable on
-//          the first odd access. Saturn's own RAM test refuses a card that
+//          the first odd access since master ed5d66c1 (2026-10-28); at
+//          mame0289 it too wanted the same offset twice (m_last_offset). Saturn's own RAM test refuses a card that
 //          wants reads only (VCF forum thread 69188).
 //        A2 = 1: the 16 KB block — $C0n4-7 blocks 0-3, $C0nC-F blocks 4-7.
 //  - **INH**: while it reads RAM the card takes $D000-$FFFF reads from

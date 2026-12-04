@@ -304,6 +304,9 @@ public:
     void    appendSdkAudio(std::vector<uint8_t>& out) const;
     bool    loadSdkAudio(const uint8_t* data, std::size_t size, bool apply);
 
+    /// A Step Back / Run Back ended: the capture, which kept its replays
+    /// out, records the registers as the machine now stands.
+    void    onReplayEnded() override;
     // ─── Music capture (AUDIO-013) ───────────────────────────────────────
     /// Start recording every AY register store and /RESET with its bus-cycle
     /// stamp — the stamp the audio thread replays, so the capture is exact.

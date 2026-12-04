@@ -215,7 +215,7 @@ public:
     ///     an accelerator: under a TransWarp or a Zip it ran 3.6-4x fast and
     ///     its 60 Hz VBL interrupt with it. Same split as MockingboardCard
     ///     (SlotBusClock.h).
-    /// [D] MAME mouse.cpp:188 @ mame0287 — M68705P3(config, m_mcu, 2043600).
+    /// [D] MAME mouse.cpp:188 @ mame0289 — M68705P3(config, m_mcu, 2043600).
     void    setCpuClock(double hz) override { busClock_.setCpuClock(hz); }
     // Menu pacing fast-forwards this device along with the machine.
     void    setMachineCpuClock(double hz) override { busClock_.setCpuClock(hz); }
@@ -259,7 +259,7 @@ private:
     int16_t countAxis[2] = { 0, 0 };
     uint8_t portBState = 0xFF;     // running snapshot of MCU PB pins
 
-    // MCU pacing — the 68705 runs at 2× the Apple II clock. Holds the
+    // MCU pacing — the 68705 retires half a machine cycle per bus cycle. Holds the
     // signed cycle budget owed to the MCU: advanceCycles credits it and
     // debits what `mcu.run()` actually retired, so the instruction the
     // MCU was mid-way through when the budget expired is paid for out of

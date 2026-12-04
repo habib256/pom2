@@ -124,8 +124,9 @@ struct Via6522
     uint8_t ier = 0x00;
     /// T1 square-wave state on PB7 (ACR bit 7). MAME `m_t1_pb7`
     /// (`6522via.cpp:279` device_start = 0, `:347` device_reset = 1).
-    /// Toggled by every continuous-mode underflow, forced to 1 by a
-    /// one-shot underflow, cleared by a T1CH write, and OR'd into every
+    /// Toggled by every ARMED underflow (each one in continuous mode, the
+    /// first in one-shot), cleared by a T1CH write while ACR.7 = 1, held at
+    /// 1 while ACR.7 = 0, and OR'd into every
     /// port-B read IGNORING DDRB (`T1_SET_PB7(c) = (c & 0x80)`,
     /// `6522via.cpp:85` + `:605-630`).
     bool    t1Pb7 = true;
@@ -220,7 +221,7 @@ struct Via6522
     /// SR ([B] WDC W65C22 data sheet § 3.9 "Reset (RESB)", p. 36: "Reset
     /// clears all internal registers (except T1 and T2 counters and latches,
     /// and the SR"; MAME `6522via.cpp:415-449` device_reset never
-    /// touches m_t1l*/m_t2l*/m_sr; AppleWin `6522.cpp:39-61` keeps them on
+    /// touches m_t1l*/m_t2l*/m_sr; AppleWin `6522.cpp:39-61` @ d3c98bae keeps them on
     /// Ctrl-RESET). Only `powerCycle` puts them back to a deterministic
     /// $FFFF — AppleWin's choice, as a latch < ~7 defeats MB detection.
     inline void reset(bool powerCycle = false)
@@ -228,7 +229,7 @@ struct Via6522
         portAOut = portBOut = 0;
         portAIn  = 0xFF;
         latchA   = 0xFF;
-        t1Pb7    = true;     // MAME device_reset (`6522via.cpp:433`)
+        t1Pb7    = true;     // MAME device_reset (`6522via.cpp:347` @ mame0289)
         ddrA = ddrB = 0;
         acr  = pcr = 0;
         if (powerCycle) {
@@ -411,7 +412,10 @@ struct Via6522
         // our +2-biased counter): the visible line is `written + 1 -
         // elapsed` — the 6522 loads the counter on the phi2 AFTER the
         // T1C-H write, so a read e cycles later shows N-(e-1).
-        // [C] French Touch's TRIBU, a chain tuned on the hardware (DIX
+        // [A] French Touch's TRIBU, a chain tuned on the iron — code whose
+        // cycle timings were tuned on a real machine is grade A (ruling of
+        // 2026-11-08, CLAUDE.md); [C] is a ROM disassembly, which this is
+        // not (DIX
         // anthology, GPLv3; github.com/Fr3nchT0uch/DIX TRIBU/Sources/main.a)
         // phase-locks five chained T1 IRQs per PAL frame by reading the
         // free-running counter mid-handler (`ADC $C404 … STA $C405`,
@@ -731,12 +735,46 @@ struct Via6522
                 }
                 // PB7 toggles on an underflow only while ACR.7 drives it AND
                 // the timer is armed: every underflow in continuous mode
-                // (parity of the collapsed ones; a zero latch freezes it,
-                // MAME `if (TIMER1_VALUE > 0)`), only the first — armed — one
+                // (parity of the collapsed ones), only the first — armed — one
                 // in one-shot. It TOGGLES (die analysis; VICE via_pb7).
+                //
+                // A latch of ZERO is no exception: the period is then 2
+                // cycles and PB7 toggles every 2. POM2 froze it until
+                // 2026-12-03, on MAME's old `if (TIMER1_VALUE > 0)`.
+                // [B] Every data sheet states the toggle with no exception:
+                //     MOS MCS6522 preliminary (Nov 1977) p. 7, "the signal on
+                //     PB7 is inverted each time the counter reaches zero";
+                //     R6522 (Rockwell 29000D47 Rev. 9, Jun 1987) p. 9, same
+                //     words, Fig. 16 "N + 2 CYCLES"; W65C22 (WDC, 13 Sep
+                //     2010) § 2.7 p. 18; SY6522 application note (Synertek,
+                //     1982) § 3.2.4, "each succeeding half-phase will be
+                //     N + 2 phi2 cycles". Read 2026-12-03 on the 6502.org /
+                //     WDC PDFs — text layers, the figures on page images
+                //     (the Rockwell scan's OCR is poor, the page legible).
+                // [B] MOS 6522 rev 0 die trace (ttlworks & Frank Wolf,
+                //     forum.6502.org t=7241, "16b) T1H control", 2022-07-11):
+                //     the PB7 flip-flop "toggles during PHI2 after a Timer 1
+                //     underflow when the 'Timer 1 active' RS flipflop is
+                //     set" — the condition that sets IFR6; nothing reads the
+                //     latch value. Rockwell/WDC layouts are not traced.
+                // [A] mb-audit T6522_B @ 3b6eb43f, on real Mockingboards:
+                //     with T1L = $0000, T1CH reads $FF and one cycle later
+                //     $00 — the COUNTER underflows every 2 cycles.
+                // [D] MAME b850d81a (2026-11-11 UTC, PR #16804) removed the
+                //     guard: "A latch of 0 times out every 2 cycles, so PB7
+                //     toggles every 2 cycles"; the PR says the Ensoniq
+                //     Mirage clocks its MIDI ACIA from PB7 at latch 0 (not
+                //     checked here). The guard (6522via.cpp:532 @ mame0287,
+                //     :540 @ mame0289) came from the Victor 9000 (9cdce3047e,
+                //     2025-04-11): an inference from EMULATED audio, never
+                //     a measurement. VICE viacore.c @ 66952033 toggles too.
+                // [F] PB7 itself at latch 0 was never scoped. Settled by: a
+                //     scope on PB7 of a Mockingboard 6522 with ACR = $C0,
+                //     T1L = 0 (expect a square wave, 4-cycle period). No POM2
+                //     card wires PB7: a guest sees it only by reading ORB.
                 if ((acr & 0x80) && armed) {
-                    if (!t1Continuous())                         t1Pb7 = !t1Pb7;
-                    else if (t1Latch != 0 && (underflows & 1))   t1Pb7 = !t1Pb7;
+                    if (!t1Continuous())         t1Pb7 = !t1Pb7;
+                    else if (underflows & 1)     t1Pb7 = !t1Pb7;
                 }
             }
             // The counter reloads from the latch on EVERY underflow, one-shot

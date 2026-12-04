@@ -152,18 +152,36 @@ inline constexpr int POM2_IWM_TICKS_PER_CPU_CYCLE = 7;
 //                 digit counter using a 100 ms gating time"
 //                 [A] afrb2, applefritter "PAL IIe cassette interface"
 //                 (node/33654, post #7 "Scope tests", 2024-02-06).
+//   1 015 650 Hz  MEASURED on a real PAL //e rev B, logic analyser, 4 ns
+//                 samples — [A] S. Champailler's captures in AccurApple
+//                 (gitlab.com/wiz21/accurapple @ 69f45f3, AGPL: only the
+//                 numbers are used). composite/tests/logic_ana/lagr/
+//                 palhal2.csv, PAL/HAL-PHASE0: 1 015 649.5 Hz averaged over
+//                 57 whole lines, with ONE long cycle (16 periods of 14M
+//                 instead of 14) exactly every 65 cycles — 912 periods a
+//                 line; palhal2.csv: 1 015 647 Hz over 23 lines; palhal.csv,
+//                 PAL/HAL-14M: 14 250 350 Hz, x 65/912 = 1 015 650.
+//                 Counted by a reviewer's own script on 2026-12-03 (bug
+//                 hunt of that day), not re-counted since; the analyser's
+//                 timebase tolerance is not stated in that repository.
 //
-// Distance from that measurement: POM2 +0.032 %, MAME +0.164 %, crystal/14
-// +0.255 %. So the one piece of real-hardware evidence anyone has found
+// So the PAL board's divider is 912 crystal periods a line of 65 cycles
+// (64 x 14 + 16: the long cycle), and the nominal crystal gives
+// 14 250 450 x 65 / 912 = 1 015 657 Hz. POM2's 1 015 625 (the line rate
+// taken as exactly 15 625 Hz) is 25 ppm below the trace and 32 ppm below
+// that nominal figure — the board's line rate is 15 625.4 Hz, not 15 625.
+//
+// Distance from afrb2's counter reading: POM2 +0.032 %, MAME +0.164 %,
+// crystal/14 +0.255 %. So that reading
 // favours POM2's figure, by 5x over the MAME value cited above ([D], not an
 // oracle) — and it also says the PAL board does NOT simply divide its
 // crystal by 14, since 14.250 450/14 misses the measurement by the most.
 //
-// WHAT WE DO NOT KNOW: that is ONE hobbyist reading of ONE machine, not a
-// controlled capture, and no source for the PAL board's actual divider chain
-// was found. So POM2's value is the best-founded of the four, not proven.
-// What would settle it: a frequency counter on phi0 of two different
-// European //e boards, or the PAL //e schematic's divider chain. Until then,
+// WHAT WE DO NOT KNOW: two //e boards now agree with POM2 — the trace to
+// 25 ppm (inside an unstated analyser tolerance), afrb2's counter to 0.03 %.
+// Whether the constant should be the nominal 1 015 657 is the open 32 ppm:
+// [F], settled by a counter with a stated timebase on phi0. The //c PAL is
+// not measured at all. Until then,
 // expect ~0.13 % drift when diffing a DIX capture against `apple2eefr`, and
 // do not move POM2's constant on the strength of that diff.
 //
@@ -293,14 +311,15 @@ inline constexpr float measuredWindowAspect(VideoStandard standard)
 // bus access (switch OR store) on horizontal cycle `hpos` first reaches byte
 // column `hpos - kVideoAccessColumnOffset` of its line. The scanner fetches
 // column c in phi1 of hpos 25 + c, before the CPU's phi2, so an access AT
-// 25 + c is one column late — [C] measured in POM2 by replaying MAD EFFECT
-// (software tuned on real hardware, not a capture), offsets 21..24 valid,
+// 25 + c is one column late — [A] French Touch's MAD EFFECT, code tuned on
+// the iron (ruling of 2026-11-08), read by replay in POM2 and not by a
+// capture: offsets 21..24 valid,
 // 25 not (Apple2Display::frameCycleToPos). One constant, so the two consumers
 // cannot drift apart again (bug hunt 2026-11-01: the log used 25).
 //
-// PRIMARY SOURCE, 2026-11-01. The value is not just a calibration that
-// happened to land: Sather, *Understanding the Apple IIe*, p. 5-10
-// ("TEXT/LORES Scanning", the numbered considerations), states it outright —
+// PRIMARY SOURCE, 2026-11-01 — [B] for where the window OPENS, not for this
+// constant (corrected 2026-12-03, below). Sather, *Understanding the Apple IIe*, p. 5-10
+// ("TEXT/LORES Scanning", the numbered considerations), says —
 //
 //     "HBL scanned memory begins $18 bytes before display scanned memory.
 //      The HBL base address can be computed from the displayed base address
@@ -308,7 +327,14 @@ inline constexpr float measuredWindowAspect(VideoStandard standard)
 //          10 HBL = BASE-24
 //          20 IF INT(HBL/128)<>INT(BASE/128) THEN HBL = HBL+128"
 //
-// $18 = 24, this constant exactly. The same page gives the two other rules
+// $18 = 24 is an ADDRESS offset: where the HBL scan starts. Read with the
+// rule below that the first HBL address is scanned twice, it puts the
+// 40-byte window at hpos 25 — the byte fetched at hpos h is BASE + (h - 25),
+// which is kBeamHblCycles (BeamPosition.h). The constant here is one less:
+// an access at hpos h first shows at the NEXT fetch. That one-cycle latency
+// is not in Sather; it rests on the MAD EFFECT replay above ([A], offsets
+// 21..24). The two 24s are equal by coincidence. The same pages give the
+// three other rules
 // POM2's scanner implements and had only second-hand through MAME/AppleWin
 // comments until now:
 //
@@ -325,10 +351,13 @@ inline constexpr float measuredWindowAspect(VideoStandard standard)
 // And p. 5-11 confirms the two HIRES address equivalences POM2 ports from
 // MAME: "A13 is equivalent to (PAGE2 . 80STORE')'", "A14 is equivalent to
 // PAGE2 . 80STORE'", and "VA, VB, and VC are equivalent to A10, A11, and A12
-// in HIRES". The book is at /Users/gistair/src/scrapling/work/dl (fetched
-// with scrapling; the asimov copy is a 375-page image scan with no text
-// layer, so render the page and read it — Table 5.1 and Figure 5.5 are PDF
-// pages 116-117).
+// in HIRES". The book is on archive.org, item Understanding_the_Apple_IIe
+// (page-image PDF plus a djvu OCR text); the asimov copy is a 375-page image
+// scan with no text layer, so render the page and read it — Table 5.1 and
+// Figure 5.5 are PDF pages 116-117 there. The quotations above were re-read
+// on the archive.org OCR text on 2026-12-03, not on the page images: its
+// running head "5-10" is missing, so the page numbers given here are
+// inferred from the heads 5-9 and 5-11 around it.
 inline constexpr int kVideoAccessColumnOffset = 24;
 
 inline constexpr const VideoTiming& pom2VideoTiming(VideoStandard s)

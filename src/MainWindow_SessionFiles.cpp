@@ -391,6 +391,14 @@ void MainWindow::renderInputRecordingMenu()
             controller->endInputJournalLocked("stopped by the user");
         }
     } else {
+        if (controller->inputRecordingEndedWaiting() &&
+            ImGui::MenuItem(ICON_FA_FLOPPY_DISK "  Save the last recording")) {
+            std::string why, error;
+            const std::string path = newRecordingPath();
+            const bool ok = pom2::saveInputRecording(*controller, path, why, error);
+            tapeStatusMessage = ok ? "Recording saved: " + path : "Recording not saved: " + error;
+            tapeStatusUntil = lastFrameTime + (ok ? 8.0 : 10.0);
+        }
         const char* refusal = nullptr;
         { auto st = controller->lockState(); refusal = controller->inputRecordingRefusalLocked(); }
         ImGui::BeginDisabled(refusal != nullptr);
@@ -432,8 +440,9 @@ bool MainWindow::playInputRecordingFile(const std::string& path)
 void MainWindow::pollInputRecording()
 {
     // A recording that ended by itself (a disk change, bytes from a peer…)
-    // is saved at once: what it holds up to there is good.
-    if (controller->inputRecordingEndedWaiting() &&
+    // is saved at once: what it holds up to there is good. One a save could
+    // not write is held: File > Save the last recording, not every frame.
+    if (controller->inputRecordingEndedWaiting() && !controller->inputRecordingHeld() &&
         controller->inputJournalMode() == EmulationController::InputJournalMode::Off) {
         std::string why, error;
         const std::string path = newRecordingPath();
