@@ -299,6 +299,10 @@ bus-clock conversion.
   only, so POM2's own filter would not refuse it. Worth a check against
   `libslirp/src/slirp.c`; the one-line hardening is to refuse `86 DD` outright
   while the card has no IPv6 story.
+  *Settled 2026-12-04:* dropped by libslirp itself. [D] libslirp v4.9.3
+  `src/slirp.c:1290-1310` hands ETH_P_IPV6 to `ip6_input`, and
+  `src/ip6_input.c:32-34` discards it while `in6_enabled` is false, which
+  POM2 sets (read from the qemu/libslirp GitHub mirror's tag).
 - Whether any shipping guest probes a SmartPort chain with `CONTROL` code `$00`
   (SP-2's scenario). The code inconsistency was certain and is fixed; the field
   impact is inferred.

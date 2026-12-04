@@ -341,7 +341,7 @@ persistence buffer (`persistenceL80` 560×192), shared by HGR, GR, DHGR and DLGR
 (Sheldon Simms, Tom Charlesworth, Michael Pohoreski — GPL v2+).
 (The file's header reads "William S Simms" and cites a kreativekorp.com page
 and *Understanding the Apple II* pp. 3-11 as references.) POM2 does a **faithful port**:
-the algorithm, the IIR filter coefficients (`NTSC.cpp:115-132`), the
+the algorithm, the IIR filter coefficients (`NTSC.cpp:151-170 @ d3c98bae`), the
 YIQ→RGB matrix and the white/black/gray special cases are ported
 line-by-line and cited in comments (AppleWin = source of truth for these modes).
 

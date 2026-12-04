@@ -756,15 +756,16 @@ For card keys, firmware details and implementation notes, see
   or non-IP traffic. [Full rule syntax](../DEV.md#the-built-in-virtual-network-builtinnatbackend).
 - **FujiNet:** The macOS, Windows x64 and Linux x64 desktop packages include
   [FujiNet-PC Apple v1.5.2](https://github.com/FujiNetWIFI/fujinet-firmware/releases/tag/v1.5.2)
-  and its CONFIG disk. POM2 relays SmartPort calls to that program or a
-  physical USB board. Use an II+ / //e profile, add the FujiNet card in slot 7,
+  and its CONFIG disk. POM2 relays SmartPort calls to that program. Use an II+ / //e profile, add the FujiNet card in slot 7,
   then open **FujiNet** and select **Boot FujiNet / CONFIG**. The button starts
   the TCP link and bundled program, waits for FujiNet to connect, then boots
   its first drive. The bundled program is copied to POM2's per-user data
   directory before launch so its configuration and SD card remain writable.
-  To use a physical USB board, select the serial transport instead. Linux ARM
-  packages have no bundled FujiNet-PC binary because upstream supplies none;
-  a physical board can still be used. The bundled program requires macOS 14+
+  A FujiNet board on USB cannot be used: no board firmware speaks the
+  SmartPort-over-SLIP protocol (only FujiNet-PC does). The serial transport
+  is for FujiNet-PC built with `SLIP_PROTOCOL=COM` on a crossed serial link.
+  Linux ARM packages have no bundled FujiNet-PC binary because upstream
+  supplies none; a separately built FujiNet-PC can still connect. The bundled program requires macOS 14+
   on Apple Silicon, macOS 15+ on Intel, or Ubuntu 22.04 compatible libraries
   on Linux x64. See `POM2 --help` for connection options.
   Desktop startup enables POM2's built-in `N:` network service by default.

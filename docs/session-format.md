@@ -1118,7 +1118,7 @@ in the core's MEX section.
 |---|---|---|
 | 33 Microsoft SoftCard (`softcard`) | 1 | blob(`SFZ2`, 37 bytes: bus owner, first-grant latch, odd T-state carried, the Z80) + the accelerated-cycle carry (IEEE double, 0 ≤ x < 1) |
 | 34 SoftCard II (`softcard2`) | 1 | blob(`SC2a`: boot mode, both Am2950 latches and their full flags, the Z80, the boot-mode replay buffer — at most 8 bytes of an instruction undone while the 6502 had not fed its next byte — the 64 KB) + the T-states owed (double, −64 < x ≤ 0) |
-| 35 ALS CP/M Card (`alscpm`) | 1 | blob(`ALS1`: bus owner, first grant, bank, tick pending, the Z80, the next 60 Hz deadline as a CPU cycle < 2^62, the 64 KB) + where in the Apple bus cycle the Z80 stands + the accelerated carry (doubles, 0 ≤ x < 1) |
+| 35 ALS CP/M Card (`alscpm`) | 1 | blob(`ALS1`: bus owner, first grant, bank, tick pending, the Z80, the next tick deadline as a CPU cycle < 2^62, the 64 KB) + where in the Apple bus cycle the Z80 stands + the accelerated carry (doubles, 0 ≤ x < 1) |
 | 36 PCPI Applicard (`applicard`) | 1, the 2 KB boot ROM | blob(`APC1`: ROM overlay, both latches, the Z80, the 64 KB) + the T-states owed |
 | 37 Premium SoftCard //e (`premium_softcard`, slot 0) | 1 | blob(`PSC1`: the `$C07E` register, call pending, I bit 7 last seen, the Z80, the 1 KB DRAM under the text page) + the T-states owed |
 | 38 Workstation Card (`workstation`) | 1 | blob(the 64 KiB dump — an identity holds 16 KiB, so the dump leads the state and must equal the live card's) + blob(`WSK1` v2: 28 KiB RAM, the 65C02's registers and halt latch, the latches, ROM half, timer, entropy, the Z8530 SCC whole) + card-CPU debt (u32 ≤ 64) + host→card clock remainder (u64, below the card clock) + the card bus's cycle counter (u64) |
@@ -1132,11 +1132,15 @@ Where each processor stands, and what resumes it exactly:
   when it is the Z80, the 6502 stays parked and the next slice is the Z80's,
   as before the save. The odd T-state (SoftCard) or the position inside the
   Apple bus cycle (ALS) and the fraction of an accelerated cycle are the
-  only things between two instructions; all are carried. The ALS's 60 Hz
+  only things between two instructions; all are carried. The ALS's tick
   deadline survives the load's time jump (`AlsCpmCard::onTimeJump` drops only
   a deadline more than one period ahead of the counter: until 2026-11-29 it
   dropped every one, so a rewind or a session moved the next tick by up to a
-  period).
+  period). The tick is phase 1 / 16384 since 2026-12-04 (the card's
+  schematic; 60 Hz before), with the record unchanged: a session saved
+  before holds a deadline up to a 60 Hz period ahead, which the time jump
+  re-arms when it is more than the new period away — that one tick comes up
+  to a period late, the record still loads.
 * **SoftCard II, Applicard, Premium SoftCard** — 6 MHz Z80s paced against the
   elapsed CPU cycles: each advance ends owing a fraction of its last
   instruction, which is carried. The SoftCard II's boot-mode hold (an
@@ -1229,7 +1233,7 @@ present and a pattern otherwise, so it never skips.
 hand-assembled loop that writes a changing value the 6502 reads (the SoftCard
 handing the bus back and being granted it again, the SoftCard II fed its
 loader through the latch and saved with an instruction undone, the ALS's
-60 Hz interrupt, the Applicard's NMI, the Workstation Card's timer IRQ);
+tick interrupt, the Applicard's NMI, the Workstation Card's timer IRQ);
 save, load into a fresh machine of another profile, byte-identical
 recapture, then the original and the restored machine run side by side and
 stay byte-identical; a Liron WRITE whose data packet arrives after the load
