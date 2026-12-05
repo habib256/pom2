@@ -25,7 +25,6 @@ an explicit request before scheduling.
 | [DISPLAY-013](#display-013) | 🟢 | Ready | Videx Videoterm: the nine other character sets |
 | [DISPLAY-014](#display-014) | 🟡 | To verify | //e unenhanced character ROM: a clone's file under Apple's name |
 | [DISPLAY-015](#display-015) | 🟡 | Implemented; constants need an oracle | Colour burst per scanline: the F constants of the burst gate and the monitors |
-| [DISPLAY-016](#display-016) | 🟢 | Ready | MIXED band painted from the other text page for one frame after a page flip in vertical blanking |
 
 <a id="display-001"></a>
 
@@ -324,35 +323,3 @@ adapter's colours — DEV.md § PAL colour encoder). A vectorscope of the 16
 colour words would settle all the encoder's numbers at once. The inverted
 lock's chroma is now the monitor's A.C.C. (row above); its cross-colour
 texture is drawn since 2026-12-04 (`palCrossColour`, amount [F]).
-
-<a id="display-016"></a>
-
-## DISPLAY-016 — MIXED band from the other text page, one frame, after a page flip in vertical blanking
-
-**Found** by a differential fuzz of the display pipelines (bug hunt
-2026-12-05; 1 frame in 1 500). **Not fixed**: it is in the render dispatch,
-predates that day's work, and lasts one frame.
-
-**Smallest frame.** PAL //e, MIXED + PAGE2 + HIRES at the frame's start (40
-columns), one read of `$C054` at scanline 235 (vertical blanking), any Sharp
-text setting. MonoWhite and ColorNTSC draw the MIXED band from text page 1;
-OE CPU, OE GPU and AppleWin draw it from page 2 while their own graphics rows
-come from page 1. A lone `$C054` at line 100 agrees in every pipeline.
-
-**Mechanism.** With no video write log covering the frame, the page shortcut
-in `forEachBeamSegment` (`Apple2Display_Beam.cpp`, the one-way page flip)
-applies the final PAGE2 direction to the whole frame and counts events
-stamped in blanking, so the LUT and mono painters and `fillCompositeSignal`'s
-graphics rows show the new page; `patchMixedTextBand`'s no-split path
-(`Apple2Display.cpp`) paints the band from `render()`'s `state`, which leaves
-blanking events out, so the composite pipelines' band shows the old page.
-
-**Reach.** Only when the write log does not cover the frame: the first frame
-with events after a quiet stretch, and the frame after a rewind or a snapshot
-load.
-
-**Fix.** Take the band's page from the same rule: fold the shortcut's page
-into `state` when there is no band hook, or always paint the band through
-`forEachBeamSegment(..., bandHook())` as the split path does. Pin it with the
-frame above in `colour_burst_pipelines` (text cells lit in mono are lit in
-every colour pipeline).
