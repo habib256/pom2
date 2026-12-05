@@ -21,9 +21,24 @@
 //   * The canvas is the page rendered by the host's own text pipeline — the
 //     machine's character generator, ALTCHARSET as the machine has it — so
 //     it reads exactly like the screen.
-//   * Type: click a cell, then type; arrows move, Return goes to the next
-//     row (at the column clicked), Backspace steps back and blanks, Esc
-//     ends. While the cursor is on, keys are text, never shortcuts.
+//   * The page shown when the window OPENS (closed -> open, not a tab
+//     coming back to the front) is the one on the Apple II's screen (page
+//     and width), unless a page button was pressed since POM2 started or
+//     the undo history holds an edit; that page is a transient, the saved
+//     preference stays the last pick. A line in the top bar says when the
+//     page edited is not the one on screen (TextPageModel.h pageOnScreen).
+//   * The Text tool (Tool::Type, "Text" on screen): click a cell, then
+//     type — the keys fill the page cell after cell, and the end of a row
+//     goes on to the start of the next; arrows move, Return goes to the
+//     next row (at the column clicked), Backspace steps back and blanks,
+//     Esc ends. While the Text tool is selected, keys are text, never
+//     shortcuts: a key typed with no cursor on places one (under the mouse,
+//     else where it last was) and types there; a second Esc leaves the tool.
+//     The last cell of the page written, the page is full: further keys
+//     write nothing and say so (nothing scrolls). A click in the character
+//     grid types that code at the cursor (inverse, flashing, MouseText). On
+//     a national character generator (the host says which) the accented
+//     letters it draws are typed at their codes.
 //   * The attribute of typed characters: normal, inverse, flashing — or,
 //     under ALTCHARSET, MouseText, which takes the flashing codes' place.
 //   * Pencil (stamp the current character, picked in the character grid,
@@ -74,6 +89,16 @@ public:
     void render(const std::vector<uint8_t>& memory,
                 const std::vector<uint8_t>* aux = nullptr);
 
+    /// The window's open flag, every frame, drawn or not (the host's panel
+    /// flag). Its false -> true edge is a TRUE open — the one moment the
+    /// editor follows the page on screen; a docked tab hidden behind another
+    /// or a collapsed window is still open and does not count.
+    void noteWindowOpen(bool open)
+    {
+        if (open && !windowOpen) justOpened = true;
+        windowOpen = open;
+    }
+
     /// Kept by the host app between sessions (settings `text_editor_*`).
     struct Session {
         bool page2 = false;
@@ -110,6 +135,11 @@ private:
     bool page2 = false;
     bool col80 = false;                 // the live view
     bool col80Wanted = false;           // the preference (the session keeps this one)
+    bool page2Wanted = false;           // the same for the page
+    // The page a true open followed to the screen: a transient that wins over
+    // the preferences until the next pick (never saved).
+    bool openedOn = false, openedCol80 = false;
+    bool windowOpen = false, justOpened = false;   // noteWindowOpen
     uint64_t seenRestarts = ~uint64_t(0);   // host->machineRestarts() last frame
     int  cols() const { return col80 ? 80 : kCols; }
     uint16_t base() const { return pageBase(page2); }
@@ -119,12 +149,20 @@ private:
     bool flashOn = false;               // the machine's FLASH phase, this frame
     int  lastFrame = -10;               // the frame render() last ran (a closed window ends typing)
     void switchPage(bool toPage2, bool toCol80);
-    // The page on the live screen (a pick, the hold); `watchShown`: it was
-    // shown since the last machine restart.
+    // The page on the live screen (a pick, the hold).
     void showPickOnScreen();
-    bool watchShown = false;
     hgrpaint::IHgrPaintHost::LiveVideo live;   // the switches, this frame
     bool liveKnown = false;
+    ScreenText screenText() const;      // what of the text pages the screen shows
+    // A page button pressed since POM2 started — a machine reset, a profile
+    // switch or a session load does not clear it: the window then opens on
+    // that pick, not on the page the screen shows (never saved).
+    bool pickedByHand = false;
+    // UI frames the page edited has been off the screen; the note waits for
+    // kOffScreenNoteFrames (0.5 s at a 60 Hz UI, longer at a lower frame
+    // rate) so a page-flipping program does not blink it.
+    int offScreenFrames = 0;
+    static constexpr int kOffScreenNoteFrames = 30;
     void renderHoldStatus(hgrpaint::layout::Flow& row);
     // "Keep on screen" in the page row (off at every launch, never saved).
     hgrpaint::PageHold hold;
@@ -149,20 +187,29 @@ private:
     // ── Tools ─────────────────────────────────────────────────────────────
     Tool tool = Tool::Type;
     Tool prevTool = Tool::Type;         // back after a one-shot Eyedropper pick
+    Tool otherTool = Tool::Pencil;      // where Esc goes from the Text tool (the last other one)
     void pickTool(Tool t);
     int  attr = 0;                      // 0 normal, 1 inverse, 2 flashing / MouseText
     Attr typedAttr() const;
     uint8_t current = 0xAA;             // the Pencil's code
     void fillRun(int x, int y, uint8_t code);
 
-    // The cursor (Type tool).
+    // The Text tool's cursor (TextPageModel.h TypingCursor: a cell, or past
+    // the page's last one).
     bool cursorOn = false;
     int  curX = 0, curY = 0, homeX = 0;
+    bool pastEnd = false;               // the last cell is written: the page is full
+    TypingCursor cursor() const { return TypingCursor{curX, curY, pastEnd}; }
+    void setCursor(const TypingCursor& c) { curX = c.x; curY = c.y; pastEnd = c.pastEnd; }
+    void placeCursor(int x, int y);     // on, at this cell (a click, a first key)
     bool typingRun = false;             // successive keys make one undo step
-    void typeChar(unsigned ch);
-    void moveCursor(int dx, int dy);
+    void typeChar(unsigned ch);         // a key: its screen code, or why not
+    void typeCode(uint8_t code);        // a screen code at the cursor (a key, the grid)
+    void writeAtCursor(uint8_t code);   // one key's edit, in the typing run's undo step
+    void blankAtCursor();               // Backspace / Delete
     bool typing() const { return cursorOn && tool == Tool::Type; }
     void handleKeys();
+    NationalSet national = NationalSet::None;   // the host's character set, refreshed with the glyphs
 
     // Selection and clipboard, in cells.
     bool hasSel = false, selecting = false;
@@ -186,6 +233,7 @@ private:
     bool  painting = false, erasingRmb = false;
     int   lastX = -1, lastY = -1;
     int   hoverX = -1, hoverY = -1;
+    bool  canvasHovered = false;        // the mouse is over the page (last frame)
     void zoomStep(int dir);
     void renderCanvas();
 
@@ -205,6 +253,7 @@ private:
     void renderToolPanel();
     void renderPicker();
     void renderBottom();
+    std::string shownChar(const ScreenChar& s) const;   // the letter a code shows
     float toolPanelWidth() const;
 
     // ── Files (TextEditor_Layout.cpp) ─────────────────────────────────────

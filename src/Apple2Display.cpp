@@ -484,6 +484,7 @@ void Apple2Display::render(Memory& mem)
     // its chance (pixels() / finishPendingCpuDemod() run it lazily), and the
     // paths below re-arm it for this frame when the mode still calls for one.
     pendingCpuDemodRows_ = 0;
+    pendingBurstPaint_   = false;
 
     // Frame counter drives the FLASH animation, phosphor persistence and
     // the AppleWin Tv blur. Derive it from the EMULATED frame index
@@ -691,8 +692,14 @@ void Apple2Display::render(Memory& mem)
         }
     }
 
+    // Same gate as the CPU twin above: a frame that ENDS in TEXT with Sharp
+    // text on is shown from the painters' framebuffer in both, band or not
+    // (the GPU mode demodulated it and its twin did not: 17 frames in 3 000
+    // of a fuzz differed, bug hunt 2026-12-05). Spelled with textSharp, not
+    // oeDemodsText — that one is the CPU mode's and always false here, which
+    // left the band black on a frame ending in TEXT with Sharp text OFF.
     if ((mixedBandLeftBlack_ && hiResMode == HiResMode::ColorCompositeOE)
-        && signalProducedFlag) {
+        && signalProducedFlag && (!state.textMode || !oeDemod_.textSharp)) {
         patchMixedTextBand(mem, state, events);
         scheduleCpuDemodInto80(kMixedTextFirstScanline);
         mixedCompositeUsesFb_ = true;
@@ -734,9 +741,14 @@ void Apple2Display::render(Memory& mem)
 
 void Apple2Display::finishPendingCpuDemod()
 {
-    if (pendingCpuDemodRows_ <= 0) return;
-    renderCompositeOeCpu(pendingCpuDemodRows_);
-    pendingCpuDemodRows_ = 0;
+    if (pendingCpuDemodRows_ <= 0 && !pendingBurstPaint_) return;
+    if (pendingCpuDemodRows_ > 0) {
+        renderCompositeOeCpu(pendingCpuDemodRows_);
+        pendingCpuDemodRows_ = 0;
+    }
+    // The burst's per-pixel work on the painters' rows (Apple2Display_Burst.cpp):
+    // after the demod, which writes the rows above them.
+    paintPendingBurst();
     // This runs after render() returned (pixels(), or MainWindow once it has
     // dropped stateMutex) and rewrites frame80 — the closing half of the
     // contract scheduleCpuDemodInto80() opened. The frames that arm it never
@@ -1808,8 +1820,10 @@ void Apple2Display::upscaleFrameToFrame80(int firstScanline, int lastScanline)
 //     bit 0 of each byte is the leftmost dot in its half.
 //
 // Total: 40 byte-pairs × 14 dots = 560 dots per scanline. MAME masks each
-// byte with `& 0x7f` (the high bit is unused in DHGR); POM2 reads only
-// bits 0..6 explicitly, so the masking is implicit.
+// byte with `& 0x7f` (the high bit is unused in DHGR): the composite and
+// mono paths read only bits 0..6, so the masking is implicit. The RGB card's
+// paths are the exception — its Mixed mode reads bit 7 as the mux select,
+// and its 160 mode uses all eight bits (two codes a byte).
 //
 // Three color paths, picked by `hiResMode`:
 //
@@ -1822,14 +1836,18 @@ void Apple2Display::upscaleFrameToFrame80(int firstScanline, int lastScanline)
 //                 `+1` matches MAME's `is_80_column = 1` for DHGR in
 //                 `apple2video.cpp::render_line_artifact_color`.
 //
-//   ChatMauveRGB — clean RGB-card 4-dot block decode. Each 4 consecutive
-//                  dots form a nibble (bit 0 = leftmost), the nibble is
-//                  rotated left by 1 ([D] MAME's Video-7 rgbmode==3
-//                  path in `dhgr_update` @ e1479b7a, `rotl4(…, 1)`), and
-//                  the result indexes
-//                  `pom2::video::kChatMauveLoResPalette` — the Péritel palette where
-//                  indices 5 and 10 are *distinct* grays (the famous
-//                  "two distinct grays" Le Chat Mauve trademark).
+//   ChatMauveRGB — the RGB card's own modes, by its latch and variant:
+//                  BW560, COL140, Mixed, the Video-7's 160 mode and the
+//                  Eve's (Apple2Display_ChatMauve.cpp). COL140, the one
+//                  described here: each 4 consecutive dots form a nibble
+//                  (bit 0 = leftmost), the nibble is rotated left by 1
+//                  ([D] MAME's Video-7 rgbmode==3 path in `dhgr_update`
+//                  @ e1479b7a, `rotl4(…, 1)`), and the result indexes the
+//                  card's palette (`chatMauvePalette()`:
+//                  `pom2::video::kChatMauveLoResPalette`, the Péritel
+//                  palette where indices 5 and 10 are *distinct* grays —
+//                  the Le Chat Mauve trademark — or the RVB Graph's own,
+//                  `kRvbGraphPalette`).
 //
 //   Mono*       — each dot = luminance bit × phosphor tint. No artifact
 //                 decoding. Uses the dedicated `persistenceL80` history

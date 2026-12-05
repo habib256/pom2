@@ -68,10 +68,12 @@ diskii    <1|2> <path> [sha256=<hex>]  # Disk II, slot 6 (Apple's PROMs when in
                                        #   roms/, else POM2's own)
 smartport <1|2> <path> [sha256=<hex>]  # 3.5" SmartPort, slot 5 (the //c+'s own drives)
 hdd       <1|2> <path> [sha256=<hex>]  # ProDOS hard disk, slot 7
-mockingboard <slot> [ac|soundii]
+mockingboard <slot> [ac|soundii|megaaudio]
 mouse        <slot> [apple|applewin]
 rgb          <slot> [feline|iic]       # Le Chat Mauve
 boot <slot>|cold                       # default: cold boot, the ROM's own scan
+pal-monitor  <jvc_tm1010pn|philips_cm8802>  # a PAL //e's monitor (unnamed: the SDK's, JVC)
+cross-colour <0-1>                     # its cross-colour amount (unnamed: the SDK's, 0.5)
 
 run   <seconds>                        # emulated seconds, at the profile's clock
 key   <RETURN|LEFT|RIGHT|UP|DOWN|ESC|SPACE|TAB|DELETE|c|$hh>
@@ -82,8 +84,18 @@ swap <1|2> <path> [sha256=<hex>]        # replace an initially mounted Disk II
 ```
 
 The parser refuses an unknown keyword, a duplicate title or check, a slot
-outside 1-7, a drive other than 1-2, an unknown key or card model, and a
-title with no check. Each refusal is pinned in `corpus_manifest`.
+outside 1-7, a drive other than 1-2, an unknown key or card model, a
+cross-colour amount outside 0-1, a second `pal-monitor` or `cross-colour` line
+in one title, and a title with no check. Each refusal is
+pinned in `corpus_manifest`. An unknown profile or PAL monitor name is
+refused by `pom2_corpus` when it loads the manifest (exit 2, naming the line).
+
+`pal-monitor` and `cross-colour` are the desktop's CRT Settings ▸ Monitor
+(settings `pal_monitor`, `pal_cross_colour`), set through the SDK. They act
+only on a PAL //e (`iie-u-pal`, `iie-pal`) in the composite colour picture;
+a title that names neither renders with the defaults every recorded frame
+was taken with. The `ii` profile runs the SDK's `Machine::AppleII`, whose
+colour-burst window is the one before Revision 7, as on the desktop.
 
 `corpus.expected` holds one line per check, `<title> <check> <hash>
 fw=<fingerprint>`. `--bless` writes it sorted and replaces only the titles

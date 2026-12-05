@@ -49,7 +49,7 @@
 // canvas pane is checked too: Fit must make the canvases fit it).
 //
 // Then the TEXT EDITOR (src/textpaint, same host) at the editor's sizes and
-// scales: the Type tool with its cursor, Select with a clip and a long
+// scales: the Text tool (Tool::Type) with its cursor, Select with a clip and a long
 // status, the Pencil zoomed past Fit, 80 columns on page 2, the picture
 // import dialog, and ALTCHARSET on (typing, and the import with its switch
 // tick) — PNGs `text_<W>x<H>_s10|s15_<step>.png`, the same checks
@@ -191,7 +191,16 @@ struct TextEditorTestAccess {
     }
     // The preference too: render() puts the view back to it every frame, so
     // a bare switchPage(…, true) drew 40 columns (the "80col" PNGs were not).
-    static void page(E& e, bool p2, bool c80) { e.col80Wanted = c80; e.switchPage(p2, c80); }
+    // And a pick by hand, or the first render would open on the page the
+    // live machine shows instead.
+    static void page(E& e, bool p2, bool c80)
+    {
+        e.pickedByHand = true;
+        e.col80Wanted = c80;
+        e.page2Wanted = p2;
+        e.openedOn = false;
+        e.switchPage(p2, c80);
+    }
     static void cursor(E& e, int x, int y)
     {
         e.pickTool(E::Tool::Type);

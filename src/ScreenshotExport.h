@@ -19,7 +19,14 @@ struct ScreenshotMetadata {
     bool crtEnabled = false;
     NtscParams crt;
     /// The two monitor settings that shape the framebuffer before the glass
-    /// (BurstMonitor.h): which PAL monitor, how much cross-colour.
+    /// (BurstMonitor.h): which PAL monitor, how much cross-colour. They mean
+    /// something only while the PAL //e colour encoder decodes the picture
+    /// (`Apple2Display::palEncoderActive()`): when `palEncoder` is false — an
+    /// NTSC machine, a ][+, the //c PAL, a monochrome display mode, RGB through
+    /// its card —
+    /// both keys are left out of the JSON rather than naming a monitor that
+    /// shaped nothing.
+    bool palEncoder = false;
     std::string palMonitor = "jvc_tm1010pn";
     float crossColour = 0.5f;
 };

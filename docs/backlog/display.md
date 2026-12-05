@@ -25,6 +25,7 @@ an explicit request before scheduling.
 | [DISPLAY-013](#display-013) | 🟢 | Ready | Videx Videoterm: the nine other character sets |
 | [DISPLAY-014](#display-014) | 🟡 | To verify | //e unenhanced character ROM: a clone's file under Apple's name |
 | [DISPLAY-015](#display-015) | 🟡 | Implemented; constants need an oracle | Colour burst per scanline: the F constants of the burst gate and the monitors |
+| [DISPLAY-016](#display-016) | 🟢 | Ready | MIXED band painted from the other text page for one frame after a page flip in vertical blanking |
 
 <a id="display-001"></a>
 
@@ -282,16 +283,16 @@ named constant, nothing structural.
 |---|---|---|---|
 | `kBurstTextLag = 1` (access → first gate state that sees TEXT) | `ColourBurst.h` | [B] reading of Sather p. 7-3 / 8-16, [A] bounded on both sides by photos (hpos 13 normal, 14 killed, 15 inverted) | a scope on IOU pin 37 (CLRGATE') against a `BIT $C050` |
 | `kVSwitchTauStates = 1.2` (TCA650 R-Y reversal) | `ColourBurst.h` | [F] fitted to two photos | a scope on TCA650 pin 11 across a CLRGATE' fall; the circuit values of Sather Fig. 8.6 |
-| `PalDecoder` detector (4.9 lines), Schmitt identification (−0.074 / +0.20, recharge 0.135 a line, colour muted meanwhile), killer (on 0.064, off 0.060) and saturation (8.4 lines up, at once down, 0.77 floor) — the 2026-12-04 mechanism; before it 6 / flip 0.06 / 0.05 / 0.04 / 10 / 0.70 (2026-12-02) and 9 / 0.03 / 0.02 / 12 / 0.75 | `BurstMonitor.h` | [B] mechanism by analogy (two Matsushita patents for the identification, JP H06-083456 and US 4,300,155; TDA3560 for the rest — the monitor's own IC is an AN5625N, found 2026-12-04, whose data sheet describes none of it), [F] values fitted to all the photos (DEV.md § Colour burst per scanline: the kill at 16 lines exact, three of the four transitions within half a line, the negated colour's three lines not met) | the AN5625N's internal schematic or a scope on its pin 13 (the service manual, found 2026-12-04, gives the IC and its external RCs — 159 lines on the killer filter — but not the internal currents that set the rates); photos of an isolated burst-less line (the model predicts ~20 disturbed lines) |
+| `PalDecoder` detector (4.9 lines), Schmitt identification (−0.074 / +0.20, recharge 0.135 a line, colour muted meanwhile), killer (on 0.064, off 0.060), saturation (8.4 lines up, 0.77 floor) and the fade of the cut (6.5 lines, 2026-12-05) — the 2026-12-04 mechanism; before it 6 / flip 0.06 / 0.05 / 0.04 / 10 / 0.70 (2026-12-02) and 9 / 0.03 / 0.02 / 12 / 0.75 | `BurstMonitor.h` | [B] mechanism by analogy (two Matsushita patents for the identification, JP H06-083456 and US 4,300,155; TDA3560 for the rest — the monitor's own IC is an AN5625N, found 2026-12-04, whose data sheet describes none of it), [F] values fitted to all the photos (DEV.md § Colour burst per scanline: the kill at 16 lines exact, the four transitions within half a line since the fade of 2026-12-05) | the AN5625N's internal schematic or a scope on its pin 13 (the service manual, found 2026-12-04, gives the IC and its external RCs — 159 lines on the killer filter — but not the internal currents that set the rates); photos of an isolated burst-less line (the model predicts ~20 disturbed lines) |
 | A.C.C. — modelled since 2026-12-02 (row below); before, left at gain 1 | `BurstMonitor.h` | [B] TDA3560 pin 5, by analogy (the AN5625N has an ACC filter on pin 10, undescribed), [F] for this monitor | the 2026-11-28 note that the 1-state picture looked brighter and LESS saturated (HSV saturation 26/44 vs 49/55) is a camera measure dominated by brightness; the 2026-12-02 photographs, read in Y'UV line by line, show the chroma rising down the picture |
 | PAL trap clock edge (hpos 9) and the untrapped luminance kernel (`kTrapOutStripeContrast`, 0.6) | `ColourBurst.h`, `Apple2Display_OeDemod.cpp` | [B] the gating (Sather Fig. 8.6), [A] the photos (texture exactly on the lines whose sync saw text), [F] edge and response | a scope on UC15 pin 9; a capture of the monitor's response to a 3.56 MHz pattern |
-| PAL encoder: `kVOverU = 1.70`, `kTtlSwingVolts`, `kMonitorSaturation`, the latch alignment | `PalColourEncoder.h` | [B] circuit and data sheet, [F] values for this board, [A] alignment | the TCA650's carrier levels at pins 9/11 on a scope; a vectorscope of the 16 colour words; Sather's CLRREF/14M timing for the alignment |
+| PAL encoder: `kVOverU = 1.70`, `kTtlSwingVolts`, `kMonitorSaturation`, the latch alignment | `PalColourEncoder.h` | [B] circuit and data sheet, [F] values for this board (`kVOverU`, `kTtlSwingVolts`); `kMonitorSaturation` = 0.75 since 2026-12-05, [A, weak] (the bars' reflection in the bezel: least error at 0.72-0.80, 0.4-1.1 within 1.5 times it) + [A, by eye]; [A] alignment | the TCA650's carrier levels at pins 9/11 on a scope; a vectorscope of the 16 colour words; Sather's CLRREF/14M timing for the alignment |
 | PAL A.C.C.: `kAccDetectStates = 2`, `kAccPeakLines = 110`, `kAccLoopLines = 30` | `BurstMonitor.h` | [B] mechanism (TDA3560 pin 5: synchronous detection + peak detector; 4 µs key), [F] values fitted to the inverted pictures' chroma ramp (rms 0.17 in gain) | photographs with 2- and 3-state bursts and the killer held off; the JVC's decoder IC and its pin-5 network |
 | NTSC killer (GSSquared's constants) | `BurstMonitor.h` | [D] over [A] (AppleColor monitor) | the same photos on another NTSC monitor model |
 | ][ revision per profile (`kBurstIIPreRev7` for the 1977 ][) and the ][ lag | `ColourBurst.h` | [B] windows, [F] mapping | a board-revision setting; a scope on a ][ |
 | //c / //c+ / //c PAL use the //e rule | `ColourBurst.h` | [F] | the //c Technical Reference's video timing, or a scope |
 | Steady-state monitor (no transient across a mode change) | `BurstMonitor.h` | [F] | a video capture of a real monitor across a TEXT → graphics switch |
-| **The monitor itself: one model measured** — the colour's RETURN after a run of burst-less lines (the grey band of about 7 lines before the chroma is back, `PalDecoder`'s integrator and saturation recovery above) is the JVC TM-1010PN's and nobody else's | `BurstMonitor.h` | [A] for that monitor, [F] for every other | the same photographs on other monitor models (PAL and NTSC): how many lines until the colour is back, whether it comes back at all within the frame (reported for some monitors: lost until the next frame when the burst is disturbed at the wrong moment), and whether the band is grey or wrongly coloured. Two or three models would say whether a **monitor model setting** (tolerant / strict / the measured ones) is worth offering; with one model there is nothing to choose between. **And one UNIT, not one model**: its owner warns (e-mail of 2026-11-29) that another TM-1010 may well behave differently — component ageing, production series — showing fewer transition lines, or not returning to colour before the next frame; so the constants are [A] for that set as it is today, and a "JVC TM-1010" preset would claim more than was measured. Several owners of the same model would be needed to name one; the French Touch Discord is where PAL //e + composite monitor owners can be asked (at least one other PAL colour monitor there; fenarinarsa captures through a RetroTINK, which is a different decoder again) |
+| **The monitor itself: one model measured** — the colour's RETURN after a run of burst-less lines (the grey band of about 7 lines before the chroma is back, `PalDecoder`'s integrator and saturation recovery above) is the JVC TM-1010PN's and nobody else's | `BurstMonitor.h` | [A] for that monitor, [F] for every other | the same photographs on other monitor models (PAL and NTSC): how many lines until the colour is back, whether it comes back at all within the frame (reported for some monitors: lost until the next frame when the burst is disturbed at the wrong moment), and whether the band is grey or wrongly coloured. Two or three models would say whether a **monitor model setting** (tolerant / strict / the measured ones) is worth offering. A choice exists since 2026-12-04 — setting `pal_monitor`: the JVC TM-1010PN (default, measured) or the Philips CM8802 as another emulator's author modelled his own ([D], `PhilipsCm8802`) — but only one of them is measured for POM2. **And one UNIT, not one model**: its owner warns (e-mail of 2026-11-29) that another TM-1010 may well behave differently — component ageing, production series — showing fewer transition lines, or not returning to colour before the next frame; so the constants are [A] for that set as it is today, and a "JVC TM-1010" preset would claim more than was measured. Several owners of the same model would be needed to name one; the French Touch Discord is where PAL //e + composite monitor owners can be asked (at least one other PAL colour monitor there; fenarinarsa captures through a RetroTINK, which is a different decoder again) |
 
 Cross-checked 2026-11-29 against AppleWin GH#1443 (Crazy Cycles part II on a
 real PAL TV, photographs in the issue): both halves agree (DEV.md). What the
@@ -323,3 +324,35 @@ adapter's colours — DEV.md § PAL colour encoder). A vectorscope of the 16
 colour words would settle all the encoder's numbers at once. The inverted
 lock's chroma is now the monitor's A.C.C. (row above); its cross-colour
 texture is drawn since 2026-12-04 (`palCrossColour`, amount [F]).
+
+<a id="display-016"></a>
+
+## DISPLAY-016 — MIXED band from the other text page, one frame, after a page flip in vertical blanking
+
+**Found** by a differential fuzz of the display pipelines (bug hunt
+2026-12-05; 1 frame in 1 500). **Not fixed**: it is in the render dispatch,
+predates that day's work, and lasts one frame.
+
+**Smallest frame.** PAL //e, MIXED + PAGE2 + HIRES at the frame's start (40
+columns), one read of `$C054` at scanline 235 (vertical blanking), any Sharp
+text setting. MonoWhite and ColorNTSC draw the MIXED band from text page 1;
+OE CPU, OE GPU and AppleWin draw it from page 2 while their own graphics rows
+come from page 1. A lone `$C054` at line 100 agrees in every pipeline.
+
+**Mechanism.** With no video write log covering the frame, the page shortcut
+in `forEachBeamSegment` (`Apple2Display_Beam.cpp`, the one-way page flip)
+applies the final PAGE2 direction to the whole frame and counts events
+stamped in blanking, so the LUT and mono painters and `fillCompositeSignal`'s
+graphics rows show the new page; `patchMixedTextBand`'s no-split path
+(`Apple2Display.cpp`) paints the band from `render()`'s `state`, which leaves
+blanking events out, so the composite pipelines' band shows the old page.
+
+**Reach.** Only when the write log does not cover the frame: the first frame
+with events after a quiet stretch, and the frame after a rewind or a snapshot
+load.
+
+**Fix.** Take the band's page from the same rule: fold the shortcut's page
+into `state` when there is no band hook, or always paint the band through
+`forEachBeamSegment(..., bandHook())` as the split path does. Pin it with the
+frame above in `colour_burst_pipelines` (text cells lit in mono are lit in
+every colour pipeline).

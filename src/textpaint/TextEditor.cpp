@@ -20,6 +20,7 @@
 
 #include "TextEditor.h"
 
+#include "hgrpaint/HgrPaintModel.h"  // scannedVideoPage: the page on screen
 #include "hgrpaint/PaintLayout.h"   // layout::holdKeyboard: the editors' key rule
 
 #include "imgui.h"
@@ -65,8 +66,8 @@ void TextEditor::releaseGL()
 TextEditor::Session TextEditor::session() const
 {
     Session s;
-    s.page2 = page2;
-    s.col80 = col80Wanted;              // the preference, not what this machine allows now
+    s.page2 = page2Wanted;              // the preferences: not the page opened on,
+    s.col80 = col80Wanted;              // nor what this machine allows now
     s.zoomIdx = zoomIdx;
     s.fit = fitToWindow;
     s.attr = attr;
@@ -82,6 +83,8 @@ void TextEditor::restoreSession(const Session& s)
     // settings are restored before the profile is applied, r5 textedit 6).
     // An unknown attribute is normal.
     col80Wanted = s.col80;
+    page2Wanted = s.page2;
+    openedOn = false;
     switchPage(s.page2, s.col80 && host && host->supportsDhgr());
     zoomIdx = std::clamp(s.zoomIdx, 0, kZoomLadderCount - 1);
     fitToWindow = s.fit;
@@ -101,6 +104,7 @@ void TextEditor::switchPage(bool toPage2, bool toCol80)
     painting = erasingRmb = selecting = false;
     pasting = hasSel = false;
     cursorOn = typingRun = false;
+    pastEnd = false;
     undo.clear();
     redo.clear();
     page2 = toPage2;
@@ -244,6 +248,8 @@ void TextEditor::pickTool(Tool t)
     if (editOpen) endEdit();
     painting = erasingRmb = false;
     if (t != Tool::Type) { cursorOn = false; typingRun = false; }
+    else status.clear();   // "Text tool left: …" is no longer true
+    if (t != Tool::Type && t != Tool::Eyedropper) otherTool = t;
     if (t != Tool::Eyedropper) prevTool = t;
     else prevTool = tool;
     tool = t;
@@ -280,37 +286,74 @@ void TextEditor::fillRun(int x, int y, uint8_t code)
     }
 }
 
+namespace {
+const char* const kPageFull = "The page is full: its last cell is written (the page does not scroll)";
+const char* const kLastRow  = "The last row: Return has no row to go to (the page does not scroll)";
+} // namespace
+
+void TextEditor::placeCursor(int x, int y)
+{
+    cursorOn = true;
+    typingRun = false;
+    curX = homeX = std::clamp(x, 0, cols() - 1);
+    curY = std::clamp(y, 0, kRows - 1);
+    pastEnd = false;
+    status.clear();     // a refusal or "page full" said before the click is stale
+}
+
+// One key's edit at the cursor, in the typing run's undo step. A key that
+// wrote nothing (a space over a space) pushes no step and does NOT start a
+// run: the next key's merge would otherwise land in whatever step came
+// before — a Pencil stroke, a Clear page (review, 2026-12-05;
+// TextPageModel.h typingRunAfterKey).
+void TextEditor::writeAtCursor(uint8_t code)
+{
+    beginEdit(true);
+    setCell(curX, curY, code);
+    const bool wrote = !pending.empty();
+    endEdit(typingRun);
+    typingRun = typingRunAfterKey(typingRun, wrote);
+}
+
+void TextEditor::blankAtCursor() { writeAtCursor(kBlank); }
+
 void TextEditor::typeChar(unsigned ch)
 {
     const Attr a = typedAttr();
-    const int code = screenCode(ch, a, altChar, lowercase());
-    if (code < 0) {
-        char msg[96];
-        std::snprintf(msg, sizeof msg, "No %s glyph for '%c' %s", attrName(a), static_cast<char>(ch),
-                      a == Attr::MouseText ? "(MouseText: @ A-Z [ \\ ] ^ _)" : "");
-        status = msg;
+    const TypedCode t = typedScreenCode(ch, a, altChar, lowercase(), national);
+    if (t.code < 0) {
+        // A key that does nothing reads as a broken editor: say why, and
+        // name the character (an accented letter included).
+        const std::string c = utf8Char(ch);
+        switch (t.why) {
+        case TypeRefusal::Redrawn:
+            status = "This character set draws '" + utf8Char(t.shownInstead) + "' where '" + c +
+                     "' would be: '" + c + "' cannot be typed";
+            break;
+        case TypeRefusal::NoGlyphInAttr:
+            status = std::string("No ") + attrName(a) + " glyph for '" + c + "'" +
+                     (a == Attr::MouseText ? " (MouseText: @ A-Z [ \\ ] ^ _)" : "");
+            break;
+        default:
+            status = "This character set has no '" + c + "': not typed";
+            break;
+        }
         return;
     }
-    beginEdit(true);
-    setCell(curX, curY, static_cast<uint8_t>(code));
-    endEdit(typingRun);
-    typingRun = true;
-    // On to the next cell; the end of a row wraps to the next one, and the
-    // last cell of the page stays put (nothing scrolls).
-    if (curX + 1 < cols()) ++curX;
-    else if (curY + 1 < kRows) { curX = 0; ++curY; }
+    typeCode(static_cast<uint8_t>(t.code));
 }
 
-void TextEditor::moveCursor(int dx, int dy)
+void TextEditor::typeCode(uint8_t code)
 {
-    if (dx < 0) {
-        if (curX > 0) --curX;
-        else if (curY > 0) { curX = cols() - 1; --curY; }
-    } else if (dx > 0) {
-        if (curX + 1 < cols()) ++curX;
-        else if (curY + 1 < kRows) { curX = 0; ++curY; }
-    }
-    curY = std::clamp(curY + dy, 0, kRows - 1);
+    // Past the last cell nothing fits: the page does not scroll.
+    if (pastEnd) { status = kPageFull; return; }
+    writeAtCursor(code);
+    // On to the next cell; the end of a row wraps to the next one, and the
+    // last cell of the page leaves the cursor past it. A key that went in
+    // ends whatever the line said before (a refusal, "page full").
+    setCursor(cursorAfterType(cursor(), cols()));
+    if (pastEnd) status = kPageFull;
+    else status.clear();
 }
 
 void TextEditor::copySelection(bool cut)
@@ -361,10 +404,15 @@ void TextEditor::holdKeyboard() { hgrpaint::layout::holdKeyboard(); }
 
 void TextEditor::handleKeys()
 {
-    // Typing ends when the window — itself, not one of its pop-ups (the
-    // file browser, the import dialog, "Replace?") — loses the focus.
-    if (cursorOn && !ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows |
-                                            ImGuiFocusedFlags_NoPopupHierarchy)) {
+    // Two focus tests. `ownFocus`: the window itself, not one of its pop-ups
+    // (the file browser, the import dialog, "Replace?"); only then is a key
+    // the PAGE's. The wider one, pop-ups included, only holds the keyboard:
+    // a key typed into one of those dialogs must reach neither the guest nor
+    // the page (a review found 'a' 'b' typed in Import picture poked two
+    // bytes, and Esc there turned the Text tool into Pencil).
+    const bool ownFocus = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows |
+                                                 ImGuiFocusedFlags_NoPopupHierarchy);
+    if (cursorOn && !ownFocus) {
         cursorOn = false;
         typingRun = false;
     }
@@ -379,6 +427,19 @@ void TextEditor::handleKeys()
     // Ctrl+Alt+F/G, the quick slots (which stop only for WantTextInput,
     // left false here). To type to the Apple II, click its screen.
     holdKeyboard();
+    // A pop-up of the editor has the focus: the keyboard is held (above),
+    // and no key reaches the page, the tools or the history.
+    if (!ownFocus) return;
+    // With the Text tool the keys are TEXT this frame (PaintLayout.h
+    // keysAreText): the host's Alt keys then do not press the guest's Apple
+    // keys — on a Mac AZERTY layout Option types [ ] { } |. Only for the
+    // window itself: a pop-up's own fields say so through WantTextInput.
+    if (tool == Tool::Type) hgrpaint::layout::keysAreText();
+    // A drag in progress (a Pencil / Eraser stroke, a right-drag erase) owns
+    // the open undo step: a key that closed it would leave the rest of the
+    // drag written to RAM with no step to undo it (review, 2026-12-05). The
+    // keys wait for the release.
+    if (painting || erasingRmb) return;
     ImGuiIO& io = ImGui::GetIO();
     if (io.WantTextInput) return;   // one of the editor's own fields has them
     auto pressed = [](ImGuiKey k, bool repeat = false) { return ImGui::IsKeyPressed(k, repeat); };
@@ -392,6 +453,10 @@ void TextEditor::handleKeys()
         if (pressed(ImGuiKey_C)) copySelection(false);
         if (pressed(ImGuiKey_X)) copySelection(true);
         if (pressed(ImGuiKey_V) && clip.w > 0) {
+            // The floating paste takes the arrows, Return and Esc: typing
+            // ends, or the keys would move the text cursor and type under it.
+            cursorOn = false;
+            typingRun = false;
             pasting = true;
             pasteX = hasSel ? std::min(selX0, selX1) : 0;
             pasteY = hasSel ? std::min(selY0, selY1) : 0;
@@ -399,43 +464,71 @@ void TextEditor::handleKeys()
         return;
     }
 
+    auto printable = [](ImWchar c) { return c >= 0x20 && c != 0x7F; };
+    // The Text tool with no cursor on: a printable key TYPES — it places the
+    // cursor (under the mouse when the mouse is over the page, else where it
+    // last was, else the top-left cell) and goes on below. Not a tool
+    // shortcut: "PRESS" typed before a click used to pick Pencil, Eraser and
+    // Select, and the next click erased.
+    if (tool == Tool::Type && !cursorOn && !pasting) {
+        bool key = false;
+        for (const ImWchar c : io.InputQueueCharacters) key = key || printable(c);
+        if (key) {
+            const TypingCursor at = cursorForFirstKey(canvasHovered, hoverX, hoverY, cursor(), cols());
+            if (canvasHovered) {
+                placeCursor(at.x, at.y);        // as a click there would
+            } else {                            // where it was: its Return column kept
+                cursorOn = true;
+                typingRun = false;
+                setCursor(at);
+                homeX = std::clamp(homeX, 0, cols() - 1);
+            }
+            hasSel = false;
+            holdKeyboard();
+        }
+    }
+
     if (typing()) {
         // TEXT: every printable key goes to the page; none is a shortcut.
         for (const ImWchar c : io.InputQueueCharacters)
-            if (c >= 0x20 && c < 0x7F) typeChar(c);
-        auto step = [&](int dx, int dy) { typingRun = false; moveCursor(dx, dy); };
+            if (printable(c)) typeChar(c);
+        auto step = [&](int dx, int dy) { typingRun = false; setCursor(cursorAfterArrow(cursor(), dx, dy, cols())); };
         if (pressed(ImGuiKey_LeftArrow, true))  step(-1, 0);
         if (pressed(ImGuiKey_RightArrow, true)) step(+1, 0);
         if (pressed(ImGuiKey_UpArrow, true))    step(0, -1);
         if (pressed(ImGuiKey_DownArrow, true))  step(0, +1);
-        if (pressed(ImGuiKey_Home))             { typingRun = false; curX = 0; }
+        if (pressed(ImGuiKey_Home))             { typingRun = false; curX = 0; pastEnd = false; }
         if (pressed(ImGuiKey_Enter) || pressed(ImGuiKey_KeypadEnter)) {
-            curX = homeX;
-            curY = std::min(curY + 1, kRows - 1);
+            TypingCursor c = cursor();
+            if (cursorAfterReturn(c, homeX)) setCursor(c);
+            else status = kLastRow;       // the last row: nowhere to go
         }
         if (pressed(ImGuiKey_Backspace, true)) {
-            if (curX > 0 || curY > 0) {
-                moveCursor(-1, 0);
-                beginEdit(true);
-                setCell(curX, curY, kBlank);
-                endEdit(typingRun);
-                typingRun = true;
+            TypingCursor c = cursor();
+            if (cursorAfterBackspace(c, cols())) {
+                setCursor(c);
+                blankAtCursor();
             }
         }
-        if (pressed(ImGuiKey_Delete, true)) {
-            beginEdit(true);
-            setCell(curX, curY, kBlank);
-            endEdit(typingRun);
-            typingRun = true;
-        }
+        if (pressed(ImGuiKey_Delete, true) && !pastEnd) blankAtCursor();
         if (pressed(ImGuiKey_Escape)) { cursorOn = false; typingRun = false; }
+        // Room again (Backspace, an arrow off the end): the "full" line goes.
+        if (!pastEnd && status == kPageFull) status.clear();
         return;
     }
 
     // The tool keys are plain keys: a Ctrl+Alt (AltGr) or Super chord is
     // not one of them.
     if (io.KeyCtrl || io.KeyAlt || io.KeySuper) return;
-    if (pressed(ImGuiKey_Escape)) { pasting = false; hasSel = false; }
+    if (pressed(ImGuiKey_Escape)) {
+        if (pasting || hasSel) { pasting = false; hasSel = false; }
+        else if (tool == Tool::Type) {
+            // The second Esc (the first ended the typing): out of the Text
+            // tool, so the letters are tool shortcuts again.
+            pickTool(otherTool);
+            status = "Text tool left: T P E F I S G are shortcuts again (T to type)";
+        }
+    }
     if (pasting) {
         if (pressed(ImGuiKey_LeftArrow, true))  pasteX = std::max(pasteX - 1, 1 - clip.w);
         if (pressed(ImGuiKey_RightArrow, true)) pasteX = std::min(pasteX + 1, cols() - 1);
@@ -448,6 +541,8 @@ void TextEditor::handleKeys()
     }
     if (hasSel && !pasting && (pressed(ImGuiKey_Delete) || pressed(ImGuiKey_Backspace)))
         fillSelection(kBlank);
+    // With the Text tool selected every letter types (above): no shortcut.
+    if (tool == Tool::Type) return;
     if (pressed(ImGuiKey_T)) pickTool(Tool::Type);
     if (pressed(ImGuiKey_P)) pickTool(Tool::Pencil);
     if (pressed(ImGuiKey_E)) pickTool(Tool::Eraser);
@@ -558,6 +653,7 @@ void TextEditor::renderCanvas()
     const int cy = std::clamp(static_cast<int>((mouse.y - origin.y) / ch), 0, kRows - 1);
     if (hovered) { hoverX = cx; hoverY = cy; }
     else if (!ImGui::IsWindowHovered()) { hoverX = hoverY = -1; }
+    canvasHovered = hovered;
 
     const bool phase = (static_cast<int>(ImGui::GetTime() * 3.0) & 1) != 0;
     if (hovered && !pasting && tool != Tool::Select) {
@@ -576,8 +672,12 @@ void TextEditor::renderCanvas()
                     IM_COL32(255, 220, 60, 235), 0, 0, 2.0f);
     if (typing()) {
         const ImVec2 a = cellMin(curX, curY);
-        dl->AddRect(a, ImVec2(a.x + cw, a.y + ch),
-                    phase ? IM_COL32(255, 220, 60, 255) : IM_COL32(255, 220, 60, 90), 0, 0, 2.0f);
+        if (pastEnd)   // past the last cell: a bar after it, the page is full
+            dl->AddLine(ImVec2(a.x + cw, a.y), ImVec2(a.x + cw, a.y + ch),
+                        phase ? IM_COL32(255, 90, 60, 255) : IM_COL32(255, 90, 60, 110), 3.0f);
+        else
+            dl->AddRect(a, ImVec2(a.x + cw, a.y + ch),
+                        phase ? IM_COL32(255, 220, 60, 255) : IM_COL32(255, 220, 60, 90), 0, 0, 2.0f);
     }
 
     // ── The mouse, by tool ────────────────────────────────────────────────
@@ -621,14 +721,12 @@ void TextEditor::renderCanvas()
                 if (tool == Tool::Eyedropper)
                     pickTool(prevTool == Tool::Eyedropper ? Tool::Pencil : prevTool);
             } else if (tool == Tool::Type) {
-                cursorOn = true;
-                typingRun = false;
-                curX = homeX = cx;
-                curY = cy;
-                // From this frame: handleKeys ran before the canvas, so
-                // without this the first key after the click would reach
-                // the Apple II.
+                placeCursor(cx, cy);
+                // From this frame: handleKeys ran before the canvas (and
+                // may not have had the focus yet), so without this the first
+                // key after the click would reach the Apple II.
                 holdKeyboard();
+                hgrpaint::layout::keysAreText();
             } else if (tool == Tool::Select) {
                 selecting = hasSel = true;
                 selX0 = selX1 = cx;
@@ -674,6 +772,11 @@ void TextEditor::refreshGlyphs()
         glyphsFrame = frame;
         glyphsAlt = altChar;
         glyphsOk = host && host->characterSetGlyphs(0, altChar, glyphs);
+        // Its national variant (the accented letters a key may type), read
+        // off the glyphs the machine draws NOW — not a catalogue name, which
+        // a session load or a replaced dump leaves behind. Twice a second,
+        // nine 8-byte compares (TextPageModel.h nationalSetFromGlyphs).
+        national = glyphsOk ? nationalSetFromGlyphs(glyphs.rows) : NationalSet::None;
     }
     // The grid blinks with the screen: flashing codes in the machine's phase.
     pickerPhase = flashOn;
@@ -695,13 +798,28 @@ void TextEditor::refreshGlyphs()
 
 // ── The window ──────────────────────────────────────────────────────────────
 
+ScreenText TextEditor::screenText() const
+{
+    ScreenText s;
+    if (!liveKnown) return s;
+    const hgrpaint::VideoPage on = hgrpaint::scannedVideoPage(
+        live.text, live.hires, live.page2, live.col80, live.an3Off, live.store80, live.iie);
+    s.text = on.mode == 4;
+    s.mixed = !s.text && live.mixed;
+    s.page2 = on.page2;
+    s.col80 = live.iie && live.col80;
+    s.cardPicture = live.cardPicture;
+    return s;
+}
+
 void TextEditor::render(const std::vector<uint8_t>& memory, const std::vector<uint8_t>* aux)
 {
     // A window closed or hidden (not drawn last frame: a tab behind another,
     // collapsed, kiosk) ended the typing, and the hold, which lives with the
     // visible window and says so when it comes back.
     const int frame = ImGui::GetFrameCount();
-    if (frame - lastFrame > 1) {
+    const bool opening = frame - lastFrame > 1;
+    if (opening) {
         cursorOn = false;
         typingRun = false;
         if (hold.armed) {
@@ -724,7 +842,6 @@ void TextEditor::render(const std::vector<uint8_t>& memory, const std::vector<ui
             undo.clear();
             redo.clear();
             cursorOn = typingRun = false;
-            watchShown = false;
             if (hold.armed) {
                 hgrpaint::releasePageHold(host, hold, this);
                 status = "Keep on screen released: the machine was reset or jumped in time";
@@ -735,9 +852,33 @@ void TextEditor::render(const std::vector<uint8_t>& memory, const std::vector<ui
     liveKnown = host && host->liveVideo(live);
     if (liveKnown) { liveIie = live.iie; altChar = live.iie && live.altChar; }
     flashOn = host && host->textFlashPhase();
-    // 80 columns as preferred, when this machine has the aux bank for them.
+    const bool has80 = host && host->supportsDhgr();
+    // The window opens on the page the Apple II shows — page and width —
+    // unless a page button was pressed since POM2 started: typing into
+    // $0400 in 40 columns while the screen showed page 2, or 80 columns,
+    // changed nothing visible (or every other character). Only on a TRUE
+    // open (noteWindowOpen: the open flag false -> true), never when a tab
+    // comes back to the front, and never over an undo history (a switch
+    // clears it). The page opened on is a transient (`openedOn`), not the
+    // saved preference (page2Wanted / col80Wanted).
+    if (justOpened && liveKnown) {
+        justOpened = false;
+        if (!pickedByHand && undo.empty() && redo.empty()) {
+            bool p2 = page2Wanted, c80 = col80Wanted;
+            pageToOpenOn(screenText(), has80, p2, c80);
+            openedOn = p2 != page2Wanted || c80 != col80Wanted;
+            openedCol80 = c80;
+            if (p2 != page2 || (c80 && has80) != col80) {
+                switchPage(p2, c80 && has80);
+                status = std::string("Opened on the page on screen: page ") + (p2 ? "2" : "1") +
+                         (col80 ? " in 80 columns" : " in 40 columns");
+            }
+        }
+    }
+    // 80 columns as preferred (or as opened on), when this machine has the
+    // aux bank for them.
     {
-        const bool c80 = col80Wanted && host && host->supportsDhgr();
+        const bool c80 = (openedOn ? openedCol80 : col80Wanted) && has80;
         if (c80 != col80) switchPage(page2, c80);
     }
 

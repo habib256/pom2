@@ -13,8 +13,10 @@
 # <exe>/.. , which from Contents/MacOS resolves to Contents/ — so the standard
 # Resources/ location is found by adding one search root. See the note below.
 #
-# The full roms/ tree (system + peripheral dumps + floppy_samples) is bundled
-# under Contents/Resources/roms/ so the .app boots without a separate ROM drop.
+# No firmware ships (since 2026-10-29): Contents/Resources/roms/ holds only the
+# floppy and printer sound samples and roms/README.txt, and
+# `packaging/stage_data.sh --verify` refuses a bundle with a ROM dump in it.
+# The first launch offers to download the dumps (MainWindow_RomOffer.cpp).
 #
 # Env:
 #   POM2_VERSION        version for the artifact name (default: from CMakeLists)
@@ -52,8 +54,9 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 cp "$BUILD_DIR/POM2" "$APP/Contents/MacOS/POM2"
 # The console binary rides along: it is what the release job runs as its boot
-# smoke (`--frames 300 --screenshot`) against this very bundle, which proves the
-# .app resolves its own Resources/roms — something `--help` cannot show.
+# smoke (`--frames 300 --screenshot`, the ROM passed with `--rom` from the
+# checkout: the bundle has none) against this very bundle, which proves the .app
+# starts from its own Resources — something `--help` cannot show.
 [ -f "$BUILD_DIR/pom2_headless" ] && \
     cp "$BUILD_DIR/pom2_headless" "$APP/Contents/MacOS/pom2_headless"
 cp packaging/macos/POM2.icns "$APP/Contents/Resources/POM2.icns"

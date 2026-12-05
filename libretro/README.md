@@ -162,12 +162,14 @@ Options marked *(restart)* take effect at the next **Load Content** or
 |---|---|---|
 | System | Machine *(restart)* | Automatic, //e Enhanced, //e, ][+, ][, //c, //c Plus |
 | | Video standard *(restart)* | Automatic, NTSC 60 Hz, PAL 50 Hz |
-| | Processor *(restart)* | The machine's own, NMOS 6502, 65C02 (][, ][+ and //e) |
+| | Processor *(restart)* | The machine's own, NMOS 6502, 65C02 (][, ][+ and //e; picking the machine's own CPU — NMOS on the ][, ][+ and //e, the 65C02 on the //e Enhanced — changes nothing, and its save states load either way; a ][ with a 65C02 keeps its own board's colour-burst window: [B] Sather, *Understanding the Apple II* pp. 8-5, 8-11 (OCR text), the gate is the board's video timing, not the CPU's) |
 | | Accelerator *(restart)* | Automatic (the //c Plus at 4 MHz), None, Zip Chip, FASTChip |
 | | No-Slot Clock *(restart)* | Emulated time, Host clock, Absent |
 | | Auxiliary memory *(restart)* | 64 KiB, RamWorks 256 KiB, 512 KiB, 1, 3 or 8 MiB (//e) |
 | | DIX preset *(restart)* | Automatic, Always, Never |
 | Video | Display | Automatic, three composite colour tables, OpenEmulator composite signal, AppleWin NTSC monitor, TV or idealized, monochrome white, green or amber, RGB |
+| | PAL monitor | JVC TM-1010PN, Philips CM8802 (a PAL //e in a composite colour mode: how the monitor answers TEXT and graphics on one screen) |
+| | PAL cross-colour | 0 to 100 %, 50 % by default (the dot texture a PAL //e line keeps where its luminance trap is out; same scope) |
 | | Le Chat Mauve RGB card *(restart)* | Automatic (DIX), Absent, Installed |
 | | Frameskip | Off, Automatic, Threshold (skip drawing when RetroArch's audio buffer runs low) |
 | | Frameskip threshold (%) | 15 to 60 (shown with Threshold) |
@@ -211,7 +213,13 @@ names the machine and its cards.
 The release ZIP carries the CRT pass of the POM2 desktop as RetroArch slang
 shaders: scanlines drawn on the beam, a slight curvature, phosphor afterglow,
 optional shadow mask, glow and analog RGB cable. It is the same shader code,
-with the same defaults and the same per-monitor presets as the desktop.
+with the same defaults and the same per-monitor presets as the desktop, with
+two differences: it draws at the size of RetroArch's viewport, where the
+desktop draws at the size of its screen panel in the interface's units
+(half the physical resolution each way on a 2x screen under macOS or
+Wayland; physical pixels on Windows and X11), and the
+afterglow fades once per frame RetroArch shows. The header of
+`shaders_slang/pom2/shaders/pom2-glass.slang` lists them.
 
 1. Copy the ZIP's `shaders` folder into RetroArch's **Shaders** directory
    (**Settings → Directory → Video Shaders**). This adds

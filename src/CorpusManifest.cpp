@@ -237,6 +237,31 @@ bool parseManifest(std::istream& in, Manifest& out, std::string& error)
             else if (!parseInt(w[1], 1, 7, t.bootSlot)) return fail("boot slot must be 1-7");
             continue;
         }
+        // One of each a title: a second line would silently win, and hide a
+        // misspelt first one (the name is only checked by pom2_corpus).
+        if (kw == "pal-monitor") {
+            // An empty name ("") would read as "not named" downstream.
+            if (w.size() != 2 || w[1].empty()) return fail("pal-monitor takes a monitor name");
+            if (t.palMonitorLine != 0)
+                return fail("pal-monitor given twice (first on line " +
+                            std::to_string(t.palMonitorLine) + ")");
+            t.palMonitor = w[1];   // spelling checked by pom2_corpus (Title::palMonitor)
+            t.palMonitorLine = lineNo;
+            continue;
+        }
+        if (kw == "cross-colour") {
+            if (w.size() != 2) return fail("cross-colour takes an amount");
+            if (t.crossColour)
+                return fail("cross-colour given twice (first on line " +
+                            std::to_string(t.crossColourLine) + ")");
+            char* end = nullptr;
+            const double v = std::strtod(w[1].c_str(), &end);
+            if (end == w[1].c_str() || *end != '\0' || !(v >= 0.0) || v > 1.0)
+                return fail("cross-colour needs a number in 0-1");
+            t.crossColour = static_cast<float>(v);
+            t.crossColourLine = lineNo;
+            continue;
+        }
         Step s;
         s.line = lineNo;
         if (kw == "run") {

@@ -31,7 +31,7 @@ name: CI
 on:
   push:
     branches: [main]
-    tags: ['v*', '[0-9]*']   # both tag forms accepted by release.yml
+    tags: ['v*']   # a release tag's commit; release.yml fires on v tags only (a bare 0.8 no longer)
   pull_request:
   workflow_dispatch:
   schedule:
@@ -185,7 +185,8 @@ jobs:
           tools/check_version_strings.sh
 
       # The Markdown a package carries (README.md and friends) has no link
-      # that needs docs/ or pic/: a package has neither.
+      # that needs docs/ or pic/: a package has no docs/, and its pic/ (the
+      # application's data) is not where the README sits on Linux or macOS.
       - name: Packaged documentation links
         run: |
           tools/check_package_docs.sh --self-test

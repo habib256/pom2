@@ -65,7 +65,8 @@ using namespace pom2::a2disp;
 // The 16-color palette with two distinct grays (the famous Chat Mauve /
 // French Touch trademark) ONLY applies in DHGR mode (4-bit windows over
 // the aux+main interleaved stream) — that path IS modelled, in renderDhgr()
-// (the rmode 0/1/2/3 Video-7 decode against pom2::video::kChatMauveLoResPalette); this
+// (the rmode 0/1/2/3 Video-7 decode against the card's palette, chatMauvePalette():
+// pom2::video::kChatMauveLoResPalette, or kRvbGraphPalette on the RVB Graph); this
 // HGR table is the standard-HGR (non-DHGR) 6-colour decode only.
 // On standard HGR the $5 / $A bit patterns that NTSC reads as "gray"
 // actually decode to VIOLET / GREEN (or BLUE / ORANGE with MSB=1) under
@@ -403,8 +404,8 @@ void Apple2Display::textTintPass(const Memory& mem, const Memory::DisplayState& 
 }
 
 // Text in one colour: Eve TXTGREEN ([B] Eve manual ch. IX: "blanc → vert",
-// 40 and 80 columns; [E] the shade is the P31 tint the MonoGreen pipeline
-// uses — the manual gives none) and the RVB Graph's CT. The text
+// 40 and 80 columns; the shade is palette code 12, [F] — see textTintPass)
+// and the RVB Graph's CT. The text
 // painters put pure white on pure black, so remapping white in the text
 // rows of the band is the whole effect.
 void Apple2Display::tintText(const Memory::DisplayState& state, int scanY0, int scanY1,

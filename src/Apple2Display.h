@@ -164,14 +164,16 @@ public:
     /// forced-full-repaint reference display alongside a skipping one.
     void invalidateTextFrameCache() { framebufferMutated(); }
 
-    // Runs the OE-CPU composite demod render() deferred (it only consumes
-    // display-owned buffers, so it must NOT hold the caller's stateMutex —
-    // ~1-2 ms of FP FIR that used to stall the CPU worker every UI frame).
+    // Runs what render() deferred: the OE-CPU composite demod and the
+    // burst's per-pixel painting (paintPendingBurst — the stripes and
+    // cross-colour of the LUT and AppleWin pipelines). Both only consume
+    // display-owned buffers, so they must NOT hold the caller's stateMutex —
+    // 1-2 ms each that used to stall the CPU worker every UI frame.
     // Call after releasing the lock, before pixels(). No-op when nothing
     // is pending.
     void finishPendingCpuDemod();
 
-    // Lazily completes any deferred OE-CPU demod so every consumer (tests,
+    // Lazily completes any deferred demod or burst painting so every consumer (tests,
     // screenshot paths) that does render() → pixels() stays correct without
     // knowing about the deferral; MainWindow calls finishPendingCpuDemod()
     // explicitly after releasing stateMutex, making this a no-op there.
@@ -185,7 +187,8 @@ public:
     /// thread and the AI control server's /screen handler. The demod
     /// deliberately runs OUTSIDE stateMutex (it costs ~1-2 ms and reads
     /// only display-owned buffers), which left frame80/signalBuf/
-    /// pendingCpuDemodRows_ shared between two threads with no lock at
+    /// pendingCpuDemodRows_ — and, since 2026-12-05, pendingBurstPaint_ and
+    /// burstJob_ — shared between two threads with no lock at
     /// all. Lock order: stateMutex → demodMutex, never nested the other
     /// way.
     std::mutex& demodMutex() { return demodMutex_; }
@@ -244,6 +247,24 @@ public:
         setHiResMode(m);
     }
     HiResMode getHiResMode() const { return hiResMode; }
+    /// The selected mode is a composite COLOUR pipeline: one whose picture
+    /// carries a colour burst, so the monitor's burst rules and the PAL
+    /// monitor settings (BurstMonitor.h) can shape it. The same split as
+    /// `computeBurstResponse` (Apple2Display_Burst.cpp: its `lut` and
+    /// `signalPipe` sets) — keep the two in step. Monochrome and RGB modes
+    /// carry no burst — except the RGB mode with no RGB card plugged, which
+    /// paints composite (chatMauveActive below). Read on the thread that sets
+    /// the mode (the UI).
+    bool compositeColourPipeline() const
+    {
+        return (hiResMode == HiResMode::ChatMauveRGB && chatMauve == nullptr) ||
+               hiResMode == HiResMode::ColorNTSC ||
+               hiResMode == HiResMode::ColorCompMedium ||
+               hiResMode == HiResMode::ColorComp4Bit ||
+               hiResMode == HiResMode::ColorCompositeOE ||
+               hiResMode == HiResMode::ColorCompositeOECpu ||
+               hiResMode == HiResMode::ColorAppleWin;
+    }
     /// The mode's stable name: the `hi_res_mode` setting, and what a bug
     /// report names (an enum index changes meaning when the enum is reordered).
     static const char* hiResModeName(HiResMode m)
@@ -349,8 +370,10 @@ public:
     float crossColour() const { return crossColour_.load(); }
     /// The monitor's answer (BurstMonitor.h pom2::LineChroma) for each
     /// visible line's graphics dots in the last render(), and the byte
-    /// columns that showed graphics there (bit c = column c). For tests and
-    /// inspectors; Apple2Display_Burst.cpp.
+    /// columns that showed graphics there (bit c = column c) — in the last
+    /// render() that COMPUTED them: both are 0 on the common frame, with no
+    /// TEXT or MIXED edge and TEXT off, where the burst code returns at once
+    /// (lineColsValid_). For tests and inspectors; Apple2Display_Burst.cpp.
     std::uint8_t lineChroma(int y) const
     { return (y >= 0 && y < kHeight) ? lineChroma_[static_cast<std::size_t>(y)] : 0; }
     std::uint64_t lineGraphicsColumns(int y) const
@@ -565,6 +588,7 @@ private:
         mixedBandLeftBlack_   = false;
         mixedCompositeUsesFb_ = false;
         pendingCpuDemodRows_  = 0;
+        pendingBurstPaint_    = false;
         return true;
     }
     const uint8_t* auxRam = nullptr; // IIe auxiliary RAM (non-owning)
@@ -615,10 +639,12 @@ private:
     //    OE-CPU demod like signalBuf.
     std::array<std::uint8_t, kHeight>  lineChroma_{};    // pom2::LineChroma
     std::array<std::uint64_t, kHeight> lineGfxCols_{};   // graphics byte columns
+    std::array<std::uint64_t, kHeight> lineBandCols_{};  // MIXED band's text byte columns
+    bool lineColsValid_ = false;   // the two masks above were computed for this frame
     std::array<float, kHeight> demodUGain_{};            // OE demod, per row
     std::array<float, kHeight> demodVGain_{};
+    std::array<float, kHeight> demodRel_{};              // the switch's sign per row, before the delay line
     std::array<std::uint64_t, kHeight> demodChromaCut_{};  // PAL text columns, per row
-    std::array<float, kHeight> demodRelV_{};             // R-Y before the delay line
     std::array<std::uint8_t, kHeight> demodLumaWide_{};  // PAL trap out: no 3.56 notch
     std::array<float, kHeight> lineGain_{};              // the monitor's chroma gain
     std::array<float, kHeight> lineV_{};                 // its R-Y factor (delay line in)
@@ -632,6 +658,19 @@ private:
     void computeBurstResponse(Memory& mem, const std::vector<Memory::VideoEvent>& events);
     void finishBurstFrame(Memory& mem, const std::vector<Memory::VideoEvent>& events,
                           const Memory::DisplayState& state);
+    /// The per-pixel half of finishBurstFrame, deferred like the OE-CPU demod
+    /// (finishPendingCpuDemod runs it): reads display-owned buffers only.
+    void paintPendingBurst();
+    struct BurstPaintJob {
+        std::array<std::uint64_t, kHeight> mono{}, scaled{};   // byte columns, per row
+        std::array<std::uint8_t, kHeight>  stripes{};
+        bool  palStd = false;
+        float xcAmount = 0.0f, stripeScale = 1.0f;
+        int   stripeLag = 0;
+        int   awRows = 0;      // rows [0, awRows) were painted by AppleWin's filter
+    };
+    BurstPaintJob burstJob_;
+    bool pendingBurstPaint_ = false;
     Memory::DisplayState lastRenderState_{};
 
     // ── Stopped-machine soft switches ───────────────────────────────────
@@ -907,8 +946,8 @@ private:
     void renderHiResRvbGraph(Memory& mem, const Memory::DisplayState& state,
                              int firstScanline, int lastScanline);
     // One-colour text: the text rows of a band, white → `colour`, in
-    // whichever framebuffer the band was painted into — Eve TXTGREEN (P31
-    // green) and the RVB Graph's CT. Text is black and white before this
+    // whichever framebuffer the band was painted into — Eve TXTGREEN (palette
+    // code 12) and the RVB Graph's CT. Text is black and white before this
     // pass, so the remap is exact.
     // [x0, x1) bounds the tint to the columns a clipped beam segment painted,
     // in the current buffer's dots; x1 < 0 = the whole line.

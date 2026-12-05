@@ -160,9 +160,8 @@ uniform float uPhosphorGamma;  // CRT phosphor response γ: 1.0 = flat (off)
 uniform sampler2D uBloomTex;   // blurred bright part of the picture
 uniform float uBloom;          // 0 = off (uBloomTex is then not sampled)
 
-// Catmull-Rom cubic weight (4-tap per axis). Used when the CRT pass upscales
-// the low-res Apple II framebuffer so scanlines/mask sit on smooth colour
-// instead of NEAREST blocks.
+// Catmull-Rom cubic weight (4 taps per axis). Used on an axis the CRT pass
+// magnifies, so scanlines/mask sit on smooth colour instead of NEAREST blocks.
 float cubicWeight(float x)
 {
     x = abs(x);
@@ -171,89 +170,144 @@ float cubicWeight(float x)
     return 0.0;
 }
 
+// Weight of tap `i` on one axis, the taps starting at texel `t0`, for an
+// output pixel centred at `c` (in texels on that axis): an exact coverage box
+// `w` texels wide when `box`, else Catmull-Rom on the texel's centre — there
+// t0 = floor(c - 0.5) - 1, so tap i sits i - 1 - fract(c - 0.5) away (written
+// that way it rounds exactly as the 4x4 loop it replaced did).
+float axisWeight(int i, float t0, float c, float w, bool box)
+{
+    float t = t0 + float(i);
+    if (box) return max(0.0, min(c + 0.5 * w, t + 1.0) - max(c - 0.5 * w, t));
+    return cubicWeight(float(i) - 1.0 - fract(c - 0.5));
+}
+
+// The resampler, one kernel per axis, chosen by that axis alone, and the
+// whole 2-D sum taken in LIGHT.
+//
+// ── An axis that MINIFIES gets an exact box ──
+// A reconstruction filter (Catmull-Rom, the sampler's bilinear) does not
+// low-pass, and aliases as soon as one output pixel covers more than one
+// source texel. Horizontally that happens on every 560-wide mode (DHGR,
+// 80-col, Chat Mauve, the OE demod output) whenever the screen widget is
+// narrower than 560 of the units the pass renders in — ImGui units, which
+// are physical pixels except on a HiDPI screen under macOS or Wayland
+// (points: half the physical resolution each way at 2x) and in the browser
+// (CSS pixels); see CrtEffectStack::process in the header. MainWindow
+// derives the target from the 280-dot geometry (`size.x = 280*s`), so
+// magX = s/2 while magY = s. A flat
+// 1-on/1-off 560-dot grid — which must present as a flat mid-grey — came out
+// swinging the full 0..255 (307x230: min 0, max 255) and single-dot vertical
+// detail dropped out. Vertically it happens on a CARD picture: the target
+// height comes from 192 lines (every aspect mode keeps dstH >= 192), but the
+// pass receives the card's own height (Videoterm and E-Z Color 216, VidHD
+// 400, UltraTerm up to 1024), so a window shorter than the picture minifies
+// it — a 720x432 UltraTerm frame at 420x300 kept 0.13 to 0.72 output rows of
+// a lone lit raster depending on its row (0.69 expected), and single-raster
+// strokes vanished row by row. The box weights each texel by how much of it
+// the output pixel covers and samples it at its CENTRE (with a bilinear
+// sampler a tap between two texels would already be their encoded mean).
+// Horizontally the box also serves up to a slight magnification
+// (mag <= 1.25: it then covers one or two columns); vertically it starts
+// below 1.0. The two kernels agree only AT 1.0, where Catmull-Rom on texel
+// centres is the identity: above it the output rows drift across the source
+// rows and Catmull-Rom keeps 1.00 to 1.14 of a lone row's light (its clipped
+// negative lobes; at most 1.135, near a magnification of 1.09), against the
+// box's exact 1.0 just below (computed from this shader's kernel for
+// magnifications 1 to 3 and every row phase, 2026-12-05; it tends to 1.08
+// above — not a display property).
+//
+// ── One choice for the whole frame ──
+// The kernel and the box width come from uOutSize / uSrcSize, one value for
+// the frame, so the barrel warp is not seen: its local scale (the derivative
+// of `buv` in main) reaches about 1.08 inside the visible picture at the
+// default 0.02 and 1.6 at the maximum 0.3 (computed from that formula).
+// Horizontally that is harmless at the default (a frame that takes
+// Catmull-Rom magnifies by more than 1.25 at the centre, so still by more
+// than 1.15 at the edge); vertically a card picture shown less than ~8 %
+// taller than its own height takes Catmull-Rom while its edges are slightly
+// minified, and a strong barrel does the same on either axis. Choosing per
+// fragment (fwidth(uv * uSrcSize)) was tried on 2026-12-05 and set aside:
+// it moves the kernel switch INTO the picture, a curve across which a lone
+// dot changes by the 6-12 % the two kernels differ at their switch
+// (measured on this shader, DEV § Glass-pass rules). [F] Known limit;
+// settled by: a kernel that has no switch (a footprint-wide filter that is
+// the identity at 1.0 and Catmull-Rom-sharp above), then chosen per fragment.
+//
+// ── An axis that magnifies gets Catmull-Rom on texel centres ──
+// Including the vertical axis while the horizontal one boxes. Until
+// 2026-12-05 the box branch took each column's tap at uv.y — a column centre
+// but not a row centre — so its vertical filter was the GPU's bilinear on
+// ENCODED values while the cubic branch filtered in light: one lit row kept
+// 0.60 of a source row's light at 349 px wide and 1.09 at 351 px (280-wide
+// source), and at the default 2x window a 280-wide mode gave 1.09 rows, a
+// 560-wide one 0.58 — toggling 80 columns halved every horizontal stroke.
+//
+// ── In light ──
+// The texels one output pixel gathers add on a screen as light does, so each
+// tap is raised to the display gamma before the sum and the mean brought back
+// (2026-12-04). In encoded values a 1-on/1-off grid averaged to 128 — 22 % of
+// the light of white, where the grid itself, seen at full size, gives 50 %
+// (code 186). That was visible on a PAL //e line whose luminance carries the
+// dot pattern (BurstMonitor.h kTrapOutStripeContrast): its colours are
+// brighter and paler than the flat colour because of that very average, and a
+// window narrower than 560 pixels lost the effect. With only the minifying
+// branch in light, a striped line was at 50 % of white's light under 557
+// pixels and 31-36 % above (bug hunt 2026-12-04, round 2): both kernels work
+// in light. [F] 2.2 for the host screen (sRGB is close to it; a wide-gamut or
+// HDR panel differs). Settled by: the exact sRGB transfer curve
+// (IEC 61966-2-1) in place of the power law, or the host's reported colour
+// space.
 vec3 sampleSrc(vec2 uv)
 {
     uv = clamp(uv, 0.0, 1.0);
     vec2 mag2 = uOutSize / uSrcSize;
-
-    // ── Horizontal MINIFICATION: box-average the covered source columns ──
-    // Neither branch below low-passes, and both are wrong when one output
-    // pixel covers more than one source column. That happens on every
-    // 560-wide mode (DHGR, 80-col, Chat Mauve, the OE demod output) whenever
-    // the screen widget is narrower than 560 physical pixels — MainWindow
-    // derives the target from the 280-dot geometry (`size.x = 280*s`), so
-    // magX = s/2 and any s < 2 minifies horizontally while magY = s still
-    // magnifies. `max(magX, magY)` hides that: at s = 1.5 the shortcut is
-    // skipped and the Catmull-Rom path runs, but Catmull-Rom is a
-    // RECONSTRUCTION filter, not a decimation one, so it aliases too. A flat
-    // 1-on/1-off 560-dot grid — which must present as a flat mid-grey —
-    // came out swinging the full 0..255 (307x230: min 0, max 255), i.e.
-    // scattered white dots and dotted lines, and single-dot vertical detail
-    // simply dropped out. The vertical axis never minifies (dstH >= 192 in
-    // all three aspect modes), so this stays horizontal-only and costs
-    // nothing on every path that magnifies.
-    //
-    // The average is taken in LIGHT, not in encoded values (2026-12-04): the
-    // columns one output pixel covers add on a screen as light does, so each
-    // tap is raised to the display gamma before the sum and the mean brought
-    // back. In encoded values a 1-on/1-off grid averaged to 128 — 22 % of the
-    // light of white, where the grid itself, seen at full size, gives 50 %
-    // (code 186). That was visible on a PAL //e line whose luminance carries
-    // the dot pattern (BurstMonitor.h kTrapOutStripeContrast): its colours
-    // are brighter and paler than the flat colour because of that very
-    // average, and a window narrower than 560 pixels lost the effect — the
-    // same picture changed brightness with the window's width. Same for
-    // 80-column text and DHGR single dots, which no longer dim when minified.
-    // [F] 2.2 for the host screen (sRGB is close to it; a wide-gamut or HDR
-    // panel differs).
-    // The same box serves up to a slight magnification (it then covers one
-    // or two columns), and the cubic below interpolates in light too: with
-    // only the minifying branch in light, a striped line was at 50 % of
-    // white's light under 557 pixels and 31-36 % above — the brightness jumped
-    // with the window's width the other way (bug hunt 2026-12-04, round 2).
     const vec3 kGamma = vec3(2.2);
-    if (mag2.x <= 1.25) {
-        const int kBox = 8;                          // columns: enough down to 80 px wide
-        // An exact box: each source column weighted by how much of it the
-        // output pixel covers, and sampled at its CENTRE (the sampler is
-        // bilinear: a tap between two columns would already be their encoded
-        // mean). Eight equal taps did for an encoded average; in light their
-        // rounding to whole columns showed as bands.
-        float w  = 1.0 / mag2.x;                     // columns per output pixel
-        float c  = uv.x * uSrcSize.x;
-        float lo = c - 0.5 * w, hi = c + 0.5 * w;
-        float t0 = floor(lo);
-        vec3  acc  = vec3(0.0);
-        float wsum = 0.0;
-        for (int i = 0; i < kBox; ++i) {
-            float t = t0 + float(i);
-            float cover = max(0.0, min(hi, t + 1.0) - max(lo, t));
-            if (cover <= 0.0) continue;
-            float x = clamp((t + 0.5) / uSrcSize.x, 0.5 / uSrcSize.x, 1.0 - 0.5 / uSrcSize.x);
-            acc  += cover * pow(texture(uSrc, vec2(x, uv.y)).rgb, kGamma);
-            wsum += cover;
-        }
-        return pow(acc / max(wsum, 1e-4), 1.0 / kGamma);
-    }
 
-    vec2 coord = uv * uSrcSize - 0.5;
-    vec2 f = fract(coord);
-    coord = floor(coord);
-    vec3 col = vec3(0.0);
+    // Taps per axis. A box w texels wide touches at most ceil(w) + 1 of them,
+    // so 8 taps hold any w <= 7. The worst cases the window can ask for:
+    // horizontally the UltraTerm's 1440 columns into the narrowest target,
+    // Measured NTSC at its 192-line floor (192 x 1.225 = 235 px), w = 6.1;
+    // vertically its 1024 rows into the 192-line floor of every aspect mode,
+    // w = 5.3. A smaller target (a caller other than the window) has w
+    // CLAMPED to 7: the box is then narrower than the output pixel and
+    // aliases, but every tap it keeps is still weighted exactly and the light
+    // it gathers still sums to one.
+    const int kTaps = 8;
+    bool boxX = mag2.x <= 1.25;
+    bool boxY = mag2.y < 1.0;
+    vec2 w  = min(1.0 / mag2, vec2(float(kTaps - 1)));   // texels per output pixel
+    vec2 c  = uv * uSrcSize;
+    vec2 t0 = vec2(boxX ? floor(c.x - 0.5 * w.x) : floor(c.x - 0.5) - 1.0,
+                   boxY ? floor(c.y - 0.5 * w.y) : floor(c.y - 0.5) - 1.0);
+    vec2 hc = 0.5 / uSrcSize;                          // half a texel
+
+    // The horizontal weights once; a Catmull-Rom axis leaves taps 4..7 at 0.
+    float wx[kTaps];
+    float sx[kTaps];
+    for (int i = 0; i < kTaps; ++i) {
+        float t = t0.x + float(i);
+        wx[i] = axisWeight(i, t0.x, c.x, w.x, boxX);
+        sx[i] = clamp((t + 0.5) / uSrcSize.x, hc.x, 1.0 - hc.x);
+    }
+    vec3  acc  = vec3(0.0);
     float wsum = 0.0;
-    for (int j = -1; j <= 2; ++j) {
-        for (int i = -1; i <= 2; ++i) {
-            vec2 offs = vec2(float(i), float(j));
-            vec2 samp = (coord + offs + 0.5) / uSrcSize;
-            float w = cubicWeight(offs.x - f.x) * cubicWeight(offs.y - f.y);
+    for (int j = 0; j < kTaps; ++j) {
+        float t  = t0.y + float(j);
+        float wy = axisWeight(j, t0.y, c.y, w.y, boxY);
+        if (wy == 0.0) continue;
+        float y = clamp((t + 0.5) / uSrcSize.y, hc.y, 1.0 - hc.y);
+        for (int i = 0; i < kTaps; ++i) {
+            if (wx[i] == 0.0) continue;
+            float k = wx[i] * wy;
             // Each tap is a texel centre, so the sampler adds nothing of its
             // own: the weights apply to light.
-            col += pow(texture(uSrc, clamp(samp, 0.0, 1.0)).rgb, kGamma) * w;
-            wsum += w;
+            acc  += k * pow(texture(uSrc, vec2(sx[i], y)).rgb, kGamma);
+            wsum += k;
         }
     }
     // The cubic's negative lobes can undershoot: no light is less than none.
-    return pow(max(col / max(wsum, 1e-4), vec3(0.0)), 1.0 / kGamma);
+    return pow(max(acc / max(wsum, 1e-4), vec3(0.0)), 1.0 / kGamma);
 }
 
 void main()
@@ -329,9 +383,16 @@ void main()
     // many scanline-units one OUTPUT pixel spans. Where the barrel warp
     // compresses the picture (the curved edges) that rises past ~1 and a
     // hard scanline pattern would alias into moiré, so we fade the
-    // modulation out exactly there. Because the pass now renders at the
-    // native on-screen resolution (see CrtEffectStack::process), this
-    // derivative is screen-pixel accurate — no resample beat downstream.
+    // modulation out exactly there. The derivative is taken against the
+    // pixels of THIS pass's target, which is the screen widget's size in
+    // ImGui units (see CrtEffectStack::process in the header): one physical
+    // pixel each on a standard-density screen and on Windows and X11 at any
+    // scale, so there it is screen-pixel accurate; on a 2x screen under
+    // macOS or Wayland each is 2x2 physical pixels and ImGui stretches the
+    // result (in the browser the compositor stretches the whole canvas), so
+    // at a 2x window (one source row = 2 target pixels, fwidth(outRow) = 1)
+    // scanAA is 0 and the scanlines are gone, though the screen has the 4
+    // physical pixels a row that would draw them.
     float outRow = uv.y * (uSrcSize.y * 2.0);
     float rowFw  = max(fwidth(outRow), 1e-4);
     float scanAA = clamp(1.0 - (rowFw - 0.5) / 0.5, 0.0, 1.0); // 1 crisp → 0 alias
@@ -491,8 +552,9 @@ void main()
 // bright-pass folded into the horizontal Gaussian's taps, so the vertical leg
 // blurs an already bright-passed picture and no pass is spent on the
 // threshold alone — then with uThreshold < 0 for the vertical leg.
-// [D] libretro glsl-shaders/bloom (hunterk, public domain); the knee and the
-//     folding are Casso's (`bloom_h.hlsl` @ 2d899adf).
+// [D] libretro glsl-shaders/bloom (hunterk, public domain) — revision not
+//     recorded when it was ported: to be re-pinned. The knee and the folding
+//     are Casso's (`bloom_h.hlsl` @ 2d899adf).
 // The nine weights are no one's: they are row 12 of Pascal's triangle with
 // its two outermost terms dropped — 924, 792, 495, 220, 66 over 4070.
 const char* kBloomFragmentShader = R"GLSL(
@@ -505,7 +567,25 @@ uniform float uThreshold;   // >= 0: bright-pass the taps; < 0: plain blur
 
 vec3 tap(vec2 uv)
 {
-    vec3 c = texture(uSrc, clamp(uv, 0.0, 1.0)).rgb;
+    // Beyond the picture is the tube's black border: a tap whose texel centre
+    // lies outside the picture brings no light, and a bilinear tap straddling
+    // the edge reads what a black texel beyond it would give (`inside`, its
+    // share of the edge texel), BEFORE the bright-pass, as a tap between two
+    // texels inside the picture does. The weights are not renormalised — the
+    // light that would come from beyond the edge is black.
+    // Reading the clamped edge texel instead (CLAMP_TO_EDGE) gave every tap
+    // off the picture the first or last column's light: a lone white column
+    // at x = 0 had a halo 4.5 times the same column's mid-picture (measured
+    // on this shader, 560 wide, radius 2, at 1120x768: 60 54 47 40 against
+    // 13 13 12 12), and so did
+    // every glyph stroke in text column 0 or 79 or the top or bottom row
+    // (2026-12-05).
+    vec2  size   = vec2(textureSize(uSrc, 0));
+    vec2  q      = uv * size;                        // texel k's centre at k + 0.5
+    vec2  in2    = clamp(min(q + 0.5, size + 0.5 - q), 0.0, 1.0);
+    float inside = in2.x * in2.y;
+    if (inside <= 0.0) return vec3(0.0);
+    vec3 c = texture(uSrc, clamp(uv, 0.0, 1.0)).rgb * inside;
     if (uThreshold < 0.0) return c;
     // Only bright pixels scatter. A hard cut would band as content crosses
     // the threshold, so the low end is a quadratic knee.
@@ -516,13 +596,78 @@ vec3 tap(vec2 uv)
     return c * (over / max(lum, 0.0001));
 }
 
+// Weight of Gaussian tap k (k = -4..4; 0 outside).
+float gaussW(float k)
+{
+    k = abs(k);
+    if (k < 0.5) return 0.227027;
+    if (k < 1.5) return 0.1945946;
+    if (k < 2.5) return 0.1216216;
+    if (k < 3.5) return 0.054054;
+    if (k < 4.5) return 0.016216;
+    return 0.0;
+}
+
+// The longest step, in texels, the wide path follows (see main).
+const float kMaxStepTexels = 8.0;
+const int   kMaxHalfTexels = 36;        // floor(4.5 * kMaxStepTexels + 0.5)
+
 void main()
 {
-    vec3 acc = tap(vUv) * 0.227027;
-    acc += (tap(vUv + uStep)       + tap(vUv - uStep))       * 0.1945946;
-    acc += (tap(vUv + uStep * 2.0) + tap(vUv - uStep * 2.0)) * 0.1216216;
-    acc += (tap(vUv + uStep * 3.0) + tap(vUv - uStep * 3.0)) * 0.054054;
-    acc += (tap(vUv + uStep * 4.0) + tap(vUv - uStep * 4.0)) * 0.016216;
+    // Texels of this pass's source between two taps, along its axis. The
+    // fragments sit on the source's texel centres (the pass renders at its
+    // size).
+    float sRaw = length(uStep * vec2(textureSize(uSrc, 0)));
+
+    // A step of at most one texel: nine bilinear taps, every texel reached.
+    if (sRaw < 1.001) {
+        vec3 acc = tap(vUv) * 0.227027;
+        acc += (tap(vUv + uStep)       + tap(vUv - uStep))       * 0.1945946;
+        acc += (tap(vUv + uStep * 2.0) + tap(vUv - uStep * 2.0)) * 0.1216216;
+        acc += (tap(vUv + uStep * 3.0) + tap(vUv - uStep * 3.0)) * 0.054054;
+        acc += (tap(vUv + uStep * 4.0) + tap(vUv - uStep * 4.0)) * 0.016216;
+        fragColor = vec4(acc, 1.0);
+        return;
+    }
+
+    // A longer step: each tap is a BOX as wide as the step, so the nine taps
+    // tile [-4.5 s, 4.5 s] and every texel in it is counted, weighted by how
+    // much of it each box covers and read at its centre (so the bright-pass
+    // sees texels, not a mix of two). Nine point taps two or more texels
+    // apart skipped the texels between them: the halo of a lone column came
+    // out striped, or as separate ghost copies of the column (2026-12-05).
+    // The boxes keep the taps' weights, so the halo's total light is
+    // unchanged, and a step of exactly one texel gives the nine point taps
+    // back. Past kMaxStepTexels the step is held there: the halo stops
+    // widening, and the loop stays bounded at 2 x 36 + 1 texels. applyBloom
+    // shrinks BOTH axes' steps by one factor before either reaches it, so
+    // the halo stops widening round instead of growing on one axis only;
+    // this min() is the shader's own guard. [F] 8 is a cost bound, not a
+    // display property: it serves every source up to 560 x 8 / radius
+    // texels wide (radius 6: 746, so the UltraTerm's 1440 columns and 1024
+    // rows lose width past radius ~3). Settled by: the cost of 73 taps a
+    // texel per pass (146 for the two) measured on the weakest GPU POM2
+    // supports.
+    float s    = min(sRaw, kMaxStepTexels);
+    vec2  unit = uStep / sRaw;                       // uv of one texel, along the axis
+    int   nHalf = int(floor(4.5 * s + 0.5));
+    vec3  acc  = vec3(0.0);
+    for (int i = 0; i <= 2 * kMaxHalfTexels; ++i) {
+        int m = i - nHalf;
+        if (m > nHalf) break;
+        float a  = float(m) - 0.5;                   // texel m spans [a, b]
+        float b  = float(m) + 0.5;
+        float ka = floor(a / s + 0.5);               // the boxes over a and b
+        float kb = floor(b / s + 0.5);
+        float wt;
+        if (ka == kb) {
+            wt = gaussW(ka);
+        } else {                                     // s > 1: two boxes at most
+            float e = (ka + 0.5) * s;
+            wt = gaussW(ka) * (e - a) + gaussW(kb) * (b - e);
+        }
+        acc += tap(vUv + unit * float(m)) * (wt / s);
+    }
     fragColor = vec4(acc, 1.0);
 }
 )GLSL";
@@ -657,11 +802,15 @@ bool CrtEffectStack::initialize()
 
 bool CrtEffectStack::createTextures(int w, int h)
 {
-    // w,h are the OUTPUT (on-screen) dimensions. Rendering the effect pass at
-    // native screen resolution is what lets the scanline / shadow-mask
-    // patterns be sampled finely enough to be analytically anti-aliased
-    // (fwidth in the shader) instead of moiréing — and avoids a second
-    // resample when ImGui blits the result 1:1.
+    // w,h are the OUTPUT dimensions: the screen widget's size in ImGui units.
+    // Rendering the effect pass at the widget's size, not the source's, is
+    // what lets the scanline / shadow-mask patterns be sampled finely enough
+    // to be analytically anti-aliased (fwidth in the shader) instead of
+    // moiréing. ImGui draws the result 1:1 where its units are physical
+    // pixels (a standard-density screen; Windows and X11 at any scale); on a
+    // 2x screen under macOS (Retina) or Wayland they are points and ImGui
+    // stretches it 2x each way, and in the browser they are CSS pixels and
+    // the compositor stretches the whole canvas — see process() in the header.
     outW = clampTexDim(w);
     outH = clampTexDim(h);
 
@@ -805,12 +954,32 @@ unsigned int CrtEffectStack::applyBloom(unsigned int srcTex, int srcW, int srcH)
     // One tap = `bloomRadius` dots of the 560-dot line, whatever the source's
     // own width, and the same distance on the SCREEN down the picture — so
     // the halo is round and keeps its share of the picture at any window
-    // size and in every video mode.
-    const float stepX = params.bloomRadius / 560.0f;
-    const float stepY = stepX * float(outW) / float(outH);
+    // size and in every video mode. In texels of the source that is
+    // radius x srcW / 560 across (2 on a 560-wide mode at the default
+    // radius 2) and radius x (outW / outH) x srcH / 560 down; the shader
+    // turns a step longer than one texel into boxes that cover it.
+    float stepX = params.bloomRadius / 560.0f;
+    float stepY = stepX * float(outW) / float(outH);
+    // The shader holds a step at 8 texels (kMaxStepTexels, [F] a cost bound:
+    // see kBloomFragmentShader). Held per axis, the two axes stopped at
+    // different radii and the halo became an ellipse: a 1440x216 picture
+    // shown 4:3 reached 8 texels across at radius 3.1 and never down, so at
+    // radius 6 the halo's RMS width was 8.4 px across against 15.8 px down
+    // (measured on this shader, 2026-12-05). Both steps shrink by ONE factor
+    // instead, so the halo stops widening round.
+    {
+        constexpr float kMaxStepTexels = 8.0f;   // the shader's own constant
+        const float longest = std::max(stepX * float(srcW), stepY * float(srcH));
+        if (longest > kMaxStepTexels) {
+            const float k = kMaxStepTexels / longest;
+            stepX *= k;
+            stepY *= k;
+        }
+    }
 
-    // The taps fall between texels: the source is sampled bilinearly here
-    // whatever filter the caller left on it, and gets that filter back.
+    // A step under one texel puts the taps between texels: the source is
+    // sampled bilinearly here whatever filter the caller left on it, and gets
+    // that filter back.
     GLint prevMin = GL_NEAREST, prevMag = GL_NEAREST;
     glBindTexture(GL_TEXTURE_2D, srcTex);
     glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &prevMin);
@@ -937,8 +1106,10 @@ unsigned int CrtEffectStack::process(unsigned int srcTex, int srcW, int srcH,
 
     // The UI uploads screenTexture / OE demod with GL_NEAREST for crisp 1:1
     // integer scaling when CRT is off. For the effect pass we temporarily
-    // switch to LINEAR so magnification is bilinear-smooth; the shader's
-    // sampleSrc() adds bicubic when upscaling further.
+    // switch to LINEAR. sampleSrc() itself does not rely on it — every one of
+    // its taps sits on a texel centre, where both filters return the texel
+    // and the kernel weights are its own — and the filter is put back after
+    // the draw.
     GLint prevMinFilter = GL_NEAREST;
     GLint prevMagFilter = GL_NEAREST;
     glBindTexture(GL_TEXTURE_2D, glassSrc);

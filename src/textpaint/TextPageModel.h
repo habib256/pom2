@@ -22,7 +22,11 @@
 //   * which screen code shows an ASCII character in a given attribute
 //     (normal / inverse / flashing / MouseText), and back;
 //   * which screen codes a character generator can show as a STABLE shape,
-//     the list the converter matches against.
+//     the list the converter matches against;
+//   * the Text tool's rules: the accented letters a NATIONAL character set
+//     draws and the codes they are typed at, the cursor (which stops past
+//     the page's last cell: nothing scrolls), where a first key with no
+//     cursor goes, and the page on the screen against the page edited.
 //
 // Pure and header-only: no ImGui, no host, no ROM file. Pinned by
 // text_art (tests/text_art_test.cpp).
@@ -59,7 +63,9 @@
 #define TEXTPAINT_TEXT_PAGE_MODEL_H
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace textpaint {
@@ -173,6 +179,183 @@ inline ScreenChar decodeScreenCode(uint8_t code, bool altChar, bool lowercase)
     return s;
 }
 
+// ── National character sets: what a typed accented letter becomes ─────────
+//
+// The export //e character generators redraw up to nine ASCII positions
+// with the letters of a national alphabet (French nine, German eight, UK
+// one). The positions and the letters, as POM2's catalogued dumps draw them:
+//
+//   [C] Read off the dumps' glyphs on 2026-12-05 (CharRomCatalog.cpp's
+//       files; the normal code's 8 rows inverted, dot 0 on the left), and
+//       the inverse $00-$3F twins and the ALTCHARSET inverse lower case
+//       $60-$7F checked to draw the same letter as the normal code:
+//         FR — apple2e_char_fr.rom (= apple2e_char_frca_unenh.rom, byte for
+//              byte), apple2e_char_frca.rom, 342-0274-a.e9 bank 0:
+//              # £   @ à   [ °   \ ç   ] §   { é   | ù   } è   ~ ¨
+//              (` stays the grave accent)
+//         DE — apple2e_char_de.rom, apple2e_char_de_improved.rom:
+//              @ §   [ Ä   \ Ö   ] Ü   { ä   | ö   } ü   ~ ß
+//              The two files differ at glyphs $40-$5F (the improved one has
+//              MouseText there, the other the inverse capitals: an
+//              unenhanced part) and at the four lower-case letters ä ö ü ß
+//              (normal $FB-$FE, ALTCHARSET inverse $7B-$7E): the same
+//              letters, drawn differently — the dots of ä ö ü a row higher
+//              with a blank row under them, ß without its descender.
+//         UK — apple2e_char_uk.rom, apple2e_char_uk_unenh.rom:  # £
+//              (a £ of its own, not the French part's)
+//       342-0274-a.e9 bank 1 draws the US set at these codes.
+//   [B] The ISO 646 national versions they follow, from the ISO-IR register
+//       (ITSCJ, itscj.ipsj.or.jp/ir/NNN.pdf; the page images read
+//       2026-12-05):
+//         ISO-IR 21 (p. 3.89), German, DIN 66003 (June 1974): @ § [ Ä \ Ö
+//           ] Ü { ä | ö } ü ~ ß — the DE dumps' eight.
+//         ISO-IR 25 (p. 3.94), French, NF Z 62-010 (1973): # £ @ à [ °
+//           \ ç ] § { é | ù } è ~ ¨, ` the grave accent — the FR dumps'
+//           nine. Withdrawn in 1985 for ISO-IR 69 (p. 3.228), NF Z 62-010
+//           (1982), which also puts µ at 6/0 (`): the dumps follow 1973.
+//         ISO-IR 4 (p. 3.9), UK, BS 4730: # £, and 7/14 (~) an overline —
+//           which the UK dumps do NOT redraw: they keep the tilde.
+//
+// Which set the machine runs is read off the glyphs it draws
+// (nationalSetFromGlyphs below): an unknown shape gives None, and an
+// accented letter is then refused by name.
+
+enum class NationalSet : uint8_t { None = 0, French, German, UK };
+
+namespace detail {
+struct NationalPair { unsigned latin1; char ascii; };
+// Latin-1 code point -> the ASCII position the set draws it at (table above).
+inline constexpr NationalPair kFrench[] = {
+    {0xA3, '#'}, {0xE0, '@'}, {0xB0, '['}, {0xE7, '\\'}, {0xA7, ']'},
+    {0xE9, '{'}, {0xF9, '|'}, {0xE8, '}'}, {0xA8, '~'} };
+inline constexpr NationalPair kGerman[] = {
+    {0xA7, '@'}, {0xC4, '['}, {0xD6, '\\'}, {0xDC, ']'},
+    {0xE4, '{'}, {0xF6, '|'}, {0xFC, '}'}, {0xDF, '~'} };
+inline constexpr NationalPair kUK[] = { {0xA3, '#'} };
+
+template <std::size_t N>
+inline int findLatin1(const NationalPair (&t)[N], unsigned ch)
+{
+    for (const NationalPair& p : t) if (p.latin1 == ch) return static_cast<unsigned char>(p.ascii);
+    return -1;
+}
+template <std::size_t N>
+inline unsigned findAscii(const NationalPair (&t)[N], unsigned ascii)
+{
+    for (const NationalPair& p : t) if (static_cast<unsigned char>(p.ascii) == ascii) return p.latin1;
+    return ascii;
+}
+} // namespace detail
+
+/// The ASCII position at which set `n` draws Latin-1 / Unicode `ch`, or -1.
+inline int nationalAscii(unsigned ch, NationalSet n)
+{
+    switch (n) {
+    case NationalSet::French: return detail::findLatin1(detail::kFrench, ch);
+    case NationalSet::German: return detail::findLatin1(detail::kGerman, ch);
+    case NationalSet::UK:     return detail::findLatin1(detail::kUK, ch);
+    case NationalSet::None:   break;
+    }
+    return -1;
+}
+
+/// The character set `n` draws at ASCII position `ascii` — the national
+/// letter where it redrew one, else `ascii` itself.
+inline unsigned nationalGlyphAt(unsigned ascii, NationalSet n)
+{
+    switch (n) {
+    case NationalSet::French: return detail::findAscii(detail::kFrench, ascii);
+    case NationalSet::German: return detail::findAscii(detail::kGerman, ascii);
+    case NationalSet::UK:     return detail::findAscii(detail::kUK, ascii);
+    case NationalSet::None:   break;
+    }
+    return ascii;
+}
+
+/// Why a typed character was not written.
+enum class TypeRefusal : uint8_t {
+    None = 0,
+    NotInSet,       ///< the machine's character set does not draw it at all
+    Redrawn,        ///< an ASCII character whose position a national set redrew
+    NoGlyphInAttr,  ///< the set draws it, but not in this attribute
+};
+
+struct TypedCode {
+    int code = -1;                         ///< the screen code, or -1
+    TypeRefusal why = TypeRefusal::None;
+    unsigned shownInstead = 0;             ///< Redrawn: what that code shows
+};
+
+/// The screen code a typed character (a Unicode code point, as the host's
+/// keyboard gives it) takes in attribute `a` on a set with national
+/// variant `n` — screenCode, plus the national letters:
+///   * a national letter goes to its ASCII position, in every attribute
+///     that draws that position AS ITSELF: a letter at a lower-case
+///     position ({ | } ~) has no inverse twin with ALTCHARSET off, no
+///     flashing one, and folding it to the capitals would write another
+///     letter (é -> [ = °): refused instead;
+///   * an ASCII character whose position the set redrew is refused (the
+///     page would show the national letter, not the key typed);
+///   * MouseText is glyphs by index, never a national letter.
+inline TypedCode typedScreenCode(unsigned ch, Attr a, bool altChar, bool lowercase, NationalSet n)
+{
+    TypedCode t;
+    if (ch < 0x80) {
+        const unsigned shown = nationalGlyphAt(ch, n);
+        if (shown != ch && a != Attr::MouseText) {
+            t.why = TypeRefusal::Redrawn;
+            t.shownInstead = shown;
+            return t;
+        }
+        t.code = screenCode(ch, a, altChar, lowercase);
+        if (t.code < 0) {
+            t.why = ch >= 0x20 && ch <= 0x7E ? TypeRefusal::NoGlyphInAttr : TypeRefusal::NotInSet;
+            return t;
+        }
+        // A lower-case position folded to its capital (screenCode's rule)
+        // lands on a redrawn position too: ` inverse is @, which a French
+        // set draws as à.
+        const bool folded = ch >= 0x60 && a != Attr::MouseText &&
+                            !(lowercase && (a == Attr::Normal || (a == Attr::Inverse && altChar)));
+        if (folded && nationalGlyphAt(ch - 0x20, n) != ch - 0x20) {
+            t.code = -1;
+            t.why = TypeRefusal::NoGlyphInAttr;
+        }
+        return t;
+    }
+    const int ascii = nationalAscii(ch, n);
+    if (ascii < 0) { t.why = TypeRefusal::NotInSet; return t; }
+    const bool lowerPos = ascii >= 0x60;
+    const bool drawnAsItself = a == Attr::Normal ? (!lowerPos || lowercase)
+                             : a == Attr::Inverse ? (!lowerPos || (lowercase && altChar))
+                             : a == Attr::Flash ? !lowerPos
+                             : false;   // MouseText
+    t.code = drawnAsItself ? screenCode(static_cast<unsigned>(ascii), a, altChar, lowercase) : -1;
+    if (t.code < 0) t.why = TypeRefusal::NoGlyphInAttr;
+    return t;
+}
+
+/// A code point as UTF-8 (for the status line: "no 'é'").
+inline std::string utf8Char(unsigned cp)
+{
+    std::string s;
+    if (cp < 0x80) s += static_cast<char>(cp);
+    else if (cp < 0x800) {
+        s += static_cast<char>(0xC0 | (cp >> 6));
+        s += static_cast<char>(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        s += static_cast<char>(0xE0 | (cp >> 12));
+        s += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        s += static_cast<char>(0x80 | (cp & 0x3F));
+    } else {
+        s += static_cast<char>(0xF0 | (cp >> 18));
+        s += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+        s += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        s += static_cast<char>(0x80 | (cp & 0x3F));
+    }
+    return s;
+}
+
 /// What a character generator offers.
 struct CharSet {
     bool altSet    = false;   ///< it has an alternate set (a //e-class 4 KB part)
@@ -197,6 +380,72 @@ inline bool hasMouseText(const GlyphRows& alt)
         for (int r = 0; r < kCellH; ++r)
             if ((alt[0x40 + i][r] & 0x7F) != (alt[i][r] & 0x7F)) return true;
     return false;
+}
+
+// ── Which national set a generator is, from its glyphs ──────────────────────
+//
+// The generator the machine runs is identified by what it DRAWS at the nine
+// positions a national set may redraw (the normal codes of # @ [ \ ] { | }
+// ~), not by a name: a session load restores the session's character ROM
+// whatever the toolbar says, and a user-replaced dump has no catalogue row.
+//
+//   [C] The reference shapes, read off the dumps on 2026-12-05 (normal
+//       code, 8 rows, each byte XOR $FF & $7F, dot 0 in bit 0, row 0 the
+//       most significant byte below): US = apple2e_char_us.rom (the same in
+//       apple2e_char_us_unenh.rom, apple2e_char.rom and 342-0274-a.e9
+//       bank 1); FR = apple2e_char_fr.rom (the same in apple2e_char_frca.rom,
+//       apple2e_char_frca_unenh.rom, 342-0274-a.e9 bank 0); DE =
+//       apple2e_char_de.rom, then apple2e_char_de_improved.rom where it
+//       differs; UK = apple2e_char_uk.rom (the same in
+//       apple2e_char_uk_unenh.rom). A set is recognised only when ALL nine
+//       positions match its shapes — the UK's eight unredrawn ones included
+//       — so a custom or unknown generator (ReActive's @, a French Touch
+//       block font) is None.
+
+namespace detail {
+inline constexpr uint8_t kNationalCodes[9] = { 0xA3, 0xC0, 0xDB, 0xDC, 0xDD, 0xFB, 0xFC, 0xFD, 0xFE };
+//                                             #     @     [     \     ]     {     |     }     ~
+struct NationalShapes { NationalSet set; uint64_t shape[9][2]; };   // up to two drawings a position
+inline constexpr uint64_t kUsA3 = 0x14143E143E141400ull, kUsC0 = 0x1C222A3A1A023C00ull,
+                          kUsDB = 0x3E06060606063E00ull, kUsDC = 0x0002040810200000ull,
+                          kUsDD = 0x3E30303030303E00ull, kUsFB = 0x380C0C060C0C3800ull,
+                          kUsFC = 0x0808080808080808ull, kUsFD = 0x0E18183018180E00ull,
+                          kUsFE = 0x2C1A000000000000ull;
+inline constexpr NationalShapes kNationalShapes[] = {
+    { NationalSet::French, {
+        {0x1C02020702023D00ull, 0}, {0x10201C203C223C00ull, 0}, {0x0814080000000000ull, 0},
+        {0x00003C02023C1008ull, 0}, {0x3C021C221C201E00ull, 0}, {0x20101C223E023C00ull, 0},
+        {0x0408222222322C00ull, 0}, {0x10201C223E023C00ull, 0}, {0x2200000000000000ull, 0} } },
+    { NationalSet::German, {
+        {kUsA3, 0}, {0x3C021C221C201E00ull, 0}, {0x220814223E222200ull, 0},
+        {0x221C222222221C00ull, 0}, {0x2200222222221C00ull, 0},
+        {0x00221C203C223C00ull, 0x22001C203C223C00ull}, {0x00221C2222221C00ull, 0x22001C2222221C00ull},
+        {0x0022002222322C00ull, 0x2200222222322C00ull}, {0x1E22221E22221A02ull, 0x1C22221222221200ull} } },
+    { NationalSet::UK, {
+        {0x3844040E04047A00ull, 0}, {kUsC0, 0}, {kUsDB, 0}, {kUsDC, 0}, {kUsDD, 0},
+        {kUsFB, 0}, {kUsFC, 0}, {kUsFD, 0}, {kUsFE, 0} } },
+};
+inline uint64_t glyphShape(const std::array<uint8_t, kCellH>& rows)
+{
+    uint64_t v = 0;
+    for (uint8_t r : rows) v = (v << 8) | (r & 0x7Fu);
+    return v;
+}
+} // namespace detail
+
+/// The national variant generator `g` draws (its normal codes as the screen
+/// shows them), or None for the US set and for any shape it does not know.
+inline NationalSet nationalSetFromGlyphs(const GlyphRows& g)
+{
+    for (const detail::NationalShapes& n : detail::kNationalShapes) {
+        bool all = true;
+        for (int i = 0; i < 9 && all; ++i) {
+            const uint64_t v = detail::glyphShape(g[detail::kNationalCodes[i]]);
+            all = v == n.shape[i][0] || (n.shape[i][1] != 0 && v == n.shape[i][1]);
+        }
+        if (all) return n.set;
+    }
+    return NationalSet::None;
 }
 
 /// Whether `code` flashes: $40-$7F of the primary set — and of a part with
@@ -270,6 +519,164 @@ inline bool everyByteIsACellOrAHole()
     for (int off = 0; off < kPageBytes; ++off)
         if (!seen[static_cast<std::size_t>(off)] && !isScreenHole(off)) return false;
     return true;
+}
+
+// ── The Text tool's cursor ──────────────────────────────────────────────────
+//
+// A cell, or PAST the page's last cell: the page does not scroll, so once
+// the last cell is written the next key has nowhere to go — it writes
+// nothing and the editor says the page is full (it used to overwrite the
+// last cell again, silently).
+
+struct TypingCursor {
+    int  x = 0, y = 0;
+    bool pastEnd = false;   ///< the last cell is written; nothing more fits
+};
+
+/// After a character is written at `c`: the next cell, the end of a row
+/// going on to the start of the next, the last cell to pastEnd.
+inline TypingCursor cursorAfterType(TypingCursor c, int cols)
+{
+    if (c.pastEnd) return c;
+    if (c.x + 1 < cols) ++c.x;
+    else if (c.y + 1 < kRows) { c.x = 0; ++c.y; }
+    else c.pastEnd = true;
+    return c;
+}
+
+/// Successive keys make ONE undo step, a typing run — but a run starts only
+/// with a key that wrote something. A key that changed nothing (a space typed
+/// over a space) pushed no step; had it started the run, the next key would
+/// merge into whatever step was last — a Pencil stroke, a Clear page — and
+/// one Undo would take both (review, 2026-12-05).
+inline bool typingRunAfterKey(bool runBefore, bool wrote) { return runBefore || wrote; }
+
+/// Return: the next row at `homeX` (the column clicked). False on the last
+/// row — the cursor stays where it is, the page is full.
+inline bool cursorAfterReturn(TypingCursor& c, int homeX)
+{
+    if (c.y + 1 >= kRows) return false;
+    c = TypingCursor{homeX, c.y + 1, false};
+    return true;
+}
+
+/// Backspace: the cell it blanks, the cursor left on it. Past the end it is
+/// the last cell itself; at the first cell there is none (false).
+inline bool cursorAfterBackspace(TypingCursor& c, int cols)
+{
+    if (c.pastEnd) { c.pastEnd = false; return true; }
+    if (c.x > 0) { --c.x; return true; }
+    if (c.y > 0) { c.x = cols - 1; --c.y; return true; }
+    return false;
+}
+
+/// The arrows. Left from past the end lands on the last cell; right and
+/// down there stay past it; the end of a row wraps both ways.
+inline TypingCursor cursorAfterArrow(TypingCursor c, int dx, int dy, int cols)
+{
+    if (c.pastEnd) {
+        if (dx > 0 || dy > 0 || (dx == 0 && dy == 0)) return c;
+        c.pastEnd = false;
+        if (dx < 0) return c;
+    }
+    if (dx < 0) {
+        if (c.x > 0) --c.x;
+        else if (c.y > 0) { c.x = cols - 1; --c.y; }
+    } else if (dx > 0) {
+        if (c.x + 1 < cols) ++c.x;
+        else if (c.y + 1 < kRows) { c.x = 0; ++c.y; }
+    }
+    c.y = c.y + dy < 0 ? 0 : c.y + dy >= kRows ? kRows - 1 : c.y + dy;
+    return c;
+}
+
+/// Where a printable key puts the cursor when the Text tool is selected but
+/// no cursor is on (the key then TYPES there, it is not a tool shortcut):
+/// the cell under the mouse when the mouse is over the page, else where the
+/// cursor last was (pastEnd kept), else the top-left cell — `last` starts
+/// there.
+inline TypingCursor cursorForFirstKey(bool overCanvas, int hoverX, int hoverY,
+                                      TypingCursor last, int cols)
+{
+    auto clampTo = [](int v, int hi) { return v < 0 ? 0 : v > hi ? hi : v; };
+    if (overCanvas && hoverX >= 0 && hoverY >= 0)
+        return TypingCursor{clampTo(hoverX, cols - 1), clampTo(hoverY, kRows - 1), false};
+    last.x = clampTo(last.x, cols - 1);
+    last.y = clampTo(last.y, kRows - 1);
+    return last;
+}
+
+// ── The page on the Apple II's screen ───────────────────────────────────────
+//
+// The editor writes one text page; the screen may show the other, the
+// other width, or graphics. Typing then changes nothing visible, so the
+// editor OPENS on the page the screen shows and says so whenever they
+// differ. [B] the scanned page is hgrpaint::scannedVideoPage's (Sather,
+// Understanding the Apple IIe, Table 8.7 (p. 8-21): PAGE2 selects the page
+// only with 80STORE off), which the caller reduces to this. A card with its
+// own picture on the monitor (a Videx Videoterm under TEXT + AN0 on a ][ /
+// ][+, an UltraTerm, a VidHD in Super Hi-Res) hides the Apple's text page
+// whatever the switches say: the host reports that frame's picture
+// (`cardPicture`, POM2's own display state — Apple2Display::
+// cardVideoOnScreen — not a hardware claim).
+
+struct ScreenText {
+    bool text  = false;   ///< TEXT mode: the whole page is on screen
+    bool mixed = false;   ///< graphics with MIXED: the page's rows 20-23 are
+    bool page2 = false;   ///< the text page those come from
+    bool col80 = false;   ///< in 80 columns (80COL on a //e)
+    bool cardPicture = false;   ///< a card's own picture is on the monitor
+};
+
+/// The page and width to open on: the screen's, when it shows text (or the
+/// mixed rows); otherwise — graphics, or a card's picture — the ones given
+/// (the saved pick) are kept. 80
+/// columns only with an aux bank (`has80`).
+inline void pageToOpenOn(const ScreenText& s, bool has80, bool& page2, bool& col80)
+{
+    if (s.cardPicture || (!s.text && !s.mixed)) return;
+    page2 = s.page2;
+    col80 = s.col80 && has80;
+}
+
+enum class PageOnScreen : uint8_t {
+    Same = 0,        ///< what is edited is what is shown
+    MixedRows,       ///< the same page, but only its last four rows show
+    Graphics,        ///< no text on screen at all
+    OtherPage,       ///< the screen shows the other text page
+    OtherWidth,      ///< the same page in the other width
+    OtherPageAndWidth,
+    CardPicture,     ///< a card's picture is on the monitor, no Apple text page
+};
+
+inline PageOnScreen pageOnScreen(const ScreenText& s, bool page2, bool col80)
+{
+    if (s.cardPicture) return PageOnScreen::CardPicture;
+    if (!s.text && !s.mixed) return PageOnScreen::Graphics;
+    const bool p = s.page2 != page2, w = s.col80 != col80;
+    if (p && w) return PageOnScreen::OtherPageAndWidth;
+    if (p) return PageOnScreen::OtherPage;
+    if (w) return PageOnScreen::OtherWidth;
+    return s.text ? PageOnScreen::Same : PageOnScreen::MixedRows;
+}
+
+/// The note for it (empty when the page is the one shown).
+inline std::string pageOnScreenNote(PageOnScreen m, const ScreenText& s)
+{
+    const std::string shown = std::string("page ") + (s.page2 ? "2" : "1") +
+                              (s.col80 ? " in 80 columns" : " in 40 columns");
+    switch (m) {
+    case PageOnScreen::Same:      return {};
+    case PageOnScreen::MixedRows: return "Mixed graphics: only rows 20-23 of this page are on screen";
+    case PageOnScreen::Graphics:  return "The screen shows graphics: this page is in memory only";
+    case PageOnScreen::CardPicture:
+        return "The screen shows a card's own picture (an 80-column or video card): this page is in memory only";
+    case PageOnScreen::OtherPage:
+    case PageOnScreen::OtherPageAndWidth:
+    case PageOnScreen::OtherWidth:
+        return "Not the page on screen: the Apple II shows " + shown;
+    }
+    return {};
 }
 
 } // namespace textpaint

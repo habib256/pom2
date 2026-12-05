@@ -90,11 +90,43 @@ public:
 
     // Apply the enabled effect layers to RGBA source texture `srcTex`
     // (logical size srcW × srcH — drives the scanline/mask frequency), and
-    // render the result at the on-screen target size dstW × dstH. Rendering
-    // at native output resolution lets the scanline/mask patterns be
-    // analytically anti-aliased (no barrel moiré) and lets ImGui blit the
-    // result 1:1 (no resample beat). Returns a GL texture name (dstW × dstH),
-    // or 0 when not available().
+    // render the result at the target size dstW × dstH. Rendering at the
+    // target's size, not the source's, lets the scanline/mask patterns be
+    // analytically anti-aliased (no barrel moiré). Returns a GL texture name
+    // (dstW × dstH), or 0 when not available().
+    //
+    // [F] Known limit, HiDPI: MainWindow passes the screen widget's size in
+    // ImGui units (MainWindow_Screen.cpp, `dstW`/`dstH`). ImGui's GLFW
+    // backend takes io.DisplaySize from glfwGetWindowSize and the ratio to
+    // glfwGetFramebufferSize as io.DisplayFramebufferScale
+    // (imgui_impl_glfw.cpp ImGui_ImplGlfw_GetWindowSizeAndFramebufferScale @
+    // b334d19b, the imgui_pin.env commit; that ratio is forced to 1 on X11).
+    // What a unit is therefore depends on the host:
+    // - macOS (Retina) and Wayland at 2x: POINTS. The window is half the
+    //   framebuffer each way and ImGui stretches the result 2x, so the pass
+    //   works at half the physical resolution on each axis: 80-column text
+    //   and DHGR (560 wide) are minified by the box filter in a window under
+    //   560 points (1120 physical pixels) and then stretched; the scanlines'
+    //   anti-alias (scanAA) reaches 0 at a 2x window, where the screen has 4
+    //   physical pixels a source row, and the mask's fade (maskAA) is judged
+    //   against points too.
+    // - Windows and X11 at 200 %: physical pixels. POM2 sets no
+    //   GLFW_SCALE_TO_MONITOR, the window is as large as its framebuffer,
+    //   and the UI is enlarged in pixels by MainWindow::setDpiScale
+    //   (main.cpp, ImGui_ImplGlfw_GetContentScaleForWindow) — the pass
+    //   already renders at the screen's resolution.
+    // - The browser: CSS pixels. The canvas's backing store is kept in CSS
+    //   pixels (main.cpp, the Emscripten canvas fit), DisplayFramebufferScale
+    //   is 1, and on a HiDPI screen it is the browser's compositor that
+    //   stretches the whole canvas, UI included.
+    // Kept on purpose on macOS and Wayland: the per-monitor presets have no
+    // photograph or measurement behind them (CrtPresets.h) and were set at
+    // this resolution, and rendering at physical pixels costs 4x the
+    // fragments and changes how finely the mask and the scanlines are drawn
+    // — the owner's call. Settled by: the presets re-tuned against a render
+    // at ImGui's DisplayFramebufferScale, compared side by side on a 2x
+    // macOS screen. In the browser that render would change nothing: the
+    // canvas itself would have to be sized in device pixels first.
     unsigned int process(unsigned int srcTex, int srcW, int srcH,
                          int dstW, int dstH);
 

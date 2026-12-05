@@ -160,6 +160,32 @@ inline void holdNote(Flow& row, const std::string& text, const char* tip)
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n\n%s", text.c_str(), tip);
 }
 
+/// The flag behind keysAreText(): one per process (an inline function's
+/// static is shared by every translation unit).
+inline bool& keysAreTextFlag()
+{
+    static bool flag = false;
+    return flag;
+}
+
+/// This frame the calling editor's keys are TEXT — characters typed into
+/// the page, not shortcuts. Narrower than holdKeyboard(), which an editor
+/// also calls for its shortcuts: a host that maps a modifier to something
+/// else (POM2's Alt keys are the Apple's Open- / Solid-Apple, and a macOS
+/// AZERTY Option types [ ] { } |) lets go of that mapping while it is set
+/// (POM2: HostAltKeys.h). An ImGui text field needs no call — the host sees
+/// io.WantTextInput. Frame-scoped: the host reads and clears it once a
+/// frame (takeKeysAreText), so an editor calls it every frame it types.
+inline void keysAreText() { keysAreTextFlag() = true; }
+
+/// Host side: did an editor declare text keys since the last call? Clears.
+inline bool takeKeysAreText()
+{
+    const bool was = keysAreTextFlag();
+    keysAreTextFlag() = false;
+    return was;
+}
+
 /// The keyboard is the calling window's from THIS frame's end on — the
 /// editors' rule: a focused editor owns the keys it handles. Two writes,
 /// because of when each is read:

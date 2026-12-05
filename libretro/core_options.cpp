@@ -72,9 +72,9 @@ const std::vector<Option>& options()
         // ---- System ----------------------------------------------------
         {"pom2_machine", "system", "Machine (restart)", "Machine (redémarrage)",
          "Automatic picks the machine a WOZ disk names, then the first one whose firmware is in "
-         "system/pom2: //e Enhanced, //e, ][+, //c.",
+         "system/pom2: //e Enhanced, //e, //c, ][+, //c Plus, ][.",
          "Automatique choisit la machine qu'indique un disque WOZ, puis la première dont le firmware "
-         "est dans system/pom2 : //e Enhanced, //e, ][+, //c.",
+         "est dans system/pom2 : //e Enhanced, //e, //c, ][+, //c Plus, ][.",
          {{"auto", "Automatic", "Automatique"},
           {"iie-enhanced", "Apple //e Enhanced (65C02)", "Apple //e Enhanced (65C02)"},
           {"iie", "Apple //e (6502)", "Apple //e (6502)"},
@@ -146,6 +146,23 @@ const std::vector<Option>& options()
           {"mono-green", "Monochrome green", "Monochrome vert"},
           {"mono-amber", "Monochrome amber", "Monochrome ambre"},
           {"rgb", "RGB (Le Chat Mauve card)", "RVB (carte Le Chat Mauve)"}}},
+        // The values are the application's `pal_monitor` spellings
+        // (BurstMonitor.h palMonitorKey), read back with palMonitorFromKey.
+        {"pom2_pal_monitor", "video", "PAL monitor", "Moniteur PAL",
+         "The monitor a PAL //e's composite picture is decoded by. The two differ only where TEXT and "
+         "graphics share the screen: how they answer a shortened or missing colour burst. Only the JVC "
+         "was photographed on a real machine.",
+         "Le moniteur qui décode l'image composite d'un //e PAL. Les deux ne diffèrent que là où TEXT et "
+         "graphisme partagent l'écran : leur réponse à une salve de couleur raccourcie ou absente. Seul le "
+         "JVC a été photographié sur une vraie machine.",
+         {{"jvc_tm1010pn", "JVC TM-1010PN", "JVC TM-1010PN"},
+          {"philips_cm8802", "Philips CM8802", "Philips CM8802"}}},
+        {"pom2_cross_colour", "video", "PAL cross-colour", "Cross-colour PAL",
+         "The fine coloured texture of a PAL //e line whose luminance still carries the dot pattern. "
+         "50% is the model's figure; its real strength was not measured.",
+         "La fine texture colorée d'une ligne de //e PAL dont la luminance porte encore les points. "
+         "50 % est la valeur du modèle ; son intensité réelle n'a pas été mesurée.",
+         percent(0, 100, 25, 50)},
         {"pom2_rgb_card", "video", "Le Chat Mauve RGB card (restart)", "Carte RVB Le Chat Mauve (redémarrage)",
          "The Féline in slot 7 of a ][+ or //e, the RGB adapter on a //c. Its RGB monitor shows double "
          "hi-res without colour fringes.",

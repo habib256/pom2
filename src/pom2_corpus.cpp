@@ -37,6 +37,7 @@
 // failed. Exit: 0 = nothing failed, 1 = a check changed or is unrecorded, a
 // setup failed; 2 = usage or manifest error; 77 = no title could run.
 
+#include "BurstMonitor.h"
 #include "CorpusManifest.h"
 #include "CpuClock.h"
 #include "ResourcePaths.h"
@@ -129,7 +130,7 @@ pom2::Machine machineFor(pom2::SystemProfile p)
 {
     using P = pom2::SystemProfile;
     switch (p) {
-    case P::AppleII:
+    case P::AppleII:               return pom2::Machine::AppleII;   // its own burst gate
     case P::AppleIIPlus:           return pom2::Machine::AppleIIPlus;
     case P::AppleIIeUnenhanced:
     case P::AppleIIeUnenhancedPAL: return pom2::Machine::AppleIIe;
@@ -287,6 +288,14 @@ TitleResult runTitle(const Title& t, const Options& opt,
     cc.machine = machine;
     cc.timing = pal ? pom2::VideoTiming::PAL : pom2::VideoTiming::NTSC;
     pom2::Core core(cc);
+    // The manifest's monitor lines, only where a title names them: what it
+    // does not name keeps the SDK's own default. The name was checked at
+    // load (main).
+    if (!t.palMonitor.empty())
+        core.setPalMonitor(pom2::palMonitorFromKey(t.palMonitor.c_str()) == pom2::PalMonitor::PhilipsCm8802
+                               ? pom2::PalMonitorModel::PhilipsCm8802
+                               : pom2::PalMonitorModel::JvcTm1010pn);
+    if (t.crossColour) core.setCrossColour(*t.crossColour);
     if (!core.loadRom(rom, pom2::profileUsesLowerRomHalf(profile)))
         return fail("loadRom: " + core.lastError());
     if (!core.loadCharacterRom(chr)) return fail("loadCharacterRom: " + core.lastError());
@@ -565,6 +574,14 @@ int main(int argc, char** argv)
             std::fprintf(stderr, "%s:%d: unknown profile '%s' (canonical keys: ii, ii+, "
                          "iie-u, iie, iic, iic+, iie-u-pal, iie-pal, iic-pal)\n",
                          pom2::utf8(opt.manifest).c_str(), t.line, t.profile.c_str());
+            return 2;
+        }
+        pom2::PalMonitor monitor{};
+        if (!t.palMonitor.empty() && !pom2::parsePalMonitorKey(t.palMonitor.c_str(), monitor)) {
+            std::fprintf(stderr, "%s:%d: unknown PAL monitor '%s' (%s or %s)\n",
+                         pom2::utf8(opt.manifest).c_str(), t.palMonitorLine, t.palMonitor.c_str(),
+                         pom2::palMonitorKey(pom2::PalMonitor::JvcTm1010pn),
+                         pom2::palMonitorKey(pom2::PalMonitor::PhilipsCm8802));
             return 2;
         }
     }

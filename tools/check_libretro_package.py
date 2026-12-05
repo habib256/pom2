@@ -4,13 +4,12 @@ then render the shipped shader presets."""
 import argparse
 import hashlib
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import zipfile
-
-from PIL import Image, ImageChops, ImageStat
 
 PRESETS = ("pom2-composite", "pom2-monochrome", "pom2-monochrome-white", "pom2-rgb-peritel")
 GLASS_PASSES = ("pom2-cable", "pom2-bloom-h", "pom2-bloom-v", "pom2-glass", "pom2-present")
@@ -39,7 +38,52 @@ def run_game(executable, config, module, disk, directory, evidence, frames, labe
     return screenshot
 
 
+def check_contents(path):
+    """What the ZIP holds, read without RetroArch.
+
+    The notices travel with the core (LICENSE, THIRD-PARTY.md), the audit
+    stays online (no compatibility.md), SHA256SUMS lists every other member
+    and nothing else, and no link in its Markdown needs the source tree: a
+    `](target)`, a reference definition, or an HTML href / src / srcset /
+    poster value is absolute (http:, https:, mailto:) or an anchor (#).
+    """
+    with zipfile.ZipFile(path) as archive:
+        names = set(archive.namelist())
+        for required in ("doc/pom2/LICENSE", "doc/pom2/THIRD-PARTY.md", "doc/pom2/README.md",
+                         "doc/pom2/SHA256SUMS"):
+            if required not in names:
+                raise RuntimeError(f"package lacks {required}")
+        if "doc/pom2/compatibility.md" in names:
+            raise RuntimeError("package still carries doc/pom2/compatibility.md (it stays online)")
+        listed = set()
+        for line in archive.read("doc/pom2/SHA256SUMS").decode().splitlines():
+            digest, name = line.split("  ", 1)
+            listed.add(name)
+        if names != listed | {"doc/pom2/SHA256SUMS"}:
+            raise RuntimeError("package members and SHA256SUMS disagree: unlisted "
+                               f"{sorted(names - listed - {'doc/pom2/SHA256SUMS'})}, missing {sorted(listed - names)}")
+        allowed = re.compile(r"^(https?:|mailto:|#)")
+        for name in sorted(n for n in names if n.endswith(".md")):
+            text = archive.read(name).decode()
+            # Code is not a link: fenced blocks and code spans go first.
+            text = re.sub(r"(?ms)^ {0,3}(```|~~~).*?^ {0,3}\1[^\n]*$", "", text)
+            text = re.sub(r"`[^`\n]*`", "", text)
+            targets = re.findall(r"\]\(\s*<?([^)\s>]*)", text)
+            targets += re.findall(r"(?m)^ {0,3}\[[^\]^][^\]]*\]:\s*<?([^\s>]+)", text)
+            for tag in re.findall(r"<[A-Za-z][^>]*>", text):
+                for value in re.findall(r"(?:^|[\s<])(?:href|src|srcset|poster)\s*=\s*"
+                                        r"(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'>]+))", tag, re.I):
+                    value = next(v for v in value + ("",) if v)
+                    targets += [c.strip().split()[0] for c in value.split(",") if c.strip()]
+            relative = [t for t in targets if not allowed.match(t)]
+            if relative:
+                raise RuntimeError(f"{name}: relative links {relative[:5]}")
+    print(f"contents: {len(names)} members, notices present, SHA256SUMS complete, links absolute",
+          flush=True)
+
+
 def logo(path):
+    from PIL import Image
     with Image.open(path) as screenshot:
         # With gpu_screenshot disabled RetroArch captures the core framebuffer.
         im = screenshot.convert("RGB")
@@ -69,6 +113,7 @@ def shader_drivers():
 
 def check_shaders(exe, profile, settings, module, disk, evidence):
     """Every shipped preset compiles and changes the picture; the core preset loads by itself."""
+    from PIL import Image, ImageChops, ImageStat
     base = dict(settings, savestate_auto_save="false", savestate_auto_load="false",
                 video_shader_dir=profile / "shaders", video_gpu_screenshot="true",
                 auto_shaders_enable="true")
@@ -123,11 +168,18 @@ def check_shaders(exe, profile, settings, module, disk, evidence):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("zip", type=Path)
-    parser.add_argument("retroarch", type=Path)
-    parser.add_argument("roms", type=Path)
-    parser.add_argument("disk", type=Path)
+    parser.add_argument("retroarch", type=Path, nargs="?")
+    parser.add_argument("roms", type=Path, nargs="?")
+    parser.add_argument("disk", type=Path, nargs="?")
     parser.add_argument("--output", type=Path, help="directory for evidence")
+    parser.add_argument("--contents-only", action="store_true",
+                        help="check what the ZIP holds, without RetroArch")
     args = parser.parse_args()
+    check_contents(args.zip)
+    if args.contents_only:
+        return
+    if not (args.retroarch and args.roms and args.disk):
+        parser.error("retroarch, roms and disk are required unless --contents-only")
     with tempfile.TemporaryDirectory() as name:
         profile = Path(name)
         with zipfile.ZipFile(args.zip) as archive:

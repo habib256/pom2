@@ -35,6 +35,7 @@
 #include "Apple2Display.h"  // HiResMode (toolbar color/mono toggle remembers submode)
 #include "Mat4.h"           // pom2::OrbitCamera member (3D voxel view)
 #include "AppleKeyLatch.h"
+#include "HostAltKeys.h"
 #include "KeyboardJoystick.h"
 #include "MousePaddleButtons.h"  // pom2::mousepaddle (issue #26)
 #include "MouseGrab.h"      // pom2::mousegrab::Context (mouseGrabContext)
@@ -1017,15 +1018,14 @@ private:
     bool        pasteAutoUppercase  = false;
 
     // ── Keyboard policy state (MainWindow_Input.cpp / KeyChord.h) ───────
-    /// Right Alt currently held. GLFW's `mods` folds both Alts into one bit,
-    /// so this is the only way to recognise Windows' AltGr — which arrives as
-    /// CONTROL|ALT on the right Alt and must not fire POM2's Ctrl+Alt chords
-    /// nor press Solid-Apple.
-    bool        rightAltDown_ = false;
+    /// Host Left / Right Alt → Open- / Solid-Apple (HostAltKeys.h); also
+    /// `rightAltDown()` for the AltGr tests, `mods` folding both Alts.
+    pom2::hostalt::HostAltKeys hostAlt_;
+    /// Its levels into `appleKeys_`' host half, pushed only on a change.
+    void applyHostAlt(const pom2::hostalt::HostAltKeys::Levels& levels);
     pom2::KeyboardJoystick keyboardJoystick_;
     bool inputWindowFocused_ = true;
     bool keyboardJoystickAllowed() const;
-    bool rightAltLevel3_ = false;   // Right Alt proven to be Linux AltGr (KeyChord.h)
     /// INPUT-003: `paddle_mouse` (default off) and `paddle_mouse_range`
     /// (percent of the screen that sweeps 0..255, default 100). PaddleMouse.h.
     bool   paddleMouseEnabled() const;

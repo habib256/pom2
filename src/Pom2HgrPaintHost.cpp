@@ -563,6 +563,8 @@ bool Pom2HgrPaintHost::liveVideo(LiveVideo& out) const
     out.col80   = d.eightyCol;  out.an3Off  = d.dhgr;
     out.store80 = d.eightyStore; out.altChar = d.altChar;
     out.iie     = mem.isIIE();
+    // Read under the same lock its render() writes it under.
+    out.cardPicture = liveDisplay_ && liveDisplay_->cardVideoOnScreen() != nullptr;
     return true;
 }
 
@@ -593,12 +595,6 @@ void Pom2HgrPaintHost::renderTextPage(const uint8_t* main1k, const uint8_t* aux1
 
 void Pom2HgrPaintHost::setDisplayModeText(bool col80, bool page2) { showPage(4, page2, col80); }
 
-void Pom2HgrPaintHost::setRunningCharSet(const std::string& catalogName, const std::string& path)
-{
-    runningSetName_ = catalogName;
-    runningSetPath_ = path;
-}
-
 namespace {
 // The catalogue's real parts: every row but the two "Default (per profile)".
 std::vector<const pom2::CharRomEntry*> charSetRows()
@@ -609,6 +605,13 @@ std::vector<const pom2::CharRomEntry*> charSetRows()
     return rows;
 }
 } // namespace
+
+void Pom2HgrPaintHost::setRunningCharSet(const std::string& catalogName, const std::string& path)
+{
+    // Names only (the import dialog's rows): called before every draw.
+    runningSetName_ = catalogName;
+    runningSetPath_ = path;
+}
 
 std::vector<hgrpaint::IHgrPaintHost::CharSetInfo> Pom2HgrPaintHost::characterSets()
 {

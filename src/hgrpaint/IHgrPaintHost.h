@@ -291,6 +291,11 @@ public:
         bool text = true, mixed = false, hires = false, page2 = false;
         bool col80 = false, an3Off = false, store80 = false, altChar = false;
         bool iie = false;
+        // A card's own picture is on the monitor this frame (a Videoterm
+        // under TEXT + AN0, an UltraTerm, a VidHD): the Apple's text page is
+        // not shown whatever the switches say. False on a host with no such
+        // card or that cannot tell.
+        bool cardPicture = false;
     };
     virtual bool liveVideo(LiveVideo& out) const { (void)out; return false; }
     // Render a 1 KB text page (+ its aux half in 80 columns) through the
@@ -328,6 +333,14 @@ public:
         bool lowercase = false;
         bool altSet = false;
     };
+    // Set 0's glyphs are also how the Text editor learns the NATIONAL
+    // variant the machine draws (the accented letters a French, German or
+    // UK generator puts at up to nine ASCII positions): it fingerprints them
+    // (textpaint/TextPageModel.h nationalSetFromGlyphs), so a host owes no
+    // name for its generator. An unknown generator is None: an accented key
+    // is refused by name, and an ASCII key is typed at its own code — which
+    // shows whatever the generator draws there (a redrawn position shows its
+    // letter, not the key).
     virtual bool characterSetGlyphs(int set, bool altChar, CharSetGlyphs& out)
     { (void)set; (void)altChar; (void)out; return false; }
     // The machine's FLASH phase now (true = flashing codes shown inverted

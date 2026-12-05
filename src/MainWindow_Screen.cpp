@@ -28,6 +28,7 @@
 
 #include "Apple2Display.h"
 #include "BrowserFiles.h"
+#include "BurstMonitor.h"
 #include "ScreenshotExport.h"
 #include "CrtPresets.h"
 #include "SystemProfile.h"
@@ -73,10 +74,6 @@ void MainWindow::saveScreenshot()
         metadata.monitor = pom2::crt::monitorKey(static_cast<pom2::crt::Monitor>(crtMonitor_));
     metadata.crtEnabled = crtEffectsEnabled;
     if (ntscFx) metadata.crt = ntscFx->getParams();
-    if (display) {
-        metadata.palMonitor  = display->palMonitor() == 1 ? "philips_cm8802" : "jvc_tm1010pn";
-        metadata.crossColour = display->crossColour();
-    }
     int w = 0, h = 0;
     std::vector<uint32_t> pixels;
     {
@@ -84,6 +81,16 @@ void MainWindow::saveScreenshot()
         std::lock_guard<std::mutex> demodLk(display->demodMutex());
         metadata.videoStandard = controller->memory().videoStandard() ==
             VideoStandard::PAL ? "PAL" : "NTSC";
+        // The PAL monitor settings shape the picture only while the PAL //e
+        // encoder decodes it through a composite colour pipeline (an NTSC
+        // machine, a ][+, the //c PAL, a mono mode, RGB through its card: no); otherwise the
+        // metadata leaves them out.
+        metadata.palEncoder = display->palEncoderActive() &&
+                              display->compositeColourPipeline();
+        if (metadata.palEncoder) {
+            metadata.palMonitor  = pom2::palMonitorKey(static_cast<pom2::PalMonitor>(display->palMonitor()));
+            metadata.crossColour = display->crossColour();
+        }
         display->demodCompositeForCapture();
         w = display->width();
         h = display->height();
@@ -368,11 +375,15 @@ void MainWindow::drawScreenImage()
                             && displayState.textMode;
 
     // Compute the on-screen target size up-front so the CRT effect pass can
-    // render at native output resolution. That is what lets the scanline /
-    // shadow-mask patterns be sampled finely enough to analytically
-    // anti-alias (no barrel-warp moiré) and lets ImGui blit the result 1:1
-    // (no second resample beat). Same three aspect modes used for the final
-    // blit below, which reuses `avail` / `size`.
+    // render at the widget's size in ImGui units rather than the source's.
+    // That is what lets the scanline / shadow-mask patterns be sampled
+    // finely enough to analytically anti-alias (no barrel-warp moiré). The
+    // blit below is 1:1 where those units are physical pixels (a
+    // standard-density screen; Windows and X11 at any scale); on a 2x
+    // screen under macOS or Wayland they are points and ImGui stretches the
+    // result 2x, and in the browser the compositor stretches the canvas —
+    // see CrtEffectStack::process in CrtEffectStack.h. Same aspect modes as
+    // the final blit below, which reuses `avail` / `size`.
     const float W = static_cast<float>(Apple2Display::kWidth);
     const float H = static_cast<float>(Apple2Display::kHeight);
     const ImVec2 avail = ImGui::GetContentRegionAvail();

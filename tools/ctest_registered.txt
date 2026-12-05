@@ -217,8 +217,10 @@ headless_cpu_apple2e
 headless_cpu_apple2e_unenh
 headless_cpu_apple2o
 headless_cpu_apple2p
+headless_cross_colour_refused
 headless_cycle_budget
 headless_iie_capture
+headless_pal_monitor_refused
 headless_softcard_capture
 headless_test_port_assert
 headless_test_port_budget
@@ -298,6 +300,7 @@ le_chat_mauve_smoke
 libretro_disk_storage
 libretro_pad_profiles
 libretro_core_options
+libretro_machine_profile
 liron_boot35
 liron_chain
 liron_smartport_dispatch
@@ -517,6 +520,7 @@ system_profile_smoke
 test_property_sweep
 testport_card
 text_art
+text_editor_keys
 text_oecpu_crisp
 text_screen_capture
 thread_guard

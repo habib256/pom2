@@ -295,9 +295,20 @@ about one VBL interrupt per frame) on both models.
 ## Machines and the //c
 
 `CoreConfig::machine` defaults to `Machine::Custom`, which takes `cpu` and
-`iieMemory` as given (the struct's last member, so the positional
-`{cpu, timing, iieMemory}` form keeps its meaning). `AppleIIPlus`,
+`iieMemory` as given (`machine` and `burstBoard` come after the first three
+members, so the positional `{cpu, timing, iieMemory}` form written before they
+existed still compiles and means the same machine). `AppleIIPlus`,
 `AppleIIe` (NMOS) and `AppleIIeEnhanced` (65C02) set those two fields;
+`AppleII`, the 1977 ][, is the ][+'s board (NMOS, ][+ memory) with its
+original ROM and the colour-burst window of the boards before Revision 7.
+`loadState` restores into the same configuration, with two exceptions: an
+`AppleII` takes a state saved as `AppleIIPlus` (how a host had to name it
+before `AppleII` existed), and an `AppleII`, `AppleIIPlus`, `AppleIIe` or
+`AppleIIeEnhanced` takes a state saved as `Custom` (a named machine is a
+`Custom` with its CPU and memory fixed; libretro-v1.3.1 saved its machines as
+`Custom` whenever its Processor option was set). The machine section still
+refuses another CPU, another memory or another firmware, so a 65C02 state
+does not load into an NMOS machine; the //c and //c+ take no `Custom` state.
 `AppleIIe` takes the unenhanced //e ROM (`roms/apple2e_unenh.rom`, with
 `apple2e_char_us_unenh.rom`), the machine a "65C02 required" check runs on.
 `AppleIIc` selects the 65C02 and //e memory, loads a 32 KiB system ROM as a
@@ -565,6 +576,32 @@ selects any other CPU renderer the application has, and `displayMode()` reads it
 `setRgbMonitor(true)` is `setDisplayMode(Rgb)`; `setRgbMonitor(false)` returns to
 `Composite`.
 
+A PAL //e's picture goes through the monitor's own decoder, and the application
+lets the user pick that monitor (CRT Settings ▸ Monitor). The SDK has the same
+two settings: `setPalMonitor(PalMonitorModel)` / `palMonitor()` —
+`JvcTm1010pn` (the default, the monitor photographed for POM2) or
+`PhilipsCm8802` — and `setCrossColour(amount)` / `crossColour()`, the fine
+coloured texture a line keeps where the Apple's luminance trap is out: 0 none,
+0.5 by default (the model's figure, unmeasured), clamped to 1, a NaN taken as 0.
+Both survive a display-mode change, a reset and `loadState` (they are host
+settings, not in the snapshot; a Core's machine is fixed at construction) and
+act only on a PAL //e in the composite colour modes; the two monitors differ
+only where TEXT and graphics share the screen (a shortened or missing colour
+burst). The burst gate itself belongs to the board: `CoreConfig::burstBoard`
+names it, and its default, `ColourBurstBoard::FromMachine`, takes it from the
+machine — `Machine::AppleII`, the 1977 ][, has the window of the boards before
+Revision 7, every other machine (`Custom` included) the //e's, the rule the
+application's profile switch applies (`ProfileBurstBoard.h`). [B] Sather,
+*Understanding the Apple II* pp. 8-5, 8-11 (OCR text): Revision 7 moved the gate, which is
+decoded from the video counters, not the CPU. [F] A machine names a model, not
+a board revision: the ][ is taken as Revisions 1-6, the ][+ as 7 or later
+(`ColourBurst.h`; settled by a board-revision setting). A `Custom` built as the
+][ with another CPU names `AppleIIBeforeRevision7` to keep the ]['s picture, as
+the libretro core does for its ][ with a 65C02. The board changes only the
+picture, so it is not part of a saved state: a state crosses boards (a
+`Custom` 65C02 state saved on `AppleIIBeforeRevision7` loads into the same
+`Custom` on the //e's board, and draws with that board's gate from then on).
+
 What the SDK does not have is the application's **default** look: the bitstream
 demodulated by POM2's OpenEmulator-style GLSL shader, then the CRT glass pass
 (scanlines, mask, vignette, phosphor gamma, `CrtEffectStack`). Both need a GL
@@ -664,6 +701,7 @@ checkout. A capability name is added with its API and never reused:
 | `harddisk` | `attachHardDisk` and its calls |
 | `harddisk.states` | `setHardDiskStateBase` |
 | `keyboard.state` | `keyboardState` |
+| `machine.ii` | `Machine::AppleII` |
 | `machine.iic`, `machine.iicplus` | `Machine::AppleIIc`, `Machine::AppleIIcPlus` |
 | `mockingboard` | `attachMockingboard` |
 | `mouse` | `attachMouse`, `moveMouse`, `setMouse` |
@@ -675,6 +713,7 @@ checkout. A capability name is added with its API and never reused:
 | `ram.regions` | `ramRegion` |
 | `render.cpu-composite` | `renderFrame`, as § Rendering describes |
 | `render.modes` | `setDisplayMode`, `displayMode` |
+| `render.pal-monitor` | `setPalMonitor`, `palMonitor`, `setCrossColour`, `crossColour` |
 | `render.rgb-monitor` | `setRgbMonitor` with a Le Chat Mauve card |
 | `rgbcard` | `attachRgbCard` and its calls |
 | `smartport35` | `attachSmartPort` and its calls |
@@ -700,6 +739,7 @@ the project already chose one (then it warns if the two differ: `/MT` and
 
 | Machine | `loadRom` | `loadCharacterRom` |
 |---|---|---|
+| `AppleII` | `apple2o.rom` | `apple2_char.rom` |
 | `AppleIIPlus` | `apple2p.rom` | `apple2_char.rom` |
 | `AppleIIe` | `apple2e_unenh.rom` | `apple2e_char_us_unenh.rom` |
 | `AppleIIeEnhanced` | `apple2e.rom` | `apple2e_char.rom` |

@@ -38,6 +38,7 @@
 #include "NoSlotClock.h"   // Core::Impl owns one: its destructor needs the type
 #include "PhasorCard.h"
 #include "PassportMidiCard.h"
+#include "ProfileBurstBoard.h"
 #include "Sha256.h"
 #include "Version.h"
 #include "MountableMediaCard.h"
@@ -90,6 +91,16 @@ Core::Impl::Impl(const CoreConfig& requested)
         ? M6502::CpuMode::CMOS
         : M6502::CpuMode::NMOS);
     display.setAuxMemory(memory.auxData());
+    // The board's colour-burst gate (ProfileBurstBoard.h): the one the config
+    // names, else the machine's — the 1977 ][ has the window before
+    // Revision 7, every other machine (Custom included) the //e's.
+    // [B] Sather, Understanding the Apple II pp. 8-5, 8-11 (OCR text); [F] a
+    // machine names a model, not a board revision (ColourBurst.h, settled by
+    // a board-revision setting).
+    bool appleIIBoard = machine == Machine::AppleII;   // FromMachine, or past the last
+    if (config.burstBoard == ColourBurstBoard::AppleIIBeforeRevision7) appleIIBoard = true;
+    else if (config.burstBoard == ColourBurstBoard::AppleIIe) appleIIBoard = false;
+    display.setBurstBoard(burstBoardOf(appleIIBoard));
     cpuClockHz = static_cast<double>(pom2VideoTiming(
         config.timing == VideoTiming::PAL
             ? ::VideoStandard::PAL
@@ -160,6 +171,7 @@ CoreConfig Core::Impl::resolve(CoreConfig c)
 {
     switch (c.machine) {
     case Machine::Custom:           break;
+    case Machine::AppleII:          // the ][+'s board; its burst gate differs (Impl())
     case Machine::AppleIIPlus:      c.cpu = CpuModel::NMOS6502;  c.iieMemory = false; break;
     case Machine::AppleIIe:         c.cpu = CpuModel::NMOS6502;  c.iieMemory = true;  break;
     case Machine::AppleIIeEnhanced: c.cpu = CpuModel::CMOS65C02; c.iieMemory = true;  break;
@@ -1732,6 +1744,7 @@ SdkInfo Core::sdkInfo()
         "harddisk",
         "harddisk.states",
         "keyboard.state",
+        "machine.ii",
         "machine.iic",
         "machine.iicplus",
         "mockingboard",
@@ -1744,6 +1757,7 @@ SdkInfo Core::sdkInfo()
         "ramworks",
         "render.cpu-composite",
         "render.modes",
+        "render.pal-monitor",
         "render.rgb-monitor",
         "rgbcard",
         "smartport35",
@@ -1821,56 +1835,6 @@ FramebufferView Core::renderFrame()
         impl_->display.width(),
         impl_->display.height(),
     };
-}
-
-namespace {
-struct DisplayModeMap {
-    DisplayMode mode;
-    Apple2Display::HiResMode hiRes;
-    Apple2Display::AppleWinSubMode sub;
-};
-using HR = Apple2Display::HiResMode;
-using AW = Apple2Display::AppleWinSubMode;
-constexpr DisplayModeMap kDisplayModes[] = {
-    {DisplayMode::Composite,             HR::ColorNTSC,           AW::Tv},
-    {DisplayMode::CompositeMedium,       HR::ColorCompMedium,     AW::Tv},
-    {DisplayMode::CompositeSharp,        HR::ColorComp4Bit,       AW::Tv},
-    {DisplayMode::CompositeOpenEmulator, HR::ColorCompositeOECpu, AW::Tv},
-    {DisplayMode::AppleWinMonitor,       HR::ColorAppleWin,       AW::Monitor},
-    {DisplayMode::AppleWinTv,            HR::ColorAppleWin,       AW::Tv},
-    {DisplayMode::AppleWinIdealized,     HR::ColorAppleWin,       AW::Idealized},
-    {DisplayMode::MonoWhite,             HR::MonoWhite,           AW::Tv},
-    {DisplayMode::MonoGreen,             HR::MonoGreen,           AW::Tv},
-    {DisplayMode::MonoAmber,             HR::MonoAmber,           AW::Tv},
-    {DisplayMode::Rgb,                   HR::ChatMauveRGB,        AW::Tv},
-};
-} // namespace
-
-bool Core::setDisplayMode(DisplayMode mode)
-{
-    for (const auto& entry : kDisplayModes) {
-        if (entry.mode != mode) continue;
-        if (mode == DisplayMode::Rgb && !impl_->rgbCard) {
-            impl_->error = "The RGB monitor needs an RGB card";
-            return false;
-        }
-        impl_->display.setAppleWinSubMode(entry.sub);
-        impl_->display.setHiResMode(entry.hiRes);
-        impl_->error.clear();
-        return true;
-    }
-    impl_->error = "Unknown display mode";
-    return false;
-}
-
-DisplayMode Core::displayMode() const
-{
-    const auto hiRes = impl_->display.getHiResMode();
-    const auto sub = impl_->display.getAppleWinSubMode();
-    for (const auto& entry : kDisplayModes)
-        if (entry.hiRes == hiRes && (hiRes != HR::ColorAppleWin || entry.sub == sub))
-            return entry.mode;
-    return DisplayMode::Composite;
 }
 
 std::uint64_t Core::lastVideoFrameStart() const

@@ -10,6 +10,275 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-05 — A third hunt, ten reviewers, over the day's fixes
+
+- **The Alt rule was about the wrong thing.** The morning's rule kept an Alt
+  press from the guest's Apple keys "while a panel holds the keyboard", read
+  as ImGui's `WantCaptureKeyboard` — which is also true while the mouse is
+  held on the Apple II screen itself. So Open-Apple + click lost the key
+  after one frame, and Open-Apple + Reset (the //e cold boot) from the
+  Debugger was an ordinary reset. The rule is now "while TEXT IS BEING
+  TYPED" (an ImGui text field, or an editor that says its keys are text), a
+  level and not an edge, in a state machine of its own (`HostAltKeys.h`): an
+  Alt still down when the typing ends presses its key again, and a reset
+  takes the physical Alts whatever is being typed. [B] Apple IIe Technical
+  Reference Manual ch. 2 "Switch Inputs" (OCR text): switch inputs 0 and 1
+  are the Open- and Solid-Apple keys, `$C061` / `$C062`. Pinned by
+  `key_chord_policy`, orderings included.
+- **Text editor, what the first rewrite got wrong.** Keys typed into the
+  page while one of the editor's own dialogs had the focus; a key that
+  changed nothing made the next one merge into an unrelated undo step;
+  coming back to a hidden tab switched the page and wiped the undo history;
+  the national letters followed the toolbar's choice instead of the
+  character generator the machine runs (now read off its glyphs: [C] the
+  dumps; the correspondence with the national versions of ISO 646 read on
+  the ISO-IR registrations 4, 21, 25 and 69, [B]); stale status lines;
+  Ctrl+V and a key during a right-drag. Pinned by a new headless test,
+  `text_editor_keys`, which drives the real editor through ImGui with no
+  window, and by `text_art`.
+- **The monitor model.** A frame the JVC model settles on only at its fourth
+  or fifth pass was taken for one it never settles on, and showed an early
+  state once every 64 frames: the round is now looked for among the states
+  themselves. A cut shorter than the fade: the saturation control restarts
+  from where the fade stood ([F], no photograph). The forced zero gain on a
+  whole PAL text line is gone (the Apple-side chroma cut does the work), and
+  the OE demod skips the chroma taps of a line cut in every column.
+- **Glow at the picture's edge.** A bloom tap beyond the picture read the
+  edge texel again: a line in the first or last column or row glowed about
+  4.5 times more than the same line inside. Beyond the edge is black now.
+  Past its cost cap the halo stayed round only on one axis: both steps
+  shrink together.
+- **States across names.** Picking a machine's own CPU in the libretro core
+  keeps the named machine, and a state tagged Custom loads into the slotted
+  machine it describes (the CPU, memory and firmware checks refuse the
+  rest): the released core's states still load.
+- **Guards.** `check_libretro_package.py` checks the zip's notices, its
+  member list and its links; `check_package_docs.sh` no longer refuses code
+  spans, fenced examples and prose, and refuses a few more broken forms; the
+  libretro zip is byte-identical from run to run.
+- **Tests that could not fail** were tightened (the fade, the AppleWin stripe
+  contrast, the delay-line premise), and the PAL monitor choice and the
+  cross-colour amount are now pinned in the picture, not as setters.
+- **Found and not fixed:** for one frame after a page flip in vertical
+  blanking, the composite pipelines can paint the MIXED band from the other
+  text page (DISPLAY-016, older than this work).
+
+## 2026-12-05 — A second bug hunt over the day's burst work, fixed
+
+- **OE GPU, MIXED band on a frame ending in TEXT with Sharp text off**: the
+  band's text was not kept (the gate read the CPU mode's flag, always false
+  in the GPU mode); it now reads `!textSharp`, as the CPU twin does.
+- **OE delay line**: a whole PAL text line leaked its chroma into the
+  graphics line under it (its cut was a zero gain only, and the gains now
+  come after the average); the Apple's text cut is taken out of the chroma
+  before the delay line, whole lines included (`demodChromaCut_`). Each
+  line's R-Y now enters the average signed by the decoder's switch on that
+  line (`LineColour::relative`, every line, killed or not), so a line where
+  the switch slips shows half the difference of the two lines.
+- **AppleWin Monitor / Idealized stripes**: the scale and the two-dot lag
+  apply only to the rows AppleWin's filter painted (not a frame ending in
+  TEXT, not a patched MIXED band's rows, where they came out at a third of
+  the contrast); Idealized has its own keep, 0.275 (Monitor 0.40).
+- **Cross-colour times the monitor's saturation** (`kMonitorSaturation`), in
+  both pipelines: it goes through the same colour control as the picture's
+  chroma, and stood 1/0.75 too strong against the colours.
+- **A cut shorter than the fade** (bursts back before the colour has faded
+  out): the saturation control restarts from where the fade stood, so the
+  colour climbs back from there instead of going grey ([F], no photograph;
+  a first rule that morning let the fade run on under the returning bursts —
+  grey still, a few lines later — and a reviewer's probe showed it).
+- **Beam view with the beam in blanking** keeps the published frame's
+  blanking events (the top lines of a PAL //e were in colour there).
+- **The RGB mode with no RGB card** is a composite pipeline for the CRT
+  panel's Monitor section and the screenshot's PAL-monitor keys
+  (`compositeColourPipeline`).
+
+## 2026-12-05 — The three points the bug hunt had left
+
+- **The stripes are painted outside the state lock.** The LUT/MAME and
+  AppleWin pipelines computed the stripes and the cross-colour of a trap-out
+  frame in `render()`, under the caller's lock: about 2 ms a UI frame during
+  which the CPU worker waited. `finishBurstFrame` now only prepares (the dot
+  stream, the 560 domain, the masks); the per-pixel work is
+  `paintPendingBurst()`, run by `finishPendingCpuDemod()` like the OE-CPU
+  demod, on display-owned buffers. Same pixels (the golden hashes did not
+  move).
+- **The killer acts after the delay line — in the OE demod too.** With "PAL
+  composite" on, the OE demod applied a line's gain before averaging it with
+  the line above, so the first killed line kept half of that line's chroma
+  while the other pipelines painted it grey. The gain now multiplies the
+  average. An inference, not a settled fact: the AN5625N sheet (p. 292)
+  draws the colour control before the delay line and the killer detector's
+  output, through the line identification, into the delay-line matrix, and
+  its sister ICs name the block "DL Matrix / Killer"; what the killer does
+  is not described [F]. The other reading — the TDA3560 the burst model's
+  analogy comes from kills through its saturation control, before the
+  delay line — is written beside it in `Apple2Display_OeDemod.cpp`'s
+  header, with what would settle it. One model, one picture.
+- **The PAL monitor and the cross-colour amount reach every host**, not the
+  desktop window alone — the SDK, the libretro core's options, the headless
+  tools and the corpus manifest (DEV § Colour burst per scanline).
+
+## 2026-12-05 — A bug hunt of five reviewers over the 2026-12-04 work, fixed
+
+- **AppleWin pipeline, text dots.** AppleWin demodulates every row of the dot
+  stream when the frame does not end in TEXT, text rows included, and only
+  the text columns of a line that also showed graphics were repainted, on PAL
+  only. So a text line above a graphics picture kept colour fringes (PAL, and
+  NTSC lines the killer had cut), and so did a MIXED band row the NTSC killer
+  cut with Sharp text off. Worse the other way: on a line where MIXED changed
+  mid-line the patched crisp text was repainted from the stream — where the
+  band is black — and vanished. Every text dot AppleWin demodulated is now
+  repainted from the stream where it carries no chroma, and the band left
+  black never is (`finishBurstFrame`, `lineBandCols_`).
+- **OE GPU against its CPU twin.** A frame with a MIXED band that ends in
+  TEXT, Sharp text on, was demodulated by the GPU mode and not by the twin
+  (17 frames in 3 000 of a fuzz): one gate for both. And the band's rows that
+  are graphics again (MIXED cleared mid-frame) got no burst treatment under
+  either OE mode, whose demod stops above the band: they are treated like the
+  painters' rows they are.
+- **The RGB mode with no RGB card** paints composite, and ran no burst model:
+  it does now.
+- **Beam view.** The burst never saw the blanking lines' TEXT edges there, so
+  a program holding TEXT over the burst from above the picture had its top
+  lines in colour in the debugger's view and grey on the screen. The
+  published frame's blanking events are kept.
+- **CRT glass pass, two defects of the resampler.** Below a magnification of
+  1.25 the vertical filter was the GPU's bilinear on encoded values: one lit
+  row kept 0.60 of its light at 349 px wide and 1.09 at 351, and at the
+  default window an 80-column picture had its horizontal strokes at half the
+  light of a 40-column one. And a card picture taller than the window (216,
+  400, up to 1024 rows) was minified vertically with no low-pass: lone
+  rasters kept 0.13 to 0.72 of their light by row. Each axis now picks its
+  kernel on its own, in light, every tap on a texel centre (1.09 / 1.09;
+  0.69 on every row). Pinned by three new cases of `crt_glass_resample`,
+  which fail on the old shader.
+- **A screenshot's metadata named a PAL monitor on machines that have none**
+  (NTSC, a //c PAL, mono and RGB modes): the two keys are written only where
+  the PAL encoder's burst is decoded. The CRT panel's Monitor section shows on
+  any composite colour pipeline: the two PAL monitors and the cross-colour on
+  a PAL //e, the one NTSC monitor (shown, not chosen) everywhere else.
+- **Packages: no documentation beyond the README** (owner). The libretro zip
+  no longer carries the compatibility audit; its README links to it online.
+  LICENSE and THIRD-PARTY.md are the licences' notices, not documentation:
+  the web zip and the libretro zip had not both — they have now. The release
+  workflow fires on `v` tags only (a bare `1.3.2` would have shipped README
+  links to a ref that does not exist), and `check_package_docs.sh` refuses
+  the three link forms the rewrite does not handle (reference definitions,
+  `href=` / `src=`, a `..` segment).
+- **Stale sentences** in a dozen comments and documents (Le Chat Mauve's
+  green text, the Eve's latch, the DHGR header, "no pic/ in a package", "the
+  full roms tree ships", the glass-pass rules).
+- **Left at this step, fixed the same day** (the entry above, "The three
+  points the bug hunt had left"): the stripes of the LUT and AppleWin
+  pipelines were computed under the state lock (about 2 ms on a frame whose
+  every line has its trap out) — now painted by `paintPendingBurst()` once
+  the lock is dropped; with the OE demod's own delay line on, the first
+  killed line carried half of the line above — the gain now multiplies the
+  delay line's average.
+
+## 2026-12-05 — Text editor: click, or just type
+
+- **What a user met.** The tool that takes the keyboard was there (named
+  "Type"), but: the editor opened on the page it had last edited, not the
+  one the Apple II was showing — typing went to `$0400` in 40 columns while
+  the program showed page 2 or 80 columns, and nothing appeared; a key typed
+  before a click was a tool shortcut ("PRESS" selected Pencil, Eraser,
+  Select); the last cell of the page swallowed every further key in silence;
+  an accented letter did nothing, even on a French character set that draws
+  it; and on a Mac AZERTY keyboard the Option key that types `[ ] { } |`
+  pressed the guest's Apple keys.
+- **Now.** The tool is "Text". The editor opens on the page and width the
+  Apple II is showing (until a page or width button is pressed), and says so
+  when the edited page is not the one on screen. With the Text tool selected
+  a key types — at the cell under the mouse, else where the cursor last was,
+  else the top-left cell — and a full row goes on to the next; Esc ends
+  typing, a second Esc leaves the tool. A click in the character grid types
+  that code at the cursor. Past the last cell nothing is written and the
+  status line says the page is full. On a French, German or UK character
+  set the national letters are typed at the codes that draw them ([C] read
+  off the character-generator dumps; the ISO 646 correspondence is not
+  re-read, [E]); elsewhere the refusal names the character. An Alt press
+  drives no Apple key while a panel holds the keyboard, and an Alt already
+  held is released (`KeyChord.h`). Rules in `TextPageModel.h`, pinned by
+  `text_art` and `key_chord_policy`.
+- **Not built:** a click on the Apple II Screen window placing the editor's
+  cursor (not built; the design is UI-024 in `docs/backlog/ui-debugger.md`; today that click gives
+  the keys to the Apple II, by design).
+
+## 2026-12-05 — The second hunt, the rest: SDK, libretro, corpus, the glass pass
+
+- **A board is not a CPU.** The SDK gains `Machine::AppleII` (the 1977 ][:
+  the ][+ board with the pre-Revision-7 colour-burst gate, [B] Sather,
+  *Understanding the Apple II* pp. 8-5, 8-11; [F] which model has which
+  board revision) and `CoreConfig::burstBoard`, so a ][ with a 65C02 named
+  through a custom machine keeps its own burst gate — in the libretro core a
+  Processor override on "Apple ][ (1977)" used to draw with the //e's.
+  Re-picking a machine's own CPU in the libretro core now keeps the named
+  machine (it made a Custom one), and a state tagged Custom loads into the
+  slotted machine it describes — so a savestate of the released core made
+  with the machine's own CPU forced still loads (the CPU, memory and
+  firmware checks refuse the rest; pinned by `pom2_core_harness` and
+  `libretro_machine_profile`).
+- **Bloom skipped texels.** One tap of the glow was two texels on a 560-wide
+  picture: the halo of a thin bright line was striped, and at larger radii
+  separate ghost copies (`0 25 0 16 0 7` beside a white column; now
+  `13 12 10 8 6 3`). Each tap now covers its whole step. A 280-wide picture
+  at the default radius is byte-identical. Pinned by `crt_glass_resample`.
+- **The RetroArch shaders have the desktop's resampler** (they kept the one
+  of before 2026-12-04 while the README said "the same code").
+- **Corpus and tools.** A manifest that names no `cross-colour` /
+  `pal-monitor` takes the SDK's own default instead of a copy of it; a
+  second such line in a title is refused. `check_package_docs.sh` no longer
+  writes into the caller's git index when run from a hook, and refuses
+  unquoted `src=` / `href=` values and images pointing at a blob URL.
+- **Known limit, written down and not changed:** on a HiDPI screen the glass
+  pass renders at the widget's size in points — half the physical
+  resolution each way — and is stretched; the presets were tuned at that
+  size (DEV § Glass-pass rules).
+
+## 2026-12-05 — PAL //e monitor: the four open points of 2026-12-04
+
+- **The inverted colour's three lines.** Cut by the killer or by a recharge,
+  the JVC model's colour now FADES over 6.5 lines (`kCutLines`) instead of
+  ending on the line. The fourth measured transition is met (3.2 lines for
+  the photographs' 2.7-4.2; 0.5 before), the three others are unchanged to
+  the hundredth, and a 15-line lead now leaves a trace of colour on the first
+  visible line where 16 leaves none — the report that 15 does not suffice.
+  Why this and not the saturation voltage falling (tried 2026-12-04 and again
+  today): the fade is a quantity of its own, the voltage still restarts from
+  the bottom, so nothing else moves; every constant can move by 5 % and the
+  four TRANSITIONS hold (the 16-line kill sits on its edge: `kIdentLines`
+  x1.04 breaks it — DEV). Fitted, graded F.
+- **A burst pattern the monitor does not settle on now crawls.** TEXT on
+  every third line gave a picture standing still on one instant of a walk
+  that takes seven frames. The frame shown is now its own step of that walk,
+  by the emulated frame's number (`monitorLineChroma`'s `frameIndex`): a
+  frame painted twice is the same bytes, a settled pattern is read exactly as
+  before. Pinned by `colour_burst`.
+- **Saturation 0.75** (`kMonitorSaturation`, 1.0 before). The owner's eye
+  had found the tube less saturated; the bars' reflection in the monitor's
+  bezel, fitted with the encoder's own colours, a tube gamma and a veil,
+  puts the least error at 0.72-0.80 — with 0.4-1.1 inside 1.5 times that
+  error, so it is an estimate, graded as one. The CRT panel's Saturation
+  slider multiplies it. Every PAL //e colour changes: the recorded hashes and
+  corpus frames were re-recorded.
+- **AppleWin Monitor / Idealized: the stripes were in the wrong place, not
+  too strong.** Those sub-modes keep part of the dot pattern in their own
+  luminance, two dots late: 0.40 in Monitor, 0.275 in Idealized (its chroma
+  boost and RGB clamp eat some; its own constant since the second hunt of
+  the day). The stripes of a trap-out line, added whole and in the dot
+  stream's place, mostly cancelled it (a swing of 0.13 for 0.39 elsewhere).
+  They are now the missing part only, two dots to the right (swings 0.33 /
+  0.31 for Monitor / Idealized), and only on the rows AppleWin's filter
+  painted — not on a frame that ends in TEXT, nor on a patched MIXED band's
+  rows. The note of 2026-12-04 said "too strong" from the filter's
+  gain without its delay; a measurement in `colour_burst_pipelines` replaced
+  the computation.
+- **Not changed: the three hue residuals.** A fourth attempt, both axes
+  moved in the inverted lock, improves three bars and worsens the fourth
+  (rms 7.3 for 10.5) with no mechanism behind it — DEV.
+
 ## 2026-12-04 — PAL //e: the dot pattern in the luminance of a coloured line, in every pipeline
 
 - **A PAL //e line that keeps its colour with the luminance trap out was a
@@ -112,9 +381,11 @@ marker and the previous one.
 - **Every relative link in a packaged `README.md` was dead.** The three
   packagers (the CMake `install()` rules behind the AppImages and the .deb,
   `package_windows_release.bat`, `package_macos_release.sh`) copied the
-  repository's Markdown as it is, and a package has no `docs/`, `libretro/`
-  or `pic/`: the whole Documentation section, the user guide, the command
-  line, the debugger guide and both screenshots pointed at nothing. Reported
+  repository's Markdown as it is, and a package has no `docs/` or
+  `libretro/` — `pic/` ships as application data, but not where the README
+  sits on Linux or macOS: the whole Documentation section, the user guide,
+  the command line, the debugger guide and (there) both screenshots pointed
+  at nothing. Reported
   from the Windows zip by a user who went looking for the command line
   (2026-12-03). `packaging/package_docs.cmake` now writes the copies a
   package takes, with those links made absolute on the release's own tag

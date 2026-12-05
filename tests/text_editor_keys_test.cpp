@@ -1,0 +1,315 @@
+// POM2 Apple II Emulator
+// Copyright (C) 2026 VERHILLE Arnaud
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+// text_editor_keys — the Text editor's keys and window life, driven through
+// a real ImGui context with NO backend (no GL, no window: the font atlas is
+// built in memory and the draw lists are dropped), a fake host whose RAM is
+// a vector, and the editor's own render(). What text_art cannot reach
+// because it lives in handleKeys / render (the review of 2026-12-05):
+//
+//   §1  a key typed while one of the editor's own modals has the focus (the
+//       built-in file browser, "Replace?") reaches neither the page nor the
+//       tools: no byte poked, Esc does not turn the Text tool into Pencil;
+//   §2  a key that writes nothing (Delete on a blank) starts no typing run:
+//       the next word is its own undo step, not merged into a Clear page;
+//   §3  a window hidden and shown again (a tab behind another) keeps its
+//       page, width and undo history; a TRUE open (noteWindowOpen) follows
+//       the page on screen, says so, and leaves the saved preference alone;
+//       never over an undo history;
+//   §4  Ctrl+V while typing ends the typing (the floating paste takes the
+//       keys);
+//   §5  a key during a drag (its undo step open) is ignored: the step stays
+//       open for the rest of the drag;
+//   §6  status lines: a key that types clears a refusal, T clears "Text
+//       tool left", a click (placeCursor) clears "page full".
+
+#include "textpaint/TextEditor.h"
+
+#include "imgui.h"
+
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace {
+int failures = 0;
+#define CHECK(cond)                                                          \
+    do {                                                                     \
+        if (!(cond)) {                                                       \
+            std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);      \
+            ++failures;                                                      \
+        }                                                                    \
+    } while (0)
+
+struct FakeHost : hgrpaint::IHgrPaintHost {
+    std::vector<uint8_t> ram = std::vector<uint8_t>(0x10000, 0xA0);
+    std::vector<uint8_t> aux = std::vector<uint8_t>(0x10000, 0xA0);
+    LiveVideo lv;
+    void pokeByte(uint16_t a, uint8_t v) override { ram[a] = v; }
+    void pokeAuxByte(uint16_t a, uint8_t v) override { aux[a] = v; }
+    bool supportsDhgr() const override { return true; }
+    bool liveVideo(LiveVideo& o) const override { o = lv; return true; }
+    void renderHgrPage(const uint8_t*, uint32_t*, bool, bool) override {}
+    bool loadImage(const std::string&, uint16_t, std::string& e) override { e = "no"; return false; }
+    bool saveImage(const std::string&, uint16_t, int, std::string& e) override { e = "no"; return false; }
+    bool savePng(const std::string&, const uint32_t*, int, int, std::string& e) override { e = "no"; return false; }
+};
+
+FakeHost host;
+} // namespace
+
+// The editor links hgrpaint::decodeImageFile (the picture import); this test
+// imports no picture, so it gets a decoder that refuses every file — the
+// app's is stb_image, whose implementation lives beside GL code
+// (Pom2HgrPaintHost.cpp).
+namespace hgrpaint {
+bool decodeImageFile(const std::string&, int& w, int& h, std::vector<uint8_t>& rgba, std::string& err)
+{
+    w = h = 0;
+    rgba.clear();
+    err = "no image decoder in this test";
+    return false;
+}
+} // namespace hgrpaint
+
+namespace textpaint {
+struct TextEditorTestAccess {
+    using E = TextEditor;
+
+    // One UI frame: the window drawn (or not: a hidden tab), keys pressed
+    // this frame, characters typed this frame.
+    static void frame(E* e, std::initializer_list<ImGuiKey> keys = {}, const char* chars = nullptr,
+                      bool ctrl = false)
+    {
+        ImGuiIO& io = ImGui::GetIO();
+        if (ctrl) io.AddKeyEvent(ImGuiMod_Ctrl, true);
+        for (ImGuiKey k : keys) io.AddKeyEvent(k, true);
+        if (chars) io.AddInputCharactersUTF8(chars);
+        ImGui::NewFrame();
+        if (e) {
+            ImGui::SetNextWindowSize(ImVec2(900, 700));
+            ImGui::Begin("TE###TextEditor");
+            e->render(host.ram, &host.aux);
+            ImGui::End();
+        }
+        ImGui::Render();
+        // Released for the next frame (a press is one frame).
+        for (ImGuiKey k : keys) io.AddKeyEvent(k, false);
+        if (ctrl) io.AddKeyEvent(ImGuiMod_Ctrl, false);
+    }
+    static void idle(E* e, int n = 2) { for (int i = 0; i < n; ++i) frame(e); }
+
+    static uint8_t cell(int x, int y) { return host.ram[0x0400 + static_cast<std::size_t>(cellOffset(x, y))]; }
+
+    static void run()
+    {
+        host.lv.iie = true;
+        host.lv.text = true;
+        {
+            init();
+            E e(&host);
+            e.noteWindowOpen(true);
+            idle(&e, 3);
+            modals(e);
+        }
+        ImGui::DestroyContext();   // the modals stay open: a fresh context and editor
+        {
+            init();
+            E e(&host);
+            e.noteWindowOpen(true);
+            idle(&e, 3);
+            keys(e);
+        }
+        ImGui::DestroyContext();
+    }
+
+    static void modals(E& e)
+    {
+        // ── §1 the editor's own modals keep the keys from the page ───────────
+        e.placeCursor(0, 0);
+        e.browserDir = std::filesystem::temp_directory_path().string();
+        e.openFile(E::FileKind::LoadPage);      // the built-in browser (no native picker here)
+        idle(&e, 3);
+        CHECK(!e.cursorOn);
+        frame(&e, {}, "ab");
+        idle(&e);
+        CHECK(cell(0, 0) == kBlank && cell(1, 0) == kBlank);   // nothing poked
+        CHECK(e.undo.empty());
+        frame(&e, {ImGuiKey_Escape});
+        idle(&e);
+        CHECK(e.tool == E::Tool::Type);                       // Esc did not leave the Text tool
+        // "Replace?" is a modal of the editor too.
+        e.overwritePath = "x";
+        e.overwriteOpen = true;
+        idle(&e, 3);
+        frame(&e, {}, "cd");
+        idle(&e);
+        CHECK(cell(0, 0) == kBlank && cell(1, 0) == kBlank);
+        CHECK(e.undo.empty());
+        CHECK(e.tool == E::Tool::Type);
+    }
+
+    static void keys(E& e)
+    {
+        // ── §2 a key that writes nothing starts no run ───────────────────────
+        host.ram[0x0400 + static_cast<std::size_t>(cellOffset(10, 10))] = 0xC1;   // 'A'
+        idle(&e, 1);                        // the editor reads the page from RAM
+        e.clearPage();
+        CHECK(cell(10, 10) == kBlank && e.undo.size() == 1);
+        e.placeCursor(0, 0);
+        frame(&e, {ImGuiKey_Delete});       // a blank over a blank: no step
+        idle(&e);
+        CHECK(e.undo.size() == 1 && !e.typingRun);
+        frame(&e, {}, "HI");
+        idle(&e);
+        CHECK(cell(0, 0) == 0xC8 && cell(1, 0) == 0xC9);
+        CHECK(e.undo.size() == 2);          // the word is its own step
+        frame(&e, {ImGuiKey_Z}, nullptr, /*ctrl=*/true);
+        idle(&e);
+        CHECK(cell(0, 0) == kBlank && cell(1, 0) == kBlank);
+        CHECK(cell(10, 10) == kBlank);      // the Clear page is NOT undone with it
+        CHECK(e.undo.size() == 1);
+
+        // ── §6 status lines ──────────────────────────────────────────────────
+        e.placeCursor(0, 2);
+        e.status = "This character set has no 'x': not typed";
+        frame(&e, {}, "Q");
+        idle(&e);
+        CHECK(e.status.empty());            // a key that typed ends the refusal
+        frame(&e, {ImGuiKey_Escape});        // typing ends
+        idle(&e);
+        frame(&e, {ImGuiKey_Escape});        // the Text tool is left
+        idle(&e);
+        CHECK(e.tool != E::Tool::Type && !e.status.empty());
+        frame(&e, {ImGuiKey_T});
+        idle(&e);
+        CHECK(e.tool == E::Tool::Type && e.status.empty());
+        e.placeCursor(39, 23);
+        frame(&e, {}, "Z");                 // the last cell: the page is full
+        idle(&e);
+        CHECK(e.pastEnd && !e.status.empty());
+        frame(&e, {ImGuiKey_Backspace});    // room again: the line goes
+        idle(&e);
+        CHECK(!e.pastEnd && e.status.empty());
+        e.status = "anything said before";
+        e.placeCursor(3, 3);                // a click
+        CHECK(e.status.empty());
+
+        // ── §4 Ctrl+V while typing ends the typing ───────────────────────────
+        e.clip.w = 1; e.clip.h = 1; e.clip.codes.assign(1, 0xAA);
+        e.placeCursor(5, 5);
+        frame(&e, {ImGuiKey_V}, nullptr, /*ctrl=*/true);
+        idle(&e);
+        CHECK(e.pasting && !e.cursorOn);
+        frame(&e, {ImGuiKey_Escape});       // ONE Esc ends the paste
+        idle(&e);
+        CHECK(!e.pasting);
+
+        // ── §3 hidden vs opened ──────────────────────────────────────────────
+        e.undo.clear(); e.redo.clear();
+        e.pickedByHand = false;
+        e.page2Wanted = false; e.col80Wanted = false; e.openedOn = false;
+        e.switchPage(false, false);
+        e.placeCursor(0, 4);
+        frame(&e, {}, "AB");
+        idle(&e);
+        CHECK(e.undo.size() == 1);
+        frame(nullptr); frame(nullptr);     // hidden: a tab behind another
+        host.lv.col80 = true;               // the program went to 80 columns
+        idle(&e);
+        CHECK(!e.col80 && e.undo.size() == 1);   // same page, history kept
+        // Closed and opened again, still with an undo history: no switch.
+        e.noteWindowOpen(false);
+        frame(nullptr);
+        e.noteWindowOpen(true);
+        idle(&e);
+        CHECK(!e.col80 && e.undo.size() == 1);
+        // A true open with no history follows the screen — and says so —
+        // without touching the saved preference.
+        e.undo.clear();
+        e.noteWindowOpen(false);
+        frame(nullptr);
+        e.noteWindowOpen(true);
+        idle(&e);
+        CHECK(e.col80 && e.status.find("80 columns") != std::string::npos);
+        CHECK(!e.session().col80 && !e.session().page2);
+        idle(&e, 3);
+        CHECK(e.col80);                     // the per-frame preference rule does not undo it
+        // The next true open follows the screen again (page 2 in 40 columns).
+        host.lv.col80 = false;
+        host.lv.page2 = true;
+        e.noteWindowOpen(false);
+        frame(nullptr);
+        e.noteWindowOpen(true);
+        idle(&e);
+        CHECK(e.page2 && !e.col80);         // followed: page 2 in 40 columns
+        CHECK(!e.session().page2);
+
+        // ── §5 a key during a drag is ignored ────────────────────────────────
+        // The right button held over the title bar (off the canvas): the
+        // drag stays alive and stamps nothing, as between two cells.
+        host.lv.page2 = false;
+        e.pickedByHand = true;
+        e.page2Wanted = false;
+        e.openedOn = false;
+        e.switchPage(false, false);
+        idle(&e);
+        e.placeCursor(6, 6);
+        e.beginEdit(false);                 // the drag's step, open (as a right press opens it)
+        e.erasingRmb = true;
+        e.lastX = e.lastY = 0;
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddMousePosEvent(200.0f, 68.0f);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+        frame(&e, {}, "W");
+        CHECK(cell(6, 6) == kBlank);        // not typed
+        CHECK(e.erasingRmb && e.editOpen);  // the drag's step is still the open one
+        io.AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+        idle(&e);
+        CHECK(!e.erasingRmb && !e.editOpen);   // the release ends it
+        frame(&e, {}, "V");                 // and the keys type again (the focus stayed)
+        idle(&e);
+        CHECK(cell(6, 6) == 0xD6);
+    }
+
+    static void init()
+    {
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.LogFilename = nullptr;
+        io.ConfigMacOSXBehaviors = false;   // Ctrl is Ctrl on every host here
+        io.ConfigInputTrickleEventQueue = false;   // a frame's events land in that frame
+        io.DisplaySize = ImVec2(1280, 900);
+        io.DeltaTime = 1.0f / 60.0f;
+        unsigned char* px = nullptr;
+        int w = 0, h = 0;
+        io.Fonts->GetTexDataAsRGBA32(&px, &w, &h);
+    }
+};
+} // namespace textpaint
+
+int main()
+{
+    textpaint::TextEditorTestAccess::run();
+    if (failures) {
+        std::printf("text_editor_keys: %d failure(s)\n", failures);
+        return 1;
+    }
+    std::printf("text_editor_keys: OK\n");
+    return 0;
+}
