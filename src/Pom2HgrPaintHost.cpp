@@ -31,6 +31,7 @@
 #include "NativeFileDialog.h"
 #include "PalColourEncoder.h"     // the canvas's block colours on a PAL //e
 #include "PinchZoom_ImGui.h"
+#include "ResourcePaths.h"           // the bundled fonts
 #include "textpaint/TextPageModel.h"   // the text page's cell layout
 
 #include <algorithm>
@@ -41,6 +42,8 @@
 #include <fstream>
 #include <mutex>
 #include <string>
+#include <system_error>
+#include <utility>
 
 #include "Pom2GL.h"
 
@@ -362,6 +365,27 @@ std::string Pom2HgrPaintHost::browseDir() const
         return ec ? std::string(c) : pom2::utf8(canon);
     }
     return {};
+}
+
+// The two text fonts every package carries (packaging/bundle.manifest:
+// fonts/), found the way the UI finds them (ResourcePaths.h). Not the icon
+// font: its code points are pictures, not letters.
+std::vector<hgrpaint::IHgrPaintHost::BundledFont> Pom2HgrPaintHost::bundledFonts() const
+{
+    std::vector<BundledFont> out;
+    const std::pair<const char*, const char*> fonts[] = {
+        {"DejaVu Sans", "fonts/DejaVuSans.ttf"},
+        {"DejaVu Sans Mono", "fonts/DejaVuSansMono.ttf"},
+    };
+    for (const auto& [name, rel] : fonts) {
+        const std::string path = pom2::findResource(rel);
+        if (path.empty()) continue;
+        // Absolute and canonical: the same file as a font loaded by hand.
+        std::error_code ec;
+        const std::filesystem::path canon = std::filesystem::weakly_canonical(pom2::fsPath(path), ec);
+        out.push_back({name, ec ? path : pom2::utf8(canon)});
+    }
+    return out;
 }
 
 // ── Offscreen canvas render ──────────────────────────────────────────────────

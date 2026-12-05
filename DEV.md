@@ -15755,20 +15755,68 @@ POM2's side is `Pom2HgrPaintHost`:
   (one per host) releases it (same section).
   → [§ Text editor](#text-editor-textpaint-mainwindow_texteditorcpp).
 - **Fonts of your own** *(2026-12-03, issue #28)* — the Text tool
-  (`HgrPaintEditor_Text.cpp`) writes with the built-in 8x8 or a loaded font:
-  TrueType, BDF, or a picture cut into cells. `PaintFont.h/.cpp` makes
-  one-bit glyphs of any of them and lays a string out; `drawTextPreview`
-  ghosts exactly what Stamp will draw, through the same `layoutText`.
+  (`HgrPaintEditor_Text.cpp`: keys, stamp, ghost; `HgrPaintEditor_Font.cpp`:
+  the font list, its settings, the popups) writes with the built-in 8x8, the
+  running machine's characters, or a loaded font: TrueType, BDF, or a picture
+  cut into cells. `PaintFont.h/.cpp` makes one-bit glyphs of any of them and
+  lays a string out; `drawTextPreview` ghosts exactly what Stamp will draw,
+  through the same `layoutText` and the same column snap.
   `TrueTypeFace.h/.cpp` is POM2's own TrueType reader, not stb_truetype
   (which ImGui carries): stb says of itself that it must not be given an
   untrusted file, and a damaged download would have taken the running machine
   down. Every read is bounded, a composite has a depth and a budget, points
   are capped. Glyphs are cut from 8x8-sample coverage at the Weight slider's
-  threshold; no hinting, no kerning, no CFF (`.otf` with PostScript outlines
-  is refused by name). Typed text is UTF-8: the built-in font reaches its
-  CP437 half by code point (it used to print two CP437 glyphs for an accented
-  letter). Setting `hgr_paint_font`, read at the tool's first use. Pinned by
-  `paint_font`; the window by `paint_ui_probe`.
+  threshold; no hinting, no kerning, no CFF (an `.otf` with PostScript
+  outlines is refused by name; one with TrueType outlines loads). Typed text
+  is UTF-8: the built-in font reaches its CP437 half by code point.
+  **Round two** *(2026-12-05, the issue's review)*:
+  - *Keys* — `TextToolPolicy.h` `routeTextKey` (pure, tested): with a caret
+    placed, every typing key goes to the text whether the box has the focus
+    or not (a click on Stamp, a colour, a slider or the list used to hand
+    the next letters to the tool shortcuts: L = Line). Enter stamps, or on an
+    empty box moves the caret a line down; Esc empties the text, a second Esc
+    lifts the caret; Ctrl+Z / Ctrl+Y undo and redo the stamps while the box
+    is empty. ImGui trickles a character one frame behind its key, so the
+    editor blocks the tool letter on the KEY (`typingKeyPressed`) and types
+    the character from `InputQueueCharacters` when the box is not focused;
+    the refocused box puts its cursor at the end (ImGui would select all).
+  - *Colours* — every lit point is plotted and the model's `snapColumn`
+    moves it to the colour's parity (`textStampColumn`); until then points on
+    the other parity were skipped and 1-point stems vanished ("l", "i", "!"
+    in violet). It only adds points.
+  - *One fallback* — `PaintFont::glyph`: the character, else the other case
+    of the letter, else a BDF `DEFAULT_CHAR`, else "?", else a blank (a space
+    is never "?"); a TrueType font no longer draws its `.notdef` box. The
+    panel counts the characters the font lacks (`missingCount`).
+  - *Sheets* — `SheetLayout::codePage`: Latin-1 or CP437 (the built-in
+    font's); a 256-cell sheet from code 0 guesses CP437.
+  - *Apple II characters* — `PaintFont::fromAppleCharset` over
+    `IHgrPaintHost::characterSetGlyphs(0)`: ASCII from the normal codes
+    `$A0-$FE`, 7 x 8; absent when the host has no character sets.
+  - *Where fonts come from* — `FontLibrary.h/.cpp`: `isFontFileName`, the
+    settings string (`v2 source px threshold cellW cellH first invert
+    proportional codepage path`; the 2026-12-03 form still parses, its sheets
+    as Latin-1), the recent list (8, de-duplicated by path, each with its
+    settings), `fontFolderCandidates` (macOS, Windows, Linux; empty in the
+    browser, where "System fonts..." is not built), and the search:
+    `scanFontFolders` lists FILE NAMES only when the popup opens (4000
+    files, 5 levels, no folder link followed), `fontNameMatches` takes every
+    word, case ignored; `peekFontOutline` reads 4 bytes for the rows on
+    screen only, to grey a CFF font. The sample line of the selected font is
+    read on a selection change, for a file up to 8 MiB.
+  - *Host* — `IHgrPaintHost::bundledFonts()` (default empty): POM2 offers
+    `fonts/DejaVuSans.ttf` and `DejaVuSansMono.ttf`, never the icon font.
+  - *Drop* — `MainWindow::routePaintFontDrop` (`MainWindow_MiscPanels.cpp`):
+    a font file anywhere opens the editor on the Text tool
+    (`HgrPaintEditor::offerFontFile`); a picture only when dropped on the
+    editor showing its Text tool (`takesFontPictureDrop`).
+  - Fonts keep their own folder (`hgr_paint_font_dir`, D4); a remembered
+    font whose file moved is said once under the list and forgotten; the
+    caret is rescaled on a page change (HGR 280 / DHGR 140 / DLGR 560); on a
+    GR / DLGR page the panel says "Text needs an HGR or DHGR page".
+  Settings `hgr_paint_font`, `hgr_paint_font_recent`, `hgr_paint_font_dir`,
+  read at the tool's first use; nothing in a session file. Pinned by
+  `paint_font`; the window and the keys end to end by `paint_ui_probe`.
 - **Bug hunt r5** *(2026-12-02)* — the keys: a focused Paint editor owns
   its own keys (its Ctrl+Z/C/X/V and tool letters used to reach the guest
   too); click the Apple II screen to type to it, and the status line says

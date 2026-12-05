@@ -32,6 +32,7 @@
 #ifndef HGRPAINT_PAINT_FONT_H
 #define HGRPAINT_PAINT_FONT_H
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -54,22 +55,33 @@ struct FontGlyph {
     }
 };
 
+/// What the codes of a picture's cells mean above 127: Latin-1 (the code
+/// is the Unicode code point) or the IBM PC's code page 437 (the built-in
+/// font's, and most 256-character sheets drawn from a PC font).
+enum class SheetCodePage : std::uint8_t { Latin1 = 0, Cp437 = 1 };
+
 /// How a picture of characters is cut up.
 struct SheetLayout {
     int  cellW = 8, cellH = 8;
     int  firstCode = 32;        ///< character of the top-left cell
     bool invert = false;        ///< swap ink and paper
     bool proportional = false;  ///< trim each cell to its ink
+    SheetCodePage codePage = SheetCodePage::Latin1;
     bool operator==(const SheetLayout& o) const
     {
         return cellW == o.cellW && cellH == o.cellH && firstCode == o.firstCode &&
-               invert == o.invert && proportional == o.proportional;
+               invert == o.invert && proportional == o.proportional && codePage == o.codePage;
     }
 };
 
 /// The cell grid a sheet of this size most likely has (16x16, 16x6, 32x3 …
-/// characters); 8x8 cells from the space when nothing fits.
+/// characters); 8x8 cells from the space when nothing fits. A sheet of 256
+/// cells from code 0 is read as CP437.
 SheetLayout guessSheetLayout(int w, int h);
+
+/// The Unicode code point of byte `code` in `page` (CP437: the built-in
+/// font's mapping — below 128 the code itself).
+std::uint32_t sheetCodePoint(int code, SheetCodePage page);
 
 /// A TrueType file, checked and ready to draw glyphs. Opaque.
 class TrueTypeFace;
@@ -94,18 +106,35 @@ public:
     /// `px` pixels to the em; a pixel is lit from `threshold` / kCoverage.
     static PaintFont fromTrueType(std::shared_ptr<const TrueTypeFace> face,
                                   int px, int threshold);
+    /// A machine's character generator: `rows[code][row]`, dot c in bit c
+    /// (IHgrPaintHost::CharSetGlyphs). ASCII 32-126 from the normal codes
+    /// $A0-$FE, 7 x 8; the lower case only when the set has one.
+    static PaintFont fromAppleCharset(const std::array<std::array<std::uint8_t, 8>, 256>& rows,
+                                      bool lowercase);
 
-    /// The glyph of a code point, or the font's "missing" one (may be null:
-    /// the character is then a blank of missingAdvance()). Valid until the
-    /// font is changed.
+    /// The glyph drawn for a code point — ONE rule for every font (issue
+    /// #28 review): the character itself; else the other case of a letter
+    /// (a -> A, A -> a); else the font's default character (a BDF
+    /// DEFAULT_CHAR); else its "?"; else null, a blank of missingAdvance().
+    /// A space is never replaced by "?". Valid until the font is changed.
     const FontGlyph* glyph(std::uint32_t codePoint) const;
+    /// The font has this character itself.
+    bool has(std::uint32_t codePoint) const;
+    /// Code points of `text` (UTF-8; line breaks and spaces aside) the font
+    /// does not have.
+    int missingCount(const std::string& text) const;
+    /// The characters a bitmap font holds, ascending; for a TrueType font
+    /// the ones it has in 32-126 and 160-255 (the rest would mean reading
+    /// its whole character map).
+    std::vector<std::uint32_t> codePoints() const;
     int lineHeight() const { return lineHeight_; }
     int missingAdvance() const { return missingAdvance_; }
 
 private:
+    const FontGlyph* exact(std::uint32_t codePoint) const;
     int lineHeight_ = 8;
     int missingAdvance_ = 8;
-    bool builtin_ = false;
+    std::int64_t defaultChar_ = -1;     ///< BDF DEFAULT_CHAR, -1 when none
     std::shared_ptr<const TrueTypeFace> face_;
     int px_ = 16, threshold_ = kDefaultThreshold;
     // Filled whole by the bitmap fonts, on demand by a TrueType one.

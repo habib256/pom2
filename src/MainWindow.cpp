@@ -590,6 +590,8 @@ MainWindow::MainWindow(bool forceIIPlus)
             hs.canvasPipeline = settings->getInt("hgr_paint_pipe", 0);
             hs.browserDir = settings->getString("hgr_paint_dir",   "");
             hs.font       = settings->getString("hgr_paint_font",  "");
+            hs.fontDir    = settings->getString("hgr_paint_font_dir", "");
+            hs.fontRecent = settings->getString("hgr_paint_font_recent", "");
             hgrPaintEditor->restoreSession(hs);
         }
         restorePageMonitorSettings();

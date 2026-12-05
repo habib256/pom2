@@ -320,6 +320,8 @@ void MainWindow::persistSession(bool flushMedia)
         settings->setInt   ("hgr_paint_pipe",  hs.canvasPipeline);
         settings->setString("hgr_paint_dir",   hs.browserDir);
         settings->setString("hgr_paint_font",  hs.font);
+        settings->setString("hgr_paint_font_dir", hs.fontDir);
+        settings->setString("hgr_paint_font_recent", hs.fontRecent);
     }
     savePageMonitorSettings();
     settings->setFloat("disk_inspector_fade", diskInspector_.fadeSeconds());

@@ -21,6 +21,7 @@
 // inspired by fadden's HGRTool (concept only).
 
 #include "HgrPaintEditor.h"
+#include "TextToolPolicy.h"
 #include "HgrConvert.h"          // image → HGR import (ii-pix-style, all in hgrpaint/)
 #include "HgrPaintEditorTables.h"
 #include "PaintLayout.h"            // layout::holdKeyboard: the editors' key rule
@@ -113,6 +114,8 @@ hgrpaint::HgrPaintEditor::Session hgrpaint::HgrPaintEditor::session() const
     s.canvasPipeline = host ? host->canvasPipeline() : 0;
     s.font = textFontSession();
     s.browserDir = browserDir;
+    s.fontDir = fontDir;
+    s.fontRecent = formatRecentFonts(recentFonts);
     return s;
 }
 
@@ -125,8 +128,10 @@ void hgrpaint::HgrPaintEditor::restoreSession(const Session& s)
     fitToWindow = s.fit;
     ntscColor = s.ntscColor;
     if (host) host->setCanvasPipeline(s.canvasPipeline);
+    recentFonts = parseRecentFonts(s.fontRecent);
     restoreTextFont(s.font);
     browserDir = s.browserDir;
+    fontDir = s.fontDir;
 }
 
 // One rung of the ladder, from the buttons and the keys. Out of Fit, zoomIdx
@@ -753,7 +758,13 @@ void hgrpaint::HgrPaintEditor::switchPage(int mode, bool toPage2)
     if (dragging) { commitStroke(); dragging = false; }
     pasting = false; hasSel = false;
     undo.clear(); redo.clear();
+    const int oldW = logicalW();
     grMode = toGr; dhgrMode = toDhgr; dlgrMode = toDlgr; page2 = toPage2;
+    // The text caret stays where it was on the screen: HGR x = 200 is DHGR
+    // x = 100 (a page 140 wide showed nothing at 200), clamped to the page.
+    textX     = texttool::rescaleColumn(textX, oldW, logicalW());
+    textHomeX = texttool::rescaleColumn(textHomeX, oldW, logicalW());
+    textY     = std::clamp(textY, 0, kHiresHeight - 1);
     // Double-mode shadows carry BOTH planes (aux first); the single modes keep
     // the legacy 8 KB scratch. renderCanvas refills from live RAM next frame.
     shadow.assign(dhgrMode ? kDhgrPairSize : dlgrMode ? kDlgrPairSize
@@ -1157,15 +1168,16 @@ void hgrpaint::HgrPaintEditor::renderCanvas(const std::vector<uint8_t>& memory,
                 dragging = true; hasSel = true;
                 dragStartX = lx; dragStartY = ly;
                 selX0 = selX1 = lx; selY0 = selY1 = ly;
-            } else if (tool == Tool::Text && !grMode && !dlgrMode) {
+            } else if (tool == Tool::Text && textToolUsable()) {
                 // Place / move the caret; glyphs are stamped from the tool panel.
                 // Grab keyboard focus into the text box next frame so typing lands
                 // there instead of leaking to the emulated Apple-1 keyboard (the
                 // host key path only yields when an ImGui text field WantTextInput).
                 textPlaced = true; textX = lx; textY = ly; textHomeX = lx;
-                focusTextInput = true;
+                focusTextBox();
             } else if (tool == Tool::Text) {
-                // Text is glyph-based — too coarse for GR; ignore the click.
+                // Text is glyph-based — too coarse for GR / DLGR; the panel
+                // says "Text needs an HGR or DHGR page".
             } else {
                 dragging = true;
                 dragStartX = lx; dragStartY = ly;
@@ -1261,13 +1273,25 @@ void hgrpaint::HgrPaintEditor::openFileBrowser(bool forSave, int saveKind, bool 
     browserForSave = forSave;
     browserImport = importMode;
     browserSaveKind = saveKind;
-    if (browserDir.empty()) {
+    // Fonts have a folder of their own (issue #28 review: picking a font
+    // moved the pictures' folder): the current font's, else the user's
+    // font folder, else where the pictures are.
+    if (!forSave && saveKind == kFontFile && fontDir.empty()) {
+        std::error_code ec;
+        if (!textFontPath.empty())
+            fontDir = pom2::utf8(pom2::fsPath(textFontPath).parent_path());
+        for (const FontFolder& f : hostFontFolders())
+            if (fontDir.empty() && f.user && std::filesystem::is_directory(pom2::fsPath(f.path), ec))
+                fontDir = f.path;
+    }
+    std::string& dirShown = browserFolder();
+    if (dirShown.empty()) {
         // Prefer the host's context folder (POM1 → sdcard/HGR/), else the CWD.
-        if (host) browserDir = host->browseDir();
-        if (browserDir.empty()) {
+        if (host) dirShown = host->browseDir();
+        if (dirShown.empty()) {
             std::error_code ec;
-            browserDir = pom2::utf8(std::filesystem::current_path(ec));
-            if (ec || browserDir.empty()) browserDir = ".";
+            dirShown = pom2::utf8(std::filesystem::current_path(ec));
+            if (ec || dirShown.empty()) dirShown = ".";
         }
     }
     // Seed a default filename for Save from the current path's basename.
@@ -1291,7 +1315,10 @@ void hgrpaint::HgrPaintEditor::openFileBrowser(bool forSave, int saveKind, bool 
         if (!forSave && saveKind == kFontFile) {
             title = "Load font";
             desc  = "Fonts (TTF, BDF, or a picture of characters)";
-            ext   = "ttf,ttc,bdf,png,bmp,gif,tga";
+            // .otf listed: one with TrueType outlines loads, and one with
+            // PostScript outlines gets the reader's own message instead of
+            // being hidden (issue #28 review).
+            ext   = "ttf,ttc,otf,bdf,png,bmp,gif,tga";
         }
         else if (importMode)   { title = "Import picture";  desc = "Images (PNG, JPG, BMP)"; ext = "png,jpg,jpeg,bmp,gif,tga"; }
         else if (saveKind == 1){ title = "Export PNG";      desc = "PNG image";             ext = "png"; }
@@ -1305,13 +1332,13 @@ void hgrpaint::HgrPaintEditor::openFileBrowser(bool forSave, int saveKind, bool 
                                                 : "HGR raw / SD-card image (NAME#06xxxx)";
                                  ext  = ""; }
         std::string picked;
-        if (host->pickFilePath(forSave, title, desc, ext, browserDir, defName, picked)) {
+        if (host->pickFilePath(forSave, title, desc, ext, dirShown, defName, picked)) {
             // Track where the user went so the next pick + the ImGui fallback
             // start there too.
             std::error_code ec;
             std::filesystem::path pp(pom2::fsPath(picked));
             std::string dir = pom2::utf8(pp.parent_path());
-            if (!dir.empty()) browserDir = dir;
+            if (!dir.empty()) dirShown = dir;
             // The OS dialog asked "replace?" about the name the user TYPED. A
             // raw page save retargets an untagged name to NAME#06xxxx, so the
             // file about to be replaced is one nobody confirmed: typing `PIC`
@@ -1344,8 +1371,7 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
     const std::string name = pom2::utf8(pom2::fsPath(fullPath).filename());
 
     if (!forSave && saveKind == kFontFile) {
-        std::string err;
-        status = loadTextFont(fullPath, err) ? "Font: " + name : "Font not loaded: " + err;
+        (void)chooseFontFile(fullPath);   // sets the status, and the panel's error
         return true;
     }
     if (!forSave && importMode) {
@@ -1519,7 +1545,16 @@ void hgrpaint::HgrPaintEditor::handleShortcuts()
     // r5). The global chords (F11/F12, Ctrl+Alt+F/G, quick slots) still
     // pass (keychord::routeHostKey). To type to the Apple II, click its screen.
     layout::holdKeyboard();
+    // A font popup (System fonts..., Characters...) owns the keys it is open with.
+    if (fontPopupShown_) return;
     ImGuiIO& io = ImGui::GetIO();
+    // The Text tool with a caret (or its box focused): the keys type, they
+    // pick no tool (TextToolPolicy.h). A host that maps a modifier to
+    // something else lets go of it while they do (layout::keysAreText).
+    if (tool == Tool::Text && textToolUsable() && (textPlaced || textBoxActive_)) {
+        if (textPlaced) layout::keysAreText();
+        if (handleTextKeys()) return;
+    }
     if (io.WantTextInput) return;
 
     auto pressed = [](ImGuiKey k) { return ImGui::IsKeyPressed(k, false); };

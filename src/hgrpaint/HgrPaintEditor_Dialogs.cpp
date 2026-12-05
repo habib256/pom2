@@ -75,14 +75,19 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
         ImGui::EndPopup();
     }
 
-    if (browserOpen) { ImGui::OpenPopup("HGR File##browser"); browserOpen = false; }
+    // One popup, one identity (###hgrfilebrowser); its title says what it
+    // picks — "HGR File" over a font list was the issue #28 review's D11.
+    const char* const browserTitle = browsingFonts() ? "Font File###hgrfilebrowser"
+                                                     : "HGR File###hgrfilebrowser";
+    if (browserOpen) { ImGui::OpenPopup(browserTitle); browserOpen = false; }
 
     const ImVec2 vpCenter = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(vpCenter, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(layout::dialogSize(44.0f, 33.0f), ImGuiCond_Appearing);
     ImGui::SetNextWindowSizeConstraints(layout::dialogSize(22.0f, 14.0f), ImVec2(FLT_MAX, FLT_MAX));
-    if (!ImGui::BeginPopupModal("HGR File##browser", nullptr, ImGuiWindowFlags_NoCollapse))
+    if (!ImGui::BeginPopupModal(browserTitle, nullptr, ImGuiWindowFlags_NoCollapse))
         return;
+    std::string& shownDir = browserFolder();   // the font folder while picking a font
 
     ImGui::TextWrapped("%s", browserForSave
         ? (browserSaveKind == 1 ? "Save PNG export"
@@ -94,7 +99,7 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
                          : (dhgrMode
                             ? "Load DHGR image (pick a file — 16 KB ones are highlighted)"
                             : "Load HGR image (pick a file — 8 KB ones are highlighted)")));
-    layout::textFitted(browserDir, ImGui::GetContentRegionAvail().x);
+    layout::textFitted(shownDir, ImGui::GetContentRegionAvail().x);
     ImGui::Separator();
 
     // ── Directory + file listing ─────────────────────────────────────────────
@@ -109,13 +114,13 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
                                  ImGui::GetFontSize() * 4.0f);
     if (ImGui::Selectable("../", false)) {
         std::error_code ec;
-        fs::path up = pom2::fsPath(browserDir).parent_path();
-        if (!up.empty()) browserDir = pom2::utf8(up);
+        fs::path up = pom2::fsPath(shownDir).parent_path();
+        if (!up.empty()) shownDir = pom2::utf8(up);
         (void)ec;
     }
     std::vector<fs::directory_entry> dirs, files;
     try {
-        for (const auto& e : fs::directory_iterator(pom2::fsPath(browserDir),
+        for (const auto& e : fs::directory_iterator(pom2::fsPath(shownDir),
                  fs::directory_options::skip_permission_denied)) {
             std::error_code ec;
             if (e.is_directory(ec)) dirs.push_back(e);
@@ -134,7 +139,7 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
         const std::string name = pom2::utf8(d.path().filename()) + "/";
         const std::string shown = layout::elideMiddle(name, nameW + sizeColW);
         if (ImGui::Selectable((shown + "##" + name).c_str(), false))
-            browserDir = pom2::utf8(d.path());
+            shownDir = pom2::utf8(d.path());
         if (shown != name && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", name.c_str());
     }
     for (const auto& f : files) {
@@ -149,7 +154,7 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
                             ext == ".bmp" || ext == ".gif" || ext == ".tga");
         const bool isFont = !browserForSave && browserSaveKind == kFontFile;
         const bool relevant = isFont
-            ? isImg || ext == ".ttf" || ext == ".ttc" || ext == ".bdf"
+            ? isImg || isFontFileName(name)
             : browserImport
             ? isImg
             : (!ec && (dhgrMode ? (sz >= 16000 && sz <= 16384)
@@ -194,7 +199,7 @@ void hgrpaint::HgrPaintEditor::renderFileBrowser()
         ImGui::InputText("##fbname", browserSaveName, sizeof(browserSaveName));
         ImGui::SameLine();
         if (ImGui::Button("Save") && browserSaveName[0]) {
-            const std::string full = pom2::utf8(pom2::fsPath(browserDir) / pom2::fsPath(browserSaveName));
+            const std::string full = pom2::utf8(pom2::fsPath(shownDir) / pom2::fsPath(browserSaveName));
             // Ask before destroying somebody's picture. A raw page save may
             // retarget the basename to "NAME#06xxxx", so the file the user
             // would lose is the one performFileAction will actually write —

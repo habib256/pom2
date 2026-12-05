@@ -76,6 +76,7 @@
 #include "CassetteDevice.h"
 #include "MemoryViewer_ImGui.h"
 #include "Pom2HgrPaintHost.h"
+#include "hgrpaint/FontLibrary.h"          // isFontFileName: the font drop
 #include "hgrpaint/HgrPaintEditor.h"
 #include "hgrsprite/HgrSpriteEditor.h"
 #include "Rewind_ImGui.h"
@@ -83,6 +84,7 @@
 
 #include "imgui.h"
 #include "Utf8Path.h"
+#include <GLFW/glfw3.h>                      // glfwGetCursorPos: where a font picture lands
 #include <array>
 #include <cstddef>
 #include <fstream>
@@ -176,6 +178,36 @@ void MainWindow::renderHgrPaintWindow()
         hgrPaintEditor->render(hgrPaintMem_, hgrPaintAux_.empty() ? nullptr
                                                                   : &hgrPaintAux_);
     ImGui::End();
+}
+
+// A font dropped on POM2's window (onFileDrop, MainWindow_Input.cpp). A
+// .ttf/.ttc/.otf/.bdf is a font wherever it lands: the Paint editor opens on
+// its Text tool with it (it used to be refused as "neither a disk image nor
+// a known ROM dump"). A picture is a sheet of characters only when dropped
+// ON the Paint editor showing its Text tool; anywhere else it falls through
+// to the routes it always took. Runs inside glfwPollEvents, between two
+// frames: the editor is told, not drawn (offerFontFile calls no ImGui).
+bool MainWindow::routePaintFontDrop(int count, const char** paths, bool atPointer)
+{
+    if (!hgrPaintEditor) return false;
+    const auto offer = [&](const char* path) {
+        show(pom2::PanelId::HgrPaint) = true;
+        const std::string name = pom2::utf8(pom2::fsPath(path).filename());
+        tapeStatusMessage = hgrPaintEditor->offerFontFile(path)
+            ? "Paint editor font: " + name
+            : "Font not loaded: " + name + " (the Paint editor says why)";
+        tapeStatusUntil = lastFrameTime + 4.0;
+    };
+    for (int i = 0; i < count; ++i)
+        if (paths[i] && hgrpaint::isFontFileName(paths[i])) { offer(paths[i]); return true; }
+    double x = 0, y = 0;
+    if (atPointer && window) glfwGetCursorPos(window, &x, &y);
+    if (!hgrPaintEditor->takesFontPictureDrop(atPointer && window, static_cast<float>(x),
+                                              static_cast<float>(y)))
+        return false;
+    for (int i = 0; i < count; ++i)
+        if (paths[i] && hgrpaint::isFontPictureName(paths[i])) { offer(paths[i]); return true; }
+    return false;
 }
 
 void MainWindow::renderHgrSpriteWindow()

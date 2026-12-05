@@ -126,10 +126,35 @@ struct HgrPaintEditorTestAccess {
             if ((i / 4) % 8 == 3 && i % 4 != 3) e.fontPicture.rgba[i] = 0;
         e.fontSheet = guessSheetLayout(128, 128);
         e.fontKind = E::FontKind::Sheet;
-        e.fontBuiltin = false;
+        e.fontChoice = FontSource::File;
         e.applyTextFont();
     }
-    static void builtinFont(E& e) { e.fontBuiltin = true; e.applyTextFont(); }
+    static void builtinFont(E& e) { e.fontChoice = FontSource::Builtin; e.applyTextFont(); }
+    // The font popups, opened as their buttons do; the search's query typed
+    // once it is open (opening clears it).
+    static void fontSearch(E& e) { e.openFontSearch = true; }
+    static size_t fontsFound(const E& e) { return e.fontSearch.all.size(); }
+    static size_t fontsShown(const E& e) { return e.fontSearch.shown.size(); }
+    static void fontChars(E& e) { e.openFontChars = true; }
+    static size_t fontCharCount(const E& e) { return e.fontCharCodes.size(); }
+    static void fontError(E& e, const std::string& s) { e.fontError = s; }
+    static void recent(E& e, const std::string& path)
+    {
+        FontSettings f; f.source = FontSource::File; f.path = path;
+        pushRecentFont(e.recentFonts, f);
+    }
+    // The keys, end to end (D1, D2): what the probe reads back.
+    static bool isText(const E& e) { return e.tool == E::Tool::Text; }
+    static std::string typed(const E& e) { return e.textBuf; }
+    static bool placed(const E& e) { return e.textPlaced; }
+    static size_t undoSteps(const E& e) { return e.undo.size(); }
+    static size_t redoSteps(const E& e) { return e.redo.size(); }
+    static int caretX(const E& e) { return e.textX; }
+    static void caretAt(E& e, int x, const char* t)
+    {
+        e.textPlaced = true; e.textX = e.textHomeX = x; e.textY = 60;
+        std::snprintf(e.textBuf, sizeof e.textBuf, "%s", t);
+    }
     static void zoom(E& e, int idx) { e.zoomIdx = idx; e.fitToWindow = false; }
     static void fit(E& e) { e.wantFit = true; }
     static void status(E& e, const std::string& s) { e.status = s; }
@@ -285,7 +310,7 @@ std::vector<Overflow> overflows(const char* title)
         const bool popup = name.rfind("##Popup_", 0) == 0;
         const bool ours = popup || name.rfind(title, 0) == 0 ||
                           name.rfind("Import preview##hgr", 0) == 0 ||
-                          name.rfind("HGR File##browser", 0) == 0 ||
+                          name.find("###hgrfilebrowser") != std::string::npos ||
                           name.rfind("Picture to text##tximport", 0) == 0 ||
                           name.rfind("Text File##txbrowser", 0) == 0;
         if (!ours) continue;
@@ -421,6 +446,7 @@ int main(int argc, char** argv)
     bool textEd = false;   // … or the Text editor
 
     bool closeAll = false, openView = false;
+    bool focusEditor = false;   // the editor's window takes the focus each frame (the key check)
     // Where the mouse is for the next frames: nowhere, or (the split's
     // hover shots) over a point of the window.
     ImVec2 mouseAt(-1.0f, -1.0f);
@@ -436,6 +462,7 @@ int main(int argc, char** argv)
         ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(static_cast<float>(W), static_cast<float>(H)), ImGuiCond_Always);
         bool open = true;
+        if (focusEditor) ImGui::SetNextWindowFocus();
         if (textEd) {
             if (ImGui::Begin(kTextTitle, &open)) ted.render(memSnap, &auxSnap);
         } else if (monitor) {
@@ -533,6 +560,56 @@ int main(int argc, char** argv)
             TA::sheet(ed);
             settle(W, H, name("c3_text_sheet"));
             TA::builtinFont(ed);
+            // The font list open (its combo, activated as a click does), with
+            // a recent font, one that has gone, and the host's own two.
+            TA::recent(ed, POM2_PROBE_FONT);
+            TA::recent(ed, "/nowhere/Gone Font.ttf");
+            TA::fontError(ed, "Gone Font.ttf was not found (moved or deleted?): removed from the recent fonts.");
+            settle(W, H, name("c4_text_error_inline"));
+            for (ImGuiWindow* w : GImGui->Windows)
+                if (std::string(w->Name).find("/hgrtools_") != std::string::npos &&
+                    std::string(w->Name).rfind(kWindowTitle, 0) == 0)
+                    ImGui::ActivateItemByID(w->GetID("##font"));
+            settle(W, H, name("c5_text_font_list"));
+            closePopups(W, H);
+            TA::fontError(ed, "");
+            // System fonts..., searched.
+            TA::fontSearch(ed);
+            settle(W, H, name("c6_system_fonts"));
+            // Typed, as the keyboard does (an active field keeps its own copy).
+            for (const char* c = "mono"; *c; ++c) {
+                io.AddInputCharacter(static_cast<unsigned>(*c));
+                frame(W, H, nullptr, "");
+            }
+            io.AddKeyEvent(ImGuiKey_DownArrow, true);
+            frame(W, H, nullptr, "");
+            io.AddKeyEvent(ImGuiKey_DownArrow, false);
+            settle(W, H, name("c7_system_fonts_query"));
+            if (W == 960 && sc == 1.f)
+                std::printf("  system fonts: %zu found, %zu match \"mono\"\n",
+                            TA::fontsFound(ed), TA::fontsShown(ed));
+            closePopups(W, H);
+            // Characters..., in a TrueType font and in the built-in one.
+            if (!TA::font(ed, POM2_PROBE_FONT, 16)) return 1;
+            settle(W, H, name("c8_truetype_controls"));
+            TA::fontChars(ed);
+            settle(W, H, name("c9_characters_truetype"));
+            closePopups(W, H);
+            TA::builtinFont(ed);
+            TA::fontChars(ed);
+            settle(W, H, name("c10_characters_builtin"));
+            if (TA::fontCharCount(ed) < 200) {
+                std::fprintf(stderr, "Characters: the built-in font listed %zu\n", TA::fontCharCount(ed));
+                return 1;
+            }
+            closePopups(W, H);
+            // A lo-res page: the panel says why there is no caret, greyed.
+            TA::reset(ed);
+            TA::page(ed, 1, false);
+            TA::tool(ed, Text);
+            TA::fit(ed);
+            settle(W, H, name("c11_text_on_gr"));
+            TA::page(ed, 0, false);
 
             TA::tool(ed, Palette);
             TA::fit(ed);
@@ -582,6 +659,62 @@ int main(int argc, char** argv)
             closePopups(W, H);
             TA::page(ed, 0, false);
         }
+    }
+
+    // The Text tool's keys, end to end through ImGui (issue #28 review D1,
+    // D2): a caret with the box NOT focused, then L typed — it types, the
+    // tool stays Text (it used to pick Line); Enter stamps; Ctrl+Z with the
+    // (empty) box focused undoes the stamp; Esc, Esc lifts the caret.
+    {
+        pom2::applyTheme(pom2::UiAccent::Amber, 1.0f, 1.0f);
+        const int W = 960, H = 640;
+        TA::reset(ed);
+        TA::page(ed, 0, false);
+        TA::tool(ed, Text);
+        TA::fit(ed);
+        TA::caretAt(ed, 200, "HE");
+        focusEditor = true;
+        for (int i = 0; i < 3; ++i) frame(W, H, nullptr, "");
+        const auto key = [&](ImGuiKey k, unsigned ch, bool ctrl) {
+            if (ctrl) io.AddKeyEvent(ImGuiMod_Ctrl, true);
+            io.AddKeyEvent(k, true);
+            if (ch) io.AddInputCharacter(ch);
+            frame(W, H, nullptr, "");
+            io.AddKeyEvent(k, false);
+            if (ctrl) io.AddKeyEvent(ImGuiMod_Ctrl, false);
+            for (int i = 0; i < 3; ++i) frame(W, H, nullptr, "");
+        };
+        const auto expect = [&](bool ok, const char* what) {
+            if (!ok) { std::fprintf(stderr, "text keys: %s\n", what); ++failures; cutLines.push_back(std::string("  KEYS ") + what); }
+        };
+        key(ImGuiKey_L, 'l', false);
+        expect(TA::isText(ed), "L picked a tool while the Text tool had a caret");
+        expect(TA::typed(ed) == "HEl", "L did not type into the text");
+        key(ImGuiKey_O, 'o', false);
+        expect(TA::typed(ed) == "HElo", "O did not type (the box's own path)");
+        key(ImGuiKey_Enter, 0, false);
+        expect(TA::typed(ed).empty() && TA::undoSteps(ed) == 1, "Enter did not stamp");
+        key(ImGuiKey_Enter, 0, false);
+        expect(TA::undoSteps(ed) == 1 && TA::placed(ed), "Enter on an empty box did more than a new line");
+        key(ImGuiKey_Z, 0, true);
+        expect(TA::undoSteps(ed) == 0 && TA::redoSteps(ed) == 1, "Ctrl+Z did not undo the stamp from the empty box");
+        key(ImGuiKey_Y, 0, true);
+        expect(TA::undoSteps(ed) == 1, "Ctrl+Y did not redo the stamp");
+        key(ImGuiKey_E, 'e', false);
+        key(ImGuiKey_Escape, 0, false);
+        expect(TA::typed(ed).empty() && TA::placed(ed), "Esc did not clear the text, keeping the caret");
+        key(ImGuiKey_Escape, 0, false);
+        expect(!TA::placed(ed), "a second Esc did not lift the caret");
+        key(ImGuiKey_L, 'l', false);
+        expect(!TA::isText(ed), "with no caret L is the Line tool again");
+        // D6: the caret follows a page change (HGR x = 200 -> DHGR 100).
+        TA::tool(ed, Text);
+        TA::caretAt(ed, 200, "");
+        TA::page(ed, 2, false);
+        expect(TA::caretX(ed) == 100, "the caret was not rescaled to the DHGR page");
+        TA::page(ed, 0, false);
+        focusEditor = false;
+        settle(W, H, "keys_after");
     }
 
     // The Page Inspector, at the editor's sizes and scales.

@@ -14,62 +14,162 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// HgrPaintEditor_Text.cpp — the Text tool: its options (the string, the font
-// and its settings), the ghost of what Stamp will draw, and the stamp itself.
-// The fonts are PaintFont.h's; this file only chooses one and reads its file.
+// HgrPaintEditor_Text.cpp — the Text tool: its keys, its options (the string
+// and the caret), the ghost of what Stamp will draw, and the stamp itself.
+// The font list and its settings are HgrPaintEditor_Font.cpp's; the fonts
+// themselves PaintFont.h's; the key rule TextToolPolicy.h's.
 //
 // Portable (shared with POM1): ImGui and the host seam only.
 
 #include "HgrPaintEditor.h"
-#include "HgrConvert.h"          // decodeImageFile (a sheet of characters)
 #include "PaintFont.h"
 #include "PaintLayout.h"
+#include "TextToolPolicy.h"
 
 #include "imgui.h"
-#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cfloat>
 #include <cstdio>
 #include <cstring>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
-#include <sstream>
-#include <system_error>
-#include <utility>
+#include <string>
+#include <vector>
 
 using hgrpaint::HgrColor;
 using hgrpaint::layout::Flow;
 using hgrpaint::layout::buttonWidth;
+namespace tt = hgrpaint::texttool;
 
 namespace {
 
-// The column parity a chromatic HGR colour lives on; -1 = every column.
-int colourParity(HgrColor c, bool dhgr)
+// A key that types a character: never a tool letter while the Text tool
+// has a caret (its character may only arrive next frame — ImGui trickles a
+// text event behind the key event of the same frame).
+bool typingKeyPressed()
 {
-    if (dhgr) return -1;
-    if (c == HgrColor::Violet || c == HgrColor::Blue)  return 0;
-    if (c == HgrColor::Green  || c == HgrColor::Orange) return 1;
-    return -1;
+    const auto any = [](ImGuiKey from, ImGuiKey to) {
+        for (int k = from; k <= to; ++k)
+            if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(k), true)) return true;
+        return false;
+    };
+    return ImGui::IsKeyPressed(ImGuiKey_Space, true) || any(ImGuiKey_0, ImGuiKey_Z) ||
+           any(ImGuiKey_Apostrophe, ImGuiKey_GraveAccent) ||
+           any(ImGuiKey_Keypad0, ImGuiKey_KeypadAdd) ||
+           ImGui::IsKeyPressed(ImGuiKey_KeypadEqual, true) ||
+           ImGui::IsKeyPressed(ImGuiKey_Oem102, true);
 }
 
 } // namespace
 
+int hgrpaint::HgrPaintEditor::textBoxCallback(ImGuiInputTextCallbackData* d)
+{
+    // Refocused by a key or a click elsewhere: ImGui selects the whole text
+    // of a field it focuses, and the next letter would replace it. The
+    // cursor goes to the end instead, nothing selected.
+    auto* self = static_cast<HgrPaintEditor*>(d->UserData);
+    if (self && self->textCaretToEnd_) {
+        d->CursorPos = d->SelectionStart = d->SelectionEnd = d->BufTextLen;
+        self->textCaretToEnd_ = false;
+    }
+    return 0;
+}
+
+void hgrpaint::HgrPaintEditor::textNewLine()
+{
+    textY = std::min(textY + textFont.lineHeight(), kHiresHeight - 1);
+    textX = textHomeX;
+    focusTextBox();
+}
+
+void hgrpaint::HgrPaintEditor::appendToText(uint32_t codePoint)
+{
+    std::string t(textBuf);
+    if (!tt::appendTypedUtf8(t, codePoint, sizeof(textBuf) - 1)) return;
+    std::snprintf(textBuf, sizeof textBuf, "%s", t.c_str());
+}
+
+bool hgrpaint::HgrPaintEditor::handleTextKeys()
+{
+    ImGuiIO& io = ImGui::GetIO();
+    // Another field has the keys (a dialog's name, the font search): theirs.
+    if (io.WantTextInput && !textBoxActive_) return false;
+    const tt::TextKeyState s{textPlaced, textBoxActive_, textBuf[0] == '\0'};
+
+    bool handled = false;
+    const auto apply = [&](tt::TextRoute r) {
+        if (r == tt::TextRoute::Shortcut) return;
+        handled = true;
+        switch (r) {
+        case tt::TextRoute::Shortcut:
+        case tt::TextRoute::Box:       break;
+        case tt::TextRoute::Type:      focusTextBox(); break;
+        case tt::TextRoute::Stamp:
+            stampText(textBuf, color);
+            textBuf[0] = '\0';
+            focusTextBox();
+            break;
+        case tt::TextRoute::NewLine:   textNewLine(); break;
+        case tt::TextRoute::ClearText: textBuf[0] = '\0'; focusTextBox(); break;
+        case tt::TextRoute::Unplace:   textPlaced = false; focusTextInput = false; break;
+        case tt::TextRoute::EraseLast: {
+            std::string t(textBuf);
+            tt::eraseLastUtf8(t);
+            std::snprintf(textBuf, sizeof textBuf, "%s", t.c_str());
+            focusTextBox();
+            break;
+        }
+        case tt::TextRoute::Undo:      flushOpenStroke(); doUndo(); break;
+        case tt::TextRoute::Redo:      flushOpenStroke(); doRedo(); break;
+        }
+    };
+
+    // Ctrl chords (not Ctrl+Alt: Windows' AltGr types). Undo / redo by the
+    // rule; any other chord is the box's when it has the keys (copy, paste
+    // in the text), the editor's otherwise.
+    if (io.KeyCtrl && !io.KeyAlt) {
+        if (ImGui::IsKeyPressed(ImGuiKey_Z, false))
+            apply(tt::routeTextKey(io.KeyShift ? tt::TextKey::Redo : tt::TextKey::Undo, s));
+        else if (ImGui::IsKeyPressed(ImGuiKey_Y, false))
+            apply(tt::routeTextKey(tt::TextKey::Redo, s));
+        return handled || s.boxFocused;
+    }
+    if (io.KeySuper) return s.boxFocused;
+
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        apply(tt::routeTextKey(tt::TextKey::Escape, s));
+    if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))
+        apply(tt::routeTextKey(tt::TextKey::Enter, s));
+    if (ImGui::IsKeyPressed(ImGuiKey_Backspace, true))
+        apply(tt::routeTextKey(tt::TextKey::Backspace, s));
+    if (typingKeyPressed())
+        apply(tt::routeTextKey(tt::TextKey::Character, s));
+    // The characters themselves, when the box does not have the keys: typed
+    // here, and the box takes the focus back for the next ones. Consumed, so
+    // the box does not type them a second time as it activates.
+    if (!s.boxFocused && textPlaced && io.InputQueueCharacters.Size > 0) {
+        for (const ImWchar c : io.InputQueueCharacters) appendToText(static_cast<uint32_t>(c));
+        io.InputQueueCharacters.resize(0);
+        focusTextBox();
+        handled = true;
+    }
+    return handled || s.boxFocused;
+}
+
 void hgrpaint::HgrPaintEditor::stampText(const char* text, HgrColor c)
 {
-    if (grMode || dlgrMode) return;   // lo-res blocks are too coarse for glyphs
+    if (!textToolUsable()) return;   // lo-res blocks are too coarse for glyphs
     if (!textPlaced || !text || !*text) return;
-    // HGR: chromatic colours occupy a single column parity (Violet/Blue even,
-    // Green/Orange odd); light only the glyph pixels on that parity so the text
-    // renders as one clean artifact colour instead of double-stamping snapped
-    // columns. White/Black light every pixel. DHGR has no parity: glyphs stamp
-    // as fat 140-px colour pixels. One undo step per stamp.
-    const int parity = colourParity(c, dhgrMode);
+    // EVERY lit point of the glyphs is plotted; in a chromatic HGR colour the
+    // model's column snap (plotPage) moves a point on the other parity to the
+    // colour's column. Until 2026-12-05 the points on the other parity were
+    // skipped instead — deliberately, to avoid double-stamping snapped
+    // columns — and a stroke one point wide there vanished ("l", "i", "!"
+    // in violet). Plotting them only adds points where strokes would vanish
+    // (issue #28 review; pinned by paint_font). DHGR has no parity: glyphs
+    // stamp as fat 140-px colour pixels. One undo step per stamp.
     beginStroke(true);
     const int nextY = layoutText(textFont, text, textX, textY, textHomeX,
                                  logicalW(), kHiresHeight, [&](int px, int py) {
-        if (parity >= 0 && (px & 1) != parity) return;
         applyPlotRaw(px, py, c);   // region op: no mirror
     });
     commitStroke();
@@ -81,30 +181,35 @@ void hgrpaint::HgrPaintEditor::stampText(const char* text, HgrColor c)
 void hgrpaint::HgrPaintEditor::drawTextPreview(ImDrawList* dl, const ImVec2& origin,
                                                float xs, float ys) const
 {
-    // The typed text, as Stamp would draw it. Runs of points become one
-    // rectangle; the cap keeps a page of text inside one draw list (16-bit
-    // indices), and only the ghost is cut short there, never the stamp.
-    if (textBuf[0] && !grMode && !dlgrMode) {
+    // The typed text, as Stamp would draw it: the same layout, the same
+    // column snap (textStampColumn), each point once. Runs of points become
+    // one rectangle; the cap keeps a page of text inside one draw list
+    // (16-bit indices), and only the ghost is cut short there, never the stamp.
+    if (textBuf[0] && textToolUsable()) {
         constexpr int kMaxRuns = 6000;
-        const int parity = colourParity(color, dhgrMode);
-        int runs = 0, rx = 0, ry = -1, rw = 0;
-        const auto flush = [&] {
-            if (rw > 0 && runs++ < kMaxRuns)
-                dl->AddRectFilled(ImVec2(origin.x + static_cast<float>(rx) * xs,
-                                         origin.y + static_cast<float>(ry) * ys),
-                                  ImVec2(origin.x + static_cast<float>(rx + rw) * xs,
-                                         origin.y + static_cast<float>(ry + 1) * ys),
-                                  IM_COL32(255, 220, 60, 120));
-            rw = 0;
-        };
-        layoutText(textFont, textBuf, textX, textY, textHomeX, logicalW(), kHiresHeight,
+        const int W = logicalW();
+        std::vector<uint8_t> lit(static_cast<size_t>(W) * kHiresHeight, 0);
+        layoutText(textFont, textBuf, textX, textY, textHomeX, W, kHiresHeight,
                    [&](int px, int py) {
-            if (parity >= 0 && (px & 1) != parity) return;
-            if (rw > 0 && py == ry && px == rx + rw) { ++rw; return; }
-            flush();
-            rx = px; ry = py; rw = 1;
+            const int x = tt::textStampColumn(px, color, dhgrMode);
+            if (x >= 0 && x < W) lit[static_cast<size_t>(py) * W + static_cast<size_t>(x)] = 1;
         });
-        flush();
+        int runs = 0;
+        for (int y = 0; y < kHiresHeight && runs < kMaxRuns; ++y) {
+            const uint8_t* row = &lit[static_cast<size_t>(y) * W];
+            for (int x = 0; x < W && runs < kMaxRuns;) {
+                if (!row[x]) { ++x; continue; }
+                int e = x;
+                while (e < W && row[e]) ++e;
+                dl->AddRectFilled(ImVec2(origin.x + static_cast<float>(x) * xs,
+                                         origin.y + static_cast<float>(y) * ys),
+                                  ImVec2(origin.x + static_cast<float>(e) * xs,
+                                         origin.y + static_cast<float>(y + 1) * ys),
+                                  IM_COL32(255, 220, 60, 120));
+                ++runs;
+                x = e;
+            }
+        }
     }
     // The caret: one line high at the stamp origin.
     const bool phase = (static_cast<int>(ImGui::GetTime() * 2.0) & 1) != 0;
@@ -119,25 +224,45 @@ void hgrpaint::HgrPaintEditor::drawTextPreview(ImDrawList* dl, const ImVec2& ori
 
 void hgrpaint::HgrPaintEditor::renderTextOptions()
 {
-    ImGui::TextWrapped("%s", textPlaced
-        ? "Type, Enter to stamp in the current colour. Click to move the caret."
-        : "Click the canvas to place the text caret.");
+    const bool usable = textToolUsable();
+    if (!usable) {
+        // The canvas click is ignored on a lo-res page: say so, and grey out
+        // what would act on nothing (issue #28 review).
+        ImGui::TextWrapped("Text needs an HGR or DHGR page.");
+        ImGui::BeginDisabled();
+    } else {
+        ImGui::TextWrapped("%s", textPlaced
+            ? "Type, Enter to stamp. Esc clears, Esc again lifts the caret."
+            : "Click the canvas to place the text caret.");
+    }
     ImGui::SetNextItemWidth(-FLT_MIN);
-    // A freshly placed caret pulls focus here so keystrokes go to this box
-    // (making WantTextInput true) rather than the emulated keyboard.
-    if (focusTextInput) { ImGui::SetKeyboardFocusHere(); focusTextInput = false; }
+    // A placed caret (or a key typed while the box had lost the focus) pulls
+    // the focus here so keystrokes go to this box (making WantTextInput true)
+    // rather than to the emulated keyboard or to the tool letters.
+    if (focusTextInput && usable) { ImGui::SetKeyboardFocusHere(); focusTextInput = false; }
     const bool enter = ImGui::InputText("##textbuf", textBuf, sizeof(textBuf),
-                                        ImGuiInputTextFlags_EnterReturnsTrue);
+                                        ImGuiInputTextFlags_EnterReturnsTrue |
+                                        ImGuiInputTextFlags_EscapeClearsAll |
+                                        ImGuiInputTextFlags_CallbackAlways,
+                                        &HgrPaintEditor::textBoxCallback, this);
+    textBoxActive_ = usable && ImGui::IsItemActive();
     Flow row;
     row.next(buttonWidth("Stamp"));
-    const bool stamp = ImGui::Button("Stamp") || enter;
-    if (stamp && textPlaced && textBuf[0]) {
-        stampText(textBuf, color); textBuf[0] = '\0';
-        // Enter deactivates the InputText (EnterReturnsTrue), which would leak
-        // the next keystrokes to the emulated keyboard. Re-arm focus so the
-        // caret (advanced by stampText) stays hot for continuous typing.
-        // Only for the Enter path — a mouse Stamp click shouldn't steal focus.
-        if (enter) focusTextInput = true;
+    const bool stampClicked = ImGui::Button("Stamp");
+    if (usable && textPlaced) {
+        // Enter deactivates the InputText (EnterReturnsTrue); the focus comes
+        // back for the next line. A mouse Stamp leaves the focus where it is:
+        // the keys still reach the text (handleTextKeys).
+        if (enter) {
+            if (tt::enterInBox(textBuf[0] == '\0') == tt::TextRoute::NewLine) {
+                textNewLine();
+            } else {
+                stampText(textBuf, color); textBuf[0] = '\0';
+                focusTextBox();
+            }
+        } else if (stampClicked && textBuf[0]) {
+            stampText(textBuf, color); textBuf[0] = '\0';
+        }
     }
     char at[32];
     if (textPlaced) std::snprintf(at, sizeof at, "@ %d,%d", textX, textY);
@@ -145,195 +270,15 @@ void hgrpaint::HgrPaintEditor::renderTextOptions()
     row.next(ImGui::CalcTextSize(at).x);
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("%s", at);
+    // What of the text the font cannot draw (drawn as the other case, the
+    // font's default character, "?" or a blank: PaintFont::glyph).
+    const std::string missing = tt::missingCharactersNote(textFont.missingCount(textBuf));
+    if (!missing.empty()) {
+        ImGui::TextDisabled("%s", missing.c_str());
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Drawn as the other case of the letter, the font's\n"
+                              "default character, \"?\", or a blank.");
+    }
     renderFontOptions();
-}
-
-void hgrpaint::HgrPaintEditor::renderFontOptions()
-{
-    if (fontPending) {               // the font of the last session
-        fontPending = false;
-        const bool wantBuiltin = fontBuiltin;
-        const SheetLayout sheet = fontSheet;
-        const std::string path = textFontPath;
-        std::string err;
-        if (loadTextFont(path, err)) {
-            fontSheet = sheet;
-            fontBuiltin = wantBuiltin;
-        } else {
-            status = "Font not loaded: " + err;
-            fontBuiltin = true;
-        }
-        applyTextFont();
-    }
-
-    const float full = ImGui::GetContentRegionAvail().x;
-    ImGui::TextDisabled("Font");
-    const std::string current = fontBuiltin ? std::string("Built-in 8x8") : textFontName;
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::BeginCombo("##font", layout::elideMiddle(current,
-                              full - ImGui::GetFrameHeight() * 1.5f).c_str())) {
-        if (ImGui::Selectable("Built-in 8x8", fontBuiltin)) { fontBuiltin = true; applyTextFont(); }
-        if (fontKind != FontKind::None &&
-            ImGui::Selectable((textFontName + "##loaded").c_str(), !fontBuiltin)) {
-            fontBuiltin = false;
-            applyTextFont();
-        }
-        ImGui::EndCombo();
-    }
-    Flow row;
-    row.next(buttonWidth("Load font..."));
-    if (ImGui::Button("Load font...")) openFileBrowser(false, kFontFile);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("A TrueType font (TTF), a BDF bitmap font, or a picture\n"
-                          "(PNG, BMP, GIF) holding a grid of characters.");
-    if (fontBuiltin) return;
-
-    bool changed = false;
-    if (fontKind == FontKind::TrueType) {
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        changed |= ImGui::SliderInt("##fontpx", &fontPx, PaintFont::kMinPx, PaintFont::kMaxPx,
-                                    "%d px", ImGuiSliderFlags_AlwaysClamp);
-        // Shown as weight: a lower threshold lights more points.
-        int weight = PaintFont::kCoverage + 1 - fontThreshold;
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::SliderInt("##fontweight", &weight, 1, PaintFont::kCoverage, "Weight %d",
-                             ImGuiSliderFlags_AlwaysClamp)) {
-            fontThreshold = PaintFont::kCoverage + 1 - weight;
-            changed = true;
-        }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("How much of a point the letter must cover to light it.\n"
-                              "Raise it when thin strokes break up.");
-    } else if (fontKind == FontKind::Sheet) {
-        ImGui::TextDisabled("%d x %d picture", fontPicture.w, fontPicture.h);
-        int cell[2] = {fontSheet.cellW, fontSheet.cellH};
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        if (ImGui::DragInt2("##fontcell", cell, 0.1f, 1, 128, "%d",
-                            ImGuiSliderFlags_AlwaysClamp)) {
-            fontSheet.cellW = cell[0]; fontSheet.cellH = cell[1];
-            changed = true;
-        }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cell width and height, in points");
-        ImGui::SetNextItemWidth(-FLT_MIN);
-        changed |= ImGui::DragInt("##fontfirst", &fontSheet.firstCode, 0.2f, 0, 255,
-                                  "First %d", ImGuiSliderFlags_AlwaysClamp);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Code of the top-left character: 32 = space, 65 = A");
-        changed |= ImGui::Checkbox("Invert", &fontSheet.invert);
-        changed |= ImGui::Checkbox("Proportional", &fontSheet.proportional);
-    }
-    if (changed) applyTextFont();
-}
-
-bool hgrpaint::HgrPaintEditor::loadTextFont(const std::string& path, std::string& err)
-{
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    const fs::path file = pom2::fsPath(path);
-    const auto size = fs::file_size(file, ec);
-    if (ec || size > PaintFont::kMaxFileBytes) {
-        err = ec ? "cannot open " + path : std::string("larger than 32 MiB");
-        return false;
-    }
-    std::ifstream in(file, std::ios::binary);
-    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
-    if (!in && bytes.empty()) { err = "cannot read " + path; return false; }
-
-    const auto starts = [&](const char* sig, size_t n) {
-        return bytes.size() >= n && std::memcmp(bytes.data(), sig, n) == 0;
-    };
-    std::string ext = pom2::utf8(file.extension());
-    for (char& c : ext) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
-    const bool picture = starts("\x89PNG", 4) || starts("BM", 2) || starts("GIF8", 4) ||
-                         starts("\xFF\xD8", 2) || ext == ".tga";
-
-    // Nothing of the current font changes until the new one is whole.
-    if (picture) {
-        SheetPicture p;
-        if (!decodeImageFile(path, p.w, p.h, p.rgba, err)) return false;
-        const SheetLayout guess = guessSheetLayout(p.w, p.h);
-        PaintFont probe;
-        if (!PaintFont::fromSheet(p.rgba, p.w, p.h, guess, probe, err)) return false;
-        fontPicture = std::move(p);
-        fontSheet = guess;
-        fontKind = FontKind::Sheet;
-    } else if (starts("STARTFONT", 9)) {
-        PaintFont f;
-        if (!PaintFont::fromBdf(std::string(bytes.begin(), bytes.end()), f, err)) return false;
-        loadedFont = std::move(f);
-        fontKind = FontKind::Bdf;
-    } else {
-        auto face = PaintFont::parseTrueType(std::move(bytes), err);
-        if (!face) return false;
-        fontFace = std::move(face);
-        fontKind = FontKind::TrueType;
-    }
-    if (fontKind != FontKind::Sheet)    fontPicture = {};
-    if (fontKind != FontKind::TrueType) fontFace.reset();
-    if (fontKind != FontKind::Bdf)      loadedFont = PaintFont();
-    textFontPath = path;
-    textFontName = pom2::utf8(file.filename());
-    fontPending = false;
-    fontBuiltin = false;
-    applyTextFont();
-    return true;
-}
-
-void hgrpaint::HgrPaintEditor::applyTextFont()
-{
-    if (!fontBuiltin) {
-        std::string err;
-        switch (fontKind) {
-        case FontKind::TrueType:
-            textFont = PaintFont::fromTrueType(fontFace, fontPx, fontThreshold);
-            return;
-        case FontKind::Bdf:
-            textFont = loadedFont;
-            return;
-        case FontKind::Sheet:
-            // A cell that does not fit keeps the last one that did.
-            if (!PaintFont::fromSheet(fontPicture.rgba, fontPicture.w, fontPicture.h,
-                                      fontSheet, textFont, err))
-                status = "Font: " + err;
-            return;
-        case FontKind::None:
-            break;
-        }
-    }
-    textFont = PaintFont::builtin();
-}
-
-// "px threshold cellW cellH first invert proportional builtin path"; empty
-// when no font was ever loaded.
-std::string hgrpaint::HgrPaintEditor::textFontSession() const
-{
-    if (textFontPath.empty()) return {};
-    std::ostringstream o;
-    o << fontPx << ' ' << fontThreshold << ' ' << fontSheet.cellW << ' ' << fontSheet.cellH
-      << ' ' << fontSheet.firstCode << ' ' << fontSheet.invert << ' '
-      << fontSheet.proportional << ' ' << fontBuiltin << ' ' << textFontPath;
-    return o.str();
-}
-
-void hgrpaint::HgrPaintEditor::restoreTextFont(const std::string& saved)
-{
-    std::istringstream in(saved);
-    int px = 0, threshold = 0;
-    SheetLayout sheet;
-    bool builtin = true;
-    std::string path;
-    if (!(in >> px >> threshold >> sheet.cellW >> sheet.cellH >> sheet.firstCode >>
-          sheet.invert >> sheet.proportional >> builtin) || in.get() != ' ' ||
-        !std::getline(in, path) || path.empty())
-        return;
-    fontPx = std::clamp(px, PaintFont::kMinPx, PaintFont::kMaxPx);
-    fontThreshold = std::clamp(threshold, 1, PaintFont::kCoverage);
-    sheet.cellW = std::clamp(sheet.cellW, 1, 128);
-    sheet.cellH = std::clamp(sheet.cellH, 1, 128);
-    sheet.firstCode = std::clamp(sheet.firstCode, 0, 255);
-    fontSheet = sheet;
-    fontBuiltin = builtin;
-    textFontPath = path;
-    textFontName = pom2::utf8(pom2::fsPath(path).filename());
-    fontPending = true;
+    if (!usable) ImGui::EndDisabled();
 }

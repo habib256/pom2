@@ -79,7 +79,6 @@ std::uint32_t nextCodePoint(const std::string& s, std::size_t& i)
 PaintFont PaintFont::builtin()
 {
     PaintFont f;
-    f.builtin_ = true;
     f.lineHeight_ = kBBFontGlyphH;
     f.missingAdvance_ = kBBFontAdvance;
     for (unsigned ch = 0; ch < 256; ++ch) {
@@ -114,8 +113,19 @@ SheetLayout guessSheetLayout(int w, int h)
         if (square <= best) continue;
         best = square;
         out.cellW = cw; out.cellH = ch; out.firstCode = g.first;
+        // A whole PC character set: its upper half is CP437, like the
+        // built-in font's (issue #28 review — it was read as Latin-1).
+        out.codePage = g.first == 0 && g.cols * g.rows >= 256 ? SheetCodePage::Cp437
+                                                               : SheetCodePage::Latin1;
     }
     return out;
+}
+
+std::uint32_t sheetCodePoint(int code, SheetCodePage page)
+{
+    if (code < 0) return 0;
+    if (page == SheetCodePage::Cp437 && code >= 128 && code < 256) return kCp437High[code - 128];
+    return static_cast<std::uint32_t>(code);
 }
 
 bool PaintFont::fromSheet(const std::vector<std::uint8_t>& rgba, int w, int h,
@@ -186,7 +196,7 @@ bool PaintFont::fromSheet(const std::vector<std::uint8_t>& rgba, int w, int h,
                          static_cast<std::size_t>(x)] = on ? 1 : 0;
                 }
         }
-        f.glyphs_[static_cast<std::uint32_t>(std::max(0, layout.firstCode) + i)] = std::move(g);
+        f.glyphs_[sheetCodePoint(std::max(0, layout.firstCode) + i, layout.codePage)] = std::move(g);
     }
     if (!any) {
         err = "no character found in the picture";
@@ -203,7 +213,7 @@ bool PaintFont::fromBdf(const std::string& text, PaintFont& out, std::string& er
     struct Raw { int code = -1, dw = 0, w = 0, h = 0, xo = 0, yo = 0;
                  std::vector<std::uint8_t> px; };
     std::vector<Raw> raws;
-    int ascent = 0, descent = 0, boxH = 0, boxY = 0, boxW = 8;
+    int ascent = 0, descent = 0, boxH = 0, boxY = 0, boxW = 8, defaultChar = -1;
     bool haveAscent = false, haveDescent = false, inChar = false, haveDw = false;
     int bitmapRow = -1;
     std::size_t total = 0;
@@ -249,6 +259,8 @@ bool PaintFont::fromBdf(const std::string& text, PaintFont& out, std::string& er
             haveAscent = std::sscanf(s, "FONT_ASCENT %d", &ascent) == 1;
         } else if (is("FONT_DESCENT")) {
             haveDescent = std::sscanf(s, "FONT_DESCENT %d", &descent) == 1;
+        } else if (is("DEFAULT_CHAR")) {
+            if (std::sscanf(s, "DEFAULT_CHAR %d", &defaultChar) != 1) defaultChar = -1;
         } else if (is("STARTCHAR")) {
             cur = Raw{}; inChar = true; haveDw = false;
         } else if (inChar && is("ENCODING")) {
@@ -281,6 +293,7 @@ bool PaintFont::fromBdf(const std::string& text, PaintFont& out, std::string& er
     PaintFont f;
     f.lineHeight_ = std::max(1, ascent + descent);
     f.missingAdvance_ = std::clamp(boxW, 1, kMaxBdfSide);
+    f.defaultChar_ = defaultChar;
     for (Raw& r : raws) {
         FontGlyph g;
         if (r.px.empty()) { r.w = 0; r.h = 0; }
@@ -313,18 +326,87 @@ PaintFont PaintFont::fromTrueType(std::shared_ptr<const TrueTypeFace> face,
     return f;
 }
 
-const FontGlyph* PaintFont::glyph(std::uint32_t codePoint) const
+PaintFont PaintFont::fromAppleCharset(const std::array<std::array<std::uint8_t, 8>, 256>& rows,
+                                     bool lowercase)
+{
+    PaintFont f;
+    f.lineHeight_ = 8;
+    f.missingAdvance_ = 7;
+    for (unsigned ch = 0x20; ch < 0x7F; ++ch) {
+        // A set with no lower case repeats its punctuation at $E0-$FF: the
+        // letters then fall back to the capitals (glyph()).
+        if (!lowercase && ch >= 0x60) continue;
+        const auto& r = rows[ch | 0x80u];                 // normal video
+        FontGlyph g;
+        g.w = 7; g.h = 8; g.advance = 7;
+        g.px.resize(7u * 8u);
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 7; ++x)
+                g.px[static_cast<std::size_t>(y * 7 + x)] = (r[static_cast<std::size_t>(y)] >> x) & 1u;
+        f.glyphs_[ch] = std::move(g);
+    }
+    return f;
+}
+
+const FontGlyph* PaintFont::exact(std::uint32_t codePoint) const
 {
     const auto it = glyphs_.find(codePoint);
     if (it != glyphs_.end()) return &it->second;
-    if (face_)
+    // A TrueType glyph is drawn the first time it is asked for; one the
+    // character map lacks is not drawn at all (it used to be the .notdef box).
+    if (face_ && face_->hasGlyph(codePoint))
         return &glyphs_.emplace(codePoint, face_->render(codePoint, px_, threshold_))
                     .first->second;
-    if (builtin_) {
-        const auto q = glyphs_.find('?');
-        return q == glyphs_.end() ? nullptr : &q->second;
-    }
     return nullptr;
+}
+
+bool PaintFont::has(std::uint32_t codePoint) const
+{
+    if (glyphs_.count(codePoint)) return true;
+    return face_ && face_->hasGlyph(codePoint);
+}
+
+const FontGlyph* PaintFont::glyph(std::uint32_t codePoint) const
+{
+    if (const FontGlyph* g = exact(codePoint)) return g;
+    if (codePoint == ' ' || codePoint == 0xA0) return nullptr;     // a blank, never "?"
+    // The other case of a letter: ASCII, and Latin-1's (U+00D7 / U+00F7,
+    // the multiplication and division signs, sit between them).
+    std::uint32_t other = codePoint;
+    if      (codePoint >= 'a' && codePoint <= 'z') other = codePoint - 32;
+    else if (codePoint >= 'A' && codePoint <= 'Z') other = codePoint + 32;
+    else if (codePoint >= 0xE0 && codePoint <= 0xFE && codePoint != 0xF7) other = codePoint - 32;
+    else if (codePoint >= 0xC0 && codePoint <= 0xDE && codePoint != 0xD7) other = codePoint + 32;
+    if (other != codePoint)
+        if (const FontGlyph* g = exact(other)) return g;
+    if (defaultChar_ >= 0)
+        if (const FontGlyph* g = exact(static_cast<std::uint32_t>(defaultChar_))) return g;
+    return exact('?');
+}
+
+int PaintFont::missingCount(const std::string& text) const
+{
+    int n = 0;
+    for (std::size_t i = 0; i < text.size();) {
+        const std::uint32_t cp = nextCodePoint(text, i);
+        if (cp == '\n' || cp == ' ' || cp == 0xA0) continue;
+        if (!has(cp)) ++n;
+    }
+    return n;
+}
+
+std::vector<std::uint32_t> PaintFont::codePoints() const
+{
+    std::vector<std::uint32_t> out;
+    if (face_) {
+        for (std::uint32_t cp = 0x20; cp < 0x100; ++cp)
+            if ((cp < 0x7F || cp >= 0xA0) && face_->hasGlyph(cp)) out.push_back(cp);
+        return out;
+    }
+    out.reserve(glyphs_.size());
+    for (const auto& kv : glyphs_) out.push_back(kv.first);
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 } // namespace hgrpaint

@@ -310,7 +310,7 @@ inline constexpr PanelInfo kPanelCatalog[] = {
 { PanelId::HgrPaint, "panel.hgrpaint", "Paint Editor", PanelGroup::Tools,
   "show_hgr_paint", nullptr,
   "Paint directly into HGR/GR/DHGR/DLGR video RAM through the real NTSC\n"
-  "pipeline (image import included)." },
+  "pipeline (image import included), and text in your own fonts." },
 { PanelId::TextEditor, "panel.texteditor", "Text Editor", PanelGroup::Tools,
   "show_text_editor", nullptr,
   "Edit a TEXT page (40 or 80 columns) live in memory: type, stamp\n"

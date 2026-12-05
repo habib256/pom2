@@ -189,6 +189,7 @@ src/aykeys/LhaArchive.cpp
 src/aykeys/Pt3Player.cpp
 src/aykeys/Pt3Tables.cpp
 src/hgrpaint/Cam16.cpp
+src/hgrpaint/FontLibrary.cpp
 src/hgrpaint/HgrConvert.cpp
 src/hgrpaint/HgrPaintModel.cpp
 src/hgrpaint/PaintFont.cpp
