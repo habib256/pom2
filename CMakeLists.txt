@@ -509,6 +509,8 @@ set(SOURCES
     src/aykeys/Pt3Tables.cpp
     src/MainWindow_BugReport.cpp
     src/MainWindow_CardMonitor.cpp
+    src/MainWindow_VidHD.cpp
+    src/VidHD_ImGui.cpp
     src/MainWindow_CardShortcuts.cpp
     src/MainWindow_Layouts.cpp
     src/UserLayouts.cpp
@@ -750,6 +752,7 @@ set(POM2_DEVICES_HEADERS
     src/PascalPrinterRom.h
     src/ProDOSBlockCard.h
     src/CardVideoSource.h
+    src/VidHDPreferences.h
     src/SlotRomAsm.h
     src/DiskIIBootRom.h
     src/DiskIIBootRom13.h
@@ -940,6 +943,7 @@ set(POM2_FRONTEND_HEADERS
     src/CrtPresets.h
     src/CrtPanelPolicy.h
     src/CrtSettings_ImGui.h
+    src/VidHD_ImGui.h
     src/KeyChord.h
     src/HostAltKeys.h
     src/BugReportUrl.h
@@ -1051,6 +1055,8 @@ set(POM2_FRONTEND_SOURCES
     src/aykeys/Pt3Tables.cpp
     src/MainWindow_BugReport.cpp
     src/MainWindow_CardMonitor.cpp
+    src/MainWindow_VidHD.cpp
+    src/VidHD_ImGui.cpp
     src/MainWindow_CardShortcuts.cpp
     src/MainWindow_Layouts.cpp
     src/UserLayouts.cpp

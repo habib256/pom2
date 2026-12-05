@@ -443,6 +443,9 @@ SlotCardFactory::Result SlotCardFactory::create(const Request& request) const
         // display's CardVideoSource seam, wired by the caller.
         auto card = std::make_unique<VidHDCard>(request.slot);
         card->onReset();
+        // The Control Panel's preferences: POM2's, not the machine's
+        // (VidHDPreferences.h). The panel moves them live afterwards.
+        if (request.settings) card->setPreferences(pom2::vidhd::loadPreferences(*request.settings));
         result.status = "no ROM needed";
         result.card = std::move(card);
         return result;

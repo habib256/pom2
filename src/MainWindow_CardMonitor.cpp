@@ -39,6 +39,7 @@
 #include "Logger.h"
 #include "Pom2GL.h"
 #include "Settings.h"
+#include "VidHDCard.h"
 
 #include "imgui.h"
 
@@ -54,6 +55,10 @@ void MainWindow::applyCardMonitorSetting()
 void MainWindow::plugCardVideoSource(pom2::CardVideoSource* card, int slot, const char* key)
 {
     if (!card) return;
+    // A VidHD's Control Panel preferences are POM2's (VidHDPreferences.h): a
+    // card a session rebuilt was made without them.
+    if (auto* vidhd = dynamic_cast<VidHDCard*>(card))
+        vidhd->setPreferences(pom2::vidhd::loadPreferences(*settings));
     pom2::CardVideoSource* screen = display->cardVideoSource();
     if (screen && screen != card)
         pom2::log().warn("Slots", std::string("Two cards with a picture of their own; slot ") +

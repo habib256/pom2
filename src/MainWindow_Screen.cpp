@@ -392,11 +392,14 @@ void MainWindow::drawScreenImage()
         ? retroArtwork_.monitor() : 0;
     // SVG opening: (41,40), 608x432, inside a 690x512 case.
     // Reserve the case margins before choosing the picture/CRT resolution.
-    // A card's border colour (a VidHD's $C034) is a band around the picture,
-    // as thick as a IIgs's (KEGS: 32 of 640 columns, 16 of 200 lines a side),
-    // reserved before the picture is sized. Not under the monitor artwork.
-    const uint32_t border = bezel ? 0 : display->cardBorderColour();
-    const ImVec2 borderFrac = border ? ImVec2(32.0f / 640.0f, 16.0f / 200.0f)
+    // A card's border (a VidHD's $C034, followed line by line) is a band
+    // around the picture, as thick as the card says (CardVideoSource::
+    // borderGeometry: the VidHD's 10 or 6 bus cycles a side), reserved
+    // before the picture is sized. Not under the monitor artwork.
+    const Apple2Display::CardBorderRows borderRows =
+        bezel ? Apple2Display::CardBorderRows{} : display->cardBorderRows();
+    const bool border = borderRows.any && borderRows.rows > 0;
+    const ImVec2 borderFrac = border ? ImVec2(borderRows.geometry.side, borderRows.geometry.top)
                                      : ImVec2(0.0f, 0.0f);
     const ImVec2 pictureAvail = bezel
         ? ImVec2(avail.x * 608.0f / 690.0f, avail.y * 432.0f / 512.0f)
@@ -626,11 +629,27 @@ void MainWindow::drawScreenImage()
         cur.y + std::max(0.0f, (avail.y - bodySize.y) * 0.5f) + margin.y));
 
     if (border) {
+        // Top and bottom bands in the colour above / below the picture, the
+        // sides line by line in runs of one colour; a line with no colour is
+        // the card's black.
         const ImVec2 at = ImGui::GetCursorScreenPos();
         const ImVec2 band(size.x * borderFrac.x, size.y * borderFrac.y);
-        ImGui::GetWindowDrawList()->AddRectFilled(
-            ImVec2(at.x - band.x, at.y - band.y),
-            ImVec2(at.x + size.x + band.x, at.y + size.y + band.y), border);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const auto col = [](uint32_t c) { return c ? c : 0xFF000000u; };
+        dl->AddRectFilled(ImVec2(at.x - band.x, at.y - band.y),
+                          ImVec2(at.x + size.x + band.x, at.y), col(borderRows.top));
+        dl->AddRectFilled(ImVec2(at.x - band.x, at.y + size.y),
+                          ImVec2(at.x + size.x + band.x, at.y + size.y + band.y), col(borderRows.bottom));
+        const float lineH = size.y / static_cast<float>(borderRows.rows);
+        for (int y = 0; y < borderRows.rows;) {
+            const uint32_t c = borderRows.line[static_cast<std::size_t>(y)];
+            int run = y + 1;
+            while (run < borderRows.rows && borderRows.line[static_cast<std::size_t>(run)] == c) ++run;
+            const float y0 = at.y + lineH * static_cast<float>(y), y1 = at.y + lineH * static_cast<float>(run);
+            dl->AddRectFilled(ImVec2(at.x - band.x, y0), ImVec2(at.x, y1), col(c));
+            dl->AddRectFilled(ImVec2(at.x + size.x, y0), ImVec2(at.x + size.x + band.x, y1), col(c));
+            y = run;
+        }
     }
     ImGui::Image(static_cast<ImTextureID>(presentTex), size);
     // Capture the screen widget's screen-space rect so the GLFW

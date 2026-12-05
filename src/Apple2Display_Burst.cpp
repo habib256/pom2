@@ -214,7 +214,7 @@ void Apple2Display::computeBurstResponse(Memory& mem,
     // (renderAppleWinFrame), as AppleWin's scanner does on a line with no
     // burst. Not under a card's text colours: that band is the painters'.
     awBandDots_ = hiResMode == HiResMode::ColorAppleWin &&
-                  !(cardVideo_ && cardTextColours(cardFg, cardBg));
+                  !(cardVideo_ && (cardCrispBand_ || cardTextColours(cardFg, cardBg)));
     if (!lut && !signalPipe) return;                 // mono, RGB: no burst wire
 
     // The TEXT and MIXED edges of the published frame (TEXT for the burst

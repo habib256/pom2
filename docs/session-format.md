@@ -640,6 +640,20 @@ colour other than white adds that colour's lo-res index (6 blue, 9 amber,
 12 green) as a second byte (2026-11-30). A build older than it refuses the
 2-byte identity ("invalid session card identity"). The invert-bit-7 option is
 a display preference and stays out.
+Kind 28 (VidHD) has no identity; its state is the card's rewind blob
+(`VidHDCard.cpp`). `VDHD` version 3 (2026-12-05) is 14 bytes: the magic,
+the version, `$C022` SCREENCOLOR, `$C029` NEWVIDEO, `$C034` BORDERCOLOR,
+`$C035` SHADOW, then `$C021` MONOCOLOR, `$C02B`, `$C068`, `$C06E` (the pause
+mask, bit 0 always set) and the Control Panel's text phosphor (`$FF` none,
+16 Green P31, 17 Amber P3); a record with a pause mask lacking bit 0 or any
+other phosphor value is refused. A version-2 record (9 bytes: the first four
+registers, written from 2026-11-29) still loads, the rest at power-on, and
+is canonical in its own form. The card's Control Panel PREFERENCES (Video
+Mode, Monochrome, scan-lines, borders: `vidhd_*` settings) are POM2's and
+stay out, like the Chat Mauve's invert-bit-7; so does the card's per-frame
+record of `$C022` / `$C034` stores along the beam, which a load restarts
+from the restored registers. A build older than version 3 refuses the
+14-byte record ("invalid session expansion card state").
 Configuration v1 is four bytes: version, No-Slot Clock present, enabled and
 slot (255 means no slot). Configuration v2 appends a socket-accelerator kind byte and one
 parameter: 1 = Zip Chip + its boot-fast flag, 2 = FASTChip //e + its power-on speed

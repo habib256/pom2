@@ -569,6 +569,9 @@ protected:
     uint64_t busAccessOffset() const;
     /// SlotBus::nextVblCpuCycle for this card's bus; 0 when unplugged.
     uint64_t busNextVblCycle(uint64_t cpuNow) const;
+    /// SlotBus::videoAccessCycle: the access being made now on the beam's
+    /// clock; 0 when unplugged or standalone.
+    uint64_t busVideoAccessCycle() const;
 
     /// The //e's auxiliary 64 KB as the CPU currently sees it — the bank
     /// RAMWRT / 80STORE write, i.e. the selected RamWorks bank

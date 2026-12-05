@@ -564,6 +564,7 @@ videx_videoterm_bus
 videx_videoterm_render
 videx_videoterm_snapshot
 vidhd_card
+vidhd_preferences
 virtual_ii_sound
 voxel3d_math
 vsdrive_protocol

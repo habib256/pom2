@@ -189,11 +189,12 @@ const std::vector<AbsEntry>& abstractionCatalog()
       "the blink follows emulated time.",
       "VidexVideotermCard.h/.cpp, Hd6845Crtc.h/.cpp" },
     { "vidhd", "Video", "VidHD (IIgs Super Hi-Res on a //e)", AbsLevel::H1,
-      "AppleWin VidHD.cpp: the card's contract — the $Cn00-02 signature, "
-      "$C022/$C029/$C034/$C035 latched off motherboard writes, SHR painted "
-      "whole from the aux bank",
-      "The FPGA is not modelled: no raster effects, no IIgs text/border "
-      "colours, no extended text modes.", "VidHDCard.h/.cpp" },
+      "The card's contract, from its manual and firmware 1.15: the $Cn00-02 "
+      "signature, eight write-only registers latched off motherboard writes "
+      "(text and border colours along the beam, DHGR monochrome, the $C06E "
+      "pause), SHR painted whole from the aux bank, the Control Panel",
+      "The SoCs and firmware are not modelled: no SHR raster effects, no "
+      "extended text modes, no per-Video-Mode artifact rules.", "VidHDCard.h/.cpp" },
 
     // ── Audio ────────────────────────────────────────────────────────────
     { "speaker", "Audio", "Speaker", AbsLevel::L0,

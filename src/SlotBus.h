@@ -156,6 +156,12 @@ public:
     {
         return accessCycle_ ? accessCycle_() : cycleSource_ ? cycleSource_() : 0;
     }
+    /// The same access on the BEAM's clock (Memory::videoAccessCycle: the
+    /// crystal's, which an accelerator does not speed up). For a card that
+    /// places a register write on the picture (the VidHD's $C022 / $C034
+    /// followed along the beam). 0 on a standalone bus.
+    void setVideoAccessCycleSource(CycleSourceFn fn) { videoAccessCycle_ = std::move(fn); }
+    uint64_t videoAccessCycle() const { return videoAccessCycle_ ? videoAccessCycle_() : 0; }
     /// The host printer's mechanism, in the machine's time
     /// (MachineTimeDevice.h): a printer card calls `syncPrinter` from inside
     /// the access that strobed a byte, so the byte reaches the mechanism at
@@ -434,6 +440,7 @@ private:
     PrinterSyncFn printerSync_;
     VblEdgeFn vblEdge_;
     CycleSourceFn   accessCycle_;
+    CycleSourceFn   videoAccessCycle_;
     const uint64_t* cycleCounterRef_ = nullptr;
     const uint8_t*  auxRamRef_ = nullptr;
     double          cardClockMultiplier_ = 1.0;

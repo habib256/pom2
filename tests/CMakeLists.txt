@@ -12143,6 +12143,30 @@ endif()
 target_link_libraries(crt_settings_ui_probe PRIVATE pom2_core_test ${GLFW_TARGET} ${OPENGL_LIBRARIES})
 endif()
 
+# vidhd_panel_ui_probe — the VidHD Control Panel window (VidHD_ImGui) drawn
+# off screen: defaults, a themed card, a paused one, the IIGS mode. PNGs
+# under probeOutDir()/vidhd_panel_ui; for eyes, hence a probe.
+if(TARGET pom2_core_test)
+add_executable(vidhd_panel_ui_probe EXCLUDE_FROM_ALL
+    vidhd_panel_ui_probe.cpp
+    ${CMAKE_SOURCE_DIR}/src/VidHD_ImGui.cpp
+    ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
+    ${CMAKE_SOURCE_DIR}/src/UiFonts.cpp
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp
+    ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp
+)
+target_include_directories(vidhd_panel_ui_probe PRIVATE
+    ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${IMGUI_DIR})
+target_compile_definitions(vidhd_panel_ui_probe PRIVATE GLFW_INCLUDE_NONE)
+if(APPLE)
+    target_compile_definitions(vidhd_panel_ui_probe PRIVATE GL_SILENCE_DEPRECATION)
+endif()
+target_link_libraries(vidhd_panel_ui_probe PRIVATE pom2_core_test ${GLFW_TARGET} ${OPENGL_LIBRARIES})
+endif()
+
 # ─── HGR / DHGR Paint editor window, at four sizes and two UI scales ───────
 # The editor (src/hgrpaint, POM2's host) drawn off screen in every state that
 # changes its layout — tools, DHGR / GR, the file browser and the import
@@ -13019,6 +13043,7 @@ set(POM2_PROBE_TARGETS
     heatmap_ui_probe
     disk_inspector_ui_probe
     crt_settings_ui_probe
+    vidhd_panel_ui_probe
     paint_ui_probe
 )
 set(_pom2_probe_present)
@@ -13118,6 +13143,11 @@ pom2_add_headless_test(test_vidhd_card
     SOURCES vidhd_card_test.cpp
     LINK_LIBRARIES pom2_core_test)
 endif()
+# The Control Panel's rules (VidHDPreferences.h): header-only, no core.
+add_executable(test_vidhd_preferences vidhd_preferences_test.cpp)
+target_include_directories(test_vidhd_preferences PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME vidhd_preferences COMMAND test_vidhd_preferences)
+set_tests_properties(vidhd_preferences PROPERTIES TIMEOUT 5)
 
 # AY tone modulation, all envelope shapes, reset selection and VIA strobes.
 add_executable(test_ay_mame_parity ay_mame_parity_test.cpp)

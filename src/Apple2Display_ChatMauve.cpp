@@ -396,11 +396,27 @@ void Apple2Display::textTintPass(const Memory& mem, const Memory::DisplayState& 
     }
     // A VidHD's IIgs text colours ($C022) on the Apple's own text, when the
     // card is not showing its Super Hi-Res picture and the monitor is not a
-    // monochrome one (its lit dot is not white, so there is nothing to map).
-    uint32_t fg = 0, bg = 0;
-    if (cardVideo_ && !cardOwnsMonitor(state.textMode, state.an0) &&
-        !isMonochrome() && cardTextColours(fg, bg))
-        tintText(state, scanY0, scanY1, fg, bg, x0, x1);
+    // monochrome one (its lit dot is not white, so there is nothing to map;
+    // a frame the CARD draws in white on black — CardModeScope — is tinted).
+    // Line by line: the card follows $C022 along the beam (VidHDCard.h), so
+    // each run of lines with one pair is remapped on its own.
+    if (!cardVideo_ || cardOwnsMonitor(state.textMode, state.an0) ||
+        (isMonochrome() && !monoForcedByCard_))
+        return;
+    const uint64_t at = cardFrameStart(mem);
+    int y = std::max(scanY0, 0);
+    const int yEnd = std::min(scanY1, static_cast<int>(kHeight));
+    while (y < yEnd) {
+        uint32_t fg = 0, bg = 0;
+        const bool on = cardTextColoursAt(at, y, fg, bg);
+        int run = y + 1;
+        for (uint32_t f2 = 0, b2 = 0; run < yEnd; ++run) {
+            const bool on2 = cardTextColoursAt(at, run, f2, b2);
+            if (on2 != on || (on && (f2 != fg || b2 != bg))) break;
+        }
+        if (on) tintText(state, y, run, fg, bg, x0, x1);
+        y = run;
+    }
 }
 
 // Text in one colour: Eve TXTGREEN ([B] Eve manual ch. IX: "blanc → vert",

@@ -554,7 +554,13 @@ src/ProDOSVolume.cpp                     2188
 # (DEV.md § Paths are UTF-8): a trace file named by an environment variable,
 # or a host-folder / ROM stream, now opens through pom2::fsPath / fopenUtf8.
 #   src/Memory.cpp: 2371 -> 2372 (+1)
-src/Memory.cpp                           2372
+# 2026-12-05: the VidHD's registers ($C021 $C02B $C068 $C06E, its manual
+# p. 6) reach the card from the $C02x and $C06x branches that already decode
+# those addresses (the $C02x one widened in place, the $C06x store branch's
+# comment +1), and the slot bus gets the beam clock the card stamps its
+# $C022 / $C034 stores with (+1). No line on the RAM path.
+#   src/Memory.cpp: 2372 -> 2374 (+2)
+src/Memory.cpp                           2374
 # 2026-10-16: existing media transactions gain mount-identity checks,
 # lineage-aware failure recovery, drive-2 byte mounts, notch migration keys
 # and 3.5-inch latch sounds. These checks belong in their transaction phases.

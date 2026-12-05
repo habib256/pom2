@@ -515,6 +515,7 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
 #endif
                     const int code = pom2::keychord::ctrlPunctCode(name, key);
                     if (code >= 0) injectAscii(static_cast<uint8_t>(code));
+                    if (code == 0x1E) noteVidHdControlPanelKey();   // a VidHD's Ctrl-6 (opt-in)
                 }
             } else if (appleKeys_.hostOpen || appleKeys_.hostSolid) {
                 // Open/Solid-Apple + key: no char callback comes for it (see

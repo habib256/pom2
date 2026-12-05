@@ -503,6 +503,21 @@ public:
     /// window can paint it without the lock; a monochrome monitor shows none.
     uint32_t cardBorderColour() const
     { return cardBorder_.load(std::memory_order_relaxed); }
+    /// The card's border LINE BY LINE as of the last render() (a VidHD
+    /// follows $C034 along the beam), with its thickness: `rows` lines (192
+    /// for the Apple's picture, 200 for the card's), the colour above and
+    /// below the picture, 0xAABBGGRR, 0 = no border on that line. `any`
+    /// false = no border at all. Copied out under its own small lock, so the
+    /// screen window paints it without stateMutex.
+    struct CardBorderRows {
+        bool any = false;
+        int rows = 0;
+        uint32_t top = 0, bottom = 0;
+        std::array<uint32_t, 200> line{};
+        pom2::CardVideoSource::BorderGeometry geometry{};
+    };
+    CardBorderRows cardBorderRows() const
+    { std::lock_guard<std::mutex> lk(cardBorderRowsMutex_); return cardBorderRows_; }
 
     /// Composite signal buffer for the ColorCompositeOE mode. 8-bit
     /// per-sample luminance at 14.318 MHz (560 samples per scanline,
@@ -557,6 +572,122 @@ private:
     const pom2::CardVideoSource* cardOnScreen_ = nullptr;   // cardVideoOnScreen()
     CardMonitor cardMonitor_ = CardMonitor::Auto;
     std::atomic<uint32_t> cardBorder_{0};                     // cardBorderColour()
+    mutable std::mutex cardBorderRowsMutex_;                  // cardBorderRows()
+    CardBorderRows cardBorderRows_;
+    // A card's rules for the Apple's own modes (CardVideoSource::AppleModeRules),
+    // in force for the frame render() is painting (CardModeScope).
+    const uint32_t* cardLoResPalette_ = nullptr;   // compositePalette()
+    bool monoForcedByCard_ = false;                // the text tint still applies
+    bool cardCrispBand_    = false;                // the MIXED band stays crisp
+    /// The frame a card's beam record is read at: the published frame's
+    /// start, or "now" on a stopped machine (the same reason as
+    /// applyIdleSwitchOverride: a stopped machine publishes nothing).
+    uint64_t cardFrameStart(const Memory& mem) const
+    {
+        return cpuIdle_ ? pom2::CardVideoSource::kLatestFrame : mem.videoPublishedFrameStart();
+    }
+    /// The card's text colours for `line` of the frame being painted (the
+    /// source's, else the alternate's, as cardTextColours).
+    bool cardTextColoursAt(uint64_t frameStart, int line, uint32_t& fg, uint32_t& bg) const
+    {
+        return (cardVideo_ && cardVideo_->textColoursAt(frameStart, line, fg, bg)) ||
+               (cardVideoAlt_ && cardVideoAlt_->textColoursAt(frameStart, line, fg, bg));
+    }
+    /// One number for every line's text colours this frame (the static-text
+    /// skip keys on it: a $C022 store moves neither video RAM nor a switch).
+    uint64_t cardTintSignature(const Memory& mem) const
+    {
+        if (!cardVideo_) return 0;
+        const uint64_t at = cardFrameStart(mem);
+        uint64_t h = 1469598103934665603ull;   // FNV-1a over the 192 pairs
+        for (int y = 0; y < kHeight; ++y) {
+            uint32_t fg = 0, bg = 0;
+            const uint64_t v = cardTextColoursAt(at, y, fg, bg)
+                ? ((uint64_t{fg} << 32) | bg) : 0;
+            h = (h ^ v) * 1099511628211ull;
+        }
+        return h;
+    }
+    /// The border rows of this frame, from the card on the monitor (render()).
+    void publishCardBorderRows(const Memory& mem, bool cardPicture)
+    {
+        CardBorderRows r;
+        const pom2::CardVideoSource* src = cardVideo_;
+        if (src && !isMonochrome()) {
+            const uint64_t at = cardFrameStart(mem);
+            r.rows = cardPicture ? 200 : kHeight;
+            r.geometry = src->borderGeometry(cardPicture);
+            for (int y = 0; y < r.rows; ++y) {
+                uint32_t b = src->borderColourAt(at, y);
+                if (!b && cardVideoAlt_) b = cardVideoAlt_->borderColourAt(at, y);
+                r.line[static_cast<std::size_t>(y)] = b;
+                r.any = r.any || b != 0;
+            }
+            r.top = r.line[0];
+            r.bottom = r.line[static_cast<std::size_t>(r.rows - 1)];
+        }
+        std::lock_guard<std::mutex> lk(cardBorderRowsMutex_);
+        cardBorderRows_ = r;
+    }
+    /// For one frame, the card's rules for the Apple's own modes: a grey or
+    /// monochrome picture (the frame drawn as MonoWhite), lo-res in the
+    /// card's palette (as a colour-table mode, so the palette reaches it),
+    /// a crisp MIXED band. Undone when the frame is painted. Nothing at all
+    /// without a card, or with the monitor held on the Apple's video.
+    struct CardModeScope {
+        Apple2Display& d;
+        HiResMode saved;
+        CardModeScope(Apple2Display& disp, const Memory& mem,
+                      const std::vector<Memory::VideoEvent>& events)
+            : d(disp), saved(disp.hiResMode)
+        {
+            if (!d.cardVideo_ || d.cardMonitor_ == CardMonitor::Apple) return;
+            pom2::CardVideoSource::AppleModeRules r = d.cardVideo_->appleModeRules();
+            if (d.cardVideoAlt_) {
+                const auto a = d.cardVideoAlt_->appleModeRules();
+                r.grey = r.grey || a.grey;
+                r.monoHiRes = r.monoHiRes || a.monoHiRes;
+                r.monoDouble = r.monoDouble || a.monoDouble;
+                r.crispMixedText = r.crispMixedText || a.crispMixedText;
+                if (!r.loResPalette) r.loResPalette = a.loResPalette;
+            }
+            d.cardCrispBand_ = r.crispMixedText;
+            if (d.isMonochrome() || d.chatMauveActive()) return;   // the user's monitor / RGB card
+            // What the frame shows, from its first state through every switch.
+            bool hgr = false, dhgr = false, lores = false;
+            Memory::DisplayState st = (!events.empty() || d.frameCounter > 0)
+                ? mem.getDisplayStateAtFrameStart() : mem.getDisplayState();
+            const auto note = [&](const Memory::DisplayState& s) {
+                if (s.textMode) return;
+                const bool dbl = mem.isIIE() && s.eightyCol && s.dhgr;
+                if (!s.hiRes) lores = true;
+                else if (dbl) dhgr = true;
+                else hgr = true;
+            };
+            note(st);
+            for (const auto& e : events)
+                if (e.scanline < kHeight) { Memory::foldVideoEvent(st, e.kind, e.value); note(st); }
+            if (r.grey || (r.monoHiRes && hgr) || (r.monoDouble && dhgr)) {
+                d.hiResMode = HiResMode::MonoWhite;
+                d.monoForcedByCard_ = true;
+            } else if (r.loResPalette && lores) {
+                const bool table = d.hiResMode == HiResMode::ColorNTSC ||
+                                   d.hiResMode == HiResMode::ColorCompMedium ||
+                                   d.hiResMode == HiResMode::ColorComp4Bit;
+                if (!table) d.hiResMode = HiResMode::ColorComp4Bit;
+                d.cardLoResPalette_ = r.loResPalette;
+            }
+        }
+        ~CardModeScope()
+        {
+            d.hiResMode = saved;
+            d.cardLoResPalette_ = nullptr;
+            d.monoForcedByCard_ = false;
+            d.cardCrispBand_ = false;
+        }
+        CardModeScope(const CardModeScope&) = delete;
+        CardModeScope& operator=(const CardModeScope&) = delete;
+    };
     uint32_t monitorLitColor() const;   // the Apple text painters' lit colour
     /// Paints the card's picture and publishes it when the card's rule holds
     /// for `state` (TEXT + AN0 for the Videoterm, SHR for the VidHD).

@@ -27,14 +27,20 @@
 //      320 + colour fill, and 640 mode, at chosen coordinates, both through
 //      paintPicture and through Apple2Display
 //   4. the picture follows the RamWorks bank the CPU has selected
-//   5. snapshot: the four registers round-trip; a foreign blob is ignored
+//   5. snapshot: every register round-trips; a foreign blob is ignored;
+//      a v2 blob loads with the rest at power-on
+//   6. (vidhd_card_test.cpp, below) the firmware's colour tables, the new
+//      registers, the $C06E pause, NEWVIDEO bit 5, $C022 / $C034 along the
+//      beam, the borders, the 640-mode palette quarters, the Control Panel
 
 #include "Apple2Display.h"
 #include "Memory.h"
 #include "SlotBus.h"
 #include "SlotCardFactory.h"
 #include "VidHDCard.h"
+#include "VidHDPreferences.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <memory>
 #include <vector>
@@ -72,6 +78,8 @@ void setColor(Memory& mem, int palette, int index, unsigned r, unsigned g, unsig
 }
 
 uint32_t px(const std::vector<uint32_t>& p, int x, int y) { return p[static_cast<std::size_t>(y) * W + x]; }
+// The first output row of SHR line `line` (five rows a line, the fifth the gap).
+constexpr int row(int line) { return line * VidHDCard::kRowsPerLine; }
 
 std::vector<uint32_t> paint(const VidHDCard& c)
 {
@@ -193,29 +201,33 @@ int main()
     {
         const auto p = paint(*card);
         // 320: byte 0 = dots 0-1 → x 0-3; each dot two pixels wide.
-        expect(px(p, 0, 20) == rgb(15, 0, 0) && px(p, 1, 20) == rgb(15, 0, 0),
+        expect(px(p, 0, row(10)) == rgb(15, 0, 0) && px(p, 1, row(10)) == rgb(15, 0, 0),
                "320: high nibble first, doubled (red at x 0-1)");
-        expect(px(p, 2, 20) == rgb(0, 15, 0) && px(p, 3, 20) == rgb(0, 15, 0),
+        expect(px(p, 2, row(10)) == rgb(0, 15, 0) && px(p, 3, row(10)) == rgb(0, 15, 0),
                "320: low nibble second (green at x 2-3)");
-        expect(px(p, 28, 20) == rgb(1, 2, 3) && px(p, 30, 20) == rgb(0, 0, 0),
+        expect(px(p, 28, row(10)) == rgb(1, 2, 3) && px(p, 30, row(10)) == rgb(0, 0, 0),
                "320: byte 7 at x 28-31, colour 5 then colour 0");
-        expect(px(p, 0, 21) == px(p, 0, 20) && px(p, 2, 21) == px(p, 2, 20),
-               "each SHR line is painted on two output rows");
+        expect(px(p, 0, row(10) + 3) == px(p, 0, row(10)) && px(p, 2, row(10) + 1) == px(p, 2, row(10)),
+               "each SHR line is painted on five output rows");
+        // The fifth is the scan-line gap: Light (the card's default) = 50 %
+        // (VidHDPreferences.h), each component halved as the firmware's mask.
+        expect(px(p, 0, row(10) + 4) == (0xFF000000u | 0x7Fu),
+               "the gap row at Light is the line at half brightness");
         // 320 + fill.
-        expect(px(p, 0, 22) == rgb(0, 15, 0) && px(p, 2, 22) == rgb(0, 15, 0) &&
-               px(p, 4, 22) == rgb(0, 15, 0), "fill: index 0 repeats green");
-        expect(px(p, 6, 22) == rgb(15, 0, 0) && px(p, 8, 22) == rgb(15, 0, 0) &&
-               px(p, 10, 22) == rgb(15, 0, 0), "fill: red, then index 0 repeats red");
+        expect(px(p, 0, row(11)) == rgb(0, 15, 0) && px(p, 2, row(11)) == rgb(0, 15, 0) &&
+               px(p, 4, row(11)) == rgb(0, 15, 0), "fill: index 0 repeats green");
+        expect(px(p, 6, row(11)) == rgb(15, 0, 0) && px(p, 8, row(11)) == rgb(15, 0, 0) &&
+               px(p, 10, row(11)) == rgb(15, 0, 0), "fill: red, then index 0 repeats red");
         // 640: byte 3 → x 12-15, palette offsets 8, 12, 0, 4.
         const auto c3 = [](int i) { return rgb(static_cast<unsigned>(i), static_cast<unsigned>(15 - i), 8); };
-        expect(px(p, 12, 24) == c3(8 + 0), "640: dot 0 from palette entry 8 + 0");
-        expect(px(p, 13, 24) == c3(12 + 1), "640: dot 1 from palette entry 12 + 1");
-        expect(px(p, 14, 24) == c3(0 + 2), "640: dot 2 from palette entry 0 + 2");
-        expect(px(p, 15, 24) == c3(4 + 3), "640: dot 3 from palette entry 4 + 3");
-        expect(px(p, 15, 25) == c3(7), "640: doubled vertically too");
-        expect(px(p, 0, 26) == rgb(0, 0, 15) && px(p, 6, 26) == rgb(0, 0, 15),
+        expect(px(p, 12, row(12)) == c3(8 + 0), "640: dot 0 from palette entry 8 + 0");
+        expect(px(p, 13, row(12)) == c3(12 + 1), "640: dot 1 from palette entry 12 + 1");
+        expect(px(p, 14, row(12)) == c3(0 + 2), "640: dot 2 from palette entry 0 + 2");
+        expect(px(p, 15, row(12)) == c3(4 + 3), "640: dot 3 from palette entry 4 + 3");
+        expect(px(p, 15, row(12) + 2) == c3(7), "640: five rows a line too");
+        expect(px(p, 0, row(13)) == rgb(0, 0, 15) && px(p, 6, row(13)) == rgb(0, 0, 15),
                "fill from the line start, palette 0: entry 2 (fillmode_init)");
-        expect(px(p, 0, 28) == c3(3), "fill from the line start, palette 3: entry 3");
+        expect(px(p, 0, row(14)) == c3(3), "fill from the line start, palette 3: entry 3");
     }
 
     // ── Through Apple2Display ───────────────────────────────────────────
@@ -228,7 +240,7 @@ int main()
         expect(disp.width() == 280 && !disp.showingCardPicture(),
                "SHR off: the Apple's picture");
 
-        // IIgs text colours on the Apple's own text (TN IIgs #63 Table 1):
+        // IIgs text colours on the Apple's own text (the firmware's table):
         // $C022 = $D6 is yellow text on medium blue. A normal space is all
         // background, an inverse space all text colour. The change alone —
         // no video RAM, no soft switch — must repaint.
@@ -240,8 +252,8 @@ int main()
                "$C022 low nibble: the text background (medium blue)");
         expect(disp.pixels()[7 + 1] == VidHDCard::iigsColour(0xD),
                "$C022 high nibble: the text colour (yellow)");
-        expect(VidHDCard::iigsColour(0x6) == rgb(0x2, 0x2, 0xF),
-               "medium blue is master colour $022F");
+        expect(VidHDCard::iigsColour(0x6) == 0xFFFF2121u,
+               "medium blue is the firmware's $909F: 21 21 FF");
         mem.memWrite(0xC022, 0xF0);            // the default: plain text again
         disp.render(mem);
         expect(disp.pixels()[0] == 0xFF000000u, "$F0: white on black, untouched");
@@ -284,8 +296,8 @@ int main()
         disp.render(mem);
         expect(disp.showingCardPicture() && disp.width() == W && disp.height() == H,
                "SHR on: the display publishes the card's 640x400");
-        expect(disp.pixels()[20 * W + 2] == rgb(0, 15, 0),
-               "the published picture is the card's (green at x 2, row 20)");
+        expect(disp.pixels()[row(10) * W + 2] == rgb(0, 15, 0),
+               "the published picture is the card's (green at x 2, line 10)");
         expect(!disp.signalProduced(), "no composite signal for an SHR frame");
         mem.memWrite(0xC050, 0);   // graphics: SHR keeps the screen
         disp.render(mem);
@@ -365,7 +377,7 @@ int main()
         fresh.loadSnapshotState(blob.data(), blob.size());
         expect(fresh.newVideo() == 0xE1 && fresh.screenColor() == 0x1E &&
                fresh.borderColor() == 0x05 && fresh.shadow() == 0x0C,
-               "the four registers round-trip");
+               "the four IIgs registers round-trip");
         std::vector<uint8_t> again;
         fresh.appendSnapshotState(again);
         expect(again == blob, "save -> load -> save reproduces the blob");
@@ -389,6 +401,329 @@ int main()
         v1[5] = 0x1E;
         old.loadSnapshotState(v1.data(), v1.size());
         expect(old.screenColor() == 0x1E, "a v1 blob's written $C022 is kept");
+    }
+
+    // ── 6. the firmware's colour tables ────────────────────────────────
+    // [C] VidHD firmware 1.15 `ColorIndex_ColorTable_GS` (file offset
+    // 0x164f8), widened from ARGB1555 by bit replication: the hex below is
+    // the table read with that rule.
+    {
+        static constexpr uint32_t kRgb[18] = {
+            0x000000, 0xDE0031, 0x00009C, 0xDE21DE, 0x007321, 0x525252, 0x2121FF, 0x63ADFF, 0x8C5200,
+            0xFF6300, 0xADADAD, 0xFF9C8C, 0x10DE00, 0xFFFF00, 0x42FF9C, 0xFFFFFF, 0x29FF00, 0xFFAD00,
+        };
+        static constexpr uint32_t kGrey[18] = {
+            0x00, 0x4A, 0x10, 0x6B, 0x4A, 0x52, 0x39, 0x9C, 0x5A, 0x84, 0xAD, 0xB5, 0x84, 0xDE, 0xBD, 0xFF, 0xA5, 0xB5,
+        };
+        bool rgbOk = true, greyOk = true;
+        for (int i = 0; i < 18; ++i) {
+            const uint32_t c = kRgb[i];
+            const uint32_t abgr = 0xFF000000u | ((c & 0xFF) << 16) | (c & 0xFF00) | ((c >> 16) & 0xFF);
+            rgbOk = rgbOk && VidHDCard::colourTable(i) == abgr;
+            const uint32_t g = kGrey[i];
+            greyOk = greyOk && VidHDCard::colourTable(i, true) == (0xFF000000u | (g << 16) | (g << 8) | g);
+        }
+        expect(rgbOk, "the eighteen colours are the firmware's ColorIndex_ColorTable_GS");
+        expect(greyOk, "the grey twin is the firmware's ColorIndex_ColorTable_GS_GRAY");
+        expect(VidHDCard::iigsLoResPalette()[13] == VidHDCard::colourTable(13),
+               "the IIGS lo-res palette is the same sixteen");
+    }
+
+    // ── 7. the other registers, write-only, the motherboard untouched ──
+    {
+        Memory m;
+        m.setIIEMode(true);
+        auto vc = std::make_unique<VidHDCard>(3);
+        auto* v = vc.get();
+        m.slotBus().plug(3, std::move(vc));
+        (void)m.memRead(0xC021); (void)m.memRead(0xC02B); (void)m.memRead(0xC068); (void)m.memRead(0xC06E);
+        expect(v->monoColor() == 0 && v->langSel() == 0 && v->stateReg() == 0 && v->pauseMask() == 1,
+               "reads latch nothing; $C06E powers up at $01");
+        m.memWrite(0xC021, 0x80);
+        m.memWrite(0xC02B, 0x48);
+        m.memWrite(0xC068, 0x0C);
+        expect(v->monoColor() == 0x80 && v->langSel() == 0x48 && v->stateReg() == 0x0C,
+               "$C021 / $C02B / $C068 latch the written byte");
+        // The //e's own meaning: $C06x stores do nothing, reads are the game
+        // port (button 0 at $C061 reads as before).
+        const uint8_t pb0 = static_cast<uint8_t>(m.memRead(0xC061) & 0x80);
+        m.memWrite(0xC061, 0xFF);
+        expect(static_cast<uint8_t>(m.memRead(0xC061) & 0x80) == pb0, "a $C06x store changes no input");
+        uint32_t fg = 0, bg = 0;
+        m.memWrite(0xC022, 0xD6);
+        expect(v->textColours(fg, bg) && fg == VidHDCard::colourTable(13, true),
+               "MONOCOLOR bit 7: the text in the card's grey");
+        m.memWrite(0xC021, 0x00);
+        expect(v->textColours(fg, bg) && fg == VidHDCard::colourTable(13), "...and back in colour");
+        m.memWrite(0xC029, 0x81);
+        expect(v->shrEnabled(), "NEWVIDEO $81: SHR on (bit 7 alone, the IIgs rule)");
+        m.memWrite(0xC029, 0x41);
+        expect(!v->shrEnabled(), "NEWVIDEO $41: SHR off");
+
+        // ── 8. the $C06E pause ─────────────────────────────────────────
+        m.memWrite(0xC06E, 0x08);   // bit 0 clear: ignored
+        expect(v->pauseMask() == 0x01 && !v->paused(), "a $C06E store with bit 0 clear is ignored");
+        m.memWrite(0xC06E, 0x11);   // slot 4's bit: another card
+        expect(!v->paused(), "another slot's bit does not pause this card");
+        m.memWrite(0xC06E, 0x09);   // slot 3
+        expect(v->paused(), "bit 3 + bit 0: the slot-3 card pauses");
+        m.memWrite(0xC022, 0x1E);
+        m.memWrite(0xC029, 0xC1);
+        expect(v->screenColor() == 0xD6 && !v->shrEnabled(), "a paused card ignores its registers");
+        m.memWrite(0xC06E, 0x01);
+        expect(!v->paused(), "$01 resumes");
+        m.memWrite(0xC022, 0xF0);
+        expect(v->screenColor() == 0xF0, "...and the registers latch again");
+
+        // The display holds the last frame while the card is paused.
+        for (uint16_t a = 0x0400; a < 0x0800; ++a) m.memWrite(a, 0xA0);
+        m.memWrite(0xC051, 0);
+        Apple2Display d;
+        d.setCardVideoSource(v);
+        d.render(m);
+        const std::vector<uint32_t> before(d.pixels(), d.pixels() + d.width() * d.height());
+        m.memWrite(0xC06E, 0x09);
+        m.memWrite(0x0400, 0x20);                 // an inverse space at column 0
+        d.render(m);
+        expect(std::equal(before.begin(), before.end(), d.pixels()), "paused: the picture is frozen");
+        m.memWrite(0xC06E, 0x01);
+        d.render(m);
+        expect(d.pixels()[0] == 0xFFFFFFFFu, "resumed: the picture follows RAM again");
+        d.setCardVideoSource(nullptr);
+    }
+
+    // ── 9. NEWVIDEO bit 5 and the Monochrome preference: DHGR in B&W ────
+    {
+        Memory m;
+        m.setIIEMode(true);
+        auto vc = std::make_unique<VidHDCard>(2);
+        auto* v = vc.get();
+        m.slotBus().plug(2, std::move(vc));
+        // DHGR: TEXT off, HIRES, 80COL, AN3 off ($C05E); a pattern that is
+        // coloured in every composite mode.
+        m.memWrite(0xC050, 0); m.memWrite(0xC057, 0); m.memWrite(0xC00D, 0); m.memWrite(0xC05E, 0);
+        for (uint16_t a = 0x2000; a < 0x4000; ++a) { m.memWrite(a, 0x33); auxPoke(m, a, 0x66); }
+        Apple2Display d;
+        d.setHiResMode(Apple2Display::HiResMode::ColorNTSC);
+        d.setCardVideoSource(v);
+        const auto onlyBw = [&d]() {
+            for (int i = 0; i < d.width() * d.height(); ++i) {
+                const uint32_t c = d.pixels()[i] & 0xFFFFFFu;
+                if (c != 0 && c != 0xFFFFFFu) return false;
+            }
+            return true;
+        };
+        d.render(m);
+        expect(!onlyBw(), "DHGR in colour without bit 5");
+        m.memWrite(0xC029, 0x21);
+        d.render(m);
+        expect(d.width() == 560 && onlyBw(), "NEWVIDEO bit 5: DHGR in white on black, 560 dots");
+        expect(d.getHiResMode() == Apple2Display::HiResMode::ColorNTSC, "the user's mode is left as it was");
+        m.memWrite(0xC029, 0x01);
+        pom2::vidhd::Preferences prefs;
+        prefs.monochrome = pom2::vidhd::Monochrome::Dhgr;
+        v->setPreferences(prefs);
+        d.render(m);
+        expect(onlyBw(), "Monochrome: DHGR — the same switch from the panel");
+        // HGR stays in colour under "DHGR", not under "Hi-Res and DHGR".
+        m.memWrite(0xC05F, 0);
+        d.render(m);
+        expect(!onlyBw(), "HGR stays in colour under Monochrome: DHGR");
+        prefs.monochrome = pom2::vidhd::Monochrome::HiResAndDhgr;
+        v->setPreferences(prefs);
+        d.render(m);
+        expect(onlyBw(), "Monochrome: Hi-Res and DHGR takes HGR too");
+        // HDTV Black & White: every graphics mode white on black.
+        prefs = {};
+        prefs.videoMode = pom2::vidhd::VideoMode::HdtvBw;
+        v->setPreferences(prefs);
+        d.render(m);
+        expect(onlyBw(), "HDTV Black & White: graphics in white on black");
+        // IIGS: lo-res in the card's IIgs colours, in a colour-table mode.
+        prefs.videoMode = pom2::vidhd::VideoMode::Iigs;
+        v->setPreferences(prefs);
+        m.memWrite(0xC056, 0);                   // lo-res
+        m.memWrite(0xC00C, 0);                   // 40 columns: plain GR
+        for (uint16_t a = 0x0400; a < 0x0800; ++a) m.memWrite(a, 0x11);
+        d.setHiResMode(Apple2Display::HiResMode::ColorCompositeOECpu);
+        d.render(m);
+        const uint32_t c0 = d.pixels()[0];
+        expect(c0 == VidHDCard::colourTable(1), "IIGS: lo-res colour 1 is the card's deep red");
+        expect(d.getHiResMode() == Apple2Display::HiResMode::ColorCompositeOECpu,
+               "...and the user's mode is left as it was");
+        d.setCardVideoSource(nullptr);
+        d.render(m);
+        expect(d.pixels()[0] != VidHDCard::colourTable(1) || d.width() != 280,
+               "without the card the frame is the user's mode again");
+    }
+
+    // ── 10. $C022 / $C034 along the beam: three bands ────────────────────
+    {
+        Memory m;
+        m.setIIEMode(true);
+        auto vc = std::make_unique<VidHDCard>(3);
+        auto* v = vc.get();
+        m.slotBus().plug(3, std::move(vc));
+        for (uint16_t a = 0x0400; a < 0x0800; ++a) m.memWrite(a, 0xA0);   // spaces
+        m.memWrite(0xC051, 0);
+        m.setCycleCounter(0);
+        m.beginVideoEventFrame();
+        m.memWrite(0xC022, 0xF6);                 // background medium blue from the top
+        m.memWrite(0xC034, 0x01);
+        m.setCycleCounter(50 * 65 + 40);          // inside line 50: from line 51
+        m.memWrite(0xC022, 0xF1);                 // deep red
+        m.memWrite(0xC034, 0x02);
+        m.setCycleCounter(120 * 65 + 10);         // HBL of line 120: line 120
+        m.memWrite(0xC022, 0xFC);                 // light green
+        m.memWrite(0xC034, 0x0C);
+        Apple2Display d;
+        d.setCardVideoSource(v);
+        d.render(m);
+        const int w = d.width();
+        const auto at = [&](int y) { return d.pixels()[static_cast<std::size_t>(y) * w + 3]; };
+        expect(at(10) == VidHDCard::colourTable(6) && at(50) == VidHDCard::colourTable(6),
+               "band 1 (lines 0-50): the first $C022");
+        expect(at(51) == VidHDCard::colourTable(1) && at(119) == VidHDCard::colourTable(1),
+               "band 2 (lines 51-119): the store inside line 50");
+        expect(at(120) == VidHDCard::colourTable(12) && at(191) == VidHDCard::colourTable(12),
+               "band 3 (lines 120-191): the store in line 120's blanking");
+        const auto rows = d.cardBorderRows();
+        expect(rows.any && rows.rows == 192, "the border is published line by line");
+        expect(rows.line[10] == VidHDCard::colourTable(1) && rows.line[60] == VidHDCard::colourTable(2) &&
+               rows.line[150] == VidHDCard::colourTable(12), "...in the same three bands");
+        expect(rows.top == VidHDCard::colourTable(1) && rows.bottom == VidHDCard::colourTable(12),
+               "top and bottom: the first and the last line's colour");
+        // The frame-skip key sees a split move: same RAM, same switches.
+        m.setCycleCounter(0);
+        m.beginVideoEventFrame();
+        v->onTimeJump();
+        m.memWrite(0xC022, 0xF6);
+        d.render(m);
+        expect(at(130) == VidHDCard::colourTable(6), "a restarted record: one colour again, repainted");
+    }
+
+    // ── 11. border geometry ([B] Brooks 2018, the prototype) ──────────────
+    {
+        VidHDCard c(3);
+        auto g = c.borderGeometry(true);
+        expect(g.side == 10.0f / 40.0f && g.top == 40.0f / 1000.0f,
+               "Wide Borders: 10 bus cycles a side of 40, 40 lines of 1000");
+        pom2::vidhd::Preferences prefs;
+        prefs.wideBorders = false;
+        c.setPreferences(prefs);
+        g = c.borderGeometry(false);
+        expect(g.side == 6.0f / 40.0f && g.top == 60.0f / 960.0f,
+               "narrow: 6 cycles; the Apple's 192 lines centred in 1080");
+    }
+
+    // ── 12. 640 mode: the palette quarters 8, 12, 0, 4 ───────────────────
+    // [B] Apple IIgs Hardware Reference p. 96: the four dots of a byte take
+    // their colours from palette entries 8-11, 12-15, 0-3 and 4-7. [D] MAME
+    // apple2video.cpp @ e1479b7a reads 0, 4, 8, 12 — not followed.
+    {
+        std::vector<uint8_t> aux(0x10000, 0);
+        // Each quarter its own colour family: 0-3 red, 4-7 green, 8-11 blue,
+        // 12-15 grey — so a wrong quarter cannot pass by accident.
+        for (int i = 0; i < 16; ++i) {
+            const unsigned r = i < 4 ? 15 : (i >= 12 ? 8 : 0);
+            const unsigned g = (i >= 4 && i < 8) ? 15 : (i >= 12 ? 8 : 0);
+            const unsigned b = (i >= 8 && i < 12) ? 15 : (i >= 12 ? 8 : 0);
+            aux[0x9E00 + i * 2]     = static_cast<uint8_t>((g << 4) | b);
+            aux[0x9E00 + i * 2 + 1] = static_cast<uint8_t>(r);
+        }
+        aux[0x9D00] = 0x80;               // line 0: 640 mode, palette 0
+        aux[0x2000] = 0x00;               // four dots, value 0 each
+        VidHDCard c(3);
+        c.setAuxRamOverride(aux.data());
+        const auto p = paint(c);
+        expect(px(p, 0, 0) == rgb(0, 0, 15), "640: dot 0 from the 8-11 quarter (blue)");
+        expect(px(p, 1, 0) == rgb(8, 8, 8),  "640: dot 1 from the 12-15 quarter (grey)");
+        expect(px(p, 2, 0) == rgb(15, 0, 0), "640: dot 2 from the 0-3 quarter (red)");
+        expect(px(p, 3, 0) == rgb(0, 15, 0), "640: dot 3 from the 4-7 quarter (green)");
+
+        // ── 13. scan-lines: the gap row at each level; HDTV B&W in grey ──
+        pom2::vidhd::Preferences prefs;
+        const pom2::vidhd::ScanLines levels[4] = {
+            pom2::vidhd::ScanLines::Light, pom2::vidhd::ScanLines::Medium,
+            pom2::vidhd::ScanLines::Dark, pom2::vidhd::ScanLines::No };
+        const uint32_t expectGap[4] = { 0xFF000000u | (0x7Fu << 16), 0xFF000000u | (0x3Fu << 16),
+                                        0xFF000000u, rgb(0, 0, 15) };
+        for (int i = 0; i < 4; ++i) {
+            prefs.scanLines = levels[i];
+            c.setPreferences(prefs);
+            const auto q = paint(c);
+            expect(px(q, 0, 4) == expectGap[i] && px(q, 0, 3) == rgb(0, 0, 15),
+                   "the gap row's brightness: 50 / 25 / 0 / 100 %, the line itself whole");
+        }
+        prefs = {};
+        prefs.videoMode = pom2::vidhd::VideoMode::HdtvBw;
+        prefs.scanLines = pom2::vidhd::ScanLines::No;
+        c.setPreferences(prefs);
+        const auto q = paint(c);
+        const uint32_t blueY = (114u * 255u + 500u) / 1000u;   // BT.601
+        expect(px(q, 0, 0) == (0xFF000000u | (blueY << 16) | (blueY << 8) | blueY),
+               "HDTV Black & White: the SHR picture in its luminance");
+    }
+
+    // ── 14. the Control Panel's colours ─────────────────────────────────
+    {
+        Memory m;
+        m.setIIEMode(true);
+        auto vc = std::make_unique<VidHDCard>(3);
+        auto* v = vc.get();
+        m.slotBus().plug(3, std::move(vc));
+        uint32_t fg = 0, bg = 0;
+        expect(!v->textColours(fg, bg), "power-on: white on black, no tint");
+        v->setPanelTextColour(VidHDCard::kGreenP31);
+        expect(v->textColours(fg, bg) && fg == VidHDCard::colourTable(16) &&
+               bg == VidHDCard::colourTable(0) && v->screenColor() == 0xF0,
+               "Green P31: a colour a nibble cannot hold, SCREENCOLOR untouched");
+        v->setPanelBackground(2);
+        v->setPanelBorder(9);
+        expect(v->screenColor() == 0xF2 && v->borderColor() == 0x09 && v->panelTextColour() == 16,
+               "background and border land in SCREENCOLOR / BORDERCOLOR, as the card's panel writes them");
+        std::vector<uint8_t> blob;
+        v->appendSnapshotState(blob);
+        VidHDCard copy(3);
+        copy.loadSnapshotState(blob.data(), blob.size());
+        expect(copy.panelTextColour() == 16 && copy.screenColor() == 0xF2, "the phosphor is in the blob");
+        m.memWrite(0xC022, 0x4F);
+        expect(v->panelTextColour() == 4 && v->screenColor() == 0x4F,
+               "a program's $C022 replaces the panel's phosphor");
+        v->setPanelTextColour(9);
+        expect(v->screenColor() == 0x9F, "a IIgs text colour from the panel is SCREENCOLOR's high nibble");
+        m.memWrite(0xC06E, 0x09);
+        v->onPowerCycle();
+        expect(v->screenColor() == 0xF0 && v->borderColor() == 0 && !v->paused() &&
+               v->panelTextColour() == 15, "power-off forgets everything (manual p. 3)");
+
+        // Snapshot v3: every register; a v2 blob loads with the rest at
+        // power-on; a v3 blob no card could write is refused whole.
+        m.memWrite(0xC021, 0x80); m.memWrite(0xC02B, 0x20); m.memWrite(0xC068, 0x40);
+        m.memWrite(0xC06E, 0x81);
+        blob.clear();
+        v->appendSnapshotState(blob);
+        expect(blob.size() == 14 && blob[4] == 3, "VDHD v3 is 14 bytes");
+        VidHDCard r(3);
+        r.loadSnapshotState(blob.data(), blob.size());
+        expect(r.monoColor() == 0x80 && r.langSel() == 0x20 && r.stateReg() == 0x40 && r.pauseMask() == 0x81,
+               "v3: $C021 $C02B $C068 $C06E round-trip");
+        std::vector<uint8_t> v2;
+        v->appendVersion2Blob(v2);
+        expect(VidHDCard::isVersion2Blob(v2.data(), v2.size()), "the v2 form is recognised");
+        VidHDCard old(3);
+        old.loadSnapshotState(v2.data(), v2.size());
+        expect(old.monoColor() == 0 && old.pauseMask() == 1 && old.newVideo() == v->newVideo(),
+               "v2: the four registers, the rest at power-on");
+        auto bad = blob;
+        bad[12] = 0x80;                            // bit 0 clear
+        VidHDCard untouched(3);
+        untouched.loadSnapshotState(bad.data(), bad.size());
+        expect(untouched.monoColor() == 0, "a pause mask with bit 0 clear is refused");
+        bad = blob;
+        bad[13] = 5;
+        untouched.loadSnapshotState(bad.data(), bad.size());
+        expect(untouched.monoColor() == 0, "a panel colour that is not a phosphor is refused");
     }
 
     if (failures) { std::printf("vidhd_card: %d failure(s)\n", failures); return 1; }
