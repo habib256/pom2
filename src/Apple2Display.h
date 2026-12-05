@@ -325,6 +325,7 @@ public:
         float sharpness = 0.5f;   // 0.5 = neutral OE 0.6 MHz chroma kernel
         bool  palMode   = false;  // PAL delay line: chroma averaged with the line before
         bool  textSharp = true;   // true = crisp framebuffer TEXT (no demod)
+        bool  mixedTextSharp = false;   // true = crisp MIXED band under the NTSC rules too (NtscParams)
     };
     void setOeDemodParams(const OeDemodParams& p) { oeDemod_ = p; }
     /// The controller's run state, told by the host each render. A RUNNING
@@ -650,7 +651,7 @@ private:
     std::array<float, kHeight> lineV_{};                 // its R-Y factor (delay line in)
     bool burstAllNormal_   = true;    // nothing below differs from colour as usual
     bool burstDemodTouched_ = false;  // some demod row is not (1, 1, no cut)
-    bool mixedTextDots_    = false;   // NTSC + Sharp text off: band demodulated
+    bool mixedTextDots_    = false;   // NTSC rules + a signal pipeline (no card text colours, no "crisp MIXED text"): band demodulated
     std::atomic<std::uint8_t> burstBoard_{0};
     std::atomic<std::uint8_t> palMonitor_{0};   // pom2::PalMonitor
     std::atomic<float> crossColour_{0.5f};      // pom2::kCrossColourGain
@@ -764,6 +765,7 @@ private:
         bool                 iie = false;
         bool                 flashPhase = false;
         bool                 textSharp = true;
+        bool                 mixedTextSharp = false;
         int                  hiResModeId = -1;
         const void*          charRom = nullptr;
         size_t               charRomSize = 0;

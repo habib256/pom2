@@ -154,6 +154,15 @@ struct NtscParams
     // RGB framebuffer directly (legible, but breaks immersion). On by
     // default — readability wins for daily use.
     bool textSharp = true;
+
+    // The MIXED band's text, on a machine decoded by the NTSC rules: false
+    // (the default) = as the machine sends it, with its colour fringes ([B]
+    // Sather, Understanding the Apple IIe pp. 8-6, 8-16: the burst is not
+    // turned off during MIXED text); true = crisp and colourless, as a PAL
+    // //e shows it — NOT what an NTSC machine does, a readability choice
+    // (80-column MIXED text is unreadable through the demodulator). Owner's
+    // request, 2026-12-05. No effect on a PAL //e, whose text is always clean.
+    bool mixedTextSharp = false;
 };
 
 class NtscPostProcessor
@@ -174,6 +183,14 @@ public:
     bool initialize();
 
     bool available() const { return ready; }
+    /// The shader was asked for and could not be built. NOT the same as
+    /// `!available()`: it is built lazily, on the first frame the GPU path
+    /// demodulates, so a session whose frames all went another way (a mono
+    /// or LUT mode, frames routed to the CPU twin) has it neither ready nor
+    /// failed — the CRT panel said "shader unavailable … fall back to the
+    /// NTSC LUT" there, of a shader nobody had asked for (owner's report,
+    /// 2026-12-05).
+    bool failed() const { return initialized && !ready; }
 
     // Replace the live parameter set. Cheap (only writes a struct
     // copy); the new values take effect on the next process() call.

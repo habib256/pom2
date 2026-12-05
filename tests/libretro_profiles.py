@@ -686,6 +686,27 @@ def main():
     if any(not (args.roms / rom).is_file() for rom in roms) or (args.disk and not args.disk.is_file()):
         print("SKIP: required firmware or scenario disk unavailable")
         return 77
+    # The desktop scenario reads the screen at fixed places: it needs the
+    # REFERENCE disk, not one a session has written to (A2DeskTop saves where
+    # its icons and windows are; the local copy had been used in the emulator
+    # and the test failed on "did not move the volume icon", 2026-12-05).
+    # Say so instead: a disk that is not the one tools/test_media.sha256
+    # records is refused by name. ctest never writes to it
+    # (POM2_MEDIA_WRITE_DEFAULT=protected); using it by hand does.
+    if args.scenario == "desktop":
+        manifest = Path(__file__).resolve().parents[1] / "tools" / "test_media.sha256"
+        wanted = {line.split()[1]: line.split()[0]
+                  for line in manifest.read_text().splitlines()
+                  if len(line.split()) == 2 and not line.startswith("#")}
+        key = "/".join(args.disk.resolve().parts[-2:])
+        digest = hashlib.sha256(args.disk.read_bytes()).hexdigest()
+        if key in wanted and digest != wanted[key]:
+            print(f"FAIL: {args.disk} is not the reference disk (sha256 {digest[:12]}..., "
+                  f"tools/test_media.sha256 records {wanted[key][:12]}...). It was written to "
+                  "outside the tests; this scenario reads the DeskTop at fixed places. Put "
+                  "the reference back (keep yours under another name), e.g. from the archive "
+                  "tools/fetch_test_media.py names.")
+            return 1
     if args.scenario == "utf8":
         check_utf8(args.module.resolve(), roms, args.roms, args.disk.resolve())
         print("PASS utf8")

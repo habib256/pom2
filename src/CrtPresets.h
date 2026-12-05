@@ -227,6 +227,7 @@ public:
         NtscParams p = preset(m);
         p.palMode   = global.palMode;
         p.textSharp = global.textSharp;
+        p.mixedTextSharp = global.mixedTextSharp;
         for (std::size_t f = 0; f < kFields; ++f)
             if (set_[idx(m)][f])
                 crt::set(p, static_cast<Field>(f), value_[idx(m)][f]);

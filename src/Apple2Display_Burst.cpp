@@ -49,12 +49,32 @@
 //     colour is on. [B] Sather, Understanding the Apple IIe p. 8-16:
 //     "Coloring of TEXT characters does occur in MIXED GRAPHICS mode
 //     because the COLOR BURST is not turned off, even during TEXT time";
-//     Understanding the Apple II p. 8-5 says the same of the ][. With
-//     "Sharp text" OFF the composite-signal pipelines (OE GPU/CPU, AppleWin)
-//     now demodulate the MIXED band instead of pasting crisp text over it;
-//     with it ON (the default) the band stays crisp — the same readability
-//     choice that keeps full-screen text crisp. The LUT/MAME pipelines draw
-//     text crisp, as MAME does.
+//     Understanding the Apple II p. 8-5 says the same of the ][. Sources
+//     re-read on the page images on 2026-12-05, the owner having asked
+//     whether this is really what the machine does:
+//     [B] Understanding the Apple IIe p. 8-6: "The COLOR BURST is not
+//         inhibited during TEXT time in MIXED mode, so the four lines of
+//         text at the bottom of the screen in MIXED displays have coloration
+//         (green, violet, and white ...)"; p. 8-16 (above): CLRGATE' follows
+//         the TEXT soft switch, not text TIME.
+//     [B] Understanding the Apple II p. 8-5 and Appendix G p. G-2: "In
+//         Revision 1 or later, TEXT mode text is white, but MIXED MODE text
+//         is violet, green, and white."
+//     [D] AppleWin NTSC.cpp @ d3c98bae, OpenEmulator AppleIIVideo.cpp
+//         @ 8288db41 and izapple2 @ 9d8aafa5 decode MIXED text in colour;
+//         MAME apple2video.cpp @ caca3844 does only with its "Text color"
+//         setting, which is off by default — against both books.
+//     [E] The //c: Apple's //c Technical Reference is silent; taken as the
+//         //e's. Settled by: a //c on a colour composite monitor in MIXED.
+//     So the composite-signal pipelines (OE GPU/CPU, AppleWin) demodulate
+//     the MIXED band with the rest of the picture: fringed text, as on the
+//     machine.
+//     Whatever "Sharp text" says, since 2026-12-05: that setting is about
+//     full-screen TEXT, where the burst is off and a real monitor's picture
+//     IS crisp; until then it also kept the band crisp, and it is on by
+//     default — so an NTSC machine showed, out of the box, the one thing
+//     Sather says it does not. The LUT/MAME pipelines draw text crisp, as
+//     MAME does.
 // Monochrome monitors and the Le Chat Mauve's RGB are untouched: there is
 // no burst on those wires.
 // The killer is TAKEN to come after the monitor's delay line ([F], an
@@ -166,7 +186,14 @@ void Apple2Display::computeBurstResponse(Memory& mem,
     const bool signalPipe = hiResMode == HiResMode::ColorCompositeOE ||
                             hiResMode == HiResMode::ColorCompositeOECpu ||
                             hiResMode == HiResMode::ColorAppleWin;
-    mixedTextDots_ = !pal && signalPipe && !oeDemod_.textSharp;
+    // ...unless a card colours the Apple's text (a VidHD's $C022: its own
+    // digital picture, not a composite one): the band is then the crisp text
+    // the tint is painted on (textTintPass), as it always was.
+    std::uint32_t cardFg = 0, cardBg = 0;
+    // ...and unless the user asked for crisp MIXED text (NtscParams
+    // mixedTextSharp: not the NTSC machine's picture, a readability choice).
+    mixedTextDots_ = !pal && signalPipe && !oeDemod_.mixedTextSharp &&
+                     !(cardVideo_ && cardTextColours(cardFg, cardBg));
     if (!lut && !signalPipe) return;                 // mono, RGB: no burst wire
 
     // The TEXT and MIXED edges of the published frame (TEXT for the burst

@@ -137,6 +137,7 @@ bool Apple2Display::staticTextFrameUnchanged(Memory& mem,
     k.iie         = mem.isIIE();
     k.flashPhase  = flashPhase_;
     k.textSharp   = oeDemod_.textSharp;
+    k.mixedTextSharp = oeDemod_.mixedTextSharp;
     k.hiResModeId = static_cast<int>(hiResMode);
     // The char ROM goes in by VALUE, not by pointer: reloading a different
     // character set can reuse the same heap block, so a pointer+size compare
@@ -174,7 +175,7 @@ bool Apple2Display::staticTextFrameUnchanged(Memory& mem,
     const bool same =
         p.valid &&
         p.iie == k.iie && p.flashPhase == k.flashPhase &&
-        p.textSharp == k.textSharp &&
+        p.textSharp == k.textSharp && p.mixedTextSharp == k.mixedTextSharp &&
         p.hiResModeId == k.hiResModeId &&
         p.charRom == k.charRom && p.charRomSize == k.charRomSize &&
         p.chatMauve == k.chatMauve && p.chatMauveState == k.chatMauveState &&
@@ -2394,10 +2395,11 @@ bool Apple2Display::fillCompositeSignal(Memory& mem,
     // emitters (no NTSC artifact window: the shader demodulates downstream), so
     // the horizontal mid-scanline split lands in the OE/AppleWin demod picture
     // too, not just the RGBA framebuffer.
-    // The MIXED band. NTSC with Sharp text off: its text dots go INTO the
-    // signal and demodulate with the line's burst (Apple2Display_Burst.cpp —
-    // the burst is on during MIXED text, Sather IIe p. 8-16). Otherwise it
-    // stays black and crisp text is composited after demod (patchMixedTextBand).
+    // The MIXED band. Under the NTSC rules its text dots go INTO the signal
+    // and demodulate with the line's burst (Apple2Display_Burst.cpp — the
+    // burst is on during MIXED text, [B] Sather IIe p. 8-16). On a PAL //e
+    // the latch cuts their chroma: the band stays black here and crisp text
+    // is composited after demod (patchMixedTextBand).
     auto mixedBand = [&](int scanY0, int scanY1, int col0, int col1) {
         if (!mixedTextDots_) { mixedBandLeftBlack_ = true; return; }
         const int y0 = std::max(scanY0, kMixedTextFirstScanline);

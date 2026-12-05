@@ -2402,12 +2402,19 @@ character the same way).
 **NTSC.** No latch: [B] p. 8-16 "Coloring of TEXT characters does occur in
 MIXED GRAPHICS mode because the COLOR BURST is not turned off" (and
 *Understanding the Apple II* p. 8-5 for the ][, "the four lines of text at the
-bottom of the screen are still green and violet"). With **Sharp text off**, the
-signal pipelines (OE GPU/CPU, AppleWin) now demodulate the MIXED band — its
-text dots go into `signalBuf` (`mixedBand` in `fillCompositeSignal`) instead of
-a crisp patch; with Sharp text on (the default) the band stays crisp, the same
-readability choice as full-screen text. The LUT/MAME pipelines draw text crisp,
-as MAME does. Full-screen TEXT with Sharp text off is now luminance only on both
+bottom of the screen are still green and violet"). The signal
+pipelines (OE GPU/CPU, AppleWin) demodulate the MIXED band — its text dots
+go into `signalBuf` (`mixedBand` in `fillCompositeSignal`) instead of a crisp
+patch — **whatever Sharp text says** (since 2026-12-05), unless the user
+ticks CRT Settings ▸ "Crisp MIXED text (no colour, as on PAL)"
+(`NtscParams::mixedTextSharp`, key `ntsc_mixed_text_sharp`, off by default:
+not the NTSC machine's picture, a readability choice — 80-column MIXED text
+is unreadable through the demodulator) or a card colours the Apple's text (a
+VidHD's `$C022`, whose tint is painted on the crisp band). Sharp text is about
+full-screen TEXT, where the burst is off and the real picture is crisp; until
+that day it also kept the band crisp, and it is on by default, so an NTSC
+machine showed out of the box the one thing the page above says it does not.
+The LUT/MAME pipelines draw text crisp, as MAME does. Full-screen TEXT with Sharp text off is now luminance only on both
 standards: no burst, no colour (it used to demodulate coloured fringes).
 
 **][ / ][+ and //c.** [B] *Understanding the Apple II* pp. 8-5, 8-11:
@@ -3206,7 +3213,7 @@ unchanged.
 
 What POM2 shows for both, and why: their own NTSC-style signal, decoded by the
 NTSC rules with PAL line timing (`Apple2Display_Burst.cpp`): the NTSC killer,
-MIXED text coloured with Sharp text off, no text chroma cut, no trap texture,
+MIXED text coloured, no text chroma cut, no trap texture,
 and no delay line in the SDK (`Pom2Core.cpp renderFrame` follows
 `fittedTo` at every frame, so a host that sets its display mode before
 `loadRom` — when a //c is not yet known to be one — gets the same picture;
@@ -3217,7 +3224,7 @@ catching range is > 500 Hz) and shows monochrome, which POM2's Mono modes
 show. The //c PAL's default picture is its Le Chat Mauve RGB everywhere
 (desktop, browser, libretro "auto"), so it does not change; a composite mode
 chosen on it changes on frames that switch TEXT/MIXED during the frame, and
-(signal pipelines with Sharp text off) on a MIXED screen, whose text band is
+(signal pipelines) on a MIXED screen, whose text band is
 now demodulated as on NTSC. OWNER DECISION, open: whether the composite modes
 on these machines should instead show the monochrome picture of a PAL-only
 monitor (the JVC class), or — for the //c PAL — the A2M4023's colours (if that
