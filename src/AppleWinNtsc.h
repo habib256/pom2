@@ -16,29 +16,32 @@
 
 // AppleWin-style NTSC composite simulation (CPU-only).
 //
-// Faithful port of AppleWin `source/NTSC.cpp::initChromaPhaseTables()`
-// (Sheldon Simms / Tom Charlesworth / Michael Pohoreski — GPL v2+). Per
-// the project convention (CLAUDE.md: "MAME = source of truth … cite the
-// file + line range"), AppleWin is THE reference for the ColorAppleWin
-// modes: the cascaded-IIR composite model, its filter coefficients, the
-// YIQ→RGB matrix and the white/black/grey special-casing are ported
-// line-for-line and cited inline in the .cpp.
+// A port of AppleWin `source/NTSC.cpp` (Sheldon Simms / Tom Charlesworth /
+// Michael Pohoreski — GPL v2+): its table builder `initChromaPhaseTables()`
+// and the part of its scanner that places a line and picks a table.
+// [D] AppleWin @ d3c98bae, another emulator: this is PARITY WITH APPLEWIN,
+// not a model of a monitor. What is taken and what is deliberately not is
+// the pin table in DEV.md § AppleWin NTSC; the citations are inline in the
+// .cpp.
 //
 // Algorithm in three steps:
 //
 //   1. Walk the 14.318 MHz 1-bit luminance bitstream sample by sample.
 //      For each sample, push it into a 12-bit shift register (history).
-//   2. Look up `lut[phase][history]` where `phase = x & 3` — Apple II's
+//   2. Look up `lut[phase][history]` where `phase = sample & 3` — Apple II's
 //      pixel clock is 4× the NTSC color subcarrier, so the subcarrier
 //      rotates 90° per sample. The LUT bakes three 2-pole IIR filters
 //      (signal pre-filter, chroma band-pass, luma low-pass), the I/Q
 //      quadrature demodulation and the YIQ→RGB matrix into one RGBA8
-//      value. Two tables: Monitor (luma y0) and Color-TV (comb luma y1).
-//   3. Tv sub-mode: comb-luma table + AppleWin's in-between line, a 50 %
-//      blend with the previous Apple scanline of the same frame, folded
-//      into one row per line (3/4 this line + 1/4 the previous).
-//      Idealized sub-mode: Monitor luma with boosted chroma (POM2-only;
-//      no AppleWin equivalent) — modern flat-panel-friendly look.
+//      value. Three colour tables — Monitor (luma y0), Color-TV (comb luma
+//      y1) and POM2's saturated "Idealized" (y0, chroma ×1.6: POM2's own,
+//      NOT AppleWin's VT_COLOR_IDEALIZED, which is a palette-cell renderer)
+//      — and AppleWin's two black-and-white tables for a column with no
+//      colour (the raw bit; the TV's y1). Output dot x reads the history
+//      ending at sample x + kLead (AppleWin's placement, see the .cpp).
+//   3. Tv sub-mode: AppleWin's in-between line, a 50 % blend with the
+//      previous Apple scanline of the same frame, folded into one row per
+//      line (3/4 this line + 1/4 the previous).
 //
 // Cost is one LUT lookup per output dot — typical scanlines render in
 // well under 100 µs on a single x86 core, comparable to the existing
@@ -55,10 +58,14 @@ struct AppleWinNtsc
 {
     enum class SubMode { Monitor, Tv, Idealized };
 
-    // Initialise the three static `[4][4096]` phase tables (Monitor,
-    // Color-TV, Idealized — ~192 KB). Idempotent — the second call is a
-    // no-op. Safe to call from any thread (tables written once, read-only
-    // after).
+    /// Dots a decoded line is moved left of the history it reads
+    /// (AppleWin's `g_pVideoAddress -= 2`, NTSC.cpp:766-769).
+    static constexpr int kLead = 2;
+
+    // Initialise the static tables (three `[4][4096]` colour tables and two
+    // `[4096]` black-and-white ones — ~224 KB). Idempotent — the second call
+    // is a no-op. Safe to call from any thread (tables written once,
+    // read-only after).
     static void ensureInitialized();
 
     // Diagnostic/calibration only: rebuild the tables with an additive
@@ -67,28 +74,40 @@ struct AppleWinNtsc
     // tool's phase sweep. NOT thread-safe; call before any concurrent render.
     static void rebuildForPhase(float phaseShiftRadians);
 
+    /// The tables themselves, packed RGBA (0xAABBGGRR): the colour table of
+    /// `mode`, `[4][4096]` row-major by phase; the black-and-white table a
+    /// column with no colour reads, `[4096]` by history (Tv: y1, else the
+    /// raw bit). For the pin test (applewin_ntsc_tables).
+    static const uint32_t* colourTable(SubMode mode);
+    static const uint32_t* bnwTable(SubMode mode);
+
     // Render one scanline of width `w` samples (`w` is typically 560)
-    // from the 1-bit luminance signal `src` into RGBA destination `dst`.
-    // `prevLine` is only consulted when `mode == Tv` and `prevValid` is
-    // true: the PREVIOUS Apple scanline's unblended colours (same frame),
-    // blended in as AppleWin's in-between line (see renderFrame).
+    // from the 1-bit luminance signal `src` into RGBA destination `dst`,
+    // with no vertical blend. `phaseOffset` is 1 for the 14 MHz modes
+    // (MAME rotl4 absX+1), else 0. Bit c of `noColour` set: byte column c
+    // (samples [14c, 14c+14)) goes through the black-and-white table; of
+    // `rawCols`: it is the raw dot whatever the sub-mode (POM2's, for a
+    // card's text colours — not AppleWin's).
     static void renderLine(const uint8_t* src,
                            uint32_t*      dst,
                            int            w,
                            SubMode        mode,
-                           const uint32_t* prevLine = nullptr,
-                           bool           prevValid = false,
-                           int            phaseOffset = 0);
+                           int            phaseOffset = 0,
+                           uint64_t       noColour = 0,
+                           uint64_t       rawCols = 0);
 
-    // Convenience entry point: render the whole signal buffer (h
-    // scanlines of `w` samples each) into `dst`, the Tv blend included.
-    // `phaseOffset` is 1 for DHGR (MAME rotl4 absX+1), else 0.
+    // Render the whole signal buffer (h scanlines of `w` samples each)
+    // into `dst`, the Tv blend included (not over `rawCols`). `rowPhase`
+    // (per row) overrides `phaseOffset`; `noColour` and `rawCols` (per row)
+    // are renderLine's masks.
     static void renderFrame(const uint8_t* src,
                             uint32_t*      dst,
                             int            w, int h,
                             SubMode        mode,
                             int            phaseOffset = 0,
-                            const uint8_t* rowPhase = nullptr);   // per row, overrides
+                            const uint8_t* rowPhase = nullptr,
+                            const uint64_t* noColour = nullptr,
+                            const uint64_t* rawCols = nullptr);
 };
 
 } // namespace pom2

@@ -42,9 +42,8 @@
 //     composite_to_rgb.wgsl:455-466 cuts it per character the same way.
 //     The MIXED band's crisp text was already right; a TEXT segment on a
 //     line that also shows graphics now has its chroma cut column by column
-//     in the OE demod; under AppleWin every text dot it demodulated is
-//     repainted from the dot stream (chosen in finishBurstFrame, awText;
-//     painted by paintPendingBurst).
+//     in the OE demod; AppleWin's decoder reads its black-and-white table
+//     in those columns (renderAppleWinFrame).
 //   NTSC — no such latch: text dots carry chroma whenever the monitor's
 //     colour is on. [B] Sather, Understanding the Apple IIe p. 8-16:
 //     "Coloring of TEXT characters does occur in MIXED GRAPHICS mode
@@ -73,8 +72,13 @@
 //     full-screen TEXT, where the burst is off and a real monitor's picture
 //     IS crisp; until then it also kept the band crisp, and it is on by
 //     default — so an NTSC machine showed, out of the box, the one thing
-//     Sather says it does not. The LUT/MAME pipelines draw text crisp, as
-//     MAME does.
+//     Sather says it does not. The LUT/MAME pipelines draw the band crisp
+//     by default, as MAME does ([D] its "Text color" setting, Off by
+//     default: MixedTextChoice.h). The CRT Settings' "MIXED text" choice
+//     (NtscParams::mixedText) moves both: "Coloured" has the LUT pipelines
+//     decode the band's dot stream through their own artifact table, as
+//     their graphics are (colourMixedBandFromTable, below); "Crisp" keeps
+//     the band crisp in every pipeline.
 // Monochrome monitors and the Le Chat Mauve's RGB are untouched: there is
 // no burst on those wires.
 // The killer is TAKEN to come after the monitor's delay line ([F], an
@@ -92,12 +96,18 @@
 // is deferred to paintPendingBurst(), outside it (since 2026-12-05).
 
 #include "Apple2Display.h"
+#include "Apple2VideoDecode.h"
+#include "AppleWinNtsc.h"
 #include "BurstMonitor.h"
 #include "ColourBurst.h"
 #include "Memory.h"
+#include "MixedTextChoice.h"
 #include "PalColourEncoder.h"
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace {
@@ -152,6 +162,7 @@ void Apple2Display::computeBurstResponse(Memory& mem,
 {
     burstAllNormal_    = true;
     burstDemodTouched_ = false;
+    awDecoded_         = false;
     lineChroma_.fill(0);
     lineGfxCols_.fill(0);
     lineBandCols_.fill(0);
@@ -188,12 +199,22 @@ void Apple2Display::computeBurstResponse(Memory& mem,
                             hiResMode == HiResMode::ColorAppleWin;
     // ...unless a card colours the Apple's text (a VidHD's $C022: its own
     // digital picture, not a composite one): the band is then the crisp text
-    // the tint is painted on (textTintPass), as it always was.
+    // the tint is painted on (textTintPass), as it always was. [F] An
+    // assumption, not a sourced fact: MixedTextChoice.h says what backs it.
     std::uint32_t cardFg = 0, cardBg = 0;
-    // ...and unless the user asked for crisp MIXED text (NtscParams
-    // mixedTextSharp: not the NTSC machine's picture, a readability choice).
-    mixedTextDots_ = !pal && signalPipe && !oeDemod_.mixedTextSharp &&
+    // The MIXED text choice decides the rest (MixedTextChoice.h): by default
+    // the signal pipelines colour the band and the LUT ones do not; the user
+    // may ask for either in every one ("Crisp": not the NTSC machine's
+    // picture, a readability choice).
+    mixedTextDots_ = !pal && (lut || signalPipe) &&
+                     pom2::mixedTextColoured(oeDemod_.mixedText, signalPipe) &&
                      !(cardVideo_ && cardTextColours(cardFg, cardBg));
+    // AppleWin's decoder reads the band's dots coloured or not: where they
+    // carry no colour it goes through the black-and-white table
+    // (renderAppleWinFrame), as AppleWin's scanner does on a line with no
+    // burst. Not under a card's text colours: that band is the painters'.
+    awBandDots_ = hiResMode == HiResMode::ColorAppleWin &&
+                  !(cardVideo_ && cardTextColours(cardFg, cardBg));
     if (!lut && !signalPipe) return;                 // mono, RGB: no burst wire
 
     // The TEXT and MIXED edges of the published frame (TEXT for the burst
@@ -226,25 +247,7 @@ void Apple2Display::computeBurstResponse(Memory& mem,
     pom2::monitorLineChroma(burst, monitorStd, resp, &detail,
                             static_cast<pom2::PalMonitor>(palMonitor_.load()), frameCounter);
 
-    // Which byte columns of each line show graphics, by the picture's own
-    // column rule (forEachBeamSegment / beamColForEvent).
-    if (events.empty()) {
-        for (int y = 0; y < kHeight; ++y) {
-            lineGfxCols_[static_cast<std::size_t>(y)] = graphicsAt(start, y) ? kAllCols : 0;
-            lineBandCols_[static_cast<std::size_t>(y)] = bandTextAt(start, y) ? kAllCols : 0;
-        }
-    } else {
-        forEachBeamSegment(start, events, vstd, 0b11,
-            [&](const Memory::DisplayState& st, int y0, int y1, int c0, int c1, std::uint8_t) {
-                if (c1 <= c0) return;
-                const std::uint64_t bits =
-                    (((std::uint64_t{1} << (c1 - c0)) - 1u) << c0) & kAllCols;
-                for (int y = y0; y < y1; ++y) {
-                    if (graphicsAt(st, y)) lineGfxCols_[static_cast<std::size_t>(y)] |= bits;
-                    if (bandTextAt(st, y)) lineBandCols_[static_cast<std::size_t>(y)] |= bits;
-                }
-            });
-    }
+    lineColumns(start, events, vstd, lineGfxCols_, lineBandCols_);
     lineColsValid_ = true;
 
     for (int y = 0; y < kHeight; ++y) {
@@ -299,6 +302,96 @@ void Apple2Display::computeBurstResponse(Memory& mem,
     }
 }
 
+void Apple2Display::lineColumns(const Memory::DisplayState& start,
+                                const std::vector<Memory::VideoEvent>& events, VideoStandard vstd,
+                                std::array<std::uint64_t, kHeight>& gfx,
+                                std::array<std::uint64_t, kHeight>& band) const
+{
+    gfx.fill(0);
+    band.fill(0);
+    if (events.empty()) {
+        for (int y = 0; y < kHeight; ++y) {
+            gfx[static_cast<std::size_t>(y)] = graphicsAt(start, y) ? kAllCols : 0;
+            band[static_cast<std::size_t>(y)] = bandTextAt(start, y) ? kAllCols : 0;
+        }
+        return;
+    }
+    forEachBeamSegment(start, events, vstd, 0b11,
+        [&](const Memory::DisplayState& st, int y0, int y1, int c0, int c1, std::uint8_t) {
+            if (c1 <= c0) return;
+            const std::uint64_t bits =
+                (((std::uint64_t{1} << (c1 - c0)) - 1u) << c0) & kAllCols;
+            for (int y = y0; y < y1; ++y) {
+                if (graphicsAt(st, y)) gfx[static_cast<std::size_t>(y)] |= bits;
+                if (bandTextAt(st, y)) band[static_cast<std::size_t>(y)] |= bits;
+            }
+        });
+}
+
+// The AppleWin pipeline (AppleWinNtsc.h; DEV § AppleWin NTSC, its pin table).
+// AppleWin's scanner reads its black-and-white table on a line with no burst
+// ([D] NTSC.cpp:603-655 @ d3c98bae), the TV's line blend included; WHICH
+// columns have no colour is POM2's burst model, not AppleWin's burst counter:
+//   * a line the NTSC killer cut: every column (graphics and text);
+//   * NTSC, a coloured line: the MIXED band's columns when its text is not
+//     coloured (the "MIXED text" choice, mixedTextDots_);
+//   * a PAL //e: every text column (its LS175 latch, file header), and the
+//     graphics columns of a killed line whose dots reach the monitor (the
+//     trap out). A killed line with the trap in keeps the decoded colour,
+//     whose chroma paintPendingBurst then takes out (`scaled`), as the
+//     reduced and inverted lines;
+//   * `fullText` (TV, full-screen TEXT): every column.
+// A card's text colours (a VidHD's $C022): the text columns read the raw dot,
+// not blended, and are tinted after — tintText maps exact white and black.
+// That band (awBandDots_ off) is left black and patched by the painters.
+void Apple2Display::renderAppleWinFrame(Memory& mem, const std::vector<Memory::VideoEvent>& events,
+                                        const Memory::DisplayState& state, bool fullText)
+{
+    using AW = pom2::AppleWinNtsc;
+    const AW::SubMode sub = appleWinSubMode == AppleWinSubMode::Tv        ? AW::SubMode::Tv
+                          : appleWinSubMode == AppleWinSubMode::Idealized ? AW::SubMode::Idealized
+                                                                          : AW::SubMode::Monitor;
+    std::array<std::uint64_t, kHeight> noColour{}, raw{};
+    std::uint32_t fg = 0, bg = 0;
+    const bool tint = cardVideo_ && cardTextColours(fg, bg);
+    Memory::DisplayState start = (!events.empty() || frameCounter > 0)
+                                     ? mem.getDisplayStateAtFrameStart() : mem.getDisplayState();
+    applyIdleSwitchOverride(start, mem);
+    if (fullText) {
+        noColour.fill(kAllCols);
+    } else {
+        std::array<std::uint64_t, kHeight> gfx{}, band{};
+        if (lineColsValid_) { gfx = lineGfxCols_; band = lineBandCols_; }
+        else lineColumns(start, events, mem.videoStandard(), gfx, band);
+        for (std::size_t i = 0; i < static_cast<std::size_t>(kHeight); ++i) {
+            const std::uint64_t text = ~gfx[i] & kAllCols;
+            const bool killed = lineColsValid_ &&
+                static_cast<pom2::LineChroma>(lineChroma_[i]) == pom2::LineChroma::Killed;
+            std::uint64_t m = 0;
+            if (palEncoder_)  m = text | (killed && demodLumaWide_[i] ? gfx[i] : 0);
+            else if (killed)  m = kAllCols;
+            else if (!mixedTextDots_) m = band[i];
+            if (tint) { m |= text; raw[i] = text & ~band[i]; }
+            noColour[i] = m;
+        }
+    }
+    AW::renderFrame(signalBuf.data(), frame80.data(), kSignalWidth, kSignalHeight, sub,
+                    signalPhaseOffset_, signalPhaseRow_.data(), noColour.data(), raw.data());
+    // The output IS native 560-wide whatever the soft switches say.
+    setUseFrame80(true);
+    awDecoded_ = true;
+    if (mixedBandLeftBlack_) patchMixedTextBand(mem, state, events);
+    if (!tint || std::all_of(raw.begin(), raw.end(), [](std::uint64_t r) { return r == 0; })) return;
+    if (events.empty()) {
+        textTintPass(mem, start, 0, kHeight, 0, kWidth80);
+        return;
+    }
+    forEachBeamSegment(start, events, mem.videoStandard(), 0b11,
+        [&](const Memory::DisplayState& st, int y0, int y1, int c0, int c1, std::uint8_t) {
+            textTintPass(mem, st, y0, y1, c0 * 14, c1 * 14);
+        }, bandHook());
+}
+
 void Apple2Display::finishBurstFrame(Memory& mem,
                                      const std::vector<Memory::VideoEvent>& events,
                                      const Memory::DisplayState& state)
@@ -310,6 +403,9 @@ void Apple2Display::finishBurstFrame(Memory& mem,
                         hiResMode == HiResMode::ColorCompMedium ||
                         hiResMode == HiResMode::ColorComp4Bit ||
                         (hiResMode == HiResMode::ChatMauveRGB && !chatMauveActive());
+    // The band's coloured text, LUT pipelines: before anything below, which
+    // may take the frame to the 560 domain and repaint its killed lines.
+    if (lut && mixedTextDots_) colourMixedBandFromTable(mem, events);
 
     // The GPU shader has one set of uniforms for the frame: a frame whose
     // lines differ goes to its CPU twin, row by row — exactly the route a
@@ -330,33 +426,14 @@ void Apple2Display::finishBurstFrame(Memory& mem,
     const int firstRow = (oe && pendingCpuDemodRows_ > 0) ? pendingCpuDemodRows_ : 0;
     const bool painted = lut || aw || (oe && firstRow < kHeight);
     if (!painted) return;
-    // AppleWin demodulated every row of the dot stream, text included
-    // (render(): whenever the frame does not end in TEXT). Text dots carry no
-    // chroma out of a PAL //e (the latch, file header), and none on an NTSC
-    // line the killer has cut: those columns are repainted from the dot
-    // stream — whole text lines too, and the MIXED band's when its dots are
-    // in the stream (mixedTextDots_). Until 2026-12-05 only the text columns
-    // of a line that also showed graphics were, and only on PAL: a text line
-    // above a graphics picture kept AppleWin's fringes (bug hunt). The band
-    // left black for crisp text is NOT in the stream: repainting it from
-    // there painted the patched text black on a line where MIXED changed
-    // mid-line (same hunt).
-    const bool awText = aw && signalProducedFlag && !state.textMode && lineColsValid_;
-    std::array<std::uint64_t, kHeight> awTextCols{};
-    bool anyAwText = false;
-    if (awText) {
-        for (int y = 0; y < kHeight; ++y) {
-            const auto i = static_cast<std::size_t>(y);
-            std::uint64_t text = ~lineGfxCols_[i] & kAllCols;
-            if (!mixedTextDots_) text &= ~lineBandCols_[i];
-            const bool cut = palEncoder_ ||
-                             static_cast<pom2::LineChroma>(lineChroma_[i]) == pom2::LineChroma::Killed;
-            awTextCols[i] = cut ? text : 0;
-            anyAwText = anyAwText || awTextCols[i] != 0;
-        }
-    }
-    const bool work = !burstAllNormal_ || anyAwText;
-    if (!work || useCardPicture_) return;
+    // AppleWin's decoder has already given every column with no colour its
+    // black-and-white table (renderAppleWinFrame): nothing here repaints from
+    // the dot stream under it — only the chroma scaling and the PAL stripes
+    // and cross-colour, which are POM2's monitor, not AppleWin's. (Until
+    // 2026-12-05 the killed lines and the PAL text were repainted here from
+    // the raw stream, unblended: sharp in TV where AppleWin's are soft, and
+    // the row under kept a quarter of the fringes repainted away.)
+    if (burstAllNormal_ || useCardPicture_) return;
 
     // Which columns each line repaints: from the dot stream (a killed line
     // whose dot pattern reaches the monitor: always on NTSC, which has no
@@ -383,7 +460,7 @@ void Apple2Display::finishBurstFrame(Memory& mem,
         const bool touched = r != pom2::LineChroma::Normal || lineGain_[i] != 1.0f || trapOut;
         const std::uint64_t gfx = touched ? lineGfxCols_[i] : 0;
         const bool dots = !palStd || demodLumaWide_[i];
-        mono[i]   = (r == pom2::LineChroma::Killed && dots ? gfx : 0) | awTextCols[i];
+        mono[i]   = (r == pom2::LineChroma::Killed && dots && !aw) ? gfx : 0;
         scaled[i] = (r != pom2::LineChroma::Killed || !dots) ? gfx : 0;
         stripes[i] = (trapOut && r != pom2::LineChroma::Killed && scaled[i] != 0) ? 1 : 0;
         anyMono    = anyMono || mono[i] != 0;
@@ -421,36 +498,38 @@ void Apple2Display::finishBurstFrame(Memory& mem,
     // the painted colour carries. Zero on a flat area, +-0.3 on a 2-in-4
     // pattern at the contrast of 0.6.
     // AppleWin's Monitor and Idealized sub-modes are the exception: their own
-    // luminance filter already keeps part of fs/4 on EVERY line, and two dots
-    // late. [D] AppleWin @ d3c98bae (NTSC.cpp), run through POM2's port
-    // (AppleWinNtsc.cpp): the fs/4 swing of an untouched line's luminance is
-    // 0.261 in Monitor and 0.179 in Idealized (whose chroma boost and RGB
-    // clamp eat some of it) where the stripes at full contrast would swing
-    // 0.65 — a keep of 0.40 and 0.275. Printed by colour_burst_pipelines, not
-    // asserted; a figure of this port, not of a monitor. Its phase, read once
-    // with a probe on 2026-12-05 (not in the test), is about 155 degrees
-    // behind the dot stream's.
-    // [F] It is drawn two WHOLE dots late (180 degrees), the nearest whole
-    //     dot, 25 degrees off. Settled by: a fractional-dot lag.
-    // Its default, Tv, keeps 0.02 and is left alone. So there the stripes are only what is missing to reach the
-    // one contrast, and they are drawn where that picture's own pattern is,
-    // two dots to the right. Until 2026-12-05 they were added whole and in
-    // the dot stream's place: the two patterns, half a cycle apart, mostly
-    // cancelled (a swing of 0.13 for 0.39 in the other pipelines) — the note
-    // here then said "too strong", from the filter's gain alone.
+    // luminance filter already keeps part of fs/4 on EVERY line. [D] AppleWin
+    // @ d3c98bae (NTSC.cpp), run through POM2's port (AppleWinNtsc.cpp): the
+    // fs/4 swing of an untouched line's luminance is 0.261 in Monitor and
+    // 0.179 in Idealized (whose chroma boost and RGB clamp eat some of it)
+    // where the stripes at full contrast would swing 0.65 — a keep of 0.40
+    // and 0.275. Printed by colour_burst_pipelines, not asserted; a figure of
+    // this port, not of a monitor. Its default, Tv, keeps 0.02 and is left
+    // alone. So there the stripes are only what is missing to reach the one
+    // contrast. They are drawn where the dot stream is: the decoded picture
+    // is placed as AppleWin places it (AppleWinNtsc::kLead, since
+    // 2026-12-05), which brings that picture's own pattern from about 155
+    // degrees behind the dot stream (it was then drawn two dots late, the
+    // nearest whole dot) to about 25 degrees ahead of it.
+    // [F] The 25 degrees (a third of a dot) are left. Settled by: a
+    //     fractional-dot placement of the stripes, if a picture shows it.
+    // Until 2026-12-05 the stripes were first added whole and in the dot
+    // stream's place while the picture lay two dots late: the two patterns,
+    // half a cycle apart, mostly cancelled (a swing of 0.13 for 0.39 in the
+    // other pipelines).
     const float kc = pom2::kTrapOutStripeContrast;
     constexpr float kAwMonitorKeep = 0.40f, kAwIdealizedKeep = 0.275f;
     const bool awOwnStripes = hiResMode == HiResMode::ColorAppleWin &&
                               appleWinSubMode != AppleWinSubMode::Tv;
     const float awKeep = appleWinSubMode == AppleWinSubMode::Idealized ? kAwIdealizedKeep : kAwMonitorKeep;
     const float stripeScale = awOwnStripes ? std::max(0.0f, (kc - awKeep) / kc) : 1.0f;
-    const int   stripeLag   = awOwnStripes ? 2 : 0;      // dots
-    // Only on the rows AppleWin's filter painted. A frame that ends in TEXT
-    // is not demodulated at all (render()), and the rows of a patched MIXED
-    // band are the LUT painter's, graphics included: there the stripes are
-    // whole and in place, as in the LUT pipelines (they came out at a third
-    // of the contrast: bug hunt 2026-12-05).
-    const bool awPainted = awOwnStripes && signalProducedFlag && !state.textMode;
+    // Only on the rows AppleWin's filter painted (awDecoded_: a frame of
+    // full-screen TEXT in Monitor is the painters'), and not on the rows of a
+    // patched MIXED band (a card's text colours), which are the LUT
+    // painter's, graphics included: there the stripes are whole, as in the
+    // LUT pipelines (they came out at a third of the contrast: bug hunt
+    // 2026-12-05).
+    const bool awPainted = awOwnStripes && awDecoded_;
     burstJob_.awRows = !awPainted ? 0 : mixedBandLeftBlack_ ? kMixedTextFirstScanline : kHeight;
     burstJob_.mono    = mono;
     burstJob_.scaled  = scaled;
@@ -467,8 +546,136 @@ void Apple2Display::finishBurstFrame(Memory& mem,
     //     so is the amount it multiplies (BurstMonitor.h kCrossColourGain).
     burstJob_.xcAmount    = crossColour_.load() * pom2::palenc::kMonitorSaturation;
     burstJob_.stripeScale = stripeScale;
-    burstJob_.stripeLag   = stripeLag;
     pendingBurstPaint_ = true;
+    framebufferMutated();
+}
+
+// The MIXED band's text in colour, LUT pipelines (ColorNTSC, ColorCompMedium,
+// ColorComp4Bit, and ChatMauveRGB with no card): run only when the MIXED text
+// choice is "Coloured" under the NTSC rules (mixedTextDots_). The painters
+// have drawn the band crisp; its columns are repainted here from the frame's
+// dot stream, decoded exactly as the same pipeline decodes graphics.
+//   * The stream is fillCompositeSignal's — the one the signal pipelines
+//     demodulate: the same glyphs (inverse, FLASH phase, ALTCHARSET /
+//     MouseText, lower case), 40-column dots doubled, 80-column aux then
+//     main, every switch and page split replayed per segment, beam-time RAM.
+//   * Each dot goes through the 7-dot window into the artifact table (row 0
+//     NTSC, row 1 Medium) or the 4-dot square filter (4Bit), phase-rotated
+//     by its position plus one in 80 columns — renderHiRes / renderDhgr's
+//     decode. [D] MAME apple2video.cpp @ caca3844d9a9 :767-799 (text_update:
+//     40-column words `double_7_bits`, 80-column aux | main << 7, through
+//     render_line with `is_80_column`) and :513-521, :557-564
+//     (render_line_artifact_color `rotl4b(lut[w & 0x7f], x + is_80_column)`,
+//     the square filter `rotl4(w & 0x0f, x + is_80_column - 1)`) — MAME's
+//     own text colouring, its "Text color" setting On; followed here.
+//   * 40-column text is pair-averaged to 280 like the HGR above it, 80-column
+//     text stays at 560 like DHGR. [F] A POM2 choice (MAME has no 280 frame):
+//     each text cell then gets what the graphics of its width get.
+//   * A line the NTSC colour killer cut (LineChroma::Killed) keeps the crisp
+//     white text the painters drew: its dot stream, as the graphics there.
+// [D] MAME's comment on its table (apple2video.cpp :465-466 @ caca3844d9a9):
+//     "The 0010000 rule causes problems for 80-column text, but that's a lost
+//     cause anyway." — the table's colours, not the machine's; the signal
+//     pipelines demodulate the same dots instead.
+void Apple2Display::colourMixedBandFromTable(Memory& mem,
+                                             const std::vector<Memory::VideoEvent>& events)
+{
+    // Which byte columns of each band line are MIXED text, and which of
+    // those are 80-column (the decode's phase and width): the picture's own
+    // column rule, as computeBurstResponse.
+    std::array<std::uint64_t, kHeight> band{}, cols80{};
+    Memory::DisplayState start = (!events.empty() || frameCounter > 0)
+                                     ? mem.getDisplayStateAtFrameStart()
+                                     : mem.getDisplayState();
+    applyIdleSwitchOverride(start, mem);
+    const bool iie = mem.isIIE();
+    if (events.empty()) {
+        for (int y = kMixedTextFirstScanline; y < kHeight; ++y)
+            if (bandTextAt(start, y)) {
+                band[static_cast<std::size_t>(y)] = kAllCols;
+                if (iie && start.eightyCol) cols80[static_cast<std::size_t>(y)] = kAllCols;
+            }
+    } else {
+        forEachBeamSegment(start, events, mem.videoStandard(), 0b11,
+            [&](const Memory::DisplayState& st, int y0, int y1, int c0, int c1, std::uint8_t) {
+                if (c1 <= c0) return;
+                const std::uint64_t bits =
+                    (((std::uint64_t{1} << (c1 - c0)) - 1u) << c0) & kAllCols;
+                for (int y = std::max(y0, kMixedTextFirstScanline); y < y1; ++y) {
+                    if (!bandTextAt(st, y)) continue;
+                    band[static_cast<std::size_t>(y)] |= bits;
+                    if (iie && st.eightyCol) cols80[static_cast<std::size_t>(y)] |= bits;
+                }
+            });
+    }
+    bool any = false, any80 = false;
+    for (int y = kMixedTextFirstScanline; y < kHeight; ++y) {
+        const auto i = static_cast<std::size_t>(y);
+        if (static_cast<pom2::LineChroma>(lineChroma_[i]) == pom2::LineChroma::Killed) band[i] = 0;
+        any = any || band[i] != 0;
+        any80 = any80 || (band[i] & cols80[i]) != 0;
+    }
+    if (!any) return;
+
+    // The dot stream (this pipeline produces none of its own). The band's
+    // text is in it: mixedTextDots_ is what brought us here.
+    {
+        const bool blank = mixedBandLeftBlack_;
+        (void)fillCompositeSignal(mem, events);
+        mixedBandLeftBlack_ = blank;
+    }
+    // 80-column text is 560 dots wide: the frame goes to that domain first.
+    if (any80 && !useFrame80_) {
+        upscaleFrameToFrame80(0, kHeight);
+        setUseFrame80(true);
+    }
+
+    const int  lutRow = hiResMode == HiResMode::ColorCompMedium ? 1 : 0;
+    const bool square = hiResMode == HiResMode::ColorComp4Bit;
+    const std::uint32_t* palette = compositePalette();
+    const bool w560 = useFrame80_;
+    std::uint32_t* fb = w560 ? frame80.data() : frame.data();
+    const int width = w560 ? kWidth80 : kWidth;
+    for (int y = kMixedTextFirstScanline; y < kHeight; ++y) {
+        const auto i = static_cast<std::size_t>(y);
+        if (!band[i]) continue;
+        const std::uint8_t* sig = signalBuf.data() + i * kSignalWidth;
+        auto dot = [&](int x) -> unsigned {
+            return (x >= 0 && x < kSignalWidth && sig[x]) ? 1u : 0u;
+        };
+        // The palette index of each of the line's 560 dots.
+        std::array<std::uint8_t, kSignalWidth> idx{};
+        for (int x = 0; x < kSignalWidth; ++x) {
+            const unsigned ph = static_cast<unsigned>((cols80[i] >> (x / 14)) & 1u);
+            unsigned v;
+            if (square) {
+                const unsigned nib = dot(x - 1) | (dot(x) << 1) | (dot(x + 1) << 2) | (dot(x + 2) << 3);
+                v = pom2::a2v::rotl4b(nib | (nib << 4), static_cast<unsigned>(x) + ph - 1u);
+            } else {
+                unsigned w = 0;
+                for (int k = 0; k < 7; ++k) w |= dot(x - 3 + k) << k;
+                v = pom2::a2v::rotl4b(pom2::a2v::kArtifactColorLut[lutRow][w],
+                                      static_cast<unsigned>(x) + ph);
+            }
+            idx[static_cast<std::size_t>(x)] = static_cast<std::uint8_t>(v);
+        }
+        std::uint32_t* row = fb + i * static_cast<std::size_t>(width);
+        for (int c = 0; c < 40; ++c) {
+            if (!((band[i] >> c) & 1u)) continue;
+            const bool t80 = (cols80[i] >> c) & 1u;
+            for (int x = c * 14; x < (c + 1) * 14; x += 2) {
+                const auto a = static_cast<std::size_t>(x);
+                if (t80) {                       // 560 dots, as DHGR
+                    row[x] = palette[idx[a]];
+                    row[x + 1] = palette[idx[a + 1]];
+                    continue;
+                }
+                const std::uint32_t px = pom2::a2v::avgRgb(palette[idx[a]], palette[idx[a + 1]]);
+                if (w560) row[x] = row[x + 1] = px;   // 280 doubled, as HGR upscaled
+                else      row[x / 2] = px;
+            }
+        }
+    }
     framebufferMutated();
 }
 
@@ -494,7 +701,6 @@ void Apple2Display::paintPendingBurst()
         const float ku = lineGain_[i], kv = lineGain_[i] * lineV_[i];
         const bool uv = ku != 1.0f || kv != 1.0f;
         const float stripeScale = y < awRows ? burstJob_.stripeScale : 1.0f;
-        const int   stripeLag   = y < awRows ? burstJob_.stripeLag : 0;
         const uint8_t* sig = signalBuf.data() + i * kSignalWidth;
         uint32_t* row = fb + i * static_cast<std::size_t>(width);
         auto dot = [&](int x) {
@@ -530,10 +736,9 @@ void Apple2Display::paintPendingBurst()
                 }
                 std::uint32_t px = uv ? scaleUV(row[x], ku, kv) : row[x];
                 if (stripes[i]) {
-                    const int sx = x - stripeLag;
-                    const float a = dot(sx - 1), b = dot(sx), d = dot(sx + 1);
+                    const float a = dot(x - 1), b = dot(x), d = dot(x + 1);
                     const float wide = ks * (a + d) + kc * b;
-                    const float trapped = (dot(sx - 2) + 2.0f * (a + b + d) + dot(sx + 2)) * 0.125f;
+                    const float trapped = (dot(x - 2) + 2.0f * (a + b + d) + dot(x + 2)) * 0.125f;
                     const float add = (wide - trapped) * 255.0f * stripeScale;
                     const float du = xcU[static_cast<std::size_t>(x)] * ku * 255.0f;
                     const float dv = xcV[static_cast<std::size_t>(x)] * ku * 255.0f;

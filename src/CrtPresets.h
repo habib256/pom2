@@ -56,7 +56,8 @@ enum class Monitor : std::uint8_t {
 };
 constexpr std::size_t kMonitors = static_cast<std::size_t>(Monitor::Count);
 
-/// The glass knobs that are layered. `palMode` and `textSharp` are not here:
+/// The glass knobs that are layered. `palMode`, `textSharp` and
+/// `mixedText` are not here:
 /// they describe the machine and the demodulator, not a monitor's look, and
 /// stay global.
 enum class Field : std::uint8_t {
@@ -221,13 +222,13 @@ public:
     }
 
     /// What the monitor shows: its preset, with each overridden field laid
-    /// over it. `global` supplies the two machine-level flags.
+    /// over it. `global` supplies the three machine-level flags.
     NtscParams resolve(Monitor m, const NtscParams& global) const
     {
         NtscParams p = preset(m);
         p.palMode   = global.palMode;
         p.textSharp = global.textSharp;
-        p.mixedTextSharp = global.mixedTextSharp;
+        p.mixedText = global.mixedText;
         for (std::size_t f = 0; f < kFields; ++f)
             if (set_[idx(m)][f])
                 crt::set(p, static_cast<Field>(f), value_[idx(m)][f]);

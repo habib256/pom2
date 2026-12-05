@@ -131,9 +131,12 @@ const std::vector<Option>& options()
         // ---- Video -----------------------------------------------------
         {"pom2_display", "video", "Display", "Affichage",
          "Composite modes reproduce the colours of an NTSC monitor. OpenEmulator and AppleWin decode "
-         "the composite signal. Automatic uses the RGB card's monitor when one is present.",
+         "the composite signal. The saturated NTSC mode is POM2's own: AppleWin's monitor decoding "
+         "with stronger colour. Automatic uses the RGB card's monitor when one is present.",
          "Les modes composite reproduisent les couleurs d'un moniteur NTSC. OpenEmulator et AppleWin "
-         "décodent le signal composite. Automatique utilise le moniteur de la carte RVB si elle est présente.",
+         "décodent le signal composite. Le mode NTSC saturé est propre à POM2 : le décodage moniteur "
+         "d'AppleWin avec des couleurs plus fortes. Automatique utilise le moniteur de la carte RVB si "
+         "elle est présente.",
          {{"auto", "Automatic", "Automatique"},
           {"composite", "Composite colour", "Couleur composite"},
           {"composite-medium", "Composite, medium colours", "Composite, couleurs moyennes"},
@@ -141,7 +144,9 @@ const std::vector<Option>& options()
           {"composite-oe", "Composite signal (OpenEmulator)", "Signal composite (OpenEmulator)"},
           {"applewin-monitor", "NTSC monitor (AppleWin)", "Moniteur NTSC (AppleWin)"},
           {"applewin-tv", "NTSC television (AppleWin)", "Téléviseur NTSC (AppleWin)"},
-          {"applewin-idealized", "NTSC idealized colours", "NTSC, couleurs idéalisées"},
+          // The value keeps its old spelling (saved configurations); the
+          // mode is POM2's own, not AppleWin's VT_COLOR_IDEALIZED.
+          {"applewin-idealized", "NTSC saturated colours (POM2)", "NTSC, couleurs saturées (POM2)"},
           {"mono-white", "Monochrome white", "Monochrome blanc"},
           {"mono-green", "Monochrome green", "Monochrome vert"},
           {"mono-amber", "Monochrome amber", "Monochrome ambre"},

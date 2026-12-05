@@ -164,7 +164,7 @@ void MainWindow::applyLayoutSnapshot(const lay::Snapshot& s)
     // Stale DockIds are taken out first: rebinding a live window to a node
     // the text does not define is an assert, and a crash in a release build
     // (UserLayouts.h, dropDanglingDockIds).
-    const std::string ini = lay::dropDanglingDockIds(s.imguiIni);
+    const std::string ini = lay::dropDanglingDockIds(lay::renameLegacyWindows(s.imguiIni));
     if (!ini.empty()) {
         ImGui::LoadIniSettingsFromMemory(ini.data(), ini.size());
         // Loading does not schedule a save; without this imgui.ini (and in

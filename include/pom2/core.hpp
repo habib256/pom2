@@ -83,6 +83,9 @@ enum class DisplayMode : std::uint8_t {
     CompositeOpenEmulator,
     AppleWinMonitor,
     AppleWinTv,
+    /// POM2's own saturated variant of the AppleWin decoder (the Monitor's
+    /// luma, chroma x1.6). Not AppleWin's "Idealized" mode, which is a
+    /// different renderer; the name stays for compatibility.
     AppleWinIdealized,
     MonoWhite,
     MonoGreen,

@@ -161,7 +161,7 @@ void MainWindow::uploadScreenTexture()
         dp.sharpness = np.sharpness;
         dp.palMode   = np.palMode;
         dp.textSharp = np.textSharp;
-        dp.mixedTextSharp = np.mixedTextSharp;
+        dp.mixedText = np.mixedText;
     }
 
     // demodMutex covers render + demod + upload: the AI control server's
@@ -544,8 +544,10 @@ void MainWindow::drawScreenImage()
         if (!crtFx->available()) crtFx->initialize();
         if (crtFx->available()) {
             // One CRT Settings panel drives both processors: mirror the
-            // NtscParams the user edits there (the demod-only knobs are
-            // ignored by the effect stack).
+            // NtscParams the user edits there. Here the stack reads hue and
+            // sharpness too (a rotation and an unsharp mask on RGB); the PAL
+            // delay line and the crisp-text flags are the renderer's
+            // (setOeDemodParams, uploadScreenTexture).
             if (ntscFx) crtFx->setParams(ntscFx->getParams());
             crtFx->setFramePacing(ImGui::GetIO().DeltaTime,   // CrtEffectStack.h crtRetention
                 float(pom2VideoTiming(controller->getVideoStandard()).refreshHz));

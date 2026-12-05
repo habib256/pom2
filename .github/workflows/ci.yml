@@ -133,7 +133,7 @@ jobs:
         run: |
           set -euo pipefail
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DPOM2_ENABLE_TESTS=ON
-          cmake --build build --parallel 4 --target test_crt_glass_resample crt_barrel_view
+          cmake --build build --parallel 4 --target test_crt_glass_resample test_crt_glass_knobs crt_barrel_view
 
       - name: Run them under Xvfb
         working-directory: build
@@ -142,7 +142,7 @@ jobs:
         run: |
           set -o pipefail
           xvfb-run -a -s "-screen 0 1280x1024x24" \
-            ctest -R '^(crt_glass_resample|crt_barrel_view)$' --output-on-failure \
+            ctest -R '^(crt_glass_resample|crt_glass_knobs|crt_barrel_view)$' --output-on-failure \
             | tee gl-console.log
           if grep -q 'Skipped' gl-console.log; then
             echo "::error::a GL test skipped under Xvfb — it found no context"

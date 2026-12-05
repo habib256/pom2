@@ -18,7 +18,6 @@
 #include "ChatMauvePalette.h"
 #include "Apple2Display_Internal.h"
 #include "Apple2VideoDecode.h"
-#include "AppleWinNtsc.h"
 #include "LeChatMauveCard.h"
 #include "Memory.h"
 #include "PalColourEncoder.h"
@@ -137,8 +136,9 @@ bool Apple2Display::staticTextFrameUnchanged(Memory& mem,
     k.iie         = mem.isIIE();
     k.flashPhase  = flashPhase_;
     k.textSharp   = oeDemod_.textSharp;
-    k.mixedTextSharp = oeDemod_.mixedTextSharp;
+    k.mixedText   = oeDemod_.mixedText;
     k.hiResModeId = static_cast<int>(hiResMode);
+    k.appleWinSub = hiResMode == HiResMode::ColorAppleWin ? static_cast<int>(appleWinSubMode) : -1;
     // The char ROM goes in by VALUE, not by pointer: reloading a different
     // character set can reuse the same heap block, so a pointer+size compare
     // could report "unchanged" across an actual glyph change and freeze the
@@ -175,11 +175,11 @@ bool Apple2Display::staticTextFrameUnchanged(Memory& mem,
     const bool same =
         p.valid &&
         p.iie == k.iie && p.flashPhase == k.flashPhase &&
-        p.textSharp == k.textSharp && p.mixedTextSharp == k.mixedTextSharp &&
+        p.textSharp == k.textSharp && p.mixedText == k.mixedText &&
         p.hiResModeId == k.hiResModeId &&
         p.charRom == k.charRom && p.charRomSize == k.charRomSize &&
         p.chatMauve == k.chatMauve && p.chatMauveState == k.chatMauveState &&
-        p.cardTextColours == k.cardTextColours &&
+        p.cardTextColours == k.cardTextColours && p.appleWinSub == k.appleWinSub &&
         std::memcmp(&p.state, &k.state, sizeof(Memory::DisplayState)) == 0 &&
         p.vram.size() == k.vram.size() &&
         std::memcmp(p.vram.data(), k.vram.data(), k.vram.size()) == 0;
@@ -647,36 +647,47 @@ void Apple2Display::render(Memory& mem)
     // composite bitstream. ColorCompositeOE hands it to MainWindow's GLSL
     // demod pass (signalProduced() = true is the gate) AND keeps a framebuffer
     // (the NTSC-LUT render, below) as the fallback shown when the shader is
-    // unavailable. ColorAppleWin demodulates the signal CPU-side here and
-    // overwrites the entire 560-wide frame80 — so renderInternal's framebuffer
-    // colorization would be 100 % discarded for AppleWin. Skip it: that is the
-    // "double render" Phase 4 removes. (Falls through to renderInternal only if
-    // the signal somehow can't be produced, so we never present stale pixels.)
+    // unavailable. The CPU demods overwrite the entire 560-wide frame80, so
+    // the painters' framebuffer would be discarded: they are skipped (falls
+    // through to renderInternal only if the signal can't be produced).
+    // Full-screen TEXT is the painters' crisp mono — same as MAME/LUT and the
+    // GPU textSharp bypass — except: OE-CPU mirrors the GPU's textSharp toggle
+    // exactly (unchecked, the GPU shader demodulates full-screen TEXT, so the
+    // CPU twin must too); AppleWin's TV decodes it through its
+    // black-and-white table (soft), over the painters' frame, which the
+    // static-text skip keeps when nothing moved. AppleWin decodes every frame
+    // that shows any graphics, whatever its last switch (a frame that ENDED
+    // in TEXT fell to the MAME table until 2026-12-05).
     const bool appleWin   = (hiResMode == HiResMode::ColorAppleWin);
     const bool oeCpu      = (hiResMode == HiResMode::ColorCompositeOECpu);
-    // CPU demods (AppleWin, OE-CPU) overwrite frame80 from the composite
-    // signal for graphics; full-screen TEXT uses renderInternal (crisp
-    // mono) — same as MAME/LUT paths and the GPU textSharp bypass; demod
-    // would falsely colour the glyph edges. OE-CPU mirrors the GPU's
-    // textSharp toggle exactly: when the user unchecks "Sharp text" the
-    // GPU shader demodulates full-screen TEXT, so the CPU twin must too
-    // (it used to ignore the toggle and always render text crisp).
-    const bool cpuDemod     = appleWin || oeCpu;
     const bool oeDemodsText = oeCpu && !oeDemod_.textSharp;
-    const bool cpuDemodGfx  = cpuDemod && (!state.textMode || oeDemodsText);
-    const bool needSignal = (hiResMode == HiResMode::ColorCompositeOE) || cpuDemod;
+    bool awGfx = false;
+    if (appleWin) {
+        Memory::DisplayState s0 = (!events.empty() || frameCounter > 0)
+                                      ? mem.getDisplayStateAtFrameStart() : mem.getDisplayState();
+        applyIdleSwitchOverride(s0, mem);
+        awGfx = !s0.textMode || !state.textMode;
+        for (const auto& e : events)
+            awGfx = awGfx || (e.kind == Memory::VideoEventKind::TextMode && !e.value && e.scanline < kHeight);
+    }
+    uint32_t tintFg = 0, tintBg = 0;
+    const bool awSoftText = appleWin && !awGfx && appleWinSubMode == AppleWinSubMode::Tv &&
+                            !(cardVideo_ && cardTextColours(tintFg, tintBg));
+    const bool cpuDemodGfx  = (oeCpu && (!state.textMode || oeDemodsText)) || awGfx;
+    const bool needSignal = (hiResMode == HiResMode::ColorCompositeOE) || oeCpu || appleWin;
 
     // The published frame's soft-switch log, fetched ONCE above (a copy, so
     // re-rendering one frame at 60 Hz over 50 Hz PAL is safe), feeds BOTH the
     // RGBA beam-racing path and the composite signal builder below — so
     // mid-scanline switches reach the OE/AppleWin pictures, not just LUT.
+    bool repainted = !cpuDemodGfx;
     if (!cpuDemodGfx) {
         if (events.empty()) {
             // Repaint unless this is the very same full-screen text frame that
             // is already in the framebuffer. Beam-raced frames take the else
             // branch and are never skipped.
-            if (!beamCuts_.empty() || !staticTextFrameUnchanged(mem, state))
-                renderInternalBeamTime(mem, state);   // = renderInternal, banded
+            repainted = !beamCuts_.empty() || !staticTextFrameUnchanged(mem, state);
+            if (repainted) renderInternalBeamTime(mem, state);   // = renderInternal, banded
         } else {
             // A beam-raced frame publishes no key: the framebuffer no longer
             // corresponds to any single whole-frame text state.
@@ -732,29 +743,8 @@ void Apple2Display::render(Memory& mem)
         mixedCompositeUsesFb_ = true;
     }
 
-    if (appleWin && signalProducedFlag && !state.textMode) {
-        // Map our public sub-mode enum onto the pom2::AppleWinNtsc::SubMode
-        // values 1-for-1 — they're declared as separate types only so
-        // the public Apple2Display API doesn't drag AppleWinNtsc.h into
-        // every TU that includes Apple2Display.h.
-        pom2::AppleWinNtsc::SubMode sub = pom2::AppleWinNtsc::SubMode::Monitor;
-        switch (appleWinSubMode) {
-            case AppleWinSubMode::Monitor:   sub = pom2::AppleWinNtsc::SubMode::Monitor;   break;
-            case AppleWinSubMode::Tv:        sub = pom2::AppleWinNtsc::SubMode::Tv;        break;
-            case AppleWinSubMode::Idealized: sub = pom2::AppleWinNtsc::SubMode::Idealized; break;
-        }
-        const int w = kSignalWidth;   // 560
-        const int h = kSignalHeight;  // 192
-        // Tv is AppleWin's in-between line, a blend with the previous Apple
-        // scanline of THIS frame (AppleWinNtsc::renderFrame) — no history.
-        pom2::AppleWinNtsc::renderFrame(signalBuf.data(), frame80.data(), w, h, sub,
-                                        signalPhaseOffset_, signalPhaseRow_.data());
-        // The output IS native 560-wide regardless of the Apple II's
-        // soft-switch state, so route the UI to frame80.
-        setUseFrame80(true);
-        if (mixedBandLeftBlack_)
-            patchMixedTextBand(mem, state, events);
-    }
+    if (appleWin && signalProducedFlag && (awGfx || (awSoftText && repainted)))
+        renderAppleWinFrame(mem, events, state, !awGfx);   // Apple2Display_Burst.cpp
     finishBurstFrame(mem, events, state);   // the per-line burst (_Burst.cpp)
 }
 
@@ -1579,11 +1569,11 @@ void Apple2Display::renderHiRes(Memory& mem, const Memory::DisplayState& state,
     if (effMode == HiResMode::ChatMauveRGB) effMode = HiResMode::ColorNTSC;
     if (effMode == HiResMode::ColorCompositeOE ||
         effMode == HiResMode::ColorCompositeOECpu)        effMode = HiResMode::ColorNTSC;
-    // ColorAppleWin normally never reaches renderHiRes at all: render()
-    // skips renderInternal for it and demodulates the composite signal
-    // CPU-side into frame80 (Phase 4 — no more discarded LUT pass). This
-    // branch only fires on the defensive fallback path where the signal
-    // couldn't be produced, so a sensible NTSC framebuffer is still drawn.
+    // ColorAppleWin never reaches renderHiRes on its own: render() sends
+    // every frame that shows graphics to AppleWin's decoder (the painters
+    // run only for a frame of full-screen TEXT). This branch fires on the
+    // defensive fallback path where the signal couldn't be produced, so a
+    // sensible NTSC framebuffer is still drawn.
     if (effMode == HiResMode::ColorAppleWin)              effMode = HiResMode::ColorNTSC;
 
     if (effMode == HiResMode::ColorNTSC
@@ -2395,13 +2385,15 @@ bool Apple2Display::fillCompositeSignal(Memory& mem,
     // emitters (no NTSC artifact window: the shader demodulates downstream), so
     // the horizontal mid-scanline split lands in the OE/AppleWin demod picture
     // too, not just the RGBA framebuffer.
-    // The MIXED band. Under the NTSC rules its text dots go INTO the signal
-    // and demodulate with the line's burst (Apple2Display_Burst.cpp — the
-    // burst is on during MIXED text, [B] Sather IIe p. 8-16). On a PAL //e
-    // the latch cuts their chroma: the band stays black here and crisp text
-    // is composited after demod (patchMixedTextBand).
+    // The MIXED band. Where its text is coloured (mixedTextDots_: the NTSC
+    // rules and the MIXED text choice, Apple2Display_Burst.cpp — the burst is
+    // on during MIXED text, [B] Sather IIe p. 8-16) its dots go INTO the
+    // signal: demodulated by the signal pipelines, decoded through their own
+    // table by the LUT ones (colourMixedBandFromTable). Otherwise the band
+    // stays black here and crisp text is composited after demod
+    // (patchMixedTextBand); a PAL //e's latch cuts that text's chroma.
     auto mixedBand = [&](int scanY0, int scanY1, int col0, int col1) {
-        if (!mixedTextDots_) { mixedBandLeftBlack_ = true; return; }
+        if (!mixedTextDots_ && !awBandDots_) { mixedBandLeftBlack_ = true; return; }
         const int y0 = std::max(scanY0, kMixedTextFirstScanline);
         const bool t80 = mem.isIIE() && state.eightyCol;
         int lo = 0, hi = 0;

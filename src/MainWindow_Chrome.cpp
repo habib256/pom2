@@ -493,18 +493,20 @@ void MainWindow::renderColorPipelineItems()
              "composite_color_mode 2: each 4-dot nibble → palette index, sharp edges.",
              Apple2Display::HiResMode::ColorComp4Bit);
     pipeItem("Composite (OpenEmulator, GPU)",
-             "True subcarrier demodulation in a GLSL shader (presets under Effect layers).",
+             "True subcarrier demodulation in a GLSL shader (tuned in CRT Settings).",
              Apple2Display::HiResMode::ColorCompositeOE);
     pipeItem("Composite (OpenEmulator, CPU)",
              "Same OpenEmulator demodulation computed on the CPU into the\n"
              "framebuffer — no GLSL shader. Works without a GL shader path\n"
-             "and lets you A/B the two. CRT effect layers still apply.",
+             "and lets you A/B the two. The CRT effects still apply.",
              Apple2Display::HiResMode::ColorCompositeOECpu);
 
-    // AppleWin NTSC — only the TV (50% line-blur) sub-mode is exposed
-    // (the Monitor / Idealized variants were dropped). Flat entry that
-    // forces the Tv sub-mode and selects the pipeline.
-    if (ImGui::MenuItem("AppleWin NTSC (TV 50% line blur)", nullptr,
+    // AppleWin NTSC — only the TV (line-blur) sub-mode is exposed here
+    // (the Monitor / Idealized variants were dropped from the desktop menus;
+    // the SDK and the libretro core still offer them). Flat entry that
+    // forces the Tv sub-mode and selects the pipeline. Same label as the
+    // command palette's `disp.applewin`.
+    if (ImGui::MenuItem("AppleWin NTSC (TV line blur)", nullptr,
                         cur == Apple2Display::HiResMode::ColorAppleWin)) {
         display->setAppleWinSubMode(Apple2Display::AppleWinSubMode::Tv);
         setDisplayPipeline(display.get(), Apple2Display::HiResMode::ColorAppleWin);

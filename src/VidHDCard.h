@@ -61,18 +61,55 @@
 // Apple2Display links nothing new (CardVideoSource.h).
 //
 // The text colours ARE painted (2026-10-21): SCREENCOLOR's high nibble is the
-// text, its low nibble the background, in the IIgs's sixteen colours (Apple
-// II Technical Note IIgs #63, Table 1), once a program has moved it off the
-// $F0 white-on-black the card comes up with — the ProDOS "text color themes"
-// (a2stuff/prodos-drivers `textcolors`) write $C022/$C034 and say they work
-// on "any Apple II equipped with a VidHD card".
+// text, its low nibble the background, once a program has moved it off the
+// $F0 white-on-black the card comes up with. So is BORDERCOLOR ($C034, low
+// nibble), as a band around the picture in the screen window (borderColour;
+// MainWindow_Screen.cpp). What backs that, and what does not:
+//   [B] VidHD Manual 1.2 (Blue Shift: B. Wiser, J. Brooks, 2023; a digital
+//       PDF, its text read and pp. 4 and 6 checked on the page images),
+//       p. 6 "Display Registers": "VidHD enables many IIGS display registers
+//       on the Apple II, II Plus, and IIe: ... $C022: Text
+//       Foreground/Background Color ... $C034: Border Color"; p. 4 "Screen
+//       Colors": "The color selection also works on the Apple II and Apple
+//       IIe, even though those Apple II models don't normally allow color
+//       options for text modes." Manual 1.1 (2019, firmware 1.15) lists the
+//       same registers.
+//   [B] J. Brooks (the card's designer), comp.sys.apple2, "VidHD - Saving
+//       Parameters?", 2019-10-17: on a IIe, "write a little startup program
+//       ... which pokes the desired settings into $C0xx for text color,
+//       border, language font, etc."
+//   [C] a2stuff/prodos-drivers `textcolors` README @ f7405756 — software
+//       that relies on it: writes $C022/$C034 for "any Apple II equipped
+//       with a VidHD card" (the contract, not the card).
+//   [D] AppleWin VidHD.cpp:29-31 @ d3c98bae — "Not supported yet: ... IIgs
+//       SCREEN & BORDER COLOR"; izapple2 cardVidHD.go:44-49 @ 9d8aafa5 — not
+//       implemented either. A gap in their models, not a counter-reading:
+//       POM2 painting these colours is NOT to be "aligned" on them.
+//   [F] The SHADES: POM2 uses the IIgs's sixteen colours ([B] for the IIgs:
+//       Apple II Technical Note IIgs #63, Table 1). That the VidHD shows
+//       those RGB values is unproven — the card has its own Video Mode
+//       palettes (HDTV, NTSC/PAL, IIGS) and its Control Panel offers two
+//       phosphor colours that are not IIgs colours (manual p. 4).
+//   [F] The MIXED band tinted like full-screen text: the manual says only
+//       "text graphics modes". Assumed from the IIgs the card copies
+//       ([D] MAME apple2video.cpp:788-793, :1208-1210 @ mame0289: IIgs text
+//       rows, MIXED band included, drawn in the TBCOLOR pair).
+//   [F] ONE colour pair per frame (the value at render time): a change in
+//       mid-frame is not followed. A IIgs follows it per scanline.
+//   Settled by: an owner's photographs of the HDMI picture of a //e with a
+//   VidHD (firmware 1.15) after POKE 49186,214 and POKE 49204,6, in TEXT and
+//   in MIXED over HGR, in each Video Mode, plus a mid-frame $C022 flip; or
+//   Blue Shift's answer.
+// These colours exist on the card's HDMI output only; POM2's one screen
+// stands for that monitor while the card is plugged.
 //
-// So is BORDERCOLOR ($C034, low nibble), as a band around the picture in the
-// screen window (borderColour; MainWindow_Screen.cpp).
-//
-// NOT modelled (DEV.md § VidHD): the SHADOW register's meaning,
-// B&W DHGR (NEWVIDEO bit 5 — the IIgs has it, TN IIgs #29, but nothing shows
-// the VidHD does), the VidHD's own extended
+// NOT modelled (DEV.md § VidHD): the SHADOW register's meaning; four things
+// the manual's p. 6 register list [B] says the card HAS — "$C021: Monochrome
+// display mode", "$C029: SHR display modes and DHGR Monochrome mode"
+// (NEWVIDEO bit 5; POM2 said until 2026-12-05 that nothing showed the VidHD
+// had it), "$C02B: Language select and 50/60 Hz control", "$C068: Controls
+// Page 1 & 2 display and Main/Aux video memory write enable", "$C06E: Pause
+// VidHD in Slots 1-7"; the VidHD's own extended
 // text modes (80×45, 120×67, 240×135), its enable/disable switch, and the
 // ][ / ][+ aux mirror (AppleWin mirrors 80STORE/RAMRD/RAMWRT/PAGE2 into a
 // card-side RAM there) — the card is offered on //e-class profiles only.

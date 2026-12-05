@@ -147,6 +147,16 @@ bool parse(const std::string& text, Snapshot& out, std::string& err);
 /// stale id on a window it creates.
 std::string dropDanglingDockIds(const std::string& ini);
 
+/// ImGui layout text with the windows POM2 has RENAMED given their present
+/// names. A window's name is its identity in imgui.ini and in a kept layout
+/// (`[Window][<name>]` holds its place and its dock node), so a renamed
+/// window would come up where a new one does and leave its old section
+/// behind. Applied to every layout text before ImGui reads it: imgui.ini at
+/// start-up, a personal layout when it is applied.
+///   "CRT Settings (Composite NTSC)" -> "CRT Settings"   (2026-12-05: the
+///   window serves every display mode, not the composite NTSC one alone)
+std::string renameLegacyWindows(const std::string& ini);
+
 /// One personal layout as listed.
 struct Entry {
     std::string name;   ///< display name

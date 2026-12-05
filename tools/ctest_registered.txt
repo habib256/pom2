@@ -34,6 +34,7 @@ apple_key_latch
 apple_single
 applesoft_tokenizer
 applewin_ntsc_smoke
+applewin_ntsc_tables
 applicard_card
 arekkusu_disks
 assembler6502
@@ -101,7 +102,10 @@ cpu_cycle_count
 cpu_nmos_index_dummy_read
 cpu_undoc_bus_access
 crt_barrel_view
+crt_glass_knobs
 crt_glass_resample
+crt_panel_policy
+crt_panel_wiring
 crt_presets
 d13_roundtrip_smoke
 dan2_card

@@ -83,6 +83,7 @@
 #include "WavRecorder.h"
 #include "CrtEffectStack.h"
 #include "CrtPresets.h"
+#include "CrtSettings_ImGui.h"
 #include "Voxel3DRenderer.h"
 #include "CffaCard.h"
 #include "ProDOSHardDiskCard.h"
@@ -516,7 +517,7 @@ MainWindow::MainWindow(bool forceIIPlus)
         else if (mode == "MonoGreen")       display->setHiResMode(Apple2Display::HiResMode::MonoGreen);
         else if (mode == "MonoAmber")       display->setHiResMode(Apple2Display::HiResMode::MonoAmber);
         else if (mode == "ColorAppleWin")   display->setHiResMode(Apple2Display::HiResMode::ColorAppleWin);
-        // AppleWin NTSC: only the TV (50% line-blur) sub-mode is exposed now
+        // AppleWin NTSC: only the TV (line-blur) sub-mode is exposed now
         // (Monitor / Idealized were dropped) — force it regardless of any
         // legacy applewin_submode value left in the settings file.
         display->setAppleWinSubMode(Apple2Display::AppleWinSubMode::Tv);
@@ -1497,7 +1498,7 @@ void MainWindow::applyDockLayout(DockLayout preset)
             dock("Floppy Emu (BMOW)", rightLower);
             dock("Mockingboard (VIA + AY state)", rightLower);
             dock("Mouse Inspector", rightLower);
-            dock("CRT Settings (Composite NTSC)", rightLower);
+            dock(pom2::kCrtSettingsWindowName, rightLower);
             dock("Audio Mixer", rightLower);
             dock("Joystick", rightLower);
             dock("Rewind", rightLower);

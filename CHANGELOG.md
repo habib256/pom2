@@ -10,6 +10,67 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-05 — CRT Settings rebuilt, MIXED text as one choice, AppleWin placement, VidHD citations
+
+- **CRT Settings shows only what acts.** An audit of every control found
+  five shown where they did nothing: "Sharp text" and "PAL composite" on
+  every mode (they act on the OpenEmulator ones only, the first only on a
+  frame that is all TEXT), "Crisp MIXED text" on the table, mono and RGB
+  modes and on a PAL //e, Hue live with the CRT effects off outside
+  OpenEmulator, and the lower half of Sharpness on OpenEmulator (its decoder
+  ignores everything under 0.5: the slider is 0.50-1.00 there). The window is
+  now four groups — a header saying how the mode makes colour, Signal (shared
+  by every mode), Picture and Glass (kept per display mode) — and the rule
+  "which control acts where" is one pure function (`CrtPanelPolicy.h`) the
+  window obeys; `crt_panel_wiring` renders each knob at two values on the ten
+  modes and asserts the picture changes exactly where the control is shown,
+  `crt_glass_knobs` does the same for the glass pass. Hue's tooltip claimed a
+  full turn at +-0.5; it is a quarter turn. The shader warning named the CPU
+  mode, which has no shader.
+- **The window is named "CRT Settings"** (it was "CRT Settings (Composite
+  NTSC)"). A window's name is its identity in `imgui.ini` and in kept
+  layouts, so every layout text is read through `renameLegacyWindows`
+  (`UserLayouts.h`) — `imgui.ini` is now loaded from memory on every host —
+  and the window keeps the place its old name had.
+- **MIXED text is one three-way choice** (`ntsc_mixed_text` = `default` |
+  `coloured` | `crisp`; this morning's boolean `ntsc_mixed_text_sharp`, never
+  released, is read once as a fallback). "As this display mode does": the
+  signal pipelines colour the band, the table ones draw it crisp ([D] MAME
+  apple2video.cpp:767-768 @ caca3844: its "Text color" setting is Off by
+  default). "Coloured": every composite colour mode shows the machine's
+  picture ([B] Sather IIe p. 8-6) — new in the table modes, where the band's
+  dots go through the mode's own artifact table, as MAME's text does
+  (:513-521, :557-564). "Crisp": none does. Never on a PAL //e, a mono or RGB
+  mode, or under a card's text tint. The defaults' pixels are unchanged (no
+  golden hash moved).
+- **AppleWin pipeline, closer to AppleWin** ([D] @ d3c98bae, source read, the
+  program never run — parity, not hardware). (1) The decoded picture is
+  shifted 2 dots left with a 2-sample tail, as NTSC.cpp:766-769 does: the
+  decoder's luma lagged the dot stream by 1.6-1.9 dots, now within half a
+  dot, so everything painted over it sits at lag 0 and the stripes' own
+  2-dot lag is gone. (2) The colour tables are AppleWin's byte for byte: its
+  pi is a `float`, which moved one entry in twelve by 1/255 (pinned by
+  checksum, `applewin_ntsc_tables`). (3) A frame that ends in TEXT but shows
+  graphics is decoded by the AppleWin tables; it fell to the MAME table.
+  (4) Lines and columns with no colour are chosen INSIDE the decoder, from
+  POM2's burst model, through AppleWin's black-and-white tables — the raw
+  dot on Monitor, soft luma on TV, blended with their neighbours — where
+  they were repainted sharp afterwards and the row below kept a quarter of
+  the fringes painted away. Full-screen TEXT in TV is therefore soft, as
+  AppleWin's is. (5) "Idealized" is POM2's own table (Monitor luma, chroma
+  x1.6), not AppleWin's VT_COLOR_IDEALIZED: the labels and docs say so
+  (libretro: "NTSC saturated colours (POM2)", value unchanged). DEV § AppleWin
+  NTSC has one pin table of what is taken and what is not.
+- **VidHD: the claims carry their sources.** That `$C022`/`$C034` colour the
+  text and the border on a //e is [B] — VidHD Manual 1.2 (Blue Shift, 2023)
+  pp. 4 and 6, and J. Brooks, comp.sys.apple2, 2019-10-17 — where the code
+  cited only a third party's README. Marked [F] with what would settle them:
+  the exact shades, the MIXED band's tint, one colour pair per frame, and the
+  crisp band under a tint. The sentence "no evidence the VidHD has DHGR
+  monochrome" was false: the manual's p. 6 lists it, with four more registers
+  POM2 does not model (`$C021`, `$C02B`, `$C068`, `$C06E`). No behaviour
+  changed.
+
 ## 2026-12-05 — NTSC: the MIXED band's text is coloured, out of the box
 
 - [B] Sather, *Understanding the Apple IIe* p. 8-16: "Coloring of TEXT
