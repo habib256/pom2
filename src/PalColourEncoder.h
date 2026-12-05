@@ -166,22 +166,33 @@ inline constexpr float kVOverU = 1.70f;
 /// [F] Swing of an LS175 output into these loads (VOH ~3.3 V sourcing
 ///     1-2 mA, VOL ~0.3 V). Scales saturation only.
 inline constexpr float kTtlSwingVolts = 3.0f;
-/// [F] The monitor's colour control at its centre detent taken as nominal
-///     (a burst of 0.15 V against 0.7 V of white gives the burst's
-///     amplitude). The photographs cannot pin absolute saturation (the
-///     camera's own tone curve); the owner's eye on a real window can.
+/// The monitor's colour control at its centre detent, as a factor on the
+/// saturation a standard decoder gives a standard signal (a burst of 0.15 V
+/// against 0.7 V of white gives the burst's amplitude; 1.0 = that).
 /// [A, by eye, reported 2026-12-04] POM2's window on a laptop beside the
 ///     JVC TM-1010PN showing the same five bars: the tube looked brighter
 ///     and less saturated than POM2, with its colour control at maximum as
-///     well, and a brighter laptop widened the gap. So 1.0 is probably too
-///     high for this monitor — by how much is not known: the photographs of
-///     the pair over-expose the tube (29-63 % of each bar's pixels clipped)
-///     and crush the laptop, and the monitor is an old one. Kept at 1.0; no
-///     number was invented.
+///     well, and a brighter laptop widened the gap.
+/// [A, weak] The same monitor, photograph of 2026-12-04 (five bars on full
+///     bursts): the bars' reflection in the bezel above the picture is an
+///     unclipped copy of the top lines. Each bar taken against the white
+///     bar's reflection, channel by channel, and fitted with this encoder's
+///     own four colours through a tube gamma, one saturation factor and one
+///     neutral veil (the bezel's stray light): the least error is at 0.72 -
+///     0.80 (gamma 2.2 - 2.5, with or without the neighbours' light spilling
+///     over), the factors within 1.5 times that error run from 0.4 to 1.1.
+///     So the photograph points the same way as the eye and does not exclude
+///     1.0 on its own.
+/// [F] 0.75 (1.0 until 2026-12-05) is a PICK inside that 0.72-0.80
+///     least-error band, chosen with the eye's report; it is not itself
+///     measured.
+/// [F] The interval is that wide: a camera's tone curve, a reflection, an
+///     old tube. The CRT panel's Saturation slider is the monitor's knob and
+///     multiplies this.
 ///     Settled by: one photograph of both screens with neither clipped
 ///     (exposure locked on the tube's white), or a vectorscope reading of
 ///     the //e's output against a PAL colour-bar generator on that monitor.
-inline constexpr float kMonitorSaturation = 1.0f;
+inline constexpr float kMonitorSaturation = 0.75f;
 
 } // namespace pom2::palenc
 

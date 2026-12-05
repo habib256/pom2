@@ -68,6 +68,7 @@
 #include "MouseCard.h"
 #include "PhasorCard.h"
 #include "ProDOSHardDiskCard.h"
+#include "ProfileBurstBoard.h"
 #include "ResourcePaths.h"
 #include "Settings.h"
 #include "SlotBus.h"
@@ -1506,10 +1507,8 @@ void MainWindow::applyProfileTransaction(pom2::SystemProfile p)
         (void)startDeferredFujiNetLinks();
         startDeferredSscListeners();
         // The board's colour-burst gate (ColourBurst.h BurstRules): the 1977
-        // ][ predates Revision 7's window.
-        display->setBurstBoard(p == pom2::SystemProfile::AppleII
-                                   ? Apple2Display::BurstBoard::IIPreRev7
-                                   : Apple2Display::BurstBoard::IIe);
+        // ][ predates Revision 7's window. The SDK takes the same rule.
+        display->setBurstBoard(pom2::burstBoardFor(p));
         // 7b. A profile that SHIPS an on-board Le Chat Mauve (the //c PAL's
         //     adapter) comes up in its RGB mode.
         bool builtinRgb = false;

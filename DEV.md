@@ -1110,10 +1110,19 @@ WAIT   LDA  PAGE1
 and the reason an undriven `$C0xx` read must return the scanner byte.
 
 **Open-Apple/Solid-Apple** OR'd into $C061/$C062 bit 7 alongside
-joystick buttons (MAME `apple2e.cpp:2157-2169`); wired to host
-Left/Right Alt (`Memory::setOpenAppleKey/setSolidAppleKey`, two sources
-OR'd in `AppleKeyLatch.h`, gated by `keyboard_alt_apple_keys`); GLFW
-key callback routes those even when ImGui has focus.
+joystick buttons ([B] Apple IIe Technical Reference Manual 1985, ch. 2
+"Switch Inputs", Table 2-12, OCR text; [D] MAME `apple2e.cpp:2157-2169` @
+`b76d72b2`, 2148-2160 @ `mame0287` — `docs/audits/parite-apple2e-2026-11-01.md`);
+wired to host Left/Right Alt (`Memory::setOpenAppleKey/setSolidAppleKey`,
+two sources OR'd in `AppleKeyLatch.h`; the host one decided by
+`HostAltKeys.h`: gated by `keyboard_alt_apple_keys`, never AltGr, not
+while the user types text — [§ Text editor](#text-editor-textpaint-mainwindow_texteditorcpp),
+"The Alt keys too"); GLFW key callback routes those even when ImGui has
+focus. Known limit, not fixed: the browser build cannot press Solid-Apple
+from the host keyboard — Emscripten's GLFW maps both Alts to
+`GLFW_KEY_LEFT_ALT` ([F] from reading emscripten's `libglfw.js`, version as
+the reviewer saw it: 6.0.8 — not run; settled by holding Right Alt in the
+browser build and reading $C062).
 
 **IOUDIS** (`$C07E` SET / `$C07F` CLR; on //c the whole
 `$C078-$C07F` range decodes SET/CLR by parity — every even address
@@ -2411,18 +2420,38 @@ eight-state sync) to HBL·H3·H2 (hpos 13-16); Revision 8/9 gates it in LSTTL.
 profiles (`Apple2Display::setBurstBoard`). [F] a profile names a model, not a
 board; the ][ lag is the //e's unmeasured; the //c is assumed to share the
 //e's IOU logic — settled by a board-revision setting, a scope on a ][, and the
-//c Technical Reference's video timing. The SDK and the headless runner keep
+//c Technical Reference's video timing. The rule lives in `ProfileBurstBoard.h`,
+in two functions: `pom2::burstBoardFor` picks the board by profile (the desktop
+application), `pom2::burstBoardOf` by board (the SDK: `Machine::AppleII` — the
+libretro core's ][, `pom2_corpus`'s `ii` — or `CoreConfig::burstBoard` on a
+`Custom`), and both give the ][ the pre-Revision-7 window. `pom2_headless` has no profile (only `--rom`) and keeps
 the //e rule.
 
 **The monitors** (`BurstMonitor.h`, every constant graded there). Both are
 modelled in steady state — the model runs over the frame three times before it
 answers, so a re-rendered frame is byte-identical and a repeated effect is
-shown as the monitor has settled on it — except the patterns that never
-settle. One was found (a fuzz of 6 000 frames, bug hunt 2026-12-04): TEXT on
-every third line with full bursts between — the answer repeats over seven
-frames and moves three lines a frame, and POM2 shows one instant of it, a
-grey picture with nine single inverted lines standing still [F: what a real
-monitor shows there is not known]. An odd number of burst-less lines does
+shown as the monitor has settled on it — except the patterns the JVC model
+does not settle on. The first was found by a fuzz of 6 000 frames (bug hunt
+2026-12-04): TEXT on every third line with full bursts between — a grey
+picture with nine PAIRS of inverted lines (gain 0.28, then a fading 0.12
+line; single lines before the fade of the cut, `kCutLines`), which move three
+lines a frame and come round after seven frames. It is not the only one (bug
+hunt 2026-12-05): a burst-less line every fifth line with full bursts between
+walks with period 2 for most phases of the frame's wrap (a pair of inverted
+lines shown every other frame, 25 Hz); every sixth line with 3-state bursts
+between, period 3 (every visible line killed: only the state walks); every
+seventh, period 2 (visible); every eighth, period 5 (every line killed
+again) — the list is not closed. Since
+2026-12-05 such a frame is shown as ITS
+step of that walk (`monitorLineChroma`'s `frameIndex`, the emulated frame's
+number: after the three settling passes, a fourth that leaves the state
+elsewhere starts a search for the walk's period, at most 64 frames, and the
+frame is read `frameIndex mod period` passes on), so the lines crawl; a
+frame painted twice is still the same bytes, and a pattern the monitor
+settles on is read exactly as before (pinned `colour_burst`). Until then
+POM2 showed one instant of it, standing still. [F: what a real monitor
+shows there is not known — this is the model's own answer, followed frame
+by frame]. An odd number of burst-less lines does
 settle on the JVC model (the Philips one cuts such a frame whole);
 the transient of a mode change is not modelled [F].
 
@@ -2453,11 +2482,14 @@ the transient of a mode change is not modelled [F].
   −`kIdentLow` an identification error is found, the capacitor is recharged
   and the flip-flop toggles when it is back above `kIdentHigh` (since
   2026-12-04, "The identification" below); the killer acts below kOff and
-  releases above kOn, and the colour is muted while a recharge runs; killing
-  drops the saturation voltage at once, releasing lets it climb back over
+  releases above kOn, and the colour is muted while a recharge runs; cut, the
+  colour fades out over `kCutLines` (2026-12-05); releasing lets the saturation
+  voltage climb back — from the bottom when the fade had finished, from where
+  the fade stood when the cut was shorter than it — over
   `kSatRampLines`, and chroma only shows above `kSatThreshold` of the way; R-Y comes out as (relative +
   previous line's)/2. Codes: `Normal`, `Killed`, `VInverted`, `VCancelled`
-  (B-Y only), `Reduced` (colour coming back); the numbers (`LineColour`: gain,
+  (B-Y only), `Reduced` (chroma partly there: coming back after the killer
+  releases, or fading out after a cut); the numbers (`LineColour`: gain,
   R-Y factor) go to the pipelines.
 
   The monitor is a **JVC TM-1010PN** (identified 2026-11-28). Its service
@@ -2514,8 +2546,11 @@ the transient of a mode change is not modelled [F].
     detent; the burst is changed 16 lines before the first visible line and
     kept to the bottom). With 2-state bursts the first visible line is
     already grey: 16 lines suffice. That 15 would not is a further report,
-    not a photograph [F]; the 2026-12-02 fit met it with one line to spare,
-    the present one does not (it kills with a 10-line lead). With 1-state
+    not a photograph [F]; the 2026-12-02 fit met it with one line to spare;
+    the present one meets it since the fade of the cut (2026-12-05: with a
+    15-line lead of 2-state bursts a trace is left on the first visible line,
+    gain 0.08; none with 16 — but on the edge, "The identification" below;
+    with burst-less lines a 15-line lead leaves none). With 1-state
     bursts the picture is grey down to visible line 8, the negated colour
     rises over lines 9-12 and holds to the bottom.
   - Fitted again on 2026-12-02 over the old cases and these: integrator **6
@@ -2599,24 +2634,48 @@ the transient of a mode change is not modelled [F].
     |---|---|---|---|
     | 1-state colour appears (visible line) | 10.2 | 10.4 | 8.5 |
     | colour back after 2-state lines | 7.5 | 7.4 | 8.5 |
-    | negated colour ends after a 1-state run | 2.7-4.2 | 0.5 | 0.5 |
+    | negated colour ends after a 1-state run | 2.7-4.2 | 3.2 | 0.5 |
     | normal colour back after it | 14.9-16.1 | 15.4 | 10.5 |
 
     (The model's figures are the decoder's alone; with the A.C.C., whose gain
-    is above 1 on those lines, the first is 10.35.) Three of the four. The
-    third is **not** met: the negated colour ends at once where the
-    photographs hold it about three lines. A saturation voltage falling over
-    nine lines met it, and was in for some hours — but on a knife's edge: a
-    5 % change of any constant broke the 16-line kill, the fall and the kill
-    asking opposite things of one ramp. It is out. The eight constants that
-    remain hold their steady states and the kill under ±5 % on each:
+    is above 1 on those lines, the first is 10.35.) All four since 2026-12-05.
+    Until then the third was not met: the negated colour ended at once (0.5)
+    where the photographs hold it about three lines. A saturation voltage
+    falling over nine lines had met it on 2026-12-04, and was in for some
+    hours — but on a knife's edge: a 5 % change of any constant broke the
+    16-line kill, the fall and the kill asking opposite things of one ramp.
+    **The cut is now a fade of its own** (`kCutLines` = 6.5): cut by the
+    killer or by a recharge, the chroma shown goes down over 6.5 lines,
+    while the saturation voltage still restarts from the bottom in every
+    fitted case (the fade has finished by then; after a cut SHORTER than the
+    fade it restarts from where the fade stood, [F], no photograph: pinned by
+    `colour_burst`'s short-cut case) — so the
+    three returns are the same to the hundredth of a line, the third
+    transition is 3.2, and with a 15-line lead of 2-state bursts a trace of
+    colour is left on the first visible line (gain 0.077 from the decoder,
+    0.079 with the A.C.C.), none with 16: the report that 15 does not
+    suffice, not met before (with burst-less lines a 15-line lead leaves no
+    trace; 14 does). Each of the nine constants moved by ±5 % in turn keeps
+    the steady states and the four TRANSITIONS (each moves by a line at
+    most) — but **not the 16-line kill**: `kIdentLines` ×1.04 already leaves
+    gain 0.08 on the first visible line with a 16-line lead (the other
+    eight at ±5 % keep it; bug hunt 2026-12-05). The killer itself acts
+    about ten lines after the full bursts stop, and the fade spends the
+    margin it had, so the kill sits on the edge the 15/16-line report
+    describes — by construction. Two other readings were tried the
+    same day and left: the saturation voltage itself falling (linear or as
+    one RC both ways — it is then not at the bottom when a recharge ends,
+    and the returns jump by 2.5-5 lines at a 5 % change), and the A.C.C.
+    gain reaching the identification's burst (a refit holds the four only
+    on the same knife's edge). [F] what in the IC makes the fade — the
+    saturation control's capacitor discharging is the likely reading. The
+    eight earlier constants are unchanged:
     detector 4.9 lines, Schmitt −0.074 / +0.20, recharge 0.135 a line, killer
     on 0.064 / off 0.060, saturation ramp 8.4 lines with a 0.77 floor. The
     killer acts by the first visible line 16 lines after full bursts stop;
-    the report that 15 would not suffice is not met (the model
-    kills with a 10-line lead). [F] all eight fitted. Not settled: the recharge's real
-    current, the three lines of negated colour, and the isolated burst-less
-    line, still a prediction (about 19 lines disturbed: inverted, then grey).
+    (the 15-line report: above). [F] all nine fitted. Not settled: the recharge's real
+    current, and the isolated burst-less
+    line, still a prediction (about 20 lines disturbed: some eight of inverted colour fading out, then grey).
     Settled by: a scope on the AN5625N's pin 13
     across a transition. One recorded corpus frame moved (`dix-auto`
     `scroll-scroll-scroll`, DIX's Scroll Scroll Scroll: the last five lines,
@@ -2689,8 +2748,11 @@ What the research of 2026-12-04 adds, monitor by monitor:
   an emulator's shortcut, not a monitor.
 
 Hues, saturation and an ordinary picture are the same on every monitor —
-nothing measured tells two apart there. The SDK, the libretro core and the
-headless tools keep the JVC on a PAL //e.
+nothing measured tells two apart there. The other hosts take the same choice,
+spelled as the setting is (`palMonitorKey` / `parsePalMonitorKey`,
+`BurstMonitor.h`), the JVC by default: the SDK (`Core::setPalMonitor`), the
+libretro core (option `pom2_pal_monitor`), `pom2_headless --pal-monitor` (its
+screenshot) and the corpus manifest's `pal-monitor` line.
 
 **AppleWin GH#1443 — Crazy Cycles part II on a PAL //e** (French Touch's public
 demo, DIX's `CC_2015`). The issue's evidence, graded:
@@ -2721,18 +2783,26 @@ colour. Pinned in the corpus (`dix-auto` checks `crazy-cycles-hgr-left` /
 `crazy-cycles-hgr-right`, blessed 2026-11-29 after checking both pictures).
 
 **The pipelines.** `computeBurstResponse` runs in `render()` after the card
-check; `finishBurstFrame` at its end.
+check; `finishBurstFrame` at its end prepares (the dot stream, the 560 domain,
+the per-line masks), and `paintPendingBurst()` paints the LUT/MAME and AppleWin
+pixels afterwards (**Cost** below).
 
 | Pipeline | `Killed` | `VInverted` / `VCancelled` | PAL text cut |
 |---|---|---|---|
 | LUT/MAME (`ColorNTSC`, `CompMedium`, `Comp4Bit`) | the dot stream where the dot pattern reaches the monitor (NTSC: the 1-bit stream; PAL with the Apple's trap out: through the monitor's luminance response, contrast 0.6), the colour's luminance elsewhere (frame moved to 560) | per pixel in Y'UV: B-Y × gain, R-Y × gain × factor | text is crisp already |
-| OE CPU (`Apple2Display_OeDemod.cpp`) | chroma gain 0 (luminance FIR; no 3.56 notch where the Apple's trap is out) | gain and R-Y factor per row, or the per-line factor through the delay line | chroma taps of text columns dropped |
+| OE CPU (`Apple2Display_OeDemod.cpp`) | chroma gain 0 (luminance FIR; no 3.56 notch where the Apple's trap is out) | without the delay line: gain and R-Y factor per row; with it: each row's R-Y signed by the switch (`LineColour::relative`) before the average, the gain after it | chroma taps of text columns dropped |
 | OE GPU | the frame goes to the CPU twin (as a non-uniform phase does) — parity kept without a shader change | same | same |
 | AppleWin | dot stream, as LUT | per pixel, as LUT | text columns from the dot stream |
 | Mono, Le Chat Mauve RGB | untouched: no burst on those wires | | |
 
-**Cost.** `computeBurstResponse` scans the events for a TEXT edge; with none and
-TEXT off — nearly every frame — it returns before anything else. Pinned by
+**Cost.** `computeBurstResponse` scans the events for a TEXT or MIXED edge; with none and
+TEXT off — nearly every frame — it returns before anything else. When a frame
+has work, what needs the machine is prepared in `render()` under the caller's
+lock, and the per-pixel painting (stripes, cross-colour, scaled chroma) is
+done by `paintPendingBurst()`, run from `finishPendingCpuDemod()` once the lock
+is dropped, like the OE CPU demod (since 2026-12-05: under the lock it stalled
+the CPU worker about 2 ms a UI frame on a picture whose every line has its trap
+out). Pinned by
 `colour_burst` (the record and the two monitors on synthetic edges) and
 `colour_burst_pipelines` (a beam-raced 6502 loop of the test's own, PAL and
 NTSC, through every pipeline; the 1-cycle calibration case; NTSC MIXED colour;
@@ -2757,10 +2827,21 @@ lines; its response at fs/4 is `kTrapOutStripeContrast` (`BurstMonitor.h`:
 LUT/MAME and AppleWin pipelines show a killed line's dot stream there —
 through the same response since 2026-12-04, where they painted the raw 1-bit
 stream — and the colour's luminance elsewhere, and on a line that KEEPS its
-colour they add the same stripes to the colour they painted (below). [F] not
-corrected: AppleWin's Monitor and Idealized sub-modes keep about 0.47 of
-fs/4 in their own luminance, so the added stripes are too strong there (its
-default, Tv, keeps 0.02). [F] which SYNC edge
+colour they add the same stripes to the colour they painted (below).
+AppleWin's Monitor and Idealized sub-modes keep part of fs/4 in their own
+luminance on every line, two dots late — 0.40 of the full stripes in Monitor,
+0.275 in Idealized, whose chroma boost and RGB clamp eat some of it (measured
+by `colour_burst_pipelines`: an untouched line swings 0.261 and 0.179, at 155°
+from the dot stream) — so since 2026-12-05 the stripes added there are only
+the missing part, drawn two dots to the right: a swing of 0.33 (Monitor) and
+0.31 (Idealized) against the OE demod's 0.39 and Tv's 0.32. The scale and the
+lag apply only to the rows AppleWin's filter painted (`burstJob_.awRows`):
+not on a frame that ends in TEXT (not demodulated), nor on the rows of a
+patched MIXED band (the LUT painter's) — there the stripes are whole and in
+place, as in the LUT pipelines. Before, added
+whole and in the dot stream's place, the two patterns mostly cancelled
+(0.13); the note that stood here said "too strong", from the filter's gain
+alone, without its delay. [F] which SYNC edge
 clocks UC15 (hpos 9 taken).
 [A] The same on the five-bar picture (photographs of 2026-12-04, private:
 full bursts, then 3-state bursts whose TEXT period covers the sync). The tube
@@ -2780,9 +2861,12 @@ OE demod gets them from its wide kernel; the LUT/MAME and AppleWin pipelines,
 which kept a flat colour there, add to each painted pixel the dot stream
 through that kernel minus the same stream through {1,2,2,2,1}/8 (null at
 fs/4: the trapped luminance the colour already carries) — ±0.3 on a
-two-dots-in-four pattern, nothing on a flat area (`finishBurstFrame`; the
-frame goes to the 560 domain). The five-bar picture through the LUT pipeline,
-3-state bursts against full ones, averaged as a gamma-2.2 screen does:
+two-dots-in-four pattern, nothing on a flat area (painted by
+`paintPendingBurst`; `finishBurstFrame` first moves the frame to the 560
+domain). The five-bar picture through the LUT pipeline,
+3-state bursts against full ones, averaged as a gamma-2.2 screen does
+(measured at saturation 1.0, before `kMonitorSaturation` became 0.75 on
+2026-12-05; not re-measured since):
 luminance x1.15 / 1.20 / 1.22 / 1.19 and chroma x0.71 / 0.80 / 0.89 / 0.79,
 against the photographs' x1.16 / 1.17 / 1.28 / 1.21 and x0.88 / 0.80 / 0.92 /
 0.79 (the orange bar loses more chroma than the tube's: it clips, POM2's
@@ -2793,9 +2877,27 @@ width; with CRT effects off the frame is point-sampled and it does not.
 
 **The OE "PAL composite" knob is the delay line** (2026-11-28): each line's
 U/V averaged with the line before's (blanking above line 0), in the CPU demod
-(`Apple2Display_OeDemod.cpp`, which takes the burst model's per-line R-Y
-factor before averaging) and in the GLSL (two rows sampled), pinned by
-`oe_demod_gpu_cpu_parity`. It used to flip V on odd rows of a signal that
+(`Apple2Display_OeDemod.cpp`) and in the GLSL (two rows sampled), pinned by
+`oe_demod_gpu_cpu_parity`. **The monitor's answer to the burst comes after
+the average** (2026-12-05): the delay line averages the chroma as it left the
+Apple — each line's R-Y going in signed by the decoder's switch on that
+line (`LineColour::relative`) — and the line's gain multiplies the result — so the first killed line under a
+coloured one is grey, as in the LUT and AppleWin pipelines. Until then the
+gain went in before the average and that line kept half of the line above's
+chroma. [B] AN5625N data sheet p. 292 and the JVC schematic (page images):
+colour control before the delay line (pin 7 → band-pass amp → colour control
+→ pin 5 → DL302 → pin 1; pin 3 direct), the killer's only drawn output into
+the Delay Line Matrix through Line Ident and the static flip-flop; [B, by
+analogy] the AN5622 and AN5620X draw the block "DL Matrix / Killer /
+Blanking". [F] the AN5625N's sheet says nothing of what its killer does: its
+drawing shows the detector's output on the identification's path, not a
+kill being applied, so "after" is an inference from the sister ICs. The
+other reading — the TDA3560 kills through the saturation control, which is
+before its delay line — would leave the half line this demod drew until
+today; a scope on the IC's pins 3 and 1 while the killer acts settles it.
+Its colour control being BEFORE the delay line, a ramping saturation would
+be averaged over two lines: the model's ramp and fade go after, with the
+kill (half a line at most). It used to flip V on odd rows of a signal that
 never alternated; the SDK turns it on for a PAL //e (`Pom2Core.cpp`
 `renderFrame`, by `palenc::fittedTo`, each frame), which is now the right
 default for a PAL monitor.
@@ -2871,13 +2973,14 @@ the shader's `uPalEnc`), and for the LUT/MAME pipelines a 16-entry palette
 | Resistors, Q9's saturated swing (5.94 V down, 3.96 V up) | Fig. 8.6 | [B]; V_CE(sat) 0.1 V [F] |
 | `kVOverU` — the V half's gain over U's | 1.70 | [B] TCA650 typical demodulator outputs: (B-Y) 1.47 V p-p from 0.22 V at pin 9, (R-Y) 1.1 V from 0.28 V at pin 11; [F] for this board (carriers at pins 9 and 11 taken equal). Not fitted (below) |
 | `kTtlSwingVolts` | 3.0 V | [F] LS175 into 1-2 mA; saturation only |
-| `kMonitorSaturation` (colour control at its detent) | 1.0 | [F]; the photographs cannot pin absolute saturation. [A, by eye, reported 2026-12-04] probably too high for the JVC — below |
+| `kMonitorSaturation` (colour control at its detent) | 0.75 | [A, weak] the bars' reflection in the bezel, least error at 0.72-0.80, 0.4-1.1 within 1.5 times it; [A, by eye] less saturated than 1.0 — below. 1.0 until 2026-12-05 |
 | Burst reference | 0.15 V / 0.7 V | [B] PAL |
 
-Result (palette index → hue, chroma, luminance): orange 119° 0.376 0.5, blue
-299° 0.376 0.5, green 214° 0.219 0.5, violet 34° 0.219 0.5; dark red 90°,
-dark green 270°, brown and yellow 150°, dark and light blue 330°, all ~0.21-0.23;
-the two greys equal.
+Result (palette index → hue, chroma, luminance; chroma at `kMonitorSaturation`
+0.75, the figures at 1.0 in brackets): orange 119° 0.282 (0.376) 0.5, blue
+299° 0.282 (0.376) 0.5, green 214° 0.164 (0.219) 0.5, violet 34° 0.164 (0.219)
+0.5; dark red 90°, dark green 270°, brown and yellow 150°, dark and light blue
+330°, all ~0.16-0.17 (~0.21-0.23); the two greys equal.
 
 **Against the iron.** [A] real PAL //e + JVC TM-1010PN, photographs of
 2026-12-02 (five-bar test picture, private), CHROMA at its centre detent. Each
@@ -2995,10 +3098,14 @@ colour, the untrapped luminance (the stripes) is demodulated against the
 with the line before as the delay line does (a line before whose trap was in
 adds nothing), and added to the line's chroma
 at the line's own gain: the LUT/MAME and AppleWin pipelines in
-`finishBurstFrame`, the OE CPU demod in its row loop (a frame with such lines
-already goes to the CPU twin). A texture with no mean — peak 0.09 of white on
-a two-dots-in-four pattern at the default amount, a quarter of orange's own
-chroma — and nothing on a flat area (`colour_burst`). Its **amount is a CRT
+`paintPendingBurst`, the OE CPU demod in its row loop (a frame with such lines
+already goes to the CPU twin). Both pipelines multiply the amount by
+`kMonitorSaturation` (since 2026-12-05): the cross-colour goes through the
+same colour control as the picture's chroma. A texture with no mean — peak
+0.094 of white on a two-dots-in-four pattern from `palCrossColour` at the
+default amount (`colour_burst`), so 0.07 on screen at saturation 0.75; a
+quarter of orange's own chroma at either saturation (0.094 / 0.376 at 1.0,
+0.07 / 0.282 at 0.75) — and nothing on a flat area. Its **amount is a CRT
 setting**, CRT Settings ▸ Monitor ▸ Cross-colour (`pal_cross_colour`, 0-1,
 default 0.5 = `kCrossColourGain`): how much of a 3.56 MHz component the
 decoder's chroma band-pass passes is the one figure of this model nobody
@@ -3006,7 +3113,8 @@ measured [F], so it is the user's; 0 draws none. The frame's starting phase
 is fixed: on the iron the Apple's carrier is not locked to its lines and the
 texture crawls from frame to frame — a still picture is one instant of it
 [F]. The five-bar picture's bar means are unchanged by it (luminance x1.15 /
-1.20 / 1.22 / 1.18, chroma x0.70 / 0.79 / 0.85 / 0.78).
+1.20 / 1.22 / 1.18, chroma x0.70 / 0.79 / 0.85 / 0.78 — measured at
+saturation 1.0, before 2026-12-05; not re-measured).
 
 **Three residuals looked at for a tuning, and left** (2026-12-04, owner's
 question). (1) The inverted pictures' hues: orange +15°, green −9°, violet
@@ -3021,7 +3129,15 @@ ends of one axis, and any linear decoder treats them alike — it is not a
 linear effect, so no matrix tunes it. (3) The green bar's −8° with 3-state
 bursts: POM2's own stripes, averaged as a screen does, move green +3° and
 violet +13° — the other way. None of the three is tuned: each would
-contradict a measurement that the model now meets. [F] Settled by:
+contradict a measurement that the model now meets. A fourth look on
+2026-12-05, at (1) with BOTH axes moved (R-Y x1.22 and B-Y x0.82 in the
+inverted lock, a ratio of 1.5 at constant mean chroma, so the orange and
+violet bars' chroma stays within what was read): orange / green / violet
+come to +6 / +3 / +1, but blue goes from -4 to -13 — orange and blue are
+opposite ends of one diameter and any linear change moves them alike, where
+the photographs move them apart; rms 7.3 for 10.5, with no mechanism (an
+ideal delay-line decoder has the same two gains in either lock, and a
+static phase error cancels in both). Not in. [F] Settled by:
 photographs exposed for the tube (the green and violet bars sit at the
 picture's edges, where the lens and the tube both fall off).
 
@@ -3036,8 +3152,19 @@ What the model does not reproduce, and why:
   reported 2026-12-04] POM2's window on a laptop beside the JVC showing the
   same five bars — the tube looked brighter and less saturated than POM2,
   with its colour control at maximum as well; a brighter laptop widened the
-  gap. So `kMonitorSaturation` = 1.0 is probably too high for this monitor.
-  By how much is not known, and no number was invented: the photographs of
+  gap. So `kMonitorSaturation` = 1.0 was probably too high for this monitor.
+  **It is 0.75 since 2026-12-05**, from a second reading: the bars'
+  reflection in the bezel above the picture (photograph of 2026-12-04, full
+  bursts) is an unclipped copy of the top lines. Each bar taken against the
+  white bar's reflection, channel by channel, and fitted with the encoder's
+  own four colours through a tube gamma, one saturation factor and one
+  neutral veil (the bezel's stray light, 0.12-0.15 of white): the least
+  error is at 0.74 (gamma 2.2) and 0.80 (2.5), 0.72-0.74 when the
+  neighbouring bars' light is let spill over; the factors within 1.5 times
+  that error run from 0.4 to 1.1, so the photograph alone does not exclude
+  1.0 — it points the way the eye did. [F] the interval is that wide. The
+  CRT panel's Saturation slider multiplies it (the monitor's knob). The
+  direct photographs could not give a number: those of
   the pair over-expose the tube (29-63 % of each bar's pixels clipped, white
   68-94 %) while the laptop is crushed (the camera reads POM2's own colours
   1.1-1.9 times more saturated than they are), and the monitor is an old
@@ -3295,7 +3422,10 @@ fixed.
   identity keeps every existing golden/parity test untouched. Slider range
   0.6–2.6, persisted per monitor as `crt_<monitor>_phosphor_gamma` (the old
   global `ntsc_phosphor_gamma` is migrated once).
-- **Glow** (`bloom`, default 0 = off; `bloomRadius`, `bloomThreshold`) is a
+- **Glow** (`bloom`; `bloomRadius`, `bloomThreshold`) — off (0) in the
+  colour monitors' presets, on in the monochrome ones (0.30 green and amber,
+  0.20 white; `CrtPresets.h` `preset()`, [F] no photograph or measurement
+  behind them, see the note at the top of that file) — is a
   second **pre-pass** at source resolution *(2026-11-05)*: the bright part of
   the picture — above a threshold, through a quadratic knee that starts at
   half of it, because a hard cut bands as content crosses it — is blurred by
@@ -3305,12 +3435,56 @@ fixed.
   taps, so no pass is spent on the threshold alone. The radius is in 560-dot
   columns per tap, and the vertical step is scaled by the output aspect, so
   the halo is round on the screen whatever the source grid (280 or 560 wide)
-  and whatever the window. At 0 the two passes are skipped and the glass
+  and whatever the window. In source texels a tap is `radius x srcW / 560`
+  across (2 on a 560-wide mode at the default radius 2) and several rows
+  down a tall card picture; until 2026-12-05 the nine taps were points that
+  far apart, so the texels between them got nothing and the halo of one
+  white column came out striped (`0 25 0 16 0 7 0 2` output codes at
+  560 -> 560, radius 2) or as ghost copies of the column (`16 7 0 0 0 0 6
+  19 19 6` at 560 -> 1120, radius 4) — visible on 80-column text on the
+  monochrome monitors. A step longer than one texel now makes each tap a box
+  as wide as the step: every texel under the nine boxes is read at its
+  centre (so the bright-pass sees texels, not a mix of two) and weighted by
+  how much of it each box covers; the taps' weights and the halo's total
+  light are unchanged, and a step of one texel or less is the nine point
+  taps as before. A 280-wide mode at radius 2 sits on that boundary: its
+  step is one texel across, and one texel down only when the window's
+  rounded aspect is exactly 280:192 — Square at 281x192 makes it 1.0036
+  texels, over the 1.001 switch, and the boxes run there; their weights
+  differ from the nine taps' by 0.0044 in all (computed from the kernel), at
+  most about one code on full white. Measured
+  on this shader: `13 12 10 8 6 3 2 1` and `7 7 7 7 7 6 6 6 6 6 6 5 5 4 …`
+  for those two cases. **Beyond the picture's edge is black** (2026-12-05):
+  a tap whose texel centre lies off the picture brings no light, a bilinear
+  tap straddling the edge only its share of the edge texel (before the
+  bright-pass), and the weights are not renormalised. The textures are
+  `CLAMP_TO_EDGE`, and until then every off-picture tap read the first or
+  last column or row: a lone white column at x = 0 (560 wide, radius 2, at
+  1120x768) had a halo of `60 54 47 40` against `13 13 12 12` for the same
+  column mid-picture, measured on this shader — every glyph stroke in text
+  column 0 or 79 or in the top or bottom row glowed several times too much.
+  [F] The step is held at 8 texels, a cost bound (2 x 36 + 1 = 73 taps per
+  texel per pass, 146 for the two): past it — the UltraTerm's 1440 columns
+  or 1024 rows above radius ~3 — the halo stops widening. `applyBloom`
+  shrinks BOTH steps by one factor before either reaches the cap, so it
+  stops widening round: held per axis, a 1440x216 picture shown 4:3 reached
+  the cap across at radius 3.1 and never down, and at radius 6 the halo of
+  a line was 8.4 px wide (RMS of its light) across against 15.8 px down;
+  now 8.4 and 8.5 at radii 3.2 to 6 (measured on this shader). Settled
+  by: that cost measured on the weakest GPU POM2 supports. The slang port
+  (`pom2-bloom.inc`) does the same. At 0 the two passes are skipped and the glass
   shader's `uBloom` multiplies nothing — the picture is bit-identical to the
-  feature being absent. [D] the shape is libretro's public-domain bloom, the
-  knee and the folding Casso's; the weights are row 12 of Pascal's triangle.
+  feature being absent. [D] the shape is libretro's public-domain bloom
+  (revision not recorded when it was ported: to be re-pinned), the knee and
+  the folding Casso's (@ 2d899adf); the weights are row 12 of Pascal's
+  triangle.
   Pinned by `crt_glass_resample` case 4: lit beside a white block and falling
-  to nothing, round, nothing under the knee, little inside it, identical at 0.
+  to nothing, round, nothing under the knee, little inside it, identical at 0;
+  case 4b: the halo of a lone column (three source widths and radii) and of
+  a lone row of a 720x432 picture falls away with no rise; case 4c: a line
+  on either edge of the picture (columns on three paths, rows on two) glows
+  as it does in the middle; case 4d: past the cap the halo of a 1440x216
+  picture is as wide down as across (radii 4 and 6).
 - **Analog RGB bandwidth** (`rgbBandwidthMHz`, default 0 = off) is a separate
   **pre-pass** at source resolution, ahead of the glass: a 17-tap Hann-windowed
   sinc low-pass, horizontal, per channel, run on the framebuffer's own sample
@@ -3375,7 +3549,12 @@ output Nyquist and alias into moiré "lines". Two-part fix:
   front** and passes it to `CrtEffectStack::process(src, srcW, srcH, dstW,
   dstH)`, which renders the pass at **native output resolution** (decoupled
   from the source dims, which now only drive the *scanline* frequency via
-  `uSrcSize.y`; the mask frequency is the fixed `kMaskUnitsX` above). ImGui then blits the result 1:1 — no second resample beat.
+  `uSrcSize.y`; the mask frequency is the fixed `kMaskUnitsX` above). ImGui
+  then blits the result 1:1 where its units are physical pixels (a
+  standard-density screen; Windows and X11 at any scale); on a 2x screen
+  under macOS or Wayland it stretches it 2x, and in the browser the
+  compositor stretches the canvas — see § Glass-pass rules (1) and
+  `CrtEffectStack::process`.
 - The shader **analytically anti-aliases** the patterns: `fwidth()` of the
   scanline/mask coordinate measures how many pattern-units one output pixel
   spans; as that approaches Nyquist (which is exactly where the warp
@@ -3391,27 +3570,92 @@ pitch (exit 3) and the RGB bandwidth pre-pass (exit 4). The images themselves
 carry no hash: the GL path is FP/driver-dependent, so they are eyeballed.
 
 **Glass-pass rules** *(2026-09-09, bug hunt #13 — the first hunt to drive
-the real GL stage offscreen)*. (1) `sampleSrc` low-passes on horizontal
-*minification*: a 560-wide frame — DHGR, 80-col, Le Chat Mauve, the OE
+the real GL stage offscreen)*. (1) `sampleSrc` resamples with one kernel
+per axis, each chosen by that axis alone, and sums the 2-D product **in
+light** (2026-12-04): every tap sits on a texel centre and is raised to the
+screen's gamma (2.2 [F]; settled by: the exact sRGB transfer curve,
+IEC 61966-2-1, in place of the power law, or the host's reported colour
+space) before the sum, the mean brought back after. An
+axis that *minifies* gets an exact box (each texel weighted by how much of it
+the output pixel covers): horizontally when `outW/srcW <= 1.25`, vertically
+when `outH/srcH < 1`. Any other axis gets a 4-tap Catmull-Rom (negative
+results clipped: no light is less than none). Horizontal minification is
+the common case: a 560-wide frame — DHGR, 80-col, Le Chat Mauve, the OE
 demod output — is minified whenever the screen widget is narrower than 560
-physical pixels while the vertical axis still magnifies, so the pass
-box-averages the covered source columns when `outW/srcW < 0.995` — an exact
-box (each column weighted by how much of it the output pixel covers, sampled
-at its centre) and, since 2026-12-04, **in light**: each column is raised to
-the screen's gamma (2.2 [F]) before the sum and the mean brought back. In
-encoded values a 1-on/1-off grid averaged to code 128, 22 % of white's light,
-where the grid seen at full size gives 50 % (code 186): a PAL //e line whose
-luminance carries the dot pattern (§ The PAL luminance trap) is brighter and
-paler *because* of that average, and lost the effect in a window narrower
-than 560 pixels; 80-column text and DHGR single dots dimmed the same way.
-Without the CRT pass (CRT effects off) the frame is drawn by a nearest-texel
-sampler and a narrow window still aliases it. Horizontal only (`dstH >= 192` in every aspect mode),
-free on every magnifying path, `crt_barrel_view` byte-identical. (2) On a
+ImGui units, because the target comes from the 280-dot geometry.
+`MainWindow_Screen.cpp` hands the pass the widget's size, and ImGui's GLFW
+backend takes `io.DisplaySize` from `glfwGetWindowSize`, the ratio to the
+framebuffer being `DisplayFramebufferScale` (`imgui_impl_glfw.cpp` @
+b334d19b), so what a unit is depends on the host. On a 2x screen under
+**macOS (Retina) or Wayland** it is a POINT: the pass renders at half the
+physical resolution each way and ImGui stretches the result 2x, so 80-column
+text is minified under 560 points (1120 physical pixels) and then stretched,
+and at a 2x window the scanlines' anti-alias (`scanAA`) reaches 0 — no
+scanlines — though the screen has 4 physical pixels a source row. On
+**Windows and X11** at 200 % it is a physical pixel: POM2 sets no
+`GLFW_SCALE_TO_MONITOR`, the window is as large as its framebuffer, and the
+UI is enlarged in pixels by `MainWindow::setDpiScale` — the pass already
+renders at the screen's resolution. In the **browser** it is a CSS pixel:
+the canvas's backing store is kept in CSS pixels (`main.cpp`),
+`DisplayFramebufferScale` is 1, and on a HiDPI screen the browser's
+compositor stretches the whole canvas. [F] Known limit on macOS and
+Wayland, kept on purpose: the presets have no photograph or measurement
+behind them (`CrtPresets.h`) and were set at this resolution, and rendering
+at physical pixels costs 4x the fragments and changes how finely the mask
+and scanlines are drawn — the owner's decision. Settled by: the presets
+re-tuned against a render at `DisplayFramebufferScale`, compared on a 2x
+macOS screen (in the browser that would change nothing: the canvas would
+first have to be sized in device pixels). The
+vertical axis minifies only on a card picture: every one of the four aspect
+modes (Square, Crt43, Integer, Measured; `MainWindow.h` `AspectMode`) keeps
+`dstH >= 192`, but the pass receives the card's own height (Videoterm and
+E-Z Color 216, VidHD 400, UltraTerm up to 1024), and before 2026-12-05
+nothing low-passed it: a lone lit raster of a 720x432 UltraTerm frame at
+420x300 kept 0.13 to 0.72 output rows of light depending on its row (0.69
+expected), single-raster strokes vanishing row by row. Eight taps per axis
+cover the worst the window asks for (1440 columns into 235 px, Measured
+NTSC at its floor: 6.1 texels per pixel; 1024 rows into 192: 5.3); a
+smaller target has the box clamped to 7 texels. Until 2026-12-05 the
+horizontal box took its taps at the output row, between two source rows, so
+its vertical filter was the GPU's bilinear on encoded values while the cubic
+filtered in light: one lit row kept 0.60 of a source row's light at 349 px
+wide and 1.09 at 351 px, and at the default 2x window a 280-wide mode kept
+1.09, a 560-wide one 0.58 — toggling 80 columns halved every horizontal
+stroke. Light matters because in encoded values a 1-on/1-off grid averaged
+to code 128, 22 % of white's light, where the grid seen at full size gives
+50 % (code 186): a PAL //e line whose luminance carries the dot pattern
+(§ The PAL luminance trap) is brighter and paler *because* of that average,
+and lost the effect in a window narrower than 560 units; 80-column text and
+DHGR single dots dimmed the same way. With both axes magnifying past 1.25
+the output is the 4x4 Catmull-Rom the pass had before, byte for byte. What
+is left: the kernels still meet at their switches, where a lone row or
+column of light changes by up to 6-12 % (a box keeps exactly one source
+row's light, Catmull-Rom 1.00-1.14 with its clipped lobes — at most 1.135,
+near a magnification of 1.09, computed from the kernel). The kernel and
+the box width are chosen once per frame from `outSize / srcSize`, so the
+barrel warp is not seen: its local scale reaches about 1.08 inside the
+visible picture at the default 0.02 and 1.6 at the maximum 0.3 (computed
+from the shader's barrel formula). At the default that leaves the
+horizontal choice right (a frame that takes Catmull-Rom still magnifies by
+more than 1.15 at its edges), but a card picture shown less than ~8 % taller
+than its own height takes Catmull-Rom vertically while its edges are
+slightly minified, and a strong barrel does the same on either axis. [F]
+Known limit; a per-fragment footprint (`fwidth(uv * srcSize)`) was tried on
+2026-12-05 and set aside because it moves the switch above into the
+picture, as a curve. Settled by: a kernel with no switch, then chosen per
+fragment. The RetroArch slang port (`pom2-glass.slang`) carries the same
+resampler, code line for line, since 2026-12-05 (it had the pre-2026-12-04
+one: encoded-value averages, a point-sample shortcut, no vertical box).
+Without the CRT
+pass (CRT effects off) the frame is drawn by a nearest-texel sampler and a
+narrow window still aliases it. (2) On a
 `firstFrame` — every output resize, i.e. every frame of a window drag — the
 ping-pong history is undefined, so persistence is 0 on exactly that frame.
 Otherwise the retention per pass is `persistence ^ (dt · refreshHz)`
 (`crtRetention`): the knob is what one 50/60 Hz machine frame keeps, the pass
-runs per host present. All three pinned by `crt_glass_resample` (a real GL 3.2 context, exit 77 where
+runs per host present. (1) and (2) pinned by `crt_glass_resample` (both
+minifying axes, one lit row across the horizontal switch and across 40/80
+columns, a measured Catmull-Rom case; a real GL 3.2 context, exit 77 where
 none can be made; CI's `gl-software` job runs it on Xvfb + Mesa llvmpipe). (3) The voxel grid is sized from
 its tap — under OE-GPU the demod output, always 560 wide — not from the
 framebuffer; `MainWindow_Screen.cpp` carries the tap's own size. No pin:
@@ -14967,10 +15211,13 @@ font system applies at draw time — **no atlas rebuild** on a scale change.
 
 **DPI source: use the backend helper.** `ImGui_ImplGlfw_GetContentScaleForWindow(window)`,
 *not* `glfwGetWindowContentScale`. They differ exactly where it matters: on
-macOS, Wayland, Emscripten and Android the framebuffer is already larger than
-the window, ImGui's `DisplayFramebufferScale` path handles HiDPI, and the
-helper returns 1.0f — querying GLFW directly reports 2.0 there and scales the
-UI twice. The helper also preserves the 0.0 that virtual/accessibility
+macOS, Wayland and Android the framebuffer is already larger than the
+window on a HiDPI screen and ImGui's `DisplayFramebufferScale` path handles
+it; in the browser the canvas's backing store stays in CSS pixels
+(`main.cpp`, no `GLFW_SCALE_TO_MONITOR`) and the browser's compositor
+enlarges the whole canvas. The helper returns 1.0f on all of them —
+querying GLFW directly reports 2.0 on a 2x macOS or Wayland screen and
+scales the UI twice. The helper also preserves the 0.0 that virtual/accessibility
 monitors report (imgui #7902); `MainWindow::setDpiScale` clamps it back to 1.
 Call it only *after* `ImGui_ImplGlfw_InitForOpenGL` — the Wayland branch reads
 backend data.
@@ -15104,7 +15351,9 @@ stale one behind.
   The `POM2` [PNG iTXt](https://www.w3.org/TR/2025/REC-png-3-20250624/#11iTXt)
   chunk contains UTF-8 JSON (`schema: 1`): `software`, `machine` (profile key),
   `monitor` (CrtPresets key), `video_standard`, `width`, `height`, `crt_enabled`
-  and `crt` (all resolved CrtPresets fields plus `pal_mode` and `text_sharp`).
+  and `crt` (all resolved CrtPresets fields plus `pal_mode` and `text_sharp`,
+  and `pal_monitor` / `pal_cross_colour` — written only where the PAL //e
+  encoder's burst is decoded on a composite colour pipeline, absent otherwise).
   `capture_stage: "framebuffer_before_gl_effects"` and
   `gl_effects_applied: false` distinguish these context settings from baked-in
   effects. OE GPU capture schedules CPU demodulation before copying pixels.
@@ -15680,7 +15929,7 @@ nothing on a character grid).
   row does; it clears the history (its addresses are absolute). **Page 2
   under 80STORE**: with 80STORE on, PAGE2 switches page 1 between main and
   aux RAM instead of picking the displayed page ([B] Sather, *Understanding
-  the Apple IIe*, Table 8.7; IIe Technical Reference, 80STORE; `Memory.h`'s
+  the Apple IIe*, Table 8.7 (p. 8-21); IIe Technical Reference, 80STORE; `Memory.h`'s
   table), in every mode, 80 columns included — so the pick did nothing
   visible. The host now switches 80STORE off ($C000) when, and only when,
   page 2 is picked with 80STORE on on a //e-class machine
@@ -15688,11 +15937,43 @@ nothing on a character grid).
   by every `setDisplayMode*`), and the status line says
   "80STORE switched off to show page 2" (`takeDisplayNote`). Page 1 and a
   ][ / ][+ are never touched. The Paint editor's page row got the same fix.
+  **The Text editor opens on the page on screen** (2026-12-05): typing
+  into $0400 in 40 columns while the program showed page 2, or 80 columns,
+  changed nothing visible (or landed in every other character), silently.
+  So on a TRUE open — the window's open flag going false -> true
+  (`TextEditor::noteWindowOpen`, called every frame by
+  `MainWindow_TextEditor.cpp`), never a docked tab coming back to the
+  front or a collapsed window expanded — `render()` takes the page and
+  width the screen shows (`textpaint::pageToOpenOn`, from
+  `hgrpaint::scannedVideoPage` — 80STORE accounted for; mixed graphics
+  counts, its rows 20-23 being text) and the status line says "Opened on
+  the page on screen: …" — unless a page / width button or "Keep on
+  screen" was pressed since POM2 started (`pickedByHand`, never saved, not
+  cleared by a reset, a profile switch or a session load): the buttons stay
+  authoritative; and never over an undo history (a switch clears it). Until
+  the review of 2026-12-05 it ran after ANY frame without a draw: showing a
+  hidden tab again switched the page and wiped the undo history. The page
+  opened on is a transient (`openedOn`): the saved preference
+  (`text_editor_page2` / `_col80`) stays the last pick, which a ][+ used to
+  overwrite with 40 columns. With graphics or a card's picture on screen
+  the saved pick stays.
   **When the program takes the page back.** The guest may turn 80STORE on
   again (the 80-column firmware does), flip PAGE2 or change the mode; the
   editors do not fight it — no switch is re-applied behind the program's
-  back — and say nothing (the notice that did blinked with every page flip;
-  removed 2026-12-03). Editing keeps targeting the picked page in memory.
+  back. The Paint editor says nothing (the notice that did blinked with
+  every page flip; removed 2026-12-03). The Text editor says it in its top
+  bar — "Not the page on screen: the Apple II shows page 2 in 80 columns",
+  "The screen shows graphics: this page is in memory only", "Mixed
+  graphics: only rows 20-23 …", "The screen shows a card's own picture …"
+  (a Videx Videoterm under TEXT + AN0 on a ][ / ][+, an UltraTerm, a VidHD:
+  `LiveVideo::cardPicture`, from `Apple2Display::cardVideoOnScreen` of the
+  last frame, which `MainWindow_TextEditor.cpp` hands the host with
+  `setLiveDisplay`) (`textpaint::pageOnScreen` / `pageOnScreenNote`) —
+  from the live switches every frame, no pick needed, but only once the
+  page has been off the screen for 30 UI frames (0.5 s at a 60 Hz UI,
+  longer at a lower frame rate), so a page-flipping program, which shows
+  it half the time, does not blink it. "Keep on screen" does not see a
+  card's picture: it holds the Apple's switches only. Editing keeps targeting the picked page in memory.
   **Opt-in: Keep this page on screen** (Paint: View menu; Text: the page
   row's "Keep on screen"). OFF at every launch and never saved — it changes
   how the running machine behaves, so the user arms it deliberately each
@@ -15764,9 +16045,53 @@ nothing on a character grid).
   which follows the window like the Paint editor's; zooming a scrolled
   canvas keeps the point under the wheel in place
   (`hgrpaint::zoomAnchorScroll`, shared with the Paint editor).
-- **Typing.** Type tool: click a cell, then type. Arrows move, Return goes
+- **Typing.** Text tool (`Tool::Type`; named "Type" on screen until 2026-12-05): click a cell, then type — a full row goes on to the start of the next. Arrows move, Return goes
   to the next row at the column clicked, Backspace steps back and blanks,
-  Delete blanks. **The keys — ONE rule for both editors: a focused editor
+  Delete blanks. **The end of the page** (2026-12-05): the page does not
+  scroll, and the last cell written leaves the cursor PAST it
+  (`textpaint::TypingCursor::pastEnd`, drawn as a red bar after the cell):
+  further keys write nothing and the status line says "The page is full …"
+  — it used to overwrite the last cell again with every key, silently.
+  Return on the last row stays put with the same line; Backspace from past
+  the end blanks the last cell; Left / Up step back in.
+  **With the Text tool selected every key types** (2026-12-05): a
+  printable key with no cursor on (before any click, after Esc, after a
+  file dialog or a lost focus) places the cursor — under the mouse when it
+  is over the page, else where it last was, else the top-left cell
+  (`textpaint::cursorForFirstKey`) — and types there. Before, those keys
+  were the tool letters: "PRESS" typed before clicking picked Pencil,
+  Eraser and Select, and the next click erased. The letters T P E F I S G
+  and +/- are shortcuts only while another tool is selected. **Esc ends
+  the typing; a second Esc leaves the Text tool** (back to the last other
+  tool, Pencil at first; the status line says the letters are shortcuts
+  again). **The character grid types**: with the cursor on, a click in it
+  types that code at the cursor and keeps the Text tool — the way to enter
+  inverse, flashing or MouseText glyphs no key types (with the cursor off
+  it makes the code the Pencil's, as before). **Accented letters** — on a
+  national //e character generator: the editor reads the running set's
+  variant off the glyphs the machine DRAWS at the nine positions
+  (`textpaint::nationalSetFromGlyphs` over `characterSetGlyphs(0, …)`, on
+  the twice-a-second glyph refresh; the reference shapes [C] read off the
+  catalogued dumps; all nine must match, so a custom or unknown generator
+  is None and only ASCII is typed — at its own code, showing whatever the
+  generator draws there). Until the review of 2026-12-05 the host named it
+  from the toolbar's catalogue pick, which a session load (it restores the
+  session's character ROM) or a replaced `roms/apple2e_char.rom` left
+  behind. `textpaint::typedScreenCode` maps the typed letter to the code
+  that draws it — French £ à ° ç § é ù è ¨ at # @ [ \ ] { | } ~, German
+  § Ä Ö Ü ä ö ü ß at @ [ \ ] { | } ~, UK £ at # ([C] read off the
+  catalogued dumps' glyphs, inverse and ALTCHARSET twins included; [B]
+  the ISO 646 national versions in the ISO-IR register, page images read:
+  ISO-IR 21 = DIN 66003, German; ISO-IR 25 = NF Z 62-010 (1973), French,
+  ` kept as the grave accent as the dumps keep it — ISO-IR 69, its 1982
+  edition, puts µ there; ISO-IR 4 = BS 4730, UK, which also redraws ~ as an
+  overline, which the UK dumps do not — the table and its grades are in
+  `TextPageModel.h`). The ASCII character a national
+  set redrew is refused ("This character set draws '°' where '[' would
+  be"), a letter at a lower-case position is never folded onto another
+  letter (é inverse needs ALTCHARSET; folded it would be °), and a letter
+  the set does not draw is refused by name ("This character set has no
+  'é'"). **The keys — ONE rule for both editors: a focused editor
   window owns its own keys.** The keys it handles (typed text, Ctrl+Z / Y /
   C / X / V, Del, Backspace, the tool letters) never also reach the guest —
   until 2026-12-02 they did with the cursor off, on Windows and Linux:
@@ -15789,14 +16114,62 @@ nothing on a character grid).
   the Apple II", "Typing … — Esc ends"). A Ctrl chord is Ctrl WITHOUT Alt:
   Ctrl+Alt is Windows' AltGr, a typing key (an '@' on AZERTY types, as in
   ImGui's own InputText); on a Mac ImGui maps Cmd to Ctrl
-  (`ConfigMacOSXBehaviors`). While typing every printable key is TEXT and no
-  single-key shortcut fires; Esc, another tool, the window losing the focus
-  — to another window or to one of its own pop-ups (the file browser, the
+  (`ConfigMacOSXBehaviors`). **The Alt keys too** (2026-12-05, reworked
+  the same day): Left / Right Alt reach `MainWindow::onKey` whatever the
+  focus, so it always knows which Alt is physically held, but while the
+  user is **typing text** a held Alt is not shown to the guest as Open- /
+  Solid-Apple (`HostAltKeys.h`): on a macOS AZERTY layout Option types
+  [ ] { } | \ ~, and each of them pressed $C061 / $C062 — the PB0 / PB1
+  fire buttons ([B] Apple IIe Technical Reference Manual, 1985 ed.,
+  archive.org item Apple_IIe_Technical_Reference_Manual, ch. 2 "Switch
+  Inputs", about p. 41 by the OCR page markers, OCR text, page image not
+  checked: "Switch 0 and switch 1 are permanently connected to the
+  [Open-Apple] and [Solid-Apple] keys"; Table 2-12: switch inputs 0 / 1 at
+  $C061 / $C062) — in the running program. "Typing text" is
+  `hostalt::typingText(io.WantTextInput, editorKeysAreText)`, set once a
+  frame in `MainWindow::pollJoystickAndPushToMemory`: an ImGui text field
+  is active, or an editor called `layout::keysAreText()` (`PaintLayout.h`)
+  during the last frame — the Paint editor's Text tool is an InputText, so
+  WantTextInput covers it; the Text editor calls `keysAreText()` from
+  `handleKeys` every frame its window itself (not one of its pop-ups) has
+  the focus with the Text tool selected, and on the click that places the
+  cursor (`layout::holdKeyboard()` declared text keys too until then, a
+  stand-in now removed). It is **not** `WantCaptureKeyboard`
+  (the first form, the morning of 2026-12-05): that is also true while the
+  left mouse button is held on ANY ImGui window — the Apple II Screen and
+  the kiosk window included (`ImGui::Image` has no item id, so the click
+  goes through `StartMouseMovingWindow`, which sets `ActiveId` even on a
+  NoMove window) — so a mouse program's Open-Apple + click saw the key
+  released under the click, and Alt + F12 from a focused Debugger was an
+  ordinary reset. The state is a level: typing ending with an Alt still
+  held shows it again on the next frame (macOS sends no auto-repeat for a
+  modifier); a reset by F11 / F12 publishes the physical Alts BEFORE the
+  reset is issued (`HostAltKeys::onReset`, held until the Alt is released),
+  so Open-Apple + Ctrl-Reset (cold boot) and Solid-Apple + Ctrl-Reset
+  (self-test) work from any panel; the host window losing the focus
+  releases both; Windows AltGr and a Right Alt proven to be Linux AltGr
+  never press one. Pinned by `key_chord_policy` (the orderings, and a
+  source check of the wiring).
+  While typing every printable key is TEXT and no
+  single-key shortcut fires; Esc, another tool, Ctrl+V (the floating paste
+  takes the arrows, Return and Esc), the window losing the focus — to
+  another window or to one of its own pop-ups (the file browser, the
   import dialog: `ImGuiFocusedFlags_NoPopupHierarchy`, and `openFile` /
-  `openImport` end it too) — or the window closed or hidden ends it. A
-  run of typing is ONE undo step (each key
-  merges into the step the previous key opened; a click, an arrow, Esc, a
-  tool change, a paste, a cut or a fill starts a new one).
+  `openImport` end it too) — or the window closed or hidden ends it.
+  **A pop-up of the editor holds the keyboard but gives the page nothing**
+  (`ownFocus` in `handleKeys`): before the review of 2026-12-05 the
+  first-key rule turned the cursor back on there, so 'a' 'b' typed in
+  Import picture poked two bytes and Esc in a dialog turned the Text tool
+  into Pencil. **During a drag** (Pencil / Eraser, a right-drag erase) the
+  editor takes no key: one that closed the drag's open undo step left the
+  rest of the drag written with no step to undo it. A run of typing is
+  ONE undo step (each key merges into the step the previous key opened; a
+  click, an arrow, Esc, a tool change, a paste, a cut or a fill starts a
+  new one) — but a key that wrote nothing (a space over a space) starts no
+  run (`textpaint::typingRunAfterKey`): it used to, and the next key then
+  merged into whatever step came before — a Pencil stroke, a Clear page.
+  A key that types clears the status line's last refusal; a click, and
+  picking the Text tool, clear it too.
 - **Attribute** of typed characters (bottom bar): Normal, Inverse, Flash —
   and under ALTCHARSET the third button reads **MouseText**, because the
   flashing codes $40-$5F are MouseText there and nothing flashes ([B] Apple
@@ -15817,8 +16190,9 @@ nothing on a character grid).
   grid** in the side panel draws all 256 screen codes with the machine's
   glyphs (`characterSetGlyphs(0, ALTCHARSET)`, refreshed twice a second so a
   character ROM swapped from the toolbar shows up); a click makes the code
-  current. The status line gives x (column), y (row), byte=$addr (aux /
-  main in 80 columns), the screen code, its character and attribute.
+  current — or, while typing, types it. The status line gives x (column), y
+  (row), byte=$addr (aux / main in 80 columns), the screen code, its
+  character (a national set's letter where it redrew one) and attribute.
 - **Screen holes.** Never written: only the 960 cells are addressed
   (`textpaint::cellOffset`, whose largest offset is $77 in its 128-byte
   group), and `poke` refuses a hole address anyway. `everyByteIsACellOrAHole`
@@ -15895,10 +16269,14 @@ nothing on a character grid).
   `textFlashPhase`, `setAltCharSet`, `takeDisplayNote`, `machineRestarts`,
   `holdShownPage`, `holdOwner` / `setHoldOwner`), so a host
   without them still links. `Pom2HgrPaintHost` implements them;
-  `MainWindow_TextEditor.cpp` tells it which set the machine shows
-  (`setRunningCharSet`: the toolbar's catalogue pick, or the profile's file).
+  `MainWindow_TextEditor.cpp` tells it what the machine's set is CALLED
+  (`setRunningCharSet`: the toolbar's catalogue pick, or the profile's file
+  — the import dialog's first row; never the national letters, read off
+  the glyphs) and which display is the screen (`setLiveDisplay`, for
+  `LiveVideo::cardPicture`).
 - **Settings**: `show_text_editor` (the catalog's), `text_editor_page2`,
-  `text_editor_col80` (the PREFERENCE: kept as saved; the live view is
+  `text_editor_col80` (the PREFERENCES — the last pick, never the page a
+  true open followed to the screen — kept as saved; the live view is
   40 columns on a machine without an aux bank and widens again on one that
   has — the settings are restored before the profile is applied),
   `text_editor_zoom`,
@@ -15913,7 +16291,13 @@ nothing on a character grid).
   flashing code, MouseText only on request — every allowed glyph recovered
   from a picture of itself in 40 and 80 columns, a ][+ part's repeats
   coming back as the canonical codes, a flashing glyph as its steady twin,
-  the tones, the framing, the page bytes, DEL as '#') and
+  the tones, the framing, the page bytes, DEL as '#', the national set
+  read off the glyphs, a card's picture on screen, the typing-run rule),
+  `text_editor_keys` (the editor driven through an ImGui context with no
+  backend and a fake host: keys in its own modals reach nothing, a no-op
+  key starts no run, a hidden tab keeps its page and history while a true
+  open follows the screen, Ctrl+V ends the typing, a key mid-drag is
+  ignored, stale status lines go) and
   `page_monitor_policy` (page 2 under 80STORE
   is shown after the pick, in every mode, and 80STORE is touched only when
   it had to be; the page-left-the-screen notice appears exactly when the
@@ -19092,13 +19476,24 @@ the //c firmware resolves (the browser bundle). The release boot smoke passes
 `--rom` from the checkout, since the package has no ROM to boot.
 
 **The Markdown a package carries links to the repository, not to the tree**
-*(2026-12-04)*. Every package ships `README.md`, `THIRD-PARTY.md` and
+*(2026-12-04)*. Every desktop package ships `README.md`, `THIRD-PARTY.md` and
 `LICENSE` (the Windows zip had no notices and the DMG neither notices nor
-licence until the same day's review), and no other documentation: `CHANGELOG.md`,
+licence until the same day's review); the web zip ships the two notices and
+the libretro zip its own README with them (2026-12-05: they had not both,
+and the libretro zip's compatibility audit went — owner: nothing but the
+README, which links to GitHub; the notices are the licences', not
+documentation). The libretro zip's `doc/pom2/` also holds `libretro.h` and
+`SHA256SUMS`, which are not documentation either: the API header the core is
+built against, and the checksums of every other member
+(`tools/package_libretro.py`; `tools/check_libretro_package.py` checks the
+notices are there, the audit is not, the checksums list exactly the other
+members and no link in its Markdown is relative). No other documentation anywhere: `CHANGELOG.md`,
 `DEV.md` and `TODO.md` no longer ship (owner, 2026-12-04 — 3 MB of text in
 every AppImage and .deb, 1.7 MB in the Windows zip, which the README now
-links to online), and there never was a `docs/`, `libretro/`, `tests/` or
-`pic/`. Copied as they were, every relative link in the README was dead — the README's whole Documentation section, reported from the
+links to online), and there never was a `docs/`, `libretro/` or `tests/`;
+`pic/` ships as application data (`packaging/bundle.manifest`), but not where
+the README sits on Linux or macOS, so its relative image links did not
+resolve there. Copied as they were, every relative link in the README was dead — the README's whole Documentation section, reported from the
 Windows zip by a user looking for the command line (2026-12-03).
 `packaging/package_docs.cmake` writes the copies the packagers take: a
 relative link target, with or without an anchor, becomes

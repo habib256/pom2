@@ -90,6 +90,16 @@ enum class DisplayMode : std::uint8_t {
     Rgb,
 };
 
+/// The PAL monitor that decodes a PAL //e's composite picture, in the
+/// composite colour modes (every other machine, and the //c PAL, which sends
+/// no PAL signal, has the one NTSC monitor). The two differ in how they answer
+/// a shortened or missing colour burst — TEXT and graphics on one screen —
+/// not in an ordinary picture. New models are added at the end.
+enum class PalMonitorModel : std::uint8_t {
+    JvcTm1010pn,     ///< JVC TM-1010PN: the default, the monitor photographed for POM2
+    PhilipsCm8802,   ///< Philips CM8802
+};
+
 /// An accelerator in the 6502 socket. On a //c Plus, ZipChip is its own
 /// soldered CGGA (4 MHz from reset, Esc held at reset for 1 MHz), not a part
 /// the owner added. New models are added at the end.
@@ -117,6 +127,9 @@ struct RamRegion {
 /// its ROM drives — reached through the SmartPort calls below — and a Disk II
 /// in slot 6 from the start. It runs at 1 MHz until setAccelerator(ZipChip)
 /// seats its CGGA (then drive it with runVideo). The ROM is still loadRom().
+/// AppleII is the 1977 ][ (load its original ROM): the ][+'s board — NMOS,
+/// II+ memory — with the colour-burst window of the boards before Revision 7,
+/// which renderFrame() follows in the composite colour modes.
 /// New machines are added at the end.
 enum class Machine : std::uint8_t {
     Custom,
@@ -125,17 +138,40 @@ enum class Machine : std::uint8_t {
     AppleIIeEnhanced,
     AppleIIc,
     AppleIIcPlus,
+    AppleII,
+};
+
+/// Which motherboard's colour-burst window renderFrame() follows in the
+/// composite colour modes — a property of the board, not of its CPU.
+/// [B] Sather, *Understanding the Apple II* pp. 8-5, 8-11 (OCR text):
+/// Revision 7 moved the gate, which is decoded from the video scanner's
+/// counters (HBL·H4·H2' before, HBL·H3·H2 after), not from the 6502.
+/// [F] Which revision a model is: AppleII is taken as Revisions 1-6, the
+/// ][+ as Revision 7 or later, the //c as the //e's rule (ColourBurst.h).
+/// Settled by: a board-revision setting, or a scope on a ][ of each era.
+/// FromMachine takes it from `machine`: AppleII has the window of the boards
+/// before Revision 7, every other machine (Custom included) the //e's. Name it
+/// when the machine cannot: a Custom built as the 1977 ][ with a 65C02 in its
+/// socket keeps that board's gate. A value past the last board is
+/// FromMachine. It changes only the picture, so it is not part of a saved
+/// state: a state crosses boards. New boards are added at the end.
+enum class ColourBurstBoard : std::uint8_t {
+    FromMachine,
+    AppleIIBeforeRevision7,   ///< the 1977 ][: the window of Revisions 1 to 6
+    AppleIIe,                 ///< the //e's window: also a ][+ from Revision 7, the //c
 };
 
 /// Construction-time machine choices. Slot cards remain opt-in: the public
 /// facade starts with an empty expansion bus and never opens a host device.
-/// `machine` is LAST so the positional `{cpu, timing, iieMemory}` form
-/// written before it existed still compiles and means the same machine.
+/// `machine` and `burstBoard` come AFTER the first three so the positional
+/// `{cpu, timing, iieMemory}` form written before they existed still compiles
+/// and means the same machine.
 struct CoreConfig {
     CpuModel   cpu       = CpuModel::NMOS6502;   ///< Custom only
     VideoTiming timing   = VideoTiming::NTSC;
     bool       iieMemory = false;                ///< Custom only
     Machine    machine   = Machine::Custom;
+    ColourBurstBoard burstBoard = ColourBurstBoard::FromMachine;   ///< any machine
 };
 
 /// Register snapshot taken at an instruction boundary.
@@ -668,10 +704,20 @@ public:
     /// restored drive's flushDisk() and ejectDisk() keep it as described there.
     bool saveState(std::vector<std::uint8_t>& out);
 
-    /// Restore a snapshot into the same configuration. Embedded disks are
-    /// restored in memory. A trusted path may bind drive/unit 0 to an
-    /// existing private working copy. An empty path keeps its media detached
-    /// from host writes. After validation, beforeRestore may veto the commit.
+    /// Restore a snapshot into the same configuration — two exceptions: a
+    /// state saved by a Core built as AppleIIPlus loads into an AppleII (the
+    /// SDK models both on one board, its burst gate aside; how a host had to
+    /// name the ][ before AppleII existed), and a state saved as Custom loads
+    /// into an AppleII, AppleIIPlus, AppleIIe or AppleIIeEnhanced when its CPU,
+    /// memory and firmware are that machine's (a named machine is a Custom
+    /// with those fixed; how libretro-v1.3.1 named a machine whose Processor
+    /// option was set). The CPU, the memory and the firmware are still
+    /// checked: a 65C02 state does not load into an NMOS machine. The board's
+    /// burst gate is not part of the state (CoreConfig::burstBoard).
+    /// Embedded disks are restored in memory. A trusted path may bind
+    /// drive/unit 0 to an existing private working copy. An empty path keeps
+    /// its media detached from host writes. After validation, beforeRestore
+    /// may veto the commit.
     bool loadState(const void* data, std::size_t size, std::string_view diskBacking = {},
                    std::string_view smartPortBacking = {},
                    const std::function<bool()>& beforeRestore = {});
@@ -734,6 +780,18 @@ public:
     /// ][ / ][+ on PAL timing sends no PAL signal.
     bool setDisplayMode(DisplayMode mode);
     DisplayMode displayMode() const;
+    /// Which PAL monitor decodes a PAL //e's picture (the application's CRT
+    /// Settings ▸ Monitor, setting `pal_monitor`). JvcTm1010pn at
+    /// construction. Kept on any machine; it acts only on a PAL //e, in the
+    /// composite colour modes. A value past the last model is the default.
+    void setPalMonitor(PalMonitorModel model);
+    PalMonitorModel palMonitor() const;
+    /// How much cross-colour a PAL //e line shows where the Apple's
+    /// luminance trap is out: 0 none, 0.5 at construction (the model's own
+    /// figure, unmeasured), 1 at most. Clamped to [0, 1]; a NaN is 0. Same
+    /// scope as setPalMonitor (the application's setting `pal_cross_colour`).
+    void setCrossColour(float amount);
+    float crossColour() const;
     /// Machine cycle at which the last FINISHED video frame began. It changes
     /// once per video frame (17030 cycles NTSC, 20280 PAL), so a recorder
     /// that polls it between run() slices shorter than a frame renders every

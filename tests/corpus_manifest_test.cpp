@@ -131,6 +131,49 @@ int main()
         refuses("title flip iie\ndiskii 1 a.woz\nswap 1 b.woz sha256=no\ncheck x\n", 3, "swap bad hash");
     }
 
+    // ── A PAL //e's monitor: what a title does not name stays unnamed, and
+    // pom2_corpus leaves the SDK's own defaults (every recorded hash was
+    // taken with them). The name is kept as written: pom2_corpus checks it
+    // against BurstMonitor.h's table, a layer above this parser.
+    {
+        Manifest pal;
+        expect(parses("title a iie-pal\n  check x\n"
+                      "title b iie-pal\n  pal-monitor philips_cm8802\n  cross-colour 0.25\n  check x\n"
+                      "title c iie-pal\n  pal-monitor jvc_tm1010pn\n  cross-colour 0\n  check x\n",
+                      pal, error),
+               "pal-monitor and cross-colour parse");
+        if (pal.titles.size() == 3) {
+            expect(pal.titles[0].palMonitor.empty() && pal.titles[0].palMonitorLine == 0 &&
+                       !pal.titles[0].crossColour,
+                   "a title that names neither leaves both unnamed (the SDK's defaults)");
+            expect(pal.titles[1].palMonitor == "philips_cm8802" &&
+                       pal.titles[1].palMonitorLine == 4 && pal.titles[1].crossColour == 0.25f &&
+                       pal.titles[1].crossColourLine == 5,
+                   "the Philips, its line, 0.25");
+            expect(pal.titles[2].palMonitor == "jvc_tm1010pn" &&
+                       pal.titles[2].crossColour == 0.0f,
+                   "the JVC named, no cross-colour");
+            expect(pal.titles[1].steps.size() == 1, "neither line is a step");
+        } else {
+            expect(false, "three PAL titles");
+        }
+        refuses("title a iie-pal\n  pal-monitor\n  check x\n", 2, "pal-monitor with no name");
+        refuses("title a iie-pal\n  pal-monitor \"\"\n  check x\n", 2, "pal-monitor with an empty name");
+        refuses("title a iie-pal\n  cross-colour 1.5\n  check x\n", 2, "cross-colour above 1");
+        refuses("title a iie-pal\n  cross-colour -0.1\n  check x\n", 2, "a negative cross-colour");
+        refuses("title a iie-pal\n  cross-colour half\n  check x\n", 2, "a cross-colour that is no number");
+        refuses("title a iie-pal\n  cross-colour nan\n  check x\n", 2, "a NaN cross-colour");
+        // A second line would silently win and hide a misspelt first one.
+        refuses("title a iie-pal\n  pal-monitor philps\n  pal-monitor philips_cm8802\n  check x\n", 3,
+                "pal-monitor given twice in one title");
+        refuses("title a iie-pal\n  cross-colour 0.2\n  run 5\n  cross-colour 0.3\n  check x\n", 4,
+                "cross-colour given twice in one title");
+        expect(parses("title a iie-pal\n  pal-monitor jvc_tm1010pn\n  cross-colour 0.2\n  check x\n"
+                      "title b iie-pal\n  pal-monitor philips_cm8802\n  cross-colour 0.3\n  check x\n",
+                      pal, error),
+               "one of each in each of two titles");
+    }
+
     // ── Refusals, each on its line.
     refuses("run 5\n", 1, "a step before any title");
     refuses("title a iie\n  frob 1\n  check x\n", 2, "an unknown keyword");

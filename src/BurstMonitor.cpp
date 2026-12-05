@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 
 namespace pom2 {
 
@@ -56,11 +57,28 @@ LineColour PalDecoder::observe(const LineBurst& b)
     }
     if (!colour && ident > kOn)        colour = true;
     else if (colour && ident < kOff)   colour = false;
-    // The killer pulls the saturation control down at once; released, it
-    // climbs back, and chroma shows only above the control range's floor.
-    // A recharge mutes the colour too: the flip-flop is wrong until it ends.
-    saturation = (colour && !recharging) ? std::min(1.0f, saturation + 1.0f / kSatRampLines)
-                                         : 0.0f;
+    // Cut (the killer, or a recharge: the flip-flop is wrong until it ends),
+    // the colour does not vanish on the line: what is shown fades out over
+    // kCutLines (header). Released, the saturation control climbs back and
+    // chroma shows only above the control range's floor — from the bottom
+    // when the fade had finished, which is every fitted case; from where the
+    // fade stood when the cut was shorter than it.
+    // [F] That last case: no photograph covers a cut shorter than the fade.
+    //     It is the header's reading — one capacitor on the saturation
+    //     control, discharging then charging — carried through: the control
+    //     restarts at the level that shows what the fade still showed. The
+    //     rule of the morning of 2026-12-05 restarted it from the bottom and
+    //     let the fade run on underneath: grey for as many lines as the cut,
+    //     a few lines later (found by a reviewer's probe the same day).
+    //     Settled by: a photograph of a 2-state run of about ten lines in
+    //     the middle of the picture.
+    const bool on = colour && !recharging;
+    if (on && !wasOn && fade > 0.0f)
+        saturation = kSatThreshold + fade * (1.0f - kSatThreshold);
+    wasOn = on;
+    saturation = on ? std::min(1.0f, saturation + 1.0f / kSatRampLines) : 0.0f;
+    const float rise = std::clamp((saturation - kSatThreshold) / (1.0f - kSatThreshold), 0.0f, 1.0f);
+    fade = on ? rise : std::max(0.0f, fade - 1.0f / kCutLines);
     // The A.C.C. (header): the burst read over the key, a held peak that
     // leaks, a loop that follows it. Full bursts everywhere leave it at
     // exactly 1, so an untouched picture is unchanged.
@@ -82,10 +100,10 @@ LineColour PalDecoder::observe(const LineBurst& b)
         if (std::fabs(accGain - 1.0f) < 1.0f / 512.0f) accGain = 1.0f;
     }
     LineColour c;
-    c.gain = std::clamp((saturation - kSatThreshold) / (1.0f - kSatThreshold), 0.0f, 1.0f);
+    c.gain = fade;
     if (c.gain > 0.0f) c.gain *= accGain;
     c.v = 0.5f * static_cast<float>(relative + prevRelative);   // the delay line
-    c.relative = static_cast<int8_t>(c.gain > 0.0f ? relative : 0);
+    c.relative = static_cast<int8_t>(relative);
     prevRelative = relative;
     return c;
 }
@@ -123,7 +141,7 @@ LineColour PhilipsCm8802::observe(const LineBurst& b)
     // LineColour::v is the factor AFTER the delay line, as PalDecoder's: the
     // line where the switch changes averages the two signs and cancels R-Y.
     c.v        = 0.5f * static_cast<float>(decoded + prevDecoded);
-    c.relative = static_cast<int8_t>(frameKilled ? 0 : decoded);
+    c.relative = static_cast<int8_t>(decoded);
     prevDecoded = decoded;
     return c;
 }
@@ -242,9 +260,30 @@ LineChroma lineChromaOf(const LineColour& c)
     return LineChroma::Normal;
 }
 
+namespace {
+/// How many frames a state that does not settle is followed before the walk
+/// is taken as having no period (it is then shown restarting every so many
+/// frames). A bound of this program's, not a property of the monitor: well
+/// above the longest walk found (7 frames; the 2026-12-05 hunts' fuzzes).
+constexpr int kMaxWalkFrames = 64;
+
+/// The same monitor state, to what a picture can show.
+bool sameState(const PalDecoder& a, const PalDecoder& b)
+{
+    // (`approx`, not `near`: <windows.h> defines that word as a macro.)
+    const auto approx = [](float x, float y) { return std::fabs(x - y) < 1.0e-3f; };
+    return a.relative == b.relative && a.prevRelative == b.prevRelative &&
+           a.recharging == b.recharging && a.colour == b.colour &&
+           a.wasOn == b.wasOn &&
+           approx(a.ident, b.ident) && approx(a.saturation, b.saturation) && approx(a.fade, b.fade) &&
+           approx(a.accPeak, b.accPeak) && approx(a.accGain, b.accGain);
+}
+} // namespace
+
 void monitorLineChroma(const ColourBurstFrame& frame, VideoStandard standard,
                        std::array<LineChroma, 192>& out,
-                       std::array<LineColour, 192>* detail, PalMonitor palMonitor)
+                       std::array<LineColour, 192>* detail, PalMonitor palMonitor,
+                       std::uint32_t frameIndex)
 {
     const int lines = frame.lineCount;
     out.fill(LineChroma::Normal);
@@ -253,7 +292,7 @@ void monitorLineChroma(const ColourBurstFrame& frame, VideoStandard standard,
     if (frame.allFull) return;                       // steady state: colour on, in step
     if (frame.allNone) {
         out.fill(LineChroma::Killed);
-        if (detail) detail->fill(LineColour{0.0f, 0.0f, 0});
+        if (detail) detail->fill(LineColour{0.0f, 0.0f, 1});
         return;
     }
 
@@ -267,7 +306,7 @@ void monitorLineChroma(const ColourBurstFrame& frame, VideoStandard standard,
             out[static_cast<std::size_t>(y)] = c ? LineChroma::Normal : LineChroma::Killed;
             if (detail)
                 (*detail)[static_cast<std::size_t>(y)] =
-                    c ? LineColour{} : LineColour{0.0f, 0.0f, 0};
+                    c ? LineColour{} : LineColour{0.0f, 0.0f, 1};
         }
         return;
     }
@@ -286,8 +325,43 @@ void monitorLineChroma(const ColourBurstFrame& frame, VideoStandard standard,
     }
 
     PalDecoder d;
-    for (int pass = 0; pass < 3; ++pass)
+    const auto wholeFrame = [&] {
         for (int y = 0; y < lines; ++y) d.observe(frame.lines[static_cast<std::size_t>(y)]);
+    };
+    for (int pass = 0; pass < 3; ++pass) wholeFrame();
+    // Has the monitor settled on this frame? Nearly always: one more frame
+    // leaves it where it was, and the answer is read on it (header). When it
+    // has not — the burst pattern and the identification beat against each
+    // other — the monitor's state walks from frame to frame and comes round
+    // after some frames: the picture shown is then the one of THIS frame in
+    // that round, so the pattern crawls as the model says it does, instead
+    // of standing still on one instant of it (until 2026-12-05). The frame
+    // index is the emulated one: a frame painted twice is the same bytes.
+    // The round is looked for among the states themselves — the first state
+    // that comes back, whichever it is — not by waiting for the state after
+    // the third frame to return: a frame that only settles on the fourth or
+    // fifth was taken for one that never does, and showed that early state
+    // once every 64 frames (a reviewer's fuzz, 2026-12-05: 5 patterns in
+    // 5 792).
+    {
+        const PalDecoder at3 = d;
+        wholeFrame();
+        if (sameState(d, at3)) {
+            d = at3;                                     // settled: the common frame
+        } else {
+            std::vector<PalDecoder> seen;                // the state at the start of each frame
+            seen.reserve(static_cast<std::size_t>(kMaxWalkFrames));
+            seen.push_back(at3);
+            std::size_t first = 0, period = 0;           // the round: seen[first .. first+period)
+            while (period == 0 && seen.size() < static_cast<std::size_t>(kMaxWalkFrames)) {
+                for (std::size_t i = 0; i < seen.size(); ++i)
+                    if (sameState(d, seen[i])) { first = i; period = seen.size() - i; break; }
+                if (period == 0) { seen.push_back(d); wholeFrame(); }
+            }
+            if (period == 0) { first = 0; period = seen.size(); }   // none found: the whole run
+            d = seen[first + frameIndex % period];
+        }
+    }
     for (int y = 0; y < 192 && y < lines; ++y) {
         const LineColour c = d.observe(frame.lines[static_cast<std::size_t>(y)]);
         out[static_cast<std::size_t>(y)] = lineChromaOf(c);

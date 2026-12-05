@@ -545,6 +545,7 @@ set(SOURCES
     src/CassetteRecords.cpp
     src/Pom2Core_Snapshot.cpp
     src/Pom2Core_Machine.cpp
+    src/Pom2Core_Display.cpp
     src/W5100HostSockets.cpp
     src/W5100NameResolver.cpp
     src/AudioCoordinator.cpp
@@ -937,6 +938,7 @@ set(POM2_FRONTEND_HEADERS
     src/IconsFontAwesome6.h
     src/CrtPresets.h
     src/KeyChord.h
+    src/HostAltKeys.h
     src/BugReportUrl.h
     src/KeyboardJoystick.h
     src/Mat4.h
@@ -1293,6 +1295,7 @@ set(POM2_RUNTIME_HEADERS
     src/PrinterPortControl.h
     src/AudioMix.h
     src/Pom2CoreImpl.h
+    src/ProfileBurstBoard.h
     src/Apple2Display_Internal.h
     include/pom2/core.hpp
     src/Debugger.h
@@ -1401,6 +1404,7 @@ set(POM2_RUNTIME_SOURCES
     src/CassetteRecords.cpp
     src/Pom2Core_Snapshot.cpp
     src/Pom2Core_Machine.cpp
+    src/Pom2Core_Display.cpp
     src/PrinterHistory.cpp
     src/PostScriptRender.cpp
     src/PrinterScreenDump.cpp
@@ -2222,6 +2226,7 @@ set(POM2_CORE_SOURCES
     src/CassetteRecords.cpp
     src/Pom2Core_Snapshot.cpp
     src/Pom2Core_Machine.cpp
+    src/Pom2Core_Display.cpp
     src/Apple2Display.cpp
     src/TextScreenCapture.cpp
     src/Apple2Display_ChatMauve.cpp

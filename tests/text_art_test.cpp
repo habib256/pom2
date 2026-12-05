@@ -43,6 +43,16 @@
 //       reads the half BESIDE the one picked — under ITS tag, not the
 //       current page's (a page-1 pair picked on page 2 used to load the
 //       page-2 pair of the same stem, or fail on a name nobody picked).
+//   §9  the Text tool's rules: a national character set's accented letters
+//       go to the positions its dump draws them at ([C], TextPageModel.h),
+//       an ASCII character a national set redrew is refused, a letter at a
+//       lower-case position is never folded onto another letter; the cursor
+//       stops PAST the last cell (the page is full, nothing is overwritten),
+//       Return on the last row stays, a first key with no cursor lands under
+//       the mouse, else where the cursor was; and the page on the screen
+//       (open on it, say when it is not the one edited, a card's picture
+//       included); which national set a generator is, from its glyphs at
+//       the nine positions; a key that wrote nothing starts no typing run.
 //
 // The glyphs are SYNTHETIC — a stand-in generator built here with the
 // //e's layout (inverse codes the complement of their normal twin) and a
@@ -58,6 +68,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -502,6 +513,229 @@ void testFileNames()
     CHECK(l.main == "PIC" && l.aux == "PIC.AUX");
 }
 
+// §9 — the Text tool.
+void testNational()
+{
+    using tp::Attr;
+    using tp::NationalSet;
+    using tp::TypeRefusal;
+    const NationalSet FR = NationalSet::French, DE = NationalSet::German, UK = NationalSet::UK;
+
+    // Which set a generator is, from the glyphs it draws at the nine
+    // positions (TextPageModel.h nationalSetFromGlyphs; the shapes [C] read
+    // off the dumps). A generator built from one set's table is that set.
+    auto drawn = [](const uint64_t (&shapes)[9]) {
+        tp::GlyphRows g{};
+        for (int i = 0; i < 9; ++i) {
+            const uint64_t v = shapes[i];
+            for (int r = 0; r < tp::kCellH; ++r)
+                g[tp::detail::kNationalCodes[i]][static_cast<std::size_t>(r)] =
+                    static_cast<uint8_t>(v >> (56 - 8 * r));
+        }
+        return g;
+    };
+    namespace d = tp::detail;
+    const uint64_t us[9] = { d::kUsA3, d::kUsC0, d::kUsDB, d::kUsDC, d::kUsDD,
+                             d::kUsFB, d::kUsFC, d::kUsFD, d::kUsFE };
+    uint64_t frShapes[9], deShapes[9], deImproved[9], ukShapes[9];
+    for (int i = 0; i < 9; ++i) {
+        frShapes[i] = d::kNationalShapes[0].shape[i][0];
+        deShapes[i] = d::kNationalShapes[1].shape[i][0];
+        deImproved[i] = d::kNationalShapes[1].shape[i][1] ? d::kNationalShapes[1].shape[i][1]
+                                                           : d::kNationalShapes[1].shape[i][0];
+        ukShapes[i] = d::kNationalShapes[2].shape[i][0];
+    }
+    CHECK(d::kNationalShapes[0].set == FR && d::kNationalShapes[1].set == DE &&
+          d::kNationalShapes[2].set == UK);
+    CHECK(tp::nationalSetFromGlyphs(drawn(us)) == NationalSet::None);       // the US set
+    CHECK(tp::nationalSetFromGlyphs(drawn(frShapes)) == FR);
+    CHECK(tp::nationalSetFromGlyphs(drawn(deShapes)) == DE);
+    CHECK(tp::nationalSetFromGlyphs(drawn(deImproved)) == DE);              // the other ä ö ü ß
+    CHECK(tp::nationalSetFromGlyphs(drawn(ukShapes)) == UK);
+    CHECK(tp::nationalSetFromGlyphs(tp::GlyphRows{}) == NationalSet::None);   // a blank generator
+    {   // The UK's £ and the French one are different drawings.
+        CHECK(ukShapes[0] != frShapes[0]);
+        // One unknown shape and the set is no longer recognised: a French
+        // generator with a custom @, a UK one whose [ is not the US [.
+        uint64_t odd[9];
+        std::copy(std::begin(frShapes), std::end(frShapes), odd);
+        odd[1] = 0x3C4359555539023Cull;   // ReActive's @
+        CHECK(tp::nationalSetFromGlyphs(drawn(odd)) == NationalSet::None);
+        std::copy(std::begin(ukShapes), std::end(ukShapes), odd);
+        odd[2] = frShapes[2];             // a £ set that also redrew [ : not the UK
+        CHECK(tp::nationalSetFromGlyphs(drawn(odd)) == NationalSet::None);
+        // Bit 7 of a row is not a dot: masked.
+        tp::GlyphRows g = drawn(deShapes);
+        for (auto& row : g[0xFB]) row = static_cast<uint8_t>(row | 0x80);
+        CHECK(tp::nationalSetFromGlyphs(g) == DE);
+    }
+
+    // The nine French positions ([C] the dumps' glyphs, TextPageModel.h).
+    struct P { unsigned latin1; int code; };
+    const P fr[] = { {0xA3, 0xA3}, {0xE0, 0xC0}, {0xB0, 0xDB}, {0xE7, 0xDC}, {0xA7, 0xDD},
+                     {0xE9, 0xFB}, {0xF9, 0xFC}, {0xE8, 0xFD}, {0xA8, 0xFE} };
+    for (const P& p : fr) {
+        const tp::TypedCode t = tp::typedScreenCode(p.latin1, Attr::Normal, false, true, FR);
+        CHECK(t.code == p.code);
+        CHECK(tp::nationalGlyphAt(static_cast<unsigned>(p.code & 0x7F), FR) == p.latin1);
+    }
+    const P de[] = { {0xA7, 0xC0}, {0xC4, 0xDB}, {0xD6, 0xDC}, {0xDC, 0xDD},
+                     {0xE4, 0xFB}, {0xF6, 0xFC}, {0xFC, 0xFD}, {0xDF, 0xFE} };
+    for (const P& p : de) CHECK(tp::typedScreenCode(p.latin1, Attr::Normal, false, true, DE).code == p.code);
+    CHECK(tp::typedScreenCode(0xA3, Attr::Normal, false, true, UK).code == 0xA3);
+    CHECK(tp::typedScreenCode(0xE9, Attr::Normal, false, true, UK).why == TypeRefusal::NotInSet);
+
+    // No national set: refused as "not in this set" — the message names it.
+    CHECK(tp::typedScreenCode(0xE9, Attr::Normal, false, true, NationalSet::None).code == -1);
+    CHECK(tp::typedScreenCode(0xE9, Attr::Normal, false, true, NationalSet::None).why == TypeRefusal::NotInSet);
+    CHECK(tp::typedScreenCode(0x20AC, Attr::Normal, false, true, FR).why == TypeRefusal::NotInSet);   // €
+    CHECK(tp::utf8Char(0xE9) == "\xC3\xA9");
+    CHECK(tp::utf8Char(0x20AC) == "\xE2\x82\xAC");
+    CHECK(tp::utf8Char('A') == "A");
+
+    // The US set: ASCII as screenCode has it.
+    CHECK(tp::typedScreenCode('[', Attr::Normal, false, true, NationalSet::None).code == 0xDB);
+    CHECK(tp::typedScreenCode('A', Attr::Inverse, false, true, NationalSet::None).code == 0x01);
+    // A national set redrew '[' (°): '[' is refused, saying what shows there.
+    const tp::TypedCode br = tp::typedScreenCode('[', Attr::Normal, false, true, FR);
+    CHECK(br.code == -1 && br.why == TypeRefusal::Redrawn && br.shownInstead == 0xB0);
+    CHECK(tp::typedScreenCode('#', Attr::Normal, false, true, UK).why == TypeRefusal::Redrawn);
+    CHECK(tp::typedScreenCode('A', Attr::Normal, false, true, FR).code == 0xC1);
+    CHECK(tp::typedScreenCode('`', Attr::Normal, false, true, FR).code == 0xE0);   // ` kept
+    // ...but ` inverse folds to @, which FR draws as à: refused, not à.
+    CHECK(tp::typedScreenCode('`', Attr::Inverse, false, true, FR).why == TypeRefusal::NoGlyphInAttr);
+    CHECK(tp::typedScreenCode('`', Attr::Inverse, false, true, NationalSet::None).code == 0x00);
+    // MouseText is glyphs by index: '[' there is the MouseText code, any set.
+    CHECK(tp::typedScreenCode('[', Attr::MouseText, true, true, FR).code == 0x5B);
+
+    // The attributes: an upper-position letter in all three; a lower-position
+    // one only where it is drawn as itself — never folded onto another letter.
+    CHECK(tp::typedScreenCode(0xE0, Attr::Inverse, false, true, FR).code == 0x00);   // à
+    CHECK(tp::typedScreenCode(0xE0, Attr::Flash, false, true, FR).code == 0x40);
+    CHECK(tp::typedScreenCode(0xC4, Attr::Inverse, false, true, DE).code == 0x1B);   // Ä
+    CHECK(tp::typedScreenCode(0xE9, Attr::Inverse, true, true, FR).code == 0x7B);    // é, ALTCHARSET
+    CHECK(tp::typedScreenCode(0xE9, Attr::Inverse, false, true, FR).why == TypeRefusal::NoGlyphInAttr);
+    CHECK(tp::typedScreenCode(0xE9, Attr::Flash, false, true, FR).why == TypeRefusal::NoGlyphInAttr);
+    CHECK(tp::typedScreenCode(0xE9, Attr::MouseText, true, true, FR).why == TypeRefusal::NoGlyphInAttr);
+    CHECK(tp::typedScreenCode(0xE9, Attr::Normal, false, /*lowercase=*/false, FR).code == -1);
+    CHECK(tp::typedScreenCode(0xE0, Attr::MouseText, true, true, FR).code == -1);
+    // Every code a letter is typed at shows that letter back.
+    for (NationalSet n : {FR, DE, UK})
+        for (unsigned cp = 0xA0; cp <= 0xFF; ++cp)
+            for (int alt = 0; alt < 2; ++alt)
+                for (Attr a : {Attr::Normal, Attr::Inverse, Attr::Flash}) {
+                    const tp::TypedCode t = tp::typedScreenCode(cp, a, alt != 0, true, n);
+                    if (t.code < 0) continue;
+                    const tp::ScreenChar sc = tp::decodeScreenCode(static_cast<uint8_t>(t.code), alt != 0, true);
+                    CHECK(sc.attr == a);
+                    CHECK(tp::nationalGlyphAt(static_cast<unsigned char>(sc.ascii), n) == cp);
+                }
+}
+
+void testTypingCursor()
+{
+    using tp::TypingCursor;
+    // A row wraps; the last cell leaves the cursor PAST it, and stays there.
+    TypingCursor c{39, 0, false};
+    c = tp::cursorAfterType(c, 40);
+    CHECK(c.x == 0 && c.y == 1 && !c.pastEnd);
+    c = tp::cursorAfterType(TypingCursor{39, 23, false}, 40);
+    CHECK(c.x == 39 && c.y == 23 && c.pastEnd);
+    CHECK(tp::cursorAfterType(c, 40).pastEnd);
+    c = tp::cursorAfterType(TypingCursor{79, 23, false}, 80);
+    CHECK(c.x == 79 && c.pastEnd);
+    // Return: the next row at the column clicked; on the last row it stays.
+    TypingCursor r{12, 5, false};
+    CHECK(tp::cursorAfterReturn(r, 4) && r.x == 4 && r.y == 6);
+    TypingCursor last{12, 23, false};
+    CHECK(!tp::cursorAfterReturn(last, 4) && last.x == 12 && last.y == 23);
+    TypingCursor full{39, 23, true};
+    CHECK(!tp::cursorAfterReturn(full, 0) && full.pastEnd);
+    // Backspace past the end blanks the last cell itself, then steps back.
+    CHECK(tp::cursorAfterBackspace(full, 40) && full.x == 39 && full.y == 23 && !full.pastEnd);
+    CHECK(tp::cursorAfterBackspace(full, 40) && full.x == 38);
+    TypingCursor home{0, 1, false};
+    CHECK(tp::cursorAfterBackspace(home, 40) && home.x == 39 && home.y == 0);
+    TypingCursor first{0, 0, false};
+    CHECK(!tp::cursorAfterBackspace(first, 40));
+    // Arrows: left from past the end lands on the last cell, right stays.
+    CHECK(tp::cursorAfterArrow(TypingCursor{39, 23, true}, +1, 0, 40).pastEnd);
+    CHECK(tp::cursorAfterArrow(TypingCursor{39, 23, true}, 0, +1, 40).pastEnd);
+    TypingCursor l = tp::cursorAfterArrow(TypingCursor{39, 23, true}, -1, 0, 40);
+    CHECK(l.x == 39 && l.y == 23 && !l.pastEnd);
+    TypingCursor u = tp::cursorAfterArrow(TypingCursor{39, 23, true}, 0, -1, 40);
+    CHECK(u.x == 39 && u.y == 22 && !u.pastEnd);
+    TypingCursor w = tp::cursorAfterArrow(TypingCursor{0, 3, false}, -1, 0, 40);
+    CHECK(w.x == 39 && w.y == 2);
+    CHECK(tp::cursorAfterArrow(TypingCursor{5, 0, false}, 0, -1, 40).y == 0);
+    // The first key with no cursor: under the mouse, else where it was.
+    TypingCursor k = tp::cursorForFirstKey(true, 7, 9, TypingCursor{20, 20, true}, 40);
+    CHECK(k.x == 7 && k.y == 9 && !k.pastEnd);
+    k = tp::cursorForFirstKey(false, 7, 9, TypingCursor{20, 20, false}, 40);
+    CHECK(k.x == 20 && k.y == 20);
+    k = tp::cursorForFirstKey(false, -1, -1, TypingCursor{}, 40);
+    CHECK(k.x == 0 && k.y == 0);
+    k = tp::cursorForFirstKey(false, -1, -1, TypingCursor{70, 3, false}, 40);   // was 80 columns
+    CHECK(k.x == 39 && k.y == 3);
+    k = tp::cursorForFirstKey(true, -1, -1, TypingCursor{5, 6, false}, 40);     // no cell under it
+    CHECK(k.x == 5 && k.y == 6);
+}
+
+void testPageOnScreen()
+{
+    using tp::PageOnScreen;
+    tp::ScreenText s;
+    s.text = true; s.page2 = true; s.col80 = true;
+    // Opening: the screen's page and width (80 only with an aux bank).
+    bool p2 = false, c80 = false;
+    tp::pageToOpenOn(s, true, p2, c80);
+    CHECK(p2 && c80);
+    p2 = false; c80 = false;
+    tp::pageToOpenOn(s, /*has80=*/false, p2, c80);
+    CHECK(p2 && !c80);
+    // Graphics with no text: the saved pick stays.
+    tp::ScreenText g;
+    p2 = true; c80 = true;
+    tp::pageToOpenOn(g, true, p2, c80);
+    CHECK(p2 && c80);
+    CHECK(tp::pageOnScreen(g, false, false) == PageOnScreen::Graphics);
+    // Mixed: the page's last rows show.
+    tp::ScreenText m; m.mixed = true;
+    p2 = true; c80 = true;
+    tp::pageToOpenOn(m, true, p2, c80);
+    CHECK(!p2 && !c80);
+    CHECK(tp::pageOnScreen(m, false, false) == PageOnScreen::MixedRows);
+    CHECK(tp::pageOnScreen(m, true, false) == PageOnScreen::OtherPage);
+    // The differences, and the note.
+    CHECK(tp::pageOnScreen(s, true, true) == PageOnScreen::Same);
+    CHECK(tp::pageOnScreenNote(PageOnScreen::Same, s).empty());
+    CHECK(tp::pageOnScreen(s, false, true) == PageOnScreen::OtherPage);
+    CHECK(tp::pageOnScreen(s, true, false) == PageOnScreen::OtherWidth);
+    CHECK(tp::pageOnScreen(s, false, false) == PageOnScreen::OtherPageAndWidth);
+    CHECK(tp::pageOnScreenNote(PageOnScreen::OtherPageAndWidth, s).find("page 2 in 80 columns") !=
+          std::string::npos);
+    CHECK(!tp::pageOnScreenNote(PageOnScreen::Graphics, g).empty());
+    // A card's picture on the monitor (a Videoterm under TEXT + AN0): the
+    // Apple's text page is not shown whatever the switches say, and opening
+    // keeps the saved pick.
+    tp::ScreenText card; card.text = true; card.cardPicture = true;
+    CHECK(tp::pageOnScreen(card, false, false) == PageOnScreen::CardPicture);
+    CHECK(!tp::pageOnScreenNote(PageOnScreen::CardPicture, card).empty());
+    p2 = true; c80 = true;
+    tp::pageToOpenOn(card, true, p2, c80);
+    CHECK(p2 && c80);
+}
+
+// The typing run's undo rule: a key that wrote nothing does not start a run
+// (the next key would merge into the step before it), and does not end one.
+void testTypingRun()
+{
+    CHECK(!tp::typingRunAfterKey(false, false));   // space over a space: no run yet
+    CHECK(tp::typingRunAfterKey(false, true));     // the first key that wrote
+    CHECK(tp::typingRunAfterKey(true, false));     // a no-op key inside a run
+    CHECK(tp::typingRunAfterKey(true, true));
+}
+
 } // namespace
 
 int main()
@@ -514,6 +748,10 @@ int main()
     testFraming();
     testPageBytes();
     testFileNames();
+    testNational();
+    testTypingCursor();
+    testPageOnScreen();
+    testTypingRun();
     if (failures) {
         std::printf("text_art: %d failure(s)\n", failures);
         return 1;

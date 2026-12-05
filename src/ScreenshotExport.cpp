@@ -1,6 +1,8 @@
 // Copyright (C) 2026 VERHILLE Arnaud
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
 #include "ScreenshotExport.h"
+
+#include "BurstMonitor.h"
 #include "AiControlJson.h"
 #include "AtomicFileReplace.h"
 #include "CrtPresets.h"
@@ -58,11 +60,12 @@ std::string metadataJson(const ScreenshotMetadata& m, int width, int height)
         out << '"' << crt::info(field).key << "\":" << value;
     }
     out << ",\"pal_mode\":" << (m.crt.palMode ? "true" : "false")
-        << ",\"text_sharp\":" << (m.crt.textSharp ? "true" : "false")
-        << ",\"pal_monitor\":\"" << (m.palMonitor == "philips_cm8802" ? "philips_cm8802"
-                                                                     : "jvc_tm1010pn")
-        << "\",\"pal_cross_colour\":" << (std::isfinite(m.crossColour) ? m.crossColour : 0.5f)
-        << "}}";
+        << ",\"text_sharp\":" << (m.crt.textSharp ? "true" : "false");
+    // The PAL monitor keys only when the PAL encoder shaped the picture.
+    if (m.palEncoder)
+        out << ",\"pal_monitor\":\"" << pom2::palMonitorKey(pom2::palMonitorFromKey(m.palMonitor.c_str()))
+            << "\",\"pal_cross_colour\":" << (std::isfinite(m.crossColour) ? m.crossColour : 0.5f);
+    out << "}}";
     return out.str();
 }
 } // namespace

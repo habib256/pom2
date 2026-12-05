@@ -236,12 +236,11 @@ void testPalDecoder()
                 off, normal);
     // The identification's recharge (BurstMonitor.h, 2026-12-04): the flip-
     // flop toggles at its end, so the grey lasts — a correction at the low
-    // crossing gave normal colour from 51. The negated colour still ends at
-    // once (41; the photographs hold it to 44.3: the residual the header
-    // names).
-    // (`off` is bounded only from below: the model's 41 is the residual, and a
-    // fix toward the photographs' 44 must not fail here.)
-    assert(off >= 41 && off <= 46 && normal >= 54 && normal <= 58);
+    // crossing gave normal colour from 51. The negated colour fades out
+    // (kCutLines, 2026-12-05): gone at 44, where the photographs hold it to
+    // 44.3; it ended at once, at 41, before.
+    // 43, not 41: an instant cut (41, the model before the fade) must fail.
+    assert(off >= 43 && off <= 46 && normal >= 54 && normal <= 58);
     // And once the colour has gone, no negated colour comes back before the
     // normal one: the recharge is muted. The first version of the day showed
     // eight lines of it (47-54), which no photograph has.
@@ -289,12 +288,14 @@ void testPalDecoder()
         std::printf("  ok: Philips CM8802 (whole-frame killer, parity, 2-1-1 gaps: right right inverted right)\n");
     }
 
-    // An isolated burst-less line: the Apple misses one V step, the decoder
-    // finds it out within a few lines; colour stays on around it.
+    // An isolated burst-less line: the Apple misses one V step; the decoder
+    // finds it out and recharges — about twenty lines disturbed (one
+    // cancelled, the inverted colour fading out, grey while muted, the
+    // colour coming back), normal again by line 140.
     std::array<LineChroma, 192> out{};
     monitorLineChroma(frameOf(textInHbl(120, 121, 4, 16), kPal), VideoStandard::PAL, out);
-    std::printf("  isolated burst-less line 120 -> lines 119-128:");
-    for (int y = 119; y < 129; ++y) std::printf(" %d", int(out[static_cast<std::size_t>(y)]));
+    std::printf("  isolated burst-less line 120 -> lines 119-141:");
+    for (int y = 119; y < 142; ++y) std::printf(" %d", int(out[static_cast<std::size_t>(y)]));
     std::printf("\n");
     assert(out[119] == LineChroma::Normal && out[140] == LineChroma::Normal);
     // Text on top, graphics below: the decoder takes a few lines to find
@@ -302,6 +303,118 @@ void testPalDecoder()
     monitorLineChroma(frameOf({{at(80, 30), false}}, kPal, true), VideoStandard::PAL, out);
     assert(out[100] == LineChroma::Normal);
     std::printf("  ok: PAL decoder (2 states killed, 1 inverted, 0 killed, 3+ normal)\n");
+}
+
+// A burst pattern the JVC model does not settle on (BurstMonitor.h header):
+// TEXT over the burst on every third line. The monitor's state walks from
+// frame to frame; the picture is that frame's step of the walk, so it moves
+// with the emulated frame's number and comes round — and a frame painted
+// twice is the same picture. A pattern the monitor settles on does not move.
+void testUnsettledWalk()
+{
+    std::vector<TextEdge> e;
+    for (int y = 0; y < 312; y += 3) {
+        const auto g = textInHbl(y, y + 1, 4, 16);
+        e.insert(e.end(), g.begin(), g.end());
+    }
+    const ColourBurstFrame third = frameOf(e, kPal);
+    using Out = std::array<LineChroma, 192>;
+    std::vector<Out> shots(40);
+    for (std::uint32_t n = 0; n < 40; ++n)
+        monitorLineChroma(third, VideoStandard::PAL, shots[n], nullptr, PalMonitor::JvcTm1010pn, n);
+    Out again{};
+    monitorLineChroma(third, VideoStandard::PAL, again, nullptr, PalMonitor::JvcTm1010pn, 5);
+    assert(again == shots[5] && "a frame painted twice is the same picture");
+    assert(shots[1] != shots[0] && "the pattern moves from one frame to the next");
+    int period = 0;
+    for (int p = 1; p < 40 && !period; ++p) {
+        bool all = true;
+        for (int n = 0; n + p < 40; ++n) all = all && shots[size_t(n)] == shots[size_t(n + p)];
+        if (all) period = p;
+    }
+    std::printf("  unsettled pattern (TEXT every third line): comes round after %d frames\n", period);
+    assert(period > 1 && "the walk comes round");
+
+    // Settled patterns: the frame's number changes nothing. `lead`: TEXT over
+    // the burst from 20 lines above the picture (the frame's last lines) down
+    // to line `to`.
+    const auto lead = [](int to, int off) {
+        // (`edges`, not `e`: GCC's -Wshadow sees the enclosing function's
+        // local through a lambda, Clang's does not.)
+        auto edges = textInHbl(kPal - 20, kPal, 4, off);
+        const auto rest = textInHbl(0, to, 4, off);
+        edges.insert(edges.end(), rest.begin(), rest.end());
+        std::sort(edges.begin(), edges.end(),
+                  [](const TextEdge& x, const TextEdge& y) { return x.cycle < y.cycle; });
+        return edges;
+    };
+    for (const auto& f : {frameOf(textInHbl(120, 121, 4, 16), kPal),
+                          frameOf(lead(192, 15), kPal),
+                          frameOf(lead(100, 16), kPal)}) {
+        Out a{}, b{};
+        std::array<LineColour, 192> da{}, db{};
+        monitorLineChroma(f, VideoStandard::PAL, a, &da, PalMonitor::JvcTm1010pn, 0);
+        monitorLineChroma(f, VideoStandard::PAL, b, &db, PalMonitor::JvcTm1010pn, 12347);   // prime: no small period divides it
+        assert(a == b);
+        for (std::size_t y = 0; y < 192; ++y)
+            assert(da[y].gain == db[y].gain && da[y].v == db[y].v);
+    }
+    std::printf("  ok: an unsettled pattern walks by frame number, a settled one does not move\n");
+}
+
+// A cut shorter than the fade (a 2-state run of twelve lines in the middle of
+// the picture): the colour fades while the killer acts and, the bursts back,
+// climbs again from where the fade stood — it does not go on down to grey
+// under full bursts (the morning's rule: grey for some lines, a few lines
+// after the cut; before it: grey at once).
+void testShortCut()
+{
+    std::array<LineChroma, 192> out{};
+    std::array<LineColour, 192> d{};
+    monitorLineChroma(frameOf(textInHbl(60, 72, 4, 14), kPal), VideoStandard::PAL, out, &d);
+    int low = 60;
+    for (int y = 60; y < 100; ++y)
+        if (d[size_t(y)].gain < d[size_t(low)].gain) low = y;
+    std::printf("  short cut (2-state lines 60-71): gain");
+    for (int y = 68; y < 84; ++y) std::printf(" %.2f", d[size_t(y)].gain);
+    std::printf("\n");
+    assert(d[size_t(low)].gain > 0.05f && d[size_t(low)].gain < 0.95f && "the cut shows, and never reaches grey");
+    for (int y = low; y + 1 < 110; ++y)
+        assert(d[size_t(y + 1)].gain >= d[size_t(y)].gain && "after its lowest line the colour only climbs");
+    assert(d[105].gain == 1.0f && d[50].gain == 1.0f);
+    std::printf("  ok: a cut shorter than the fade resumes from where the fade stood\n");
+}
+
+// A frame the monitor settles on only at its fourth or fifth pass is a
+// settled frame: the same picture on every frame, none showing an early state
+// (the walk used to wait for the state after the third pass to come back, and
+// showed it once every 64 frames).
+void testLateSettling()
+{
+    int tried = 0;
+    for (int phase = 0; phase < 5; ++phase) {
+        std::vector<TextEdge> e = textInHbl(0, 0, 4, 13);
+        for (int y = 0; y < kPal; ++y) {
+            const auto g = textInHbl(y, y + 1, 4, (y % 5 == phase) ? 16 : 13);   // 3 states, none every fifth
+            e.insert(e.end(), g.begin(), g.end());
+        }
+        const ColourBurstFrame f = frameOf(e, kPal);
+        std::array<std::array<LineChroma, 192>, 140> shots{};
+        for (std::uint32_t n = 0; n < 140; ++n)
+            monitorLineChroma(f, VideoStandard::PAL, shots[n], nullptr, PalMonitor::JvcTm1010pn, n);
+        int period = 0;
+        for (int p = 1; p <= 70 && !period; ++p) {
+            bool all = true;
+            for (int n = 0; n + p < 140; ++n) all = all && shots[size_t(n)] == shots[size_t(n + p)];
+            if (all) period = p;
+        }
+        std::printf("  3-state bursts, none every fifth line (phase %d): comes round after %d frame(s)\n",
+                    phase, period);
+        assert(period >= 1 && period <= 8 && "no early state shown once in a long while");
+        ++tried;
+    }
+    assert(tried == 5);
+    std::printf("  ok: a frame that settles late is shown settled\n");
 }
 
 // Cross-colour (BurstMonitor.h palCrossColour): the dot pattern left in the
@@ -355,6 +468,9 @@ int main()
     testOldBoards();
     testNtscKiller();
     testPalDecoder();
+    testUnsettledWalk();
+    testShortCut();
+    testLateSettling();
     testCrossColour();
     std::printf("colour_burst OK\n");
     return 0;

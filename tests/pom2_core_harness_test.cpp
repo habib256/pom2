@@ -302,7 +302,8 @@ void testIdentity()
             != info.capabilities.end();
     };
     for (const char* name : { "accelerator", "harddisk", "ram.banks", "ram.regions", "keyboard.state", "provenance",
-                              "render.cpu-composite", "render.modes", "disk2", "drive.sounds", "noslotclock", "phasor", "ramworks", "smartport35" })
+                              "render.cpu-composite", "render.modes", "disk2", "drive.sounds", "noslotclock", "phasor", "ramworks", "smartport35",
+                              "machine.ii", "render.pal-monitor" })
         assert(has(name));
     // Declared by its absence: the SDK has no CRT profile (docs/SDK.md § Rendering).
     assert(!has("render.crt"));
@@ -449,6 +450,206 @@ void testPalDelayLineFollowsTheMachine()
     };
     assert(picture(true) == picture(false) && "the delay line follows the machine, not the call order");
     std::printf("  ok: //c PAL delay line, whatever the call order\n");
+}
+
+// A PAL //e's monitor, the application's CRT Settings ▸ Monitor: the JVC and
+// 0.5 by default, a round trip, the clamp, and a display mode change that
+// leaves both alone. Then the 1977 ][: the ][+'s board and memory, and a
+// state its host saved as AppleIIPlus (the libretro core's ][ before
+// Machine::AppleII) still loads.
+void testPalMonitorAndOriginalII()
+{
+    pom2::CoreConfig pal;
+    pal.machine = pom2::Machine::AppleIIeEnhanced;
+    pal.timing = pom2::VideoTiming::PAL;
+    pom2::Core core(pal);
+    assert(core.palMonitor() == pom2::PalMonitorModel::JvcTm1010pn);
+    assert(core.crossColour() == 0.5f);
+    core.setPalMonitor(pom2::PalMonitorModel::PhilipsCm8802);
+    core.setCrossColour(0.25f);
+    assert(core.palMonitor() == pom2::PalMonitorModel::PhilipsCm8802);
+    assert(core.crossColour() == 0.25f);
+    core.setCrossColour(2.0f);
+    assert(core.crossColour() == 1.0f);
+    core.setCrossColour(-1.0f);
+    assert(core.crossColour() == 0.0f);
+    core.setCrossColour(std::nanf(""));
+    assert(core.crossColour() == 0.0f);
+    core.setPalMonitor(static_cast<pom2::PalMonitorModel>(7));
+    assert(core.palMonitor() == pom2::PalMonitorModel::JvcTm1010pn);
+    core.setPalMonitor(pom2::PalMonitorModel::PhilipsCm8802);
+    core.setCrossColour(0.75f);
+    assert(core.setDisplayMode(pom2::DisplayMode::CompositeOpenEmulator));
+    assert(core.palMonitor() == pom2::PalMonitorModel::PhilipsCm8802);
+    assert(core.crossColour() == 0.75f);
+
+    pom2::CoreConfig ii;
+    ii.machine = pom2::Machine::AppleII;
+    pom2::Core original(ii);
+    assert(original.ramRegion(pom2::RamBank::Main).size == 0xC000);
+    assert(!original.ramRegion(pom2::RamBank::Aux).data);
+    const std::string rom = gSource + "/roms/apple2.rom";
+    if (!std::ifstream(rom)) {
+        std::printf("  ok: PAL monitor settings\n");
+        std::printf("  skip: the 1977 ][ taking a ][+ state (no ][ ROM: roms/apple2.rom)\n");
+        return;
+    }
+    pom2::CoreConfig plusConfig;
+    plusConfig.machine = pom2::Machine::AppleIIPlus;
+    pom2::Core plus(plusConfig);
+    assert(plus.loadRom(rom) && original.loadRom(rom));
+    plus.coldBoot();
+    plus.run(17030);
+    std::vector<std::uint8_t> state;
+    assert(plus.saveState(state));
+    assert(original.loadState(state.data(), state.size()) && "a ][ takes a ][+ state");
+    assert(original.cpuState().programCounter == plus.cpuState().programCounter);
+    std::printf("  ok: PAL monitor settings, the 1977 ][\n");
+}
+
+// The composite picture of a frame whose TEXT goes on and off in the
+// horizontal blank of every line: a 65-cycle loop (BIT $C051, BIT $C050, 27
+// NOPs, JMP: 4 + 4 + 54 + 3) keeps the two edges at one hpos all frame long,
+// `phase` cycles (2..66, every residue of a line) after the start. Hi-res
+// page 1 full of one colour, no ROM: the same RAM and code on every machine.
+std::vector<std::uint32_t> burstGatePicture(const pom2::CoreConfig& config, int phase)
+{
+    pom2::Core core(config);
+    for (std::uint32_t a = 0x2000; a < 0x4000; ++a)
+        put(core, pom2::RamBank::Main, static_cast<std::uint16_t>(a), (a & 1) ? 0x2A : 0x55);
+    std::vector<std::uint8_t> code = {
+        0x2C, 0x57, 0xC0,   // BIT $C057  hi-res
+        0x2C, 0x54, 0xC0,   // BIT $C054  page 1
+        0x2C, 0x52, 0xC0,   // BIT $C052  MIXED off
+        0x2C, 0x50, 0xC0,   // BIT $C050  graphics
+    };
+    if (phase & 1) {   // BIT $00: three cycles
+        code.insert(code.end(), {0x24, 0x00});
+        phase -= 3;
+    }
+    for (; phase > 0; phase -= 2) code.push_back(0xEA);
+    const auto loop = static_cast<std::uint16_t>(0x0300 + code.size());
+    code.insert(code.end(), {0x2C, 0x51, 0xC0, 0x2C, 0x50, 0xC0});   // TEXT on, TEXT off
+    for (int i = 0; i < 27; ++i) code.push_back(0xEA);
+    code.insert(code.end(), {0x4C, static_cast<std::uint8_t>(loop), static_cast<std::uint8_t>(loop >> 8)});
+    assert(core.writeRam(pom2::RamBank::Main, 0x0300, code.data(), code.size()));
+    pom2::CpuState st = core.cpuState();
+    st.programCounter = 0x0300;
+    st.status = 0x24;
+    core.setCpuState(st);
+    assert(core.setDisplayMode(pom2::DisplayMode::Composite));
+    core.run(3 * 17030);   // three NTSC frames: the last finished one is all loop
+    const pom2::FramebufferView f = core.renderFrame();
+    assert(f.pixels);
+    return std::vector<std::uint32_t>(f.pixels, f.pixels + f.width * f.height);
+}
+
+// The colour-burst gate belongs to the board, not to the CPU
+// (CoreConfig::burstBoard). The ]['s window before Revision 7 (hpos 17-20)
+// and the //e's (hpos 13-16) — [B] Sather, Understanding the Apple II
+// pp. 8-5, 8-11, as ColourBurst.h models them (kBurstIIPreRev7, kBurstIIe) —
+// see a TEXT pulse in the blank differently: at
+// some phase of the line one gate sees text, the other graphics, and the
+// monitor kills the colour on one machine only. So Machine::AppleII and
+// AppleIIPlus — same RAM, same code — must differ at some phase; a Custom
+// with a 65C02 that names the ]['s board must draw the ][, and one that
+// names nothing the //e's rule (the libretro core's ][ with a 65C02).
+void testBurstBoardIsTheBoards()
+{
+    pom2::CoreConfig ii, plus, custom2, customDefault;
+    ii.machine = pom2::Machine::AppleII;
+    plus.machine = pom2::Machine::AppleIIPlus;
+    custom2.cpu = customDefault.cpu = pom2::CpuModel::CMOS65C02;
+    custom2.burstBoard = pom2::ColourBurstBoard::AppleIIBeforeRevision7;
+    int differ = 0;
+    int firstPhase = 0;
+    std::vector<std::uint32_t> firstII, firstPlus;
+    for (int phase = 2; phase <= 66; ++phase) {
+        auto a = burstGatePicture(ii, phase);
+        auto b = burstGatePicture(plus, phase);
+        if (a == b) continue;
+        ++differ;
+        assert(burstGatePicture(custom2, phase) == a && "a Custom on the ]['s board draws the ][");
+        assert(burstGatePicture(customDefault, phase) == b && "a Custom names no board: the //e's rule");
+        if (!firstPhase) {
+            firstPhase = phase;
+            firstII = std::move(a);
+            firstPlus = std::move(b);
+        }
+    }
+    // Only "some phase": WHICH phases differ also depends on the NTSC
+    // monitor's killer — which burst states it gates and its hysteresis,
+    // fitted constants ([D] GSSquared, [F] BurstMonitor.h) that a re-fit may
+    // move without touching the board. Measured 2026-12-05: 6 of 65 (phases
+    // 58, 59, 60, 62, 63, 64).
+    std::printf("    the ][ and the ][+ differ at %d of 65 phases (first %d)\n", differ, firstPhase);
+    assert(differ > 0 && "the 1977 ][ has its own burst window");
+    // Naming a machine's own board changes nothing (at the first phase that
+    // tells the two boards apart: the pictures of the loop above).
+    pom2::CoreConfig iiNamed = ii;
+    iiNamed.burstBoard = pom2::ColourBurstBoard::AppleIIBeforeRevision7;
+    pom2::CoreConfig plusNamed = plus;
+    plusNamed.burstBoard = pom2::ColourBurstBoard::AppleIIe;
+    assert(burstGatePicture(iiNamed, firstPhase) == firstII);
+    assert(burstGatePicture(plusNamed, firstPhase) == firstPlus);
+    std::printf("  ok: the burst gate is the board's (AppleII, Custom + burstBoard)\n");
+}
+
+// A state saved as Custom loads into the named ][, ][+, //e or //e Enhanced
+// whose CPU and memory it has — libretro-v1.3.1 saved a machine as Custom
+// whenever its Processor option was set, its own CPU included — and the
+// machine section still refuses any other: another CPU, another memory; the
+// //c takes no Custom state, and the exception runs one way. The burst board
+// is not part of the state: a state crosses boards. No ROM: the same
+// (absent) firmware on both sides.
+void testStatesAcrossNamesAndBoards()
+{
+    const auto saved = [](const pom2::CoreConfig& config) {
+        pom2::Core core(config);
+        runGuest(core, {0xA9, 0x5A, 0x8D, 0x00, 0x20});   // LDA #$5A, STA $2000
+        std::vector<std::uint8_t> state;
+        assert(core.saveState(state));
+        return state;
+    };
+    const auto loads = [](const pom2::CoreConfig& config, const std::vector<std::uint8_t>& state) {
+        pom2::Core core(config);
+        if (!core.loadState(state.data(), state.size())) {
+            assert(!core.lastError().empty());
+            return false;
+        }
+        assert(ram(core, pom2::RamBank::Main, 0x2000) == 0x5A);
+        return true;
+    };
+    const auto named = [](pom2::Machine machine) {
+        pom2::CoreConfig config;
+        config.machine = machine;
+        return config;
+    };
+    pom2::CoreConfig nmos, cmos, nmosIIe, cmosIIe;
+    cmos.cpu = cmosIIe.cpu = pom2::CpuModel::CMOS65C02;
+    nmosIIe.iieMemory = cmosIIe.iieMemory = true;
+    const auto nmosState = saved(nmos);
+    const auto cmosState = saved(cmos);
+    const auto nmosIIeState = saved(nmosIIe);
+    const auto cmosIIeState = saved(cmosIIe);
+
+    assert(loads(named(pom2::Machine::AppleII), nmosState) && "libretro-v1.3.1's ][ with its own NMOS");
+    assert(loads(named(pom2::Machine::AppleIIPlus), nmosState));
+    assert(loads(named(pom2::Machine::AppleIIe), nmosIIeState));
+    assert(loads(named(pom2::Machine::AppleIIeEnhanced), cmosIIeState));
+    assert(!loads(named(pom2::Machine::AppleII), cmosState) && "a 65C02 state is not the ]['s");
+    assert(!loads(named(pom2::Machine::AppleIIPlus), cmosState));
+    assert(!loads(named(pom2::Machine::AppleIIeEnhanced), nmosIIeState) && "another CPU");
+    assert(!loads(named(pom2::Machine::AppleIIe), nmosState) && "another memory");
+    assert(!loads(named(pom2::Machine::AppleII), nmosIIeState) && "another memory");
+    assert(!loads(named(pom2::Machine::AppleIIc), cmosIIeState) && "the //c takes no Custom state");
+    assert(!loads(nmos, saved(named(pom2::Machine::AppleII))) && "one way: a Custom takes no named state");
+
+    // The board is the picture's, not the state's.
+    pom2::CoreConfig cmosOnTheIIBoard = cmos;
+    cmosOnTheIIBoard.burstBoard = pom2::ColourBurstBoard::AppleIIBeforeRevision7;
+    assert(loads(cmos, saved(cmosOnTheIIBoard)) && "a state crosses boards");
+    std::printf("  ok: a Custom state into its named machine; a state crosses boards\n");
 }
 
 // attachDriveSounds: a missing sample folder is refused; with the samples, the
@@ -850,6 +1051,9 @@ int main()
     testRamRegions();
     testDisplayModes();
     testPalDelayLineFollowsTheMachine();
+    testPalMonitorAndOriginalII();
+    testBurstBoardIsTheBoards();
+    testStatesAcrossNamesAndBoards();
     testDriveSounds();
     testNoSlotClock();
     testAccelerator();

@@ -9,8 +9,11 @@ REM copied next to POM2.exe. See the POM2_WIN_STATIC_RUNTIME comment in
 REM CMakeLists.txt for why an app-local msvcp140.dll breaks the GPU vendor's
 REM OpenGL ICD. The workflow asserts the absence structurally after this runs.
 REM
-REM The full roms\ tree ships beside POM2.exe so the zip boots out of the box.
-REM POM2 also probes %%LOCALAPPDATA%%\POM2 for overrides.
+REM No firmware ships (since 2026-10-29): roms\ beside POM2.exe holds only the
+REM floppy and printer sound samples and README.txt, and
+REM packaging/stage_data.sh --verify refuses a tree with a ROM dump in it. The
+REM first launch offers to download the dumps; POM2 also probes
+REM %%LOCALAPPDATA%%\POM2 for them.
 setlocal EnableDelayedExpansion
 
 if "%POM2_VERSION%"=="" (
@@ -36,8 +39,9 @@ if not exist "%STAGE%\POM2.exe" (
 )
 
 REM The console binary ships too: the release job runs it as the boot smoke
-REM (--frames 300 --screenshot) against this staged tree, which proves the
-REM package resolves its own roms\ — something POM2.exe --help cannot show.
+REM (--frames 300 --screenshot, the ROM passed with --rom from the checkout: the
+REM zip has none) against this staged tree, which proves the package starts
+REM from its own data — something POM2.exe --help cannot show.
 if exist build\Release\pom2_headless.exe (
     copy /y build\Release\pom2_headless.exe "%STAGE%\pom2_headless.exe" >nul || goto :fail
 ) else if exist build\pom2_headless.exe (

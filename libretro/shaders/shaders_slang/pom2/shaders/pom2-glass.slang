@@ -12,13 +12,22 @@
 // each step are written there; this file keeps only what the port changes.
 //
 // What the port changes:
-// - It renders at the viewport size (scale_type viewport), as the desktop
-//   renders at the on-screen size, so the scanline and mask patterns are
-//   anti-aliased against real screen pixels.
+// - It renders at the viewport size (scale_type viewport): the target
+//   RetroArch renders the viewport into, against whose pixels the scanline
+//   and mask patterns are anti-aliased. The desktop renders at the screen
+//   widget's size in ImGui units: half the physical resolution each way on
+//   a 2x screen under macOS (Retina) and Wayland, physical pixels on Windows
+//   and X11, and CSS pixels in the browser, whose compositor stretches the
+//   whole canvas (CrtEffectStack::process, src/CrtEffectStack.h). Whether
+//   RetroArch's viewport is in physical pixels on a HiDPI screen depends on
+//   its video driver, not checked here.
 // - Persistence reads this pass's own previous output (POM2GlassFeedback),
 //   once per frame RetroArch presents. The desktop raises the retention to
 //   the emulated frames a host present spans (crtRetention); RetroArch
 //   presents one frame per emulated frame, so the knob is used as is.
+// Nothing else: the resampler (sampleSrc, axisWeight) in particular is the
+// desktop's code line for line, its comments shortened, its source texture
+// named POM2Cable.
 
 layout(std140, set = 0, binding = 0) uniform UBO
 {
@@ -80,7 +89,7 @@ layout(set = 0, binding = 4) uniform sampler2D POM2GlassFeedback;  // this pass,
 #define uSrcSize (params.POM2CableSize.xy)
 #define uOutSize (params.OutputSize.xy)
 
-// Catmull-Rom cubic weight (4-tap per axis).
+// Catmull-Rom cubic weight (4 taps per axis).
 float cubicWeight(float x)
 {
     x = abs(x);
@@ -89,43 +98,62 @@ float cubicWeight(float x)
     return 0.0;
 }
 
+// Weight of tap `i` on one axis, the taps starting at texel `t0`, for an
+// output pixel centred at `c` (in texels on that axis): an exact coverage box
+// `w` texels wide when `box`, else Catmull-Rom on the texel's centre.
+float axisWeight(int i, float t0, float c, float w, bool box)
+{
+    float t = t0 + float(i);
+    if (box) return max(0.0, min(c + 0.5 * w, t + 1.0) - max(c - 0.5 * w, t));
+    return cubicWeight(float(i) - 1.0 - fract(c - 0.5));
+}
+
+// The resampler: one kernel per axis, chosen by that axis alone (an exact box
+// where it minifies — horizontally up to a magnification of 1.25 — else
+// Catmull-Rom on texel centres), the 2-D sum taken in light (gamma 2.2: [F],
+// as on the desktop; settled by the exact sRGB transfer curve, IEC 61966-2-1,
+// in place of the power law, or the host's reported colour space).
 vec3 sampleSrc(vec2 uv)
 {
     uv = clamp(uv, 0.0, 1.0);
     vec2 mag2 = uOutSize / uSrcSize;
+    const vec3 kGamma = vec3(2.2);
 
-    // Horizontal minification: box-average the covered source columns
-    // (a 560-wide frame in a viewport narrower than 560 pixels).
-    if (mag2.x < 0.995) {
-        const int kBox = 8;
-        float foot = (1.0 / mag2.x) / uSrcSize.x;
-        vec3 acc = vec3(0.0);
-        for (int i = 0; i < kBox; ++i) {
-            float o = ((float(i) + 0.5) / float(kBox) - 0.5) * foot;
-            acc += texture(POM2Cable, vec2(clamp(uv.x + o, 0.0, 1.0), uv.y)).rgb;
-        }
-        return acc / float(kBox);
+    // Eight taps per axis hold a box up to 7 texels wide; wider is clamped.
+    const int kTaps = 8;
+    bool boxX = mag2.x <= 1.25;
+    bool boxY = mag2.y < 1.0;
+    vec2 w  = min(1.0 / mag2, vec2(float(kTaps - 1)));   // texels per output pixel
+    vec2 c  = uv * uSrcSize;
+    vec2 t0 = vec2(boxX ? floor(c.x - 0.5 * w.x) : floor(c.x - 0.5) - 1.0,
+                   boxY ? floor(c.y - 0.5 * w.y) : floor(c.y - 0.5) - 1.0);
+    vec2 hc = 0.5 / uSrcSize;                          // half a texel
+
+    // The horizontal weights once; a Catmull-Rom axis leaves taps 4..7 at 0.
+    float wx[kTaps];
+    float sx[kTaps];
+    for (int i = 0; i < kTaps; ++i) {
+        float t = t0.x + float(i);
+        wx[i] = axisWeight(i, t0.x, c.x, w.x, boxX);
+        sx[i] = clamp((t + 0.5) / uSrcSize.x, hc.x, 1.0 - hc.x);
     }
-
-    float mag = max(mag2.x, mag2.y);
-    if (mag <= 1.25)
-        return texture(POM2Cable, uv).rgb;
-
-    vec2 coord = uv * uSrcSize - 0.5;
-    vec2 f = fract(coord);
-    coord = floor(coord);
-    vec3 col = vec3(0.0);
+    vec3  acc  = vec3(0.0);
     float wsum = 0.0;
-    for (int j = -1; j <= 2; ++j) {
-        for (int i = -1; i <= 2; ++i) {
-            vec2 offs = vec2(float(i), float(j));
-            vec2 samp = (coord + offs + 0.5) / uSrcSize;
-            float w = cubicWeight(offs.x - f.x) * cubicWeight(offs.y - f.y);
-            col += texture(POM2Cable, clamp(samp, 0.0, 1.0)).rgb * w;
-            wsum += w;
+    for (int j = 0; j < kTaps; ++j) {
+        float t  = t0.y + float(j);
+        float wy = axisWeight(j, t0.y, c.y, w.y, boxY);
+        if (wy == 0.0) continue;
+        float y = clamp((t + 0.5) / uSrcSize.y, hc.y, 1.0 - hc.y);
+        for (int i = 0; i < kTaps; ++i) {
+            if (wx[i] == 0.0) continue;
+            float k = wx[i] * wy;
+            // Every tap is a texel centre: the weights apply to light.
+            acc  += k * pow(texture(POM2Cable, vec2(sx[i], y)).rgb, kGamma);
+            wsum += k;
         }
     }
-    return col / max(wsum, 1e-4);
+    // The cubic's negative lobes can undershoot: no light is less than none.
+    return pow(max(acc / max(wsum, 1e-4), vec3(0.0)), 1.0 / kGamma);
 }
 
 void main()

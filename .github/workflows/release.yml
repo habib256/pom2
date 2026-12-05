@@ -45,8 +45,13 @@
 #               `--rom`.
 #
 # Triggers: push a version tag to cut a release; "Run workflow" for a dry run
-# (artifacts only, no Release). Both tag conventions fire, matching POM1: the
-# `v`-prefixed form (v0.8) and the bare numeric form (0.8).
+# (artifacts only, no Release). Only the `v`-prefixed form (v0.8) fires. The
+# bare numeric form (0.8) did too, matching POM1, until 2026-12-05: every
+# packager rebuilds the ref as v<version> for the packaged README's links
+# (package_macos_release.sh, package_windows_release.bat, CMakeLists.txt's
+# package_docs rule), so a tag `1.3.2` would ship links to a ref that does not
+# exist. Every release tag ever pushed is v-prefixed (the libretro core's own
+# tags are `libretro-v*`, and do not fire this workflow).
 #
 # And a WEEKLY REHEARSAL (since 2026-09-08): every packaging path here runs
 # only at release time, so a landmine — a base image gone, an action retired,
@@ -63,8 +68,8 @@ name: Release packages
 on:
   push:
     tags:
-      - 'v[0-9]*'        # v0.8
-      - '[0-9]*'         # 0.8
+      - 'v[0-9]*'        # v0.8 — the only form: a bare `0.8` would give the
+                         # packaged README links to a ref v0.8 that is not there
   workflow_dispatch:
   schedule:
     - cron: '41 4 * * 1'   # Mondays 04:41 UTC — the rehearsal
@@ -88,10 +93,9 @@ permissions:
 
 jobs:
   # ---------------------------------------------------- normalize version ----
-  # One source of truth for the package version. Strips a leading `v` so the
-  # value is the bare number regardless of which tag convention was pushed —
-  # each packager prepends its own `v`, so without this a v-prefixed tag would
-  # produce POM2-macOS-vv0.8.dmg. Empty on workflow_dispatch (no tag), in which
+  # One source of truth for the package version. Strips the tag's leading `v`
+  # so the value is the bare number — each packager prepends its own `v`, so
+  # without this the tag would produce POM2-macOS-vv0.8.dmg. Empty on workflow_dispatch (no tag), in which
   # case each packager falls back to the version in CMakeLists.txt.
   version:
     runs-on: ubuntu-latest
@@ -994,8 +998,25 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          (cd wasm && zip -9 -r "../dist/POM2-v${POM2_VERSION}-web-wasm.zip" \
+          ZIP="$PWD/dist/POM2-v${POM2_VERSION}-web-wasm.zip"
+          (cd wasm && zip -9 -r "$ZIP" \
                 index.html POM2.js POM2.wasm POM2.data bundled_disks)
+          # The licence and the third-party notices travel with every package,
+          # this one too (it had neither until 2026-12-05). They are legal
+          # notices the licences require, not documentation: the zip carries
+          # no other document. THIRD-PARTY.md is the copy package_docs.cmake
+          # writes, links absolute on this version's tag, as the other
+          # packagers take it. No guard reads this step (check_package_docs.sh
+          # checks the three desktop packagers): the unzip check below is the
+          # only check that both notices made it into the zip.
+          cmake -DPOM2_DOC_REF="v${POM2_VERSION}" -DPOM2_DOC_OUT="$PWD/build_wasm/package_docs" \
+                -P packaging/package_docs.cmake
+          (cd build_wasm/package_docs && zip -9 "$ZIP" THIRD-PARTY.md)
+          zip -9 "$ZIP" LICENSE
+          for f in LICENSE THIRD-PARTY.md index.html; do
+            unzip -l "$ZIP" | awk '{print $NF}' | grep -x -c "$f" >/dev/null \
+              || { echo "ERROR: the web zip is missing $f"; exit 1; }
+          done
           ls -lh dist/*.zip
 
       # The online demo is not this zip: ci.yml's `pages` job deploys the

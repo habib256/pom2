@@ -40,6 +40,7 @@
 #include "BrowserFiles.h"
 
 #include "AppleKeyLatch.h"
+#include "HostAltKeys.h"
 #include "EmulationController.h"
 #include "JoystickInput.h"
 #include "KeyChord.h"
@@ -63,6 +64,7 @@
 
 #include "imgui.h"
 #include "Utf8Path.h"
+#include "hgrpaint/PaintLayout.h"   // layout::takeKeysAreText (HostAltKeys.h)
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
@@ -239,22 +241,24 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
     }
 
     // Open-Apple / Solid-Apple are read by the IIe/IIc/IIc+ firmware via
-    // $C061/$C062 bit 7 (MAME `apple2e.cpp:2157-2169`) — the firmware itself
+    // $C061/$C062 bit 7 — [B] Apple IIe Technical Reference Manual (1985),
+    // ch. 2 "Switch Inputs", Table 2-12: switch inputs 0 / 1, "permanently
+    // connected" to the Apple keys (OCR text); [D] MAME apple2e.cpp:2157-2169
+    // @ b76d72b2 (the same lines through d0e8fc89; 2148-2160 @ mame0287 —
+    // docs/audits/parite-apple2e-2026-11-01.md) — and the firmware itself
     // decides cold-reboot vs self-test on Ctrl+Reset. We just source the
     // bits; observe both press and release so the firmware sees the key
     // released after Reset like on real hardware.
-    // Through `pushAppleKeys()`, never straight to Memory: the on-screen
-    // keyboard presses the same two wires and would otherwise clear this.
+    // Through `applyHostAlt()` → `pushAppleKeys()`, never straight to
+    // Memory: the on-screen keyboard presses the same two wires.
     //
-    // Two gates, both in KeyChord.h so a test can drive them:
-    //   * `keyboard_alt_apple_keys` (default on). On a macOS French layout
-    //     Option is how { } [ ] and | are typed, and every one of them was
-    //     pressing the PB0/PB1 fire buttons. Off, the Apple keys come only
-    //     from the on-screen //e keyboard.
-    //   * Windows AltGr, which arrives as CONTROL|ALT on the RIGHT Alt: a
-    //     text-entry modifier there, not Solid-Apple.
-    // `rightAltDown_` is tracked here because GLFW's `mods` folds both Alts
-    // into one bit — the AltGr tests below need to know which one it was.
+    // What a host Alt publishes is `hostAlt_`'s (HostAltKeys.h, driven by a
+    // test): physically down, not Windows / Linux AltGr, the setting
+    // `keyboard_alt_apple_keys` on (default; off, the Apple keys come only
+    // from the on-screen //e keyboard), and the user not TYPING TEXT — a
+    // macOS AZERTY Option types { } [ ] | there and pressed fire. The typing
+    // state is set once a frame (pollJoystickAndPushToMemory); a reset by
+    // key publishes the physical Alts first (F11 / F12 below).
     // Host Shift → the //e Shift-key mod's wire (PB2), which only reads it
     // when Machine ▸ "Shift key mod" is on (PaddleInputs.h). Either Shift;
     // not consumed — Shift still shifts. An atomic: no lock (CLAUDE.md).
@@ -270,33 +274,20 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
             (action != GLFW_RELEASE);
         controller->memory().setControlKey(leftCtrlDown_ || rightCtrlDown_);
     }
-    if (key == GLFW_KEY_RIGHT_ALT) {
-        rightAltDown_ = (action != GLFW_RELEASE);
-        if (action == GLFW_RELEASE) rightAltLevel3_ = false;
-    }
     if (key == GLFW_KEY_LEFT_ALT || key == GLFW_KEY_RIGHT_ALT) {
         // A Right Alt already proven to be Linux AltGr (below) stays off the
         // Apple keys until it is released — its auto-repeat must not re-press
-        // Solid-Apple.
-        const bool drive = pom2::keychord::altDrivesAppleKeys(
-            mods, altAppleKeysSetting(), pom2::keychord::hostIsWindows(),
-            key == GLFW_KEY_RIGHT_ALT) &&
-            !(key == GLFW_KEY_RIGHT_ALT && rightAltLevel3_);
-        const bool down = drive && (action != GLFW_RELEASE);
-        if (key == GLFW_KEY_LEFT_ALT) appleKeys_.hostOpen  = down;
-        else                          appleKeys_.hostSolid = down;
-        pushAppleKeys();
+        // Solid-Apple (HostAltKeys keeps the proof until the release).
+        applyHostAlt(hostAlt_.setSetting(altAppleKeysSetting()));
+        applyHostAlt(hostAlt_.onAlt(key == GLFW_KEY_RIGHT_ALT, action != GLFW_RELEASE,
+                                    mods, pom2::keychord::hostIsWindows()));
         return;
     }
     // Linux AltGr (KeyChord.h rightAltIsLevel3): the Right Alt is a text
     // modifier, not Solid-Apple — release PB1 and let the composed character
     // through onChar.
-    if (action == GLFW_PRESS &&
-        pom2::keychord::rightAltIsLevel3(key, mods, rightAltDown_,
-                                         pom2::keychord::hostIsWindows())) {
-        rightAltLevel3_ = true;
-        if (appleKeys_.hostSolid) { appleKeys_.hostSolid = false; pushAppleKeys(); }
-    }
+    if (action == GLFW_PRESS)
+        applyHostAlt(hostAlt_.onKeyPress(key, mods, pom2::keychord::hostIsWindows()));
 
     // Ctrl+Alt+G toggles the Mouse Card pointer capture. Placed above every
     // other branch — including the kiosk-menu gate below — for the same
@@ -312,7 +303,7 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
     // to type a character on several layouts) grabbed the pointer — from
     // inside an ImGui text field, since this chord is routed unconditionally.
     const bool chordOk = pom2::keychord::chordMayFire(
-        mods, rightAltDown_, pom2::keychord::hostIsWindows());
+        mods, hostAlt_.rightAltDown(), pom2::keychord::hostIsWindows());
     if (chordOk && pom2::mousegrab::isFullscreenChord(key, mods)) {
         if (action == GLFW_PRESS) {
             if (!kiosk_) {
@@ -365,7 +356,7 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
             !(key >= GLFW_KEY_LEFT_SHIFT && key <= GLFW_KEY_RIGHT_SUPER))
             quickSlotSwallowChar_ = false;
         const auto quick = pom2::keychord::quickSlotChord(
-            key, mods, rightAltDown_, pom2::keychord::hostIsWindows(),
+            key, mods, hostAlt_.rightAltDown(), pom2::keychord::hostIsWindows(),
             ImGui::GetIO().WantTextInput);
         if (quick.action != QK::None) {
             if (action == GLFW_PRESS) {
@@ -410,7 +401,7 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
     // instead of "€"); an Open-/Solid-Apple Alt does not. Every Ctrl+Alt
     // chord POM2 owns is matched above and has returned.
     const bool ctrl = pom2::keychord::isCtrlLetter(
-        mods, rightAltDown_, pom2::keychord::hostIsWindows());
+        mods, hostAlt_.rightAltDown(), pom2::keychord::hostIsWindows());
 
     // Both host shortcuts below match on the LAYOUT's letter, like the
     // Ctrl-letter path at the bottom of this function: the user presses the
@@ -489,11 +480,22 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
         // the machine can never get past its reset handler — the user sees a
         // frozen screen for as long as the key is down, and (on F12) a wiped
         // register file each time.
+        // The held Alts are published FIRST, on this thread (atomics, no
+        // lock): Open-Apple + Ctrl-Reset is the //e cold boot, Solid-Apple +
+        // Ctrl-Reset its self-test, and the ROM's RESET handler reads
+        // $C061 / $C062 — from the Debugger's text fields too, where typing
+        // otherwise keeps them up (HostAltKeys::onReset).
         case GLFW_KEY_F11:
-            if (action == GLFW_PRESS) controller->softReset();
+            if (action == GLFW_PRESS) {
+                applyHostAlt(hostAlt_.onReset());
+                controller->softReset();
+            }
             break;
         case GLFW_KEY_F12:
-            if (action == GLFW_PRESS) controller->hardReset();
+            if (action == GLFW_PRESS) {
+                applyHostAlt(hostAlt_.onReset());
+                controller->hardReset();
+            }
             break;
         default:
             // Ctrl-A..Ctrl-Z generate $01..$1A — these matter for Applesoft
@@ -709,6 +711,10 @@ void MainWindow::onWindowFocus(bool focused)
         keyboardJoystick_.setActive(false);
         setMouseGrab(false);
         controller->memory().releaseHeldKeys();
+        // The host Alts too: their state is unknown from here on (desktop
+        // GLFW synthesises the releases after this callback; the browser's
+        // blur does not).
+        applyHostAlt(hostAlt_.onFocusLost());
         // The button too, as setMouseGrab(false) does — which returns early
         // when the pointer was not captured, the case where a press over the
         // Apple II Screen widget is routed (bug hunt 2026-11-01 round 4).
@@ -991,6 +997,16 @@ bool MainWindow::keyboardJoystickAllowed() const
 
 void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
 {
+    // Is the user TYPING TEXT (HostAltKeys.h)? An ImGui text field is
+    // active, or an editor declared its keys text during the last frame
+    // (hgrpaint::layout::keysAreText, read and cleared here). Not
+    // WantCaptureKeyboard: that is also true while the mouse button is held
+    // on the Apple II screen. A host Alt held then is not shown to the guest
+    // — the Option keys typed are not fire buttons — and shown again the
+    // frame typing ends with the Alt still down.
+    applyHostAlt(hostAlt_.setSetting(altAppleKeysSetting()));
+    applyHostAlt(hostAlt_.onFrame(pom2::hostalt::typingText(
+        ImGui::GetIO().WantTextInput, hgrpaint::layout::takeKeysAreText())));
     keyboardJoystick_.setActive(keyboardJoystickAllowed());
     bool snesMaxInstalled = false;
     for (int slot = 1; slot <= 7; ++slot)
@@ -1255,6 +1271,14 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
     }
 }
 
+void MainWindow::applyHostAlt(const pom2::hostalt::HostAltKeys::Levels& levels)
+{
+    // Only on a change: an unchanged level is no input event.
+    if (!levels.changed) return;
+    appleKeys_.setHost(levels.open, levels.solid);
+    pushAppleKeys();
+}
+
 void MainWindow::pushAppleKeys()
 {
     // $C061/$C062 bit 7 is one wire with two things pressing it: the host's
@@ -1390,11 +1414,9 @@ void MainWindow::setAltAppleKeysSetting(bool on)
         settings->setBool("keyboard_alt_apple_keys", on);
         settings->save();
     }
-    if (!on && (appleKeys_.hostOpen || appleKeys_.hostSolid)) {
-        appleKeys_.hostOpen  = false;
-        appleKeys_.hostSolid = false;
-        pushAppleKeys();
-    }
+    // Off releases a host Alt latch that was down (it would otherwise stay
+    // pressed for good); on again with an Alt held shows it again.
+    applyHostAlt(hostAlt_.setSetting(on));
 }
 
 pom2::mousepaddle::Mode MainWindow::mousePaddleButtonsMode() const

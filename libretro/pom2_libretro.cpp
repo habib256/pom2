@@ -4,6 +4,7 @@
 
 #include <libretro.h>
 
+#include "BurstMonitor.h"
 #include "ByteIO.h"
 #include "CpuClock.h"
 #include "Logger.h"
@@ -412,6 +413,12 @@ void applyRuntimeOptions()
         if (!rgbWarning) reportError("The RGB display needs the Le Chat Mauve RGB card (Core Options, restart).");
         rgbWarning = true;
     }
+    // A PAL //e's monitor (the desktop's CRT Settings ▸ Monitor); kept on
+    // any machine, it acts only on a PAL //e in the composite colour modes.
+    const bool philips = pom2::palMonitorFromKey(std::string(option("pom2_pal_monitor")).c_str())
+                         == pom2::PalMonitor::PhilipsCm8802;
+    core->setPalMonitor(philips ? pom2::PalMonitorModel::PhilipsCm8802 : pom2::PalMonitorModel::JvcTm1010pn);
+    core->setCrossColour(percentOption("pom2_cross_colour", pom2::kCrossColourGain));
     // Acted on when the OPTION changes, not when it differs from the flag: a
     // state sets the flag (the host's profile, for a netplay client), and
     // an unrelated option change (a volume) must not undo it on one peer.

@@ -47,6 +47,7 @@
 #include "ProfileExport.h"
 #include "SoftCardIICard.h"
 #include "Apple2Display.h"
+#include "BurstMonitor.h"
 #include "TextScreenCapture.h"
 #include "ClockCard.h"
 #include "DiskIICard.h"
@@ -118,11 +119,18 @@ void usage(const char* prog)
         "\n"
         "  --rom <path>          System ROM (normally 12/16 KiB for II/II+).\n"
         "                        Default: probe roms/apple2.rom; no profile switch.\n"
-        "                        The CPU is an NMOS 6502.\n"
-        "  --iie                 //e memory mode, for a 16/32 KiB //e dump; the CPU\n"
+        "                        The CPU is an NMOS 6502. A 1977 ][ ROM is drawn\n"
+        "                        with the //e's colour-burst gate (no profile).\n"
+        "  --iie               //e memory mode, for a 16/32 KiB //e dump; the CPU\n"
         "                        follows the dump (unenhanced NMOS, else 65C02).\n"
         "                        Default ROM then: probe roms/apple2e.rom.\n"
         "  --pal                 The 50 Hz video standard (default NTSC).\n"
+        "  --pal-monitor <name>  The PAL monitor the screenshot is decoded by:\n"
+        "                        jvc_tm1010pn (default) or philips_cm8802. A PAL\n"
+        "                        //e only (--iie --pal); they differ where TEXT and\n"
+        "                        graphics share the screen.\n"
+        "  --cross-colour <x>    Its cross-colour amount, 0..1 (default 0.5); same\n"
+        "                        scope.\n"
         "  --speed <1-4>         The GUI speed menu's x1 / x2 / x4: the frame's\n"
         "                        cycle budget times N (capture mode).\n"
         "  --prom <path>         disk2.rom Disk II PROM.      Default: probe roms/,\n"
@@ -300,6 +308,10 @@ int main(int argc, char** argv)
     int  frames      = 0;     // >0 = capture mode (see below)
     int  speedMul    = 1;     // --speed: the GUI speed menu's x1 / x2 / x4
     bool pal         = false; // --pal: the 50 Hz video standard
+    // --pal-monitor / --cross-colour: the desktop's CRT Settings ▸ Monitor,
+    // for the screenshot of a PAL //e (--iie --pal).
+    pom2::PalMonitor palMonitor = pom2::PalMonitor::JvcTm1010pn;
+    float crossColour = pom2::kCrossColourGain;
     bool doSetup     = true;
     bool setupGiven  = false;
     bool textDump    = false;
@@ -368,7 +380,8 @@ int main(int argc, char** argv)
             a == "--softcard2" || a == "--speed" || a == "--test-port" ||
             a == "--load" || a == "--run" || a == "--mockingboard" || a == "--ay-voicing" ||
             a == "--vgm" || a == "--ym" || a == "--wav" || a == "--trace-file" ||
-            a == "--trace-format" || a == "--profile" || a == "--symbols") {   // --speed: was "unknown arg" (2026-11-17)
+            a == "--trace-format" || a == "--profile" || a == "--symbols" ||
+            a == "--pal-monitor" || a == "--cross-colour") {   // --speed: was "unknown arg" (2026-11-17)
             if (i + 1 >= argc) { needsValue(a); usage(argv[0]); return 1; }
         }
         if      (a == "--rom"   && i+1 < argc) romArg   = argv[++i];
@@ -418,6 +431,24 @@ int main(int argc, char** argv)
         }
         else if (a == "--iie") iie = true;
         else if (a == "--pal") pal = true;
+        else if (a == "--pal-monitor" && i+1 < argc) {
+            if (!pom2::parsePalMonitorKey(argv[++i], palMonitor)) {
+                std::fprintf(stderr, "--pal-monitor: %s or %s, not %s\n",
+                             pom2::palMonitorKey(pom2::PalMonitor::JvcTm1010pn),
+                             pom2::palMonitorKey(pom2::PalMonitor::PhilipsCm8802), argv[i]);
+                return 1;
+            }
+        }
+        else if (a == "--cross-colour" && i+1 < argc) {
+            char* end = nullptr;
+            const double v = std::strtod(argv[++i], &end);
+            // `!(v >= 0)` also refuses a NaN.
+            if (end == argv[i] || *end != '\0' || !(v >= 0.0) || v > 1.0) {
+                std::fprintf(stderr, "--cross-colour expects a number in 0..1, got: %s\n", argv[i]);
+                return 1;
+            }
+            crossColour = static_cast<float>(v);
+        }
         else if (a == "--speed" && i+1 < argc) {
             if (!parseInt("--speed", argv[++i], 1, 4, speedMul)) return 1;
         }
@@ -1144,6 +1175,10 @@ int main(int argc, char** argv)
         Apple2Display display;
         if (controller.memory().isIIE())
             display.setAuxMemory(controller.memory().auxData());
+        // Read by the composite colour table this display paints with, on a
+        // PAL //e only (Apple2Display::palEncoderFor).
+        display.setPalMonitor(static_cast<int>(palMonitor));
+        display.setCrossColour(crossColour);
         display.render(controller.memory());
         const int w = display.width();
         const int h = display.height();

@@ -49,8 +49,13 @@ const std::vector<CharRomEntry>& catalogStorage()
           "//e/c — US Enhanced (342-0265-A)",      "roms/apple2e_char_us.rom",          true },
         { CharRomLocale::AppleIIeUS_Unenhanced,
           "//e — US Unenhanced (342-0133-A)",      "roms/apple2e_char_us_unenh.rom",    true },
+        // [C] Not 342-0274-A (read off the dumps 2026-12-05): this file is
+        // byte-identical to apple2e_char_frca_unenh.rom (341-0168-A) and
+        // differs from 342-0274-a.e9 bank 0 only at glyphs $40-$5F, where it
+        // has the inverse capitals instead of MouseText — an unenhanced part.
+        // The locale key ("iie_fr") is what settings store: the label may move.
         { CharRomLocale::AppleIIeFrench,
-          "//e/c — French (342-0274-A)",           "roms/apple2e_char_fr.rom",          true },
+          "//e — French Unenhanced (no MouseText)", "roms/apple2e_char_fr.rom",         true },
         { CharRomLocale::AppleIIeFrenchCanadian,
           "//e/c — French Canadian Enhanced",      "roms/apple2e_char_frca.rom",        true },
         { CharRomLocale::AppleIIeFrenchCanadianUnenhanced,

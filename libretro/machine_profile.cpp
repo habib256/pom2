@@ -90,7 +90,7 @@ Machine namedMachine(MachineKind kind)
     case MachineKind::IIeEnhanced: return Machine::AppleIIeEnhanced;
     case MachineKind::IIe:         return Machine::AppleIIe;
     case MachineKind::IIPlus:      return Machine::AppleIIPlus;
-    case MachineKind::II:          return Machine::AppleIIPlus;   // same board, older ROM
+    case MachineKind::II:          return Machine::AppleII;   // the ][+'s board, its own burst gate
     case MachineKind::IIc:         return Machine::AppleIIc;
     case MachineKind::IIcPlus:     return Machine::AppleIIcPlus;
     }
@@ -274,10 +274,28 @@ bool chooseMachine(const MachineRequest& request, MachineChoice& choice, std::st
     const bool pal = choice.dix || request.standard == "pal";
     choice.config.timing = pal ? VideoTiming::PAL : VideoTiming::NTSC;
     choice.config.machine = namedMachine(picked->kind);
-    if (hasSlots(picked->kind) && !choice.dix && (request.cpu == "nmos" || request.cpu == "cmos")) {
+    // A Processor that names the machine's own CPU — the one its Machine
+    // fixes (Core::Impl::resolve: NMOS on the ][, the ][+ and the //e, the
+    // 65C02 on the //e Enhanced) — overrides nothing: the named machine stays,
+    // and so does its states' tag, so a state saved on Automatic loads under
+    // it and back. A state libretro-v1.3.1 saved there as a Custom still loads
+    // (Core::loadState). For the ][: [B] Apple II Reference Manual (Apple,
+    // 1979), ch. 6 "Hardware Configuration", "The Microprocessor", p. 88 by
+    // the contents list: "Model: MCS6502/SY6502" (OCR text of archive.org
+    // item Apple_II_Reference_Manual_1979_Apple; page image not checked).
+    const bool ownCpu = request.cpu == (picked->kind == MachineKind::IIeEnhanced ? "cmos" : "nmos");
+    if (hasSlots(picked->kind) && !choice.dix && !ownCpu && (request.cpu == "nmos" || request.cpu == "cmos")) {
         choice.config.machine = Machine::Custom;
         choice.config.cpu = request.cpu == "cmos" ? CpuModel::CMOS65C02 : CpuModel::NMOS6502;
         choice.config.iieMemory = picked->kind == MachineKind::IIeEnhanced || picked->kind == MachineKind::IIe;
+        // A Custom draws with the //e's burst gate unless told: a ][ with a
+        // 65C02 in its socket keeps its board's gate. [B] Sather,
+        // Understanding the Apple II pp. 8-5, 8-11 (OCR text): the gate is
+        // decoded from the video counters, not the CPU. [F] That the ][ is a
+        // board before Revision 7 (ColourBurst.h; settled by a board-revision
+        // setting).
+        if (picked->kind == MachineKind::II)
+            choice.config.burstBoard = ColourBurstBoard::AppleIIBeforeRevision7;
     }
     if (pal) choice.name += " PAL";
     if (choice.dix) choice.name += " (DIX)";

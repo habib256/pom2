@@ -43,7 +43,10 @@
 //     firmware reads as the PB0/PB1 fire buttons. On a macOS French layout
 //     Option is how you type { } [ ] |, so writing those characters pressed
 //     fire. The `keyboard_alt_apple_keys` setting (default on, because the
-//     binding is right for most users) is the way out.
+//     binding is right for most users) is the way out; and while the user
+//     is TYPING TEXT (an ImGui text field, an editor whose keys are text)
+//     a held Alt is not shown to the guest — that state machine, which
+//     uses these predicates, is `HostAltKeys.h`.
 //
 // The GLFW token values are mirrored as literals so this header stays
 // GLFW-free; MainWindow_Input.cpp static_asserts every one of them against
@@ -205,6 +208,11 @@ inline bool altDrivesAppleKeys(int mods, bool settingEnabled, bool hostIsWindows
     if (hostIsWindows && isRightAlt && (mods & kModControl) != 0) return false;
     return true;
 }
+
+// Whether a held Alt is SHOWN to the guest while the user types text into
+// an editor or a text field (macOS AZERTY: Option types [ ] { } | \ ~), and
+// what a reset or a focus change does to it, is a state machine over these
+// predicates: `HostAltKeys.h`.
 
 /// The character an Open-Apple / Solid-Apple chord types: the key's own,
 /// as the user's layout prints it, or 0 for a key that types nothing.

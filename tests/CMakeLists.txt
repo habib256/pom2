@@ -80,9 +80,16 @@ if(TARGET pom2_libretro)
     # Every core option value through the parser the core reads it with.
     add_executable(test_libretro_core_options libretro_core_options_test.cpp
         "${CMAKE_SOURCE_DIR}/libretro/core_options.cpp")
-    target_include_directories(test_libretro_core_options PRIVATE "${CMAKE_SOURCE_DIR}/libretro")
+    target_include_directories(test_libretro_core_options PRIVATE "${CMAKE_SOURCE_DIR}/libretro" "${CMAKE_SOURCE_DIR}/src")
     target_include_directories(test_libretro_core_options SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/src/third_party/libretro")
     add_test(NAME libretro_core_options COMMAND test_libretro_core_options)
+    # The machine its Processor option builds: the machine's own CPU keeps the
+    # named machine; another makes a Custom, a ][ keeping its burst gate.
+    add_executable(test_libretro_machine_profile libretro_machine_profile_test.cpp
+        "${CMAKE_SOURCE_DIR}/libretro/machine_profile.cpp" "${CMAKE_SOURCE_DIR}/libretro/host_path.cpp")
+    target_include_directories(test_libretro_machine_profile PRIVATE "${CMAKE_SOURCE_DIR}/libretro" "${CMAKE_SOURCE_DIR}/src")
+    target_link_libraries(test_libretro_machine_profile PRIVATE POM2::core)
+    add_test(NAME libretro_machine_profile COMMAND test_libretro_machine_profile)
     # The private disk copies' names: game/disk, a clash, a legacy copy.
     add_executable(test_libretro_disk_storage libretro_disk_storage_test.cpp
         "${CMAKE_SOURCE_DIR}/libretro/disk_storage.cpp" "${CMAKE_SOURCE_DIR}/libretro/portable_name.cpp")
@@ -7882,8 +7889,11 @@ if(WIN32)
 endif()
 
 add_test(NAME crt_glass_resample COMMAND test_crt_glass_resample)
+# 120: the software-GL job (Mesa llvmpipe) is the one that runs it, at 6.4-7.1 s
+# before the cases added on 2026-12-05 (about 2.4 times the pixels through a
+# heavier shader); 0.6 s on a GPU. 20 would have been within reach.
 set_tests_properties(crt_glass_resample PROPERTIES
-    TIMEOUT 20
+    TIMEOUT 120
     SKIP_RETURN_CODE 77)
 
 # Built and run by ctest since 2026-09-17 (TODO G5-10): it CHECKS the mask
@@ -10390,8 +10400,11 @@ if(UNIX)
                          RESOURCE_LOCK source_payload)
     # The Markdown a package carries: no link that needs the source tree
     # (packaging/package_docs.cmake). Self-test first, then the real files.
+    # The script's path is bash's $0, quoted there: a source directory with a
+    # space in its name must not split it.
     add_test(NAME package_docs
-             COMMAND bash -c "${CMAKE_SOURCE_DIR}/tools/check_package_docs.sh --self-test && ${CMAKE_SOURCE_DIR}/tools/check_package_docs.sh")
+             COMMAND bash -c "\"$0\" --self-test && \"$0\""
+                     "${CMAKE_SOURCE_DIR}/tools/check_package_docs.sh")
     set_tests_properties(package_docs PROPERTIES TIMEOUT 60)
     # The other two manifest parsers, run for real: CMake's parse against the
     # script's, `cmake --install` of this tree with leaks planted in roms/,
@@ -10457,6 +10470,24 @@ if(UNIX AND EXISTS "${CMAKE_SOURCE_DIR}/roms/apple2.rom")
              WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(headless_cycle_budget PROPERTIES TIMEOUT 120
                          PASS_REGULAR_EXPRESSION "CYCLES=50000[0-9]")
+endif()
+
+# --pal-monitor / --cross-colour: a monitor name the shared table does not
+# spell (BurstMonitor.h palMonitorKey) or an amount outside 0..1 is refused,
+# with its own message, before anything boots — no ROM needed. The tool's
+# "[POM2 headless] rom=…" banner comes before any boot: seeing it, or any
+# other line of its chatter, fails them, whatever else the output says.
+if(UNIX AND TARGET pom2_headless)
+    add_test(NAME headless_pal_monitor_refused
+             COMMAND pom2_headless --pal-monitor sony_pvm --frames 1)
+    set_tests_properties(headless_pal_monitor_refused PROPERTIES TIMEOUT 30
+                         PASS_REGULAR_EXPRESSION "--pal-monitor: jvc_tm1010pn or philips_cm8802, not sony_pvm"
+                         FAIL_REGULAR_EXPRESSION "\\[POM2 headless\\]")
+    add_test(NAME headless_cross_colour_refused
+             COMMAND pom2_headless --cross-colour 1.5 --frames 1)
+    set_tests_properties(headless_cross_colour_refused PROPERTIES TIMEOUT 30
+                         PASS_REGULAR_EXPRESSION "--cross-colour expects a number in 0[.][.]1, got: 1[.]5"
+                         FAIL_REGULAR_EXPRESSION "\\[POM2 headless\\]")
 endif()
 
 # --test-port + --load (ARCH-017): pom2_headless as a 6502 unit-test runner.
@@ -11229,6 +11260,26 @@ pom2_add_headless_test(test_text_art
     NAME text_art TIMEOUT 10 PORTABLE
     SOURCES text_art_test.cpp ${CMAKE_SOURCE_DIR}/src/textpaint/TextArt.cpp)
 
+# The Text editor itself, driven through a real ImGui context with no backend
+# (no GL, no window) and a fake host: keys in its own modals reach nothing,
+# a key that wrote nothing starts no typing run, a hidden tab keeps its page
+# and undo history while a true open follows the screen, Ctrl+V ends the
+# typing, a key mid-drag is ignored, stale status lines go (review of
+# 2026-12-05). The picture decoder is a refusing stand-in in the test.
+pom2_add_headless_test(test_text_editor_keys
+    NAME text_editor_keys TIMEOUT 15 PORTABLE
+    SOURCES text_editor_keys_test.cpp
+            ${CMAKE_SOURCE_DIR}/src/textpaint/TextArt.cpp
+            ${CMAKE_SOURCE_DIR}/src/textpaint/TextEditor.cpp
+            ${CMAKE_SOURCE_DIR}/src/textpaint/TextEditor_Import.cpp
+            ${CMAKE_SOURCE_DIR}/src/textpaint/TextEditor_Layout.cpp
+            ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintModel.cpp
+            ${IMGUI_DIR}/imgui.cpp
+            ${IMGUI_DIR}/imgui_draw.cpp
+            ${IMGUI_DIR}/imgui_tables.cpp
+            ${IMGUI_DIR}/imgui_widgets.cpp
+    INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/src/hgrpaint ${IMGUI_DIR})
+
 # Display ▸ Graphics card and Devices ▸ Z80 / CP/M cards (2026-11-28) are
 # shortcuts onto the slot plan: what each machine is offered, which slot a
 # click takes, that an occupied slot is never taken without asking — and that
@@ -11439,8 +11490,12 @@ add_test(NAME pom2_core_hdd_policy_protected
          COMMAND test_pom2_core_hdd --policy-protected)
 # What a test harness asks of it: RAM by physical bank, the keyboard, its own
 # identity. Each one pinned free of side effects on the machine it inspects.
+# TIMEOUT: 3.2 s in Release on an M1 (2026-12-05, burst-gate pictures and the
+# state-compatibility cases included); the coverage job, ~8x slower, took
+# 12.5 s against the old 30 s BEFORE the burst-gate test (~156 composite
+# pictures of three frames each) was added. 120 s keeps real margin there.
 pom2_add_headless_test(test_pom2_core_harness
-    NAME pom2_core_harness TIMEOUT 30 PORTABLE
+    NAME pom2_core_harness TIMEOUT 120 PORTABLE
     SOURCES pom2_core_harness_test.cpp
     LINK_LIBRARIES pom2_core_test
     INCLUDE_DIRECTORIES ${CMAKE_SOURCE_DIR}/include

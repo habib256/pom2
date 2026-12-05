@@ -167,12 +167,14 @@ The card taps the pre-modulation digital stream at the slot connector:
   - `Chunky160` — each video byte (aux, then main) is two 4-bit codes, the
     low nibble on 4 dots then the high nibble on 3, across the full 560
     (US 4,631,692; the split and the order are [F]).
-  - `COL140` — default at reset. 4-dot block → nibble → `rotl4(n,1)` →
+  - `COL140` — the power-on mode of the Féline, //c adapter, Eve and RVB
+    Graph (the Video-7 powers up in BW560); Ctrl-Reset does not change the
+    latch. 4-dot block → nibble → `rotl4(n,1)` →
     `kChatMauveLoResPalette` (Feline palette with two distinct grays
     at indices 5 and 10 — the Chat Mauve "signature", where MAME collapses
     the two indices to a single neutral gray).
-- **Colored fg/bg text** (`renderTextChatMauveFgBg`,
-  [`Apple2Display.cpp:1312`](../src/Apple2Display.cpp)): active on IIe in 40-col text
+- **Colored fg/bg text** (`renderTextChatMauveFgBg` in
+  [`Apple2Display.cpp`](../src/Apple2Display.cpp)): active on IIe in 40-col text
   + DHGR (AN3) on. Char code from main RAM, fg/bg colors from aux RAM
   (hi/lo nibble). 7-bit glyph doubled into 14 dots. Port of MAME
   `apple2video.cpp:788-791`.

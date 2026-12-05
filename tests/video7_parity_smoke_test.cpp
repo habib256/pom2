@@ -43,7 +43,7 @@
 // palette (two distinct grays) where MAME reuses the standard apple2 palette.
 // Parity here is on the *index math* (which palette entry each dot selects),
 // so the oracle is fed the same Feline values POM2 uses — kept in sync with
-// Apple2Display.cpp::kChatMauveLoResPalette below.
+// pom2::video::kChatMauveLoResPalette (src/ChatMauvePalette.h) below.
 
 #include "Apple2Display.h"
 #include "LeChatMauveCard.h"
@@ -59,7 +59,7 @@ namespace {
 constexpr uint32_t kWhite = 0xFFFFFFFFu;
 constexpr uint32_t kBlack = 0xFF000000u;
 
-// Must mirror Apple2Display.cpp::kChatMauveLoResPalette (AppleWin Feline).
+// Must mirror pom2::video::kChatMauveLoResPalette in src/ChatMauvePalette.h (AppleWin Feline).
 const uint32_t kFeline[16] = {
     0xFF000000u, 0xFF4C12ACu, 0xFF830700u, 0xFFD11AAAu,
     0xFF2F8300u, 0xFF7E979Fu, 0xFFB58A00u, 0xFFFF9E9Fu,

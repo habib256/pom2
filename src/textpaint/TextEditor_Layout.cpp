@@ -80,26 +80,43 @@ const char* const kToolIcons[] = {
     ICON_FA_I_CURSOR, ICON_FA_PENCIL, ICON_FA_ERASER, ICON_FA_FILL_DRIP,
     ICON_FA_EYE_DROPPER, ICON_FA_VECTOR_SQUARE };
 const char* const kToolTips[] = {
-    "Type (T): click a cell, then type", "Pencil (P): stamp the current character",
+    "Text (T): click a cell, then type; a full row goes on to the next.\n"
+    "While it is selected every key types (no shortcuts); a key with no\n"
+    "cursor starts typing under the mouse. Esc ends the typing, a second\n"
+    "Esc leaves the Text tool.", "Pencil (P): stamp the current character",
     "Eraser (E): blank to spaces", "Fill (F): the run of equal characters",
     "Eyedropper (I): pick the character under the mouse", "Select (S): copy / cut / paste cells" };
-const char* const kToolNames[] = { "Type", "Pencil", "Eraser", "Fill", "Eyedropper", "Select" };
+const char* const kToolNames[] = { "Text", "Pencil", "Eraser", "Fill", "Eyedropper", "Select" };
 
 const char* const kHelp =
-    "Type tool\n"
-    "  Click a cell, then type: the keys are text, not shortcuts. Esc,\n"
-    "  another tool or leaving the window ends it.\n"
-    "  While this window has the focus its keys are its own (none reaches\n"
-    "  the Apple II); click the Apple II screen to type to it.\n"
+    "Text tool\n"
+    "  Click a cell, then type: the keys fill the page's memory cell after\n"
+    "  cell; at the end of a row the cursor goes on to the start of the\n"
+    "  next one. Once the last cell is written the page is full: further\n"
+    "  keys write nothing (the page does not scroll).\n"
+    "  While the Text tool is selected every key types, none is a tool\n"
+    "  shortcut: a key with no cursor on places one (under the mouse, else\n"
+    "  where it last was) and types there.\n"
     "  Arrows move, Return = next row at the column clicked,\n"
-    "  Backspace = step back and blank, Delete = blank, Esc = done.\n"
+    "  Backspace = step back and blank, Delete = blank.\n"
+    "  Esc ends the typing; a second Esc leaves the Text tool.\n"
+    "  A click in the character grid types that code at the cursor\n"
+    "  (inverse, flashing, MouseText). On a French, German or UK character\n"
+    "  set the accented letters it draws can be typed.\n"
+    "  While this window has the focus its keys are its own (none reaches\n"
+    "  the Apple II, the Alt keys included); click the Apple II screen to\n"
+    "  type to it.\n"
+    "\n"
+    "The page\n"
+    "  The window opens on the page the Apple II shows; a line in the top\n"
+    "  bar says when the page edited is not the one on screen.\n"
     "\n"
     "Mouse\n"
     "  Left       the current tool        Right drag  blank to spaces\n"
     "  Alt+Left   eyedropper              Wheel/pinch zoom\n"
     "\n"
-    "Keys (cursor off)\n"
-    "  T P E F I S   type pencil eraser fill eyedropper select\n"
+    "Keys (another tool than Text)\n"
+    "  T P E F I S   text pencil eraser fill eyedropper select\n"
     "  G grid   +/- zoom   Del blank the selection\n"
     "  Ctrl+Z / Ctrl+Y undo/redo   Ctrl+C/X/V copy/cut/paste\n"
     "\n"
@@ -173,7 +190,10 @@ void TextEditor::renderTopBar()
         // Every pick drives the screen to it; page 2 under 80STORE needs
         // 80STORE off, which the host does and says (showPickOnScreen).
         auto show = [&](bool p2, bool c80) {
-            col80Wanted = c80;
+            pickedByHand = true;        // the window opens on this pick from now on
+            col80Wanted = c80;          // the preferences (saved), no longer
+            page2Wanted = p2;           // a page opened on
+            openedOn = false;
             switchPage(p2, c80);
             showPickOnScreen();
         };
@@ -187,7 +207,15 @@ void TextEditor::renderTopBar()
         ImGui::EndDisabled();
         bool keep = hold.armed;
         row.next(hgrpaint::layout::checkboxWidth("Keep on screen"));
-        if (ImGui::Checkbox("Keep on screen", &keep)) setKeepOnScreen(keep);
+        if (ImGui::Checkbox("Keep on screen", &keep)) {
+            pickedByHand = true;
+            if (openedOn) {             // the page opened on becomes the pick
+                page2Wanted = page2;
+                col80Wanted = openedCol80;
+                openedOn = false;
+            }
+            setKeepOnScreen(keep);
+        }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", hgrpaint::kKeepOnScreenTip);
     }
     {   // Files.
@@ -219,12 +247,19 @@ void TextEditor::renderTopBar()
     else std::snprintf(rung, sizeof rung, "%dx", kZoomLadder[zoomIdx]);
     const float rungW = ImGui::CalcTextSize("16x").x;
     row.keep(groupWidth({ib, rungW, ib, ib}));
-    if (flowButton(row, ICON_FA_MAGNIFYING_GLASS_MINUS, "Zoom out (-, wheel, pinch)")) zoomStep(-1);
+    // With the Text tool selected - + and G are typed into the page: the
+    // tooltips name those keys only when another tool is selected.
+    const bool keysType = tool == Tool::Type;
+    if (flowButton(row, ICON_FA_MAGNIFYING_GLASS_MINUS,
+                   keysType ? "Zoom out (wheel, pinch; - with another tool than Text)"
+                            : "Zoom out (-, wheel, pinch)")) zoomStep(-1);
     row.next(rungW);
     ImGui::AlignTextToFramePadding();
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (rungW - ImGui::CalcTextSize(rung).x) * 0.5f);
     ImGui::TextUnformatted(rung);
-    if (flowButton(row, ICON_FA_MAGNIFYING_GLASS_PLUS, "Zoom in (+, wheel, pinch)")) zoomStep(+1);
+    if (flowButton(row, ICON_FA_MAGNIFYING_GLASS_PLUS,
+                   keysType ? "Zoom in (wheel, pinch; + with another tool than Text)"
+                            : "Zoom in (+, wheel, pinch)")) zoomStep(+1);
     if (flowButton(row, ICON_FA_EXPAND, "Fit the page to the window (it then follows the window)"))
         wantFit = true;
 
@@ -232,7 +267,9 @@ void TextEditor::renderTopBar()
     row.keep(groupWidth({hgrpaint::layout::checkboxWidth("Grid"), helpW}));
     row.next(hgrpaint::layout::checkboxWidth("Grid"));
     ImGui::Checkbox("Grid", &showGrid);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Cell grid over the page (G)");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", keysType ? "Cell grid over the page (G with another tool than Text)"
+                                         : "Cell grid over the page (G)");
     row.next(helpW);
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("(?)");
@@ -255,7 +292,6 @@ void TextEditor::showPickOnScreen()
     host->setDisplayModeText(col80, page2);
     const std::string note = host->takeDisplayNote();   // "80STORE switched off …"
     if (!note.empty()) status = note;
-    watchShown = true;
 }
 
 // Keep on screen: the hold redoes the pick when the program takes the page off
@@ -268,15 +304,32 @@ void TextEditor::setKeepOnScreen(bool on)
     hgrpaint::armPageHold(host, hold, this);               // ONE hold per host
 }
 
+// And, not held, a line whenever the page edited is not the one on the
+// Apple II's screen (another page, the other width, graphics): typing there
+// changes nothing visible, which read as a broken editor. From the live
+// switches every frame — not only after a pick from this window — but shown
+// only once the page has been off the screen for kOffScreenNoteFrames UI
+// frames (half a second at a 60 Hz UI, longer at a lower rate): a program
+// that flips pages every frame shows it half the time, and a note that
+// blinked with every flip was removed on 2026-12-03.
 void TextEditor::renderHoldStatus(Flow& row)
 {
-    if (!watchShown || !liveKnown) return;
+    if (!liveKnown) { offScreenFrames = 0; return; }
     const hgrpaint::ShownPageLoss why = hgrpaint::shownPageLoss(
         4, page2, col80, live.text, live.hires, live.page2, live.col80, live.an3Off, live.store80, live.iie);
     std::string released;
     const std::string held = hgrpaint::stepPageHold(host, hold, this, why, 4, page2, col80, released);
     if (!released.empty()) status = released;
-    if (!held.empty()) hgrpaint::layout::holdNote(row, held, hgrpaint::kKeepOnScreenTip);
+    if (!held.empty()) { hgrpaint::layout::holdNote(row, held, hgrpaint::kKeepOnScreenTip); return; }
+    const ScreenText s = screenText();
+    const PageOnScreen where = pageOnScreen(s, page2, col80);
+    offScreenFrames = where == PageOnScreen::Same ? 0 : std::min(offScreenFrames + 1, 1000);
+    const std::string note = pageOnScreenNote(where, s);
+    if (!note.empty() && offScreenFrames >= kOffScreenNoteFrames)
+        hgrpaint::layout::holdNote(row, note,
+            "What is typed goes to this page's memory, which the screen does not show now.\n"
+            "Pick the page on screen with the page and width buttons, or show this one\n"
+            "(a page button puts it on screen; Keep on screen keeps it there).");
 }
 
 // ── The side panel: tools, the tool's options, the character grid ───────────
@@ -313,8 +366,8 @@ void TextEditor::renderToolPanel()
     switch (tool) {
     case Tool::Type:
         ImGui::TextWrapped("%s", typing()
-            ? "Typing: the keys go to the page. Esc ends; click the Apple II screen to type to it."
-            : "Click a cell, then type. To type to the Apple II, click its screen.");
+            ? "Typing: the keys go to the page, a full row goes on to the next. Esc ends; click the Apple II screen to type to it."
+            : "Click a cell, or just type: the text fills the page and wraps at the end of a row. Esc leaves the Text tool; to type to the Apple II, click its screen.");
         break;
     case Tool::Pencil:
         ImGui::TextWrapped("Stamps the current character (pick it below).");
@@ -376,10 +429,16 @@ void TextEditor::renderPicker()
                          std::clamp(static_cast<int>((m.x - p0.x) / cw), 0, 15);
         box(code, IM_COL32(120, 180, 255, 255), 1.0f);
         const ScreenChar s = decodeScreenCode(static_cast<uint8_t>(code), altChar, lowercase());
-        ImGui::SetTooltip("$%02X  '%c'  %s", code, s.ascii, attrName(s.attr));
+        ImGui::SetTooltip("$%02X  '%s'  %s%s", code,
+                          shownChar(s).c_str(),
+                          attrName(s.attr), typing() ? "\nClick: type it at the cursor" : "");
         if (ImGui::IsItemClicked()) {
             current = static_cast<uint8_t>(code);
-            if (tool == Tool::Type || tool == Tool::Select || tool == Tool::Eyedropper)
+            // Typing: the code goes in at the cursor, the Text tool stays —
+            // the way to enter what no key types (inverse, flashing,
+            // MouseText). Otherwise it becomes the Pencil's character.
+            if (typing()) typeCode(static_cast<uint8_t>(code));
+            else if (tool == Tool::Type || tool == Tool::Select || tool == Tool::Eyedropper)
                 pickTool(Tool::Pencil);
         }
     }
@@ -387,6 +446,14 @@ void TextEditor::renderPicker()
 }
 
 // ── Bottom: the attribute, the current character, the status line ──────────
+
+// The character a decoded code shows, as UTF-8: a national set's letter where
+// it redrew the position (MouseText is glyphs by index, never a letter).
+std::string TextEditor::shownChar(const ScreenChar& s) const
+{
+    const unsigned c = static_cast<unsigned char>(s.ascii);
+    return utf8Char(s.attr == Attr::MouseText ? c : nationalGlyphAt(c, national));
+}
 
 void TextEditor::renderBottom()
 {
@@ -447,8 +514,8 @@ void TextEditor::renderBottom()
         const uint16_t a = cellAddress(hoverX, hoverY, &aux);
         const uint8_t code = cellAt(hoverX, hoverY);
         const ScreenChar s = decodeScreenCode(code, altChar, lowercase());
-        std::snprintf(where, sizeof where, "x=%2d y=%2d  byte=$%04X%s  $%02X '%c' %s", hoverX, hoverY, a,
-                      col80 ? (aux ? " aux" : " main") : "", code, s.ascii, attrName(s.attr));
+        std::snprintf(where, sizeof where, "x=%2d y=%2d  byte=$%04X%s  $%02X '%s' %s", hoverX, hoverY, a,
+                      col80 ? (aux ? " aux" : " main") : "", code, shownChar(s).c_str(), attrName(s.attr));
     } else {
         std::snprintf(where, sizeof where, "x=-- y=--  byte=$----");
     }
@@ -462,6 +529,8 @@ void TextEditor::renderBottom()
     if (typing())
         std::snprintf(typed, sizeof typed, "Typing %s \xE2\x80\x94 Esc ends; click the Apple II screen to type to it",
                       attrName(typedAttr()));
+    else if (focused && tool == Tool::Type)
+        std::snprintf(typed, sizeof typed, "Keys: a key starts typing here \xE2\x80\x94 Esc leaves the Text tool");
     else if (focused)
         std::snprintf(typed, sizeof typed, "Keys: this editor (click the Apple II screen to type to it)");
     else

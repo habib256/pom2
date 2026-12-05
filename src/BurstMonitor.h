@@ -27,12 +27,22 @@
 // assumed to have seen this frame's burst on the frames before. A re-render
 // of one frame (60 Hz UI over 50 Hz PAL) stays byte-identical, and an effect
 // a program repeats every frame is shown as the monitor has settled on it —
-// except the one pattern found that never settles (a fuzz of 6 000 frames,
-// bug hunt 2026-12-04): TEXT on every third line with full bursts between.
-// Its answer repeats over seven frames and moves three lines a frame; POM2
-// shows one instant of it — a grey picture with nine single inverted lines,
-// standing still, where the iron would show them crawling [F: what a real
-// monitor does with that is not known]. An odd number of burst-less lines
+// except a pattern it does not settle on. The first found (a fuzz of 6 000
+// frames, bug hunt 2026-12-04): TEXT on every third line with full bursts
+// between — a grey picture with nine PAIRS of inverted lines (gain 0.28, then
+// a fading 0.12 line; single lines before the fade of the cut) that move three
+// lines a frame and come round after seven frames. There are more (bug hunt
+// 2026-12-05): a burst-less line every fifth line with full bursts between
+// walks with period 2 for most phases of the frame's wrap (a pair of inverted
+// lines shown every other frame, 25 Hz); every sixth line with 3-state bursts
+// between, period 3 (every visible line killed: only the state walks); every
+// seventh, period 2 (visible); every eighth, period 5 (every line killed
+// again). The list is not closed. Such a frame is shown as
+// its own step of that walk, by the emulated frame's number: the lines crawl
+// (they stood still on one instant until 2026-12-05). [F] What a real
+// monitor does with that pattern is not known; this is the model's own
+// answer, followed frame by frame. Settled by: a video capture of the JVC
+// showing TEXT on every third line over full bursts. An odd number of burst-less lines
 // settles on this monitor (the Philips model cuts such a frame whole). The transient of a mode change,
 // a few frames on real iron, is not modelled. [F] settled by: a video
 // capture of a real monitor across a TEXT -> graphics switch.
@@ -55,14 +65,16 @@ enum class LineChroma : uint8_t {
     VInverted  = 2,   ///< PAL: the decoder's switch out of step, R-Y negated
     VCancelled = 3,   ///< PAL: the delay line averaged an in-step and an
                       ///< out-of-step line — R-Y cancels, B-Y stays
-    Reduced    = 4,   ///< PAL: colour coming back, chroma partly restored
+    Reduced    = 4,   ///< PAL: chroma partly there — coming back after the
+                      ///< killer releases, or fading out after a cut
 };
 
 /// The same answer as numbers, for pipelines that scale chroma: `gain` the
 /// chroma amplitude (0 killed, 1 full; above 1 where the PAL monitor's A.C.C.
 /// raised it after weak bursts — the code stays Normal), `v` the R-Y factor after the PAL
-/// delay line (+1, 0, -1), `relative` the R-Y factor of this line alone
-/// before the delay line (+1 / -1; 0 when killed).
+/// delay line (+1, 0, -1), `relative` the switch's sign on this line alone,
+/// before the delay line (+1 / -1, killed or not — the OE demod's own delay
+/// line signs each line's R-Y with it before averaging).
 struct LineColour {
     float  gain     = 1.0f;
     float  v        = 1.0f;
@@ -167,10 +179,12 @@ struct NtscColourKiller {
 /// against it) and the flip-flop toggles when it is back above kIdentHigh
 /// (the constants' block below, with its sources). The killer acts below
 /// kOff and releases above kOn; the colour is also muted while a recharge
-/// runs. Killing drops the saturation voltage at once; releasing lets it
-/// climb back over kSatRampLines, and chroma only shows above kSatThreshold
-/// of the way (the floor of the control range): colour returns several
-/// lines after the burst. The picture's
+/// runs. Cut, the colour fades out over kCutLines; releasing lets the
+/// saturation voltage climb back — from the bottom when the fade had
+/// finished, from where it stood otherwise — over
+/// kSatRampLines, chroma only showing above kSatThreshold of the way (the
+/// floor of the control range): colour returns several lines after the
+/// burst. The picture's
 /// R-Y comes out as (relative + the previous line's) / 2.
 ///
 /// [A] Real PAL //e + JVC TM-1010PN, photographs, 2026-11-28 (private test
@@ -188,8 +202,10 @@ struct NtscColourKiller {
 ///     before the first visible line, on every line to the bottom:
 ///     - 2-state bursts: the first visible line is already grey — the killer
 ///       acts within 16 lines of the full bursts stopping (that 15 would not
-///       suffice is a further report, not a photograph [F]; the present
-///       model kills with a 10-line lead);
+///       suffice is a further report, not a photograph [F]; the model
+///       leaves a trace on the first visible line with a 15-line lead of
+///       2-state bursts, gain 0.08, and none with 16 — the PalDecoder
+///       block below);
 ///     - 1-state bursts: grey down to visible line 8, the negated colour
 ///       rises over lines 9-12 and stays to the bottom — killed by line 16,
 ///       colour back at ~25, full at ~28.
@@ -202,8 +218,9 @@ struct NtscColourKiller {
 ///     does better (ten variants; the kill must be fast from a weak drive and
 ///     the release slow from a strong one), and the mechanism was the
 ///     missing piece — the Schmitt trigger and recharge of the constants'
-///     block below, which holds all four transitions. DEV § Colour burst
-///     per scanline.
+///     block below, which held three of the four transitions; the fourth
+///     (the negated colour's three lines) came on 2026-12-05 with the fade
+///     of the cut, kCutLines. DEV § Colour burst per scanline.
 /// [F] The values themselves are the IC's internal currents and external
 ///     RCs. The external ones are known since 2026-12-04 (the block above);
 ///     the internal currents are not. AccurApple's whole-frame killer
@@ -221,6 +238,36 @@ enum class PalMonitor : std::uint8_t {
     /// author's model of his own monitor, restated. [D].
     PhilipsCm8802 = 1,
 };
+inline constexpr int kPalMonitorCount = 2;
+
+/// A PalMonitor's spelling as a host writes it — the desktop's `pal_monitor`
+/// setting, the libretro core option, pom2_headless's --pal-monitor, the
+/// corpus manifest's `pal-monitor`. One table for all of them; NUL-terminated
+/// compares, so this header takes no <string>.
+inline constexpr const char* palMonitorKey(PalMonitor m)
+{
+    return m == PalMonitor::PhilipsCm8802 ? "philips_cm8802" : "jvc_tm1010pn";
+}
+/// Strict, for a name a user typed: true, with `out` set, only for a spelling
+/// palMonitorKey gives.
+inline bool parsePalMonitorKey(const char* key, PalMonitor& out)
+{
+    for (int i = 0; key && i < kPalMonitorCount; ++i) {
+        const auto m = static_cast<PalMonitor>(i);
+        const char* a = key;
+        const char* b = palMonitorKey(m);
+        while (*a != '\0' && *a == *b) { ++a; ++b; }
+        if (*a == *b) { out = m; return true; }
+    }
+    return false;
+}
+/// Lenient, for a stored setting: an unknown or absent name is the JVC, the
+/// default.
+inline PalMonitor palMonitorFromKey(const char* key)
+{
+    PalMonitor m = PalMonitor::JvcTm1010pn;
+    return parsePalMonitorKey(key, m) ? m : PalMonitor::JvcTm1010pn;
+}
 
 struct PalDecoder {
     /// THE IDENTIFICATION, SINCE 2026-12-04: a Schmitt trigger and an active
@@ -262,18 +309,38 @@ struct PalDecoder {
     ///         transition                         photographs   model   before
     ///         1-state colour appears (line)      10.2          10.4    8.5
     ///         colour back after 2-state lines     7.5           7.4    8.5
-    ///         negated colour ends after a run     2.7-4.2       0.5    0.5
+    ///         negated colour ends after a run     2.7-4.2       3.2    0.5
     ///         normal colour back after it        14.9-16.1     15.4   10.5
     ///
     ///     with the killer acting by the first visible line 16 lines after
-    ///     full bursts stop. Three of the four; the third is NOT met: the
-    ///     negated colour ends at once where the photographs hold it about
-    ///     three lines. A saturation voltage that falls over nine lines met
-    ///     it (tried the same day) but only on a knife's edge — a 5 % change
-    ///     of any constant broke the 16-line kill — so it is not in: these
-    ///     eight hold under that change. The report that a 15-line lead does
-    ///     not suffice is not met either (the model kills with a 10-line lead).
-    /// [F] All eight values are fitted. Settled by: a scope on pin 13.
+    ///     full bursts stop, and a trace of colour left on that line with a
+    ///     15-line lead of 2-state bursts (gain 0.077 from the decoder, 0.079
+    ///     with the A.C.C.) — the report that 15 does not suffice. With
+    ///     burst-less lines instead, a 15-line lead leaves no trace (14 does).
+    ///     THE CUT IS A FADE (2026-12-05): cut by the killer or by a
+    ///     recharge, the colour goes down over kCutLines instead of on the
+    ///     line — the third transition, which ended at once (0.5) until
+    ///     then. It is a quantity of its own: in every fitted case the fade
+    ///     has finished when the colour returns, and the saturation voltage
+    ///     restarts from the bottom, so the three returns are untouched (the
+    ///     same figures to the hundredth), and the four TRANSITIONS hold when
+    ///     any one of the nine constants moves by 5 % (each by a line at
+    ///     most). The 16-line kill does NOT: kIdentLines x1.04 already leaves
+    ///     gain 0.08 on the first visible line with a 16-line lead (the other
+    ///     eight at +-5 % keep it). The killer itself acts about ten lines
+    ///     after the full bursts stop and the fade spends the margin it had,
+    ///     so by construction the kill sits on the edge the 15/16-line report
+    ///     describes. Making the saturation voltage itself fall
+    ///     slowly had met the figure only on a knife's edge (2026-12-04: the
+    ///     voltage then was not at the bottom when a short recharge ended,
+    ///     and the returns moved by whole lines), and so had letting the
+    ///     A.C.C. gain reach the identification (2026-12-05, tried and left).
+    /// [F] kCutLines is fitted to that one figure and to the 15/16-line
+    ///     report; what in the IC makes it — the saturation control's
+    ///     capacitor discharging is the likely reading — no document says.
+    ///     Settled by: a scope on pin 13, or on the saturation control's
+    ///     capacitor, across a cut.
+    /// [F] All nine values are fitted. Settled by: a scope on pin 13.
     static constexpr float kIdentLines     = 4.9f;    ///< detector time constant, lines
     static constexpr float kIdentLow       = 0.074f;  ///< Schmitt: error found below -kIdentLow
     static constexpr float kIdentHigh      = 0.20f;   ///< Schmitt: recharge ends above; flip-flop toggles
@@ -282,6 +349,7 @@ struct PalDecoder {
     static constexpr float kOff            = 0.060f;  ///< killer acts below
     static constexpr float kSatRampLines   = 8.4f;    ///< saturation recovery, lines
     static constexpr float kSatThreshold   = 0.77f;   ///< chroma starts this far up
+    static constexpr float kCutLines       = 6.5f;    ///< colour fades out over, lines
 
     /// The A.C.C. (added 2026-12-02; independent of the constants above).
     /// [B, by analogy — another maker's IC; the monitor's AN5625N has an "ACC
@@ -339,6 +407,8 @@ struct PalDecoder {
     bool  recharging = false;   ///< identification error found, capacitor being recharged
     bool  colour = false;
     float saturation = 0.0f; ///< 0 killed .. 1 the user's setting
+    float fade = 0.0f;       ///< the chroma still shown while the colour is cut
+    bool  wasOn = false;     ///< colour was shown on the line before (a release is seen)
     float accPeak = 1.0f;    ///< the A.C.C.'s held burst level (full burst = 1)
     float accGain = 1.0f;    ///< chroma gain the A.C.C. applies
 
@@ -527,10 +597,14 @@ LineChroma lineChromaOf(const LineColour& c);
 /// given, receives the numbers (LineColour) — what a pipeline that scales
 /// chroma, or runs the delay line itself (the OE demod's PAL mode), needs.
 /// `palMonitor` picks the PAL monitor (ignored on NTSC).
+/// `frameIndex` is the emulated frame's number: it matters only for a burst
+/// pattern the JVC model does not settle on (the file's header), which is
+/// shown as that frame's step of the monitor's walk.
 void monitorLineChroma(const ColourBurstFrame& frame, VideoStandard standard,
                        std::array<LineChroma, 192>& out,
                        std::array<LineColour, 192>* detail = nullptr,
-                       PalMonitor palMonitor = PalMonitor::JvcTm1010pn);
+                       PalMonitor palMonitor = PalMonitor::JvcTm1010pn,
+                       std::uint32_t frameIndex = 0);
 
 } // namespace pom2
 

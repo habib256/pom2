@@ -112,8 +112,8 @@ void MainWindow::loadCrtSettings()
     // Which PAL monitor answers the colour burst (BurstMonitor.h PalMonitor).
     // Machine-facing like the two above: one setting, not one per monitor.
     if (display)
-        display->setPalMonitor(settings->getString("pal_monitor", "jvc_tm1010pn") ==
-                               "philips_cm8802" ? 1 : 0);
+        display->setPalMonitor(static_cast<int>(pom2::palMonitorFromKey(
+            settings->getString("pal_monitor", "").c_str())));
     if (display)
         display->setCrossColour(settings->getFloat("pal_cross_colour", pom2::kCrossColourGain));
 
@@ -443,10 +443,13 @@ void MainWindow::renderNtscSettingsWindow()
                "%.1f MHz");
 
         // The PAL monitor: how the killer and the identification answer a
-        // shortened or missing colour burst (BurstMonitor.h). Every composite
-        // pipeline (mono and RGB carry no burst), PAL //e only; live with the glass off, like the knobs
-        // below. Only the JVC was measured: the tooltip says so.
-        demodLive([&] {
+        // shortened or missing colour burst (BurstMonitor.h). Shown on the
+        // composite colour pipelines only (mono and RGB carry no burst, so
+        // the section would change nothing there); the choice is the PAL
+        // //e's, every other machine shows its one NTSC monitor. Live with
+        // the glass off, like the knobs below. Only the JVC was measured:
+        // the tooltip says so.
+        if (display && display->compositeColourPipeline()) demodLive([&] {
             ImGui::SeparatorText("Monitor");
             // The PAL //e's colour circuit, not the video standard: a //c PAL
             // or a ][+ on 50 Hz has the timing and none of it, and the
@@ -462,8 +465,8 @@ void MainWindow::renderNtscSettingsWindow()
                 int which = display ? display->palMonitor() : 0;
                 if (ImGui::Combo("##burstmonitor", &which, kPalMonitors, 2) && display) {
                     display->setPalMonitor(which);
-                    settings->setString("pal_monitor",
-                                        which == 1 ? "philips_cm8802" : "jvc_tm1010pn");
+                    settings->setString("pal_monitor", pom2::palMonitorKey(
+                                        static_cast<pom2::PalMonitor>(display->palMonitor())));
                 }
                 monitorHovered = ImGui::IsItemHovered();
                 // Cross-colour: the fine coloured texture of a line whose

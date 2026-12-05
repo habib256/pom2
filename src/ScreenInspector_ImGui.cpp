@@ -631,7 +631,7 @@ void ScreenInspector_ImGui::render(EmulationController& ctrl, Apple2Display& dis
         bool openMenu = false;
         ImGui::BeginChild("##switches", ImVec2(0, 0), true);
         ImGui::TextDisabled("%s", beamComposite
-            ? "Above the beam: the frame in progress. Below it: the previous frame. (No vertical-blanking throws.)"
+            ? "Above the beam: the frame in progress. Below it, and in vertical blanking: the previous frame."
             : running ? "The last complete frame."
                       : "The last COMPLETE frame - tick Beam view for the one in progress.");
         if (thrown.empty()) {

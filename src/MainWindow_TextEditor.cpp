@@ -37,8 +37,14 @@
 void MainWindow::renderTextEditorWindow()
 {
     bool& open = show(pom2::PanelId::TextEditor);
+    // The open flag every frame, so the editor tells a TRUE open (closed ->
+    // open: it then follows the page on screen) from a docked tab coming back.
+    if (textEditor_) textEditor_->noteWindowOpen(open);
     if (!open) return;
-    if (!textEditor_) textEditor_ = std::make_unique<textpaint::TextEditor>(hgrPaintHost.get());
+    if (!textEditor_) {
+        textEditor_ = std::make_unique<textpaint::TextEditor>(hgrPaintHost.get());
+        textEditor_->noteWindowOpen(true);
+    }
 
     // The catalog's title, the identity "###TextEditor" (the layouts dock it
     // by that name; renaming the window is one string in PanelCatalog.h).
@@ -48,9 +54,11 @@ void MainWindow::renderTextEditorWindow()
                                     textpaint::kRows * textpaint::kCellH * 3.0f + 150.0f),
                              ImGuiCond_FirstUseEver);
     if (ImGui::Begin(title.c_str(), &open)) {
-        // What the machine's character generator is, for the import dialog's
-        // "this page will look different" line: the toolbar's pick, or the
-        // file the profile loaded.
+        // What the machine's character generator is CALLED, for the import
+        // dialog's "this page will look different" line: the toolbar's pick,
+        // or the file the profile loaded. (Its national letters the editor
+        // reads off the glyphs the machine draws, not from this name.)
+        hgrPaintHost->setLiveDisplay(display.get());   // a card's picture on screen
         hgrPaintHost->setRunningCharSet(
             charRomLocale != pom2::CharRomLocale::ProfileDefault
                 ? std::string(pom2::charRomEntry(charRomLocale).displayName) : std::string(),

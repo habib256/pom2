@@ -93,8 +93,9 @@ static void glfw_char_callback(GLFWwindow* w, unsigned int codepoint)
     ImGui_ImplGlfw_CharCallback(w, codepoint);
     if (auto* mw = static_cast<MainWindow*>(glfwGetWindowUserPointer(w))) {
         // Skip the codepoint when ImGui is capturing keyboard (a text
-        // input field, etc.). Otherwise the Apple II eats every keystroke
-        // even when the user is editing a control widget.
+        // input field, a focused editor, etc.). Otherwise the Apple II eats
+        // every keystroke even when the user is editing a control widget.
+        // (The Alt → Apple-key rule is NOT this gate: HostAltKeys.h.)
         if (!ImGui::GetIO().WantCaptureKeyboard) mw->onChar(codepoint);
     }
 }
@@ -129,8 +130,15 @@ static void glfw_key_callback(GLFWwindow* w, int key, int sc, int action, int mo
         // the keyboard focus. F9 (screenshot) is routed the same way so
         // a screenshot can be triggered from a focused control widget.
         // Left/Right Alt = Open-Apple/Solid-Apple — routed unconditionally
-        // so the IIe/IIc/IIc+ firmware can observe consistent press/release
-        // edges via $C061/$C062 regardless of ImGui focus state.
+        // so onKey always knows which Alt is PHYSICALLY held (whatever ImGui
+        // captures: a mouse button held on the Apple II screen makes
+        // WantCaptureKeyboard true too) and keeps tracking the Right Alt for
+        // its AltGr tests. What the guest sees at $C061/$C062 is decided
+        // there (HostAltKeys.h): not while the user TYPES TEXT — an ImGui
+        // text field, an editor whose keys are text — where a macOS AZERTY
+        // Option types [ ] { } | and is no fire button; shown again the
+        // frame the typing ends with the Alt still held; and shown for an
+        // F11 / F12 reset whatever the typing (Open-Apple + Ctrl-Reset).
         // Ctrl+Shift+P (command palette) joins the unconditional set so the
         // palette is reachable even from a focused text field — same rationale
         // as F11/F12: the user must always have a way out.

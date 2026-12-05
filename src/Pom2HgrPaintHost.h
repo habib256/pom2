@@ -126,10 +126,15 @@ public:
     bool characterSetGlyphs(int set, bool altChar, CharSetGlyphs& out) override;
     void renderTextPageInSet(int set, const uint8_t* main1k, const uint8_t* aux1k,
                              bool col80, bool altChar, uint32_t* outRgba, bool mono) override;
-    /// What the machine's generator is: the catalogue name when the user
-    /// picked one (empty otherwise) and the file it was read from. MainWindow
-    /// knows both; the Text editor's glue sets them before each draw.
+    /// What the machine's generator is called: the catalogue name when the
+    /// user picked one (empty otherwise) and the file it was read from — the
+    /// import dialog's first row. MainWindow knows both; the Text editor's
+    /// glue sets them before each draw. (Its national variant is read off its
+    /// glyphs by the editor, never from these: a session load leaves them.)
     void setRunningCharSet(const std::string& catalogName, const std::string& path);
+    /// The machine's screen, for liveVideo's `cardPicture` (whose picture its
+    /// last render put on the monitor). Null: never a card picture.
+    void setLiveDisplay(const Apple2Display* d) { liveDisplay_ = d; }
     bool textFlashPhase() const override;
     bool setAltCharSet(bool on) override;
     std::string takeDisplayNote() override;
@@ -155,6 +160,7 @@ private:
     int setRomLoaded_ = -1;
     int failedSet_ = -1;                   // the set that could not be read, until characterSets()
     std::string runningSetName_, runningSetPath_;
+    const Apple2Display* liveDisplay_ = nullptr;   // setLiveDisplay
 
     // Stage the scratch soft switches for one of the three editor regimes and
     // render it. `page8k`/`aux8k` are page-relative editor bytes.

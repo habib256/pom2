@@ -262,7 +262,24 @@ bool Core::loadState(const void* data, std::size_t size, const StateBackings& ba
 
     sessionio::Reader reader(static_cast<const uint8_t*>(data), size);
     reader.pos = sizeof(kSdkStateMagic);
-    if (reader.u8() != static_cast<uint8_t>(state.machine) || reader.u32() != state.audioSampleRate)
+    // Two names for one machine still load each other's states, one way:
+    // - The 1977 ][ is the ][+'s board: a state its host saved as
+    //   AppleIIPlus, before Machine::AppleII existed (the libretro core's ][),
+    //   loads into an AppleII.
+    // - A named machine without the //c's wiring (the ][, ][+, //e, //e
+    //   Enhanced) is a Custom with its CPU and memory fixed (resolve()), so a
+    //   state saved as Custom loads into it: libretro-v1.3.1 built a Custom
+    //   whenever its Processor option was set, to the machine's own CPU too.
+    // Neither lets another machine through: the machine section below still
+    // refuses another CPU, another memory or another firmware. The //c and
+    // //c+ plug hardware a Custom does not have, and take no Custom state.
+    const uint8_t savedMachine = reader.u8();
+    const bool customOfThisMachine = savedMachine == static_cast<uint8_t>(Machine::Custom) &&
+        (state.machine == Machine::AppleII || state.machine == Machine::AppleIIPlus ||
+         state.machine == Machine::AppleIIe || state.machine == Machine::AppleIIeEnhanced);
+    const bool sameBoard = savedMachine == static_cast<uint8_t>(state.machine) || customOfThisMachine ||
+        (state.machine == Machine::AppleII && savedMachine == static_cast<uint8_t>(Machine::AppleIIPlus));
+    if (!sameBoard || reader.u32() != state.audioSampleRate)
         return fail("SDK snapshot machine or sample rate differs");
     if (!reader.need(6)) return fail("Invalid SDK game-port state");
     const auto* paddles = reader.data + reader.pos;

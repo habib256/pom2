@@ -106,7 +106,16 @@ std::vector<Memory::VideoEvent> Memory::beamViewEventsLocked() const
         foldVideoEvent(current, e.kind, e.value);
     }
     // In vertical blanking the frame in progress is complete on the tube.
-    if (rel >= kLineCycles * kVisibleLines) return out;
+    // The blanking lines the monitor saw BEFORE it are the published
+    // frame's (below: why the burst needs them); a list without them showed
+    // a PAL //e's top lines in colour when the beam stood in blanking and
+    // grey when it stood in the picture (bug hunt 2026-12-05).
+    if (rel >= kLineCycles * kVisibleLines) {
+        for (const VideoEvent& e : publishedEvents_)
+            if (e.scanline >= kVisibleLines)
+                out.push_back({e.emuCycle + frame, e.scanline, e.kind, e.value, e.pc});
+        return out;
+    }
 
     // What the previous frame was showing at this same position.
     DisplayState previous = publishedFrameStart_;
@@ -133,9 +142,14 @@ std::vector<Memory::VideoEvent> Memory::beamViewEventsLocked() const
 
     // The rest of the previous frame, one frame later on the clock so the
     // list stays in order; its position on the line (cycle mod 65) is kept.
+    // Its vertical blanking too (bug hunt 2026-12-05): no picture line, but
+    // the colour burst of the blanking lines is what the monitor's killer and
+    // identification have just seen when the picture starts — a program that
+    // holds TEXT over the burst from above the picture had its top lines in
+    // colour in this view and grey on the screen. They are the published
+    // frame's own events, where a frame's list has them: after its picture.
     for (const VideoEvent& e : publishedEvents_) {
-        if (e.scanline >= kVisibleLines) continue;
-        if (e.emuCycle - videoPublishedStart_ < rel) continue;
+        if (e.scanline < kVisibleLines && e.emuCycle - videoPublishedStart_ < rel) continue;
         out.push_back({e.emuCycle + frame, e.scanline, e.kind, e.value, e.pc});
     }
     return out;

@@ -120,15 +120,50 @@ void Apple2Display::renderCompositeOeCpu(int rows)
     // switch — [B] TDA3560 (Philips 1986): "DELAY LINE" between the chroma
     // amplifier and the (B-Y)/(R-Y) demodulators. In step, the switch undoes
     // the Apple's own alternation and the average is a vertical chroma blur;
-    // out of step (the burst model's R-Y factor, demodRelV_) the two lines
-    // cancel or invert. The line above the picture is blanking: no chroma.
+    // out of step the two lines cancel or invert — each line signed by the
+    // burst model's switch (LineColour::relative, in demodRel_) before the
+    // average. The line above the picture is blanking: no chroma.
+    // THE KILLER IS TAKEN TO ACT AFTER THE DELAY LINE (2026-12-05) — an
+    // inference, the two readings below — so a line's gain multiplies the
+    // average, not what goes into it: the first killed line
+    // is grey, as in the other pipelines, where it used to keep half of the
+    // line above's chroma (the gain was applied before the average).
+    // [B] Panasonic "ICs for TV", AN5625N p. 292 (page image): pin 7 ->
+    //     band-pass amp -> colour control -> pin 5 -> the 1H delay line ->
+    //     pin 1, with pin 3 the direct signal, both into the "Delay Line
+    //     Matrix"; the Color Killer Det.'s only drawn output goes, through
+    //     Line Ident and the Static Flip-flop, into that matrix. JVC service
+    //     (schematic p. 12, as BurstMonitor.h cites it; signal PWB diagram)
+    //     manual No. 51180 (TM-1010PN), signal PWB diagram: the same blocks
+    //     around IC303 and DL302.
+    // [B, by analogy] the same data book, AN5622 (p. 261) and AN5620X (p. 376), the same maker's
+    //     PAL chroma ICs: the block is drawn "DL Matrix / Killer / Blanking",
+    //     fed by the direct and the delayed inputs — the kill is in the
+    //     matrix. The AN5622 specifies the residual colour with the killer
+    //     on at the R-Y output.
+    // [F] The AN5625N's own sheet has no text on what its killer does, and
+    //     its drawing shows the killer detector's output on the
+    //     identification's path, not a kill being applied: "after" rests on
+    //     the sister ICs and on no arrow going anywhere else. THE OTHER
+    //     READING: the TDA3560, the analogy the burst model's saturation
+    //     ramp comes from (BurstMonitor.h), kills by pulling the saturation
+    //     control down, and that control is BEFORE its delay line — the
+    //     first killed line would then keep half of the line above, as this
+    //     demod drew it until today. Settled by: a scope on the AN5625N's
+    //     direct and delayed inputs (pins 3 and 1) while the killer acts.
+    //     The colour CONTROL is before the delay line on it ([B] above), so a
+    //     saturation that ramps would be averaged over two lines — the
+    //     model's returning ramp and fade are applied after, with the kill:
+    //     half a line's difference at most, inside the fit's error.
     // Until 2026-11-28 this knob flipped V on odd rows of a signal that never
     // alternated — every other row R-Y inverted (DEV § Colour burst).
     const bool delayLine = oeDemod_.palMode;
     const bool palEnc = palEncoder_;
     const pom2::palenc::ChromaMatrix em = pom2::palenc::chromaMatrix();
     std::array<float, kSignalWidth> uPrev{}, vPrev{}, uRow{}, vRow{};
-    const float xcAmount = crossColour_.load();   // once: one value for the frame
+    // Once: one value for the frame; times the monitor's colour control, as
+    // in finishBurstFrame (Apple2Display_Burst.cpp).
+    const float xcAmount = crossColour_.load() * pom2::palenc::kMonitorSaturation;
     pom2::PalCrossColourCache xcCache;            // each line's demodulation serves the next
 
     for (int y = 0; y < sh; ++y) {
@@ -139,8 +174,13 @@ void Apple2Display::renderCompositeOeCpu(int rows)
         // The line's colour burst (Apple2Display_Burst.cpp): the monitor's
         // chroma gain, and on PAL the text columns whose chroma the Apple cut.
         const std::uint64_t cut = demodChromaCut_[yi];
+        // A line cut in every column (a whole PAL text line) has no chroma to
+        // demodulate: skip its taps instead of testing the mask 17 times a
+        // sample (a full TEXT screen with Sharp text off cost 15-30 % more
+        // once whole lines were cut: a reviewer's measurement, 2026-12-05).
+        const bool noChroma = cut == ((std::uint64_t{1} << 40) - 1u);
         const float uGain = demodUGain_[yi];
-        const float vGain = delayLine ? demodRelV_[yi] : demodVGain_[yi];
+        const float vGain = demodVGain_[yi];
         const float* lk = demodLumaWide_[yi] ? lumaWide : lumaK;
         // Cross-colour on a PAL //e line whose trap is out and that keeps
         // its colour (BurstMonitor.h palCrossColour): the monitor's chroma
@@ -164,6 +204,7 @@ void Apple2Display::renderCompositeOeCpu(int rows)
                 const int   k = (xi + rowPhase) & 3;
                 const int   a = i < 0 ? -i : i;
                 Y += s * lk[a];                   // FIR luma (sum=1)
+                if (noChroma) continue;
                 U += c * sinP[k] * chromaK[a];    // FIR chroma (sum=2 → ×2 gain)
                 V += c * cosP[k] * chromaK[a];
             }
@@ -172,13 +213,23 @@ void Apple2Display::renderCompositeOeCpu(int rows)
                 U = em.uu * u0 + em.uv * v0;
                 V = em.vu * u0 + em.vv * v0;
             }
-            U *= uGain;
-            V *= vGain;
-            uRow[static_cast<std::size_t>(x)] = U;
-            vRow[static_cast<std::size_t>(x)] = V;
+            // The delay line averages the chroma as it LEFT the Apple; the
+            // monitor's gain — the killer — comes after it (header above).
             if (delayLine) {
-                U = 0.5f * (U + uPrev[static_cast<std::size_t>(x)]);
-                V = 0.5f * (V + vPrev[static_cast<std::size_t>(x)]);
+                // Each line's R-Y goes in with its own switch sign (the
+                // decoder's against the Apple's, demodRel_), so a line where
+                // the switch slips shows half the DIFFERENCE of the two
+                // lines' R-Y, as the real matrix does — LineColour::v, the
+                // sign of two equal lines averaged, would zero it. The gain
+                // alone comes after.
+                V *= demodRel_[yi];
+                uRow[static_cast<std::size_t>(x)] = U;
+                vRow[static_cast<std::size_t>(x)] = V;
+                U = 0.5f * (U + uPrev[static_cast<std::size_t>(x)]) * uGain;
+                V = 0.5f * (V + vPrev[static_cast<std::size_t>(x)]) * uGain;
+            } else {
+                U *= uGain;
+                V *= vGain;
             }
             if (xc && !(cut && ((cut >> (x / 14)) & 1u))) {
                 U += xcU[static_cast<std::size_t>(x)] * uGain;

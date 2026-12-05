@@ -19,7 +19,10 @@
 //
 // 1. The POLICY in KeyChord.h — GLFW-free by construction, so the AZERTY /
 //    QWERTZ / macOS-French cases that broke it can be driven here instead of
-//    on a borrowed laptop.
+//    on a borrowed laptop — and the host-Alt state machine in HostAltKeys.h
+//    (when a held Alt is Open- / Solid-Apple), driven through its orderings,
+//    plus a source check that MainWindow wires it (each frame, before each
+//    reset by key).
 //
 // 2. A SOURCE SCAN for the Emscripten GLFW entry points that are implemented
 //    as `abort('… not implemented.')` in the upstream port. An abort() tears
@@ -31,6 +34,7 @@
 //    and fails on any call site that is still compiled when __EMSCRIPTEN__ is
 //    defined.
 
+#include "HostAltKeys.h"
 #include "KeyChord.h"
 
 #include <cstdio>
@@ -39,6 +43,7 @@
 #include <unistd.h>
 #endif
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -147,6 +152,14 @@ void testAltAppleKeys()
     check(altDrivesAppleKeys(kModControl | kModAlt, true, /*windows=*/false,
                              /*isRightAlt=*/true),
           "…but the same modifiers elsewhere still do");
+
+    // The global chords are matched on their letter key's own mods, not on
+    // the Alt edge: Ctrl+Alt+F/G and the quick slots stay global from an editor.
+    check(routeHostKey(/*uiCaptures=*/true, /*global=*/true, false),
+          "Ctrl+Alt+F / Ctrl+Alt+G still route while an editor holds the keys");
+    check(quickSlotChord(kKey0 + 3, kModControl | kModAlt, false, false,
+                         /*typingText=*/false).action == QuickSlotKey::Load,
+          "Ctrl+Alt+3 loads slot 3 from a focused editor (not a text field)");
 }
 
 // ── 2. The Emscripten abort()-stub scan ─────────────────────────────────
@@ -336,6 +349,180 @@ bool scanFile(const std::string& path)
 // Open-Apple / Solid-Apple + key typed no key at all: GLFW sends no
 // character for an Alt chord (bug hunt 2026-10-23). The chord's key comes
 // from the layout name, with the //e's US shifted symbols.
+// ── HostAltKeys: the ORDERINGS, not just the predicates ─────────────────
+// Each check below fails if the typing gate, the reset hold, the re-publish
+// at the end of typing, the AltGr exclusions or the change detection is
+// taken out of HostAltKeys.h.
+using pom2::hostalt::HostAltKeys;
+using pom2::hostalt::typingText;
+
+bool lv(const HostAltKeys::Levels& l, bool open, bool solid, bool changed)
+{
+    return l.open == open && l.solid == solid && l.changed == changed;
+}
+
+void testTypingTextPredicate()
+{
+    // The caller's predicate never sees WantCaptureKeyboard: a mouse button
+    // held on the Apple II screen (WantCaptureKeyboard true, no text field,
+    // no editor) is NOT typing.
+    check(!typingText(/*wantTextInput=*/false, /*editorKeysAreText=*/false),
+          "mouse held on the Apple II screen is not typing");
+    check(typingText(true, false), "an active ImGui text field is typing");
+    check(typingText(false, true), "an editor that declared its keys text is typing");
+    check(typingText(true, true), "both is typing");
+}
+
+void testHostAltOrderings()
+{
+    {   // Alt down over the screen → typing starts → released → typing ends
+        // with Alt still down → pressed again → Alt up.
+        HostAltKeys h;
+        check(lv(h.onFrame(false), false, false, false), "idle frame: nothing, no change");
+        check(lv(h.onAlt(false, true, kModAlt, false), true, false, true),
+              "Left Alt over the screen presses Open-Apple");
+        check(lv(h.onFrame(false), true, false, false),
+              "a frame with no typing keeps it, and is no change");
+        check(lv(h.onFrame(true), false, false, true),
+              "typing starts: Open-Apple released while Alt is still held");
+        check(lv(h.onFrame(true), false, false, false), "still typing: stays up, no change");
+        check(lv(h.onFrame(false), true, false, true),
+              "typing ends with Alt still held: pressed again with NO new press edge");
+        check(lv(h.onAlt(false, false, 0, false), false, false, true), "Alt up releases");
+        check(!h.openApple() && !h.solidApple(), "nothing published at the end");
+    }
+    {   // Alt down while typing → nothing → typing ends → published.
+        HostAltKeys h;
+        h.onFrame(true);
+        check(lv(h.onAlt(true, true, kModAlt, false), false, false, false),
+              "Right Alt pressed while typing publishes nothing (Option types ] there)");
+        check(lv(h.onAlt(true, true, kModAlt, false), false, false, false),
+              "its auto-repeat while typing publishes nothing either");
+        check(lv(h.onFrame(false), false, true, true),
+              "typing ends with it held: Solid-Apple published");
+        check(lv(h.onAlt(true, false, 0, false), false, false, true), "released");
+    }
+    {   // Mouse held on the Apple II screen: the caller passes typingText()
+        // — false there — so a held Alt stays published across the click.
+        HostAltKeys h;
+        h.onAlt(false, true, kModAlt, false);
+        check(lv(h.onFrame(typingText(false, false)), true, false, false),
+              "Open-Apple + click on the Apple II screen keeps Open-Apple down");
+    }
+    {   // Reset while typing with Alt down publishes for the reset, and holds
+        // until the Alt is released.
+        HostAltKeys h;
+        h.onFrame(true);
+        h.onAlt(false, true, kModAlt, false);
+        check(!h.openApple(), "precondition: typing keeps Open-Apple up");
+        check(lv(h.onReset(), true, false, true),
+              "F12 while typing in the Debugger: Open-Apple published BEFORE the reset");
+        check(lv(h.onFrame(true), true, false, false),
+              "the next typing frame does not take it back before the ROM reads it");
+        check(lv(h.onAlt(false, false, 0, false), false, false, true), "Alt released ends it");
+        h.onAlt(false, true, kModAlt, false);
+        check(!h.openApple(), "a NEW press while still typing is not held by the old reset");
+        check(lv(h.onReset(), true, false, true), "a reset again shows it");
+    }
+    {   // Reset with no Alt held changes nothing; both Alts at a reset.
+        HostAltKeys h;
+        h.onFrame(true);
+        check(lv(h.onReset(), false, false, false), "reset with no Alt held: no change");
+        h.onAlt(false, true, kModAlt, false);
+        h.onAlt(true, true, kModAlt, false);
+        check(lv(h.onReset(), true, true, true), "both Alts held at a reset: both keys");
+        h.onAlt(true, false, kModAlt, false);
+        check(h.openApple() && !h.solidApple(), "releasing one Alt keeps the other's hold");
+    }
+    {   // Windows AltGr never publishes — not over the screen, not at a reset.
+        HostAltKeys h;
+        check(lv(h.onAlt(true, true, kModControl | kModAlt, /*windows=*/true), false, false, false),
+              "Windows AltGr (Right Alt with CONTROL) does not press Solid-Apple");
+        check(lv(h.onReset(), false, false, false), "nor at a reset");
+        check(h.rightAltDown(), "…but it is tracked as physically down (the chords' AltGr test)");
+        check(lv(h.onAlt(true, true, kModAlt, true), false, true, true),
+              "a later Right Alt press without CONTROL on Windows is Solid-Apple");
+        h.onAlt(true, false, 0, true);
+        check(lv(h.onAlt(false, true, kModControl | kModAlt, true), true, false, true),
+              "Windows Ctrl + LEFT Alt is Open-Apple (Open-Apple + Ctrl-Reset)");
+    }
+    {   // Linux AltGr (level 3): proven by a key typed with no ALT bit.
+        HostAltKeys h;
+        h.onAlt(true, true, kModAlt, /*windows=*/false);
+        check(h.solidApple(), "Right Alt on Linux starts as Solid-Apple");
+        check(lv(h.onKeyPress(kKeyA + ('Q' - 'A'), 0, false), false, false, true),
+              "a key with no ALT bit proves AltGr: Solid-Apple released");
+        check(lv(h.onAlt(true, true, kModAlt, false), false, false, false),
+              "its auto-repeat does not press it again");
+        check(lv(h.onReset(), false, false, false), "nor does a reset");
+        h.onAlt(true, false, 0, false);
+        check(lv(h.onAlt(true, true, kModAlt, false), false, true, true),
+              "the proof ends with the release");
+    }
+    {   // The setting.
+        HostAltKeys h;
+        h.onAlt(false, true, kModAlt, false);
+        check(lv(h.setSetting(false), false, false, true),
+              "keyboard_alt_apple_keys off while held releases Open-Apple");
+        check(lv(h.onReset(), false, false, false), "a reset does not override the setting");
+        check(lv(h.setSetting(false), false, false, false), "unchanged setting: no change");
+        check(lv(h.setSetting(true), true, false, true), "on again with Alt held shows it");
+        h.setSetting(false);
+        h.onAlt(false, false, 0, false);
+        check(lv(h.onAlt(false, true, kModAlt, false), false, false, false),
+              "with the setting off a press publishes nothing");
+    }
+    {   // Focus loss releases everything, holds included.
+        HostAltKeys h;
+        h.onFrame(true);
+        h.onAlt(false, true, kModAlt, false);
+        h.onAlt(true, true, kModAlt, false);
+        h.onReset();
+        check(lv(h.onFocusLost(), false, false, true), "focus loss releases both keys");
+        check(!h.rightAltDown(), "and forgets the physical Right Alt");
+        check(lv(h.onFrame(false), false, false, false),
+              "typing ending after a focus loss presses nothing");
+        check(lv(h.onFocusLost(), false, false, false), "a second focus loss: no change");
+    }
+}
+
+// ── The wiring: MainWindow drives the state machine ─────────────────────
+// The struct alone cannot fail if MainWindow stops calling it, so these read
+// the source: the per-frame typing poll, and every reset onKey issues is
+// preceded by onReset() on the same thread.
+std::string readSource(const char* rel)
+{
+    std::ifstream f(std::string(POM2_STR(POM2_SOURCE_DIR)) + "/" + rel);
+    return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+}
+
+void testHostAltWiring()
+{
+    const std::string in = readSource("src/MainWindow_Input.cpp");
+    check(!in.empty(), "MainWindow_Input.cpp readable for the wiring check");
+    check(in.find("hostAlt_.onFrame(pom2::hostalt::typingText(\n"
+                  "        ImGui::GetIO().WantTextInput, hgrpaint::layout::takeKeysAreText()))")
+              != std::string::npos,
+          "the frame poll feeds onFrame with typingText(WantTextInput, editor keys)");
+    check(in.find("WantCaptureKeyboard, hgrpaint") == std::string::npos &&
+          in.find("typingText(ImGui::GetIO().WantCaptureKeyboard") == std::string::npos,
+          "WantCaptureKeyboard is not the typing signal");
+    // Every reset onKey issues: onReset() first, within the same case.
+    for (const char* reset : {"controller->softReset();", "controller->hardReset();"}) {
+        const size_t at = in.find(reset);
+        const size_t pub = in.rfind("applyHostAlt(hostAlt_.onReset());", at);
+        check(at != std::string::npos && pub != std::string::npos && at - pub < 120,
+              reset[12] == 's' ? "F11 publishes the held Alts before softReset()"
+                               : "F12 publishes the held Alts before hardReset()");
+    }
+    check(in.find("applyHostAlt(hostAlt_.onFocusLost());") != std::string::npos,
+          "a host focus loss releases the Alts");
+    check(in.find("applyHostAlt(hostAlt_.setSetting(on));") != std::string::npos,
+          "the setting's change reaches the state machine");
+    check(in.find("if (!levels.changed) return;") != std::string::npos,
+          "an unchanged level is pushed as no input event");
+}
+
 void testAppleChordChar()
 {
     using pom2::keychord::appleChordChar;
@@ -535,6 +722,9 @@ int main()
     testAltGr();
     testCtrlLetter();
     testAltAppleKeys();
+    testTypingTextPredicate();
+    testHostAltOrderings();
+    testHostAltWiring();
     testAppleChordChar();
     testCtrlPunctuation();
     testLinuxAltGr();

@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <istream>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -68,6 +69,18 @@ struct Title {
     std::vector<std::string> tags;
     std::vector<Device>      devices;
     int                      bootSlot = 0;   ///< 0 = cold boot, the ROM's own scan
+    /// `pal-monitor` / `cross-colour`: a PAL //e's monitor (the desktop's
+    /// CRT Settings ▸ Monitor), at most one line of each a title. The name is
+    /// kept as written ("" = not named) and checked by pom2_corpus against the
+    /// one spelling table (BurstMonitor.h palMonitorKey, a layer above this
+    /// file), which names `palMonitorLine` when it refuses. An amount not
+    /// named stays empty and pom2_corpus leaves the SDK's own default
+    /// (Core::crossColour), so a title that names neither renders as before
+    /// and no copy of that default lives here.
+    std::string              palMonitor;
+    int                      palMonitorLine = 0;   ///< 0 = no pal-monitor line
+    std::optional<float>     crossColour;
+    int                      crossColourLine = 0;
     std::vector<Step>        steps;
     int                      line = 0;
 
@@ -82,7 +95,9 @@ struct Manifest {
 /// `out` should be trusted. Rejects: an unknown keyword, a device or step
 /// before any `title`, a duplicate title id or check name, a malformed
 /// number, a unit other than 1-2, a slot outside 1-7, an unknown key name,
-/// a title with no `check`.
+/// a cross-colour amount outside 0-1, a second `pal-monitor` or
+/// `cross-colour` line in one title, a title with no `check`. (An unknown
+/// PAL monitor name is refused by pom2_corpus, see Title::palMonitor.)
 bool parseManifest(std::istream& in, Manifest& out, std::string& error);
 
 /// A recorded check: the frame hash and the firmware it was taken with.

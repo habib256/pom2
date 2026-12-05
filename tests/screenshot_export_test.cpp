@@ -59,6 +59,7 @@ int main(int argc, char** argv)
     metadata.crt.bloom = 0.25f;
     metadata.crt.palMode = true;
     metadata.crt.textSharp = false;
+    metadata.palEncoder = true;   // a PAL //e decoding through its encoder
     // Distinct channels, rows and ignored alpha: detect flips/swizzles.
     const std::vector<uint32_t> pixels = {0x000000FF, 0xFF00FF00, 0x22FF0000,
                                          0x00332211, 0xFFFF00FF, 0x00000000};
@@ -102,6 +103,37 @@ int main(int argc, char** argv)
         pos += 12 + len;
     }
     assert(found && ended);
+    {
+        // No PAL encoder (an NTSC machine, a ][+, the //c PAL, a mono or RGB
+        // mode): the two PAL monitor keys are left out, and the rest of the
+        // JSON is the same bytes minus exactly those keys.
+        auto jsonOf = [&](const pom2::ScreenshotMetadata& m) {
+            std::vector<uint8_t> p;
+            std::string e;
+            assert(pom2::encodeScreenshotPng(3, 2, pixels, m, p, e));
+            for (size_t pos = 8; pos + 12 <= p.size();) {
+                const size_t len = be(&p[pos]);
+                if (std::string(reinterpret_cast<const char*>(&p[pos+4]), 4) == "iTXt")
+                    return std::string(reinterpret_cast<const char*>(&p[pos+8]), len).substr(9);
+                pos += 12 + len;
+            }
+            assert(false);
+            return std::string();
+        };
+        const std::string withPal = jsonOf(metadata);
+        pom2::ScreenshotMetadata ntsc = metadata;
+        ntsc.palEncoder = false;
+        ntsc.palMonitor = "philips_cm8802";   // ignored: no encoder
+        const std::string noPal = jsonOf(ntsc);
+        assert(noPal.find("pal_monitor") == std::string::npos);
+        assert(noPal.find("pal_cross_colour") == std::string::npos);
+        assert(noPal.find("\"pal_mode\":true") != std::string::npos);
+        const std::string palKeys = ",\"pal_monitor\":\"jvc_tm1010pn\",\"pal_cross_colour\":0.5";
+        const size_t at = withPal.find(palKeys);
+        assert(at != std::string::npos);
+        assert(withPal.substr(0, at) + withPal.substr(at + palKeys.size()) == noPal);
+        assert(noPal.size() >= 2 && noPal.substr(noPal.size() - 2) == "}}");
+    }
     int w=0, h=0, channels=0;
     auto decoded = stbi_load_from_memory(png.data(), int(png.size()), &w, &h, &channels, 3);
     assert(decoded && w == 3 && h == 2 && channels == 3);

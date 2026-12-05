@@ -221,7 +221,7 @@ samples, having no 80COL line, is P5's question [F].
 Resulting modes, F2 F1 as numbered by the patent's table (= AppleWin's
 `g_rgbMode`); POM2 and MAME store the complement:
 
-| clocked (80COL then 80COL) | F2 F1 | Video-7 / Apple RGB | Féline / IIc | Eve ([A] second-hand, #764; POM2 ignores the latch — § 6) |
+| clocked (80COL then 80COL) | F2 F1 | Video-7 / Apple RGB | Féline / IIc | Eve ([A] second-hand, #764; POM2 takes the latch at HR 000 while ENHRCPREG is off — § 6) |
 |---|---|---|---|---|
 | `$C00C`, `$C00C` | 1 1 | 560 mono | 560 mono | BW560 |
 | `$C00D`, `$C00D` | 0 0 | 140 colour | 140 colour | COL140 |

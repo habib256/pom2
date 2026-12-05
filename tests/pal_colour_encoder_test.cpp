@@ -122,8 +122,9 @@ int main()
     //    (LineColour::v = -1) on the encoder's V — through the decoder's
     //    arithmetic, no second palette. Hues (photo: 256, 57, 137, 315). The
     //    chroma there is NOT pinned: the same photographs show the dot
-    //    texture of an untrapped luminance, whose cross-colour POM2 does not
-    //    model, and the bars' chroma moves by x0.7 to x2.2.
+    //    texture of an untrapped luminance, whose cross-colour POM2 models
+    //    (BurstMonitor.h palCrossColour) with an unmeasured amount, and the
+    //    bars' chroma moves by x0.7 to x2.2.
     std::printf("switch locked inverted:\n");
     auto inverted = [](Yuv c) { c.v = -c.v; return c; };
     expectHue("orange", inverted(orange), 256.0, 18.0);

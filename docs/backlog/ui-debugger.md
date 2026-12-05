@@ -29,6 +29,7 @@ an explicit request before scheduling.
 | [UI-019](#ui-019) | 🟡 | Needs design | Reverse debugging over the rewind ring |
 | [UI-020](#ui-020) | 🟢 | Ready | Speak the screen (accessibility) |
 | [UI-021](#ui-021) | 🟢 | Ready | Video capture (GIF/MP4) of the screen |
+| [UI-024](#ui-024) | 🟢 | Designed, not built | Text editor: a click on the Apple II Screen places its cursor |
 
 <a id="ui-002"></a>
 
@@ -464,3 +465,57 @@ as the heatmap: nothing on the hot path while the window is closed.
 **Acceptance criterion:** to be written with the design — at least: booting
 DOS 3.3 shows the head go to track 0 then 17 (the catalog), and the sectors
 of each read light in the order RWTS reads them.
+
+<a id="ui-024"></a>
+
+## UI-024 — Text editor: a click on the Apple II Screen places its cursor
+
+**Priority:** 🟢 · **State:** Designed, not built (2026-12-05: the Text
+editor's changelog entry of that date says "not built, a backlog entry
+holds the design" — this is that entry).
+
+Today a click on the Apple II Screen window gives the keyboard to the Apple
+II, by design (DEV § Text editor, "To type to the Apple II, click its
+screen"). The idea: an opt-in mode in which that click instead puts the
+Text editor's cursor on the character cell under the pointer, so text can
+be edited by pointing at the screen itself.
+
+**Design.**
+
+- A setting **`text_editor_screen_bridge`**, default **off** (a click on
+  the screen keeps its meaning unless the user asks), with a tick in the
+  Text editor's top bar and a palette command.
+- Active only when the setting is on, the Text editor window is open and
+  the **Text tool is armed** (`TextEditor` tool `Type`). Not on the 3D Voxel
+  view, not when a card's own picture is on the monitor (a Videoterm, an
+  UltraTerm, a VidHD: `Apple2Display::cardVideoOnScreen`), not on a Card
+  Monitor tab, and not when the screen shows no text (graphics without
+  MIXED, or a MIXED click above row 20) — those clicks keep today's meaning.
+- The **left** click on the Apple II Screen picture is mapped through the
+  screen rectangle (`screenRectMin` / `screenRectMax`) to a cell: 24 rows,
+  as the FujiNet configuration click already maps rows
+  (`MainWindow_Screen.cpp`, `activateFujiNetConfigHost`), and 40 or 80
+  columns as the screen shows them (`textpaint::ScreenText`: the page and
+  width on screen). The bezel margin is outside the rectangle, so a click
+  there maps to nothing.
+- It calls a new **`TextEditor::placeCursorFromScreen(int x, int y)`**: the
+  editor switches to the page and width on screen (the same rule as a true
+  open, `pageToOpenOn`, and only with an empty undo history or after
+  saying so — the switch clears it), places its cursor there
+  (`placeCursor`), and **focuses its window** by its identity
+  (`ImGui::SetWindowFocus("###TextEditor")` — the window title is
+  `<catalog title>###TextEditor`), so the next key types into the page.
+- `MainWindow::onMouseButton` **skips the Mouse Card routing** for that
+  press (and its release), so the guest's mouse sees no click; the
+  pointer-capture rules (`MouseGrab.h`: no capture on a left click, the
+  middle click and Ctrl+Alt+G) are unchanged, and a captured pointer
+  (mouse grabbed) disables the bridge: the click is the guest's.
+
+**Acceptance criterion:** with the setting on and the Text tool armed, a
+left click on cell (x, y) of a 40- and an 80-column text screen puts the
+editor's cursor on (x, y) of the page on screen, the window focused, and
+the next key writes that cell's byte; the guest's mouse sees no button
+event; with the setting off, or the Voxel view, a card picture or a
+graphics screen, the click behaves exactly as today. A pure mapping
+function (screen point + rectangle + `ScreenText` → cell or none) pinned in
+`text_art`; the routing decision pinned beside `MouseGrab.h`'s policy test.

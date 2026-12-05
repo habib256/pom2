@@ -100,10 +100,13 @@ struct NtscParams
     // knee below it, so nothing bands as content crosses the threshold); the
     // bright part is blurred with a separable 9-tap Gaussian whose step is
     // `bloomRadius` dots of the 560-dot line, the same physical distance down
-    // the screen, and `bloom` times that is ADDED after the scanlines and the
+    // the screen (a step longer than one texel makes each tap a box that
+    // covers it: nine boxes, every texel counted; beyond the picture's edge
+    // is black), and `bloom` times that is ADDED after the scanlines and the
     // mask. 0 = off, and off is the default: every golden image stays as it
     // is. CrtEffectStack glass pass only.
-    // [D] libretro glsl-shaders bloom by hunterk (public domain) and Casso's
+    // [D] libretro glsl-shaders bloom by hunterk (public domain; revision not
+    //     recorded when it was ported: to be re-pinned) and Casso's
     //     adaptation of it (`Shaders/CRT/bloom_*.hlsl` @ 2d899adf, CC0 +
     //     MIT) — the Gaussian weights, the bright-pass knee and the
     //     picture-relative radius. [F] the default radius and threshold:
