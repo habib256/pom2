@@ -59,9 +59,17 @@ marker and the previous one.
 - **Tests that could not fail** were tightened (the fade, the AppleWin stripe
   contrast, the delay-line premise), and the PAL monitor choice and the
   cross-colour amount are now pinned in the picture, not as setters.
-- **Found and not fixed:** for one frame after a page flip in vertical
-  blanking, the composite pipelines can paint the MIXED band from the other
-  text page (DISPLAY-016, older than this work).
+- **The MIXED band from the other text page, for one frame** (DISPLAY-016,
+  found by the differential fuzz, older than this work). With no beam-time
+  RAM for the frame — the first with events after a quiet stretch, the one
+  after a rewind or a snapshot load — a frame whose PAGE2 throws all go one
+  way shows the final page on the whole picture, and that rule counts a
+  throw made in vertical blanking; the composite pipelines painted their
+  band from `render()`'s state, which leaves blanking throws out: the band
+  came from the other page than the graphics rows above it and than the LUT
+  and mono pipelines' band. `patchMixedTextBand` now takes the band's page
+  from the same rule. Pinned by `colour_burst_pipelines` (it fails with the
+  fix taken out: 0 lit pixels on the band under OE and AppleWin).
 
 ## 2026-12-05 — A second bug hunt over the day's burst work, fixed
 

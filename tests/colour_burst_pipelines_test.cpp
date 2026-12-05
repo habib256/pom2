@@ -320,6 +320,9 @@ void testPal()
 // demod's own delay line ("PAL composite").
 int  gTextByte = 0xC1;
 bool gPalMode  = false;
+// PAGE2 on at the frame's start; text page 2 ($0800) is then filled with spaces,
+// so a band drawn from it shows no lit cell.
+bool gStartPage2 = false;
 
 struct Hand {
     std::vector<uint32_t> px;
@@ -338,9 +341,10 @@ Hand handFrame(Mode mode, VideoStandard vs, bool startText, bool startMixed, uin
     m.setVideoStandard(vs);
     for (int a = 0x2000; a < 0x4000; ++a) m.memWrite(uint16_t(a), (a & 1) ? 0xD5 : 0xAA);
     for (int a = 0x0400; a < 0x0800; ++a) m.memWrite(uint16_t(a), static_cast<uint8_t>(gTextByte));
+    for (int a = 0x0800; a < 0x0C00; ++a) m.memWrite(uint16_t(a), 0xA0);
     m.memRead(startText ? 0xC051 : 0xC050);
     m.memRead(0xC057);
-    m.memRead(0xC054);
+    m.memRead(gStartPage2 ? 0xC055 : 0xC054);
     m.memRead(startMixed ? 0xC053 : 0xC052);
     const uint64_t frame = 65ull * static_cast<uint64_t>(pom2VideoTiming(vs).scanlinesPerFrame);
     m.setCycleCounter(frame);
@@ -514,6 +518,31 @@ void testTextDotsEveryPipeline()
 // The two monitor settings reach the picture (they were pinned as getters and
 // setters only): the cross-colour amount scales the coloured texture of a
 // trap-out line, and the Philips monitor answers a burst the JVC does not.
+// One PAGE2 throw in vertical blanking, MIXED on, PAGE2 on at the frame's
+// start: with no beam-time RAM the one-way flip shows page 1 on the whole
+// picture, band included — in every pipeline. The composite ones drew their
+// band from page 2 (render()'s state leaves blanking throws out) under
+// graphics rows from page 1 (DISPLAY-016, a differential fuzz, 2026-12-05).
+void testBandPageAfterBlankingFlip()
+{
+    const auto pal = VideoStandard::PAL;
+    gStartPage2 = true;
+    for (Mode mode : {Mode::MonoWhite, Mode::ColorNTSC, Mode::ColorCompositeOECpu,
+                      Mode::ColorCompositeOE, Mode::ColorAppleWin}) {
+        const Hand h = handFrame(mode, pal, false, true, 0xC054, 235, 4);
+        const int lit = handLit(h, 170, 0, 40);
+        std::printf("    %s: %d lit pixels on band row 170\n", Apple2Display::hiResModeName(mode), lit);
+        assert(lit > 20 && "the band is text page 1's, as the graphics rows are page 1's");
+    }
+    // The control: thrown in the picture, the same flip already agreed.
+    for (Mode mode : {Mode::MonoWhite, Mode::ColorCompositeOECpu, Mode::ColorAppleWin}) {
+        const Hand h = handFrame(mode, pal, false, true, 0xC054, 100, 4);
+        assert(handLit(h, 170, 0, 40) > 20);
+    }
+    gStartPage2 = false;
+    std::printf("  ok: a page flip in vertical blanking gives one band page in every pipeline\n");
+}
+
 void testMonitorSettingsReachThePicture()
 {
     const auto pal = VideoStandard::PAL;
@@ -592,6 +621,7 @@ int main()
     testPal();
     testAppleWinSubModeStripes();
     testTextDotsEveryPipeline();
+    testBandPageAfterBlankingFlip();
     testMonitorSettingsReachThePicture();
     testNtsc();
     std::printf("colour_burst_pipelines OK\n");

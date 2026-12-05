@@ -449,15 +449,33 @@ void Apple2Display::patchMixedTextBand(Memory& mem,
         return;
     }
 
-    if (patchMixedTextByCuts(mem, state)) return;   // Apple2Display_Beam.cpp
-    if (mem.isIIE() && state.eightyCol)
-        renderText80(mem, state, 20, 24);
+    // The band's PAGE comes from the rule that chose the graphics rows' page
+    // above it (forEachBeamSegment's one-way page flip, Apple2Display_Beam.cpp):
+    // with no beam-time RAM, a frame whose PAGE2 throws all go one way shows
+    // the final page on the whole picture — and that rule counts a throw made
+    // in vertical blanking, which render()'s `state` leaves out. Painted from
+    // `state`, the band came from the OTHER text page than the graphics rows
+    // of the same picture and than the LUT and mono pipelines' band, for the
+    // one frame the write log does not cover (the first with events after a
+    // quiet stretch, the one after a rewind or a snapshot load). Found by a
+    // differential fuzz of the pipelines, 2026-12-05 (DISPLAY-016).
+    Memory::DisplayState band = state;
+    if (!bandHook()) {
+        bool pageOn = false, pageOff = false;
+        for (const auto& e : events)
+            if (e.kind == Memory::VideoEventKind::Page2)
+                (e.value ? pageOn : pageOff) = true;
+        if (pageOn != pageOff) band.page2 = pageOn;
+    }
+    if (patchMixedTextByCuts(mem, band)) return;   // Apple2Display_Beam.cpp
+    if (mem.isIIE() && band.eightyCol)
+        renderText80(mem, band, 20, 24);
     else {
-        renderText(mem, state, 20, 24);
+        renderText(mem, band, 20, 24);
         upscaleFrameToFrame80(kMixedTextFirstScanline, kHeight);
     }
     setUseFrame80(true);   // the rows just painted, as renderInternalBand's tints them
-    textTintPass(mem, state, kMixedTextFirstScanline, kHeight);
+    textTintPass(mem, band, kMixedTextFirstScanline, kHeight);
 }
 
 void Apple2Display::render(Memory& mem)
