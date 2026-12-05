@@ -354,6 +354,17 @@ video (7 of 7 windows lean the right way). Evidence table and grades:
 [DEV § The AY-3-8913](../../DEV.md#the-ay-3-8913-audio-014). Pinned
 `ay8913_voicing`, `ay_music_export`.
 
+**Recovered A/B capture (2026-12-01):** `reports/Digidream-SID-AY-AB.zip`
+contains the initial state, register writes, envelope edges and two WAVs.
+It uses Digidream SID Voice Edition from `DIX-fix.po`, menu 15, PAL //e,
+Mockingboard in slot 4, with a three-second window starting 35 emulated
+seconds after Return. Reproduce the run from the recorded initial state
+and compare both edge lists. At relative bus cycle 1,960,388, socket 0
+writes R11 = `$24`. The containing plateau lasts 199 cycles in the 8910
+model and 832,159 cycles in the 8913 model. Use this event to line up a
+hardware capture and compare the hold duration and next edge. The ZIP
+contains emulator output and provides a reproducibility reference.
+
 **Left (F):** the comparator itself — a scope on one 8913 channel with a
 period lowered below the count at a known cycle (gap = 4096 − count +
 period base ticks), the same for R11/R12, or a die photo; FT's remark that

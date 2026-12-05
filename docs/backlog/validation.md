@@ -21,6 +21,7 @@ an explicit request before scheduling.
 | [VALIDATION-004](#validation-004) | 🟢 | Needs oracle: hardware or MAME romsets | DOS 3.1 / 3.1.1 `]` anomaly |
 | [VALIDATION-005](#validation-005) | 🟢 | Unknown: GUI-only, retest on the current release | A2 File Cmd one-in-three GUI-only DHGR failure |
 | [VALIDATION-007](#validation-007) | 🟠 | Ready | A wide three-way corpus: POM2, MAME, AppleWin — //e, //c, PAL |
+| [VALIDATION-009](#validation-009) | 🟢 | Verify after the release | Additional WOZ fixtures |
 
 <a id="validation-006"></a>
 
@@ -242,3 +243,19 @@ a judgement, the owner's to confirm or move.
 
 **Acceptance criterion:** each line either raised from F with its source in
 the code comment, or kept with the reason it cannot be.
+
+<a id="validation-009"></a>
+
+## VALIDATION-009 — Additional WOZ fixtures
+
+**Priority:** 🟢 · **State:** Verify after the release.
+
+The 2026-11-18 report points to an Applesauce test set and izapple2's
+tricky WOZ samples. Its community notebook could not confirm the first
+set's location. Locate the originals, record their revision and usage
+terms, and compare the documented edge cases with the current WOZ tests
+and [protected corpus](../test_corpus.md).
+
+**Acceptance criterion:** For each usable sample, record the expected
+behaviour and its source. Add the smallest fixture that fills a documented
+gap. Record the outcome if the search yields no usable new case.
