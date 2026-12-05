@@ -83,7 +83,6 @@ correctness before cleanup):
 
 | Order | Task | Concrete next action / completion gate |
 |---|---|---|
-| 0 | [VALIDATION-008](docs/backlog/validation.md#validation-008) | One line of it needs no machine: fetch a page image of the Disk II schematic and name the flip-flops "DRIVES OFF" clears (Sather was read from OCR). |
 | 1 | [AUDIO-003](docs/backlog/audio.md#audio-003) | Re-record isolated AY and speaker streams through one output mapping; compare with the 0.30 stereo setting. |
 | 2 | [ARCH-003](docs/backlog/architecture-tooling.md#arch-003), [ARCH-009](docs/backlog/architecture-tooling.md#arch-009) | Extend the existing replug/ImGui harness to another card panel and screenshot/`demodMutex`; collect Linux TSan evidence. No second concurrency framework. |
 | 3 | [ARCH-016](docs/backlog/architecture-tooling.md#arch-016) | Typed references for ctest names/card keys before extending the documentation guard. |

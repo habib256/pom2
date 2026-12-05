@@ -603,15 +603,23 @@ void DiskIICard::dumpRecentReads(size_t maxEntries) const
 
 void DiskIICard::onReset()
 {
-    // [B] Sather, Understanding the Apple II (1983), archive.org OCR text:
-    //     Table 9.1 note 1 (p. 9-12), "RESET' forces all switches off" —
-    //     phases, drives off, DRIVE 1 selected, Q6 and Q7 low; and p. 9-13,
-    //     RESET "causes the delay timer to clear and turns off the drive
-    //     almost immediately" — no 556 coast.
+    // [B] Sather, Understanding the Apple II (1983), page images (archive.org
+    //     `utaii`, jp2 members _0240-_0242): Table 9.1 note 1 (p. 9-11),
+    //     "RESET' forces all switches off" — phases, drives off, DRIVE 1
+    //     selected, Q6 and Q7 low; and p. 9-13, RESET "causes the delay timer
+    //     to clear and turns off the drive almost immediately" — no 556
+    //     coast. Apple drawing 050-0005-01 (page image) and Sather Fig. 9.8
+    //     agree: RES (slot pin 31) is the 74LS259 C2's R (pin 15) and the
+    //     556 D2 delay half's RESET (pin 10). So MOTOR ON falls at once and
+    //     the sequencer clears (clearSequencerFlipFlops). The data register
+    //     is on neither net: the drawing says it keeps its byte, and POM2
+    //     still zeroes it, as at enable (lssStart says why).
     // [D] AppleWin Disk.cpp:1797-1830 @ d3c98bae (ResetSwitches) and MAME
     //     wozfdc.cpp diskii_fdc_device::device_reset @ f34f0250 (floppy0)
-    //     agree. POM2 kept the selected drive until 2026-12-04. [F] The
-    //     //c's IWM, which this card stands in for there, is not sourced.
+    //     agree on the switches; MAME also zeroes the data register (its
+    //     reset is power-on as well). POM2 kept the selected drive until
+    //     2026-12-04. [F] The //c's IWM, which this card stands in for
+    //     there, is not sourced.
     lastReadCycle_.fill(kNeverRead);
     // What the head laid down before RESET stays on the disk: the burst
     // first, then the cut write keeps its sector (DiskIICard_Cycles.cpp).
@@ -632,12 +640,12 @@ void DiskIICard::onReset()
     byteReady  = false;
     active    = MODE_IDLE;
     activeDrive = 0;
-    // A clean sequencer: state 0, QA 0, no pulse (bit 4 high), the data
-    // register zeroed. lssCycle survives; the next motor-on re-anchors it.
-    address          = 0x10;
-    lssData          = 0;
+    // The sequencer as MOTOR ON low leaves it: state 0, no pulse (bit 4
+    // high), Q6/Q7 low; the data register zeroed (see above), so QA 0.
+    // lssCycle survives; the next motor-on re-anchors it.
+    lssData = 0;
+    clearSequencerFlipFlops();
     writePosition    = 0;
-    writeLineActive  = false;
     // Both drives stopped: MAME `mon_w(true)` (anchor = never).
     revolutionStartLssCycle[0] = kNeverRev;
     revolutionStartLssCycle[1] = kNeverRev;
@@ -1134,23 +1142,37 @@ uint8_t DiskIICard::legacyNoiseNibble() const
 }
 
 // MAME `wozfdc_device::lss_start` — called when the motor goes from idle to
-// MODE_ACTIVE (not from MODE_DELAY: the coast keeps the data register).
+// MODE_ACTIVE (not from MODE_DELAY: through the coast MOTOR ON stays high).
 //
-// Q6 and Q7 are KEPT in the sequencer's address. [B] Sather, Understanding
-// the Apple II (1983), archive.org OCR text: the eight soft switches are an
-// LS259 (p. 9-12) and A2/A3 of the sequencer ROM ARE its $C08C/$C08D and
-// $C08E/$C08F switches (p. 9-14) — latches that follow the CPU whether a
-// drive is enabled or not. [D] MAME wozfdc.cpp:346-355 @ f34f0250 clears
-// them here (`address &= ~0x0e`) while mode_load/mode_write stay set, and
-// POM2 did until 2026-12-04: a Q7 set with the drive off left the P6 running
-// READ states with the write gate open, and the state bit it watches laid
-// a periodic garbage pattern on the disk (bug hunt 2026-12-04). This is a
-// deliberate divergence from that grade-D source, on the grade-B one.
-// [F] Sather p. 9-13 adds "DRIVES OFF forces the control flip-flops to
-//     clear": read here as the sequencer's state flip-flops (item 2 of that
-//     list); AppleWin Disk.cpp:507-514 @ d3c98bae reads it as the stepper
-//     magnets. The state bits are left as MAME leaves them until a page
-//     image of the schematic settles which flip-flops those are.
+// The sequencer starts as MOTOR ON low left it (clearSequencerFlipFlops,
+// DiskIICard_Sequencer.cpp, which has the wiring): state 0, no pulse,
+// Q6 and Q7 as latched — and, unlike the card, a zeroed data register.
+// [B] Apple drawing 050-0005-01 and Sather Fig. 9.8 (p. 9-12), page images:
+//     the 74LS259 C2's Q6/Q7 (pins 11/12) ARE the P6's A2/A3 (pins 3/4) —
+//     latches that follow the CPU whether a drive is enabled or not; Sather
+//     p. 9-14 (OCR) names them the $C08C/$C08D and $C08E/$C08F switches.
+//     [D] MAME wozfdc.cpp:346-355 @ f34f0250 clears them here (`address &=
+//     ~0x0e`) while mode_load/mode_write stay set, and POM2 did until
+//     2026-12-04: a Q7 set with the drive off left the P6 running READ
+//     states with the write gate open, and the state bit it watches laid a
+//     periodic garbage pattern on the disk (bug hunt 2026-12-04).
+// [B] The same two page images, and Sather p. 9-13 item 2 (page image):
+//     "DRIVES OFF forces the control flip-flops to clear" — the 74LS174
+//     A3's six, whose R (pin 1) is MOTOR ON. MAME keeps the state bits
+//     here; POM2 has started from state 0 since 2026-12-05.
+//     Two deliberate divergences from the grade-D source, on grade-B ones:
+//     do not align them back.
+// KNOWN DIVERGENCE FROM THE CARD, kept: the data register is zeroed here,
+// as MAME does. [B] Sather p. 9-13 item 4 (page image), "DRIVES OFF forces
+// the data register to hold its present state", and the drawing (the
+// 74LS323's clock gated by MOTOR ON, its CLR a sequencer command) say it
+// keeps its byte into the enable. Holding it was tried on 2026-12-05: every
+// disk test passed but the corpus's deater-hectic (a .dsk, Apple's P6), whose
+// two raster frames moved — the demo runs, its disk timing shifts a few
+// cycles. Recorded frames are not re-recorded without the owner, so the hold
+// waits for that decision (docs/backlog/validation.md, VALIDATION-008). On
+// an IWM host (the //c) MAME iwm.cpp @ mame0289 also zeroes it on entering
+// read mode — [F], no IWM document read for it.
 //
 // This also models MAME's `floppy_image_device::mon_w(false)` for the
 // currently-selected drive: its revolution RESUMES at the angle it stopped
@@ -1164,12 +1186,10 @@ void DiskIICard::lssStart()
 {
     DiskImage& img = images[activeDrive];
     lssCycle        = cpuCycleTotal * 2;
-    lssData         = 0;
-    address         = static_cast<uint8_t>((address & ~0x0E) |
-                          (loadMode ? 0x04 : 0x00) | (writeMode ? 0x08 : 0x00));
+    lssData         = 0;                // the known divergence above
+    clearSequencerFlipFlops();          // also WR DATA low (writeLineActive)
     writePosition   = 0;
     writeStartTime  = writeMode ? static_cast<int64_t>(lssCycle) : 0;
-    writeLineActive = false;
     // Resume at the stopped angle. Guarded: early in a boot `lssCycle` can
     // be smaller than the remembered position, and a negative anchor reads
     // as `kNeverRev` (-1) — "never spun".
@@ -1233,8 +1253,10 @@ void DiskIICard::advanceNoise(uint64_t extraCycles)
 //     Its 1.12-1.51 us delay is uniform, unobservable, not modelled.
 void DiskIICard::lssSync(uint64_t extraCycles)
 {
-    // [B] Sather p. 9-13 (OCR): "DRIVES OFF forces the data register to hold
-    //     its present state."
+    // [B] Sather p. 9-13 (page image, archive.org `utaii` jp2 _0242): "DRIVES
+    //     OFF forces the data register to hold its present state." Apple
+    //     drawing 050-0005-01: MOTOR ON gates the 74LS323's clock (74LS132
+    //     A2 pin 2) — no edge, no shift, no load (clearSequencerFlipFlops).
     if (active == MODE_IDLE) return;
     DiskImage& img = images[activeDrive];
     if (!img.isLoaded()) {
@@ -1919,9 +1941,9 @@ uint8_t DiskIICard::deviceSelectRead(uint8_t low4)
             return lssData;
         }
         // Odd reads drive nothing (MAME: $FF). [B] Sather, Understanding the
-        // Apple II, Table 9.1 note 2 (p. 9-12, OCR): "Access to even addresses
-        // causes the data register contents to be transferred to the data
-        // bus" ('323 enable on A0; AppleWin IORead); the IWM's A0 is its
+        // Apple II, Table 9.1 note 2 (p. 9-11, page image): "Access to even
+        // addresses causes the data register contents to be transferred to
+        // the data bus" ('323 enable on A0; AppleWin IORead); the IWM's A0 is its
         // /READ input (IWM spec rev 19, p. 5). No $C0nD WP shortcut.
         return openBus();
     }

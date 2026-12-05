@@ -116,6 +116,65 @@ void DiskIICard::ownSequencerStep(DiskImage& img, int qt, int64_t revStart)
     }
 }
 
+// ── DRIVES OFF: what the MOTOR ON line does to the sequencer ─────────────
+// [B] Apple, "Disk II Interface Circuit Schematic", drawing 050-0005-01
+//     rev 01 (4/78), page image (David T. Craig's scan, Apple II
+//     Documentation Project mirror, "Apple Disk II - Schematics
+//     050-0005-01.pdf", p. 2). The 556 D2 delay half's output (pin 9,
+//     "MOTOR ON") drives:
+//       * the 74LS174 A3's R (pin 1) — the common clear of ALL SIX of its
+//         flip-flops: the four sequencer-state ones (Q0 pin 2 -> P6 A7 and
+//         WR DATA, Q1 pin 5 -> A6, Q2 pin 7 -> A5, Q5 pin 15 -> A0) and the
+//         two that synchronise RD DATA (D4 pin 13, Q4 pin 12 -> D3 pin 11,
+//         Q3 pin 10; 74LS132 A2 pins 12/13 -> pin 11 -> P6 A4, which reads
+//         "no pulse" with both cleared);
+//       * the sequencer clock: 74LS132 A2 pin 2, with Q3 on pin 1, pin 3 ->
+//         LS174 CP (pin 9) and 74LS323 CP (pin 12) — no edge while it is low;
+//       * through 74LS05 B2 pin 11 and Q3 (MPSU51) the +5 V of the P6 (pin
+//         20) and of the LS174 (pin 16), and the P6's E2 (pin 16).
+//     The phase latches are not on that net: the 74LS259 C2's Q0-Q3 (pins
+//     4-7) go straight to the cable (pins 2, 4, 6, 8) and its R (pin 15) is
+//     RES (slot pin 31) only.
+// [B] Sather, Understanding the Apple II (1983), page images (archive.org
+//     `utaii`, UnderstandingTheAppleII_jp2.zip members _0241 = p. 9-12,
+//     Fig. 9.8, the same wiring; _0242 = p. 9-13): turning a drive on
+//     "2. Applies Q3' to the clockpulse inputs of the data register and the
+//     sequencer control flip-flops. ... (DRIVES OFF forces the control
+//     flip-flops to clear.) ... 4. Enables sequencer control of the data
+//     register. (DRIVES OFF forces the data register to hold its present
+//     state.)" — the "control flip-flops" are the LS174's (p. 9-14: P6
+//     D4-D7 "connected through flip-flops" to A5, A0, A6, A7).
+// [A] Measured: AppleWin issue #926, comments of 2024-09-22 and 2024-09-28
+//     (logic analyser on a real card's drive connector): $C0E8 does not
+//     change PH0 (pin 2) nor /DRVEN (pin 14); the phases follow the CPU
+//     with the drives off.
+//
+// So, while MOTOR ON is low (the 556 timed out, or RESET cleared it): state
+// 0, no pulse, WR DATA low, and the data register keeps its byte: MOTOR ON
+// reaches the 74LS323 C3 only at its clock and, through 74LS05 B2 pin 8, at
+// its S0 (pin 1, held low) — its CLR (pin 9) is the P6's O3, a sequencer
+// command. At enable the card's sequencer starts from P6 address
+// 0x10 | Q7 | Q6 | QA: state 0, Q6/Q7 as latched, QA the held byte's MSB.
+// POM2 runs this here, when the 556 times out (stopSpindle), at RESET and
+// at enable (lssStart) — but lssStart and onReset still zero the data
+// register first, as MAME does: a known divergence from the card, kept for
+// the owner's decision (lssStart says why), so QA starts at 0 there.
+// [D] MAME wozfdc.cpp lss_start @ f34f0250 keeps the state bits (a
+//     deliberate divergence: do not align it); AppleWin Disk.cpp:507-514 @
+//     d3c98bae clears the stepper magnets on $C0E8 — the measurement above
+//     contradicts it, and POM2 leaves `phaseOn` alone (`diskii_drives_off`).
+// POM2's own sequencer (no P6) follows the same rule: its counters are its
+// state, cleared to the power-on zero.
+void DiskIICard::clearSequencerFlipFlops()
+{
+    address = static_cast<uint8_t>(0x10 | (writeMode ? 0x08 : 0x00) |
+                                   (loadMode ? 0x04 : 0x00) |
+                                   ((lssData & 0x80) ? 0x02 : 0x00));
+    writeLineActive = false;                     // WR DATA = state bit A7
+    seqCount_ = 0;
+    seqSeen_ = seqPending_ = seqWriteBit_ = false;
+}
+
 // One P6 PROM step's effect: the next state into `address` and the ALU op
 // on the data register. Shared by the read/write walker (lssSync) and the
 // empty drive (stepEmptyDrive).

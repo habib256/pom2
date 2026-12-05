@@ -28,7 +28,7 @@
 //     on, empty or not.
 //  D. Q7 (and Q6) set while the drive is off are still set at motor-on:
 //     the LS259 latches feed the sequencer ROM whatever the drive does
-//     ([B] Sather pp. 9-12/9-14). lssStart cleared them, so the sequencer
+//     ([B] Sather pp. 9-11/9-14). lssStart cleared them, so the sequencer
 //     read with the write gate open — POM2's own sequencer wrote nothing,
 //     Apple's P6 laid a garbage pattern. Both sequencers now write the latch.
 //  E. RESET selects drive 1 ([B] Sather Table 9.1 note 1).

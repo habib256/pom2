@@ -8359,18 +8359,43 @@ write inhibit like the sequencer ([B] Sather p. 9-13). Pinned by
 
 **Q6 and Q7 survive the drive being off; RESET selects drive 1** *(bug hunt
 2026-12-04)*. The eight soft switches are an LS259 and the sequencer ROM's
-A2/A3 ARE its `$C08C/$C08D` and `$C08E/$C08F` latches ([B] Sather pp. 9-12,
-9-14), so `lssStart` ORs `loadMode`/`writeMode` back into the address after
-MAME's mask — a deliberate divergence from [D] MAME `wozfdc.cpp:346-355` @
+A2/A3 ARE its `$C08C/$C08D` and `$C08E/$C08F` latches ([B] Sather pp. 9-11,
+9-14; the 74LS259 C2's Q6/Q7, pins 11/12, on the P6's A2/A3 in Apple's
+drawing 050-0005-01), so `lssStart` puts `loadMode`/`writeMode` in the
+address — a deliberate divergence from [D] MAME `wozfdc.cpp:346-355` @
 f34f0250, which clears them: a Q7 set with the drive off left Apple's P6
 running read states with the write gate open (a periodic garbage pattern on
-the disk) and POM2's own sequencer writing nothing. Which "control
-flip-flops" DRIVES OFF clears (p. 9-13) is read two ways — the sequencer
-state here, the stepper magnets in AppleWin `Disk.cpp:507-514` @ d3c98bae —
-and stays [F]. RESET forces every switch off, drive 1 included ([B] Sather
-Table 9.1 note 1; [D] AppleWin `Disk.cpp:1797-1830` @ d3c98bae, MAME
-`diskii_fdc_device::device_reset` @ f34f0250). Pinned by
-`diskii_write_window`.
+the disk) and POM2's own sequencer writing nothing. RESET forces every switch
+off, drive 1 included ([B] Sather Table 9.1 note 1, p. 9-11; [D] AppleWin
+`Disk.cpp:1797-1830` @ d3c98bae, MAME `diskii_fdc_device::device_reset` @
+f34f0250). Pinned by `diskii_write_window`.
+
+**What "DRIVES OFF" clears: the sequencer's six flip-flops, nothing else**
+*(VALIDATION-008, 2026-12-05)*. Read on page images: Apple's drawing
+050-0005-01 rev 01 (4/78, the Apple II Documentation Project's scan) and
+Sather's Fig. 9.8 with p. 9-13 (archive.org `utaii`). The 556's delay output
+(pin 9, MOTOR ON) is the common clear (pin 1) of the 74LS174 A3: the four
+sequencer-state flip-flops (to P6 A7 — also WR DATA — A6, A5, A0) and the two
+that synchronise the read pulse (to A4, "no pulse" when clear). It also gates
+the sequencer clock (74LS132 A2 pin 2: no edge to the LS174 nor to the
+74LS323 data register) and switches the +5 V of the P6 and the LS174. So
+Sather's "DRIVES OFF forces the control flip-flops to clear" (item 2 of his
+list) is the sequencer state, and "forces the data register to hold its
+present state" (item 4) is the gated clock. The 74LS259's phase outputs go
+straight to the cable and its clear is RES only: DRIVES OFF does not touch the
+stepper magnets — [A] measured with a logic analyser on a real card's drive
+connector in AppleWin issue #926 (2024-09-22/28), against the clear AppleWin
+`Disk.cpp:507-514` @ d3c98bae does on `$C0E8`. `clearSequencerFlipFlops`
+(`DiskIICard_Sequencer.cpp`) runs when the 556 times out (`stopSpindle`), at
+RESET (which clears the 556) and at enable (`lssStart`): state 0, no pulse,
+WR DATA low, POM2's own sequencer's counters at zero, Q6/Q7 as latched —
+MAME's `lss_start` keeps the state bits, a deliberate divergence. **One
+known divergence from the card is kept**: `lssStart` and `onReset` still
+zero the data register, as MAME does, where the card holds it into the
+enable. Holding it passed every disk test but moved the corpus's
+`deater-hectic` raster frames (the demo runs; its disk timing shifts a few
+cycles), and recorded frames are not re-recorded without the owner — the
+decision is VALIDATION-008's. Pinned by `diskii_drives_off`.
 
 **Write-back plumbing** (an opt-in until 2026-09-08, an opt-out since —
 an absent key now restores a WRITABLE drive, pinned in
