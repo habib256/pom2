@@ -17,16 +17,20 @@
 //       (green, violet, and white ...)"; p. 8-16; Understanding the Apple II
 //       p. 8-5 and Appendix G p. G-2.
 // A PAL //e cuts that text's chroma at its colour latch (Sather Fig. 8.6),
-// so the choice never reaches it; nor monochrome, nor RGB, nor a band whose
-// text a card colours (a VidHD's $C022 tint is painted on the crisp band).
+// so the choice never reaches it; nor monochrome, nor RGB, nor a band a
+// VidHD draws crisp: whose text it colours (its $C022 tint is painted on the
+// crisp band — a fringed band has no exact white to remap), or, untinted,
+// in every Video Mode but NTSC/PAL (`vidhd::mixedBandCrisp`,
+// VidHDPreferences.h, where the reasoning and its sources are).
 //   [F] That exception is an assumption. For it: the VidHD is "all-digital
 //       ... upscaled directly from the byte values" ([B] VidHD Manual 1.2
 //       p. 1), so it draws glyphs from bytes, not from a composite signal,
 //       and the IIgs it copies draws TBCOLOR text crisp, MIXED band included
-//       ([D] MAME apple2video.cpp:788-793, :1208-1210 @ mame0289). Against:
-//       nothing found says what the card's "NTSC/PAL" Video Mode does to
-//       that band. Settled by: a photograph of a VidHD's HDMI picture of a
-//       MIXED screen with $C022 set (VidHDCard.h).
+//       ([D] MAME apple2video.cpp:788-793, :1208-1210 @ mame0289); its
+//       NTSC/PAL mode "models the appearance ... on a composite video
+//       monitor" ([B] manual p. 4), so an untinted band follows this choice
+//       there. Settled by: a photograph of a VidHD's HDMI picture of a MIXED
+//       screen in each Video Mode, with and without $C022 set (VidHDCard.h).
 //   [D] MAME apple2video.cpp @ caca3844d9a9 :767-768, :1250-1253 — MAME
 //       colours that text only with its "Text color" machine setting
 //       ("Off" / "40-column only" / "On"), Off by default: its colour tables

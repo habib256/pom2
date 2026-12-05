@@ -159,12 +159,9 @@ bool Apple2Display::staticTextFrameUnchanged(Memory& mem,
     k.chatMauveState =
         chatMauve ? static_cast<int>(chatMauve->renderStateKey()) : -1;
     // A VidHD's text colours change with a $C022 write that moves neither
-    // video RAM nor a soft switch — key on them or the repaint is skipped.
-    {
-        uint32_t fg = 0, bg = 0;
-        k.cardTextColours = cardTextColours(fg, bg)
-            ? ((uint64_t{fg} << 32) | bg) : 0;
-    }
+    // video RAM nor a soft switch — key on them, line by line (the card
+    // follows $C022 along the beam), or the repaint is skipped.
+    k.cardTextColours = cardTintSignature(mem);
     k.vram.resize(kLen * 2 + cromSize);
     std::memcpy(k.vram.data(),            mainRam + kBase, kLen);
     std::memcpy(k.vram.data() + kLen,     auxBytes + kBase, kLen);
@@ -481,6 +478,10 @@ void Apple2Display::patchMixedTextBand(Memory& mem,
 
 void Apple2Display::render(Memory& mem)
 {
+    // A card that froze its picture (a VidHD's $C06E pause) keeps the monitor
+    // on its last frame: nothing is repainted, nothing republished.
+    if (cardVideo_ && cardMonitor_ != CardMonitor::Apple &&
+        (cardVideo_->holdsPicture() || (cardVideoAlt_ && cardVideoAlt_->holdsPicture()))) return;
     // The static-text skip key is published when render() returns, on every
     // path — see commitTextFrameKey() and the two-slot rationale in the header.
     // Doing it here rather than at the bottom of the function means the frame
@@ -623,7 +624,9 @@ void Apple2Display::render(Memory& mem)
 
     // TEXT + AN0 under a Videx Videoterm, SHR under a VidHD: the card's
     // picture replaces this frame entirely (renderCardPicture, Apple2Display.h).
-    if (renderCardPicture(mem, state)) return;
+    if (renderCardPicture(mem, state)) return publishCardBorderRows(mem, /*cardPicture=*/true);
+    publishCardBorderRows(mem, /*cardPicture=*/false);
+    CardModeScope cardModes(*this, mem, events);   // a card's rules for the Apple's modes
     BeamTimeRam beamRam(*this, mem, events);   // after the card: see _Beam.cpp
     computeBurstResponse(mem, events);         // per-line colour burst (_Burst.cpp)
     // Whether the 32-row text band needs patching is NOT a property of the
@@ -1333,7 +1336,7 @@ bool Apple2Display::palEncoderFor(const Memory& mem)
 // other colours. Every composite painter indexes this, never the table above.
 const uint32_t* Apple2Display::compositePalette() const
 {
-    return palEncoder_ ? pom2::palenc::palette().data() : kLoResPalette;
+    return cardLoResPalette_ ? cardLoResPalette_ : palEncoder_ ? pom2::palenc::palette().data() : kLoResPalette;
 }
 
 

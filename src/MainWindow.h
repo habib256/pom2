@@ -1707,6 +1707,7 @@ private:
     /// until a page actually completes.
     void archiveNewPrinterPages();
     void renderChatMauvePanelWindow();
+    void renderVidHdPanel(); bool vidhdPlugged() const; void noteVidHdControlPanelKey();   // MainWindow_VidHD.cpp
     void renderMockingboardPanelWindow();
     void renderPhasorPanelWindow();
     void renderEchoPlusPanelWindow();

@@ -25,12 +25,33 @@ an explicit request before scheduling.
 | [DISPLAY-013](#display-013) | 🟢 | Ready | Videx Videoterm: the nine other character sets |
 | [DISPLAY-014](#display-014) | 🟡 | To verify | //e unenhanced character ROM: a clone's file under Apple's name |
 | [DISPLAY-015](#display-015) | 🟡 | Implemented; constants need an oracle | Colour burst per scanline: the F constants of the burst gate and the monitors |
+| [DISPLAY-016](#display-016) | 🟢 | Planned: needs the firmware's text protocol | VidHD text firmware and its extended text modes (80×45, 120×67, 240×135) |
+| [DISPLAY-017](#display-017) | 🧊 | Frozen: needs a named ][ / ][+ program | VidHD on a ][ / ][+: 80 columns, MouseText and the //e paging switches from the card's own copies |
+| [DISPLAY-018](#display-018) | 🟢 | Planned: SHR raster first | VidHD rendering left open: SHR raster effects, the language font, the Video Modes' artifact rules |
 
 <a id="display-001"></a>
 
 ## DISPLAY-001 — VidHD on Apple IIe — SHR display support.
 
 **Priority:** 🟡 · **State:** Partial, needs a hardware oracle ([triage 2026-10-28](../audits/backlog-triage-2026-10-28.md)): IIgs text/border colours landed 2026-10-21; a real VidHD capture is the remaining evidence.
+
+**2026-12-05 — the card rebuilt from its manual and firmware 1.15**
+([DEV § VidHD](../../DEV.md#vidhd-vidhdcard) has the register table, a grade
+per bit and the questions for a card owner): the firmware's colour tables
+(the IIgs sixteen + Green P31 + Amber P3, and their grey twin) replace TN
+#63's; `$C021 $C02B $C068 $C06E` latched (`VDHD` v3 carries them); the
+`$C06E` pause freezes the picture; NEWVIDEO bit 5 draws DHGR in black and
+white; SHR on bit 7 alone (the IIgs rule; AppleWin asks bits 7 and 6);
+`$C022` / `$C034` followed line by line along the beam; the border geometry
+from Brooks's 2018 posts (10 or 6 bus cycles a side); the SHR picture 640 ×
+1000 with the scan-line gap; a Control Panel (Devices ▸ Graphics cards):
+Video Mode, Monochrome, Show Scan-lines, Wide Borders as `vidhd_*`
+preferences, the screen colours as the card's registers; Ctrl-6 opens it,
+opt-in (`vidhd_ctrl6_panel`: the card pauses the 6502 for its panel, POM2
+does not, and the key reaches the guest as on the card — off by default so a
+program's own Ctrl-6 never pops a window unasked). What is left is split into
+DISPLAY-016 (text firmware), DISPLAY-017 (][ / ][+) and DISPLAY-018 (raster,
+font, Video Mode rules); the captures listed in DEV.md settle the [F]s here.
 
 **Acceptance criterion (after revalidation):** Render VidHD SHR on the IIe with documented register behavior and a reference image or hardware-derived test.
 
@@ -323,3 +344,110 @@ adapter's colours — DEV.md § PAL colour encoder). A vectorscope of the 16
 colour words would settle all the encoder's numbers at once. The inverted
 lock's chroma is now the monitor's A.C.C. (row above); its cross-colour
 texture is drawn since 2026-12-04 (`palCrossColour`, amount [F]).
+
+<a id="display-016"></a>
+
+## DISPLAY-016 — VidHD text firmware and its extended text modes
+
+**Priority:** 🟢 · **State:** Planned 2026-12-05 (feasibility study); nothing
+built — the firmware's 6502-side protocol is not in hand.
+
+**Scheduling condition:** the code the card runs at `$CnC0` (or a capture of
+the bus while `PR#3` and `ESC 1` run on a real card), and a named program
+that uses 80×45 or more (the KansasFest 2022 "Mouse Text Explorer" is one).
+
+**What the evidence supports.** [B] VidHD Manual 1.2 p. 4: `PR#<slot>`
+starts the card's text firmware ("you may need to type POKE 49163,0 first"
+in slot 3); ESC 4 = 40×24, ESC 8 = 80×24, ESC 1 = 80×45, ESC 2 = 120×67,
+ESC 3 = 240×135, ESC Ctrl-Q = back to the Apple's 40 columns; "High-resolution
+text modes ... use an entire 1920x1080 display". [B] Manual firmware history
+1.15: Pascal CR without LF, Ctrl-_ up one line, ESC A-D in BASIC, `$C00C`
+leaves the firmware, `PR#3` does `POKE 33,40`. [C] Firmware 1.15's slot page
+record (file offset 0x1b154: `24 EA 4C C0 Cn 38 24 18 4C C0 Cn 01 8B 19 01
+02` — the `$Cn05 = $38` / `$Cn07 = $18` BASIC signature, Pascal 1.1 ID `$01`
+`$8B`, entry offsets) and entries jumping to `$CnC0`, where the card takes
+the bus by DMA ("VidHD uses DMA to greatly speed-up calls to $C311 AUX_MOVE
+and $C314 AUX_XFER", manual p. 5). [C] KansasFest 2022 slides: no direct
+access to the card's text RAM, positioning through CH/CV is fast, printing
+is slow (~2600 characters/s), one colour pair, the Apple II character set +
+MouseText only. Fonts 24×24, 16×16 and 8×8 are Blue Shift's and are NOT to
+be copied.
+
+**[F] / open.** `$Cn05` reads `$38` in the firmware's table but hdtelnet
+and davex test `$2C`; what happens at `$CnC0` (a DMA request? which
+cycles?); the exact cursor, scrolling and clear rules of the new modes;
+whether the card's 40/80 modes are its own drawing of the Apple's screen.
+
+**Design (when the evidence comes).** A hand-written slot page
+(`SlotRomAsm.h`) carrying the published signature and entries; the entries
+trap to the card through a `$C0nX` access (POM2's own, documented as such,
+like the Disk II boot PROM), the card keeps a W×H cell buffer + cursor and
+implements the //e 80-column control set and the ESC sequences; its picture
+is a `CardVideoSource` that owns the screen while the firmware is active,
+painted from the machine's OWN character generator scaled 3× / 2× / 1× (a
+stand-in, graded so). Cost: large (a terminal with BASIC and Pascal
+protocols, ~800 lines + tests); a session record grows by the buffer.
+
+<a id="display-017"></a>
+
+## DISPLAY-017 — VidHD on a ][ / ][+
+
+**Priority:** 🧊 · **State:** Frozen (feasibility study 2026-12-05): no
+][ / ][+ program known that needs it; `SlotConfigurationCoordinator::resolve`
+drops the card there.
+
+**What the evidence supports.** [B] Manual p. 6: on the II and II Plus the
+card adds `$C000-$C005` ("Controls whether bytes are written into VidHD's
+main or aux video memory"), `$C00C/D` 80 columns and `$C00E/F` MouseText,
+"new for II, II Plus"; p. 3: Control-Shift-N opens its panel there, and it
+pauses the computer at power-on until the display is ready. [D] AppleWin
+@ 577ffccf8f mirrors 80STORE / RAMRD / RAMWRT / PAGE2 into card-side RAM.
+
+**Design.** The card keeps its own main + aux copies of the video pages, fed
+by the writes it watches go by, and the display reads them for 80-column
+text and DHGR on a ][+ profile. **No hot-path branch**: the card would ride
+the existing write diversion (`writable[]` cleared over `$0400-$BFFF`, the
+watchpoint / aux-shadow mechanism of `Memory.h`) **only while its aux-write
+latch is on**, so a ][+ running ordinary software pays nothing; the slow
+path's cost while armed must be measured first (PERFORMANCE § 8). The same
+copy is what the `$C06E` pause freezes (DISPLAY-001): it would make the
+paused card's stale picture exact on a //e too. Cost: medium-large (the
+display's 80-column paths gate on `isIIE()`; a session record grows by the
+copies).
+
+<a id="display-018"></a>
+
+## DISPLAY-018 — VidHD rendering left open: SHR raster, language font, Video Mode rules
+
+**Priority:** 🟢 · **State:** Planned 2026-12-05 (feasibility study).
+
+**SHR raster effects** (an SCB or palette change mid-frame). The card draws
+one beam position per bus cycle ([B] Brooks 2018), so a palette rewritten
+during the frame shows below the beam. Design: `Memory`'s video write log
+(`MemoryVideoLog.cpp`, the beam-time RAM that already serves the Apple's
+pages) extended to aux `$2000-$9FFF` — **armed only while a VidHD has SHR
+on**, never by an ordinary frame's soft-switch events, because the log's
+`writable[]` diversion is by address and would otherwise slow every main
+write to `$9D00-$9FFF` (DOS 3.3's buffers live there); then the SHR painter
+renders band by band with `videoRewindTo(line)` as `BeamTimeRam` does.
+Cost: medium; PERFORMANCE § 8 measurement first (the diverted writes while
+armed). Software: IIgs-style SHR raster demos ported to a //e + VidHD — none
+named yet; that name is the scheduling condition.
+
+**The card's font per language** (`$C02B` bits 7-5, latched since
+2026-12-05; manual p. 4 lists U.S.A., U.K., French, Danish, Spanish,
+Italian, German, Swedish; Brooks 2019-10-17 pokes "language font" into
+`$C0xx`). [E] The bit layout is the IIgs's LANGSEL (not re-read on its page
+here). Design: a stand-in — the //e video ROM for that language from
+`CharRomCatalog.cpp`, preloaded at plug (never read under the lock), drawn
+while the card is plugged; graded as a stand-in, the card's own glyphs being
+Blue Shift's. Bit 4 (50/60 Hz) is the HDMI refresh: nothing a program sees.
+
+**The Video Modes' artifact rules.** HDTV and NTSC/PAL draw the Apple's
+modes in POM2's display mode today. The card's rules are firmware data
+(`ColorModel_aacolorNTSC/GS/HDTV/Gray`, 64 KB each, indexed by a window of
+dots — not reversed, and not POM2's to ship); `ColorIndex_ColorTable_HDTV`
+(the HDTV lo-res colours) is known. Scheduling condition: an HDMI capture
+of a //e with a VidHD showing the same HGR / DHGR screen in each Video
+Mode, from which rules (not tables) can be measured.
+

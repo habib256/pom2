@@ -116,10 +116,10 @@ inline constexpr CardType kCardTypes[] = {
     // machine: its 80 columns are built in. MAME `a2videoterm`.
     { "videoterm",    "Videx Videoterm 80-column" },
     // VidHD (Blue Shift, 2018) — the IIgs Super Hi-Res modes on a //e: the
-    // card latches $C029 NEWVIDEO (and $C022/$C034/$C035) off the bus and,
-    // with SHR on, shows 320/640 x 200 read from aux RAM $2000-$9FFF. No ROM.
-    // //e-class machines with slots only (the ][+ needs an aux mirror POM2
-    // does not model). Port of AppleWin `source/VidHD.cpp`.
+    // card latches $C029 NEWVIDEO (and $C021/$C022/$C02B/$C034/$C035/$C068/
+    // $C06E) off the bus and, with SHR on, shows 320/640 x 200 read from aux
+    // RAM $2000-$9FFF. No ROM. //e-class machines with slots only (the ][+
+    // needs an aux mirror POM2 does not model). VidHDCard.h.
     { "vidhd",        "VidHD (Super Hi-Res)" },
     { "clock",        "Clock (ProDOS)"    },
     // Uthernet I (a2RetroSystems) — CS8900A Ethernet NIC. Raw frames

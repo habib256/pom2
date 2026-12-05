@@ -73,6 +73,7 @@ Memory::Memory()
     slots.setFloatingBusSource([this]() { return floatingBus(); });
     slots.setCycleSource([this]() { return getCycleCounter(); });
     slots.setAccessCycleSource([this]() { return accessCycle(); });
+    slots.setVideoAccessCycleSource([this]() { return videoAccessCycle(); });   // VidHD: $C022/$C034 on the beam
     slots.setVblEdgeSource([this](uint64_t now) { return nextVblCpuCycle(now); });
     slots.setCycleCounterRef(&cycleCounter);
     slots.setAuxRamRef(aux.data());   // VidHD's SHR source; stable (RamWorks memcpys INTO aux)
@@ -1377,7 +1378,7 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     // MAME-faithful. The Apple IIc Tech Ref 2e lists the softswitch
     // at "$c02x" range, not just $C028. Both reads and writes trigger.
     if (low >= 0x20 && low <= 0x2F) {
-        if (isWrite && (low == 0x22 || low == 0x29)) slots.broadcastVideoSwitchWrite(addr, writeVal);  // VidHD (AppleWin IOWrite_C02x)
+        if (isWrite && (low == 0x21 || low == 0x22 || low == 0x29 || low == 0x2B)) slots.broadcastVideoSwitchWrite(addr, writeVal);  // VidHD (manual p. 6; AppleWin IOWrite_C02x)
         // //c-class: $C02x toggles ROMBANK — the profile flips its alt-
         // firmware bank and resets MIG state on the →bank-0 edge (MAME
         // `apple2e.cpp:1907-1923`). On II/II+/IIe it's the cassette
@@ -1407,7 +1408,8 @@ uint8_t Memory::softSwitchAccess(uint16_t addr, bool isWrite, uint8_t writeVal)
     // of the mirrored pair disagreed with its own $C068 twin below.
     // $C060-$C06F are read-only (MAME apple2.cpp:657 `.nopw()`, apple2e.cpp:2039):
     // a store ran readTapeInput(), which starts an armed PLAY (hunt 2026-11-01).
-    if (isWrite && low >= 0x60 && low <= 0x6F) return 0;
+    // A VidHD latches the stores to $C068 and $C06E (its manual p. 6) — the motherboard ignores them.
+    if (isWrite && low >= 0x60 && low <= 0x6F) { if (low == 0x68 || low == 0x6E) slots.broadcastVideoSwitchWrite(addr, writeVal); return 0; }
     if (low == 0x60) {
         // //c-class: no cassette port — $C060 is the keyboard's 80/40 switch,
         // bit 7 SET in the 40 position.

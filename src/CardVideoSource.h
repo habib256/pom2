@@ -68,6 +68,43 @@ public:
     /// none (the window's own background shows). Default: none.
     virtual uint32_t borderColour() const { return 0; }
 
+    /// The frame-start argument that asks for the values in force NOW,
+    /// whatever happened during the frame (a stopped machine, a test).
+    static constexpr uint64_t kLatestFrame = ~uint64_t{0};
+    /// textColours() / borderColour() for one LINE of a frame whose line 0
+    /// starts at beam cycle `frameStart` (Memory::videoPublishedFrameStart):
+    /// for a card that follows its registers along the beam (the VidHD).
+    /// `line` 0-199. Default: the frame's one value.
+    virtual bool textColoursAt(uint64_t /*frameStart*/, int /*line*/,
+                               uint32_t& fg, uint32_t& bg) const { return textColours(fg, bg); }
+    virtual uint32_t borderColourAt(uint64_t /*frameStart*/, int /*line*/) const { return borderColour(); }
+
+    /// The border's thickness, as a fraction of the picture's width (each
+    /// side) and height (top and bottom), for a frame that shows the card's
+    /// own picture (`cardPicture`) or the Apple's. Default: a IIgs's, as
+    /// KEGS draws it (32 of 640 columns, 16 of 200 lines).
+    struct BorderGeometry { float side = 32.0f / 640.0f; float top = 16.0f / 200.0f; };
+    virtual BorderGeometry borderGeometry(bool /*cardPicture*/) const { return {}; }
+
+    /// The card has frozen its picture (the VidHD's $C06E pause): the
+    /// monitor keeps the last frame, the card's or the Apple's, whatever the
+    /// machine does meanwhile. Default: never.
+    virtual bool holdsPicture() const { return false; }
+
+    /// How the card draws the APPLE's own modes this frame, when the card's
+    /// picture stands for the monitor (the VidHD's Control Panel and
+    /// NEWVIDEO bit 5). The default changes nothing: the user's display mode.
+    struct AppleModeRules {
+        bool monoHiRes  = false;   ///< HGR in white on black
+        bool monoDouble = false;   ///< DHGR in white on black, 560 dots
+        bool grey       = false;   ///< every graphics mode in grey
+        /// The MIXED band's text stays crisp (not the user's MIXED text choice).
+        bool crispMixedText = false;
+        /// 16 colours (0xAABBGGRR) for lo-res and double lo-res, or null.
+        const uint32_t* loResPalette = nullptr;
+    };
+    virtual AppleModeRules appleModeRules() const { return {}; }
+
     /// Can the card put its picture on the Apple's monitor by a rule of its
     /// own (`ownsScreen` can hold)? The Videoterm, the UltraTerm and the VidHD
     /// can; the E-Z Color, whose picture only ever went to a monitor of its

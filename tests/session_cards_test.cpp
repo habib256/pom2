@@ -651,6 +651,16 @@ void lotOneCards()
         requireRefused(*target, bad, "unknown UltraTerm identity");
         bad = saved; bad.slots[5].state[4] = 0x7F;
         requireRefused(*target, bad, "VidHD state version");
+        // VDHD v3 (2026-12-05) carries $C021 $C02B $C068 $C06E and the
+        // Control Panel's phosphor; a v2 record (the four IIgs registers)
+        // written before it still loads, the rest at power-on.
+        assert(saved.slots[5].state.size() == 14 && saved.slots[5].state[4] == 3);
+        auto legacy = saved; legacy.slots[5].state.resize(9); legacy.slots[5].state[4] = 2;
+        requireLoad(*target, legacy);
+        assert(at<VidHDCard>(*target, 5)->screenColor() == 0x3C &&
+               at<VidHDCard>(*target, 5)->pauseMask() == 0x01);
+        bad = saved; bad.slots[5].state[12] = 0x00;   // a pause mask without bit 0
+        requireRefused(*target, bad, "VidHD pause mask");
         bad = saved; bad.slots[7].identity[2] = 1;
         requireRefused(*target, bad, "CFFA3000 in SuperDrive mode");
     }

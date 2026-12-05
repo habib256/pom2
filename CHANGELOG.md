@@ -10,6 +10,41 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-05 — VidHD closer to the card; the TODO turned to stabilisation
+
+- **What the card's own documents say, built** ([B] VidHD Manual 1.2 pp. 3-6;
+  [B] J. Brooks, comp.sys.apple2, 2018-07 and 2019-10; [C] the published
+  firmware 1.15, read for behaviour — none of it is in the tree; the grade of
+  each bit is in DEV § VidHD):
+  - text, background and border shades are the card's own table (the sixteen
+    IIgs colours plus Green P31 and Amber P3), not TN IIgs #63's;
+  - `$C022` and `$C034` are followed **along the beam**: a store in mid-frame
+    splits the text colours and the border at its scanline (the card draws
+    one beam position per bus cycle). One colour pair per frame was POM2's
+    guess;
+  - `$C06E` pauses the card (its slot's bit, bit 0 always set), `$C021`,
+    `$C02B` and `$C068` are latched; NEWVIDEO bit 5 draws DHGR in black and
+    white; Super Hi-Res is on with bit 7 alone (the IIgs rule; AppleWin wants
+    bit 6 too — both readings written down, every known program writes $C1);
+  - the border has the card's geometry (10 bus cycles a side for 40 of
+    picture, 40 lines for 1000) in place of a IIgs emulator's;
+  - a **VidHD Control Panel** (Devices ▸ Graphics cards, while the card is
+    plugged) mirrors the card's: Monochrome, Video Mode, Scan-lines, Wide
+    Borders — kept by POM2 — and Text / Background / Border, which are the
+    card's registers and are lost at power-off, as on the card. HDTV and
+    NTSC/PAL draw in POM2's display mode: the card's own artifact rules are
+    firmware tables nobody has read, and the panel says so.
+  The session record is `VDHD` v3 (v1 and v2 load). The memory bus's RAM
+  path is untouched: `pom2_bench` hashes identical. Left as backlog entries
+  with their designs: the text firmware and the 80x45 / 120x67 / 240x135
+  modes (DISPLAY-016), the card on a ][ / ][+ (DISPLAY-017), SHR raster
+  effects and the language fonts (DISPLAY-018). Ctrl-6 can open the panel
+  (`vidhd_ctrl6_panel`, off by default: the guest receives the key too).
+- **TODO.md § 0 is "stabilise POM2"** (owner): until the next release nothing
+  new is started unless a user asks for it by name; CI green, the owner's
+  eyes on what changed, known defects, then the release. The feature tracks
+  are set aside, not dropped.
+
 ## 2026-12-05 — CRT Settings rebuilt, MIXED text as one choice, AppleWin placement, VidHD citations
 
 - **CRT Settings shows only what acts.** An audit of every control found

@@ -831,6 +831,19 @@ For card keys, firmware details and implementation notes, see
   50 to 5000 ms. Remote host/directory operations and mounted-image block I/O
   receive up to five seconds; a slow call can pause the interface while it
   waits for the peer.
+- **VidHD:** Super Hi-Res (a program turns it on through `$C029`), the
+  IIgs text, background and border colours (`$C022`, `$C034`, followed line
+  by line, so a program can split them down the screen) and double hi-res in
+  black and white, on a //e. **Devices ▸ Graphics cards ▸ VidHD Control
+  Panel** mirrors the card's own panel while one is plugged: Monochrome,
+  Video Mode, Show Scan-lines and Wide Borders are kept by POM2; Text,
+  Background and Border are the card's registers, so a program may change
+  them, and they return to white on black when the machine is switched off.
+  Video Modes HDTV and NTSC/PAL draw the Apple's modes in your own display
+  mode (the card's artifact rules are not known); HDTV Black & White draws
+  in grey; IIGS paints lo-res in the IIgs colours. Ctrl-6 can open the
+  panel, as on the card: tick it in the panel. Not modelled: the card's
+  extended text modes (80x45 and up) and its text firmware.
 - **Workstation Card:** Apple's firmware boots and passes its diagnostics.
   A LocalTalk network and AppleShare netboot are not implemented.
 - **//c and //c+:** SmartPort units are supported; the //c+ also boots through

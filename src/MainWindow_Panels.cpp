@@ -163,6 +163,12 @@ void MainWindow::registerPanels()
         },
         [this] { return !serialCards().empty(); } });
 
+    // The VidHD's Control Panel: only while a VidHD is plugged (it has no
+    // slot of its own to name — any slot 1-7 of a //e).
+    panels_.bind(P::VidHD, RT{
+        [this] { return std::string("VidHD Control Panel") + (vidhdPlugged() ? "" : " (no VidHD plugged)"); },
+        [this] { return vidhdPlugged(); } });
+
     // One entry covers both NICs; the panel tabs between whichever are in.
     panels_.bind(P::Ethernet, RT{
         [this] {
@@ -241,6 +247,7 @@ void MainWindow::registerPanelDraws()
     draw(P::Printer,      [this] { renderPrinterPanelWindow(); });
     draw(P::ImageWriter,  [this] { renderImageWriterWindow(); });
     draw(P::ChatMauve,    [this] { renderChatMauvePanelWindow(); });
+    draw(P::VidHD,        [this] { renderVidHdPanel(); });
     draw(P::Joystick,     [this] { renderJoystickPanelWindow(); });
     // The one panel drawn even while closed: it has to release the
     // Open-Apple / Solid-Apple latches on the frame it is shut, or the guest
@@ -377,6 +384,7 @@ const char* panelIcon(pom2::PanelId id)
     case P::Ethernet:      return ICON_FA_ETHERNET;
     case P::FujiNet:       return ICON_FA_WIFI;
     case P::ChatMauve:     return ICON_FA_PALETTE;
+    case P::VidHD:         return ICON_FA_TV;
     case P::NoSlotClock:   return ICON_FA_CLOCK;
     case P::Crt:           return ICON_FA_TV;
     case P::Voxel:         return ICON_FA_CUBES;

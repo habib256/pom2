@@ -84,7 +84,7 @@ enum class PanelId : std::size_t {
     DiskLibrary, SlotConfig,
     Media, Drives, FloppyEmu, Cassette, DiskII, Disk35, Hdv, SmartPort, FujiNet,
     Mockingboard, Phasor, EchoPlus, Mixer,
-    Ssc, Ethernet, Printer, ImageWriter, ChatMauve, Joystick, Keyboard,
+    Ssc, Ethernet, Printer, ImageWriter, ChatMauve, VidHD, Joystick, Keyboard,
     Rewind, Mouse, NoSlotClock,
     Crt, CardMonitor, Voxel, VoxelSettings,
     MemViewer, MemViewer2, MemViewer3, MemViewer4, MemViewer5, MemViewer6, MemViewer7,
@@ -233,6 +233,11 @@ inline constexpr PanelInfo kPanelCatalog[] = {
 { PanelId::ChatMauve, "panel.chatmauve", "Le Chat Mauve (slot 7)", PanelGroup::DevGraphics,
   "show_chatmauve", nullptr,
   "Le Chat Mauve RGB / Eve video card controls." },
+{ PanelId::VidHD, "panel.vidhd", "VidHD Control Panel", PanelGroup::DevGraphics,
+  "show_vidhd", nullptr,
+  "The VidHD's Control Panel: Video Mode, Monochrome, scan-lines, borders\n"
+  "(POM2 keeps them) and the screen colours (the card's registers, lost at\n"
+  "power-off). Available while a VidHD is plugged." },
 { PanelId::NoSlotClock, "panel.nsclock", "No-Slot Clock (DS1216E)", PanelGroup::DevOther,
   "show_nsclock", nullptr,
   "Dallas DS1216E real-time clock hidden under the Monitor ROM." },

@@ -271,6 +271,11 @@ std::unique_ptr<SlotPeripheral> prepareAdditionalSessionCard(const SessionArchiv
     if (auto* tms = dynamic_cast<EchoPlusTMS5220Card*>(card.get())) {
         tms->appendSessionState(canonical);
         if (canonical != r.state) { canonical.clear(); card->appendSnapshotState(canonical); }
+    } else if (auto* vhd = dynamic_cast<VidHDCard*>(card.get());
+               vhd && VidHDCard::isVersion2Blob(r.state.data(), r.state.size())) {
+        // A VidHD saved before VDHD v3 (2026-12-05): its four registers, the
+        // rest at power-on. Canonical in its own form, as it was written.
+        vhd->appendVersion2Blob(canonical);
     } else {
         card->appendSnapshotState(canonical);
     }
