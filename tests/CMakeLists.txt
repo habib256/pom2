@@ -9896,6 +9896,18 @@ target_link_libraries(test_diskii_write_window PRIVATE pom2_core_test)
 add_test(NAME diskii_write_window COMMAND test_diskii_write_window)
 set_tests_properties(diskii_write_window PROPERTIES TIMEOUT 60)
 
+# ─── Disk II: what DRIVES OFF clears (VALIDATION-008) ──────────────────
+# The 556's MOTOR ON is the 74LS174's clear and the sequencer clock's gate
+# (Apple drawing 050-0005-01, Sather Fig. 9.8): state 0 while off and at
+# enable, both sequencers, the data register held while off (still zeroed at
+# enable, MAME's choice, a known divergence); the phase latches survive;
+# RESET clears the sequencer; an IWM host too.
+add_executable(test_diskii_drives_off diskii_drives_off_test.cpp)
+target_include_directories(test_diskii_drives_off PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_diskii_drives_off PRIVATE pom2_core_test)
+add_test(NAME diskii_drives_off COMMAND test_diskii_drives_off)
+set_tests_properties(diskii_drives_off PROPERTIES TIMEOUT 60)
+
 # ─── Mockingboard emuCycles timeline test ──────────────────────────────
 # The two ways the cycle-stamped stream stops describing the machine: a
 # backward jump of the cycle counter (rewind / snapshot load), which used

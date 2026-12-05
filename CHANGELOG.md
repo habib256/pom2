@@ -10,6 +10,30 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-05 — Disk II: what "DRIVES OFF" clears, read off the schematic
+
+- Sather's "DRIVES OFF forces the control flip-flops to clear" (p. 9-13) had
+  two readings and POM2 held its own as [F], from OCR. Settled on the page
+  images: [B] Apple's drawing 050-0005-01 rev 01 and Sather Fig. 9.8 — the
+  556's MOTOR ON output is the common clear (pin 1) of the 74LS174 at A3 and
+  gates the sequencer clock. So all six of its flip-flops clear — the four
+  sequencer state bits and the two that synchronise the read pulse — the
+  data register stops changing, and the 74LS259's phase latches are NOT on
+  that signal. [A] A logic-analyser reading on a real card agrees (AppleWin
+  issue #926, 2024-09-28): `$C0E8` does not move the phases.
+- POM2 now clears the sequencer (Apple's P6 path and its own) when the 556
+  times out, at RESET and at enable; it carried the state bits across a stop,
+  as [D] MAME wozfdc.cpp @ f34f0250 does. Phases were already left alone —
+  [D] AppleWin Disk.cpp:507-514 @ d3c98bae clears the magnets there, which
+  the drawing and the measurement contradict: not to be aligned on. Pinned by
+  `diskii_drives_off`.
+- **Not taken, the owner's call:** the card's data register keeps its byte
+  into the next enable; POM2 still zeroes it there, as MAME does. Holding it
+  passed every disk test but moved two raster frames of one corpus title by
+  a few cycles of disk timing, and no reference is re-recorded without a
+  decision (VALIDATION-008).
+- Table 9.1 and the LS259 sentence are on p. 9-11, not 9-12 as cited.
+
 ## 2026-12-05 — Paint editor: the Text tool types where you type, and finds your fonts
 
 A review of the fonts of 2026-12-03 (issue #28) as a first-time user would

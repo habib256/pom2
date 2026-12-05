@@ -17,7 +17,7 @@ an explicit request before scheduling.
 |---|---|---|---|
 | [VALIDATION-001](#validation-001) | 🟡 | Needs hardware oracle | Disk II opposing-magnet response on a real //c |
 | [VALIDATION-003](#validation-003) | 🟡 | Partial: automated boot/gameplay checks | Spiradisc / RWTS18 |
-| [VALIDATION-008](#validation-008) | 🟡 | Needs hardware, or one schematic page | Disk II and Z80-card facts the 2026-12 hunts left at grade F |
+| [VALIDATION-008](#validation-008) | 🟡 | Needs hardware, or a dump or a manual | Disk II and Z80-card facts the 2026-12 hunts left at grade F |
 | [VALIDATION-004](#validation-004) | 🟢 | Needs oracle: hardware or MAME romsets | DOS 3.1 / 3.1.1 `]` anomaly |
 | [VALIDATION-005](#validation-005) | 🟢 | Unknown: GUI-only, retest on the current release | A2 File Cmd one-in-three GUI-only DHGR failure |
 | [VALIDATION-007](#validation-007) | 🟠 | Ready | A wide three-way corpus: POM2, MAME, AppleWin — //e, //c, PAL |
@@ -216,11 +216,21 @@ Needs a real machine:
 - the **write-protect latch with the motor off**;
 - where an **ALTCHAR change thrown during HBL** takes effect.
 
-Needs a document, doable alone:
+Settled from documents on 2026-12-05: **which flip-flops** Sather's
+"DRIVES OFF forces the control flip-flops to clear" names — the 74LS174's
+six (sequencer state + read-pulse synchroniser), whose clear is the 556's
+MOTOR ON output, on page images of Apple's drawing 050-0005-01 and Sather's
+Fig. 9.8; the phase latches are not on that net ([A] AppleWin issue #926).
+Now [B] in `DiskIICard_Sequencer.cpp` (`clearSequencerFlipFlops`), pinned by
+`diskii_drives_off`; DEV.md § Flux-event view has it.
 
-- **which flip-flops** Sather's "DRIVES OFF forces the control flip-flops
-  to clear" names — a page image of the Disk II schematic settles it (the
-  text was read from OCR).
+The owner's decision it left: the card's data register **holds** its byte
+into the enable (Sather p. 9-13 item 4, the drawing's gated clock), and POM2
+still zeroes it at enable and at RESET, as MAME does. Holding it was tried:
+every disk test passed, but the corpus's `deater-hectic` raster checks moved
+(the demo runs, its disk timing shifts a few cycles). Adopting it means
+re-recording those two frames — the owner's call, not a test's
+(`lssStart`, `src/DiskIICard.cpp`). Also open: the //c's IWM at enable ([F]).
 
 Needs a dump or a manual:
 

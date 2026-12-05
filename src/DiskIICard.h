@@ -382,6 +382,14 @@ public:
     int  getHalfTrack   (int drive = 0) const { return validDrive(drive) ? headQuarterTrack[drive] / 2 : 0; }
     int  getQuarterTrack(int drive = 0) const { return validDrive(drive) ? headQuarterTrack[drive] : 0; }
     bool isMotorOn() const { return motorOn; }
+    /// The sequencer's data register (the 74LS323), as an even read shows it.
+    uint8_t dataRegister() const { return lssData; }
+    /// The sequencer as MOTOR ON low leaves it (clearSequencerFlipFlops):
+    /// state 0, no pulse, WR DATA low, POM2's own sequencer's counters at 0.
+    bool sequencerCleared() const {
+        return (address & 0xF1) == 0x10 && !writeLineActive && seqCount_ == 0
+            && !seqSeen_ && !seqPending_ && !seqWriteBit_;
+    }
     /// Rotating media supplied a data-latch byte within the given bus cycles.
     bool readRecently(uint64_t maxBusCycles) const;
     /// Index of the drive currently selected by the most recent
@@ -648,7 +656,8 @@ private:
     /// Drive currently routed to the LSS / legacy gate. Set by control()
     /// in response to $C0nA ($activeDrive=0) or $C0nB ($activeDrive=1).
     /// RESET selects drive 1: [B] Sather, Understanding the Apple II, Table
-    /// 9.1 note 1, "RESET' forces all switches off" (onReset has the rest).
+    /// 9.1 note 1 (p. 9-11), "RESET' forces all switches off" (onReset has
+    /// the rest).
     int activeDrive = 0;
     std::array<uint8_t, 256> bootRom{};
     bool bootRomLoaded = false;
@@ -1078,12 +1087,17 @@ private:
 
     // ── MAME wozfdc API ─────────────────────────────────────────────────
     //
-    // Verbatim ports of `wozfdc_device::lss_start()`, `lss_sync(extra)`,
-    // and `control(offset)`. Together these implement the full Disk II
+    // Ports of `wozfdc_device::lss_start()`, `lss_sync(extra)`, and
+    // `control(offset)`. Together these implement the full Disk II
     // controller behaviour as MAME models it: per-LSS-cycle PROM lookup,
     // per-cycle WRITE_DATA toggle detection, and flux event splicing on
-    // mode transitions.
+    // mode transitions. Where the schematic says otherwise they diverge on
+    // purpose, and say so at the definition (lssStart: Q6/Q7 and the state
+    // bits at enable).
     void lssStart();
+    /// MOTOR ON low ("DRIVES OFF"): the sequencer's six flip-flops clear,
+    /// the data register holds (DiskIICard_Sequencer.cpp has the wiring).
+    void clearSequencerFlipFlops();
     void lssSync(uint64_t extraCycles = 0);
     void control(int offset);
     /// MAME `floppy_image_device::writing_disabled` (floppy.cpp:1202-1207 @

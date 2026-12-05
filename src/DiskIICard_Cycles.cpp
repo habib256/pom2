@@ -725,6 +725,10 @@ void DiskIICard::stopSpindle()
         // to index. `docs/audits/parite-floppy-2026-11-01.md`.
         rememberStoppedPosition(activeDrive);
         revolutionStartLssCycle[activeDrive] = kNeverRev;
+        // The 556 has timed out: MOTOR ON low clears the sequencer's six
+        // flip-flops and stops its clock (DiskIICard_Sequencer.cpp). After
+        // the splice above, which needed the write line as it stood.
+        clearSequencerFlipFlops();
     }
     // The platter stops under a write still on: the head leaves it here,
     // the burst above folded in first (the model is at the top of the file).
