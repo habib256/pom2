@@ -40,6 +40,7 @@
 //      band pure graphics, and an unbroken mixed frame is unchanged.
 
 #include "Apple2Display.h"
+#include "CpuClock.h"
 #include "Memory.h"
 
 #include <cassert>
@@ -62,9 +63,16 @@ void fill(Memory& mem)
 
 // HGR (or lo-res) + MIXED from scanline 0; `$C052` at `clearLine`, in HBL so
 // it takes effect from byte column 0 of that line.
+// A PAL //e for the builds that follow: the machine whose MIXED band is left
+// black in the signal and patched with crisp text (its latch cuts the text's
+// chroma). Under the NTSC rules the band's dots are in the signal and are
+// demodulated with the rest (since 2026-12-05, whatever Sharp text says).
+bool gPalIIe = false;
+
 void build(Memory& mem, int clearLine, bool hiRes, bool dhgr80)
 {
-    if (dhgr80) mem.setIIEMode(true);
+    if (dhgr80 || gPalIIe) mem.setIIEMode(true);
+    if (gPalIIe) mem.setVideoStandard(VideoStandard::PAL);
     fill(mem);
     if (dhgr80) {
         uint8_t* aux = mem.auxDataMutable();
@@ -167,13 +175,22 @@ int main()
     // 2. The OE-GPU path must present the framebuffer for such a frame —
     //    that is the flag MainWindow reads to bypass the shader, and the
     //    only way the patched band reaches the screen.
+    //    A blanked band is the PAL //e's; under the NTSC rules the band's
+    //    text is in the signal and the shader demodulates it, so nothing has
+    //    to be routed there — the rows must be lit all the same.
     {
+        gPalIIe = true;
         const Frame f = render(170, true, false,
                                Apple2Display::HiResMode::ColorCompositeOE);
+        gPalIIe = false;
         assert(f.usesFb && "OE-GPU frame with a blanked mixed band must use "
                            "the framebuffer");
         assert(litOnRow(f.px.data(), f.w, 163) > 0);
-        std::printf("  ok  OE-GPU routes the split frame to the framebuffer\n");
+        std::printf("  ok  OE-GPU routes the split frame to the framebuffer (PAL //e)\n");
+        const Frame n = render(170, true, false,
+                               Apple2Display::HiResMode::ColorCompositeOE);
+        assert(litOnRow(n.px.data(), n.w, 163) > 0);
+        std::printf("  ok  OE-GPU keeps the band lit under the NTSC rules\n");
     }
 
     // 3. Controls.

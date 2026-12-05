@@ -10,6 +10,48 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-05 — NTSC: the MIXED band's text is coloured, out of the box
+
+- [B] Sather, *Understanding the Apple IIe* p. 8-16: "Coloring of TEXT
+  characters does occur in MIXED GRAPHICS mode because the COLOR BURST is not
+  turned off, even during TEXT time" (and *Understanding the Apple II* p. 8-5
+  for the ][; p. 8-6 of the first and Appendix G p. G-2 of the second say
+  the same, all four re-read on the page images; AppleWin, OpenEmulator and
+  izapple2 decode that text in colour, MAME only as an option). POM2 has
+  drawn that since 2026-11-28 — but only with **Sharp
+  text** unticked, and it is ticked by default: an NTSC machine showed crisp
+  white text under its graphics, which the real one does not. Reported from a
+  real machine's owner in the first place.
+- Sharp text now means what its label says, full-screen TEXT (no burst there:
+  a real monitor's picture is crisp). The MIXED band of the composite-signal
+  pipelines (OE GPU/CPU, AppleWin) is demodulated with the rest of the
+  picture whatever it says. A PAL //e is unchanged (its latch cuts the text's
+  chroma); the LUT/MAME pipelines still draw text crisp, as MAME does; a
+  machine decoded by the NTSC rules (][, ][+, //c, the //c PAL in a composite
+  mode) follows.
+- **An option the other way**, at the owner's request: CRT Settings ▸ "Crisp
+  MIXED text (no colour, as on PAL)" (`ntsc_mixed_text_sharp`, off by
+  default) draws the band crisp and colourless on an NTSC machine too. It is
+  not what the machine does — 80-column MIXED text is unreadable through the
+  demodulator, as it is said to be on a real colour monitor ([E]: no source
+  read for the 80-column case). A card that colours the Apple's text (a
+  VidHD's `$C022`) keeps the crisp band its tint is painted on.
+- Five recorded hashes moved, all `iie/*mixed*/signal` (the band's dots are
+  now in the signal); `colour_burst_pipelines` pins both settings and the
+  option; `mixed_band_beam_split` and `display_beam_regressions`, which
+  compared the crisp NTSC band pixel for pixel, test the PAL //e's patched
+  band and leave out the columns the demodulator's filter mixes at a split.
+- **The CRT panel said "OpenEmulator demodulation shader unavailable … fall
+  back to the NTSC LUT"** of a shader nobody had asked for yet: it is built on
+  the first frame the GPU path demodulates, and a session whose frames all
+  went another way had it neither ready nor failed. The warning now shows
+  only when the build was tried and failed (`NtscPostProcessor::failed`).
+- **`pom2_libretro_desktop` on a developer's machine**: it reads A2DeskTop's
+  screen at fixed places, and failed on "did not move the volume icon" once
+  the local disk had been used in the emulator (A2DeskTop saves where its
+  icons are). The scenario now refuses by name a disk that is not the one
+  `tools/test_media.sha256` records.
+
 ## 2026-12-05 — A third hunt, ten reviewers, over the day's fixes
 
 - **The Alt rule was about the wrong thing.** The morning's rule kept an Alt

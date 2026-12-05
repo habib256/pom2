@@ -118,6 +118,8 @@ Apple2Display::AppleWinSubMode gAwSub = Apple2Display::AppleWinSubMode::Tv;
 // the shots that follow; a negative amount leaves the display's default.
 int   gPalMonitor  = 0;
 float gCrossColour = -1.0f;
+// "Crisp MIXED text" (OeDemodParams::mixedTextSharp) for the shots that follow.
+bool  gMixedSharp  = false;
 
 Shot shoot(VideoStandard vstd, Mode mode, int offHpos, bool textInHbl, bool mixed = false,
            bool textSharp = true, bool overSync = false)
@@ -132,6 +134,7 @@ Shot shoot(VideoStandard vstd, Mode mode, int offHpos, bool textInHbl, bool mixe
     d.setAuxMemory(r.mem->auxData());
     Apple2Display::OeDemodParams p;
     p.textSharp = textSharp;
+    p.mixedTextSharp = gMixedSharp;
     d.setOeDemodParams(p);
     d.render(*r.mem);
     Shot s;
@@ -606,11 +609,26 @@ void testNtsc()
     const Shot ntscSharp = shoot(ntsc, Mode::ColorCompositeOECpu, 14, false, true, true);
     const Shot palBand   = shoot(VideoStandard::PAL, Mode::ColorCompositeOECpu, 14, false, true, false);
     assert(maxSpread(ntscBand, 160, 192) > 40 && "NTSC MIXED text keeps colour fringes");
-    assert(maxSpread(ntscSharp, 160, 192) == 0 && "Sharp text: crisp band");
+    // Sharp text is about full-screen TEXT: it no longer keeps the band crisp
+    // (it did until 2026-12-05, and it is the default).
+    assert(maxSpread(ntscSharp, 160, 192) > 40 && "NTSC MIXED text keeps its fringes with Sharp text on too");
     assert(maxSpread(palBand, 160, 192) == 0 && "PAL MIXED text: chroma cut");
     const Shot ntscGpu = shoot(ntsc, Mode::ColorCompositeOE, 14, false, true, false);
     assert(!ntscGpu.routed && "a 40-column band demodulates on the GPU");
-    std::printf("  ok: MIXED band — NTSC coloured (Sharp text off), PAL not\n");
+    // The user's option: crisp, colourless MIXED text under the NTSC rules
+    // too — not the NTSC machine's picture, a readability choice.
+    gMixedSharp = true;
+    for (Mode mode : {Mode::ColorCompositeOECpu, Mode::ColorCompositeOE, Mode::ColorAppleWin}) {
+        const Shot crisp = shoot(ntsc, mode, 14, false, true, true);
+        assert(maxSpread(crisp, 160, 192) == 0 && "Crisp MIXED text: no chroma in the band");
+        int lit = 0;
+        for (int x = 0; x < crisp.w; ++x)
+            if ((crisp.px[size_t(165) * crisp.w + x] & 0x00FFFFFFu) != 0) ++lit;
+        assert(lit > 10 && "and the text is there");
+    }
+    gMixedSharp = false;
+    std::printf("  ok: MIXED band — NTSC coloured (Sharp text on or off), PAL not; "
+                "\"Crisp MIXED text\" makes it colourless\n");
 }
 
 } // namespace

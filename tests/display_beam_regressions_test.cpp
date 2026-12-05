@@ -259,6 +259,11 @@ void testPageSplitInsideMixedTextBand()
     for (int y = 0; y < 32; ++y)
         for (int x = 0; x < 560; ++x) {
             const size_t k = static_cast<size_t>(y) * 560 + x;
+            // Under the NTSC rules the band is demodulated with the picture
+            // (2026-12-05), and the demod's 17-tap filter reads across the
+            // split: the columns beside it are a mix of the two pages by
+            // construction, and are left out.
+            if (x >= 280 - 12 && x < 280 + 12) continue;
             const uint32_t want = (x < 280) ? p1[k] : p2[k];
             if (split[k] != want) { if (x < 280) ++dl; else ++dr; }
         }

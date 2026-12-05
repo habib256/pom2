@@ -109,6 +109,7 @@ void MainWindow::loadCrtSettings()
     pom2::NtscParams global;
     global.palMode   = settings->getBool("ntsc_pal",        global.palMode);
     global.textSharp = settings->getBool("ntsc_text_sharp", global.textSharp);
+    global.mixedTextSharp = settings->getBool("ntsc_mixed_text_sharp", global.mixedTextSharp);
     // Which PAL monitor answers the colour burst (BurstMonitor.h PalMonitor).
     // Machine-facing like the two above: one setting, not one per monitor.
     if (display)
@@ -146,6 +147,7 @@ void MainWindow::saveCrtSettings()
         const pom2::NtscParams& p = ntscFx->getParams();
         settings->setBool("ntsc_pal",        p.palMode);
         settings->setBool("ntsc_text_sharp", p.textSharp);
+        settings->setBool("ntsc_mixed_text_sharp", p.mixedTextSharp);
     }
 }
 
@@ -257,7 +259,7 @@ void MainWindow::renderNtscSettingsWindow()
         ImGui::PopStyleColor();
     }
 
-    if (!ntscFx->available()) {
+    if (ntscFx->failed()) {
         // Previously this read as a flat contradiction: a green "CRT Effects:
         // ON" banner immediately above a red "Shader unavailable", leaving the
         // user unable to tell whether the controls below did anything. Scope
@@ -528,8 +530,19 @@ void MainWindow::renderNtscSettingsWindow()
         demodLive([&] {
             changed |= ImGui::Checkbox("PAL composite (delay line)",
                                        &p.palMode);
-            changed |= ImGui::Checkbox("Sharp text (bypass shader in TEXT mode)",
+            changed |= ImGui::Checkbox("Sharp text (bypass shader in full-screen TEXT)",
                                        &p.textSharp);
+            // The MIXED band's text. An NTSC machine sends it with its burst,
+            // so a colour monitor fringes it ([B] Sather IIe pp. 8-6, 8-16);
+            // this keeps it crisp and colourless as a PAL //e does — not the
+            // NTSC machine's picture, the user's choice (80-column MIXED text
+            // is unreadable otherwise). The AppleWin pipeline follows it too.
+            changed |= ImGui::Checkbox("Crisp MIXED text (no colour, as on PAL)",
+                                       &p.mixedTextSharp);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("An NTSC Apple II shows the four text lines of a MIXED screen\n"
+                                  "with colour fringes. Tick this to draw them crisp and white,\n"
+                                  "as a PAL //e does. No effect on a PAL //e.");
         });
 
         ImGui::Spacing();

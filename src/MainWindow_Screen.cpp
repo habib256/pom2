@@ -161,6 +161,7 @@ void MainWindow::uploadScreenTexture()
         dp.sharpness = np.sharpness;
         dp.palMode   = np.palMode;
         dp.textSharp = np.textSharp;
+        dp.mixedTextSharp = np.mixedTextSharp;
     }
 
     // demodMutex covers render + demod + upload: the AI control server's
