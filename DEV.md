@@ -2273,12 +2273,28 @@ saves its ][+ memory mode, which POM2 has no use for.
 **Text colours** *(2026-10-21)*. SCREENCOLOR paints the Apple's own text
 once a program moves it off the `$F0` the card comes up with: high nibble =
 text, low nibble = background, in the IIgs's sixteen master colours (Apple
-II Technical Note IIgs #63, Table 1, `VidHDCard::iigsColour`). Software
-relies on it on a VidHD — the ProDOS text-colour themes in
-a2stuff/prodos-drivers write `$C022`/`$C034` for "any Apple II equipped with
-a VidHD card". `CardVideoSource::textColours` hands the pair to
+II Technical Note IIgs #63, Table 1, `VidHDCard::iigsColour`).
+`CardVideoSource::textColours` hands the pair to
 Apple2Display, which remaps the text rows (`tintText`, shared with the Chat
 Mauve) and keys the text-frame cache on it.
+
+What backs it (quotations in `VidHDCard.h`):
+
+| Claim | Grade | Source |
+|---|---|---|
+| `$C022` colours the text and `$C034` the border on a ][, ][+ or //e with a VidHD | **B** | VidHD Manual 1.2 (Blue Shift, 2023) p. 6 "Display Registers", p. 4 "Screen Colors"; J. Brooks, comp.sys.apple2, 2019-10-17 |
+| Software relies on it | **C** | a2stuff/prodos-drivers `textcolors` @ f7405756 |
+| AppleWin and izapple2 do not paint them | **D** | AppleWin `VidHD.cpp:29-31` @ d3c98bae ("Not supported yet"), izapple2 `cardVidHD.go:44-49` @ 9d8aafa5 — a gap there, not a counter-reading; do not align POM2 on it |
+| The shades are the IIgs's sixteen | **F** | TN IIgs #63 is [B] for the IIgs only; the card has its own Video Mode palettes and two phosphor colours |
+| The MIXED band is tinted too | **F** | the manual says "text graphics modes"; assumed from the IIgs ([D] MAME `apple2video.cpp:788-793`, `:1208-1210` @ mame0289) |
+| One colour pair per frame | **F** | a IIgs follows a mid-frame change per scanline; POM2 does not |
+| The tinted MIXED band stays crisp whatever the "MIXED text" choice | **F** | the card draws from bytes (manual p. 1), as a IIgs does; its "NTSC/PAL" Video Mode is undocumented (`MixedTextChoice.h`) |
+
+The F rows are settled by photographs of the HDMI picture of a //e with a
+VidHD (firmware 1.15) after `POKE 49186,214` and `POKE 49204,6`, in TEXT and
+in MIXED over HGR, in each Video Mode, with a mid-frame `$C022` flip — or by
+Blue Shift's answer. These colours exist on the card's HDMI output only:
+POM2's one screen stands for that monitor while the card is plugged.
 
 BORDERCOLOR (`$C034`, low nibble) is a band around the picture in the
 screen window, as thick as a IIgs's border (KEGS: 32 of 640 columns, 16 of
@@ -2288,8 +2304,12 @@ screen window, as thick as a IIgs's border (KEGS: 32 of 640 columns, 16 of
 unthemed machine looks as before; the monitor artwork, a monochrome monitor
 and the kiosk view show none.
 
-**Not modelled.** SHADOW's meaning, B&W DHGR (NEWVIDEO bit 5: a IIgs feature,
-TN IIgs #29, with no evidence the VidHD has it), the VidHD's own
+**Not modelled.** SHADOW's meaning; five registers the manual's p. 6 list
+[B] says the card has — `$C021` monochrome display mode, `$C029`'s "DHGR
+Monochrome mode" (NEWVIDEO bit 5; this paragraph said until 2026-12-05 that
+there was no evidence the VidHD had it), `$C02B` language select and
+50/60 Hz control, `$C068` page 1/2 display and main/aux video memory write
+enable, `$C06E` pause VidHD in slots 1-7; the VidHD's own
 extended text modes (80×45, 120×67, 240×135) and their colours, its
 enable/disable switch, SHR raster effects (an SCB or palette change mid-frame
 shows next frame), and the ][ / ][+ aux mirror. A mono monitor setting does
@@ -2405,17 +2425,59 @@ MIXED GRAPHICS mode because the COLOR BURST is not turned off" (and
 bottom of the screen are still green and violet"). The signal
 pipelines (OE GPU/CPU, AppleWin) demodulate the MIXED band — its text dots
 go into `signalBuf` (`mixedBand` in `fillCompositeSignal`) instead of a crisp
-patch — **whatever Sharp text says** (since 2026-12-05), unless the user
-ticks CRT Settings ▸ "Crisp MIXED text (no colour, as on PAL)"
-(`NtscParams::mixedTextSharp`, key `ntsc_mixed_text_sharp`, off by default:
-not the NTSC machine's picture, a readability choice — 80-column MIXED text
-is unreadable through the demodulator) or a card colours the Apple's text (a
-VidHD's `$C022`, whose tint is painted on the crisp band). Sharp text is about
-full-screen TEXT, where the burst is off and the real picture is crisp; until
+patch — **whatever "Crisp full-screen TEXT" says** (since 2026-12-05), unless the user
+picks CRT Settings ▸ "MIXED text" ▸ "Crisp, no colour (as on PAL)" (not the
+NTSC machine's picture, a readability choice — 80-column MIXED text is hard
+to read through the demodulator) or a card colours the Apple's text (a
+VidHD's `$C022`, whose tint is painted on the crisp band). "Crisp full-screen
+TEXT" (`textSharp`, labelled "Sharp text" until the panel's reorganisation of
+the same day) is about full-screen TEXT, where the burst is off and the real picture is crisp; until
 that day it also kept the band crisp, and it is on by default, so an NTSC
 machine showed out of the box the one thing the page above says it does not.
-The LUT/MAME pipelines draw text crisp, as MAME does. Full-screen TEXT with Sharp text off is now luminance only on both
+Full-screen TEXT with Sharp text off is now luminance only on both
 standards: no burst, no colour (it used to demodulate coloured fringes).
+
+**The MIXED text choice** (`NtscParams::mixedText`, `MixedTextChoice.h`, key
+`ntsc_mixed_text` = `default` | `coloured` | `crisp`; CRT Settings ▸ Signal ▸
+"MIXED text"). One setting for every composite colour mode, global like the
+other Signal settings, deciding `mixedTextDots_` (`Apple2Display_Burst.cpp`):
+
+| Choice | Signal pipelines (OE GPU/CPU, AppleWin) | Colour tables (NTSC (MAME) x3, RGB mode with no card) |
+|---|---|---|
+| As this display mode does (default) | coloured: the machine's picture, [B] above | crisp: MAME's default, [D] below |
+| Coloured (real NTSC machine) | coloured | coloured, through the table (below) |
+| Crisp, no colour (as on PAL) | crisp | crisp |
+
+Never on a PAL //e (its latch cuts that chroma whatever the choice),
+monochrome, RGB with a card, or when a card colours the Apple's text.
+Under AppleWin, "crisp" (and a PAL //e's band) is its decoder's
+black-and-white table: the raw dot on the Monitor, the soft `y1` luma on the
+TV, whose line blend gives the band's first line a quarter of the graphics
+line above — AppleWin's own picture of a line with no colour (DEV
+§ AppleWin NTSC).
+[D] MAME apple2video.cpp @ caca3844d9a9 :767-768 colours MIXED text only with
+its "Text color" machine setting (:1250-1253, "Off" / "40-column only" /
+"On", Off by default) — against the books, hence the "Coloured" choice in
+the table modes. There (`colourMixedBandFromTable`, run from
+`finishBurstFrame`) the band's dot stream — `fillCompositeSignal`'s, the one
+the signal pipelines demodulate, so glyphs, inverse, FLASH phase,
+MouseText, 80-column aux/main order, beam-raced switches and beam-time RAM
+are theirs — goes through the pipeline's own decode: the 7-dot window into
+`kArtifactColorLut` (row 0, row 1 for Medium) or the 4-dot square filter
+(4-bit), rotated by the dot's position plus one in 80 columns, exactly as
+`renderHiRes` / `renderDhgr` decode graphics. [D] That is MAME's own text
+colouring (`text_update` → `render_line` with `is_80_column`, :767-799;
+`render_line_artifact_color`, :513-521; the square filter, :557-564).
+[F] 40-column text is pair-averaged to 280 like HGR and 80-column text kept
+at 560 like DHGR — a POM2 choice, MAME having no 280 frame. A line the NTSC
+killer cut keeps the painters' white text, like the graphics there. With
+the default and "Crisp" the table pipelines' pixels are what they were
+(`display_golden_hash`, `corpus_ci` unchanged); pinned by
+`colour_burst_pipelines` (`testMixedTextChoice`) and `crt_panel_wiring`.
+The boolean it replaces, `ntsc_mixed_text_sharp`, lived on main for one day
+(2026-12-05) and in no release: read once (true = crisp) when the new key is
+absent, erased at the next save. Desktop only: the SDK, the libretro core
+and the headless tools render with the default.
 
 **][ / ][+ and //c.** [B] *Understanding the Apple II* pp. 8-5, 8-11:
 Revision 0 always sent the burst; Revision 1 added the Q6 killer (TEXT kills
@@ -3293,7 +3355,8 @@ texture and runs `NtscPostProcessor::process()`. The fragment shader
    after demodulation. No texture upload — driven by `mod(outX, 3)`
    so the cost is one branch + one vec3 multiply per pixel. `Dot`
    alternates triplet phase every other row for the quincunx look.
-8. Optional **PAL composite** mode: the PAL decoder's delay line — each
+8. Optional **PAL composite** mode (CRT Settings ▸ "PAL decoding (delay
+   line)"): the PAL decoder's delay line — each
    line's U/V averaged with the previous line's (the cancellation of hue
    errors at the cost of vertical chroma resolution). It flipped the V sign
    on odd scanlines until 2026-11-28 (§ Colour burst per scanline). NTSC
@@ -3303,7 +3366,9 @@ texture and runs `NtscPostProcessor::process()`. The fragment shader
 CRT but blurry — fine for nostalgia, awkward for everyday use. The
 `textSharp` knob makes `MainWindow::drawScreenImage()` skip the
 shader for the whole text screen and draw the crisp RGB framebuffer
-instead. Toggled live in the CRT Settings panel; on by default.
+instead (and the CPU twin skip its demod). CRT Settings ▸ Signal ▸ "Crisp
+full-screen TEXT", shown on the two OpenEmulator modes only; on by default.
+A frame that is not wholly TEXT is not concerned (MIXED: "MIXED text").
 
 `OpenGLShader.cpp` provides the small `compileShaderProgram()` helper
 + a lazy `glfwGetProcAddress` table on Linux/Windows (macOS gets
@@ -3315,10 +3380,10 @@ copied — the implementation is rewritten from the public NTSC spec
 Zellyn Hunter (algorithm description only).
 
 The knobs are stored **per monitor** since 2026-11-05 — see
-[§ CRT settings per monitor](#crt-settings-per-monitor-crtpresetsh). Two
-flags describe the machine rather than a look and stay global: `ntsc_pal` and
-`ntsc_text_sharp`. The CRT Settings panel (View → CRT Settings) drives them
-live.
+[§ CRT settings per monitor](#crt-settings-per-monitor-crtpresetsh). Three
+flags describe the machine and its decoder rather than a look and stay
+global: `ntsc_pal`, `ntsc_text_sharp` and `ntsc_mixed_text`. The CRT
+Settings panel (Display → CRT Settings, group "Signal") drives them live.
 
 If shader compilation fails (driver too old, GLES2-only context,
 …), `NtscPostProcessor::available()` returns false and POM2 silently
@@ -3334,12 +3399,14 @@ from `ColorNTSC` until the GL state catches up.
 ### Universal CRT effect stack (`CrtEffectStack`)
 
 `src/CrtEffectStack.{h,cpp}` applies the CRT glass on top of *any* RGBA
-framebuffer (MAME LUT, Chat Mauve, mono, AppleWin) — gated by "CRT effects
-on all modes" — and is the single effect implementation OE also chains into.
-Effect order in the fragment shader: barrel → hue → BCS → phosphor curve →
-scanlines → shadow mask → center-lighting (vignette) → luminance gain →
-edge-mask → persistence (ping-pong FBO, applied last so the afterglow isn't
-re-attenuated by the glass each frame). The scanline→mask→lighting→
+framebuffer (MAME LUT, Chat Mauve, mono, AppleWin) — gated by the "CRT
+effects" switch at the top of CRT Settings — and is the single effect
+implementation OE also chains into. Two pre-passes on the source grid (the
+cable bandwidth, then the glow's blur), then the fragment shader: barrel →
+sharpness → hue → BCS → phosphor curve → scanlines → shadow mask → glow →
+center-lighting (vignette) → luminance gain → edge-mask → persistence
+(ping-pong FBO, applied last so the afterglow isn't re-attenuated by the glass
+each frame). The scanline→mask→lighting→
 luminanceGain ordering matches OpenEmulator's display shader
 (`OpenGLCanvas.cpp:117-126`).
 
@@ -3384,7 +3451,44 @@ is the user's choice and survives a change of the preset.
   `drawScreenImage`, so the look follows the mode whoever changed it (menu,
   palette, CLI, AI control server).
 - The browser's cap on the barrel (0.03) is applied to what is *shown*, never
-  to what is stored.
+  to what is stored; the browser's Curvature slider stops at 0.03 too, so it
+  cannot be dragged to a value that snaps back.
+
+**What acts where** *(audit of 2026-12-05)*. The window is
+`CrtSettings_ImGui.cpp`; which control it draws, greys or leaves out on the
+mode on screen is `CrtPanelPolicy.h` (pure, `crt_panel_policy`), and two
+tests measure the renderers against that same table: `crt_panel_wiring`
+renders each knob the renderer reads at two values (the MIXED text choice at
+its three) on every display mode, on an NTSC and a PAL //e (174 cases), and `crt_glass_knobs` (GL) does the same
+for the seventeen glass-pass knobs. A control the window shows must change
+the picture; one it hides must not.
+
+| Control (group) | Read by | Acts on | Kept |
+|---|---|---|---|
+| Monitor II frame (header) | `drawScreenImage` (`bezel`) | every mode, glass on or off; not under the 3D view | `monitor_artwork`, at quit |
+| CRT effects (header) | `drawScreenImage` | every mode: the glass pass runs or not | `crt_effects_enabled`, at quit |
+| Monitor, PAL //e (Signal) | `Apple2Display::setPalMonitor` → `computeBurstResponse` | a PAL //e through a composite colour mode, on beam-synchronised lines | `pal_monitor`, at once |
+| Monitor, NTSC (Signal, a line of text) | — (one model) | every other machine through a composite colour mode | — |
+| Cross-colour (Signal) | `setCrossColour` → `paintPendingBurst`, `renderCompositeOeCpu` | a PAL //e, composite colour modes, trap-out lines | `pal_cross_colour`, at once |
+| PAL decoding (delay line) (Signal) | `NtscParams::palMode` → shader `uPalMode`, `OeDemodParams::palMode` | the two OpenEmulator modes | `ntsc_pal`, at quit |
+| Crisp full-screen TEXT (Signal) | `textSharp` → `wantSharpText`, `render()` | the two OpenEmulator modes, a frame in TEXT only | `ntsc_text_sharp`, at quit |
+| MIXED text (Signal, three choices) | `mixedText` → `mixedTextDots_`; the tables' `colourMixedBandFromTable` | every composite colour mode (OpenEmulator x2, AppleWin, the colour tables), not on a PAL //e; its default is each mode's own way, so "Coloured" moves only the tables and "Crisp" only the decoders | `ntsc_mixed_text`, at quit |
+| Brightness, Contrast, Saturation, Cable bandwidth (Picture) | glass pass | every mode, glass on | `crt_<monitor>_*`, at quit |
+| Hue, Sharpness (Picture) | OpenEmulator modes: the decoder (glass handed 0 / 0.5); else the glass pass | OE: always (Sharpness only above 0.5, "Colour sharpness"); others: glass on | `crt_<monitor>_*`, at quit |
+| Scanlines … Luminance gain (Glass, 11 controls) | glass pass | every mode, glass on; Mask strength needs a mask, Glow radius/threshold a glow | `crt_<monitor>_*`, at quit |
+
+Defects the audit fixed: Hue and Sharpness stayed live with the glass off on
+every mode, where only the OpenEmulator decoder reads them; the decoder's
+Sharpness slider ran 0..1 while its kernel only moves above 0.5; "PAL
+composite" and "Sharp text" were drawn on AppleWin, the colour tables,
+monochrome and RGB, where nothing reads them; the MIXED text setting on a
+PAL //e (it was also hidden on the colour tables until they could colour the
+band); the hue tooltip said a full turn at ±0.5 (it is
+a quarter: `hue·π`); the shader warning named both OpenEmulator modes (the
+CPU one has no shader). Nothing outside the desktop window reads these
+values: the SDK (`Pom2Core::renderFrame`) sets the PAL delay line from the
+machine and leaves the rest at the decoder's defaults, and the libretro core
+has its own core options and slang shaders.
 
 **GL teardown and FBO limits** *(2026-09-07)*. `~CrtEffectStack` was
 `= default` and deleted nothing, opting the class out of its own teardown
@@ -3670,19 +3774,17 @@ that file links into POM2 alone. History: CHANGELOG 2026-09-09.
 
 ### AppleWin NTSC (`ColorAppleWin`)
 
-**Faithful port** of AppleWin's CPU-side NTSC composite simulation
-(`source/NTSC.cpp::initChromaPhaseTables`, by Sheldon Simms / Tom
-Charlesworth / Michael Pohoreski — GPL v2+). This display mode *is*
-AppleWin's filter by definition, so for this mode only, AppleWin's code is
-the reference for the algorithm (a [D] source — faithfulness to AppleWin,
-not evidence about what a real monitor shows): the IIR filter coefficients
-(`NTSC.cpp:151-170 @ d3c98bae`), YIQ→RGB matrix and white/black/grey special-casing
-are ported line-for-line and cited inline in `src/AppleWinNtsc.cpp`.
+**Port** of AppleWin's CPU-side NTSC composite simulation
+(`source/NTSC.cpp`, by Sheldon Simms / Tom Charlesworth / Michael Pohoreski
+— GPL v2+): its table builder `initChromaPhaseTables` and the part of its
+scanner that places a line and chooses a table. AppleWin is another emulator
+— a **[D]** source: this mode is **parity with AppleWin**, not evidence about
+what a real monitor shows. The pin table below says what is taken and what is
+deliberately not; the citations are inline in `src/AppleWinNtsc.cpp`.
 
 Consumes the same 14.318 MHz luminance bitstream `fillCompositeSignal`
-generates for `ColorCompositeOE`. Decoding happens through static
-`[4][4096]` phase tables built once at first use by
-`AppleWinNtsc::ensureInitialized()`:
+generates for `ColorCompositeOE`. Decoding happens through static tables
+built once at first use by `AppleWinNtsc::ensureInitialized()`:
 
 - For each (colour phase 0..3, 12-bit signal history): walk the 12 bits
   *oldest first*, **2× oversampled** (`phi += 45°` per half-step, 90°
@@ -3692,9 +3794,37 @@ generates for `ColorCompositeOE`. Decoding happens through static
   actually isolates chroma), `initFilterLuma0/1` (luma low-pass).
 - Quadrature-demodulate chroma (cos→I, sin→Q, single-pole `/8`
   smoothing), then YIQ→RGB (FCC matrix). `y0` → Monitor table; `y1`
-  (luma of *signal − chroma*, a comb) → Color-TV table.
-- Runtime is a pure causal 12-bit shift register + one LUT lookup per
-  dot (`NTSC.cpp:331`), no window-centring.
+  (luma of *signal − chroma*, a comb) → Color-TV table; the newest bit and
+  `y1` → AppleWin's two black-and-white tables.
+- The arithmetic is AppleWin's **type for type** (float literals for pi,
+  the angles, the coefficients and the YIQ matrix; double filters; a float
+  clamp and ×255), and `AppleWinNtsc.cpp` is built with no fused
+  multiply-add: the Monitor and TV tables equal AppleWin's byte for byte,
+  pinned by `applewin_ntsc_tables` (an FNV-1a of each). Until 2026-12-05
+  POM2 used a double pi: 1182 Monitor and 1591 TV entries were 1/255 off.
+- Runtime is a causal 12-bit shift register + one LUT lookup per dot
+  (`getScanlineColor`, `NTSC.cpp:395-399`), placed as AppleWin places it:
+  output dot `x` reads the history ending at sample `x + 2`
+  (`AppleWinNtsc::kLead`), so a lit run's 50 % points land within half a
+  dot of the dot stream's (measured: Monitor and the saturated mode 0.37
+  dot early, TV 0.1; without the lead they were 1.6 and 1.9 dots late).
+- A byte column with **no colour** — the burst model's answer
+  (`Apple2Display::renderAppleWinFrame`, `Apple2Display_Burst.cpp`): a line the
+  NTSC killer cut, a PAL //e's text columns (its latch) and its killed
+  columns whose dots reach the monitor, the MIXED band when it is not
+  coloured (the "MIXED text" choice, a PAL //e), and every column of a
+  full-screen TEXT frame in the TV sub-mode — reads the black-and-white
+  table, inside the decoder, so the TV line blend carries it: Monitor and
+  the saturated mode the raw dot (unshifted, as AppleWin's black-and-white
+  Monitor lines are), TV the soft `y1` luma (shifted like its colour). A
+  frame that shows any graphics is decoded whatever its last switch
+  (until 2026-12-05 a frame that ENDED in TEXT fell to the MAME table);
+  full-screen TEXT in Monitor and the saturated mode stays the painters'
+  crisp picture. On top, POM2's own monitor model where it belongs: the
+  PAL //e chroma scaling, trap-out stripes and cross-colour
+  (`paintPendingBurst`), a card's text colours (a VidHD's `$C022`: the
+  text columns then read the raw dot and are tinted; a full-screen TEXT
+  frame and a MIXED band under a tint stay the painters').
 
 > **Why the rewrite (2026-05):** the prior gaussian-moving-average
 > approximation computed luma with a window too narrow to notch the
@@ -3702,29 +3832,63 @@ generates for `ColorCompositeOE`. Decoding happens through static
 > cancelled chroma inside steady colour fills — the "almost no colour"
 > bug (only edge fringes survived). The dedicated band-pass fixes it.
 
-Three sub-modes via `Apple2Display::AppleWinSubMode`:
+Three sub-modes via `Apple2Display::AppleWinSubMode` (the desktop menus
+expose only TV, "AppleWin NTSC (TV line blur)"; the SDK and the libretro
+core all three):
 
-- **Monitor** — `g_hueMonitor` (luma y0). Sharp, full composite artifacts.
-- **TV** — `g_hueColorTV` (comb luma y1) + a **3/4 + 1/4** blend with the
-  previous Apple scanline **of this frame** — no history, and no
-  `appleWinPrev80` (that buffer no longer exists): `AppleWinNtsc.cpp`'s
-  `(3u*c + p + 2) >> 2` over `renderFrame`'s in-frame `prev` vector. The code
-  is the faithful one: AppleWin's `updateFramebufferTVDoubleScanline` writes
-  the unblended colour to the Apple line and 50/50 with the previous Apple
-  line to the one between, whose mean is exactly 3/4 + 1/4. It models the
-  comb-filter blur of a consumer TV, not phosphor persistence (that is the
-  CRT stack's own `persistence`).
-- **Idealized** — POM2-only (no AppleWin equivalent): Monitor luma with
-  chroma boost ×1.6 for a punchy flat-panel look.
+- **Monitor** — AppleWin's Color Monitor: `g_hueMonitor` (luma y0).
+- **TV** — AppleWin's Color TV: `g_hueColorTV` (comb luma y1) + a
+  **3/4 + 1/4** blend with the previous Apple scanline **of this frame** —
+  no history between frames: `AppleWinNtsc::renderFrame`'s
+  `(3u*c + p + 2) >> 2`. AppleWin's `updateFramebufferTVDoubleScanline`
+  writes the unblended colour to the Apple line and 50/50 with the previous
+  Apple line to the one between, whose mean is exactly 3/4 + 1/4. It models
+  the comb-filter blur of a consumer TV, not phosphor persistence (that is
+  the CRT stack's own `persistence`).
+- **Idealized** — **POM2's own**, despite the name: NOT AppleWin's
+  `VT_COLOR_IDEALIZED` (`Video.h:21`, a palette-cell renderer in
+  `RGBMonitor.cpp`, never ported). Monitor luma with the chroma ×1.6 (the
+  libretro core labels it "NTSC saturated colours (POM2)"). The enum,
+  `DisplayMode::AppleWinIdealized` and the option value
+  `applewin-idealized` keep the old name for compatibility.
 
-`CYCLESTART = 45°` aligns hues to the MAME reference out of the box (no
-extra phase calibration); `rebuildForPhase()` adds an offset for the
-render tool's sweep.
+`rebuildForPhase()` adds an offset to `CYCLESTART` for the render tool's
+sweep.
+
+**Pin table.** AppleWin is cited at **`d3c98bae`** (master, 2026-11-29;
+`NTSC.cpp` unchanged since `3e8054b462`); every `NTSC.cpp:line` below is at
+that commit. Three older revisions are cited elsewhere in POM2 and were
+checked against it on 2026-12-05: `NTSC.cpp` and `RGBMonitor.cpp` at
+**`0aee064a`** (`BurstMonitor.h`) and **`7fd7fd7c`** (the Le Chat Mauve files,
+`Apple2Display.cpp`'s RGB painters) are byte-identical to `d3c98bae`'s; at
+**`98b72658`** (v1.29.15.0) `updateScreenDoubleLores40`
+(`Apple2Display_LoRes7M.cpp`, `Apple2VideoDecode.h`) is identical
+(`NTSC.cpp:1415-1447` now) and `UpdateDHiResCellRGB`
+(`RGBMonitor.cpp:749` now) differs only in type names and the alpha of its
+black.
+
+| AppleWin @ d3c98bae | Taken? |
+|---|---|
+| Tables: `initChromaPhaseTables` `NTSC.cpp:919-1080`, filters `:1111-1162`, constants `:58-68`, `:151-170`, `clampZeroOne` `:375-380`, black-and-white `:957-967` | **Taken**, type for type — byte-identical (`applewin_ntsc_tables`) |
+| `NTSC_REMOVE_WHITE_RINGING` / `_BLACK_GHOSTING` / `_GRAY_CHROMA` = 1 (`:38-40`; `:998-1032`, `:1047-1063`) | **Taken**: white and black forced in both tables, the two greys (`0x83`, `0x78`) in the Monitor's only |
+| Lookup `getScanlineColor` `:395-399` | **Taken** |
+| Line start two pixels early, TV always and the Monitor on a coloured line (`:766-769`, GH#341); the black-and-white Monitor line unshifted | **Taken** (`kLead`; per column, so a mid-line switch is placed as AppleWin's `:2081-2105` places it) |
+| One more pixel early for DHGR / DLGR / 80-column text (`:776-784`, GH#555) | **Not taken**: it undoes AppleWin's one-dot data delay of those modes (`:1405`, `:1810`), which POM2 does not have (its 14 MHz phase is `phaseOffset`, MAME's rotl4 absX+1); POM2's DHGR and 80 columns land where AppleWin's do relative to hi-res. AppleWin's DLGR has no data delay and still takes the pixel (`:1478-1515`), one dot left of its DHGR: **not followed** — POM2's DLGR is placed and phased as its DHGR |
+| Two samples past the line's end (`:686-711`): the last column's pixel, then 0 | **Taken** as two 0 samples (POM2's stream has no data delay, so both are 0); AppleWin then forces its DHGR's last pixel black (`:706-709`): **not followed** (one column) |
+| Black-and-white table per line when the burst counter says so (`updatePixels` `:603-655`) | **Taken**, per byte column, but **which** columns is POM2's burst model, not AppleWin's counter |
+| Burst window `VIDEO_SCANNER_HORZ_COLORBURST_BEG/END` hpos 12-15 (`:98-99`), the counter (graphics set 1024, text −1 per cycle in the window, colour while ≥ 2: `:581-584`, `:1709-1737`) — the first TEXT frame keeps colour until it decays | **Not taken**: POM2's burst gate is Sather's hpos 13-16 (`ColourBurst.h`, [B]) and its monitor's answer `BurstMonitor.h` |
+| PAL: colour off at once from line 160 of a 50 Hz MIXED frame (`:750-756`, GH#763/#1119), and on a mid-line switch on the Monitor but not the TV (`:2071-2079`, GH#1443) | **Not taken**: POM2's PAL //e colour latch (Sather Fig. 8.6, `PalColourEncoder.h`) and PAL monitor (`BurstMonitor.h`) |
+| TV in-between line (`updateFramebufferTVDoubleScanline` `:534-551`, GH#650) | **Taken**, folded into one row: 3/4 + 1/4 |
+| 50 % scanlines, AppleWin's default (`VS_DEFAULT = VS_HALF_SCANLINES`, `Video.h:38-41`; `:509-531`) | **Not taken**: left to the CRT pass — so POM2's rows weigh 3/4 + 1/4 where AppleWin's default pair averages 5/8 + 1/8 |
+| Monochrome colour applied to the black-and-white tables (`updateMonochromeTables` `:1187-1201`, ×255 >> 8: white is 254) | **Not taken**: POM2's lit dot is 255 |
+| `VT_COLOR_IDEALIZED` (`Video.h:21`, `RGBMonitor.cpp`) | **Not ported**; POM2's "Idealized" is its own |
 
 Pinned by `applewin_ntsc_smoke` (idempotent init, all-black/all-white
 sanity, $7F neutral luma, **$2A solid-fill saturation guard** — the
-regression test for the no-colour bug, Idealized artifact non-black, Tv
-convergence, multi-line wrapping).
+regression test for the no-colour bug, the saturated mode's artifact
+non-black, the TV blend, multi-line wrapping), `applewin_ntsc_tables` (the
+tables, the placement, the black-and-white columns) and
+`colour_burst_pipelines` (the per-line burst through the decoder).
 
 Full mode-by-mode comparison vs MAME / OpenEmulator / hardware lives
 in [`docs/graphics_modes_comparison.md`](docs/graphics_modes_comparison.md).
@@ -14956,9 +15120,46 @@ Groups by size first and hashes only within same-size buckets, so a
 
 ### CRT Settings panel UX
 
-`MainWindow::renderNtscSettingsWindow` (`MainWindow_CrtPanel.cpp`). The panel
-is a master ON/OFF toggle, the Monitor II frame tick and the seventeen
-glass/demodulation knobs of the monitor on screen:
+The window is `pom2::renderCrtSettingsWindow` (`CrtSettings_ImGui.cpp`), fed
+and applied by `MainWindow::renderNtscSettingsWindow`
+(`MainWindow_CrtPanel.cpp`); `crt_settings_ui_probe` draws it off screen per
+family of display mode. Since 2026-12-05 it reads top to bottom:
+
+- **Header** — "Display mode:" with the Display menu's name for the mode, then
+  one plain sentence for how that mode makes colour (`crtpanel::familyText`:
+  decoded from the signal — OpenEmulator or AppleWin —, a colour table,
+  monochrome, RGB), because that decides which controls exist below; the CRT
+  effects switch; the Monitor II frame tick (acts with the glass off; greyed
+  under the 3D view); the shader warning, only on the GPU OpenEmulator mode and
+  only once its shader failed (`NtscPostProcessor::failed`).
+- **Signal (all display modes)** — the monitor (a PAL //e: the PAL monitor
+  combo and Cross-colour; any other machine: its one NTSC monitor, named, not
+  chosen), PAL decoding (delay line), Crisp full-screen TEXT, MIXED text (a
+  combo of three; under it, while it is on its default, one line saying what
+  that default is for the mode on screen) — each only where something reads it (table in
+  [§ CRT settings per monitor](#crt-settings-per-monitor-crtpresetsh)). None
+  of them needs the glass. The group is absent on monochrome and RGB.
+- **Picture (this display mode)** — Brightness, Contrast, Saturation, Hue,
+  Sharpness (named "Colour sharpness", 0.50-1.00, on the OpenEmulator modes),
+  Cable bandwidth.
+- **Glass (this display mode)** — Scanlines, Shadow mask, Mask strength,
+  Curvature, Vignette, Glow, Glow radius, Glow threshold, Persistence,
+  Phosphor gamma, Luminance gain. With the CRT effects off, Picture and Glass
+  grey out under one sentence, except Hue and Colour sharpness on the
+  OpenEmulator modes, which are the decoder's.
+- **Footer** — "Back to this display mode's preset" with the count of what it
+  would reset, and the one sentence on what is kept where: Picture and Glass
+  per display mode, Signal shared.
+
+A control that cannot act on the mode on screen is not drawn; one that could
+but does not now is greyed and says why on hover. The window is named `CRT
+Settings` (`kCrtSettingsWindowName`; "CRT Settings (Composite NTSC)" until
+2026-12-05 — it serves every display mode). A window's name is its identity
+in `imgui.ini` and in kept layouts, so every layout text is read through
+`layouts::renameLegacyWindows` (`UserLayouts.h`): `imgui.ini` at start-up
+(`main.cpp`, now loaded from memory on every host) and a personal layout
+when it is applied. The renamed window keeps the place its old name had.
+Pinned by `user_layouts`.
 
 - **No look-preset row.** A preset row (Clean / Composite TV / Trinitron /
   Arcade) used to be the primary control; it was removed because one click
@@ -14967,17 +15168,13 @@ glass/demodulation knobs of the monitor on screen:
   preset and a moved control is stored for that monitor alone; right-click
   puts that one control back. There is no global "Reset to defaults" button
   any more ([§ CRT settings per monitor](#crt-settings-per-monitor-crtpresetsh)).
-- The sliders sit under an **`Advanced`** header opened by default
-  (`ImGuiTreeNodeFlags_DefaultOpen`) — they are the only controls, so a
-  collapsed header would leave the panel empty on open. Grouped
-  `Picture` / `Phosphor` / `Glow` / `Glass` / `Analog link`.
 - **Default barrel is `0.02`** (`NtscParams::barrel`, `NtscPostProcessor.h`) —
   a hint of tube curvature rather than the visible `0.05` warp it shipped with.
-- **Labels lead the sliders.** ImGui's native `SliderFloat` puts its label on
+- **Labels lead the controls.** ImGui's native `SliderFloat` puts its label on
   the *right*, so the panel read "bar → number → name" and clipped the longest
-  one ("Phosphor curve (ga…"). Now: `TextUnformatted(label)` +
-  `SameLine(labelW)` + `SetNextItemWidth(-FLT_MIN)`. `labelW` is *measured*
-  from the widest label so it survives the UI zoom.
+  one. Now: `TextUnformatted(label)` + `SameLine(labelW)` +
+  `SetNextItemWidth(-FLT_MIN)`, the monitor combo and Cross-colour included.
+  `labelW` is *measured* from the widest label so it survives the UI zoom.
 - Two decimals, not three — `0.055` on a perceptual knob was false precision.
 - While a floating-panel slider is mouse-dragged, its window vertices use
   25% of their normal alpha, except the active label/slider row. This is
@@ -14985,15 +15182,6 @@ glass/demodulation knobs of the monitor on screen:
   changing global style or popup opacity. The next frame rebuilds the draw
   list: release, collapse and close need no persistent fade state. Docked
   panels and slider temporary-text input are excluded.
-
-**The contradictory status messaging is the substantive fix.** A green
-"CRT Effects: ON" banner sat directly above a red "Shader unavailable — POM2
-falls back to the standard NTSC LUT", which left the user unable to tell whether
-any control below did anything. The two statements are about different passes:
-only the OpenEmulator *demodulation* shader was missing; the CRT glass stack
-(`CrtEffectStack`) is a separate pass that still runs. The warning now says so,
-and the master toggle became a low-alpha tinted band with coloured text instead
-of a saturated full-width slab.
 
 ### Docking + layout presets
 

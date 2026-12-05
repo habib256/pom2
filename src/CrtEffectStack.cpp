@@ -147,7 +147,7 @@ uniform vec2  uOutSize;        // (width, height) of this pass output
 uniform float uBrightness;
 uniform float uContrast;
 uniform float uSaturation;
-uniform float uHue;            // -0.5..+0.5 → ±π chroma rotation
+uniform float uHue;            // -0.5..+0.5 → ±π/2 chroma rotation (hue·π)
 uniform float uSharpness;      // 0.5 = neutral; >0.5 sharpen, <0.5 soften
 uniform float uPersistence;
 uniform float uScanlines;

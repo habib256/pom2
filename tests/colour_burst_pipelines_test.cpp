@@ -31,12 +31,20 @@
 //      colour for a while, then drops it.
 //   6. NTSC MIXED with "Sharp text" off: the four text rows keep chroma
 //      (Sather IIe p. 8-16); PAL's do not (the LS175 latch).
+//   7. The MIXED text choice (MixedTextChoice.h) through every pipeline:
+//      the colour tables colour the band only when asked, through their own
+//      artifact table (40 and 80 columns, beam-raced switches, the killer);
+//      the decoders keep it crisp only when asked; a PAL //e never moves.
 
 #include "Apple2Display.h"
+#include "AppleWinNtsc.h"
 #include "BurstMonitor.h"
 #include "M6502.h"
 #include "Memory.h"
+#include "MixedTextChoice.h"
 
+#include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -110,6 +118,8 @@ struct Shot {
     int w = 0;
     std::array<uint8_t, 192> chroma{};
     bool routed = false;
+    std::vector<uint8_t> sig;            // the frame's dot stream (560 a line)
+    std::array<uint8_t, 192> phase{};    // its subcarrier phase per line
 };
 
 // AppleWin's sub-mode for the shots that follow (its default is Tv).
@@ -118,8 +128,8 @@ Apple2Display::AppleWinSubMode gAwSub = Apple2Display::AppleWinSubMode::Tv;
 // the shots that follow; a negative amount leaves the display's default.
 int   gPalMonitor  = 0;
 float gCrossColour = -1.0f;
-// "Crisp MIXED text" (OeDemodParams::mixedTextSharp) for the shots that follow.
-bool  gMixedSharp  = false;
+// The MIXED text choice (OeDemodParams::mixedText) for the shots that follow.
+pom2::MixedText gMixedText = pom2::MixedText::PipelineDefault;
 
 Shot shoot(VideoStandard vstd, Mode mode, int offHpos, bool textInHbl, bool mixed = false,
            bool textSharp = true, bool overSync = false)
@@ -134,7 +144,7 @@ Shot shoot(VideoStandard vstd, Mode mode, int offHpos, bool textInHbl, bool mixe
     d.setAuxMemory(r.mem->auxData());
     Apple2Display::OeDemodParams p;
     p.textSharp = textSharp;
-    p.mixedTextSharp = gMixedSharp;
+    p.mixedText = gMixedText;
     d.setOeDemodParams(p);
     d.render(*r.mem);
     Shot s;
@@ -143,6 +153,8 @@ Shot shoot(VideoStandard vstd, Mode mode, int offHpos, bool textInHbl, bool mixe
     s.w = d.width();
     s.px.assign(px, px + static_cast<size_t>(s.w) * 192);
     for (int y = 0; y < 192; ++y) s.chroma[static_cast<size_t>(y)] = d.lineChroma(y);
+    if (d.signalProduced()) s.sig.assign(d.signal(), d.signal() + 560 * 192);
+    for (int y = 0; y < 192; ++y) s.phase[static_cast<size_t>(y)] = static_cast<uint8_t>(d.signalPhaseAt(y));
     return s;
 }
 
@@ -326,11 +338,19 @@ bool gPalMode  = false;
 // PAGE2 on at the frame's start; text page 2 ($0800) is then filled with spaces,
 // so a band drawn from it shows no lit cell.
 bool gStartPage2 = false;
+// The MIXED text choice; 80COL on at the frame's start (the aux text page then
+// holds gTextByte too); the frame's switch `sw` WRITTEN instead of read (the
+// $C00x switches answer writes only).
+pom2::MixedText gHandMixed = pom2::MixedText::PipelineDefault;
+bool gStart80 = false;
+bool gSwWrite = false;
 
 struct Hand {
     std::vector<uint32_t> px;
     int w = 0;
     std::array<uint8_t, 192> chroma{};
+    std::vector<uint8_t> sig;            // the frame's dot stream (560 a line)
+    std::array<uint8_t, 192> phase{};
 };
 // `startText` / `startMixed`: the switches at the frame's start; then `sw` is
 // read at line `line`, hpos `hpos`.
@@ -349,11 +369,16 @@ Hand handFrame(Mode mode, VideoStandard vs, bool startText, bool startMixed, uin
     m.memRead(0xC057);
     m.memRead(gStartPage2 ? 0xC055 : 0xC054);
     m.memRead(startMixed ? 0xC053 : 0xC052);
+    m.memWrite(0xC005, 0);                                              // RAMWRT: aux
+    for (int a = 0x0400; a < 0x0800; ++a) m.memWrite(uint16_t(a), static_cast<uint8_t>(gTextByte));
+    m.memWrite(0xC004, 0);
+    if (gStart80) m.memWrite(0xC00D, 0);
     const uint64_t frame = 65ull * static_cast<uint64_t>(pom2VideoTiming(vs).scanlinesPerFrame);
     m.setCycleCounter(frame);
     m.beginVideoEventFrame();
     m.setCycleCounter(frame + static_cast<uint64_t>(line) * 65 + static_cast<uint64_t>(hpos));
-    m.memRead(sw);
+    if (gSwWrite) m.memWrite(sw, 0);
+    else          m.memRead(sw);
     m.setCycleCounter(frame + 200ull * 65);
     Apple2Display d;
     d.setHiResMode(mode);
@@ -362,6 +387,7 @@ Hand handFrame(Mode mode, VideoStandard vs, bool startText, bool startMixed, uin
     Apple2Display::OeDemodParams p;
     p.textSharp = textSharp;
     p.palMode   = gPalMode;
+    p.mixedText = gHandMixed;
     d.setOeDemodParams(p);
     d.render(m);
     d.demodCompositeForCapture();
@@ -370,6 +396,8 @@ Hand handFrame(Mode mode, VideoStandard vs, bool startText, bool startMixed, uin
     h.w = d.width();
     h.px.assign(px, px + static_cast<size_t>(h.w) * 192);
     for (int y = 0; y < 192; ++y) h.chroma[static_cast<size_t>(y)] = d.lineChroma(y);
+    if (d.signalProduced()) h.sig.assign(d.signal(), d.signal() + 560 * 192);
+    for (int y = 0; y < 192; ++y) h.phase[static_cast<size_t>(y)] = static_cast<uint8_t>(d.signalPhaseAt(y));
     return h;
 }
 int handSpread(const Hand& h, int y0, int y1, int c0 = 0, int c1 = 40)
@@ -415,7 +443,11 @@ void testTextDotsEveryPipeline()
         const Hand h = handFrame(mode, ntsc, true, false, 0xC050, 150, 2);
         int killed = -1;
         for (int y = 0; y < 150 && killed < 0; ++y) if (h.chroma[size_t(y)] == 1) killed = y;
-        assert(killed >= 0 && handSpread(h, killed, 150) <= 2 && "NTSC: killed text lines are grey");
+        // AppleWin's TV (the default sub-mode) blends a quarter of the line
+        // above into each line, the coloured one above the first killed
+        // line included — AppleWin's in-between line.
+        const int from = (killed > 0 && mode == Mode::ColorAppleWin) ? killed + 1 : killed;
+        assert(killed >= 0 && handSpread(h, from, 150) <= 2 && "NTSC: killed text lines are grey");
     }
     std::printf("  ok: text lines above a picture carry no chroma (PAL), nor killed ones (NTSC)\n");
 
@@ -617,18 +649,345 @@ void testNtsc()
     assert(!ntscGpu.routed && "a 40-column band demodulates on the GPU");
     // The user's option: crisp, colourless MIXED text under the NTSC rules
     // too — not the NTSC machine's picture, a readability choice.
-    gMixedSharp = true;
+    gMixedText = pom2::MixedText::Crisp;
     for (Mode mode : {Mode::ColorCompositeOECpu, Mode::ColorCompositeOE, Mode::ColorAppleWin}) {
         const Shot crisp = shoot(ntsc, mode, 14, false, true, true);
-        assert(maxSpread(crisp, 160, 192) == 0 && "Crisp MIXED text: no chroma in the band");
+        // AppleWin's TV: the band's first line carries a quarter of the
+        // graphics line above it (its in-between line), as in AppleWin.
+        const int bandFrom = mode == Mode::ColorAppleWin ? 161 : 160;
+        assert(maxSpread(crisp, bandFrom, 192) == 0 && "MIXED text Crisp: no chroma in the band");
         int lit = 0;
         for (int x = 0; x < crisp.w; ++x)
             if ((crisp.px[size_t(165) * crisp.w + x] & 0x00FFFFFFu) != 0) ++lit;
         assert(lit > 10 && "and the text is there");
     }
-    gMixedSharp = false;
+    gMixedText = pom2::MixedText::PipelineDefault;
     std::printf("  ok: MIXED band — NTSC coloured (Sharp text on or off), PAL not; "
-                "\"Crisp MIXED text\" makes it colourless\n");
+                "MIXED text \"Crisp\" makes it colourless\n");
+}
+
+// The MIXED text choice (MixedTextChoice.h) in every pipeline, on hand frames:
+// a MIXED hi-res screen of 'A's, NTSC and PAL //e, 40 and 80 columns.
+Hand mixedShot(Mode mode, VideoStandard vs, pom2::MixedText c, uint16_t sw = 0xC054,
+               int line = 100, int hpos = 2, bool startMixed = true)
+{
+    gHandMixed = c;
+    const Hand h = handFrame(mode, vs, false, startMixed, sw, line, hpos);
+    gHandMixed = pom2::MixedText::PipelineDefault;
+    return h;
+}
+int bandLit(const Hand& h)
+{
+    int n = 0;
+    for (int y = 160; y < 192; ++y) n += handLit(h, y, 0, 40);
+    return n;
+}
+bool rowsEqual(const Hand& a, const Hand& b, int y0, int y1)
+{
+    if (a.w != b.w) return false;
+    for (int y = y0; y < y1; ++y)
+        for (int x = 0; x < a.w; ++x)
+            if (a.px[size_t(y) * a.w + x] != b.px[size_t(y) * b.w + x]) return false;
+    return true;
+}
+
+void testMixedTextChoice()
+{
+    using MT = pom2::MixedText;
+    const auto ntsc = VideoStandard::NTSC, pal = VideoStandard::PAL;
+    const Mode tables[]   = {Mode::ColorNTSC, Mode::ColorCompMedium, Mode::ColorComp4Bit,
+                             Mode::ChatMauveRGB};   // the RGB mode with no card: a table
+    const Mode decoders[] = {Mode::ColorCompositeOECpu, Mode::ColorCompositeOE, Mode::ColorAppleWin};
+    for (bool eighty : {false, true}) {
+        gStart80 = eighty;
+        const char* cols = eighty ? "80" : "40";
+        for (Mode mode : tables) {
+            const Hand def = mixedShot(mode, ntsc, MT::PipelineDefault);
+            const Hand crisp = mixedShot(mode, ntsc, MT::Crisp);
+            const Hand col = mixedShot(mode, ntsc, MT::Coloured);
+            assert(def.w == crisp.w && def.px == crisp.px && "a table: default = Crisp");
+            assert(handSpread(def, 160, 192) == 0 && "a table draws the band crisp by default");
+            const int spread = handSpread(col, 160, 192), lit = bandLit(col);
+            std::printf("    %s, %s columns, Coloured: band chroma %d, %d lit pixels (crisp: %d)\n",
+                        Apple2Display::hiResModeName(mode), cols, spread, lit, bandLit(def));
+            assert(spread > 40 && "Coloured: the table colours the band");
+            assert(lit > 40 && "and the text is still there");
+            assert(rowsEqual(def, col, 0, 160) && "the graphics above do not move");
+        }
+        for (Mode mode : decoders) {
+            const Hand def = mixedShot(mode, ntsc, MT::PipelineDefault);
+            const Hand crisp = mixedShot(mode, ntsc, MT::Crisp);
+            const Hand col = mixedShot(mode, ntsc, MT::Coloured);
+            assert(def.w == col.w && def.px == col.px && "a decoder: default = Coloured");
+            assert(handSpread(def, 160, 192) > 40 && "a decoder colours the band by default");
+            // AppleWin's TV blends the band's first line with the graphics
+            // line above (its in-between line): the band from its second.
+            const int bandFrom = mode == Mode::ColorAppleWin ? 161 : 160;
+            assert(handSpread(crisp, bandFrom, 192) == 0 && bandLit(crisp) > 40 && "Crisp: no chroma, text there");
+        }
+        // A PAL //e: its latch cuts the text's chroma; the choice never moves a pixel.
+        for (Mode mode : {Mode::ColorNTSC, Mode::ColorCompMedium, Mode::ColorComp4Bit, Mode::ChatMauveRGB,
+                          Mode::ColorCompositeOECpu, Mode::ColorCompositeOE, Mode::ColorAppleWin,
+                          Mode::MonoWhite, Mode::MonoGreen, Mode::MonoAmber}) {
+            const Hand def = mixedShot(mode, pal, MT::PipelineDefault);
+            const Hand crisp = mixedShot(mode, pal, MT::Crisp);
+            const Hand col = mixedShot(mode, pal, MT::Coloured);
+            assert(def.px == crisp.px && def.px == col.px && "PAL //e: the three are one picture");
+        }
+        // Monochrome on NTSC: no burst on that wire either.
+        for (Mode mode : {Mode::MonoWhite, Mode::MonoGreen, Mode::MonoAmber}) {
+            const Hand def = mixedShot(mode, ntsc, MT::PipelineDefault);
+            assert(def.px == mixedShot(mode, ntsc, MT::Coloured).px &&
+                   def.px == mixedShot(mode, ntsc, MT::Crisp).px && "monochrome: one picture");
+        }
+    }
+    gStart80 = false;
+    std::printf("  ok: MIXED text — tables colour the band only when asked, decoders keep it "
+                "crisp only when asked, 40 and 80 columns; PAL //e and monochrome never move\n");
+
+    // Beam-raced, a colour table, Coloured: MIXED cleared in the middle of
+    // band line 170 (its text half coloured, the graphics half as in the
+    // default picture), and set in the middle of line 165.
+    for (Mode mode : {Mode::ColorNTSC, Mode::ColorComp4Bit}) {
+        const Hand off = mixedShot(mode, ntsc, MT::Coloured, 0xC052, 170, 45);
+        const Hand offDef = mixedShot(mode, ntsc, MT::PipelineDefault, 0xC052, 170, 45);
+        assert(handSpread(off, 160, 170) > 40 && handLit(off, 170, 0, 16) > 5 &&
+               "MIXED off mid-line: the band above and the text half are coloured text");
+        assert(handSpread(offDef, 160, 170) == 0);
+        assert(off.w == offDef.w);
+        const int per = off.w / 40;
+        for (int y = 171; y < 192; ++y)
+            for (int x = 0; x < off.w; ++x)
+                assert(off.px[size_t(y) * off.w + x] == offDef.px[size_t(y) * off.w + x] &&
+                       "graphics again below: untouched");
+        for (int x = 22 * per; x < 40 * per; ++x)
+            assert(off.px[size_t(170) * off.w + x] == offDef.px[size_t(170) * off.w + x] &&
+                   "the graphics half of line 170: untouched");
+        const Hand on = mixedShot(mode, ntsc, MT::Coloured, 0xC053, 165, 45, false);
+        assert(handLit(on, 165, 25, 40) > 5 && handSpread(on, 166, 192) > 40 &&
+               "MIXED on mid-line: the text half and the lines below are coloured text");
+    }
+    // 80COL thrown in horizontal blanking at line 176: each part of the band
+    // is what a whole band of its width is.
+    {
+        const Hand t40 = mixedShot(Mode::ColorNTSC, ntsc, MT::Coloured);
+        gStart80 = true;
+        const Hand t80 = mixedShot(Mode::ColorNTSC, ntsc, MT::Coloured);
+        gStart80 = false;
+        gSwWrite = true;
+        const Hand split = mixedShot(Mode::ColorNTSC, ntsc, MT::Coloured, 0xC00D, 176, 2);
+        gSwWrite = false;
+        assert(split.w == 560 && t80.w == 560 && t40.w == 280);
+        assert(rowsEqual(split, t80, 176, 192) && "80-column part = an 80-column band");
+        for (int y = 160; y < 176; ++y)
+            for (int x = 0; x < 560; ++x)
+                assert(split.px[size_t(y) * 560 + x] == t40.px[size_t(y) * 280 + x / 2] &&
+                       "40-column part = a 40-column band");
+    }
+    // A page flip in vertical blanking: the band is page 1's, as the
+    // graphics' (DISPLAY-016), coloured or not.
+    gStartPage2 = true;
+    for (Mode mode : {Mode::ColorNTSC, Mode::ColorCompMedium})
+        assert(handLit(mixedShot(mode, pal, MT::Coloured, 0xC054, 235, 4), 170, 0, 40) > 20 &&
+               handLit(mixedShot(mode, ntsc, MT::Coloured, 0xC054, 235, 4), 170, 0, 40) > 5);
+    gStartPage2 = false;
+    std::printf("  ok: Coloured band beam-raced — MIXED off/on mid-line, 80COL mid-band, "
+                "a VBL page flip\n");
+
+    // The NTSC killer: on a line it has cut, the band's text is the dot
+    // stream — white, like the graphics there — whatever the choice.
+    gMixedText = MT::Coloured;
+    const Shot killed = shoot(ntsc, Mode::ColorNTSC, 16, true, true);
+    gMixedText = MT::PipelineDefault;
+    const Shot killedDef = shoot(ntsc, Mode::ColorNTSC, 16, true, true);
+    int k0 = -1;
+    for (int y = 160; y < 192 && k0 < 0; ++y) if (killed.chroma[size_t(y)] == 1) k0 = y;
+    assert(k0 >= 0 && "the band has killed lines");
+    for (int y = k0; y < 192; ++y) assert(killed.chroma[size_t(y)] == 1);
+    assert(maxSpread(killed, k0, 192) == 0 && "killed band lines: white text");
+    int lit = 0;
+    for (int y = k0; y < 192; ++y)
+        for (int x = 0; x < killed.w; ++x)
+            lit += (killed.px[size_t(y) * killed.w + x] & 0x00FFFFFFu) == 0x00FFFFFFu;
+    assert(lit > 40 && "and the text is there");
+    assert(killed.w == killedDef.w);
+    for (int y = k0; y < 192; ++y)
+        for (int x = 0; x < killed.w; ++x)
+            assert(killed.px[size_t(y) * killed.w + x] == killedDef.px[size_t(y) * killed.w + x]);
+    std::printf("  ok: killed band lines (from line %d) keep white text with Coloured\n", k0);
+}
+
+
+// The per-line burst INSIDE AppleWin's decoder (Apple2Display_Burst.cpp
+// renderAppleWinFrame; DEV § AppleWin NTSC): a column with no colour reads
+// AppleWin's black-and-white table — the raw dot on the Monitor, the soft y1
+// luma on the TV — and the TV's line blend runs over it.
+pom2::AppleWinNtsc::SubMode awSub(Apple2Display::AppleWinSubMode s)
+{
+    using S = Apple2Display::AppleWinSubMode;
+    using A = pom2::AppleWinNtsc::SubMode;
+    return s == S::Tv ? A::Tv : s == S::Idealized ? A::Idealized : A::Monitor;
+}
+std::vector<uint32_t> awLine(const std::vector<uint8_t>& sig, int y, int phase,
+                             Apple2Display::AppleWinSubMode s, uint64_t noColour)
+{
+    std::vector<uint32_t> out(560);
+    pom2::AppleWinNtsc::renderLine(sig.data() + static_cast<size_t>(y) * 560, out.data(), 560,
+                                   awSub(s), phase, noColour);
+    return out;
+}
+uint32_t tvBlend(uint32_t cur, uint32_t prev)
+{
+    uint32_t out = 0xFF000000u;
+    for (int sh = 0; sh < 24; sh += 8)
+        out |= ((3u * ((cur >> sh) & 0xFFu) + ((prev >> sh) & 0xFFu) + 2u) >> 2) << sh;
+    return out;
+}
+double lumaOf(uint32_t p)
+{
+    return 0.299 * (p & 0xFFu) + 0.587 * ((p >> 8) & 0xFFu) + 0.114 * ((p >> 16) & 0xFFu);
+}
+
+void testAppleWinDecoder()
+{
+    using Sub = Apple2Display::AppleWinSubMode;
+    constexpr uint64_t kAll = (uint64_t{1} << 40) - 1u;
+    const auto ntsc = VideoStandard::NTSC;
+    const Sub subs[] = {Sub::Tv, Sub::Monitor, Sub::Idealized};
+
+    // 1. Killed lines (a burst-less NTSC picture): the TV's are soft and are
+    //    its y1 table's output, blended; the Monitor's are the raw dot.
+    for (Sub sub : subs) {
+        gAwSub = sub;
+        const Shot s = shoot(ntsc, Mode::ColorAppleWin, 16, true);
+        gAwSub = Sub::Tv;
+        assert(s.w == 560 && s.sig.size() == 560u * 192u);
+        int k = -1;
+        for (int y = 1; y < 192 && k < 0; ++y) if (s.chroma[size_t(y)] == 1) k = y;
+        assert(k > 0 && k < 180 && "the picture has killed lines");
+        int soft = 0;
+        for (int y = k + 1; y < k + 6; ++y) {
+            const auto cur = awLine(s.sig, y, s.phase[size_t(y)], sub, kAll);
+            const auto prev = awLine(s.sig, y - 1, s.phase[size_t(y - 1)], sub, kAll);
+            for (int x = 0; x < 560; ++x) {
+                const uint32_t px = s.px[size_t(y) * 560 + x];
+                if (sub == Sub::Tv) {
+                    assert(px == tvBlend(cur[size_t(x)], prev[size_t(x)]) &&
+                           "TV killed line = its y1 table, blended with the line above");
+                    soft += (px & 0xFFu) != 0 && (px & 0xFFu) != 0xFFu;
+                } else {
+                    assert(px == (s.sig[size_t(y) * 560 + x] ? 0xFFFFFFFFu : 0xFF000000u) &&
+                           "Monitor killed line = the raw dot");
+                }
+            }
+        }
+        if (sub == Sub::Tv) assert(soft > 100 && "TV killed lines are soft");
+    }
+    std::printf("  ok: AppleWin killed lines — TV soft (its y1 table), Monitor the raw dot\n");
+
+    // 2. The line under a killed one: TEXT above a picture, the first
+    //    coloured graphics line under the killed text is its own colour plus
+    //    a quarter of the killed line's GREY (TV) — no chroma comes from it.
+    {
+        const Hand h = handFrame(Mode::ColorAppleWin, ntsc, true, false, 0xC050, 150, 2);
+        int r = -1;
+        for (int y = 150; y < 192 && r < 0; ++y)
+            if (h.chroma[size_t(y)] == 0 && h.chroma[size_t(y - 1)] == 1) r = y;
+        assert(r > 0 && "colour comes back under the killed lines");
+        const auto cur = awLine(h.sig, r, h.phase[size_t(r)], Sub::Tv, 0);
+        const auto prev = awLine(h.sig, r - 1, h.phase[size_t(r - 1)], Sub::Tv, kAll);
+        for (int x = 0; x < 560; ++x) {
+            assert((prev[size_t(x)] & 0xFFu) == ((prev[size_t(x)] >> 16) & 0xFFu));
+            assert(h.px[size_t(r) * 560 + x] == tvBlend(cur[size_t(x)], prev[size_t(x)]) &&
+                   "the line under a killed line: its colour + the killed line's grey");
+        }
+        std::printf("  ok: AppleWin TV — line %d, under a killed line, takes no chroma from it\n", r);
+    }
+
+    // 3. A frame that ENDS in TEXT, graphics on top (TEXT from line 100): its
+    //    graphics are AppleWin's decode — the same rows as a frame that stays
+    //    in graphics — not the MAME table's.
+    for (Sub sub : subs) {
+        gAwSub = sub;
+        const Hand endText = handFrame(Mode::ColorAppleWin, ntsc, false, false, 0xC051, 100, 2);
+        const Hand endGfx  = handFrame(Mode::ColorAppleWin, ntsc, false, false, 0xC054, 100, 2);
+        gAwSub = Sub::Tv;
+        const Hand mame = handFrame(Mode::ColorNTSC, ntsc, false, false, 0xC051, 100, 2);
+        // The monitor's killer still holds the TEXT of the frame before at
+        // the top (BurstMonitor: a steady picture), so compare the lines
+        // both frames colour, and the line above each (the TV blend).
+        int from = 1;
+        while (from < 100 && (endText.chroma[size_t(from)] || endText.chroma[size_t(from - 1)] ||
+                              endGfx.chroma[size_t(from)] || endGfx.chroma[size_t(from - 1)])) ++from;
+        assert(endText.w == 560 && from < 60 && rowsEqual(endText, endGfx, from, 100) &&
+               "a frame ending in TEXT: its graphics band as in a graphics frame");
+        int differ = 0;
+        const int scale = 560 / mame.w;
+        for (int x = 0; x < 560; ++x)
+            differ += endText.px[size_t(50) * 560 + x] != mame.px[size_t(50) * mame.w + x / scale];
+        assert(differ > 100 && "and not the MAME table's");
+        assert(handLit(endText, 120, 0, 40) > 20 && "the text below is there");
+    }
+    std::printf("  ok: AppleWin — a frame ending in TEXT decodes its graphics band\n");
+
+    // 4. Full-screen TEXT, 40 and 80 columns: soft in TV (grey, levels
+    //    between black and white, the text still there); the Monitor and the
+    //    saturated mode keep the painters' crisp picture, as before.
+    for (bool eighty : {false, true}) {
+        gStart80 = eighty;
+        gAwSub = Sub::Tv;
+        const Hand tv = handFrame(Mode::ColorAppleWin, ntsc, true, false, 0xC054, 100, 2);
+        gAwSub = Sub::Monitor;
+        const Hand mon = handFrame(Mode::ColorAppleWin, ntsc, true, false, 0xC054, 100, 2);
+        gAwSub = Sub::Idealized;
+        const Hand ide = handFrame(Mode::ColorAppleWin, ntsc, true, false, 0xC054, 100, 2);
+        gAwSub = Sub::Tv;
+        const Hand crisp = handFrame(Mode::ColorNTSC, ntsc, true, false, 0xC054, 100, 2);
+        int soft = 0, lit = 0;
+        for (size_t i = 0; i < tv.px.size(); ++i) {
+            const uint32_t v = tv.px[i] & 0xFFu;
+            soft += v != 0 && v != 0xFFu;
+        }
+        for (int y = 0; y < 192; ++y) lit += handLit(tv, y, 0, 40);
+        std::printf("    %s columns, TV text: %d soft pixels, %d lit\n", eighty ? "80" : "40", soft, lit);
+        assert(tv.w == 560 && handSpread(tv, 0, 192) == 0 && soft > 1000 && lit > 1000 &&
+               "TV full-screen TEXT: soft grey text");
+        assert(mon.w == crisp.w && mon.px == crisp.px && ide.px == crisp.px &&
+               "Monitor full-screen TEXT: the painters' crisp text");
+    }
+    gStart80 = false;
+    std::printf("  ok: AppleWin full-screen TEXT — TV soft, Monitor crisp as before\n");
+
+    // 5. Placement: a coloured text line and a killed one (TEXT from line 40:
+    //    the killer holds colour a while) show the same glyph row at the same
+    //    place — the decoded picture is placed as AppleWin places it, the
+    //    black-and-white columns with it.
+    for (Sub sub : subs) {
+        gAwSub = sub;
+        const Hand h = handFrame(Mode::ColorAppleWin, ntsc, false, false, 0xC051, 40, 2);
+        gAwSub = Sub::Tv;
+        int k0 = -1;
+        for (int y = 42; y < 192 && k0 < 0; ++y) if (h.chroma[size_t(y)] == 1) k0 = y;
+        assert(k0 > 43 && "coloured text lines above killed ones");
+        int yc = -1, yk = -1;
+        for (int y = 41; y < k0 && yc < 0; ++y)
+            if (handLit(h, y, 0, 40) > 20)
+                for (int z = k0 + 1; z < 192 && yk < 0; ++z)
+                    if ((z & 7) == (y & 7) && h.chroma[size_t(z)] == 1) { yc = y; yk = z; }
+        assert(yc > 0 && yk > 0);
+        int best = 99;
+        double bestSad = 1e30;
+        for (int sh = -3; sh <= 3; ++sh) {
+            double sad = 0;
+            for (int x = 20; x < 540; ++x)
+                sad += std::fabs(lumaOf(h.px[size_t(yc) * 560 + x]) - lumaOf(h.px[size_t(yk) * 560 + x + sh]));
+            if (sad < bestSad) { bestSad = sad; best = sh; }
+        }
+        std::printf("    sub-mode %d: coloured text line %d against killed line %d: best match at %+d dot\n",
+                    static_cast<int>(sub), yc, yk, best);
+        assert(std::abs(best) <= 1 && "a killed line's text lines up with a coloured line's");
+    }
+    std::printf("  ok: AppleWin — killed text lines up with decoded text\n");
 }
 
 } // namespace
@@ -642,6 +1001,8 @@ int main()
     testBandPageAfterBlankingFlip();
     testMonitorSettingsReachThePicture();
     testNtsc();
+    testMixedTextChoice();
+    testAppleWinDecoder();
     std::printf("colour_burst_pipelines OK\n");
     return 0;
 }

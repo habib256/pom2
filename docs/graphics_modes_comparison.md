@@ -343,10 +343,13 @@ persistence buffer (`persistenceL80` 560×192), shared by HGR, GR, DHGR and DLGR
 **Source**: **AppleWin** `source/NTSC.cpp::initChromaPhaseTables`
 (Sheldon Simms, Tom Charlesworth, Michael Pohoreski — GPL v2+).
 (The file's header reads "William S Simms" and cites a kreativekorp.com page
-and *Understanding the Apple II* pp. 3-11 as references.) POM2 does a **faithful port**:
-the algorithm, the IIR filter coefficients (`NTSC.cpp:151-170 @ d3c98bae`), the
-YIQ→RGB matrix and the white/black/gray special cases are ported
-line-by-line and cited in comments (AppleWin = source of truth for these modes).
+and *Understanding the Apple II* pp. 3-11 as references.) POM2 does a **faithful port**
+of AppleWin (grade [D], another emulator: parity with AppleWin, not a monitor
+model): the algorithm, the IIR filter coefficients (`NTSC.cpp:151-170 @
+d3c98bae`), the YIQ→RGB matrix and the white/black/gray special cases are
+ported line-by-line, type for type, and cited in comments; the Monitor and TV
+tables equal AppleWin's byte for byte (`applewin_ntsc_tables`). What is taken
+and what is not: DEV.md § AppleWin NTSC, its pin table.
 
 **POM2 algorithm** ([`AppleWinNtsc.cpp`](../src/AppleWinNtsc.cpp)):
 
@@ -360,16 +363,22 @@ line-by-line and cited in comments (AppleWin = source of truth for these modes).
      low-pass).
    - Quadrature demodulation (cos→I, sin→Q, 1-pole smoothing `/8`).
    - YIQ → RGB FCC matrix. `y0` → Monitor table; `y1` (luma of
-     *signal − chroma*, a comb) → Color-TV table.
+     *signal − chroma*, a comb) → Color-TV table; the newest bit and `y1`
+     → AppleWin's two black-and-white tables.
 2. **Render**: 12-bit **causal** shift register (`hist = ((hist<<1)
-   | bit) & 0xFFF`), one lookup per dot of the 560-wide signal:
-   `out[x] = lut[x & 3][hist12]`.
+   | bit) & 0xFFF`), one lookup per dot of the 560-wide signal, placed as
+   AppleWin places it: `out[x] = lut[(x + 2 + phase) & 3][hist12 ending at
+   sample x + 2]` (AppleWin starts a filtered line two pixels early, so the
+   luma lands on its dots). A column with no colour (the burst model's
+   answer: killed lines, text) reads the black-and-white table instead.
 3. **Three sub-modes** (`AppleWinNtsc::SubMode`):
-   - `Monitor`: `y0` luma table, sharp scanlines, full artifacts.
-   - `Tv`: `y1` comb table + 50% blend with the previous frame
-     (`appleWinPrev80`). Tube persistence + a receiver's comb filter.
-   - `Idealized`: POM2-specific (no AppleWin equivalent) — Monitor luma
-     + chroma boost ×1.6 for modern flat panels.
+   - `Monitor`: `y0` luma table, full artifacts, no line blend.
+   - `Tv`: `y1` comb table + AppleWin's in-between line folded into one
+     row per Apple line: 3/4 this line + 1/4 the previous line **of the
+     same frame** (no history between frames).
+   - `Idealized`: POM2's own (despite the name, NOT AppleWin's
+     `VT_COLOR_IDEALIZED`, which is a palette-cell renderer) — Monitor luma
+     + chroma boost ×1.6.
 
 `CYCLESTART = 45°` aligns the hues to the MAME reference without
 extra calibration.
@@ -398,8 +407,13 @@ Pins on:
 - `$7F` repeated → near-neutral high luma, no color cast.
 - **`$2A` full flat area → saturated chroma** (avgSat > 40) — anti-regression
   guard for the "almost no color" bug.
-- Idealized `$01` → non-black color; Tv converges toward Monitor.
+- Idealized `$01` → non-black color; the Tv in-between line is 1/4 of the
+  line above.
 - `renderFrame` iterates correctly over h scanlines.
+
+`applewin_ntsc_tables` pins the tables (FNV-1a of each, equal to AppleWin's
+own) and the placement (a lit run's 50 % points within half a dot of the dot
+stream's, every sub-mode).
 
 **Captures**:
 

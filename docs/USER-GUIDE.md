@@ -122,25 +122,67 @@ does not register file associations.
 
 ### The glow of the screen
 
-Choose composite colour, crisp RGB, white, green or amber phosphor. In
-**Display → CRT Settings**, adjust the curve, persistence and screen effects
-until it feels like the monitor you remember. **Display → Monitor II frame**
-adds the familiar case around the picture.
+Choose composite colour, crisp RGB, white, green or amber phosphor in the
+**Display** menu. Then open **Display → CRT Settings** to tune the monitor
+you remember. The window edits the look of the display mode on screen, and
+shows only the controls that act on it:
+
+- **At the top**, the display mode and how it makes colour: decoded from the
+  video signal (the two Composite (OpenEmulator) modes and AppleWin), from a
+  colour table (the NTSC (MAME) modes), monochrome, or RGB. Below it, the
+  **CRT effects** switch — off, the picture goes to the screen as the mode
+  made it — and **Monitor II frame**, the familiar case around the picture
+  (it works with the effects on or off).
+- **Signal (all display modes)**: what the Apple sends and how the monitor
+  decodes it. One setting for every display mode, and none needs the CRT
+  effects.
+  - **Monitor** names the colour monitor POM2 answers as when a
+    beam-synchronised program does unusual things to the video signal. A PAL
+    //e chooses between the JVC TM-1010PN (fitted to photographs of a real
+    machine, the default) and the Philips CM8802 (the rules another
+    emulator's author drew from his own); every other machine, a //c PAL
+    included, has the AppleColor Composite Monitor IIe. They differ only on
+    such programs, and an ordinary picture is the same on all. On a PAL //e
+    the **Cross-colour** slider under it sets how strong the fine coloured
+    texture of such lines is; 0 removes it.
+  - **PAL decoding (delay line)** decodes the colour as a PAL set does, each
+    line averaged with the one above (OpenEmulator modes only).
+  - **Crisp full-screen TEXT** shows a screen that is entirely text crisp
+    instead of through the colour decoder (OpenEmulator modes only). It does
+    nothing on graphics, nor on the four text lines of a MIXED screen.
+  - **MIXED text** chooses how the four text lines of a MIXED screen
+    (graphics on top) look. An NTSC Apple II sends them with its colour
+    signal, so a colour monitor fringes them green and violet; a PAL //e
+    never colours them, so the choice is not offered there, nor on
+    monochrome or RGB.
+    - **As this display mode does** (the default): the OpenEmulator and
+      AppleWin modes colour them, as the machine does; the NTSC (MAME) modes
+      draw them crisp, as MAME does unless asked. A line under the choice says
+      which, for the mode on screen.
+    - **Coloured (real NTSC machine)**: every colour mode colours them; the
+      NTSC (MAME) modes then put the text through the same colour decoding as
+      their graphics.
+    - **Crisp, no colour (as on PAL)**: every mode draws them crisp and white.
+      Not what an NTSC machine shows, but easier to read, 80-column text above
+      all.
+- **Picture (this display mode)**: brightness, contrast, saturation, hue,
+  sharpness and the cable's bandwidth. On the OpenEmulator modes, Hue and
+  **Colour sharpness** belong to the colour decoder and act even with the CRT
+  effects off.
+- **Glass (this display mode)**: scanlines, shadow mask, curvature, vignette,
+  glow, persistence (the phosphor's afterglow), phosphor gamma and luminance
+  gain. They need the CRT effects on.
+
+Picture and Glass are remembered **per display mode**: each mode has a
+built-in preset, and a control you move is stored for that mode alone and
+highlighted; right-click it to put it back, or use **Back to this display
+mode's preset** to reset them all. The Signal settings are shared by every
+mode.
 
 While you drag a slider in the floating CRT Settings panel, the panel becomes
 translucent so you can see the picture underneath. The active slider and its
 label stay readable. Release the mouse to restore opacity. Docked panels,
 keyboard adjustments and Ctrl-click numeric entry stay opaque.
-
-**CRT Settings → Monitor** names the colour monitor POM2 answers as when a
-beam-synchronised program does unusual things to the video signal. A PAL //e
-chooses between the JVC TM-1010PN (fitted to photographs of a real machine,
-the default) and the Philips CM8802 (the rules another emulator's author drew
-from his own); every other machine, a //c PAL included, has the AppleColor
-Composite Monitor IIe. They
-differ only on such programs — beam-synchronised effects — and an ordinary
-picture is the same on all. On a PAL //e the **Cross-colour** slider under it
-sets how strong the fine coloured texture of such lines is; 0 removes it.
 
 POM2 follows video changes as the emulated CPU makes them. That matters for
 split-screen games and demos that change modes while the beam crosses the

@@ -569,12 +569,19 @@ selects any other CPU renderer the application has, and `displayMode()` reads it
 | `Composite` (default) | `ColorNTSC`, MAME's composite table | 280 or 560 |
 | `CompositeMedium`, `CompositeSharp` | `ColorCompMedium`, `ColorComp4Bit` | 280 or 560 |
 | `CompositeOpenEmulator` | `ColorCompositeOECpu`, the OpenEmulator demodulation on the CPU (with a PAL decoder's delay line on a PAL //e; a //c PAL or a ][ / ][+ on PAL timing sends no PAL signal) | 560 |
-| `AppleWinMonitor`, `AppleWinTv`, `AppleWinIdealized` | `ColorAppleWin` and its three sub-modes | 560 |
+| `AppleWinMonitor`, `AppleWinTv`, `AppleWinIdealized` | `ColorAppleWin` and its three sub-modes: AppleWin's Color Monitor and Color TV, and POM2's own saturated variant (the Monitor's luma, chroma ×1.6 — despite its name, not AppleWin's "Idealized" mode, a different renderer) | 560 |
 | `MonoWhite`, `MonoGreen`, `MonoAmber` | the monochrome monitors (amber with persistence) | 560 |
 | `Rgb` | `ChatMauveRGB`; refused, mode unchanged, without `attachRgbCard()` | 560 |
 
 `setRgbMonitor(true)` is `setDisplayMode(Rgb)`; `setRgbMonitor(false)` returns to
 `Composite`.
+
+The four text lines of a MIXED screen are drawn as each mode does by default:
+on an NTSC-decoded machine `CompositeOpenEmulator` and the AppleWin modes
+colour them (the machine sends them with its colour burst), the MAME tables
+draw them crisp (MAME's own default). The application's CRT Settings ▸ "MIXED
+text" choice (coloured everywhere, or crisp everywhere) is the desktop's: the
+SDK has no setter for it, and neither has the libretro core.
 
 A PAL //e's picture goes through the monitor's own decoder, and the application
 lets the user pick that monitor (CRT Settings ▸ Monitor). The SDK has the same

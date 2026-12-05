@@ -55,11 +55,14 @@
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
+#include "UserLayouts.h"
 #include "Utf8Path.h"
 #include "Utf8Args.h"
 
 #include <GLFW/glfw3.h>
 
+#include <sstream>
+#include <fstream>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -584,14 +587,23 @@ int main(int argc, char* argv[])
         // Driving load and save ourselves gives us the one thing the
         // automatic path withholds — the moment the file changed.
         io.IniFilename = nullptr;
-        {
-            std::error_code ec;
-            if (std::filesystem::exists(pom2::fsPath(iniPath), ec) && !ec)
-                ImGui::LoadIniSettingsFromDisk(iniPath.c_str());
-        }
 #else
         io.IniFilename = iniPath.c_str();
 #endif
+        // The layout is read HERE, on every host, through the window renames
+        // (UserLayouts.h renameLegacyWindows): a window POM2 has renamed keeps
+        // the place its old name had. ImGui does not read the file again once
+        // settings were loaded from memory; it still writes to IniFilename.
+        {
+            std::error_code ec;
+            if (std::filesystem::exists(pom2::fsPath(iniPath), ec) && !ec) {
+                std::ifstream in(pom2::fsPath(iniPath), std::ios::binary);
+                std::ostringstream text;
+                text << in.rdbuf();
+                const std::string ini = pom2::layouts::renameLegacyWindows(text.str());
+                if (!ini.empty()) ImGui::LoadIniSettingsFromMemory(ini.data(), ini.size());
+            }
+        }
     }
     // POM2's own style, replacing bare StyleColorsDark(). The headline change
     // is that every window background is opaque — the stock dark theme's 0.94

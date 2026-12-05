@@ -484,6 +484,7 @@ set(SOURCES
     src/MainWindow_DevicePanels.cpp
     src/MainWindow_SettingsPanels.cpp
     src/MainWindow_CrtPanel.cpp
+    src/CrtSettings_ImGui.cpp
     src/MainWindow_MiscPanels.cpp
     src/MainWindow_PageMonitor.cpp
     src/MainWindow_TextEditor.cpp
@@ -937,6 +938,8 @@ set(POM2_FRONTEND_HEADERS
     src/PinchZoomHost.h
     src/IconsFontAwesome6.h
     src/CrtPresets.h
+    src/CrtPanelPolicy.h
+    src/CrtSettings_ImGui.h
     src/KeyChord.h
     src/HostAltKeys.h
     src/BugReportUrl.h
@@ -1058,6 +1061,7 @@ set(POM2_FRONTEND_SOURCES
     src/MainWindow_Panels.cpp
     src/MainWindow_SettingsPanels.cpp
     src/MainWindow_CrtPanel.cpp
+    src/CrtSettings_ImGui.cpp
     # The two other application roots. main.cpp is already here; a benchmark
     # and a headless runner are composition roots too, and classifying them
     # anywhere lower would just be a lie the guard then enforces.
@@ -1279,6 +1283,7 @@ set(POM2_MEDIA_SOURCES
 
 set(POM2_RUNTIME_HEADERS
     src/AiControlServer_Listener.h
+    src/MixedTextChoice.h
     src/HostMidiPort.h
     src/MachineTimeDevice.h
     src/AcmeReport.h

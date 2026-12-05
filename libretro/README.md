@@ -167,7 +167,7 @@ Options marked *(restart)* take effect at the next **Load Content** or
 | | No-Slot Clock *(restart)* | Emulated time, Host clock, Absent |
 | | Auxiliary memory *(restart)* | 64 KiB, RamWorks 256 KiB, 512 KiB, 1, 3 or 8 MiB (//e) |
 | | DIX preset *(restart)* | Automatic, Always, Never |
-| Video | Display | Automatic, three composite colour tables, OpenEmulator composite signal, AppleWin NTSC monitor, TV or idealized, monochrome white, green or amber, RGB |
+| Video | Display | Automatic, three composite colour tables, OpenEmulator composite signal, AppleWin NTSC monitor or TV, POM2's saturated NTSC (AppleWin's monitor decoding, stronger colour), monochrome white, green or amber, RGB |
 | | PAL monitor | JVC TM-1010PN, Philips CM8802 (a PAL //e in a composite colour mode: how the monitor answers TEXT and graphics on one screen) |
 | | PAL cross-colour | 0 to 100 %, 50 % by default (the dot texture a PAL //e line keeps where its luminance trap is out; same scope) |
 | | Le Chat Mauve RGB card *(restart)* | Automatic (DIX), Absent, Installed |

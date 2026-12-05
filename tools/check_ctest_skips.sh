@@ -21,6 +21,7 @@ export LC_ALL=C
 ALLOW=$(printf '%s\n' \
   $'iic_onboard_smartport_smoke\tPOM2_TRACE_HDV' \
   $'crt_glass_resample\t*' \
+  $'crt_glass_knobs\t*' \
   $'crt_barrel_view\t*' \
   $'videx_videoterm_boot\t*' \
   $'card_snapshot_contract\tVideoterm+ROM' \

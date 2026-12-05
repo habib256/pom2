@@ -309,6 +309,28 @@ bool parse(const std::string& text, Snapshot& out, std::string& err)
     return true;
 }
 
+std::string renameLegacyWindows(const std::string& ini)
+{
+    struct Rename { const char* was; const char* now; };
+    static const Rename kRenames[] = {
+        {"[Window][CRT Settings (Composite NTSC)]", "[Window][CRT Settings]"},
+    };
+    std::string out = ini;
+    for (const Rename& r : kRenames) {
+        const std::string was = r.was, now = r.now;
+        // The present name already has a section: the old one is a leftover
+        // (both could be there after a downgrade and an upgrade); keep the
+        // present one and leave the old to be forgotten.
+        if (out.find(now) != std::string::npos) continue;
+        for (std::size_t at = out.find(was); at != std::string::npos; at = out.find(was, at + now.size())) {
+            // A section header only: at the start of a line.
+            if (at != 0 && out[at - 1] != '\n') continue;
+            out.replace(at, was.size(), now);
+        }
+    }
+    return out;
+}
+
 std::string dropDanglingDockIds(const std::string& ini)
 {
     std::vector<std::string> lines;

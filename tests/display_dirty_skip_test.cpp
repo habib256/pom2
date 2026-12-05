@@ -306,6 +306,20 @@ void runScript(VideoStandard vs, const char* standard)
     sw(0xC0B8); for (int i = 0; i < 3; ++i) frame("eve TXT16 OFF again");
     sw(0xC0BB); for (int i = 0; i < 3; ++i) frame("eve TXTGREEN ON");
     sw(0xC0BA); for (int i = 0; i < 3; ++i) frame("eve TXTGREEN OFF");
+
+    // AppleWin's TV decodes full-screen TEXT (soft, its black-and-white y1
+    // table) over the painters' frame; the skip keeps that decoded frame, so
+    // the key must know the sub-mode, and a byte change must still repaint.
+    for (Machine* mm : both) {
+        mm->disp.setHiResMode(Apple2Display::HiResMode::ColorAppleWin);
+        mm->disp.setAppleWinSubMode(Apple2Display::AppleWinSubMode::Tv);
+    }
+    for (int i = 0; i < 20; ++i) frame("AppleWin TV text");
+    poke(0x0500, 0xC1); for (int i = 0; i < 3; ++i) frame("AppleWin TV text, one byte changed");
+    for (Machine* mm : both) mm->disp.setAppleWinSubMode(Apple2Display::AppleWinSubMode::Monitor);
+    for (int i = 0; i < 3; ++i) frame("AppleWin Monitor text");
+    for (Machine* mm : both) mm->disp.setAppleWinSubMode(Apple2Display::AppleWinSubMode::Tv);
+    for (int i = 0; i < 3; ++i) frame("AppleWin back to TV");
     for (Machine* mm : both) mm->disp.setHiResMode(Apple2Display::HiResMode::ColorNTSC);
 
     std::printf("[%s] %d frames compared\n", standard, f);

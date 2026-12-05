@@ -34,6 +34,7 @@ uthernet_nat_forwards      hand-edited explicit TCP/UDP host-to-guest port forwa
 transwarp_dsw1             hand-edited DIP switch bank (TransWarp)
 transwarp_dsw2             hand-edited DIP switch bank (TransWarp)
 fujinet_builtin_network    prefix: fujinet_builtin_network_slot<N>, hand-edited
+ntsc_mixed_text_sharp      legacy key (2026-12-05 only, no release), read once as the fallback for ntsc_mixed_text
 LIST
 )
 

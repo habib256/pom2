@@ -2286,6 +2286,14 @@ target_include_directories(test_crt_presets PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME crt_presets COMMAND test_crt_presets)
 set_tests_properties(crt_presets PROPERTIES TIMEOUT 10)
 
+# ─── CrtPanelPolicy: which CRT Settings control acts on which display mode ──
+# Pure policy (the window's layout per display mode, machine and glass
+# state). `crt_panel_wiring` measures the renderer against the same table.
+add_executable(test_crt_panel_policy crt_panel_policy_test.cpp)
+target_include_directories(test_crt_panel_policy PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME crt_panel_policy COMMAND test_crt_panel_policy)
+set_tests_properties(crt_panel_policy PROPERTIES TIMEOUT 10)
+
 # ─── AudioDeviceWatch: when a lost or changed output device is re-opened ─────
 # Pure policy (rerouted / stopped / stalled, the back-off, what must not
 # trigger) — no audio device, no source file.
@@ -2388,6 +2396,17 @@ add_executable(test_applewin_ntsc
 target_include_directories(test_applewin_ntsc PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME applewin_ntsc_smoke COMMAND test_applewin_ntsc)
 set_tests_properties(applewin_ntsc_smoke PROPERTIES TIMEOUT 5)
+
+# The AppleWin port's tables, byte for byte against AppleWin's own (FNV-1a of
+# each table at the pin), and where its decoded picture lands against the
+# dot stream (AppleWinNtsc::kLead). No ROM, no Memory.
+add_executable(test_applewin_ntsc_tables
+    applewin_ntsc_tables_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/AppleWinNtsc.cpp
+)
+target_include_directories(test_applewin_ntsc_tables PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME applewin_ntsc_tables COMMAND test_applewin_ntsc_tables)
+set_tests_properties(applewin_ntsc_tables PROPERTIES TIMEOUT 10)
 
 
 # ─── Le Chat Mauve RGB card smoke test ────────────────────────────────────
@@ -7896,6 +7915,30 @@ set_tests_properties(crt_glass_resample PROPERTIES
     TIMEOUT 120
     SKIP_RETURN_CODE 77)
 
+# ── Every Picture / Glass control of CRT Settings moves the glass pass (GL) ──
+# The list is CrtPanelPolicy.h's: a control it shows as acting must have a
+# case here and must change the picture. SKIPs (77) without a GL context.
+add_executable(test_crt_glass_knobs
+    crt_glass_knobs_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/CrtEffectStack.cpp
+    ${CMAKE_SOURCE_DIR}/src/OpenGLShader.cpp
+)
+target_include_directories(test_crt_glass_knobs PRIVATE ${CMAKE_SOURCE_DIR}/src)
+if(APPLE)
+    target_compile_definitions(test_crt_glass_knobs PRIVATE GL_SILENCE_DEPRECATION)
+endif()
+target_link_libraries(test_crt_glass_knobs PRIVATE ${GLFW_TARGET} ${OPENGL_LIBRARIES})
+if(UNIX AND NOT APPLE)
+    target_link_libraries(test_crt_glass_knobs PRIVATE ${CMAKE_DL_LIBS} Threads::Threads m)
+endif()
+if(WIN32)
+    target_link_libraries(test_crt_glass_knobs PRIVATE winmm)
+endif()
+add_test(NAME crt_glass_knobs COMMAND test_crt_glass_knobs)
+set_tests_properties(crt_glass_knobs PROPERTIES
+    TIMEOUT 120
+    SKIP_RETURN_CODE 77)
+
 # Built and run by ctest since 2026-09-17 (TODO G5-10): it CHECKS the mask
 # pitch (exit 3) and the RGB bandwidth pre-pass (exit 4), which had no pin at
 # all. SKIPs (77) without a GL context; the CI `gl-software` job gives it one.
@@ -10837,6 +10880,14 @@ pom2_add_headless_test(test_colour_burst_pipelines
     NAME colour_burst_pipelines TIMEOUT 30 PORTABLE
     SOURCES colour_burst_pipelines_test.cpp
     LINK_LIBRARIES pom2_core_test)
+# The CRT Settings knobs the renderer reads (hue, sharpness, the PAL delay
+# line, crisp TEXT, crisp MIXED text), each rendered at two values on every
+# display mode, NTSC and PAL //e, against CrtPanelPolicy.h: a control the
+# window shows must change the picture, one it hides must not.
+pom2_add_headless_test(test_crt_panel_wiring
+    NAME crt_panel_wiring TIMEOUT 30 PORTABLE
+    SOURCES crt_panel_wiring_test.cpp
+    LINK_LIBRARIES pom2_core_test)
 
 pom2_add_headless_test(test_snesmax_card
     NAME snesmax_card TIMEOUT 20 PORTABLE
@@ -12066,6 +12117,32 @@ endif()
 target_link_libraries(disk_inspector_ui_probe PRIVATE pom2_core_test ${GLFW_TARGET} ${OPENGL_LIBRARIES})
 endif()
 
+# crt_settings_ui_probe — the CRT Settings window (CrtSettings_ImGui) drawn
+# off screen once per family of display mode and machine (OpenEmulator NTSC /
+# PAL, glass off, shader failed, AppleWin, colour table NTSC / PAL,
+# monochrome, RGB card), PNGs under probeOutDir()/crt_settings_ui. Its output
+# is for eyes, hence a probe.
+if(TARGET pom2_core_test)
+add_executable(crt_settings_ui_probe EXCLUDE_FROM_ALL
+    crt_settings_ui_probe.cpp
+    ${CMAKE_SOURCE_DIR}/src/CrtSettings_ImGui.cpp
+    ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
+    ${CMAKE_SOURCE_DIR}/src/UiFonts.cpp
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp
+    ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp
+)
+target_include_directories(crt_settings_ui_probe PRIVATE
+    ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${IMGUI_DIR})
+target_compile_definitions(crt_settings_ui_probe PRIVATE GLFW_INCLUDE_NONE)
+if(APPLE)
+    target_compile_definitions(crt_settings_ui_probe PRIVATE GL_SILENCE_DEPRECATION)
+endif()
+target_link_libraries(crt_settings_ui_probe PRIVATE pom2_core_test ${GLFW_TARGET} ${OPENGL_LIBRARIES})
+endif()
+
 # ─── HGR / DHGR Paint editor window, at four sizes and two UI scales ───────
 # The editor (src/hgrpaint, POM2's host) drawn off screen in every state that
 # changes its layout — tools, DHGR / GR, the file browser and the import
@@ -12941,6 +13018,7 @@ set(POM2_PROBE_TARGETS
     porte_parole_probe
     heatmap_ui_probe
     disk_inspector_ui_probe
+    crt_settings_ui_probe
     paint_ui_probe
 )
 set(_pom2_probe_present)

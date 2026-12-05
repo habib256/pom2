@@ -41,6 +41,7 @@
 #include "CardVideoSource.h"
 #include "LeChatMauveCard.h"
 #include "Memory.h"
+#include "MixedTextChoice.h"
 
 #include <algorithm>
 #include <array>
@@ -100,8 +101,8 @@ public:
         // is available without a GL shader path and so users can compare the
         // two. render() demodulates signalBuf into frame80 here, exactly like
         // ColorAppleWin; MainWindow then presents it as a normal framebuffer
-        // (the shared CrtEffectStack still applies if "CRT effects on all
-        // modes" is on). The demod honours the same knobs as the GPU shader
+        // (the shared CrtEffectStack still applies while the CRT effects
+        // are on). The demod honours the same knobs as the GPU shader
         // (hue, chroma-bandwidth sharpness, PAL line-phase alternation,
         // textSharp) via setOeDemodParams — pinned pixel-identical by
         // oe_demod_gpu_cpu_parity.
@@ -110,27 +111,31 @@ public:
         MonoGreen,
         MonoAmber,
         // AppleWin-style NTSC: CPU-only cascaded-IIR composite signal
-        // simulation + 4-phase × 12-bit-history LUT (chromaLut[4][4096]).
-        // Distinct from MAME's static 7-bit-window LUT and from
-        // OpenEmulator's full subcarrier shader — see DEV.md § AppleWin
-        // NTSC. Three sub-modes selected via setAppleWinSubMode():
-        // Monitor (sharp), Tv (comb luma + AppleWin's in-between line blend),
-        // Idealized (Monitor luma WITH the IIR filters, chroma boosted
-        // 1.6× — POM2-only, see AppleWinNtsc.cpp buildPhaseTables).
+        // simulation + 4-phase × 12-bit-history LUT (chromaLut[4][4096]),
+        // a port of AppleWin's NTSC.cpp ([D], parity with AppleWin, not a
+        // monitor model). Distinct from MAME's static 7-bit-window LUT and
+        // from OpenEmulator's full subcarrier shader — see DEV.md
+        // § AppleWin NTSC. Three sub-modes selected via
+        // setAppleWinSubMode(): Monitor and Tv are AppleWin's; the third,
+        // "Idealized", is POM2's own (below).
         // Enum order no longer matters: the mono phosphor tint is picked
         // by an explicit switch (phosphorFor() in Apple2Display.cpp),
         // not by indexing a table with the enum value.
         ColorAppleWin,
     };
 
-    // Variant selector for the ColorAppleWin path. Mirrors AppleWin's
-    // VT_COLOR_MONITOR_NTSC / VT_COLOR_TV / VT_COLOR_IDEALIZED entries.
+    // Variant selector for the ColorAppleWin path. Monitor and Tv are
+    // AppleWin's VT_COLOR_MONITOR_NTSC and VT_COLOR_TV. Idealized is NOT
+    // AppleWin's VT_COLOR_IDEALIZED (a palette-cell renderer,
+    // RGBMonitor.cpp): the name is kept for compatibility (settings, SDK,
+    // libretro option values) and the mode is POM2's own.
     enum class AppleWinSubMode {
-        Monitor,        // sharp, IIR-filtered NTSC artifact decode
-        Tv,             // comb luma + 50 % blend with the line above (AppleWin TV)
-        Idealized,      // Monitor luma (same IIR filters) with 1.6× boosted
-                        // chroma — saturated, flat-panel-friendly look
-                        // (POM2-only; see AppleWinNtsc.cpp:193-197)
+        Monitor,        // AppleWin's Color Monitor: luma y0, no line blend
+        Tv,             // AppleWin's Color TV: comb luma y1 + 50 % blend
+                        // with the line above
+        Idealized,      // POM2's own saturated variant: the Monitor's luma
+                        // y0 with the chroma ×1.6 (AppleWinNtsc.cpp
+                        // kIdealChromaBoost)
     };
 
     Apple2Display();
@@ -325,7 +330,7 @@ public:
         float sharpness = 0.5f;   // 0.5 = neutral OE 0.6 MHz chroma kernel
         bool  palMode   = false;  // PAL delay line: chroma averaged with the line before
         bool  textSharp = true;   // true = crisp framebuffer TEXT (no demod)
-        bool  mixedTextSharp = false;   // true = crisp MIXED band under the NTSC rules too (NtscParams)
+        pom2::MixedText mixedText = pom2::MixedText::PipelineDefault;   // the MIXED band's text (NtscParams)
     };
     void setOeDemodParams(const OeDemodParams& p) { oeDemod_ = p; }
     /// The controller's run state, told by the host each render. A RUNNING
@@ -402,8 +407,10 @@ public:
     void demodCompositeForCapture();
 
     /// AppleWin sub-mode selector. Only consulted when hiResMode ==
-    /// ColorAppleWin; ignored otherwise. Switching to Tv clears the
-    /// line-blur history so the previous Monitor frame doesn't bleed.
+    /// ColorAppleWin; ignored otherwise. The TV's line blend has no history
+    /// (it blends lines of one frame), and the static-text skip keys on the
+    /// sub-mode (TextFrameKey::appleWinSub), so a switch takes effect at the
+    /// next render.
     void            setAppleWinSubMode(AppleWinSubMode m);
     AppleWinSubMode getAppleWinSubMode() const { return appleWinSubMode; }
 
@@ -651,14 +658,31 @@ private:
     std::array<float, kHeight> lineV_{};                 // its R-Y factor (delay line in)
     bool burstAllNormal_   = true;    // nothing below differs from colour as usual
     bool burstDemodTouched_ = false;  // some demod row is not (1, 1, no cut)
-    bool mixedTextDots_    = false;   // NTSC rules + a signal pipeline (no card text colours, no "crisp MIXED text"): band demodulated
+    bool mixedTextDots_    = false;   // NTSC rules, the band coloured (MixedTextChoice.h), no card text colours: its dots in the stream
+    bool awBandDots_       = false;   // AppleWin, no card text colours: the band's dots in the stream, coloured or not
+    bool awDecoded_        = false;   // this frame went through AppleWin's decoder (renderAppleWinFrame)
     std::atomic<std::uint8_t> burstBoard_{0};
     std::atomic<std::uint8_t> palMonitor_{0};   // pom2::PalMonitor
     std::atomic<float> crossColour_{0.5f};      // pom2::kCrossColourGain
     std::atomic<bool>  palEncoderActive_{false}; // palEncoder_, readable unlocked
     void computeBurstResponse(Memory& mem, const std::vector<Memory::VideoEvent>& events);
+    /// Which byte columns of each line show graphics / the MIXED band's
+    /// text, by the picture's own column rule (forEachBeamSegment).
+    void lineColumns(const Memory::DisplayState& start, const std::vector<Memory::VideoEvent>& events,
+                     VideoStandard vstd, std::array<std::uint64_t, kHeight>& gfx,
+                     std::array<std::uint64_t, kHeight>& band) const;
+    /// The AppleWin decode of this frame (Apple2Display_Burst.cpp): signalBuf
+    /// into frame80 through AppleWinNtsc, each line's columns with no colour
+    /// (the burst model's answer; every column when `fullText`) through its
+    /// black-and-white table, then the band patch and a card's text tint.
+    void renderAppleWinFrame(Memory& mem, const std::vector<Memory::VideoEvent>& events,
+                             const Memory::DisplayState& state, bool fullText);
     void finishBurstFrame(Memory& mem, const std::vector<Memory::VideoEvent>& events,
                           const Memory::DisplayState& state);
+    /// The LUT pipelines' MIXED band when its text is coloured
+    /// (mixedTextDots_): the band's dot stream through the pipeline's own
+    /// artifact table, as its graphics are (Apple2Display_Burst.cpp).
+    void colourMixedBandFromTable(Memory& mem, const std::vector<Memory::VideoEvent>& events);
     /// The per-pixel half of finishBurstFrame, deferred like the OE-CPU demod
     /// (finishPendingCpuDemod runs it): reads display-owned buffers only.
     void paintPendingBurst();
@@ -667,7 +691,6 @@ private:
         std::array<std::uint8_t, kHeight>  stripes{};
         bool  palStd = false;
         float xcAmount = 0.0f, stripeScale = 1.0f;
-        int   stripeLag = 0;
         int   awRows = 0;      // rows [0, awRows) were painted by AppleWin's filter
     };
     BurstPaintJob burstJob_;
@@ -765,13 +788,14 @@ private:
         bool                 iie = false;
         bool                 flashPhase = false;
         bool                 textSharp = true;
-        bool                 mixedTextSharp = false;
+        pom2::MixedText      mixedText = pom2::MixedText::PipelineDefault;
         int                  hiResModeId = -1;
         const void*          charRom = nullptr;
         size_t               charRomSize = 0;
         const void*          chatMauve = nullptr;   // card identity (may be unplugged)
         int                  chatMauveState = -1;   // mode + Eve toggles
         uint64_t             cardTextColours = 0;   // a VidHD's $C022, 0 = none
+        int                  appleWinSub = -1;      // ColorAppleWin's sub-mode (TV text is decoded)
         std::vector<uint8_t> vram;           // $0400-$0BFF, main + aux
     };
     // The key describes the pixels that are in the framebuffer RIGHT NOW, so

@@ -29,11 +29,12 @@
 // OE demod path and this universal stack. Hue is applied here too (a chroma
 // rotation works fine on already-decoded RGB). Sharpness is honoured as a
 // spatial unsharp-mask/soften (centre-neutral at 0.5) since the demod-stage
-// chroma-bandwidth meaning has none on an RGB framebuffer; only palMode and
-// textSharp are genuinely demod-only and stay ignored here.
+// chroma-bandwidth meaning has none on an RGB framebuffer; only palMode,
+// textSharp and mixedText are genuinely the renderer's and stay ignored
+// here. Which knob acts on which display mode: CrtPanelPolicy.h.
 //
-// Safety: opt-in. MainWindow only routes the framebuffer through this when
-// the user enables "CRT effects on all modes"; if the shader fails to
+// Safety: opt-in. MainWindow only routes the framebuffer through this while
+// the "CRT effects" switch (top of CRT Settings) is on; if the shader fails to
 // compile / GL entry points are missing, available() stays false and the
 // caller presents the raw framebuffer unchanged (graceful passthrough).
 

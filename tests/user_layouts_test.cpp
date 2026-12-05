@@ -225,6 +225,26 @@ void testPanelIds()
     check(lay::serialize(s).find("layout.") == std::string::npos, "a layout file names no preset");
 }
 
+void testRenamedWindows()
+{
+    std::printf("renamed windows\n");
+    const std::string old =
+        "[Window][Watch]\nPos=1,1\n\n"
+        "[Window][CRT Settings (Composite NTSC)]\nPos=60,60\nSize=420,860\nDockId=0x00000002,3\n\n"
+        "[Docking][Data]\nDockSpace ID=0x00000002 Window=0x1 Pos=0,0 Size=10,10\n";
+    const std::string out = lay::renameLegacyWindows(old);
+    check(out.find("[Window][CRT Settings]\nPos=60,60\nSize=420,860\nDockId=0x00000002,3") != std::string::npos,
+          "the renamed window keeps its place and its dock node");
+    check(out.find("Composite NTSC") == std::string::npos, "the old name is gone");
+    check(out.find("[Window][Watch]\nPos=1,1") != std::string::npos, "the other windows are untouched");
+    check(lay::renameLegacyWindows(out) == out, "idempotent");
+    const std::string both = "[Window][CRT Settings]\nPos=5,5\n\n" + old;
+    check(lay::renameLegacyWindows(both) == both, "a layout that already has the present name is left alone");
+    const std::string inText = "[Window][A]\nName=x [Window][CRT Settings (Composite NTSC)]\n";
+    check(lay::renameLegacyWindows(inText) == inText, "only a section header at the start of a line");
+    check(lay::renameLegacyWindows("").empty(), "empty text stays empty");
+}
+
 void testDanglingDockIds()
 {
     std::printf("dangling DockIds\n");
@@ -365,6 +385,7 @@ int main()
     testOrderAndChecks();
     testFormat();
     testPanelIds();
+    testRenamedWindows();
     testDanglingDockIds();
     testUndoSlot();
     testStore();

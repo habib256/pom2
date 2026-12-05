@@ -17,10 +17,10 @@
 // OpenEmulator-inspired NTSC composite simulation as a GLSL shader pass.
 // Consumes a 560×192 R8 luminance signal produced by Apple2Display when
 // hiResMode == ColorCompositeOE, demodulates Y/I/Q from the 14.318 MHz
-// subcarrier, low-pass filters chroma, applies user knobs (brightness,
-// contrast, saturation, hue, sharpness, persistence, scanlines, barrel),
-// and renders into an RGBA framebuffer texture MainWindow then draws via
-// ImGui::Image() in place of the regular `screenTexture`.
+// subcarrier, low-pass filters chroma, applies the decoder's knobs (hue, the
+// chroma sharpness, the PAL delay line) and renders into an RGBA texture
+// that MainWindow hands to the glass pass (CrtEffectStack: brightness,
+// contrast, saturation, persistence, scanlines, barrel, …) or draws as is.
 //
 // The algorithm is reimplemented from public NTSC spec (FCC/CCIR §73.682
 // composite encoding), Linards Ticmanis' Apple II video timing notes,
@@ -29,6 +29,8 @@
 
 #ifndef POM2_NTSC_POSTPROCESSOR_H
 #define POM2_NTSC_POSTPROCESSOR_H
+
+#include "MixedTextChoice.h"
 
 #include <cstdint>
 #include <string>
@@ -41,7 +43,7 @@ struct NtscParams
     float brightness  = 0.0f;   // -0.5..+0.5 added to luma
     float contrast    = 1.0f;   //  0.5..1.5 scaling around 0.5
     float saturation  = 1.0f;   //  0..2 chroma multiplier
-    float hue         = 0.0f;   // -0.5..+0.5, full I/Q rotation at ±0.5
+    float hue         = 0.0f;   // -0.5..+0.5: a rotation of hue·π, so ±90° at the ends
 
     // Sharpness controls the chroma low-pass bandwidth. 0.5 is neutral and
     // matches the OE-faithful CPU path; higher values sharpen the chroma
@@ -147,22 +149,24 @@ struct NtscParams
     // Apple II that 90% of users have in mind.
     bool palMode = false;
 
-    // When ColorCompositeOE is selected and the Apple II is in TEXT
-    // mode (40 or 80 col), this toggle decides whether the shader
+    // When ColorCompositeOE (or its CPU twin) is selected and the whole
+    // screen is in TEXT mode (40 or 80 col), this toggle decides whether the shader
     // demodulates the glyph bit-stream (composite-faithful, but blurry
     // for white-on-black text) or whether MainWindow draws the sharp
     // RGB framebuffer directly (legible, but breaks immersion). On by
     // default — readability wins for daily use.
     bool textSharp = true;
 
-    // The MIXED band's text, on a machine decoded by the NTSC rules: false
-    // (the default) = as the machine sends it, with its colour fringes ([B]
-    // Sather, Understanding the Apple IIe pp. 8-6, 8-16: the burst is not
-    // turned off during MIXED text); true = crisp and colourless, as a PAL
-    // //e shows it — NOT what an NTSC machine does, a readability choice
-    // (80-column MIXED text is unreadable through the demodulator). Owner's
-    // request, 2026-12-05. No effect on a PAL //e, whose text is always clean.
-    bool mixedTextSharp = false;
+    // The MIXED band's text, on a machine decoded by the NTSC rules
+    // (MixedTextChoice.h, which grades it): as each display mode does (the
+    // default: the signal modes colour it, as the machine does, [B] Sather,
+    // Understanding the Apple IIe pp. 8-6, 8-16; the colour tables draw it
+    // crisp, as MAME does by default), coloured in every mode, or crisp in
+    // every mode — as a PAL //e shows it, NOT what an NTSC machine does, a
+    // readability choice (80-column MIXED text is hard to read coloured).
+    // Owner's requests, 2026-12-05. No effect on a PAL //e, whose text is
+    // always clean. Global, like palMode and textSharp.
+    MixedText mixedText = MixedText::PipelineDefault;
 };
 
 class NtscPostProcessor
