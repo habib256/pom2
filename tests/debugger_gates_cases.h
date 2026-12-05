@@ -361,8 +361,8 @@ static void testStepBackAndRunBack()
 }
 
 // The same loop, harder: forward then back must be the identity on the whole
-// machine the CPU sees; a long walk back crosses rewind frames and must keep
-// the loop's invariant on the way; and the worker thread, when there is one,
+// machine the CPU sees; walking across a rewind frame must keep the loop's
+// invariant on the way; and the worker thread, when there is one,
 // must be parked under it.
 static void loadBackLoop(EmulationController& ctrl)
 {
@@ -404,20 +404,40 @@ static void testStepBackIsTheInverseOfStep()
     for (int i = 0; i < 301; ++i) assert(ctrl.debugStepBack());
     assert(machine() == before && "301 steps forward then 301 back is not where it started");
 
-    // A long walk back, across several rewind frames (a frame is ~5800 of
-    // these instructions). X and $10 both count turns of the loop: their
-    // difference is constant wherever the machine stands between two turns.
+    // Start just past a real frame boundary so the backward walk crosses it.
+    // Each Step Back replays from a saved frame twice. Walking an entire
+    // frame repeats that work thousands of times under coverage instrumentation.
     ctrl.setMode(Mode::Running);
     for (int i = 0; i < 4; ++i) ctrl.tickFrame();
     ctrl.setMode(Mode::Stopped);
+    const Machine checkpoint = machine();
+    const auto frameCount = [&] {
+        auto st = ctrl.lockState();
+        return ctrl.rewind().size();
+    };
+    const std::size_t framesBefore = frameCount();
+    {
+        auto st = ctrl.lockState();
+        assert(framesBefore >= 2);
+        assert(ctrl.rewind().infoAt(framesBefore - 1).cycle == checkpoint.cycle);
+    }
+    assert(ctrl.requestStep(16));
+    ctrl.tickFrame();
+
+    // X and $10 both count loop turns. Compare their difference at $0800,
+    // where both increments have completed.
     const auto delta = [](const Machine& m) { return static_cast<uint8_t>(m.x - m.ram[0x10]); };
     Machine prev = machine();
-    while (prev.pc != 0x0800) { assert(ctrl.debugStepBack()); prev = machine(); }
+    for (int i = 0; i < 3 && prev.pc != 0x0800; ++i) {
+        assert(ctrl.debugStepBack());
+        prev = machine();
+    }
+    assert(prev.pc == 0x0800 && prev.cycle > checkpoint.cycle);
     const uint8_t constant = delta(prev);
     const uint64_t start = prev.cycle;
-    std::size_t framesBefore = 0;
-    { auto st = ctrl.lockState(); framesBefore = ctrl.rewind().size(); }
-    for (int i = 0; i < 6000; ++i) {     // 21000 cycles: more than a frame
+    bool reachedCheckpoint = false;
+    constexpr int kBackwardSteps = 32;
+    for (int i = 0; i < kBackwardSteps; ++i) {
         assert(ctrl.debugStepBack());
         const Machine m = machine();
         const uint64_t went = prev.cycle - m.cycle;
@@ -428,10 +448,15 @@ static void testStepBackIsTheInverseOfStep()
                                     : expectPc == 0x0802 ? 2 : 5;
         assert(m.pc == expectPc && went == expectCycles && "a step back lost its place");
         if (m.pc == 0x0800) assert(delta(m) == constant);
+        if (m.cycle == checkpoint.cycle) {
+            assert(m == checkpoint && "rewinding to a saved frame changed the machine");
+            reachedCheckpoint = true;
+        }
         prev = m;
     }
-    assert(start - prev.cycle == 6000 / 4 * 14);
-    { auto st = ctrl.lockState(); assert(ctrl.rewind().size() < framesBefore && "no frame was crossed"); }
+    assert(start - prev.cycle == kBackwardSteps / 4 * 14);
+    assert(reachedCheckpoint && prev.cycle < checkpoint.cycle && "no frame was crossed");
+    assert(frameCount() < framesBefore && "the crossed frame stayed in the rewind ring");
     std::printf("[ OK ] Step Back is the inverse of Step, and holds across rewind frames\n");
 }
 
