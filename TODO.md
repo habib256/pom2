@@ -5,8 +5,8 @@ stabilisation (§ 0; the leftovers of the 2026-12-04
 [bug hunts](docs/audits/bug-hunt-2026-12-04.md) added since), after the three-way round against MAME
 and AppleWin ([protected WOZ](docs/audits/protected-woz-three-way-2026-11-23.md))
 and the [ROM gap audit](docs/audits/rom-gaps-vs-mame-2026-11-23.md). Current
-release: **v1.3.1**. The index covers **50 active domain entries**, **11
-release items** and **29 frozen entries**. Each task's acceptance criterion
+release: **v1.3.1**. The index covers active domain entries, release items
+and frozen entries. Each task's acceptance criterion
 and evidence live in its domain entry, not here. The Apple IIgs is not
 POM2's: it is the separate **pom2gs** program
 ([scope](docs/decisions/project-scope.md#out-of-scope)).
@@ -63,9 +63,9 @@ true-clock half is frozen again until a title needs it).
 The developer-tooling track chosen on 2026-11-18 comes next:
 [UI-015](docs/backlog/ui-debugger.md#ui-015) MCP + debugger verbs, then
 [UI-018](docs/backlog/ui-debugger.md#ui-018) DAP for VS Code (needs UI-015).
-After them, in any order: [UI-016](docs/backlog/ui-debugger.md#ui-016)
-expression conditions / access counters / code-data log, and
-[UI-019](docs/backlog/ui-debugger.md#ui-019) reverse debugging (design first).
+Then [UI-016](docs/backlog/ui-debugger.md#ui-016) expression conditions,
+access counters and code-data log. [UI-019](docs/backlog/ui-debugger.md#ui-019)
+shipped on 2026-11-27 with Step Back and Run Back.
 
 Done and kept here as the record of the previous direction:
 [UI-022](docs/backlog/ui-debugger.md#ui-022), the memory heatmap (owner,
@@ -119,6 +119,25 @@ by an allow-list (the outside-world exceptions are named in the test).
 | [UI-023](docs/backlog/ui-debugger.md#ui-023) | Idea (2026-11-28): a disk view — the head's position on the platter and what it reads (fields, sectors, reads/writes fading); design first. |
 | [UI-009](docs/backlog/ui-debugger.md#ui-009) | Decided 2026-11-25: hover preview from libretro's Apple II thumbnails. First the woz-a-day DAT (libretro-database), then the thumbnail set; a disk with no picture shows nothing (no fallback capture). |
 | [CARDS-017](docs/backlog/cards.md#cards-017) | Hayes AT layer on the SSC for ProTERM BBS dialling. |
+
+### Follow-up from the recovered research and assets
+
+The 2026-11-18 report and its five research notebooks are local references
+in `reports/` and `research_notes/`. Start with the checks below. Keep the
+order in § 0 for stabilisation and the release candidate.
+
+| When | Task | Next action and completion gate |
+|---|---|---|
+| Next audio validation | [AUDIO-014](docs/backlog/audio.md#audio-014) | Reproduce the recovered Digidream A/B from its register trace. Compare the long envelope hold with a real AY-3-8913 capture at a known write cycle. Record the match or discrepancy with the hardware evidence. |
+| After the release | [VALIDATION-009](docs/backlog/validation.md#validation-009) | Check the candidate Applesauce and izapple2 WOZ fixtures for provenance, permitted use and coverage gaps. Add a case only if it exercises a behaviour the corpus lacks. |
+| After the release | [RELEASE-017](docs/backlog/release.md#release-017) | Test one ES-DE or LaunchBox launch and exit with an installed POM2 and a disk path containing spaces. Document the working command. |
+| After the release, owner decision | [UI-025](docs/backlog/ui-debugger.md#ui-025) | Pick an About POM2 image from the recovered comparison and check it in the actual dialog at normal and high DPI. |
+| After the release, feasibility check | [UI-026](docs/backlog/ui-debugger.md#ui-026) | Check keyboard access to host controls and whether guest typing still works. Record contrast problems and the smallest change worth making. |
+
+The report's remaining work on debugger automation, screen narration,
+raw A2R validation and distribution already has entries in this queue.
+See the [completed work record](docs/backlog/README.md#already-done--do-not-schedule-again)
+for the corpus additions, cc65 import, trace export, test port and web links.
 
 **A new `pom2_firm` item is due on archive.org** (owner, 2026-11-29), for the
 Mockingboard speech chip's ROM: the SSI-263A parameter ROM that `RomCatalog.h`

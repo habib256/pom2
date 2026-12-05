@@ -530,6 +530,20 @@ never to the repository (deater's own code is GPL-2.0-only,
       `fetch_test_media.py`'s URL moved to the new item.
 - [x] `deater-hectic` (the `$C019` VBL edge) tagged `ci`.
 
+<a id="release-017"></a>
+
+### RELEASE-017 — Document launching POM2 from a desktop frontend
+
+**Priority:** 🟢 · **State:** Verify after the release.
+
+The 2026-11-18 UX notes propose an ES-DE or LaunchBox recipe using the
+existing `--kiosk` and `--preset` options. Try one frontend with an
+installed package and a disk image whose path contains spaces.
+
+**Acceptance criterion:** The chosen preset boots the disk and exiting
+returns control to the frontend. Document the tested OS, command quoting
+and exit key in the user guide.
+
 ## Candidate release checklist
 
 Checks previously completed on a September build are not current candidate

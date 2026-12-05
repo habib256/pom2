@@ -26,10 +26,10 @@ an explicit request before scheduling.
 | [UI-016](#ui-016) | 🟢 | Ready | Debugger: expression conditions, range watches, access counters, code/data log |
 | [UI-017](#ui-017) | 🟢 | Ready | Trace log to a file and a callgrind export of the profiler |
 | [UI-018](#ui-018) | 🟢 | After UI-015 | Debug Adapter Protocol server (VS Code) |
-| [UI-019](#ui-019) | 🟡 | Needs design | Reverse debugging over the rewind ring |
 | [UI-020](#ui-020) | 🟢 | Ready | Speak the screen (accessibility) |
-| [UI-021](#ui-021) | 🟢 | Ready | Video capture (GIF/MP4) of the screen |
 | [UI-024](#ui-024) | 🟢 | Designed, not built | Text editor: a click on the Apple II Screen places its cursor |
+| [UI-025](#ui-025) | 🟢 | Owner decision after the release | About POM2 artwork |
+| [UI-026](#ui-026) | 🟢 | Verify after the release | Keyboard navigation and contrast |
 
 <a id="ui-002"></a>
 
@@ -335,14 +335,12 @@ of a cc65 program, steps by source line and shows registers, in both banks.
 
 ## UI-019 — Reverse debugging over the rewind ring
 
-**Priority:** 🟡 · **State:** Needs design.
+**Priority:** ✅ · **State:** Done 2026-11-27.
 
-Step back / run back to a breakpoint using the rewind ring. Today a rewind
-clears the debugger's measurements and the ring drops at every irreversible
-media write (CLAUDE.md, rewind rule), so the design must say what survives.
-
-**Acceptance criterion:** a written design first; then "step back" over a
-JSR returns to the identical register and memory state, pinned in `debugger`.
+Step Back restores the previous instruction's state. Run Back lands at the
+last matching breakpoint during replay. The `debugger` tests check the
+restored CPU-visible state and rewind boundaries. See the 2026-11-27
+debugger entry in [CHANGELOG.md](../../CHANGELOG.md) for replay limits.
 
 <a id="ui-020"></a>
 
@@ -519,3 +517,37 @@ event; with the setting off, or the Voxel view, a card picture or a
 graphics screen, the click behaves exactly as today. A pure mapping
 function (screen point + rectangle + `ScreenText` → cell or none) pinned in
 `text_art`; the routing decision pinned beside `MouseGrab.h`'s policy test.
+
+<a id="ui-025"></a>
+
+## UI-025 — About POM2 artwork
+
+**Priority:** 🟢 · **State:** Owner selection after the release.
+
+Review the local `pic/propositions-about/comparatif.jpg` in the context of
+the existing Help → About POM2 dialog. The sheet shows *Archive restaurée*,
+*Catalogue rétro*, *Lueur du moniteur*, *Sérigraphie* and *Pixel art*.
+The folder also holds four alternatives to the archive image, including
+the ADT crops. Preview the shortlist at the dialog's current 220-unit
+image width before choosing a variant and crop.
+
+**Acceptance criterion:** Record the selected image, crop and credit.
+Check that the photo and attribution remain legible alongside the about
+text at normal and high DPI. Verify the asset is present in any package
+that adopts it.
+
+<a id="ui-026"></a>
+
+## UI-026 — Keyboard navigation and contrast
+
+**Priority:** 🟢 · **State:** To verify after the release.
+
+Recheck the accessibility notes from the 2026-11-18 report against the
+current build. Walk through opening a disk, changing a setting and closing
+a dialog using the keyboard. Check focus visibility in the existing
+theme and whether normal Apple II typing resumes when the screen takes
+focus. The screen narration work is tracked in [UI-020](#ui-020).
+
+**Acceptance criterion:** Record which controls are unreachable or hard
+to see, which keys reach the guest, and whether a navigation binding, a
+contrast adjustment or both would resolve the observed problems.
