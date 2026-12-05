@@ -19,17 +19,32 @@
 // points they hold, and the TrueType reader draws a known square, follows
 // composites, and never reads outside a damaged file (every truncation and a
 // byte sweep of a font built here; the CI sanitizer legs watch them).
+// Then the Text tool's rules (TextToolPolicy.h) and where its fonts come from
+// (FontLibrary.h): the key routing table, the stamp's column snap, the one
+// fallback chain for a missing character, CP437 sheets, the machine's
+// characters, the settings strings old and new, the recent list, the system
+// font folders and the search over their file names (issue #28 review).
 
+#include "FontLibrary.h"
 #include "HgrFont.h"
+#include "HgrPaintModel.h"
 #include "PaintFont.h"
+#include "TextToolPolicy.h"
+#include "Utf8Path.h"
 
+#include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <set>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -298,6 +313,359 @@ void testDejaVu()
     assert(lay(f, "Hello", 0, 0, 280, 192).size() > 60);
 }
 
+
+// ── The Text tool's keys (TextToolPolicy.h) ──────────────────────────────
+void testKeyRouting()
+{
+    using texttool::TextKey;
+    using texttool::TextRoute;
+    using texttool::routeTextKey;
+    const texttool::TextKeyState noCaret{false, false, true};
+    const texttool::TextKeyState unfocusedEmpty{true, false, true};
+    const texttool::TextKeyState unfocusedText{true, false, false};
+    const texttool::TextKeyState focusedEmpty{true, true, true};
+    const texttool::TextKeyState focusedText{true, true, false};
+    // No caret: the letters are the tools'.
+    for (TextKey k : {TextKey::Character, TextKey::Enter, TextKey::Escape, TextKey::Other})
+        assert(routeTextKey(k, noCaret) == TextRoute::Shortcut);
+    // A caret, the box having lost the focus (a click on Stamp, a colour, a
+    // slider, the font list): letters TYPE, they never pick a tool (D1).
+    assert(routeTextKey(TextKey::Character, unfocusedEmpty) == TextRoute::Type);
+    assert(routeTextKey(TextKey::Character, unfocusedText) == TextRoute::Type);
+    assert(routeTextKey(TextKey::Character, focusedText) == TextRoute::Box);
+    // Enter: stamp, or on an empty box a new line, keeping the focus.
+    assert(routeTextKey(TextKey::Enter, unfocusedText) == TextRoute::Stamp);
+    assert(routeTextKey(TextKey::Enter, unfocusedEmpty) == TextRoute::NewLine);
+    assert(routeTextKey(TextKey::Enter, focusedEmpty) == TextRoute::Box);
+    assert(texttool::enterInBox(true) == TextRoute::NewLine);
+    assert(texttool::enterInBox(false) == TextRoute::Stamp);
+    // Esc clears, then lifts the caret.
+    assert(routeTextKey(TextKey::Escape, unfocusedText) == TextRoute::ClearText);
+    assert(routeTextKey(TextKey::Escape, focusedText) == TextRoute::Box);   // EscapeClearsAll
+    assert(routeTextKey(TextKey::Escape, unfocusedEmpty) == TextRoute::Unplace);
+    assert(routeTextKey(TextKey::Escape, focusedEmpty) == TextRoute::Unplace);
+    assert(routeTextKey(TextKey::Backspace, unfocusedText) == TextRoute::EraseLast);
+    assert(routeTextKey(TextKey::Backspace, focusedText) == TextRoute::Box);
+    // Undo / redo a STAMP from the keyboard with the (empty) box focused (D2);
+    // with text in the box, its own typing is undone.
+    assert(routeTextKey(TextKey::Undo, focusedEmpty) == TextRoute::Undo);
+    assert(routeTextKey(TextKey::Redo, focusedEmpty) == TextRoute::Redo);
+    assert(routeTextKey(TextKey::Undo, focusedText) == TextRoute::Box);
+    assert(routeTextKey(TextKey::Redo, focusedText) == TextRoute::Box);
+    assert(routeTextKey(TextKey::Undo, unfocusedText) == TextRoute::Undo);
+    assert(routeTextKey(TextKey::Undo, texttool::TextKeyState{false, true, true}) == TextRoute::Undo);
+    assert(routeTextKey(TextKey::Other, unfocusedEmpty) == TextRoute::Shortcut);
+    assert(routeTextKey(TextKey::Other, focusedEmpty) == TextRoute::Box);
+
+    std::string t;
+    assert(texttool::appendTypedUtf8(t, 'A', 8) && texttool::appendTypedUtf8(t, 0xE9, 8));
+    assert(t == "A\xC3\xA9");
+    assert(!texttool::appendTypedUtf8(t, 0x0D, 8) && !texttool::appendTypedUtf8(t, 0xD800, 8));
+    assert(!texttool::appendTypedUtf8(t, 0x20AC, 4));       // would not fit
+    texttool::eraseLastUtf8(t);
+    assert(t == "A");
+    texttool::eraseLastUtf8(t); texttool::eraseLastUtf8(t);
+    assert(t.empty());
+    assert(texttool::missingCharactersNote(0).empty());
+    assert(texttool::missingCharactersNote(1) == "1 character not in this font");
+    assert(texttool::missingCharactersNote(3) == "3 characters not in this font");
+}
+
+// The caret keeps its place on the screen across a page change (D6).
+void testCaretRescale()
+{
+    assert(texttool::rescaleColumn(200, 280, 140) == 100);   // HGR -> DHGR: it showed nothing
+    assert(texttool::rescaleColumn(279, 280, 140) == 139);
+    assert(texttool::rescaleColumn(100, 140, 280) == 200);
+    assert(texttool::rescaleColumn(139, 140, 560) == 556);
+    assert(texttool::rescaleColumn(600, 280, 140) == 139);   // clamped into the page
+    assert(texttool::rescaleColumn(-5, 280, 140) == 0);
+    assert(texttool::rescaleColumn(50, 280, 280) == 50);
+}
+
+// D3: in an HGR colour every lit point is drawn, snapped to the colour's
+// column — a stroke one point wide on the other parity used to vanish. The
+// new points are a superset of the old, and every row of a glyph that lit a
+// point still lights one.
+void testStampColumns()
+{
+    // Stems one point wide, as a thin font draws them at a small size (the
+    // built-in 8x8's are two wide): "l" a column, "i" and "!" with a gap.
+    const std::string bdf =
+        "STARTFONT 2.1\nFONTBOUNDINGBOX 3 7 0 0\nSTARTPROPERTIES 2\nFONT_ASCENT 7\nFONT_DESCENT 0\n"
+        "ENDPROPERTIES\n"
+        "STARTCHAR l\nENCODING 108\nDWIDTH 2 0\nBBX 1 7 0 0\nBITMAP\n80\n80\n80\n80\n80\n80\n80\nENDCHAR\n"
+        "STARTCHAR i\nENCODING 105\nDWIDTH 2 0\nBBX 1 7 0 0\nBITMAP\n80\n00\n80\n80\n80\n80\n80\nENDCHAR\n"
+        "STARTCHAR !\nENCODING 33\nDWIDTH 3 0\nBBX 1 7 1 0\nBITMAP\n80\n80\n80\n80\n80\n00\n80\nENDCHAR\n"
+        "ENDFONT\n";
+    PaintFont thin; std::string err;
+    assert(PaintFont::fromBdf(bdf, thin, err));
+    const HgrColor colours[] = {HgrColor::Violet, HgrColor::Green, HgrColor::Blue, HgrColor::Orange};
+    bool someRowWasLost = false;
+    for (const PaintFont& f : {PaintFont::builtin(), thin})
+    for (const std::string text : {"l", "i", "!", "Hello |", "il!1"})
+        for (int x0 : {0, 1, 7, 100, 101})
+            for (HgrColor c : colours) {
+                const int parity = (c == HgrColor::Violet || c == HgrColor::Blue) ? 0 : 1;
+                std::map<int, std::set<int>> lit, before, after;
+                layoutText(f, text, x0, 10, x0, 280, 192, [&](int px, int py) {
+                    lit[py].insert(px);
+                    if ((px & 1) == parity) before[py].insert(px);            // the old rule
+                    after[py].insert(texttool::textStampColumn(px, c, false));
+                });
+                for (const auto& [y, xs] : lit) {
+                    assert(!after[y].empty());                              // nothing vanishes
+                    for (int x : before[y]) assert(after[y].count(x));     // only adds
+                    for (int x : after[y]) assert((x & 1) == parity && x >= 0 && x < 280);
+                    if (before[y].empty()) someRowWasLost = true;
+                }
+            }
+    assert(someRowWasLost);                                  // the defect was real
+    // White, Black and DHGR draw every point where it is.
+    assert(texttool::textStampColumn(5, HgrColor::White, false) == 5);
+    assert(texttool::textStampColumn(5, HgrColor::Violet, true) == 5);
+    assert(texttool::textStampColumn(5, HgrColor::Violet, false) == 4);
+    assert(texttool::textStampColumn(0, HgrColor::Green, false) == 1);
+}
+
+// D8: one fallback chain whatever the font — exact, the other case, the
+// font's default character, "?", a blank — and the count the panel shows.
+void testFallback()
+{
+    // A sheet holding the capitals and "?" only (cells 63..90: '?' .. 'Z').
+    const int cells = 'Z' - '?' + 1, w = cells * 4, h = 4;
+    std::vector<std::uint8_t> img(static_cast<std::size_t>(w * h * 4), 255);
+    for (int c = 0; c < cells; ++c)
+        for (int y = 0; y < 4; ++y)
+            for (int k = 0; k < 3; ++k)
+                img[static_cast<std::size_t>((y * w + c * 4 + (c % 3)) * 4 + k)] = 0;
+    SheetLayout l; l.cellW = 4; l.cellH = 4; l.firstCode = '?';
+    PaintFont f; std::string err;
+    assert(PaintFont::fromSheet(img, w, h, l, f, err));
+    assert(f.glyph('a') == f.glyph('A') && f.has('A') && !f.has('a'));
+    assert(f.glyph('~') == f.glyph('?'));
+    assert(f.glyph(' ') == nullptr);                         // a space is a blank, never "?"
+    assert(f.missingCount("Abc ~\nA") == 3);                 // b, c, ~ ; spaces and breaks aside
+    assert(f.missingCount("ABC") == 0);
+    // Latin-1 letters swap case too.
+    const PaintFont b = PaintFont::builtin();
+    assert(b.has(0xE9) && b.glyph(0x4E2D) == b.glyph('?'));
+    // BDF: its DEFAULT_CHAR before "?".
+    const std::string bdf =
+        "STARTFONT 2.1\nFONTBOUNDINGBOX 2 2 0 0\nSTARTPROPERTIES 1\nDEFAULT_CHAR 42\nENDPROPERTIES\n"
+        "STARTCHAR star\nENCODING 42\nDWIDTH 3 0\nBBX 1 1 0 0\nBITMAP\n80\nENDCHAR\n"
+        "STARTCHAR q\nENCODING 63\nDWIDTH 3 0\nBBX 2 1 0 0\nBITMAP\nC0\nENDCHAR\nENDFONT\n";
+    PaintFont d;
+    assert(PaintFont::fromBdf(bdf, d, err));
+    assert(d.glyph('x') == d.glyph('*') && d.glyph('x') != d.glyph('?'));
+    // TrueType: a character the map lacks is no longer the .notdef box.
+    std::string terr;
+    const auto face = PaintFont::parseTrueType(makeFont(), terr);
+    assert(face);
+    const PaintFont t = PaintFont::fromTrueType(face, 10, 32);
+    assert(t.has('A') && !t.has('a') && t.glyph('a') == t.glyph('A'));
+    assert(t.glyph('z') == nullptr);                         // no Z, no "?": a blank
+    assert(t.missingCount("abz") == 3);
+    assert((t.codePoints() == std::vector<std::uint32_t>{'A', 'B', 'C'}));
+}
+
+// D7: a 256-cell sheet from code 0 is CP437, like the built-in font.
+void testCp437Sheet()
+{
+    const SheetLayout g = guessSheetLayout(128, 128);
+    assert(g.firstCode == 0 && g.codePage == SheetCodePage::Cp437);
+    assert(guessSheetLayout(128, 48).codePage == SheetCodePage::Latin1);   // 96 cells from 32
+    assert(guessSheetLayout(128, 64).codePage == SheetCodePage::Latin1);   // 128 cells: no upper half
+    assert(sheetCodePoint(0x82, SheetCodePage::Cp437) == 0xE9);
+    assert(sheetCodePoint(0x82, SheetCodePage::Latin1) == 0x82);
+    assert(sheetCodePoint('A', SheetCodePage::Cp437) == 'A');
+    // A 16x16 sheet of 8x8 cells: ink in cell $82 only.
+    std::vector<std::uint8_t> img(128u * 128u * 4u, 255);
+    const int cx = (0x82 % 16) * 8, cy = (0x82 / 16) * 8;
+    for (int y = 0; y < 8; ++y)
+        for (int k = 0; k < 3; ++k) img[static_cast<std::size_t>(((cy + y) * 128 + cx + 2) * 4 + k)] = 0;
+    PaintFont f; std::string err;
+    assert(PaintFont::fromSheet(img, 128, 128, g, f, err));
+    assert(lay(f, "\xC3\xA9", 0, 0, 280, 192).size() == 8);   // e acute is the cell $82
+    SheetLayout latin = g; latin.codePage = SheetCodePage::Latin1;
+    assert(PaintFont::fromSheet(img, 128, 128, latin, f, err));
+    assert(lay(f, "\xC3\xA9", 0, 0, 280, 192).empty());       // Latin-1: cell $E9, blank
+}
+
+// U6: the machine's own characters, from the host's glyph table.
+void testAppleCharset()
+{
+    std::array<std::array<std::uint8_t, 8>, 256> rows{};
+    rows[0xC1] = {0x08, 0x14, 0x22, 0x22, 0x3E, 0x22, 0x22, 0x00};   // 'A', dot c in bit c
+    rows[0xE1] = {0x00, 0x00, 0x1C, 0x20, 0x3C, 0x22, 0x3C, 0x00};   // 'a'
+    rows[0xBF] = {0x1C, 0x22, 0x04, 0x08, 0x08, 0x00, 0x08, 0x00};   // '?'
+    const PaintFont up = PaintFont::fromAppleCharset(rows, false);
+    assert(up.lineHeight() == 8 && up.glyph('A')->advance == 7 && up.glyph('A')->w == 7);
+    assert(up.glyph('A')->lit(3, 0) && !up.glyph('A')->lit(0, 0));    // bit 3 of $08
+    assert(!up.has('a') && up.glyph('a') == up.glyph('A'));          // no lower case: capitals
+    assert(lay(up, "A", 0, 0, 280, 192).size() == 16);
+    const PaintFont lo = PaintFont::fromAppleCharset(rows, true);
+    assert(lo.has('a') && lo.glyph('a') != lo.glyph('A'));
+    assert(lo.glyph('a')->lit(2, 2) && lo.glyph('a')->lit(5, 3));
+    assert(!lo.has(0x7F) && !lo.has(0x1F));
+}
+
+// The settings strings: the 2026-12-03 one still parses, the v2 one round-trips.
+void testSettingsStrings()
+{
+    FontSettings f;
+    assert(parseFontSettings("24 20 8 8 32 0 1 0 /Users/me/My Fonts/Some Font.ttf", f));
+    assert(f.source == FontSource::File && f.px == 24 && f.threshold == 20 && f.sheet.proportional);
+    assert(f.path == "/Users/me/My Fonts/Some Font.ttf");
+    assert(f.sheet.codePage == SheetCodePage::Latin1);       // what the old sheets were read as
+    assert(parseFontSettings("16 28 8 8 0 1 0 1 C:\\fonts\\sheet.png", f));
+    assert(f.source == FontSource::Builtin && f.path == "C:\\fonts\\sheet.png" && f.sheet.invert);
+    assert(parseFontSettings("999 0 900 0 -4 0 0 0 x.ttf", f));                   // clamped
+    assert(f.px == PaintFont::kMaxPx && f.threshold == 1 && f.sheet.cellW == 128 &&
+           f.sheet.cellH == 1 && f.sheet.firstCode == 0);
+    FontSettings untouched;
+    untouched.px = 33;
+    for (const char* bad : {"", "hello", "16 28 8 8 32 0 0 0", "16 28 8 8 32 0 0 0 ",
+                            "v2 1 16 28 8 8 32 0 0 0 ", "v2 7 16 28 8 8 32 0 0 0 x",
+                            "v2 1 16 28 8 8 32 0 0 5 x"})
+        assert(!parseFontSettings(bad, untouched) && untouched.px == 33);
+
+    FontSettings w;
+    w.source = FontSource::File; w.px = 40; w.threshold = 16; w.path = "/a b/c.png";
+    w.sheet.cellW = 6; w.sheet.cellH = 9; w.sheet.firstCode = 0; w.sheet.invert = true;
+    w.sheet.codePage = SheetCodePage::Cp437;
+    FontSettings r;
+    assert(parseFontSettings(formatFontSettings(w), r) && r == w);
+    FontSettings apple;
+    apple.source = FontSource::AppleII; apple.px = 12;
+    assert(parseFontSettings(formatFontSettings(apple), r) && r.source == FontSource::AppleII &&
+           r.path.empty() && r.px == 12);
+    assert(formatFontSettings(FontSettings{}).empty());     // the built-in: nothing to keep
+}
+
+// U2: the recent fonts — most recent first, one a path, eight at most.
+void testRecents()
+{
+    std::vector<FontSettings> list;
+    const auto font = [](const std::string& path, int px) {
+        FontSettings f; f.source = FontSource::File; f.path = path; f.px = px; return f;
+    };
+    for (int i = 0; i < 10; ++i) pushRecentFont(list, font("/f" + std::to_string(i) + ".ttf", 10 + i));
+    assert(list.size() == kMaxRecentFonts && list.front().path == "/f9.ttf" && list.back().path == "/f2.ttf");
+    pushRecentFont(list, font("/f5.ttf", 50));                // again: to the front, its new settings
+    assert(list.size() == kMaxRecentFonts && list.front().path == "/f5.ttf" && list.front().px == 50);
+    assert(std::count_if(list.begin(), list.end(), [](const FontSettings& e) { return e.path == "/f5.ttf"; }) == 1);
+    FontSettings builtin;
+    pushRecentFont(list, builtin);                            // not a file: not remembered
+    assert(list.front().path == "/f5.ttf");
+    dropRecentFont(list, "/f9.ttf");
+    assert(list.size() == kMaxRecentFonts - 1);
+    const std::vector<FontSettings> back = parseRecentFonts(formatRecentFonts(list));
+    assert(back == list);
+    assert(parseRecentFonts("garbage\nv2 1 16 28 8 8 32 0 0 0 /x.ttf\nv2 1 20 28 8 8 32 0 0 0 /x.ttf").size() == 1);
+}
+
+// U3: the folders a system keeps its fonts in.
+void testFontFolders()
+{
+    const auto mac = fontFolderCandidates(FontPlatform::MacOS, "/Users/me", "", "");
+    assert((mac == std::vector<FontFolder>{{"/Users/me/Library/Fonts", true, false},
+                                           {"/Library/Fonts", false, false},
+                                           {"/System/Library/Fonts", false, false},
+                                           {"/System/Library/Fonts/Supplemental", false, false}}));
+    assert(fontFolderCandidates(FontPlatform::MacOS, "", "", "").size() == 3);   // no home: none of yours
+    const auto win = fontFolderCandidates(FontPlatform::Windows, "C:\\Users\\me",
+                                          "C:\\Users\\me\\AppData\\Local", "C:\\Windows\\");
+    assert((win == std::vector<FontFolder>{
+        {"C:\\Users\\me\\AppData\\Local\\Microsoft\\Windows\\Fonts", true, false},
+        {"C:\\Windows\\Fonts", false, false}}));
+    const auto lin = fontFolderCandidates(FontPlatform::Linux, "/home/me/", "", "");
+    assert((lin == std::vector<FontFolder>{{"/home/me/.local/share/fonts", true, true},
+                                           {"/home/me/.fonts", true, true},
+                                           {"/usr/local/share/fonts", false, true},
+                                           {"/usr/share/fonts", false, true}}));
+    assert(fontFolderCandidates(FontPlatform::None, "/home/me", "x", "y").empty());   // the browser
+}
+
+// U3 / U4: names.
+void testNames()
+{
+    for (const char* yes : {"a.ttf", "B.TTF", "c.Ttc", "d.otf", "e.bdf", "/x/y/Some Font.OTF"})
+        assert(isFontFileName(yes));
+    for (const char* no : {"ttf", "a.ttf.zip", "a.png", "/fonts.ttf/readme", "a.woff", "a."})
+        assert(!isFontFileName(no));
+    assert(isFontPictureName("sheet.PNG") && isFontPictureName("a.bmp") && isFontPictureName("a.gif"));
+    assert(!isFontPictureName("a.jpg") && !isFontPictureName("a.ttf"));
+    assert(fontDisplayName("/Library/Fonts/Courier_New-Bold.ttf") == "Courier New Bold");
+    assert(fontDisplayName("C:\\Windows\\Fonts\\arial.ttf") == "arial");
+    assert(fontDisplayName(".hidden") == ".hidden");
+}
+
+// U3: the search — every word, case ignored; sorted, one entry a file name.
+void testSearch()
+{
+    assert(fontNameMatches("DejaVu Sans Mono Bold", "mono BOLD"));
+    assert(fontNameMatches("DejaVu Sans Mono Bold", "  "));
+    assert(!fontNameMatches("DejaVu Sans Mono Bold", "mono italic"));
+    assert(fontNameMatches("Courier New", "ourier"));
+    std::vector<FontFileEntry> e = {
+        {"/u/zeta.ttf", "zeta", true}, {"/s/Alpha.ttf", "Alpha", false},
+        {"/s/beta.otf", "beta", false}, {"/s2/ZETA.TTF", "ZETA", false},   // same name, later folder
+        {"/s/alpha bold.ttf", "alpha bold", false}};
+    sortFontEntries(e);
+    assert(e.size() == 4);
+    assert(e[0].display == "Alpha" && e[1].display == "alpha bold" && e[2].display == "beta");
+    assert(e[3].path == "/u/zeta.ttf" && e[3].user);           // the first folder's copy
+    assert((filterFontEntries(e, "ALPHA") == std::vector<int>{0, 1}));
+    assert((filterFontEntries(e, "alpha bold") == std::vector<int>{1}));
+    assert(filterFontEntries(e, "").size() == 4);
+    assert(filterFontEntries(e, "gamma").empty());
+}
+
+// U3: the scan reads names only, bounded, and follows no folder link.
+void testScan()
+{
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path root = fs::temp_directory_path(ec) /
+                          ("pom2_paint_font_scan_" + std::to_string(static_cast<long>(std::time(nullptr))));
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "user" / "sub" / "deeper", ec);
+    fs::create_directories(root / "system", ec);
+    const auto put = [&](const fs::path& p, const std::string& bytes) {
+        std::ofstream(p, std::ios::binary) << bytes;
+    };
+    put(root / "user" / "Mine-Regular.ttf", std::string("\0\1\0\0", 4) + std::string(12, '\0'));
+    put(root / "user" / "sub" / "Cff.otf", "OTTO" + std::string(12, '\0'));
+    put(root / "user" / "sub" / "deeper" / "Deep.bdf", "STARTFONT 2.1\n");
+    put(root / "user" / "readme.txt", "not a font");
+    put(root / "system" / "mine-regular.TTF", "dup");          // the same name: the user's wins
+    put(root / "system" / "Sys.ttc", std::string("ttcf\0\1\0\0\0\0\0\1\0\0\0\x10", 16) + "OTTO");
+    fs::create_directory_symlink(root / "user", root / "user" / "sub" / "loop", ec);   // a loop
+    const bool linked = !ec;
+
+    bool truncated = true;
+    const auto all = scanFontFolders({{pom2::utf8(root / "user"), true, true},
+                                      {pom2::utf8(root / "system"), false, false},
+                                      {pom2::utf8(root / "absent"), false, true}}, &truncated);
+    assert(!truncated);
+    std::vector<std::string> names;
+    for (const FontFileEntry& f : all) names.push_back(f.display);
+    assert((names == std::vector<std::string>{"Cff", "Deep", "Mine Regular", "Sys"}));
+    assert(all[2].user && !all[3].user);
+    (void)linked;                                             // with or without the link: 4 files
+
+    // Not recursive: the sub-folders stay unread.
+    const auto flat = scanFontFolders({{pom2::utf8(root / "user"), true, false}});
+    assert(flat.size() == 1 && flat[0].display == "Mine Regular");
+
+    assert(peekFontOutline(all[0].path) == FontOutline::PostScript);   // OTTO
+    assert(peekFontOutline(all[3].path) == FontOutline::PostScript);   // a collection of CFF
+    assert(peekFontOutline(all[2].path) == FontOutline::TrueType);
+    assert(peekFontOutline(pom2::utf8(root / "nothing.ttf")) == FontOutline::Unknown);
+    fs::remove_all(root, ec);
+}
+
 } // namespace
 
 int main()
@@ -308,6 +676,18 @@ int main()
     testBdf();
     testTrueType();
     testDejaVu();
+    testKeyRouting();
+    testCaretRescale();
+    testStampColumns();
+    testFallback();
+    testCp437Sheet();
+    testAppleCharset();
+    testSettingsStrings();
+    testRecents();
+    testFontFolders();
+    testNames();
+    testSearch();
+    testScan();
     std::printf("paint_font: OK\n");
     return 0;
 }

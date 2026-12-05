@@ -1305,6 +1305,9 @@ void MainWindow::onFileDrop(int count, const char** paths, bool atPointer)
     // An AY tune (.pt3/.vgm/.vgz/.ym) goes to Tools > AY Keyboard, which plays
     // it on its own chips: it is no disk, and nothing to mount or boot.
     if (routeAyTuneDrop(count, paths)) return;
+    // A font (.ttf/.ttc/.otf/.bdf) goes to the Paint editor's Text tool; a
+    // picture too, when dropped on that editor showing its Text tool.
+    if (routePaintFontDrop(count, paths, atPointer)) return;
     // A .po/.hdv dropped ON the Real hardware window is a volume to serve.
     if (routeRealHardwareDrop(count, paths, atPointer)) return;
     if (atPointer && window) {

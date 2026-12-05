@@ -495,6 +495,7 @@ private:
     void renderAyKeysWindow();
     std::unique_ptr<pom2::RealHardwarePanel> realHardware_; void renderRealHardwareWindow(); bool routeRealHardwareDrop(int count, const char** paths, bool atPointer);   // Tools ▸ Real hardware, built on first use; takes a .po/.hdv dropped on it
     bool routeAyTuneDrop(int count, const char** paths);
+    bool routePaintFontDrop(int count, const char** paths, bool atPointer);   // a font file: the Paint editor's Text tool
     // All plugged Disk II cards, sorted by slot ascending. `diskCard`
     // (below) is the primary alias = `diskCards.empty() ? nullptr :
     // diskCards.front()`. Most legacy code paths use `diskCard` directly

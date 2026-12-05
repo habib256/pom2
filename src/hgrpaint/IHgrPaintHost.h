@@ -188,6 +188,13 @@ public:
     // the microSD SD CARD OS. Mirrors IBenchHost::browseDir().
     virtual std::string browseDir() const { return {}; }
 
+    // Fonts the host ships with itself, offered by the Paint editor's Text
+    // tool under "With POM2" (name shown, path read). Empty (the default):
+    // the section is not shown. POM2 lists its DejaVu Sans and Sans Mono,
+    // never the icon font.
+    struct BundledFont { std::string name; std::string path; };
+    virtual std::vector<BundledFont> bundledFonts() const { return {}; }
+
     // The host's built-in HGR sprite library, grouped by category, or empty when
     // the host ships none (the default). POM1 parses dev/lib/gen2/sprites/*.asm;
     // the sprite editor shows a browser so you can drop a ready-made sprite into

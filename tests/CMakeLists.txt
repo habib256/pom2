@@ -8241,7 +8241,9 @@ add_test(NAME hgr_paint_fill_pattern COMMAND test_hgr_paint_fill_pattern)
 # ─── Paint editor fonts: built-in, sheet, BDF, TrueType (issue #28) ───────
 add_executable(test_paint_font
     paint_font_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/FontLibrary.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintModel.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/PaintFont.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/TrueTypeFace.cpp
 )
@@ -12190,6 +12192,8 @@ add_executable(paint_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Dialogs.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Layout.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Text.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintEditor_Font.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/FontLibrary.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/PaintFont.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/TrueTypeFace.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrPaintModel.cpp

@@ -90,6 +90,8 @@ public:
     // so a tagged save ("PIC#062000") lands straight in the synthesised ProDOS
     // volume — BLOAD-able by name at $2000 after a (re)mount.
     std::string browseDir() const override;
+    // The Text tool's "With POM2" fonts: fonts/DejaVuSans(.Mono).ttf.
+    std::vector<BundledFont> bundledFonts() const override;
 
     // ── DHGR extension (POM2-only, see IHgrPaintHost.h) ──────────────────────
     bool supportsDhgr() const override;

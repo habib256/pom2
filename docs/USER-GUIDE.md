@@ -319,16 +319,39 @@ The toolbar's colour / black & white button switches the Apple II screen and the
 Paint Editor's canvas together; the editor's **View → Colour** changes the canvas
 alone.
 
-The Paint Editor's **Text** tool writes with the built-in 8x8 font or with one
-of yours: **Load font...** takes a TrueType file (`.ttf`), a BDF bitmap font, or
-a picture (PNG, BMP, GIF) holding a grid of characters. A TrueType font has a
-size and a **Weight** (raise it when thin strokes break up); for a picture you
-set the cell size, the code of its first character, **Invert** and
-**Proportional**. Click the page to place the caret and type: the text appears
-on the page as it will be drawn, and **Stamp** or Enter draws it, as one undo
-step. The font and its settings are kept for the next launch. The lo-res pages
-(GR, DLGR) take no text, and OpenType fonts with PostScript outlines (most
-`.otf`) are not read.
+The Paint Editor's **Text** tool writes with the built-in 8x8 font, with the
+running machine's own characters (**Apple II characters**), or with a font of
+yours. The **Font** list holds them all: your **Recent** fonts (the last eight,
+each with its settings; one whose file has gone shows "(not found)"), the
+fonts that come **With POM2** (DejaVu Sans and DejaVu Sans Mono), **Load font
+file...** and **System fonts...**. **System fonts...** lists the font files
+installed on the computer: type part of a name (several words narrow it
+down), move with Up/Down, and Enter or a click loads it; a line under the list
+shows the selected font. You can also drop a `.ttf`, `.ttc`, `.otf` or `.bdf`
+file anywhere on POM2's window: the Paint Editor opens on the Text tool with
+it. A picture (PNG, BMP, GIF) holding a grid of characters is a font too: load
+it, or drop it on the Paint Editor while the Text tool is selected.
+
+A TrueType font has a **Size** (presets 8 to 32; the tooltip says how high the
+capitals come out on the page) and a **Weight** (Light, Regular, Bold, or the
+slider; raise it when thin strokes break up). For a picture you set the cell
+width and height, the **First character** (shown as `65 'A'`), the **Code
+page** of its upper half (Latin-1, or CP437 as the built-in font — the default
+for a 256-character sheet), **Invert** and **Proportional**. A line in the
+chosen font shows under the list, and **Characters...** shows everything the
+font holds: click a character to add it to the text.
+
+Click the page to place the caret and type: while the caret is there, the keys
+go to the text and never pick a tool. The text appears on the page as it will
+be drawn, and **Stamp** or Enter draws it, as one undo step (Ctrl+Z undoes it
+from the keyboard); Enter on an empty line moves the caret down a line. Esc
+clears the text, a second Esc lifts the caret. A character the font lacks is
+drawn as the other case of the letter, the font's default character or "?",
+and the panel counts them. The font and its settings are kept for the next
+launch; if its file has moved, the panel says so once and goes back to the
+built-in font. The lo-res pages (GR, DLGR) take no text. An OpenType font with
+TrueType outlines loads; one with PostScript outlines (most `.otf` files) is
+not read: the search shows it greyed, and loading it says why.
 
 **Tools → Inspectors → Page Inspector** shows the video pages as the machine holds them,
 live and read-only: it never writes a byte or a soft switch. It opens with

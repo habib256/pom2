@@ -42,6 +42,7 @@
 #include <string>
 #include <vector>
 
+#include "FontLibrary.h"
 #include "HgrPaintModel.h"
 #include "IHgrPaintHost.h"
 #include "PaintFont.h"
@@ -76,6 +77,8 @@ public:
         int canvasPipeline = 0;
         std::string browserDir;
         std::string font;         // the Text tool's font (textFontSession)
+        std::string fontDir;      // where the font picker opens
+        std::string fontRecent;   // the recent fonts, one settings string a line
     };
     Session session() const;
     void restoreSession(const Session& s);
@@ -83,6 +86,16 @@ public:
     // The canvas in colour or in the monochrome preview (View ▸ Colour), for
     // a host whose own colour / black & white button drives it too.
     void setColour(bool on) { ntscColor = on; }
+
+    // A font file offered from outside (a file dropped on the host's window):
+    // the Text tool is selected and the font loaded — a TrueType or BDF
+    // font, or a picture of characters. False when it could not be read;
+    // the panel says why. No ImGui call: safe between two frames.
+    bool offerFontFile(const std::string& path);
+    // A picture dropped at screen point (x, y) — `atPointer` false: no point,
+    // the focused window — is a sheet font for this editor: it was drawn last
+    // frame, its Text tool is selected and the point is on its window.
+    bool takesFontPictureDrop(bool atPointer, float x, float y) const;
 
     // Destroy GPU textures via the host. Call from the app's shutdown path BEFORE
     // the GL context is destroyed (the destructor runs too late). Idempotent.
@@ -204,14 +217,27 @@ private:
     // path sees WantTextInput=false and routes typing to the emulated Apple-1
     // keyboard instead of this InputText.
     bool focusTextInput = false;
-    // The Text tool's font (HgrPaintEditor_Text.cpp): the built-in 8x8, or the
-    // one loaded from textFontPath. The last loaded one stays in the list when
-    // the built-in is chosen. A saved font is read at the tool's first use.
-    enum class FontKind : uint8_t { None, TrueType, Bdf, Sheet };
+    // The keys while the tool has a caret (TextToolPolicy.h, HgrPaintEditor_Text.cpp):
+    // true when they went to the text, not to the shortcuts.
+    bool handleTextKeys();
+    bool textToolUsable() const { return !grMode && !dlgrMode; }   // GR / DLGR take no text
+    void focusTextBox() { focusTextInput = true; textCaretToEnd_ = true; }
+    void textNewLine();
+    bool textBoxActive_ = false;          // the text box had the keyboard last frame
+    bool textCaretToEnd_ = false;         // refocused: its cursor goes to the end, nothing selected
+    static int textBoxCallback(struct ImGuiInputTextCallbackData* d);
+    // Where the window was drawn last frame (takesFontPictureDrop).
+    float winX0_ = 0, winY0_ = 0, winX1_ = 0, winY1_ = 0;
+    bool winFocused_ = false;
+
+    // The Text tool's font (HgrPaintEditor_Font.cpp): the built-in 8x8, the
+    // machine's own characters, or a file (textFontPath). A saved one is read
+    // at the tool's first use; the recent ones are listed with their settings.
+    enum class FontKind : uint8_t { None, TrueType, Bdf, Sheet };   // the file loaded
     struct SheetPicture { int w = 0, h = 0; std::vector<uint8_t> rgba; };
     PaintFont textFont = PaintFont::builtin();
     FontKind fontKind = FontKind::None;   // what is loaded (None: nothing)
-    bool fontBuiltin = true;              // the built-in one is chosen
+    FontSource fontChoice = FontSource::Builtin;
     bool fontPending = false;             // restored, not read yet
     std::string textFontPath, textFontName;
     std::shared_ptr<const TrueTypeFace> fontFace;
@@ -219,7 +245,47 @@ private:
     SheetPicture fontPicture;
     SheetLayout fontSheet;
     PaintFont loadedFont;                 // the Bdf font, kept whole
+    PaintFont appleFont;                  // the machine's characters, when chosen
+    std::string fontError;                // the last font action's failure, shown under the list
+    std::string fontDir;                  // the font picker's folder (not the pictures')
+    std::vector<FontSettings> recentFonts;
+    std::vector<char> recentFound;        // per recent font: its file is there (list opening)
+    bool appleCharsOffered = false;       // the host has a character generator (list opening)
+    std::vector<IHgrPaintHost::BundledFont> bundledFonts_;   // "With POM2" (list opening)
+    bool fontPopupShown_ = false;         // a font popup was drawn this frame: it owns the keys
     static constexpr int kFontFile = 2;   // browserSaveKind: picking a font
+    // "System fonts..." (HgrPaintEditor_Font.cpp): file names found in the
+    // system's font folders, searched as you type.
+    struct FontSearch {
+        std::vector<FontFileEntry> all;
+        std::vector<int> shown;           // indexes into `all` the query matches
+        std::vector<uint8_t> outline;     // per entry of `all`: 0 not read yet, else 1 + FontOutline
+        bool refocus = false;             // typed while the field had lost the keys
+        bool toEnd = false;               // …and its cursor goes after them
+        char query[96] = {0};
+        std::string lastQuery;
+        int sel = 0;
+        bool moved = false;               // the selection moved by key: scroll to it
+        bool truncated = false;
+        int sampleFor = -1;               // the entry the sample was read for
+        bool sampleOk = false;
+        PaintFont sample;
+    };
+    FontSearch fontSearch;
+    bool openFontSearch = false, openFontChars = false;   // OpenPopup next
+    std::vector<uint32_t> fontCharCodes;  // the Characters grid, read when it opens
+    FontSettings currentFontSettings() const;
+    void rememberFont();                  // the file font, first in the recent list
+    bool chooseFont(const FontSettings& f);
+    bool chooseFontFile(const std::string& path);   // the recent settings when it has some
+    bool buildAppleFont(std::string& err);
+    void resolvePendingFont();
+    void renderFontList();
+    void renderFontControls();
+    void renderFontSearchPopup();
+    void renderFontCharsPopup();
+    void appendToText(uint32_t codePoint);
+    static int fontSearchCallback(struct ImGuiInputTextCallbackData* d);
     // The navigator thumbnail is always shown when the image overflows the
     // viewport, and Save always stamps the POM1HGR screen-hole tag.
 
@@ -276,6 +342,9 @@ private:
     bool browserImport = false;        // Load mode: import+convert an image (PNG/JPG) → HGR
     int  browserSaveKind = 0;          // 0 = raw 8 KB HGR, 1 = PNG export
     std::string browserDir;            // directory currently shown
+    // The folder the browser shows: the font folder while picking a font.
+    bool browsingFonts() const { return !browserForSave && browserSaveKind == kFontFile; }
+    std::string& browserFolder() { return browsingFonts() ? fontDir : browserDir; }
     char browserSaveName[256] = {0};   // editable filename (Save mode)
     // Save target awaiting the "this file exists — overwrite?" confirmation
     // (empty = no confirmation pending).

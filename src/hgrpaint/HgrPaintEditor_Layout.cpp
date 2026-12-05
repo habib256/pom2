@@ -102,7 +102,13 @@ const char* const kHelp =
     "Keys\n"
     "  P E L R O F I S M T   pencil eraser line rect ellipse fill eyedrop select palette text\n"
     "  1-6 colours   [ ] thickness   +/- zoom   G grid   X toggle filled (rect/ellipse)\n"
-    "  Ctrl+Z / Ctrl+Y undo/redo   Ctrl+C/X/V copy/cut/paste";
+    "  Ctrl+Z / Ctrl+Y undo/redo   Ctrl+C/X/V copy/cut/paste\n"
+    "\n"
+    "Text tool\n"
+    "  Click the page for a caret, then type: the keys go to the text, not to the tools\n"
+    "  Enter stamps (on an empty line: next line)   Esc clears, Esc again lifts the caret\n"
+    "  Fonts: your own (TTF, BDF, a picture of characters), the system's (System fonts...),\n"
+    "  the machine's characters - or drop a font file on the window";
 
 } // namespace
 
@@ -328,7 +334,8 @@ void hgrpaint::HgrPaintEditor::renderToolPanel()
     // ── Tool palette: icon buttons, as many a row as fit ───────────────────
     const char* toolTips[] = {
         "Pencil (P)", "Eraser (E)", "Line (L)", "Rectangle (R)", "Ellipse (O)",
-        "Fill (F)", "Eyedropper (I)", "Select (S)", "Palette shift (M)", "Text (T)" };
+        "Fill (F)", "Eyedropper (I)", "Select (S)", "Palette shift (M)",
+        "Text (T): write with the built-in font or your own\n(TTF, BDF, a picture of characters)" };
     const float btn = std::round(ImGui::GetFrameHeight() * 1.45f);
     {
         Flow tools;
@@ -623,6 +630,12 @@ void hgrpaint::HgrPaintEditor::render(const std::vector<uint8_t>& memory,
         status = "Keep on screen released: the window was hidden or closed";
     }
     lastFrame_ = frame;
+    // Where a dropped picture lands (takesFontPictureDrop), read between frames.
+    {
+        const ImVec2 at = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+        winX0_ = at.x; winY0_ = at.y; winX1_ = at.x + size.x; winY1_ = at.y + size.y;
+        winFocused_ = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    }
     // The machine restarted (a reset, a profile switch, a session or
     // snapshot load, a rewind, Step Back): the history's bytes and the page
     // watch describe the machine that was. Undo would poke them into the
@@ -651,6 +664,7 @@ void hgrpaint::HgrPaintEditor::render(const std::vector<uint8_t>& memory,
         }
     }
     handleShortcuts();
+    fontPopupShown_ = false;   // the font popups say again this frame whether they are open
 
     renderTopBar();
     ImGui::Separator();

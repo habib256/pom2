@@ -10,6 +10,40 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-05 — Paint editor: the Text tool types where you type, and finds your fonts
+
+A review of the fonts of 2026-12-03 (issue #28) as a first-time user would
+meet them found eleven defects and little to show the feature existed.
+
+- **Typing went to the tool shortcuts.** After a stamp, or a click on a
+  colour or a slider, the text box had lost focus and "LOVE" picked Line,
+  Ellipse and the Eraser. With a caret placed, a typing key now goes to the
+  text whatever has focus (`TextToolPolicy.h`, `routeTextKey`), Enter on an
+  empty box moves down a line, and Ctrl+Z / Ctrl+Y undo and redo a stamp from
+  the keyboard — the empty box used to swallow them.
+- **Strokes no longer vanish in an HGR colour.** The stamp drew only the
+  points already on the colour's column, so a one-point stem on the other
+  column was dropped ("l", "i", "!" in a thin font). Every lit point is now
+  plotted and the model's own column snap moves it; the preview does the
+  same. It only adds points where a stroke would have vanished. The skip was
+  deliberate until today.
+- Also: the caret follows a page change (HGR 200 is DHGR 100; nothing showed
+  before), a GR page says text needs HGR or DHGR, a picture of characters can
+  be CP437 (the usual 16x16 sheet typed the wrong letters), a missing
+  character falls back the same way in every kind of font, a font whose file
+  moved says so once, `.otf` is listed so its refusal can be read, and fonts
+  have their own folder (`hgr_paint_font_dir`) instead of moving the
+  pictures'.
+- **Finding fonts.** The Font list holds the built-in 8x8, **Apple II
+  characters** (the running machine's own generator), the last eight fonts
+  with their settings (`hgr_paint_font_recent`), the two DejaVu faces POM2
+  ships, Load font file…, and **System fonts…** — a search of the fonts
+  installed on the computer, by name as you type (owner's request). The scan
+  reads file names only, once, bounded; fonts with PostScript outlines are
+  greyed with the reason. A font file dropped on the window opens the Text
+  tool with it. Size and Weight have presets, a sample line shows the font,
+  and **Characters…** inserts what the keyboard does not have.
+
 ## 2026-12-05 — VidHD closer to the card; the TODO turned to stabilisation
 
 - **What the card's own documents say, built** ([B] VidHD Manual 1.2 pp. 3-6;
