@@ -10387,8 +10387,9 @@ if(WIN32)
     target_link_libraries(test_debugger PRIVATE winmm)
 endif()
 add_test(NAME debugger COMMAND test_debugger)
-# 120: the Step Back cases replay rewind frames thousands of times (2 s
-# here, ten times that under a sanitizer).
+# Step Back replays earlier instructions from saved frames. Keep the
+# sanitizer headroom, and start the boundary test near a saved frame so it
+# exercises the transition without walking thousands of instructions back.
 set_tests_properties(debugger PROPERTIES TIMEOUT 120)
 
 # ─── ACME report listing → debugger source map (AcmeReport.h, header-only) ──

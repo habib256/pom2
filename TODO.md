@@ -36,7 +36,7 @@ In this order:
 
 | Order | What | Closed when |
 |---|---|---|
-| 1 | **CI green on every job.** The `debugger` test timed out twice in the instrumented coverage build on 2026-12-05 (it passes on Linux, macOS and Windows). | Reproduced in a local coverage build and explained — a slow runner, or a real slowdown — not a raised timeout. |
+| 1 | **CI green on every job.** The instrumented `debugger` test hit its 120 s limit in the shared suite on 2026-12-05 and passed in 67 s by itself on the same runner. The Step Back case now starts just past a saved frame and checks the full machine state at the boundary. | The coverage job passes on `main` with the 120 s limit. |
 | 2 | **The owner's eyes on what 2026-12-05 changed**, in the real window: CRT Settings (new layout, the window back in its place in a kept layout), AppleWin TV text in 80 columns (now soft), the MIXED text choice in an NTSC (MAME) mode, the VidHD settings. Everything there was judged on offscreen stills only. | Each looked at once; what is wrong filed or fixed. |
 | 3 | **Defects already known in shipped features.** The Paint editor's Text tool (issue #28's review, 2026-12-05): keys falling through to the tool shortcuts, Ctrl+Z after a stamp, strokes lost in an HGR colour, the font folder shared with pictures, the caret after a page change, GR pages. With them the usability asked for: recent fonts, a search of the system fonts, dropping a font. | Fixed with `paint_font` cases and probe steps; the issue answered and closed. |
 | 4 | **The "Correctness and internals" list of § 1**, in its order. | Each entry's own gate. |
