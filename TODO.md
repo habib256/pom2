@@ -43,6 +43,14 @@ In this order:
 | 5 | **The full suite, the guards and the sanitizers before the release**: the whole ctest run, every `tools/check_*.sh`, the nightly ASan/UBSan + TSan job read, `tools/coverage.sh` with the linked-sources list refreshed (not refreshed since the 2026-12-05 files were added). | All green on the release candidate. |
 | 6 | **The release itself** (not before 2026-12-15): notes written by hand from the CHANGELOG entries above the last marker, the candidate checklist of § 3 "Another platform", the archive.org item of § 1 if the catalogue moved. The colour-burst work is not announced. | Tagged, packages launched once each. |
 
+**GROUiK's requests (2026-12-05):**
+
+- [UI-027](docs/backlog/ui-debugger.md#ui-027) — Save and load named profiles
+  with all emulator settings, including the active layout and emulation speed.
+  Select a profile at launch with one command-line option.
+- [UI-028](docs/backlog/ui-debugger.md#ui-028) — Add one keyboard shortcut
+  that toggles between normal speed and the last non-normal speed.
+
 **Set aside until after that release** — chosen earlier, still wanted, not
 now:
 
