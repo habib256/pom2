@@ -95,10 +95,9 @@ struct MediaCommitResult {
 };
 
 /// What a media file looked like when this process last knew its contents:
-/// at mount, or after one of its own commits. Size and modification time are
-/// the cheap test; `hash` (FNV-1a 64 of the bytes, 0 = not taken) settles a
-/// file whose time moved while its contents did not — a `touch`, a backup
-/// tool, a copy restored over itself — which must not be read as a change.
+/// at mount, or after one of its own commits. Size can rule out a match.
+/// When available, `hash` (FNV-1a 64 of the bytes, 0 = not taken) decides
+/// whether the contents match even if the modification times are equal.
 struct MediaFileStamp {
     bool           known = false;   ///< false: no check is made against it
     std::uintmax_t size  = 0;
@@ -136,14 +135,17 @@ inline MediaFileStamp stampMediaFile(const std::string& path, bool withHash)
         if (!f) return s;
         std::uint64_t h = 0xcbf29ce484222325ull;
         char buf[65536];
-        while (f.read(buf, sizeof(buf)) || f.gcount() > 0) {
-            const auto got = static_cast<std::size_t>(f.gcount());
-            for (std::size_t i = 0; i < got; ++i) {
+        for (auto remaining = s.size; remaining != 0;) {
+            const auto chunk = static_cast<std::size_t>(
+                std::min<std::uintmax_t>(remaining, sizeof(buf)));
+            if (!f.read(buf, static_cast<std::streamsize>(chunk))) return s;
+            for (std::size_t i = 0; i < chunk; ++i) {
                 h ^= static_cast<std::uint8_t>(buf[i]);
                 h *= 0x100000001b3ull;
             }
-            if (!f) break;
+            remaining -= chunk;
         }
+        if (f.peek() != std::char_traits<char>::eof() || f.bad()) return s;
         s.hash = h ? h : 1;
     }
     s.known = true;
@@ -159,6 +161,32 @@ inline MediaFileStamp stampMediaFile(const std::string& path,
     MediaFileStamp s = stampMediaFile(path, /*withHash=*/false);
     if (s.known) s.hash = hashMediaBytes(data, n);
     return s;
+}
+
+inline bool matchesMediaVersion(const MediaFileStamp& actual, const MediaFileStamp& expected)
+{
+    if (expected.hash == 0) return actual.sameTimeAndSize(expected);
+    return actual.known && expected.known && actual.size == expected.size &&
+        actual.hash == expected.hash;
+}
+
+/// Read the file at most once to compare it against the eligible versions.
+/// A metadata-only stamp is used by VSDrive after each small in-place write.
+inline bool fileMatchesMediaVersion(const std::string& path, MediaFileStamp actual,
+                                    const MediaFileStamp& expected,
+                                    const MediaFileStamp& alternate = {})
+{
+    auto matches = [&] {
+        return matchesMediaVersion(actual, expected) || matchesMediaVersion(actual, alternate);
+    };
+    if (matches()) return true;
+    auto canMatchHash = [&](const MediaFileStamp& candidate) {
+        return candidate.known && candidate.hash != 0 && candidate.size == actual.size;
+    };
+    if (!actual.known || actual.hash != 0 ||
+        (!canMatchHash(expected) && !canMatchHash(alternate))) return false;
+    actual = stampMediaFile(path, /*withHash=*/true);
+    return matches();
 }
 
 /// One commit handed to the executor. `wait()` may block; `ready()` never
@@ -573,7 +601,8 @@ inline MediaSideFileState mediaSideFileStateLocked(const std::string& path, uint
     auto& order = detail::MediaCommitOrder::instance();
     const auto it = order.sideFiles.find(mediaPathKey(path));
     // A link, a directory, a file no mount of ours wrote: not ours to replace.
-    if (!now.known || it == order.sideFiles.end() || it->second.lineage != lineage ||
+    if (!fs::is_regular_file(st) || !now.known ||
+        it == order.sideFiles.end() || it->second.lineage != lineage ||
         !it->second.stamp.known)
         return MediaSideFileState::Stranger;
     // Write-protected since this mount wrote it by something other than
@@ -590,11 +619,7 @@ inline MediaSideFileState mediaSideFileStateLocked(const std::string& path, uint
     if (!it->second.notched && pom2::mediaFileIsReadOnly(path))
         return MediaSideFileState::Stranger;
     const MediaFileStamp& mine = it->second.stamp;
-    if (!now.sameTimeAndSize(mine)) {
-        now = stampMediaFile(path, /*withHash=*/true);
-        if (!now.known || mine.hash == 0 || now.hash != mine.hash)
-            return MediaSideFileState::Stranger;
-    }
+    if (!fileMatchesMediaVersion(path, now, mine)) return MediaSideFileState::Stranger;
     if (hash) *hash = mine.hash;
     return MediaSideFileState::Ours;
 }
@@ -644,7 +669,8 @@ inline void forgetStaleOwnMediaStamp(const std::string& path, const MediaFileSta
     auto& order = detail::MediaCommitOrder::instance();
     std::lock_guard<std::mutex> lk(order.m);
     const auto it = order.own.find(mediaPathKey(path));
-    if (it != order.own.end() && !it->second.sameTimeAndSize(mounted)) order.own.erase(it);
+    if (it != order.own.end() && !matchesMediaVersion(mounted, it->second))
+        order.own.erase(it);
 }
 
 /// Whether the file at `path` is still the one a mount read (`mounted`) or
@@ -671,12 +697,8 @@ inline bool mediaFileIsOurs(const std::string& path, const MediaFileStamp& mount
     // the mount until 2026-12-03 (commitMediaInOrder has the floppies'
     // half). "Since" is read off the two dates: this function is not told
     // which mount wrote.
-    const bool atMount = !own.known || own.mtime <= mounted.mtime;
-    if (atMount && now.sameTimeAndSize(mounted)) return true;
-    if (own.known && now.sameTimeAndSize(own)) return true;
-    now = stampMediaFile(path, /*withHash=*/true);
-    return (atMount && mounted.hash != 0 && now.hash == mounted.hash) ||
-           (own.known && own.hash != 0 && now.hash == own.hash);
+    const bool atMount = !own.known || own.mtime < mounted.mtime;
+    return fileMatchesMediaVersion(path, now, own, atMount ? mounted : MediaFileStamp{});
 }
 
 /// After a commit this process made outside commitMediaInOrder (a hard
@@ -711,10 +733,7 @@ inline bool mediaFileIsOurOwnWrite(const std::string& path)
         const auto it = order.own.find(mediaPathKey(path));
         if (it != order.own.end()) own = it->second;
     }
-    if (!own.known) return false;
-    if (now.sameTimeAndSize(own)) return true;
-    now = stampMediaFile(path, /*withHash=*/true);
-    return own.hash != 0 && now.hash == own.hash;
+    return fileMatchesMediaVersion(path, now, own);
 }
 
 /// `holder`: the mount's hold token (`MediaAutosave::holdToken`), so the
@@ -759,11 +778,9 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
                        "the guest sees it is saved to " + target + " from now on.");
         }
     } else if (mounted.known) {
-        // Cheap test first; the file is only read when its time or size
-        // moved, and then its CONTENTS decide.
-        MediaFileStamp now = stampMediaFile(path, /*withHash=*/false);
+        const auto now = stampMediaFile(path, /*withHash=*/false);
         const auto ownIt = order.own.find(pathKey);
-        const MediaFileStamp* own = ownIt != order.own.end() ? &ownIt->second : nullptr;
+        const auto own = ownIt != order.own.end() ? ownIt->second : MediaFileStamp{};
         // The file as it was AT MOUNT is ours only until this mount has
         // written it once. After that, a file that looks like the mount-time
         // one again was put back from outside (a backup restored with its
@@ -772,16 +789,9 @@ inline bool commitMediaInOrder(const std::string& path, uint64_t lineage,
         // whole life of the mount: the next commit laid the guest's dirty
         // tracks over the restored base (a sector image: catalog from now,
         // data from then), or replaced the restore whole.
-        const bool atMount = mount.landed == 0 || !own;
-        bool ours = !now.known                       // gone: recreating loses nothing
-                 || (atMount && now.sameTimeAndSize(mounted))
-                 || (own && now.sameTimeAndSize(*own));
-        if (!ours) {
-            now  = stampMediaFile(path, /*withHash=*/true);
-            ours = !now.known
-                || (atMount && mounted.hash != 0 && now.hash == mounted.hash)
-                || (own && own->hash != 0 && now.hash == own->hash);
-        }
+        const bool atMount = mount.landed == 0 || !own.known;
+        const bool ours = !now.known ||          // gone: recreating loses nothing
+            fileMatchesMediaVersion(path, now, own, atMount ? mounted : MediaFileStamp{});
         if (!ours) {
             target   = detail::divertedSiblingFor(path);
             diverted = true;

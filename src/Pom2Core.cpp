@@ -1149,19 +1149,16 @@ bool Core::readCassetteRecords(std::string_view path, std::vector<CassetteRecord
         error = deck.getLastError();
         return false;
     }
-    for (auto& r : pom2::cassette::decodeRecords(deck.getLoadedDurations(), CassetteDevice::tapeFileTimebaseHz()))
-        records.push_back({std::move(r.bytes), r.checksumOk});
+    records = pom2::cassette::decodeRecords(deck.getLoadedDurations(),
+                                          CassetteDevice::tapeFileTimebaseHz());
     error.clear();
     return true;
 }
 
 std::vector<CassetteRecord> Core::cassetteRecords() const
 {
-    std::vector<CassetteRecord> out;
-    for (auto& r : pom2::cassette::decodeRecords(impl_->cassette.getLoadedDurations(),
-                                                 CassetteDevice::tapeFileTimebaseHz()))
-        out.push_back({std::move(r.bytes), r.checksumOk});
-    return out;
+    return pom2::cassette::decodeRecords(impl_->cassette.getLoadedDurations(),
+                                        CassetteDevice::tapeFileTimebaseHz());
 }
 
 void Core::playCassette()

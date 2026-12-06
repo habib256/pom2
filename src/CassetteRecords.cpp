@@ -77,7 +77,9 @@ std::vector<TapeRecord> decodeRecords(const std::vector<uint32_t>& halfCycles, d
                 rec.bytes.push_back(byte);
                 sum ^= byte;
             } else {
-                rec.checksumOk = byte == sum;
+                // A truncated record can end with a data byte whose value
+                // happens to match the XOR of its prefix.
+                rec.checksumOk = bits.size() % 8 == 0 && byte == sum;
             }
         }
         records.push_back(std::move(rec));
@@ -88,11 +90,11 @@ std::vector<TapeRecord> decodeRecords(const std::vector<uint32_t>& halfCycles, d
 TapeKind classify(const std::vector<TapeRecord>& records)
 {
     if (records.empty()) return TapeKind::Empty;
-    if (records.size() >= 2 && records[0].checksumOk) {
-        if (records[0].bytes.size() == 2) return TapeKind::IntegerBasic;
-        if (records[0].bytes.size() == 3) return TapeKind::Applesoft;
-    }
-    return TapeKind::Binary;
+    if (records.size() < 2 || !records.front().checksumOk) return TapeKind::Binary;
+    const auto headerSize = records.front().bytes.size();
+    if (headerSize != 2 && headerSize != 3) return TapeKind::Binary;
+    if (!records[1].checksumOk) return TapeKind::UnverifiedBasic;
+    return headerSize == 2 ? TapeKind::IntegerBasic : TapeKind::Applesoft;
 }
 
 std::vector<uint32_t> encodeRecords(const std::vector<std::vector<uint8_t>>& records, double hz, int headerHalfCycles)

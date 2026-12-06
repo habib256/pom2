@@ -83,7 +83,7 @@ struct ProDOSDecodeResult {
     /// The subset of `filesSkipped` that is DATA LOSS: an entry the guest
     /// wrote and this decode could not put anywhere on the host (a name the
     /// host cannot carry, a destination that resolves outside the served
-    /// folder, an unreadable key_pointer, a file past the size ceiling).
+    /// folder, an invalid file block pointer, a file past the size ceiling).
     /// Deliberate skips — a host file preserved because the user edited it
     /// after the mount — are NOT counted here.
     ///
@@ -91,7 +91,7 @@ struct ProDOSDecodeResult {
     /// entries). It used to return success: the guest's save reported "5
     /// file(s) written", the sixth was gone, and the block stayed clean so
     /// nothing ever retried. A save that did not save everything is a failed
-    /// save, and the user has to be able to see which file to rename.
+    /// save, and the user has to be able to see which file needs attention.
     std::size_t filesUnsaved  = 0;
     /// Host changed since mount: guest copy stored under .pom2-conflicts.
     std::size_t filesConflicted = 0;
@@ -102,10 +102,9 @@ struct ProDOSDecodeResult {
     /// Subdirectory entries the walk refused: unsafe name, cyclic/aliased
     /// key_pointer, depth cap, or exhausted directory budget.
     std::size_t dirsSkipped   = 0;
-    /// True when a bound fired (directory budget or depth cap), i.e. the
-    /// host tree is a PARTIAL image of the volume. The decode still reports
-    /// `ok` — the files it did write are valid — but `error` then carries a
-    /// human-readable reason for callers that want to surface it.
+    /// True when the directory walk hit an out-of-range block or a walk
+    /// limit. The decode reports failure with an error message. Files
+    /// already written during the walk stay on the host.
     bool        aborted       = false;
     /// An instant at or after every file this decode wrote. It is what the
     /// caller must adopt as the volume's new mount stamp: the files the
@@ -131,6 +130,8 @@ struct ProDOSDecodeResult {
 /// (no write, no mtime bump). Seedling, sapling AND tree files are decoded —
 /// both directions support all three storage types, including guest-grown
 /// files. `hostFolder` is created if missing.
+/// A sapling or tree with an out-of-range block pointer is skipped before
+/// writing any of its bytes. Zero pointers still represent sparse holes.
 ///
 /// The image is guest-writable RAM, so its directory graph is untrusted: a
 /// subdir entry's key_pointer may alias an ancestor block and turn the walk

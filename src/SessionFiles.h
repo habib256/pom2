@@ -2,6 +2,7 @@
 #pragma once
 #include "SessionDebugger.h"
 #include "SessionMedia.h"
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -32,9 +33,16 @@ struct SessionSaveOptions {
     /// counts as stopped). A scripted sequence that holds the machine still
     /// (MachineHold) passes the mode it will give back instead.
     std::optional<bool> stopped;
+    /// False for a Save dialog whose destination has not been confirmed.
+    bool replaceExisting = true;
 };
 bool saveSessionFile(EmulationController& controller, const std::string& path, std::string& error,
-                     const SessionSaveOptions& options);
+                     const SessionSaveOptions& options, bool* nameTaken = nullptr);
+/// Capture once and publish at `preferred` or the first available numbered
+/// variant. Returns the published path, or clears it on failure.
+bool saveNewSessionFile(EmulationController& controller, const std::filesystem::path& preferred,
+                        std::filesystem::path& saved, std::string& error,
+                        const SessionSaveOptions& options);
 
 struct SessionLoadOptions {
     std::vector<SessionHostPath>* recordedPaths = nullptr;

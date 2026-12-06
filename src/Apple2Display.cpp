@@ -673,9 +673,8 @@ void Apple2Display::render(Memory& mem)
         for (const auto& e : events)
             awGfx = awGfx || (e.kind == Memory::VideoEventKind::TextMode && !e.value && e.scanline < kHeight);
     }
-    uint32_t tintFg = 0, tintBg = 0;
     const bool awSoftText = appleWin && !awGfx && appleWinSubMode == AppleWinSubMode::Tv &&
-                            !(cardVideo_ && cardTextColours(tintFg, tintBg));
+                            !frameHasCardTextTint(mem);
     const bool cpuDemodGfx  = (oeCpu && (!state.textMode || oeDemodsText)) || awGfx;
     const bool needSignal = (hiResMode == HiResMode::ColorCompositeOE) || oeCpu || appleWin;
 

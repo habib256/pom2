@@ -551,3 +551,43 @@ focus. The screen narration work is tracked in [UI-020](#ui-020).
 **Acceptance criterion:** Record which controls are unreachable or hard
 to see, which keys reach the guest, and whether a navigation binding, a
 contrast adjustment or both would resolve the observed problems.
+
+<a id="ui-027"></a>
+
+## UI-027 — Named configuration profiles selectable at launch
+
+**Priority** pending sizing · **State** requested by GROUiK (French Touch)
+on 2026-12-05.
+
+Save all current emulator settings under a name, including the Apple II
+model, expansion cards, display settings, emulation speed and active layout.
+Load a profile from the UI or select it at launch with one command-line
+option. GROUiK uses PAL for everyday development, a very slow setup for
+some development tasks, and a mouse-equipped setup for *Blazing Paddles*.
+He also suggested shipping a few simple profiles with common cards and a
+minimal layout.
+
+The [current desktop settings](../USER-GUIDE.md#screenshots-and-settings)
+store preferences and docking in `state.cfg` and `imgui.ini`. A launcher can
+select a separate configuration directory and pass `--speed` explicitly.
+
+**Acceptance criterion.** Save distinct profiles from the UI and launch POM2
+with each name. Verify that machine, cards, display, active layout and speed
+match the selected profile. Verify that the UI can also load a saved profile.
+
+<a id="ui-028"></a>
+
+## UI-028 — Shortcut to toggle normal and last non-normal speed
+
+**Priority** pending sizing · **State** requested by GROUiK (French Touch)
+on 2026-12-05.
+
+Add one keyboard shortcut to switch immediately between normal speed (1×)
+and the last selected non-normal speed during emulation. This lets a developer
+run a load at normal speed and switch back to slow motion at the right moment.
+GROUiK suggested Ctrl+S as an example. The key binding is open.
+
+**Acceptance criterion.** Select a slow speed and press the shortcut twice
+while the machine is running. The first press restores 1× and the second
+restores the selected speed. Repeat at a faster speed and after selecting
+a different non-normal speed to verify that the shortcut recalls the latest one.

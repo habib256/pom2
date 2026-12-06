@@ -30,11 +30,10 @@
 // keyframe (no copy). Only when no later keyframe exists is frame 1 promoted
 // to a keyframe before the front goes — the delta chain never dangles.
 //
-// Threading contract: `enabled()` is atomic and may be toggled from any
-// thread. Every other method touches `frames_` and MUST be called with
-// exclusive access to cpu+mem — i.e. from the CPU worker thread, or from
-// another thread holding the EmulationController state mutex while the
-// worker is parked. The buffer does no locking of its own.
+// Threading contract: `enabled()` can be read from any thread. All other
+// methods, including `setEnabled()`, require exclusive access to the
+// ring and machine state. The controller serializes access with its state
+// mutex. The buffer does no locking of its own.
 
 #ifndef POM2_REWIND_BUFFER_H
 #define POM2_REWIND_BUFFER_H

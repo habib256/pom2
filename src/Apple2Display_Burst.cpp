@@ -201,20 +201,20 @@ void Apple2Display::computeBurstResponse(Memory& mem,
     // digital picture, not a composite one): the band is then the crisp text
     // the tint is painted on (textTintPass), as it always was. [F] An
     // assumption, not a sourced fact: MixedTextChoice.h says what backs it.
-    std::uint32_t cardFg = 0, cardBg = 0;
+    const bool tintedBand = frameHasCardTextTint(mem, kMixedTextFirstScanline);
     // The MIXED text choice decides the rest (MixedTextChoice.h): by default
     // the signal pipelines colour the band and the LUT ones do not; the user
     // may ask for either in every one ("Crisp": not the NTSC machine's
     // picture, a readability choice).
     mixedTextDots_ = !pal && (lut || signalPipe) &&
                      pom2::mixedTextColoured(oeDemod_.mixedText, signalPipe) &&
-                     !(cardVideo_ && cardTextColours(cardFg, cardBg));
+                     !cardCrispBand_ && !tintedBand;
     // AppleWin's decoder reads the band's dots coloured or not: where they
     // carry no colour it goes through the black-and-white table
     // (renderAppleWinFrame), as AppleWin's scanner does on a line with no
     // burst. Not under a card's text colours: that band is the painters'.
     awBandDots_ = hiResMode == HiResMode::ColorAppleWin &&
-                  !(cardVideo_ && (cardCrispBand_ || cardTextColours(cardFg, cardBg)));
+                  !cardCrispBand_ && !tintedBand;
     if (!lut && !signalPipe) return;                 // mono, RGB: no burst wire
 
     // The TEXT and MIXED edges of the published frame (TEXT for the burst
@@ -353,7 +353,7 @@ void Apple2Display::renderAppleWinFrame(Memory& mem, const std::vector<Memory::V
                                                                           : AW::SubMode::Monitor;
     std::array<std::uint64_t, kHeight> noColour{}, raw{};
     std::uint32_t fg = 0, bg = 0;
-    const bool tint = cardVideo_ && cardTextColours(fg, bg);
+    const uint64_t at = cardFrameStart(mem);
     Memory::DisplayState start = (!events.empty() || frameCounter > 0)
                                      ? mem.getDisplayStateAtFrameStart() : mem.getDisplayState();
     applyIdleSwitchOverride(start, mem);
@@ -371,7 +371,10 @@ void Apple2Display::renderAppleWinFrame(Memory& mem, const std::vector<Memory::V
             if (palEncoder_)  m = text | (killed && demodLumaWide_[i] ? gfx[i] : 0);
             else if (killed)  m = kAllCols;
             else if (!mixedTextDots_) m = band[i];
-            if (tint) { m |= text; raw[i] = text & ~band[i]; }
+            if (cardTextColoursAt(at, static_cast<int>(i), fg, bg)) {
+                m |= text;
+                raw[i] = text & ~band[i];
+            }
             noColour[i] = m;
         }
     }
@@ -381,7 +384,7 @@ void Apple2Display::renderAppleWinFrame(Memory& mem, const std::vector<Memory::V
     setUseFrame80(true);
     awDecoded_ = true;
     if (mixedBandLeftBlack_) patchMixedTextBand(mem, state, events);
-    if (!tint || std::all_of(raw.begin(), raw.end(), [](std::uint64_t r) { return r == 0; })) return;
+    if (std::all_of(raw.begin(), raw.end(), [](std::uint64_t r) { return r == 0; })) return;
     if (events.empty()) {
         textTintPass(mem, start, 0, kHeight, 0, kWidth80);
         return;

@@ -42,6 +42,11 @@ bool startInputRecording(EmulationController& controller, std::string& error);
 bool saveInputRecording(EmulationController& controller, const std::string& path,
                         std::string& why, std::string& error);
 
+/// Save under the suggested automatic name, with a suffix if it is taken.
+/// On success, path names the newly created file.
+bool saveNewInputRecording(EmulationController& controller, std::string& path,
+                           std::string& why, std::string& error);
+
 /// Load the recording's session and play it back from there; the machine
 /// runs. The CPU worker is parked from the load to the first entry (a
 /// running machine is set running again on a refusal). The outcome is in controller.inputJournalStatus() as it goes.

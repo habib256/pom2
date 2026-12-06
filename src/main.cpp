@@ -1455,8 +1455,8 @@ int main(int argc, char* argv[])
                     emul.endInputJournalLocked("POM2 was closed");
             }
             std::string why, error;
-            const std::string path = pom2::newInputRecordingPath();
-            if (pom2::saveInputRecording(emul, path, why, error))
+            std::string path = pom2::newInputRecordingPath();
+            if (pom2::saveNewInputRecording(emul, path, why, error))
                 pom2::log().info("Input", "recording of host input saved at quit (" + why + "): " + path);
             else
                 pom2::log().error("Input", "recording of host input not saved at quit: " + error);

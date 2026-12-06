@@ -15,6 +15,8 @@ struct SessionFileSelection {
     /// Open: the session's breakpoints and watches replace the running
     /// debugger's even when it holds some (else: only an empty one's).
     bool replaceDebugger = false;
+    /// Save: the user confirmed replacing an existing entry.
+    bool replaceExisting = false;
 };
 // UI thread only, without the machine lock. File operations belong to the
 // caller, which reports success/failure through complete().
@@ -22,7 +24,7 @@ class SessionFilePicker {
 public:
     void open(bool save);
     std::optional<SessionFileSelection> render();
-    void complete(bool ok, const std::string& error);
+    void complete(bool ok, const std::string& error, bool nameTaken = false);
     /// The two ticks, as File menu items beside Save / Open session — the
     /// native file dialog has no room for them — and in this window.
     void renderMenuOptions();

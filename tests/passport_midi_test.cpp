@@ -462,6 +462,55 @@ std::string fileText(const std::filesystem::path& p)
     return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
+void testRecordingTimingBoundaries()
+{
+    const auto dir = freshTempDir("pom2_passport_midi_timing_");
+    const auto path = dir / "transitions.mid";
+    pom2::MidiOutputCoordinator c;
+    int card = 0;
+    c.startRecording();
+    c.noteCard(&card, 1000, 1000.0);
+    std::vector<pom2::MidiOutByte> bytes = {{0, 0xF8, 1000}};
+    c.feed(bytes, true, 1000.0);
+    assert(c.recordedEvents() == 0);
+
+    c.noteCard(&card, 2000, 1000.0);
+    bytes = {{0, 0x90, 2000}, {0, 0x3C, 2000}, {0, 0x40, 2000}};
+    c.feed(bytes, true, 1000.0);
+    c.noteCard(&card, 3000, 1000.0);
+    c.feed(bytes, true, 1000.0);
+    c.noteCard(&card, 5000, 2000.0);  // same card, a different bus clock
+    bytes = {{0, 0x80, 5000}, {0, 0x3C, 5000}, {0, 0x00, 5000}};
+    c.feed(bytes, true, 2000.0);
+
+    c.feed(bytes, false, 2000.0);
+    // The allocator reused the address, and the new card ran for longer
+    // than the old one before the next UI poll.
+    c.noteCard(&card, 6000, 2000.0);
+    bytes = {{0, 0x90, 6000}, {0, 0x3E, 6000}, {0, 0x40, 6000}};
+    c.feed(bytes, true, 2000.0);
+    assert(c.recordedEvents() == 3);
+    std::string error;
+    assert(c.stopRecording(path, error));
+    const std::string file = fileText(path);
+    std::size_t offset = 29;  // 14-byte header, 8-byte track header, 7-byte tempo
+    const auto delta = [&] {
+        uint32_t ticks = 0;
+        uint8_t byte;
+        do {
+            byte = static_cast<uint8_t>(file.at(offset++));
+            ticks = (ticks << 7) | (byte & 0x7Fu);
+        } while (byte & 0x80u);
+        offset += 3;  // channel message
+        return ticks;
+    };
+    const auto first = delta(), clockChange = delta(), replug = delta();
+    std::fprintf(stderr, "MIDI transition deltas: first %u, clock %u, replug %u\n",
+                 first, clockChange, replug);
+    std::filesystem::remove_all(dir);
+    assert(first == 0 && clockChange == 1920 && replug == 2880);
+}
+
 // A write that failed (a read-only folder, a full disk) lost the whole take:
 // the coordinator had already let go of it, and the button went back to
 // "Record .mid" with nothing to retry. It now keeps recording, every event
@@ -790,6 +839,7 @@ int main()
     testMidiFile();
     testCoordinatorRecording();
     testCoordinatorRebuiltCard();
+    testRecordingTimingBoundaries();
     testCoordinatorSavesATakeAtQuit();
     testCoordinatorKeepsATakeWhenTheWriteFails();
     testQuitTakeNeverReplacesAFile();

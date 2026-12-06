@@ -2341,6 +2341,9 @@ restarts — the first frame after a restore shows the restored colour on
 every line. The static-text skip keys on a signature of the 192 lines'
 pairs (`Apple2Display::cardTintSignature`); the Beam view (Memory's
 composite of two frames) reads the published frame's record.
+Each register evicts old stores from the front of its queue. A panel colour
+change restarts the history of the register it changes. A backwards cycle
+jump detected on a store rebases both histories from the latched registers.
 
 `tintText` remaps the painters' exact white and black on each run of lines
 with one pair (`textTintPass`); a monochrome monitor shows no tint, except a
@@ -2351,6 +2354,8 @@ own small lock) and painted by `MainWindow_Screen.cpp`: the top band in line
 border" when every line is black, so an unthemed machine looks as before; a
 black line among coloured ones is painted black. The monitor artwork, a
 monochrome monitor and the kiosk view show none.
+When the alternate video card supplies all the coloured border lines, its
+geometry is used for the border.
 
 **Border geometry.** [B] Brooks 2018, the prototype: "VidHD expands the
 border width from 6 bus cycles to 10. This results in 40 visible Apple II
@@ -2419,6 +2424,9 @@ Brooks "models NTSC color fringe artifacts", [B] IIgs HW Ref p. 82). Except
 under a text tint: a fringed band has no exact white for `tintText` to
 remap, so a tinted band is crisp in every mode. [F] all of it — settled by
 photographs of a card's MIXED screen per Video Mode.
+The composite paths check for tint in the painted frame's MIXED scanlines.
+AppleWin also checks the frame's colours before softening full-screen text
+in TV mode.
 
 **Ctrl-6** (setting `vidhd_ctrl6_panel`, off by default). On the card the
 firmware draws its panel when the guest READS Ctrl-6 at `$C000`, pausing the
@@ -4406,8 +4414,8 @@ bias decodes; a capture auto-started inside `toggleOutput()` records its
 baseline post-toggle, in phase with real hardware and `--rec`; `$C060`/`$C068`
 never reach the deck on a //c-class machine: the 80/40-column switch on a //c,
 reserved (bit 7 reads 0) on a //c Plus, which has no such switch.
-Pinned by `cassette_hostile`. Known limits: 24-bit PCM is refused with an
-accurate message; a rewind across a live capture keeps `recordedDurations`
+Pinned by `cassette_hostile`. The loader accepts 24-bit PCM, including
+24-bit samples in 32-bit containers. A rewind across a live capture keeps `recordedDurations`
 (cassette output never bumps the media epoch — a design call, documented in
 the header). The old CLI suffix finding is resolved: `resolveSaveTapePath`
 keeps an existing `.aci`/`.wav` suffix (case-insensitive), otherwise appends
@@ -4416,6 +4424,13 @@ the format hint or `.aci` by default. Thus `--save-tape out.mp3` produces
 `--save-tape-format`. Direct `CassetteDevice::saveTape` callers must supply
 the desired suffix themselves; that method writes WAV only for `.wav`, ACI
 otherwise. Historical finding: CHANGELOG 2026-09-09 (bug hunt #17).
+
+ACI and WAV exports each stage their output under a unique temporary name
+beside the resolved destination. They check flush and close before replacing
+the destination. Two exports to the same file can each complete, with the
+last replacement deciding which recording is kept. `cassette_wav_tail`
+checks concurrent ACI exports and both formats with the former temporary
+path occupied.
 
 ### Mockingboard
 
@@ -4960,12 +4975,18 @@ chip at one frame a step (R13 = `$FF` when unwritten, registers masked to
 their bits so YM5's effect flags stay off) — lossy by design; VGM is the
 exact one. **The Phasor is not recorded**: four AYs, VGM holds two.
 
-The WAV is the bus the speakers get: `AudioDevice::mixSources` pushes its
-post-master, post-clamp buffer into an `AudioCaptureRing` (SPSC, allocated
-once, drops and counts when full — never blocks the realtime thread; inline,
-so binaries linking `AudioDevice.cpp` need no new source). The GUI drains it
-once a frame outside `stateMutex`; `WavFileWriter` streams to a temp sibling
-and publishes on close. In `pom2_headless --wav` the device is
+The WAV captures the emulator mix after master gain and clipping, before the
+audio inspector's audition signal. `AudioDevice::mixSources` passes the
+buffer and its rate to an `AudioCaptureRing`. The single-producer,
+single-consumer ring is allocated once and counts frames dropped when full.
+Its positions wrap after twice the capacity, independent of host integer
+width. The producer stops admitting frames when their rate differs from the
+WAV header, including if the device returns to the original rate before the
+next GUI frame. The GUI drains the original-rate prefix outside
+`stateMutex` and closes it under a timestamped name. An automatic save adds
+a numbered suffix if that name is already taken. `WavFileWriter` streams to
+a temporary sibling and publishes on close. In
+`pom2_headless --wav` the device is
 **Offline** and the tool mixes after each frame exactly the samples the
 emulated cycles owe, so two runs give the same file
 (`headless_audio_capture_repeatable`, with `tests/testport/tune.bin`).
@@ -6096,7 +6117,12 @@ frame under the lock and hands it to `MidiOutputCoordinator`:
 message, SysEx, system common) turns bytes into messages; `MidiFileWriter`
 records them as a format-0 Standard MIDI File timed **from the bus ticks only**
 (960 ticks a second; a recording under x4 or a frozen window keeps the
-program's tempo); a sender thread plays them through `HostMidiPort` at
+program's tempo). The file starts with the first recorded channel message
+or SysEx event. System real-time and system common messages do not start a
+take. A change of bus rate on the same card starts a new timing segment at
+the last observed tick, and a card replug after an observed unplug starts
+at the replacement card's zero even if it reused the address and reported
+a higher tick count. A sender thread plays messages through `HostMidiPort` at
 `anchor + ticks / (bus clock x k) + 30 ms`, re-anchoring when a message is more than
 500 ms early or 150 ms late (fast-forward, pause). When the card disappears
 or the port changes, every channel gets CC 123 + CC 120. Backends: CoreMIDI
@@ -6547,7 +6573,14 @@ user draws: `pom2_dos33`, `pom2_prodos` and `pom2_cpm` work **inside** a disk
 (files); `pom2_disk` works on the disk **itself** (make one, inspect one,
 repair one). Each `main()` is a few hundred lines over a library that is
 tested without it; `disk_tools_smoke` (a CMake script, so it runs on Windows)
-then drives three of them — `pom2_disk`, `pom2_dos33`, `pom2_prodos` (not `pom2_cpm`) — as a user types them.
+then exercises all four command-line tools.
+
+`pom2_disk new`, `boot` and `recover` publish with an exclusive filesystem
+operation unless `--force` is set. The destination can be taken by another
+process while the temporary image is written. Exclusive publication also
+preserves dangling symlinks. In the file tools, `get` and `list` (where
+available) compare the output and source by filesystem identity before
+opening the output. This catches alternate spellings and links to the disk.
 
 | Library | What it owns | Test |
 |---|---|---|
@@ -6989,9 +7022,12 @@ drives.
   at mount, and compares it with the file before writing: the file must be
   what the mount read **or** what a commit of this process left there (kept
   per path, so two drives holding one image do not take each other for
-  strangers). Time and size are the cheap test; when they moved, the
-  **contents** decide, so a `touch` or a restore of identical bytes is not a
-  change. On a real change the file is left alone and the guest's COMPLETE
+  strangers). Size rules out a match. When a content hash is available,
+  the save checks it even if the date still matches. This detects a
+  same-size restore that preserves the date and accepts a `touch` on
+  identical bytes. VSDrive's metadata-only stamps still compare size and
+  date after its individual in-place block writes. On a real change the
+  file is left alone and the guest's COMPLETE
   disk goes to `<stem>.guest-<YYYYMMDD-HHMMSS><ext>`, for that commit and every
   later one of the mount — a sector image captures all 35 tracks for this
   (`PendingWriteBack::surface`), because the file may no longer serve as the
@@ -7102,12 +7138,16 @@ that folder cannot take it, the same name in the host's fallback folder
 `<user data>/unsaved-media`, the libretro core `<save dir>/pom2/unsaved-media`,
 an SDK host none unless it sets one). Published with `writeFileAtomic(…,
 replaceExisting=false)` — never over an existing file — and never into the
-image. Both failing is logged with both reasons. The log line is at ERROR
+image. A name collision during publication advances the suffix in the same
+folder before trying the fallback. If neither folder works, both reasons
+are logged. The log line is at ERROR
 level and names the copy; on the desktop each rescue also appends a line to
 `<user data>/unsaved-media/pending-notice.txt` (`setMediaRescueNoticeFile`; a
 file, not a setting, so a kiosk session records it too), which the next
 launch reads, shows once in a modal with a button that opens the copy's
-folder, and deletes (`UnsavedMediaNotice_ImGui.cpp`). Headless and libretro
+folder, and deletes (`UnsavedMediaNotice_ImGui.cpp`). The versioned notice
+rows escape backslashes, tabs, and line breaks in both paths. The reader
+also accepts the earlier unescaped rows. Headless and libretro
 have no next launch: stderr and the frontend's log callback are the notice.
 What does NOT rescue, because nothing dies dirty there: a profile switch, a
 Slot Config Apply and a session load all REFUSE when the flush before them
@@ -7120,8 +7160,8 @@ the notice read back once; a deleted `.dsk` → the sibling; an HDV gone → the
 sibling, a 2IMG hard disk whose folder became a file → the bare volume under
 user data; a SmartPort 3.5" unit whose path became a directory → the sibling;
 the //c+ internal drive → user data; a save that lands → no copy, no notice;
-nowhere to write → nothing recorded, the medium still dirty. Without the fix
-every case but the last two fails.
+nowhere to write → nothing recorded, the medium still dirty. The test also
+checks simultaneous rescues and reads both generations of notice rows.
 
 Test: `floppy_autosave` reads the host files while the disks stay mounted. It
 covers the quiet-period save (5.25" and 3.5"), a write racing a commit held
@@ -9126,7 +9166,13 @@ with nothing rewritten.
 and the result is `ok == false` with the names in `error`. A **crafted** entry — `../PWNED`, an embedded
 NUL — is still skipped quietly and counted in `filesSkipped`, deliberately: a
 hostile image must not be able to jam every future save by making one entry
-permanently unsaveable. The decode destination is checked too
+permanently unsaveable. If a sapling or tree stops short of its declared EOF
+because a block pointer is out of range, the decoder discards the prefix
+before any rename, conflict copy or write. Zero pointers still fill sparse
+holes. An out-of-range directory link marks the walk incomplete and returns
+a failed save. Valid files written during the walk stay on the host, and
+the failed sync keeps the guest blocks dirty for retry. The decode destination
+is checked too
 (`destStaysInsideRoot`): a symlink, or a path that
 `weakly_canonical` puts outside the served root, is refused rather than
 followed — `create_directories` used to dereference exactly the symlink the
@@ -9616,7 +9662,9 @@ the event type: `InputEvent.h`.
   is refused while one runs. A save that cannot be written (a full disk, a
   read-only folder) keeps the recording, held: File ▸ Save the last
   recording tries again, and quitting does (`putBackInputRecording`,
-  *2026-12-04*; before, it was lost).
+  *2026-12-04*; before, it was lost). Automatic saves publish a new file
+  atomically. If the timestamp is already taken, they use `-2`, `-3`, and
+  so on before `.pom2rec`.
 - **Ended after the fact.** `noteTimeJump` runs AFTER the restore at every
   caller, `noteChangedByHand` after the edit: the machine is no longer the
   recorded one, and after a jump back its cycle is earlier than the last
@@ -9637,7 +9685,10 @@ the event type: `InputEvent.h`.
   says where (`inputPlaybackDiverged`). The host is not heard while a
   playback runs, and the CPU worker is parked from the session load to the
   first entry (`playInputRecording`: a slice run in between left the machine
-  off the recording's first cycle). Pinned by `input_recording` (a real //e
+  off the recording's first cycle). Opening a recording while the input
+  journal is active is refused. The entries are checked before the session
+  load, including the Start entry and its keyboard and game-port levels.
+  Pinned by `input_recording` (a real //e
   session with typing, a paddle and a Ctrl-Reset, played on a fresh machine;
   then one altered key, caught; a recording ended by a jump back and by a
   change by hand, both played to their end; the start's paddle level, and a
@@ -9711,16 +9762,14 @@ is a `std::deque<Frame>` indexed by `emuCycles`. Pinned by
 `MachineSnapshot` blob is ~175 KB on stock IIe, so storing one per
 frame is wasteful. Instead every `keyframeInterval_` (default 120 ≈
 2 s) frame is a full *keyframe* and the rest are XOR *deltas* vs the
-previous frame — only the changed byte spans, coalesced across gaps
-< 16 B. A 30 s ring drops from ~315 MB to ~10 MB. `reconstruct(i)`
-copies the nearest keyframe ≤ i and XORs the intervening deltas
-forward. XOR is its own inverse, so the same delta serves either
-scrub direction. A blob size change (RamWorks bank count) forces a
-keyframe — deltas need equal-length neighbours.
+previous frame. Deltas store changed byte spans, coalesced across gaps
+of up to 16 B. A 30 s ring drops from ~315 MB to ~10 MB. `reconstruct(i)`
+copies the nearest keyframe ≤ i and applies the intervening deltas
+forward. A blob size change starts the delta with a resize record.
 
-**Eviction — rebase-on-evict**: the front is always a keyframe, so the
-chain never dangles. Dropping it first promotes the next delta to a
-keyframe (`applyXorDelta(front, next)`). Two caps bind, whichever
+**Eviction** keeps a keyframe at the front. It drops the oldest chain up
+to the next keyframe if one exists. Otherwise it promotes the first delta
+to a keyframe before dropping its base. Two caps bind, whichever
 first: `maxFrames_` (default 1800) and `maxBytes_` (default 256 MiB) —
 the byte budget is what keeps RamWorks (~10 MB/frame keyframes)
 bounded; it just buys fewer frames of history. One frame is always
@@ -9751,12 +9800,9 @@ worker thread *and* the `tickFrame` path. The ring is cleared on
 assumed** (2026-08-23). `indexForCycle` walks the deque and breaks at the
 first frame past its target, so one out-of-order frame silently breaks every
 seek beyond it and turns `newest - oldest` (the panel's "span" readout) into
-a meaningless number. The machine *does* jump back: `rewindEndAndResume` is
-only one of the ways it resumes — the toolbar Play button, Machine ▸ Run, the
+a meaningless number. The toolbar Play button, Machine ▸ Run, the
 `machine.run` palette command and the kiosk menu all call
-`setMode(Mode::Running)` directly, leaving the abandoned future in the deque
-for the next capture to append *behind*. Two guards, at the two layers that
-own the two halves:
+`setMode(Mode::Running)` directly. Two layers protect the timeline:
 
 * `RewindBuffer::capture` drops every frame stamped at-or-after the incoming
   one before appending (`dropAbandonedFuture`, one compare on the hot path;
@@ -9764,17 +9810,19 @@ own the two halves:
   is a keyframe, never a delta against a dead timeline). It sits in the one
   funnel every capture goes through, so the invariant also covers a snapshot
   load that forgot its `rewind().clear()` — and callers that don't exist yet.
-* `EmulationController` owns the scrub itself (`scrubIndex_`, exposed as
-  `rewindScrubbing()`), and `setMode(m != Stopped)` ends it. The truncation is
-  deliberately *not* done there: `setMode` is reached from callers that
-  already hold `stateMutex` (the Disk II Library's boot buttons), and
-  `stateMutex` is non-recursive. Deferring the drop to the worker's next
-  capture keeps that path lock-free.
+* `EmulationController` owns the scrub itself (`rewindScrubbing()`).
+  Leaving Stopped through Play or Step queues a cut at the scrubbed
+  frame's cycle. Callers can already hold `stateMutex` when they set the
+  mode. The controller applies the cut under that lock before executing
+  from the scrub, capturing, seeking, opening another scrub or starting a
+  debugger replay. The cut stays valid if the history cap evicts frames
+  and shifts their indices.
 
 Pinned by `rewind_roundtrip` case 5 (unit: a jump back drops the future,
 survivors still reconstruct, a full abandon restarts on a keyframe) and
-`rewind_transport` case 6 (a bare `setMode(Running)` ends the scrub and the
-ring shrinks then stays monotonic). Both verified falsifiable.
+`rewind_transport` (a bare `setMode(Running)` ends the scrub, cuts the old
+branch before another scrub can use it, and keeps subsequent captures
+monotonic).
 
 **UI** (`Rewind_ImGui`): Machine ▸ "Rewind". Record toggle, a timeline
 slider, |< / << hold / <| / |> / resume transport, history-length
@@ -13698,9 +13746,11 @@ running must not quietly fill a disk.
 write the index and delete the evicted files are one step under a lock on
 `printouts/history/index.lock` (an empty file, never deleted; `flock` with a
 2 s bounded wait, then unlocked with one warning — a hung peer must not
-freeze the render thread). Never held across a PNG encode. Erase and clear
-merge first, so they act on the other instance's rows too. Pinned by
-`printer_history` (two instances, two threads, 80 pages).
+freeze the render thread). Never held across a PNG encode. Erase copies the
+selected filename before draining pending writes, since failure reconciliation
+can move or erase the selected row. Erase and clear merge the on-disk index
+before committing their changes. Pinned by `printer_history` (concurrent
+printing and deletion after a failed background write).
 
 ### Printer sound (`PrinterSoundDevice`)
 
@@ -15683,10 +15733,13 @@ and the legacy layout migration are described in the
 [user guide](docs/USER-GUIDE.md#screenshots-and-settings).
 
 The settings store is escaped `key=value`, with comments only at line start,
-UTF-8 BOM support, unknown-key retention and a 4 MiB input cap. Values escape
+UTF-8 BOM support, unknown-key retention and a 4 MiB encoded file limit on
+read and write. Values escape
 backslash, CR/LF and boundary whitespace; keys additionally escape `=` and
 a leading `#`. Loading does not monitor subsequent external edits. Saves
-publish through a unique temporary sibling and atomic replacement; unchanged
+publish through a unique temporary sibling and atomic replacement. Recovery
+moves unreadable files to a timestamped unused path, adding a suffix when
+needed. Unchanged
 in-memory content is skipped only after this process has written it once.
 Kiosk's read-only flag suppresses saves centrally. The existing
 `settings_roundtrip` regression covers file encoding, typed accessors,
@@ -15724,8 +15777,10 @@ stale one behind.
 - **main.cpp** — GLFW char/key callbacks gated by ImGui keyboard
   capture so editing widgets don't leak into Apple II.
 - **Screenshot (F9)** — `screenshot_NNN.png` in `userDataDir()/screenshots`,
-  through the atomic temp + rename path. `ScreenshotExport` encodes native RGB
-  pixels outside the machine/demod locks; the numbering scan includes old PPMs.
+  published atomically under a new name. `ScreenshotExport` encodes native RGB
+  pixels outside the machine/demod locks. The numbering scan includes PNG and
+  legacy PPM filenames regardless of case. If the destination is taken at
+  publication, the export retries with the next number using the same PNG bytes.
   The `POM2` [PNG iTXt](https://www.w3.org/TR/2025/REC-png-3-20250624/#11iTXt)
   chunk contains UTF-8 JSON (`schema: 1`): `software`, `machine` (profile key),
   `monitor` (CrtPresets key), `video_standard`, `width`, `height`, `crt_enabled`
@@ -15736,8 +15791,8 @@ stale one behind.
   `gl_effects_applied: false` distinguish these context settings from baked-in
   effects. OE GPU capture schedules CPU demodulation before copying pixels.
   No media paths are recorded. Headless and HTTP PPM capture contracts remain
-  unchanged. Pinned by `screenshot_export` (pixels, UTF-8, CRCs, numbering and
-  failure paths).
+  unchanged. Pinned by `screenshot_export` (pixels, UTF-8, CRCs, concurrent
+  exports, numbering and failure paths).
 
 ### HGR / DHGR Paint editor (hgrpaint/, shared with POM1)
 
@@ -16631,15 +16686,20 @@ nothing on a character grid).
   `NAME.AUX#06AAAA` the aux half (the even columns — a ProDOS user BLOADs
   it with 80STORE and PAGE2 on, so it lands in aux memory). Until
   2026-12-02 the pair was one 2 KB file under the same BIN tag, which
-  BLOADed over $0800-$0BFF (bug hunt r5); Load still reads that form. Load
-  takes either half and reads the other beside it — under the PICKED
+  BLOADed over $0800-$0BFF (bug hunt r5). Load still reads that form when
+  there is no companion beside the chosen file. If a companion exists,
+  both files must be 1 KB. Load takes either half and reads the other beside it under the picked
   file's tag, so a pair saved from page 1 loads into page 2 too
   (`textpaint/TextPageFiles.h`, pinned by `text_art`; until round 6 it
   looked for the current page's tag, and loaded the page-2 pair of the same
   stem instead, or failed on a name nobody picked). A load is one undo step
   and writes no hole. A save whose tag retargets the typed name, or whose
   `.AUX` half exists, asks before replacing. Native picker, else a small
-  built-in browser (the browser build).
+  built-in browser (the browser build). Both 80-column outputs come from
+  the two RAM banks copied for the editor frame. Save stages both files
+  before publication. If the second commit fails, it restores the previous
+  main half or removes the newly created main half. Each publication uses
+  its own filesystem operation.
 - **Import a picture** (`TextEditor_Import.cpp`, `TextArt.{h,cpp}`) — POM1's
   *Image to Apple-1 Text* converter (same author, same licence; credit to
   RDK Apple-1's Photo → ASCII kept in the header), ported: SHAPE matching
@@ -17815,6 +17875,11 @@ it: File ▸ Save session, `--session-save`, `/session/save`, quick slots, the
 browser checkpoint (no paths there); not the `.pom2rec` (it calls
 `captureSession` directly, byte-stable).
 
+The desktop session picker passes replacement permission only after the
+user confirms **Replace**. The writer publishes an unconfirmed save as a
+new file. A destination that appears while saving sends the picker back
+to confirmation. Tested by `session_file_picker`.
+
 **Quick save / quick load** *(2026-11-29)* — `QuickSlots.h/.cpp`, chord policy
 `KeyChord.h` `quickSlotChord`, glue `MainWindow::runQuickSlot`
 (`MainWindow_SessionFiles.cpp`), menu and palette in `MainWindow_Chrome.cpp`,
@@ -17822,10 +17887,14 @@ keys in `MainWindow_Input.cpp` + `main.cpp`'s global-key gate. A slot is a
 `saveSessionFile` with the debugger record; the location is anchored by
 `QuickSlots::anchorOn`, called by every load a person asks for by name
 (`SessionLoadOptions::anchorQuickSlots`: File ▸ Open session, `--session-load`,
-`/session/load`, `/program/load`), never by a quick load. Undo is a hidden
-session (`<user data>/quicksaves/undo-last-load.pom2session`), not the rewind
-ring, because every session load clears that ring; the undo of an undo swaps
-the two files, so it redoes. Desktop only.
+`/session/load`, `/program/load`), never by a quick load. Each window tracks
+its own undo session in `<user data>/quicksaves/`. The undo uses a session
+file because every session load clears the rewind ring. A quick load saves
+the current state under a unique name and makes it the undo checkpoint
+after a successful load. Undo uses the same sequence, so repeating it
+redoes the load. The timestamped save encodes the session once
+and publishes exclusively, advancing the numeric suffix on collisions.
+`session_machine` exercises the range past suffix 99. Desktop only.
 
 Flags: `-p`/`--preset ii|ii+|iie-u|iie|iic|iic+|iie-u-pal|iie-pal|iic-pal`,
 `--speed`, `--cpu-max`, `--display`, `--ii-plus`/`--ii+`,
@@ -20318,7 +20387,11 @@ ordinary media autosave updates
 the virtual copy but does not persist it to IndexedDB. `Save session...`
 downloads supported media with the machine. `BrowserSessionStore`, driven
 by `MainWindow_SessionFiles`, checkpoints supported machines every ten seconds
-and at page hide when automatic resume is enabled. Reconstruction restores
+and at page hide when automatic resume is enabled. The checkpoint archive
+records the intended run state. A fallback restores the older archive's
+state and re-publishes its marker before either generation is written again.
+A setup link reads the active index so an explicit retry can keep the
+committed generation until the new checkpoint is published. Reconstruction restores
 the embedded machine/firmware/cards and keeps media detached from their
 original files. Session bounds/device restrictions remain independent of
 the disk-upload limit. This is distinct from the settings/layout heartbeat

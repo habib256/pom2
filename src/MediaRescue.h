@@ -31,7 +31,8 @@
 //
 // Never over an existing file (`writeFileAtomic(…, replaceExisting=false)`,
 // an exclusive publish), and never into the image itself, which a rescue
-// does not touch. Both attempts failing is logged with both reasons.
+// does not touch. If another rescue claims a name, try the next suffix in
+// the same folder. If neither folder works, log both reasons.
 //
 // The user is told twice: a log line at ERROR level naming the copy, and —
 // because a log line at quit is exactly what nobody reads — a line appended
@@ -65,6 +66,7 @@
 #include <fstream>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -83,16 +85,8 @@ struct MediaRescueConfig {
     }
 };
 
-/// `<dir>/<stem>.guest-YYYYMMDD-HHMMSS<ext><suffix>`, never an existing
-/// file (MediaAutosave.h's `divertedSiblingFor`, with the extension chosen by
-/// the caller: a hard disk's copy is the bare volume, a sector image whose
-/// tracks no longer decode is a `.recovered.woz`).
-inline std::filesystem::path rescueNameIn(const std::filesystem::path& dir,
-                                          const std::string& stem,
-                                          const std::string& ext,
-                                          const std::string& suffix)
+inline std::string rescueBaseName(const std::string& stem)
 {
-    namespace fs = std::filesystem;
     const std::time_t t = std::time(nullptr);
     std::tm tm{};
 #ifdef _WIN32
@@ -102,14 +96,74 @@ inline std::filesystem::path rescueNameIn(const std::filesystem::path& dir,
 #endif
     char stamp[32];
     std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
-    const std::string base = stem + ".guest-" + stamp;
-    for (int n = 1; n < 1000; ++n) {
-        const fs::path candidate = dir /
-            pom2::fsPath(base + (n > 1 ? "-" + std::to_string(n) : std::string()) + ext + suffix);
+    return stem + ".guest-" + stamp;
+}
+
+inline constexpr int kRescueNameLimit = 1000;
+
+inline std::filesystem::path rescueCandidate(const std::filesystem::path& dir,
+                                             const std::string& base,
+                                             const std::string& ext,
+                                             const std::string& suffix, int number)
+{
+    std::string name = base;
+    if (number == kRescueNameLimit) name += "-x";
+    else if (number > 1) name += "-" + std::to_string(number);
+    return dir / pom2::fsPath(name + ext + suffix);
+}
+
+/// Pick a candidate for a caller that must prepare the path before publishing.
+inline std::filesystem::path rescueNameIn(const std::filesystem::path& dir,
+                                          const std::string& stem,
+                                          const std::string& ext,
+                                          const std::string& suffix)
+{
+    namespace fs = std::filesystem;
+    const std::string base = rescueBaseName(stem);
+    for (int n = 1; n < kRescueNameLimit; ++n) {
+        const auto candidate = rescueCandidate(dir, base, ext, suffix, n);
         std::error_code ec;
         if (!fs::exists(fs::symlink_status(candidate, ec))) return candidate;
     }
-    return dir / pom2::fsPath(base + "-x" + ext + suffix);
+    return rescueCandidate(dir, base, ext, suffix, kRescueNameLimit);
+}
+
+// An empty first field distinguishes the escaped rows from legacy rows, which
+// start with the non-empty rescue path.
+inline constexpr std::string_view kRescueNoticePrefix = "\tpom2-media-rescue-v2\t";
+
+inline std::string escapeRescuePath(std::string_view path)
+{
+    std::string out;
+    for (char c : path) {
+        switch (c) {
+        case '\\': out += "\\\\"; break;
+        case '\t': out += "\\t"; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        default: out += c; break;
+        }
+    }
+    return out;
+}
+
+inline bool unescapeRescuePath(std::string_view field, std::string& out)
+{
+    for (std::size_t i = 0; i < field.size(); ++i) {
+        if (field[i] != '\\') {
+            out += field[i];
+            continue;
+        }
+        if (++i == field.size()) return false;
+        switch (field[i]) {
+        case '\\': out += '\\'; break;
+        case 't': out += '\t'; break;
+        case 'n': out += '\n'; break;
+        case 'r': out += '\r'; break;
+        default: return false;
+        }
+    }
+    return true;
 }
 }  // namespace detail
 
@@ -155,13 +209,15 @@ struct MediaRescueEntry {
 inline bool recordMediaRescueNotice(const MediaRescueEntry& entry)
 {
     const std::string file = mediaRescueNoticeFile();
-    if (file.empty()) return false;
+    if (file.empty() || entry.rescue.empty()) return false;
     const std::filesystem::path p = pom2::fsPath(file);
     std::error_code ec;
     if (p.has_parent_path()) std::filesystem::create_directories(p.parent_path(), ec);
     std::ofstream out(p, std::ios::binary | std::ios::app);
     if (!out) return false;
-    out << entry.rescue << '\t' << entry.image << '\n';
+    const std::string line = std::string(detail::kRescueNoticePrefix) +
+        detail::escapeRescuePath(entry.rescue) + '\t' + detail::escapeRescuePath(entry.image) + '\n';
+    out.write(line.data(), static_cast<std::streamsize>(line.size()));
     out.close();
     return static_cast<bool>(out);
 }
@@ -180,10 +236,21 @@ inline std::vector<MediaRescueEntry> takeMediaRescueNotices(const std::string& f
         while (std::getline(in, line)) {
             if (!line.empty() && line.back() == '\r') line.pop_back();
             if (line.empty()) continue;
-            const auto tab = line.find('\t');
             MediaRescueEntry e;
-            e.rescue = line.substr(0, tab);
-            if (tab != std::string::npos) e.image = line.substr(tab + 1);
+            std::string_view fields = line;
+            if (fields.substr(0, detail::kRescueNoticePrefix.size()) == detail::kRescueNoticePrefix) {
+                fields.remove_prefix(detail::kRescueNoticePrefix.size());
+                const auto tab = fields.find('\t');
+                if (tab == 0 || tab == std::string_view::npos ||
+                    fields.find('\t', tab + 1) != std::string_view::npos ||
+                    !detail::unescapeRescuePath(fields.substr(0, tab), e.rescue) ||
+                    !detail::unescapeRescuePath(fields.substr(tab + 1), e.image)) continue;
+            } else {
+                const auto tab = fields.find('\t');
+                e.rescue = fields.substr(0, tab);
+                if (tab != std::string_view::npos) e.image = fields.substr(tab + 1);
+                if (e.rescue.empty()) continue;
+            }
             out.push_back(std::move(e));
         }
     }
@@ -221,12 +288,23 @@ inline MediaRescueResult rescueMediumBytes(const std::string& imagePath,
     if (!fallback.empty()) dirs.push_back(pom2::fsPath(fallback));
 
     const std::string what = imagePath.empty() ? std::string("a disk") : imagePath;
+    const std::string base = detail::rescueBaseName(stem);
     for (std::size_t i = 0; i < dirs.size(); ++i) {
+        const auto& dir = dirs[i];
         std::error_code ec;
-        if (i > 0) fs::create_directories(dirs[i], ec);   // the fallback, made on demand
-        const fs::path target = detail::rescueNameIn(dirs[i], stem, copyExt, suffix);
-        ec.clear();
-        if (pom2::writeFileAtomic(target, bytes.data(), bytes.size(), ec, /*replaceExisting=*/false)) {
+        if (i > 0) fs::create_directories(dir, ec);   // the fallback, made on demand
+        std::string failure;
+        for (int n = 1; n <= detail::kRescueNameLimit; ++n) {
+            const auto target = detail::rescueCandidate(dir, base, copyExt, suffix, n);
+            if (fs::exists(fs::symlink_status(target, ec))) continue;
+            if (!pom2::writeFileAtomic(target, bytes.data(), bytes.size(), ec, /*replaceExisting=*/false)) {
+                // A concurrent rescue can publish after the probe. Windows
+                // can report a collision with a different error mapping.
+                std::error_code probe;
+                if (ec == std::errc::file_exists || fs::exists(fs::symlink_status(target, probe))) continue;
+                failure = pom2::utf8(target) + ": " + ec.message();
+                break;
+            }
             markPersistentStateDirty();
             r.written = true;
             r.path = pom2::utf8(target);
@@ -238,7 +316,7 @@ inline MediaRescueResult rescueMediumBytes(const std::string& imagePath,
             return r;
         }
         if (!r.error.empty()) r.error += "; ";
-        r.error += pom2::utf8(target) + ": " + (ec ? ec.message() : std::string("write failed"));
+        r.error += failure.empty() ? pom2::utf8(dir) + ": no unused rescue filename" : failure;
     }
     if (dirs.empty()) r.error = "no folder to write a copy into";
     log().error(tag, what + " could not be saved" + (why.empty() ? std::string() : " (" + why + ")") +

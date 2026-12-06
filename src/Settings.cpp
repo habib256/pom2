@@ -38,6 +38,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
+constexpr std::size_t kMaxSettingsBytes = 4u * 1024u * 1024u;
+
 // Resolve the per-user POM2 state file.
 //
 // The directory itself is `pom2::userConfigDir()` — shared with the ImGui
@@ -167,7 +169,6 @@ bool Settings::load()
 {
     const fs::path path = resolveStorePath();
     std::error_code sizeEc;
-    constexpr std::uintmax_t kMaxSettingsBytes = 4u * 1024u * 1024u;
     const auto bytes = fs::file_size(path, sizeEc);
     // A file that is there but could not be read is NOT a first run: the
     // session starts on defaults, and the first save would rename those
@@ -227,18 +228,26 @@ bool Settings::load()
 
 bool Settings::setAsideUnreadable(const fs::path& path) const
 {
-    fs::path aside = path;
-    aside += ".unreadable-" + std::to_string(static_cast<long long>(std::time(nullptr)));
-    std::error_code ec;
-    fs::rename(path, aside, ec);
-    if (ec && ec != std::errc::no_such_file_or_directory) {
+    fs::path base = path;
+    base += ".unreadable-" + std::to_string(static_cast<long long>(std::time(nullptr)));
+    for (unsigned suffix = 0; ; ++suffix) {
+        fs::path aside = base;
+        if (suffix != 0) aside += "-" + std::to_string(suffix);
+        std::error_code ec;
+        if (moveFileToNewPath(path, aside, ec)) {
+            pom2::log().warn("Settings", "Kept the unreadable settings file as " +
+                             pom2::utf8(aside));
+            break;
+        }
+        std::error_code probe;
+        const auto source = fs::symlink_status(path, probe);
+        if (source.type() == fs::file_type::not_found &&
+            (!probe || probe == std::errc::no_such_file_or_directory)) break;
+        if (ec == std::errc::file_exists || fs::exists(fs::symlink_status(aside, probe))) continue;
         pom2::log().warn("Settings", "Not saving: cannot move the unreadable " +
                          pom2::utf8(path) + " aside (" + ec.message() + ")");
         return false;
     }
-    if (!ec)
-        pom2::log().warn("Settings", "Kept the unreadable settings file as " +
-                         pom2::utf8(aside));
     unreadableOnDisk_ = false;
     return true;
 }
@@ -260,6 +269,27 @@ bool Settings::save() const
     // when every save wrote unconditionally.
     if (hasWritten_ && store == lastWritten_) return true;
     const fs::path path = resolveStorePath();
+    // Validate the encoded size before moving aside an unreadable file or
+    // preparing a replacement. Escape sequences count toward the same limit
+    // the reader applies to the file on disk.
+    const auto tooLarge = [&] {
+        pom2::log().warn("Settings", "Cannot save " + pom2::utf8(path) +
+                         ": encoded settings exceed 4 MiB");
+        return false;
+    };
+    std::string text = "# POM2 runtime config — written automatically on exit.\n"
+                       "# Edit by hand at your own risk; unknown keys are preserved.\n";
+    for (const auto& [key, value] : store) {
+        const auto remaining = kMaxSettingsBytes - text.size();
+        if (key.size() > remaining || value.size() > remaining - key.size()) return tooLarge();
+        const auto escapedKey = escapeValue(key, /*isKey=*/true);
+        const auto escapedValue = escapeValue(value);
+        if (escapedKey.size() + escapedValue.size() + 2 > remaining) return tooLarge();
+        text += escapedKey;
+        text += '=';
+        text += escapedValue;
+        text += '\n';
+    }
     if (unreadableOnDisk_ && !setAsideUnreadable(path)) return false;
     // Unique per process AND per call: two POM2 instances sharing one $HOME
     // both used to open `state.cfg.tmp` with trunc and interleave their
@@ -280,19 +310,14 @@ bool Settings::save() const
         return false;
     }
     {
-        std::ofstream f(tmp, std::ios::trunc);
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) {
             pom2::log().warn("Settings",
                 "Cannot open " + pom2::utf8(tmp) + " for write");
             discardTemp();
             return false;
         }
-        f << "# POM2 runtime config — written automatically on exit.\n";
-        f << "# Edit by hand at your own risk; unknown keys are preserved.\n";
-        for (const auto& kv : store) {
-            f << escapeValue(kv.first, /*isKey=*/true) << '='
-              << escapeValue(kv.second) << '\n';
-        }
+        f.write(text.data(), static_cast<std::streamsize>(text.size()));
         // Flush + close BEFORE the rename so a deferred write error (disk full /
         // quota) is observed here — checking the stream while it's still open
         // misses the failure and would rename a truncated .tmp over the good

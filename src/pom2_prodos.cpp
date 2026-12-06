@@ -387,6 +387,11 @@ int main(int argc, char** argv)
                 !pom2::stripHostFileTag(probe, t, a))
                 dst = info.name + pom2::hostFileTag(info.fileType, info.auxType);
         }
+        std::error_code sameError;
+        if (std::filesystem::equivalent(pom2::fsPath(imagePath), pom2::fsPath(dst), sameError)) {
+            std::fprintf(stderr, "%s: output points to the source image\n", dst.c_str());
+            return 1;
+        }
         if (!writeHostFile(dst, out)) {
             std::fprintf(stderr, "%s: write failed\n", dst.c_str());
             return 1;

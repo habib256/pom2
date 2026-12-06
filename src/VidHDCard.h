@@ -159,6 +159,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <deque>
 #include <vector>
 
 class VidHDCard : public SlotPeripheral, public pom2::CardVideoSource
@@ -327,10 +328,12 @@ private:
     // both under stateMutex. Not saved: a restore restarts it from the
     // restored registers, as Memory's soft-switch log restarts.
     struct Store { uint64_t cycle; uint8_t value; };
-    std::vector<Store> screenLog_, borderLog_;
+    std::deque<Store> screenLog_, borderLog_;
     uint8_t baseScreen_ = 0xF0, baseBorder_ = 0, basePanelText_ = kNoPanelText;
     void restartBeamRecord();
-    void record(std::vector<Store>& log, uint8_t& base, uint8_t value);
+    void restartScreenRecord();
+    void restartBorderRecord();
+    void record(std::deque<Store>& log, uint8_t& base, uint8_t value);
     /// SCREENCOLOR (and whether the panel's phosphor still holds) / the
     /// BORDERCOLOR in force for `line` of the frame starting at `frameStart`.
     void screenAt(uint64_t frameStart, int line, uint8_t& screen, uint8_t& panelText) const;

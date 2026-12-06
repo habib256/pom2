@@ -93,10 +93,9 @@ public:
     /// (PassportMidiCard::busTicks()), given before feed() on every frame a
     /// card is present. Slot Config's Apply, a profile switch or a session
     /// that rebuilds the machine replaces the card between two frames, and
-    /// the new one counts its ticks from zero: another card — or the same
-    /// address counting from below what it showed last time — silences the
-    /// port (the old card's note-offs died with it) and carries the .mid on
-    /// from the instant last seen, at the new card's clock. UI thread.
+    /// the new one counts from zero. A replacement or observed unplug
+    /// silences the port and rebases the recording. A new rate on the same
+    /// card rebases at the last observed tick. UI thread.
     void noteCard(const void* card, uint64_t busTicksNow, double busHz);
 
     /// The machine jumped to another moment (a session was loaded): what the
@@ -112,7 +111,7 @@ public:
     std::string portName() const;
     std::string status() const;
 
-    /// .mid recording: starts at the next byte's cycle.
+    /// .mid recording: starts at the next recordable message's cycle.
     void startRecording();
     bool recording() const;
     std::size_t recordedEvents() const;
@@ -146,6 +145,7 @@ private:
     bool cardWasPresent_ = false;             // UI thread only
     std::uintptr_t cardId_ = 0;               // UI thread only: noteCard()'s last card
     uint64_t cardTicks_ = 0;                  // UI thread only: its ticks then
+    double cardBusHz_ = 0.0;                  // UI thread only: its rate then
 
     mutable std::mutex mtx_;
     std::condition_variable cv_;

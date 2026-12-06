@@ -21,25 +21,24 @@
 #ifndef POM2_CASSETTE_RECORDS_H
 #define POM2_CASSETTE_RECORDS_H
 
-#include <cstddef>
+#include "pom2/core.hpp"
+
 #include <cstdint>
 #include <vector>
 
 namespace pom2::cassette {
 
-struct TapeRecord {
-    std::vector<uint8_t> bytes;   ///< the data, the checksum byte removed
-    bool checksumOk = false;
-};
+using TapeRecord = CassetteRecord;
 
 /// Decode the records of a pulse train: `halfCycles` are the durations
 /// between level changes, in cycles of `hz`.
 std::vector<TapeRecord> decodeRecords(const std::vector<uint32_t>& halfCycles, double hz);
 
-enum class TapeKind { Empty, IntegerBasic, Applesoft, Binary };
+enum class TapeKind { Empty, IntegerBasic, Applesoft, UnverifiedBasic, Binary };
 
-/// What the records are: a 2-byte header record then a program is Integer
-/// BASIC, a 3-byte one Applesoft; anything else is a memory dump.
+/// A checksum-valid 2- or 3-byte header followed by a checksum-valid
+/// program suggests Integer BASIC or Applesoft, respectively. If the
+/// header matches but the program checksum fails, classify it separately.
 TapeKind classify(const std::vector<TapeRecord>& records);
 
 /// The pulse train the Monitor's WRITE makes of `records` (header tone,

@@ -6,6 +6,7 @@
 #include "AiControlJson.h"
 #include "AtomicFileReplace.h"
 #include "CrtPresets.h"
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <cstring>
@@ -13,6 +14,7 @@
 #include <limits>
 #include <locale>
 #include <sstream>
+#include <string_view>
 
 // Private encoder, independent of the paint editor's stb implementation.
 #if defined(__GNUC__) || defined(__clang__)
@@ -124,29 +126,49 @@ bool saveScreenshotPng(const std::filesystem::path& directory,
     std::error_code ec;
     fs::create_directories(directory, ec);
     if (ec) { error = "cannot create " + pom2::utf8(directory) + ": " + ec.message(); return false; }
+    constexpr std::string_view prefix = "screenshot_";
+    constexpr auto lastIndex = std::numeric_limits<uint64_t>::max();
     uint64_t next = 0;
     fs::directory_iterator it(directory, ec), end;
     for (; !ec && it != end; it.increment(ec)) {
-        const auto name = pom2::utf8(it->path().filename());
-        const auto ext = pom2::utf8(it->path().extension());
-        if (name.rfind("screenshot_", 0) != 0 || (ext != ".png" && ext != ".ppm")) continue;
-        const auto digits = name.substr(11, name.size() - 11 - ext.size());
-        if (digits.empty() || digits.find_first_not_of("0123456789") != std::string::npos) continue;
+        auto name = pom2::utf8(it->path().filename());
+        for (auto& ch : name)
+            if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+        constexpr size_t extensionSize = 4;
+        if (name.size() <= prefix.size() + extensionSize || name.compare(0, prefix.size(), prefix))
+            continue;
+        const std::string_view suffix = std::string_view(name).substr(name.size() - extensionSize);
+        if (suffix != ".png" && suffix != ".ppm") continue;
+        const std::string_view digits = std::string_view(name).substr(
+            prefix.size(), name.size() - prefix.size() - extensionSize);
+        if (digits.find_first_not_of("0123456789") != std::string_view::npos) continue;
         uint64_t index = 0;
         const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), index);
-        if (parsed.ec != std::errc{} || index == std::numeric_limits<uint64_t>::max()) {
+        if (parsed.ec != std::errc{} || index == lastIndex) {
             error = "screenshot sequence exhausted"; return false;
         }
         next = std::max(next, index + 1);
     }
     if (ec) { error = "cannot list " + pom2::utf8(directory) + ": " + ec.message(); return false; }
-    auto digits = std::to_string(next);
-    if (digits.size() < 3) digits.insert(0, 3 - digits.size(), '0');
-    const auto path = directory / pom2::fsPath("screenshot_" + digits + ".png");
-    if (!writeFileAtomic(path, png.data(), png.size(), ec)) {
-        error = "cannot write " + pom2::utf8(path) + ": " + ec.message(); return false;
+
+    for (;;) {
+        auto digits = std::to_string(next);
+        if (digits.size() < 3) digits.insert(0, 3 - digits.size(), '0');
+        const auto path = directory / pom2::fsPath(std::string(prefix) + digits + ".png");
+        if (writeFileAtomic(path, png.data(), png.size(), ec, /*replaceExisting=*/false)) {
+            savedPath = path;
+            return true;
+        }
+        // Check the entry as well as the error code: a collision can have a
+        // different error mapping on Windows. A dangling symlink also counts.
+        std::error_code probe;
+        if (ec != std::errc::file_exists && !fs::exists(fs::symlink_status(path, probe))) {
+            error = "cannot write " + pom2::utf8(path) + ": " + ec.message(); return false;
+        }
+        if (next == lastIndex) {
+            error = "screenshot sequence exhausted"; return false;
+        }
+        ++next;
     }
-    savedPath = path;
-    return true;
 }
 } // namespace pom2

@@ -232,6 +232,7 @@ def check_formats(module, system, root, disk):
     (content / "MARK#060300.bin").write_bytes(bytes([0xA9, 0xA5, 0x8D, 0x50, 0x03, 0x60]))
     (content / "dirtbike.sdk").write_bytes(shrinkit_disk(disk.read_bytes()))
     (content / "hello.aci").write_bytes(applesoft_tape())
+    (content / "bad-body.aci").write_bytes(applesoft_tape(bad_body=True))
 
     def boot(name, frames):
         host = Host(module, system, root / "saves", {})
@@ -286,6 +287,8 @@ def check_formats(module, system, root, disk):
     require(count == 5, f"a .7z with one damaged disk should hold the other 5, not {count}")
     _, _, text = boot("hello.aci", 60 * 45)
     require("POM2 TAPE OK" in text and "LOAD" in text, "the Applesoft tape was not LOADed and RUN")
+    _, _, text = boot("bad-body.aci", 120)
+    require("LOAD" not in text, f"the core typed LOAD for a damaged program record: {text!r}")
     # The Passport MIDI card (pom2_midi): a note-on through its ACIA in slot
     # 2 reaches the frontend's MIDI interface, after the first byte timed in
     # microseconds (a byte is 320 us at 31 250 baud).
@@ -595,7 +598,7 @@ def shrinkit_disk(dsk):
     return master + header + blocks
 
 
-def applesoft_tape():
+def applesoft_tape(bad_body=False):
     """`10 PRINT "POM2 TAPE OK"` as the Applesoft SAVE writes it, in POM2's
     .aci pulse format: a 3-byte header record (length, then $55), then the
     program ([C] Monitor WRITE: 770 Hz header, a 200/250 us sync cycle, bits
@@ -610,7 +613,7 @@ def applesoft_tape():
     halves = []
     def half(us):
         halves.append(max(1, round(us * hz / 1e6)))
-    for record in records:
+    for index, record in enumerate(records):
         for _ in range(16000):   # ~10 s: READ waits ~3.5 s after the first edge ([C] HEADR)
             half(649.0)
         half(200.0)
@@ -618,6 +621,8 @@ def applesoft_tape():
         check = 0xFF
         for byte in list(record) + [None]:
             value = check if byte is None else byte
+            if byte is None and index == 1 and bad_body:
+                value ^= 1
             if byte is not None:
                 check ^= byte
             for bit in range(7, -1, -1):

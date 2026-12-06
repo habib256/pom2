@@ -2,6 +2,7 @@
 // QuickSlots — see the header.
 #include "QuickSlots.h"
 
+#include "AtomicFileReplace.h"
 #include "ResourcePaths.h"
 #include "SessionFiles.h"
 #include "Utf8Path.h"
@@ -11,6 +12,7 @@
 #include <ctime>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace pom2 {
@@ -104,9 +106,18 @@ std::filesystem::path QuickSlots::slotPath(int slot) const
     return session.parent_path() / pom2::fsPath(session.stem().u8string() + "-slot" + n + ".pom2session");
 }
 
-std::filesystem::path QuickSlots::undoPath() const
+QuickSlots::~QuickSlots()
 {
-    return defaultDirectory() / "undo-last-load.pom2session";
+    discardUndo();
+}
+
+void QuickSlots::discardUndo()
+{
+    if (undoPath_.empty()) return;
+    std::error_code ec;
+    std::filesystem::remove(undoPath_, ec);
+    undoStale_ = bool(ec);
+    if (!undoStale_) undoPath_.clear();
 }
 
 QuickSlots::Result QuickSlots::run(EmulationController& ctrl, Action action, int slot, bool recordPaths)
@@ -124,24 +135,26 @@ QuickSlots::Result QuickSlots::run(EmulationController& ctrl, Action action, int
             if (slot < 1 || slot > 9) { result.message = "No quick-save slot " + std::to_string(slot); return result; }
             target = slotPath(slot);
         } else {
-            // A new file each time, named by the time: never overwrites.
-            const std::string a = anchor();
-            const std::string stem = a.empty() ? std::string("state")
-                                               : std::filesystem::u8path(a).stem().u8string();
+            const auto session = pom2::fsPath(anchor());
+            const auto folder = session.empty() ? defaultDirectory() : session.parent_path();
+            const auto stem = session.empty() ? std::string("state") : pom2::utf8(session.stem());
             const std::tm tm = localNow(std::time(nullptr));
             char stamp[32];
             std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tm);
-            target = directory() / pom2::fsPath(stem + "-" + stamp + ".pom2session");
-            for (int n = 2; std::filesystem::exists(target, ec) && n < 100; ++n)
-                target = directory() / pom2::fsPath(stem + "-" + stamp + "-" + std::to_string(n) + ".pom2session");
+            target = folder / pom2::fsPath(stem + "-" + stamp + ".pom2session");
         }
         std::filesystem::create_directories(target.parent_path(), ec);
         std::string error;
-        if (!saveSessionFile(ctrl, target.u8string(), error, save)) {
+        std::filesystem::path written;
+        const bool ok = action == Action::SaveNew
+            ? saveNewSessionFile(ctrl, target, written, error, save)
+            : saveSessionFile(ctrl, pom2::utf8(target), error, save);
+        if (!ok) {
             result.message = (action == Action::Save ? "Quick save " + name : std::string("State"))
                            + " not saved: " + error;
             return result;
         }
+        if (action == Action::SaveNew) target = std::move(written);
         result.ok = true;
         result.message = (action == Action::Save ? "Saved " + name : std::string("Saved the state")) +
                          " at " + clockText(std::time(nullptr)) + " (" + sizeText(target) + "): " +
@@ -159,73 +172,45 @@ QuickSlots::Result QuickSlots::run(EmulationController& ctrl, Action action, int
             return result;
         }
     } else {
-        source = undoPath();
-        if (undoStale_) {
-            // The file on disk is the undo of an EARLIER load (it could not be
-            // replaced or removed, below): loading it would undo something
-            // else. Another try at removing it, then nothing to undo.
-            std::filesystem::remove(source, ec);
-            undoStale_ = std::filesystem::exists(source, ec);
-            result.message = "No load to undo";
-            return result;
-        }
-        if (!std::filesystem::is_regular_file(source, ec)) {
+        if (undoStale_) discardUndo();
+        source = undoPath_;
+        if (undoStale_ || source.empty() || !std::filesystem::is_regular_file(source, ec)) {
             result.message = "No load to undo";
             return result;
         }
     }
-    std::filesystem::create_directories(undoPath().parent_path(), ec);
-    // The machine as it stands goes to a SIBLING first, never straight over
-    // the undo file: a load that is then refused (a session this build
-    // cannot take) used to have destroyed the undo of the previous load,
-    // for nothing. The sibling becomes the undo file only once the load has
-    // happened — and for an undo, a second undo then redoes.
-    const auto aside = undoPath().parent_path() /
-        (action == Action::UndoLoad ? "undo-last-load.next.pom2session"
-                                    : "undo-last-load.pending.pom2session");
+    const auto folder = defaultDirectory();
+    std::filesystem::create_directories(folder, ec);
+    // Keep the previous checkpoint until the load succeeds. Each window
+    // saves a separate archive even when the numbered slots are shared.
+    auto preferred = tempSiblingPath(folder / "undo-last-load");
+    preferred.replace_extension(".pom2session");
+    std::filesystem::path checkpoint;
     std::string undoError;
-    const bool haveUndo = saveSessionFile(ctrl, aside.u8string(), undoError, save);
+    const bool haveUndo = saveNewSessionFile(ctrl, preferred, checkpoint, undoError, save);
     std::vector<std::string> notes;
     SessionLoadOptions load;
     load.debugger = DebuggerRestore::Auto;   // never takes a developer's stops away
     load.notes    = &notes;
     std::string error;
     if (!loadSessionFile(ctrl, source.u8string(), error, load)) {
-        std::filesystem::remove(aside, ec);  // the undo file is as it was
+        if (haveUndo) std::filesystem::remove(checkpoint, ec);
         result.message = (action == Action::Load ? "Slot " + std::to_string(slot) : std::string("Undo"))
                        + " not loaded: " + error;
         return result;
     }
-    bool undoKept = false;
+    discardUndo();
     if (haveUndo) {
-        std::filesystem::rename(aside, undoPath(), ec);
-        if (ec) {   // a host whose rename will not replace: make room, once
-            std::error_code removed;
-            std::filesystem::remove(undoPath(), removed);
-            ec.clear();
-            std::filesystem::rename(aside, undoPath(), ec);
-        }
-        undoKept = !ec;
-        if (!undoKept) undoError = "the undo file could not be written: " + ec.message();
+        undoPath_ = std::move(checkpoint);
+        undoStale_ = false;
     }
-    if (!undoKept) {
-        // No undo of THIS load: the old file would undo something else (the
-        // load before, or for an undo the very state just loaded), so it goes.
-        std::filesystem::remove(aside, ec);
-        std::filesystem::remove(undoPath(), ec);
-    }
-    // A file that would not go (Windows: another process holds it open) is
-    // still there and still wrong: remembered as such, so Ctrl+Alt+0 says
-    // there is nothing to undo instead of loading it.
-    std::error_code gone;
-    undoStale_ = !undoKept && std::filesystem::exists(undoPath(), gone);
     result.ok = true;
     if (action == Action::Load)
         result.message = "Loaded " + name + " (saved " + clockText(writtenAt(source)) + ")" +
-                         (undoKept ? " - Ctrl+Alt+0 undoes it" : " - no undo: " + undoError);
+                         (haveUndo ? " - Ctrl+Alt+0 undoes it" : " - no undo: " + undoError);
     else
         result.message = std::string("Undid the last load") +
-                         (undoKept ? " - Ctrl+Alt+0 again redoes it" : "");
+                         (haveUndo ? " - Ctrl+Alt+0 again redoes it" : " - no redo: " + undoError);
     result.message += joined(notes);
     return result;
 }

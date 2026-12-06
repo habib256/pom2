@@ -22,7 +22,7 @@
 //
 // The container follows the file name, as everywhere in POM2: .dsk / .do are
 // DOS-ordered sectors, .po is ProDOS-ordered, .woz is a bit-cell image (made
-// by POM2's own writer), .nib a raw nibble dump. `new` and `boot` never
+// by POM2's own writer), .nib a raw nibble dump. `new`, `boot` and `recover` never
 // replace an existing file unless --force says so.
 //
 // Exit codes: 0 done · 1 refused or failed · 2 (`recover` and `info` only)
@@ -107,10 +107,6 @@ bool writeImage(const std::string& path, const std::vector<uint8_t>& bytes, bool
 {
     std::error_code ec;
     const fs::path target(pom2::fsPath(path));
-    if (!force && fs::exists(target, ec)) {
-        std::fprintf(stderr, "%s already exists (--force to replace it)\n", path.c_str());
-        return false;
-    }
     const fs::path tmp = pom2::tempSiblingPath(target);
     if (!pom2::prepareTempPath(tmp, ec)) {
         std::fprintf(stderr, "%s: %s\n", pom2::utf8(tmp).c_str(), ec.message().c_str());
@@ -120,15 +116,24 @@ bool writeImage(const std::string& path, const std::vector<uint8_t>& bytes, bool
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(bytes.data()),
                 static_cast<std::streamsize>(bytes.size()));
+        f.close();
         if (!f) {
             fs::remove(tmp, ec);
             std::fprintf(stderr, "%s: write failed\n", pom2::utf8(tmp).c_str());
             return false;
         }
     }
-    if (!pom2::replaceMediaFileAtomic(tmp, target, ec)) {
-        fs::remove(tmp, ec);
-        std::fprintf(stderr, "%s: %s\n", path.c_str(), ec.message().c_str());
+    const bool published = force ? pom2::replaceMediaFileAtomic(tmp, target, ec)
+                                 : pom2::publishNewFileAtomic(tmp, target, ec);
+    if (!published) {
+        std::error_code ignored;
+        fs::remove(tmp, ignored);
+        if (!force && (ec == std::errc::file_exists ||
+                       fs::exists(fs::symlink_status(target, ignored)))) {
+            std::fprintf(stderr, "%s already exists (--force to replace it)\n", path.c_str());
+        } else {
+            std::fprintf(stderr, "%s: %s\n", path.c_str(), ec.message().c_str());
+        }
         return false;
     }
     return true;

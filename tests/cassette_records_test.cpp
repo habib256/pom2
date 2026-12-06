@@ -77,6 +77,36 @@ void testMemoryDump()
     CHECK(tape::classify(recs) == tape::TapeKind::Binary);
 }
 
+void testIncompleteRecord()
+{
+    // $BD looks like the checksum of $42, but the tape continues into the
+    // next byte and ends before completing it.
+    auto halves = tape::encodeRecords({{0x42, 0xBD, 0x00}}, kHz);
+    halves.resize(1500 + 2 + 16 * 2 + 2);
+    const auto recs = tape::decodeRecords(halves, kHz);
+    CHECK(recs.size() == 1);
+    if (recs.size() == 1) {
+        CHECK(recs[0].bytes == std::vector<uint8_t>{0x42});
+        CHECK(!recs[0].checksumOk);
+    }
+}
+
+void testBadProgramChecksum()
+{
+    for (const auto& header : {std::vector<uint8_t>{0x10, 0x00},
+                               std::vector<uint8_t>{0x10, 0x00, 0x55}}) {
+        auto halves = tape::encodeRecords({header, program(16, 7)}, kHz);
+        const std::size_t bodyStart = 2 * (1500 + 2) + 16 * (header.size() + 1) + 2;
+        const uint32_t flipped = halves[bodyStart] > 400 ? 256 : 511;
+        halves[bodyStart] = halves[bodyStart + 1] = flipped;
+        const auto recs = tape::decodeRecords(halves, kHz);
+        CHECK(recs.size() == 2);
+        if (recs.size() != 2) continue;
+        CHECK(recs[0].checksumOk && !recs[1].checksumOk);
+        CHECK(tape::classify(recs) == tape::TapeKind::UnverifiedBasic);
+    }
+}
+
 void testBadChecksumAndNoise()
 {
     const std::vector<uint8_t> header = {0x10, 0x00};
@@ -108,6 +138,8 @@ int main()
     testApplesoft();
     testMemoryDump();
     testBadChecksumAndNoise();
+    testIncompleteRecord();
+    testBadProgramChecksum();
     if (g_fail) {
         std::fprintf(stderr, "cassette_records: %d check(s) failed\n", g_fail);
         return 1;

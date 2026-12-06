@@ -1,6 +1,7 @@
 // POM2 — GPL-3.0-or-later
 #pragma once
 #include <array>
+#include <optional>
 #include <string>
 class EmulationController;
 namespace pom2 {
@@ -22,9 +23,13 @@ public:
     bool suspended() const { return suspended_; }
     const std::string& error() const { return error_; }
 private:
+    bool readMarker(bool& running);
+    bool publishMarker(int generation, bool running);
+
     std::array<std::string, 2> sessionPaths_;
     std::string markerPath_, error_;
     int active_ = -1;
+    std::optional<bool> repairMarkerRunning_;
     bool initialized_ = false, enabled_ = false, suspended_ = false;
 };
 }

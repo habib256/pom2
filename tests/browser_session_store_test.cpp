@@ -1,6 +1,10 @@
 // POM2 — GPL-3.0-or-later
 #include "BrowserSessionStore.h"
 #include "EmulationController.h"
+#include "SessionArchive.h"
+#include "SessionDebugger.h"
+#include "SessionLoadQueue.h"
+#include "SessionMachine.h"
 #include "SystemProfile.h"
 #include "TestTempPath.h"
 #include <cassert>
@@ -18,12 +22,22 @@ std::string read(const std::string& path)
     std::ifstream file(path, std::ios::binary);
     return {std::istreambuf_iterator<char>(file), {}};
 }
+pom2::SessionRunState savedMode(const std::string& path)
+{
+    const auto text = read(path);
+    pom2::SessionArchive archive;
+    pom2::SessionRunState mode = pom2::SessionRunState::NotRecorded;
+    std::string error;
+    assert(pom2::decodeSessionArchive({text.begin(), text.end()}, archive, error));
+    assert(pom2::readSessionRunState(archive.core, mode, error));
+    return mode;
+}
 }
 int main()
 {
     const auto root = pom2test::tempPath("pom2-browser-session-store");
     std::filesystem::create_directories(root);
-    auto ctrl = std::make_unique<EmulationController>();
+    auto ctrl = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
     ctrl->setMachineId(pom2::snapshotMachineId(pom2::SystemProfile::AppleIIPlus));
     ctrl->setMode(EmulationController::Mode::Stopped);
     auto change = [&](uint16_t pc, uint8_t value) {
@@ -59,6 +73,8 @@ int main()
     assert(restored.setEnabled(*ctrl, true));
     change(0x3456, 0xEF);
     restored.checkpoint(*ctrl, true);
+    assert(savedMode(path) == pom2::SessionRunState::Running &&
+           "page hide may park a running machine before saving");
     change(0x4567, 0xCD);
     pom2::BrowserSessionStore running(root);
     running.initialize(*ctrl);
@@ -114,7 +130,7 @@ int main()
         change(0x1111, 0x11);
         assert(s.setEnabled(*ctrl, true));      // gen0 = 1111/11
         change(0x2222, 0x22);
-        s.checkpoint(*ctrl, false);             // gen1 = 2222/22, marked
+        s.checkpoint(*ctrl, true);              // gen1 = 2222/22, marked running
         assert(!s.suspended());
     }
     const auto good = read(gen0);
@@ -124,10 +140,69 @@ int main()
     fallback.initialize(*ctrl);
     assert(!fallback.suspended() && "the older generation restores");
     verify(0x1111, 0x11);
+    assert(ctrl->getMode() == EmulationController::Mode::Stopped);
+    assert(read(root2 + "/browser-resume.enabled") == "stopped\n0\n");
     change(0x4444, 0x44);
     fallback.checkpoint(*ctrl, false);
     assert(!fallback.suspended());
     assert(read(gen0) == good && "the generation that restored is kept");
     assert(read(gen1) != "broken" && "the damaged generation is rewritten");
     std::filesystem::remove_all(root2);
+
+    // A linked visit reads the marker without applying the saved machine.
+    // Retry from that visit still writes the inactive slot first.
+    const auto root3 = pom2test::tempPath("pom2-browser-session-link");
+    std::filesystem::create_directories(root3);
+    pom2::BrowserSessionStore normal(root3);
+    normal.initialize(*ctrl);
+    change(0x5555, 0x55);
+    assert(normal.setEnabled(*ctrl, true));
+    const auto linkGen0 = root3 + "/browser-resume.pom2session";
+    const auto linkPrevious = read(linkGen0);
+    change(0x6666, 0x66);
+    pom2::BrowserSessionStore linked(root3);
+    linked.initializeWithoutRestore();
+    assert(linked.enabled() && linked.suspended());
+    verify(0x6666, 0x66);
+    assert(linked.setEnabled(*ctrl, true));
+    assert(read(linkGen0) == linkPrevious);
+    assert(read(root3 + "/browser-resume.enabled") == "stopped\n1\n");
+    std::filesystem::remove_all(root3);
+
+    // Fail the marker repair after restoring the older archive. A retry
+    // must not write into the slot still selected by the previous marker.
+    const auto root4 = pom2test::tempPath("pom2-browser-session-marker-repair");
+    std::filesystem::create_directories(root4);
+    const auto repairMarker = root4 + "/browser-resume.enabled";
+    const auto repairGen0 = root4 + "/browser-resume.pom2session";
+    const auto repairGen1 = root4 + "/browser-resume-next.pom2session";
+    pom2::BrowserSessionStore beforeRepair(root4);
+    beforeRepair.initialize(*ctrl);
+    change(0x7777, 0x77);
+    assert(beforeRepair.setEnabled(*ctrl, true));
+    const auto repairPrevious = read(repairGen0);
+    beforeRepair.checkpoint(*ctrl, true);
+    { std::ofstream file(repairGen1, std::ios::binary | std::ios::trunc); file << "broken"; }
+    ctrl->setSessionLoadQueue(std::make_shared<pom2::SessionLoadQueue>(
+        [&](const pom2::SessionArchive& session, std::string& error) {
+            if (!pom2::reconstructSession(*ctrl, session, error)) return false;
+            std::filesystem::rename(repairMarker, repairMarker + ".saved");
+            std::filesystem::create_directory(repairMarker);
+            return true;
+        }));
+    pom2::BrowserSessionStore repair(root4);
+    repair.initialize(*ctrl);
+    ctrl->setSessionLoadQueue(nullptr);
+    assert(repair.suspended() && !repair.error().empty());
+    verify(0x7777, 0x77);
+    assert(ctrl->getMode() == EmulationController::Mode::Stopped);
+    change(0x8888, 0x88);
+    assert(!repair.setEnabled(*ctrl, true));
+    assert(read(repairGen1) == "broken" && read(repairGen0) == repairPrevious);
+    std::filesystem::remove(repairMarker);
+    std::filesystem::rename(repairMarker + ".saved", repairMarker);
+    assert(repair.setEnabled(*ctrl, true));
+    assert(read(repairGen1) != "broken" && read(repairGen0) == repairPrevious);
+    assert(read(repairMarker) == "stopped\n1\n");
+    std::filesystem::remove_all(root4);
 }

@@ -66,19 +66,22 @@ void MidiFileWriter::putVarLen(uint32_t v)
     while (n) track_.push_back(buf[--n]);
 }
 
+bool MidiFileWriter::isRecordable(const MidiMessage& m)
+{
+    if (m.bytes.empty()) return false;
+    const uint8_t status = m.bytes.front();
+    return status == 0xF0 || (status < 0xF0 && m.bytes.size() >= 2);
+}
+
 void MidiFileWriter::add(const MidiMessage& m)
 {
-    if (!recording_ || m.bytes.empty()) return;
-    const uint8_t status = m.bytes[0];
-    const bool sysEx = status == 0xF0;
-    if (status >= 0xF0 && !sysEx) return;               // real-time / system common
-    if (!sysEx && m.bytes.size() < 2) return;
+    if (!recording_ || !isRecordable(m)) return;
     // Absolute ticks from the start (or the last rebase), rounded once:
     // deltas never drift.
     const uint64_t tick = tickAt(m.cycle);
     putVarLen(uint32_t(std::min<uint64_t>(tick - lastTick_, 0x0FFFFFFF)));
     lastTick_ = tick;
-    if (sysEx) {
+    if (m.bytes.front() == 0xF0) {
         track_.push_back(0xF0);
         putVarLen(uint32_t(m.bytes.size() - 1));
         track_.insert(track_.end(), m.bytes.begin() + 1, m.bytes.end());

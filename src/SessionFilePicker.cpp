@@ -34,9 +34,11 @@ bool SessionFilePicker::setPath(const std::string& path)
     std::snprintf(path_.data(), path_.size(), "%s", path.c_str());
     return true;
 }
-void SessionFilePicker::complete(bool ok, const std::string& error)
+void SessionFilePicker::complete(bool ok, const std::string& error, bool nameTaken)
 {
-    closing_ = ok; error_ = error; replacing_ = false;
+    closing_ = ok;
+    replacing_ = !ok && save_ && nameTaken;
+    error_ = replacing_ ? std::string{} : error;
 }
 std::optional<SessionFileSelection> SessionFilePicker::submit(bool replace)
 {
@@ -48,7 +50,7 @@ std::optional<SessionFileSelection> SessionFilePicker::submit(bool replace)
         if (!setPath(path.u8string())) return {};
     }
     std::error_code ec;
-    if (save_ && !replace && std::filesystem::exists(path, ec)) {
+    if (save_ && !replace && std::filesystem::exists(std::filesystem::symlink_status(path, ec))) {
         replacing_ = true;
         return {};
     }
@@ -56,6 +58,7 @@ std::optional<SessionFileSelection> SessionFilePicker::submit(bool replace)
     selection.recordPaths = recordPaths_;
     selection.reopenDisks = reopenDisks_;
     selection.replaceDebugger = replaceDebugger_;
+    selection.replaceExisting = replace;
     return selection;
 }
 

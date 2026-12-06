@@ -480,6 +480,36 @@ void testEncodeFailureRemovesDanglingRow()
     std::printf("  ok: a failed async encode cannot leave a dangling row\n");
 }
 
+void testEraseWhileAnotherPageFailed()
+{
+    const fs::path dir = scratch("erase_after_failure");
+    std::string err;
+    PrinterHistory history;
+    assert(history.open(dir.string(), err));
+    const auto page = makePage(16, 16, 1);
+    assert(history.addPage(page, 0, 0, 8.5, 11.0, err));
+    assert(history.addPage(page, 0, 0, 8.5, 11.0, err));
+    history.flushPending();
+    const auto selected = history.pages()[0].file;
+    const auto keep = history.pages()[1].file;
+
+    // The failed page heads the list until erase drains and reconciles the
+    // write queue. The selected row then moves from index 1 to index 0.
+    fs::create_directory(dir / "p000003.png");
+    assert(history.addPage(page, 0, 0, 8.5, 11.0, err));
+    assert(history.pages()[1].file == selected);
+    assert(history.erase(history.pages()[1], err));
+    std::fprintf(stderr, "Erase selected %s: selected exists=%d, other exists=%d\n",
+                 selected.c_str(), fs::exists(dir / selected), fs::exists(dir / keep));
+    assert(!fs::exists(dir / selected));
+    assert(fs::exists(dir / keep));
+    assert(history.size() == 1 && history.pages()[0].file == keep);
+
+    PrinterHistory reopened;
+    assert(reopened.open(dir.string(), err));
+    assert(reopened.size() == 1 && reopened.pages()[0].file == keep);
+}
+
 void testRejectsMalformedRaster()
 {
     const fs::path dir = scratch("bad_raster");
@@ -786,6 +816,7 @@ int main()
     testTwoInstancesShareTheHistory();
     testTwoInstancesPrintingAtOnce();
     testEraseAndClearAcrossInstances();
+    testEraseWhileAnotherPageFailed();
     testPersistsAcrossSessions();
     testTractorFormReopens();
     testPagesGroupIntoJobs();

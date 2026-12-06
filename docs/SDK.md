@@ -539,8 +539,10 @@ CLI does. Supply `.aci` or `.wav` explicitly when saving through the SDK.
 
 `cassetteRecords()` reads the loaded program tape the way the Monitor's READ
 does, before the guest touches it: each record's bytes and whether its
-checksum holds. A 2-byte first record is an Integer BASIC `SAVE`, a 3-byte one
-an Applesoft `SAVE`, a single record a Monitor `W` dump. The static
+checksum holds. A record ending in a partial byte reports a failed checksum
+even if the last complete byte matches the checksum of the preceding bytes.
+A valid 2-byte or 3-byte header followed by a valid program record suggests
+an Integer BASIC or Applesoft `SAVE`, respectively. The static
 `Core::readCassetteRecords(path, records, error)` does the same from a file
 with no machine built, to choose the machine a tape needs (the libretro core
 does). An audio-stream tape (`.mp3`, `.ogg`, `.flac`) has no pulse train to

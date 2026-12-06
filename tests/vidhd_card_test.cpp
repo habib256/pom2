@@ -39,6 +39,7 @@
 #include "SlotCardFactory.h"
 #include "VidHDCard.h"
 #include "VidHDPreferences.h"
+#include "VidexUltratermCard.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -593,6 +594,16 @@ int main()
                rows.line[150] == VidHDCard::colourTable(12), "...in the same three bands");
         expect(rows.top == VidHDCard::colourTable(1) && rows.bottom == VidHDCard::colourTable(12),
                "top and bottom: the first and the last line's colour");
+        v->setPanelBorder(9);
+        uint32_t fg = 0, bg = 0;
+        expect(v->textColoursAt(0, 10, fg, bg) && bg == VidHDCard::colourTable(6),
+               "changing the panel border preserves the guest's text bands");
+        m.setCycleCounter(140 * 65);
+        m.memWrite(0xC034, 2);
+        v->setPanelBackground(3);
+        expect(v->borderColourAt(0, 10) == VidHDCard::colourTable(9) &&
+               v->borderColourAt(0, 150) == VidHDCard::colourTable(2),
+               "changing the panel background preserves the guest's border bands");
         // The frame-skip key sees a split move: same RAM, same switches.
         m.setCycleCounter(0);
         m.beginVideoEventFrame();
@@ -600,6 +611,91 @@ int main()
         m.memWrite(0xC022, 0xF6);
         d.render(m);
         expect(at(130) == VidHDCard::colourTable(6), "a restarted record: one colour again, repainted");
+    }
+
+    {
+        Memory m;
+        m.setIIEMode(true);
+        auto vc = std::make_unique<VidHDCard>(3);
+        auto* v = vc.get();
+        m.slotBus().plug(3, std::move(vc));
+        m.setCycleCounter(1000);
+        m.memWrite(0xC034, 9);
+        m.setCycleCounter(0);
+        m.memWrite(0xC022, 0xF6);
+        expect(v->borderColourAt(0, 0) == VidHDCard::colourTable(9),
+               "the first store after a cycle reset rebases both histories");
+
+        v->setPanelTextColour(VidHDCard::kGreenP31);
+        for (uint64_t cycle = 26; cycle <= 16384 + 26; ++cycle) {
+            m.setCycleCounter(cycle);
+            m.memWrite(0xC022, cycle % 2 == 0 ? 0xF1 : 0xF2);
+        }
+        uint32_t fg = 0, bg = 0;
+        expect(v->textColoursAt(0, 0, fg, bg) &&
+               fg == VidHDCard::colourTable(15) && bg == VidHDCard::colourTable(1),
+               "the evicted store becomes the base and replaces the panel phosphor");
+        m.setCycleCounter(16384 + 27);
+        m.memWrite(0xC022, 0xF4);
+        m.setCycleCounter(3 * 65 * 312 + 16384 + 28);
+        m.memWrite(0xC022, 0xF3);
+        expect(v->textColoursAt(0, 0, fg, bg) && bg == VidHDCard::colourTable(4),
+               "after age eviction the last expired store supplies the base");
+    }
+
+    // The live register can have returned to $F0 after the beam drew tinted
+    // lines. The composite paths must preserve the published tint anyway.
+    for (bool mixed : {false, true}) {
+        Memory m;
+        m.setIIEMode(true);
+        auto vc = std::make_unique<VidHDCard>(3);
+        auto* v = vc.get();
+        m.slotBus().plug(3, std::move(vc));
+        auto prefs = v->preferences();
+        prefs.videoMode = pom2::vidhd::VideoMode::NtscPal;
+        v->setPreferences(prefs);
+        for (uint16_t a = 0x0400; a < 0x0800; ++a) m.memWrite(a, 0xA0);
+        m.memWrite(mixed ? 0xC050 : 0xC051, 0);
+        if (mixed) {
+            m.memWrite(0xC053, 0);
+            m.memWrite(0xC057, 0);
+        }
+        m.setCycleCounter(0);
+        m.beginVideoEventFrame();
+        m.memWrite(0xC022, 0xF6);
+        m.setCycleCounter(180 * 65);
+        m.memWrite(0xC022, 0xF0);
+        for (const auto mode : {Apple2Display::HiResMode::ColorAppleWin,
+                                Apple2Display::HiResMode::ColorCompositeOECpu,
+                                Apple2Display::HiResMode::ColorCompositeOE}) {
+            if (!mixed && mode != Apple2Display::HiResMode::ColorAppleWin) continue;
+            Apple2Display d;
+            d.setCardVideoSource(v);
+            d.setHiResMode(mode);
+            d.setAppleWinSubMode(Apple2Display::AppleWinSubMode::Tv);
+            d.render(m);
+            const auto* p = d.pixels();
+            const int w = d.width();
+            expect(p[170 * w + w / 2] == VidHDCard::colourTable(6),
+                   "composite preserves a beam tint even after the guest restores $F0");
+            expect(p[185 * w + w / 2] == 0xFF000000u,
+                   "lines after the $F0 store return to plain text");
+        }
+        if (mixed) {
+            for (const auto videoMode : {pom2::vidhd::VideoMode::Hdtv,
+                                         pom2::vidhd::VideoMode::NtscPal}) {
+                prefs.videoMode = videoMode;
+                v->setPreferences(prefs);
+                v->setPanelBackground(0);  // plain $F0 throughout the frame
+                Apple2Display d;
+                d.setCardVideoSource(v);
+                d.setHiResMode(Apple2Display::HiResMode::ColorCompositeOE);
+                d.render(m);
+                expect(d.signalProduced() &&
+                       d.mixedCompositeUsesFramebuffer() == (videoMode == pom2::vidhd::VideoMode::Hdtv),
+                       "an untinted MIXED band is crisp in HDTV and coloured in NTSC/PAL");
+            }
+        }
     }
 
     // ── 11. border geometry ([B] Brooks 2018, the prototype) ──────────────
@@ -614,6 +710,16 @@ int main()
         g = c.borderGeometry(false);
         expect(g.side == 6.0f / 40.0f && g.top == 60.0f / 960.0f,
                "narrow: 6 cycles; the Apple's 192 lines centred in 1080");
+        c.setPanelBorder(9);
+        Memory m;
+        VidexUltratermCard ultraterm(4);
+        Apple2Display d;
+        d.setCardVideoSource(&ultraterm);
+        d.setCardVideoAlternate(&c);
+        d.render(m);
+        const auto rows = d.cardBorderRows();
+        expect(rows.any && rows.geometry.side == g.side && rows.geometry.top == g.top,
+               "the alternate VidHD supplies both the border colour and its geometry");
     }
 
     // ── 12. 640 mode: the palette quarters 8, 12, 0, 4 ───────────────────

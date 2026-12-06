@@ -10,6 +10,132 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-06 — Settings saves preserve readable configs and recovery copies
+
+- Settings saves check the encoded 4 MiB limit before publishing a file.
+- Recovery preserves earlier `state.cfg.unreadable-…` copies when their
+  timestamps match.
+
+## 2026-12-06 — Cassette exports use separate temporary files
+
+- Concurrent exports to one ACI or WAV destination each stage a complete
+  recording. The last successful replacement supplies the file.
+
+## 2026-12-06 — Quick-load undo follows its own window
+
+- Each window keeps its own quick-load undo and redo checkpoint, even when
+  multiple POM2 instances use the same numbered saves.
+
+## 2026-12-06 — Disk tools preserve occupied destinations and source images
+
+- Without `--force`, `pom2_disk` preserves an occupied output path even
+  when it is taken during the write or holds a dangling symlink.
+- DOS 3.3, ProDOS and CP/M extraction refuse an output that points to the
+  source image. DOS 3.3 and ProDOS listings use the same check.
+
+## 2026-12-06 — ProDOS host-folder sync detects incomplete volumes
+
+- An invalid block pointer in a sapling or tree file fails the sync and
+  preserves the existing host file. A directory link outside the volume
+  also reports a failed sync.
+
+## 2026-12-06 — Rewind after a quick resume and pause
+
+- Resuming from a rewound frame commits that timeline before another scrub
+  or debugger replay. Pausing before the next capture or shrinking the
+  history can no longer expose frames from the abandoned run.
+
+## 2026-12-06 — Disk write-back detects same-date replacements
+
+- Floppy and hard-disk write-back checks the recorded content hash even
+  when the file's size and modification date match. An external rewrite of
+  the image or its working copy keeps its bytes, and the guest's disk goes
+  to a new copy.
+
+## 2026-12-06 — Session save collisions
+
+- The desktop save dialog asks before replacing a destination that appears
+  during the save.
+- Timestamped quick saves continue to the next free suffix when the first
+  99 names are occupied and preserve existing archives.
+
+## 2026-12-06 — Disk rescue copies and notices
+
+- Simultaneous rescues that choose the same filename retry in the same
+  folder with another suffix.
+- Rescue notices preserve paths containing tabs, line breaks or backslashes.
+  Older notices still load.
+
+## 2026-12-06 — Print history deletion
+
+- Deleting a printout keeps the selected filename while pending writes
+  finish. A failed write that removes another row can no longer change
+  which PNG is deleted.
+
+## 2026-12-06 — Cassette decoding and libretro startup
+
+- The cassette decoder reports a failed checksum when the bitstream ends
+  inside a byte. Libretro checks both BASIC records before sending
+  `LOAD` and `RUN`.
+
+## 2026-12-06 — Screenshot numbering
+
+- Concurrent PNG exports save under distinct numbers and preserve existing
+  captures. Numbering includes PNG and legacy PPM names in any capitalization.
+
+## 2026-12-06 — Passport MIDI recording timing
+
+- The first saved message starts the exported timeline. Ignored MIDI clock
+  and system common messages no longer introduce leading silence.
+- An in-place bus clock change starts a new timing segment. An observed
+  unplug and replug rebases the recording even when the new card reuses
+  the address and its tick count has already caught up.
+
+## 2026-12-06 — Browser resume checkpoint recovery
+
+- Each archive keeps the intended run state, including checkpoints taken
+  while the tab has temporarily parked the machine.
+- Recovery uses the older archive's run state and repairs the marker before
+  allowing writes to its other slot. A retry from a linked or embedded visit
+  retains the committed checkpoint until it publishes a new one.
+
+## 2026-12-06 — Text editor 80-column file pairs
+
+- Both halves of a save come from the same frame's RAM snapshot. Saves stage
+  both outputs and roll back the main half if publishing the AUX half fails.
+- When both files of a pair exist, Load validates both as 1 KB, whichever
+  half was picked. Standalone legacy 2 KB pages remain readable.
+
+## 2026-12-06 — WAV capture across audio device and ring transitions
+
+- A change in the output device's rate ends the WAV capture at the last
+  original-rate buffer. The GUI saves that prefix under a timestamped name.
+- Automatic WAV saves use a numbered suffix when another take already has
+  the same name.
+- Capture positions wrap over the ring's capacity. On 32-bit hosts, long
+  recordings continue to drain after the old native counter's limit.
+
+## 2026-12-06 — Input recording saves and playback validation
+
+- Opening a `.pom2rec` preserves an active recording or playback. The
+  entry checks run before the session load, so a missing Start or invalid
+  initial input levels leave the current machine in place.
+- Automatic recording saves use a numbered suffix when the timestamp is
+  taken. Publishing the new file atomically preserves earlier captures,
+  including when two POM2 instances choose the same name.
+
+## 2026-12-06 — VidHD raster and monitor fixes
+
+- Composite rendering uses the painted frame's text colours. A guest that
+  restores white on black partway through the frame keeps the tinted lines
+  above the store. VidHD's crisp MIXED text setting also applies outside
+  the AppleWin pipeline.
+- Panel colour changes preserve the other register's raster history. Both
+  histories rebase on a backwards clock jump and discard old stores
+  without shifting the remaining entries.
+- When a secondary VidHD supplies the border colour, the display uses its
+  border dimensions even if another card is the primary video source.
+
 ## 2026-12-05 — Disk II: what "DRIVES OFF" clears, read off the schematic
 
 - Sather's "DRIVES OFF forces the control flip-flops to clear" (p. 9-13) had

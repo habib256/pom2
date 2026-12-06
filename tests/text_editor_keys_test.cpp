@@ -37,11 +37,14 @@
 //       tool left", a click (placeCursor) clears "page full".
 
 #include "textpaint/TextEditor.h"
+#include "TestTempPath.h"
 
 #include "imgui.h"
 
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -59,13 +62,25 @@ struct FakeHost : hgrpaint::IHgrPaintHost {
     std::vector<uint8_t> ram = std::vector<uint8_t>(0x10000, 0xA0);
     std::vector<uint8_t> aux = std::vector<uint8_t>(0x10000, 0xA0);
     LiveVideo lv;
+    std::filesystem::path obstruction;
+    int writesUntilObstruction = 0;
     void pokeByte(uint16_t a, uint8_t v) override { ram[a] = v; }
     void pokeAuxByte(uint16_t a, uint8_t v) override { aux[a] = v; }
     bool supportsDhgr() const override { return true; }
     bool liveVideo(LiveVideo& o) const override { o = lv; return true; }
     void renderHgrPage(const uint8_t*, uint32_t*, bool, bool) override {}
     bool loadImage(const std::string&, uint16_t, std::string& e) override { e = "no"; return false; }
-    bool saveImage(const std::string&, uint16_t, int, std::string& e) override { e = "no"; return false; }
+    bool saveImage(const std::string& path, uint16_t address, int size, std::string& e) override
+    {
+        return saveBytes(path, ram.data() + address, static_cast<std::size_t>(size), e);
+    }
+    bool saveBytes(const std::string& path, const void* data, std::size_t size, std::string& e) override
+    {
+        const bool ok = IHgrPaintHost::saveBytes(path, data, size, e);
+        if (ok && writesUntilObstruction > 0 && --writesUntilObstruction == 0)
+            std::filesystem::create_directory(obstruction);
+        return ok;
+    }
     bool savePng(const std::string&, const uint32_t*, int, int, std::string& e) override { e = "no"; return false; }
 };
 
@@ -135,6 +150,70 @@ struct TextEditorTestAccess {
             keys(e);
         }
         ImGui::DestroyContext();
+        {
+            init();
+            E e(&host);
+            files(e);
+        }
+        ImGui::DestroyContext();
+    }
+
+    static void files(E& e)
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = pom2test::tempPath("pom2-text-page-pair");
+        fs::create_directory(dir);
+        const fs::path main = dir / "PAGE#060400";
+        const fs::path aux = dir / "PAGE.AUX#060400";
+        const auto write = [](const fs::path& path, const std::string& bytes) {
+            std::ofstream out(path, std::ios::binary);
+            out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            CHECK(out.good());
+        };
+        const auto read = [](const fs::path& path) {
+            std::ifstream in(path, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(in), {});
+        };
+        const std::string previous(kPageBytes, 'M');
+        write(main, previous);
+
+        e.col80Wanted = true;
+        e.switchPage(false, true);
+        host.ram[0x0400] = 0xC1;
+        host.aux[0x0400] = 0xC2;
+        idle(&e);
+        host.ram[0x0400] = 0xC3;  // guest advanced since the editor copied both banks
+        host.aux[0x0400] = 0xC4;
+
+        fs::create_directory(aux);
+        CHECK(!e.savePage(main.u8string()));
+        CHECK(read(main) == previous);
+        fs::remove(aux);
+        // Make the second publish fail after staging. An existing first
+        // half is restored, and a newly created first half is removed.
+        host.obstruction = aux;
+        host.writesUntilObstruction = 2;
+        CHECK(!e.savePage(main.u8string()));
+        CHECK(read(main) == previous && fs::is_directory(aux));
+        CHECK(std::distance(fs::directory_iterator(dir), fs::directory_iterator{}) == 2);
+        fs::remove(main);
+        fs::remove(aux);
+        host.writesUntilObstruction = 2;
+        CHECK(!e.savePage(main.u8string()));
+        CHECK(!fs::exists(main) && fs::is_directory(aux));
+        fs::remove(aux);
+        CHECK(e.savePage(main.u8string()));
+        CHECK(read(main).substr(0, 1) == "\xC1");
+        CHECK(read(aux).substr(0, 1) == "\xC2");
+
+        write(aux, std::string(2 * kPageBytes, '\xCA'));
+        const auto mainBefore = host.ram, auxBefore = host.aux;
+        CHECK(!e.loadPage(aux.u8string()));
+        CHECK(host.ram == mainBefore && host.aux == auxBefore);
+        fs::remove(main);
+        CHECK(e.loadPage(aux.u8string()));  // standalone legacy [aux][main]
+        CHECK(host.ram[0x0400] == 0xCA && host.aux[0x0400] == 0xCA);
+        fs::remove_all(dir);
     }
 
     static void modals(E& e)

@@ -25,6 +25,8 @@
 // the bug produced 2.
 
 #include "CassetteDevice.h"
+#include "TestTempPath.h"
+#include "Utf8Path.h"
 
 #include <cassert>
 #include <cstdint>
@@ -32,6 +34,8 @@
 #include <climits>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <iterator>
 #include <vector>
 
 namespace {
@@ -69,10 +73,77 @@ std::string writeWav(const std::vector<int16_t>& samples) {
     return p.string();
 }
 
+bool concurrentTapeExports()
+{
+    const auto dir = pom2::fsPath(pom2test::tempPath("pom2-cassette-exports"));
+    fs::create_directories(dir);
+    const auto path = dir / "shared.aci";
+    CassetteDevice::RecordingCopy first, second;
+    first.durations.assign(1u << 18, 501);
+    second.durations.assign(1u << 18, 1003);
+    second.initialLevel = true;
+    std::promise<void> start;
+    const auto ready = start.get_future().share();
+    const auto save = [&](const CassetteDevice::RecordingCopy& capture) {
+        ready.wait();
+        std::string error;
+        if (CassetteDevice::saveRecording(capture, pom2::utf8(path), error)) return true;
+        std::fprintf(stderr, "Cassette export failed: %s\n", error.c_str());
+        return false;
+    };
+    auto a = std::async(std::launch::async, [&] { return save(first); });
+    auto b = std::async(std::launch::async, [&] { return save(second); });
+    start.set_value();
+    const bool savedFirst = a.get();
+    const bool savedSecond = b.get();
+
+    CassetteDevice::DecodedTape tape;
+    std::string error;
+    const bool decoded = CassetteDevice::decodeTapeFile(pom2::utf8(path), tape, error);
+    const auto& expected = tape.initialLevel ? second : first;
+    const bool complete = decoded && tape.durations == expected.durations;
+    const bool cleaned = std::distance(fs::directory_iterator(dir), fs::directory_iterator{}) == 1;
+    fs::remove_all(dir);
+    return savedFirst && savedSecond && complete && cleaned;
+}
+
+bool oldTapeTempNameIsIndependent()
+{
+    const auto dir = pom2::fsPath(pom2test::tempPath("pom2-cassette-legacy-name"));
+    fs::create_directories(dir);
+    CassetteDevice::RecordingCopy capture;
+    capture.durations = {800, 900};
+    bool ok = true;
+    for (const char* ext : {".aci", ".wav"}) {
+        const auto path = dir / (std::string("capture") + ext);
+        auto oldTemp = path;
+        oldTemp += ".pom2tmp";
+        fs::create_directory(oldTemp);
+        const auto marker = oldTemp / "keep";
+        { std::ofstream out(marker); out << "keep"; }
+        std::string error;
+        if (!CassetteDevice::saveRecording(capture, pom2::utf8(path), error) ||
+            !fs::exists(marker) || !fs::is_regular_file(path)) {
+            std::fprintf(stderr, "Cassette export depends on the old temp name: %s\n", error.c_str());
+            ok = false;
+        }
+    }
+    fs::remove_all(dir);
+    return ok;
+}
+
 }  // namespace
 
 int main()
 {
+    const bool concurrent = concurrentTapeExports();
+    const bool independent = oldTapeTempNameIsIndependent();
+    if (!concurrent || !independent) {
+        std::fprintf(stderr, "FAIL: cassette export isolation (concurrent=%d, legacy name=%d)\n",
+                     concurrent, independent);
+        return 1;
+    }
+
     // Level pattern +,−,+ (4 samples each), ending held on +.
     constexpr int16_t HI = 16000, LO = -16000;
     std::vector<int16_t> samples;
