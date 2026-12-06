@@ -442,6 +442,26 @@ folders. In the browser, clicking an empty drive opens your computer's file
 selector; the image is uploaded into browser memory.
 The doors, activity lights and mounted disk names follow the machine.
 
+Right-click a ProDOS or DOS 3.3 sector image and choose **View contents**
+to browse it before mounting. Select a file to preview plain text,
+Applesoft or Integer BASIC, or a Hi-Res or Double Hi-Res screen. The
+preview also supports PackBytes-compressed ProDOS FOT screens. **Extract**
+saves the original file bytes.
+
+**Compare with another image…** shows additions, removals and the reason
+for each changed file on a volume with the same filesystem. For ProDOS,
+**Block map** shows boot blocks, directories, bit maps, index blocks,
+file data and free space. Select a file and use **Find selected file** to
+jump to its blocks. Selecting an owned block selects its file in the
+catalog. In a comparison, an amber outline marks blocks that changed.
+Select one to see its use in both images and the first differing byte.
+
+Trackstar `.app` captures can be opened as write-protected WOZ disk
+images. POM2 preserves recorded track lengths and half tracks and uses
+nominal bit timing. To retain nonempty track buffers that TrackStore
+couldn't analyze, use `pom2_disk import-trackstar IN.app OUT.woz --recover-unanalysed`.
+Those buffers can contain residual data.
+
 The Audio Mixer's **Automatic** sound mode uses **MAME recordings for classic
 Disk II drives** and **Virtual II recordings for //c-family 5¼-inch drives**
 when you've supplied them. Without those recordings, it uses MAME. Automatic
@@ -1313,6 +1333,13 @@ in PowerShell inside a word (`PART5#066000`); PowerShell only reads `#` as
 a comment at the start of a word, so quote such a name: `'#066000.bin'`.
 One shape is an address: one letter, a colon and no separator — `C:x` is
 `$000C` and the file `x`; write `.\x` or the full `C:\…\x` for a file.
+
+Use `pom2_disk inspect IMAGE`, `pom2_disk compare BEFORE AFTER` and
+`pom2_disk extract IMAGE FILE OUTPUT` for the same catalog operations
+from a script. Compare prints `+`, `-` and `~` for added, removed
+and changed paths. Exit status 0 means the comparison completed,
+including when differences were found. Use
+`pom2_disk import-trackstar IN.app OUT.woz` to save a Trackstar conversion.
 
 `pom2_disk new`, `boot` and `recover` require `--force` to replace an
 occupied destination, including when another process takes the name during

@@ -129,6 +129,7 @@ into `pom2/archives`; the original file is never written:
 | `.shk`, `.sdk`, `.bxy`, `.sea` (ShrinkIt) | each disk it holds, a playlist when there are several; files become a ProDOS data volume with their types (140 KB, 800 KB or a hard disk, the smallest that holds them). That volume has no boot code: put it in drive 2 beside a ProDOS boot disk |
 | `.dc`, `.dc42`, a DiskCopy `.image` | the 400 KB, 800 KB or 1.44 MB disk inside, checksums checked |
 | `.a2r` (Applesauce flux capture, A2R 2 or 3) | a WOZ 2.1 with one revolution of flux a quarter track: Applesauce's own solved loop when the file has one, otherwise the point where the flux repeats |
+| `.app` (Trackstar disk image) | a write-protected WOZ containing the recorded whole tracks and any half tracks |
 
 Uncompressed, LZW/1 and LZW/2 ShrinkIt archives are read; a GS/OS
 resource fork is left out, and the notification says so.

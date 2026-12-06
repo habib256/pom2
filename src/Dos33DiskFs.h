@@ -82,6 +82,9 @@ public:
     int freeSectors() const;
 
     std::vector<FileInfo> list() const;
+    /// With an error output, refuse an incomplete catalog. Legacy callers
+    /// can still list intact entries before a broken link.
+    std::vector<FileInfo> list(std::string* error) const;
 
     /// The file's data, sector by sector, holes as zeros, the T/S lists'
     /// own sectors excluded. `payload` trims it to what the type says is in

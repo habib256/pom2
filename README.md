@@ -124,6 +124,10 @@ disks (a game's sides) mounts the first; the drive's change button in
 **Drives**, or its entry in the **File** menu, swaps in the others. An archive
 that carries its own `.m3u` playlist mounts the disk the playlist names
 first, and the change button offers the playlist's disks in its order.
+Trackstar captures (`.app`) open as write-protected WOZ images. In the
+Disk Library, open **View contents** to inspect and extract files from
+ProDOS and DOS 3.3 sector images, or **Compare with another image…** to
+find file differences before mounting.
 
 New to the Apple II? With no disk inserted the machine keeps trying to boot, so
 press **F11** to reach the BASIC prompt, type `PRINT "HELLO, APPLE II!"` and

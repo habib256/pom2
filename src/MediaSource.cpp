@@ -1021,7 +1021,7 @@ std::string explainMediaSourceRefusal(const std::string& archive, const std::str
            "and a .gz itself, and takes "
            "the first .dsk, .do, .po, .nib, .nb2, .woz, .moof, .2mg, .hdv, .d13 or .image "
            "inside; it also opens ShrinkIt archives (.shk, .sdk, .bxy), DiskCopy 4.2 "
-           "images (.dc, .dc42) and Applesauce flux captures (.a2r). A damaged archive has to be "
+           "images (.dc, .dc42), Applesauce flux captures (.a2r), and Trackstar images (.app). A damaged archive has to be "
            "downloaded again; an encrypted archive, or a .7z packed with Deflate or BZip2, "
            "has to be unpacked first.";
 }

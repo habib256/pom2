@@ -335,6 +335,8 @@ int runScenario(Scenario sc, const std::string& rom, const std::string& po)
     // be followed here. What makes the rule safe is that the //c firmware
     // never does it: this counter proves so for the whole copy.
     const uint64_t floppyFlushesBefore = floppyCard->getWriteFlushCount();
+    std::vector<uint8_t> floppyBefore;
+    if (sc == Scenario::Plain) floppyCard->driveImage(0).appendMediaSnapshot(floppyBefore);
     mem.pasteText(copy, std::strlen(copy));
 
     if (sc == Scenario::Plain) {
@@ -346,6 +348,12 @@ int runScenario(Scenario sc, const std::string& rom, const std::string& po)
             std::fprintf(stderr, "FAIL [%s]: %llu write burst(s) reached the 5.25\" "
                                  "disk while the guest was only reading it\n",
                          tag, static_cast<unsigned long long>(stray));
+            return 1;
+        }
+        std::vector<uint8_t> floppyAfter;
+        floppyCard->driveImage(0).appendMediaSnapshot(floppyAfter);
+        if (floppyBefore.empty() || floppyAfter != floppyBefore) {
+            std::fprintf(stderr, "FAIL [%s]: the read-only copy changed the floppy surface\n", tag);
             return 1;
         }
     } else {

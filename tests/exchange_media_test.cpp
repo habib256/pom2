@@ -30,6 +30,7 @@
 #include "DiskCopy42.h"
 #include "TwoImgHeader.h"
 #include "ExchangeMedia.h"
+#include "TrackstarImage.h"
 #include "NuFxArchive.h"
 #include "ProDOSDiskFs.h"
 
@@ -538,6 +539,55 @@ void testHostileInput()
     CHECK(!pom2::exchange::convert("x.shk", Bytes(100, 0), images, note, error));
 }
 
+void testTrackstar()
+{
+    constexpr std::size_t record = 6656;
+    Bytes source(80 * record);
+    for (std::size_t i = 0; i < 80; ++i) source[i * record + 128] = 1;
+    source[129] = 0x96;
+    source[130] = 0xaa;
+    source[131] = 0xd5;
+    source[record - 2] = 3;
+    source[record + 129] = 0xba;
+    source[2 * record - 2] = 1;
+
+    std::vector<pom2::exchange::Image> images;
+    std::string note, error;
+    CHECK(pom2::exchange::hasExchangeExtension(".app"));
+    CHECK(pom2::exchange::convert("tracks.APP", source, images, note, error));
+    CHECK(images.size() == 1);
+    if (images.size() != 1) return;
+    CHECK(images[0].name == "tracks.woz");
+    const auto& woz = images[0].bytes;
+    CHECK(woz.size() == 2560);
+    if (woz.size() != 2560) return;
+    CHECK(std::memcmp(woz.data(), "WOZ2", 4) == 0);
+    CHECK(woz[22] == 1);
+    CHECK(woz[88] == 0 && woz[90] == 1 && woz[92] == 0xff);
+    CHECK(woz[260] == 24 && woz[268] == 8);
+    CHECK(woz[1536] == 0xd5 && woz[1537] == 0xaa && woz[1538] == 0x96);
+    CHECK(woz[2048] == 0xba);
+    // Failed TrackStore analysis left actual nibble bytes in a half-track.
+    // Automatic mounting skips it. Explicit recovery retains the buffer at
+    // the same half-track, including its out-of-order bytes.
+    source[3 * record + 129] = 0xdd;
+    source[3 * record + 130] = 0xee;
+    Bytes recovered;
+    CHECK(pom2::trackstar::toWoz(source, recovered, note, error, true));
+    CHECK(recovered.size() == 2560 + 13 * 512);
+    if (recovered.size() > 9000) {
+        CHECK(recovered[92] == 0xff && recovered[94] == 2);
+        CHECK((recovered[276] | recovered[277] << 8) == 6525 * 8);
+        CHECK(recovered[2560 + 6523] == 0xee && recovered[2560 + 6524] == 0xdd);
+    }
+    CHECK(note.find("retained 1 unanalysed") != std::string::npos);
+    source[record - 2] = 0xff;
+    source[record - 1] = 0xff;
+    CHECK(!pom2::exchange::convert("tracks.APP", source, images, note, error));
+    source.resize(source.size() - 1);
+    CHECK(!pom2::exchange::convert("tracks.APP", source, images, note, error));
+}
+
 } // namespace
 
 int main()
@@ -553,6 +603,7 @@ int main()
     testDiskCopy();
     testA2r2();
     testA2r3();
+    testTrackstar();
     testHostileInput();
     if (g_fail) {
         std::fprintf(stderr, "exchange_media: %d check(s) failed\n", g_fail);

@@ -442,6 +442,12 @@ set(SOURCES
     src/DiskImageWozFlux.cpp
     src/DiskImage_WriteBack.cpp
     src/DiskLibrary_ImGui.cpp
+    src/DiskLibrary_Catalog.cpp
+    src/DiskLibrary_BlockMap.cpp
+    src/DiskFilePreview.cpp
+    src/DiskCatalog.cpp
+    src/Dos33DiskFs.cpp
+    src/ProDOSImageFile.cpp
     src/EchoPlusCard.cpp
     src/EchoPlusTMS5220Card.cpp
     src/EchoPlusTMS5220Snapshot.cpp
@@ -686,6 +692,7 @@ set(SOURCES
     src/MediaSource.cpp
     src/ExchangeMedia.cpp
     src/A2rFlux.cpp
+    src/TrackstarImage.cpp
     src/NuFxArchive.cpp
     src/DiskCopy42.cpp
     src/SpeakerDevice.cpp
@@ -1122,6 +1129,9 @@ set(POM2_FRONTEND_SOURCES
     src/BlockVolumeMap.cpp
     src/DiskSurface35.cpp
     src/DiskLibrary_ImGui.cpp
+    src/DiskLibrary_Catalog.cpp
+    src/DiskLibrary_BlockMap.cpp
+    src/DiskFilePreview.cpp
     src/HdvController_ImGui.cpp
     src/JoystickInput.cpp
     src/JoystickPanel_ImGui.cpp
@@ -1262,6 +1272,7 @@ set(POM2_MEDIA_HEADERS
 )
 
 set(POM2_MEDIA_SOURCES
+    src/DiskCatalog.cpp
     src/CpmDiskFs.cpp
     src/Dos33DiskFs.cpp
     src/ApplesoftListing.cpp
@@ -1387,6 +1398,7 @@ set(POM2_RUNTIME_SOURCES
     src/MediaSource.cpp
     src/ExchangeMedia.cpp
     src/A2rFlux.cpp
+    src/TrackstarImage.cpp
     src/NuFxArchive.cpp
     src/DiskCopy42.cpp
     src/Apple2Display.cpp
@@ -2771,6 +2783,7 @@ add_executable(pom2_headless
     src/MediaSource.cpp
     src/ExchangeMedia.cpp
     src/A2rFlux.cpp
+    src/TrackstarImage.cpp
     src/NuFxArchive.cpp
     src/DiskCopy42.cpp
     src/ProDOSDiskFs.cpp
@@ -2924,6 +2937,10 @@ endif()
 if(NOT EMSCRIPTEN)
 add_executable(pom2_disk
     src/pom2_disk.cpp
+    src/DiskCatalog.cpp
+    src/Dos33DiskFs.cpp
+    src/ProDOSImageFile.cpp
+    src/TrackstarImage.cpp
     src/DiskBuilder.cpp
     src/ProDOSDiskFs.cpp
     src/WozRecover.cpp

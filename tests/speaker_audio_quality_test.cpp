@@ -36,10 +36,53 @@ double rms(const std::vector<float>& samples)
     }
     return std::sqrt(energy / (samples.size() - samples.size() / 2));
 }
+
+double amplitudeAt(const std::vector<float>& samples, uint32_t rate, double frequency)
+{
+    constexpr double tau = 6.283185307179586;
+    const std::size_t first = rate / 50;
+    const std::size_t end = samples.size() - first;
+    double inPhase = 0, quadrature = 0;
+    for (std::size_t i = first; i < end; ++i) {
+        const double phase = tau * frequency * i / rate;
+        inPhase += samples[i] * std::cos(phase);
+        quadrature += samples[i] * std::sin(phase);
+    }
+    return 2 * std::hypot(inPhase, quadrature) / (end - first);
+}
+
+void testPwmMusic()
+{
+    // Same class of signal as Archon: software toggles $C030 with a fast
+    // carrier, varying its duty cycle to encode an audible tone.
+    constexpr uint32_t rate = 48000;
+    constexpr double seconds = 0.1, tone = 500.0;
+    constexpr unsigned period = 72;
+    constexpr double tau = 6.283185307179586;
+    const double carrier = POM2_CPU_CLOCK_HZ / period;
+    SpeakerDevice speaker;
+    speaker.setSampleRate(rate);
+    for (uint64_t cycle = 0; cycle + period < POM2_CPU_CLOCK_HZ * seconds; cycle += period) {
+        const auto high = static_cast<uint64_t>(std::lround(period *
+            (0.50 + 0.30 * std::sin(tau * tone * cycle / POM2_CPU_CLOCK_HZ))));
+        speaker.recordToggle(cycle);
+        speaker.recordToggle(cycle + high);
+    }
+    std::vector<float> samples(static_cast<std::size_t>(rate * seconds));
+    for (std::size_t off = 0; off < samples.size(); off += 127)
+        speaker.fillAudioBuffer(samples.data() + off,
+            static_cast<int>(std::min<std::size_t>(127, samples.size() - off)));
+    const double audible = amplitudeAt(samples, rate, tone);
+    const double residual = amplitudeAt(samples, rate, carrier);
+    std::printf("PWM: %.0f Hz tone %.6f, %.0f Hz carrier %.6f\n", tone, audible, carrier, residual);
+    assert(audible > 0.10 && audible < 0.15);
+    assert(residual < audible * 0.5);
+}
 }
 
 int main()
 {
+    testPwmMusic();
     for (uint32_t rate : {44100u, 48000u, 96000u}) {
         const double tone = rms(render(rate, 1000));
         // A square wave above host Nyquist must not fold into a loud audible

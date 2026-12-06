@@ -5,6 +5,7 @@
 #include "ExchangeMedia.h"
 
 #include "A2rFlux.h"
+#include "TrackstarImage.h"
 #include "DiskBuilder.h"
 #include "DiskCopy42.h"
 #include "NuFxArchive.h"
@@ -265,7 +266,7 @@ std::string prodosName(const std::string& name)
 bool hasExchangeExtension(const std::string& fileName)
 {
     const std::string ext = extensionOf(fileName);
-    for (const char* e : {".shk", ".sdk", ".bxy", ".sea", ".dc", ".dc42", ".a2r"})
+    for (const char* e : {".shk", ".sdk", ".bxy", ".sea", ".dc", ".dc42", ".a2r", ".app"})
         if (ext == e) return true;
     return false;
 }
@@ -286,6 +287,12 @@ bool convert(const std::string& fileName, const std::vector<uint8_t>& bytes,
 {
     images.clear();
     note.clear();
+    if (extensionOf(fileName) == ".app") {
+        std::vector<uint8_t> woz;
+        if (!trackstar::toWoz(bytes, woz, note, error)) return false;
+        images.push_back({hostLeaf(stemOf(fileName)) + ".woz", std::move(woz)});
+        return true;
+    }
     if (nufx::looksLikeNuFx(bytes)) return convertShrinkIt(fileName, bytes, images, note, error);
     if (a2r::looksLikeA2r(bytes)) {
         std::vector<uint8_t> woz;

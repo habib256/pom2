@@ -199,6 +199,20 @@ int main()
     std::vector<uint8_t> disk(143360);
     for (std::size_t i = 0; i < disk.size(); ++i) disk[i] = uint8_t(i * 13 + (i >> 8));
 
+    {
+        const auto trackstar = dir / "capture.app";
+        std::vector<uint8_t> bytes(40 * 6656);
+        bytes[129] = 0xff;
+        bytes[6656 - 2] = 1;
+        put(trackstar, bytes);
+        CHECK(pom2::needsMediaResolve(trackstar.string()));
+        const auto got = pom2::resolveMediaSource(trackstar.string(), cache);
+        CHECK(got.ok && fs::path(got.localPath).extension() == ".woz");
+        const auto woz = get(got.localPath);
+        CHECK(woz.size() == 2048 && woz[22] == 1);
+        CHECK(get(trackstar.string()) == bytes);
+    }
+
     // 0. Hostile zip offsets (bug hunt 2026-11-17). The bounds were `cd + 46
     //    > n`, which wraps on wasm32 for a uint32 offset near 4 GiB and read
     //    before the buffer (ASan, browser build). On 64-bit the old form held,

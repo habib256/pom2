@@ -1,0 +1,55 @@
+// POM2 — SPDX-License-Identifier: GPL-3.0-or-later
+#include "DiskFilePreview.h"
+#include "hgrpaint/HgrConvert.h"
+#include "hgrpaint/HgrPaintModel.h"
+
+#include <algorithm>
+#include <cassert>
+#include <vector>
+
+int main()
+{
+    using pom2::previewDiskFile;
+    assert(previewDiskFile(true, 4, 0, {'A', '\r', '\n', 'B', '\r', 'C'}).text == "A\nB\nC");
+    assert(previewDiskFile(false, 0, 0, {0xc1, 0x8d, 0xc2, 0, 0xc3}).text == "A\nB C");
+    assert(previewDiskFile(true, 4, 0, std::vector<uint8_t>(70'000, 'A')).text.size() == 65536);
+
+    const std::vector<uint8_t> applesoft{0x07, 0x08, 10, 0, 0xba, '1', 0, 0, 0};
+    for (bool prodos : {false, true}) {
+        assert(previewDiskFile(prodos, prodos ? 0xfc : 2, 0, applesoft).text == "10 PRINT 1\n");
+        assert(previewDiskFile(prodos, prodos ? 0xfa : 1, 0,
+                               {9, 5, 0, 0x4d, 0x36, 0xb9, 0xa8, 3, 1}).text.find("936") != std::string::npos);
+    }
+    assert(!previewDiskFile(true, 0xfc, 0, {0x07, 0x08, 10, 0, 0xba}).message.empty());
+    assert(!previewDiskFile(true, 0xfa, 0, {5, 10, 0, 1}).message.empty());
+
+    std::vector<uint8_t> hgr(8192, 0x55);
+    const auto screen = previewDiskFile(false, 4, 0x4000, hgr);
+    assert(screen.width == 280 && screen.height == 192);
+    assert(previewDiskFile(true, 6, 0x2000, hgr).rgba == screen.rgba);
+    hgr.resize(8184);
+    assert(previewDiskFile(true, 8, 0, hgr).rgba == screen.rgba);
+    assert(previewDiskFile(true, 6, 0x800, hgr).rgba.empty());
+
+    // PackBytes: literal, repeat byte, repeat four-byte pattern, then a
+    // four-byte run. These commands produce the same uniform HGR page.
+    std::vector<uint8_t> packed{3, 0x55, 0x55, 0x55, 0x55, 0x43, 0x55, 0x81,
+                                0x55, 0x55, 0x55, 0x55, 0xfb, 0x55};
+    for (int i = 0; i < 31; ++i) {
+        packed.push_back(0xff);
+        packed.push_back(0x55);
+    }
+    // The initial commands expand to 256 bytes.
+    assert(previewDiskFile(true, 8, 0x4000, packed).rgba == screen.rgba);
+    packed.pop_back();
+    assert(previewDiskFile(true, 8, 0x4000, packed).rgba.empty());
+
+    std::vector<uint8_t> dhgr(16384);
+    std::fill_n(dhgr.begin(), 8192, 0x55);
+    const auto doubleScreen = previewDiskFile(true, 8, 0, dhgr);
+    assert(doubleScreen.width == 560 && doubleScreen.height == 192);
+    uint32_t expected[560]{};
+    const int row = hgrpaint::hgrByteOffset(0, 24);
+    hgrpaint::dhgrDecodeScanlineRgb(dhgr.data() + row, dhgr.data() + 8192 + row, expected);
+    assert(std::equal(expected, expected + 560, doubleScreen.rgba.data() + 560 * 24));
+}
