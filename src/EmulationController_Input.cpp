@@ -230,7 +230,7 @@ const char* EmulationController::inputRecordingRefusalLocked() const
         return "A recording or a playback is already running.";
     if (inputRecordingWaiting_.load())
         return "The last recording has not been saved yet.";
-    if (scrubIndex_.load() != pom2::RewindBuffer::kNoFrame)
+    if (rewindScrubbing())
         return "The Rewind panel is scrubbing: press Play there first.";
     if (cardHoldsHostConnection())
         return "A card is connected to the outside (a network socket, a serial peer\n"
@@ -418,14 +418,16 @@ bool EmulationController::putBackInputRecording(std::vector<pom2::TimedInput> en
     return true;
 }
 
-bool EmulationController::beginInputPlaybackLocked(std::vector<pom2::TimedInput> entries, std::string& error)
+bool EmulationController::validateInputPlaybackStartLocked(
+    const std::vector<pom2::TimedInput>& entries, std::string& error)
 {
-    InputJournalState& j = *inputJournal_;
-    if (j.mode.load() != kOff) { error = "A recording or a playback is already running."; return false; }
+    if (inputJournalMode() != InputJournalMode::Off) {
+        error = "A recording or a playback is already running.";
+        return false;
+    }
     if (entries.size() < 2 || entries[0].event.kind != pom2::InputEvent::Kind::Start) {
         error = "This recording has no start."; return false;
     }
-    const uint64_t now = mem.getCycleCounter();
     // The mouse baseline and the levels (beginInputRecordingLocked): bounded
     // as the file decoder bounds them, since entries need not come from a file.
     const int32_t mouseXY = entries[0].event.b;
@@ -443,6 +445,12 @@ bool EmulationController::beginInputPlaybackLocked(std::vector<pom2::TimedInput>
         error = "This recording's game port and keyboard levels are damaged.";
         return false;
     }
+    return true;
+}
+
+bool EmulationController::beginInputPlaybackLocked(std::vector<pom2::TimedInput> entries, std::string& error)
+{
+    if (!validateInputPlaybackStartLocked(entries, error)) return false;
     // The clocks too (InputEvent.h, clockEntryIsSane): a ratio of 0 would
     // reach the beam as an infinite clock ratio, a 1 Hz machine clock every
     // Z80 card as millions of T-states per 6502 cycle.
@@ -456,14 +464,18 @@ bool EmulationController::beginInputPlaybackLocked(std::vector<pom2::TimedInput>
             return false;
         }
     }
-    if (entries[0].cycle != now) {
+    InputJournalState& j = *inputJournal_;
+    const auto& start = entries.front();
+    const int32_t mouseXY = start.event.b;
+    const int32_t mouseButton = start.event.c;
+    if (start.cycle != mem.getCycleCounter()) {
         error = "The machine does not stand where the recording starts (its session did not\n"
                 "load the same machine).";
         return false;
     }
     // Before the fingerprint: the key latch is in the 64 KiB it hashes.
-    (void)loadStartLevels(mem, levels, /*apply=*/true);
-    if (entries[0].event.hash != machineFingerprintLocked()) {
+    (void)loadStartLevels(mem, start.event.text, /*apply=*/true);
+    if (start.event.hash != machineFingerprintLocked()) {
         error = "The machine does not stand where the recording starts (its session did not\n"
                 "load the same machine).";
         return false;

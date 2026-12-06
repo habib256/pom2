@@ -51,6 +51,8 @@ public:
     /// card's bus ticks at the standard's clock: MidiOutputCoordinator).
     void start(uint64_t startCycle, double cpuHz);
     bool recording() const { return recording_; }
+    /// Whether a message belongs in a Standard MIDI File.
+    static bool isRecordable(const MidiMessage& m);
     void add(const MidiMessage& m);
     /// The stamps start over (the card was rebuilt — Slot Config's Apply, a
     /// profile switch, a session that rebuilt the machine — and a new card

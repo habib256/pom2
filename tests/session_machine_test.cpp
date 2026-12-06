@@ -38,6 +38,7 @@
 #include "TestTempPath.h"
 #include "Utf8Path.h"
 #include <cassert>
+#include <ctime>
 #include <future>
 #include <stdexcept>
 #include <thread>
@@ -954,6 +955,31 @@ void quickSlots()
     auto redone = slots.run(*ctrl, QuickSlots::Action::UndoLoad, 0, false);
     assert(redone.ok && "a second undo redoes");
     { auto state = ctrl->lockState(); assert(state.cpu().getProgramCounter() == 0x1111); }
+    // Two windows share the numbered saves. Each has its own live machine
+    // and must undo its own quick load.
+    std::filesystem::path otherCheckpoint;
+    {
+        QuickSlots otherSlots;
+        otherSlots.setDefaultDirectory(dir);
+        auto other = std::make_unique<EmulationController>();
+        other->setMachineId(snapshotMachineId(SystemProfile::AppleIIPlus));
+        { auto state = other->lockState(); state.cpu().setProgramCounter(0x5555); }
+        assert(!otherSlots.run(*other, QuickSlots::Action::UndoLoad, 0, false).ok);
+        assert(otherSlots.run(*other, QuickSlots::Action::Load, 1, false).ok);
+        assert(slots.run(*ctrl, QuickSlots::Action::UndoLoad, 0, false).ok);
+        {
+            auto state = ctrl->lockState();
+            assert(state.cpu().getProgramCounter() == 0x2222 &&
+                   "undo restored another window's machine");
+        }
+        assert(otherSlots.run(*other, QuickSlots::Action::UndoLoad, 0, false).ok);
+        { auto state = other->lockState(); assert(state.cpu().getProgramCounter() == 0x5555); }
+        assert(slots.run(*ctrl, QuickSlots::Action::UndoLoad, 0, false).ok);
+        otherCheckpoint = otherSlots.undoPath();
+        assert(std::filesystem::exists(otherCheckpoint));
+    }
+    assert(!std::filesystem::exists(otherCheckpoint));
+    assert(std::filesystem::exists(slots.undoPath()));
     assert(!slots.run(*ctrl, QuickSlots::Action::Save, 10, false).ok);
     // A slot this build cannot load: refused, and the undo of the previous
     // load is still the one it was (it used to be overwritten first).
@@ -969,9 +995,11 @@ void quickSlots()
         auto refused = slots.run(*ctrl, QuickSlots::Action::Load, 2, false);
         assert(!refused.ok && refused.message.find("not loaded") != std::string::npos);
         assert(readAll(slots.undoPath()) == undoBefore && "a refused load keeps the undo file");
-        for (const auto& entry : std::filesystem::directory_iterator(dir))
-            assert(entry.path().filename().u8string().find(".pending.") == std::string::npos &&
-                   "no sibling left behind");
+        for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+            if (entry.path().filename().u8string().rfind("undo-last-load", 0) == 0)
+                assert(std::filesystem::equivalent(entry.path(), slots.undoPath()) &&
+                       "no extra checkpoint left behind");
+        }
         auto undoAfterRefusal = slots.run(*ctrl, QuickSlots::Action::UndoLoad, 0, false);
         assert(undoAfterRefusal.ok);
         { auto state = ctrl->lockState(); assert(state.cpu().getProgramCounter() == 0x2222); }
@@ -984,7 +1012,8 @@ void quickSlots()
     // writable anyway (running as root).
     {
         namespace fs = std::filesystem;
-        assert(fs::exists(slots.undoPath()));
+        const auto stalePath = slots.undoPath();
+        assert(fs::exists(stalePath));
         fs::permissions(dir, fs::perms::owner_read | fs::perms::owner_exec, fs::perm_options::replace);
         bool writable = false;
         { std::ofstream probe(dir / "probe.tmp"); writable = probe.good(); }
@@ -996,7 +1025,7 @@ void quickSlots()
             auto loadedNoUndo = slots.run(*ctrl, QuickSlots::Action::Load, 1, false);
             assert(loadedNoUndo.ok && loadedNoUndo.message.find("no undo") != std::string::npos);
             { auto state = ctrl->lockState(); assert(state.cpu().getProgramCounter() == 0x1111); }
-            assert(fs::exists(slots.undoPath()) && "the stale file could not be removed");
+            assert(fs::exists(stalePath) && "the stale file could not be removed");
             auto staleUndo = slots.run(*ctrl, QuickSlots::Action::UndoLoad, 0, false);
             assert(!staleUndo.ok && staleUndo.message.find("No load to undo") != std::string::npos);
             { auto state = ctrl->lockState(); assert(state.cpu().getProgramCounter() == 0x1111 &&
@@ -1006,7 +1035,7 @@ void quickSlots()
         if (!writable) {
             // Removable again: the next undo clears it, and still loads nothing.
             assert(!slots.run(*ctrl, QuickSlots::Action::UndoLoad, 0, false).ok);
-            assert(!fs::exists(slots.undoPath()));
+            assert(!fs::exists(stalePath));
             { auto state = ctrl->lockState(); assert(state.cpu().getProgramCounter() == 0x1111); }
         }
     }
@@ -1020,6 +1049,49 @@ void quickSlots()
     for (const auto& entry : std::filesystem::directory_iterator(dir))
         found = found || entry.path().filename().u8string().rfind("part4-", 0) == 0;
     assert(found && "the timestamped file, named after the session");
+
+    // Fill the original suffix range across the clock boundary around this
+    // save. A busy timestamp must still produce a new archive.
+    QuickSlots::anchorOn((dir / "busy.pom2session").u8string());
+    const auto now = std::time(nullptr);
+    std::vector<std::filesystem::path> occupied;
+    for (int seconds = -1; seconds <= 8; ++seconds) {
+        const std::time_t when = now + seconds;
+        std::tm local{};
+#ifdef _WIN32
+        localtime_s(&local, &when);
+#else
+        localtime_r(&when, &local);
+#endif
+        char stamp[32];
+        std::strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &local);
+        const std::string base = std::string("busy-") + stamp;
+        for (int n = 1; n <= 99; ++n) {
+            const auto path = dir / (base + (n == 1 ? "" : "-" + std::to_string(n)) + ".pom2session");
+            std::ofstream(path, std::ios::binary) << "previous save";
+            occupied.push_back(path);
+        }
+    }
+    const auto crowded = slots.run(*ctrl, QuickSlots::Action::SaveNew, 0, false);
+    assert(crowded.ok);
+    for (const auto& path : occupied) {
+        std::ifstream in(path, std::ios::binary);
+        const std::string contents{std::istreambuf_iterator<char>(in), {}};
+        if (contents != "previous save")
+            std::fprintf(stderr, "Timestamped quick save changed %s\n", path.filename().u8string().c_str());
+        assert(contents == "previous save");
+    }
+    std::filesystem::path created;
+    for (const auto& entry : std::filesystem::directory_iterator(dir)) {
+        const auto name = entry.path().filename().u8string();
+        if (name.rfind("busy-", 0) != 0 ||
+            std::find(occupied.begin(), occupied.end(), entry.path()) != occupied.end()) continue;
+        assert(created.empty());
+        created = entry.path();
+    }
+    assert(!created.empty());
+    std::string error;
+    assert(loadSessionFile(*ctrl, created.u8string(), error));
     std::filesystem::remove_all(dir);
 }
 

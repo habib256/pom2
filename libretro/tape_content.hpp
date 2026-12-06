@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "CassetteRecords.h"
 #include "machine_profile.hpp"
 
 #include <filesystem>
@@ -17,7 +18,8 @@ bool isTapeFile(const std::filesystem::path& path);
 // What a program tape holds, read before the machine is built
 // (pom2::Core::readCassetteRecords), and how to load it.
 struct TapePlan {
-    enum class Kind { IntegerBasic, Applesoft, Binary } kind = Kind::Binary;
+    using Kind = cassette::TapeKind;
+    Kind kind = Kind::Binary;
     std::size_t length = 0;              // the program or dump, in bytes
     std::vector<MachineKind> prefer;     // machines whose ROM loads it, best first
 };

@@ -293,14 +293,17 @@ int main()
         check(b.writeBlock(2, blk.data()) && b.saveDirty() && firstByteOfBlock(p, 2) == 0xA1, "a first save lands");
         blk.assign(kBlk, 0xA2);
         check(b.writeBlock(3, blk.data()) && b.saveDirty() && firstByteOfBlock(p, 3) == 0xA2, "and a second");
-        // Another program replaces the file (other bytes, another size).
-        writeRaw(p, 32, 0x77);
+        // A sync tool can replace bytes while keeping both size and mtime.
+        const auto sourceTime = fs::last_write_time(p);
+        writeRaw(p, 16, 0x77);
+        fs::last_write_time(p, sourceTime);
+        check(fs::last_write_time(p) == sourceTime, "replacement keeps the source mtime");
         blk.assign(kBlk, 0xB1);
         check(b.writeBlock(4, blk.data()), "the guest writes on");
         // One save call does both steps (refuse, then divert): a quit or a
         // card destructor saves once.
         check(b.saveDirty() && !b.hasUnsavedChanges(), "the save lands, in a copy");
-        check(firstByteOfBlock(p, 4) == 0x77 && fs::file_size(p) == 32 * kBlk, "the foreign file is untouched");
+        check(firstByteOfBlock(p, 4) == 0x77 && fs::file_size(p) == 16 * kBlk, "the foreign file is untouched");
         const fs::path copy = b.path();
         check(copy != p && copy.filename().string().find("synced.guest-") == 0 && fs::file_size(copy) == 16 * kBlk,
               "the copy sits beside the image, the whole volume");
@@ -317,7 +320,10 @@ int main()
         // then left alone and the guest's disk goes, whole, to a fresh copy
         // (bug hunt 2026-12-01; before, its blocks were merged into whatever
         // had been put there: the copy carried no stamp to check against).
-        writeRaw(copy, 24, 0x66);
+        const auto copyTime = fs::last_write_time(copy);
+        writeRaw(copy, 16, 0x66);
+        fs::last_write_time(copy, copyTime);
+        check(fs::last_write_time(copy) == copyTime, "replacement keeps the copy mtime");
         blk.assign(kBlk, 0xB3);
         check(b.writeBlock(6, blk.data()) && b.saveDirty() && !b.hasUnsavedChanges(),
               "the save lands, in a new copy");
@@ -325,7 +331,7 @@ int main()
         check(copy2 != copy && copy2 != p &&
                   copy2.filename().string().find("synced.guest-") == 0,
               "a fresh copy beside the image");
-        check(fs::file_size(copy) == 24 * kBlk && firstByteOfBlock(copy, 6) == 0x66,
+        check(fs::file_size(copy) == 16 * kBlk && firstByteOfBlock(copy, 6) == 0x66,
               "the rewritten copy is left as the other program wrote it");
         check(fs::exists(copy2) && fs::file_size(copy2) == 16 * kBlk &&
                   firstByteOfBlock(copy2, 2) == 0xA1 && firstByteOfBlock(copy2, 5) == 0xB2 &&

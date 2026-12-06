@@ -298,6 +298,50 @@ int main()
                "the abandoned future survived a resume through Play");
     }
 
+    // Play followed by Stop before the next capture must still commit the
+    // branch. Shrinking history in that interval can shift the chosen frame
+    // or evict it, so the cut must use the frame's cycle.
+    for (const size_t cap : { size_t(20), size_t(16), size_t(1) }) {
+        EmulationController m(AudioDevice::OutputMode::Offline);
+        m.memory().memWrite(0x0800, 0x4C);   // JMP $0800
+        m.memory().memWrite(0x0801, 0x00);
+        m.memory().memWrite(0x0802, 0x08);
+        m.cpu().setProgramCounter(0x0800);
+        m.rewind().setEnabled(true);
+        m.setMode(EmulationController::Mode::Running);
+        for (int i = 0; i < 20; ++i) m.tickFrame();
+        assert(ringSize(m) == 20);
+        assert(m.rewindBeginScrub());
+        constexpr size_t branchFrame = 8;
+        assert(m.rewindSeek(branchFrame) == branchFrame);
+        const uint64_t branchCycle = liveCycle(m);
+        const uint64_t discardedCycle = frameCycle(m, branchFrame + 1);
+
+        m.setMode(EmulationController::Mode::Running);
+        m.setMode(EmulationController::Mode::Stopped);   // no frame captured
+        m.rewind().setMaxFrames(cap);
+        assert(m.rewindBeginScrub() == (cap > 1) &&
+               "the old branch became the entire rewind history");
+        if (cap > 1) {
+            assert(ringSize(m) == cap - (19 - branchFrame) &&
+                   "a second scrub exposed frames from the abandoned future");
+            assert(m.rewindSeekToCycle(discardedCycle) == ringSize(m) - 1);
+            assert(liveCycle(m) == branchCycle);
+
+            const size_t previous = ringSize(m) - 2;
+            assert(m.rewindSeek(previous) == previous);
+            const uint64_t stepFrom = liveCycle(m);
+            assert(m.requestStep());
+            m.tickFrame();
+            assert(liveCycle(m) == stepFrom + 3);   // one JMP
+            assert(ringSize(m) == previous + 1);
+            assert(frameCycle(m, previous) == stepFrom);
+        } else {
+            assert(ringSize(m) == 0);
+            assert(m.rewindSeekToCycle(discardedCycle) == pom2::RewindBuffer::kNoFrame);
+        }
+    }
+
     // ── (8) A media write clears the ring (bug hunt #2, items S3/S4/S5) ───
     //
     // The ring never captures the MEDIA of a block device (up to 32 MiB), a

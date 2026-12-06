@@ -230,13 +230,12 @@ have their own 32 MiB bound and supported-device restrictions.
 supported configuration into checkpoints every ten seconds and on page hide.
 The archive and running/stopped mode are stored under the existing IndexedDB
 mount. Startup restores after the initial boot actions have settled. Hiding a
-running tab saves its intended running mode, rather than the temporary pause
-introduced by tab visibility. Disabling the option removes its enable marker;
-the previous archive remains available. An unsupported configuration, a
-corrupt archive or failed save suspends checkpointing and leaves an error in
-the menu; retry explicitly after correcting the configuration. Failed restore
-never falls back to a CPU/RAM-only snapshot. The default browser //c topology
-and writable floppy images are supported. IndexedDB flushes are asynchronous: an
+running tab saves its intended running mode in the archive and in the marker.
+Disabling the option removes its enable marker and attempts to remove both
+archives. An unsupported configuration, an unreadable pair of archives,
+or a failed save suspends checkpointing and leaves an error in the menu.
+Retry explicitly after correcting the configuration. The default browser //c
+topology and writable floppy images are supported. IndexedDB flushes are asynchronous: an
 abrupt browser termination may lose changes since the last completed flush.
 
 Checkpoint files alternate between `browser-resume.pom2session` and
@@ -245,8 +244,13 @@ Checkpoint files alternate between `browser-resume.pom2session` and
 running/stopped mode. A checkpoint writes the inactive file before atomically
 publishing the marker, so a failed capture/write does not replace the active
 checkpoint. This publication happens in the mounted filesystem; IndexedDB
-durability still depends on the asynchronous flush. A corrupt active archive
-or marker suspends resume rather than silently selecting the other generation.
+durability still depends on the asynchronous flush. If the marked archive
+cannot be loaded, POM2 tries the other archive. It restores that archive's
+own run state, defaulting to stopped if the section is absent. POM2 repairs
+the marker to point at the restored archive before writing another checkpoint.
+A corrupt marker suspends resume. Visits from a setup link or an embed read
+the marker without loading a saved machine. A later **Retry with current
+configuration** still writes to the inactive generation first.
 
 After selecting a supported configuration, use:
 

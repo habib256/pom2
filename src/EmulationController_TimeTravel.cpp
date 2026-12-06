@@ -171,6 +171,21 @@ bool EmulationController::cardHoldsHostConnection() const
     return false;
 }
 
+void EmulationController::applyPendingRewindCutLocked()
+{
+    const uint64_t cycle = rewindCutCycle_.exchange(kNoScrubCycle);
+    if (cycle == kNoScrubCycle || rewind_.empty() || rewind_.newestCycle() <= cycle) return;
+    if (cycle < rewind_.oldestCycle()) rewind_.clear();
+    else rewind_.truncateAfter(rewind_.indexForCycle(cycle));
+}
+
+void EmulationController::rewindTapeTo(size_t index)
+{
+    // After flushAudioForRewind: its resetForTimeJump re-bases the deck's
+    // clock, which rewindRecordingTo then places relative to the frame.
+    if (tape) tape->rewindRecordingTo(rewind_.infoAt(index).sideMark);
+}
+
 void EmulationController::rebaseReplayBarriers(uint64_t cycle)
 {
     // The machine was set back to a frame at `cycle` and its future dropped
@@ -253,7 +268,7 @@ bool EmulationController::debugCanStepBack(const char** why) const
     else if (!rewind_.enabled())
         reason = "The rewind is not recording: tick Rec here (or Record in the\n"
                  "Rewind panel), then run - going back needs its history.";
-    else if (scrubIndex_.load() != pom2::RewindBuffer::kNoFrame)
+    else if (rewindScrubbing())
         // The Rewind panel's cursor stands on a frame of the past, with the
         // frames after it still in the ring: a replay from here would land
         // in that future. Resuming (Play) makes this frame the present.
@@ -421,8 +436,8 @@ bool EmulationController::landAfterReplay(size_t frame, long instructions, doubl
     noteTimeJump(/*keepDebuggerMeasurements=*/true);   // the caller trims the history
     rewindTapeTo(frame);
     rewind_.truncateAfter(frame);
-    scrubIndex_.store(pom2::RewindBuffer::kNoFrame);
-    resumeTruncate_.store(pom2::RewindBuffer::kNoFrame);
+    scrubCycle_.store(kNoScrubCycle);
+    rewindCutCycle_.store(kNoScrubCycle);
     processor.setDebugHook(debugger_.get());  // noteTimeJump re-synced it
     for (long i = 0; ok && i < instructions; ++i) replayOne();
     (void)processor.takeInterruptEntered();
@@ -687,6 +702,7 @@ bool EmulationController::standsOn(const ReplayWitness& w) const
 
 void EmulationController::reconcileOutsideBeforeExecuting()
 {
+    applyPendingRewindCutLocked();
     // Something arrived from outside while the machine stood still, and it
     // is about to execute with it. A frame of the machine as it stands now
     // — new input included — is captured and the barrier put on it: the
@@ -770,6 +786,7 @@ bool EmulationController::debugStepBack()
     const pom2::HeatReplayMute heatMute;   // to the end of the verb, every exit (header)
     const pom2::HostReplayMute hostMute;   // no card touches the host meanwhile (HostIoEpoch.h)
     noteMediaWrite();               // a pending irreversible write empties the ring
+    applyPendingRewindCutLocked();
     if (!debugCanStepBack()) return false;
     const uint64_t now = mem.getCycleCounter();
     const uint64_t epoch = outsideEpoch();
@@ -818,6 +835,7 @@ bool EmulationController::debugRunBack()
     const pom2::HeatReplayMute heatMute;   // to the end of the verb, every exit (header)
     const pom2::HostReplayMute hostMute;   // no card touches the host meanwhile (HostIoEpoch.h)
     noteMediaWrite();
+    applyPendingRewindCutLocked();
     if (!debugCanStepBack()) return false;
     const uint64_t now = mem.getCycleCounter();
     const uint64_t epoch = outsideEpoch();

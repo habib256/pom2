@@ -2907,7 +2907,8 @@ add_executable(test_cassette_records
     cassette_records_test.cpp
     ${CMAKE_SOURCE_DIR}/src/CassetteRecords.cpp
 )
-target_include_directories(test_cassette_records PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_include_directories(test_cassette_records PRIVATE
+    ${CMAKE_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/include)
 add_test(NAME cassette_records COMMAND test_cassette_records)
 set_tests_properties(cassette_records PROPERTIES TIMEOUT 20)
 
@@ -2944,10 +2945,10 @@ target_include_directories(test_host_file_import PRIVATE ${CMAKE_SOURCE_DIR}/src
 add_test(NAME host_file_import COMMAND test_host_file_import)
 set_tests_properties(host_file_import PROPERTIES TIMEOUT 20)
 
-# ─── The three disk tools, as a user types them (disk_tools_smoke.cmake) ───
-# Arguments, exit codes, the names `get` gives and `put` reads back, and that
-# pom2_disk, pom2_dos33 and pom2_prodos agree with each other.
-if(TARGET pom2_disk AND TARGET pom2_dos33 AND TARGET pom2_prodos)
+# ─── The disk tools, as a user types them (disk_tools_smoke.cmake) ───
+# Arguments, exit codes, output safety and host-file round trips across the
+# disk builders and filesystem tools.
+if(TARGET pom2_disk AND TARGET pom2_dos33 AND TARGET pom2_prodos AND TARGET pom2_cpm)
     add_test(NAME disk_tools_smoke
              COMMAND ${CMAKE_COMMAND}
                      -DTOOLS=$<TARGET_FILE_DIR:pom2_disk>
@@ -13418,7 +13419,8 @@ pom2_add_headless_test(test_text_screen_capture
 
 pom2_add_headless_test(test_screenshot_export
     NAME screenshot_export TIMEOUT 10
-    SOURCES screenshot_export_test.cpp ${CMAKE_SOURCE_DIR}/src/ScreenshotExport.cpp)
+    SOURCES screenshot_export_test.cpp ${CMAKE_SOURCE_DIR}/src/ScreenshotExport.cpp
+    LINK_LIBRARIES Threads::Threads)
 
 # An IWM access is stamped at its own bus cycle, not the instruction start:
 # the //c+ on-board IWM and the Liron card's (bug hunt 2026-11-07). One

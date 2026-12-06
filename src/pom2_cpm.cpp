@@ -194,6 +194,11 @@ int main(int argc, char** argv)
         // marks a converted file on the way back.
         const std::string out = args.size() == 4
             ? args[3] : pom2::cpmfs::hostNameForCpm(args[2], asText);
+        std::error_code sameError;
+        if (std::filesystem::equivalent(pom2::fsPath(imagePath), pom2::fsPath(out), sameError)) {
+            std::fprintf(stderr, "%s: output points to the source image\n", out.c_str());
+            return 1;
+        }
         std::ofstream f(pom2::fsPath(out), std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
         if (!f) { std::fprintf(stderr, "%s: write failed\n", out.c_str()); return 1; }

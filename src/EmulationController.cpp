@@ -644,8 +644,8 @@ void EmulationController::start()
     // End the scrub setMode() would have: stop() leaves one standing, and
     // a profile switch then ran on "scrubbing" — no floppy autosave for the
     // session (bug hunt round five).
-    scrubIndex_.store(pom2::RewindBuffer::kNoFrame);
-    resumeTruncate_.store(pom2::RewindBuffer::kNoFrame);
+    scrubCycle_.store(kNoScrubCycle);
+    rewindCutCycle_.store(kNoScrubCycle);
     bool owed = false;
     {
         // A MachineHold engaged (holdMachine): the sequence that holds the
@@ -906,7 +906,8 @@ bool EmulationController::bootFromSlot(int slot)
     // just went away, and so does the latched hit — see hardReset().
     if (debugger_) { debugger_->clearForTimeJump(); syncDebugHook(); markReplayBarrier(); }
     rewind_.clear();   // RAM wiped → the recorded timeline is a different machine
-    scrubIndex_.store(pom2::RewindBuffer::kNoFrame);
+    scrubCycle_.store(kNoScrubCycle);
+    rewindCutCycle_.store(kNoScrubCycle);
     // Explicit boot validates the dispatch trio at $Cn01/03/05, allowing
     // the user to select a card independently of the ROM's slot scan.
     // II+/unenhanced IIe autostart also requires $Cn07=$3C; Enhanced IIe
@@ -1095,14 +1096,12 @@ bool EmulationController::setModeGated(Mode m, bool refuseRun, bool keepDeferred
     // only ONE of the ways the machine resumes — the toolbar Play button,
     // Machine > Run, the `machine.run` palette command and the kiosk menu all
     // land here instead, and they used to leave the scrub flagged as live.
-    // Clearing it here (rather than at each of those sites) is what keeps the
-    // UI honest for resume paths that do not exist yet. The abandoned future
-    // itself is dropped by the next `RewindBuffer::capture`, which is on the
-    // worker and therefore cannot deadlock against callers that reach setMode
-    // while already holding stateMtx (the Disk II Library's boot buttons do).
+    // Queue the cut here because callers such as the Disk II Library's boot
+    // buttons can already hold stateMtx. The next locked history operation
+    // applies it, even if the machine stops again before capturing a frame.
     if (m != Mode::Stopped) {
-        const size_t at = scrubIndex_.exchange(pom2::RewindBuffer::kNoFrame);
-        if (at != pom2::RewindBuffer::kNoFrame) resumeTruncate_.store(at);
+        const uint64_t cycle = scrubCycle_.exchange(kNoScrubCycle);
+        if (cycle != kNoScrubCycle) rewindCutCycle_.store(cycle);
     }
     // Stop disarms any step-over / run-to-cursor transient. The user asked the
     // machine to halt, so a breakpoint they never placed must not survive to
@@ -1179,20 +1178,22 @@ bool EmulationController::rewindBeginScrub()
         // never span an effect a rewind cannot undo (CLAUDE.md § "a rewind
         // may never cross an irreversible write").
         noteMediaWrite();
+        applyPendingRewindCutLocked();
         if (rewind_.empty()) return false;
     }
     // Phase 2: now it is worth stopping the machine.
     setMode(Mode::Stopped);
     waitUntilParked();
     std::lock_guard<std::mutex> lk(stateMtx);
+    noteMediaWrite();
+    applyPendingRewindCutLocked();
     if (rewind_.empty()) {
-        // Raced: the worker's own capture point cleared the ring (a media
-        // write) between the two scopes. Put the machine back the way we
-        // found it rather than leaving it parked with no scrub to release.
+        // History was invalidated while the worker was parking. The caller
+        // has no scrub to release, so restore the previous mode.
         if (before != Mode::Stopped) setMode(before);
         return false;
     }
-    scrubIndex_.store(rewind_.size() - 1);
+    scrubCycle_.store(rewind_.newestCycle());
     return true;
 }
 
@@ -1207,11 +1208,12 @@ size_t EmulationController::rewindSeek(size_t index)
     // of the timeline slider — and the seek then rolled RAM back behind a file
     // that keeps the write (bug hunt #8).
     noteMediaWrite();
+    applyPendingRewindCutLocked();
     if (rewind_.empty()) return pom2::RewindBuffer::kNoFrame;
     const size_t clamped = std::min(index, rewind_.size() - 1);
     if (!rewind_.restore(clamped, processor, mem))
         return pom2::RewindBuffer::kNoFrame;
-    scrubIndex_.store(clamped);
+    scrubCycle_.store(rewind_.infoAt(clamped).cycle);
     flushAudioForRewind();
     rewindTapeTo(clamped);
     return clamped;
@@ -1221,9 +1223,10 @@ size_t EmulationController::rewindSeekToCycle(uint64_t cycle)
 {
     std::lock_guard<std::mutex> lk(stateMtx);
     noteMediaWrite();   // same mid-scrub epoch check as rewindSeek
+    applyPendingRewindCutLocked();
     const size_t got = rewind_.restoreToCycle(cycle, processor, mem);
     if (got != pom2::RewindBuffer::kNoFrame) {
-        scrubIndex_.store(got);
+        scrubCycle_.store(rewind_.infoAt(got).cycle);
         flushAudioForRewind();
         rewindTapeTo(got);
     }
@@ -1238,6 +1241,7 @@ void EmulationController::rewindEndAndResume(size_t index)
         // the user was scrubbing drops the ring here, so "resume here" resumes
         // the LIVE machine instead of rolling it back across the write.
         noteMediaWrite();
+        applyPendingRewindCutLocked();
         if (index < rewind_.size()) {
             // Make the live machine exactly the cursor frame, then drop the
             // abandoned future so new captures append from here.
@@ -1246,6 +1250,7 @@ void EmulationController::rewindEndAndResume(size_t index)
                 return;
             }
             rewind_.truncateAfter(index);
+            scrubCycle_.store(kNoScrubCycle);   // this resume already cut the history
             rebaseReplayBarriers(mem.getCycleCounter());
             flushAudioForRewind();
             rewindTapeTo(index);
@@ -1258,20 +1263,12 @@ void EmulationController::captureRewindLocked()
 {
     // A scrub owns the ring: a worker that overran waitUntilParked's 200 ms wait
     // would otherwise drop the frames after the one on screen.
-    if (scrubIndex_.load() != pom2::RewindBuffer::kNoFrame) return;
+    if (rewindScrubbing()) return;
     noteMediaWrite();   // a rewind may not cross a media write
+    applyPendingRewindCutLocked();
     noteCaptureForReplay();   // the replay barriers follow the frame about to be captured
-    const size_t at = resumeTruncate_.exchange(pom2::RewindBuffer::kNoFrame);
-    if (at != pom2::RewindBuffer::kNoFrame) rewind_.truncateAfter(at);
     rewind_.capture(processor, mem, tape ? tape->recordMark() : 0);
     rememberKeyboardForFrame();
-}
-
-void EmulationController::rewindTapeTo(size_t index)
-{
-    // After flushAudioForRewind: its resetForTimeJump re-bases the deck's
-    // clock, which rewindRecordingTo then places relative to the frame.
-    if (tape) tape->rewindRecordingTo(rewind_.infoAt(index).sideMark);
 }
 
 void EmulationController::noteMediaWrite()

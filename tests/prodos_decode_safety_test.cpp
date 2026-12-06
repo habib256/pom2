@@ -51,6 +51,8 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -102,6 +104,72 @@ void treeStats(const fs::path& root, size_t& count, size_t& maxDepth)
     }
 }
 
+void testIncompleteDecodePreservesHostFiles(const fs::path& dir)
+{
+    fs::create_directories(dir);
+    const auto writeFile = [](const fs::path& path, const std::vector<uint8_t>& bytes) {
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        out.close();
+        assert(out);
+    };
+    const auto slurp = [](const fs::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    const auto rd16 = [](const uint8_t* p) { return std::size_t(p[0]) | std::size_t(p[1]) << 8; };
+    const auto findRootEntry = [](const std::vector<uint8_t>& image, const char* name) {
+        for (std::size_t block = 2; block <= 5; ++block)
+            for (std::size_t slot = 0; slot < 13; ++slot) {
+                const auto* entry = image.data() + block * kBlk + 4 + slot * 39;
+                if ((entry[0] & 15) == std::strlen(name) &&
+                    std::memcmp(entry + 1, name, std::strlen(name)) == 0) return entry;
+            }
+        return static_cast<const uint8_t*>(nullptr);
+    };
+    const std::vector<uint8_t> originalTree(129 * 1024, 'T');
+    const std::vector<uint8_t> originalSapling(1024, 'S');
+    writeFile(dir / "TREE.bin", originalTree);
+    writeFile(dir / "SAPLING.bin", originalSapling);
+    writeFile(dir / "GOOD.bin", {'A'});
+    std::vector<uint8_t> img;
+    assert(pom2::buildVolumeFromFolder(dir.string(), "HOST", img).ok);
+    const auto* tree = findRootEntry(img, "TREE");
+    const auto* sapling = findRootEntry(img, "SAPLING");
+    const auto* good = findRootEntry(img, "GOOD");
+    assert(tree && (tree[0] >> 4) == 3);
+    assert(sapling && (sapling[0] >> 4) == 2);
+    assert(good && (good[0] >> 4) == 1);
+    const std::size_t master = rd16(tree + 0x11) * kBlk;
+    const std::size_t treeIndex = (img[master] | (img[master + 256] << 8)) * kBlk;
+    const std::size_t saplingIndex = rd16(sapling + 0x11) * kBlk;
+    img[rd16(good + 0x11) * kBlk] = 'B';
+    const auto pastEnd = img.size() / kBlk;
+    // Break the second pointer in the master index, a tree's data index,
+    // or a sapling's data index. Each still yields a readable prefix.
+    for (const std::size_t index : {master, treeIndex, saplingIndex}) {
+        auto incompleteFile = img;
+        incompleteFile[index + 1] = static_cast<uint8_t>(pastEnd);
+        incompleteFile[index + 257] = static_cast<uint8_t>(pastEnd >> 8);
+        const auto decoded = pom2::decodeVolumeToFolder(incompleteFile, dir.string());
+        assert(!decoded.ok && !decoded.aborted && decoded.filesUnsaved == 1);
+        assert(decoded.error.find(index == saplingIndex ? "SAPLING" : "TREE") !=
+               std::string::npos);
+        assert(slurp(dir / "TREE.bin") == std::string(originalTree.begin(), originalTree.end()));
+        assert(slurp(dir / "SAPLING.bin") ==
+               std::string(originalSapling.begin(), originalSapling.end()));
+        assert(slurp(dir / "GOOD.bin") == "B");
+    }
+
+    auto incompleteDirectory = img;
+    setNextBlock(incompleteDirectory, 2, static_cast<std::uint16_t>(pastEnd));
+    const auto incompleteDir = pom2::decodeVolumeToFolder(incompleteDirectory, dir.string());
+    assert(!incompleteDir.ok && incompleteDir.aborted && !incompleteDir.error.empty());
+    assert(pom2::decodeVolumeToFolder(img, dir.string()).ok);
+    fs::remove_all(dir);
+}
+
 } // namespace
 
 int main()
@@ -125,6 +193,7 @@ int main()
     // ── Part 2: end-to-end decode escape attempt ─────────────────────────
     const fs::path base = fs::temp_directory_path() / "pom2_decode_safety";
     fs::remove_all(base);
+    testIncompleteDecodePreservesHostFiles(base / "incomplete_decode");
     const fs::path jail  = base / "jail";
     const fs::path inner = jail / "inner";          // hostFolder for the decode
     const fs::path escapeTarget = jail / "PWNED";   // where "../PWNED" would land

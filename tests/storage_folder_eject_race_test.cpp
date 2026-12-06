@@ -132,5 +132,68 @@ void exercise(int racingWrites, bool all = false)
         racingWrites, actual.c_str(), live->captures, live->finalEjectMs);
     fs::remove_all(folder);
 }
+
+void incompleteFilePreventsEject()
+{
+    const fs::path folder = pom2test::tempPath("pom2-folder-incomplete-file");
+    fs::create_directories(folder);
+    const std::string original(1024, 'A');
+    { std::ofstream f(folder / "note.txt", std::ios::binary); f << original; }
+    std::vector<uint8_t> image;
+    assert(pom2::buildVolumeFromFolder(folder.string(), "HOST", image).ok);
+    const auto rd16 = [&](size_t at) {
+        return static_cast<size_t>(image[at] | (image[at + 1] << 8));
+    };
+    const size_t entry = 2 * 512 + 4 + 39;
+    assert((image[entry] >> 4) == 2);
+    const size_t index = rd16(entry + 0x11) * 512;
+    const size_t data = (image[index] | (image[index + 256] << 8)) * 512u;
+    const uint8_t secondLow = image[index + 1], secondHigh = image[index + 257];
+    const size_t pastEnd = image.size() / 512;
+
+    EmulationController controller(AudioDevice::OutputMode::Offline);
+    pom2::StorageCoordinator storage;
+    pom2::Settings settings;
+    settings.setReadOnly(true);
+    auto card = std::make_unique<ProDOSHardDiskCard>(5);
+    auto* live = card.get();
+    {
+        auto state = controller.lockState();
+        state.memory().slotBus().plug(5, std::move(card));
+    }
+    assert(storage.mountBlockBytes(controller, settings, 5, std::move(image),
+        "[host folder] " + folder.string(), folder.string()).ok);
+    assert(storage.setMediaBayWriteBack(controller, settings, 5, 0, true).ok);
+    {
+        auto state = controller.lockState();
+        live->backing().writeByte(data, 'Z');
+        live->backing().writeByte(index + 1, static_cast<uint8_t>(pastEnd));
+        live->backing().writeByte(index + 257, static_cast<uint8_t>(pastEnd >> 8));
+    }
+
+    const auto attempt = storage.ejectMediaBay(controller, settings, 5, 0);
+    assert(!attempt.ok && attempt.error.find("NOTE") != std::string::npos);
+    assert(live->bayInfo(0).loaded && live->bayInfo(0).hasUnsavedChanges);
+    assert(readNote(folder) == original);
+    const auto all = storage.ejectAllMedia(controller, settings);
+    assert(!all.changed && !all.failures.empty());
+    assert(live->bayInfo(0).loaded && live->bayInfo(0).hasUnsavedChanges);
+    assert(readNote(folder) == original);
+
+    {
+        auto state = controller.lockState();
+        live->backing().writeByte(index + 1, secondLow);
+        live->backing().writeByte(index + 257, secondHigh);
+    }
+    assert(storage.ejectMediaBay(controller, settings, 5, 0).ok);
+    assert(!live->bayInfo(0).loaded);
+    assert(readNote(folder) == 'Z' + original.substr(1));
+    fs::remove_all(folder);
 }
-int main() { for (int writes : {0, 1, 3, 4}) exercise(writes); exercise(1, true); }
+}
+int main()
+{
+    for (int writes : {0, 1, 3, 4}) exercise(writes);
+    exercise(1, true);
+    incompleteFilePreventsEject();
+}

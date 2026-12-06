@@ -174,8 +174,10 @@ bool startInputRecording(EmulationController& controller, std::string& error)
     return true;
 }
 
-bool saveInputRecording(EmulationController& controller, const std::string& path,
-                        std::string& why, std::string& error)
+namespace {
+
+bool saveRecording(EmulationController& controller, const std::string& path,
+                   std::string& why, std::string& error, std::string* createdPath)
 {
     InputRecordingFile file;
     file.entries = controller.takeInputRecording(why);
@@ -185,27 +187,57 @@ bool saveInputRecording(EmulationController& controller, const std::string& path
     std::vector<uint8_t> bytes;
     encodeInputRecording(file, bytes);
     std::error_code ec;
-    if (!writeFileAtomic(pom2::fsPath(path), bytes.data(), bytes.size(), ec)) {
-        error = "the recording could not be written: " + ec.message();
-        // Kept, not lost (a full disk, a read-only folder): it waits again,
-        // saved when the user asks (File > Save the last recording) or at quit.
-        controller.inputRecordingSession() = std::move(file.session);
-        if (controller.putBackInputRecording(std::move(file.entries), why))
-            error += " - it is kept: File > Save the last recording tries again";
-        return false;
+    const auto requested = pom2::fsPath(path);
+    auto candidate = requested;
+    for (unsigned suffix = 2;; ++suffix) {
+        if (writeFileAtomic(candidate, bytes.data(), bytes.size(), ec, !createdPath)) {
+            if (createdPath) *createdPath = pom2::utf8(candidate);
+            return true;
+        }
+        if (!createdPath || ec != std::errc::file_exists) break;
+        candidate = requested.parent_path() /
+            pom2::fsPath(pom2::utf8(requested.stem()) + "-" + std::to_string(suffix) +
+                         pom2::utf8(requested.extension()));
     }
-    return true;
+    error = "the recording could not be written: " + ec.message();
+    // Keep the take available for File > Save the last recording or at quit.
+    controller.inputRecordingSession() = std::move(file.session);
+    if (controller.putBackInputRecording(std::move(file.entries), why))
+        error += " - it is kept: File > Save the last recording tries again";
+    return false;
+}
+
+} // namespace
+
+bool saveInputRecording(EmulationController& controller, const std::string& path,
+                        std::string& why, std::string& error)
+{
+    return saveRecording(controller, path, why, error, nullptr);
+}
+
+bool saveNewInputRecording(EmulationController& controller, std::string& path,
+                           std::string& why, std::string& error)
+{
+    return saveRecording(controller, path, why, error, &path);
 }
 
 bool playInputRecording(EmulationController& controller, const std::string& path,
                         std::string& error)
 {
+    if (controller.inputJournalMode() != EmulationController::InputJournalMode::Off) {
+        error = "A recording or a playback is already running.";
+        return false;
+    }
     std::vector<uint8_t> bytes;
     if (!readSnapshotFileBytes(path, bytes, error)) return false;
     InputRecordingFile file;
     if (!decodeInputRecording(bytes, file, error)) return false;
     SessionArchive session;
     if (!decodeSessionArchive(file.session, session, error)) return false;
+    {
+        auto state = controller.lockState();
+        if (!controller.validateInputPlaybackStartLocked(file.entries, error)) return false;
+    }
     // The worker stays parked from the session load to the playback's start:
     // the load releases the state lock before beginInputPlaybackLocked takes
     // it again, and a worker still Running ran a slice in between — the

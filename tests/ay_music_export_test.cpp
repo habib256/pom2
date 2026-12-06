@@ -37,6 +37,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -351,6 +352,15 @@ void testWav()
     assert(s16(0) == 0 && s16(1) == 32767 && s16(2) == -32767 && s16(3) == 16384);
     assert(s16(4) == 32767 && s16(5) == -32767);   // clamped
 
+    // Two automatic exports can choose the same timestamp.
+    auto collision = path;
+    assert(w.open(dir / "provisional.wav", 44100, 2, err));
+    w.write(frames, 1);
+    assert(w.closeNew(err, collision));
+    assert(collision == dir / "take-2.wav");
+    assert(fs::file_size(path) == 56 && fs::file_size(collision) == 48);
+    fs::remove(collision);
+
     // A discarded take leaves nothing behind.
     const fs::path gone = dir / "gone.wav";
     fs::remove(gone);
@@ -401,21 +411,54 @@ void testWavRecovery()
 
 void testRing()
 {
-    pom2::AudioCaptureRing ring(4);
-    const float in[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
-    ring.push(in, 3);
-    ring.push(in + 6, 3);              // room for one: two dropped
-    assert(ring.droppedFrames() == 2);
+    constexpr uint32_t rate = 44100;
+    pom2::AudioCaptureRing ring(3, rate);
+    float in[20];
+    for (int i = 0; i < 10; ++i) {
+        in[2 * i] = static_cast<float>(i + 1) / 16.0f;
+        in[2 * i + 1] = -in[2 * i];
+    }
+    ring.push(in, 2, rate);
+    ring.push(in + 4, 2, rate);        // room for one: the fourth frame is dropped
+    assert(ring.droppedFrames() == 1);
     const fs::path path = fs::temp_directory_path() / "pom2_ring_test.wav";
     pom2::WavFileWriter w;
     std::string err;
-    assert(w.open(path, 44100, 2, err));
-    assert(ring.drainTo(w) == 4);
-    ring.push(in, 3);                  // wraps
+    assert(w.open(path, rate, 2, err));
     assert(ring.drainTo(w) == 3);
-    assert(w.framesWritten() == 7);
-    w.discard();
-    std::printf("  ok: capture ring drops when full, never blocks, wraps\n");
+    ring.push(in + 8, 2, rate);
+    assert(ring.drainTo(w) == 2);
+    ring.push(in + 12, 3, rate);       // wraps across both the backing array and the cursor period
+    assert(ring.drainTo(w) == 3);
+    ring.push(in + 18, 1, rate);
+    assert(!ring.sampleRateChanged());
+    ring.push(in, 1, 48000);
+    ring.push(in, 1, rate);            // a quick return to the original rate still ends the take
+    assert(ring.sampleRateChanged());
+    assert(ring.drainTo(w) == 1);
+    assert(ring.drainTo(w) == 0 && ring.droppedFrames() == 1);
+    assert(w.close(err));
+    {
+        std::ifstream f(path, std::ios::binary);
+        const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), {});
+        const int expected[] = {0, 1, 2, 4, 5, 6, 7, 8, 9};
+        assert(bytes.size() == 44 + 4 * std::size(expected));
+        for (std::size_t i = 0; i < std::size(expected); ++i) {
+            const auto left = static_cast<int16_t>(bytes[44 + 4 * i] | bytes[45 + 4 * i] << 8);
+            const auto right = static_cast<int16_t>(bytes[46 + 4 * i] | bytes[47 + 4 * i] << 8);
+            assert(left == std::lround(32767.0f * in[2 * expected[i]]) && right == -left);
+        }
+    }
+    fs::remove(path);
+    std::printf("  ok: capture ring preserves PCM across wrap and stops at a rate change\n");
+
+    AudioDevice audio(AudioDevice::OutputMode::Offline);
+    pom2::AudioCaptureRing mismatched(3, audio.getActualSampleRate() + 1);
+    audio.setCaptureRing(&mismatched);
+    float output[2]{};
+    audio.mixSources(output, 1);
+    audio.setCaptureRing(nullptr);
+    assert(mismatched.sampleRateChanged() && mismatched.drainTo(w) == 0);
 }
 
 } // namespace

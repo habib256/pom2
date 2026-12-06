@@ -109,11 +109,11 @@ bool Block512Backing::readImageBytes(const std::string& path, PreparedImage& out
     // The stat taken BEFORE the read (`statBefore`): a writer that slips in
     // during a long read is then seen as a change at the first commit.
     out.stamp = statBefore;
+    if (out.stamp.known) out.stamp.hash = pom2::hashMediaBytes(out.bytes.data(), out.bytes.size());
     // Here, in phase 1 and UNLOCKED: it takes the media order's mutex, which a
     // floppy commit holds across its whole write (it was called under
     // stateMutex at the adopt, and a mount then waited for that commit).
     pom2::forgetStaleOwnMediaStamp(path, out.stamp);
-    if (out.stamp.known) out.stamp.hash = pom2::hashMediaBytes(out.bytes.data(), out.bytes.size());
     out.path  = path;
     out.valid = true;
     error.clear();
@@ -482,9 +482,8 @@ bool Block512Backing::saveDirtyOnce()
     // preserved away as if the user had edited the file behind POM2's back.
     //
     // The restamp has to happen when the commit FAILED too (bug hunt #4).
-    // `decodeVolumeToFolder` is not atomic across a tree: it writes file by
-    // file and stops at the first failure, so a half-finished pass leaves the
-    // files it DID write looking newer than the mount stamp. On the retry
+    // `decodeVolumeToFolder` commits files individually. Files written during
+    // a partial pass appear newer than the old mount stamp. On the retry
     // `preserveNewerThan` reads those as host edits and skips them —
     // permanently, and it is the guest's own saves that are dropped. The
     // stamp covers everything the failed pass wrote, so adopting it is what

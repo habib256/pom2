@@ -31,12 +31,9 @@ namespace pom2 {
 namespace {
 
 // ─── XOR delta codec ──────────────────────────────────────────────────────
-// A delta encodes (a -> b) for two EQUAL-length blobs as a sequence of
-// records: [u32 offset][u32 length][length XOR bytes]. Only spans where the
-// blobs differ are stored; short equal gaps inside a changed region are
-// coalesced into one record (an 8-byte header costs more than a few XOR-zero
-// bytes). XOR is its own inverse, so applying a delta to `a` yields `b` and
-// applying it again yields `a` — handy for bidirectional scrubbing.
+// A delta encodes a forward step from blob a to blob b. An optional resize
+// record comes first, then [u32 offset][u32 length][length XOR bytes]
+// records. Short equal gaps inside changed regions are coalesced.
 
 constexpr size_t kCoalesceGap = 16;   // bridge equal gaps shorter than this
 
@@ -216,19 +213,10 @@ void RewindBuffer::capture(M6502& cpu, Memory& mem, uint64_t sideMark)
 {
     if (!enabled_.load()) return;
 
-    // Time must move forward across the ring. It does not always move forward
-    // in the machine: a scrub that resumes through anything but
-    // `rewindEndAndResume` (the toolbar Play button, Machine > Run, the
-    // `machine.run` palette command, the kiosk menu) leaves the abandoned
-    // future in the deque, and the frames captured from the rewound point
-    // then carry stamps EARLIER than the tail. Nothing crashes; the timeline
-    // simply starts lying — `indexForCycle` stops at the first frame past its
-    // target, so a seek lands far from the cycle asked for, and the "span"
-    // readout (newest - oldest) goes wrong or negative.
-    //
-    // Drop that future here rather than at each resume site: this is the one
-    // funnel every capture goes through, so the invariant holds for callers
-    // that do not exist yet, and for a snapshot load that forgot to clear.
+    // The controller cuts a scrubbed branch at the selected frame before
+    // capture. The ring also enforces increasing stamps for any capture
+    // after a cycle jump or at the same cycle as the last frame. Cycle seeks
+    // and the timeline span both rely on that ordering.
     dropAbandonedFuture(mem.getCycleCounter());
 
     // Serialize current state into captureScratch_ (the memory-backed writer

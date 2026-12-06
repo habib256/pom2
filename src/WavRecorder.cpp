@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace pom2 {
 
@@ -93,6 +94,17 @@ void WavFileWriter::write(const float* interleaved, std::size_t frames)
 
 bool WavFileWriter::close(std::string& error, const std::filesystem::path& publishAs)
 {
+    return closeImpl(error, publishAs, nullptr);
+}
+
+bool WavFileWriter::closeNew(std::string& error, std::filesystem::path& path)
+{
+    return closeImpl(error, path, &path);
+}
+
+bool WavFileWriter::closeImpl(std::string& error, const std::filesystem::path& publishAs,
+                             std::filesystem::path* createdPath)
+{
     if (!publishAs.empty()) target_ = publishAs;
     if (!file_) { error = "no recording in progress"; return false; }
     uint8_t h[44];
@@ -103,7 +115,20 @@ bool WavFileWriter::close(std::string& error, const std::filesystem::path& publi
     file_ = nullptr;
     std::error_code ec;
     if (!ok) { error = "write failed: " + temp_.u8string(); std::filesystem::remove(temp_, ec); return false; }
-    if (replaceFileAtomic(temp_, target_, ec)) return true;
+    const auto publish = [&](const std::filesystem::path& from, std::error_code& publishError) {
+        return createdPath ? publishNewFileAtomic(from, target_, publishError)
+                           : replaceFileAtomic(from, target_, publishError);
+    };
+    const auto requested = target_;
+    for (uint64_t suffix = 2;; ++suffix) {
+        if (publish(temp_, ec)) {
+            if (createdPath) *createdPath = target_;
+            return true;
+        }
+        if (!createdPath || ec != std::errc::file_exists) break;
+        target_ = requested.parent_path() / pom2::fsPath(
+            pom2::utf8(requested.stem()) + "-" + std::to_string(suffix) + pom2::utf8(requested.extension()));
+    }
     // The take streams beside the PROVISIONAL name; the one asked for at the
     // end may be on another volume (an external disk, a tmpfs), where a
     // rename fails (EXDEV) — and deleting the temp then lost the whole take
@@ -114,8 +139,9 @@ bool WavFileWriter::close(std::string& error, const std::filesystem::path& publi
     std::error_code cec;
     if (prepareTempPath(besideTarget, cec) &&
         std::filesystem::copy_file(temp_, besideTarget, std::filesystem::copy_options::overwrite_existing, cec) &&
-        replaceFileAtomic(besideTarget, target_, cec)) {
+        publish(besideTarget, cec)) {
         std::filesystem::remove(temp_, cec);
+        if (createdPath) *createdPath = target_;
         return true;
     }
     std::filesystem::remove(besideTarget, cec);
@@ -155,24 +181,26 @@ void WavFileWriter::discard()
     std::filesystem::remove(temp_, ec);
 }
 
-AudioCaptureRing::AudioCaptureRing(std::size_t capacityFrames)
-    : buf_(capacityFrames * kChannels, 0.0f), capacity_(capacityFrames)
+AudioCaptureRing::AudioCaptureRing(std::size_t capacityFrames, uint32_t sampleRate)
+    : capacity_(capacityFrames), sampleRate_(sampleRate)
 {
+    if (capacityFrames > buf_.max_size() / kChannels)
+        throw std::length_error("audio capture ring capacity");
+    buf_.resize(capacityFrames * kChannels);
 }
 
 std::size_t AudioCaptureRing::drainTo(WavFileWriter& writer)
 {
     const std::size_t tail = tail_.load(std::memory_order_relaxed);
     const std::size_t head = head_.load(std::memory_order_acquire);
-    std::size_t done = 0;
-    while (tail + done < head) {
-        const std::size_t at = (tail + done) % capacity_;
-        const std::size_t run = std::min(head - (tail + done), capacity_ - at);
-        writer.write(&buf_[at * kChannels], run);
-        done += run;
-    }
-    tail_.store(tail + done, std::memory_order_release);
-    return done;
+    const std::size_t available = distance(head, tail);
+    if (available == 0) return 0;
+    const std::size_t slot = tail % capacity_;
+    const std::size_t first = std::min(available, capacity_ - slot);
+    writer.write(buf_.data() + slot * kChannels, first);
+    if (first < available) writer.write(buf_.data(), available - first);
+    tail_.store(advance(tail, available), std::memory_order_release);
+    return available;
 }
 
 } // namespace pom2

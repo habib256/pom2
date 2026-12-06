@@ -59,6 +59,7 @@ public:
 
     /// Persist the current key/value store. Atomic rename. Returns true
     /// on success; logs a warning on failure (no exceptions).
+    /// The encoded output must fit the reader's 4 MiB limit.
     ///
     /// A save whose content matches the last one this process wrote is
     /// skipped — it would rewrite the file byte for byte. That is what lets
@@ -140,8 +141,8 @@ private:
     mutable bool hasWritten_ = false;
     /// load() found a file it could not read (permissions, I/O error,
     /// oversized, not a regular file). The first save renames it to
-    /// `state.cfg.unreadable-<time>` instead of replacing it, and refuses to
-    /// write at all if that rename fails.
+    /// a free `state.cfg.unreadable-<time>[-<suffix>]` name instead of
+    /// replacing it, and refuses to write if that move fails.
     mutable bool unreadableOnDisk_ = false;
     bool setAsideUnreadable(const std::filesystem::path& path) const;
 };

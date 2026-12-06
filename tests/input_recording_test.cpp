@@ -227,7 +227,26 @@ void testRecordAndPlay(const std::string& rom)
     // A fresh machine, nothing typed: the recording's session and inputs only.
     auto b = makeIIe(rom);
     frames(*b, 7);
+    assert(startInputRecording(*b, error));
+    const uint64_t beforeReplay = b->memory().getCycleCounter();
+    assert(!playInputRecording(*b, path, error) && "playback must preserve an active recording");
+    assert(b->inputJournalMode() == EmulationController::InputJournalMode::Recording);
+    assert(b->memory().getCycleCounter() == beforeReplay);
+    std::string uniquePath = path;
+    std::vector<uint8_t> originalBytes;
+    assert(readSnapshotFileBytes(path, originalBytes, error));
+    assert(saveNewInputRecording(*b, uniquePath, why, error));
+    assert(uniquePath != path);
+    std::vector<uint8_t> readBack;
+    assert(readSnapshotFileBytes(path, readBack, error) && readBack == originalBytes);
+    assert(readSnapshotFileBytes(uniquePath, readBack, error) && readBack != originalBytes);
+    InputRecordingFile preserved;
+    assert(decodeInputRecording(readBack, preserved, error));
+    assert(preserved.entries.front().cycle == beforeReplay);
+    std::filesystem::remove(uniquePath);
     assert(playInputRecording(*b, path, error));
+    assert(b->inputJournalMode() == EmulationController::InputJournalMode::Playing);
+    assert(!playInputRecording(*b, path, error));
     assert(b->inputJournalMode() == EmulationController::InputJournalMode::Playing);
     for (int i = 0; i < 3000 && b->inputJournalMode() != EmulationController::InputJournalMode::Off; ++i) {
         b->memory().queueKey('X');              // the host is not heard
@@ -241,11 +260,29 @@ void testRecordAndPlay(const std::string& rom)
     assert(!screenHas(*b, "X") || screenHas(*a, "X"));
     std::printf("[ OK ] played on a fresh machine, it stands on every recorded fingerprint\n");
 
-    // One key changed: '6' becomes '7'. The playback must say it left.
     std::vector<uint8_t> bytes;
     assert(readSnapshotFileBytes(path, bytes, error));
     InputRecordingFile file;
     assert(decodeInputRecording(bytes, file, error));
+    for (const bool removeStart : {true, false}) {
+        InputRecordingFile incomplete = file;
+        if (removeStart) incomplete.entries.erase(incomplete.entries.begin());
+        else incomplete.entries.front().event.text = "x";
+        std::vector<uint8_t> incompleteBytes;
+        assert(encodeInputRecording(incomplete, incompleteBytes));
+        const std::string incompletePath = pom2test::tempPath("input-recording-invalid-start.pom2rec");
+        std::error_code ec;
+        assert(writeFileAtomic(std::filesystem::path(incompletePath),
+                               incompleteBytes.data(), incompleteBytes.size(), ec));
+        auto current = makeIIe(rom);
+        frames(*current, 2);
+        const auto cycle = current->memory().getCycleCounter();
+        assert(!playInputRecording(*current, incompletePath, error));
+        assert(current->memory().getCycleCounter() == cycle && "an invalid Start must leave the current session alone");
+        assert(current->getMode() == EmulationController::Mode::Running);
+        std::filesystem::remove(incompletePath);
+    }
+    // One key changed: '6' becomes '7'. The playback must say it left.
     bool changed = false;
     for (auto& t : file.entries)
         if (!changed && t.event.kind == InputEvent::Kind::Key && t.event.a == '6') { t.event.a = '7'; changed = true; }

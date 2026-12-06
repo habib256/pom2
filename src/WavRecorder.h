@@ -21,9 +21,9 @@
 //
 //   AudioCaptureRing  single-producer single-consumer ring, allocated once.
 //                     `AudioDevice::mixSources` pushes the post-master,
-//                     post-clamp interleaved stereo it just produced — what
-//                     the speakers get. A full ring drops frames and counts
-//                     them; it never blocks or allocates.
+//                     post-clamp interleaved stereo before inspector audio.
+//                     A full ring drops frames and counts them. A rate
+//                     change stops capture. Neither path blocks or allocates.
 //   WavFileWriter     16-bit PCM, streamed to a temporary sibling and
 //                     published under the real name only on `close()` (the
 //                     header's sizes patched first), so a crash mid-take
@@ -64,6 +64,9 @@ public:
     /// or under `publishAs` when one is given (the GUI asks for the name
     /// when the take ends, as the MIDI recorder does).
     bool close(std::string& error, const std::filesystem::path& publishAs = {});
+    /// Publish an automatic save under a fresh name beside the provisional file.
+    /// Returns the chosen name in `path` on success.
+    bool closeNew(std::string& error, std::filesystem::path& path);
     /// Drop the take: nothing appears under the target name.
     void discard();
 
@@ -71,6 +74,9 @@ public:
     uint32_t sampleRate() const { return rate_; }
 
 private:
+    bool closeImpl(std::string& error, const std::filesystem::path& publishAs,
+                   std::filesystem::path* createdPath);
+
     std::FILE* file_ = nullptr;
     std::filesystem::path target_, temp_;
     uint32_t rate_ = 0;
@@ -83,40 +89,62 @@ private:
 class AudioCaptureRing
 {
 public:
-    /// `capacityFrames` of interleaved stereo, allocated here and only here.
-    explicit AudioCaptureRing(std::size_t capacityFrames);
+    /// `capacityFrames` of interleaved stereo at the WAV header's rate.
+    AudioCaptureRing(std::size_t capacityFrames, uint32_t sampleRate);
 
     /// Audio thread. Never blocks, never allocates. Inline: AudioDevice calls
     /// it, and every binary that links AudioDevice need not link the writer.
-    void push(const float* interleavedStereo, int frames) noexcept;
+    void push(const float* interleavedStereo, int frames, uint32_t sampleRate) noexcept;
 
     /// Consumer thread: everything pushed so far, into the writer.
     std::size_t drainTo(WavFileWriter& writer);
 
     uint64_t droppedFrames() const { return dropped_.load(std::memory_order_relaxed); }
+    bool sampleRateChanged() const { return sampleRateChanged_.load(std::memory_order_relaxed); }
 
 private:
+    // Positions run over two laps so equal slots distinguish empty and full
+    // without depending on the machine counter's overflow boundary.
+    std::size_t distance(std::size_t head, std::size_t tail) const noexcept
+    {
+        return head >= tail ? head - tail : 2 * capacity_ - (tail - head);
+    }
+
+    std::size_t advance(std::size_t cursor, std::size_t frames) const noexcept
+    {
+        const std::size_t untilWrap = 2 * capacity_ - cursor;
+        return frames < untilWrap ? cursor + frames : frames - untilWrap;
+    }
+
     static constexpr int kChannels = 2;
     std::vector<float> buf_;
-    std::size_t capacity_;                    // in frames
-    std::atomic<std::size_t> head_{0};        // frames written (producer)
-    std::atomic<std::size_t> tail_{0};        // frames read (consumer)
+    const std::size_t capacity_;
+    const uint32_t sampleRate_;
+    std::atomic<std::size_t> head_{0};        // producer position
+    std::atomic<std::size_t> tail_{0};        // consumer position
     std::atomic<uint64_t> dropped_{0};
+    std::atomic<bool> sampleRateChanged_{false};
 };
 
-inline void AudioCaptureRing::push(const float* in, int frames) noexcept
+inline void AudioCaptureRing::push(const float* in, int frames, uint32_t sampleRate) noexcept
 {
     if (frames <= 0 || capacity_ == 0) return;
+    if (sampleRate != sampleRate_) {
+        sampleRateChanged_.store(true, std::memory_order_relaxed);
+        return;
+    }
+    if (sampleRateChanged()) return;
+
     const std::size_t head = head_.load(std::memory_order_relaxed);
     const std::size_t tail = tail_.load(std::memory_order_acquire);
-    const std::size_t room = capacity_ - (head - tail);
+    const std::size_t room = capacity_ - distance(head, tail);
     const std::size_t n = std::min<std::size_t>(static_cast<std::size_t>(frames), room);
-    for (std::size_t i = 0; i < n; ++i) {
-        const std::size_t slot = ((head + i) % capacity_) * kChannels;
-        buf_[slot]     = in[i * kChannels];
-        buf_[slot + 1] = in[i * kChannels + 1];
-    }
-    head_.store(head + n, std::memory_order_release);
+    const std::size_t slot = head % capacity_;
+    const std::size_t first = std::min(n, capacity_ - slot);
+    std::copy_n(in, first * kChannels, buf_.data() + slot * kChannels);
+    if (first < n)
+        std::copy_n(in + first * kChannels, (n - first) * kChannels, buf_.data());
+    head_.store(advance(head, n), std::memory_order_release);
     if (n < static_cast<std::size_t>(frames))
         dropped_.fetch_add(static_cast<uint64_t>(frames) - n, std::memory_order_relaxed);
 }

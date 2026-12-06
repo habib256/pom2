@@ -1498,7 +1498,13 @@ void decodeOneDir(DecodeWalk& w,
     std::uint16_t curBlock = firstBlock;
     std::size_t   guard    = 0;
     while (curBlock != 0 && guard++ < kMaxDirBlockChain) {
-        if (curBlock >= totalBlocks) break;
+        if (curBlock >= totalBlocks) {
+            pom2::log().warn("ProDOSVol",
+                "decode: directory block " + std::to_string(curBlock) +
+                " is outside the volume under " + hostFolder);
+            r.aborted = true;
+            break;
+        }
         // Cycle / alias guard: a directory block reached a second time (via
         // a next-block pointer looping back, or a subdir key_pointer aliasing
         // a block already walked) would replay its entire subtree.
@@ -1629,12 +1635,8 @@ void decodeOneDir(DecodeWalk& w,
             const std::uint8_t  fileType = e[0x10];
             const std::uint32_t eof      = rd24(e + 0x15);
 
-            // The BUILD side only ever emits seedlings and saplings, so a
-            // tree file is one the GUEST grew — and it can, since the volume
-            // carries free slack: ProDOS promotes a sapling past 128 KB by
-            // itself. The decode used to skip those and report success, which
-            // turned "your file is over 128 KB" into "your file is gone".
-            // One more level of indirection is all a tree is.
+            // Both the builder and the guest can create tree files. The
+            // sapling index addresses up to 256 data blocks.
             const std::size_t sizeCeiling =
                 (storage == kStorageSapling) ? kSaplingMaxBytes : kTreeMaxBytes;
             if (eof > sizeCeiling) {
@@ -1701,14 +1703,10 @@ void decodeOneDir(DecodeWalk& w,
                 // Sapling: keyPtr → index block listing the data blocks.
                 std::size_t remaining = eof;
                 (void)appendFromIndex(keyPtr, remaining);
-                if (data.size() < eof) {
-                    pom2::log().warn("ProDOSVol",
-                        "sapling file truncated on decode: " + name);
-                }
             } else {
                 // Tree: keyPtr → MASTER index block, whose 256 entries are
                 // themselves index blocks, each listing 256 data blocks.
-                // 256 × 256 × 512 = 32 MB, the ProDOS file ceiling.
+                // The directory entry's 24-bit EOF determines how much to read.
                 std::size_t remaining = eof;
                 for (std::size_t i = 0; i < 256 && remaining > 0; ++i) {
                     const std::uint16_t ib = indexEntry(keyPtr, i);
@@ -1724,10 +1722,15 @@ void decodeOneDir(DecodeWalk& w,
                     if (ib >= totalBlocks) break;   // out-of-range → stop
                     if (!appendFromIndex(ib, remaining)) break;
                 }
-                if (data.size() < eof) {
-                    pom2::log().warn("ProDOSVol",
-                        "tree file truncated on decode: " + name);
-                }
+            }
+            // Sparse holes were zero-filled above. A short read here means
+            // an invalid block pointer, so publishing it would lose data.
+            if (data.size() != eof) {
+                pom2::log().warn("ProDOSVol",
+                    "decode: file block pointer outside the volume: " + name);
+                ++r.filesSkipped;
+                if (isProDOSLegalName(name)) noteUnsaved(r, name);
+                continue;
             }
             const std::uint64_t guestHash = hostNameMapHash(data);   // what the guest has, as served
             if (w.convertText && fileType == 0x04)
@@ -2154,19 +2157,11 @@ ProDOSDecodeResult decodeVolumeToFolder(
     if (walk.ioFailed) return r;
 
     if (r.aborted) {
-        r.error = "volume directory graph exceeded the decode bounds; "
-                  "host folder holds a partial tree";
-        pom2::log().warn("ProDOSVol", "decode: " + r.error);
+        r.error = "volume directory walk incomplete (invalid block pointer or decode limit)";
     }
 
-    // A save that lost a file is a FAILED save. Reporting `ok` here — which
-    // is what this did — told the caller everything was written, so the
-    // blocks were marked clean and the guest's file was gone with one warn
-    // line in the log as its only trace. Failing instead keeps the volume
-    // dirty (the caller restores the flags and retries later), puts the
-    // reason in front of the user, and names the entries so they can be
-    // renamed inside the guest. The files that DID decode are already on
-    // disk — this is a partial success reported honestly, not a rollback.
+    // Report the files skipped so the caller can keep the volume dirty for
+    // retry. Successfully written files stay on disk.
     if (r.filesUnsaved > 0) {
         std::string names;
         for (const auto& n : r.unsavedNames) {
@@ -2174,12 +2169,14 @@ ProDOSDecodeResult decodeVolumeToFolder(
             names += n;
         }
         if (r.filesUnsaved > r.unsavedNames.size()) names += ", …";
-        r.error = std::to_string(r.filesUnsaved) +
-                  " file(s) could not be written to '" + hostFolder +
-                  "': " + names +
-                  " (name not usable on the host, or outside the folder)";
+        if (!r.error.empty()) r.error += ". ";
+        r.error += std::to_string(r.filesUnsaved) +
+                   " file(s) could not be written to '" + hostFolder +
+                   "': " + names;
+    }
+    if (!r.error.empty()) {
         pom2::log().warn("ProDOSVol", "decode: " + r.error);
-        return r;                      // ok stays false
+        return r;
     }
     r.ok = true;
     return r;

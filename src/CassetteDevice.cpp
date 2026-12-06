@@ -51,21 +51,16 @@ bool writeTapeAtomic(const std::string& path, std::string& error, Emit&& emit)
 {
     namespace fs = std::filesystem;
     const fs::path target(pom2::fsPath(path));
-    const fs::path tmp(pom2::fsPath(path + ".pom2tmp"));
+    // Independent saves can target the same tape. Stage each one beside the
+    // resolved destination so its final rename stays on that filesystem.
+    const fs::path tmp = pom2::tempSiblingPath(target);
     std::error_code permEc;
     const fs::perms perms = fs::status(target, permEc).permissions();
     const bool havePerms = !permEc;
-    // The temp name is ours by construction, so whatever sits on it is our own
-    // debris from a crashed run or somebody else's plant — and ofstream(trunc)
-    // follows a symlink like any other open, which would land the tape on the
-    // link's victim and then rename the link away. Same rule as every other
-    // write-back (AtomicFileReplace.h).
-    {
-        std::error_code tmpEc;
-        if (!pom2::prepareTempPath(tmp, tmpEc)) {
-            error = "Cannot use temp tape file " + pom2::utf8(tmp) + ": " + tmpEc.message();
-            return false;
-        }
+    std::error_code tmpEc;
+    if (!pom2::prepareTempPath(tmp, tmpEc)) {
+        error = "Cannot use temp tape file " + pom2::utf8(tmp) + ": " + tmpEc.message();
+        return false;
     }
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);

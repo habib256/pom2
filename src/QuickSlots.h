@@ -20,14 +20,11 @@
 //
 // ── Undo ────────────────────────────────────────────────────────────────
 // A session load drops the rewind ring (the timeline it leaves is gone), so
-// a quick load first saves the machine as it stands beside
-// `<user data>/quicksaves/undo-last-load.pom2session`, and that copy
-// replaces the undo file once the load has happened; "undo last load"
-// loads it — the current state set aside the same way, so a second undo
-// redoes. A REFUSED load leaves the undo file as it was. If the machine
-// cannot be saved (an unsupported card), the load still happens, the status
-// says there is no undo, and the old undo file is removed: it would undo
-// some other load (if it cannot be removed, this run refuses to undo).
+// a quick load first saves the machine as it stands under a unique name in
+// `<user data>/quicksaves/`. The window adopts that checkpoint after a
+// successful load. Undo makes a checkpoint the same way, for redo. A refused
+// load keeps the previous checkpoint. If the machine cannot be saved, the
+// load still happens and the status reports that undo is unavailable.
 #pragma once
 #include <filesystem>
 #include <mutex>
@@ -39,6 +36,11 @@ namespace pom2 {
 
 class QuickSlots {
 public:
+    QuickSlots() = default;
+    ~QuickSlots();
+    QuickSlots(const QuickSlots&) = delete;
+    QuickSlots& operator=(const QuickSlots&) = delete;
+
     enum class Action { Save, Load, SaveNew, UndoLoad };
     struct Result {
         bool ok = false;
@@ -47,7 +49,7 @@ public:
 
     /// Slot N's file (1-9), where it lives now.
     std::filesystem::path slotPath(int slot) const;
-    std::filesystem::path undoPath() const;
+    const std::filesystem::path& undoPath() const { return undoPath_; }
     /// The directory the slots live in now (created on the first save).
     std::filesystem::path directory() const;
 
@@ -64,11 +66,11 @@ public:
 
 private:
     std::filesystem::path defaultDirectory() const;
+    void discardUndo();
     std::filesystem::path defaultDir_;
-    /// The undo file on disk belongs to an earlier load: this run could
-    /// neither replace nor remove it (a sharing violation on Windows). An
-    /// undo then refuses rather than load it. Per run — one instance lives
-    /// in MainWindow, and run() is UI-thread only.
+    std::filesystem::path undoPath_;
+    /// Cleanup of an obsolete checkpoint failed. Keep its path for a
+    /// later cleanup attempt. run() is UI-thread only.
     bool undoStale_ = false;
 };
 

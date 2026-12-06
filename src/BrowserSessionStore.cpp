@@ -16,24 +16,11 @@ BrowserSessionStore::BrowserSessionStore(std::string directory)
     sessionPaths_[1] = pom2::utf8(pom2::fsPath(directory) / "browser-resume-next.pom2session");
     markerPath_ = pom2::utf8(pom2::fsPath(directory) / "browser-resume.enabled");
 }
-void BrowserSessionStore::initializeWithoutRestore()
+bool BrowserSessionStore::readMarker(bool& running)
 {
-    if (initialized_) return;
     initialized_ = true;
     std::error_code ec;
-    if (!std::filesystem::exists(pom2::fsPath(markerPath_), ec) || ec) return;
-    enabled_ = true;
-    suspended_ = true;
-    error_ = "this visit was opened from a link or embedded, so it is not saved; "
-             "your saved machine is kept for the next normal visit";
-}
-
-void BrowserSessionStore::initialize(EmulationController& ctrl)
-{
-    if (initialized_) return;
-    initialized_ = true;
-    std::error_code ec;
-    if (!std::filesystem::exists(pom2::fsPath(markerPath_), ec) && !ec) return;
+    if (!std::filesystem::exists(pom2::fsPath(markerPath_), ec) && !ec) return false;
     enabled_ = true;
     std::ifstream marker(pom2::fsPath(markerPath_), std::ios::binary);
     std::array<char, 16> data{};
@@ -43,29 +30,65 @@ void BrowserSessionStore::initialize(EmulationController& ctrl)
                         text != "stopped\n0\n" && text != "stopped\n1\n")) {
         error_ = "Invalid browser resume marker.";
         suspended_ = true;
-        return;
+        return false;
     }
     active_ = text[text.size() - 2] - '0';
-    if (!loadSessionFile(ctrl, sessionPaths_[active_], error_)) {
+    running = text[0] == 'r';
+    return true;
+}
+
+bool BrowserSessionStore::publishMarker(int generation, bool running)
+{
+    const std::string text = std::string(running ? "running\n" : "stopped\n") +
+                             char('0' + generation) + '\n';
+    std::error_code ec;
+    if (writeFileAtomic(pom2::fsPath(markerPath_), text.data(), text.size(), ec)) return true;
+    error_ = "Cannot store browser resume marker: " + ec.message();
+    suspended_ = true;
+    return false;
+}
+
+void BrowserSessionStore::initializeWithoutRestore()
+{
+    if (initialized_) return;
+    bool running = false;
+    if (!readMarker(running)) return;
+    suspended_ = true;
+    error_ = "this visit was opened from a link or embedded, so it is not saved; "
+             "your saved machine is kept for the next normal visit";
+}
+
+void BrowserSessionStore::initialize(EmulationController& ctrl)
+{
+    if (initialized_) return;
+    bool running = false;
+    if (!readMarker(running)) return;
+    SessionRunState saved = SessionRunState::NotRecorded;
+    SessionLoadOptions load;
+    load.runState = &saved;
+    if (!loadSessionFile(ctrl, sessionPaths_[active_], error_, load)) {
         // The marked generation is unreadable (damaged, or refused after a
         // firmware or format change): fall back to the other one, which is
-        // the previous good checkpoint. Either way the next checkpoint must
-        // overwrite the generation that FAILED — "Retry" used to write
-        // 1 - active_, i.e. replace the one generation never tried.
+        // the previous good checkpoint. Protect it before writing again.
         const int other = active_ == 0 ? 1 : 0;
         std::string olderError;
         std::error_code oec;
         if (std::filesystem::exists(pom2::fsPath(sessionPaths_[other]), oec) &&
-            loadSessionFile(ctrl, sessionPaths_[other], olderError)) {
+            loadSessionFile(ctrl, sessionPaths_[other], olderError, load)) {
             active_ = other;
+            // The marker described the failed archive. The older archive
+            // supplies its own mode, defaulting to stopped if absent.
+            running = saved == SessionRunState::Running;
             error_.clear();
+            if (publishMarker(active_, running)) markPersistentStateDirty();
+            else repairMarkerRunning_ = running;
         } else {
             active_ = other;
             suspended_ = true;
             return;
         }
     }
-    ctrl.setMode(text[0] == 'r' ? EmulationController::Mode::Running : EmulationController::Mode::Stopped);
+    ctrl.setMode(running ? EmulationController::Mode::Running : EmulationController::Mode::Stopped);
 }
 bool BrowserSessionStore::setEnabled(EmulationController& ctrl, bool enabled)
 {
@@ -75,7 +98,6 @@ bool BrowserSessionStore::setEnabled(EmulationController& ctrl, bool enabled)
     // -1 the next checkpoint overwrote the COMMITTED generation, breaking the
     // write-the-inactive-file-first rule. Read it first.
     if (!initialized_) initialize(ctrl);
-    initialized_ = true;
     if (!enabled) {
         std::error_code ec;
         std::filesystem::remove(pom2::fsPath(markerPath_), ec);
@@ -85,6 +107,7 @@ bool BrowserSessionStore::setEnabled(EmulationController& ctrl, bool enabled)
         // user's disk images. Best effort — the marker is what disables.
         for (const auto& path : sessionPaths_) std::filesystem::remove(pom2::fsPath(path), ec);
         enabled_ = false; suspended_ = false; error_.clear(); active_ = -1;
+        repairMarkerRunning_.reset();
         markPersistentStateDirty();
         return true;
     }
@@ -95,6 +118,13 @@ bool BrowserSessionStore::setEnabled(EmulationController& ctrl, bool enabled)
 void BrowserSessionStore::checkpoint(EmulationController& ctrl, bool running)
 {
     if (!initialized_ || !enabled_ || suspended_) return;
+    if (repairMarkerRunning_) {
+        // The disk marker still names the failed slot. Writing a checkpoint
+        // there before this repair would publish it under the old marker.
+        if (!publishMarker(active_, *repairMarkerRunning_)) return;
+        repairMarkerRunning_.reset();
+        markPersistentStateDirty();
+    }
     // Write the inactive generation, then atomically publish its mode and
     // index. A failed marker write cannot replace the last committed session.
     const int next = active_ == 0 ? 1 : 0;
@@ -109,13 +139,9 @@ void BrowserSessionStore::checkpoint(EmulationController& ctrl, bool running)
     // no host path — this machine's MEMFS paths name nothing worth reopening.
     SessionSaveOptions save;
     save.debugger = true;
+    save.stopped = !running;    // hiding the tab can have temporarily parked it
     if (!saveSessionFile(ctrl, sessionPaths_[next], error_, save)) { suspended_ = true; return; }
-    const std::string mode = std::string(running ? "running\n" : "stopped\n") + char('0' + next) + '\n';
-    std::error_code ec;
-    if (!writeFileAtomic(pom2::fsPath(markerPath_), reinterpret_cast<const uint8_t*>(mode.data()), mode.size(), ec)) {
-        error_ = "Cannot store browser resume marker: " + ec.message();
-        suspended_ = true;
-    } else active_ = next;
+    if (publishMarker(next, running)) active_ = next;
     markPersistentStateDirty();
 }
 }

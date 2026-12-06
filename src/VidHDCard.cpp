@@ -127,28 +127,37 @@ void VidHDCard::onPowerCycle()
 
 void VidHDCard::restartBeamRecord()
 {
+    restartScreenRecord();
+    restartBorderRecord();
+}
+
+void VidHDCard::restartScreenRecord()
+{
     screenLog_.clear();
-    borderLog_.clear();
     baseScreen_ = screenColor_;
     basePanelText_ = panelText_;
+}
+
+void VidHDCard::restartBorderRecord()
+{
+    borderLog_.clear();
     baseBorder_ = borderColor_;
 }
 
-void VidHDCard::record(std::vector<Store>& log, uint8_t& base, uint8_t value)
+void VidHDCard::record(std::deque<Store>& log, uint8_t& base, uint8_t value)
 {
     const uint64_t now = busVideoAccessCycle();
     // A clock that went back without a time-jump notice (a test resetting
     // the counter): the record describes a timeline that is gone.
-    if (!log.empty() && now < log.back().cycle) restartBeamRecord();
+    if ((!screenLog_.empty() && now < screenLog_.back().cycle) ||
+        (!borderLog_.empty() && now < borderLog_.back().cycle))
+        restartBeamRecord();
     log.push_back({ now, value });
-    std::size_t drop = 0;
-    while (drop + 1 < log.size() &&
-           (log[drop].cycle + kBeamKeepCycles < now || log.size() - drop > kBeamCap))
-        ++drop;
-    if (drop) {
-        base = log[drop - 1].value;
+    while (log.size() > 1 &&
+           (now - log.front().cycle > kBeamKeepCycles || log.size() > kBeamCap)) {
+        base = log.front().value;
+        log.pop_front();
         if (&log == &screenLog_) basePanelText_ = kNoPanelText;
-        log.erase(log.begin(), log.begin() + static_cast<std::ptrdiff_t>(drop));
     }
 }
 
@@ -231,20 +240,20 @@ void VidHDCard::setPanelTextColour(int index)
         panelText_ = kNoPanelText;
         screenColor_ = static_cast<uint8_t>((index << 4) | (screenColor_ & 0x0F));
     }
-    restartBeamRecord();
+    restartScreenRecord();
 }
 
 void VidHDCard::setPanelBackground(int index)
 {
     screenColor_ = static_cast<uint8_t>((screenColor_ & 0xF0) | (std::clamp(index, 0, 15)));
-    restartBeamRecord();
+    restartScreenRecord();
 }
 
 void VidHDCard::setPanelBorder(int index)
 {
     // [C] `Video_Report` stores the border as (reg & $F0) | index.
     borderColor_ = static_cast<uint8_t>((borderColor_ & 0xF0) | (std::clamp(index, 0, 15)));
-    restartBeamRecord();
+    restartBorderRecord();
 }
 
 void VidHDCard::onVideoSoftSwitchWrite(uint16_t addr, uint8_t value)

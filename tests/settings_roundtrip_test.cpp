@@ -46,6 +46,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -293,8 +294,24 @@ int main()
         // ...and the defaults this session then runs on are not renamed over
         // it: the first save moves the refused file aside, byte for byte.
         const fs::path file(rejected.getStorePath());
+        // Existing recovery copies can share the timestamp picked by this save.
+        const auto now = std::time(nullptr);
+        std::vector<fs::path> archived;
+        for (int delta = -2; delta <= 10; ++delta) {
+            auto old = file;
+            old += ".unreadable-" + std::to_string(now + delta);
+            { std::ofstream out(old, std::ios::binary); out << "previous recovery"; }
+            archived.push_back(old);
+        }
         rejected.setString("after_refusal", "1");
         assert(rejected.save());
+        for (const auto& old : archived) {
+            std::ifstream in(old, std::ios::binary);
+            const std::string contents{std::istreambuf_iterator<char>(in), {}};
+            assert(contents == "previous recovery" && "a recovery copy was replaced");
+            in.close();
+            fs::remove(old);
+        }
         int kept = 0;
         for (const auto& e : fs::directory_iterator(file.parent_path())) {
             const std::string nm = e.path().filename().string();
@@ -308,6 +325,27 @@ int main()
         assert(kept == 1 && "a refused settings file is kept aside");
         pom2::Settings reread;
         assert(reread.load() && reread.getString("after_refusal") == "1");
+    }
+
+    // Saving must enforce the loader's limit on the encoded bytes.
+    {
+        constexpr std::size_t limit = 4u * 1024u * 1024u;
+        pom2::Settings s;
+        s.setString("payload", "");
+        assert(s.save());
+        const fs::path file(s.getStorePath());
+        const auto overhead = static_cast<std::size_t>(fs::file_size(file));
+        std::string payload((limit - overhead) / 2, '\\');
+        payload.append((limit - overhead) % 2, 'x');
+        s.setString("payload", payload);
+        assert(s.save() && fs::file_size(file) == limit);
+        pom2::Settings r;
+        assert(r.load() && r.getString("payload") == payload);
+        s.setString("payload", payload + "x");
+        assert(!s.save() && "settings must refuse a file the loader cannot read");
+        assert(fs::file_size(file) == limit);
+        pom2::Settings unchanged;
+        assert(unchanged.load() && unchanged.getString("payload") == payload);
     }
 
     // ── Where the file goes is ONE decision ──────────────────────────────

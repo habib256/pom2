@@ -139,13 +139,16 @@ A program loads without a disk, at the BASIC prompt:
 |---|---|---|
 | `.bas` | an Applesoft listing in text, tokenized to `$0801` | `RUN` |
 | `.bin` | at the address its name gives (`GAME#062000.bin`, CiderPress's convention), its AppleSingle or DOS 3.3 header gives, or `$0803` | `CALL` to that address |
-| `.wav`, `.aci` (cassette) | from the tape, by the machine's own ROM | `LOAD`, then `RUN` |
+| `.wav`, `.aci` (cassette) | from the tape, by the machine's own ROM | `LOAD`, then `RUN` for recognized BASIC tapes |
 
 A tape is read before the machine starts, the way the Monitor's READ reads
 it, to know what it holds. An Applesoft program picks a ][+ or a //e
 (Automatic machine) and the core types `LOAD` and `RUN`; an Integer BASIC
 program picks the original Apple ][, whose ROM has Integer BASIC, and the
-core enters BASIC with Ctrl-B first. A machine-code tape does not say where
+core enters BASIC with Ctrl-B first. Both the header and the program record
+must pass their checksum for automatic startup. When the header passes and
+the program record fails, the tape is mounted for manual loading and the
+frontend reports the checksum failure. A machine-code tape does not say where
 it loads: the notification says so, and you type the Monitor's `START.ENDR`
 from its instructions. The //c and //c Plus have no cassette port. Loading
 takes as long as the tape plays, 10 to 30 seconds for a small program; fast

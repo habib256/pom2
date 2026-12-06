@@ -104,7 +104,7 @@ void AudioDevice::mixSources(float* output, int frameCount)
     p.suspended  = suspended_.load(std::memory_order_relaxed);
     p.sampleRate = actualSampleRate;
     pom2::mixSourcesInto(output, frameCount, sources, p, mix_);
-    if (captureRing_) captureRing_->push(output, frameCount);
+    if (captureRing_) captureRing_->push(output, frameCount, p.sampleRate);
     if (inspectorRate_ == actualSampleRate) {
         for (int i = 0; i < frameCount && inspectorPosition_ < inspectorAudio_.size(); ++i) {
             const float value = std::clamp(inspectorAudio_[inspectorPosition_++] * p.masterGain, -1.f, 1.f);

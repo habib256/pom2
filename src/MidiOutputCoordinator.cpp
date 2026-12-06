@@ -37,6 +37,11 @@ bool isSoundingNoteOn(const MidiMessage& m)
 {
     return m.bytes.size() >= 3 && (m.bytes[0] & 0xF0) == 0x90 && m.bytes[2] != 0;
 }
+
+double usableBusHz(double hz)
+{
+    return hz > 0.0 && std::isfinite(hz) ? hz : 1022727.0;
+}
 } // namespace
 
 // The browser build is single-threaded and has no host MIDI port (the null
@@ -79,7 +84,7 @@ void MidiOutputCoordinator::feed(std::vector<MidiOutByte>& bytes, bool cardPrese
     // a second of the machine's time whatever an accelerator did. The .mid
     // is timed on that alone; the live port plays in the host's time, k
     // times faster under the speed menu (a tape played fast).
-    if (!(busHz > 0.0)) busHz = 1022727.0;
+    busHz = usableBusHz(busHz);
     if (!(hostPacing > 0.0) || !std::isfinite(hostPacing)) hostPacing = 1.0;
     const double portHz = busHz * hostPacing;
     if (cardWasPresent_ && !cardPresent) silence();
@@ -91,7 +96,10 @@ void MidiOutputCoordinator::feed(std::vector<MidiOutByte>& bytes, bool cardPrese
     if (assembled_.empty()) return;
     std::lock_guard<std::mutex> lk(mtx_);
     for (auto& m : assembled_) {
-        if (recordPending_) { recorder_.start(m.cycle, busHz); recordPending_ = false; }
+        if (recordPending_ && MidiFileWriter::isRecordable(m)) {
+            recorder_.start(m.cycle, busHz);
+            recordPending_ = false;
+        }
         if (recorder_.recording()) recorder_.add(m);
         if (thread_.joinable() && (!openPort_.empty() || !wantPort_.empty()))
             queue_.push_back({ std::move(m), portHz });
@@ -110,17 +118,21 @@ void MidiOutputCoordinator::feed(std::vector<MidiOutByte>& bytes, bool cardPrese
 void MidiOutputCoordinator::noteCard(const void* card, uint64_t busTicksNow, double busHz)
 {
     const auto id = reinterpret_cast<std::uintptr_t>(card);
-    // Compared as a number only: the old card may be gone, and a new one can
-    // reuse its address — then its count, which starts at zero, gives it away.
-    if (cardId_ != 0 && (id != cardId_ || busTicksNow < cardTicks_)) {
-        silence();
+    busHz = usableBusHz(busHz);
+    // Both the address and the count can look continuous after an observed
+    // unplug and replug, if the allocator reused the address.
+    const bool replaced = cardId_ != 0 &&
+        (!cardWasPresent_ || id != cardId_ || busTicksNow < cardTicks_);
+    if (replaced) silence();
+    if (replaced || (cardId_ != 0 && busHz != cardBusHz_)) {
         std::lock_guard<std::mutex> lk(mtx_);
-        // The old card's last count seen is taken as the new card's zero: the
-        // recording loses at most the frame in which the rebuild happened.
-        recorder_.rebase(cardTicks_, 0, busHz > 0.0 ? busHz : 1022727.0);
+        // A rebuild starts the replacement at tick zero. An in-place rate
+        // change uses the last poll as the boundary and keeps the count.
+        recorder_.rebase(cardTicks_, replaced ? 0 : cardTicks_, busHz);
     }
     cardId_ = id;
     cardTicks_ = busTicksNow;
+    cardBusHz_ = busHz;
 }
 
 void MidiOutputCoordinator::setPort(const std::string& name)
@@ -192,7 +204,7 @@ void MidiOutputCoordinator::putBack(MidiFileWriter&& rec, bool armedOnly)
     // A take started since (Record pressed again) is the newer wish.
     if (recordPending_ || recorder_.recording()) return;
     // Armed with nothing played: armed again, so its start is still the
-    // first byte's instant (the file written was timed on no clock at all).
+    // first recordable message (the empty file was timed on no clock at all).
     if (armedOnly) recordPending_ = true;
     else recorder_ = std::move(rec);
 }

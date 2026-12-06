@@ -11,6 +11,7 @@
 #include "Memory.h"
 #include "Utf8Path.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -99,29 +100,28 @@ bool controllerDevicesSupported(EmulationController& ctrl, bool iic, std::string
         }
     return true;
 }
-}
-bool saveSessionFile(EmulationController& ctrl, const std::string& path, std::string& error,
-                     bool recordPaths)
+std::filesystem::path sessionTarget(const std::string& path, bool replace, std::string& error)
 {
-    SessionSaveOptions options;
-    options.recordPaths = recordPaths;
-    return saveSessionFile(ctrl, path, error, options);
+    for (unsigned char c : path)
+        if (c < 32 || c == 127) { error = "session path contains a control byte"; return {}; }
+    // A replacement follows existing links, checking the target's suffix.
+    // A new file keeps the requested final component, so a link there
+    // counts as an occupied name.
+    std::error_code ec;
+    const auto requested = pom2::fsPath(path);
+    const auto target = replace
+        ? std::filesystem::weakly_canonical(requested, ec)
+        : std::filesystem::weakly_canonical(requested.parent_path(), ec) / requested.filename();
+    if (ec || target.extension() != ".pom2session") {
+        error = "session path must resolve to a .pom2session file"; return {};
+    }
+    return target;
 }
-bool saveSessionFile(EmulationController& ctrl, const std::string& path, std::string& error,
-                     const SessionSaveOptions& options)
+
+bool captureSessionBytes(EmulationController& ctrl, std::vector<uint8_t>& bytes,
+                         std::string& error, const SessionSaveOptions& options)
 {
     const bool recordPaths = options.recordPaths;
-    for (unsigned char c : path)
-        if (c < 32 || c == 127) { error = "session path contains a control byte"; return false; }
-    // Check the canonical destination, not a symlink's reassuring suffix.
-    std::error_code ec;
-    // UTF-8 everywhere POM2 makes one (a picker, the command line through
-    // Utf8Args, JSON). fsPath, not u8path: a picker's name holding a lone
-    // surrogate comes back from pom2::utf8 as bytes u8path throws on (MSVC).
-    const auto target = std::filesystem::weakly_canonical(pom2::fsPath(path), ec);
-    if (ec || target.extension() != ".pom2session") {
-        error = "session path must resolve to a .pom2session file"; return false;
-    }
     SessionArchive captured;
     std::vector<SessionHostPath> hostPaths;
     SessionDebuggerRecord debugger;
@@ -148,12 +148,74 @@ bool saveSessionFile(EmulationController& ctrl, const std::string& path, std::st
         appendSessionDebugger(captured.core, debugger);
         appendSessionRunState(captured.core, stopped);
     }
-    std::vector<uint8_t> bytes;
-    if (!encodeSessionArchive(captured, bytes, error)) return false;
-    if (!writeFileAtomic(target, bytes.data(), bytes.size(), ec)) {
-        error = "session write failed: " + ec.message(); return false;
+    return encodeSessionArchive(captured, bytes, error);
+}
+
+bool publishSessionFile(const std::filesystem::path& target,
+                        const std::vector<uint8_t>& bytes, std::string& error,
+                        bool replace, bool& nameTaken)
+{
+    auto occupied = [&target] {
+        std::error_code probe;
+        return std::filesystem::exists(std::filesystem::symlink_status(target, probe));
+    };
+    std::error_code ec;
+    nameTaken = !replace && occupied();
+    if (!nameTaken) {
+        if (writeFileAtomic(target, bytes.data(), bytes.size(), ec, replace)) return true;
+        nameTaken = !replace && (ec == std::errc::file_exists || occupied());
     }
-    return true;
+    error = nameTaken ? "a file already exists at the session path"
+                      : "session write failed: " + ec.message();
+    return false;
+}
+}
+
+bool saveSessionFile(EmulationController& ctrl, const std::string& path, std::string& error,
+                     bool recordPaths)
+{
+    SessionSaveOptions options;
+    options.recordPaths = recordPaths;
+    return saveSessionFile(ctrl, path, error, options);
+}
+
+bool saveSessionFile(EmulationController& ctrl, const std::string& path, std::string& error,
+                     const SessionSaveOptions& options, bool* nameTaken)
+{
+    if (nameTaken) *nameTaken = false;
+    const auto target = sessionTarget(path, options.replaceExisting, error);
+    if (target.empty()) return false;
+    std::vector<uint8_t> bytes;
+    if (!captureSessionBytes(ctrl, bytes, error, options)) return false;
+    bool occupied = false;
+    const bool saved = publishSessionFile(target, bytes, error, options.replaceExisting, occupied);
+    if (nameTaken) *nameTaken = occupied;
+    return saved;
+}
+
+bool saveNewSessionFile(EmulationController& ctrl, const std::filesystem::path& preferred,
+                        std::filesystem::path& saved, std::string& error,
+                        const SessionSaveOptions& options)
+{
+    saved.clear();
+    const auto target = sessionTarget(pom2::utf8(preferred), /*replace=*/false, error);
+    if (target.empty()) return false;
+    std::vector<uint8_t> bytes;
+    if (!captureSessionBytes(ctrl, bytes, error, options)) return false;
+    const auto stem = pom2::utf8(target.stem());
+    for (uint64_t number = 1; number != 0; ++number) {
+        const auto candidate = number == 1 ? target : target.parent_path() /
+            pom2::fsPath(stem + "-" + std::to_string(number) + ".pom2session");
+        bool occupied = false;
+        if (publishSessionFile(candidate, bytes, error, /*replace=*/false, occupied)) {
+            saved = candidate;
+            error.clear();
+            return true;
+        }
+        if (!occupied) return false;
+    }
+    error = "no unused filename for the session";
+    return false;
 }
 bool loadSessionFile(EmulationController& ctrl, const std::string& path, std::string& error,
                      std::vector<SessionHostPath>* recorded)

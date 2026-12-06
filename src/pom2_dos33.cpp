@@ -326,6 +326,11 @@ int main(int argc, char** argv)
                          args[2].c_str());
             return 1;
         }
+        std::error_code sameError;
+        if (std::filesystem::equivalent(pom2::fsPath(imagePath), pom2::fsPath(dst), sameError)) {
+            std::fprintf(stderr, "%s: output points to the source image\n", dst.c_str());
+            return 1;
+        }
         if (!writeHostFile(dst, out)) { std::fprintf(stderr, "%s: write failed\n", dst.c_str()); return 1; }
         if (args.size() == 3 && dst != args[2]) std::printf("%s\n", dst.c_str());
         return 0;

@@ -215,6 +215,8 @@ public:
     /// and the machine must stand on the recording's first checkpoint.
     /// Caller holds `stateMutex`.
     bool beginInputPlaybackLocked(std::vector<pom2::TimedInput> entries, std::string& error);
+    /// Validate the starting inputs before loading their session. Caller holds `stateMutex`.
+    bool validateInputPlaybackStartLocked(const std::vector<pom2::TimedInput>& entries, std::string& error);
     /// The last outcome, for the status line ("playback finished: 42 inputs,
     /// 12 checks", "playback left the recording at cycle …").
     std::string inputJournalStatus() const;
@@ -607,7 +609,7 @@ public:
     /// go on believing it was still scrubbing — its next drag would seek a
     /// machine that is running, so the slider visibly does nothing.
     bool   rewindScrubbing() const {
-        return scrubIndex_.load() != pom2::RewindBuffer::kNoFrame;
+        return scrubCycle_.load() != kNoScrubCycle;
     }
     /// True once the worker has parked at the Stopped idle wait (test hook).
     bool   rewindIsParked() const { return workerParked_.load(); }
@@ -1109,15 +1111,12 @@ private:
     // `joinable()`, so `worker.joinable()` alone cannot tell "already running"
     // from "already dead" — see start().
     std::atomic<bool> workerAlive_{false};
-    // Frame index the scrub currently sits on, kNoFrame when not scrubbing.
-    // Written from the UI thread (the rewind transport), read anywhere.
-    std::atomic<size_t> scrubIndex_{pom2::RewindBuffer::kNoFrame};
-    /// The frame a scrub was left on when the machine resumed through
-    /// `setMode` (Play, Machine > Run) rather than `rewindEndAndResume`: the
-    /// next capture drops the abandoned future after it. Cutting at the new
-    /// capture's cycle instead kept old-timeline frames whose stamp happened
-    /// to be lower — and a seek onto one restored the timeline left behind.
-    std::atomic<size_t> resumeTruncate_{pom2::RewindBuffer::kNoFrame};
+    static constexpr uint64_t kNoScrubCycle = UINT64_MAX;
+    std::atomic<uint64_t> scrubCycle_{kNoScrubCycle};
+    // setMode queues a cut without taking stateMtx. A cycle stamp stays
+    // valid if a cap change evicts frames and shifts their indices.
+    std::atomic<uint64_t> rewindCutCycle_{kNoScrubCycle};
+    void applyPendingRewindCutLocked();   // stateMtx held
     void captureRewindLocked();   // stateMtx held
 
     std::mutex              stateMtx;

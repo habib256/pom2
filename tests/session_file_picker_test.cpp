@@ -11,6 +11,7 @@
 #include <cassert>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 
@@ -49,6 +50,7 @@ int main()
     std::filesystem::remove(file);
     pom2::SessionFilePicker picker;
     int operations = 0;
+    bool createDestinationAfterSelection = false;
     bool visible = false;
     ImRect cancel;
     auto frame = [&] {
@@ -67,10 +69,18 @@ int main()
         }
         if (request) {
             ++operations;
+            if (request->save && createDestinationAfterSelection) {
+                std::ofstream(std::filesystem::u8path(request->path), std::ios::binary)
+                    << "created after the picker checked";
+                createDestinationAfterSelection = false;
+            }
             std::string error;
-            const bool ok = request->save ? pom2::saveSessionFile(*ctrl, request->path, error)
+            pom2::SessionSaveOptions save;
+            save.replaceExisting = request->replaceExisting;
+            bool nameTaken = false;
+            const bool ok = request->save ? pom2::saveSessionFile(*ctrl, request->path, error, save, &nameTaken)
                                           : pom2::loadSessionFile(*ctrl, request->path, error);
-            picker.complete(ok, error);
+            picker.complete(ok, error, nameTaken);
         }
         ImGui::Render();
     };
@@ -123,6 +133,21 @@ int main()
     assert(visible && operations == 5);
     click(true); assert(operations == 5); // first Save only asks to replace
     frame(); click(true); frame(); assert(!visible && operations == 6);
+    // The path can be taken between the picker checking it and the save.
+    // This must enter the same confirmation flow as a pre-existing file.
+    nextResult = pom2::FileDialogResult::Selected;
+    nextPath = stem + "-race.pom2session";
+    std::filesystem::remove(nextPath);
+    createDestinationAfterSelection = true;
+    picker.open(true); frame(); frame();
+    {
+        std::ifstream in(nextPath, std::ios::binary);
+        const std::string contents{std::istreambuf_iterator<char>(in), {}};
+        assert(contents == "created after the picker checked");
+    }
+    assert(visible && operations == 7);
+    click(false); assert(!visible && operations == 7);
+    std::filesystem::remove(nextPath);
     std::filesystem::remove(file); std::filesystem::remove(broken);
     ImGui::DestroyContext();
 }

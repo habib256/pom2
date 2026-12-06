@@ -1045,7 +1045,10 @@ std::vector<const HistoryPage*> PrinterHistory::jobPages(uint64_t job) const
 
 bool PrinterHistory::erase(const HistoryPage& p, std::string& err)
 {
-    if (!validPageFile(p.file)) {
+    // The selection may refer into pages_. Reconciling a failed write
+    // during the flush can move or erase that row.
+    const std::string file = p.file;
+    if (!validPageFile(file)) {
         err = "invalid history page filename";
         return false;
     }
@@ -1053,7 +1056,6 @@ bool PrinterHistory::erase(const HistoryPage& p, std::string& err)
     // resurrected moments later as an orphan the index does not mention.
     // A user-paced action can afford the wait; a per-sheet encode could not.
     flushPending();
-    const std::string file = p.file;         // `p` may point into pages_
     const auto previousPages = pages_;
     const StoreLock lock(dir_);              // after flushPending: not recursive
     mergeForeignPages();                     // see addPage()

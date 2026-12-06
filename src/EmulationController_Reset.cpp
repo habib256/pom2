@@ -140,7 +140,8 @@ void EmulationController::coldBootLocked()
     if (debugger_) { debugger_->clearForTimeJump(); syncDebugHook(); markReplayBarrier(); }
     processor.hardReset();
     rewind_.clear();   // RAM wiped → the recorded timeline is a different machine
-    scrubIndex_.store(pom2::RewindBuffer::kNoFrame);
+    scrubCycle_.store(kNoScrubCycle);
+    rewindCutCycle_.store(kNoScrubCycle);
     // Virtual ][ power switch. No-op on the MAME bank. The first cold boot
     // of a process is PopOn; a later one (the toolbar) is PopOff then PopOn.
     if (floppy525) floppy525->powerSwitch();
@@ -162,7 +163,6 @@ void EmulationController::coldBootLocked()
 void EmulationController::runAfterBoot()
 {
     stepsPending.store(0);   // Running cancels queued steps, as setMode()
-    resumeTruncate_.store(pom2::RewindBuffer::kNoFrame);
     std::lock_guard<std::mutex> gate(rebuildMtx_);   // leaf lock, as in start()
     // The rebuild first, as setModeGated: its own start() then meets the hold.
     if (machineRebuilding_.load()) { runDeferredByRebuild_ = true; return; }

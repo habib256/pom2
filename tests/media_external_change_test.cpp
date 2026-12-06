@@ -90,6 +90,15 @@ void rewriteExternally(const fs::path& p, const std::vector<uint8_t>& bytes)
     fs::last_write_time(p, fs::last_write_time(p) + std::chrono::seconds(5));
 }
 
+void rewriteKeepingStamp(const fs::path& p, const std::vector<uint8_t>& bytes)
+{
+    const auto time = fs::last_write_time(p);
+    CHECK(fs::file_size(p) == bytes.size());
+    writeFile(p, bytes);
+    fs::last_write_time(p, time);
+    CHECK(fs::last_write_time(p) == time);
+}
+
 /// A guest write that changes no SECTOR: one sync byte in the middle of a gap
 /// becomes $FE. The track is dirty and every sector still decodes to the
 /// bytes the file holds. (An unchanged nibble would not dirty the track.)
@@ -208,6 +217,20 @@ void untouchedFileIsWrittenInPlace()
     CHECK(readFile(p) == pattern(7));
 }
 
+void externalChangeKeepingStampDiverts()
+{
+    const fs::path p = workDir() / "kept-stamp.dsk";
+    const auto mounted = pattern(19), external = pattern(103);
+    writeFile(p, mounted);
+    auto img = mount(p);
+    rewriteKeepingStamp(p, external);
+    touchTrack(*img, 5);
+    std::string error, diverted;
+    CHECK(commit(*img, error, diverted));
+    CHECK(readFile(p) == external);
+    CHECK(!diverted.empty() && readFile(diverted) == mounted);
+}
+
 void explicitSaveReportsTheDiversion()
 {
     const fs::path p = workDir() / "explicit.dsk";
@@ -319,7 +342,7 @@ void changedSiblingIsLeftAlone()
     CHECK(!first.empty());
     CHECK(heldByAMount(first));                // the mount's own, while it lives
 
-    rewriteExternally(first, stranger);        // somebody edits the copy
+    rewriteKeepingStamp(first, stranger);    // somebody edits the copy, keeping its stamp
     touchTrack(*img, 9);
     std::string second;
     CHECK(commit(*img, error, second));
@@ -641,6 +664,7 @@ void recoveryCopyIsTheMountsOwn()
 int main()
 {
     externalChangeDivertsSectorImage();
+    externalChangeKeepingStampDiverts();
     explicitSaveReportsTheDiversion();
     untouchedFileIsWrittenInPlace();
     touchedButIdenticalFileIsNotAChange();

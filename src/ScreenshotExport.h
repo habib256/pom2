@@ -39,7 +39,8 @@ bool encodeScreenshotPng(int width, int height, const std::vector<uint32_t>& pix
                          std::vector<uint8_t>& png, std::string& error);
 
 // Uses the per-user screenshots directory supplied by the frontend. Scans
-// both legacy .ppm and .png names, then commits through the atomic writer.
+// PNG and legacy PPM names regardless of case, then publishes under a free
+// number without replacing another capture.
 bool saveScreenshotPng(const std::filesystem::path& directory,
                        int width, int height, const std::vector<uint32_t>& pixels,
                        const ScreenshotMetadata& metadata,

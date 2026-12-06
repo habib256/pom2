@@ -122,19 +122,18 @@ void MainWindow::pumpRecording()
 {
     if (!wavRing_ || !wavWriter_) return;
     wavRing_->drainTo(*wavWriter_);
-    // The output device was re-opened at another rate (AudioDeviceWatch):
-    // the mix now runs at it, and a WAV has ONE rate in its header. End the
-    // take where it is, under its provisional name, rather than letting the
-    // rest play at the wrong speed and pitch (bug hunt 2026-11-19).
-    if (controller && controller->audio().getActualSampleRate() != wavWriter_->sampleRate()) {
+    // The ring stops accepting samples at the first buffer at a different
+    // rate. Save the original-rate prefix under a timestamped name.
+    if (controller && (wavRing_->sampleRateChanged() ||
+                       controller->audio().getActualSampleRate() != wavWriter_->sampleRate())) {
         controller->audio().setCaptureRing(nullptr);
         wavRing_->drainTo(*wavWriter_);
         std::string why;
         char stamp[48];
         const std::time_t now = std::time(nullptr);
         std::strftime(stamp, sizeof stamp, "pom2-%Y%m%d-%H%M%S.wav", std::localtime(&now));
-        const std::filesystem::path kept = scratchFile(stamp);
-        recordStatus_ = wavWriter_->close(why, kept)
+        std::filesystem::path kept = scratchFile(stamp);
+        recordStatus_ = wavWriter_->closeNew(why, kept)
             ? deliver(kept.u8string(), "the audio device changed rate: the take ended here and was kept as " +
                                        kept.u8string())
             : why;
@@ -218,7 +217,7 @@ void MainWindow::renderRecordingSection()
             std::string why;
             if (writer->open(provisional, controller->audio().getActualSampleRate(),
                              AudioDevice::kChannels, why)) {
-                wavRing_ = std::make_unique<pom2::AudioCaptureRing>(kRingFrames);
+                wavRing_ = std::make_unique<pom2::AudioCaptureRing>(kRingFrames, writer->sampleRate());
                 wavWriter_ = std::move(writer);
                 controller->audio().setCaptureRing(wavRing_.get());
                 recordStatus_.clear();

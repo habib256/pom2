@@ -353,6 +353,13 @@ built-in font. The lo-res pages (GR, DLGR) take no text. An OpenType font with
 TrueType outlines loads; one with PostScript outlines (most `.otf` files) is
 not read: the search shows it greyed, and loading it says why.
 
+**Tools → Text Editor** saves an 80-column page as two 1 KB files from the
+same view of the page. `NAME#06AAAA` holds the main bank and
+`NAME.AUX#06AAAA` holds the auxiliary bank. Keep the two files together and
+select either one to load the page. Older 2 KB exports still load as
+standalone files. If Save reports an error, the message identifies the
+failed file and gives the backup path if the original could not be restored.
+
 **Tools → Inspectors → Page Inspector** shows the video pages as the machine holds them,
 live and read-only: it never writes a byte or a soft switch. It opens with
 two pages side by side, the page on screen and the page not displayed (the
@@ -474,6 +481,8 @@ rewind, or use the panel's timeline and resume controls. The **history (s)**
 slider selects 5–120 seconds; the memory budget can shorten the retained
 history. Turning Record back on starts a new timeline. The recording setting
 and chosen history length are remembered on ordinary desktop launches.
+Playing or stepping from a rewound frame discards later history from the
+previous run, even if you pause again before the next frame is recorded.
 Snapshots let you save and reload a machine state.
 
 File snapshots restore CPU, RAM and memory/display switches. New captures
@@ -500,7 +509,9 @@ v7 also supports CFFA/ATA, Zip Chip, TransWarp, additional audio/game cards,
 program tapes and detached copies of host-folder volumes. Use desktop
 **File > Save session... / Open session...**, `--session-save` / `--session-load`
 or the local `/session/save` and
-`/session/load` API. Loading automatically rebuilds the recorded profile,
+`/session/load` API. The desktop save dialog asks before replacing an
+existing destination, including a file created while the save is being
+prepared. Loading automatically rebuilds the recorded profile,
 ROMs, CPU, memory and supported cards; unsupported devices are refused. Restored writable disks keep further changes in RAM;
 save a new session or use automatic resume to retain them. Their original
 files are not overwritten by a restore. See [resumable sessions](session-format.md).
@@ -639,8 +650,10 @@ are decoded into program pulses. Streamed background audio is a separate
 internal deck mode and cannot be embedded in a session.
 
 Guest writes to the cassette output are captured automatically. The deck's
-REC control clears the previous capture for a new recording; Save writes
-captured output as ACI or WAV. Reset preserves tape position and the capture
+REC control clears the previous capture for a new recording. Save writes
+captured output as ACI or WAV and replaces the destination once the export
+is complete. If two exports use the same path, the last replacement wins
+and the file contains one complete capture. Reset preserves tape position and the capture
 buffer. Machine rewind takes the recording back with the machine (the
 capture is cut to the rewound frame); `.pom2snap` does not restore tape
 state; v7
@@ -904,6 +917,10 @@ Images are **writable by default**. Games can save scores and progress back to
 them. Storage panels report pending, saving, saved or failed writes; disk writes
 are saved automatically in the background.
 
+If another program rewrites a mounted floppy or hard-disk image, POM2 saves
+the guest's version to a separate `.guest-…` copy. This also covers a backup
+or sync tool that preserves the image's size and modification date.
+
 Enable **Write-protected** in a media panel or Slot Configuration, or right-click
 an image in the Disk Library. This changes the host file's write permissions;
 WOZ/2IMG header protection also applies. For a protected collection by default,
@@ -920,7 +937,8 @@ program — the guest's disk is not thrown away: POM2 writes it whole to a
 that folder cannot take it, in the `unsaved-media` folder of POM2's user data
 folder (`~/Library/Application Support/POM2` on macOS, `%LOCALAPPDATA%\POM2`
 on Windows, `~/.local/share/POM2` on Linux). The image
-itself is never touched. The next launch opens a window listing each copy,
+itself is never touched. Copies that would have the same name get distinct
+suffixes. The next launch opens a window listing each copy,
 with a button that shows its folder; mount a copy to check it, then rename it
 over the image to keep it. The command-line runner and the libretro core write
 the same copy and report it in their log.
@@ -992,6 +1010,10 @@ the host version stays in place and the volume's version is saved in the hidden
 review them manually. Conflict detection is conservative: a host file newer
 than the mount is kept even if the volume still holds its original snapshot.
 Files deleted by the guest are left on the host.
+If a ProDOS file points outside the volume, sync reports the file and keeps
+any existing host copy intact. A directory link outside the volume also
+fails the sync. Files that were saved successfully during the same sync stay
+on the host.
 
 ### Screenshots and settings
 
@@ -1005,7 +1027,9 @@ On desktop, screenshots and printouts go into POM2's per-user data directory:
 
 **F9** writes `screenshots/screenshot_NNN.png`, using lossless RGB PNG at the
 renderer framebuffer's native dimensions. Numbering continues after existing
-PNG and legacy PPM captures, including across restarts. The capture contains the emulated
+PNG and legacy PPM captures, including across restarts and regardless of
+capitalization. If another export takes the same number, POM2 tries the next
+number and preserves the existing capture. The capture contains the emulated
 picture before the GL CRT effects, monitor artwork and interface are drawn.
 The OpenEmulator GPU pipeline uses its CPU demodulation path for capture.
 The PNG embeds versioned JSON under the `POM2` international-text metadata
@@ -1049,7 +1073,10 @@ and a later save can overwrite edits made while it is running. The file is
 line-oriented `key=value`, not JSON. A line starting with `#` is a comment;
 `#` inside a value is ordinary text. Backslashes are escaped as `\\`, and
 `\n`, `\r`, `\t` and `\s` represent newline, carriage return, tab and space.
-Unknown keys are preserved; files larger than 4 MiB are refused. To restore
+Unknown keys are preserved. The 4 MiB limit applies both when opening the
+file and when saving the encoded settings. A save above that limit leaves
+the current file in place. When POM2 saves after a refused read, it moves
+the unreadable file to a free `state.cfg.unreadable-…` name. To restore
 default settings, keep a backup and move the settings file aside while POM2
 is closed. **View → Layout → Reset to default** rearranges panels without
 resetting machine or audio settings.
@@ -1287,6 +1314,12 @@ a comment at the start of a word, so quote such a name: `'#066000.bin'`.
 One shape is an address: one letter, a colon and no separator — `C:x` is
 `$000C` and the file `x`; write `.\x` or the full `C:\…\x` for a file.
 
+`pom2_disk new`, `boot` and `recover` require `--force` to replace an
+occupied destination, including when another process takes the name during
+the write. When extracting a file or saving a listing from a disk image,
+choose an output that is separate from the source image. The tools reject
+alternate paths and links to the source as output destinations.
+
 ### Quick save / quick load
 
 Desktop only, one key each, on the top row of every keyboard (laptops
@@ -1296,8 +1329,8 @@ included):
 |---|---|
 | `Ctrl+Alt+Shift+1` … `9` | Save to slot 1 … 9 |
 | `Ctrl+Alt+1` … `9` | Load slot 1 … 9 |
-| `Ctrl+Alt+Shift+0` | Save to a new file, named by the time |
-| `Ctrl+Alt+0` | Undo the last load (again: redo it) |
+| `Ctrl+Alt+Shift+0` | Save to a new timestamped file, adding a suffix when the name is taken |
+| `Ctrl+Alt+0` | Undo the last quick load in this window (again: redo it) |
 
 The same in **File → Quick save / load** (with the shortcuts shown) and in
 the command palette (`Ctrl+Shift+P`, "Quick save…"); the Debugger's
@@ -1307,8 +1340,10 @@ session you last opened by name** — after `--session-load part4.pom2session`,
 slot 1 is `part4-slot1.pom2session` next to it, so each project keeps its own
 — and before any such load in POM2's user data folder, `quicksaves/`. The
 status line names the file, the time and the size after each save; an empty
-slot does nothing and says so. A load first keeps the machine as it was, so
-`Ctrl+Alt+0` brings it back (loading a session clears the rewind history).
+slot does nothing and says so. A quick load first saves the machine as it
+was, so `Ctrl+Alt+0` brings it back after the session clears the rewind
+history. Undo is available for the lifetime of the window. If that first
+save fails, the quick load reports that undo is unavailable.
 The keys do nothing while you are typing in a text field (a Debugger
 address box, say), and the Windows AltGr key never triggers them — AltGr+3
 still types `#` on a French keyboard. They are the keys' positions, so on
@@ -1355,6 +1390,10 @@ nor pace. What lies outside the Apple II keeps your time: a clock card reads
 the real date, a network or serial connection talks to the real world, and
 MIDI notes sent to the computer's synthesiser follow the tempo but not the
 pitch.
+
+In **Audio Mixer → MIDI out**, **Record .mid** starts the exported timeline
+at the first MIDI channel message or SysEx event. MIDI clock messages alone
+leave the recorder armed.
 
 For the //c+, `--35-disk1`, `--35-disk2` and `--35-disk3` mount GCR
 400/800 KiB media in the internal Sony, first external Sony and second
@@ -1537,7 +1576,8 @@ selector when importing distinct disks with the same filename.
 The local source file remains unchanged. Uploaded disks and their writes live
 in browser memory: **Save session...** downloads supported media with the
 machine, and **Automatic resume** preserves supported configurations across
-reloads. Session size/device limits still apply. Text upload is a separate
+reloads. If the latest checkpoint cannot be loaded, POM2 tries the previous
+one with its saved running or paused state. Session size/device limits still apply. Text upload is a separate
 paste workflow.
 Saving settings alone does not preserve an uploaded disk. See the
 [session contract](session-format.md#using-it) for supported configurations

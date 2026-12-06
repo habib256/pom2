@@ -29,14 +29,17 @@
 #include "Utf8Path.h"
 
 #include <cassert>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -106,11 +109,67 @@ struct TempRoot {
     }
 };
 
+bool noticePathsRoundTrip(const fs::path& notice)
+{
+    const std::string noticePath = pom2::utf8(notice);
+    pom2::setMediaRescueNoticeFile(noticePath);
+    std::ofstream(notice, std::ios::binary)
+        << "legacy.guest.dsk\tlegacy.dsk\r\n";
+    const pom2::MediaRescueEntry expected{
+        u8"écran\t2\nretour\r\\copie.guest.dsk", u8"source\t\n\r\\original.é"};
+    assert(pom2::recordMediaRescueNotice(expected));
+    const auto entries = pom2::takeMediaRescueNotices(noticePath);
+    pom2::setMediaRescueNoticeFile({});
+    std::fprintf(stderr, "Rescue notices: %zu records for 2 disks\n", entries.size());
+    return entries.size() == 2 &&
+        entries[0].rescue == "legacy.guest.dsk" && entries[0].image == "legacy.dsk" &&
+        entries[1].rescue == expected.rescue && entries[1].image == expected.image &&
+        !fs::exists(notice);
+}
+
+bool concurrentRescuesKeepEveryCopy(const fs::path& dir)
+{
+    fs::create_directory(dir);
+    const auto image = dir / "concurrent.dsk";
+    const auto original = dskPattern(0);
+    writeFile(image, original);
+    constexpr size_t count = 8;
+    std::array<std::thread, count> workers;
+    std::array<pom2::MediaRescueResult, count> results;
+    std::promise<void> start;
+    const auto ready = start.get_future().share();
+    for (size_t i = 0; i < count; ++i) {
+        workers[i] = std::thread([&, i, ready] {
+            const auto payload = dskPattern(static_cast<uint8_t>(i + 1));
+            ready.wait();
+            results[i] = pom2::rescueMediumBytes(pom2::utf8(image), payload, {}, {},
+                                                 "test", "final save failed");
+        });
+    }
+    start.set_value();
+    for (auto& worker : workers) worker.join();
+
+    size_t written = 0;
+    for (const auto& result : results)
+        if (result.written) ++written;
+    std::fprintf(stderr, "Concurrent rescues: %zu success(es) out of %zu\n", written, count);
+    if (written != count || readFile(image) != original ||
+        rescuesIn(dir, "concurrent").size() != count) return false;
+    for (size_t i = 0; i < count; ++i)
+        if (readFile(pom2::fsPath(results[i].path)) != dskPattern(static_cast<uint8_t>(i + 1)))
+            return false;
+    return true;
+}
+
 }  // namespace
 
 int main()
 {
     TempRoot root;
+    const bool pathsPreserved = noticePathsRoundTrip(root.dir / "format-test.txt");
+    const bool copiesPreserved = concurrentRescuesKeepEveryCopy(root.dir / "concurrent");
+    assert(pathsPreserved);
+    assert(copiesPreserved);
     const fs::path unsaved = root.dir / "userdata" / "unsaved-media";
     const fs::path notice  = unsaved / "pending-notice.txt";
     pom2::setMediaRescueFallbackDir(pom2::utf8(unsaved));

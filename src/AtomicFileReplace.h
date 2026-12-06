@@ -381,14 +381,15 @@ inline bool replaceFileAtomic(const std::filesystem::path& from,
 #endif
 }
 
-/// Publish a finished temporary as a NEW file. The existence check and the
-/// publish are one filesystem operation, so another export cannot create the
-/// destination between a caller's earlier check and this commit.
-inline bool publishNewFileAtomic(const std::filesystem::path& from,
-                                 const std::filesystem::path& to,
-                                 std::error_code& ec)
+/// Move an existing file to a new name without replacing a destination.
+/// The source is not opened, so this also works to set aside an unreadable
+/// file. Callers publishing newly written contents must sync them first.
+/// On the hard-link fallback, publishing succeeds even if unlinking the
+/// old name fails.
+inline bool moveFileToNewPath(const std::filesystem::path& from,
+                              const std::filesystem::path& to,
+                              std::error_code& ec)
 {
-    if (!syncFileContents(from, ec)) return false;
 #ifdef _WIN32
     if (!MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH)) {
         ec = std::error_code(static_cast<int>(GetLastError()),
@@ -449,6 +450,14 @@ inline bool publishNewFileAtomic(const std::filesystem::path& from,
 #endif
     ec.clear();
     return true;
+}
+
+/// Publish a finished temporary as a new file, refusing an occupied name.
+inline bool publishNewFileAtomic(const std::filesystem::path& from,
+                                 const std::filesystem::path& to,
+                                 std::error_code& ec)
+{
+    return syncFileContents(from, ec) && moveFileToNewPath(from, to, ec);
 }
 
 /// `replaceFileAtomic` for a media image: carries `to`'s CURRENT permissions

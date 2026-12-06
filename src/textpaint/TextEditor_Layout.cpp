@@ -31,6 +31,7 @@
 
 #include "TextEditor.h"
 
+#include "AtomicFileReplace.h"
 #include "hgrpaint/PaintLayout.h"
 #include "TextPageFiles.h"
 
@@ -149,6 +150,73 @@ PagePair loadPairOf(const std::string& path)
     const PagePair n = files::loadPair(pom2::utf8(p.filename()));
     return { pom2::utf8(p.parent_path() / pom2::fsPath(n.main)),
              pom2::utf8(p.parent_path() / pom2::fsPath(n.aux)) };
+}
+
+struct StagedPagePair {
+    std::filesystem::path main, aux, previousMain;
+
+    ~StagedPagePair()
+    {
+        std::error_code ignored;
+        std::filesystem::remove(main, ignored);
+        std::filesystem::remove(aux, ignored);
+        if (!previousMain.empty()) std::filesystem::remove(previousMain, ignored);
+    }
+};
+
+bool writePagePair(hgrpaint::IHgrPaintHost& host, const PagePair& pair,
+                   const std::vector<uint8_t>& page, std::string& err)
+{
+    namespace fs = std::filesystem;
+    const auto main = pom2::resolveReplaceTarget(pom2::fsPath(pair.main));
+    const auto aux = pom2::resolveReplaceTarget(pom2::fsPath(pair.aux));
+    if (main == aux) {
+        err = "the main and aux halves have the same destination";
+        return false;
+    }
+    std::error_code ec;
+    const auto check = [&](const fs::path& target, bool& exists) {
+        exists = fs::exists(target, ec);
+        if (!ec && (!exists || fs::is_regular_file(target, ec))) return true;
+        err = "cannot replace " + pom2::utf8(target) +
+              (ec ? ": " + ec.message() : ": not a regular file");
+        return false;
+    };
+    bool hadMain = false, hadAux = false;
+    if (!check(main, hadMain) || !check(aux, hadAux)) return false;
+
+    StagedPagePair stage{pom2::tempSiblingPath(main), pom2::tempSiblingPath(aux), {}};
+    if (!host.saveBytes(pom2::utf8(stage.main), page.data() + kPageBytes, kPageBytes, err) ||
+        !host.saveBytes(pom2::utf8(stage.aux), page.data(), kPageBytes, err))
+        return false;
+
+    if (hadMain) {
+        stage.previousMain = pom2::tempSiblingPath(main);
+        if (!fs::copy_file(main, stage.previousMain, ec)) {
+            err = "cannot back up " + pom2::utf8(main) + ": " + ec.message();
+            return false;
+        }
+    }
+    const auto publish = [&](const fs::path& from, const fs::path& to, bool exists) {
+        if (exists ? pom2::replaceMediaFileAtomic(from, to, ec)
+                   : pom2::publishNewFileAtomic(from, to, ec)) return true;
+        err = "cannot replace " + pom2::utf8(to) + ": " + ec.message();
+        return false;
+    };
+    if (!publish(stage.main, main, hadMain)) return false;
+    if (publish(stage.aux, aux, hadAux)) return true;
+
+    if (hadMain) {
+        if (!pom2::replaceFileAtomic(stage.previousMain, main, ec)) {
+            err += "; previous main half kept at " + pom2::utf8(stage.previousMain);
+            stage.previousMain.clear();
+        }
+    } else {
+        fs::remove(main, ec);
+        if (ec) err += "; could not remove " + pom2::utf8(main) + ": " + ec.message();
+        else pom2::syncParentDirectory(main);
+    }
+    return false;
 }
 
 bool readExactly(const std::string& path, std::size_t want, std::vector<uint8_t>& out)
@@ -635,12 +703,16 @@ bool TextEditor::loadPage(const std::string& path)
     if (!col80) {
         if (!readExactly(path, kPageBytes, bytes))
             err = name + notAPage(path);
-    } else if (readExactly(path, 2 * kPageBytes, bytes)) {
-        // An earlier POM2 pair in one file ([aux][main]): still read.
     } else {
         const PagePair pair = loadPairOf(path);
+        const auto& sibling = endsWithAux(untagged(name)) ? pair.main : pair.aux;
+        std::error_code ec;
+        const bool standalone = std::filesystem::symlink_status(pom2::fsPath(sibling), ec).type() ==
+                                std::filesystem::file_type::not_found;
         std::vector<uint8_t> mainHalf, auxHalf;
-        if (!readExactly(pair.main, kPageBytes, mainHalf))
+        if (standalone && readExactly(path, 2 * kPageBytes, bytes)) {
+            // Earlier POM2 saves stored both banks in one file ([aux][main]).
+        } else if (!readExactly(pair.main, kPageBytes, mainHalf))
             err = pom2::utf8(pom2::fsPath(pair.main).filename()) + " (the main half) is missing or not 1 KB";
         else if (!readExactly(pair.aux, kPageBytes, auxHalf))
             err = pom2::utf8(pom2::fsPath(pair.aux).filename()) + " (the aux half) is missing or not 1 KB";
@@ -676,11 +748,9 @@ bool TextEditor::savePage(const std::string& path)
     if (!col80) {
         ok = host && host->saveImage(path, base(), kPageBytes, err);
     } else {
-        // Main half from memory, as for 40 columns; the aux half from this
-        // frame's copy of the aux bank (the host saves main RAM only).
+        // Both halves from the same frame's snapshot, as the editor shows it.
         const PagePair pair = pairOf(path, base());
-        ok = host && host->saveImage(pair.main, base(), kPageBytes, err) &&
-             host->saveBytes(pair.aux, shadow.data(), kPageBytes, err);
+        ok = host && writePagePair(*host, pair, shadow, err);
         shownName = pom2::utf8(pom2::fsPath(pair.main).filename()) + " + " +
                     pom2::utf8(pom2::fsPath(pair.aux).filename());
         if (ok) filePath = pair.main;

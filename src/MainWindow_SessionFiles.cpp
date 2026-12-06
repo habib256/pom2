@@ -129,14 +129,16 @@ void MainWindow::renderSessionFileDialog()
         std::string error;
         std::vector<std::string> kept;
         bool ok = false;
+        bool nameTaken = false;
         if (picked->save) {
             pom2::SessionSaveOptions save;
             save.debugger = true;              // breakpoints, watches, files
 #ifndef __EMSCRIPTEN__
             // (A browser's paths are its own MEMFS: nothing to reopen there.)
             save.recordPaths = picked->recordPaths;
+            save.replaceExisting = picked->replaceExisting;
 #endif
-            ok = pom2::saveSessionFile(*controller, picked->path, error, save);
+            ok = pom2::saveSessionFile(*controller, picked->path, error, save, &nameTaken);
         } else {
             // Restore and reopen are one gesture: the machine held between.
             pom2::MachineHold hold(*controller);
@@ -166,7 +168,7 @@ void MainWindow::renderSessionFileDialog()
             ok = pom2::downloadBrowserFile(picked->path, "session.pom2session", error);
         if (ok) { std::error_code rmEc; std::filesystem::remove(pom2::fsPath(picked->path), rmEc); }
 #endif
-        sessionFilePicker_.complete(ok, error);
+        sessionFilePicker_.complete(ok, error, nameTaken);
 #ifdef __EMSCRIPTEN__
         tapeStatusMessage = ok ? "Session download started." : "Session failed: " + error;
 #else
@@ -380,8 +382,8 @@ void MainWindow::renderInputRecordingMenu()
     if (mode == EmulationController::InputJournalMode::Recording) {
         if (ImGui::MenuItem(ICON_FA_STOP "  Stop recording input")) {
             std::string why, error;
-            const std::string path = newRecordingPath();
-            const bool ok = pom2::saveInputRecording(*controller, path, why, error);
+            std::string path = newRecordingPath();
+            const bool ok = pom2::saveNewInputRecording(*controller, path, why, error);
             tapeStatusMessage = ok ? "Recording saved: " + path : "Recording not saved: " + error;
             tapeStatusUntil = lastFrameTime + (ok ? 8.0 : 10.0);
         }
@@ -394,8 +396,8 @@ void MainWindow::renderInputRecordingMenu()
         if (controller->inputRecordingEndedWaiting() &&
             ImGui::MenuItem(ICON_FA_FLOPPY_DISK "  Save the last recording")) {
             std::string why, error;
-            const std::string path = newRecordingPath();
-            const bool ok = pom2::saveInputRecording(*controller, path, why, error);
+            std::string path = newRecordingPath();
+            const bool ok = pom2::saveNewInputRecording(*controller, path, why, error);
             tapeStatusMessage = ok ? "Recording saved: " + path : "Recording not saved: " + error;
             tapeStatusUntil = lastFrameTime + (ok ? 8.0 : 10.0);
         }
@@ -445,8 +447,8 @@ void MainWindow::pollInputRecording()
     if (controller->inputRecordingEndedWaiting() && !controller->inputRecordingHeld() &&
         controller->inputJournalMode() == EmulationController::InputJournalMode::Off) {
         std::string why, error;
-        const std::string path = newRecordingPath();
-        const bool ok = pom2::saveInputRecording(*controller, path, why, error);
+        std::string path = newRecordingPath();
+        const bool ok = pom2::saveNewInputRecording(*controller, path, why, error);
         tapeStatusMessage = ok ? "Recording ended (" + why + "), saved: " + path
                                : "Recording not saved: " + error;
         tapeStatusUntil = lastFrameTime + 12.0;

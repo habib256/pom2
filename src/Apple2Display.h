@@ -593,6 +593,15 @@ private:
         return (cardVideo_ && cardVideo_->textColoursAt(frameStart, line, fg, bg)) ||
                (cardVideoAlt_ && cardVideoAlt_->textColoursAt(frameStart, line, fg, bg));
     }
+    bool frameHasCardTextTint(const Memory& mem, int firstLine = 0) const
+    {
+        if (!cardVideo_) return false;
+        const uint64_t at = cardFrameStart(mem);
+        uint32_t fg = 0, bg = 0;
+        for (int y = firstLine; y < kHeight; ++y)
+            if (cardTextColoursAt(at, y, fg, bg)) return true;
+        return false;
+    }
     /// One number for every line's text colours this frame (the static-text
     /// skip keys on it: a $C022 store moves neither video RAM nor a switch).
     uint64_t cardTintSignature(const Memory& mem) const
@@ -614,15 +623,21 @@ private:
         CardBorderRows r;
         const pom2::CardVideoSource* src = cardVideo_;
         if (src && !isMonochrome()) {
+            const pom2::CardVideoSource* borderSource = nullptr;
             const uint64_t at = cardFrameStart(mem);
             r.rows = cardPicture ? 200 : kHeight;
-            r.geometry = src->borderGeometry(cardPicture);
             for (int y = 0; y < r.rows; ++y) {
                 uint32_t b = src->borderColourAt(at, y);
-                if (!b && cardVideoAlt_) b = cardVideoAlt_->borderColourAt(at, y);
+                if (b) {
+                    borderSource = src;
+                } else if (cardVideoAlt_) {
+                    b = cardVideoAlt_->borderColourAt(at, y);
+                    if (b && !borderSource) borderSource = cardVideoAlt_;
+                }
                 r.line[static_cast<std::size_t>(y)] = b;
-                r.any = r.any || b != 0;
             }
+            r.any = borderSource != nullptr;
+            if (borderSource) r.geometry = borderSource->borderGeometry(cardPicture);
             r.top = r.line[0];
             r.bottom = r.line[static_cast<std::size_t>(r.rows - 1)];
         }

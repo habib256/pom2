@@ -3,12 +3,17 @@
 #include "ScreenshotExport.h"
 #include "AiControlJson.h"
 #include "CrtPresets.h"
+#include <array>
 #include <cassert>
 #include <chrono>
+#include <cstdio>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <limits>
 #include <locale>
+#include <set>
+#include <thread>
 
 #if defined(__GNUC__) || defined(__clang__)
 #  pragma GCC diagnostic push
@@ -46,6 +51,54 @@ static std::vector<uint8_t> read(const fs::path& p)
 struct DecimalComma : std::numpunct<char> {
     char do_decimal_point() const override { return ','; }
 };
+
+static void checkConcurrentExports(const fs::path& dir,
+                                   const pom2::ScreenshotMetadata& metadata)
+{
+    fs::create_directory(dir);
+    for (int i = 0; i < 128; ++i)
+        std::ofstream(dir / ("other-" + std::to_string(i))) << i;
+
+    struct Export {
+        std::vector<uint32_t> pixels;
+        fs::path saved;
+        std::string error;
+        bool ok = false;
+    };
+    constexpr size_t count = 8;
+    std::array<Export, count> exports;
+    std::array<std::thread, count> workers;
+    std::promise<void> start;
+    const auto ready = start.get_future().share();
+    for (size_t i = 0; i < exports.size(); ++i) {
+        auto& job = exports[i];
+        job.pixels = {static_cast<uint32_t>(i + 1)};
+        workers[i] = std::thread([&, ready] {
+            ready.wait();
+            job.ok = pom2::saveScreenshotPng(dir, 1, 1, job.pixels, metadata,
+                                             job.saved, job.error);
+        });
+    }
+    start.set_value();
+    for (auto& worker : workers) worker.join();
+
+    std::set<fs::path> paths;
+    for (const auto& job : exports) {
+        assert(job.ok && job.error.empty());
+        paths.insert(job.saved);
+    }
+    std::fprintf(stderr, "Concurrent screenshots: %zu distinct paths for %zu exports\n",
+                 paths.size(), exports.size());
+    assert(paths.size() == exports.size());
+    for (const auto& job : exports) {
+        std::vector<uint8_t> expected;
+        std::string error;
+        assert(pom2::encodeScreenshotPng(1, 1, job.pixels, metadata, expected, error));
+        assert(read(job.saved) == expected);
+    }
+    for (const auto& entry : fs::directory_iterator(dir))
+        assert(entry.path().extension() != ".pom2tmp");
+}
 
 int main(int argc, char** argv)
 {
@@ -156,6 +209,17 @@ int main(int argc, char** argv)
     assert(saved.filename() == "screenshot_1001.png");
     // Optional artifact for an independent decoder; no fixture is needed by CTest.
     if (argc == 2) fs::copy_file(saved, argv[1], fs::copy_options::overwrite_existing);
+    std::ofstream(dir / "Screenshot_1002.PNG") << "mixed-case PNG";
+    std::ofstream(dir / "SCREENSHOT_1003.PPM") << "mixed-case PPM";
+    assert(pom2::saveScreenshotPng(dir, 3, 2, pixels, metadata, saved, error));
+    std::fprintf(stderr, "Screenshot after mixed-case captures: %s\n",
+                 saved.filename().u8string().c_str());
+    assert(saved.filename() == "screenshot_1004.png" && read(saved) == png);
+    const auto oldPng = read(dir / "Screenshot_1002.PNG");
+    const auto oldPpm = read(dir / "SCREENSHOT_1003.PPM");
+    assert(std::string(oldPng.begin(), oldPng.end()) == "mixed-case PNG");
+    assert(std::string(oldPpm.begin(), oldPpm.end()) == "mixed-case PPM");
+    checkConcurrentExports(dir / "concurrent", metadata);
     assert(!pom2::saveScreenshotPng(dir / "screenshot_999.png", 3, 2, pixels, metadata, saved, error));
     assert(saved.empty() && !error.empty());
     assert(!pom2::encodeScreenshotPng(0,2,pixels,metadata,png,error) && png.empty());
