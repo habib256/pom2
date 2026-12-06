@@ -1,0 +1,144 @@
+// POM2 — SPDX-License-Identifier: GPL-3.0-or-later
+#include "DiskFilePreview.h"
+
+#include "ApplesoftListing.h"
+#include "IntegerBasicListing.h"
+#include "hgrpaint/HgrConvert.h"
+#include "hgrpaint/HgrPaintModel.h"
+
+#include <algorithm>
+#include <array>
+
+namespace pom2 {
+namespace {
+
+constexpr std::size_t kPageSize = 8192;
+constexpr std::size_t kTextLimit = 64 * 1024;
+
+std::string screenText(const std::string& input, bool dosText)
+{
+    std::string text;
+    text.reserve(input.size());
+    bool afterCarriageReturn = false;
+    for (unsigned char byte : input) {
+        if (dosText) byte &= 0x7f;
+        if (byte == '\r') text += '\n';
+        else if (byte == '\n' && !afterCarriageReturn) text += '\n';
+        else if (byte == '\t') text += '\t';
+        else if (byte == 0 && dosText) text += ' ';
+        else if (byte != '\n') text += byte >= 32 && byte < 127 ? static_cast<char>(byte) : '?';
+        afterCarriageReturn = byte == '\r';
+    }
+    return text;
+}
+
+bool validApplesoft(const std::vector<uint8_t>& bytes)
+{
+    // Walk the on-disk lines like ApplesoftListing. DOS links are relative
+    // to the load address, which need not be $0801.
+    std::size_t at = 0;
+    while (at + 2 <= bytes.size()) {
+        if (bytes[at] == 0 && bytes[at + 1] == 0) return at + 2 == bytes.size();
+        if (at + 4 >= bytes.size()) return false;
+        const auto end = std::find(bytes.begin() + at + 4, bytes.end(), 0);
+        if (end == bytes.end()) return false;
+        at = static_cast<std::size_t>(end - bytes.begin()) + 1;
+    }
+    return false;
+}
+
+bool unpackPicture(const std::vector<uint8_t>& bytes, std::vector<uint8_t>& page, std::size_t limit)
+{
+    // Apple IIgs Miscellaneous Tools, PackBytes. The high two bits pick
+    // literal, byte run, four-byte pattern run or four copies per repeat.
+    for (std::size_t i = 0; i < bytes.size();) {
+        const uint8_t control = bytes[i++];
+        const std::size_t count = (control & 0x3f) + 1;
+        const unsigned mode = control >> 6;
+        const std::size_t input = mode == 0 ? count : mode == 2 ? 4 : 1;
+        const std::size_t output = mode >= 2 ? 4 * count : count;
+        if (input > bytes.size() - i || output > limit - page.size()) return false;
+        for (std::size_t j = 0; j < output; ++j) page.push_back(bytes[i + j % input]);
+        i += input;
+    }
+    return true;
+}
+
+bool pictureSize(std::size_t bytes, bool doubleHires)
+{
+    // Truncated dumps may omit the unused bytes at the very end.
+    return doubleHires ? bytes >= 16368 && bytes <= 16384 : bytes >= 8184 && bytes <= 8192;
+}
+
+void renderPicture(DiskFilePreview& result, const std::vector<uint8_t>& bytes, bool doubleHires)
+{
+    std::array<uint8_t, 2 * kPageSize> page{};
+    std::copy(bytes.begin(), bytes.end(), page.begin());
+    result.width = doubleHires ? 560 : 280;
+    result.height = 192;
+    result.rgba.resize(static_cast<std::size_t>(result.width) * result.height);
+    if (!doubleHires) {
+        hgrpaint::hgrRenderPageRgb(page.data(), result.rgba.data());
+        return;
+    }
+    for (int y = 0; y < result.height; ++y) {
+        const int offset = hgrpaint::hgrByteOffset(0, y);
+        hgrpaint::dhgrDecodeScanlineRgb(page.data() + offset, page.data() + kPageSize + offset,
+                                       result.rgba.data() + y * result.width);
+    }
+}
+
+}
+
+DiskFilePreview previewDiskFile(bool prodos, uint8_t type, uint16_t aux,
+                                const std::vector<uint8_t>& bytes)
+{
+    DiskFilePreview result;
+    if (type == (prodos ? 0x04 : 0x00)) {
+        result.format = "Text";
+        const auto end = bytes.begin() + std::min(bytes.size(), kTextLimit);
+        result.text = screenText(std::string(bytes.begin(), end), !prodos);
+        if (bytes.size() > kTextLimit) result.message = "Showing the first 64 KiB.";
+        return result;
+    }
+    const bool applesoft = type == (prodos ? 0xfc : 0x02);
+    const bool integerBasic = type == (prodos ? 0xfa : 0x01);
+    if (applesoft || integerBasic) {
+        result.format = applesoft ? "Applesoft BASIC" : "Integer BASIC";
+        const auto peek = [&](uint16_t address) { return bytes[address]; };
+        if (bytes.size() >= kTextLimit ||
+            !(applesoft ? validApplesoft(bytes) : integerbasic::looksLikeProgram(0, peek, bytes.size()))) {
+            result.message = "Invalid or oversized BASIC program.";
+            return result;
+        }
+        applesoft::ListReport report;
+        result.text = screenText(applesoft ? applesoft::list(0, peek, bytes.size(), &report)
+                                          : integerbasic::list(0, peek, bytes.size()), false);
+        if (report.untypable) result.message = "Some tokens could not be represented verbatim.";
+        return result;
+    }
+    const bool photo = prodos && type == 0x08;
+    const bool packed = photo && (aux == 0x4000 || aux == 0x4001);
+    const bool binary = type == (prodos ? 0x06 : 0x04);
+    // FOT type notes $08/$0000, $08/$4000 and $08/$4001. A BIN
+    // additionally needs a matching screen address and length.
+    const bool doubleHires = packed ? aux == 0x4001 : pictureSize(bytes.size(), true);
+    result.format = doubleHires ? "Double Hi-Res" : "Hi-Res";
+    if (packed) {
+        const auto limit = (doubleHires ? 2 : 1) * kPageSize;
+        std::vector<uint8_t> page;
+        page.reserve(limit);
+        if (unpackPicture(bytes, page, limit) && pictureSize(page.size(), doubleHires))
+            renderPicture(result, page, doubleHires);
+        else result.message = "Invalid packed picture.";
+    } else if (pictureSize(bytes.size(), doubleHires) &&
+               ((photo && aux < 0x4000) || (binary && (aux == 0x2000 || (!doubleHires && aux == 0x4000))))) {
+        renderPicture(result, bytes, doubleHires);
+    } else {
+        result.format.clear();
+        result.message = "No preview for this file type.";
+    }
+    return result;
+}
+
+}

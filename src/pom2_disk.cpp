@@ -30,7 +30,9 @@
 
 #include "AtomicFileReplace.h"
 #include "DiskBuilder.h"
+#include "DiskCatalog.h"
 #include "DiskImage.h"
+#include "TrackstarImage.h"
 #include "ProDOSDiskFs.h"
 #include "WozCompat.h"
 #include "WozRecover.h"
@@ -69,6 +71,11 @@ void usage()
         "                                          operating system. ADDR is hex,\n"
         "                                          $0900..$BFFF; load defaults to\n"
         "                                          0900, entry to the load address\n"
+        "  inspect IMAGE                           list files and directories (ProDOS or DOS 3.3)\n"
+        "  compare BEFORE AFTER                    compare files on two images\n"
+        "  extract IMAGE FILE OUTPUT               extract a file to a new host file\n"
+        "  import-trackstar IN.app OUT.woz [--recover-unanalysed]\n"
+        "                                          convert Trackstar nibble records to WOZ\n"
         "  info IMAGE.woz                          what a WOZ says of itself, and\n"
         "                                          which sectors verify\n"
         "  recover DAMAGED.woz HEALTHY.woz         repair the container, keep every\n"
@@ -347,6 +354,70 @@ int commandInfo(const std::vector<std::string>& args)
     return report.clean() ? 0 : 2;
 }
 
+int commandCatalog(const std::string& command, const std::vector<std::string>& args)
+{
+    const std::size_t count = command == "compare" ? 2 : command == "extract" ? 3 : 1;
+    if (args.size() != count) { usage(); return 1; }
+    std::string error;
+    pom2::DiskCatalog catalog;
+    if (!catalog.open(args[0], error)) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return 1;
+    }
+    if (command == "inspect") {
+        std::puts(catalog.volume().c_str());
+        for (const auto& file : catalog.files())
+            std::printf("%8u  %s%s\n", file.size, file.path.c_str(), file.directory ? "/" : "");
+        return 0;
+    }
+    if (command == "extract") {
+        std::vector<uint8_t> bytes;
+        if (catalog.read(args[1], bytes, error)) return writeImage(args[2], bytes, false) ? 0 : 1;
+    } else {
+        pom2::DiskCatalog after;
+        std::vector<pom2::DiskCatalog::Difference> changes;
+        if (after.open(args[1], error) && catalog.compare(after, changes, error)) {
+            for (const auto& change : changes) {
+                using Change = pom2::DiskCatalog::Change;
+                const char sign = change.kind == Change::Added ? '+' : change.kind == Change::Removed ? '-' : '~';
+                std::printf("%c %s\n", sign, change.path.c_str());
+            }
+            return 0;
+        }
+    }
+    std::fprintf(stderr, "%s\n", error.c_str());
+    return 1;
+}
+
+int commandImportTrackstar(const std::vector<std::string>& args)
+{
+    const bool recover = args.size() == 3 && args[2] == "--recover-unanalysed";
+    if ((!recover && args.size() != 2) || lowerExtension(args[1]) != ".woz") { usage(); return 1; }
+    std::error_code ec;
+    const auto path = pom2::fsPath(args[0]);
+    const bool regular = fs::is_regular_file(path, ec);
+    const auto size = regular ? fs::file_size(path, ec) : 0;
+    std::vector<uint8_t> input, output;
+    std::string error, note;
+    if (!ec && (size == 40 * 6656 || size == 80 * 6656)) {
+        input.resize(static_cast<std::size_t>(size));
+        std::ifstream in(path, std::ios::binary);
+        if (!in.read(reinterpret_cast<char*>(input.data()), input.size()) ||
+            in.peek() != std::char_traits<char>::eof() || in.bad()) input.clear();
+    }
+    if (input.empty()) {
+        std::fprintf(stderr, "%s: cannot read a 40- or 80-record Trackstar image\n", args[0].c_str());
+        return 1;
+    }
+    if (!pom2::trackstar::toWoz(input, output, note, error, recover)) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return 1;
+    }
+    if (!writeImage(args[1], output, false)) return 1;
+    std::puts(note.c_str());
+    return 0;
+}
+
 int commandRecover(const std::vector<std::string>& args, bool force)
 {
     if (args.size() != 2) { usage(); return 1; }
@@ -396,6 +467,9 @@ int main(int argc, char** argv)
     if (command == "new")     return commandNew(args, force);
     if (command == "boot")    return commandBoot(args, force);
     if (command == "info")    return commandInfo(args);
+    if (command == "inspect" || command == "compare" || command == "extract")
+        return commandCatalog(command, args);
+    if (command == "import-trackstar") return commandImportTrackstar(args);
     if (command == "recover") return commandRecover(args, force);
     usage();
     return 1;

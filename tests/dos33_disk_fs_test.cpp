@@ -77,6 +77,21 @@ std::vector<uint8_t> toProdos(const std::vector<uint8_t>& dos)
     return out;
 }
 
+void testBrokenCatalogLink()
+{
+    auto volume = blankVolume();
+    sec(volume, 17, 15)[0x0B] = 18;
+    std::fill_n(sec(volume, 17, 15) + 0x0E, 30, 0xC1);
+    auto* last = sec(volume, 17, 1);
+    last[0x01] = 17;
+    last[0x02] = 15;
+    Dos33Disk disk;
+    std::string err;
+    CHECK(disk.open(std::move(volume), SectorOrder::Dos, err));
+    CHECK(disk.list().size() == 1);
+    CHECK(disk.list(&err).empty() && err.find("cyclic DOS 3.3 catalog") != std::string::npos);
+}
+
 void testVolume()
 {
     Dos33Disk d;
@@ -380,6 +395,7 @@ void testEmptyPayload()
 
 int main()
 {
+    testBrokenCatalogLink();
     testEmptyPayload();
     testVolume();
     testProdosOrder();

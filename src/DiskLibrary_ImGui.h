@@ -45,6 +45,10 @@
 #ifndef POM2_DISK_LIBRARY_IMGUI_H
 #define POM2_DISK_LIBRARY_IMGUI_H
 
+#include "BlockVolumeMap.h"
+#include "DiskCatalog.h"
+#include "DiskFilePreview.h"
+
 #include <array>
 #include <cstdint>
 #include <map>
@@ -57,6 +61,7 @@ namespace pom2 {
 class DiskLibrary_ImGui
 {
 public:
+    ~DiskLibrary_ImGui();
     /// Paths the host considers currently mounted — used to flag entries
     /// with a `* ` prefix so a re-click is recognisable. Empty strings
     /// = nothing in that slot.
@@ -218,6 +223,31 @@ private:
     // stick.
     char searchBuf_[128]   = "";
     bool needsRescan_      = true;
+    void renderCatalog();
+    void openCatalog(const std::string& path, bool compare);
+    void selectCatalogFile(int index);
+    void renderCatalogPreview();
+    void renderCatalogBlocks();
+    void resetCatalogComparison();
+
+    struct CatalogAllocation {
+        diskview::BlockVolumeScan scan;
+        std::vector<std::string> paths;
+        void advance(const std::vector<uint8_t>& image);
+        const std::string& ownerAt(std::size_t block) const;
+    };
+
+    DiskCatalog catalog_, catalogCompared_;
+    CatalogAllocation catalogAllocation_, catalogComparedAllocation_;
+    DiskFilePreview catalogPreview_;
+    unsigned int catalogPreviewTexture_ = 0;
+    int catalogBlock_ = -1;
+    std::vector<DiskCatalog::Difference> catalogDiff_;
+    std::string catalogPath_, catalogError_;
+    std::array<char, 4096> catalogOther_{}, catalogOutput_{};
+    int catalogSelection_ = -1;
+    bool catalogPreviewResetScroll_ = false;
+    bool catalogOpen_ = false, catalogComparing_ = false, catalogHasDiff_ = false;
     // Stashed for the duration of render() so the 5.25" context-menu callback
     // can enumerate every plugged DiskII card/drive as a mount target.
     const CurrentlyMounted* mounted_ = nullptr;

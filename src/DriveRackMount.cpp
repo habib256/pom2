@@ -61,7 +61,7 @@ std::string explainUnknownDisk(const std::string& path)
            "floppies), .po, .2mg or .woz (3.5-inch disks), or .hdv / .2mg (hard "
            "disks) — or be one of those inside a .zip, a .7z or a .gz, which POM2 "
            "opens itself, as it opens ShrinkIt archives (.shk, .sdk, .bxy), DiskCopy "
-           "4.2 images (.dc, .dc42) and Applesauce flux captures (.a2r).";
+           "4.2 images (.dc, .dc42), Applesauce flux captures (.a2r), and Trackstar images (.app).";
 }
 
 bool driveTakes(DrivePictureKind drive, DiskSlotClass kind)

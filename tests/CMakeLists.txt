@@ -2917,7 +2917,7 @@ set_tests_properties(cassette_records PROPERTIES TIMEOUT 20)
 # make_fixtures.sh); the decode is checked against the bytes that went in.
 add_executable(test_exchange_media
     exchange_media_test.cpp
-    ${CMAKE_SOURCE_DIR}/src/ExchangeMedia.cpp ${CMAKE_SOURCE_DIR}/src/A2rFlux.cpp
+    ${CMAKE_SOURCE_DIR}/src/ExchangeMedia.cpp ${CMAKE_SOURCE_DIR}/src/A2rFlux.cpp ${CMAKE_SOURCE_DIR}/src/TrackstarImage.cpp
     ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp
     ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
@@ -2927,6 +2927,15 @@ target_include_directories(test_exchange_media PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME exchange_media COMMAND test_exchange_media
          WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(exchange_media PROPERTIES TIMEOUT 20)
+
+add_executable(test_disk_file_preview
+    disk_file_preview_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskFilePreview.cpp
+    ${CMAKE_SOURCE_DIR}/src/ApplesoftListing.cpp
+    ${CMAKE_SOURCE_DIR}/src/IntegerBasicListing.cpp
+)
+target_link_libraries(test_disk_file_preview PRIVATE POM2::imageconv)
+add_test(NAME disk_file_preview COMMAND test_disk_file_preview)
 
 # ─── What a host file becomes on an Apple volume (HostFileImport.h) ───────
 # One decision for pom2_dos33 and pom2_prodos: an AppleSingle wrapper states
@@ -8560,7 +8569,7 @@ set_tests_properties(cpm_disk_fs PROPERTIES TIMEOUT 15)
 add_executable(test_media_source
     media_source_test.cpp
     ${CMAKE_SOURCE_DIR}/src/MediaSource.cpp
-    ${CMAKE_SOURCE_DIR}/src/ExchangeMedia.cpp ${CMAKE_SOURCE_DIR}/src/A2rFlux.cpp
+    ${CMAKE_SOURCE_DIR}/src/ExchangeMedia.cpp ${CMAKE_SOURCE_DIR}/src/A2rFlux.cpp ${CMAKE_SOURCE_DIR}/src/TrackstarImage.cpp
     ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp
     ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
@@ -13227,7 +13236,7 @@ pom2_add_headless_test(test_drive_rack_mount
     SOURCES drive_rack_mount_test.cpp ${CMAKE_SOURCE_DIR}/src/DriveRackMount.cpp
             ${CMAKE_SOURCE_DIR}/src/MediaSource.cpp ${CMAKE_SOURCE_DIR}/src/ZipMember.cpp
             ${CMAKE_SOURCE_DIR}/src/SevenZipArchive.cpp
-            ${CMAKE_SOURCE_DIR}/src/ExchangeMedia.cpp ${CMAKE_SOURCE_DIR}/src/A2rFlux.cpp ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
+            ${CMAKE_SOURCE_DIR}/src/ExchangeMedia.cpp ${CMAKE_SOURCE_DIR}/src/A2rFlux.cpp ${CMAKE_SOURCE_DIR}/src/TrackstarImage.cpp ${CMAKE_SOURCE_DIR}/src/NuFxArchive.cpp
             ${CMAKE_SOURCE_DIR}/src/DiskCopy42.cpp ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
             ${CMAKE_SOURCE_DIR}/src/DiskBuilder.cpp
     LINK_LIBRARIES pom2_core_test pom2_lzma)

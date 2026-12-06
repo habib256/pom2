@@ -57,7 +57,7 @@ bool accept525(const std::string& ext, uint64_t sz) {
     // 2IMG-wrapped 5.25" floppy (common Asimov format). Anything .2mg
     // below the 800K Sony size is a 5.25" candidate — the DiskImage
     // loader validates the payload precisely. Mirrors classifyDiskForSlot.
-    if (ext == ".2mg" && sz < 409600) return true;
+    if ((ext == ".2mg" || ext == ".2img") && sz < 409600) return true;
     return false;
 }
 
@@ -70,7 +70,7 @@ bool accept35(const std::string& ext, uint64_t sz) {
     // Disk35Image takes a bare 800K payload under .po, .dsk and .image alike.
     if ((ext == ".dsk" || ext == ".image") &&
         (sz == 819200 || sz == 409600 || sz == 1474560)) return true;
-    if (ext != ".po" && ext != ".2mg") return false;
+    if (ext != ".po" && ext != ".2mg" && ext != ".2img") return false;
     // 800 K = 1600 × 512 = 819 200. 2IMG envelope adds ≤ 4 KB.
     return sz == 819200 || sz == 819200 + 64
         || (sz > 819200 && sz < 819200 + 4096)
@@ -91,7 +91,7 @@ bool acceptHdv(const std::string& ext, uint64_t sz) {
                ((sz % 512 == 0) || (sz > 64 && (sz - 64) % 512 == 0));
     // A `.2mg` IS ambiguous, so it only reaches the HDV tab above 800K —
     // accept35 has already claimed the ones at or below it.
-    if (ext != ".2mg") return false;
+    if (ext != ".2mg" && ext != ".2img") return false;
     if (sz <= 819200) return false;
     return (sz % 512 == 0) || ((sz - 64) % 512 == 0);
 }
@@ -104,7 +104,8 @@ bool acceptHdv(const std::string& ext, uint64_t sz) {
 bool acceptFloppyEmu(const std::string& ext, uint64_t sz) {
     (void)sz;
     return ext == ".dsk" || ext == ".do"  || ext == ".po"  || ext == ".nib" || ext == ".nb2"
-        || ext == ".woz" || ext == ".moof" || ext == ".d13" || ext == ".2mg" || ext == ".hdv";
+        || ext == ".woz" || ext == ".moof" || ext == ".d13" || ext == ".2mg" || ext == ".2img"
+        || ext == ".hdv";
 }
 
 // Case-insensitive substring scan — `needle` should already be lower-
@@ -512,6 +513,14 @@ void DiskLibrary_ImGui::renderRow(
         ImGui::EndDragDropSource();
     }
     if (ImGui::BeginPopupContextItem("ctx")) {
+        auto ext = utf8(fsPath(e.fullPath).extension());
+        for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        if (ext == ".dsk" || ext == ".do" || ext == ".po" || ext == ".hdv" ||
+            ext == ".image" || ext == ".2mg" || ext == ".2img") {
+            if (ImGui::MenuItem("View contents")) openCatalog(e.fullPath, false);
+            if (ImGui::MenuItem("Compare with another image...")) openCatalog(e.fullPath, true);
+            ImGui::Separator();
+        }
         // Favourite toggle lives in the context menu rather than as a clickable
         // star: the row is already a full-span selectable, and an overlapping
         // hit target inside it is a reliable source of mis-clicks — on a panel
@@ -968,6 +977,7 @@ DiskLibrary_ImGui::Result DiskLibrary_ImGui::render(
     }
 
     ImGui::End();
+    renderCatalog();
     return r;
 }
 

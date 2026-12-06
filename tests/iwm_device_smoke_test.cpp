@@ -386,12 +386,43 @@ void testSyncCatchUpIsBounded()
     std::printf("  ok: sync() catch-up is bounded after a long idle\n");
 }
 
+void testModeWriteDuringMotorDelay()
+{
+    IWMDevice iwm;
+    iwm.write(0x9, 0);   // Motor enabled.
+    iwm.write(0x8, 0);   // Motor disabled, still coasting.
+    iwm.tick(500'000);
+    assert((iwm.status() & 0x20) != 0);
+
+    iwm.write(0xD, 0);   // Q6 = 1.
+    iwm.write(0xF, 0x1C);
+    assert(iwm.mode() == 0); // Active drive still decodes this as data.
+    assert(iwm.data() == 0x1C);
+    iwm.tick(2'000'000);
+    assert((iwm.status() & 0x20) == 0);
+
+    iwm.write(0xF, 0x1C);
+    assert(iwm.mode() == 0x1C);
+    assert((iwm.status() & 0x1F) == 0x1C);
+
+    // The timer-disable bit takes the enable line high immediately the
+    // next time the motor latch is cleared. The same Q6/Q7 access now
+    // selects MODE without waiting for any further CPU cycles.
+    iwm.write(0xE, 0);
+    iwm.write(0x9, 0);
+    iwm.write(0x8, 0);
+    assert((iwm.status() & 0x20) == 0);
+    iwm.write(0xF, 0x02);
+    assert(iwm.mode() == 0x02);
+}
+
 int main()
 {
     testResetState();
     testWindowSizeTable();
     testSnapshotTimelineRejected();
     testSyncCatchUpIsBounded();
+    testModeWriteDuringMotorDelay();
     testControlBits();
     testModeStatusEcho();
     testWhdReadIdle();

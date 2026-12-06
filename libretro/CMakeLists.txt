@@ -30,7 +30,7 @@ target_sources(pom2_libretro PRIVATE pad_keyboard.cpp polled_keyboard.cpp conten
     ../src/ZipMember.cpp ../src/SevenZipArchive.cpp ../src/ApplesoftTokenizer.cpp ../src/ApplesoftListing.cpp
     ../src/HostFileTag.cpp ../src/AppleSingle.cpp
     # ShrinkIt archives, DiskCopy 4.2 images and A2R flux captures, as the desktop opens them.
-    ../src/ExchangeMedia.cpp ../src/A2rFlux.cpp ../src/NuFxArchive.cpp ../src/DiskCopy42.cpp ../src/ProDOSDiskFs.cpp
+    ../src/ExchangeMedia.cpp ../src/A2rFlux.cpp ../src/TrackstarImage.cpp ../src/NuFxArchive.cpp ../src/DiskCopy42.cpp ../src/ProDOSDiskFs.cpp
     ../src/DiskBuilder.cpp)
 target_link_libraries(pom2_libretro PRIVATE POM2::core)
 # The 7z decoder (LZMA SDK): an OBJECT library, so its objects land in the

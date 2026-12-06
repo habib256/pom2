@@ -35,7 +35,7 @@ void DriveRackFilePicker::browse(const std::string& directory) {
             if (ext != ".dsk" && ext != ".do" && ext != ".po" && ext != ".nib" && ext != ".nb2" &&
                 ext != ".woz" && ext != ".moof" && ext != ".2mg" && ext != ".hdv" && ext != ".d13" && ext != ".image" &&
                 ext != ".zip" && ext != ".7z" && ext != ".gz" && ext != ".shk" && ext != ".sdk" && ext != ".bxy" &&
-                ext != ".sea" && ext != ".dc" && ext != ".dc42" && ext != ".a2r") continue;
+                ext != ".sea" && ext != ".dc" && ext != ".dc42" && ext != ".a2r" && ext != ".app") continue;
         }
         entries.push_back({name, pom2::utf8(item.path()), folder});
     }

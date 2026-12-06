@@ -167,6 +167,12 @@ int Dos33Disk::freeSectors() const
 
 std::vector<FileInfo> Dos33Disk::list() const
 {
+    return list(nullptr);
+}
+
+std::vector<FileInfo> Dos33Disk::list(std::string* error) const
+{
+    if (error) error->clear();
     std::vector<FileInfo> out;
     const uint8_t* v = sector(kVtocTrack, 0);
     int t = v[0x01], s = v[0x02];
@@ -184,6 +190,11 @@ std::vector<FileInfo> Dos33Disk::list() const
             out.push_back(f);
         }
         t = c[0x01]; s = c[0x02];
+    }
+    if (t && error) {
+        *error = "Broken or cyclic DOS 3.3 catalog link at track " + std::to_string(t) +
+                 ", sector " + std::to_string(s);
+        out.clear();
     }
     return out;
 }
