@@ -1219,7 +1219,7 @@ void MainWindow::renderMenuBar()
         pom2::menuHeading("Debugging");
         panelMenuItem(pom2::PanelId::Debugger);
         panelMenuItem(pom2::PanelId::Watch);
-        if (ImGui::BeginMenu("Memory")) {
+        if (ImGui::BeginMenu(ICON_FA_MEMORY "  Memory")) {
             panelMenuItem(pom2::PanelId::MemViewer);
             if (ImGui::MenuItem(ICON_FA_PLUS "  New Memory Viewer"))
                 (void)debugCoordinator_->openNewViewer();
