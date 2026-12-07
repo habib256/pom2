@@ -50,7 +50,8 @@ The VidHD test now allocates its machine and display fixtures on the heap.
 With MinGW stack slot reuse disabled, its `main` frame drops from 4,650,928
 to 16,832 bytes. Windows atomic replacements now serialize publication
 within a POM2 process. The concurrent-writer test reports the OS error on
-failure. Confirm both changes in the Windows MSVC job.
+failure. The [Windows MSVC job](https://github.com/habib256/pom2/actions/runs/47861421827/job/146776233001)
+on `20de8e89` passed all 30 portable tests, including both regressions.
 
 **GROUiK's requests (2026-12-05):**
 
