@@ -17,6 +17,7 @@
 #include "DiskLibrary_ImGui.h"
 
 #include "IconsFontAwesome6.h"
+#include "MediaSource.h"
 #include "ResourcePaths.h"
 #include "DriveRackMount.h"
 #include "Pom2Theme.h"   // palette() for the favourite star + mounted marker
@@ -29,6 +30,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <utility>
 
 namespace pom2 {
 
@@ -513,18 +515,14 @@ void DiskLibrary_ImGui::renderRow(
                           ImGuiSelectableFlags_AllowOverlap)) {
         (this->*ctx.onLeftClick)(e.fullPath, r);
     }
-    if (ImGui::BeginDragDropSource()) {
+    if (ctx.onContextMenu && ImGui::BeginDragDropSource()) {
         ImGui::SetDragDropPayload("POM2_DISK_IMAGE", e.fullPath.c_str(), e.fullPath.size() + 1);
         ImGui::TextUnformatted(e.displayName.c_str());
         ImGui::EndDragDropSource();
     }
-    if (ImGui::BeginPopupContextItem("ctx")) {
-        auto ext = utf8(fsPath(e.fullPath).extension());
-        for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        if (ext == ".dsk" || ext == ".do" || ext == ".po" || ext == ".hdv" ||
-            ext == ".image" || ext == ".2mg" || ext == ".2img") {
-            if (ImGui::MenuItem("View contents")) openCatalog(e.fullPath, false);
-            if (ImGui::MenuItem("Compare with another image...")) openCatalog(e.fullPath, true);
+    if (ctx.onContextMenu && ImGui::BeginPopupContextItem("ctx")) {
+        if (DiskCatalog::supportsPath(e.fullPath)) {
+            if (ImGui::MenuItem("View contents")) openCatalog(e.fullPath);
             ImGui::Separator();
         }
         // Favourite toggle lives in the context menu rather than as a clickable
@@ -733,7 +731,7 @@ void DiskLibrary_ImGui::onTargetLeft(const std::string& path, Result& r)
 void DiskLibrary_ImGui::renderAllTab(const CurrentlyMounted& mounted, Result& r,
                                     const DrivePicture* target)
 {
-    const bool showSizeDate = fitsMetadataColumns();
+    const bool showSizeDate = !target && fitsMetadataColumns();
     const std::vector<std::string> marks35 = {
         mounted.disk35Internal, mounted.disk35External,
         mounted.disk35ExternalSecond };
@@ -828,44 +826,140 @@ void DiskLibrary_ImGui::renderSearch()
     }
 }
 
-void DiskLibrary_ImGui::renderTarget(const CurrentlyMounted& mounted,
-                                    const DrivePicture& target, Result& r)
+void DiskLibrary_ImGui::beginDiskSwap(std::vector<DrivePicture> drives, std::size_t selected)
 {
-    ImGui::TextWrapped("Insert without booting: %s", target.label.c_str());
-    if (ImGui::Button("Back to library")) r.leaveTargetMode = true;
-    if (!target.diskSet.empty()) {
-        const char* current = "Choose a side";
-        const auto it = std::find(target.diskSet.begin(), target.diskSet.end(), target.path);
-        if (it != target.diskSet.end())
-            current = target.diskSetNames[it - target.diskSet.begin()].c_str();
-        ImGui::SetNextItemWidth(-ImGui::CalcTextSize("Disk set").x -
-                               ImGui::GetStyle().ItemInnerSpacing.x);
-        if (ImGui::BeginCombo("Disk set", current)) {
-            for (std::size_t i = 0; i < target.diskSet.size(); ++i) {
-                ImGui::PushID(static_cast<int>(i));
-                const bool loaded = target.path == target.diskSet[i];
-                if (ImGui::Selectable(target.diskSetNames[i].c_str(), loaded) && !loaded)
-                    r.requestTargetMount = target.diskSet[i];
+    swapDrives_ = std::move(drives);
+    swapDrive_ = selected;
+    swapOpening_ = true;
+    swapBrowse_ = false;
+    swapFocusSearch_ = false;
+    const auto& drive = swapDrives_[swapDrive_];
+    swapSide_ = drive.diskSet.size() == 2 ? (drive.diskSet[0] == drive.path ? 1 : 0) : -1;
+}
+
+bool DiskLibrary_ImGui::renderDiskSwap(DrivePicture& target, std::string& path, bool cancel)
+{
+    constexpr auto title = "Change disk";
+    const bool opening = std::exchange(swapOpening_, false);
+    if (opening) ImGui::OpenPopup(title);
+    const auto* viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, {.5f, .5f});
+    ImGui::SetNextWindowSize({std::min(viewport->WorkSize.x * .92f, ImGui::GetFontSize() * 36),
+                             swapBrowse_ ? std::min(viewport->WorkSize.y * .8f, ImGui::GetFontSize() * 29)
+                                         : 0.f});
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_NoSavedSettings |
+                                               ImGuiWindowFlags_NoResize)) return true;
+
+    const auto& io = ImGui::GetIO();
+    const bool plain = !io.KeyShift && !io.KeyAlt && !io.KeyCtrl && !io.KeySuper;
+    const bool close = cancel || (!opening &&
+        ((ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
+          ImGui::IsKeyPressed(ImGuiKey_Escape, false)) ||
+         (plain && ImGui::IsKeyPressed(ImGuiKey_F2, false))));
+    if (close) {
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return true;
+    }
+
+    bool driveChanged = false;
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::BeginCombo("##swap_drive", swapDrives_[swapDrive_].label.c_str())) {
+        for (std::size_t i = 0; i < swapDrives_.size(); ++i) {
+            if (ImGui::Selectable(swapDrives_[i].label.c_str(), i == swapDrive_) && i != swapDrive_) {
+                swapDrive_ = i;
+                driveChanged = true;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    const auto& drive = swapDrives_[swapDrive_];
+    if (driveChanged)
+        swapSide_ = drive.diskSet.size() == 2 ? (drive.diskSet[0] == drive.path ? 1 : 0) : -1;
+    ImGui::TextWrapped("Mounted: %s", drive.loaded ? mediaDisplayName(drive.path).c_str() : "Empty");
+
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    const auto sameLineIfFits = [right](const char* label) {
+        const auto& style = ImGui::GetStyle();
+        const float width = ImGui::CalcTextSize(label).x + 2 * style.FramePadding.x;
+        if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= right)
+            ImGui::SameLine();
+    };
+    bool done = false;
+    if (swapBrowse_) {
+        if (ImGui::Button("Back")) swapBrowse_ = false;
+        sameLineIfFits("Cancel");
+        done = ImGui::Button("Cancel");
+        if (!done && swapBrowse_) {
+            if (needsRescan_) rescan();
+            CurrentlyMounted mounted;
+            if (drive.kind == DrivePictureKind::DiskII) mounted.diskII.push_back(drive.path);
+            else mounted.disk35Internal = drive.path;
+            Result result;
+            std::swap(searchBuf_, swapSearch_);
+            if (std::exchange(swapFocusSearch_, false)) ImGui::SetKeyboardFocusHere();
+            renderSearch();
+            renderAllTab(mounted, result, &drive);
+            std::swap(searchBuf_, swapSearch_);
+            path = std::move(result.requestTargetMount);
+        }
+    } else {
+        constexpr auto choose = "Choose another image…";
+        const int count = static_cast<int>(drive.diskSet.size());
+        const auto at = std::find(drive.diskSet.begin(), drive.diskSet.end(), drive.path);
+        const int current = at == drive.diskSet.end() ? -1 : static_cast<int>(at - drive.diskSet.begin());
+        const bool keyboard = !opening && !driveChanged && plain && ImGui::IsWindowFocused();
+        const int direction = keyboard ? int(ImGui::IsKeyPressed(ImGuiKey_DownArrow)) -
+            int(ImGui::IsKeyPressed(ImGuiKey_UpArrow)) : 0;
+        if (count > 1 && direction) {
+            if (swapSide_ < 0) swapSide_ = direction > 0 ? 0 : count - 1;
+            else swapSide_ = (swapSide_ + direction + count) % count;
+            if (swapSide_ == current) swapSide_ = (swapSide_ + direction + count) % count;
+        }
+        if (count > 1 && ImGui::BeginListBox("##swap_sides", {-1, ImGui::GetTextLineHeightWithSpacing() *
+                                                                  std::min(count + 1, 8)})) {
+            for (int i = 0; i < count; ++i) {
+                ImGui::PushID(i);
+                if (ImGui::Selectable(drive.diskSetNames[i].c_str(), i == swapSide_,
+                                      i == current ? ImGuiSelectableFlags_Disabled : 0))
+                    swapSide_ = i;
+                if (i == swapSide_ && direction) ImGui::SetScrollHereY();
                 ImGui::PopID();
             }
-            ImGui::EndCombo();
+            ImGui::EndListBox();
         }
+        if (count > 1) {
+            ImGui::BeginDisabled(swapSide_ < 0);
+            if (ImGui::Button("Insert") ||
+                (keyboard && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
+                              ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)))) {
+                if (swapSide_ >= 0) path = drive.diskSet[swapSide_];
+            }
+            ImGui::EndDisabled();
+            sameLineIfFits(choose);
+        }
+        if (ImGui::Button(choose) && path.empty()) {
+            swapBrowse_ = swapFocusSearch_ = true;
+            swapSearch_[0] = '\0';
+        }
+        sameLineIfFits("Cancel");
+        done = ImGui::Button("Cancel");
     }
-    renderSearch();
-    renderAllTab(mounted, r, &target);
+    if (!path.empty()) target = drive;
+    done |= !path.empty();
+    if (done) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+    return done;
 }
 
 DiskLibrary_ImGui::Result DiskLibrary_ImGui::render(
     const char*               title,
     bool&                     open,
     const CurrentlyMounted&   mounted,
-    const Lists&              lists,
-    const DrivePicture*       target)
+    const Lists&              lists)
 {
     Result r;
     if (!open) return r;
-    mounted_ = &mounted;     // for on525Ctx's per-drive target enumeration
-    lists_   = &lists;       // favourites / recents, host-owned
 
     // No SetNextWindowSize here — the host pre-applies a curated default
     // via SetNextWindowPos/Size (see MainWindow::renderDiskLibraryWindow).
@@ -874,14 +968,9 @@ DiskLibrary_ImGui::Result DiskLibrary_ImGui::render(
         return r;
     }
 
+    mounted_ = &mounted;
+    lists_ = &lists;
     if (needsRescan_) rescan();
-
-    if (target) {
-        renderTarget(mounted, *target, r);
-        ImGui::End();
-        renderCatalog();
-        return r;
-    }
 
     constexpr char newBlank[] = ICON_FA_FLOPPY_DISK " New Blank";
     constexpr char refresh[] = ICON_FA_ROTATE " Refresh";
@@ -1030,7 +1119,8 @@ DiskLibrary_ImGui::Result DiskLibrary_ImGui::render(
     }
 
     ImGui::End();
-    renderCatalog();
+    mounted_ = nullptr;
+    lists_ = nullptr;
     return r;
 }
 

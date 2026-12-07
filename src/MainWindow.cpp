@@ -47,7 +47,9 @@
 #include "Keyboard_ImGui.h"
 #include "Disk35Controller_ImGui.h"
 #include "DiskController_ImGui.h"
+#include "DiskInspectorDevices.h"
 #include "DiskLibrary_ImGui.h"
+#include "ProgramLoad.h"
 #include "EmulationController.h"
 #include "HdvController_ImGui.h"
 #include "JoystickInput.h"
@@ -1128,6 +1130,8 @@ MainWindow::~MainWindow()
     // else down. The server's destructor would do the same on member
     // destruction order, but doing it here keeps the dependency obvious.
     aiServer->stop();
+    if (diskSwapHold_) diskSwapHold_->settle(false);
+    diskSwapHold_.reset();
     controller->stop();
     memHeatmap_->detach(*controller);   // Memory and the debugger point into it
     debuggerPanel->detachTrace(*controller);   // so does the debugger's trace
@@ -1730,10 +1734,11 @@ void MainWindow::render()
         renderShortcutHelp();     // dismiss any windowed shortcut modal
         // F6 is inert while the menu has the machine parked: releaseHold →
         // rewindEndAndResume would setMode(Running) behind the overlay.
-        driveRewindHold(!kioskMenuOpen_ && ImGui::IsKeyDown(ImGuiKey_F6));
-        updateKioskMenu();         // Start/Select drive the in-game menu
+        driveRewindHold(!diskSwapHold_ && !kioskMenuOpen_ && ImGui::IsKeyDown(ImGuiKey_F6));
+        if (!diskSwapHold_) updateKioskMenu();
         renderKiosk();
         renderKioskMenu();         // overlay drawn on top of the screen
+        renderDiskSwap();
         // The printer still runs behind the chrome-free screen — without
         // this a //c printing in kiosk mode parked every byte in the card
         // spool forever (unbounded growth, nothing on paper).
@@ -1919,7 +1924,7 @@ void MainWindow::render()
 
         // Hold-to-rewind from either input source: F6 (works everywhere) or
         // the toolbar's rewind button (held this frame). One edge-tracker.
-        driveRewindHold(ImGui::IsKeyDown(ImGuiKey_F6) || tr.requestRewindHeld);
+        driveRewindHold(!diskSwapHold_ && (ImGui::IsKeyDown(ImGuiKey_F6) || tr.requestRewindHeld));
     }
     // After the menu bar + toolbar (both reserve viewport work area), before
     // any dockable window: the DockSpace has to exist when the panels below
@@ -1935,6 +1940,13 @@ void MainWindow::render()
     // whether or not its window is open), the About box, the status bar and
     // the palette overlay, which must stay last so it draws above everything.
     renderPanels(deltaSeconds);
+    diskLibrary->renderCatalog([this] {
+        std::vector<pom2::DiskLibrary_ImGui::MountedDisk> mounted;
+        auto state = controller->lockState();
+        for (const auto& disk : pom2::inspector::devices(state, *controller))
+            if (disk.loaded()) mounted.push_back({disk.label, disk.path()});
+        return mounted;
+    });
     servicePendingFujiNetBoot();
 
     // The printer keeps consuming its card's spool with every window shut —
@@ -1960,6 +1972,7 @@ void MainWindow::render()
     renderCommandPalette();
     renderShortcutHelp();
     renderConfigProfileDialog();
+    renderDiskSwap();
     // The card shortcut menus' confirmation (a palette row can open it too).
     renderCardShortcutConfirm();
     renderLayoutDialogs();   // View ▸ Layout: save as, rename, delete

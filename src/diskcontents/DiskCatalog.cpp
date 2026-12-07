@@ -46,6 +46,14 @@ bool inventory(const prodosfs::ProDOSDisk& disk, std::vector<DiskCatalog::File>&
 }
 }
 
+bool DiskCatalog::supportsPath(const std::string& path)
+{
+    auto ext = utf8(fsPath(path).extension());
+    for (char& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return ext == ".dsk" || ext == ".do" || ext == ".po" || ext == ".hdv" ||
+           ext == ".image" || ext == ".2mg" || ext == ".2img" || ext == ".img";
+}
+
 bool DiskCatalog::open(const std::string& path, std::string& error)
 {
     const auto hostPath = fsPath(path);

@@ -24,6 +24,7 @@
 #include "TextToolPolicy.h"
 #include "HgrConvert.h"          // image → HGR import (ii-pix-style, all in hgrpaint/)
 #include "HgrPaintEditorTables.h"
+#include "HgrPageTag.h"
 #include "PaintLayout.h"            // layout::holdKeyboard: the editors' key rule
 
 #include "imgui.h"
@@ -1486,11 +1487,10 @@ bool hgrpaint::HgrPaintEditor::performFileAction(bool forSave, int saveKind,
         // the tag as an ordinary one-step edit the user can undo.
         std::vector<ByteEdit> tagEdits;
         if (!sixteenMode()) {
-            static const char kTag[8] = { 'P','O','M','1','H','G','R','\0' };
-            for (int i = 0; i < 8; ++i) {
-                const int off = 0x1FF8 + i;
+            for (int i = 0; i < static_cast<int>(sizeof(kHgrPageTag)); ++i) {
+                const int off = kHgrPageTagOffset + i;
                 const uint8_t old = shadow[off];
-                shadow[off] = static_cast<uint8_t>(kTag[i]);
+                shadow[off] = static_cast<uint8_t>(kHgrPageTag[i]);
                 const uint32_t addr = addrOfShadowOff(off);
                 if (old != shadow[off]) tagEdits.push_back({addr, old, shadow[off]});
                 hostPoke(addr, shadow[off]);

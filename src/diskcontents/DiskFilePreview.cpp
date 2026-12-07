@@ -5,6 +5,7 @@
 #include "IntegerBasicListing.h"
 #include "hgrpaint/HgrConvert.h"
 #include "hgrpaint/HgrPaintModel.h"
+#include "hgrpaint/HgrPageTag.h"
 
 #include <algorithm>
 #include <array>
@@ -120,9 +121,12 @@ DiskFilePreview previewDiskFile(bool prodos, uint8_t type, uint16_t aux,
     const bool photo = prodos && type == 0x08;
     const bool packed = photo && (aux == 0x4000 || aux == 0x4001);
     const bool binary = type == (prodos ? 0x06 : 0x04);
+    const bool taggedHgr = binary && hgrpaint::isTaggedHgrPage(bytes);
     // FOT type notes $08/$0000, $08/$4000 and $08/$4001. A BIN
     // additionally needs a matching screen address and length.
     const bool doubleHires = packed ? aux == 0x4001 : pictureSize(bytes.size(), true);
+    const bool screenAddress = aux == 0x2000 || (!doubleHires && aux == 0x4000);
+    const bool recognizedType = (photo && aux < 0x4000) || (binary && screenAddress);
     result.format = doubleHires ? "Double Hi-Res" : "Hi-Res";
     if (packed) {
         const auto limit = (doubleHires ? 2 : 1) * kPageSize;
@@ -131,8 +135,7 @@ DiskFilePreview previewDiskFile(bool prodos, uint8_t type, uint16_t aux,
         if (unpackPicture(bytes, page, limit) && pictureSize(page.size(), doubleHires))
             renderPicture(result, page, doubleHires);
         else result.message = "Invalid packed picture.";
-    } else if (pictureSize(bytes.size(), doubleHires) &&
-               ((photo && aux < 0x4000) || (binary && (aux == 0x2000 || (!doubleHires && aux == 0x4000))))) {
+    } else if (taggedHgr || (recognizedType && pictureSize(bytes.size(), doubleHires))) {
         renderPicture(result, bytes, doubleHires);
     } else {
         result.format.clear();

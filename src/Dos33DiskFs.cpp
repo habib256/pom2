@@ -17,6 +17,7 @@
 // DOS 3.3 file system — see Dos33DiskFs.h.
 
 #include "Dos33DiskFs.h"
+#include "hgrpaint/HgrPageTag.h"
 
 #include <algorithm>
 #include <cctype>
@@ -290,6 +291,12 @@ std::vector<uint8_t> Dos33Disk::payload(uint8_t type, const std::vector<uint8_t>
             return { raw.begin() + 2, raw.begin() + 2 + std::ptrdiff_t(n) };
         }
         case 0x04: {
+            // Some DOS disks store a tagged HGR page as a B file without
+            // the four-byte DOS header. The first bytes are pixels.
+            if (hgrpaint::isTaggedHgrPage(raw)) {
+                if (loadAddress) *loadAddress = 0;
+                return raw;
+            }
             if (loadAddress) *loadAddress = uint16_t(word(0));
             if (raw.size() < 4) return {};
             const std::size_t n = std::min(word(2), raw.size() - 4);

@@ -172,11 +172,14 @@ std::vector<DriveView> gather(const StateAccess& state, EmulationController& ctl
             d.trail = dev.card->headTrail(dev.drive).take(0);
             onBeamClock(d.trail, now);
             if (d.loaded) {
-                d.hasRawFlux = hasRawFlux(dev.card->driveImage(dev.drive));
+                const auto& image = dev.card->driveImage(dev.drive);
+                d.mountId = image.mountId();
+                d.hasRawFlux = hasRawFlux(image);
                 d.active = d.spinning;
                 d.lastAccess = newest(d.trail);
             }
         } else if (dev.image35) {
+            d.mountId = dev.image35->mountId();
             d.blockCount = dev.image35->blockCount();
             d.sides = dev.image35->headCount();
             d.interleave = dev.image35->gcrFormat().interleave;
@@ -215,6 +218,7 @@ std::vector<DriveView> gather(const StateAccess& state, EmulationController& ctl
                                             [&](uint32_t b) { return dev.image35->peekBlock(b); });
             }
         } else if (dev.blocks) {
+            d.mountId = dev.blocks->mountId();
             d.blockCount = static_cast<uint32_t>(dev.blocks->blockCount());
             dev.blocks->setActivityClock(beam);
             if (const uint32_t last = dev.blocks->lastAccessStamp(); last <= now) d.lastAccess = last;

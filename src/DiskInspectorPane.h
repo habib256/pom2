@@ -25,6 +25,7 @@ struct DiskInspectorPane {
     std::vector<unsigned> counts;    // a 5.25" disk's surface
     // Raw FLUX snapshot, selected independently in each comparison pane.
     bool showTiming = false;
+    bool requestTiming = false;
     int timingDrive = -1;
     int timingTrack = -1;
     std::string timingPath;
@@ -34,6 +35,15 @@ struct DiskInspectorPane {
     diskview::Surface35Scan surface35;
     uint64_t madeSurface = 0, madeVolume = 0;
     bool madeContents = false, madeColor = false, made35 = false;
+    // The exact allocation view. Disk II uses the saved sector image;
+    // 3.5-inch drives and block devices use the live scan below.
+    int allocationDrive = -1;
+    std::string allocationPath;
+    uint64_t allocationMedia = 0;
+    bool allocationLoaded = false;
+    int allocationBlock = -1;
+    std::vector<uint8_t> sectorImage;
+    diskview::BlockVolumeScan sectorVolume;
     // A block device: its trail, copied each frame, and the pooled map.
     bool blockMap = false;
     BlockTrail::View blocks;

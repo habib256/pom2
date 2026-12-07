@@ -147,16 +147,9 @@ void MainWindow::onChar(unsigned int codepoint)
 {
     // The character of a host key repeat: the machine repeats the key itself.
     if (dropRepeatChar()) { dropRepeatChar() = false; return; }
-    // While the kiosk menu is up, its keyboard fallbacks (K toggles the key
-    // band, etc.) are read via ImGui::IsKeyPressed — the same keystroke must
-    // not also land in the $C000 latch.
-    if (kioskMenuOpen_) return;
+    if (kioskMenuOpen_ || diskSwapHold_) return;
     if (keyboardJoystick_.suppressCharacter()) return;
-    if (quickSlotSwallowChar_) { quickSlotSwallowChar_ = false; return; }   // see onKey
-    // K used to be swallowed in kiosk for the Select fallback, gated on
-    // `kiosk_` rather than on the menu — so K simply never reached the guest
-    // in kiosk mode. The fallback is F2 now (MainWindow_Kiosk.cpp), which no
-    // Apple II program can type, and the letter is the user's again.
+    if (quickSlotSwallowChar_) { quickSlotSwallowChar_ = false; return; }
     // Apple II accepts the full ASCII range (uppercase and lowercase). We
     // forward the codepoint as-is — Applesoft and the Monitor pick whichever
     // case the user typed.
@@ -289,6 +282,14 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
     if (action == GLFW_PRESS)
         applyHostAlt(hostAlt_.onKeyPress(key, mods, pom2::keychord::hostIsWindows()));
 
+    if (key == GLFW_KEY_F2) {
+        if (action == GLFW_PRESS && !diskSwapHold_ &&
+            !(mods & (GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER)))
+            openDiskSwap();
+        return;
+    }
+    if (diskSwapHold_) return;
+
     // Ctrl+Alt+G toggles the Mouse Card pointer capture. Placed above every
     // other branch — including the kiosk-menu gate below — for the same
     // reason F10/F11/F12 are routed unconditionally: a captured pointer with
@@ -401,12 +402,6 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
         if (key == GLFW_KEY_F10 && action == GLFW_PRESS) toggleKioskMode();
         return;
     }
-    // (K used to be swallowed here for the kiosk Select fallback. The gate
-    // was on `kiosk_`, not on the menu being open, so the letter K never
-    // reached the guest in kiosk AT ALL — LOOK and KILL TROLL are not
-    // optional in an adventure game. The fallback moved to F2, which no
-    // Apple II program can type. See MainWindow_Kiosk.cpp.)
-
     // A held key repeats in the MACHINE, on the beam's clock (Keyboard.h
     // § Auto-repeat — the //e's and //c's encoders; a ][ / ][+ does not
     // repeat). The host's repeat runs on the host's clock, which the speed
@@ -471,9 +466,6 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
         case GLFW_KEY_TAB:          injectAscii(0x09); break;
         case GLFW_KEY_F1:
             if (plainFunctionKey && !kiosk_) openShortcutHelp();
-            break;
-        case GLFW_KEY_F2:
-            if (plainFunctionKey && !kiosk_) openDiskLibraryForDrive();
             break;
         // F10 = GUI <-> kiosk (Ctrl+Alt+F does the same, handled above).
         // "Full screen" in the GUI IS kiosk mode:
@@ -832,6 +824,7 @@ void MainWindow::onMouseMove(double x, double y)
     const double rawDy = y - lastMouseHostY;
     lastMouseHostX = x;
     lastMouseHostY = y;
+    if (diskSwapHold_) return;
 
     // Either MAME-faithful MouseCard or AppleWin HLE MouseCardAppleWin can be
     // plugged (mutually exclusive). MouseCoordinator re-resolves both from the
@@ -934,6 +927,7 @@ void MainWindow::activateFujiNetConfigHost(int row)
 void MainWindow::onMouseButton(int button, int action)
 {
     const bool press = (action != 0);   // GLFW_RELEASE = 0, others = press/repeat
+    if (press && diskSwapHold_) return;
     const pom2::mousegrab::Context grabCtx = mouseGrabContext();
 
     // Middle click TOGGLES the capture, matching what every VM viewer trains
@@ -999,7 +993,7 @@ void MainWindow::renderPasteFileDialog()
 bool MainWindow::keyboardJoystickAllowed() const
 {
     if (!joystick->binding().keyboard || !inputWindowFocused_ ||
-        ImGui::GetIO().WantCaptureKeyboard || kioskMenuOpen_) return false;
+        ImGui::GetIO().WantCaptureKeyboard || kioskMenuOpen_ || diskSwapHold_) return false;
     // SNES MAX owns the controllers; its current policy disconnects the
     // analogue game-port sources, so do not eat keys for an inactive port.
     for (int slot = 1; slot <= 7; ++slot)
@@ -1061,7 +1055,7 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
     // game: feed the Apple II centered paddles + released buttons so the A/B
     // navigation presses (which share physical buttons with PB0/PB1) don't
     // leak into the running title.
-    const bool menuActive = kioskMenuOpen_;
+    const bool menuActive = kioskMenuOpen_ || diskSwapHold_;
     const JoystickInput::GamepadPlay play = joystick->play();
 
     // Menu → game isolation across the close. Circle/Cross double as the

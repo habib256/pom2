@@ -136,7 +136,7 @@ void MainWindow::renderKiosk()
         ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus;
     if (ImGui::Begin("##kiosk", nullptr, flags)) {
         drawScreenImage();
-        if ((!kioskMenuOpen_ || kioskPage_ == KioskPage::Keys) && !rewindHeldPrev_ &&
+        if (!diskSwapHold_ && (!kioskMenuOpen_ || kioskPage_ == KioskPage::Keys) && !rewindHeldPrev_ &&
             controller->getMode() == EmulationController::Mode::Stopped) {
             const char* text = "Paused · F3 to resume";
             const ImVec2 size = ImGui::CalcTextSize(text);
@@ -422,7 +422,7 @@ void MainWindow::updateKioskMenu()
 
     // Keyboard fallbacks work even when the controller isn't a recognized
     // GLFW gamepad (so the gamepad-mapped buttons never fire). They mirror
-    // the pad: F1/Start opens the Start menu, F2/Select the keyboard band,
+    // the pad: F1/Start opens the Start menu, Shift+F2/Select the keyboard band,
     // arrows move, Enter validates, Esc goes back.
     //
     // F1, NOT F10: F10 is the global full-screen ⇄ windowed toggle, so
@@ -432,12 +432,8 @@ void MainWindow::updateKioskMenu()
     const ImGuiIO& keys = ImGui::GetIO();
     const bool unmodified = !keys.KeyAlt && !keys.KeyCtrl && !keys.KeyShift && !keys.KeySuper;
     const bool eStart = nav.menu || (unmodified && ImGui::IsKeyPressed(ImGuiKey_F1, false));
-    // F2, NOT K. The K fallback cost the guest the letter itself: onKey/onChar
-    // swallowed it for the whole kiosk session (gated on `kiosk_`, not on the
-    // menu being open), so LOOK and KILL TROLL were untypable in every
-    // adventure game played in kiosk. F2 sits next to the F1 Start fallback
-    // and no Apple II program can type it.
-    const bool eSelect = nav.select || (unmodified && ImGui::IsKeyPressed(ImGuiKey_F2, false));
+    const bool eSelect = nav.select || (keys.KeyShift && !keys.KeyAlt && !keys.KeyCtrl &&
+        !keys.KeySuper && ImGui::IsKeyPressed(ImGuiKey_F2, false));
     const bool eConfirm = nav.confirm ||
         (!ImGui::GetIO().KeyAlt && ImGui::IsKeyPressed(ImGuiKey_Enter, false));
     const bool eCancel  = nav.cancel  || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
@@ -722,7 +718,7 @@ void MainWindow::renderKioskMenu()
         ImGui::PushTextWrapPos(0.0f);
         ImGui::TextColored(kGrey, "\xe2\x97\x80\xe2\x96\xb6 switch zone   \xc2\xb7   "
                                   "up/down select   \xc2\xb7   L1/R1 fast   \xc2\xb7   "
-                                  "A confirm   \xc2\xb7   B resume   \xc2\xb7   F2 / SELECT keyboard");
+                                  "A confirm   \xc2\xb7   B resume   \xc2\xb7   Shift+F2 / SELECT keyboard");
         ImGui::TextColored(kGrey, "During play: F3 pause · F4 speed · hold F6 rewind");
         ImGui::TextColored(kGrey, "F9 capture · F10 windowed · F11 / F12 reset during play");
         ImGui::PopTextWrapPos();
@@ -786,7 +782,7 @@ void MainWindow::renderKioskMenu()
         ImGui::SetWindowFontScale(1.5f);
         ImGui::TextColored(kYellow, ICON_FA_KEYBOARD " KEYBOARD");
         ImGui::SameLine();
-        ImGui::TextColored(kGrey, "  A send  \xc2\xb7  B / F2 close  \xc2\xb7  F3 pause / resume");
+        ImGui::TextColored(kGrey, "  A send  \xc2\xb7  B / Shift+F2 close  \xc2\xb7  F3 pause / resume");
         ImGui::Separator();
         for (int r = 0; r < kKioskKeyRowN; ++r) {
             ImGui::SetWindowFontScale(2.2f);

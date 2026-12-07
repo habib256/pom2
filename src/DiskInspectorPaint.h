@@ -56,11 +56,15 @@ void upload35(DiskInspectorPane& pane, bool contents, bool color);
 /// The legend of volumeColour's colours with their block counts, in as many
 /// columns as `width` holds.
 void drawVolumeLegend(const diskview::BlockVolumeMap& map, bool finished, bool color, float width);
+/// Height of the finished ProDOS legend, including spacing after its rows.
+float volumeLegendHeight(const diskview::BlockVolumeMap& map, float width);
 /// "Directory /VOL/DIR", "/VOL/FILE, from byte ...": what a block holds.
 std::string holds(const diskview::BlockVolumeMap& map, uint32_t block);
-/// The block map: the volume's blocks row by row, max-pooled when there are
-/// more of them than pixels, each in the colour of what it holds, lit in the
-/// read and write colours; the legend of those colours beside or under it.
+const diskview::BlockVolumeScan* allocationFor(DiskInspectorPane& pane, const DriveView& drive);
+/// One cell per ProDOS block, with live activity for block devices.
+void drawAllocation(DiskInspectorPane& pane, const diskview::BlockVolumeScan& scan,
+                    const diskview::TrailTime* time, diskview::Rgb read, diskview::Rgb write);
+/// The live block view for disks with no recognised ProDOS allocation.
 void drawBlockMap(DiskInspectorPane& pane, const DriveView& d, diskview::Rgb read, diskview::Rgb write,
                   const diskview::TrailTime& time, bool color);
 }  // namespace paint

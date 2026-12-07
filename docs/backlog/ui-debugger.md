@@ -30,6 +30,8 @@ an explicit request before scheduling.
 | [UI-024](#ui-024) | 🟢 | Designed, not built | Text editor: a click on the Apple II Screen places its cursor |
 | [UI-025](#ui-025) | 🟢 | Owner decision after the release | About POM2 artwork |
 | [UI-026](#ui-026) | 🟢 | Verify after the release | Keyboard navigation and contrast |
+| [UI-029](#ui-029) | 🟢 | Planned | Apple II file viewers and host formats in Disk contents |
+| [UI-030](#ui-030) | 🟢 | Planned | Import a host file into the disk from Disk contents |
 
 <a id="ui-002"></a>
 
@@ -597,3 +599,37 @@ turbo override.
 while the machine is running. The first press restores 1× and the second
 restores the selected speed. Repeat at a faster speed and after selecting
 a different non-normal speed to verify that the shortcut recalls the latest one.
+
+<a id="ui-029"></a>
+
+## UI-029 — Apple II file viewers and host formats in Disk contents
+
+**State** planned, requested 2026-12-07.
+
+- Review A2FileCMD's source to inventory the file types, signatures, viewers
+  and export formats it supports. Use that inventory to expand the built-in
+  previews in **Disk contents**, starting with PT3 modules and Extasie files.
+- Reuse POM2's PT3 decoder and playback from AY Keyboard so a module can
+  play from the selected disk. Check representative Extasie files to
+  identify their data and the formats that host software can open.
+- Offer host-readable versions through **Extract to…** when a conversion is
+  available. Keep the original bytes available as an extraction choice.
+
+**Acceptance criterion.** A PT3 module plays from **Disk contents**. A
+representative Extasie file has an in-app preview and an export that opens
+in the corresponding host software. Check each added format against a
+reference file and verify that original-byte extraction still round-trips.
+
+<a id="ui-030"></a>
+
+## UI-030 — Import a host file into the disk from Disk contents
+
+**State** planned, requested 2026-12-07.
+
+Add a file picker to insert a host file into the selected DOS 3.3 or ProDOS
+disk. Reuse the file-type handling and filesystem writers from the disk tools,
+and keep the mounted image and its catalogue in sync.
+
+**Acceptance criterion.** Import a file, find it in **Disk contents** and
+open it from the Apple II. A read-only disk, insufficient space or a refused
+replacement leaves the existing files intact.

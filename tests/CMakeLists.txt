@@ -2930,7 +2930,7 @@ set_tests_properties(exchange_media PROPERTIES TIMEOUT 20)
 
 add_executable(test_disk_file_preview
     disk_file_preview_test.cpp
-    ${CMAKE_SOURCE_DIR}/src/DiskFilePreview.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/DiskFilePreview.cpp
     ${CMAKE_SOURCE_DIR}/src/ApplesoftListing.cpp
     ${CMAKE_SOURCE_DIR}/src/IntegerBasicListing.cpp
 )
@@ -12127,6 +12127,11 @@ add_executable(disk_inspector_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/MemoryHeatmapView.cpp
     ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
     ${CMAKE_SOURCE_DIR}/src/UiFonts.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskInspector_BlockMap.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/DiskCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/Dos33DiskFs.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSImageFile.cpp
     ${IMGUI_DIR}/imgui.cpp
     ${IMGUI_DIR}/imgui_draw.cpp
     ${IMGUI_DIR}/imgui_tables.cpp
