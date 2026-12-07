@@ -28,20 +28,17 @@
 // and on the silicon's terms it is right. At 30 it boots, as it does in
 // MAME and AppleWin. [E] The disk was sold, so it booted on the iron.
 //
-// So the correction is only for ROUNDING. The field counts 125 ns steps, and
-// Mr. Do's tracks fill a revolution at exactly ONE step slower than it
-// declares (29 → 30), which is a value rounded down. That is the one case
-// raised. A declared 32 or slower is never touched: every image the corpus
-// pins, Prisoner 2's 33 included, plays exactly as before. Any other
-// mismatch is left as declared: a synthetic test track, a partial capture,
-// or an image that really asks for a fast cell.
-// [F] Whether 4am's other Passport.py images carry the same rounding is
-//     unknown. Settled by: the same image captured by Applesauce, whose own
-//     +39 is measured from the flux.
-
+// The ordinary correction is limited to one rounding step. There is also
+// a legacy export with contradictory timing: the original Border Zone r9
+// side B (Applesauce v1.1b2) declares 28, but all 35 whole tracks contain
+// 49,957–49,960 cells. That closes a 300 RPM revolution at 4 µs, while 28
+// would play it in about 175 ms. POM2 reaches chapter one and reads the
+// inventory at 32 on both the //e and //c. Apply this exception only to the
+// matching creator, declared timing and uniform full-disk geometry.
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 namespace pom2 {
@@ -51,15 +48,21 @@ inline constexpr uint32_t kWozRevolutionQuarterUs = 1600000u;
 
 /// The bit cell (125 ns units) a 5.25" WOZ2 image is played at, given the
 /// INFO +39 value it declares and the bit counts of its bit-cell tracks.
-/// Returns `declared`, unless it is faster than 32 and the median track fills
-/// one revolution at exactly one 125 ns step slower: then that step.
-inline uint8_t effectiveWozBitTiming(uint8_t declared, std::vector<std::size_t> bitCounts)
+/// Uses the median track for one-step rounding and checks all whole tracks
+/// for the legacy Applesauce exception described above.
+inline uint8_t effectiveWozBitTiming(uint8_t declared, std::vector<std::size_t> bitCounts,
+                                     std::string_view creator = {})
 {
     if (declared >= 32 || bitCounts.empty()) return declared;
     std::nth_element(bitCounts.begin(), bitCounts.begin() + bitCounts.size() / 2,
                      bitCounts.end());
     const std::size_t median = bitCounts[bitCounts.size() / 2];
     if (median == 0) return declared;
+    if (creator == "Applesauce v1.1b2" && declared == 28 && bitCounts.size() == 35 &&
+        (kWozRevolutionQuarterUs + median / 2) / median == 32) {
+        const auto [shortest, longest] = std::minmax_element(bitCounts.begin(), bitCounts.end());
+        if (*longest - *shortest <= 4) return 32;
+    }
     const std::size_t oneTurn = (kWozRevolutionQuarterUs + median - 1) / median;
     return oneTurn == std::size_t{declared} + 1u ? static_cast<uint8_t>(oneTurn) : declared;
 }

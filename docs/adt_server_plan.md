@@ -1,19 +1,9 @@
 # POM2 as a host for a real Apple II (ADT / VSDrive server)
 
-*Plan of 2026-12-03. Steps 1 and 2 are built (`pom2_adt serve`, `AdtServer.h`;
-Tools ▸ Real hardware, `AdtHost.h`, `RealHardware_ImGui.h`); steps 3 and 4 are
-not.*
-
-POM2 already speaks to an emulated Apple II the way a PC running ADTPro
-speaks to a real one. This plan turns that around: the same code, on a real
-serial cable, so that POM2 can **feed a real machine** — serve it volumes,
-write its diskettes, read them back — with no other program on the host.
-
-Why it belongs in an emulator: the people who want an accurate Apple II
-emulator are the people who own the machine, and the first thing they need is
-a way to get a disk image onto real media. It is also how the **measurement
-disk** (`docs/measurement_disk_plan.md`) reaches a volunteer who has no
-working diskette.
+POM2 can serve VSDrive volumes, transfer disk images and upload a
+Monitor bootstrap over a serial cable to a real Apple II. The VSDrive
+server is available from **Tools → Real hardware** or `pom2_adt serve`.
+Whole-disk transfers and Monitor uploads use `pom2_adt`.
 
 ## 1. What exists
 
@@ -95,35 +85,62 @@ Not built: the same "served volumes" panel driving the emulated Super Serial
 Card's VSDrive too (today buried in the Super Serial panel) — one panel, two
 targets, the card in a slot or a real port.
 
-### Step 3 — whole diskettes (ADT proper)
+### Step 3 — whole-disk transfers
 
-Send an image to a real 5.25" or 3.5" drive, and read a real diskette back to
-an image: the ADTPro transfer protocol (run-length-packed half-tracks with a
-CRC, as ADTPro's client expects), which POM2 does not have.
+Use the ADTPro **serial** client on the Apple II and set the same baud
+rate on both ends. The default here is 19200 baud. Type the host
+image's filename in the client's **Receive** command.
 
-### Step 4 — bare-metal bootstrap
+```sh
+pom2_adt transfer --port DEVICE --send game.po
+pom2_adt transfer --port DEVICE --receive backup.po
+pom2_adt transfer --port DEVICE --batch /path/to/existing/folder
+pom2_adt transfer --port DEVICE --capture protected.adtnib
+pom2_adt transfer --port DEVICE --capture-batch /path/to/existing/folder
+```
 
-For a machine with no working software: type the client in through the
-Monitor over the serial port (`IN#2`, then a stream of hex), as ADTPro's
-"bootstrapping" does. Speed-limited by the Monitor's own input.
+- **Send** on the host accepts `.po`, `.hdv`, standard 140 KiB
+  `.dsk` and `.do`, and sector-based `.2mg`/`.2img`. The client
+  writes the image to the selected Apple II disk.
+- **Receive** on the host accepts a single transfer started with
+  **Send** on the Apple. **Batch** accepts repeated copies from the
+  client's batch command and writes `disk-1.po`, `disk-2.po`, and so on,
+  skipping existing names. Ctrl-C ends the batch. Images use ProDOS
+  block order, including sector copies of DOS 3.3 disks.
+- **Capture** accepts the client's nibble send. **Capture batch**
+  chooses numbered filenames for repeated captures. Each `.adtnib`
+  contains 35 whole tracks, in head order,
+  with 13,312 bytes per track. It preserves the bytes captured by the
+  client across roughly two revolutions. It is an archival format;
+  flux timing, extended sync bits and rotational alignment across
+  tracks are unavailable through the serial client.
 
-## 3. Decisions for the owner
+The host checks each packet's CRC and creates the output only after
+a successful client report. A failed transfer leaves previously
+saved images intact. This path has automated pseudo-terminal tests.
+Use the hardware checklist below to validate it with a real drive.
 
-1. **Which client runs on the Apple for steps 3 and 4.** Either POM2 speaks
-   ADTPro's protocol and the user runs ADTPro's client (GPL, David Schmidt —
-   to be checked before anything of it is distributed; POM2's rule is no
-   third-party software in the repository), or A2FILECMD grows a transfer
-   mode and a bootstrap stub, and POM2 ships only the author's own code.
-   The second fits the repository's rule; the first works with what people
-   already have. They are not exclusive: speak ADTPro's protocol, ship
-   A2FILECMD.
-2. **Whether the measurement disk travels this way** (a volunteer with a
-   serial card and no diskette).
-3. **Audio bootstrap** (ADTPro's cassette-port path, for a ][ / ][+ with no
-   serial card): POM2 can already write a cassette WAV. Out of this plan
-   unless asked.
+Protocol reference [ADTPro wide serial protocol](https://github.com/ADTPro/adtpro/blob/main/doc/src/site/apt/protocol.apt).
 
-## 4. Manual checklist for step 1 (real hardware)
+### Step 4 — Monitor bootstrap
+
+With the serial card configured for 8N1, redirect Monitor input to it.
+For example, enter the Monitor with `CALL -151` and select slot 2 with
+typing `2`, then Ctrl-K and Return. Use the slot
+appropriate to your card. Set the same baud rate on each end
+(default 9600 for bootstrap).
+
+```sh
+pom2_adt bootstrap --port DEVICE --load 0800 bootstrap.bin
+pom2_adt bootstrap --port DEVICE --load 0800 --run bootstrap.bin
+```
+
+Supply a raw binary assembled for the given hexadecimal address. The
+host writes paced Monitor hex commands and adds the go command with
+`--run`. Check the Monitor display for completion. An ADTPro client
+binary or any other bootstrap program comes from the operator.
+
+## 3. Manual checklist on real hardware
 
 Nothing below has been done yet.
 
@@ -136,3 +153,9 @@ Nothing below has been done yet.
   back (the next request must succeed).
 - Record: adapter chipset, baud rates that work, whether DTR/RTS must be
   asserted (the port is opened with both de-asserted, `SerialPort.h` trap 1).
+
+- Repeat with ADTPro serial: transfer a sector image in each direction and
+  compare the hashes in ProDOS block order. Then receive a two-disk batch
+  and capture a nibble disk. Start with an expendable destination floppy.
+- Boot the Monitor and upload a small program at a known address.
+  Verify the bytes in the Monitor before repeating with `--run`.

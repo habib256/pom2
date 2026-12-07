@@ -18,11 +18,13 @@
 // serve one or two ProDOS-order images (.po, .hdv) as VSDrive volumes
 // (AdtServer.h). docs/adt_server_plan.md has the plan and what is not done.
 
+#include "AdtDiskTransfer.h"
 #include "AdtServer.h"
 #include "SerialPort.h"
 #include "Utf8Args.h"
 
 #include <atomic>
+#include <charconv>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -39,6 +41,10 @@ int usage()
     std::fprintf(stderr,
         "Usage: pom2_adt ports\n"
         "       pom2_adt serve --port DEVICE [--baud N] [--read-only] VOLUME [VOLUME2]\n"
+        "       pom2_adt transfer --port DEVICE [--baud N] MODE PATH\n"
+        "       pom2_adt bootstrap --port DEVICE [--baud N] --load HEX [--run] BINARY\n"
+        "  MODE: --send (.po/.hdv/.dsk/.do/.2mg), --receive (.po), --batch (directory),\n"
+        "        --capture (.adtnib) or --capture-batch (directory)\n"
         "\n"
         "  ports   list the serial devices this computer has\n"
         "  serve   serve one or two ProDOS-order images (.po, .hdv) to a real\n"
@@ -50,6 +56,51 @@ int usage()
         "\n"
         "The Apple's writes go into the image files, block by block.\n");
     return 2;
+}
+
+
+int runTransfer(int argc, char** argv, bool bootstrap)
+{
+    std::string port, path, error;
+    int baud = bootstrap ? 9600 : 19200;
+    unsigned address = 0;
+    bool run = false;
+    bool haveMode = false;
+    using Mode = pom2::adt::Mode;
+    Mode mode = Mode::Send;
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--port" && i + 1 < argc) port = argv[++i];
+        else if (arg == "--baud" && i + 1 < argc) {
+            const std::string value = argv[++i];
+            const auto result = std::from_chars(value.data(), value.data() + value.size(), baud);
+            if (result.ec != std::errc{} || result.ptr != value.data() + value.size()) return usage();
+        } else if (bootstrap && arg == "--load" && !address && i + 1 < argc) {
+            const std::string value = argv[++i];
+            const auto result = std::from_chars(value.data(), value.data() + value.size(), address, 16);
+            if (result.ec != std::errc{} || result.ptr != value.data() + value.size() ||
+                address < 0x300 || address > 0xbfff) return usage();
+        } else if (bootstrap && arg == "--run") run = true;
+        else if (!bootstrap && !haveMode &&
+                 (arg == "--send" || arg == "--receive" || arg == "--batch" ||
+                  arg == "--capture" || arg == "--capture-batch")) {
+            haveMode = true;
+            if (arg == "--receive") mode = Mode::Receive;
+            if (arg == "--batch") mode = Mode::Batch;
+            if (arg == "--capture") mode = Mode::Capture;
+            if (arg == "--capture-batch") mode = Mode::CaptureBatch;
+        } else if (!arg.empty() && arg.front() != '-' && path.empty()) path = arg;
+        else return usage();
+    }
+    if (port.empty() || baud <= 0 || path.empty() || (bootstrap ? !address : !haveMode))
+        return usage();
+    std::signal(SIGINT, onSignal);
+    std::signal(SIGTERM, onSignal);
+    const bool success = bootstrap
+        ? pom2::adt::bootstrap(port, baud, path, static_cast<uint16_t>(address), run, gStop, error)
+        : pom2::adt::transfer(port, baud, mode, path, gStop, error);
+    if (!success) std::fprintf(stderr, "pom2_adt: %s\n", error.c_str());
+    return success ? 0 : 1;
 }
 
 } // namespace
@@ -67,6 +118,8 @@ int main(int argc, char** argv)
             std::printf("%s\t%s\n", p.path.c_str(), p.description.c_str());
         return 0;
     }
+    if (command == "transfer" || command == "bootstrap")
+        return runTransfer(argc, argv, command == "bootstrap");
     if (command != "serve") return usage();
 
     pom2::AdtServer::Config config;

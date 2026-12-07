@@ -96,3 +96,53 @@ title glutton ii+ protected
   check title
   run 30
   check demo
+
+title border-zone-iie iie protected
+  diskii 1 border-zone-a.woz sha256=fe4e02d9b016286ab07c2ef623fd31a4a6cabaa3124b9975ce171a2df16643bd
+  run 120
+  check turn-disk
+  swap 1 border-zone-b.woz sha256=514f40bef1fd8c779fc5c27638a804190cf01eaffd9355d3c607393f8473ecdc
+  run 2
+  key RETURN
+  run 90
+  check menu
+  key 1
+  run 1
+  key RETURN
+  run 8
+  key SPACE
+  run 5
+  key SPACE
+  run 5
+  key SPACE
+  run 5
+  key I
+  run 1
+  key RETURN
+  run 5
+  check inventory
+
+title border-zone-iic iic protected
+  diskii 1 border-zone-a.woz sha256=fe4e02d9b016286ab07c2ef623fd31a4a6cabaa3124b9975ce171a2df16643bd
+  run 120
+  check turn-disk
+  swap 1 border-zone-b.woz sha256=514f40bef1fd8c779fc5c27638a804190cf01eaffd9355d3c607393f8473ecdc
+  run 2
+  key RETURN
+  run 90
+  check menu
+  key 1
+  run 1
+  key RETURN
+  run 8
+  key SPACE
+  run 5
+  key SPACE
+  run 5
+  key SPACE
+  run 5
+  key I
+  run 1
+  key RETURN
+  run 5
+  check inventory

@@ -915,6 +915,7 @@ void MemoryViewer_ImGui::drawCode(const MemoryViewerFrame& f, const Context& ctx
         lf.running = f.running;
         lf.breakpoints = &f.breakpoints;
         lf.slotKind = f.slotKind;
+        lf.iieClass = f.iie;
         lf.iicClass = f.iicClass;
         pom2::ListingHooks hooks;
         hooks.followOperand = [&](uint16_t target, bool newWindow) {

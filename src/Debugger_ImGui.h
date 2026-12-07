@@ -195,6 +195,7 @@ private:
         /// and whether this is a //c-class machine.
         Memory::DisplayState video;      ///< the live video switches
         uint8_t slotKind[8] = {};
+        bool iieClass = false;
         bool iicClass = false;
     };
     /// The listing's view of the snapshot (DisasmListing.h), and the

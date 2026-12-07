@@ -164,7 +164,7 @@ ROMs that run the disks POM2 ships.
 | **Connections** | Uthernet I/II, FujiNet relay, TNFS and VSDrive (desktop only; the browser has no host sockets) |
 | **Development** | Memory viewers (up to eight: hex with banks and Apple text, or a code view that stays put), memory heatmap (every bank, AppleWin FT's), debugger with banks, symbols, conditional breakpoints and source correspondence, 6502/65C02 assembler, CPU profiling, OS-call trace, Disk II flux view, HGR/DHGR paint and sprite editors; the AY Keyboard, a piano and PT3 / VGM / YM player on the Mockingboard's sound chip |
 | **State** | Rewind, snapshots and resumable sessions that rebuild the machine, its cards and its media |
-| **Automation** | `pom2_headless`, a loopback [HTTP control API](DEV.md#ai-control-server-aicontrolserver), a [C++ SDK](docs/SDK.md); `pom2_cpm`, `pom2_dos33` and `pom2_prodos` to move files on and off disk images; `pom2_disk` to make a formatted empty disk, a disk that boots your own binary with no operating system, or a healthy copy of a damaged WOZ |
+| **Automation** | `pom2_headless`, a loopback [HTTP control API](DEV.md#ai-control-server-aicontrolserver), a [C++ SDK](docs/SDK.md); `pom2_cpm`, `pom2_dos33` and `pom2_prodos` to move files on and off disk images; `pom2_disk` to make a formatted empty disk, a disk that boots your own binary with no operating system, or a healthy copy of a damaged WOZ; `pom2_adt` for [serial disk transfers](docs/adt_server_plan.md#step-3--whole-disk-transfers) |
 
 **Graphics and CP/M cards have a menu of their own.** **Devices → Graphics
 cards** lists every RGB and video card this machine can take: each Le Chat

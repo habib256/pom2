@@ -286,6 +286,18 @@ int main()
         check(mem.getDisplayState().hiRes &&
               std::strcmp(pom2::motherboardIoName(0xC057, false), "HIRES on") == 0, "$C057 is HIRES on");
         check(pom2::motherboardIoName(0xC040, false) == nullptr, "an address with no entry has no name");
+        using pom2::IoAccess;
+        check(std::strcmp(pom2::motherboardIoName(0xC003, true, false, IoAccess::Read),
+                          "KBD (keyboard latch)") == 0, "LDA $C003 reads the keyboard");
+        check(std::strcmp(pom2::motherboardIoName(0xC003, true, false, IoAccess::Write),
+                          "RAMRD aux") == 0, "STA $C003 changes paging on a //e");
+        check(pom2::motherboardIoName(0xC003, false, false, IoAccess::Write) == nullptr,
+              "an Apple II Plus has no RAMRD register");
+        check(std::strcmp(pom2::motherboardIoName(0xC019, true, false, IoAccess::Write),
+                          "KBDSTRB (clear the key strobe)") == 0, "STA $C019 clears the strobe");
+        check(std::strcmp(pom2::basicSystemName(0xBE03), "BASIC.SYSTEM DOSCMD") == 0,
+              "BASIC.SYSTEM documents its assembly language entry points");
+
         check(std::strcmp(pom2::via6522RegisterName(4), "T1C-L") == 0 &&
               std::strcmp(pom2::via6522RegisterName(0x0D), "IFR") == 0 &&
               std::strcmp(pom2::diskIISwitchName(9), "motor on") == 0, "6522 and Disk II names");

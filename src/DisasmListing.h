@@ -57,6 +57,7 @@ struct ListingFrame {
     /// What sits in each slot for the I/O names: 0 nothing known, 1 a 6522
     /// sound card, 2 a Disk II. Eight entries.
     const uint8_t* slotKind = nullptr;
+    bool iieClass = false;
     bool iicClass = false;
 };
 
