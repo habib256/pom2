@@ -798,7 +798,6 @@ MainWindow::MainWindow(bool forceIIPlus)
         dockSeeded_ = settings->getBool("ui_dock_seeded", false);
         libraryFavourites_ = pom2::splitSettingList(settings->getString("library_favourites", ""));
         libraryRecents_    = pom2::splitSettingList(settings->getString("library_recents", ""));
-        libraryHideSizeDate_ = settings->getBool("library_hide_sizedate", false);
         if (libraryRecents_.size() > kMaxLibraryRecents)
             libraryRecents_.resize(kMaxLibraryRecents);
 #ifdef __EMSCRIPTEN__
@@ -1960,6 +1959,7 @@ void MainWindow::render()
     // Last: the palette is an overlay and must draw above every panel.
     renderCommandPalette();
     renderShortcutHelp();
+    renderConfigProfileDialog();
     // The card shortcut menus' confirmation (a palette row can open it too).
     renderCardShortcutConfirm();
     renderLayoutDialogs();   // View ▸ Layout: save as, rename, delete

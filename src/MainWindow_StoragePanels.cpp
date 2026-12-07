@@ -482,7 +482,6 @@ void MainWindow::renderDiskLibraryWindow()
     pom2::DiskLibrary_ImGui::Lists lists;
     lists.favourites   = libraryFavourites_;
     lists.recents      = libraryRecents_;
-    lists.hideSizeDate = libraryHideSizeDate_;
 
     const auto r = diskLibrary->render("Disk Library", show(pom2::PanelId::DiskLibrary),
                                        mounted, lists,
@@ -518,7 +517,6 @@ void MainWindow::renderDiskLibraryWindow()
     }
     if (r.leaveTargetMode || !show(pom2::PanelId::DiskLibrary)) diskLibraryTarget_.reset();
 
-    if (r.toggleHideSizeDate) libraryHideSizeDate_ = !libraryHideSizeDate_;
 
     if (!r.toggleFavourite.empty()) {
         auto it = std::find(libraryFavourites_.begin(),

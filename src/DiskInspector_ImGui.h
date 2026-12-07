@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// DiskInspector_ImGui — the Disk Inspector window (Tools ▸ Inspectors): the
+// DiskInspector_ImGui — the Disk Inspector window (Tools ▸ Disk Inspector): the
 // surface of a 5.25" disk, or the two sides of a 3.5" one side by side, with
 // the head and its fading trail, the timing of recorded WOZ FLUX tracks,
 // and the block map of a block device. A class of
@@ -47,7 +47,7 @@ public:
     void setCompare(bool on) { compare_ = on; }
     /// The "Contents" tick before the user touches it (the probe).
     void setContents(bool on) { contents_ = on; }
-    void setTiming(bool on) { timing_ = on; }
+    void setTiming(bool on) { panes_[0].showTiming = on; }
     /// The Fade slider, in seconds (setting `disk_inspector_fade`).
     void setFadeSeconds(float s) { fade_ = diskview::clampFade(s); }
     float fadeSeconds() const { return fade_; }
@@ -59,7 +59,6 @@ private:
     float fade_ = diskview::kDefaultFadeSeconds;
     bool contents_ = true;
     bool compare_ = false;
-    bool timing_ = false;
     bool focus_ = false;
     bool followRead_ = false;   // the follow choices read from ImGui's state storage
 };

@@ -17,8 +17,10 @@
 #include "ResourcePaths.h"
 #include "Utf8Path.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <fstream>
 #include <system_error>
 #include <vector>
 
@@ -75,13 +77,15 @@ fs::path probeExecutablePath()
 
 } // namespace
 
+fs::path executablePath()
+{
+    static const fs::path cached = probeExecutablePath();
+    return cached;
+}
+
 fs::path executableDir()
 {
-    static const fs::path cached = [] {
-        fs::path exe = probeExecutablePath();
-        return exe.empty() ? fs::path{} : exe.parent_path();
-    }();
-    return cached;
+    return executablePath().parent_path();
 }
 
 namespace {
@@ -136,7 +140,10 @@ bool userDataDirIsPerUser()
     return userDataDirInfo().perUser;
 }
 
-fs::path userConfigDir()
+namespace {
+fs::path selectedConfigDir;
+
+fs::path baseConfigDir()
 {
     // Emscripten: the IDBFS mount from wasm/shell.html's preRun hook. Not a
     // guess — the mount is a hard prerequisite, and if it failed the shell
@@ -145,6 +152,11 @@ fs::path userConfigDir()
 #if defined(__EMSCRIPTEN__)
     return fs::path("/persistent");
 #else
+    if (const auto overrideDir = pom2::envPath("POM2_CONFIG_DIR"); !overrideDir.empty()) {
+        std::error_code ec;
+        fs::create_directories(overrideDir, ec);
+        return fs::is_directory(overrideDir, ec) ? overrideDir : fs::path{};
+    }
     // Candidates in preference order. Windows lists both roaming and local
     // because the second is a real fallback, not a duplicate: a locked-down
     // profile can have %APPDATA% pointing at an unwritable network share
@@ -176,6 +188,101 @@ fs::path userConfigDir()
     // would fail on every save with a message about the wrong thing.
     return {};
 #endif
+}
+} // namespace
+
+fs::path userConfigDir()
+{
+    return selectedConfigDir.empty() ? baseConfigDir() : selectedConfigDir;
+}
+
+bool usingNamedConfig()
+{
+    return !selectedConfigDir.empty();
+}
+
+fs::path namedConfigDir(const std::string& name)
+{
+    if (name.empty() || name.size() > 48 || name.front() == '-' ||
+        name.front() == ' ' || name.back() == ' ') return {};
+    std::string slug = "profile-";
+    for (char c : name) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+              c == '-' || c == '_' || c == ' ')) return {};
+        slug += c;
+    }
+    const auto root = baseConfigDir();
+    return root.empty() ? fs::path{} : root / "profiles" / slug;
+}
+
+static bool isNamedConfig(const fs::path& dir)
+{
+    std::error_code ec;
+    return !dir.empty() && fs::is_regular_file(dir / "state.cfg", ec) &&
+           fs::is_regular_file(dir / "imgui.ini", ec);
+}
+
+std::vector<std::string> namedConfigs()
+{
+    std::vector<std::string> names;
+    const auto root = baseConfigDir();
+    if (root.empty()) return names;
+    std::error_code ec;
+    for (fs::directory_iterator it(root / "profiles", ec), end; it != end && !ec;
+         it.increment(ec)) {
+        const auto dir = it->path();
+        const auto basename = pom2::utf8(dir.filename());
+        if (basename.compare(0, 8, "profile-") != 0) continue;
+        const auto slug = basename.substr(8);
+        if (namedConfigDir(slug) != dir || !isNamedConfig(dir)) continue;
+        std::ifstream label(dir / "name.txt", std::ios::binary);
+        char name[49] = {};
+        label.read(name, sizeof(name));
+        const std::string displayName(name, static_cast<std::size_t>(label.gcount()));
+        names.push_back(namedConfigDir(displayName) == dir ? displayName : slug);
+    }
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+bool useNamedConfig(const std::string& name)
+{
+    const auto dir = namedConfigDir(name);
+    if (!isNamedConfig(dir)) return false;
+    selectedConfigDir = dir;
+    return true;
+}
+
+bool deleteNamedConfig(const std::string& name, std::string& error)
+{
+    const auto dir = namedConfigDir(name);
+    if (!isNamedConfig(dir)) {
+        error = "That profile is no longer available.";
+        return false;
+    }
+    if (dir == selectedConfigDir) {
+        error = "Open another configuration before deleting the current profile.";
+        return false;
+    }
+    std::error_code ec;
+    const auto recovery = dir.parent_path().parent_path() / "deleted-profiles";
+    fs::create_directory(recovery, ec);
+    if (!ec) {
+        const auto first = recovery / dir.filename();
+        auto destination = first;
+        for (unsigned copy = 2; fs::exists(fs::symlink_status(destination, ec)); ++copy) {
+            destination = first;
+            destination += " (" + std::to_string(copy) + ")";
+        }
+        ec.clear();
+        fs::rename(dir, destination, ec);
+    }
+    if (ec) {
+        error = "Could not move the profile to deleted-profiles: " + ec.message();
+        return false;
+    }
+    return true;
 }
 
 const std::vector<fs::path>& resourceSearchDirs()

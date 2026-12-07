@@ -36,6 +36,7 @@
 #ifndef POM2_HOST_OPEN_FILES_H
 #define POM2_HOST_OPEN_FILES_H
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -46,6 +47,11 @@ namespace pom2 {
 /// from then — and before the first `glfwPollEvents()`, or a file opened at
 /// launch is delivered before anyone listens. No-op except on macOS.
 void installHostOpenFilesHandler();
+
+#ifdef __APPLE__
+/// Relaunch the macOS app bundle through Launch Services, if running from one.
+std::optional<bool> restartMacApplication(const std::string& profile);
+#endif
 
 /// Queue a path as if the host had asked for it. Thread-safe. The macOS hook
 /// calls it; a test may too.

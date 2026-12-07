@@ -38,6 +38,7 @@
 #include "PinchZoom.h"
 
 #include "AiControlServer.h"
+#include "AtomicFileReplace.h"
 #include "Apple2Display.h"
 #include "AudioCoordinator.h"
 #include "CharRomCatalog.h"
@@ -56,8 +57,10 @@
 #include "PrinterCoordinator.h"
 #include "PrinterMechanism.h"
 #include "PrinterSoundDevice.h"
+#include "ProgramLoad.h"
 #include "Pom2Theme.h"
 #include "ProDOSHardDiskCard.h"
+#include "ResourcePaths.h"
 #include "SessionMachine.h"
 #include "SessionSettings.h"
 #include "Settings.h"
@@ -96,12 +99,12 @@ void MainWindow::persistMediaDiversions()
     storageCoordinator_->persistMediaDiversions(*controller, *settings);
 }
 
-void MainWindow::persistSession(bool flushMedia)
+void MainWindow::persistSession(bool flushMedia, bool publishSettings)
 {
     // Who may call this (ARCH-002). It reads card state and walks the slot
     // bus without `stateMutex`: safe only while nothing else runs the
-    // machine. The desktop's one caller is ~MainWindow, after
-    // `controller->stop()`; the browser's (heartbeat, `pom2_persist_now`)
+    // machine. Desktop shutdown stops the worker and configuration
+    // capture parks it with MachineHold. The browser's heartbeat and pagehide
     // run on the thread that steps the CPU, there being no worker. A new
     // mid-session caller on the desktop must take the lock instead — say
     // so loudly rather than race.
@@ -137,10 +140,8 @@ void MainWindow::persistSession(bool flushMedia)
         // heartbeat below then ran that unlocked walk over live cards every
         // ten seconds with the machine running.
         //
-        // `flushMedia` is false exactly once: the desktop quit path, which
-        // flushed under the lock moments earlier. Everything else — the WASM
-        // 10 s heartbeat and its `pagehide` sibling — is a mid-session save
-        // and must flush here.
+        // Desktop shutdown has already flushed. Configuration capture
+        // records settings only. Browser persistence flushes media here.
         if (flushMedia) {
             std::string flushError;
             if (!flushSlotMedia(flushError))
@@ -369,7 +370,6 @@ void MainWindow::persistSession(bool flushMedia)
     settings->setBool  ("ui_dock_seeded", dockSeeded_);
     settings->setString("library_favourites", pom2::joinSettingList(libraryFavourites_));
     settings->setString("library_recents",    pom2::joinSettingList(libraryRecents_));
-    settings->setBool  ("library_hide_sizedate", libraryHideSizeDate_);
     settings->setBool  ("disk_turbo",      diskTurboWhileMotor);
     // One call for the whole audio block, host controls and slot cards alike.
     // The slot-card half is why it matters: the old code persisted a single
@@ -399,6 +399,75 @@ void MainWindow::persistSession(bool flushMedia)
     // would be too late (see that function).
     if (!settingsReadOnly()) {
         saveWindowGeometryToSettings();
-        settings->save();
+        if (settings->has("profile_cycles_per_frame"))
+            settings->setInt("profile_cycles_per_frame", controller->getBaseCyclesPerFrame());
+        if (publishSettings) settings->save();
     }
+}
+
+void MainWindow::restoreConfigProfileSpeed()
+{
+    const int budget = settings->getInt("profile_cycles_per_frame", 0);
+    if (budget <= 0 || budget > POM2_MAX_CYCLES_PER_FRAME) return;
+    controller->setCyclesPerFrame(budget);
+    pom2::log().info("Profile", "Restored " + std::to_string(budget) + " cycles/frame");
+}
+
+bool MainWindow::saveConfigProfile(const std::string& name, std::string& error)
+{
+    namespace fs = std::filesystem;
+    if (settingsReadOnly() || sessionMachineActive_) {
+        error = "Save a configuration from a normal windowed machine.";
+        return false;
+    }
+    const auto destination = pom2::namedConfigDir(name);
+    if (destination.empty()) {
+        error = "Use 1–48 letters, digits, spaces, hyphens or underscores. "
+                "Start without a space or hyphen and end without a space.";
+        return false;
+    }
+    std::error_code ec;
+    if (fs::exists(fs::symlink_status(destination, ec))) {
+        error = "That configuration profile already exists.";
+        return false;
+    }
+    const auto layout = captureLayout();
+    if (layout.imguiIni.empty()) {
+        error = "The window layout is not ready yet.";
+        return false;
+    }
+    {
+        pom2::MachineHold hold(*controller);
+        hold.engage();
+        captureWindowGeometryNow();
+        persistSession(/*flushMedia=*/false, /*publishSettings=*/false);
+    }
+    pom2::Settings snapshot = *settings;
+    snapshot.setString("system_profile", std::string(pom2::profileConfig(activeProfile).key));
+    snapshot.setInt("profile_cycles_per_frame", controller->getBaseCyclesPerFrame());
+    snapshot.setBool("ui_dock_seeded", true);
+
+    fs::create_directories(destination.parent_path(), ec);
+    if (ec) { error = ec.message(); return false; }
+    const auto stage = pom2::tempSiblingPath(destination.parent_path() / "profile-stage");
+    if (!fs::create_directory(stage, ec)) {
+        error = ec ? ec.message() : "Could not create a temporary profile directory.";
+        return false;
+    }
+    if (!snapshot.saveCopyTo(stage / "state.cfg"))
+        ec = std::make_error_code(std::errc::io_error);
+    else if (pom2::writeFileAtomic(stage / "imgui.ini", layout.imguiIni.data(), layout.imguiIni.size(), ec) &&
+             pom2::writeFileAtomic(stage / "name.txt", name.data(), name.size(), ec))
+        fs::rename(stage, destination, ec);
+    if (!ec) {
+        pom2::log().info("Profile", "Saved configuration profile " + name);
+        return true;
+    }
+    error = ec.message();
+    std::error_code ignored;
+    fs::remove(stage / "state.cfg", ignored);
+    fs::remove(stage / "imgui.ini", ignored);
+    fs::remove(stage / "name.txt", ignored);
+    fs::remove(stage, ignored);
+    return false;
 }

@@ -24,7 +24,7 @@
 #include "Memory.h"
 #include "SlotBus.h"
 #include "Sony35Drive.h"
-#include "Utf8Path.h"
+#include "MediaSource.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -112,6 +112,14 @@ std::vector<Device> devices(const StateAccess& state, EmulationController& ctl)
 }
 
 namespace {
+bool hasRawFlux(const DiskImage& image)
+{
+    if (!image.isWoz()) return false;
+    for (int qt = 0; qt < DiskImage::kQuarterTracks; ++qt)
+        if (image.rawFluxTrack(qt).periodTicks) return true;
+    return false;
+}
+
 // The beam's clock: machine time, which an accelerator does not speed up.
 uint64_t beamNow(const void* memory) { return static_cast<const Memory*>(memory)->videoNow(); }
 
@@ -152,7 +160,7 @@ std::vector<DriveView> gather(const StateAccess& state, EmulationController& ctl
         d.kind = dev.kind;
         d.loaded = dev.loaded();
         d.path = dev.path();
-        d.label = dev.label + "  " + (d.loaded ? pom2::utf8(fsPath(d.path).filename()) : "Empty");
+        d.label = dev.label + "  " + (d.loaded ? mediaDisplayName(d.path) : "Empty");
         if (dev.card) {
             d.pos = dev.card->getQuarterTrack(dev.drive);
             d.turn = angles ? dev.card->headTurn(dev.drive) : -1.f;
@@ -164,6 +172,7 @@ std::vector<DriveView> gather(const StateAccess& state, EmulationController& ctl
             d.trail = dev.card->headTrail(dev.drive).take(0);
             onBeamClock(d.trail, now);
             if (d.loaded) {
+                d.hasRawFlux = hasRawFlux(dev.card->driveImage(dev.drive));
                 d.active = d.spinning;
                 d.lastAccess = newest(d.trail);
             }
@@ -198,7 +207,7 @@ std::vector<DriveView> gather(const StateAccess& state, EmulationController& ctl
             }
             if (!d.loaded) { d.active = false; d.lastAccess = 0; }
             for (int n = 0; n < paneCount; ++n) {
-                if (panes[n].drive != dev.id || !d.loaded) continue;
+                if (panes[n].drive != dev.id || panes[n].showTiming || !d.loaded) continue;
                 panes[n].surface35.advance(*dev.image35);
                 // Two tracks a frame at most: decoding flux is a millisecond.
                 if (dev.image35->refreshDecoded(2))
@@ -211,12 +220,12 @@ std::vector<DriveView> gather(const StateAccess& state, EmulationController& ctl
             if (const uint32_t last = dev.blocks->lastAccessStamp(); last <= now) d.lastAccess = last;
             bool shown = observeAll && d.loaded;
             for (int n = 0; n < paneCount; ++n)
-                if (panes[n].drive == dev.id) shown = true;
+                if (panes[n].drive == dev.id && !panes[n].showTiming) shown = true;
             if (shown) {
                 dev.blocks->observeBlocks(beam);
                 observing = true;
                 for (int n = 0; n < paneCount; ++n)
-                    if (panes[n].drive == dev.id) {
+                    if (panes[n].drive == dev.id && !panes[n].showTiming) {
                         dev.blocks->takeBlockTrail(panes[n].blocks);
                         panes[n].volume.advance(dev.blocks->mountId(), d.blockCount, panes[n].blocks.writes,
                             [&](uint32_t b) { return dev.blocks->peekBlock(b); });

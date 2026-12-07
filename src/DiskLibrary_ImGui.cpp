@@ -36,6 +36,11 @@ namespace {
 
 namespace fs = std::filesystem;
 
+bool fitsMetadataColumns()
+{
+    return ImGui::GetContentRegionAvail().x >= 34.f * ImGui::GetFontSize();
+}
+
 // 5.25" extensions: .dsk .do .po(143360) .nib .woz .d13. We do NOT size-gate
 // on the .po here — the dedicated 3.5" scanner sees the 800K bucket. `.d13`
 // is the 13-sector (DOS 3.1/3.2/3.2.1) raw image (35×13×256 = 116480 B).
@@ -630,7 +635,7 @@ void DiskLibrary_ImGui::renderTab(
     applySort(filtered);
 
     if (filtered.empty()) {
-        ImGui::TextDisabled("%s", emptyHint);
+        ImGui::TextDisabled("%s", searchBuf_[0] ? "No images match this search." : emptyHint);
         return;
     }
 
@@ -638,7 +643,7 @@ void DiskLibrary_ImGui::renderTab(
     // Tree unless searching: a filtered view wants a flat list of hits with
     // their full paths, not a tree to expand looking for them.
     const bool treeView     = !searching;
-    const bool showSizeDate = !(lists_ && lists_->hideSizeDate);
+    const bool showSizeDate = fitsMetadataColumns();
 
     const RowContext ctx{ &markPaths, onLeftClick, onContextMenu, showSizeDate };
 
@@ -728,7 +733,7 @@ void DiskLibrary_ImGui::onTargetLeft(const std::string& path, Result& r)
 void DiskLibrary_ImGui::renderAllTab(const CurrentlyMounted& mounted, Result& r,
                                     const DrivePicture* target)
 {
-    const bool showSizeDate = !(lists_ && lists_->hideSizeDate);
+    const bool showSizeDate = fitsMetadataColumns();
     const std::vector<std::string> marks35 = {
         mounted.disk35Internal, mounted.disk35External,
         mounted.disk35ExternalSecond };
@@ -806,18 +811,35 @@ void DiskLibrary_ImGui::renderAllTab(const CurrentlyMounted& mounted, Result& r,
     ImGui::EndChild();
 }
 
+void DiskLibrary_ImGui::renderSearch()
+{
+    const auto& style = ImGui::GetStyle();
+    const float clearWidth = ImGui::GetFrameHeight();
+    const bool showClear = searchBuf_[0] &&
+        ImGui::GetContentRegionAvail().x >= ImGui::GetFontSize() * 8 + clearWidth + style.ItemSpacing.x;
+    ImGui::SetNextItemWidth(showClear ? -clearWidth - style.ItemSpacing.x : -1.f);
+    ImGui::InputTextWithHint("##library_search", ICON_FA_MAGNIFYING_GLASS "  Search disk images",
+                             searchBuf_, sizeof(searchBuf_), ImGuiInputTextFlags_EscapeClearsAll);
+    if (showClear) {
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_XMARK "##library_clear_search", ImVec2(clearWidth, 0)))
+            searchBuf_[0] = '\0';
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Clear search");
+    }
+}
+
 void DiskLibrary_ImGui::renderTarget(const CurrentlyMounted& mounted,
                                     const DrivePicture& target, Result& r)
 {
     ImGui::TextWrapped("Insert without booting: %s", target.label.c_str());
     if (ImGui::Button("Back to library")) r.leaveTargetMode = true;
-    ImGui::SameLine();
-    ImGui::InputTextWithHint("##library_search", "Search disk images", searchBuf_, sizeof(searchBuf_));
     if (!target.diskSet.empty()) {
         const char* current = "Choose a side";
         const auto it = std::find(target.diskSet.begin(), target.diskSet.end(), target.path);
         if (it != target.diskSet.end())
             current = target.diskSetNames[it - target.diskSet.begin()].c_str();
+        ImGui::SetNextItemWidth(-ImGui::CalcTextSize("Disk set").x -
+                               ImGui::GetStyle().ItemInnerSpacing.x);
         if (ImGui::BeginCombo("Disk set", current)) {
             for (std::size_t i = 0; i < target.diskSet.size(); ++i) {
                 ImGui::PushID(static_cast<int>(i));
@@ -829,6 +851,7 @@ void DiskLibrary_ImGui::renderTarget(const CurrentlyMounted& mounted,
             ImGui::EndCombo();
         }
     }
+    renderSearch();
     renderAllTab(mounted, r, &target);
 }
 
@@ -860,10 +883,17 @@ DiskLibrary_ImGui::Result DiskLibrary_ImGui::render(
         return r;
     }
 
-    // ── Header row: eject-all + refresh + search + sort ───────────────
-    // Eject-All lives at the far left of the Library header (moved here
-    // from the toolbar) so the one window that mounts disks also unmounts
-    // them. Disabled unless something is actually mounted on any path.
+    constexpr char newBlank[] = ICON_FA_FLOPPY_DISK " New Blank";
+    constexpr char refresh[] = ICON_FA_ROTATE " Refresh";
+    const auto& style = ImGui::GetStyle();
+    const float rowRight = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    const auto fitsAfter = [&](float width) {
+        return ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= rowRight;
+    };
+    const auto buttonWidth = [&](const char* label) {
+        return ImGui::CalcTextSize(label, nullptr, true).x + 2 * style.FramePadding.x;
+    };
+
     const bool anyMounted =
         !mounted.diskII.empty()        || !mounted.disk35Internal.empty() ||
         !mounted.disk35External.empty() || !mounted.disk35ExternalSecond.empty() || !mounted.hdvs.empty();
@@ -879,8 +909,8 @@ DiskLibrary_ImGui::Result DiskLibrary_ImGui::render(
     // disk whose sectors hold zeros and CATALOGs fine. This one has no
     // address fields at all, so it reads as I/O ERROR until something
     // formats it — which is the whole point of having it.
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_FLOPPY_DISK " New Blank"))
+    if (fitsAfter(buttonWidth(newBlank))) ImGui::SameLine();
+    if (ImGui::Button(newBlank))
         ImGui::OpenPopup("##library_new_blank");
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("A new diskette into a Disk II drive: unformatted (no "
@@ -920,44 +950,21 @@ DiskLibrary_ImGui::Result DiskLibrary_ImGui::render(
         ImGui::EndPopup();
     }
 
-    ImGui::SameLine();
-    ImGui::TextDisabled("|");
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_ROTATE " Refresh")) needsRescan_ = true;
+    constexpr char compactRefresh[] = ICON_FA_ROTATE "##library_refresh";
+    const char* refreshLabel = refresh;
+    if (!fitsAfter(buttonWidth(refresh)) && fitsAfter(buttonWidth(compactRefresh)))
+        refreshLabel = compactRefresh;
+    if (fitsAfter(buttonWidth(refreshLabel))) ImGui::SameLine();
+    if (ImGui::Button(refreshLabel)) needsRescan_ = true;
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Re-scan disks_5.4/, disks_3.5/, hdv/");
-
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(220.0f);
-    ImGui::InputTextWithHint("##library_search", "search...",
-                             searchBuf_, sizeof(searchBuf_));
-
-    // No sort selector: the panel is a folder tree sorted by name, which is
-    // what a file browser is. The Size/Date sorts it used to offer forced a
-    // flat list (you cannot group by folder and order by size at the same
-    // time), so they were quietly fighting the tree — and the header row is
-    // more valuable as space for the search field.
-    ImGui::SameLine();
-    ImGui::TextDisabled("|");
-    ImGui::SameLine();
-    {
-        // Checked = columns visible, matching the label. Storing the
-        // host-side flag as "hide" and rendering it as "show" keeps the
-        // checkbox reading the way the label says it does.
-        bool show = !lists.hideSizeDate;
-        if (ImGui::Checkbox("Size/Date", &show))
-            r.toggleHideSizeDate = true;
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Show the Size and Date columns.\n"
-                              "Off gives the name column the full width, "
-                              "which matters in a narrow dock.");
-    }
+        ImGui::SetTooltip("Refresh the disk library");
 
     ImGui::Separator();
     renderMountedHeader(mounted, r);
-    ImGui::TextDisabled(
-        "left-click = insert + boot      right-click = more options "
-        "(incl. favourites)");
+    renderSearch();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("Click to insert and boot. Right-click for options and favourites.");
+    ImGui::PopStyleColor();
 
     // ── Tabs ───────────────────────────────────────────────────────────
     if (ImGui::BeginTabBar("##library_tabs", ImGuiTabBarFlags_Reorderable)) {

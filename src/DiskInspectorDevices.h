@@ -71,6 +71,7 @@ struct DriveView {
     Kind kind = Kind::Floppy525;
     std::string label, path;
     bool loaded = false;
+    bool hasRawFlux = false;
     int pos = 0;              // the head: quarter-track (5.25") or track * 2 + side (3.5")
     float turn = -1.f;        // its angle in turns; < 0: not drawn
     bool estimated = false;   // 5.25": the angle comes from the nibble cursor

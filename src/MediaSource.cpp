@@ -1090,14 +1090,6 @@ std::vector<std::string> mediaSetOf(const std::string& image, const fs::path& ca
     return set;
 }
 
-std::string mediaDisplayName(const std::string& image)
-{
-    const std::string name = pom2::utf8(pom2::fsPath(image).filename());
-    const bool keyed = name.size() > 33 && name[32] == '-'
-        && std::all_of(name.begin(), name.begin() + 32, [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
-    return keyed ? name.substr(33) : name;
-}
-
 fs::path mediaCacheDir()
 {
     return userDataDir() / "media_cache";

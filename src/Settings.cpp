@@ -268,7 +268,7 @@ bool Settings::save() const
     // before — the next real change still overwrites it, exactly as it did
     // when every save wrote unconditionally.
     if (hasWritten_ && store == lastWritten_) return true;
-    const fs::path path = resolveStorePath();
+    const fs::path path = copyPath_.empty() ? resolveStorePath() : copyPath_;
     // Validate the encoded size before moving aside an unreadable file or
     // preparing a replacement. Escape sequences count toward the same limit
     // the reader applies to the file on disk.
@@ -459,6 +459,15 @@ void Settings::setFloat (const std::string& key, float v)
 }
 
 std::string Settings::getStorePath() const { return pom2::utf8(resolveStorePath()); }
+
+bool Settings::saveCopyTo(const fs::path& path) const
+{
+    if (path.empty()) return false;
+    Settings copy;
+    copy.store = store;
+    copy.copyPath_ = path;
+    return copy.save();
+}
 
 std::filesystem::path settingsSidePath(const std::string& storePath,
                                        const std::string& name)

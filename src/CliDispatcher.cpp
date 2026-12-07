@@ -172,6 +172,7 @@ void printUsage()
         "Startup options:\n"
         "  -p, --preset <ii|ii+|iie-u|iie|iic|iic+|iie-u-pal|iie-pal|iic-pal>\n"
         "                             System profile to boot into\n"
+        "  --config-profile NAME    Open a saved desktop configuration profile\n"
         "  --ii-plus, --ii+           Force II+ mode (ignore roms/apple2e.rom)\n"
         "  --speed <cycles/frame>     Host pacing of the whole machine, sound and printer included\n"
         "                             (1x = one video frame: NTSC 17030, PAL 20280)\n"
@@ -267,6 +268,7 @@ void printUsage()
         "cli_kiosk checks that it stays so):\n"
         "  POM2_AI_CONTROL_TOKEN      Token --ai-control requires; wins over the\n"
         "                             ai_control_token setting\n"
+        "  POM2_CONFIG_DIR           Alternative desktop configuration directory\n"
         "  POM2_LOG=debug|warn|error  What the console prints: debug adds the detail\n"
         "                             (ROMs found, audio buffers, resets); the default\n"
         "                             is the machine, the media and anything wrong\n"
@@ -587,6 +589,14 @@ std::optional<CliPlan> parseCli(int argc, char* argv[], bool& helpRequestedOut)
                     + " (expected ntsc|chatmauve|mono-white|mono-green|mono-amber)");
                 return std::nullopt;
             }
+        }
+        else if (a == "--config-profile") {
+            const char* v = needArg(i, "--config-profile");
+            if (!v || !*v || v[0] == '-') {
+                pom2::log().error("CLI", "--config-profile requires a profile name");
+                return std::nullopt;
+            }
+            plan.configProfile = v;
         }
         else if (a == "--speed") {
             const char* v = needArg(i, "--speed"); if (!v) return std::nullopt;

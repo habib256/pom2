@@ -168,8 +168,6 @@ public:
         // Path whose favourite state the user flipped (right-click menu).
         // Empty = no change. The host owns the set and persists it.
         std::string toggleFavourite;
-        // User clicked the Size/Date column visibility checkbox.
-        bool        toggleHideSizeDate = false;
     };
 
     /// Host-owned lists the panel renders but does not own.
@@ -182,12 +180,6 @@ public:
     struct Lists {
         std::vector<std::string> favourites;   ///< Any tab, matched by full path.
         std::vector<std::string> recents;      ///< Most-recent first.
-        /// Drop the Size / Date columns. Host-owned so the choice survives a
-        /// restart (persisted as `library_hide_sizedate`) — a display
-        /// preference that resets every launch is one the user re-sets every
-        /// launch. Matters most in a narrow dock, where the two fixed columns
-        /// eat the room the name needs.
-        bool hideSizeDate = false;
     };
 
     Result render(const char*               title,
@@ -329,6 +321,7 @@ private:
     /// group's mount and context actions, including ambiguous WOZ targets.
     void renderAllTab(const CurrentlyMounted& mounted, Result& r,
                       const DrivePicture* target = nullptr);
+    void renderSearch();
     void renderTarget(const CurrentlyMounted& mounted, const DrivePicture& target, Result& r);
     void onTargetLeft(const std::string& path, Result& r);
 

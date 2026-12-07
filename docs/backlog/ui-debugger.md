@@ -571,6 +571,12 @@ The [current desktop settings](../USER-GUIDE.md#screenshots-and-settings)
 store preferences and docking in `state.cfg` and `imgui.ini`. A launcher can
 select a separate configuration directory and pass `--speed` explicitly.
 
+**Named configurations.** Use Machine → Save configuration as to save a
+configuration, and Machine → Open configuration profile to restart with it.
+The same dialog can reopen the default configuration. Each named profile
+has its own settings and docking files and can be selected at launch with
+`--config-profile NAME`.
+
 **Acceptance criterion.** Save distinct profiles from the UI and launch POM2
 with each name. Verify that machine, cards, display, active layout and speed
 match the selected profile. Verify that the UI can also load a saved profile.
