@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -209,6 +210,119 @@ std::string followLabel(const DiskInspectorPane& pane, const std::vector<DriveVi
         if (d.id == pane.drive) return "Drive in use: " + d.label;
     return "Drive in use";
 }
+
+void captureTiming(DiskInspectorPane& pane, const DriveView& d, EmulationController& ctl)
+{
+    pane.timingDrive = d.id;
+    pane.timingPath = d.path;
+    pane.timingTracks.clear();
+    pane.timing = {};
+    int period = 0;
+    std::vector<int> positions;
+    {
+        auto state = ctl.lockState();
+        for (const auto& dev : inspector::devices(state, ctl)) {
+            if (dev.id != d.id || !dev.card || !dev.loaded() || dev.path() != d.path) continue;
+            const auto& image = dev.card->driveImage(dev.drive);
+            for (int qt = 0; qt < DiskImage::kQuarterTracks; ++qt)
+                if (image.rawFluxTrack(qt).periodTicks) pane.timingTracks.push_back(qt);
+            if (pane.timingTracks.empty()) break;
+            if (!std::binary_search(pane.timingTracks.begin(), pane.timingTracks.end(), pane.timingTrack)) {
+                pane.timingTrack = *std::min_element(
+                    pane.timingTracks.begin(), pane.timingTracks.end(), [&](int a, int b) {
+                        return std::abs(a - d.pos) < std::abs(b - d.pos);
+                    });
+            }
+            const auto raw = image.rawFluxTrack(pane.timingTrack);
+            if (raw.positions) {
+                period = raw.periodTicks;
+                positions = *raw.positions;
+            }
+            break;
+        }
+    }
+    pane.timing = dv::fluxTiming(positions, period);
+}
+
+void drawTimingHistogram(const dv::FluxTiming& timing)
+{
+    constexpr int ticksPerUs = dv::FluxTiming::kTicksPerMicrosecond;
+    constexpr int range = dv::FluxTiming::kRangeMicroseconds;
+    const float width = std::max(1.0f, ImGui::GetContentRegionAvail().x);
+    const float height = ImGui::GetTextLineHeight() * 8.0f;
+    const auto origin = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##flux_intervals", ImVec2(width, height + ImGui::GetTextLineHeight()));
+    auto* draw = ImGui::GetWindowDrawList();
+    const float bottom = origin.y + height;
+    draw->AddRectFilled(origin, ImVec2(origin.x + width, bottom), ImGui::GetColorU32(ImGuiCol_FrameBg));
+    for (int us = 0; us <= range; us += 4) {
+        const float x = origin.x + width * us / range;
+        draw->AddLine(ImVec2(x, origin.y), ImVec2(x, bottom), ImGui::GetColorU32(ImGuiCol_Border));
+        char label[16];
+        std::snprintf(label, sizeof(label), "%d µs", us);
+        const float labelWidth = ImGui::CalcTextSize(label).x;
+        draw->AddText(ImVec2(std::clamp(x - labelWidth / 2, origin.x,
+                                   origin.x + std::max(0.0f, width - labelWidth)), bottom),
+                      ImGui::GetColorU32(ImGuiCol_TextDisabled), label);
+    }
+    const auto maxCount = *std::max_element(timing.counts.begin(), timing.counts.end());
+    const float bar = width / static_cast<float>(timing.counts.size());
+    const ImU32 color = ImGui::GetColorU32(ImGuiCol_PlotHistogram);
+    for (std::size_t tick = 0; tick < timing.counts.size(); ++tick) {
+        if (!timing.counts[tick]) continue;
+        const float x = origin.x + bar * static_cast<float>(tick);
+        const float y = bottom - height * (static_cast<float>(timing.counts[tick]) / maxCount);
+        draw->AddRectFilled(ImVec2(x, y), ImVec2(x + bar, bottom), color);
+    }
+    if (ImGui::IsItemHovered() && ImGui::GetMousePos().y < bottom) {
+        const int tick = std::clamp(static_cast<int>((ImGui::GetMousePos().x - origin.x) / bar),
+                                    0, static_cast<int>(timing.counts.size()) - 1);
+        ImGui::SetTooltip("%.3f µs · %u intervals", static_cast<double>(tick) / ticksPerUs,
+                          timing.counts[tick]);
+    }
+}
+
+void drawTiming(DiskInspectorPane& pane, const DriveView& d, EmulationController& ctl)
+{
+    ImGui::TextWrapped("%s", d.label.c_str());
+    if (!d.loaded || d.kind != Kind::Floppy525) {
+        ImGui::TextWrapped("Insert a 5.25-inch WOZ image with recorded FLUX tracks.");
+        return;
+    }
+    if (pane.timingDrive != d.id || pane.timingPath != d.path) {
+        if (pane.timingPath != d.path) pane.timingTrack = -1;
+        captureTiming(pane, d, ctl);
+    }
+    if (pane.timingTracks.empty()) {
+        ImGui::TextWrapped("This image has no recorded FLUX tracks.");
+        return;
+    }
+    char track[24];
+    std::snprintf(track, sizeof(track), "%.2f", pane.timingTrack / 4.0);
+    int selected = pane.timingTrack;
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7);
+    if (ImGui::BeginCombo("Track", track)) {
+        for (int qt : pane.timingTracks) {
+            std::snprintf(track, sizeof(track), "%.2f", qt / 4.0);
+            if (ImGui::Selectable(track, qt == selected)) selected = qt;
+            if (qt == pane.timingTrack) ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+    }
+    if (selected != pane.timingTrack) {
+        pane.timingTrack = selected;
+        captureTiming(pane, d, ctl);
+    }
+    const auto& timing = pane.timing;
+    const double ms = timing.periodTicks / (1000.0 * dv::FluxTiming::kTicksPerMicrosecond);
+    if (ms <= 0.0) return;
+    ImGui::TextWrapped("%.2f ms per revolution · %.1f RPM · %u transitions", ms, 60000.0 / ms,
+                       timing.transitions);
+    ImGui::TextDisabled("Transition intervals · 125 ns bins");
+    drawTimingHistogram(timing);
+    if (timing.longer)
+        ImGui::Text("%u intervals >= %d µs", timing.longer, dv::FluxTiming::kRangeMicroseconds);
+}
 }  // namespace
 
 DiskInspectorWindow::DiskInspectorWindow()
@@ -221,6 +335,7 @@ void DiskInspectorWindow::inspect(int id)
     panes_[0].drive = id;
     panes_[0].follow = false;
     panes_[0].counts.clear();
+    panes_[0].timingDrive = -1;
     followRead_ = true;   // an explicit choice outranks the stored one
     focus_ = true;
 }
@@ -260,6 +375,13 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
         return;
     }
     const bool appearing = ImGui::IsWindowAppearing();
+    if (ImGui::RadioButton("Surface", !timing_)) timing_ = false;
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Timing", timing_) && !timing_) {
+        timing_ = true;
+        for (auto& pane : panes) pane.timingDrive = -1;
+    }
+    if (timing_) release();
     auto* storage = ImGui::GetStateStorage();
     const auto headKey = ImGui::GetID("Show head");
     const auto trailKey = ImGui::GetID("Head trail");
@@ -281,6 +403,7 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
     const int paneCount = compare_ ? 2 : 1;
     if (appearing)   // writes made while nothing was observed are not known
         for (auto& pane : panes) {
+            pane.timingDrive = -1;
             pane.volume.refresh();
             pane.surface35.refresh();
         }
@@ -291,7 +414,8 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
         auto state = ctl.lockState();
         bool following = false;
         for (int n = 0; n < paneCount; ++n) following |= panes[n].follow;
-        drives = inspector::gather(state, ctl, look.showHead, panes, paneCount, now, following);
+        drives = inspector::gather(state, ctl, !timing_ && look.showHead, panes,
+                                   timing_ ? 0 : paneCount, now, !timing_ && following);
     }
     // The disk turbo's frames count at the machine's normal rate (TrailTime).
     {
@@ -339,7 +463,9 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
             }
             pane.drive = selected->id;
             const DriveView& d = *selected;
-            if (d.kind == Kind::Blocks) {
+            if (timing_) {
+                drawTiming(pane, d, ctl);
+            } else if (d.kind == Kind::Blocks) {
                 pane.counts.clear();
                 drawBlockMap(pane, d, look.read, look.write, time_, color);
             } else if (!d.loaded) {
@@ -413,12 +539,18 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open)
     if (ImGui::Button("Refresh"))
         for (auto& pane : panes) {
             pane.counts.clear();
+            pane.timingDrive = -1;
             pane.volume.refresh();
             pane.surface35.refresh();
         }
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Capture the mounted surfaces again after disk writes.\n"
-                          "A block map and a 3.5\" disk follow writes by themselves.");
+        ImGui::SetTooltip("%s", timing_ ? "Capture the selected FLUX tracks again after disk writes."
+                          : "Capture the mounted surfaces again after disk writes.\n"
+                            "A block map and a 3.5\" disk follow writes by themselves.");
+    if (timing_) {
+        ImGui::End();
+        return;
+    }
     if (ImGui::Checkbox("Show head", &look.showHead)) storage->SetBool(headKey, look.showHead);
     ImGui::SameLine();
     if (ImGui::Checkbox("Head trail", &look.showTrail)) storage->SetBool(trailKey, look.showTrail);

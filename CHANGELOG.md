@@ -10,6 +10,27 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-07 — WOZ track timing in Disk Inspector
+
+- **Timing** shows the native 125 ns intervals between recorded flux
+  transitions on a selected 5.25-inch WOZ track, including the interval
+  across the end of the revolution.
+
+## 2026-12-07 — Function keys for disks and debugging
+
+- **F1** shows context-sensitive shortcut help in the windowed interface.
+  **F2** opens the Disk Library to insert an image or change sides without
+  rebooting. The fullscreen game menu and keyboard keep using F1 and F2.
+- **F3** pauses or resumes the machine. In the focused Debugger, **F5**
+  runs to the cursor on the desktop and **F8** steps over on all platforms.
+  Use **F10**, **Ctrl+Alt+F**, or **Alt+Enter** for fullscreen. The kiosk
+  shows a pause indicator and lists its function keys in the game menu.
+
+## 2026-12-07 — Shortcut for normal and last emulation speed
+
+- Press **F4** to switch between 1× and the last non-normal speed selected
+  since launch, including slow motion and MAX.
+
 ## 2026-12-06 — Settings saves preserve readable configs and recovery copies
 
 - Settings saves check the encoded 4 MiB limit before publishing a file.

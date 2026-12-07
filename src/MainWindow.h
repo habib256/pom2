@@ -447,9 +447,12 @@ private:
     pom2::DiskController_ImGui*                              diskPanel = nullptr;
     std::unique_ptr<pom2::Disk35Controller_ImGui> disk35Panel;
     std::unique_ptr<pom2::DiskLibrary_ImGui>      diskLibrary;
+    std::optional<pom2::DrivePicture> diskLibraryTarget_;
+    pom2::SystemProfile diskLibraryTargetProfile_{};
+    bool diskLibraryFocusRequested_ = false;
     // Ctrl+Shift+P fuzzy launcher over every menu item, panel toggle and
     // machine action. See CommandPalette_ImGui.h for why it exists (42 menu
-    // items, ~33 panels, 4 keyboard shortcuts).
+    // items, ~33 panels and keyboard shortcuts).
     std::unique_ptr<pom2::CommandPalette_ImGui>   cmdPalette;
     std::unique_ptr<pom2::HdvController_ImGui>    hdvPanel;
     std::unique_ptr<pom2::SmartPort_ImGui>        smartPortPanel;
@@ -754,6 +757,10 @@ private:
     void renderDockSpace();
     /// Build the command list, draw the palette, dispatch the pick.
     void renderCommandPalette();
+    void openShortcutHelp();
+    void renderShortcutHelp();
+    bool shortcutHelpRequested_ = false;
+    std::string shortcutHelpPanel_;
 
     // ── Panels ───────────────────────────────────────────────────────────
     // One table (PanelCatalog.h) + one binding list (MainWindow_Panels.cpp),
@@ -1612,6 +1619,7 @@ private:
     // Drive hold-to-rewind from the combined input sources (F6 key + toolbar
     // button). Edge-detected against rewindHeldPrev_ — call once per frame.
     void driveRewindHold(bool held);
+    void toggleMachinePause();
     void renderTapeFileDialogs();
     /// First-launch offer to fetch the ROMs a package does not carry
     /// (MainWindow_RomOffer.cpp). Asked once, remembered in settings.
@@ -1645,6 +1653,7 @@ private:
     void renderDiskPanelWindow();
     void renderDiskFileDialog();
     void renderDiskLibraryWindow();
+    void openDiskLibraryForDrive();
     void renderDisk35PanelWindow();
     void renderDriveRackWindow();
     /// `explain`: a refusal opens the disk-refusal dialog (a drop and the

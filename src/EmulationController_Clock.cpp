@@ -31,6 +31,34 @@
 #include <algorithm>
 #include <mutex>
 
+void EmulationController::setCyclesPerFrame(int n)
+{
+    std::lock_guard<std::mutex> lk(pacingMtx_);
+    setBaseBudgetLocked(n, pom2VideoTiming(getVideoStandard()).cyclesPerFrame);
+}
+
+void EmulationController::toggleNormalSpeed()
+{
+    std::lock_guard<std::mutex> lk(pacingMtx_);
+    const int frame = pom2VideoTiming(getVideoStandard()).cyclesPerFrame;
+    const int restored = pom2::rescalePacingBudget(lastNonNormalBudget_, lastNonNormalFrame_, frame);
+    const int next = baseCyclesPerFrame_.load() == frame
+        ? std::min(restored, POM2_MAX_CYCLES_PER_FRAME)
+        : frame;
+    setBaseBudgetLocked(next, frame);
+}
+
+void EmulationController::setBaseBudgetLocked(int budget, int frame)
+{
+    const int previous = baseCyclesPerFrame_.load();
+    if (previous != budget && previous > 0 && previous != frame) {
+        lastNonNormalBudget_ = previous;
+        lastNonNormalFrame_ = frame;
+    }
+    baseCyclesPerFrame_.store(budget);
+    if (!turboActive_.load()) cyclesPerFrame.store(budget);
+}
+
 // Same derivation as setVideoStandard, times what the ACCELERATOR CARD
 // adds. Without it a plugged TransWarp multiplied the frame's cycle budget
 // but every emuCycles consumer kept the stock clock: the speaker read a 3.5x

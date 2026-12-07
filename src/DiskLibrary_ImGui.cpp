@@ -18,6 +18,7 @@
 
 #include "IconsFontAwesome6.h"
 #include "ResourcePaths.h"
+#include "DriveRackMount.h"
 #include "Pom2Theme.h"   // palette() for the favourite star + mounted marker
 #include "imgui.h"
 #include "Utf8Path.h"
@@ -542,7 +543,7 @@ void DiskLibrary_ImGui::renderRow(
                 ? "Protected: the image file is read-only. Untick to let it be written."
                 : "Writable: saves land in the file. Tick to protect it (read-only bit).");
         ImGui::Separator();
-        (this->*ctx.onContextMenu)(e.fullPath, mountedMask, r);
+        if (ctx.onContextMenu) (this->*ctx.onContextMenu)(e.fullPath, mountedMask, r);
         ImGui::EndPopup();
     }
     // Inline prefixes, drawn over the selectable. The mounted marker stays a
@@ -719,7 +720,13 @@ void DiskLibrary_ImGui::renderTab(
     ImGui::EndChild();
 }
 
-void DiskLibrary_ImGui::renderAllTab(const CurrentlyMounted& mounted, Result& r)
+void DiskLibrary_ImGui::onTargetLeft(const std::string& path, Result& r)
+{
+    r.requestTargetMount = path;
+}
+
+void DiskLibrary_ImGui::renderAllTab(const CurrentlyMounted& mounted, Result& r,
+                                    const DrivePicture* target)
 {
     const bool showSizeDate = !(lists_ && lists_->hideSizeDate);
     const std::vector<std::string> marks35 = {
@@ -733,19 +740,20 @@ void DiskLibrary_ImGui::renderAllTab(const CurrentlyMounted& mounted, Result& r)
 
     struct Group {
         const char* label;
+        DiskSlotClass kind;
         const std::vector<Entry>* entries;
         const std::vector<std::string>* marks;
         void (DiskLibrary_ImGui::*onLeft)(const std::string&, Result&);
         void (DiskLibrary_ImGui::*onContext)(const std::string&, int, Result&);
     };
     const Group groups[] = {
-        {"5.25-inch", &disk525_, &mounted.diskII, &DiskLibrary_ImGui::on525Left,
+        {"5.25-inch", DiskSlotClass::Floppy525, &disk525_, &mounted.diskII, &DiskLibrary_ImGui::on525Left,
             &DiskLibrary_ImGui::on525Ctx},
-        {"3.5-inch", &disk35_, &marks35, &DiskLibrary_ImGui::on35Left,
+        {"3.5-inch", DiskSlotClass::Sony35, &disk35_, &marks35, &DiskLibrary_ImGui::on35Left,
             &DiskLibrary_ImGui::on35Ctx},
-        {"Hard disks", &hdv_, &marksHdv, &DiskLibrary_ImGui::onHdvLeft,
+        {"Hard disks", DiskSlotClass::Hdv, &hdv_, &marksHdv, &DiskLibrary_ImGui::onHdvLeft,
             &DiskLibrary_ImGui::onHdvCtx},
-        {"Floppy Emu", &floppyEmu_, &marksEmu,
+        {"Floppy Emu", DiskSlotClass::Unknown, &floppyEmu_, &marksEmu,
             &DiskLibrary_ImGui::onFloppyEmuLeft,
             &DiskLibrary_ImGui::onFloppyEmuCtx}
     };
@@ -764,6 +772,7 @@ void DiskLibrary_ImGui::renderAllTab(const CurrentlyMounted& mounted, Result& r)
         ImGui::TableHeadersRow();
         std::size_t total = 0;
         for (const auto& group : groups) {
+            if (target && !driveTakes(target->kind, group.kind)) continue;
             std::vector<const Entry*> hits;
             for (const auto& entry : *group.entries)
                 if (passesFilter(entry.displayName)) hits.push_back(&entry);
@@ -774,8 +783,11 @@ void DiskLibrary_ImGui::renderAllTab(const CurrentlyMounted& mounted, Result& r)
             });
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            const RowContext ctx{group.marks, group.onLeft, group.onContext,
-                                 showSizeDate};
+            const RowContext ctx{
+                group.marks,
+                target ? &DiskLibrary_ImGui::onTargetLeft : group.onLeft,
+                target ? nullptr : group.onContext,
+                showSizeDate};
             if (ImGui::TreeNodeEx(group.label,
                     ImGuiTreeNodeFlags_SpanAllColumns |
                     ImGuiTreeNodeFlags_DefaultOpen,
@@ -794,11 +806,38 @@ void DiskLibrary_ImGui::renderAllTab(const CurrentlyMounted& mounted, Result& r)
     ImGui::EndChild();
 }
 
+void DiskLibrary_ImGui::renderTarget(const CurrentlyMounted& mounted,
+                                    const DrivePicture& target, Result& r)
+{
+    ImGui::TextWrapped("Insert without booting: %s", target.label.c_str());
+    if (ImGui::Button("Back to library")) r.leaveTargetMode = true;
+    ImGui::SameLine();
+    ImGui::InputTextWithHint("##library_search", "Search disk images", searchBuf_, sizeof(searchBuf_));
+    if (!target.diskSet.empty()) {
+        const char* current = "Choose a side";
+        const auto it = std::find(target.diskSet.begin(), target.diskSet.end(), target.path);
+        if (it != target.diskSet.end())
+            current = target.diskSetNames[it - target.diskSet.begin()].c_str();
+        if (ImGui::BeginCombo("Disk set", current)) {
+            for (std::size_t i = 0; i < target.diskSet.size(); ++i) {
+                ImGui::PushID(static_cast<int>(i));
+                const bool loaded = target.path == target.diskSet[i];
+                if (ImGui::Selectable(target.diskSetNames[i].c_str(), loaded) && !loaded)
+                    r.requestTargetMount = target.diskSet[i];
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+    }
+    renderAllTab(mounted, r, &target);
+}
+
 DiskLibrary_ImGui::Result DiskLibrary_ImGui::render(
     const char*               title,
     bool&                     open,
     const CurrentlyMounted&   mounted,
-    const Lists&              lists)
+    const Lists&              lists,
+    const DrivePicture*       target)
 {
     Result r;
     if (!open) return r;
@@ -813,6 +852,13 @@ DiskLibrary_ImGui::Result DiskLibrary_ImGui::render(
     }
 
     if (needsRescan_) rescan();
+
+    if (target) {
+        renderTarget(mounted, *target, r);
+        ImGui::End();
+        renderCatalog();
+        return r;
+    }
 
     // ── Header row: eject-all + refresh + search + sort ───────────────
     // Eject-All lives at the far left of the Library header (moved here

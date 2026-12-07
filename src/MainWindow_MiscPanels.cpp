@@ -239,6 +239,15 @@ void MainWindow::driveRewindHold(bool held)
     rewindHeldPrev_ = held;
 }
 
+void MainWindow::toggleMachinePause()
+{
+    // Releasing F6 completes the rewind gesture before a manual pause or
+    // resume can take effect.
+    if (rewindHeldPrev_) return;
+    using Mode = EmulationController::Mode;
+    controller->setMode(controller->getMode() == Mode::Running ? Mode::Stopped : Mode::Running);
+}
+
 void MainWindow::renderRewindWindow(float deltaSeconds)
 {
     if (!show(pom2::PanelId::Rewind)) return;
@@ -1023,7 +1032,7 @@ void MainWindow::renderWelcomePanelWindow()
     ImGui::BulletText("Left Alt  Open-Apple            Right Alt  Solid-Apple");
     ImGui::BulletText("Ctrl+V  paste text as keystrokes    F9  screenshot");
     ImGui::BulletText("F6  hold to rewind (Machine \xe2\x96\xb8 Rewind, Record first)");
-    ImGui::BulletText("F8, F10 or Alt+Enter  full screen    Ctrl+Shift+P  every command");
+    ImGui::BulletText("F1  keyboard shortcuts    F10 or Alt+Enter  full screen");
 
     ImGui::Spacing();
     ImGui::SeparatorText("3. Where things are");

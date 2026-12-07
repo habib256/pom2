@@ -39,6 +39,7 @@
 #include "DiskIICard.h"
 #include "DiskImage.h"
 #include "DiskLibrary_ImGui.h"
+#include "DriveRackMount.h"
 #include "EmulationController.h"
 #include "FloppyEmuDevice.h"
 #include "FloppyEmu_ImGui.h"
@@ -48,6 +49,7 @@
 #include "LironCard.h"
 #include "MediaMount.h"
 #include "MediaBoot.h"
+#include "MediaSource.h"
 #include "Memory.h"
 #include "MountableMediaCard.h"
 #include "Pom2Theme.h"
@@ -337,9 +339,53 @@ void MainWindow::renderDiskPanelWindow()
     }
 }
 
+void MainWindow::openDiskLibraryForDrive()
+{
+    const auto drives = collectDrivePictures();
+    if (drives.empty()) {
+        tapeStatusMessage = "No drive available";
+        tapeStatusUntil = lastFrameTime + 4.0;
+        return;
+    }
+
+    auto active = std::find_if(drives.begin(), drives.end(),
+                               [](const auto& drive) { return drive.busy; });
+    if (active == drives.end() && drives.front().slot >= 0) {
+        auto state = controller->lockState();
+        if (auto* disk = primaryDiskII()) {
+            active = std::find_if(drives.begin(), drives.end(), [&](const auto& drive) {
+                return drive.slot == disk->getSlot() && drive.bay == disk->getActiveDrive();
+            });
+        }
+    }
+    diskLibraryTarget_ = active == drives.end() ? drives.front() : *active;
+    diskLibraryTargetProfile_ = activeProfile;
+    show(pom2::PanelId::DiskLibrary) = true;
+    diskLibraryFocusRequested_ = true;
+}
+
 void MainWindow::renderDiskLibraryWindow()
 {
     if (!show(pom2::PanelId::DiskLibrary)) return;
+    if (diskLibraryFocusRequested_) {
+        ImGui::SetNextWindowFocus();
+        diskLibraryFocusRequested_ = false;
+    }
+    if (diskLibraryTarget_) {
+        const auto drives = collectDrivePictures();
+        const auto& target = *diskLibraryTarget_;
+        const auto current = std::find_if(drives.begin(), drives.end(), [&](const auto& drive) {
+            return drive.slot == target.slot && drive.bay == target.bay && drive.kind == target.kind;
+        });
+        if (diskLibraryTargetProfile_ != activeProfile || current == drives.end()) {
+            diskLibraryTarget_.reset();
+            show(pom2::PanelId::DiskLibrary) = false;
+            tapeStatusMessage = "Drive changed. Press F2 to choose a disk for the current drive.";
+            tapeStatusUntil = lastFrameTime + 5.0;
+            return;
+        }
+        diskLibraryTarget_ = *current;
+    }
 
     // Default position: right column of the curated 1568×850 layout,
     // flush against the screen window. 435 px wide × 745 px tall =
@@ -439,7 +485,38 @@ void MainWindow::renderDiskLibraryWindow()
     lists.hideSizeDate = libraryHideSizeDate_;
 
     const auto r = diskLibrary->render("Disk Library", show(pom2::PanelId::DiskLibrary),
-                                       mounted, lists);
+                                       mounted, lists,
+                                       diskLibraryTarget_ ? &*diskLibraryTarget_ : nullptr);
+
+    if (diskLibraryTarget_ && !r.requestTargetMount.empty()) {
+        const auto& target = *diskLibraryTarget_;
+        const auto& path = r.requestTargetMount;
+        if (path != target.path) {
+            bool mountedTarget = false;
+            if (target.slot >= 0) {
+                mountedTarget = swapDriveDisk(target, path);
+            } else {
+                // The normal Sony mount flushes the outgoing medium before
+                // replacing it. A bad image must leave the current disk in.
+                const auto source = pom2::resolveMediaSource(path, pom2::mediaCacheDir());
+                if (!source.ok) showDiskRefusal(path, source.error);
+                else if (classifyDiskForSlot(source.localPath) != DiskSlotClass::Sony35)
+                    showDiskRefusal(path, "The selected drive takes 3.5-inch disk images.");
+                else {
+                    const auto result = storageCoordinator_->mountDisk35(
+                        *controller, *settings, target.bay, source.localPath, /*onboard=*/true);
+                    mountedTarget = result.ok;
+                    if (!mountedTarget) showDiskRefusal(path, result.error);
+                    else {
+                        tapeStatusMessage = target.label + ": " + pom2::mediaDisplayName(path);
+                        tapeStatusUntil = lastFrameTime + 5.0;
+                    }
+                }
+            }
+            if (mountedTarget) noteLibraryRecent(path);
+        }
+    }
+    if (r.leaveTargetMode || !show(pom2::PanelId::DiskLibrary)) diskLibraryTarget_.reset();
 
     if (r.toggleHideSizeDate) libraryHideSizeDate_ = !libraryHideSizeDate_;
 

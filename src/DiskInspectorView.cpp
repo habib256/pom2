@@ -29,6 +29,24 @@
 
 namespace pom2::diskview {
 
+FluxTiming fluxTiming(const std::vector<int>& positions, int periodTicks)
+{
+    FluxTiming timing;
+    timing.periodTicks = periodTicks;
+    if (positions.empty() || periodTicks <= 0) return timing;
+    const auto count = [&](int interval) {
+        if (static_cast<std::size_t>(interval) < timing.counts.size())
+            ++timing.counts[interval];
+        else
+            ++timing.longer;
+    };
+    count((periodTicks - positions.back()) + positions.front());
+    for (std::size_t i = 1; i < positions.size(); ++i)
+        count(positions[i] - positions[i - 1]);
+    timing.transitions = static_cast<unsigned>(positions.size());
+    return timing;
+}
+
 namespace {
 float levelOfAge(uint32_t age, uint32_t horizon)
 {

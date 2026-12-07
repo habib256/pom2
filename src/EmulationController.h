@@ -623,13 +623,10 @@ public:
     /// --speed, AI /speed). While a turbo override is engaged this records
     /// the new base without disturbing the override; the override's exit
     /// then restores what the user last asked for.
-    void setCyclesPerFrame(int n)
-    {
-        // pacingMtx_: see the member. The worker's reads stay lock-free.
-        std::lock_guard<std::mutex> lk(pacingMtx_);
-        baseCyclesPerFrame_.store(n);
-        if (!turboActive_.load()) cyclesPerFrame.store(n);
-    }
+    void setCyclesPerFrame(int n);
+    /// Toggle the base budget between 1× and the last non-normal budget.
+    /// Stays at 1× until a non-normal speed has been selected.
+    void toggleNormalSpeed();
     /// The budget the worker actually burns — the turbo value while turbo is
     /// engaged, the base otherwise. This is what the toolbar's speed label,
     /// the status bar and the AI `/speed` reply have always reported.
@@ -1047,8 +1044,12 @@ private:
     /// with `cyclesPerFrame` by setCyclesPerFrame; see setTurboOverride.
     std::atomic<int>  baseCyclesPerFrame_{POM2_TIMING_NTSC.cyclesPerFrame};
     std::atomic<bool> turboActive_{false};
-    /// Serialises the WRITERS of the three fields above (setCyclesPerFrame,
-    /// setTurboOverride, clearTurboOverride) — a leaf lock, never held with
+    // Budget and video-frame length when the last non-normal speed was left.
+    int lastNonNormalBudget_ = 0;
+    int lastNonNormalFrame_ = 0;
+    void setBaseBudgetLocked(int budget, int frame);
+    /// Serialises base and override changes and guards the remembered speed.
+    /// A leaf lock, never held with
     /// another one taken inside, and not `stateMtx`: the worker reads the
     /// atomics without it. Separate stores raced: the UI's turbo exit loaded
     /// the old base, an AI `/speed` stored base = n and cyclesPerFrame = n,

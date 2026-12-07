@@ -13,6 +13,12 @@
 #include <utility>
 #include <vector>
 
+DiskImage::RawFluxTrack DiskImage::rawFluxTrack(int qt) const
+{
+    if (qt < 0 || qt >= kQuarterTracks || wozQtFluxPeriodTicks[qt] == 0) return {};
+    return {wozQtFluxPeriodTicks[qt], &wozQtFluxTicks[qt]};
+}
+
 // One FLUX quarter track, from ticks to LSS cycles (DiskImage.h, fluxBusHz_).
 // The clamp cannot fire for a tick inside the revolution (floor < ceil); it
 // is there for a tick list that is not.

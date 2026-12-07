@@ -62,10 +62,21 @@
 #ifndef POM2_HOST_PACING_H
 #define POM2_HOST_PACING_H
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
 namespace pom2 {
+
+/// Keep the same host pacing when moving between PAL and NTSC. MAX has a
+/// fixed work budget, independent of the video standard.
+inline int rescalePacingBudget(int budget, int fromFrame, int toFrame)
+{
+    if (budget <= 0 || fromFrame <= 0 || budget == fromFrame) return toFrame;
+    if (budget == 1'000'000 || fromFrame == toFrame) return budget;
+    const double scaled = static_cast<double>(budget) / fromFrame * toFrame;
+    return std::max(1, static_cast<int>(scaled + 0.5));
+}
 
 /// The pacing above which the sound sources stop following the law and are
 /// handled as under MAX: k is 1.0 for them, each plays at x1 and drops what

@@ -803,6 +803,13 @@ void diskIICard()
 
 int main()
 {
+    // Raw 125 ns intervals of 4 µs and 8 µs; the remaining gap crosses index.
+    const auto timing = dv::fluxTiming({20, 52, 116}, 260);
+    CHECK(timing.transitions == 3 && timing.periodTicks == 260);
+    CHECK(timing.counts[32] == 1 && timing.counts[64] == 1 && timing.longer == 1);
+    const auto wrap = dv::fluxTiming({20, 52, 84}, 96);
+    CHECK(wrap.counts[32] == 3 && wrap.longer == 0);
+    CHECK(dv::fluxTiming({}, 96).transitions == 0);
     trailModel();
     geometry35();
     gcrFormatDecision();

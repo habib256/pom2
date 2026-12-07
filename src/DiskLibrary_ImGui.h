@@ -58,6 +58,8 @@
 
 namespace pom2 {
 
+struct DrivePicture;
+
 class DiskLibrary_ImGui
 {
 public:
@@ -101,6 +103,8 @@ public:
     };
 
     struct Result {
+        std::string requestTargetMount;
+        bool leaveTargetMode = false;
         // 5.25" floppy — empty string = no action.
         std::string request525InsertAndBoot;
         std::string request525InsertOnly;
@@ -189,7 +193,8 @@ public:
     Result render(const char*               title,
                   bool&                     open,
                   const CurrentlyMounted&   mounted,
-                  const Lists&              lists);
+                  const Lists&              lists,
+                  const DrivePicture*       target = nullptr);
 
     /// Force a re-scan on the next frame. The host calls this when IT
     /// changed the folder the panel lists — a new blank diskette, say —
@@ -322,7 +327,10 @@ private:
 
     /// One search over all four cached media groups. Each row keeps its
     /// group's mount and context actions, including ambiguous WOZ targets.
-    void renderAllTab(const CurrentlyMounted& mounted, Result& r);
+    void renderAllTab(const CurrentlyMounted& mounted, Result& r,
+                      const DrivePicture* target = nullptr);
+    void renderTarget(const CurrentlyMounted& mounted, const DrivePicture& target, Result& r);
+    void onTargetLeft(const std::string& path, Result& r);
 
     void on525Left   (const std::string& path, Result& r);
     void on525Ctx    (const std::string& path, int mountedMask, Result& r);

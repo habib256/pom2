@@ -136,6 +136,19 @@ void MainWindow::renderKiosk()
         ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus;
     if (ImGui::Begin("##kiosk", nullptr, flags)) {
         drawScreenImage();
+        if ((!kioskMenuOpen_ || kioskPage_ == KioskPage::Keys) && !rewindHeldPrev_ &&
+            controller->getMode() == EmulationController::Mode::Stopped) {
+            const char* text = "Paused · F3 to resume";
+            const ImVec2 size = ImGui::CalcTextSize(text);
+            const ImVec2 pos(vp->GetCenter().x - size.x / 2.0f,
+                             vp->Pos.y + ImGui::GetTextLineHeight());
+            const ImVec2 pad = ImGui::GetStyle().FramePadding;
+            auto* draw = ImGui::GetWindowDrawList();
+            draw->AddRectFilled(ImVec2(pos.x - pad.x, pos.y - pad.y),
+                                ImVec2(pos.x + size.x + pad.x, pos.y + size.y + pad.y),
+                                ImGui::GetColorU32(ImGuiCol_PopupBg), pad.y);
+            draw->AddText(pos, ImGui::GetColorU32(ImGuiCol_Text), text);
+        }
     }
     ImGui::End();
     ImGui::PopStyleColor();
@@ -416,13 +429,15 @@ void MainWindow::updateKioskMenu()
     // using it here meant entering kiosk ALSO opened this menu in the same
     // frame (onKey runs during glfwPollEvents, before render) — the user
     // asked for the game to go full-screen, not for a menu.
-    const bool eStart   = nav.menu    || ImGui::IsKeyPressed(ImGuiKey_F1,     false);
+    const ImGuiIO& keys = ImGui::GetIO();
+    const bool unmodified = !keys.KeyAlt && !keys.KeyCtrl && !keys.KeyShift && !keys.KeySuper;
+    const bool eStart = nav.menu || (unmodified && ImGui::IsKeyPressed(ImGuiKey_F1, false));
     // F2, NOT K. The K fallback cost the guest the letter itself: onKey/onChar
     // swallowed it for the whole kiosk session (gated on `kiosk_`, not on the
     // menu being open), so LOOK and KILL TROLL were untypable in every
     // adventure game played in kiosk. F2 sits next to the F1 Start fallback
     // and no Apple II program can type it.
-    const bool eSelect  = nav.select  || ImGui::IsKeyPressed(ImGuiKey_F2,     false);
+    const bool eSelect = nav.select || (unmodified && ImGui::IsKeyPressed(ImGuiKey_F2, false));
     const bool eConfirm = nav.confirm ||
         (!ImGui::GetIO().KeyAlt && ImGui::IsKeyPressed(ImGuiKey_Enter, false));
     const bool eCancel  = nav.cancel  || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
@@ -704,9 +719,13 @@ void MainWindow::renderKioskMenu()
         ImGui::SetWindowFontScale(3.0f);
         ImGui::TextColored(kYellow, ICON_FA_GAMEPAD " MENU");
         ImGui::SetWindowFontScale(1.4f);
+        ImGui::PushTextWrapPos(0.0f);
         ImGui::TextColored(kGrey, "\xe2\x97\x80\xe2\x96\xb6 switch zone   \xc2\xb7   "
                                   "up/down select   \xc2\xb7   L1/R1 fast   \xc2\xb7   "
-                                  "A confirm   \xc2\xb7   B resume   \xc2\xb7   SELECT keyboard");
+                                  "A confirm   \xc2\xb7   B resume   \xc2\xb7   F2 / SELECT keyboard");
+        ImGui::TextColored(kGrey, "During play: F3 pause · F4 speed · hold F6 rewind");
+        ImGui::TextColored(kGrey, "F9 capture · F10 windowed · F11 / F12 reset during play");
+        ImGui::PopTextWrapPos();
         ImGui::Separator();
 
         // Footer reserve = the 4 action rows @2.3 + a "disks found" line @1.3.
@@ -767,7 +786,7 @@ void MainWindow::renderKioskMenu()
         ImGui::SetWindowFontScale(1.5f);
         ImGui::TextColored(kYellow, ICON_FA_KEYBOARD " KEYBOARD");
         ImGui::SameLine();
-        ImGui::TextColored(kGrey, "  A send  \xc2\xb7  B close  \xc2\xb7  game keeps running");
+        ImGui::TextColored(kGrey, "  A send  \xc2\xb7  B / F2 close  \xc2\xb7  F3 pause / resume");
         ImGui::Separator();
         for (int r = 0; r < kKioskKeyRowN; ++r) {
             ImGui::SetWindowFontScale(2.2f);

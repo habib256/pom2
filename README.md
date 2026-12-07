@@ -288,7 +288,13 @@ after boot to avoid its self-test. [Scope and validation](docs/hardware/sirius-j
 
 | Key | Action |
 |---|---|
+| **F1** | Contextual shortcut help (game menu in fullscreen) |
+| **F2** | Choose a disk for the active drive without rebooting (on-screen keyboard in fullscreen) |
+| **F3** | Pause or resume emulation |
+| **F4** | Switch between 1× and the last non-normal speed |
+| **F5** | Run to cursor in the focused desktop debugger |
 | **F6** (hold) | Rewind (enable Record in Machine → Rewind first) |
+| **F7 / F8** | Step one instruction / step over in the focused debugger |
 | **F9** | Save a screenshot |
 | **F10** or **Ctrl+Alt+F** | Toggle fullscreen |
 | **F11 / F12** | Soft reset (Ctrl-Reset) / hard reset |
@@ -298,8 +304,9 @@ after boot to avoid its self-test. [Scope and validation](docs/hardware/sirius-j
 | **Ctrl+Shift+P** | Open the command palette |
 | **Ctrl+V** | Paste text into the Apple II |
 
-In fullscreen, **F1** opens the game menu and **F2** the on-screen keyboard. The
-[user guide](docs/USER-GUIDE.md#controls) has the full list.
+In fullscreen, **F1** opens the game menu and **F2** the on-screen keyboard.
+The [user guide](docs/USER-GUIDE.md#fullscreen-evenings) lists the controls
+available during play and inside the menu.
 
 ## Build it
 
