@@ -58,10 +58,9 @@ inline uint8_t effectiveWozBitTiming(uint8_t declared, std::vector<std::size_t> 
                      bitCounts.end());
     const std::size_t median = bitCounts[bitCounts.size() / 2];
     if (median == 0) return declared;
-    if (creator == "Applesauce v1.1b2" && declared == 28 && bitCounts.size() == 35 &&
-        (kWozRevolutionQuarterUs + median / 2) / median == 32) {
+    if (creator == "Applesauce v1.1b2" && declared == 28 && bitCounts.size() == 35) {
         const auto [shortest, longest] = std::minmax_element(bitCounts.begin(), bitCounts.end());
-        if (*longest - *shortest <= 4) return 32;
+        if (*shortest >= 49957 && *longest <= 49960) return 32;
     }
     const std::size_t oneTurn = (kWozRevolutionQuarterUs + median - 1) / median;
     return oneTurn == std::size_t{declared} + 1u ? static_cast<uint8_t>(oneTurn) : declared;

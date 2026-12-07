@@ -87,8 +87,9 @@ public:
         } while (start != kStart);
         if (!read(lo, deadline) || !read(hi, deadline) || !read(op, deadline) || !read(check, deadline))
             return false;
+        if ((start ^ lo ^ hi ^ op) != check) return false;
         out = {op, word(lo, hi)};
-        return (start ^ lo ^ hi ^ op) == check;
+        return true;
     }
 
     bool payload(Envelope header, Bytes& bytes, Clock::time_point deadline)
@@ -324,10 +325,14 @@ bool transfer(const std::string& port, int baud, Mode mode, const std::string& p
     Envelope header{};
     Bytes request;
     unsigned completed = 0;
+    bool finished = false;
     while (!stop) {
         const auto deadline = Clock::now() + 5min;
         if (!link.header(header, deadline) || !link.payload(header, request, deadline)) break;
-        if (header.command == kHome) break;
+        if (header.command == kHome) {
+            finished = request.empty();
+            break;
+        }
         if (sending && (header.command == 0xda || header.command == 0xc7)) {
             Bytes nameBytes(leaf.begin(), leaf.end());
             nameBytes.push_back(0);
@@ -383,7 +388,7 @@ bool transfer(const std::string& port, int baud, Mode mode, const std::string& p
         ++completed;
         if (!batch) return true;
     }
-    if (batch && completed && (stop || header.command == kHome)) return true;
+    if (batch && completed && (stop || finished)) return true;
     error = stop ? "Transfer cancelled" : "ADTPro transfer incomplete or the Apple reported an error";
     return false;
 }

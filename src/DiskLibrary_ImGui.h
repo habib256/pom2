@@ -235,7 +235,7 @@ private:
     bool swapOpening_ = false, swapBrowse_ = false, swapFocusSearch_ = false;
     bool needsRescan_      = true;
     void selectCatalogFile(int index);
-    void extractCatalogFile(const std::string& destination);
+    void extractCatalogFile(int index, const std::string& destination);
     void updateCatalogRows();
     bool renderCatalogFiles();
     void renderCatalogPreview();
@@ -247,6 +247,7 @@ private:
     std::array<char, 128> catalogSearch_{};
     std::vector<int> catalogRows_;
     int catalogSelection_ = -1;
+    int catalogExtraction_ = -1;
     bool catalogPreviewResetScroll_ = false;
     bool catalogFocusRequested_ = false;
     bool catalogOpen_ = false;

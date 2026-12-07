@@ -47,6 +47,7 @@ bool DiskImage::loadReadOnlySession(const uint8_t* data, size_t len, std::string
         // Host notch protection need not have been set in WOZ INFO. Every
         // embedded medium remains physically protected after restoration.
         staged->fileWriteProtected = true;
+        staged->lineage_ = pom2::nextMediaCaptureSeq();
         *this = std::move(*staged);
         return true;
     }
@@ -66,6 +67,7 @@ bool DiskImage::loadReadOnlySession(const uint8_t* data, size_t len, std::string
     staged->writeBackEnabled = false;
     if (present) {
         staged->loaded = true;
+        staged->lineage_ = pom2::nextMediaCaptureSeq();
         staged->fileWriteProtected = true;
         staged->sectorsPerTrack_ = data[5];
         staged->sectorOrder = data[6] ? SectorOrder::ProDOS : SectorOrder::Dos33;

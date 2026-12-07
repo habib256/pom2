@@ -14,7 +14,8 @@ namespace pom2 {
 struct DiskInspectorPane {
     int drive = -1;
     std::string path;
-    int capturedId = -1;        // the device `counts` / `counts1` were captured from
+    int capturedId = -1;        // the device the surface was captured from
+    uint64_t capturedMedia = 0;
     /// "Drive in use": the pane follows the device being accessed
     /// (diskview::follow); off, `drive` is pinned.
     bool follow = false;
@@ -23,10 +24,11 @@ struct DiskInspectorPane {
     bool colorTexture = true;
     int trackStep = 4;
     std::vector<unsigned> counts;    // a 5.25" disk's surface
-    // Raw FLUX snapshot, selected independently in each comparison pane.
+    // Raw FLUX snapshot for the selected track.
     bool showTiming = false;
     bool requestTiming = false;
     int timingDrive = -1;
+    uint64_t timingMedia = 0;
     int timingTrack = -1;
     std::string timingPath;
     std::vector<int> timingTracks;

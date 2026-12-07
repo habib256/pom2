@@ -79,6 +79,13 @@ bool DiskCatalog::open(const std::string& path, std::string& error)
     std::vector<uint8_t> blocks;
     auto& pro = candidate.disk_.emplace<prodosfs::ProDOSDisk>();
     const bool decoded = prodosfs::readImageFile(image, ext, container, blocks, error);
+    if (ext == ".2mg" || ext == ".2img") {
+        if (!decoded) return false;
+        if (container.kind != prodosfs::ImageFile::Kind::TwoImg) {
+            error = "Missing 2IMG header: " + path;
+            return false;
+        }
+    }
     bool isProDOS = decoded && pro.open(std::move(blocks), error);
     if (!isProDOS && decoded && image.size() == 143360 &&
         container.kind != prodosfs::ImageFile::Kind::TwoImg) {

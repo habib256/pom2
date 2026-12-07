@@ -46,6 +46,10 @@ int main()
     }
     // The initial commands expand to 256 bytes.
     assert(previewDiskFile(true, 8, 0x4000, packed).rgba == screen.rgba);
+    auto overflow = packed;
+    overflow.insert(overflow.end(), {0x40, 0x55});
+    const auto rejected = previewDiskFile(true, 8, 0x4000, overflow);
+    assert(rejected.rgba.empty() && rejected.message == "Invalid packed picture.");
     packed.pop_back();
     assert(previewDiskFile(true, 8, 0x4000, packed).rgba.empty());
 

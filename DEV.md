@@ -7713,10 +7713,10 @@ The original face B of Border Zone r9 is a legacy Applesauce v1.1b2
 export. It declares 28 (3.5 µs) and its 35 whole tracks each contain
 49,957–49,960 cells. That geometry fits a 200 ms turn at 32 (4 µs).
 POM2 uses 32 during playback for v2 captures with this creator, the
-28 setting and 35 nearly identical whole tracks that fit a 4 µs
-revolution. The stored INFO field and track bits are preserved. The
-`woz_bit_timing_smoke` test also checks partial captures, genuine
-3.5 µs geometry and a different producer version.
+28 setting and 35 independently recorded whole tracks in that cell-count
+range. The stored INFO field and track bits are preserved. The
+`woz_bit_timing_smoke` test also checks partial captures, aliased tracks,
+different cell counts and a different producer version.
 
 **The platter's speed drifts** (`DiskImageWozFlux.cpp`, 2026-11-24). A WOZ
 track's flux events (bit-cell and FLUX alike, not weak-zone pulses) are

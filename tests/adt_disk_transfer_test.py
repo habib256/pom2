@@ -112,6 +112,20 @@ def batch_upload(fd):
     os.write(fd, envelope(0xD8))
 
 
+def batch_invalid_home(fd, home):
+    upload(fd, batch=True)
+    os.write(fd, home)
+
+
+def destination_appears(fd, destination):
+    os.write(fd, envelope(0xD0, b"DISK\0\1\0"))
+    assert read(fd, 1) == b"\0"
+    destination.write_bytes(b"new host file")
+    os.write(fd, image_packet(0, BLOCK))
+    assert read(fd, 1) == b"\6"
+    os.write(fd, envelope(0xD9, b"\0"))
+
+
 def capture(fd, *, batch=False):
     os.write(fd, envelope(0xCD if batch else 0xCE, b"DISK\0\0\0"))
     assert read(fd, 1) == b"\0"
@@ -136,6 +150,15 @@ with tempfile.TemporaryDirectory() as work:
     run_case(["--batch", root], batch_upload)
     assert (root / "disk-1.po").read_bytes() == b"untouched"
     assert (root / "disk-2.po").read_bytes() == (root / "disk-3.po").read_bytes() == BLOCK + EMPTY
+    bad_checksum = envelope(0xD8)[:-1] + b"\0"
+    for i, home in enumerate((bad_checksum, envelope(0xD8, b"\1"))):
+        batch_dir = root / f"invalid-home-{i}"
+        batch_dir.mkdir()
+        run_case(["--batch", batch_dir], lambda fd: batch_invalid_home(fd, home), expected=1)
+        assert (batch_dir / "disk-1.po").read_bytes() == BLOCK + EMPTY
+    occupied = root / "occupied.po"
+    run_case(["--receive", occupied], lambda fd: destination_appears(fd, occupied), expected=1)
+    assert occupied.read_bytes() == b"new host file"
     run_case(["--capture", root / "raw.adtnib"], capture)
     raw = (root / "raw.adtnib").read_bytes()
     assert len(raw) == 35 * 26 * 512
