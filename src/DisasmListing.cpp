@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <string_view>
 
 namespace pom2 {
 
@@ -141,17 +142,34 @@ std::string listingOperandNote(const ListingFrame& f, const ListingLabel& label,
 {
     if (len != 3) return {};
     const uint8_t op = f.memory[addr];
-    // BBR / BBS are zero page + relative: no absolute operand.
-    if ((op & 0x0F) == 0x0F && f.isa == Cpu6502Set::Superset65C02) return {};
+    const auto decoded = describeOpcode6502(op, f.isa);
+    if (decoded.mode == AM_ZPR) return {};
     const uint16_t target = static_cast<uint16_t>(f.memory[(addr + 1) & 0xFFFF] |
                                                   (f.memory[(addr + 2) & 0xFFFF] << 8));
     // The program's own name for it first: a symbol file is its vocabulary.
     std::string own = label ? label(target, f.banks[target]) : std::string();
     if (!own.empty() || !ioNames) return own;
-    if (const char* rom = monitorEntryName(target)) return rom;
+    const auto bank = f.banks[target].kind;
+    if (target < 0xC000 || bank == DebugBank::Rom || bank == DebugBank::Any)
+        if (const char* rom = monitorEntryName(target)) return rom;
+    if ((target & 0xFF00) == 0xBE00 && bank == DebugBank::Main &&
+        f.memory[0xBE00] == 0x4C && f.memory[0xBE03] == 0x4C && f.memory[0xBE0C] == 0x4C)
+        if (const char* basic = basicSystemName(target)) return basic;
+    if (f.iieClass && bank == DebugBank::Rom && target == 0xC300)
+        return "80-column firmware (PR#3)";
     if (target < 0xC000 || target > 0xC7FF) return {};
     if (target < 0xC090) {
-        const char* name = motherboardIoName(target, f.iicClass);
+        const std::string_view mnemonic = decoded.mnemonic;
+        const bool store = mnemonic == "STA" || mnemonic == "STX" || mnemonic == "STY" ||
+                           mnemonic == "STZ" || mnemonic == "SAX" || mnemonic == "AHX" ||
+                           mnemonic == "TAS" || mnemonic == "SHY" || mnemonic == "SHX";
+        const bool rmw = mnemonic == "ASL" || mnemonic == "LSR" || mnemonic == "ROL" ||
+                         mnemonic == "ROR" || mnemonic == "INC" || mnemonic == "DEC" ||
+                         mnemonic == "TRB" || mnemonic == "TSB" || mnemonic == "SLO" ||
+                         mnemonic == "RLA" || mnemonic == "SRE" || mnemonic == "RRA" ||
+                         mnemonic == "DCP" || mnemonic == "ISC";
+        const auto access = store ? IoAccess::Write : rmw ? IoAccess::ReadWrite : IoAccess::Read;
+        const char* name = motherboardIoName(target, f.iieClass, f.iicClass, access);
         return name ? name : std::string{};
     }
     char text[64];

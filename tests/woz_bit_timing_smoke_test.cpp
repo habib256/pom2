@@ -47,6 +47,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -63,11 +64,11 @@ void putU16LE(std::vector<uint8_t>& out, uint16_t v) {
     out.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
 }
 
-// Minimal WOZ2 with `optimal_bit_timing` settable. Track 0 carries
-// `bitData` MSB-first; bit_count = bitCount.
+// Minimal WOZ2 with the same MSB-first bit pattern on each mapped track.
 std::vector<uint8_t> buildWoz2WithBitTiming(uint8_t optimalBitTiming,
                                             const std::vector<uint8_t>& bitData,
-                                            uint32_t bitCount)
+                                            uint32_t bitCount, unsigned trackCount = 1,
+                                            std::string_view creator = {})
 {
     std::vector<uint8_t> woz;
     woz.insert(woz.end(),
@@ -85,31 +86,31 @@ std::vector<uint8_t> buildWoz2WithBitTiming(uint8_t optimalBitTiming,
     info[0]  = 2;                           // info_version 2 (WOZ2)
     info[1]  = 1;                           // disk_type 5.25"
     info[2]  = 0;                           // write_protected
-    for (int i = 5; i < 37; ++i) info[i] = ' ';
+    std::fill_n(info.begin() + 5, 32, ' ');
+    std::copy_n(creator.begin(), std::min<std::size_t>(creator.size(), 32), info.begin() + 5);
     info[37] = 1;                           // disk_sides
     info[38] = 0;                           // boot_sector_format (irrelevant)
     info[39] = optimalBitTiming;            // ← the field under test
     addChunk("INFO", info);
 
-    // TMAP (track 0 only).
     std::vector<uint8_t> tmap(160, 0xFF);
-    tmap[0] = 0;
+    for (unsigned track = 0; track < trackCount; ++track) tmap[track * 4] = track;
     addChunk("TMAP", tmap);
 
-    // TRKS — 160 × 8B headers + 1 block of bit data at file offset 1536.
+    // TRKS — 160 × 8-byte descriptors, followed by bit data at block 3.
     std::vector<uint8_t> trks;
-    trks.reserve(1280 + 512);
-    // A real track (~50k bits) spans 13 blocks; the blocks follow the first.
-    const uint16_t blocks = static_cast<uint16_t>(std::max<uint32_t>(1, (bitCount + 4095) / 4096));
-    putU16LE(trks, 3);                      // starting_block
-    putU16LE(trks, blocks);                 // block_count
-    putU32LE(trks, bitCount);               // bit_count (u32 LE)
-    while (trks.size() < 160 * 8) trks.push_back(0);
-    while (trks.size() < (1536 - 12 - 8 - 60 - 8 - 160 - 8)) trks.push_back(0);
+    const auto blocks = static_cast<uint16_t>(std::max<uint32_t>(1, (bitCount + 4095) / 4096));
+    for (unsigned track = 0; track < trackCount; ++track) {
+        putU16LE(trks, static_cast<uint16_t>(3 + track * blocks));
+        putU16LE(trks, blocks);
+        putU32LE(trks, bitCount);
+    }
+    trks.resize(160 * 8);
     std::vector<uint8_t> blockData(static_cast<size_t>(blocks) * 512, 0);
     const size_t copy = std::min<size_t>(bitData.size(), blockData.size());
     std::memcpy(blockData.data(), bitData.data(), copy);
-    trks.insert(trks.end(), blockData.begin(), blockData.end());
+    for (unsigned track = 0; track < trackCount; ++track)
+        trks.insert(trks.end(), blockData.begin(), blockData.end());
     addChunk("TRKS", trks);
     return woz;
 }
@@ -217,6 +218,44 @@ bool checkFastObtAgainstRevolution() {
         ok = false;
     }
     if (ok) std::printf("OK : a declared 29 over a full revolution plays at 30\n");
+    return ok;
+}
+
+// A legacy Applesauce export recorded a full 4 µs revolution but declares
+// 3.5 µs. Exercise INFO creator parsing and the runtime track period.
+bool checkLegacyApplesauceRevolution() {
+    constexpr std::string_view legacy = "Applesauce v1.1b2";
+    struct Case {
+        const char* tag;
+        std::string_view creator;
+        uint32_t cells;
+        unsigned tracks;
+        uint8_t expectedTiming;
+    };
+    const Case cases[] = {
+        {"legacy-full", legacy, 49959, 35, 32},
+        {"legacy-partial", legacy, 49959, 34, 28},
+        {"legacy-fast", legacy, 57143, 35, 28},
+        {"modern-full", "Applesauce v1.48.1", 49959, 35, 28},
+    };
+    bool ok = true;
+    for (const auto& test : cases) {
+        const auto woz = buildWoz2WithBitTiming(28, {0x80}, test.cells, test.tracks, test.creator);
+        const auto path = writeTempFile(woz, test.tag);
+        DiskImage img;
+        const int want = static_cast<int>((test.cells * test.expectedTiming + 2) / 4);
+        if (!img.loadFile(path) || img.trackPeriod(0) != want) {
+            std::printf("FAIL: %s period %d, expected %d (%s)\n", test.tag,
+                        img.trackPeriod(0), want, img.getLastError().c_str());
+            ok = false;
+        }
+    }
+    std::vector<std::size_t> uneven(35, 49959);
+    uneven.back() += 100;
+    if (pom2::effectiveWozBitTiming(28, uneven, legacy) != 28) {
+        std::puts("FAIL: the legacy fallback altered a disk with uneven track lengths");
+        ok = false;
+    }
     return ok;
 }
 
@@ -542,6 +581,7 @@ int main() {
     allOk &= checkTimingForObt(40);      // 5 µs cells (slower master)
     allOk &= checkTimingForObt(28, 57143); // 3.5 µs cells: one revolution's worth
     allOk &= checkFastObtAgainstRevolution();
+    allOk &= checkLegacyApplesauceRevolution();
     allOk &= checkSpeedDrift();
     allOk &= checkFractionalObt33();     // 4.125 µs: not a whole LSS cycle count
     allOk &= checkFluxTrackPeriod(32);   // FLUX period = tick sum (default)

@@ -186,6 +186,7 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
         snap.cycles     = mem.getCycleCounter();
         snap.videoCycle = mem.videoNow();
         snap.standard   = mem.videoStandard();
+        snap.iieClass   = mem.isIIE();
         snap.iicClass   = mem.isIIcClass();
         snap.video      = mem.getDisplayState();
         for (int slot = 1; slot <= 7; ++slot) {
@@ -1304,6 +1305,7 @@ ListingFrame Debugger_ImGui::listingFrame(const Snapshot& snap) const
     f.running     = snap.running;
     f.breakpoints = &snap.breakpoints;
     f.slotKind    = snap.slotKind;
+    f.iieClass    = snap.iieClass;
     f.iicClass    = snap.iicClass;
     return f;
 }

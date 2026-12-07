@@ -1,4 +1,4 @@
-# Graphify (code map) scope — gitignore syntax. See docs/GRAPHIFY.md.
+# Graphify (code map) scope — gitignore syntax. Refresh with graphify update .
 # POM2's own code, tests and tools are mapped; third-party code, build
 # trees, media, firmware and artwork are not.
 build/

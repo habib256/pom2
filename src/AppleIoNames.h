@@ -113,6 +113,52 @@ inline const char* motherboardIoName(uint16_t address, bool iicClass)
     }
 }
 
+enum class IoAccess { Read, Write, ReadWrite };
+
+inline const char* motherboardIoName(uint16_t address, bool iieClass, bool iicClass, IoAccess access)
+{
+    if (address >= 0xC000 && address <= 0xC00F) {
+        if (access == IoAccess::Read) return "KBD (keyboard latch)";
+        if (!iieClass) return access == IoAccess::ReadWrite ? "KBD (keyboard latch)" : nullptr;
+        if (access == IoAccess::ReadWrite) {
+            switch (address) {
+                case 0xC000: return "KBD read / 80STORE off";
+                case 0xC001: return "KBD read / 80STORE on";
+                default:     return "KBD read / paging or display write";
+            }
+        }
+        if (address == 0xC000) return "80STORE off";
+    }
+    if (address >= 0xC010 && address <= 0xC01F) {
+        if (!iieClass || access == IoAccess::Write) return "KBDSTRB (clear the key strobe)";
+        if (access == IoAccess::ReadWrite && address != 0xC010)
+            return "Status read / KBDSTRB on write";
+        if (iicClass && address == 0xC015) return "read: mouse X interrupt?";
+        if (iicClass && address == 0xC017) return "read: mouse Y interrupt?";
+    }
+    return motherboardIoName(address, iicClass);
+}
+
+/// Public BASIC.SYSTEM global-page names from the ProDOS 8 Technical Reference, A.3.
+inline const char* basicSystemName(uint16_t address)
+{
+    switch (address) {
+        case 0xBE00: return "BASIC.SYSTEM CI.ENTRY";
+        case 0xBE03: return "BASIC.SYSTEM DOSCMD";
+        case 0xBE06: return "BASIC.SYSTEM EXTRNCMD";
+        case 0xBE09: return "BASIC.SYSTEM ERROUT";
+        case 0xBE0C: return "BASIC.SYSTEM PRINTERR";
+        case 0xBE0F: return "BASIC.SYSTEM ERRCODE";
+        case 0xBE30: return "BASIC.SYSTEM VECTOUT";
+        case 0xBE32: return "BASIC.SYSTEM VECTIN";
+        case 0xBE3C: return "BASIC.SYSTEM DEFSLT";
+        case 0xBE3D: return "BASIC.SYSTEM DEFDRV";
+        case 0xBEF5: return "BASIC.SYSTEM GETBUFR";
+        case 0xBEF8: return "BASIC.SYSTEM FREBUFR";
+        default:     return nullptr;
+    }
+}
+
 /// A well-known entry point or vector outside the I/O page: the monitor ROM's
 /// routines every Apple II program calls, ProDOS's MLI, the page-3 vectors.
 /// [B] Apple II Reference Manual, monitor entry points; ProDOS 8 Technical

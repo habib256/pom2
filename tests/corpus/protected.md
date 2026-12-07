@@ -1,6 +1,6 @@
 # Real protected-disk corpus
 
-Nine optional games, with commercial images kept outside the checkout and all
+Optional games, with commercial images kept outside the checkout and all
 mounted media copied by the runner. The recorded checks are change detectors,
 not certification of a complete game or hardware accuracy.
 
@@ -69,6 +69,13 @@ probe observed Disk II data-register reads at all 19 positions during boot;
 see [the consolidation audit](../../docs/audits/core-consolidation-2026-11-09.md).
 This adds one real-FLUX title, not a general claim about every FLUX capture.
 
+**Border Zone r9** uses both original WOZ files. On face B, Applesauce
+v1.1b2 declares a 3.5 µs cell even though all whole tracks contain about
+49,959 cells, which fill a 200 ms turn at 4 µs. POM2 uses the latter
+timing during playback for this geometry and creator. The corpus pins
+the requested disk swap, chapter menu and inventory response on both
+profiles.
+
 ## Fetch temporarily and replay
 
 From the repository root; the download destination must be outside the tree.
@@ -96,6 +103,14 @@ for prefix, item, archive in items:
             if len(names) != 1:
                 raise RuntimeError('Expected exactly one ' + suffix)
             (root / (prefix + '-' + side.lower() + '.woz')).write_bytes(z.read(names[0]))
+url = ('https://mirrors.apple2.org.za/ftp.apple.asimov.net/images/games/collections/woz-a-day/'
+       + urllib.parse.quote('Border Zone r9 (woz-a-day collection).zip'))
+with urllib.request.urlopen(url, timeout=60) as response:
+    data = response.read()
+with zipfile.ZipFile(io.BytesIO(data)) as z:
+    for side in ('A', 'B'):
+        name = f'Border Zone r9 (woz-a-day collection)/Border Zone r9 side {side}.woz'
+        (root / f'border-zone-{side.lower()}.woz').write_bytes(z.read(name))
 url = 'https://github.com/AppleWin/AppleWin/files/14305563/Phantasie-Boot.zip'
 with urllib.request.urlopen(url, timeout=60) as response:
     data = response.read()

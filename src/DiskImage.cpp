@@ -28,6 +28,7 @@
 #include "Utf8Path.h"
 
 #include <algorithm>
+#include <string_view>
 #include <cctype>
 #include <cerrno>
 #include <cstdio>
@@ -1004,6 +1005,7 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     optimalBitTiming = 32;
     int      infoVersion = isWoz2 ? 2 : 1;
     bool     haveInfo = false;
+    std::string_view bitTimingCreator;
     bool     haveTmap = false;
     std::array<uint8_t, 160> tmap{};
     tmap.fill(0xFF);
@@ -1050,6 +1052,13 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
             // initialised the field with. Reject obviously-bogus values
             // (0, or anything > 64 = 8 µs which no real Apple II drive
             // would tolerate) and log so abnormal images are visible.
+            bitTimingCreator = {};
+            if (isWoz2 && infoVersion == 2 && len >= 40) {
+                bitTimingCreator = std::string_view(
+                    reinterpret_cast<const char*>(buf.data() + dataOff + 5), 32);
+                while (!bitTimingCreator.empty() && bitTimingCreator.back() == ' ')
+                    bitTimingCreator.remove_suffix(1);
+            }
             if (infoVersion >= 2 && len >= 40) {
                 const uint8_t obt = buf[dataOff + 39];
                 if (obt >= 8 && obt <= 64) {
@@ -1386,11 +1395,11 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
         lastError = "WOZ file has no usable whole tracks";
         loaded = false; return false;
     }
-    {   // A fast cell rounded down by one 125 ns step is played at the revolution's (WozBitTiming.h).
+    {   // Check fast bit-cell timings against the captured revolution (WozBitTiming.h).
         std::vector<std::size_t> counts;
         for (int qt = 0; qt < kQuarterTracks; qt += 4)
             if (bitStreamValid[qt] && wozQtFluxPeriodTicks[qt] == 0) counts.push_back(wozQtBitCount[qt]);
-        const uint8_t played = pom2::effectiveWozBitTiming(optimalBitTiming, counts);
+        const uint8_t played = pom2::effectiveWozBitTiming(optimalBitTiming, counts, bitTimingCreator);
         if (played != optimalBitTiming) pom2::log().info("Disk II", "WOZ declares bit timing "
             + std::to_string(optimalBitTiming) + ", its tracks fill a revolution at " + std::to_string(played));
         optimalBitTiming = played;

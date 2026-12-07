@@ -1085,6 +1085,7 @@ set(POM2_FRONTEND_SOURCES
     src/pom2_bench.cpp
     src/pom2_corpus.cpp
     src/pom2_adt.cpp
+    src/AdtDiskTransfer.cpp
     src/pom2_cpm.cpp
     src/pom2_disk.cpp
     src/pom2_dos33.cpp
@@ -1259,8 +1260,8 @@ set(POM2_MACHINE_SOURCES
 )
 
 set(POM2_MEDIA_HEADERS
-    src/HeadTrail.h
     src/hgrpaint/HgrPageTag.h
+    src/HeadTrail.h
     src/Disk35Mfm.h
     src/Disk35Bitstream.h
     src/AtomicFileReplace.h
@@ -2876,7 +2877,10 @@ endif()
 if(NOT EMSCRIPTEN)
 add_executable(pom2_adt
     src/pom2_adt.cpp
+    src/AdtDiskTransfer.cpp
     src/AdtServer.cpp
+    src/ProDOSDiskFs.cpp
+    src/ProDOSImageFile.cpp
     src/VsDriveProtocol.cpp
     src/SerialPort.cpp
 )

@@ -61,7 +61,7 @@ reading, not measurements.
 | "Seen by the guest" tests for the host disk tools: the tool writes, the real DOS / ProDOS reads it back | medium | The open item it would settle: `pom2_prodos` volumes have not been read by a real ProDOS. |
 | Harte vectors over **every** opcode on every build | small to medium | Today a SHA-256-pinned subset runs (`tests/tomharte_*.manifest`). |
 | A single-site mutation script (flip one line, expect one named test to fail) | small | Mutation controls are done by hand today. |
-| Corpus titles: Karateka, Choplifter, Lode Runner, Space Quarks, Border Zone, and the six FLUX-track titles | varies | Bandits now supplies one real-FLUX capture in the optional protected corpus (19 FLUX positions read during boot); other captures remain useful. Feeds [VALIDATION-006](validation.md#validation-006). |
+| Corpus titles: Karateka, Choplifter, Lode Runner, Space Quarks, and the six FLUX-track titles | varies | Bandits now supplies one real-FLUX capture in the optional protected corpus (19 FLUX positions read during boot); other captures remain useful. Feeds [VALIDATION-006](validation.md#validation-006). |
 
 ### Seen and not taken
 

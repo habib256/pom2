@@ -71,6 +71,13 @@ it advances the patch address without changing the CPU's PC. See the
 [assembler reference](debugger-banks.md#assemble-instruction) for syntax
 and the effects on rewind/debugger history.
 
+The disassembly distinguishes reads from writes on keyboard and paging
+switches. For example, `LDA $C003` reads the keyboard latch and
+`STA $C003` selects auxiliary memory for reads on a //e. The listing
+also names the internal 80-column firmware and public BASIC.SYSTEM
+addresses when that software's jump table is visible. Loaded symbols
+take precedence.
+
 The debugger also supports bank-qualified breakpoints and watches, such as
 `aux1:$0800` or `lc2:$D000`, separate profiling/history for each code bank,
 and source-line correspondence through `.p2map` files or a cc65 `.dbg`. Unqualified addresses
@@ -1371,22 +1378,15 @@ and changed paths. Exit status 0 means the comparison completed,
 including when differences were found. Use
 `pom2_disk import-trackstar IN.app OUT.woz` to save a Trackstar conversion.
 
+For a real Apple II over a serial cable, see [whole-disk transfer and
+Monitor bootstrap](adt_server_plan.md#step-3--whole-disk-transfers).
+
 `pom2_disk new`, `boot` and `recover` require `--force` to replace an
 occupied destination, including when another process takes the name during
 the write. When extracting a file or saving a listing from a disk image,
 choose an output that is separate from the source image. The tools reject
 alternate paths and links to the source as output destinations.
 
-### Quick save / quick load
-
-Desktop only, one key each, on the top row of every keyboard (laptops
-included):
-
-| Keys | Does |
-|---|---|
-| `Ctrl+Alt+Shift+1` … `9` | Save to slot 1 … 9 |
-| `Ctrl+Alt+1` … `9` | Load slot 1 … 9 |
-| `Ctrl+Alt+Shift+0` | Save to a new timestamped file, adding a suffix when the name is taken |
 ### Named configurations
 
 On the desktop, choose **Machine → Save configuration profile as…** to save the
@@ -1415,6 +1415,16 @@ configuration directory. On macOS, the default directory is
 `~/Library/Application Support/POM2`. To recover a deleted profile, move
 its folder back to `profiles` with its original `profile-<name>` folder name.
 
+### Quick save / quick load
+
+Desktop only, one key each, on the top row of every keyboard (laptops
+included):
+
+| Keys | Does |
+|---|---|
+| `Ctrl+Alt+Shift+1` … `9` | Save to slot 1 … 9 |
+| `Ctrl+Alt+1` … `9` | Load slot 1 … 9 |
+| `Ctrl+Alt+Shift+0` | Save to a new timestamped file, adding a suffix when the name is taken |
 | `Ctrl+Alt+0` | Undo the last quick load in this window (again: redo it) |
 
 The same in **File → Quick save / load** (with the shortcuts shown) and in

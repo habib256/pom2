@@ -3,6 +3,12 @@
 # <title> <check> <frame hash> fw=<firmware fingerprint>
 bandits-flux game 0c4bbb46ed0656f6 fw=1c7f33d5d64a
 bandits-flux title b7f1ed8f2b7e0320 fw=1c7f33d5d64a
+border-zone-iic inventory 131d9b803c72a938 fw=ebdb44f32854
+border-zone-iic menu 8057d22d1cb4f721 fw=ebdb44f32854
+border-zone-iic turn-disk 64d0552047cf3569 fw=ebdb44f32854
+border-zone-iie inventory 131d9b803c72a938 fw=dd709ebbd095
+border-zone-iie menu df8d8067130606b0 fw=dd709ebbd095
+border-zone-iie turn-disk 64d0552047cf3569 fw=dd709ebbd095
 captain-goodnight arrived 92318ac1ab393389 fw=1c7f33d5d64a
 captain-goodnight running 127ba836bd356604 fw=1c7f33d5d64a
 captain-goodnight title d5a020feaa9c2647 fw=1c7f33d5d64a

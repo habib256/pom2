@@ -10062,6 +10062,15 @@ endif()
 add_test(NAME adt_server COMMAND test_adt_server
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_tests_properties(adt_server PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+if(UNIX AND TARGET pom2_adt)
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME adt_disk_transfer COMMAND "${Python3_EXECUTABLE}"
+                 "${CMAKE_CURRENT_SOURCE_DIR}/adt_disk_transfer_test.py" "$<TARGET_FILE:pom2_adt>")
+        set_tests_properties(adt_disk_transfer PROPERTIES TIMEOUT 30)
+    endif()
+endif()
+
 
 # 3. The SP-over-SLIP session layer against an in-process fake FujiNet.
 # The FujiNet serial transport over a pty (TODO G5-13). POSIX only.
@@ -12118,6 +12127,11 @@ if(TARGET pom2_core_test)
 add_executable(disk_inspector_ui_probe EXCLUDE_FROM_ALL
     disk_inspector_ui_probe.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskInspector_ImGui.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskInspector_BlockMap.cpp
+    ${CMAKE_SOURCE_DIR}/src/diskcontents/DiskCatalog.cpp
+    ${CMAKE_SOURCE_DIR}/src/Dos33DiskFs.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
+    ${CMAKE_SOURCE_DIR}/src/ProDOSImageFile.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskInspectorDevices.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskInspectorPaint.cpp
     ${CMAKE_SOURCE_DIR}/src/DiskInspectorView.cpp
@@ -12127,11 +12141,6 @@ add_executable(disk_inspector_ui_probe EXCLUDE_FROM_ALL
     ${CMAKE_SOURCE_DIR}/src/MemoryHeatmapView.cpp
     ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
     ${CMAKE_SOURCE_DIR}/src/UiFonts.cpp
-    ${CMAKE_SOURCE_DIR}/src/DiskInspector_BlockMap.cpp
-    ${CMAKE_SOURCE_DIR}/src/diskcontents/DiskCatalog.cpp
-    ${CMAKE_SOURCE_DIR}/src/Dos33DiskFs.cpp
-    ${CMAKE_SOURCE_DIR}/src/ProDOSDiskFs.cpp
-    ${CMAKE_SOURCE_DIR}/src/ProDOSImageFile.cpp
     ${IMGUI_DIR}/imgui.cpp
     ${IMGUI_DIR}/imgui_draw.cpp
     ${IMGUI_DIR}/imgui_tables.cpp

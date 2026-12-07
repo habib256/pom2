@@ -7700,8 +7700,7 @@ nominal integer for the non-WOZ write framer. Pinned:
 **A declared fast cell is checked against the platter** (`WozBitTiming.h`,
 2026-11-23). A value under 32 is raised by one 125 ns step when the median
 track fills one 300 RPM revolution at exactly that step: the field was
-rounded down. 32 and slower, and any other mismatch, are never touched (a
-synthetic track proves nothing about rotation). Mr. Do declares 29 for
+rounded down. Values of 32 and slower are left as declared. Mr. Do declares 29 for
 53,367-bit tracks (193.8 ms a turn) and boots only at 30. At 29 the latch
 holds a finished nibble for 6.5 CPU cycles, under the boot PROM's 7-cycle
 poll, so the PROM loses nibbles on the silicon's own terms. The evidence and
@@ -7709,6 +7708,15 @@ the P6 simulation behind it are in
 [docs/audits/protected-woz-three-way-2026-11-23.md](docs/audits/protected-woz-three-way-2026-11-23.md).
 The loader logs the substitution. Pinned by `woz_bit_timing_smoke`
 (`checkFastObtAgainstRevolution`) and the protected corpus's `mr-do`.
+
+The original face B of Border Zone r9 is a legacy Applesauce v1.1b2
+export. It declares 28 (3.5 µs) and its 35 whole tracks each contain
+49,957–49,960 cells. That geometry fits a 200 ms turn at 32 (4 µs).
+POM2 uses 32 during playback for v2 captures with this creator, the
+28 setting and 35 nearly identical whole tracks that fit a 4 µs
+revolution. The stored INFO field and track bits are preserved. The
+`woz_bit_timing_smoke` test also checks partial captures, genuine
+3.5 µs geometry and a different producer version.
 
 **The platter's speed drifts** (`DiskImageWozFlux.cpp`, 2026-11-24). A WOZ
 track's flux events (bit-cell and FLUX alike, not weak-zone pulses) are

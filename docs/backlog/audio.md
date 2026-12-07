@@ -26,6 +26,7 @@ an explicit request before scheduling.
 | [AUDIO-013](#audio-013) | 🟠 | Ready — chosen | WAV capture and Mockingboard VGM/YM export |
 | [AUDIO-014](#audio-014) | 🟢 | Implemented 2026-11-29; the comparator is grade F | AY-3-8913 voicing option |
 | [AUDIO-015](#audio-015) | 🟠 | Ready | Votrax SC-01A on the Mockingboard Sound/Speech I |
+| [AUDIO-016](#audio-016) | 🧊 | Frozen | Vista Music Machine 9 |
 
 <a id="audio-011"></a>
 
@@ -391,3 +392,29 @@ with its own catalogue entry and grade-D pin table.
 before starting, e.g. one of Sweet Micro's demo disks) speaks, and its A/R
 handshake advances it. The phoneme timing is pinned against MAME's at the
 same clock, and `sc01a.bin` is catalogued and in `pom2_firm.zip`.
+
+<a id="audio-016"></a>
+
+## AUDIO-016 — Vista Music Machine 9
+
+**Priority:** 🧊 · **State:** Frozen (2026-12-07).
+
+The archived [9 Voices Slot autofind disk](https://mirrors.apple2.org.za/Apple%20II%20Documentation%20Project/Interface%20Cards/Audio/Vista%20Music%20Machine/Disk%20Images/) contains both `COMPOSE` and `PLAY`.
+On an emulated Apple II Plus, menu option 3 opened `COMPOSE`. `LOAD:1`
+loaded Scott Joplin's *L’Arnaque*. `PLAY` followed by a paddle button press
+showed the animated playback lines. Menu option 1 exercised standalone
+`PLAY` with the same song. The lines and coloured blocks are drawn by the
+Apple II software. The [Vista manual](https://mirrors.apple2.org.za/Apple%20II%20Documentation%20Project/Interface%20Cards/Audio/Vista%20Music%20Machine/Manuals/Vista%20Music%20Machine%209%20Manual.pdf#page=29) describes the corresponding `MELODIZE` workflow.
+
+A temporary slot 5 bus probe recorded writes to `$C0D0` through `$C0D3`.
+In the observed sequences, `$C0D1` carries the AY data and `$C0D0` selects
+the chip with `$00`, `$10` or `$20`, plus `$03` to latch the register or
+`$02` to write it. Song 1 drove two chips and song 7 drove all three.
+Replaying the traces through `AyPsgSynth` produced experimental mono audio
+using the Apple II clock. The hardware PSG clock and stereo routing still
+need confirmation.
+
+**Acceptance criterion:** With a Vista card selected in POM2, `COMPOSE` and
+standalone `PLAY` reproduce the disk's music and animated playback display.
+Song 7 exercises all three AYs. Check pitch and stereo routing against a
+hardware reference.
