@@ -1,5 +1,5 @@
 // POM2 — SPDX-License-Identifier: GPL-3.0-or-later
-#include "DiskFilePreview.h"
+#include "diskcontents/DiskFilePreview.h"
 #include "hgrpaint/HgrConvert.h"
 #include "hgrpaint/HgrPaintModel.h"
 
@@ -27,6 +27,11 @@ int main()
     const auto screen = previewDiskFile(false, 4, 0x4000, hgr);
     assert(screen.width == 280 && screen.height == 192);
     assert(previewDiskFile(true, 6, 0x2000, hgr).rgba == screen.rgba);
+    assert(previewDiskFile(false, 4, 0, hgr).rgba.empty());
+    auto tagged = hgr;
+    std::copy_n("POM1HGR", 8, tagged.end() - 8);
+    assert(previewDiskFile(false, 4, 0, tagged).rgba == screen.rgba);
+    assert(previewDiskFile(true, 6, 0, tagged).rgba == screen.rgba);
     hgr.resize(8184);
     assert(previewDiskFile(true, 8, 0, hgr).rgba == screen.rgba);
     assert(previewDiskFile(true, 6, 0x800, hgr).rgba.empty());

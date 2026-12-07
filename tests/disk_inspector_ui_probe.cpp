@@ -388,14 +388,9 @@ int main(int argc, char** argv)
             draw(inspector, ctrl, 720, 620, "iicplus_20s");
             draw(inspector, ctrl, 720, 620, nullptr, ImVec2(215, 110));
             draw(inspector, ctrl, 720, 620, "iicplus_hover", ImVec2(215, 110));
-            // Compare: pane 1 on "Drive in use", pane 2 on the next drive
-            // (the Disk II). Wide, each pane's two sides sit side by side;
-            // narrower, they stack inside the pane.
-            inspector.setCompare(true);
-            draw(inspector, ctrl, 900, 700, nullptr);
-            draw(inspector, ctrl, 900, 700, "iicplus_compare_900");
+            // The two physical sides still fit beside or below each other.
             draw(inspector, ctrl, 560, 900, nullptr);
-            draw(inspector, ctrl, 560, 900, "iicplus_compare_560");
+            draw(inspector, ctrl, 560, 900, "iicplus_narrow");
         }
     }
 

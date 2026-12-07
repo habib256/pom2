@@ -30,7 +30,7 @@
 
 #include "AtomicFileReplace.h"
 #include "DiskBuilder.h"
-#include "DiskCatalog.h"
+#include "diskcontents/DiskCatalog.h"
 #include "DiskImage.h"
 #include "TrackstarImage.h"
 #include "ProDOSDiskFs.h"

@@ -49,6 +49,7 @@
 #include "ProDOSHardDiskCard.h"
 #include "Settings.h"
 #include "Debugger_ImGui.h"
+#include "DiskLibrary_ImGui.h"
 #include "ScreenInspector_ImGui.h"
 #include "MemoryHeatmap_ImGui.h"
 #include "DebugCoordinator.h"
@@ -325,7 +326,10 @@ void MainWindow::registerPanelDraws()
     draw(P::TextEditor,   [this] { renderTextEditorWindow(); });
     // Always drawn: the frame it is closed stops the block maps it observes
     // (MainWindow_DiskInspector.cpp).
-    draw(P::DiskInspector, [this] { diskInspector_.render(*controller, show(P::DiskInspector)); },
+    draw(P::DiskInspector, [this] {
+        diskInspector_.render(*controller, show(P::DiskInspector),
+            [this](const std::string& path) { diskLibrary->openCatalog(path); });
+    },
          /*always=*/true);
     draw(P::PageMonitor,  [this] { renderPageMonitorWindow(); });
     draw(P::HgrSprite,    [this] { renderHgrSpriteWindow(); });

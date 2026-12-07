@@ -21,6 +21,7 @@ public:
     enum class Change { Added, Removed, Modified };
     struct Difference { Change kind; std::string path; std::string reason; };
 
+    static bool supportsPath(const std::string& path);
     bool open(const std::string& path, std::string& error);
     const std::vector<File>& files() const { return files_; }
     const std::string& volume() const { return volume_; }

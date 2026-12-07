@@ -442,10 +442,10 @@ set(SOURCES
     src/DiskImageWozFlux.cpp
     src/DiskImage_WriteBack.cpp
     src/DiskLibrary_ImGui.cpp
-    src/DiskLibrary_Catalog.cpp
-    src/DiskLibrary_BlockMap.cpp
-    src/DiskFilePreview.cpp
-    src/DiskCatalog.cpp
+    src/diskcontents/DiskContents_ImGui.cpp
+    src/DiskInspector_BlockMap.cpp
+    src/diskcontents/DiskFilePreview.cpp
+    src/diskcontents/DiskCatalog.cpp
     src/Dos33DiskFs.cpp
     src/ProDOSImageFile.cpp
     src/EchoPlusCard.cpp
@@ -1129,9 +1129,9 @@ set(POM2_FRONTEND_SOURCES
     src/BlockVolumeMap.cpp
     src/DiskSurface35.cpp
     src/DiskLibrary_ImGui.cpp
-    src/DiskLibrary_Catalog.cpp
-    src/DiskLibrary_BlockMap.cpp
-    src/DiskFilePreview.cpp
+    src/diskcontents/DiskContents_ImGui.cpp
+    src/DiskInspector_BlockMap.cpp
+    src/diskcontents/DiskFilePreview.cpp
     src/HdvController_ImGui.cpp
     src/JoystickInput.cpp
     src/JoystickPanel_ImGui.cpp
@@ -1260,6 +1260,7 @@ set(POM2_MACHINE_SOURCES
 
 set(POM2_MEDIA_HEADERS
     src/HeadTrail.h
+    src/hgrpaint/HgrPageTag.h
     src/Disk35Mfm.h
     src/Disk35Bitstream.h
     src/AtomicFileReplace.h
@@ -1272,7 +1273,7 @@ set(POM2_MEDIA_HEADERS
 )
 
 set(POM2_MEDIA_SOURCES
-    src/DiskCatalog.cpp
+    src/diskcontents/DiskCatalog.cpp
     src/CpmDiskFs.cpp
     src/Dos33DiskFs.cpp
     src/ApplesoftListing.cpp
@@ -2937,7 +2938,7 @@ endif()
 if(NOT EMSCRIPTEN)
 add_executable(pom2_disk
     src/pom2_disk.cpp
-    src/DiskCatalog.cpp
+    src/diskcontents/DiskCatalog.cpp
     src/Dos33DiskFs.cpp
     src/ProDOSImageFile.cpp
     src/TrackstarImage.cpp

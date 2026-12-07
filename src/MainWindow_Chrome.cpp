@@ -249,7 +249,7 @@ void MainWindow::renderCommandPalette()
     add("machine.hardreset","Machine", "Hard reset", "F12");
     add("machine.coldboot", "Machine", "Cold boot (wipe RAM)");
 #ifndef __EMSCRIPTEN__
-    add("machine.saveConfigProfile", "Machine", "Save configuration as...", "",
+    add("machine.saveConfigProfile", "Machine", "Save configuration profile as...", "",
         !settingsReadOnly() && !sessionMachineActive_);
     add("machine.openConfigProfile", "Machine", "Open configuration profile...", "",
         !settingsReadOnly());
@@ -330,7 +330,7 @@ void MainWindow::renderCommandPalette()
     add("memviewer.new",  "Tools", "New Memory Viewer");
     add("memviewer.hex",  "Tools", "Memory Viewer: hex view");
     add("memviewer.code", "Tools", "Memory Viewer: code view (the Debugger's listing)");
-    add("drive.chooseImage", "File", "Choose disk for active drive", "F2");
+    add("drive.chooseImage", "File", "Change disk…", "F2");
     add("help.shortcuts", "Help", "Keyboard shortcuts", "F1");
     add("help.about",  "Help", "About POM2");
     add("help.thanks", "Help", "Thank you (credits)");
@@ -462,7 +462,7 @@ void MainWindow::runCommand(const std::string& id)
     // Layout + interface
     if (id == "tools.sfx")   { showSfxEditor_ = !showSfxEditor_; return; }
     if (debugCoordinator_->runCommand(id)) return;          // memviewer.*
-    if (id == "drive.chooseImage") { openDiskLibraryForDrive(); return; }
+    if (id == "drive.chooseImage") { openDiskSwap(); return; }
     if (id == "help.shortcuts") { openShortcutHelp(); return; }
     if (id == "help.about")  { showAbout = true; return; }
     if (id == "help.thanks") { showThanks_ = true; return; }
@@ -580,7 +580,7 @@ void MainWindow::renderMenuBar()
                               "cached copy; the server is never written to.");
 #endif
         panelMenuItem(pom2::PanelId::DiskLibrary);
-        if (ImGui::MenuItem("Choose disk for active drive", "F2")) openDiskLibraryForDrive();
+        if (ImGui::MenuItem("Change disk…", "F2")) openDiskSwap();
 #ifdef __EMSCRIPTEN__
         if (ImGui::MenuItem(ICON_FA_ROCKET "  Boot A2FileCmd") &&
             pom2::loadBrowserBundledDisk("A2FILECMD")) {
@@ -711,21 +711,10 @@ void MainWindow::renderMenuBar()
         if (ImGui::MenuItem(ICON_FA_ROTATE_LEFT "  Reset (Ctrl-Reset)",     "F11")) controller->softReset();
         if (ImGui::MenuItem(ICON_FA_ARROWS_ROTATE "  Hard reset",             "F12")) controller->hardReset();
         if (ImGui::MenuItem(ICON_FA_POWER_OFF "  Cold boot (wipe RAM)"))          controller->coldBoot();
-#ifndef __EMSCRIPTEN__
-        if (ImGui::MenuItem("Save configuration as...", nullptr, false,
-                            !settingsReadOnly() && !sessionMachineActive_))
-            configProfileRequested_ = true;
-        if (ImGui::MenuItem("Open configuration profile...", nullptr, false, !settingsReadOnly()))
-            configProfileOpenRequested_ = true;
-#endif
         ImGui::Separator();
         if (ImGui::BeginMenu(ICON_FA_DESKTOP "  Profile")) {
-            // 5 canonical Apple II profiles. Selecting one triggers a
-            // full cold-reset via `applyProfile()`: new ROM, new char ROM,
-            // RAM wiped, slot cards re-plugged, CPU type reset to the
-            // profile default (overridable in Machine → CPU). Disk and HDV
-            // mounts persist across the switch so the user can test the
-            // same software stack under different models.
+            // `applyProfile()` cold-boots the chosen model with its ROMs,
+            // CPU and slot cards. Mounted disks survive the switch.
             for (pom2::SystemProfile p : pom2::allProfiles()) {
                 const auto& cfg = pom2::profileConfig(p);
                 const bool selected = (activeProfile == p);
@@ -744,68 +733,13 @@ void MainWindow::renderMenuBar()
             ImGui::TextDisabled("Mounted disks survive the switch.");
             ImGui::EndMenu();
         }
-        // CPU type selector. Three settings:
-        //   * Auto (profile default) — NMOS for II/II+, CMOS for IIe/IIc/IIc+
-        //   * NMOS 6502 — force NMOS regardless of profile (e.g. test
-        //     IIe NMOS-unenhanced behaviour)
-        //   * 65C02 — force CMOS (e.g. run NMOS-era software on 65C02)
-        // Persisted to settings as `cpu_mode_override` so the choice
-        // survives a relaunch. A profile switch re-applies the override.
-        M6502::CpuMode curCpu;
-        { auto st = controller->lockState(); curCpu = st.cpu().getCpuMode(); }
-        const std::string curOverride = settings->getString("cpu_mode_override", "auto");
-        if (ImGui::BeginMenu(ICON_FA_MICROCHIP "  CPU")) {
-            const auto& cfg = pom2::profileConfig(activeProfile);
-            // CMOS-only machines (//c, //c+, enhanced //e, PAL variants) have
-            // a 65C02 soldered in — an NMOS override is physically impossible
-            // AND freezes their 65C02 ROMs (KIL opcodes). resolveCpuMode()
-            // clamps it; mirror that here so the menu can't re-arm the freeze.
-            const bool cmosOnly = (cfg.defaultCpu == M6502::CpuMode::CMOS);
-            const char* profileLabel = cmosOnly ? "65C02" : "NMOS 6502";
-            char autoLabel[64];
-            std::snprintf(autoLabel, sizeof(autoLabel),
-                "Auto (profile default: %s)", profileLabel);
-            if (ImGui::MenuItem(autoLabel, nullptr, curOverride == "auto")) {
-                settings->setString("cpu_mode_override", "auto");
-                settings->save();
-                auto st = controller->lockState();
-                st.cpu().setCpuMode(cfg.defaultCpu);
-                controller->rewind().clear();   // its frames name the other CPU
-            }
-            ImGui::BeginDisabled(cmosOnly);
-            // On a CMOS-only profile the NMOS override is inert (clamped), so
-            // never show it checked there — the running CPU is 65C02.
-            if (ImGui::MenuItem(ICON_FA_MICROCHIP "  NMOS 6502", nullptr,
-                                !cmosOnly &&
-                                (curOverride == "nmos" ||
-                                 (curOverride == "auto" && curCpu == M6502::CpuMode::NMOS
-                                  && curOverride != "65c02")))) {
-                settings->setString("cpu_mode_override", "nmos");
-                settings->save();
-                auto st = controller->lockState();
-                st.cpu().setCpuMode(M6502::CpuMode::NMOS);
-                controller->rewind().clear();   // its frames name the other CPU
-            }
-            ImGui::EndDisabled();
-            if (ImGui::MenuItem(ICON_FA_MICROCHIP "  65C02 (CMOS)", nullptr,
-                                curOverride == "65c02" ||
-                                (curOverride == "auto" && curCpu == M6502::CpuMode::CMOS
-                                 && curOverride != "nmos"))) {
-                settings->setString("cpu_mode_override", "65c02");
-                settings->save();
-                auto st = controller->lockState();
-                st.cpu().setCpuMode(M6502::CpuMode::CMOS);
-                controller->rewind().clear();   // its frames name the other CPU
-            }
-            ImGui::Separator();
-            ImGui::TextDisabled("NMOS = original 1975. Disables");
-            ImGui::TextDisabled("STZ/BRA/PHX/etc. and SMB/RMB/");
-            ImGui::TextDisabled("BBR/BBS extensions.");
-            ImGui::TextDisabled("Override persists across profile");
-            ImGui::TextDisabled("switches (NMOS ignored on 65C02-");
-            ImGui::TextDisabled("only models: //c, //c+, enh. //e).");
-            ImGui::EndMenu();
-        }
+#ifndef __EMSCRIPTEN__
+        if (ImGui::MenuItem("Save configuration profile as...", nullptr, false,
+                            !settingsReadOnly() && !sessionMachineActive_))
+            configProfileRequested_ = true;
+        if (ImGui::MenuItem("Open configuration profile...", nullptr, false, !settingsReadOnly()))
+            configProfileOpenRequested_ = true;
+#endif
         ImGui::Separator();
         {
             // `keyboard_alt_apple_keys` — until 2026-09-17 settable only by
@@ -1285,8 +1219,7 @@ void MainWindow::renderMenuBar()
         pom2::menuHeading("Debugging");
         panelMenuItem(pom2::PanelId::Debugger);
         panelMenuItem(pom2::PanelId::Watch);
-        panelMenuItem(pom2::PanelId::MemHeatmap);
-        if (ImGui::BeginMenu("Memory")) {
+        if (ImGui::BeginMenu(ICON_FA_MEMORY "  Memory")) {
             panelMenuItem(pom2::PanelId::MemViewer);
             if (ImGui::MenuItem(ICON_FA_PLUS "  New Memory Viewer"))
                 (void)debugCoordinator_->openNewViewer();
@@ -1301,6 +1234,7 @@ void MainWindow::renderMenuBar()
             }
             ImGui::EndMenu();
         }
+        panelMenuItem(pom2::PanelId::MemHeatmap);
         panelMenuItem(pom2::PanelId::ScreenInspector);
         panelMenuItem(pom2::PanelId::PageMonitor);
         panelMenuItem(pom2::PanelId::DiskInspector);
@@ -1476,7 +1410,7 @@ void MainWindow::renderShortcutHelp()
         ImGui::BulletText("Ctrl+Down  Run to cursor     Tab  Follow the PC");
     } else if (shortcutHelpPanel_ == "Disk Library" || shortcutHelpPanel_ == "Drives") {
         ImGui::TextUnformatted("Disks");
-        ImGui::BulletText("F2  Choose a disk for the active drive without rebooting");
+        ImGui::BulletText("F2  Change a floppy disk without rebooting");
         ImGui::BulletText("Right-click a library image for more mount options");
     } else if (shortcutHelpPanel_ == "Disk Inspector") {
         ImGui::TextUnformatted("Disk Inspector");
@@ -1500,7 +1434,7 @@ void MainWindow::renderShortcutHelp()
 
     static constexpr const char* actions[] = {
         "Keyboard shortcuts / game menu in fullscreen",
-        "Choose disk for active drive / onscreen keyboard in fullscreen",
+        "Change a floppy disk (GUI and fullscreen)",
         "Pause / Resume",
         "Toggle 1x / last speed",
 #ifdef __EMSCRIPTEN__
@@ -1525,6 +1459,7 @@ void MainWindow::renderShortcutHelp()
         }
         ImGui::EndTable();
     }
+    ImGui::TextDisabled("Shift+F2   On-screen keyboard in fullscreen");
     if (ImGui::Button("Close") || close || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
         ImGui::CloseCurrentPopup();
     ImGui::EndPopup();

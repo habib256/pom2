@@ -210,9 +210,8 @@ as…**; **Previous layout** undoes the last layout you chose.
 
 In **Tools**, the Paint Editor, HGR Sprite Editor, Speaker SFX editor and AY
 Keyboard appear directly below the command palette. In the **Debugging** section,
-**Memory Heatmap** appears after Watch, directly above **Memory**. The other memory
-views are grouped under **Memory**. **Beam Inspector**, **Page Inspector** and
-**Disk Inspector** appear directly below **Memory**.
+the **Memory** submenu appears after **Watch**, directly above **Memory Heatmap**.
+**Beam Inspector**, **Page Inspector** and **Disk Inspector** follow the heatmap.
 
 **Tools → Memory → Memory viewer** shows memory as hex: every row starts with its
 address and the bank it is in, as the Debugger names it (`main:$0800`,
@@ -273,16 +272,23 @@ runs from dark blue (zero) to pale gold (50 or more). Untick **Color** for
 grayscale. **Show head** marks the head track with a ring and its angular
 position with a coral dot. A tilde marks an angle estimated from the nibble
 cursor. The head updates live. **Refresh** captures writes to the surface.
-**Compare drives** stacks the disks in narrow windows.
+The **Disk contents** button at the bottom opens the selected drive's file
+catalog. **View disk** shows the live surface or block activity for DOS and
+unrecognised volumes. ProDOS floppies offer **View disk** and **Block map**.
+ProDOS hard disks show **Block map**, including allocation and live access
+in the same view. The block grid adapts to the available space, with the
+colour legend below it. Hover a block to see what it holds, or click it to
+highlight the blocks it shares with the same file. For 5.25-inch sector
+images, **Refresh** rereads the saved allocation from the image.
 
-**Timing** appears when the displayed 5.25-inch WOZ disk contains recorded
-FLUX tracks. In **Compare drives**, each pane offers it for its own disk.
+The **Timing** tab appears when the selected 5.25-inch WOZ disk contains
+recorded FLUX tracks.
 Select **Timing** for the interval histogram and pick a quarter-track in **Track**. The
 chart uses the mounted image's 125 ns ticks, includes the interval across
 the end of the revolution, and counts intervals of 16 µs or more separately.
 The vertical scale shows the count per bin. Hover a bar for its exact
 interval, count and share of all transitions. **Refresh** takes a new snapshot
-after writes. Use **Surface** to return to the head and density view.
+after writes. Use **View disk** to return to the head and density view.
 
 **Head trail** (on by default) leaves a ring on every track the head has
 passed over, in the Memory Heatmap's colours: blue where it read, red where
@@ -308,9 +314,9 @@ on blocks used earlier and a ring on the last one. Hover a block for its
 number and the file it belongs to. A volume that is not ProDOS shows its
 contents only.
 
-The drive list's first entry, **Drive in use**, is the default: the window
-follows the drive or volume being read or written, and stays on it when the
-machine stops using disks. Pick a drive in the list to keep the window on it.
+Choose a drive at the top of **Disk Inspector**. **Drive in use** is the
+default. It follows the drive or volume being read or written, and stays on
+it when the machine stops using disks.
 
 In **Devices → Internal Disks & Media**, expand a drive to browse for an
 image, mount it or eject it. **Show unassigned units** reveals empty SmartPort
@@ -442,8 +448,7 @@ external 3.5-inch mechanisms at the top. Click an empty drive picture to choose
 an image, or drop a file onto it from your computer on desktop or in the
 browser canvas. Disk Library drag-and-drop works inside the application. POM2 inserts it into that drive
 without restarting your game. Eject a mounted disk before inserting another.
-Use **Search disk images** below the mounted disks. In F2 insert-only mode,
-the search is below the drive and disk-set controls. The **All media** tab
+Use **Search disk images** below the mounted disks. The **All media** tab
 searches 5¼-inch, 3½-inch, hard-disk and Floppy Emu images together.
 Results stay grouped by medium, so a WOZ offered
 for more than one drive keeps the correct mount options in each group. The
@@ -455,18 +460,13 @@ selector; the image is uploaded into browser memory.
 The doors, activity lights and mounted disk names follow the machine.
 
 Right-click a ProDOS or DOS 3.3 sector image and choose **View contents**
-to browse it before mounting. Select a file to preview plain text,
+to browse it before mounting. Use **Mounted disks** to switch to a disk
+already in a drive. In **Files**, search by name or path and use **↑** and
+**↓** to move among matching files. Select a file to preview plain text,
 Applesoft or Integer BASIC, or a Hi-Res or Double Hi-Res screen. The
-preview also supports PackBytes-compressed ProDOS FOT screens. **Extract**
-saves the original file bytes.
-
-**Compare with another image…** shows additions, removals and the reason
-for each changed file on a volume with the same filesystem. For ProDOS,
-**Block map** shows boot blocks, directories, bit maps, index blocks,
-file data and free space. Select a file and use **Find selected file** to
-jump to its blocks. Selecting an owned block selects its file in the
-catalog. In a comparison, an amber outline marks blocks that changed.
-Select one to see its use in both images and the first differing byte.
+preview also supports PackBytes-compressed ProDOS FOT screens. Drag the
+divider between **Files** and the preview to resize them. Right-click a
+file and choose **Extract to…** to save its original bytes.
 
 Trackstar `.app` captures can be opened as write-protected WOZ disk
 images. POM2 preserves recorded track lengths and half tracks and uses
@@ -651,8 +651,8 @@ game-port mapping as well.
 
 With a **SNES MAX** card installed, the first two mapped gamepads feed its
 two SNES ports (D-pad, four face buttons, Select/Start and shoulder buttons).
-They stop driving the Apple game port and keyboard shortcuts. Use **F1/F2**
-for kiosk controls: the pads' Start/Select now belong to the guest.
+They stop driving the Apple game port and keyboard shortcuts. Use **F1** and **Shift+F2**
+for the kiosk menu and keyboard: the pads' Start/Select now belong to the guest.
 
 The clickable **Apple Keyboard** selects the //c photo for //c, //c PAL and
 //c+ machines, and the //e photo for other profiles. Both skins use the same
@@ -698,7 +698,7 @@ state; v7
 | **Alt+Enter** / Alt+keypad Enter | Switch between fullscreen with mouse capture and the windowed interface with a free pointer |
 | **Ctrl+Alt+G** / middle mouse button | Toggle mouse capture for an installed Mouse Card |
 | **F1** | Shortcut help for the focused window. Game menu in fullscreen. |
-| **F2** | Choose a disk for the active drive. On-screen keyboard in fullscreen. |
+| **F2** | Change a floppy disk without rebooting, in the window or in kiosk mode. |
 | **F3** | Pause or resume emulation |
 | **F4** | Switch between 1× and the last non-normal speed |
 | **F5** | Run to cursor in the focused desktop debugger. In the browser, use the button or **Ctrl+Down**. |
@@ -720,12 +720,13 @@ state; v7
 Both reset keys preserve RAM. F11 also preserves A/X/Y; F12 clears them.
 Use **Machine → Cold boot (wipe RAM)** for a fresh power-on memory state.
 
-In the windowed interface, **F2** opens the Disk Library in insert-only
-mode. It uses the drive currently in use, or the selected drive on the
-primary Disk II when no drive is busy. On a //c Plus the internal 3.5-inch
-drive is the idle default. Select an image or another side of the mounted
-disk set to insert it without rebooting. **Back to library** restores the
-normal browsing and boot actions.
+**F2** opens **Change disk** in the windowed interface and in kiosk mode.
+The selector shows the active or recently used floppy drive and its mounted
+image. For a two-disk set, press **Enter** to insert the other disk. For larger
+sets, pick a disk with the arrow keys, then press **Enter**. Use **Choose
+another image…** to search the library for images compatible with the
+selected drive. **Esc** or **F2** cancels. Inserting a disk preserves the
+machine's previous running or paused state.
 
 A Mouse Card normally belongs in **slot 4** on a //e: slot 3's internal
 80-column firmware can hide it from guest software. **View → Capture mouse**
@@ -738,7 +739,7 @@ Fullscreen is POM2's **kiosk mode**: the Apple II picture fills the view,
 without the desktop panels. Switching views leaves the emulated machine running.
 
 In kiosk mode, **F1 / gamepad Start** opens the game menu to change disks,
-restart or exit. **F2 / Select** opens the live on-screen keyboard. Navigate
+restart or exit. **Shift+F2 / gamepad Select** opens the live on-screen keyboard. Navigate
 with arrows or the D-pad, confirm with Enter / A, and go back with Esc / B.
 During play, **F3** pauses or resumes, **F6** rewinds if recording is enabled,
 and **F11 / F12** reset. **F4** changes speed and **F9** captures the Apple II
@@ -1388,7 +1389,7 @@ included):
 | `Ctrl+Alt+Shift+0` | Save to a new timestamped file, adding a suffix when the name is taken |
 ### Named configurations
 
-On the desktop, choose **Machine → Save configuration as…** to save the
+On the desktop, choose **Machine → Save configuration profile as…** to save the
 current Apple II model, cards, display, speed, and window layout under a
 new name. Choose **Machine → Open configuration profile…**, select your
 profile, and click **Restart and open**. POM2 closes the current machine
@@ -1402,7 +1403,7 @@ POM2 --config-profile "French Touch PAL"
 ```
 
 Each named configuration keeps its own settings and layout. Changes made
-while running it are saved there. Use **Save configuration as…** with a
+while running it are saved there. Use **Save configuration profile as…** with a
 new name to make another copy. Use **Save session** to capture the running
 program and memory as well.
 

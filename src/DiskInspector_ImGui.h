@@ -29,6 +29,9 @@
 #include "DiskInspectorPane.h"
 #include "DiskInspectorView.h"
 
+#include <functional>
+#include <string>
+
 class EmulationController;
 
 namespace pom2 {
@@ -38,27 +41,28 @@ public:
     DiskInspectorWindow();
     /// Every frame, open or not: the frame it is closed, the block devices
     /// it observes are let go. Takes the machine lock itself to read snapshots.
-    void render(EmulationController& ctl, bool& open);
+    using OpenContents = std::function<void(const std::string&)>;
+    void render(EmulationController& ctl, bool& open, const OpenContents& openContents = {});
     /// Show device `id` in the first pane, pinned (Slot Config's Inspect).
     void inspect(int id);
     /// With the GL context current, before it goes.
     void releaseTextures();
-    /// The "Compare drives" tick (the probe sets it; a user ticks it).
-    void setCompare(bool on) { compare_ = on; }
     /// The "Contents" tick before the user touches it (the probe).
     void setContents(bool on) { contents_ = on; }
-    void setTiming(bool on) { panes_[0].showTiming = on; }
+    void setTiming(bool on) {
+        pane_.showTiming = on;
+        pane_.requestTiming = true;
+    }
     /// The Fade slider, in seconds (setting `disk_inspector_fade`).
     void setFadeSeconds(float s) { fade_ = diskview::clampFade(s); }
     float fadeSeconds() const { return fade_; }
 
 private:
-    DiskInspectorPane panes_[2];
-    diskview::Follow follow_[2];
+    DiskInspectorPane pane_;
+    diskview::Follow follow_;
     diskview::TrailTime time_;   // what the marks fade by (DiskInspectorView.h)
     float fade_ = diskview::kDefaultFadeSeconds;
     bool contents_ = true;
-    bool compare_ = false;
     bool focus_ = false;
     bool followRead_ = false;   // the follow choices read from ImGui's state storage
 };

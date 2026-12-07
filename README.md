@@ -126,8 +126,7 @@ that carries its own `.m3u` playlist mounts the disk the playlist names
 first, and the change button offers the playlist's disks in its order.
 Trackstar captures (`.app`) open as write-protected WOZ images. In the
 Disk Library, open **View contents** to inspect and extract files from
-ProDOS and DOS 3.3 sector images, or **Compare with another image…** to
-find file differences before mounting.
+ProDOS and DOS 3.3 sector images.
 
 New to the Apple II? With no disk inserted the machine keeps trying to boot, so
 press **F11** to reach the BASIC prompt, type `PRINT "HELLO, APPLE II!"` and
@@ -289,7 +288,7 @@ after boot to avoid its self-test. [Scope and validation](docs/hardware/sirius-j
 | Key | Action |
 |---|---|
 | **F1** | Contextual shortcut help (game menu in fullscreen) |
-| **F2** | Choose a disk for the active drive without rebooting (on-screen keyboard in fullscreen) |
+| **F2** | Change a floppy disk without rebooting, including in fullscreen |
 | **F3** | Pause or resume emulation |
 | **F4** | Switch between 1× and the last non-normal speed |
 | **F5** | Run to cursor in the focused desktop debugger |
@@ -304,7 +303,7 @@ after boot to avoid its self-test. [Scope and validation](docs/hardware/sirius-j
 | **Ctrl+Shift+P** | Open the command palette |
 | **Ctrl+V** | Paste text into the Apple II |
 
-In fullscreen, **F1** opens the game menu and **F2** the on-screen keyboard.
+In fullscreen, **F1** opens the game menu and **Shift+F2** the on-screen keyboard.
 The [user guide](docs/USER-GUIDE.md#fullscreen-evenings) lists the controls
 available during play and inside the menu.
 

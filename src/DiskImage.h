@@ -162,6 +162,7 @@ public:
     void eject();
 
     bool        isLoaded()       const { return loaded; }
+    uint64_t    mountId()        const { return loaded ? lineage_ : 0; }
     const std::string& getPath() const { return path; }
     /// The file that holds the disk as the guest sees it: the image, or the
     /// sibling this mount saves to since another program changed the image

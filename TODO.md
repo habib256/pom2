@@ -135,6 +135,8 @@ by an allow-list (the outside-world exceptions are named in the test).
 | [STORAGE-017](docs/backlog/storage.md#storage-017) | Left: A2R 3 checked on a real capture (A2R 2/3, ShrinkIt, DiskCopy and multi-disk archives shipped 2026-11-24). |
 | [UI-020](docs/backlog/ui-debugger.md#ui-020) | Speak what changes on screen, from the existing screen-text decoder. |
 | [UI-023](docs/backlog/ui-debugger.md#ui-023) | Idea (2026-11-28): a disk view — the head's position on the platter and what it reads (fields, sectors, reads/writes fading); design first. |
+| [UI-029](docs/backlog/ui-debugger.md#ui-029) | Study A2FileCMD's file viewers and extend **Disk contents** with Apple II previews, PT3 playback, and host-readable export for formats such as Extasie. |
+| [UI-030](docs/backlog/ui-debugger.md#ui-030) | Import a host file into the selected disk from **Disk contents**, reusing the DOS 3.3 and ProDOS writers. |
 | [UI-009](docs/backlog/ui-debugger.md#ui-009) | Decided 2026-11-25: hover preview from libretro's Apple II thumbnails. First the woz-a-day DAT (libretro-database), then the thumbnail set; a disk with no picture shows nothing (no fallback capture). |
 | [CARDS-017](docs/backlog/cards.md#cards-017) | Hayes AT layer on the SSC for ProTERM BBS dialling. |
 

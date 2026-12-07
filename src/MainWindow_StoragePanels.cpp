@@ -56,6 +56,7 @@
 #include "ProDOSBlockCard.h"
 #include "ProDOSHardDiskCard.h"
 #include "ProDOSVolume.h"
+#include "ProgramLoad.h"
 #include "ResourcePaths.h"
 #include "Settings.h"
 #include "SmartPort35Unit.h"
@@ -69,6 +70,7 @@
 #include "WozCompat.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "Utf8Path.h"
 
 #include <algorithm>
@@ -339,54 +341,82 @@ void MainWindow::renderDiskPanelWindow()
     }
 }
 
-void MainWindow::openDiskLibraryForDrive()
+void MainWindow::openDiskSwap()
 {
-    const auto drives = collectDrivePictures();
+    if (diskSwapHold_ || ImGui::GetTopMostPopupModal()) return;
+    auto drives = collectDrivePictures(true);
+    using Kind = pom2::DrivePictureKind;
+    drives.erase(std::remove_if(drives.begin(), drives.end(), [](const auto& drive) {
+        return drive.kind != Kind::DiskII && drive.kind != Kind::Floppy35;
+    }), drives.end());
     if (drives.empty()) {
-        tapeStatusMessage = "No drive available";
-        tapeStatusUntil = lastFrameTime + 4.0;
+        showDiskRefusal({}, "This machine has no floppy drive.");
         return;
     }
-
-    auto active = std::find_if(drives.begin(), drives.end(),
-                               [](const auto& drive) { return drive.busy; });
-    if (active == drives.end() && drives.front().slot >= 0) {
-        auto state = controller->lockState();
-        if (auto* disk = primaryDiskII()) {
-            active = std::find_if(drives.begin(), drives.end(), [&](const auto& drive) {
-                return drive.slot == disk->getSlot() && drive.bay == disk->getActiveDrive();
-            });
-        }
+    const auto active = std::min_element(drives.begin(), drives.end(), [](const auto& a, const auto& b) {
+        if (a.busy != b.busy) return a.busy;
+        if (a.lastUseAge != b.lastUseAge) return a.lastUseAge < b.lastUseAge;
+        return a.loaded && !b.loaded;
+    });
+    const auto selected = static_cast<std::size_t>(active - drives.begin());
+    driveRewindHold(false);
+    if (kioskMenuOpen_) {
+        kioskMenuOpen_ = false;
+        kioskSetPaused(false);
     }
-    diskLibraryTarget_ = active == drives.end() ? drives.front() : *active;
-    diskLibraryTargetProfile_ = activeProfile;
-    show(pom2::PanelId::DiskLibrary) = true;
-    diskLibraryFocusRequested_ = true;
+    diskSwapProfile_ = activeProfile;
+    diskSwapRestoreGrab_ = mouseGrabbed_;
+    setMouseGrab(false);
+    diskSwapHold_ = std::make_unique<pom2::MachineHold>(*controller);
+    diskSwapHold_->engage();
+    controller->memory().releaseHeldKeys();
+    diskLibrary->beginDiskSwap(std::move(drives), selected);
+}
+
+void MainWindow::renderDiskSwap()
+{
+    if (!diskSwapHold_) return;
+    pom2::DrivePicture target;
+    std::string path;
+    if (!diskLibrary->renderDiskSwap(target, path, diskSwapProfile_ != activeProfile)) return;
+
+    if (!path.empty() && path != target.path) {
+        const auto drives = collectDrivePictures();
+        const auto current = std::find_if(drives.begin(), drives.end(), [&](const auto& drive) {
+            return drive.slot == target.slot && drive.bay == target.bay && drive.kind == target.kind;
+        });
+        bool mounted = false;
+        if (current == drives.end() || current->path != target.path || current->loaded != target.loaded) {
+            showDiskRefusal(path, "The selected drive changed. Press F2 to choose a disk again.");
+        } else if (target.slot >= 0) {
+            mounted = swapDriveDisk(target, path);
+        } else {
+            // The Sony mount flushes the outgoing medium before replacing it.
+            const auto source = pom2::resolveMediaSource(path, pom2::mediaCacheDir());
+            if (!source.ok) showDiskRefusal(path, source.error);
+            else if (classifyDiskForSlot(source.localPath) != DiskSlotClass::Sony35)
+                showDiskRefusal(path, "The selected drive takes 3.5-inch disk images.");
+            else {
+                const auto result = storageCoordinator_->mountDisk35(
+                    *controller, *settings, target.bay, source.localPath, /*onboard=*/true);
+                mounted = result.ok;
+                if (!mounted) showDiskRefusal(path, result.error);
+                else {
+                    tapeStatusMessage = target.label + ": " + pom2::mediaDisplayName(path);
+                    tapeStatusUntil = lastFrameTime + 5.0;
+                }
+            }
+        }
+        if (mounted) noteLibraryRecent(path);
+    }
+    if (diskSwapHold_->resumesRunning()) controller->speaker().reset();
+    diskSwapHold_.reset();
+    if (diskSwapRestoreGrab_ && inputWindowFocused_ && !diskRefusalPending_) setMouseGrab(true);
 }
 
 void MainWindow::renderDiskLibraryWindow()
 {
     if (!show(pom2::PanelId::DiskLibrary)) return;
-    if (diskLibraryFocusRequested_) {
-        ImGui::SetNextWindowFocus();
-        diskLibraryFocusRequested_ = false;
-    }
-    if (diskLibraryTarget_) {
-        const auto drives = collectDrivePictures();
-        const auto& target = *diskLibraryTarget_;
-        const auto current = std::find_if(drives.begin(), drives.end(), [&](const auto& drive) {
-            return drive.slot == target.slot && drive.bay == target.bay && drive.kind == target.kind;
-        });
-        if (diskLibraryTargetProfile_ != activeProfile || current == drives.end()) {
-            diskLibraryTarget_.reset();
-            show(pom2::PanelId::DiskLibrary) = false;
-            tapeStatusMessage = "Drive changed. Press F2 to choose a disk for the current drive.";
-            tapeStatusUntil = lastFrameTime + 5.0;
-            return;
-        }
-        diskLibraryTarget_ = *current;
-    }
-
     // Default position: right column of the curated 1568×850 layout,
     // flush against the screen window. 435 px wide × 745 px tall =
     // enough for the 3-tab table + the search/sort header without
@@ -484,39 +514,7 @@ void MainWindow::renderDiskLibraryWindow()
     lists.recents      = libraryRecents_;
 
     const auto r = diskLibrary->render("Disk Library", show(pom2::PanelId::DiskLibrary),
-                                       mounted, lists,
-                                       diskLibraryTarget_ ? &*diskLibraryTarget_ : nullptr);
-
-    if (diskLibraryTarget_ && !r.requestTargetMount.empty()) {
-        const auto& target = *diskLibraryTarget_;
-        const auto& path = r.requestTargetMount;
-        if (path != target.path) {
-            bool mountedTarget = false;
-            if (target.slot >= 0) {
-                mountedTarget = swapDriveDisk(target, path);
-            } else {
-                // The normal Sony mount flushes the outgoing medium before
-                // replacing it. A bad image must leave the current disk in.
-                const auto source = pom2::resolveMediaSource(path, pom2::mediaCacheDir());
-                if (!source.ok) showDiskRefusal(path, source.error);
-                else if (classifyDiskForSlot(source.localPath) != DiskSlotClass::Sony35)
-                    showDiskRefusal(path, "The selected drive takes 3.5-inch disk images.");
-                else {
-                    const auto result = storageCoordinator_->mountDisk35(
-                        *controller, *settings, target.bay, source.localPath, /*onboard=*/true);
-                    mountedTarget = result.ok;
-                    if (!mountedTarget) showDiskRefusal(path, result.error);
-                    else {
-                        tapeStatusMessage = target.label + ": " + pom2::mediaDisplayName(path);
-                        tapeStatusUntil = lastFrameTime + 5.0;
-                    }
-                }
-            }
-            if (mountedTarget) noteLibraryRecent(path);
-        }
-    }
-    if (r.leaveTargetMode || !show(pom2::PanelId::DiskLibrary)) diskLibraryTarget_.reset();
-
+                                       mounted, lists);
 
     if (!r.toggleFavourite.empty()) {
         auto it = std::find(libraryFavourites_.begin(),

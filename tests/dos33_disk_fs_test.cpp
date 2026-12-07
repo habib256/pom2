@@ -393,10 +393,32 @@ void testEmptyPayload()
     }
 }
 
+void testTaggedHgrFile()
+{
+    std::ifstream input("disks_5.4/A2FILECMD-DOS3.3-1.0.dsk", std::ios::binary);
+    std::vector<uint8_t> image{std::istreambuf_iterator<char>(input), {}};
+    Dos33Disk disk;
+    std::string error;
+    CHECK(disk.open(std::move(image), SectorOrder::Dos, error));
+
+    std::vector<uint8_t> raw;
+    CHECK(disk.readFile("TIGER", raw, error));
+    CHECK(raw.size() == 8192);
+    uint16_t address = 0xFFFF;
+    CHECK(Dos33Disk::payload(0x04, raw, &address) == raw);
+    CHECK(address == 0);
+
+    if (raw.size() == 8192) {
+        raw.back() = 0xFF;
+        CHECK(Dos33Disk::payload(0x04, raw).empty());
+    }
+}
+
 int main()
 {
     testBrokenCatalogLink();
     testEmptyPayload();
+    testTaggedHgrFile();
     testVolume();
     testProdosOrder();
     testWrongExtension();

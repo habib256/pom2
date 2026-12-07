@@ -45,20 +45,19 @@
 #ifndef POM2_DISK_LIBRARY_IMGUI_H
 #define POM2_DISK_LIBRARY_IMGUI_H
 
-#include "BlockVolumeMap.h"
-#include "DiskCatalog.h"
-#include "DiskFilePreview.h"
+#include "diskcontents/DiskCatalog.h"
+#include "diskcontents/DiskFilePreview.h"
+#include "DriveRack_ImGui.h"
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <ctime>
 #include <string>
 #include <vector>
 
 namespace pom2 {
-
-struct DrivePicture;
 
 class DiskLibrary_ImGui
 {
@@ -104,7 +103,6 @@ public:
 
     struct Result {
         std::string requestTargetMount;
-        bool leaveTargetMode = false;
         // 5.25" floppy — empty string = no action.
         std::string request525InsertAndBoot;
         std::string request525InsertOnly;
@@ -185,8 +183,19 @@ public:
     Result render(const char*               title,
                   bool&                     open,
                   const CurrentlyMounted&   mounted,
-                  const Lists&              lists,
-                  const DrivePicture*       target = nullptr);
+                  const Lists&              lists);
+    void beginDiskSwap(std::vector<DrivePicture> drives, std::size_t selected);
+    /// True when the dialog closes. A nonempty path requests insertion.
+    bool renderDiskSwap(DrivePicture& drive, std::string& path, bool cancel);
+
+    /// The catalog window is drawn independently of Disk Library.
+    void openCatalog(const std::string& path);
+    struct MountedDisk {
+        std::string location;
+        std::string path;
+    };
+    using ListMountedDisks = std::function<std::vector<MountedDisk>()>;
+    void renderCatalog(const ListMountedDisks& listMounted = {});
 
     /// Force a re-scan on the next frame. The host calls this when IT
     /// changed the folder the panel lists — a new blank diskette, say —
@@ -219,32 +228,28 @@ private:
     // UI state — survive between frames so search input / sort choice
     // stick.
     char searchBuf_[128]   = "";
+    char swapSearch_[128] = "";
+    std::vector<DrivePicture> swapDrives_;
+    std::size_t swapDrive_ = 0;
+    int swapSide_ = -1;
+    bool swapOpening_ = false, swapBrowse_ = false, swapFocusSearch_ = false;
     bool needsRescan_      = true;
-    void renderCatalog();
-    void openCatalog(const std::string& path, bool compare);
     void selectCatalogFile(int index);
+    void extractCatalogFile(const std::string& destination);
+    void updateCatalogRows();
+    bool renderCatalogFiles();
     void renderCatalogPreview();
-    void renderCatalogBlocks();
-    void resetCatalogComparison();
-
-    struct CatalogAllocation {
-        diskview::BlockVolumeScan scan;
-        std::vector<std::string> paths;
-        void advance(const std::vector<uint8_t>& image);
-        const std::string& ownerAt(std::size_t block) const;
-    };
-
-    DiskCatalog catalog_, catalogCompared_;
-    CatalogAllocation catalogAllocation_, catalogComparedAllocation_;
+    DiskCatalog catalog_;
     DiskFilePreview catalogPreview_;
     unsigned int catalogPreviewTexture_ = 0;
-    int catalogBlock_ = -1;
-    std::vector<DiskCatalog::Difference> catalogDiff_;
     std::string catalogPath_, catalogError_;
-    std::array<char, 4096> catalogOther_{}, catalogOutput_{};
+    std::array<char, 4096> catalogOutput_{};
+    std::array<char, 128> catalogSearch_{};
+    std::vector<int> catalogRows_;
     int catalogSelection_ = -1;
     bool catalogPreviewResetScroll_ = false;
-    bool catalogOpen_ = false, catalogComparing_ = false, catalogHasDiff_ = false;
+    bool catalogFocusRequested_ = false;
+    bool catalogOpen_ = false;
     // Stashed for the duration of render() so the 5.25" context-menu callback
     // can enumerate every plugged DiskII card/drive as a mount target.
     const CurrentlyMounted* mounted_ = nullptr;
@@ -322,7 +327,6 @@ private:
     void renderAllTab(const CurrentlyMounted& mounted, Result& r,
                       const DrivePicture* target = nullptr);
     void renderSearch();
-    void renderTarget(const CurrentlyMounted& mounted, const DrivePicture& target, Result& r);
     void onTargetLeft(const std::string& path, Result& r);
 
     void on525Left   (const std::string& path, Result& r);

@@ -2,6 +2,8 @@
 #ifndef POM2_DRIVE_RACK_IMGUI_H
 #define POM2_DRIVE_RACK_IMGUI_H
 
+#include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -19,6 +21,7 @@ struct DrivePicture {
     /// mediaSetOf), itself included, with the names to show; empty or one
     /// entry when there is nothing to change to.
     std::vector<std::string> diskSet, diskSetNames;
+    uint32_t lastUseAge = std::numeric_limits<uint32_t>::max();
 };
 // Value-only renderer: no machine access, file I/O or texture ownership.
 struct DriveRackAction {

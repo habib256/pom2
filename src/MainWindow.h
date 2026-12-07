@@ -142,6 +142,7 @@ namespace pom2 {
     class AbstractionLevels_ImGui;
     class Keyboard_ImGui;
     enum class SystemProfile;
+    class MachineHold;
     enum class CharRomLocale : uint8_t;
 }
 class MemoryViewer_ImGui;
@@ -444,9 +445,9 @@ private:
     pom2::DiskController_ImGui*                              diskPanel = nullptr;
     std::unique_ptr<pom2::Disk35Controller_ImGui> disk35Panel;
     std::unique_ptr<pom2::DiskLibrary_ImGui>      diskLibrary;
-    std::optional<pom2::DrivePicture> diskLibraryTarget_;
-    pom2::SystemProfile diskLibraryTargetProfile_{};
-    bool diskLibraryFocusRequested_ = false;
+    std::unique_ptr<pom2::MachineHold> diskSwapHold_;
+    pom2::SystemProfile diskSwapProfile_{};
+    bool diskSwapRestoreGrab_ = false;
     // Ctrl+Shift+P opens the command palette.
     std::unique_ptr<pom2::CommandPalette_ImGui>   cmdPalette;
     std::unique_ptr<pom2::HdvController_ImGui>    hdvPanel;
@@ -1643,7 +1644,8 @@ private:
     void renderDiskPanelWindow();
     void renderDiskFileDialog();
     void renderDiskLibraryWindow();
-    void openDiskLibraryForDrive();
+    void openDiskSwap();
+    void renderDiskSwap();
     void renderDisk35PanelWindow();
     void renderDriveRackWindow();
     /// `explain`: a refusal opens the disk-refusal dialog (a drop and the
@@ -1668,7 +1670,7 @@ private:
     std::string diskRefusalPath_;
     /// Every drive of the machine as plain values, in the rack's order — the
     /// one list the Drives window and the File menu both draw from.
-    std::vector<pom2::DrivePicture> collectDrivePictures();
+    std::vector<pom2::DrivePicture> collectDrivePictures(bool measureUsage = false);
     /// Help > Report a bug: a prefilled GitHub issue (BugReportUrl.h), with
     /// what the session can say by itself (MainWindow_BugReport.cpp).
     void openBugReport();

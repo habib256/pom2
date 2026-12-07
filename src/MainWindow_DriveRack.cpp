@@ -1,6 +1,8 @@
 // POM2 — GPL-3.0-or-later
 #include "MainWindow.h"
 #include "DiskIICard.h"
+#include "Disk35Image.h"
+#include "DiskInspectorDevices.h"
 #include "DiskImage.h"
 #include "DriveRack_ImGui.h"
 #include "DriveRackMount.h"
@@ -11,6 +13,7 @@
 #include "MountableMediaCard.h"
 #include "Settings.h"
 #include "StorageCoordinator.h"
+#include "Sony35Drive.h"
 #include "SystemProfile.h"
 #include "Utf8Path.h"
 #include <algorithm>
@@ -21,10 +24,21 @@
 #include <emscripten.h>
 #endif
 
+namespace {
+void measureDriveUse(pom2::DrivePicture& drive, const pom2::HeadTrail::View& trail)
+{
+    const auto read = *std::max_element(trail.read.begin(), trail.read.end());
+    const auto write = *std::max_element(trail.write.begin(), trail.write.end());
+    const auto last = std::max({read, write, trail.lastAt});
+    if (last && last <= trail.now)
+        drive.lastUseAge = std::min(drive.lastUseAge, trail.now - last);
+}
+} // namespace
+
 // Every drive of the machine, in the rack's order, as plain values. The Drives
 // window and the File menu both list from here, so the two can never show a
 // different machine.
-std::vector<pom2::DrivePicture> MainWindow::collectDrivePictures() {
+std::vector<pom2::DrivePicture> MainWindow::collectDrivePictures(bool measureUsage) {
     using pom2::DrivePicture;
     using Kind = pom2::DrivePictureKind;
     const bool compact = isCompactDriveProfile();
@@ -93,6 +107,25 @@ std::vector<pom2::DrivePicture> MainWindow::collectDrivePictures() {
             onboard.push_back(std::move(row));
         }
         drives.insert(drives.begin(), onboard.begin(), onboard.end());
+    }
+    if (measureUsage) {
+        auto state = controller->lockState();
+        for (const auto& dev : pom2::inspector::devices(state, *controller)) {
+            if (!dev.loaded() || (!dev.card && !dev.image35)) continue;
+            const int slot = dev.card ? dev.card->getSlot() : dev.id >= 500 ? -1 : (dev.id - 100) / 20;
+            const int bay = dev.card ? dev.drive : dev.id >= 500 ? dev.id - 500 : (dev.id - 100) % 20;
+            const auto path = dev.path();
+            const auto row = std::find_if(drives.begin(), drives.end(), [&](const auto& drive) {
+                return drive.slot == slot && drive.bay == bay && drive.path == path;
+            });
+            if (row == drives.end()) continue;
+            if (dev.card) measureDriveUse(*row, dev.card->headTrail(bay).take(0));
+            if (dev.image35) {
+                const auto mountId = dev.image35->mountId();
+                measureDriveUse(*row, dev.image35->headTrail().take(mountId));
+                if (dev.sony) measureDriveUse(*row, dev.sony->headTrail().take(mountId));
+            }
+        }
     }
     // List slots 7 down to 1, then each card's drives/units in ascending
     // order. This follows the //e slot scan, but is not a per-drive boot

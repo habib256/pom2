@@ -141,6 +141,19 @@ void upload35(DiskInspectorPane& pane, bool contents, bool color)
     pane.madeColor = color;
 }
 
+static int volumeLegendColumns(float width)
+{
+    return std::max(1, static_cast<int>(width / (ImGui::GetFontSize() * 11.f)));
+}
+
+float volumeLegendHeight(const diskview::BlockVolumeMap& map, float width)
+{
+    const auto first = map.counts.begin() + static_cast<int>(diskview::BlockUse::Boot);
+    const int entries = static_cast<int>(std::count_if(first, map.counts.end(), [](auto count) { return count != 0; }));
+    const int columns = volumeLegendColumns(width);
+    return (1 + (entries + columns - 1) / columns) * ImGui::GetTextLineHeightWithSpacing();
+}
+
 // What the colours stand for, with the number of blocks of each, in as many
 // columns as `width` holds.
 void drawVolumeLegend(const diskview::BlockVolumeMap& map, bool finished, bool color, float width)
@@ -159,7 +172,7 @@ void drawVolumeLegend(const diskview::BlockVolumeMap& map, bool finished, bool c
     }
     const float h = ImGui::GetTextLineHeight();
     const float item = ImGui::GetFontSize() * 11.f;
-    const int columns = std::max(1, static_cast<int>(width / item));
+    const int columns = volumeLegendColumns(width);
     int shown = 0;
     for (int u = static_cast<int>(diskview::BlockUse::Boot); u < static_cast<int>(diskview::BlockUse::Count); ++u) {
         const uint32_t count = map.counts[static_cast<std::size_t>(u)];
