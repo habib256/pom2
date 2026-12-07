@@ -1252,7 +1252,7 @@ void MainWindow::renderMenuBar()
         // blocks after the same MenuItem), so one row showed the other's tip
         // and ROM Status showed none. Both now come from the catalog.
         panelMenuGroup(pom2::PanelGroup::Help);
-        if (ImGui::MenuItem("Keyboard shortcuts", "F1")) openShortcutHelp();
+        if (ImGui::MenuItem(ICON_FA_KEYBOARD "  Keyboard shortcuts", "F1")) openShortcutHelp();
         ImGui::Separator();
         if (ImGui::MenuItem(ICON_FA_BUG "  Report a bug..."))
             openBugReport();
