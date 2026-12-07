@@ -437,12 +437,8 @@ private:
     std::unique_ptr<pom2::Settings>               settings;
     std::unique_ptr<pom2::CassetteDeck_ImGui>     cassetteDeck;
     std::unique_ptr<pom2::Rewind_ImGui>           rewindPanel_;
-    // One Disk II controller-panel per plugged DiskIICard (option C
-    // 2026-05-15: DiskII can now appear in multiple slots, so the user
-    // can wire DiskII slot 6 + DiskII slot 4 = 4 drives 5.25"). The
-    // vector is rebuilt by `plugSlotsFromSettings`; index N corresponds
-    // to `diskCards[N]`. `diskPanel` keeps a reference to the *primary*
-    // (lowest-slot) panel so legacy menu wiring stays unchanged.
+    // One panel per Disk II card, in diskCards order. diskPanel is the
+    // primary (lowest-slot) panel used by the legacy menu.
     std::vector<std::unique_ptr<pom2::DiskController_ImGui>> diskPanels;
     pom2::DiskController_ImGui*                              diskPanel = nullptr;
     std::unique_ptr<pom2::Disk35Controller_ImGui> disk35Panel;
@@ -450,9 +446,7 @@ private:
     std::optional<pom2::DrivePicture> diskLibraryTarget_;
     pom2::SystemProfile diskLibraryTargetProfile_{};
     bool diskLibraryFocusRequested_ = false;
-    // Ctrl+Shift+P fuzzy launcher over every menu item, panel toggle and
-    // machine action. See CommandPalette_ImGui.h for why it exists (42 menu
-    // items, ~33 panels and keyboard shortcuts).
+    // Ctrl+Shift+P opens the command palette.
     std::unique_ptr<pom2::CommandPalette_ImGui>   cmdPalette;
     std::unique_ptr<pom2::HdvController_ImGui>    hdvPanel;
     std::unique_ptr<pom2::SmartPort_ImGui>        smartPortPanel;
@@ -704,16 +698,8 @@ private:
     AspectMode   aspectMode = AspectMode::Square;
 
     // ── Docking layout (View ▸ Layout) ───────────────────────────────────
-    // POM2 hosts a DockSpace over the viewport work area (below the menu bar
-    // + toolbar, above the status bar) so its ~33 panels become tabs in a
-    // persistent layout instead of a pile of overlapping windows. ImGui saves
-    // the docks into `imgui.ini` by itself; we only seed a curated starting
-    // layout and offer task-oriented presets.
-    //
-    // Presets dock by *literal window title*. A panel a preset does not name
-    // — one with a title built at run time (Disk II, 3.5", HDV, SmartPort,
-    // Printer), or simply open when the preset is applied — becomes a tab of
-    // the side group: applyDockLayout leaves nothing floating.
+    // ImGui persists the viewport DockSpace in imgui.ini. Presets name
+    // windows by title. applyDockLayout puts unlisted panels in the side group.
     enum class DockLayout {
         Reset,        ///< Screen + Disk Library + an inspector tab group.
         Emulation,    ///< Screen wide, storage panels right. No debug tools.
@@ -740,12 +726,8 @@ private:
                               const std::string& label, bool enabled)>& add);
     void renderLayoutDialogs();
     // ── Disk Library favourites / recents ────────────────────────────────
-    // Host-owned because the panel has no Settings access. Persisted as
-    // newline-free, '\n'-unsafe paths joined by '\x1f' (unit separator) under
-    // `library_favourites` / `library_recents` — state.cfg is a flat
-    // key=value file, and a disk path can legitimately contain spaces,
-    // commas and semicolons, so the separator has to be something a
-    // filesystem path cannot.
+    // SettingsList packs these paths into the library_favourites and
+    // library_recents settings.
     std::vector<std::string> libraryFavourites_;
     std::vector<std::string> libraryRecents_;
     bool                     libraryHideSizeDate_ = false;
