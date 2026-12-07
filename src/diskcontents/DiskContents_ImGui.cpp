@@ -27,6 +27,7 @@ void DiskLibrary_ImGui::openCatalog(const std::string& path)
     catalogPath_ = path;
     catalogOpen_ = true;
     catalogFocusRequested_ = true;
+    catalogExtraction_ = -1;
     selectCatalogFile(-1);
     catalogError_.clear();
     (void)catalog_.open(path, catalogError_);
@@ -43,7 +44,6 @@ void DiskLibrary_ImGui::selectCatalogFile(int index)
     catalogPreview_ = {};
     catalogPreviewResetScroll_ = true;
     catalogSelection_ = index;
-    catalogOutput_[0] = '\0';
 }
 
 void DiskLibrary_ImGui::renderCatalogPreview()
@@ -81,9 +81,9 @@ void DiskLibrary_ImGui::renderCatalogPreview()
     }
 }
 
-void DiskLibrary_ImGui::extractCatalogFile(const std::string& destination)
+void DiskLibrary_ImGui::extractCatalogFile(int index, const std::string& destination)
 {
-    const auto& file = catalog_.files()[static_cast<std::size_t>(catalogSelection_)];
+    const auto& file = catalog_.files()[static_cast<std::size_t>(index)];
     std::vector<uint8_t> bytes;
     catalogError_.clear();
     if (!catalog_.read(file.path, bytes, catalogError_)) return;
@@ -259,15 +259,22 @@ void DiskLibrary_ImGui::renderCatalog(const ListMountedDisks& listMounted)
         std::string destination;
         const auto picked = nativeFileDialog(true, "Extract file", {}, {},
                                              utf8(fsPath(file.path).filename()), destination);
-        if (picked == FileDialogResult::Selected) extractCatalogFile(destination);
+        if (picked == FileDialogResult::Selected) extractCatalogFile(catalogSelection_, destination);
         if (picked == FileDialogResult::Unavailable) {
+            catalogExtraction_ = catalogSelection_;
             catalogOutput_[0] = '\0';
             ImGui::OpenPopup(extractPopup);
         }
     }
     if (ImGui::BeginPopupModal(extractPopup, nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
-        const auto& file = catalog_.files()[static_cast<std::size_t>(catalogSelection_)];
+        if (catalogExtraction_ < 0) {
+            ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+            ImGui::End();
+            return;
+        }
+        const auto& file = catalog_.files()[static_cast<std::size_t>(catalogExtraction_)];
         ImGui::TextUnformatted(file.path.c_str());
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 28);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
@@ -278,10 +285,12 @@ void DiskLibrary_ImGui::renderCatalog(const ListMountedDisks& listMounted)
         const bool extract = ImGui::Button("Extract");
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            catalogExtraction_ = -1;
             ImGui::CloseCurrentPopup();
-        else if ((enter || extract) && catalogOutput_[0] != 0) {
-            extractCatalogFile(catalogOutput_.data());
+        } else if ((enter || extract) && catalogOutput_[0] != 0) {
+            extractCatalogFile(catalogExtraction_, catalogOutput_.data());
+            catalogExtraction_ = -1;
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();

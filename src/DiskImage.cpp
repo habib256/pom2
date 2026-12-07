@@ -671,6 +671,7 @@ bool DiskImage::loadFile(const std::string& imgPath)
     }
     *this = std::move(*replacement);
     mountHold_.hold(imgPath);
+    lineage_ = pom2::nextMediaCaptureSeq();
     return true;
 }
 
@@ -836,6 +837,7 @@ bool DiskImage::loadFile(const std::string& imgPath, SectorOrder order)
     }
     *this = std::move(*replacement);
     mountHold_.hold(imgPath);
+    lineage_ = pom2::nextMediaCaptureSeq();
     return true;
 }
 
@@ -1397,8 +1399,16 @@ bool DiskImage::loadWozBytes(std::vector<uint8_t> buf, const std::string& imgPat
     }
     {   // Check fast bit-cell timings against the captured revolution (WozBitTiming.h).
         std::vector<std::size_t> counts;
-        for (int qt = 0; qt < kQuarterTracks; qt += 4)
-            if (bitStreamValid[qt] && wozQtFluxPeriodTicks[qt] == 0) counts.push_back(wozQtBitCount[qt]);
+        std::vector<std::size_t> wholeTrackOffsets;
+        for (int qt = 0; qt < kQuarterTracks; qt += 4) {
+            if (!bitStreamValid[qt] || wozQtFluxPeriodTicks[qt] != 0) continue;
+            counts.push_back(wozQtBitCount[qt]);
+            wholeTrackOffsets.push_back(wozQtByteOff[qt]);
+        }
+        // An alias in TMAP is not an independent recording of a revolution.
+        std::sort(wholeTrackOffsets.begin(), wholeTrackOffsets.end());
+        if (std::adjacent_find(wholeTrackOffsets.begin(), wholeTrackOffsets.end()) != wholeTrackOffsets.end())
+            bitTimingCreator = {};
         const uint8_t played = pom2::effectiveWozBitTiming(optimalBitTiming, counts, bitTimingCreator);
         if (played != optimalBitTiming) pom2::log().info("Disk II", "WOZ declares bit timing "
             + std::to_string(optimalBitTiming) + ", its tracks fill a revolution at " + std::to_string(played));

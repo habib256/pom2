@@ -191,6 +191,7 @@ void capturePane(DiskInspectorPane& pane, const DriveView& d, EmulationControlle
             if (dev.id != d.id || !dev.loaded() || dev.path() != d.path) continue;
             if (dev.card) {
                 const auto& image = dev.card->driveImage(dev.drive);
+                if (image.mountId() != d.mountId) continue;
                 pane.trackStep = image.isWoz() ? 1 : 4;
                 pane.counts = surface::capture(image, pane.trackStep);
             }
@@ -198,6 +199,7 @@ void capturePane(DiskInspectorPane& pane, const DriveView& d, EmulationControlle
     }
     pane.path = d.path;
     pane.capturedId = d.id;
+    pane.capturedMedia = d.mountId;
     pane.blockMap = false;
     pane.colorTexture = color;
     pane.made35 = false;   // the texture is the 5.25" disk now
@@ -207,6 +209,7 @@ void capturePane(DiskInspectorPane& pane, const DriveView& d, EmulationControlle
 void captureTiming(DiskInspectorPane& pane, const DriveView& d, EmulationController& ctl)
 {
     pane.timingDrive = d.id;
+    pane.timingMedia = d.mountId;
     pane.timingPath = d.path;
     pane.timingTracks.clear();
     pane.timing = {};
@@ -217,6 +220,7 @@ void captureTiming(DiskInspectorPane& pane, const DriveView& d, EmulationControl
         for (const auto& dev : inspector::devices(state, ctl)) {
             if (dev.id != d.id || !dev.card || !dev.loaded() || dev.path() != d.path) continue;
             const auto& image = dev.card->driveImage(dev.drive);
+            if (image.mountId() != d.mountId) continue;
             for (int qt = 0; qt < DiskImage::kQuarterTracks; ++qt)
                 if (image.rawFluxTrack(qt).periodTicks) pane.timingTracks.push_back(qt);
             if (pane.timingTracks.empty()) break;
@@ -337,8 +341,8 @@ void drawTimingHistogram(const dv::FluxTiming& timing)
 void drawTiming(DiskInspectorPane& pane, const DriveView& d, EmulationController& ctl)
 {
     ImGui::TextWrapped("%s", d.label.c_str());
-    if (pane.timingDrive != d.id || pane.timingPath != d.path) {
-        if (pane.timingPath != d.path) pane.timingTrack = -1;
+    if (pane.timingDrive != d.id || pane.timingMedia != d.mountId || pane.timingPath != d.path) {
+        if (pane.timingMedia != d.mountId || pane.timingPath != d.path) pane.timingTrack = -1;
         captureTiming(pane, d, ctl);
     }
     if (pane.timingTracks.empty()) return;
@@ -570,7 +574,8 @@ void DiskInspectorWindow::render(EmulationController& ctl, bool& open,
                     ImGui::TextDisabled("Reading disk surface…");
                 }
             } else {
-                if (appearing || pane.blockMap || pane.capturedId != d.id || pane.path != d.path ||
+                if (appearing || pane.blockMap || pane.capturedId != d.id ||
+                    pane.capturedMedia != d.mountId || pane.path != d.path ||
                     pane.counts.empty()) {
                     capturePane(pane, d, ctl, color);
                 } else if (pane.colorTexture != color) {

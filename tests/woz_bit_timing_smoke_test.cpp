@@ -231,16 +231,21 @@ bool checkLegacyApplesauceRevolution() {
         uint32_t cells;
         unsigned tracks;
         uint8_t expectedTiming;
+        bool aliased = false;
     };
     const Case cases[] = {
         {"legacy-full", legacy, 49959, 35, 32},
         {"legacy-partial", legacy, 49959, 34, 28},
         {"legacy-fast", legacy, 57143, 35, 28},
+        {"legacy-nearby", legacy, 50500, 35, 28},
+        {"legacy-aliased", legacy, 49959, 35, 28, true},
         {"modern-full", "Applesauce v1.48.1", 49959, 35, 28},
     };
     bool ok = true;
     for (const auto& test : cases) {
-        const auto woz = buildWoz2WithBitTiming(28, {0x80}, test.cells, test.tracks, test.creator);
+        auto woz = buildWoz2WithBitTiming(28, {0x80}, test.cells, test.tracks, test.creator);
+        constexpr std::size_t tmapOffset = 12 + 8 + 60 + 8;
+        if (test.aliased) woz[tmapOffset + 34 * 4] = 0;
         const auto path = writeTempFile(woz, test.tag);
         DiskImage img;
         const int want = static_cast<int>((test.cells * test.expectedTiming + 2) / 4);
@@ -257,6 +262,20 @@ bool checkLegacyApplesauceRevolution() {
         ok = false;
     }
     return ok;
+}
+
+void checkMountIdentity()
+{
+    const auto path = writeTempFile(buildWoz2WithBitTiming(32, {0x80}, 32), "mount-id");
+    DiskImage disk;
+    assert(disk.loadFile(path));
+    const auto first = disk.mountId();
+    assert(first != 0);
+    assert(disk.loadFile(path));
+    assert(disk.mountId() != 0 && disk.mountId() != first);
+    disk.eject();
+    assert(disk.mountId() == 0);
+    fs::remove(path);
 }
 
 // The platter's speed drifts on each revolution (STORAGE-018,
@@ -582,6 +601,7 @@ int main() {
     allOk &= checkTimingForObt(28, 57143); // 3.5 µs cells: one revolution's worth
     allOk &= checkFastObtAgainstRevolution();
     allOk &= checkLegacyApplesauceRevolution();
+    checkMountIdentity();
     allOk &= checkSpeedDrift();
     allOk &= checkFractionalObt33();     // 4.125 µs: not a whole LSS cycle count
     allOk &= checkFluxTrackPeriod(32);   // FLUX period = tick sum (default)
