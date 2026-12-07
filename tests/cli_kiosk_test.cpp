@@ -834,6 +834,10 @@ void testRelativePathsAnchoredAndPsnIgnored()
 
 int main()
 {
+    bool profileHelp = false;
+    const auto profile = parse({"POM2", "--config-profile", "French Touch PAL"}, profileHelp);
+    assert(profile && profile->configProfile == "French Touch PAL");
+    assert(!parse({"POM2", "--config-profile", "--kiosk"}, profileHelp));
     testRelativePathsAnchoredAndPsnIgnored();
     std::printf("parseCli -psn_ ignored, relative paths anchored: OK\n");
     testRemainingFlagsTable();

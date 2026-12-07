@@ -68,6 +68,8 @@ public:
     /// cost of a map comparison rather than a file write and an IndexedDB
     /// round-trip per beat.
     bool save() const;
+    /// Write a snapshot through the same encoding and atomic file writer.
+    bool saveCopyTo(const std::filesystem::path& path) const;
 
     /// Suppress ALL writes (kiosk). Set once when the session is or
     /// becomes settings-read-only; `save()` then returns true without
@@ -131,6 +133,7 @@ public:
     std::string getStorePath() const;
 
 private:
+    std::filesystem::path copyPath_;
     std::map<std::string, std::string> store;
     bool readOnly_ = false;   // see setReadOnly()
     std::set<std::string> heldPaths_;   // see holdUnresolvedPath()

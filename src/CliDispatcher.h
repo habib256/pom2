@@ -131,6 +131,7 @@ struct CliAction {
 struct CliPlan {
     // Phase A — read by main() / MainWindow constructor.
     CliPreset                       preset = CliPreset::Default;
+    std::string                     configProfile;
     bool                            cpuMax = false;
     /// `--ii-plus`: ignore `roms/apple2e.rom` even when present and force
     /// II+ mode. Useful for software that boots cleanly under the legacy

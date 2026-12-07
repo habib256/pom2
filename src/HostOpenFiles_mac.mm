@@ -31,6 +31,7 @@
 #import <Cocoa/Cocoa.h>
 #include <objc/runtime.h>
 
+#include <future>
 #include <string>
 
 namespace {
@@ -48,6 +49,33 @@ void openFilesImp(id /*self*/, SEL /*_cmd*/, NSApplication* app,
 } // namespace
 
 namespace pom2 {
+
+std::optional<bool> restartMacApplication(const std::string& profile)
+{
+    @autoreleasepool {
+        NSURL* bundle = [[NSBundle mainBundle] bundleURL];
+        if (![[[bundle pathExtension] lowercaseString] isEqualToString:@"app"])
+            return std::nullopt;
+
+        NSWorkspaceOpenConfiguration* config = [NSWorkspaceOpenConfiguration configuration];
+        config.createsNewApplicationInstance = YES;
+        config.allowsRunningApplicationSubstitution = NO;
+        config.promptsUserIfNeeded = NO;
+        config.environment = [[NSProcessInfo processInfo] environment];
+        if (!profile.empty())
+            config.arguments = @[@"--config-profile", [NSString stringWithUTF8String:profile.c_str()]];
+        auto result = std::make_shared<std::promise<bool>>();
+        auto done = result->get_future();
+        [[NSWorkspace sharedWorkspace] openApplicationAtURL:bundle configuration:config
+             completionHandler:^(NSRunningApplication* app, NSError* error) {
+            if (error)
+                log().error("Profile", std::string("Cannot reopen the POM2 app: ") +
+                                       [[error localizedDescription] UTF8String]);
+            result->set_value(app != nil);
+        }];
+        return done.get();
+    }
+}
 
 void installHostOpenFilesHandler()
 {

@@ -33,7 +33,11 @@
 #ifndef POM2_MEDIA_SOURCE_H
 #define POM2_MEDIA_SOURCE_H
 
+#include "Utf8Path.h"
+
+#include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <filesystem>
 #include <cstdint>
 #include <string>
@@ -66,7 +70,15 @@ std::filesystem::path mediaCacheDir();
 std::vector<std::string> mediaSetOf(const std::string& image, const std::filesystem::path& cacheDir);
 /// The name to show for a disk: a cached image's file name without the key
 /// MediaSource put in front of it.
-std::string mediaDisplayName(const std::string& image);
+inline std::string mediaDisplayName(const std::string& image)
+{
+    const std::string name = utf8(fsPath(image).filename());
+    const bool keyed = name.size() > 33 && name[32] == '-'
+        && std::all_of(name.begin(), name.begin() + 32, [](char c) {
+            return std::isxdigit(static_cast<unsigned char>(c)) != 0;
+        });
+    return keyed ? name.substr(33) : name;
+}
 
 /// Where a URL's download is cached (before any archive extension the
 /// download adds: a zip or gzip served under a name without one). A long

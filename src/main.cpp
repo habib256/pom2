@@ -74,10 +74,72 @@
 #include <vector>
 #include <thread>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#elif !defined(__EMSCRIPTEN__)
+#include <cerrno>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <crt_externs.h>
+#include <spawn.h>
+#endif
+#endif
+
 #ifndef __EMSCRIPTEN__
 namespace {
 volatile std::sig_atomic_t gShutdownRequested = 0;
 void requestShutdown(int) { gShutdownRequested = 1; }
+
+int restartWithConfig(const std::string& profile)
+{
+#ifdef __APPLE__
+    if (const auto restarted = pom2::restartMacApplication(profile))
+        return *restarted ? 0 : 1;
+#endif
+    const auto executable = pom2::executablePath();
+    if (executable.empty()) {
+        pom2::log().error("Profile", "Cannot find the POM2 executable to restart it");
+        return 1;
+    }
+#ifdef _WIN32
+    std::wstring command = L"\"" + executable.native() + L"\"";
+    if (!profile.empty())
+        command += L" --config-profile \"" + std::wstring(profile.begin(), profile.end()) + L"\"";
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
+                       0, nullptr, nullptr, &startup, &process)) {
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+        return 0;
+    }
+    const std::error_code error(static_cast<int>(GetLastError()), std::system_category());
+#else
+    auto path = executable.native();
+    auto name = profile;
+    char option[] = "--config-profile";
+    char* args[] = {path.data(), name.empty() ? nullptr : option, name.data(), nullptr};
+#ifdef __APPLE__
+    // A standalone dev build has no bundle for Launch Services to open.
+    pid_t pid;
+    const int result = posix_spawn(&pid, path.c_str(), nullptr, nullptr, args, *_NSGetEnviron());
+    if (result == 0) return 0;
+    const std::error_code error(result, std::generic_category());
+#else
+    execv(path.c_str(), args);
+    const std::error_code error(errno, std::generic_category());
+#endif
+#endif
+    pom2::log().error("Profile", "Cannot restart POM2: " + error.message());
+    return 1;
+}
 }
 #endif
 
@@ -327,6 +389,15 @@ int main(int argc, char* argv[])
         return broker;
     pom2::log().info("POM2", POM2_VERSION_STRING " - Apple II Emulator (Dear ImGui)");
 
+    bool helpRequested = false;
+    auto plan = pom2::parseCli(argc, argv, helpRequested);
+    if (helpRequested) return 0;
+    if (!plan)         return 1;
+    if (!plan->configProfile.empty() && !pom2::useNamedConfig(plan->configProfile)) {
+        pom2::log().error("CLI", "Cannot open configuration profile: " + plan->configProfile);
+        return 1;
+    }
+
     // Clear yesterday's crash debris out of the config directory before
     // anything writes there. Every atomic commit in POM2 goes through a
     // sibling `*.pom2tmp`, and a process killed between the write and the
@@ -351,10 +422,6 @@ int main(int argc, char* argv[])
     }
 #endif
 
-    bool helpRequested = false;
-    auto plan = pom2::parseCli(argc, argv, helpRequested);
-    if (helpRequested) return 0;
-    if (!plan)         return 1;
 #ifndef __EMSCRIPTEN__
     pom2::absolutizeCliPaths(*plan);
 #endif
@@ -942,6 +1009,8 @@ int main(int argc, char* argv[])
     // regardless of the order they were typed, so `--speed N` always wins —
     // it is the specific request, `--cpu-max` the blanket one. Say so when
     // both are present rather than letting one silently evaporate.
+    if (!plan->configProfile.empty() && plan->preset == pom2::CliPreset::Default)
+        mainWindow.restoreConfigProfileSpeed();
     if (plan->cpuMax) {
         mainWindow.emul().setCyclesPerFrame(1'000'000);
         pom2::log().info("CLI", "--cpu-max: emulator running flat-out");
@@ -1505,6 +1574,9 @@ int main(int argc, char* argv[])
     // glfwGetWindowUserPointer, so clear it first: no event dispatched
     // during glfwDestroyWindow can reach the freed object.
     glfwSetWindowUserPointer(window, nullptr);
+#ifndef __EMSCRIPTEN__
+    const auto restartProfile = mainWindow.configProfileRestart();
+#endif
     mainWindowOwner.reset();
 
     // ~FujiNetCard hands its helper teardown to a detached thread that would
@@ -1517,5 +1589,8 @@ int main(int argc, char* argv[])
     ImGui::DestroyContext();
     glfwDestroyWindow(window);
     glfwTerminate();
+#ifndef __EMSCRIPTEN__
+    if (restartProfile) return restartWithConfig(*restartProfile);
+#endif
     return 0;
 }

@@ -331,7 +331,8 @@ public:
     /// runs the media flush first. The desktop quit path passes false: it
     /// flushed under the lock in `~MainWindow` moments earlier, and quitting
     /// used to flush twice — once locked, once not.
-    void persistSession(bool flushMedia = true);
+    void persistSession(bool flushMedia = true, bool publishSettings = true);
+    void restoreConfigProfileSpeed();
     void persistMediaDiversions();   ///< each frame: keys follow a diverted disk
 
     /// Build and mount a ProDOS /HOST/ volume from `path` (guest writes go
@@ -730,7 +731,6 @@ private:
     // library_recents settings.
     std::vector<std::string> libraryFavourites_;
     std::vector<std::string> libraryRecents_;
-    bool                     libraryHideSizeDate_ = false;
     static constexpr std::size_t kMaxLibraryRecents = 12;
     /// Move `path` to the front of the recents list, de-duplicating and
     /// trimming to kMaxLibraryRecents.
@@ -741,6 +741,13 @@ private:
     void renderCommandPalette();
     void openShortcutHelp();
     void renderShortcutHelp();
+    void renderConfigProfileDialog();
+    bool saveConfigProfile(const std::string& name, std::string& error);
+    bool configProfileRequested_ = false, configProfileOpenRequested_ = false;
+    char configProfileName_[49] = {};
+    std::string configProfileError_;
+    std::vector<std::string> configProfileNames_;
+    std::optional<std::string> configProfileRestart_;
     bool shortcutHelpRequested_ = false;
     std::string shortcutHelpPanel_;
 
@@ -1223,6 +1230,7 @@ public:
     /// No-op in kiosk (the live geometry is full-screen) and when the
     /// session is settings-read-only.
     void captureWindowGeometryNow();
+    const auto& configProfileRestart() const { return configProfileRestart_; }
 
 private:
 

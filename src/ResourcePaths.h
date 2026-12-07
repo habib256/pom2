@@ -46,6 +46,7 @@ namespace pom2 {
 /// back-ends: `/proc/self/exe` (Linux), `_NSGetExecutablePath` (macOS),
 /// `GetModuleFileNameW` (Windows).
 std::filesystem::path executableDir();
+std::filesystem::path executablePath();
 
 /// Best-effort output directory: per-user data when available, otherwise
 /// <temp>/POM2, with a relative POM2 last resort if temp resolution fails.
@@ -62,6 +63,8 @@ bool userDataDirIsPerUser();
 /// the config dir follows `XDG_CONFIG_HOME` (`~/.config/POM2`) while data
 /// follows `XDG_DATA_HOME` (`~/.local/share/POM2`), and moving either would
 /// orphan every existing user's settings.
+/// On desktop, `POM2_CONFIG_DIR` can select an independent configuration
+/// root. A named profile keeps its settings in a subdirectory of that root.
 ///
 /// Returns an EMPTY path when no directory could be created, which is a
 /// meaningful answer: callers fall back to a dotfile in `$HOME` or to the
@@ -74,6 +77,14 @@ bool userDataDirIsPerUser();
 /// is a fresh empty filesystem on every visit. See PersistentFs.h for the
 /// other half — a write to IDBFS is not durable until an `FS.syncfs`.
 std::filesystem::path userConfigDir();
+/// Resolve a portable name below the base configuration directory.
+std::filesystem::path namedConfigDir(const std::string& name);
+std::vector<std::string> namedConfigs();
+bool usingNamedConfig();
+/// Select an existing named configuration before settings and ImGui load.
+bool useNamedConfig(const std::string& name);
+/// Remove a profile from the picker by moving it to deleted-profiles.
+bool deleteNamedConfig(const std::string& name, std::string& error);
 
 /// Ordered, de-duplicated base directories searched for bundled assets.
 /// Search order (first hit wins):

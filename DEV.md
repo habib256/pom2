@@ -15343,9 +15343,8 @@ Pinned by `hdv_free_bay`.
 
 **No sort selector.** It offered Name / Size / Date, and the latter two forced a
 flat list — you cannot group by folder and order by size at once, so they
-quietly fought the tree. The header row is worth more as space for search.
-Size / Date columns can be hidden entirely (`library_hide_sizedate`), which is
-what makes the panel usable in a narrow dock.
+quietly fought the tree. Search sits between the mounted disks and the
+results. The Size and Date columns appear when the panel has room.
 
 **`tools/dedupe_library.py`** removes byte-identical images from `disks_5.4/`,
 `disks_3.5/` and `hdv/` — a duplicate on disk is a duplicate in the browser.
@@ -16139,7 +16138,7 @@ in the tree (A2FC's `.RLE` pages are decoded by A2FC itself).
 
 ### Disk Inspector (`DiskInspector_ImGui`, `DiskInspectorView`, `HeadTrail.h`)
 
-Tools → Inspectors → *Disk Inspector*. The window is a class of its own,
+Tools → *Disk Inspector*. The window is a class of its own,
 `pom2::DiskInspectorWindow` (`DiskInspector_ImGui.*`; MainWindow holds one
 and draws it every frame), so `disk_inspector_ui_probe` draws the REAL window
 off screen over real machines and writes PNGs, and `disk_inspector_devices`
@@ -16338,7 +16337,7 @@ pinned by `disk_head_trail`); the ImGui / GL painting is
 
 ### Page Inspector (`hgrpaint/PageMonitorView`, `MainWindow_PageMonitor.cpp`)
 
-Tools → Inspectors → *Page Inspector* (Debugging heading, under the Beam Inspector;
+Tools → *Page Inspector* (Debugging heading, under the Beam Inspector;
 palette `panel.pagemonitor`). A **read-only, live** view of the machine's
 video pages: it writes no byte and no soft switch — a monitor that drove the
 display would break the double buffering it is there to watch. Until

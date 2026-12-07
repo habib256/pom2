@@ -211,8 +211,8 @@ as…**; **Previous layout** undoes the last layout you chose.
 In **Tools**, the Paint Editor, HGR Sprite Editor, Speaker SFX editor and AY
 Keyboard appear directly below the command palette. In the **Debugging** section,
 **Memory Heatmap** appears after Watch, directly above **Memory**. The other memory
-views are grouped under **Memory**. **Inspectors** contains the Beam Inspector,
-Page Inspector and Disk Inspector.
+views are grouped under **Memory**. **Beam Inspector**, **Page Inspector** and
+**Disk Inspector** appear directly below **Memory**.
 
 **Tools → Memory → Memory viewer** shows memory as hex: every row starts with its
 address and the bank it is in, as the Debugger names it (`main:$0800`,
@@ -264,7 +264,7 @@ contrasting corner shows the other access direction when its colour differs.
 Hover for both bank names, or click to open the address in the Memory Viewer.
 The PC and SP buttons jump to the instruction and stack pointer addresses.
 
-**Tools → Inspectors → Disk Inspector** draws a mounted disk as concentric rings.
+**Tools → Disk Inspector** draws a mounted disk as concentric rings.
 Track 0 is at the rim. WOZ images show quarter-tracks, while sector and
 nibble images show the whole tracks reconstructed by the emulator. Each
 turn starts at the top and runs clockwise. Hover over a ring to read its
@@ -275,11 +275,13 @@ position with a coral dot. A tilde marks an angle estimated from the nibble
 cursor. The head updates live. **Refresh** captures writes to the surface.
 **Compare drives** stacks the disks in narrow windows.
 
-Select **Timing** to see a histogram of the intervals between transitions on
-a recorded 5.25-inch WOZ FLUX track. Pick a quarter-track in **Track**. The
+**Timing** appears when the displayed 5.25-inch WOZ disk contains recorded
+FLUX tracks. In **Compare drives**, each pane offers it for its own disk.
+Select **Timing** for the interval histogram and pick a quarter-track in **Track**. The
 chart uses the mounted image's 125 ns ticks, includes the interval across
 the end of the revolution, and counts intervals of 16 µs or more separately.
-Hover a bar for its interval and count. **Refresh** takes a new snapshot
+The vertical scale shows the count per bin. Hover a bar for its exact
+interval, count and share of all transitions. **Refresh** takes a new snapshot
 after writes. Use **Surface** to return to the head and density view.
 
 **Head trail** (on by default) leaves a ring on every track the head has
@@ -368,7 +370,7 @@ select either one to load the page. Older 2 KB exports still load as
 standalone files. If Save reports an error, the message identifies the
 failed file and gives the backup path if the original could not be restored.
 
-**Tools → Inspectors → Page Inspector** shows the video pages as the machine holds them,
+**Tools → Page Inspector** shows the video pages as the machine holds them,
 live and read-only: it never writes a byte or a soft switch. It opens with
 two pages side by side, the page on screen and the page not displayed (the
 other page of the same mode, where a double-buffered program draws its next
@@ -440,8 +442,10 @@ external 3.5-inch mechanisms at the top. Click an empty drive picture to choose
 an image, or drop a file onto it from your computer on desktop or in the
 browser canvas. Disk Library drag-and-drop works inside the application. POM2 inserts it into that drive
 without restarting your game. Eject a mounted disk before inserting another.
-The Disk Library's **All media** tab searches 5¼-inch, 3½-inch, hard-disk and
-Floppy Emu images together. Results stay grouped by medium, so a WOZ offered
+Use **Search disk images** below the mounted disks. In F2 insert-only mode,
+the search is below the drive and disk-set controls. The **All media** tab
+searches 5¼-inch, 3½-inch, hard-disk and Floppy Emu images together.
+Results stay grouped by medium, so a WOZ offered
 for more than one drive keeps the correct mount options in each group. The
 other tabs narrow the same library to one medium.
 On desktop, the file browser lets you explore your whole disk: jump to Home,
@@ -1382,6 +1386,34 @@ included):
 | `Ctrl+Alt+Shift+1` … `9` | Save to slot 1 … 9 |
 | `Ctrl+Alt+1` … `9` | Load slot 1 … 9 |
 | `Ctrl+Alt+Shift+0` | Save to a new timestamped file, adding a suffix when the name is taken |
+### Named configurations
+
+On the desktop, choose **Machine → Save configuration as…** to save the
+current Apple II model, cards, display, speed, and window layout under a
+new name. Choose **Machine → Open configuration profile…**, select your
+profile, and click **Restart and open**. POM2 closes the current machine
+and starts with the selected settings. Select **Default configuration**
+to return to your usual settings. Both commands are in the command palette.
+
+You can also select a named profile at launch.
+
+```sh
+POM2 --config-profile "French Touch PAL"
+```
+
+Each named configuration keeps its own settings and layout. Changes made
+while running it are saved there. Use **Save configuration as…** with a
+new name to make another copy. Use **Save session** to capture the running
+program and memory as well.
+
+To delete a profile, select it in **Machine → Open configuration profile…**,
+click **Delete…**, then confirm with **Delete profile**. To delete the
+current profile, open another profile or **Default configuration** first.
+POM2 moves the profile from `profiles` to `deleted-profiles` in the same
+configuration directory. On macOS, the default directory is
+`~/Library/Application Support/POM2`. To recover a deleted profile, move
+its folder back to `profiles` with its original `profile-<name>` folder name.
+
 | `Ctrl+Alt+0` | Undo the last quick load in this window (again: redo it) |
 
 The same in **File → Quick save / load** (with the shortcuts shown) and in

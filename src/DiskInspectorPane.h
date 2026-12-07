@@ -24,6 +24,7 @@ struct DiskInspectorPane {
     int trackStep = 4;
     std::vector<unsigned> counts;    // a 5.25" disk's surface
     // Raw FLUX snapshot, selected independently in each comparison pane.
+    bool showTiming = false;
     int timingDrive = -1;
     int timingTrack = -1;
     std::string timingPath;
