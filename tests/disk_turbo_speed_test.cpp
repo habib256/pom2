@@ -45,6 +45,46 @@ int main()
 {
     EmulationController ctrl;
 
+    const int ntsc = POM2_TIMING_NTSC.cyclesPerFrame;
+    const int pal = POM2_TIMING_PAL.cyclesPerFrame;
+    auto expectBase = [&](int expected) {
+        const int actual = ctrl.getBaseCyclesPerFrame();
+        if (actual == expected) return true;
+        std::printf("FAIL: expected base speed %d, got %d\n", expected, actual);
+        return false;
+    };
+
+    ctrl.toggleNormalSpeed();             // Nothing remembered yet.
+    if (!expectBase(ntsc)) return 1;
+    ctrl.setCyclesPerFrame(ntsc / 2);
+    ctrl.toggleNormalSpeed();
+    if (!expectBase(ntsc)) return 1;
+    ctrl.toggleNormalSpeed();
+    if (!expectBase(ntsc / 2)) return 1;
+
+    ctrl.setCyclesPerFrame(ntsc * 4);      // Replaces the previous choice.
+    ctrl.setCyclesPerFrame(ntsc);          // Return to normal via the speed menu.
+    ctrl.toggleNormalSpeed();
+    if (!expectBase(ntsc * 4)) return 1;
+    ctrl.toggleNormalSpeed();
+    if (!expectBase(ntsc)) return 1;
+
+    ctrl.setCyclesPerFrame(pal);           // Profile switches set the budget first.
+    ctrl.setVideoStandard(VideoStandard::PAL);
+    ctrl.setTurboOverride(1'000'000);
+    ctrl.toggleNormalSpeed();
+    if (!expectBase(pal * 4) || ctrl.getCyclesPerFrame() != 1'000'000) return 1;
+    ctrl.clearTurboOverride();
+    if (ctrl.getCyclesPerFrame() != pal * 4) return 1;
+
+    ctrl.setCyclesPerFrame(1'000'000);     // Explicit MAX is a selectable speed.
+    ctrl.toggleNormalSpeed();
+    if (!expectBase(pal)) return 1;
+    ctrl.setCyclesPerFrame(ntsc);
+    ctrl.setVideoStandard(VideoStandard::NTSC);
+    ctrl.toggleNormalSpeed();
+    if (!expectBase(1'000'000)) return 1;
+
     // Base is the effective value while no override is engaged.
     ctrl.setCyclesPerFrame(POM2_TIMING_NTSC.cyclesPerFrame);
     assert(ctrl.getCyclesPerFrame() == POM2_TIMING_NTSC.cyclesPerFrame);

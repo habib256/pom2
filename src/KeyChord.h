@@ -300,8 +300,8 @@ inline bool rightAltIsLevel3(int key, int mods, bool rightAltHeld, bool hostIsWi
 //   Ctrl+Alt+Shift+1…9  save to slot N       Ctrl+Alt+Shift+0  save to a new file
 //
 // Why this family:
-//   * every F key already means something (F8-F12, and Ctrl+Alt+F1…F7 is the
-//     Linux console switch), and a laptop reaches its F keys through Fn;
+//   * the function keys have their own emulator commands and many laptop
+//     keyboards put them behind Fn; Ctrl+Alt+F1…F7 may switch Linux consoles;
 //   * Ctrl+digit is the Apple's — Ctrl+2 is NUL, Ctrl+6 is RS (ctrlPunctCode)
 //     — and Ctrl+Shift+2 is how a //e types Ctrl-@;
 //   * Ctrl+Alt+digit is free on Windows, macOS (Mission Control takes

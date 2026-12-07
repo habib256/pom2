@@ -132,6 +132,7 @@ static void glfw_key_callback(GLFWwindow* w, int key, int sc, int action, int mo
         // so the user can recover even when an ImGui widget has captured
         // the keyboard focus. F9 (screenshot) is routed the same way so
         // a screenshot can be triggered from a focused control widget.
+        // F1–F4 are host controls, even when a panel has the keyboard.
         // Left/Right Alt = Open-Apple/Solid-Apple — routed unconditionally
         // so onKey always knows which Alt is PHYSICALLY held (whatever ImGui
         // captures: a mouse button held on the Apple II screen makes
@@ -169,8 +170,8 @@ static void glfw_key_callback(GLFWwindow* w, int key, int sc, int action, int mo
 #endif
         const bool isGlobalKey = (key == GLFW_KEY_F11 || key == GLFW_KEY_F12 ||
                                   pom2::mousegrab::isFullscreenChord(key, mods) ||
+                                  (key >= GLFW_KEY_F1 && key <= GLFW_KEY_F4) ||
                                   key == GLFW_KEY_F9 || key == GLFW_KEY_F10 ||
-                                  key == GLFW_KEY_F8 ||   // kiosk toggle too
                                   key == GLFW_KEY_LEFT_ALT ||
                                   key == GLFW_KEY_RIGHT_ALT ||
                                   (layoutP == 'P' &&

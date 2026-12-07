@@ -973,9 +973,8 @@ void MemoryViewer_ImGui::drawCode(const MemoryViewerFrame& f, const Context& ctx
 
 void MemoryViewer_ImGui::codeKeys(const MemoryViewerFrame& f)
 {
-    // The navigation keys only. The Debugger's own — Space / F7 step, Ctrl+
-    // Down run to the cursor — stay with the Debugger: a stray key in this
-    // window must not move the machine.
+    // The execution keys (F5, F7, F8, Space and Ctrl+Down) belong to the
+    // Debugger. A stray key in this window must not move the machine.
     if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) return;
     ImGui::SetNextFrameWantCaptureKeyboard(true);
     ImGuiIO& io = ImGui::GetIO();

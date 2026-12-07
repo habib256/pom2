@@ -76,9 +76,10 @@ The debugger also supports bank-qualified breakpoints and watches, such as
 and source-line correspondence through `.p2map` files or a cc65 `.dbg`. Unqualified addresses
 continue to match every bank. See [Bank-aware debugger](debugger-banks.md)
 for run controls, bank names, symbol syntax and the source-map format.
-With the Debugger panel open, **Step** (F7) advances one instruction;
-**Step Over** (F8) follows a JSR's return, including calls with inline
-arguments. With a SoftCard Z80 holding
+With the Debugger focused, **Step** (F7) advances one instruction and
+**Step Over** (F8 or Ctrl+Space) follows a JSR's return, including calls
+with inline arguments. **Run To Cursor** (F5 on the desktop, or Ctrl+Down)
+runs to the selected address in its bank. With a SoftCard Z80 holding
 the bus, a plain Step advances the Z80; the debugger display and breakpoints
 still describe the 6502.
 
@@ -273,6 +274,13 @@ grayscale. **Show head** marks the head track with a ring and its angular
 position with a coral dot. A tilde marks an angle estimated from the nibble
 cursor. The head updates live. **Refresh** captures writes to the surface.
 **Compare drives** stacks the disks in narrow windows.
+
+Select **Timing** to see a histogram of the intervals between transitions on
+a recorded 5.25-inch WOZ FLUX track. Pick a quarter-track in **Track**. The
+chart uses the mounted image's 125 ns ticks, includes the interval across
+the end of the revolution, and counts intervals of 16 µs or more separately.
+Hover a bar for its interval and count. **Refresh** takes a new snapshot
+after writes. Use **Surface** to return to the head and density view.
 
 **Head trail** (on by default) leaves a ring on every track the head has
 passed over, in the Memory Heatmap's colours: blue where it read, red where
@@ -684,10 +692,17 @@ state; v7
 | Key or action | What it does |
 |---|---|
 | **Alt+Enter** / Alt+keypad Enter | Switch between fullscreen with mouse capture and the windowed interface with a free pointer |
-| **F10** / **Ctrl+Alt+F** | Switch between fullscreen and the windowed interface |
 | **Ctrl+Alt+G** / middle mouse button | Toggle mouse capture for an installed Mouse Card |
+| **F1** | Shortcut help for the focused window. Game menu in fullscreen. |
+| **F2** | Choose a disk for the active drive. On-screen keyboard in fullscreen. |
+| **F3** | Pause or resume emulation |
+| **F4** | Switch between 1× and the last non-normal speed |
+| **F5** | Run to cursor in the focused desktop debugger. In the browser, use the button or **Ctrl+Down**. |
 | **F6**, held | Rewind while Record is enabled and history is available |
+| **F7** | Step one instruction in the focused debugger. **Shift+F7** steps back and **Ctrl+F7** runs back to the previous breakpoint. |
+| **F8** | Step over in the focused debugger |
 | **F9** | Save a screenshot |
+| **F10** / **Ctrl+Alt+F** | Switch between fullscreen and the windowed interface |
 | **F11** | Soft reset / Ctrl-Reset |
 | **F12** | Hard reset |
 | **Ctrl+Shift+P** | Open the command palette |
@@ -701,6 +716,13 @@ state; v7
 Both reset keys preserve RAM. F11 also preserves A/X/Y; F12 clears them.
 Use **Machine → Cold boot (wipe RAM)** for a fresh power-on memory state.
 
+In the windowed interface, **F2** opens the Disk Library in insert-only
+mode. It uses the drive currently in use, or the selected drive on the
+primary Disk II when no drive is busy. On a //c Plus the internal 3.5-inch
+drive is the idle default. Select an image or another side of the mounted
+disk set to insert it without rebooting. **Back to library** restores the
+normal browsing and boot actions.
+
 A Mouse Card normally belongs in **slot 4** on a //e: slot 3's internal
 80-column firmware can hide it from guest software. **View → Capture mouse**
 also controls capture. Switching away from POM2 releases the pointer; clicks
@@ -711,10 +733,13 @@ on POM2 menus and panels stay with the interface.
 Fullscreen is POM2's **kiosk mode**: the Apple II picture fills the view,
 without the desktop panels. Switching views leaves the emulated machine running.
 
-In kiosk mode, **F1 / gamepad Start** opens the game menu; **F2 / Select** opens
-the on-screen keyboard. Navigate with arrows or the D-pad, confirm with
-Enter / A, and go back with Esc / B. The menu can restart a game, browse disk
-folders or return to the windowed interface. **Alt+F4** quits.
+In kiosk mode, **F1 / gamepad Start** opens the game menu to change disks,
+restart or exit. **F2 / Select** opens the live on-screen keyboard. Navigate
+with arrows or the D-pad, confirm with Enter / A, and go back with Esc / B.
+During play, **F3** pauses or resumes, **F6** rewinds if recording is enabled,
+and **F11 / F12** reset. **F4** changes speed and **F9** captures the Apple II
+screen even with a menu open. **F10** and **Ctrl+Alt+F** return to the windowed
+interface. **Alt+F4** quits.
 
 ```bash
 POM2 --kiosk "my-game.dsk"
@@ -1393,6 +1418,10 @@ normal one. Two different things change speed:
 
 The two multiply: a Zip Chip at 4× in a 2× universe is a processor eight
 times faster than a real Apple II, with everything else at 2×.
+
+Press **F4** to switch between 1× and the last non-normal speed selected
+since launch. Select a speed in the toolbar first. You can also find
+**Toggle 1x / last speed** in the command palette.
 
 `--speed` sets a cycles-per-frame budget: normal
 speed is one video frame: 17030 for NTSC or 20280 for PAL. `--cpu-max` fast-forwards emulated time while keeping the machine’s device clocks consistent;

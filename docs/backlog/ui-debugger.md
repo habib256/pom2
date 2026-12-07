@@ -579,13 +579,13 @@ match the selected profile. Verify that the UI can also load a saved profile.
 
 ## UI-028 — Shortcut to toggle normal and last non-normal speed
 
-**Priority** pending sizing · **State** requested by GROUiK (French Touch)
-on 2026-12-05.
+**State** implemented on 2026-12-07 for GROUiK (French Touch).
 
-Add one keyboard shortcut to switch immediately between normal speed (1×)
-and the last selected non-normal speed during emulation. This lets a developer
-run a load at normal speed and switch back to slow motion at the right moment.
-GROUiK suggested Ctrl+S as an example. The key binding is open.
+F4 switches between 1× and the last non-normal speed selected since launch.
+A developer can run a load at normal speed and switch back to slow motion at
+the right moment. Ctrl+S remains available to Apple II programs. The
+`disk_turbo_speed` test covers slow motion, fast pacing, MAX and the disk
+turbo override.
 
 **Acceptance criterion.** Select a slow speed and press the shortcut twice
 while the machine is running. The first press restores 1× and the second

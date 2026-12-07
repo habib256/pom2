@@ -57,8 +57,8 @@ failure. Confirm both changes in the Windows MSVC job.
 - [UI-027](docs/backlog/ui-debugger.md#ui-027) — Save and load named profiles
   with all emulator settings, including the active layout and emulation speed.
   Select a profile at launch with one command-line option.
-- [UI-028](docs/backlog/ui-debugger.md#ui-028) — Add one keyboard shortcut
-  that toggles between normal speed and the last non-normal speed.
+- [UI-028](docs/backlog/ui-debugger.md#ui-028) — Implemented on 2026-12-07.
+  F4 toggles between normal speed and the last non-normal speed.
 
 **Set aside until after that release** — chosen earlier, still wanted, not
 now:

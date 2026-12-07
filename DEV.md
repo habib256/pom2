@@ -5155,7 +5155,8 @@ every source). Closing the window pauses the tune; a tab hidden behind
 another keeps it playing. **Keys**: while the window is focused and no text
 field is active, the editor calls `ImGui::SetNextFrameWantCaptureKeyboard`,
 so `main.cpp`'s gate (`KeyChord.h` `routeHostKey`) keeps the piano keys
-from the Apple II and still routes F8-F12, Ctrl+Alt+F/G and Ctrl+Shift+P.
+from the Apple II and still routes the global function keys, Ctrl+Alt+F/G
+and Ctrl+Shift+P.
 **Drops**: a dropped `.pt3/.vgm/.vgz/.ym` opens the window and loads there
 (`routeAyTuneDrop`, before the recording, disk and ROM routes). Pinned by
 `ay_keys`.
@@ -9826,9 +9827,9 @@ monotonic).
 
 **UI** (`Rewind_ImGui`): Machine ▸ "Rewind". Record toggle, a timeline
 slider, |< / << hold / <| / |> / resume transport, history-length
-slider (5–120 seconds), and `F6` = hold-to-rewind-live from anywhere (polled in
-`MainWindow::render`, survives ImGui capture, no-op when recording is
-off). The cursor is the panel's own state; the scrub flag is a *view* of
+slider (5–120 seconds), and `F6` = hold-to-rewind in the window or during
+kiosk play (polled in `MainWindow::render`, survives ImGui capture and needs
+recording enabled). The cursor is the panel's own state; the scrub flag is a *view* of
 `EmulationController::rewindScrubbing()`, resynced (`syncScrub`) on entry to
 `render` / `beginScrubIfNeeded` / `releaseHold` — a panel that kept its own
 answer went on believing it was scrubbing after a toolbar Play, so its next
@@ -15228,7 +15229,7 @@ non-panel commands, one level up.
 
 Ctrl+Shift+P fuzzy launcher over every menu item, panel toggle, profile,
 display mode, layout preset and machine action. Exists because POM2 has 42 menu
-items across 8 menus, ~33 toggleable panels, and only four keyboard shortcuts —
+items across 8 menus and ~33 toggleable panels —
 reaching "Mockingboard" meant remembering it lives under Devices ▸ Sound.
 
 **Shift is load-bearing in the binding.** Plain Ctrl-P must keep reaching the
@@ -16152,6 +16153,14 @@ pointers: a Disk II drive is `slot * 2 + drive`, which Slot Config's
 *Inspect* button sets); the drawing rules are `DiskInspectorView` (GL-free,
 pinned by `disk_head_trail`); the ImGui / GL painting is
 `DiskInspectorPaint`; the 5.25" surface itself is `DiskSurfaceMap.h`.
+
+- **Timing.** The inspector copies the selected 5.25-inch track's
+  unprojected WOZ FLUX timestamps and period under `stateMutex` and bins
+  the intervals outside the lock. The 125 ns bins include the interval from
+  the last transition to the first on the next revolution. Intervals of
+  16 µs or more have a separate count. Selecting a track or clicking
+  Refresh takes a fresh snapshot. To render a known capture in the UI
+  probe, run `disk_inspector_ui_probe --flux PATH`.
 
 - **5.25" surface.** Flux transitions per 1/1024 turn, one ring per
   quarter-track (WOZ) or per track (sector images), track 0 at the rim.
@@ -17969,10 +17978,10 @@ bootDiskPath`; `--kiosk` → `CliPlan::kiosk`. `main.cpp`:
   `rewindEndAndResume` → `Mode::Running` behind the paused overlay;
   `updateKioskMenu` also re-parks the worker every frame a pause is wanted,
   as a belt-and-braces against anything else resuming it). The
-  unconditional global keys (F11/F12 reset, F9 screenshot, Left/Right Alt =
-  Open/Solid Apple — `main.cpp` `isGlobalKey`, routed even when ImGui has
-  keyboard focus) still reach the guest — except while the menu is open:
-  `onKey`/`onChar` early-return on `kioskMenuOpen_`, because the menu's
+  host keys F4 (speed), F9 (capture) and F10 (leave kiosk) work with an
+  overlay open. F3 toggles play/pause during play and under the keyboard
+  band. F11/F12 reset during play. Guest keys still early-return in
+  `onKey`/`onChar` on `kioskMenuOpen_`, because the menu's
   keyboard fallbacks are polled via `ImGui::IsKeyPressed` and the overlay
   never captures the keyboard, so every menu navigation key would otherwise
   ALSO land in the $C000 latch (Enter double-typed, Esc delivered a stray
@@ -18856,9 +18865,10 @@ itself is UI and has no test.
   step, stop, run or Tab, and the panel says so beside the box; they used
   to untick it. While the machine runs and follows, the wheel is ignored
   (a stray trackpad event froze the listing).
-- **Keys.** F8 joins F10 and Ctrl+Alt+F as a window ⇄ kiosk toggle (it
-  was the Debugger's step-over, which is Ctrl+Space as in AppleWin);
-  Alt+Enter already did it with the pointer captured.
+- **Keys.** F10 and Ctrl+Alt+F switch between the window and kiosk, and
+  Alt+Enter does so with the pointer captured. F8 was an alias for
+  fullscreen in this build. Since 2026-12-07 it steps over in the focused
+  Debugger, alongside Ctrl+Space.
 - **Every menu item has an icon**, each checked against the font's own
   character map before it was used (a missing glyph draws a "?").
 - **Menus.** File ends with what you keep of the machine — Save BASIC

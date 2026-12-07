@@ -1,6 +1,7 @@
 // POM2 — GPL-3.0-or-later
 #include "SessionMachine.h"
 #include "EmulationController.h"
+#include "HostPacing.h"
 #include "SessionSnapshot.h"
 #include "SessionCards.h"
 #include "SessionCardsCpu.h"
@@ -474,18 +475,6 @@ SessionClock sessionClockFor(EmulationController& target, double multiplier)
     };
     return clock;
 }
-// The host's pacing — the speed menu, slow motion, MAX — is the user's, not
-// the session's: a load that rebuilds the machine keeps it, as the factor of
-// a video frame it is (x2 stays x2 when a PAL session replaces an NTSC
-// machine). `configure` used to reset it to the profile's 1x. MAX is a fixed
-// budget and stays one.
-int pacedBudget(int liveBase, int liveFrame, int frame)
-{
-    if (liveBase <= 0 || liveFrame <= 0 || liveBase == liveFrame) return frame;
-    if (liveBase == 1'000'000) return liveBase;
-    const double n = static_cast<double>(liveBase) / liveFrame * frame;
-    return std::max(1, static_cast<int>(n + 0.5));
-}
 }
 
 void wireSessionCard(EmulationController& c, SlotPeripheral* card, int slot)
@@ -572,7 +561,9 @@ bool rebuildFromSession(EmulationController& c, const SessionArchive& session, d
         }
         target.memory().setNoSlotClock(config[1] ? &target.noSlotClock() : nullptr);
         target.noSlotClock().setEnabled(config[2]); target.noSlotClock().setSlot(config[3]);
-        target.setCyclesPerFrame(pacedBudget(liveBase, liveFrame, profileConfig(profile).defaultCyclesPerFrame));
+        // A session rebuild keeps the user's host pacing across PAL and NTSC.
+        target.setCyclesPerFrame(rescalePacingBudget(
+            liveBase, liveFrame, profileConfig(profile).defaultCyclesPerFrame));
         target.setVideoStandard(profileConfig(profile).videoStandard);
         target.setMachineId(session.machineId);
         if (target.memory().isIIcClass()) {

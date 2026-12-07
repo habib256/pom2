@@ -23,6 +23,12 @@ struct DiskInspectorPane {
     bool colorTexture = true;
     int trackStep = 4;
     std::vector<unsigned> counts;    // a 5.25" disk's surface
+    // Raw FLUX snapshot, selected independently in each comparison pane.
+    int timingDrive = -1;
+    int timingTrack = -1;
+    std::string timingPath;
+    std::vector<int> timingTracks;
+    diskview::FluxTiming timing;
     // A 3.5" medium's (DiskSurface35.h), and what its textures were made from.
     diskview::Surface35Scan surface35;
     uint64_t madeSurface = 0, madeVolume = 0;

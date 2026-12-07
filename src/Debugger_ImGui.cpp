@@ -228,42 +228,7 @@ void Debugger_ImGui::render(EmulationController& ctrl, bool* open)
         listing_.lookingAround = true;
     }
 
-    // F7 steps while the window is open. Handled HERE rather than in
-    // MainWindow's global key routing: the shortcut belongs to this panel and
-    // should not fire when it is closed. (F8 was step-over until 2026-11-25;
-    // it is now the window / kiosk toggle everywhere. Step over is
-    // Ctrl+Space, as in AppleWin.)
     handleKeys(ctrl, snap);
-    // RootAndChildWindows: the listing and the breakpoint list are CHILD
-    // windows, and a click in one makes it the focused window — with a bare
-    // IsWindowFocused() the F7 keys died exactly when the panel had focus.
-    // Not while a text field is being typed in: Shift+F7 would rewind the
-    // machine from the "Go to" box.
-    // Nor while the Apple II Screen has the focus: the user is typing to the
-    // machine there, and F7 stepped it — Shift+F7 rewound it — from a
-    // keystroke meant for the emulated keyboard.
-    const ImGuiWindow* focused = ImGui::GetCurrentContext()->NavWindow;
-    const bool typingToMachine = !focused ||
-        std::strcmp(focused->RootWindow->Name, "Apple II Screen") == 0;
-    if (!ImGui::GetIO().WantTextInput && !typingToMachine &&
-        (!ImGui::GetIO().WantCaptureKeyboard ||
-         ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))) {
-        // Shift+F7 steps BACK, Ctrl+F7 runs back. (Not Backspace: it is the
-        // key that corrects a value just typed in one of this panel's
-        // fields, and it would have rewound the machine.)
-        const ImGuiIO& keys = ImGui::GetIO();
-        if (ImGui::IsKeyPressed(ImGuiKey_F7, /*repeat=*/keys.KeyShift)) {
-            listing_.lookingAround = false;
-            // KeySuper too, on a Mac only: ImGui swaps Ctrl and Cmd there
-            // (ConfigMacOSXBehaviors), so the physical Ctrl arrives as Super
-            // — and fell through to a plain step, moving the machine FORWARD
-            // when it was asked to go back. Elsewhere Super is the Windows key.
-            const bool ctrlHeld = keys.KeyCtrl || (keys.ConfigMacOSXBehaviors && keys.KeySuper);
-            if (keys.KeyShift)      goBack(ctrl, snap, false);
-            else if (ctrlHeld)      goBack(ctrl, snap, true);
-            else if (!keys.KeyAlt)                  ctrl.debugStepInstruction();
-        }
-    }
 
     // One command row (run state, the verbs, Rec, Run To Cursor, Follow PC,
     // Go to, Keys), then — only when there is one — why the machine stopped.
@@ -751,7 +716,7 @@ void Debugger_ImGui::drawControls(EmulationController& ctrl, const Snapshot& sna
     if (snap.running) {
         if (ImGui::Button(ICON_FA_PAUSE "##runstop", ImVec2(iconW, 0)))
             ctrl.setMode(EmulationController::Mode::Stopped);
-        tip("Stop the machine where it is (no key here; the toolbar's Pause does the same)");
+        tip("Stop the machine where it is (F3)");
     } else {
         if (ImGui::Button(ICON_FA_PLAY "##runstop", ImVec2(iconW, 0))) {
             {
@@ -760,7 +725,7 @@ void Debugger_ImGui::drawControls(EmulationController& ctrl, const Snapshot& sna
             }
             ctrl.setMode(EmulationController::Mode::Running);
         }
-        tip("Run from the PC, until a breakpoint or Stop\n(no key here; the toolbar's Play does the same)");
+        tip("Run from the PC, until a breakpoint or Stop (F3)");
     }
     sameLineOrWrap(iconW);
     if (ImGui::Button(ICON_FA_FORWARD_STEP "##step", ImVec2(iconW, 0))) {
@@ -771,7 +736,7 @@ void Debugger_ImGui::drawControls(EmulationController& ctrl, const Snapshot& sna
     if (ImGui::Button(ICON_FA_ARROW_ROTATE_RIGHT "##stepover", ImVec2(iconW, 0))) {
         listing_.lookingAround = false; ctrl.debugStepOver();
     }
-    tip("Step Over: run a JSR to completion; otherwise a plain step (Ctrl+Space)");
+    tip("Step Over: run a JSR to completion; otherwise a plain step (F8 or Ctrl+Space)");
     sameLineOrWrap(iconW);
     if (ImGui::Button(ICON_FA_RIGHT_FROM_BRACKET "##stepout", ImVec2(iconW, 0))) {
         listing_.lookingAround = false; ctrl.debugStepOut();
@@ -829,9 +794,15 @@ void Debugger_ImGui::drawControls(EmulationController& ctrl, const Snapshot& sna
     if (ImGui::Button("Run To Cursor"))
         ctrl.debugRunToCursor(listing_.cursorAddr, listing_.cursorBank);
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("%s", listing_.cursorValid ? "Run until the PC reaches the selected line (Ctrl+Down)"
-                                             : "Click a line in the disassembly first (then Ctrl+Down)");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+#ifdef __EMSCRIPTEN__
+        constexpr auto key = "Ctrl+Down";
+#else
+        constexpr auto key = "F5 or Ctrl+Down";
+#endif
+        ImGui::SetTooltip(listing_.cursorValid ? "Run until the PC reaches the selected line (%s)"
+                                              : "Click a line in the disassembly first (then %s)", key);
+    }
     // Stopped where a part has just loaded is exactly when the state is worth
     // keeping: a new session file, with these breakpoints (QuickSlots.h).
     sameLineOrWrap(buttonWidth("Save state here"));
@@ -1182,13 +1153,17 @@ void Debugger_ImGui::drawNavigation(const Snapshot& snap)
             ImGui::SetTooltip("AppleWin's keys, while this panel has the focus\n"
                               "(Ctrl is Ctrl or Cmd on a Mac):\n"
                               "  Space, F7        step\n"
-                              "  Ctrl+Space       step over\n"
+                              "  F8, Ctrl+Space   step over\n"
                               "  Shift+Space      step out\n"
                               "  Shift+F7         step BACK (needs the rewind recording)\n"
                               "  Ctrl+F7          run back to the previous breakpoint\n"
                               "  Up / Down        move the cursor (Shift: by one byte)\n"
                               "  Page Up / Down   a screenful; the wheel scrolls too\n"
+#ifndef __EMSCRIPTEN__
+                              "  F5, Ctrl+Down    run to the cursor\n"
+#else
                               "  Ctrl+Down        run to the cursor\n"
+#endif
                               "  Right            follow the operand's target\n"
                               "  Ctrl+Right       set PC to the cursor\n"
                               "  Shift+Left       jump to the caller\n"
@@ -1224,7 +1199,26 @@ void Debugger_ImGui::handleKeys(EmulationController& ctrl, const Snapshot& snap)
     // Only there — elsewhere Super is the Windows key, and Win+Down must not
     // run to the cursor.
     const bool ctrlKey = io.KeyCtrl || (io.ConfigMacOSXBehaviors && io.KeySuper);
+    const bool plain = !io.KeyAlt && !io.KeyShift && !io.KeyCtrl && !io.KeySuper;
 
+    if (!io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_F7, /*repeat=*/io.KeyShift)) {
+        listing_.lookingAround = false;
+        if (io.KeyShift) goBack(ctrl, snap, false);
+        else if (ctrlKey) goBack(ctrl, snap, true);
+        else if (plain) ctrl.debugStepInstruction();
+        return;
+    }
+    if (plain && ImGui::IsKeyPressed(ImGuiKey_F8, false)) {
+        listing_.lookingAround = false;
+        ctrl.debugStepOver();
+        return;
+    }
+#ifndef __EMSCRIPTEN__
+    if (plain && ImGui::IsKeyPressed(ImGuiKey_F5, false)) {
+        if (listing_.cursorValid) ctrl.debugRunToCursor(listing_.cursorAddr, listing_.cursorBank);
+        return;
+    }
+#endif
     if (ImGui::IsKeyPressed(ImGuiKey_Space, /*repeat=*/true)) {
         listing_.lookingAround = false;
         if (io.KeyShift)     ctrl.debugStepOut();

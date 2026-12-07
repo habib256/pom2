@@ -16,7 +16,8 @@
 
 // DiskInspector_ImGui — the Disk Inspector window (Tools ▸ Inspectors): the
 // surface of a 5.25" disk, or the two sides of a 3.5" one side by side, with
-// the head and its fading trail; the block map of a block device. A class of
+// the head and its fading trail, the timing of recorded WOZ FLUX tracks,
+// and the block map of a block device. A class of
 // its own (not a MainWindow member function) so `disk_inspector_ui_probe`
 // can draw the real window off screen over a real machine. The inventory and
 // the per-frame read of the machine are DiskInspectorDevices', the rules
@@ -36,7 +37,7 @@ class DiskInspectorWindow {
 public:
     DiskInspectorWindow();
     /// Every frame, open or not: the frame it is closed, the block devices
-    /// it observes are let go. Takes the machine lock itself (twice at most).
+    /// it observes are let go. Takes the machine lock itself to read snapshots.
     void render(EmulationController& ctl, bool& open);
     /// Show device `id` in the first pane, pinned (Slot Config's Inspect).
     void inspect(int id);
@@ -46,6 +47,7 @@ public:
     void setCompare(bool on) { compare_ = on; }
     /// The "Contents" tick before the user touches it (the probe).
     void setContents(bool on) { contents_ = on; }
+    void setTiming(bool on) { timing_ = on; }
     /// The Fade slider, in seconds (setting `disk_inspector_fade`).
     void setFadeSeconds(float s) { fade_ = diskview::clampFade(s); }
     float fadeSeconds() const { return fade_; }
@@ -57,6 +59,7 @@ private:
     float fade_ = diskview::kDefaultFadeSeconds;
     bool contents_ = true;
     bool compare_ = false;
+    bool timing_ = false;
     bool focus_ = false;
     bool followRead_ = false;   // the follow choices read from ImGui's state storage
 };

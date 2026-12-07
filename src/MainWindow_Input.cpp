@@ -371,6 +371,24 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
         }
     }
 
+    const bool plainFunctionKey = action == GLFW_PRESS &&
+        !(mods & (GLFW_MOD_SHIFT | GLFW_MOD_CONTROL | GLFW_MOD_ALT | GLFW_MOD_SUPER));
+    if (key == GLFW_KEY_F3) {
+        if (plainFunctionKey && (!kioskMenuOpen_ || kioskPage_ == KioskPage::Keys))
+            toggleMachinePause();
+        return;
+    }
+    if (key == GLFW_KEY_F4) {
+        if (plainFunctionKey) controller->toggleNormalSpeed();
+        return;
+    }
+    // Saving the Apple II screen is also useful while an overlay is open.
+    // Press only: each capture demodulates one frame and writes a PNG.
+    if (key == GLFW_KEY_F9) {
+        if (action == GLFW_PRESS) saveScreenshot();
+        return;
+    }
+
     // Kiosk menu open: its arrows/Enter/Esc fallbacks are polled with
     // ImGui::IsKeyPressed and the menu window never captures the keyboard,
     // so everything below would double-deliver — Enter on the key band
@@ -380,7 +398,7 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
         // F10 still leaves kiosk with the in-kiosk menu open — the user
         // must always have a way back to the GUI. (Ctrl+Alt+F is handled
         // above, so it works here too.)
-        if ((key == GLFW_KEY_F10 || key == GLFW_KEY_F8) && action == GLFW_PRESS) toggleKioskMode();
+        if (key == GLFW_KEY_F10 && action == GLFW_PRESS) toggleKioskMode();
         return;
     }
     // (K used to be swallowed here for the kiosk Select fallback. The gate
@@ -451,12 +469,11 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
         case GLFW_KEY_DOWN:         injectAscii(0x0A); break;
         case GLFW_KEY_ESCAPE:       injectAscii(0x1B); break;
         case GLFW_KEY_TAB:          injectAscii(0x09); break;
-        // PRESS only, like F10 below: `saveScreenshot()` takes stateMutex
-        // AND the demodulator's lock, runs a CPU-side demod of the frame and
-        // writes one PNG per call. On GLFW_REPEAT a leaned-on F9 fired that
-        // ~30×/s, spraying files and stalling the machine.
-        case GLFW_KEY_F9:
-            if (action == GLFW_PRESS) saveScreenshot();
+        case GLFW_KEY_F1:
+            if (plainFunctionKey && !kiosk_) openShortcutHelp();
+            break;
+        case GLFW_KEY_F2:
+            if (plainFunctionKey && !kiosk_) openDiskLibraryForDrive();
             break;
         // F10 = GUI <-> kiosk (Ctrl+Alt+F does the same, handled above).
         // "Full screen" in the GUI IS kiosk mode:
@@ -467,11 +484,6 @@ void MainWindow::onKey(int key, int scancode, int action, int mods)
         // F10 would otherwise flip full-screen ⇄ windowed ~30×/s, each
         // entry doing a window-monitor change AND a synchronous
         // settings->save() to disk.
-        // F8 does the same (2026-11-25): F10 is taken by the window manager
-        // on several desktops and by the Mission Control keys on a Mac
-        // keyboard, and F8 is free. Alt+Enter is the third way, with the
-        // pointer captured (handled above, MouseGrab.h isFullscreenChord).
-        case GLFW_KEY_F8:
         case GLFW_KEY_F10:
             if (action == GLFW_PRESS) toggleKioskMode();
             break;

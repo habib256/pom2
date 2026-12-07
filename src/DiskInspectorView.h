@@ -27,6 +27,7 @@
 #include "BlockVolumeMap.h"
 #include "HeadTrail.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -34,6 +35,19 @@
 namespace pom2::diskview {
 
 struct Rgb { uint8_t r = 0, g = 0, b = 0; };
+
+struct FluxTiming {
+    static constexpr int kTicksPerMicrosecond = 8;
+    static constexpr int kRangeMicroseconds = 16;
+    std::array<unsigned, kTicksPerMicrosecond * kRangeMicroseconds> counts{};
+    unsigned longer = 0;
+    unsigned transitions = 0;
+    int periodTicks = 0;
+};
+
+/// Histogram of consecutive raw WOZ FLUX positions, including the interval
+/// that crosses the revolution boundary. One bin per 125 ns capture tick.
+FluxTiming fluxTiming(const std::vector<int>& positions, int periodTicks);
 
 /// How fresh a mark is: 0 (never, gone, or stamped after `now`) to 1 (now),
 /// falling linearly over kTrailHorizon with a floor of 0.15 so the end of the

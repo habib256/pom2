@@ -117,16 +117,16 @@ instruction that was interrupted.
 
 ## Run control
 
-**Step** (F7, or Space with the panel focused) executes one instruction.
-**Step Over** (Ctrl+Space) runs a JSR until
+**Step** (F7 or Space) executes one instruction.
+**Step Over** (F8 or Ctrl+Space) runs a JSR until
 its outer RTS returns; other opcodes take a plain step. It decodes the current
 CPU mapping without reading soft switches. Inline ProDOS/SmartPort arguments,
 recursion and stack wrap are handled by following the return frame rather
 than assuming the next instruction is at PC+3. **Step Out** follows the current
 subroutine's return — or, inside an IRQ/NMI/BRK handler, its RTI; an
 interrupt taken during the step opens a nested frame, so its RTI does not end
-the step. These shortcuts are handled while the debugger panel is
-open. **Run To Cursor** uses the selected disassembly instruction and bank.
+the step. These shortcuts act in the focused debugger. **Run To Cursor**
+(F5 on the desktop, or Ctrl+Down) uses the selected instruction and bank.
 
 A breakpoint stops before its instruction executes. Resuming with **Run**, the
 toolbar or another run control lets that instruction execute once before the

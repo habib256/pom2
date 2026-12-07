@@ -1728,6 +1728,7 @@ void MainWindow::render()
     // run so the machine behaves identically; everything else is skipped.
     // F6 hold-to-rewind still works (no toolbar button in kiosk).
     if (kiosk_) {
+        renderShortcutHelp();     // dismiss any windowed shortcut modal
         // F6 is inert while the menu has the machine parked: releaseHold →
         // rewindEndAndResume would setMode(Running) behind the overlay.
         driveRewindHold(!kioskMenuOpen_ && ImGui::IsKeyDown(ImGuiKey_F6));
@@ -1833,9 +1834,7 @@ void MainWindow::render()
         }
         if (tr.requestHardReset)       controller->hardReset();
         if (tr.requestPauseToggle) {
-            controller->setMode(tb.isRunning
-                ? EmulationController::Mode::Stopped
-                : EmulationController::Mode::Running);
+            toggleMachinePause();
         }
         if (tr.requestStep)            controller->requestStep();
         if (tr.requestScreenshot)      saveScreenshot();
@@ -1960,6 +1959,7 @@ void MainWindow::render()
     renderStatusBar();
     // Last: the palette is an overlay and must draw above every panel.
     renderCommandPalette();
+    renderShortcutHelp();
     // The card shortcut menus' confirmation (a palette row can open it too).
     renderCardShortcutConfirm();
     renderLayoutDialogs();   // View ▸ Layout: save as, rename, delete

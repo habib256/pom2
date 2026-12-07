@@ -310,8 +310,8 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
     const char* runIcon = snap.isRunning
         ? ICON_FA_CIRCLE_PAUSE : ICON_FA_CIRCLE_PLAY;
     const char* runTip  = snap.isRunning
-        ? "Pause (CPU stops at next instruction boundary)"
-        : "Run (resume CPU from current PC)";
+        ? "Pause at the next instruction boundary (F3)"
+        : "Resume from the current PC (F3)";
     if (iconButton({ runIcon, "PauseToggle", runTip,
                      snap.isRunning ? pal.warn : pal.ok })) {
         r.requestPauseToggle = true;
@@ -384,7 +384,8 @@ Toolbar_ImGui::Result Toolbar_ImGui::render(const Snapshot& snap)
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Speed of the whole machine — CPU, cards, drives, printer and sound\n"
                           "together; the program cannot tell. An accelerator (Zip Chip,\n"
-                          "FASTChip, TransWarp) is the other thing: the 6502 alone.");
+                          "FASTChip, TransWarp) is the other thing: the 6502 alone.\n"
+                          "F4 switches between 1× and the last non-normal speed.");
     // The machine's own clock, when it is not the stock one or the machine
     // has an accelerator on board: "1×" is the pacing, and a //c Plus at "1×"
     // runs at 4 MHz. Without this the Esc-at-reset switch to 1 MHz was

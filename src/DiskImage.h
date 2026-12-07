@@ -427,6 +427,16 @@ public:
     /// nibble or WOZ bit buffer changes.
     const std::vector<int>& fluxEvents(int qt) const;
 
+    /// Unprojected WOZ FLUX data for the exact quarter-track. Positions and
+    /// period are in 125 ns ticks. A zero period means there is no FLUX
+    /// record here. The caller must hold the mounted image's state lock
+    /// while reading or copying the positions.
+    struct RawFluxTrack {
+        int periodTicks = 0;
+        const std::vector<int>* positions = nullptr;
+    };
+    RawFluxTrack rawFluxTrack(int qt) const;
+
     /// MAME `floppy_image_device::get_next_transition(from_when)` —
     /// returns the LSS-cycle timestamp of the next flux transition on
     /// quarter-track `qt` at or after `fromLssCycle`. Wraps across

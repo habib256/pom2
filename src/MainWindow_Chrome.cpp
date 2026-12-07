@@ -76,6 +76,7 @@
 #include <fstream>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
@@ -241,6 +242,7 @@ void MainWindow::renderCommandPalette()
         mode != EmulationController::Mode::Running);
     add("machine.pause",    "Machine", "Pause", "",
         mode == EmulationController::Mode::Running);
+    add("machine.togglePause", "Machine", "Pause / Resume", "F3");
     add("machine.step",     "Machine", "Step one instruction", "",
         mode != EmulationController::Mode::Running);
     add("machine.reset",    "Machine", "Reset (Ctrl-Reset)", "F11");
@@ -262,6 +264,7 @@ void MainWindow::renderCommandPalette()
     {
         const VideoTiming& vt = pom2VideoTiming(controller->getVideoStandard());
         const int cur = controller->getCyclesPerFrame();
+        add("speed.toggle", "Machine", "Toggle 1x / last speed", "F4");
         // 1x is one video frame per tick at the standard's clock (CpuClock.h).
         add("speed.1x", "Machine", "Speed 1x (real time)", "", true, cur == vt.cyclesPerFrame);
         add("speed.2x", "Machine", "Speed 2x — whole machine", "", true, cur == vt.cyclesPerFrame * 2);
@@ -321,6 +324,8 @@ void MainWindow::renderCommandPalette()
     add("memviewer.new",  "Tools", "New Memory Viewer");
     add("memviewer.hex",  "Tools", "Memory Viewer: hex view");
     add("memviewer.code", "Tools", "Memory Viewer: code view (the Debugger's listing)");
+    add("drive.chooseImage", "File", "Choose disk for active drive", "F2");
+    add("help.shortcuts", "Help", "Keyboard shortcuts", "F1");
     add("help.about",  "Help", "About POM2");
     add("help.thanks", "Help", "Thank you (credits)");
     add("help.bug",    "Help", "Report a bug");
@@ -391,6 +396,7 @@ void MainWindow::runCommand(const std::string& id)
     // Machine
     if (id == "machine.run")        { controller->setMode(EmulationController::Mode::Running); return; }
     if (id == "machine.pause")      { controller->setMode(EmulationController::Mode::Stopped); return; }
+    if (id == "machine.togglePause"){ toggleMachinePause(); return; }
     if (id == "machine.step")       { controller->requestStep(); return; }
     if (id == "machine.reset")      { controller->softReset();  return; }
     if (id == "machine.hardreset")  { controller->hardReset();  return; }
@@ -402,7 +408,8 @@ void MainWindow::runCommand(const std::string& id)
 
     if (id.rfind("speed.", 0) == 0) {
         const VideoTiming& vt = pom2VideoTiming(controller->getVideoStandard());
-        if      (id == "speed.1x")  controller->setCyclesPerFrame(vt.cyclesPerFrame);
+        if      (id == "speed.toggle") controller->toggleNormalSpeed();
+        else if (id == "speed.1x")  controller->setCyclesPerFrame(vt.cyclesPerFrame);
         else if (id == "speed.2x")  controller->setCyclesPerFrame(vt.cyclesPerFrame * 2);
         else if (id == "speed.4x")  controller->setCyclesPerFrame(vt.cyclesPerFrame * 4);
         else if (id == "speed.max") controller->setCyclesPerFrame(1'000'000);
@@ -445,6 +452,8 @@ void MainWindow::runCommand(const std::string& id)
     // Layout + interface
     if (id == "tools.sfx")   { showSfxEditor_ = !showSfxEditor_; return; }
     if (debugCoordinator_->runCommand(id)) return;          // memviewer.*
+    if (id == "drive.chooseImage") { openDiskLibraryForDrive(); return; }
+    if (id == "help.shortcuts") { openShortcutHelp(); return; }
     if (id == "help.about")  { showAbout = true; return; }
     if (id == "help.thanks") { showThanks_ = true; return; }
     if (id == "help.bug")    { openBugReport(); return; }
@@ -561,6 +570,7 @@ void MainWindow::renderMenuBar()
                               "cached copy; the server is never written to.");
 #endif
         panelMenuItem(pom2::PanelId::DiskLibrary);
+        if (ImGui::MenuItem("Choose disk for active drive", "F2")) openDiskLibraryForDrive();
 #ifdef __EMSCRIPTEN__
         if (ImGui::MenuItem(ICON_FA_ROCKET "  Boot A2FileCmd") &&
             pom2::loadBrowserBundledDisk("A2FILECMD")) {
@@ -674,10 +684,14 @@ void MainWindow::renderMenuBar()
 
     if (ImGui::BeginMenu("Machine")) {
         const auto m = controller->getMode();
-        if (ImGui::MenuItem(ICON_FA_PLAY "  Run", nullptr, m == EmulationController::Mode::Running)) {
+        if (ImGui::MenuItem(ICON_FA_PLAY "  Run",
+                            m == EmulationController::Mode::Running ? nullptr : "F3",
+                            m == EmulationController::Mode::Running)) {
             controller->setMode(EmulationController::Mode::Running);
         }
-        if (ImGui::MenuItem(ICON_FA_PAUSE "  Pause", nullptr, m == EmulationController::Mode::Stopped)) {
+        if (ImGui::MenuItem(ICON_FA_PAUSE "  Pause",
+                            m == EmulationController::Mode::Running ? "F3" : nullptr,
+                            m == EmulationController::Mode::Stopped)) {
             controller->setMode(EmulationController::Mode::Stopped);
         }
         if (ImGui::MenuItem(ICON_FA_FORWARD_STEP "  Step (one instr)")) controller->requestStep();
@@ -1290,6 +1304,7 @@ void MainWindow::renderMenuBar()
         // blocks after the same MenuItem), so one row showed the other's tip
         // and ROM Status showed none. Both now come from the catalog.
         panelMenuGroup(pom2::PanelGroup::Help);
+        if (ImGui::MenuItem("Keyboard shortcuts", "F1")) openShortcutHelp();
         ImGui::Separator();
         if (ImGui::MenuItem(ICON_FA_BUG "  Report a bug..."))
             openBugReport();
@@ -1304,6 +1319,94 @@ void MainWindow::renderMenuBar()
     }
 
     ImGui::EndMainMenuBar();
+}
+
+void MainWindow::openShortcutHelp()
+{
+    const ImGuiWindow* focused = ImGui::GetCurrentContext()->NavWindow;
+    shortcutHelpPanel_ = focused ? focused->RootWindow->Name : "";
+    shortcutHelpPanel_ = shortcutHelpPanel_.substr(0, shortcutHelpPanel_.find("##"));
+    shortcutHelpRequested_ = true;
+}
+
+void MainWindow::renderShortcutHelp()
+{
+    constexpr auto title = "Keyboard shortcuts";
+    const bool requested = std::exchange(shortcutHelpRequested_, false);
+    if (kiosk_) {
+        if (ImGui::BeginPopupModal(title)) {
+            ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
+        }
+        return;
+    }
+    const bool close = requested && ImGui::IsPopupOpen(title);
+    if (requested && !close && !ImGui::GetTopMostPopupModal()) ImGui::OpenPopup(title);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    bool open = true;
+    if (!ImGui::BeginPopupModal(title, &open, ImGuiWindowFlags_AlwaysAutoResize |
+                                            ImGuiWindowFlags_NoSavedSettings)) return;
+
+    if (shortcutHelpPanel_ == "Debugger") {
+        ImGui::TextUnformatted("Debugger");
+        ImGui::BulletText("Shift+F7  Step back     Ctrl+F7  Run back");
+        ImGui::BulletText("Ctrl+Space  Step over     Shift+Space  Step out");
+        ImGui::BulletText("Ctrl+Down  Run to cursor     Tab  Follow the PC");
+    } else if (shortcutHelpPanel_ == "Disk Library" || shortcutHelpPanel_ == "Drives") {
+        ImGui::TextUnformatted("Disks");
+        ImGui::BulletText("F2  Choose a disk for the active drive without rebooting");
+        ImGui::BulletText("Right-click a library image for more mount options");
+    } else if (shortcutHelpPanel_ == "Disk Inspector") {
+        ImGui::TextUnformatted("Disk Inspector");
+        ImGui::BulletText("Surface  Follow the head and the read/write trail");
+        ImGui::BulletText("Timing  Pick a WOZ FLUX track and hover a bar for its interval");
+        ImGui::BulletText("Refresh  Capture the disk again after writes");
+    } else if (shortcutHelpPanel_ == "Apple II Screen") {
+        ImGui::TextUnformatted("Apple II Screen");
+        ImGui::BulletText("Ctrl+V  Paste clipboard text into the Apple II");
+        ImGui::BulletText("Ctrl+Alt+G  Toggle Mouse Card capture");
+    } else if (shortcutHelpPanel_.rfind("Memory Viewer", 0) == 0) {
+        ImGui::TextUnformatted("Memory Viewer");
+        const char* modifier = ImGui::GetIO().ConfigMacOSXBehaviors ? "Cmd" : "Ctrl";
+        ImGui::BulletText("%s+G  Go to address     %s+F  Find", modifier, modifier);
+        ImGui::BulletText("Arrow keys  Move     Page Up / Down  Scroll");
+    } else if (shortcutHelpPanel_ == "Rewind") {
+        ImGui::TextUnformatted("Rewind");
+        ImGui::BulletText("Enable Record, then hold F6 to rewind");
+        ImGui::BulletText("Release F6 to continue from the rewound point");
+    }
+
+    static constexpr const char* actions[] = {
+        "Keyboard shortcuts / game menu in fullscreen",
+        "Choose disk for active drive / onscreen keyboard in fullscreen",
+        "Pause / Resume",
+        "Toggle 1x / last speed",
+#ifdef __EMSCRIPTEN__
+        "Browser refresh (use Run To Cursor in the Debugger)",
+#else
+        "Run to cursor (Debugger)",
+#endif
+        "Hold to rewind",
+        "Step one instruction (Debugger)",
+        "Step over (Debugger)",
+        "Save screenshot",
+        "Toggle fullscreen (also Ctrl+Alt+F)",
+        "Soft reset (Ctrl-Reset)",
+        "Hard reset",
+    };
+    if (ImGui::BeginTable("##function_keys", 2, ImGuiTableFlags_SizingFixedFit)) {
+        for (int i = 0; i < 12; ++i) {
+            ImGui::TableNextColumn();
+            ImGui::TextDisabled("F%d", i + 1);
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(actions[i]);
+        }
+        ImGui::EndTable();
+    }
+    if (ImGui::Button("Close") || close || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
 }
 
 // Help > Report a bug: a GitHub issue that already says which build it is

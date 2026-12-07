@@ -17,7 +17,7 @@
 // CommandPalette_ImGui — fuzzy "type what you want" launcher (Ctrl+Shift+P).
 //
 // POM2 has 42 menu items across 8 menus plus ~33 toggleable panels, and only
-// four keyboard shortcuts (F6/F9/F11/F12). Finding "Mockingboard" means
+// keyboard shortcuts. Finding "Mockingboard" means
 // remembering it lives under Devices ▸ Sound; finding the char-ROM locale
 // means remembering it is a toolbar combo and not a menu at all. The palette
 // removes the remembering: type "mock", "amber", "pal", "eject" and hit Enter.

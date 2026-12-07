@@ -244,6 +244,27 @@ int main(int argc, char** argv)
     settings.setReadOnly(true);
     pom2::StorageCoordinator storage;
 
+    if (argc > 2 && std::string(argv[1]) == "--flux") {
+        auto ctrl = std::make_unique<EmulationController>(AudioDevice::OutputMode::Offline);
+        if (plug(*ctrl, "diskii", 6, SystemProfile::AppleIIe)) {
+            auto* disk = dynamic_cast<DiskIICard*>(ctrl->memory().slotBus().peripheral(6));
+            if (disk && disk->insertDisk(0, argv[2])) {
+                pom2::DiskInspectorWindow inspector;
+                inspector.inspect(12);
+                inspector.setTiming(true);
+                draw(inspector, *ctrl, 680, 440, nullptr);
+                draw(inspector, *ctrl, 680, 440, "flux_timing");
+                draw(inspector, *ctrl, 400, 440, nullptr);
+                draw(inspector, *ctrl, 400, 440, "flux_timing_narrow");
+            }
+        }
+        ImGui_ImplOpenGL3_Shutdown();
+        ImGui::DestroyContext();
+        glfwDestroyWindow(gl.win);
+        glfwTerminate();
+        return written > 0 ? 0 : 1;
+    }
+
     // ── DIX on the HLE SmartPort card ───────────────────────────────────
     if (const auto dix = copyOf(temps, "disks_3.5/DIX-fix.po", "pom2_probe_dix.po"); !dix.empty()) {
         EmulationController ctrl;
