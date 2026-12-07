@@ -93,6 +93,8 @@ std::vector<uint32_t> paint(const VidHDCard& c)
 
 int main()
 {
+    // Keep the large machine and display fixtures off the stack. MSVC may
+    // reserve space for fixtures in separate test blocks in the same frame.
     // Every supported physical slot, with a bus value that cannot be
     // mistaken for a hard-coded $FF. The card has no C800 ownership.
     {
@@ -115,7 +117,8 @@ int main()
             bus.unplug(slot);
         }
     }
-    Memory mem;
+    const auto memStorage = std::make_unique<Memory>();
+    auto& mem = *memStorage;
     mem.setIIEMode(true);
     pom2::SlotCardFactory factory;
     auto made = factory.create({ "vidhd", 3, true, pom2::SystemProfile::AppleIIe });
@@ -233,7 +236,8 @@ int main()
 
     // ── Through Apple2Display ───────────────────────────────────────────
     {
-        Apple2Display disp;
+        const auto dispStorage = std::make_unique<Apple2Display>();
+        auto& disp = *dispStorage;
         disp.setCardVideoSource(card);
         mem.memWrite(0xC029, 0x00);
         mem.memWrite(0xC051, 0);   // TEXT
@@ -262,7 +266,8 @@ int main()
         // the demodulated graphics (patchMixedTextBand); they used to skip
         // the tint, so the same text was coloured in TEXT and white in MIXED.
         {
-            Apple2Display comp;
+            const auto compStorage = std::make_unique<Apple2Display>();
+            auto& comp = *compStorage;
             comp.setCardVideoSource(card);
             comp.setHiResMode(Apple2Display::HiResMode::ColorCompositeOECpu);
             mem.memWrite(0xC022, 0xD6);
@@ -317,7 +322,8 @@ int main()
     // 2026-11-01). Both pages hold normal spaces, so every dot of line 40
     // is text background whichever page a segment reads.
     {
-        Memory bm;
+        const auto bmStorage = std::make_unique<Memory>();
+        auto& bm = *bmStorage;
         bm.setIIEMode(true);
         auto vc = std::make_unique<VidHDCard>(3);
         auto* v = vc.get();
@@ -326,7 +332,8 @@ int main()
         bm.memWrite(0xC051, 0);                       // TEXT
         bm.memWrite(0xC054, 0);                       // page 1
         bm.memWrite(0xC022, 0xD6);                    // yellow on medium blue
-        Apple2Display disp;
+        const auto dispStorage = std::make_unique<Apple2Display>();
+        auto& disp = *dispStorage;
         disp.setCardVideoSource(v);
         bm.setCycleCounter(0);
         bm.beginVideoEventFrame();
@@ -347,7 +354,8 @@ int main()
 
     // ── 4. RamWorks: the CPU's selected aux bank ────────────────────────
     {
-        Memory rw;
+        const auto rwStorage = std::make_unique<Memory>();
+        auto& rw = *rwStorage;
         rw.setIIEMode(true);
         rw.setRamWorksBanks(4);
         auto c = std::make_unique<VidHDCard>(2);
@@ -432,7 +440,8 @@ int main()
 
     // ── 7. the other registers, write-only, the motherboard untouched ──
     {
-        Memory m;
+        const auto mStorage = std::make_unique<Memory>();
+        auto& m = *mStorage;
         m.setIIEMode(true);
         auto vc = std::make_unique<VidHDCard>(3);
         auto* v = vc.get();
@@ -479,7 +488,8 @@ int main()
         // The display holds the last frame while the card is paused.
         for (uint16_t a = 0x0400; a < 0x0800; ++a) m.memWrite(a, 0xA0);
         m.memWrite(0xC051, 0);
-        Apple2Display d;
+        const auto dStorage = std::make_unique<Apple2Display>();
+        auto& d = *dStorage;
         d.setCardVideoSource(v);
         d.render(m);
         const std::vector<uint32_t> before(d.pixels(), d.pixels() + d.width() * d.height());
@@ -495,7 +505,8 @@ int main()
 
     // ── 9. NEWVIDEO bit 5 and the Monochrome preference: DHGR in B&W ────
     {
-        Memory m;
+        const auto mStorage = std::make_unique<Memory>();
+        auto& m = *mStorage;
         m.setIIEMode(true);
         auto vc = std::make_unique<VidHDCard>(2);
         auto* v = vc.get();
@@ -504,7 +515,8 @@ int main()
         // coloured in every composite mode.
         m.memWrite(0xC050, 0); m.memWrite(0xC057, 0); m.memWrite(0xC00D, 0); m.memWrite(0xC05E, 0);
         for (uint16_t a = 0x2000; a < 0x4000; ++a) { m.memWrite(a, 0x33); auxPoke(m, a, 0x66); }
-        Apple2Display d;
+        const auto dStorage = std::make_unique<Apple2Display>();
+        auto& d = *dStorage;
         d.setHiResMode(Apple2Display::HiResMode::ColorNTSC);
         d.setCardVideoSource(v);
         const auto onlyBw = [&d]() {
@@ -560,7 +572,8 @@ int main()
 
     // ── 10. $C022 / $C034 along the beam: three bands ────────────────────
     {
-        Memory m;
+        const auto mStorage = std::make_unique<Memory>();
+        auto& m = *mStorage;
         m.setIIEMode(true);
         auto vc = std::make_unique<VidHDCard>(3);
         auto* v = vc.get();
@@ -577,7 +590,8 @@ int main()
         m.setCycleCounter(120 * 65 + 10);         // HBL of line 120: line 120
         m.memWrite(0xC022, 0xFC);                 // light green
         m.memWrite(0xC034, 0x0C);
-        Apple2Display d;
+        const auto dStorage = std::make_unique<Apple2Display>();
+        auto& d = *dStorage;
         d.setCardVideoSource(v);
         d.render(m);
         const int w = d.width();
@@ -614,7 +628,8 @@ int main()
     }
 
     {
-        Memory m;
+        const auto mStorage = std::make_unique<Memory>();
+        auto& m = *mStorage;
         m.setIIEMode(true);
         auto vc = std::make_unique<VidHDCard>(3);
         auto* v = vc.get();
@@ -646,7 +661,8 @@ int main()
     // The live register can have returned to $F0 after the beam drew tinted
     // lines. The composite paths must preserve the published tint anyway.
     for (bool mixed : {false, true}) {
-        Memory m;
+        const auto mStorage = std::make_unique<Memory>();
+        auto& m = *mStorage;
         m.setIIEMode(true);
         auto vc = std::make_unique<VidHDCard>(3);
         auto* v = vc.get();
@@ -669,7 +685,8 @@ int main()
                                 Apple2Display::HiResMode::ColorCompositeOECpu,
                                 Apple2Display::HiResMode::ColorCompositeOE}) {
             if (!mixed && mode != Apple2Display::HiResMode::ColorAppleWin) continue;
-            Apple2Display d;
+            const auto dStorage = std::make_unique<Apple2Display>();
+            auto& d = *dStorage;
             d.setCardVideoSource(v);
             d.setHiResMode(mode);
             d.setAppleWinSubMode(Apple2Display::AppleWinSubMode::Tv);
@@ -687,7 +704,8 @@ int main()
                 prefs.videoMode = videoMode;
                 v->setPreferences(prefs);
                 v->setPanelBackground(0);  // plain $F0 throughout the frame
-                Apple2Display d;
+                const auto dStorage = std::make_unique<Apple2Display>();
+                auto& d = *dStorage;
                 d.setCardVideoSource(v);
                 d.setHiResMode(Apple2Display::HiResMode::ColorCompositeOE);
                 d.render(m);
@@ -711,9 +729,11 @@ int main()
         expect(g.side == 6.0f / 40.0f && g.top == 60.0f / 960.0f,
                "narrow: 6 cycles; the Apple's 192 lines centred in 1080");
         c.setPanelBorder(9);
-        Memory m;
+        const auto mStorage = std::make_unique<Memory>();
+        auto& m = *mStorage;
         VidexUltratermCard ultraterm(4);
-        Apple2Display d;
+        const auto dStorage = std::make_unique<Apple2Display>();
+        auto& d = *dStorage;
         d.setCardVideoSource(&ultraterm);
         d.setCardVideoAlternate(&c);
         d.render(m);
@@ -773,7 +793,8 @@ int main()
 
     // ── 14. the Control Panel's colours ─────────────────────────────────
     {
-        Memory m;
+        const auto mStorage = std::make_unique<Memory>();
+        auto& m = *mStorage;
         m.setIIEMode(true);
         auto vc = std::make_unique<VidHDCard>(3);
         auto* v = vc.get();

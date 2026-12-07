@@ -268,8 +268,11 @@ int main()
             const std::vector<uint8_t> body(64 * 1024, fill);
             for (int i = 0; i < 40; ++i) {
                 std::error_code wec;
-                if (!pom2::writeFileAtomic(shared, body.data(), body.size(), wec))
+                if (!pom2::writeFileAtomic(shared, body.data(), body.size(), wec)) {
+                    std::fprintf(stderr, "concurrent replace, writer %02X, iteration %d: %s (%d)\n",
+                                 static_cast<unsigned>(fill), i, wec.message().c_str(), wec.value());
                     ++failures;
+                }
             }
         };
         std::thread a(writer, 0xA1);
