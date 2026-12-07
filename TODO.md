@@ -43,6 +43,15 @@ In this order:
 | 5 | **The full suite, the guards and the sanitizers before the release**: the whole ctest run, every `tools/check_*.sh`, the nightly ASan/UBSan + TSan job read, `tools/coverage.sh` with the linked-sources list refreshed (not refreshed since the 2026-12-05 files were added). | All green on the release candidate. |
 | 6 | **The release itself** (not before 2026-12-15): notes written by hand from the CHANGELOG entries above the last marker, the candidate checklist of § 3 "Another platform", the archive.org item of § 1 if the catalogue moved. The colour-burst work is not announced. | Tagged, packages launched once each. |
 
+**CI follow-up (2026-12-07).** Linux coverage passed on `9ec4e1d5`.
+The Windows portable suite reported a `vidhd_card` segfault and an
+intermittent `atomic_file_replace` failure with two concurrent writers.
+The VidHD test now allocates its machine and display fixtures on the heap.
+With MinGW stack slot reuse disabled, its `main` frame drops from 4,650,928
+to 16,832 bytes. Windows atomic replacements now serialize publication
+within a POM2 process. The concurrent-writer test reports the OS error on
+failure. Confirm both changes in the Windows MSVC job.
+
 **GROUiK's requests (2026-12-05):**
 
 - [UI-027](docs/backlog/ui-debugger.md#ui-027) — Save and load named profiles

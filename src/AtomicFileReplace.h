@@ -350,6 +350,12 @@ inline bool replaceFileAtomic(const std::filesystem::path& from,
     if (!syncFileContents(from, ec)) return false;
     const std::filesystem::path dest = resolveReplaceTarget(to);
 #ifdef _WIN32
+    // Keep competing POM2 publishers out of the same Windows rename at the
+    // same time. The attribute read, temporary change, rename and possible
+    // restore form one operation. The data flush above can still run in
+    // parallel for different temporary files.
+    static std::mutex publishMutex;
+    const std::lock_guard<std::mutex> publishLock(publishMutex);
     // A notched image (MediaNotch.h: the host read-only bit, which on
     // Windows is FILE_ATTRIBUTE_READONLY on the TARGET) refuses
     // MOVEFILE_REPLACE_EXISTING with ERROR_ACCESS_DENIED, so "a notch
