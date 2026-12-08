@@ -591,6 +591,36 @@ int main()
         CHECK(pom2::mediaDisplayName((dir / "raw.image").string()) == "raw.image");
     }
 
+    {
+        const std::string key(32, 'f');
+        const auto sideCache = dir / "adversarial-playlist-cache";
+        fs::create_directory(sideCache);
+        const auto a = sideCache / (key + "-A.dsk");
+        const auto b = sideCache / (key + "-B.dsk");
+        const auto list = sideCache / (key + ".m3u");
+        put(a, disk);
+        put(b, disk);
+        put(sideCache / (key + "-notes.txt"), {'n'});
+        const std::string playlist = "notes.txt\nA.dsk\nB.dsk\n";
+        put(list, {playlist.begin(), playlist.end()});
+        CHECK(pom2::mediaSetOf(a.string(), sideCache) == std::vector<std::string>({a.string(), b.string()}));
+
+        const std::string onlyDisks = "A.dsk\nB.dsk\n";
+        put(list, {onlyDisks.begin(), onlyDisks.end()});
+        const auto aliased = (sideCache / "." / a.filename()).string();
+        CHECK(pom2::mediaSetOf(aliased, sideCache) == std::vector<std::string>({aliased, b.string()}));
+        const auto caseAlias = sideCache / (key + "-a.dsk");
+        if (fs::exists(caseAlias))
+            CHECK(pom2::mediaSetOf(caseAlias.string(), sideCache) ==
+                  std::vector<std::string>({caseAlias.string(), b.string()}));
+
+        fs::remove(list);
+        std::error_code linkError;
+        fs::create_symlink(sideCache / "absent.dsk", sideCache / (key + "-gone.dsk"), linkError);
+        if (!linkError)
+            CHECK(pom2::mediaSetOf(a.string(), sideCache) == std::vector<std::string>({a.string(), b.string()}));
+    }
+
     // 6. A .7z (LZMA2, solid, written by bsdtar): the disks in the archive's
     //    order, the readme skipped, the second side in the set; again from
     //    the cache. A BZip2 one is refused for its method, in words.

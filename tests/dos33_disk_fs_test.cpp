@@ -92,6 +92,41 @@ void testBrokenCatalogLink()
     CHECK(disk.list(&err).empty() && err.find("cyclic DOS 3.3 catalog") != std::string::npos);
 }
 
+void testDamagedFileAllocation()
+{
+    Dos33Disk disk;
+    std::string error;
+    CHECK(disk.open(blankVolume(), SectorOrder::Dos, error));
+    CHECK(disk.writeFile("MULTI", FileType::Text, std::vector<uint8_t>(123 * 256, 0xC1), 0, error));
+    const auto original = disk.image();
+    for (int scenario = 0; scenario < 4; ++scenario) {
+        auto damaged = original;
+        const auto* entry = sec(damaged, 17, 15) + 0x0B;
+        auto* first = sec(damaged, entry[0], entry[1]);
+        auto* second = sec(damaged, first[1], first[2]);
+        switch (scenario) {
+        case 0: // Two logical sectors point at the same physical sector.
+            std::copy_n(first + 0x0C, 2, first + 0x0E);
+            break;
+        case 1: // The file claims its next T/S list as data.
+            std::copy_n(first + 1, 2, first + 0x0C);
+            break;
+        case 2: // Deleting this file would mark the VTOC free.
+            first[0x0C] = 17;
+            first[0x0D] = 0;
+            break;
+        case 3: // Two list sectors assign different data to logical sector zero.
+            second[5] = second[6] = 0;
+            break;
+        }
+        CHECK(disk.open(damaged, SectorOrder::Dos, error));
+        std::vector<uint8_t> raw;
+        CHECK(!disk.readFile("MULTI", raw, error) && error.find("damaged T/S list") != std::string::npos);
+        CHECK(!disk.removeFile("MULTI", error));
+        CHECK(disk.image() == damaged);
+    }
+}
+
 void testVolume()
 {
     Dos33Disk d;
@@ -417,6 +452,7 @@ void testTaggedHgrFile()
 int main()
 {
     testBrokenCatalogLink();
+    testDamagedFileAllocation();
     testEmptyPayload();
     testTaggedHgrFile();
     testVolume();

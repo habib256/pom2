@@ -20,6 +20,7 @@
 #include "hgrpaint/HgrPageTag.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <set>
 
@@ -224,22 +225,40 @@ bool Dos33Disk::findEntry(const std::string& name, Entry& at) const
 bool Dos33Disk::chain(int t, int s, std::vector<std::pair<int, int>>& lists,
                       std::vector<std::pair<int, int>>& data) const
 {
-    std::set<int> seen;
+    std::array<bool, kTracks * kSectors> used{};
+    const auto claim = [&](int track, int sector) {
+        if (track >= kTracks || sector >= kSectors) return false;
+        auto& allocated = used[track * kSectors + sector];
+        if (allocated) return false;
+        allocated = true;
+        return true;
+    };
+    // File sectors must not alias the VTOC or the catalog, even on a volume
+    // whose catalog does not use INIT's usual track-17 layout.
+    claim(kVtocTrack, 0);
+    const auto* vtoc = sector(kVtocTrack, 0);
+    int catalogTrack = vtoc[1], catalogSector = vtoc[2];
+    while (catalogTrack && claim(catalogTrack, catalogSector)) {
+        const auto* entry = sector(catalogTrack, catalogSector);
+        catalogTrack = entry[1];
+        catalogSector = entry[2];
+    }
     while (t || s) {
-        if (t >= kTracks || s >= kSectors || !seen.insert(t * 16 + s).second) return false;
+        if (!claim(t, s)) return false;
         lists.push_back({ t, s });
         const uint8_t* l = sector(t, s);
         const std::size_t base = std::size_t(l[0x05] | l[0x06] << 8);
         for (int i = 0; i < kPairsPerList; ++i) {
             const int dt = l[0x0C + 2 * i], ds = l[0x0D + 2 * i];
-            if (dt >= kTracks || ds >= kSectors) return false;
-            if (data.size() < base + std::size_t(i) + 1) data.resize(base + std::size_t(i) + 1, { 0, 0 });
-            data[base + std::size_t(i)] = { dt, ds };
+            if (dt == 0 && ds == 0) continue;
+            if (!claim(dt, ds)) return false;
+            const auto index = base + std::size_t(i);
+            if (data.size() <= index) data.resize(index + 1, {0, 0});
+            if (data[index] != std::pair<int, int>{0, 0}) return false;
+            data[index] = {dt, ds};
         }
         t = l[0x01]; s = l[0x02];
     }
-    // Trailing holes are the list's unused pairs, not the file's.
-    while (!data.empty() && data.back() == std::pair<int, int>{ 0, 0 }) data.pop_back();
     return true;
 }
 
