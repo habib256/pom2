@@ -64,10 +64,13 @@ struct TrailClock {
         return {[](const void* c) { return *static_cast<const uint64_t*>(c); }, cycles};
     }
     explicit operator bool() const { return read != nullptr; }
-    /// Now, as a stamp: (cycles >> 8) + 1, never 0.
+    /// Now, as a stamp. Hold the final stamp for one extra tick at wrap:
+    /// zero means no clock or no mark.
     uint32_t stamp() const
     {
-        return read ? static_cast<uint32_t>(read(ctx) >> kStampShift) + 1u : 0u;
+        if (!read) return 0;
+        const uint32_t stamp = static_cast<uint32_t>(read(ctx) >> kStampShift) + 1u;
+        return stamp == 0 ? UINT32_MAX : stamp;
     }
 };
 
@@ -102,11 +105,16 @@ constexpr uint32_t kTrailHorizon = (3u * 1020000u) >> TrailClock::kStampShift;
 /// [D] MAME ap_dsk35.cpp:366-386 @ mame0289 (`apple_gcr_format::load`) —
 ///     the same order, as an image file holds it.
 struct Place35 { int track = -1, side = 0, sector = 0; };
+inline bool hasGeometry35(uint32_t blockCount)
+{
+    return blockCount == 800 || blockCount == 1600 || blockCount == 2880;
+}
+
 inline Place35 placeOf35(uint32_t blk, uint32_t blockCount)
 {
     Place35 p;
+    if (!hasGeometry35(blockCount) || blk >= blockCount) return p;
     if (blockCount == 2880) {
-        if (blk >= 2880) return p;
         p.track = static_cast<int>(blk / 36);
         p.side = static_cast<int>((blk / 18) % 2);
         p.sector = static_cast<int>(blk % 18);
@@ -129,7 +137,7 @@ inline Place35 placeOf35(uint32_t blk, uint32_t blockCount)
 /// The block at (track, side, logical sector), -1 when there is none.
 inline int blockOf35(int track, int side, int sector, uint32_t blockCount)
 {
-    if (track < 0 || track >= 80 || side < 0 || sector < 0) return -1;
+    if (!hasGeometry35(blockCount) || track < 0 || track >= 80 || side < 0 || sector < 0) return -1;
     if (blockCount == 2880)
         return side < 2 && sector < 18 ? (track * 2 + side) * 18 + sector : -1;
     const int sides = blockCount == 800 ? 1 : 2;
@@ -273,6 +281,8 @@ struct BlockTrail {
         read.assign(blockCount, 0);
         write.assign(blockCount, 0);
         last = -1;
+        lastWrite = false;
+        writes = 0;
     }
     void note(uint64_t mediaId, uint32_t blockCount, uint32_t blk, bool isWrite)
     {
@@ -301,6 +311,10 @@ struct BlockTrail {
         for (std::size_t b = 0; b < read.size(); ++b) {
             if (read[b] > out.now) read[b] = 0;
             if (write[b] > out.now) write[b] = 0;
+        }
+        if (last >= 0 && (lastWrite ? write : read)[static_cast<std::size_t>(last)] == 0) {
+            last = -1;
+            lastWrite = false;
         }
         out.read = read;
         out.write = write;

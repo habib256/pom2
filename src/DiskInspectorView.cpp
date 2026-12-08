@@ -62,14 +62,15 @@ float trailLevel(uint32_t stamp, uint32_t now)
     return levelOfAge(now - stamp, kTrailHorizon);
 }
 
-float clampFade(float seconds)
+float clampFade(double seconds)
 {
-    return std::isfinite(seconds) ? std::clamp(seconds, kMinFadeSeconds, kMaxFadeSeconds) : kDefaultFadeSeconds;
+    if (!std::isfinite(seconds)) return kDefaultFadeSeconds;
+    return static_cast<float>(std::clamp<double>(seconds, kMinFadeSeconds, kMaxFadeSeconds));
 }
 
 void TrailTime::setFadeSeconds(double seconds)
 {
-    setHorizon(static_cast<uint32_t>(static_cast<double>(clampFade(static_cast<float>(seconds))) * 1020000.0 /
+    setHorizon(static_cast<uint32_t>(static_cast<double>(clampFade(seconds)) * 1020000.0 /
                                      (1u << TrailClock::kStampShift)));
 }
 
@@ -133,7 +134,7 @@ uint32_t TrailTime::age(uint32_t stamp) const
         }
     }
     const double d = knots_.back().shown - shown;
-    return d <= 0 ? 0u : d >= 4.0e9 ? kNeverAccessed - 1 : static_cast<uint32_t>(d + 0.5);
+    return static_cast<uint32_t>(std::clamp(d + 0.5, 0.0, static_cast<double>(kNeverAccessed - 1)));
 }
 
 float TrailTime::level(uint32_t stamp) const
@@ -237,11 +238,22 @@ int cellsPerRev(int track)
     return kSonyCellNumerator / kRpm[static_cast<std::size_t>(std::min(track / 16, 4))];
 }
 
+int positionOnTrack(float turn, int length)
+{
+    const auto period = static_cast<float>(length);
+    const int pos = static_cast<int>(turn * period);
+    // Multiplication can round across a cell boundary. Compare against
+    // the same fractional positions used by sectorArc35.
+    if (turn < static_cast<float>(pos) / period) return pos - 1;
+    if (turn >= static_cast<float>(pos + 1) / period) return pos + 1;
+    return pos;
+}
+
 }  // namespace
 
 int sectorsOnTrack35(int track, uint32_t blockCount)
 {
-    if (track < 0 || track >= kTracks35) return 0;
+    if (!hasGeometry35(blockCount) || track < 0 || track >= kTracks35) return 0;
     return isMfm(blockCount) ? 18 : sony35::sectorsForTrack(track);
 }
 
@@ -263,9 +275,9 @@ Spot35 spotAt35(int track, float turn, uint32_t blockCount, int interleave)
 {
     Spot35 s;
     const int n = sectorsOnTrack35(track, blockCount);
-    if (n == 0 || turn < 0.0f || turn >= 1.0f) return s;
+    if (n == 0 || !(turn >= 0.0f && turn < 1.0f)) return s;
     if (isMfm(blockCount)) {
-        const int byte = static_cast<int>(turn * kMfmTrackBytes) - kMfmPregap;
+        const int byte = positionOnTrack(turn, kMfmTrackBytes) - kMfmPregap;
         if (byte < 0 || byte >= n * kMfmSector) return s;
         const int off = byte % kMfmSector;
         s.sector = sony35::sectorInSlot(byte / kMfmSector, n, interleave);
@@ -273,8 +285,8 @@ Spot35 spotAt35(int track, float turn, uint32_t blockCount, int interleave)
                 : off >= kMfmDataStart && off < kMfmDataEnd ? Field35::Data : Field35::Gap;
         return s;
     }
-    const int cell = static_cast<int>(turn * static_cast<float>(cellsPerRev(track)))
-                   - (cellsPerRev(track) - kCellsPerSector * n);
+    const int length = cellsPerRev(track);
+    const int cell = positionOnTrack(turn, length) - (length - kCellsPerSector * n);
     if (cell < 0 || cell >= n * kCellsPerSector) return s;
     const int off = cell % kCellsPerSector;
     s.sector = sony35::sectorInSlot(cell / kCellsPerSector, n, interleave);

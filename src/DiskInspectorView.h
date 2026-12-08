@@ -59,7 +59,7 @@ double stampAgeSeconds(uint32_t stamp, uint32_t now);
 /// The Fade slider's range, in seconds of the window's time.
 constexpr float kMinFadeSeconds = 0.25f, kDefaultFadeSeconds = 3.0f, kMaxFadeSeconds = 60.0f;
 /// A stored value brought into it (NaN: the default).
-float clampFade(float seconds);
+float clampFade(double seconds);
 
 /// The time the window fades its marks by: the machine's, with one
 /// exception. Paused, nothing fades; at the speed menu's pacing the fade

@@ -76,6 +76,7 @@ int main()
     const std::string kNewline = "line1\nline2\nline3";         // embedded newlines
     const std::string kBack    = "weird\\path\\name";           // backslashes
     const std::string kPlain   = "PlainValue123";
+    const std::string kDriveLikeNote = "C:\nsecond line";
 
     {
         pom2::Settings s;
@@ -84,6 +85,7 @@ int main()
         s.setString("note",      kNewline);
         s.setString("back",      kBack);
         s.setString("plain",     kPlain);
+        s.setString("drive_note", kDriveLikeNote);
         s.setInt   ("num",       4242);
         s.setBool  ("flag",      true);
         assert(s.save());
@@ -97,6 +99,7 @@ int main()
         assert(s.getString("note")      == kNewline && "embedded newlines must survive");
         assert(s.getString("back")      == kBack    && "backslashes must survive");
         assert(s.getString("plain")     == kPlain);
+        assert(s.getString("drive_note") == kDriveLikeNote);
         // Sanity: the ints/bools still parse.
         assert(s.getString("num")  == "4242");
         assert(s.getString("flag") == "true" || s.getString("flag") == "1");
@@ -177,6 +180,9 @@ int main()
         pom2::Settings w;
         w.setString("own_path", "C:\\new\\x.dsk");
         w.setString("own_nl",   "C:x\nfoo");                 // a real newline
+        w.setString("own_cr",   "D:\rfile");
+        w.setString("own_tab",  "E:\t");
+        w.setString("own_space", "F: ");
         assert(w.save());
         {
             std::ofstream f(w.getStorePath(), std::ios::app | std::ios::binary);
@@ -188,6 +194,9 @@ int main()
                "a hand-typed Windows path was unescaped");
         assert(r.getString("own_path", "") == "C:\\new\\x.dsk");
         assert(r.getString("own_nl", "") == "C:x\nfoo");
+        assert(r.getString("own_cr") == "D:\rfile");
+        assert(r.getString("own_tab") == "E:\t");
+        assert(r.getString("own_space") == "F: ");
     }
 
     // ── Partial parses are NOT values (round 11 #39) ─────────────────────

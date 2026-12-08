@@ -138,15 +138,23 @@ std::string unescapeValue(const std::string& s)
 // `C:\new\test` typed into state.cfg by hand — the file's header invites
 // edits — decoded `\n` and `\t` and came back as "C:" + newline + "ew" + tab
 // (bug hunt 2026-11-17). POM2's writer doubles every backslash, so a value
-// it wrote never starts with a drive letter and ONE backslash: that shape is
-// a hand-typed Windows path, taken literally. Everything else unescapes.
-// The one value this misreads is one POM2 itself wrote as a drive letter, a
-// colon and then a newline, tab, CR or boundary space — not a value any
-// setting holds.
+// it wrote normally starts with two backslashes after a drive letter. When
+// an escaped control character produces a single backslash after the colon,
+// save() also escapes the colon to keep those values distinct.
 bool handTypedWindowsPath(const std::string& v)
 {
     return v.size() >= 4 && std::isalpha(static_cast<unsigned char>(v[0])) &&
            v[1] == ':' && v[2] == '\\' && v[3] != '\\';
+}
+
+std::string decodeValue(std::string raw)
+{
+    if (handTypedWindowsPath(raw)) return raw;
+    if (raw.size() >= 5 && raw[1] == '\\' && raw[2] == ':' && raw[3] == '\\' &&
+        std::isalpha(static_cast<unsigned char>(raw[0])) &&
+        (raw[4] == 'n' || raw[4] == 'r' || raw[4] == 's' || raw[4] == 't'))
+        raw.erase(1, 1);
+    return unescapeValue(raw);
 }
 
 // Index of the '=' that separates key from value: the first one NOT preceded
@@ -224,9 +232,7 @@ bool Settings::load()
         const size_t eq = findSeparator(line);
         if (eq == std::string::npos) continue;
         const std::string key   = unescapeValue(trim(line.substr(0, eq)));
-        const std::string raw   = trim(line.substr(eq + 1));
-        const std::string value = handTypedWindowsPath(raw) ? raw : unescapeValue(raw);
-        if (!key.empty()) store[key] = value;
+        if (!key.empty()) store[key] = decodeValue(trim(line.substr(eq + 1)));
     }
     pom2::log().info("Settings",
         "Loaded " + std::to_string(store.size()) + " keys from " + pom2::utf8(path));
@@ -290,7 +296,8 @@ bool Settings::save() const
         const auto remaining = kMaxSettingsBytes - text.size();
         if (key.size() > remaining || value.size() > remaining - key.size()) return tooLarge();
         const auto escapedKey = escapeValue(key, /*isKey=*/true);
-        const auto escapedValue = escapeValue(value);
+        auto escapedValue = escapeValue(value);
+        if (handTypedWindowsPath(escapedValue)) escapedValue.insert(1, 1, '\\');
         if (escapedKey.size() + escapedValue.size() + 2 > remaining) return tooLarge();
         text += escapedKey;
         text += '=';
