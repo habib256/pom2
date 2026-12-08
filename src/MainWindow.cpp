@@ -15,6 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 #include "MainWindow.h"
+#include "ThanksPictures.h"
 #include "PinchZoom.h"
 #include "SessionLoadQueue.h"
 #include "MediaWritePolicy.h"
@@ -1219,16 +1220,7 @@ MainWindow::~MainWindow()
         glDeleteTextures(1, &t);
         aboutImageTex_ = 0;
     }
-    if (ftLogoTex_) {
-        GLuint t = ftLogoTex_;
-        glDeleteTextures(1, &t);
-        ftLogoTex_ = 0;
-    }
-    if (appleLogoTex_) {
-        GLuint t = appleLogoTex_;
-        glDeleteTextures(1, &t);
-        appleLogoTex_ = 0;
-    }
+    if (thanksPictures_) thanksPictures_->release();
     if (kbImageTex_) {
         GLuint t = kbImageTex_;
         glDeleteTextures(1, &t);

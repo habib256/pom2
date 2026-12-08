@@ -10069,6 +10069,18 @@ endif()
 add_test(NAME adt_server COMMAND test_adt_server
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_tests_properties(adt_server PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+# POM2's ADTPro server (AdtEngine): every request of the ADTPro 2.x client,
+# byte for byte, against a client written from its source; no port, no file
+# outside a temporary folder. The engine comes with pom2_core_test.
+add_executable(test_adt_engine
+    adt_engine_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskBuilder.cpp
+)
+target_include_directories(test_adt_engine PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_adt_engine PRIVATE pom2_core_test)
+add_test(NAME adt_engine COMMAND test_adt_engine WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_tests_properties(adt_engine PROPERTIES TIMEOUT 60)
+
 if(UNIX AND TARGET pom2_adt)
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)

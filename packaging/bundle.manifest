@@ -101,8 +101,24 @@ file packaging/disks/DIX-fix.po bundled_disks/DIX-fix.po
 file packaging/disks/DIRTBIKE.dsk bundled_disks/DIRTBIKE.dsk
 file packaging/disks/CHROMABREAK.po bundled_disks/CHROMABREAK.po
 file packaging/disks/MICRO-SOKOBAN.dsk bundled_disks/MICRO-SOKOBAN.dsk
+file packaging/disks/ProDOS_2_4_3.po bundled_disks/ProDOS_2_4_3.po
+file packaging/disks/DOS33-System-Master-680-0210-A.dsk bundled_disks/DOS33-System-Master-680-0210-A.dsk
+file packaging/disks/ADTPRO-2.1.0.DSK bundled_disks/ADTPRO-2.1.0.DSK
+file packaging/disks/ADTPRO-2.1.0.PO bundled_disks/ADTPRO-2.1.0.PO
+file packaging/disks/VDRIVE-2.1.0.DSK bundled_disks/VDRIVE-2.1.0.DSK
 file packaging/disks/README.txt bundled_disks/README.txt
 file packaging/disks/SHA256SUMS.txt bundled_disks/SHA256SUMS.txt
+
+# ADTPro 2.1.0's Speediboot files (GPL 2+, unmodified, from its release jar):
+# what Tools → ADTPro Server sends an Apple II that starts with no disk.
+# Desktop only in effect: the browser build has no server thread.
+file packaging/adtpro/grub2.dmp adtpro/grub2.dmp
+file packaging/adtpro/PDSpeed.raw adtpro/PDSpeed.raw
+file packaging/adtpro/adtpro.raw adtpro/adtpro.raw
+file packaging/adtpro/vsdrive_speed.raw adtpro/vsdrive_speed.raw
+file packaging/adtpro/BSpeed.raw adtpro/BSpeed.raw
+file packaging/adtpro/LICENSE-ADTPro.txt adtpro/LICENSE-ADTPro.txt
+file packaging/adtpro/README.txt adtpro/README.txt
 
 # ─── Never packaged ─────────────────────────────────────────────────────────
 # Large libraries and user state. These live in the work tree and must never

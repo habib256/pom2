@@ -49,9 +49,12 @@
 namespace pom2 {
 
 /// One line of the credits. `kind`: 0 a name, 1 a section title, 2 a note
-/// under a title (smaller, dim), 3 blank space, 4 a picture — `text` names
-/// it: "frenchtouch" (their logo, hi-res dots, drawn at whole pixels) or
-/// "apple2" (the Apple II logo of 1977, drawn smooth). A name may carry what the
+/// under a title (smaller, dim), 3 blank space, 4 a picture — `text` is its
+/// key in ThanksPictures.cpp, whose table gives the file and the size, and
+/// pic/credits/README.txt the source and licence. A picture that is not
+/// the author's or French Touch's is followed by a note crediting it.
+/// The pictures are spread through the whole roll (2026-12-08), about one
+/// every screenful, so that it stays something to watch to the end. A name may carry what the
 /// person did after a '|': "Name|role" — the window draws the role dimmer,
 /// beside the name. A role is written only where a source gives one; a name
 /// alone under a heading is credited for what the heading says.
@@ -95,6 +98,10 @@ inline constexpr CreditLine kThanksCredits[] = {
     {4, "apple2"},
     {1, "Apple, in the beginning"},
     {2, "the people who made these machines"},
+    {3, ""},
+    {4, "woz1983"},
+    {2, "Steve Wozniak, 1983 - photo Alan Light, CC BY 2.0"},
+    {3, ""},
     {0, "Steve Wozniak|designed the Apple I and the Apple II"},
     {0, "Steve Jobs|co-founder"},
     {0, "Ronald Wayne|co-founder"},
@@ -109,6 +116,9 @@ inline constexpr CreditLine kThanksCredits[] = {
     {0, "Rob Janoff|the rainbow logo"},
     {0, "Allen Baum|monitor ROM"},
     {0, "Burrell Smith|Language Card"},
+    {3, ""},
+    {4, "systemmaster"},
+    {2, "a DOS System Master - photo Arnaud Verhille"},
     {3, ""},
     {2, "BASIC, DOS, ProDOS and the firmware"},
     {0, "Randy Wigginton|Applesoft, RWTS"},
@@ -129,9 +139,15 @@ inline constexpr CreditLine kThanksCredits[] = {
     {0, "Natalie Shuttleworth|ProDOS"},
     {3, ""},
     {2, "the Disk II, the //e and the //c"},
+    {3, ""},
+    {4, "diskiicard"},
+    {2, "the Disk II interface card - photo Erkaha, CC BY-SA 4.0"},
     {0, "Wendell Sander|the Disk II controller timing"},
     {0, "Peter Quinn|//e and //c"},
     {0, "Walt Broedner|IOU and MMU"},
+    {3, ""},
+    {4, "apple2c"},
+    {2, "the Apple //c - Emiliano Russo, verdebinario, public domain"},
     {0, "Ernie Beernink|the //c firmware"},
     {0, "James Huston|the //c firmware"},
     {0, "Bruce Tognazzini|MouseText"},
@@ -146,6 +162,9 @@ inline constexpr CreditLine kThanksCredits[] = {
     {3, ""}, {3, ""},
 
     {1, "Emulators whose code or behaviour POM2 follows"},
+    {3, ""},
+    {4, "mame"},
+    {2, "MAME logo: MAME documentation, CC0 1.0; MAME is a registered trademark"},
     {3, ""},
     {2, "MAME"},
     {0, "The MAME team|the hardware models POM2 ports"},
@@ -167,6 +186,9 @@ inline constexpr CreditLine kThanksCredits[] = {
     {0, "benrg"},
     {0, "Antoine Vignau|Apple II Documentation Project, Brutal Deluxe"},
     {0, "Peter Ferrie|thanked by the MAME Apple II driver"},
+    {3, ""},
+    {4, "applewin"},
+    {2, "AppleWin logo, GPL 2"},
     {3, ""},
     {2, "AppleWin"},
     {0, "Mike O'Brien|original author, 1994"},
@@ -206,13 +228,30 @@ inline constexpr CreditLine kThanksCredits[] = {
     {0, "Ivan Izaguirre|izapple2"},
     {0, "Robert Elmer|Casso"},
     {3, ""},
+    {4, "fujinet"},
+    {2, "FujiNet logo, GPL 3"},
+    {3, ""},
     {2, "FujiNet"},
     {0, "Thomas Cherryhomes|FujiNet, project lead"},
     {0, "Jeff Piepmeier|FujiNet, Apple II lead"},
     {0, "Joseph \"Mozzwald\" Honold|FujiNet"},
+    {3, ""},
+    // ADTPro: POM2's ADTPro Server answers its client, and ships its
+    // Speediboot files and disks (packaging/adtpro/README.txt). The author
+    // is named by the copyright line of every ADTPro source file.
+    {4, "adtpro"},
+    {2, "ADTPro"},
+    {0, "David Schmidt|ADTPro, the transfers POM2's ADTPro Server answers"},
+    {3, ""},
+    // ProDOS 2.4, shipped with POM2 (packaging/disks/README.txt);
+    // prodos8.com names its author.
+    {2, "ProDOS 2.4, on the disks POM2 ships"},
+    {0, "John Brooks|ProDOS 2.4"},
     {3, ""}, {3, ""},
 
     {1, "Test suites"},
+    {4, "mos6502"},
+    {2, "the MOS 6502 - photo Dirk Oppelt, CC BY-SA 3.0"},
     {0, "Tom Harte|SingleStepTests"},
     {0, "Klaus Dormann|6502 functional tests"},
     {0, "Frank Cringle|zexall"},
@@ -220,6 +259,11 @@ inline constexpr CreditLine kThanksCredits[] = {
     {3, ""}, {3, ""},
 
     {1, "Documentation, dumps and measurements"},
+    {3, ""},
+    // The author's own picture of Jim Sather (2026-12-08), captioned as an
+    // illustration: the other pictures here are photographs.
+    {4, "sather"},
+    {2, "Jim Sather - illustration by Arnaud Verhille"},
     {0, "Jim Sather|Understanding the Apple II / IIe"},
     {0, "Linards Ticmanis|video timing"},
     {0, "Steve Chamberlin / BMOW|the Liron ROM dump, Floppy Emu"},
@@ -246,6 +290,8 @@ inline constexpr CreditLine kThanksCredits[] = {
     {0, "6502.org"},
     {0, "6502workshop"},
     {3, ""},
+    {4, "chatmauve"},
+    {2, "the cat of Le Chat Mauve - artwork by Le Chat Mauve"},
     {2, "Le Chat Mauve"},
     {0, "Cyril \"fenarinarsa\" Lambin|French Touch"},
     {0, "Purplesoft"},
@@ -272,8 +318,14 @@ inline constexpr CreditLine kThanksCredits[] = {
     {3, ""}, {3, ""},
 
     {1, "Artwork, sounds and libraries"},
+    {4, "diskiiart"},
+    {2, "Disk II artwork from apple2e-emulator, MIT"},
     {0, "Oscar Casamitjana|apple2e-emulator artwork"},
+    {3, ""},
+    {4, "imagewriter"},
+    {2, "the ImageWriter II - photo Arnaud Verhille"},
     {0, "Scott Lawrence|ImageWriter II recordings"},
+    {3, ""},
     {0, "Omar Cornut|Dear ImGui"},
     {0, "juliettef|IconFontCppHeaders"},
     {0, "David Reid|miniaudio"},
@@ -287,6 +339,9 @@ inline constexpr CreditLine kThanksCredits[] = {
 
     {1, "The cards, and the companies that made them"},
     {2, "POM2 plugs these into its slots"},
+    {3, ""},
+    {4, "mockingboard"},
+    {2, "ReActiveMicro's Mockingboard v1 - photo Reinraum, public domain"},
     {0, "Sweet Micro Systems|Mockingboard"},
     {0, "Applied Engineering|Phasor, RamWorks, TransWarp"},
     {0, "Videx|Videoterm, UltraTerm"},
@@ -313,12 +368,17 @@ inline constexpr CreditLine kThanksCredits[] = {
     {3, ""}, {3, ""},
 
     {1, "POM1, where it started"},
+    {4, "apple1"},
+    {2, "the Apple-1 - photo The wub, CC BY-SA 4.0"},
     {0, "Uncle Bernie|the GEN2 colour graphics card"},
     {0, "Claudio Parmigiani|the P-LAB TMS9918 card and CodeTank"},
     {3, ""}, {3, ""},
 
     {1, "And you"},
     {2, "who still switch these machines on."},
+    {3, ""},
+    {4, "iicathome"},
+    {2, "an Apple //c at home - photo Arnaud Verhille"},
     {3, ""}, {3, ""}, {3, ""},
     {2, "Every port cites its source where it is used."},
     {2, "The full notices are in THIRD-PARTY.md."},

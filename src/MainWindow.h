@@ -78,6 +78,7 @@ class EmulationController;
 // than included for the same reason as EmulationController itself — this
 // header stays outside that include cone; see `emul()` below.
 namespace pom2 { class StateAccess; }
+namespace pom2 { class ThanksPictures; }
 namespace pom2 { class MouseCoordinator; }
 namespace pom2 { class PrinterCoordinator; }
 namespace pom2 { class MidiOutputCoordinator; struct MidiOutByte; }
@@ -1137,15 +1138,10 @@ private:
     int      aboutImageW_   = 0;
     int      aboutImageH_   = 0;
     bool     aboutImageTried_ = false;
-    // French Touch's logo, in the Thank you window (pic/french_touch_logo.png:
-    // theirs, the group's original logo, sent by Grouik for this use on
-    // 2026-11-29). Same lazy loading; freed in ~MainWindow.
-    unsigned ftLogoTex_   = 0;
-    int      ftLogoW_     = 0;
-    int      ftLogoH_     = 0;
-    bool     ftLogoTried_ = false;
-    unsigned appleLogoTex_ = 0;      ///< pic/apple_ii_logo.png (Commons, PD-textlogo; a trademark)
-    int      appleLogoW_ = 0, appleLogoH_ = 0;
+    // The Thank you window's pictures (French Touch's logo, the Apple II
+    // logo, the photos and the projects' logos: ThanksPictures.h), loaded
+    // as the credits roll over them; freed in ~MainWindow.
+    std::unique_ptr<pom2::ThanksPictures> thanksPictures_;
 
     // Clickable keyboard with the machine's photo and measured hotspot table.
     // Lazy-loaded per skin, like the About photo, and
@@ -1898,7 +1894,6 @@ private:
     /// first About-dialog open. Silent no-op if the asset can't be
     /// resolved via ResourcePaths (kiosk builds, missing pic/ folder).
     void ensureAboutImageLoaded();
-    void ensureFrenchTouchLogoLoaded();
     /// Slot Configuration panel: per-slot card assignment (built-ins greyed).
     /// STAGED — edits land on Apply, which restarts the machine.
     /// Implemented in MainWindow_Slots.cpp.

@@ -1,0 +1,243 @@
+// POM2 Apple II Emulator — GPL-3.0-or-later
+// Copyright (C) 2026 VERHILLE Arnaud
+//
+// AdtEngine — POM2's ADTPro server: everything the ADTPro client can ask
+// over one serial line, answered from a folder of the host and two VSDrive
+// volumes. One engine serves either a REAL Apple II (AdtServer, a host
+// serial port, its own thread) or the Apple II INSIDE POM2 (AdtMachinePeer,
+// the emulated Super Serial Card, the CPU thread): the bytes are the same.
+//
+// What it answers ([D] ADTPro's own server, `src/org/adtpro/CommsThread.java`
+// @ ADTPro 3580637b, and its protocol notes `doc/src/site/apt/
+// protocolwide.apt` — the protocol's only description, which the server
+// overrides where the two differ):
+//   * the wide envelope 'A' ($C1) with its commands — CD 'C', DIR 'D', size
+//     'Z', get 'G' (a disk image to the Apple), put 'P' and batch 'B' (a
+//     disk to the host), nibble 'N' and multiple nibble 'M', home 'X', a
+//     stray acknowledgement 'K', a bootstrap file 'F' (Speediboot);
+//   * the VSDrive envelope 'E' ($C5), handed to VsDriveProtocol;
+//   * the Speediboot loader (`grub2.dmp`), typed into the Apple's Monitor
+//     after `IN#2`, line by line at ADTPro's pace (`startLoader`).
+// The legacy single-byte commands of ADT and early ADTPro clients are not
+// served: the ADTPro 2.x client speaks the envelope only.
+//
+// THREADS. `feed` and `take` touch memory only — no file I/O, no waiting —
+// so the CPU thread may call them under the card's lock (the rule of
+// CLAUDE.md, "never hold stateMutex across file I/O"). Everything that
+// touches a file (list a folder, read an image, write one, commit a VSDrive
+// block) runs on the engine's own worker thread, and the protocol waits for
+// it: bytes that arrive meanwhile are kept and read once it is done.
+//
+// THE FENCE. The client names files and folders; the guest is inside POM2's
+// trust boundary (CLAUDE.md, "The guest is inside the loopback perimeter").
+// So a name is one path component, and CD never leaves the folder the user
+// chose — where ADTPro's server goes wherever the client asks.
+//
+// TIME. `take` is told how much time passed: the MACHINE's for the Apple
+// inside POM2 (the host-pacing law, HostPacing.h — the loader's pauses are
+// in the guest's time), the host's for a real Apple II.
+
+#ifndef POM2_ADT_ENGINE_H
+#define POM2_ADT_ENGINE_H
+
+#include "VsDriveProtocol.h"
+
+#include <array>
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace pom2 {
+
+/// What Speediboot sends, from an ADTPro distribution (AdtBootstrap.h).
+struct AdtBootstrapFiles {
+    std::string          loader;    ///< grub2.dmp: Monitor text, CR line ends
+    std::vector<uint8_t> prodos;    ///< PDSpeed.raw       — request '2'
+    std::vector<uint8_t> client;    ///< adtpro.raw        — request '6'
+    std::vector<uint8_t> vsdrive;   ///< vsdrive_speed.raw — request '7'
+    std::vector<uint8_t> basic;     ///< BSpeed.raw        — request '8'
+    bool complete() const { return !loader.empty() && !prodos.empty() && !client.empty(); }
+};
+
+class AdtEngine
+{
+public:
+    struct Config {
+        /// The folder the client sees (DIR, CD, get, put). Empty: none — the
+        /// transfers then answer "not found" / "cannot write".
+        std::string                folder;
+        std::array<std::string, 2> volumes;            ///< VSDrive; "" = none
+        std::array<bool, 2>        readOnly{false, false};
+        std::shared_ptr<const AdtBootstrapFiles> bootstrap;   ///< null: no Speediboot
+    };
+
+    /// What the window shows.
+    struct Status {
+        std::string activity;      ///< "Waiting for the Apple II", "Receiving GAME.DSK", …
+        std::string folder;        ///< the folder the client is in now
+        uint32_t    done = 0, total = 0;   ///< blocks (or bytes) of the transfer in hand
+        uint64_t    transfers = 0;         ///< disks moved since open
+        uint64_t    requests = 0;          ///< envelopes and VSDrive requests answered
+        uint64_t    bytesIn = 0, bytesOut = 0;
+    };
+
+    using Log = std::function<void(const std::string&)>;
+
+    AdtEngine();
+    ~AdtEngine();
+    AdtEngine(const AdtEngine&) = delete;
+    AdtEngine& operator=(const AdtEngine&) = delete;
+
+    /// Open the VSDrive volumes (when any is named) and start the worker.
+    /// False with `error` when a volume cannot be opened.
+    bool open(const Config& config, std::string& error, Log log = {});
+    /// Stop the worker; every VSDrive write already answered is committed
+    /// first (or, if that keeps failing, rescued: VsDriveProtocol).
+    void close();
+    bool isOpen() const { return open_; }
+
+    /// Bytes from the Apple. Memory only.
+    void feed(const uint8_t* bytes, std::size_t count);
+    /// Bytes for the Apple: at most `room` appended to `out`. `seconds` is
+    /// the time since the last call (the loader's pauses, the stale rules).
+    void take(std::vector<uint8_t>& out, std::size_t room, double seconds);
+
+    /// Queue the Speediboot loader: the Apple must be at its Monitor prompt
+    /// reading the serial card (`IN#2`, then Ctrl-A 14B on a Super Serial
+    /// Card). False with `error` when no ADTPro distribution is loaded.
+    bool startLoader(std::string& error);
+    /// The loader is still being typed (the serial target runs its port at
+    /// the bootstrap speed meanwhile, as ADTPro's server does).
+    bool loaderSending() const;
+    /// Nothing queued for the Apple and no file work pending.
+    bool quiet() const;
+
+    Status status() const;
+
+    /// The longest a half-received envelope waits for its next byte before
+    /// the parser starts over. [F] ADTPro's server waits 5 s for an
+    /// envelope byte (`waitForData(5)`); 2 s is POM2's, for a client that
+    /// restarted mid-packet to be heard at once.
+    static constexpr double kStaleEnvelopeSeconds = 2.0;
+    /// A transfer the client stopped answering is abandoned after this.
+    /// [D] ADTPro's server: 15 s for the next envelope (`pullEnvelopeWide`).
+    static constexpr double kStaleTransferSeconds = 15.0;
+    /// [D] ADTPro's server `_maxRetries` = 3: NAKs before a packet is given up.
+    static constexpr int kMaxRetries = 3;
+    /// [D] ADTPro's `sendDiskWide`: never more than 40 blocks before the
+    /// client's buffer is written out.
+    static constexpr unsigned kClientBufferBlocks = 40;
+    /// [D] ADTPro's text bootstrap pacing: 500 ms after each of the first 4
+    /// lines (`slowFirstLines`), 250 ms after the others
+    /// (`CommPortBootstrapPacing`'s default).
+    static constexpr double kLoaderSlowPause = 0.5;
+    static constexpr double kLoaderPause     = 0.25;
+    static constexpr int    kLoaderSlowLines = 4;
+
+private:
+    enum class Parse { Idle, Header, Payload, DataBlock, DataPages, DataCrc, VsDrive };
+    enum class Context { None, DirAck, GetStartAck, GetAck, Put, Nibble, NibbleTrackAck };
+
+    struct Chunk {
+        std::vector<uint8_t> bytes;
+        std::size_t          pos = 0;
+        double               pauseAfter = 0.0;
+        bool                 loader = false;
+    };
+
+    // ── parsing (mtx_ held) ─────────────────────────────────────────────
+    void byteLocked(uint8_t b);
+    void envelopeLocked();
+    void dataPacketLocked();
+    void commandLocked(uint8_t command, const std::vector<uint8_t>& payload);
+    void ackLocked(const std::vector<uint8_t>& payload);
+    void resetParseLocked();
+    void cancelLocked(const std::string& why);
+    void sendLocked(std::vector<uint8_t> bytes, double pauseAfter = 0.0, bool loader = false);
+    void sendByteLocked(uint8_t b) { sendLocked({b}); }
+    void sendGetPacketLocked();
+    void sendDirPacketLocked();
+    std::string nameFromPayloadLocked(const std::vector<uint8_t>& payload, std::size_t trailing) const;
+
+    // ── the worker ─────────────────────────────────────────────────────
+    void post(std::function<void()> job);   // mtx_ held: the parser waits for it
+    void finishJobLocked();                 // the job is done: read what waited
+    void runWorker();
+
+    mutable std::mutex      mtx_;
+    std::condition_variable cv_;
+    std::thread             worker_;
+    bool                    stop_ = false;           // mtx_
+    std::deque<std::function<void()>> jobs_;          // mtx_
+    struct Pending { std::size_t drive; uint32_t block; std::array<uint8_t, 512> data; };
+    std::deque<Pending>     writes_;                  // mtx_: VSDrive commits
+    bool                    commitFailing_ = false;   // worker only
+    std::atomic<bool>       open_{false};
+
+    Config                  config_;
+    Log                     log_;
+    VsDriveProtocol         vs_;
+    bool                    vsOpen_ = false;
+
+    // Parser state (mtx_).
+    Parse                   parse_ = Parse::Idle;
+    std::vector<uint8_t>    header_;     // lo, hi, command, check
+    std::vector<uint8_t>    payload_;
+    std::size_t             payloadLen_ = 0;
+    uint8_t                 check_ = 0;
+    // A data packet ('S'): its block, its pages as they decode, its CRC.
+    uint32_t                dataBlock_ = 0;
+    std::vector<uint8_t>    dataBytes_;
+    std::size_t             dataSize_ = 0;
+    std::size_t             dataPos_ = 0;    // within the current page
+    uint8_t                 dataPrev_ = 0;
+    bool                    dataRunPending_ = false;
+    std::vector<uint8_t>    crcBytes_;
+    std::vector<uint8_t>    blockBytes_;
+
+    bool                    waiting_ = false;          // a job is running
+    std::deque<uint8_t>     inbox_;                    // bytes that arrived meanwhile
+    double                  silence_ = 0.0;            // seconds since the last byte in
+
+    // The transfer in hand.
+    Context                 ctx_ = Context::None;
+    std::string             ctxName_;          // what the window shows
+    std::vector<uint8_t>    image_;            // get: the volume; put/nibble: what arrived
+    uint32_t                blocks_ = 0;       // get/put: total blocks
+    uint32_t                next_ = 0;         // get: next block to send; put: next expected
+    uint32_t                sending_ = 0;      // get: blocks in the packet in flight
+    unsigned                fortyCount_ = 0;
+    unsigned                bao_ = 1;          // get: blocks per packet the client asked for
+    int                     retries_ = 0;
+    std::string             target_;           // put/nibble: the file to write
+    bool                    dosOrder_ = false; // put: a 140 KB disk, saved as .dsk
+    unsigned                track_ = 0;        // nibble: the track in hand
+    bool                    trackRetry_ = false;
+    std::vector<uint8_t>    trackBytes_;
+    std::vector<uint8_t>    bestTrack_;
+    double                  bestAccuracy_ = -1.0;
+    // DIR: the listing the client pages through (and names by index).
+    std::vector<std::string> files_;
+    std::vector<uint8_t>    dirPacket_;
+    uint32_t                dirPage_ = 0;
+    std::string             cwd_;              // relative to config_.folder, "" = the folder
+    // A size query's image, kept for the get that follows it.
+    std::string             cachedName_;
+    std::vector<uint8_t>    cachedImage_;
+
+    std::deque<Chunk>       outbox_;
+    double                  pause_ = 0.0;
+
+    Status                  status_;
+};
+
+} // namespace pom2
+
+#endif // POM2_ADT_ENGINE_H
