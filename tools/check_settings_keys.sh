@@ -106,28 +106,35 @@ if [ -z "$READ" ] && [ -z "$WRITE" ]; then
     echo "check_settings_keys: no settings calls found under $ROOT/src" >&2
     exit 2
 fi
-allowed() { printf '%s\n' "$ALLOW" | awk '{print $1}' | grep -qxF "$1"; }
+# Membership tests read here-strings, never `printf "$LIST" | grep -q`: under
+# `pipefail`, grep -q exits at its first match, the printf still writing gets
+# SIGPIPE, the pipeline fails and a key that IS written read as READ-ONLY. A
+# race, so it showed now and then (fujinet_port, memory_viewer_state) and on
+# every run once 16 ran at once (2026-12-08).
+ALLOW_KEYS=$(awk '{print $1}' <<< "$ALLOW")
+has() { grep -qxF "$1" <<< "$2"; }
+allowed() { has "$1" "$ALLOW_KEYS"; }
 
 bad=0
 while IFS= read -r k; do
     [ -n "$k" ] || continue
-    printf '%s\n' "$WRITE" | grep -qxF "$k" && continue
+    has "$k" "$WRITE" && continue
     allowed "$k" && continue
     echo "READ-ONLY   $k   (read with a default, written by nothing)"
     bad=1
 done <<< "$READ"
 while IFS= read -r k; do
     [ -n "$k" ] || continue
-    printf '%s\n' "$READ" | grep -qxF "$k" && continue
+    has "$k" "$READ" && continue
     allowed "$k" && continue
     echo "WRITE-ONLY  $k   (written, read by nothing)"
     bad=1
 done <<< "$WRITE"
 # An allowlist entry nobody uses any more is a lie waiting to be believed.
 [ -n "${POM2_SETTINGS_ROOT:-}" ] || while IFS= read -r line; do
-    k=$(printf '%s' "$line" | awk '{print $1}')
+    k=$(awk '{print $1}' <<< "$line")
     [ -n "$k" ] || continue
-    if ! printf '%s\n%s\n' "$READ" "$WRITE" | grep -qxF "$k"; then
+    if ! has "$k" "$READ" && ! has "$k" "$WRITE"; then
         echo "STALE ALLOW $k   (no longer read or written — drop it from the list)"
         bad=1
     fi

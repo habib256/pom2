@@ -10,6 +10,30 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-08 — Real hardware in the Tools menu, a guard that lied under load, a test disk kept apart
+
+- **Tools ▸ Real hardware was in no menu.** The window has been in the panel
+  catalog since it landed, so the command palette found it, but no menu row
+  ever opened it, while CLAUDE.md and the plan said "Tools ▸ Real hardware";
+  the owner looked for it there. It now sits under External control, beside
+  the AI control server, and is hidden in the browser (no host serial port).
+- **`check_settings_keys.sh` failed at random.** Under `set -o pipefail`,
+  `printf "$WRITE" | grep -qxF key` fails whenever grep -q exits at its first
+  match before printf has written everything (SIGPIPE): a key that IS
+  written read as READ-ONLY (`fujinet_port`, `memory_viewer_state`, now and
+  then; 16 runs at once all failed, each on other keys). Membership is
+  tested on here-strings now; 16 at once all pass.
+- **A test disk the owner used is no longer a red test.** A2DeskTop writes
+  to its disk, and `pom2_libretro_desktop` reads the DeskTop at fixed places,
+  so a working copy used in POM2 failed it. `tools/fetch_test_media.py`
+  now puts the reference of any working copy that differs beside the tree,
+  in `test_media_reference/<same path>` (git-ignored, denied to packages),
+  and leaves the copy alone — except A2DeskTop, which the owner wants
+  ALWAYS put back to the reference (`ALWAYS_RESTORE`): the working copy is
+  saved first as `<name>.modifie-<date><ext>` (none if an identical one is
+  there), then the reference is written; the desktop scenario does the same
+  when it finds the disk changed. Self-test cases added.
+
 ## 2026-12-08 — ProDOS and DOS 3.3 on board, a Thank you worth watching, the CPU menu back
 
 - **ProDOS 8 2.4.3 and the DOS 3.3 System Master ship with POM2**, in the

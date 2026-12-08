@@ -205,6 +205,8 @@ void MainWindow::registerPanels()
     // sandbox, so the panel is absent rather than greyed: a greyed row says
     // "plug something in", and there is nothing to plug in.
     panels_.hideFromUi(P::AiControl);
+    // No host serial port in a browser either: nothing to serve a real Apple II on.
+    panels_.hideFromUi(P::RealHardware);
 #endif
 
     registerPanelDraws();

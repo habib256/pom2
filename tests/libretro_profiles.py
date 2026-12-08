@@ -697,23 +697,39 @@ def main():
     # REFERENCE disk, not one a session has written to (A2DeskTop saves where
     # its icons and windows are; the local copy had been used in the emulator
     # and the test failed on "did not move the volume icon", 2026-12-05).
-    # Say so instead: a disk that is not the one tools/test_media.sha256
-    # records is refused by name. ctest never writes to it
-    # (POM2_MEDIA_WRITE_DEFAULT=protected); using it by hand does.
+    # ctest never writes to it (POM2_MEDIA_WRITE_DEFAULT=protected); using it
+    # by hand does. So a disk that is not the one tools/test_media.sha256
+    # records is put back from the reference tools/fetch_test_media.py keeps
+    # beside the tree (test_media_reference/<same path>), the owner's copy
+    # saved under a dated name first; with no reference, the test says so.
     if args.scenario == "desktop":
-        manifest = Path(__file__).resolve().parents[1] / "tools" / "test_media.sha256"
+        repo = Path(__file__).resolve().parents[1]
+        manifest = repo / "tools" / "test_media.sha256"
         wanted = {line.split()[1]: line.split()[0]
                   for line in manifest.read_text().splitlines()
                   if len(line.split()) == 2 and not line.startswith("#")}
         key = "/".join(args.disk.resolve().parts[-2:])
         digest = hashlib.sha256(args.disk.read_bytes()).hexdigest()
         if key in wanted and digest != wanted[key]:
-            print(f"FAIL: {args.disk} is not the reference disk (sha256 {digest[:12]}..., "
-                  f"tools/test_media.sha256 records {wanted[key][:12]}...). It was written to "
-                  "outside the tests; this scenario reads the DeskTop at fixed places. Put "
-                  "the reference back (keep yours under another name), e.g. from the archive "
-                  "tools/fetch_test_media.py names.")
-            return 1
+            reference = repo / "test_media_reference" / key
+            if (reference.is_file()
+                    and hashlib.sha256(reference.read_bytes()).hexdigest() == wanted[key]):
+                # The owner's rule (2026-12-08): A2DeskTop always goes back
+                # to the reference; their copy is saved beside it first
+                # (tools/fetch_test_media.py, ALWAYS_RESTORE).
+                sys.path.insert(0, str(repo / "tools"))
+                import fetch_test_media
+                saved = fetch_test_media.restore_reference(
+                    str(args.disk), reference.read_bytes())
+                print(f"note: {args.disk} had been written to outside the tests; put back "
+                      "to the reference" + (f", the working copy saved as {saved}"
+                                            if saved else ""))
+            else:
+                print(f"FAIL: {args.disk} is not the reference disk (sha256 {digest[:12]}..., "
+                      f"tools/test_media.sha256 records {wanted[key][:12]}...) and there is "
+                      f"no reference in {reference.parent}. Run tools/fetch_test_media.py: "
+                      "it leaves your copy alone and puts the reference there.")
+                return 1
     if args.scenario == "utf8":
         check_utf8(args.module.resolve(), roms, args.roms, args.disk.resolve())
         print("PASS utf8")

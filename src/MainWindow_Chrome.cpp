@@ -1303,9 +1303,15 @@ void MainWindow::renderMenuBar()
         panelMenuItem(pom2::PanelId::ScreenInspector);
         panelMenuItem(pom2::PanelId::PageMonitor);
         panelMenuItem(pom2::PanelId::DiskInspector);
-        if (!panels_.hidden(pom2::PanelId::AiControl)) {
+        // Real hardware was in the panel catalog (so the palette) but in no
+        // menu from the day it landed: the docs said Tools > Real hardware
+        // and the owner looked for it there (2026-12-08).
+        const bool aiShown = !panels_.hidden(pom2::PanelId::AiControl);
+        const bool realShown = !panels_.hidden(pom2::PanelId::RealHardware);
+        if (aiShown || realShown) {
             pom2::menuHeading("External control");
-            panelMenuItem(pom2::PanelId::AiControl);
+            if (realShown) panelMenuItem(pom2::PanelId::RealHardware);
+            if (aiShown) panelMenuItem(pom2::PanelId::AiControl);
         }
         ImGui::EndMenu();
     }

@@ -98,6 +98,9 @@ imgui.ini
 /hdv/
 /floppyemu/
 /cassettes/
+# The reference copy of a test disk whose working copy differs (a disk the
+# owner used in POM2): tools/fetch_test_media.py puts it here, never over it.
+/test_media_reference/
 /pic/Apple II Diskware - DOS v3.3 Basics*
 /tests/data/cpm/BTERM.COM
 

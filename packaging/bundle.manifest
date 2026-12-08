@@ -133,6 +133,7 @@ deny printouts
 deny listings
 deny cassettes
 deny prodos_folder
+deny test_media_reference
 # Virtual ][ drive/printer/UI recordings (Gerard Putter). Kept under
 # roms/virtual_ii_sons/ for local tests; the note in that folder forbids
 # redistribution, and `dir roms` would otherwise ship the whole tree.
