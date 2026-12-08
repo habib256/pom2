@@ -88,9 +88,10 @@ public:
 
     /// The file's data, sector by sector, holes as zeros, the T/S lists'
     /// own sectors excluded. `payload` trims it to what the type says is in
-    /// it (see the header note); `loadAddress` gets a B file's address.
+    /// it (see the header note). On success, info receives the matching
+    /// catalog entry when supplied.
     bool readFile(const std::string& name, std::vector<uint8_t>& raw,
-                  std::string& error) const;
+                  std::string& error, FileInfo* info = nullptr) const;
     static std::vector<uint8_t> payload(uint8_t type, const std::vector<uint8_t>& raw,
                                         uint16_t* loadAddress = nullptr);
 

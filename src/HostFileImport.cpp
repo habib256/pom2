@@ -27,13 +27,9 @@ bool looksLikeBasicListing(const std::vector<std::uint8_t>& data)
     for (std::size_t i = start; i < data.size(); ++i) {
         const std::uint8_t b = data[i];
         const bool lineEnd = b == '\n' || b == '\r';
-        // A stored program is full of $00 line terminators (and its link
-        // pointers are control bytes): one of those and this is not something
-        // a person typed. A byte >= $80 no longer decides — an accented REM
-        // or a BOM made a listing land as raw text typed BAS, with no word;
-        // the tokenizer now sees it and names the byte it cannot store.
-        if (!lineEnd && b != '\t' && b < 0x20) return false;
-        if (b == 0x7F) return false;
+        // A stored program always contains NUL terminators. Other control
+        // bytes can be literal source, including DOS Ctrl-D in a string.
+        if (b == 0) return false;
         if (!seenInk && b != ' ' && b != '\t' && !lineEnd) {
             seenInk    = true;
             digitFirst = b >= '0' && b <= '9';
@@ -108,7 +104,8 @@ bool importHostFile(const std::string& hostPath, const std::vector<std::uint8_t>
         // `prog.as` / `PROG.AS` is the wrapper's own extension, not part of
         // the Apple name (the unwrap never runs on a tagged name).
         const std::string ext = pom2::utf8(host.extension());
-        if ((ext == ".as" || ext == ".AS") && file.name.size() > 3)
+        if (ext.size() == 3 && (ext[1] == 'a' || ext[1] == 'A') &&
+            (ext[2] == 's' || ext[2] == 'S') && file.name.size() > 3)
             file.name.resize(file.name.size() - 3);
     }
 

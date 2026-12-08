@@ -60,6 +60,16 @@ std::string entryName(const uint8_t* e)
     return n;
 }
 
+FileInfo catalogInfo(const uint8_t* entry)
+{
+    FileInfo info;
+    info.name = entryName(entry);
+    info.type = entry[2] & 0x7f;
+    info.locked = (entry[2] & 0x80) != 0;
+    info.sectors = entry[33] | entry[34] << 8;
+    return info;
+}
+
 } // namespace
 
 SectorOrder orderForPath(const std::string& path)
@@ -184,12 +194,7 @@ std::vector<FileInfo> Dos33Disk::list(std::string* error) const
         for (int i = 0; i < kEntriesPerSector; ++i) {
             const uint8_t* e = c + kFirstEntry + i * kEntryBytes;
             if (e[0] == 0 || e[0] == 0xFF) continue;
-            FileInfo f;
-            f.name = entryName(e);
-            f.type = e[2] & 0x7F;
-            f.locked = (e[2] & 0x80) != 0;
-            f.sectors = e[33] | e[34] << 8;
-            out.push_back(f);
+            out.push_back(catalogInfo(e));
         }
         t = c[0x01]; s = c[0x02];
     }
@@ -263,7 +268,7 @@ bool Dos33Disk::chain(int t, int s, std::vector<std::pair<int, int>>& lists,
 }
 
 bool Dos33Disk::readFile(const std::string& name, std::vector<uint8_t>& raw,
-                         std::string& error) const
+                         std::string& error, FileInfo* info) const
 {
     Entry at;
     if (!findEntry(name, at)) { error = name + ": not found"; return false; }
@@ -277,6 +282,7 @@ bool Dos33Disk::readFile(const std::string& name, std::vector<uint8_t>& raw,
         const uint8_t* d = sector(t, s);
         raw.insert(raw.end(), d, d + 256);
     }
+    if (info) *info = catalogInfo(e);
     return true;
 }
 

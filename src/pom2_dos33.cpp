@@ -119,25 +119,6 @@ bool writeHostFile(const std::string& path, const std::vector<uint8_t>& data)
     return bool(f);
 }
 
-/// The catalog entry for `name`, case-insensitively; nullptr when absent.
-const FileInfo* infoOf(const std::vector<FileInfo>& files, const std::string& name)
-{
-    std::string up = name;
-    for (auto& c : up) c = char(std::toupper(static_cast<unsigned char>(c)));
-    for (const auto& f : files) {
-        std::string n = f.name;
-        for (auto& c : n) c = char(std::toupper(static_cast<unsigned char>(c)));
-        if (n == up) return &f;
-    }
-    return nullptr;
-}
-
-uint8_t typeOf(const std::vector<FileInfo>& files, const std::string& name)
-{
-    const FileInfo* f = infoOf(files, name);
-    return f ? f->type : uint8_t(0xFF);
-}
-
 } // namespace
 
 int main(int argc, char** argv)
@@ -247,13 +228,12 @@ int main(int argc, char** argv)
     }
     if ((cmd == "get" || cmd == "list") && (args.size() == 3 || args.size() == 4)) {
         std::vector<uint8_t> file;
-        if (!disk.readFile(args[2], file, error)) {
+        FileInfo info;
+        if (!disk.readFile(args[2], file, error, &info)) {
             std::fprintf(stderr, "%s\n", error.c_str());
             return 1;
         }
-        const std::vector<FileInfo> catalog = disk.list();
-        const FileInfo* info = infoOf(catalog, args[2]);
-        const uint8_t type = info ? info->type : uint8_t(0xFF);
+        const uint8_t type = info.type;
         uint16_t loadAddress = 0;
         std::vector<uint8_t> out;
         if (cmd == "list") {
@@ -304,7 +284,7 @@ int main(int argc, char** argv)
         if (args.size() == 4)            dst = args[3];
         else if (raw || cmd == "list")   dst = args[2];
         else {
-            const std::string apple = info ? info->name : args[2];
+            const std::string& apple = info.name;
             dst = pom2::hostNameForType(apple, pom2::prodosTypeFromDos33(type), loadAddress);
             // A file whose own bytes are an AppleSingle leaves TAGGED, even
             // where an extension could say its type: `put` unwraps such bytes

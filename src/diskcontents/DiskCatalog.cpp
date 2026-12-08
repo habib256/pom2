@@ -134,12 +134,10 @@ bool DiskCatalog::read(const std::string& path, std::vector<uint8_t>& bytes, std
     if (const auto* pro = std::get_if<prodosfs::ProDOSDisk>(&disk_))
         return pro->readFile(path, bytes, nullptr, error);
     const auto& dos = std::get<dos33fs::Dos33Disk>(disk_);
-    const auto file = std::lower_bound(files_.begin(), files_.end(), path,
-                                      [](const File& f, const std::string& key) { return f.path < key; });
-    if (file == files_.end() || file->path != path) { error = "File not found: " + path; return false; }
+    dos33fs::FileInfo file;
     std::vector<uint8_t> raw;
-    if (!dos.readFile(path, raw, error)) return false;
-    bytes = dos33fs::Dos33Disk::payload(file->type, raw);
+    if (!dos.readFile(path, raw, error, &file)) return false;
+    bytes = dos33fs::Dos33Disk::payload(file.type, raw);
     return true;
 }
 
