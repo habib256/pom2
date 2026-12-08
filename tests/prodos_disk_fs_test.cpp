@@ -759,6 +759,37 @@ std::vector<uint8_t> populated()
     return d.image();
 }
 
+void testMisallocatedReadBlocks()
+{
+    const auto original = populated();
+    CHECK(!original.empty());
+    if (original.empty()) return;
+    for (const int scenario : {0, 1, 2, 3}) {
+        auto img = original;
+        const char* name = scenario == 0 ? "SEED" : scenario == 3 ? "BIGTREE" : "SAP";
+        const auto entry = rawEntry(img, 2, name);
+        CHECK(entry >= 0);
+        if (entry < 0) return;
+        const auto key = rd16(img, entry + 0x11);
+        auto* index = img.data() + key * 512u;
+        if (scenario == 0) {
+            wr16(img, entry + 0x11, rd16(img, 2 * 512 + 0x27)); // bitmap as file data
+        } else if (scenario == 1) {
+            index[0] = uint8_t(key);
+            index[256] = uint8_t(key >> 8); // sapling index as its own data
+        } else {
+            index[1] = index[0];
+            index[257] = index[256]; // duplicate data block or duplicate tree index
+        }
+        ProDOSDisk disk;
+        if (!openOk(disk, img)) continue;
+        std::string error;
+        std::vector<uint8_t> bytes;
+        CHECK(!disk.readFile(name, bytes, nullptr, error));
+        CHECK(bytes.empty() && !error.empty());
+    }
+}
+
 void testHostile()
 {
     std::string err;
@@ -1065,6 +1096,7 @@ int main()
     testNonStandardStorage();
     testBuiltVolume();
     testHostile();
+    testMisallocatedReadBlocks();
     testSectorOrder();
 
     fs::remove_all(g_tmp, ec);

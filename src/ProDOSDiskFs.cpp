@@ -775,6 +775,27 @@ bool ProDOSDisk::readFile(const std::string& path, std::vector<uint8_t>& data, E
         error = leaf + ": key block " + std::to_string(key) + " is outside the volume";
         return false;
     }
+    std::vector<uint8_t> claimed(totalBlocks_, 0);
+    claimed[0] = claimed[1] = 1;
+    for (uint32_t i = 0; i < bitmapBlocks(); ++i) claimed[bitmapPtr_ + i] = 1;
+    std::vector<uint32_t> directory;
+    if (!dirChain(kVolDirKey, true, directory, error)) return false;
+    for (const auto block : directory) claimed[block] = 1;
+    if (!dir.isRoot) {
+        if (!dirChain(dir.key, false, directory, error)) return false;
+        for (const auto block : directory) claimed[block] = 1;
+    }
+    const auto claim = [&](uint32_t block, const char* role) {
+        if (block >= totalBlocks_ || claimed[block]) {
+            error = leaf + ": " + role + " " + std::to_string(block) +
+                    (block >= totalBlocks_ ? " is outside the volume" : " is already in use");
+            data.clear();
+            return false;
+        }
+        claimed[block] = 1;
+        return true;
+    };
+    if (!claim(key, "key block")) return false;
     // EOF is 24-bit, so this allocation is bounded at 16 MiB whatever the
     // image says.
     const uint32_t eof = ent.eof;
@@ -784,12 +805,6 @@ bool ProDOSDisk::readFile(const std::string& path, std::vector<uint8_t>& data, E
         const std::size_t off = std::size_t(fileBlock) * kBlockBytes;
         const std::size_t len = std::min<std::size_t>(kBlockBytes, data.size() - off);
         std::memcpy(data.data() + off, blockPtr(diskBlock), len);
-    };
-    auto badPointer = [&](const char* what, uint32_t from, uint32_t to) {
-        error = leaf + ": " + what + " " + std::to_string(from) + " points at block " +
-                std::to_string(to) + ", outside the volume";
-        data.clear();
-        return false;
     };
     if (ent.storageType == kSeedling) {
         // A seedling with EOF past 512 is sparse beyond its one block.
@@ -804,7 +819,7 @@ bool ProDOSDisk::readFile(const std::string& path, std::vector<uint8_t>& data, E
         for (uint32_t i = 0; i < nBlocks; ++i) {
             const uint32_t p = indexEntry(idx, i);
             if (p == 0) continue;                       // [B] TRM § B.3.6 hole
-            if (p >= totalBlocks_) return badPointer("index block", key, p);
+            if (!claim(p, "data block")) return false;
             copyBlock(i, p);
         }
     } else {
@@ -812,10 +827,10 @@ bool ProDOSDisk::readFile(const std::string& path, std::vector<uint8_t>& data, E
         for (uint32_t i = 0; i < nBlocks; ++i) {
             const uint32_t sub = indexEntry(master, i / 256);   // i/256 <= 127
             if (sub == 0) { i |= 255; continue; }       // a whole hole of 256 blocks
-            if (sub >= totalBlocks_) return badPointer("master index block", key, sub);
+            if (i % 256 == 0 && !claim(sub, "index block")) return false;
             const uint32_t p = indexEntry(blockPtr(sub), i % 256);
             if (p == 0) continue;
-            if (p >= totalBlocks_) return badPointer("index block", sub, p);
+            if (!claim(p, "data block")) return false;
             copyBlock(i, p);
         }
     }

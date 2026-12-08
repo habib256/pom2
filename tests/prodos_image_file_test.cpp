@@ -131,6 +131,18 @@ void testRefusalsAndFlags()
     std::printf("  ok: nibble, damaged and cut 2IMG refused; lock seen; WOOF repaired; no resize\n");
 }
 
+void testInvalidBlockPayloads()
+{
+    std::string error;
+    ImageFile layout;
+    std::vector<uint8_t> blocks;
+    for (const std::size_t size : {0u, 513u}) {
+        const auto file = twoImg(std::vector<uint8_t>(size), 1, 0, "");
+        assert(!readImageFile(file, ".2mg", layout, blocks, error));
+        assert(error.find("whole blocks") != std::string::npos);
+    }
+}
+
 } // namespace
 
 int main()
@@ -139,6 +151,7 @@ int main()
     testProdosOrder();
     testDosOrderAndPlain();
     testRefusalsAndFlags();
+    testInvalidBlockPayloads();
     std::printf("prodos_image_file: all passed\n");
     return 0;
 }

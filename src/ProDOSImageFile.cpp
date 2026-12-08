@@ -55,6 +55,14 @@ bool readImageFile(const std::vector<uint8_t>& file, const std::string& extensio
             error = "2IMG data offset/length point outside the file";
             return false;
         }
+        if (format == 0 && length != kDiskette140Bytes) {
+            error = "a DOS-order 2IMG must hold a 140 KB disk";
+            return false;
+        }
+        if (length == 0 || length % kBlockBytes != 0) {
+            error = "2IMG payload must contain whole blocks (at least one)";
+            return false;
+        }
         layout.kind = ImageFile::Kind::TwoImg;
         layout.twoImgDosOrder = format == 0;
         layout.locked = twoImgWriteProtected(flags);
@@ -62,14 +70,12 @@ bool readImageFile(const std::vector<uint8_t>& file, const std::string& extensio
         layout.dataLength = length;
         layout.container = file;
         blocks.assign(file.begin() + offset, file.begin() + offset + length);
-        if (layout.twoImgDosOrder) {
-            if (blocks.size() != kDiskette140Bytes) {
-                error = "a DOS-order 2IMG must hold a 140 KB disk";
-                return false;
-            }
-            blocks = dosOrderToBlockOrder(blocks);
-        }
+        if (layout.twoImgDosOrder) blocks = dosOrderToBlockOrder(blocks);
         return true;
+    }
+    if (extension == ".2mg" || extension == ".2img") {
+        error = "Missing 2IMG header";
+        return false;
     }
     if ((extension == ".dsk" || extension == ".do") && file.size() == kDiskette140Bytes) {
         layout.kind = ImageFile::Kind::DosOrder;

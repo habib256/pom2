@@ -14,9 +14,10 @@ namespace pom2 {
 namespace {
 
 constexpr std::size_t kPageSize = 8192;
+constexpr std::size_t kVisiblePageSize = 8184;
 constexpr std::size_t kTextLimit = 64 * 1024;
 
-std::string screenText(const std::string& input, bool dosText)
+std::string screenText(const std::string& input, bool dosText, bool showControls = false)
 {
     std::string text;
     text.reserve(input.size());
@@ -24,10 +25,14 @@ std::string screenText(const std::string& input, bool dosText)
     for (unsigned char byte : input) {
         if (dosText) byte &= 0x7f;
         if (byte == '\r') text += '\n';
-        else if (byte == '\n' && !afterCarriageReturn) text += '\n';
-        else if (byte == '\t') text += '\t';
+        else if (byte == '\n') {
+            if (!afterCarriageReturn) text += '\n';
+        } else if (showControls && byte < 32) {
+            text += '^';
+            text += static_cast<char>('@' + byte);
+        } else if (byte == '\t') text += '\t';
         else if (byte == 0 && dosText) text += ' ';
-        else if (byte != '\n') text += byte >= 32 && byte < 127 ? static_cast<char>(byte) : '?';
+        else text += byte >= 32 && byte < 127 ? static_cast<char>(byte) : '?';
         afterCarriageReturn = byte == '\r';
     }
     return text;
@@ -67,8 +72,11 @@ bool unpackPicture(const std::vector<uint8_t>& bytes, std::vector<uint8_t>& page
 
 bool pictureSize(std::size_t bytes, bool doubleHires)
 {
-    // Truncated dumps may omit the unused bytes at the very end.
-    return doubleHires ? bytes >= 16368 && bytes <= 16384 : bytes >= 8184 && bytes <= 8192;
+    if (!doubleHires) return bytes >= kVisiblePageSize && bytes <= kPageSize;
+    // Both banks may omit all eight final screen-hole bytes. Otherwise
+    // require a full first bank and enough bytes to render the second.
+    return bytes == 2 * kVisiblePageSize ||
+           (bytes >= kPageSize + kVisiblePageSize && bytes <= 2 * kPageSize);
 }
 
 void renderPicture(DiskFilePreview& result, const std::vector<uint8_t>& bytes, bool doubleHires)
@@ -82,9 +90,10 @@ void renderPicture(DiskFilePreview& result, const std::vector<uint8_t>& bytes, b
         hgrpaint::hgrRenderPageRgb(page.data(), result.rgba.data());
         return;
     }
+    const auto bankStride = bytes.size() == 2 * kVisiblePageSize ? kVisiblePageSize : kPageSize;
     for (int y = 0; y < result.height; ++y) {
         const int offset = hgrpaint::hgrByteOffset(0, y);
-        hgrpaint::dhgrDecodeScanlineRgb(page.data() + offset, page.data() + kPageSize + offset,
+        hgrpaint::dhgrDecodeScanlineRgb(page.data() + offset, page.data() + bankStride + offset,
                                        result.rgba.data() + y * result.width);
     }
 }
@@ -114,7 +123,7 @@ DiskFilePreview previewDiskFile(bool prodos, uint8_t type, uint16_t aux,
         }
         applesoft::ListReport report;
         result.text = screenText(applesoft ? applesoft::list(0, peek, bytes.size(), &report)
-                                          : integerbasic::list(0, peek, bytes.size()), false);
+                                          : integerbasic::list(0, peek, bytes.size()), false, true);
         if (report.untypable) result.message = "Some tokens could not be represented verbatim.";
         return result;
     }
