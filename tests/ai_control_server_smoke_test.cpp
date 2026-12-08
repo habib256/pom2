@@ -1250,7 +1250,66 @@ void testCpuRegisterSet(EmulationController& /*ctrl*/, pom2::AiControlServer& /*
     assert(contains(r.body, "\"x\":34"));
     assert(contains(r.body, "\"sp\":253"));
 
+    // LONG_MIN was the "absent" sentinel: it skipped the range check and
+    // answered 200 (bug hunt 2026-12-08).
+    r = post("/cpu", R"({"a":-9223372036854775808})");
+    assert(r.status == 400);
+
     std::puts("  cpu register set: OK");
+}
+
+// A profile switch or slot rebuild takes the state lock several times with
+// the rebuild gate up. A write landing between two of them was wiped by the
+// rebuild's reset behind a 200, and a snapshot was restored onto a
+// half-switched machine after an identity check against the OLD machine
+// (bug hunt 2026-12-08). All three writes now answer 409 and change nothing.
+void testRebuildGateRefusesWrites(EmulationController& ctrl)
+{
+    namespace fs = std::filesystem;
+    auto post = [](const std::string& target, const std::string& body) {
+        char req[1024];
+        std::snprintf(req, sizeof(req),
+            "POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            "Content-Type: application/json\r\nContent-Length: %zu\r\n\r\n%s",
+            target.c_str(), body.size(), body.c_str());
+        return oneShot(kTestPort, req);
+    };
+    const std::string relName = "test_rebuild_gate.snap";
+    const fs::path path = fs::weakly_canonical(fs::current_path() / relName);
+    fs::remove(path);
+    {
+        pom2::SnapshotWriter w(path.string());
+        assert(w.good());
+        const uint8_t cpu12[12] = {0x34, 0x12};
+        w.writeSection("CPU", cpu12, sizeof(cpu12));
+    }
+
+    HttpResponse r = post("/cpu", "{\"pc\":768,\"a\":1}");
+    assert(r.status == 200);
+    r = post("/mem?addr=0x0310", "{\"data\":\"5A\"}");
+    assert(r.status == 200);
+
+    ctrl.beginMachineRebuild();
+    r = post("/cpu", "{\"pc\":4660,\"a\":2}");
+    assert(r.status == 409);
+    r = post("/mem?addr=0x0310", "{\"data\":\"A5\"}");
+    assert(r.status == 409);
+    r = post("/snapshot/load", "{\"path\":\"" + relName + "\"}");
+    assert(r.status == 409);
+    ctrl.endMachineRebuild();
+
+    r = oneShot(kTestPort, "GET /cpu HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+    assert(contains(r.body, "\"pc\":768"));
+    assert(contains(r.body, "\"a\":1"));
+    {
+        auto st = ctrl.lockState();
+        assert(st.memory().memRead(0x0310) == 0x5A);
+    }
+    // The gate down, the same writes land again.
+    r = post("/mem?addr=0x0310", "{\"data\":\"A5\"}");
+    assert(r.status == 200);
+    fs::remove(path);
+    std::puts("  rebuild gate refuses writes: OK");
 }
 
 // Pins the POST /mouse endpoint: card lookup via the SlotBus, the 8-bit
@@ -1733,6 +1792,7 @@ int main()
     testSnapshotPathSafety(ctrl, srv);
     testSnapshotCpuSectionGate(ctrl, srv);
     testCpuRegisterSet   (ctrl, srv);
+    testRebuildGateRefusesWrites(ctrl);
     testNotFoundAndMethod(ctrl, srv);
     testMouseEndpoint    (ctrl, srv);
     testPrinterEndpoints (ctrl, srv);

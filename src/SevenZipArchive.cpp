@@ -79,15 +79,32 @@ SRes memorySeek(ISeekInStreamPtr pp, Int64* pos, ESzSeek origin)
 // The SDK's allocator, with a ceiling: an allocation the archive asks for
 // (a solid block, a PPMd model, an encoded header) above it fails, and the
 // SDK reports SZ_ERROR_MEM instead of the process paging out.
+//
+// `cap` bounds ONE allocation. While the directory is being read
+// (SzArEx_Open) a second bound applies to their SUM: the SDK sizes four
+// per-file arrays by the header's file count before open() can check that
+// count, so a 716-byte archive naming 32 million empty files took about
+// 530 MB and was only then refused as "too many files" (bug hunt
+// 2026-12-08, reproduced). Counted cumulatively, frees ignored: simple, and
+// the budget is far above what a directory of `maxEntries` files needs.
 struct CappedAlloc {
     ISzAlloc vt;
     std::size_t cap = 0;
+    bool opening = false;
+    mutable std::size_t opened = 0;
+    std::size_t openBudget = 0;
 };
+
+constexpr std::size_t kOpenBudgetBytes = std::size_t{64} << 20;
 
 void* cappedAlloc(ISzAllocPtr pp, size_t size)
 {
     const auto* p = reinterpret_cast<const CappedAlloc*>(pp);
     if (size == 0 || size > p->cap) return nullptr;
+    if (p->opening) {
+        if (p->opened >= p->openBudget || size > p->openBudget - p->opened) return nullptr;
+        p->opened += size;
+    }
     return std::malloc(size);
 }
 
@@ -262,7 +279,11 @@ bool SevenZipArchive::open(const std::vector<std::uint8_t>& bytes, std::string& 
     s->look.realStream = &s->stream.vt;
     LookToRead2_INIT(&s->look)
 
+    s->alloc.opening = true;
+    s->alloc.opened = 0;
+    s->alloc.openBudget = kOpenBudgetBytes;
     const SRes r = SzArEx_Open(&s->db, &s->look.vt, &s->alloc.vt, &s->alloc.vt);
+    s->alloc.opening = false;
     if (r != SZ_OK) {
         // Before any member is read, a CRC that fails is the header's.
         err = r == SZ_ERROR_CRC ? "the archive's directory fails its CRC (the archive is damaged)" : describe(r);

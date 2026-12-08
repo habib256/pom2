@@ -364,6 +364,7 @@ set(SOURCES
     src/AiControlServer.cpp
     src/AiControlServer_Printer.cpp
     src/AiControlServer_Program.cpp
+    src/AiControlServer_Mouse.cpp
     src/ProgramLoad.cpp
     src/PrinterPortControl.cpp
     src/PrinterRender.cpp
@@ -1004,6 +1005,7 @@ set(POM2_FRONTEND_HEADERS
     src/Pom2AyKeysHost.h
     src/aykeys/AyKeysEditor.h
     src/aykeys/AyKeysEngine.h
+    src/AyKeysAudio.h
     src/aykeys/AyKeysVoice.h
     src/aykeys/AyRegisterStream.h
     src/aykeys/AyTimeline.h
@@ -1387,6 +1389,7 @@ set(POM2_RUNTIME_SOURCES
     src/AiControlServer.cpp
     src/AiControlServer_Printer.cpp
     src/AiControlServer_Program.cpp
+    src/AiControlServer_Mouse.cpp
     src/ProgramLoad.cpp
     src/PrinterPortControl.cpp
     src/PrinterRender.cpp
@@ -1558,6 +1561,7 @@ set(HEADERS
     src/MachineSnapshot.h
     src/RewindBuffer.h
     src/AiControlServer.h
+    src/AyKeysAudio.h
     src/AiControlServer_Listener.h
     src/ProgramLoad.h
     src/AiControlJson.h
@@ -2248,6 +2252,7 @@ set(POM2_CORE_SOURCES
     src/AiControlServer.cpp
     src/AiControlServer_Printer.cpp
     src/AiControlServer_Program.cpp
+    src/AiControlServer_Mouse.cpp
     src/ProgramLoad.cpp
     src/PrinterPortControl.cpp
     src/PrinterRender.cpp

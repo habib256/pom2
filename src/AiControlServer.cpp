@@ -232,14 +232,26 @@ void applySendTimeout(pom2::socket_t fd, int timeoutMs)
 #endif
 }
 
-bool sendAll(pom2::socket_t fd, const char* buf, size_t n)
+// How long a whole response (head AND body) may take to leave.
+constexpr std::chrono::seconds kSendDeadline{10};
+
+bool sendAll(pom2::socket_t fd, const char* buf, size_t n,
+             std::chrono::steady_clock::time_point deadline)
 {
     // One deadline for the whole response, as readRequest has for the
     // request: SO_SNDTIMEO bounds each send() alone, so a client draining a
     // few bytes every 3 s held the single worker for as long as it liked.
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    // The caller computes it ONCE for the head and the body, and each send's
+    // own timeout is cut to what is left — until 2026-12-08 the deadline was
+    // per call (two per response) and only tested between sends, so a send
+    // could overrun it by a full SO_SNDTIMEO (the defect recvBounded fixed
+    // on the read side).
     while (n > 0) {
-        if (std::chrono::steady_clock::now() >= deadline) return false;
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now()).count();
+        if (left <= 0) return false;
+        applySendTimeout(fd, static_cast<int>(
+            std::min<long long>(left, kRecvTimeoutMs)));
         const pom2::iolen_t s = pom2::sendNoSignal(fd, buf, n);
         if (s <= 0) {
             if (s < 0 && pom2::errInterrupted(pom2::lastSocketError())) continue;
@@ -388,8 +400,12 @@ void AiControlServer::attach(EmulationController* ctrl,
                              DiskIICard*          disk6,
                              ProDOSHardDiskCard*  hdv5)
 {
-    ctrl_    = ctrl;
-    display_ = display;
+    // attach() runs again on every slot rebuild and session-load rebuild
+    // while the worker reads these two unlocked: a re-attach with the same
+    // objects must WRITE nothing (a store racing a read is a data race even
+    // when the value is unchanged).
+    if (ctrl_ != ctrl)       ctrl_    = ctrl;
+    if (display_ != display) display_ = display;
     // Release stores: the card objects were fully constructed before this
     // call, and the server thread's acquire load must not be allowed to see
     // the pointer ahead of the object it points at. Plain assignment made
@@ -771,8 +787,9 @@ void AiControlServer::sendResponse(socket_t fd,
         "\r\n",
         status, reason, contentType.c_str(), body.size());
     if (n <= 0) return;
-    sendAll(fd, head, static_cast<size_t>(n));
-    if (!body.empty()) sendAll(fd, body.data(), body.size());
+    const auto deadline = std::chrono::steady_clock::now() + kSendDeadline;
+    if (!sendAll(fd, head, static_cast<size_t>(n), deadline)) return;
+    if (!body.empty()) sendAll(fd, body.data(), body.size(), deadline);
 }
 
 void AiControlServer::sendJsonError(socket_t fd, int status, const std::string& message)
@@ -921,7 +938,8 @@ void AiControlServer::handleClient(socket_t fd)
             "Allow: GET, POST, OPTIONS\r\n"
             "Content-Length: 0\r\n"
             "Connection: close\r\n\r\n");
-        if (n > 0) sendAll(fd, head, static_cast<size_t>(n));
+        if (n > 0) sendAll(fd, head, static_cast<size_t>(n),
+                           std::chrono::steady_clock::now() + kSendDeadline);
         return;
     }
     // Only the methods the endpoints implement: HEAD used to get a full
@@ -932,7 +950,8 @@ void AiControlServer::handleClient(socket_t fd)
             "Allow: GET, POST, OPTIONS\r\n"
             "Content-Length: 0\r\n"
             "Connection: close\r\n\r\n";
-        sendAll(fd, kHead, sizeof(kHead) - 1);
+        sendAll(fd, kHead, sizeof(kHead) - 1,
+                std::chrono::steady_clock::now() + kSendDeadline);
         return;
     }
     // The brake goes BEFORE the compare so a caller in the penalty box
@@ -1156,25 +1175,37 @@ void AiControlServer::handleCpuSet(socket_t fd, const Request& req)
     // Validate EVERY key before touching the CPU, and refuse what does not
     // fit: `{"pc":1e3}` was dropped and `{"a":256}` / `{"pc":-1}` wrapped,
     // all behind a 200 (bug hunt 2026-10-16). kAbsent survives an absent key.
-    constexpr long kAbsent = std::numeric_limits<long>::min();
+    // -1 = absent. Presence is read off the body, not off a sentinel value:
+    // LONG_MIN used to be the sentinel, so `{"a":-9223372036854775808}` was
+    // "absent" and answered 200.
     struct Reg { const char* key; long max; long value; };
-    Reg regs[] = {{"pc", 0xFFFF, kAbsent}, {"a", 0xFF, kAbsent},
-                  {"x", 0xFF, kAbsent},    {"y", 0xFF, kAbsent},
-                  {"p", 0xFF, kAbsent},    {"sp", 0xFF, kAbsent}};
+    Reg regs[] = {{"pc", 0xFFFF, -1}, {"a", 0xFF, -1},
+                  {"x", 0xFF, -1},    {"y", 0xFF, -1},
+                  {"p", 0xFF, -1},    {"sp", 0xFF, -1}};
     for (Reg& r : regs) {
-        if (!jsonOptionalIntOk(req.body, r.key, r.value) ||
-            (r.value != kAbsent && (r.value < 0 || r.value > r.max))) {
+        const bool present =
+            jsonFindValueAt(req.body, r.key) != std::string::npos;
+        long v = 0;
+        if (!jsonOptionalIntOk(req.body, r.key, v) ||
+            (present && (v < 0 || v > r.max))) {
             sendJsonError(fd, 400, std::string(r.key) + " must be an integer 0.." +
                                    std::to_string(r.max));
             return;
         }
+        if (present) r.value = v;
     }
+    bool rebuilding = false;
     {
     auto st = ctrl_->lockState();
+    // A profile switch or slot rebuild takes this lock several times; a
+    // write landing between two of them is wiped by its reset behind a 200
+    // (the reason storeProgramImage refuses, ProgramLoad.cpp).
+    if (ctrl_->machineRebuilding()) rebuilding = true;
+    else {
     M6502& cpu = st.cpu();
-    // Full register set — the setters exist on M6502 (M6502.h:133-137,
-    // added for snapshot restore), so the documented POST /cpu API accepts
-    // every register, not just PC.
+    // Full register set — the setters exist on M6502 (added for snapshot
+    // restore), so the documented POST /cpu API accepts every register,
+    // not just PC.
     if (regs[0].value >= 0) cpu.setProgramCounter(static_cast<uint16_t>(regs[0].value));
     if (regs[1].value >= 0) cpu.setAccumulator   (static_cast<uint8_t>(regs[1].value));
     if (regs[2].value >= 0) cpu.setXRegister     (static_cast<uint8_t>(regs[2].value));
@@ -1183,6 +1214,8 @@ void AiControlServer::handleCpuSet(socket_t fd, const Request& req)
     if (regs[5].value >= 0) cpu.setStackPointer  (static_cast<uint8_t>(regs[5].value));
     ctrl_->noteChangedByHand();     // a Step Back must not silently undo this
     }
+    }
+    if (rebuilding) { sendJsonError(fd, 409, pom2::kRebuildingRefusal); return; }
     sendJsonOk(fd, "{}");
 }
 
@@ -1289,11 +1322,15 @@ void AiControlServer::handleMemSet(socket_t fd, const Request& req)
     }
     const bool useAux = (wbank == "aux");
     size_t written = 0;
+    bool rebuilding = false;
     {
         auto st = ctrl_->lockState();
         Memory& mem = st.memory();
         uint8_t* const aux = useAux ? mem.auxDataMutable() : nullptr;
-        for (size_t i = 0; i < bytes.size(); ++i) {
+        // Mid-rebuild the bytes would be wiped by clearRam behind a 200
+        // (same gate as POST /cpu and storeProgramImage).
+        rebuilding = ctrl_->machineRebuilding();
+        for (size_t i = 0; !rebuilding && i < bytes.size(); ++i) {
             const uint16_t a = static_cast<uint16_t>(addr + i);
             // NOT memWrite(): that is the CPU BUS, and below $C000 it routes
             // to AUX whenever the guest happens to hold 80STORE/RAMWRT. An
@@ -1308,8 +1345,10 @@ void AiControlServer::handleMemSet(socket_t fd, const Request& req)
             else     mem.writeRamUnchecked(a, bytes[i]);
             ++written;
         }
-        ctrl_->noteChangedByHand(); // a Step Back must not silently undo this
+        if (!rebuilding)
+            ctrl_->noteChangedByHand(); // a Step Back must not silently undo this
     }
+    if (rebuilding) { sendJsonError(fd, 409, pom2::kRebuildingRefusal); return; }
     std::ostringstream oss;
     oss << "{\"addr\":" << addr
         << ",\"bank\":\"" << (useAux ? "aux" : "main") << "\""
@@ -1328,108 +1367,14 @@ void AiControlServer::handleKeyboard(socket_t fd, const Request& req)
     size_t n = 0;
     // Deliberately NOT under `lockState()`: the keyboard latch and paste
     // queue have their own finer-grained mutex (`Keyboard::mtx_`), taken in
-    // Keyboard::pasteText / pasteRawKeys (Keyboard.cpp:375 and :396).
+    // Keyboard::pasteText / pasteRawKeys (the lock at the head of each).
     // That is what lets the UI and this HTTP thread inject keys without
     // contending with the worker on every keystroke — see the strobe /
-    // promote-next-byte note at Keyboard.cpp:125-134. The raw
+    // promote-next-byte note in Keyboard::clearStrobe. The raw
     // `memory()` accessor is correct here and nowhere else in this file.
     if (!text.empty()) n += ctrl_->memory().pasteText(text);
     if (!raw.empty())  n += ctrl_->memory().pasteRawKeys(raw.data(), raw.size());
     sendJsonOk(fd, "{\"queued\":" + std::to_string(n) + "}");
-}
-
-void AiControlServer::handleMouse(socket_t fd, const Request& req)
-{
-    if (req.method != "POST") { sendJsonError(fd, 405, "POST only"); return; }
-    if (!ctrl_)               { sendJsonError(fd, 503, "no controller"); return; }
-
-    // All keys optional. Absolute "x"/"y" win over relative "dx"/"dy".
-    long dx = 0, dy = 0, ax = 0, ay = 0, btn = 0, rst = 0;
-    // Present-but-malformed is a 400, not a silently ignored key.
-    for (const char* key : {"dx", "dy", "x", "y", "btn", "reset"}) {
-        long ignored = 0;
-        if (!jsonOptionalIntOk(req.body, key, ignored)) {
-            sendJsonError(fd, 400, std::string(key) + " must be an integer");
-            return;
-        }
-    }
-    const bool haveDx  = jsonGetInt(req.body, "dx",    dx);
-    const bool haveDy  = jsonGetInt(req.body, "dy",    dy);
-    const bool haveAx  = jsonGetInt(req.body, "x",     ax);
-    const bool haveAy  = jsonGetInt(req.body, "y",     ay);
-    const bool haveBtn = jsonGetInt(req.body, "btn",   btn);
-    // `reset` is still accepted; there is no private counter left to clear.
-    (void)jsonOptionalIntOk(req.body, "reset", rst);
-    (void)rst;
-
-    // Clamp per-call delta to ±127 — the MCU's 8-bit signed wrap window,
-    // matching MainWindow::onMouseMove. Larger deltas must be split across
-    // requests (which is what we want anyway: one "pixel ramp" per tick so
-    // the live CPU drains quadrature between calls).
-    auto clamp127 = [](long v) -> int {
-        if (v >  127) return  127;
-        if (v < -127) return -127;
-        return static_cast<int>(v);
-    };
-
-    int slot = -1;
-    uint8_t outX = 0, outY = 0;
-    bool outBtn = false;
-    bool noCard = false;
-    {
-        auto st = ctrl_->lockState();
-        SlotBus& bus = st.memory().slotBus();
-        // Native //c IOU plus the two expansion-card implementations.
-        // The IOU uses slot 4 only as its scheduler owner; the //c+ ROM
-        // exposes its API and screen holes as firmware port 7.
-        IIcMouse* mouseIic = dynamic_cast<IIcMouse*>(bus.peripheral(4));
-        MouseCard*         mouseLle = nullptr;
-        MouseCardAppleWin* mouseHle = nullptr;
-        for (int s = 1; s <= 7 && !mouseLle && !mouseHle && !mouseIic; ++s) {
-            SlotPeripheral* p = bus.peripheral(s);
-            if (!p) continue;
-            mouseLle = dynamic_cast<MouseCard*>(p);
-            if (!mouseLle && p->name() == MouseCardAppleWin::kCardName)
-                mouseHle = static_cast<MouseCardAppleWin*>(p);
-        }
-        // NOT sent from here: writing the reply is a socket write with a 4 s
-        // send timeout, and the emulated machine — CPU worker and the UI
-        // thread's next frame both — would wait behind it for as long as the
-        // client takes to read. Note it and answer once the lock is gone.
-        noCard = (!mouseLle && !mouseHle && !mouseIic);
-        if (!noCard) {
-            slot = mouseIic ? mouseIic->getSlot() : mouseLle ? mouseLle->getSlot() : mouseHle->getSlot();
-
-            // Start from the CARD's counter, not one of our own: the GUI
-            // feeds the same card, and a private counter made the first
-            // dx=+1 after any pointer motion a jump of up to 128 (bug hunt
-            // 2026-11-07). `reset` re-reads it and pushes nothing.
-            uint8_t x = mouseIic ? mouseIic->hostCounterX()
-                      : mouseLle ? mouseLle->hostCounterX() : mouseHle->hostCounterX();
-            uint8_t y = mouseIic ? mouseIic->hostCounterY()
-                      : mouseLle ? mouseLle->hostCounterY() : mouseHle->hostCounterY();
-            if (haveAx)      x = static_cast<uint8_t>(ax & 0xFF);
-            else if (haveDx) x = static_cast<uint8_t>(x + clamp127(dx));
-            if (haveAy)      y = static_cast<uint8_t>(ay & 0xFF);
-            else if (haveDy) y = static_cast<uint8_t>(y + clamp127(dy));
-            if (haveBtn)     mouseBtn_ = (btn != 0);
-
-            if (haveAx || haveDx || haveAy || haveDy || haveBtn) {
-                // Through the controller: a recording of host input keeps it.
-                (void)ctrl_->routeHostMouseLocked(x, y, mouseBtn_);
-            }
-            outX = x; outY = y; outBtn = mouseBtn_;
-        }
-    }
-
-    if (noCard) { sendJsonError(fd, 503, "no Mouse Card plugged"); return; }
-
-    std::ostringstream oss;
-    oss << "{\"x\":"   << +outX
-        << ",\"y\":"   << +outY
-        << ",\"btn\":" << (outBtn ? 1 : 0)
-        << ",\"slot\":" << slot << "}";
-    sendJsonOk(fd, oss.str());
 }
 
 void AiControlServer::handleDiskInsert(socket_t fd, const Request& req)
@@ -1838,20 +1783,10 @@ void AiControlServer::handleSnapshotLoad(socket_t fd, const Request& req)
     // an agent driving this endpoint gets a named 400 instead of a machine
     // that freezes or quietly runs the wrong code. Identity 0 = written
     // before the field existed, and still loads.
-    {
-        const std::uint32_t want = ctrl_->machineId();
-        if (want != 0 && r.machineId() != 0 && r.machineId() != want) {
-            const std::string_view from =
-                pom2::profileNameForMachineId(r.machineId());
-            sendJsonError(fd, 400,
-                "snapshot refused: taken on " +
-                (from.empty() ? std::string("another machine")
-                              : std::string(from)) +
-                ", this session is " +
-                std::string(pom2::profileNameForMachineId(want)));
-            return;
-        }
-    }
+    // Checked UNDER the lock, with the rebuild gate: a profile switch takes
+    // the lock several times and moves machineId only at its end, so a check
+    // made outside read the OLD machine's id and let the restore land on a
+    // half-switched one (bug hunt 2026-12-08).
     // The restore under the lock, the HTTP reply outside it. Writing the reply
     // is a socket write with a 4 s send timeout, and the state mutex is taken
     // by the CPU worker every 4096-cycle chunk and by the UI thread to paint
@@ -1860,9 +1795,22 @@ void AiControlServer::handleSnapshotLoad(socket_t fd, const Request& req)
     // hold stateMutex across file I/O"; a socket is worse, since the far end
     // decides when it drains).
     bool        ok = false;
+    bool        rebuilding = false;
     std::string error;
     {
         auto st = ctrl_->lockState();
+        const std::uint32_t want = ctrl_->machineId();
+        if (ctrl_->machineRebuilding()) {
+            rebuilding = true;
+        } else if (want != 0 && r.machineId() != 0 && r.machineId() != want) {
+            const std::string_view from =
+                pom2::profileNameForMachineId(r.machineId());
+            error = "snapshot refused: taken on " +
+                (from.empty() ? std::string("another machine")
+                              : std::string(from)) +
+                ", this session is " +
+                std::string(pom2::profileNameForMachineId(want));
+        } else {
         // Shared with the rewind ring buffer. Preserves the CPU-section length
         // gate (crafted-snapshot over-read hardening) and the MEX size cap; an
         // oversized MEX aborts the restore with a 400.
@@ -1883,7 +1831,9 @@ void AiControlServer::handleSnapshotLoad(socket_t fd, const Request& req)
             // the existing timeline.
             ctrl_->rewind().clear();
         }
+        }
     }
+    if (rebuilding) { sendJsonError(fd, 409, pom2::kRebuildingRefusal); return; }
     if (!ok) { sendJsonError(fd, 400, error); return; }
     sendJsonOk(fd, "{\"path\":\"" + jsonEscape(*safe) + "\"}");
 }

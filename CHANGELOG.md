@@ -10,6 +10,35 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-08 — Bug hunt: archives, AI control server, small cards, sound cards
+
+Four read-only reviews on subsystems the December hunts had not reached;
+[write-up](docs/audits/archives-ai-server-cards-sound-bug-hunt-2026-12-08.md).
+Every fix has a test that fails without it.
+
+- **A 716-byte `.7z` no longer takes 530 MB.** Its header named 32 million
+  empty files and the LZMA SDK sized its per-file arrays before POM2 could
+  refuse the count: the allocator's ceiling was per allocation. The
+  directory's allocations now share a 64 MiB budget.
+- **A ShrinkIt archive stops at 100 disks or 128 MiB**, like a zip or a 7z;
+  it used to write every record into the media cache (3000 files measured).
+- **The AI control server refuses `/snapshot/load`, `POST /mem` and
+  `POST /cpu` with a 409 while the machine is being rebuilt.** A profile
+  switch takes the state lock several times; a snapshot could land between
+  two of them, checked against the machine being left. A response's 10 s
+  deadline now covers the head and the body together; `/printer/spool`
+  names a CCS 7710 as such.
+- **SDK: `attachEzColor` gives the card its core's clock.** On a PAL core
+  the VDP ran at 59.51 Hz instead of its own 59.92.
+- **DAN ][**: replies nobody reads no longer pile up without bound, and a
+  record naming an impossible parser state is refused.
+- **The SSI263 formant voice keeps its level at any speed** (it was twice
+  as loud at ×2) and no longer locks at 0.25 % slow motion; **the S.A.M. no
+  longer pops** on a rewind, a Step Back or a session load.
+- Restored clock values (ThunderClock+ held instant, No-Slot Clock offset)
+  and the E-Z Color's frame counter are bounded; the ROM download summary
+  is no longer cut inside the failing dump's URL.
+
 ## 2026-12-07 — WOZ track timing in Disk Inspector
 
 - **Timing** shows the native 125 ns intervals between recorded flux

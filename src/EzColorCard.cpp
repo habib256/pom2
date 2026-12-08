@@ -155,8 +155,9 @@ void EzColorCard::loadSnapshotState(const uint8_t* data, std::size_t len)
             return static_cast<int32_t>(uint32_t(b[0]) | uint32_t(b[1]) << 8 |
                                         uint32_t(b[2]) << 16 | uint32_t(b[3]) << 24);
         };
-        constexpr int32_t kFrameMax = 262 * 228;   // CPU cycles: a frame is far shorter
-        if (i32(0) < 0 || i32(0) > kFrameMax) return;
+        // A capture never writes a full frame or more: a larger counter
+        // silently dropped one VBlank flag (it was bounded at 262 * 228).
+        if (i32(0) < 0 || i32(0) >= TMS9918::kCyclesPerFrame) return;
         if (i32(2) < -1 || i32(2) > TMS9918::kScreenHeight) return;
         if (i32(3) < -1 || i32(3) > TMS9918::kScreenHeight) return;
     }

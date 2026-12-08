@@ -94,6 +94,50 @@ void testProtocol()
     CHECK(d.deviceSelectRead(0) == 0x27);
     c.onReset();
     CHECK(c.romPage() == 0 && c.deviceSelectRead(2) == 0x80);
+
+    // Replies nobody reads do not pile up without bound (bug hunt
+    // 2026-12-08): the record stays loadable and under a session's 4096.
+    {
+        Dan2Card q(7);
+        for (int i = 0; i < 20000; ++i)
+            send(q, { 0xAC, 0x00, 0x70, 0x00, 0x08, 0x00, 0x00 });   // STATUS
+        std::vector<uint8_t> big;
+        q.appendSnapshotState(big);
+        CHECK(big.size() <= 4096);
+        Dan2Card r(7);
+        r.loadSnapshotState(big.data(), big.size());
+        std::vector<uint8_t> again;
+        r.appendSnapshotState(again);
+        CHECK(again == big);
+        CHECK(q.deviceSelectRead(0) == 0x28);        // still a reply to read
+    }
+    // A record that says "collecting, 6 bytes in" or "write in flight, 512
+    // bytes in" names a state the card cannot be in: refused, not loaded
+    // (it wedged the parser, every later byte growing a vector).
+    {
+        Dan2Card fresh(7);
+        std::vector<uint8_t> good;
+        fresh.appendSnapshotState(good);
+        std::vector<uint8_t> bad = good;
+        bad[5] = 1; bad[6] = 6;                      // inCommand, n = 6
+        Dan2Card t(7);
+        t.deviceSelectWrite(3, 0x01);                // a mark the load would erase
+        t.loadSnapshotState(bad.data(), bad.size());
+        CHECK(t.romPage() == 1);
+        bad = good;
+        bad[13] = 1;                                 // write unit 0 in flight…
+        bad[16] = 0x00; bad[17] = 0x02;              // …with 512 bytes
+        bad.insert(bad.begin() + 18, 512, 0xEE);
+        t.loadSnapshotState(bad.data(), bad.size());
+        CHECK(t.romPage() == 1);
+        bad = good;
+        bad[16] = 1;                                 // bytes with no write in flight
+        bad.insert(bad.begin() + 18, 1, 0xEE);
+        t.loadSnapshotState(bad.data(), bad.size());
+        CHECK(t.romPage() == 1);
+        t.loadSnapshotState(good.data(), good.size());
+        CHECK(t.romPage() == 0);                     // the honest record loads
+    }
 }
 
 struct DriverResults {

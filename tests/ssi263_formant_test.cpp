@@ -209,6 +209,21 @@ int main()
         CHECK(rms(render(mute, 22050, 44100)) == 0.0);
     }
 
+    // ── The level does not depend on the render rate ───────────────────
+    // The render rate is the host's divided by the pacing factor: a voice
+    // whose level followed it was twice as loud at x2 (22050 here) and half
+    // at 50 % (88200) — the host-pacing law allows tempo and pitch only
+    // (bug hunt 2026-12-08).
+    {
+        Ssi263 fast, slow;
+        program(fast, kAH, 120.0, 0x0F);
+        program(slow, kAH, 120.0, 0x0F);
+        const double f = rms(render(fast, 11025, 22050), 5512);
+        const double s = rms(render(slow, 44100, 88200), 22050);
+        CHECK(f > 0.0 && s > 0.0);
+        CHECK(f / s > 0.9 && f / s < 1.1);
+    }
+
     // ── The filter register moves the whole tract, not the pitch ───────
     {
         Ssi263 nominal, shorter;

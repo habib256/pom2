@@ -39,7 +39,7 @@ SamCard::SamCard(int, Variant variant)
 
 int SamCard::dacFor(uint8_t low4) const
 {
-    // [D] MAME a2sam.cpp: every offset of $C0n0-$C0nF is the one DAC.
+    // [D] MAME a2sam.cpp:44 @ mame0289: every offset of $C0n0-$C0nF is the one DAC.
     if (variant_ == Variant::Sam) return 0;
     // [B] MEGA Audio User's Guide v0.01 p. 6: four DACs "independently
     // assigned to C0X0..C0X3". $C0n4-$C0nF: the guide is silent and the

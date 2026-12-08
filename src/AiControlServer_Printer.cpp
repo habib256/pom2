@@ -270,7 +270,9 @@ void AiControlServer::handlePrinterSpool(socket_t fd, const Request& req)
             card = "parallel";
             next = cp->drainSpoolFrom(f, bytes);
         } else if (p && p->drainPrinterSpool(f, bytes, next)) {
-            card = "fujinet";           // its printer unit: it used to be a 404
+            // The FujiNet printer unit (it used to be a 404) or the CCS 7710,
+            // which this answered "fujinet" for until 2026-12-08.
+            card = p->printerSpoolCard();
         }
     }
     if (card.empty()) {

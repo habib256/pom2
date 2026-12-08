@@ -79,6 +79,15 @@ bool safeClockState(const Blob& bytes)
     for (int i = 0; i < 8; ++i) offset |= uint64_t(bytes[13 + i]) << (8 * i);
     constexpr uint64_t kMaxOffset = 400ull * 366 * 24 * 60 * 60;
     if (offset > kMaxOffset && offset < UINT64_MAX - kMaxOffset) return false;
+    if (bytes.size() >= 45) {
+        // The held Time-Set instant: releaseHeldCounter subtracts the host's
+        // time from it, a signed overflow when it is near INT64_MIN, and an
+        // offset its own loader refuses otherwise. 2^40 s is ±34 000 years.
+        uint64_t held = 0;
+        for (int i = 0; i < 8; ++i) held |= uint64_t(bytes[37 + i]) << (8 * i);
+        constexpr uint64_t kMaxHeld = 1ull << 40;
+        if (held > kMaxHeld && held < UINT64_MAX - kMaxHeld) return false;
+    }
     uint32_t rate = 0;
     for (int i = 0; i < 4; ++i) rate |= uint32_t(bytes[21 + i]) << (8 * i);
     return rate == 0 || rate == 32 || rate == 64 || rate == 256 || rate == 2048;

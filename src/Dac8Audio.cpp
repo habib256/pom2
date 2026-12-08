@@ -41,7 +41,10 @@ void Dac8Audio::reset()
         latest_.store(0, std::memory_order_relaxed);
     }
     resetCode_.store(0x00, std::memory_order_relaxed);
-    resetSettled_.store(false, std::memory_order_relaxed);
+    // Settled, like resetHolding: unsettled, the blocker saw code $00 as a
+    // step from 0 and every time jump (rewind, Step Back, quick or session
+    // load) popped at half scale, an idle S.A.M. included (2026-12-08).
+    resetSettled_.store(true, std::memory_order_relaxed);
     resetPending_.store(true, std::memory_order_release);
 }
 

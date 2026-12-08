@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// SaturnCard implementation — MAME ramcard128k.cpp do_io (:70-120) for the
+// SaturnCard implementation — MAME ramcard128k.cpp do_io (:73-139 @ mame0289) for the
 // decode, POM2's language card for the write-enable rule; see the header.
 
 #include "SaturnCard.h"

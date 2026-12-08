@@ -190,6 +190,15 @@ void Dan2Card::command(uint8_t b)
     }
     if (cmd_.size() == 6) {
         inCommand_ = false;
+        // [F] Unknown: what the ATmega does with a command sent while several
+        // replies sit unread (it would block on its 8255 handshake). No
+        // driver does it — each reads its whole reply — so past
+        // kMaxUnreadReply the backlog is DROPPED: unbounded, it grew host
+        // memory under MAX, overflowed the snapshot's 16-bit length and made
+        // a session its own loader refused (bug hunt 2026-12-08). Settled
+        // by: Apple2Arduino.ino's send loop against the 82C55 mode-2
+        // handshake.
+        if (out_.size() > kMaxUnreadReply) out_.clear();
         execute();
     }
 }
@@ -288,16 +297,20 @@ void Dan2Card::loadSnapshotState(const uint8_t* d, std::size_t len)
     if (!d || len < 4 + 3 + 6 + 3 + 2 || std::memcmp(d, kSnapMagic, 4) != 0) return;
     std::size_t p = 4;
     const uint8_t pc = d[p++], inCmd = d[p++], n = d[p++];
-    if (n > 6) return;
+    // A command still collecting has under 6 bytes (the 6th executes it),
+    // and a write in flight under 512 (the 512th commits it): a record
+    // saying otherwise wedged the parser, every later byte growing a vector.
+    if (n > 6 || (inCmd && n >= 6)) return;
     const uint8_t* c = d + p; p += 6;
     const int wu = int(d[p++]) - 1;
     const uint16_t wb = uint16_t(d[p] | d[p + 1] << 8); p += 2;
     if (p + 2 > len) return;
     const std::size_t wn = std::size_t(d[p] | d[p + 1] << 8); p += 2;
-    if (wn > 512 || wu > kDiscardWrite || p + wn + 2 > len) return;
+    if (wn > 512 || wu > kDiscardWrite || (wu >= 0 && wn >= 512) ||
+        (wu < 0 && wn != 0) || p + wn + 2 > len) return;
     const uint8_t* w = d + p; p += wn;
     const std::size_t on = std::size_t(d[p] | d[p + 1] << 8); p += 2;
-    if (p + on > len) return;
+    if (p + on > len || on > kMaxUnreadReply + 513) return;
     portC_ = pc;
     inCommand_ = inCmd != 0;
     cmd_.assign(c, c + n);

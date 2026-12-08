@@ -803,6 +803,26 @@ void testEzColor(const std::string& sourceDir)
     cfg.machine = pom2::Machine::AppleIIc;
     pom2::Core iic(cfg);
     assert(!iic.attachEzColor(4));                   // no slots
+
+    // The VDP keeps its own crystal's time on a PAL core: 59.92 frames a
+    // second of emulated time, not 59.51 (the card used to be plugged with
+    // no clock, so it counted PAL cycles as NTSC ones; bug hunt 2026-12-08).
+    {
+        pom2::CoreConfig palCfg;
+        palCfg.timing = pom2::VideoTiming::PAL;
+        pom2::Core pal(palCfg);
+        assert(pal.loadRom(sourceDir + "/roms/apple2.rom"));
+        assert(pal.attachEzColor(4, false));
+        long long ran = 0;
+        int flags = 0;
+        const long long kTwentySeconds = 20LL * 1015625;
+        while (ran < kTwentySeconds) {
+            ran += pal.run(4000);                    // well under a VDP frame
+            if (pal.read(0xC0C1) & 0x80) ++flags;    // the read clears F
+        }
+        const double hz = flags * 1015625.0 / static_cast<double>(ran);
+        assert(hz > 59.8 && hz < 60.05);
+    }
 }
 
 // coldBoot() is a POWER cycle for the cards too, as the application's is:

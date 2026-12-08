@@ -15,7 +15,7 @@
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 // SlinkyCard — see SlinkyCard.h. Every register below cites MAME
-// `src/devices/bus/a2bus/a2memexp.cpp` (mamedev/mame master, 2026-10).
+// `src/devices/bus/a2bus/a2memexp.cpp` (@ mame0289; read at master in 2026-10, the cited lines identical).
 
 #include "SlinkyCard.h"
 

@@ -67,7 +67,7 @@ constexpr uint8_t kBitStb       = 0x04;
 constexpr uint8_t kBitIrqEnable = 0x40;   // bit 6 — ThunderClock+ INTERRUPT
                                           // CONTROL REGISTER (manual 5-1)
 
-// uPD1990AC crystal — 32.768 kHz (a2thunderclock.cpp:73). TP rates are
+// uPD1990AC crystal — 32.768 kHz ([D] MAME a2thunderclock.cpp:94 @ mame0289). TP rates are
 // derived as XTAL / divider; see programTpTimer().
 constexpr int kChipXtalHz = 32768;
 
@@ -336,7 +336,7 @@ uint8_t ClockCard::deviceSelectRead(uint8_t low4)
     // DATA_OUT in bit 7, the "interrupt asserted" flag in bit 5, all other
     // bits zero. The host driver does `BIT $C0n0 / BMI ...` to test
     // DATA_OUT, and `LDA $C080,Y / AND #$20` to test the IRQ flag (manual
-    // 5-3). MAME `a2thunderclock.cpp:112-115` ignores the low 4 bits of
+    // 5-3). [D] MAME `a2thunderclock.cpp:144-147` @ mame0289 ignores the low 4 bits of
     // `offset` and mirrors DATA_OUT across all of $C0n0-$C0nF, so a probe
     // at $C0n5 sees the same bit 7 as $C0n0; we mirror the IRQ flag the
     // same way. Sample the flag BEFORE the access clears the request.
@@ -387,7 +387,7 @@ void ClockCard::deviceSelectWrite(uint8_t low4, uint8_t v)
     //                   just remembers the mode.
     if (stbNow && !stbPrev) {
         // REGISTER_HOLD and TIME_READ start DATA_OUT's free-running pulse
-        // (MAME `:226-228`, `:296-304`: the timer is adjusted to fire at
+        // (MAME `:223-224`, `:296-304` @ mame0289: the timer is adjusted to fire at
         // once, so the pin toggles on entry).
         if (mode == kModeRegisterHold || mode == kModeTimeRead) {
             dataOutStart_  = !dataOut();

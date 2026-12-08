@@ -264,8 +264,10 @@ public:
 
 private:
     // ─── Bound emulator handles (non-owning) ─────────────────────────────
-    // `ctrl_` / `display_` are set once and outlive every profile switch
-    // (they are MainWindow members, not slot cards). The two CARD pointers
+    // `ctrl_` / `display_` point at objects that outlive every profile switch
+    // (they are MainWindow members, not slot cards); attach() runs again on
+    // each rebuild and writes them only when they differ, because the worker
+    // reads them unlocked. The two CARD pointers
     // move at runtime — attach() republishes them, detach() nulls them — and
     // are read by the server thread, so they are atomic: a plain pointer
     // written by the UI thread and read by the worker is a data race even

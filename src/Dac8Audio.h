@@ -17,7 +17,7 @@
 // Dac8Audio — an unsigned 8-bit DAC as an AudioSource on the stereo bus,
 // fed by CPU-cycle-stamped writes (CLAUDE.md "emuCycles everywhere").
 //
-// Level mapping is MAME's `DAC_8BIT_R2R` (src/devices/sound/dac.h:237 —
+// [D] Level mapping is MAME's `DAC_8BIT_R2R` @ mame0289 (src/devices/sound/dac.h:237 —
 // `dac_mapper_unsigned`, 8 bits, `dac_gain_r2r` = 1.0): code / 256 maps onto
 // the default output range [-1, +1] (dac.cpp:28-33 and :77-78, :113), so
 //
@@ -80,12 +80,13 @@ public:
     void  setDcBlock(bool on) { dcBlock_.store(on, std::memory_order_relaxed); }
 
     /// Drop every queued write; the audio thread re-anchors on the next one.
+    /// The DAC holds code $00 with the DC blocker settled on it: no click.
     void reset();
     /// The same, but the DAC goes on HOLDING `code` — a restored latch —
     /// with the DC blocker already settled on it, so a restore neither
     /// steps the level to $00 nor clicks. The four-DAC S.A.M. of the MEGA
     /// Audio restores its latches this way (SamCard::Variant::MegaAudio);
-    /// `reset()` keeps the original S.A.M.'s behaviour, code $00.
+    /// `reset()` keeps the original S.A.M.'s behaviour, code $00 (settled too).
     void resetHolding(uint8_t code);
 
     uint8_t lastCode() const { return lastCode_.load(std::memory_order_relaxed); }
