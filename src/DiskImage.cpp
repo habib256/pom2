@@ -3110,7 +3110,8 @@ DiskSlotClass classifyDiskForSlot(const std::string& path)
     // ProDOS volume between 143 KB and 800 KB into the 5.25" loader, which
     // rejects it with "larger volumes belong on the HDV card" — a route
     // classification then made unreachable.
-    if (ext == ".2mg") {
+    const bool twoImg = ext == ".2mg" || ext == ".2img";
+    if (twoImg) {
         if (const auto payload = read2mgPayloadLength(path)) {
             const uint64_t len = *payload;
             if (len == 143360 || len == 232960 || len == 223440)
@@ -3140,11 +3141,11 @@ DiskSlotClass classifyDiskForSlot(const std::string& path)
     }
     if (ext == ".po" && (sz == 143360 || sz == 143360 + 64))
         return DiskSlotClass::Floppy525;
-    if (ext == ".2mg" && sz < 409600)
+    if (twoImg && sz < 409600)
         return DiskSlotClass::Floppy525;
 
     // 800K Sony 3.5" — mirrors accept35() (819200 ± 2IMG header slack).
-    if ((ext == ".po" || ext == ".2mg" || ext == ".image") &&
+    if ((ext == ".po" || twoImg || ext == ".image") &&
         (sz == 819200 || sz == 819200 + 64 ||
          (sz > 819200 && sz < 819200 + 4096) ||
          sz == 409600 || sz == 409600 + 64 ||
@@ -3163,7 +3164,7 @@ DiskSlotClass classifyDiskForSlot(const std::string& path)
     if (ext == ".hdv" && sz >= 512 &&
         ((sz % 512 == 0) || (sz > 64 && (sz - 64) % 512 == 0)))
         return DiskSlotClass::Hdv;
-    if (ext == ".2mg" && sz > 819200 &&
+    if (twoImg && sz > 819200 &&
         ((sz % 512 == 0) || ((sz - 64) % 512 == 0)))
         return DiskSlotClass::Hdv;
 

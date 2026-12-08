@@ -405,7 +405,7 @@ bool mountableName(const std::string& base)
 {
     std::string ext = lower(base);
     ext = ext.substr(std::min(ext.size(), ext.find_last_of('.')));
-    for (const char* e : { ".dsk", ".do", ".po", ".nib", ".nb2", ".woz", ".moof", ".2mg",
+    for (const char* e : { ".dsk", ".do", ".po", ".nib", ".nb2", ".woz", ".moof", ".2mg", ".2img",
                            ".hdv", ".d13", ".image" })
         if (ext == e) return true;
     return exchange::hasExchangeExtension(base);
@@ -1019,7 +1019,7 @@ std::string explainMediaSourceRefusal(const std::string& archive, const std::str
     return "\"" + name + "\" could not be opened as a disk: " + error + ".\n\n"
            "POM2 opens a .zip (stored or deflated members), a .7z (LZMA, LZMA2 or PPMd) "
            "and a .gz itself, and takes "
-           "the first .dsk, .do, .po, .nib, .nb2, .woz, .moof, .2mg, .hdv, .d13 or .image "
+           "the first .dsk, .do, .po, .nib, .nb2, .woz, .moof, .2mg, .2img, .hdv, .d13 or .image "
            "inside; it also opens ShrinkIt archives (.shk, .sdk, .bxy), DiskCopy 4.2 "
            "images (.dc, .dc42), Applesauce flux captures (.a2r), and Trackstar images (.app). A damaged archive has to be "
            "downloaded again; an encrypted archive, or a .7z packed with Deflate or BZip2, "

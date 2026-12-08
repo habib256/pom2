@@ -527,6 +527,37 @@ void test2mgHeaderClassification()
                make2mg(dir, "bad.2mg", 819200, 0, /*declaredLen=*/99u << 20))
            == DiskSlotClass::Sony35);
 
+    struct Example {
+        const char* name;
+        uint32_t payload;
+        char format;
+        DiskSlotClass slot;
+    };
+    const Example aliases[] = {
+        {"dos.2img", 143360, 0, DiskSlotClass::Floppy525},
+        {"prodos.2IMG", 143360, 1, DiskSlotClass::Floppy525},
+        {"full-nib.2img", 232960, 2, DiskSlotClass::Floppy525},
+        {"short-nib.2img", 223440, 2, DiskSlotClass::Floppy525},
+        {"single.2img", 409600, 1, DiskSlotClass::Sony35},
+        {"double.2img", 819200, 1, DiskSlotClass::Sony35},
+        {"superdrive.2img", 1474560, 1, DiskSlotClass::Sony35},
+        {"small-volume.2img", 204800, 1, DiskSlotClass::Hdv},
+        {"large-volume.2img", 4194304, 1, DiskSlotClass::Hdv},
+    };
+    bool matched = true;
+    for (const auto& example : aliases) {
+        const auto path = make2mg(dir, example.name, example.payload, 5000);
+        std::fstream header(path, std::ios::in | std::ios::out | std::ios::binary);
+        header.seekp(12);
+        header.put(example.format);
+        header.close();
+        if (classifyDiskForSlot(path) != example.slot) {
+            std::fprintf(stderr, "Incorrect drive for %s\n", example.name);
+            matched = false;
+        }
+    }
+    assert(matched);
+
     fs::remove_all(dir);
 }
 
