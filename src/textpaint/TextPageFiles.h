@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <utility>
 
 namespace textpaint {
 namespace files {
@@ -79,11 +80,11 @@ inline bool endsWithAux(const std::string& stem)
 struct PagePair { std::string main, aux; };
 
 /// The two halves a SAVE writes for the name typed: its stem (the tag and a
-/// ".AUX" dropped) under the page's own tag.
+/// trailing ".AUX" suffixes dropped) under the page's own tag.
 inline PagePair savePair(const std::string& name, uint16_t base)
 {
     std::string stem = untagged(name);
-    if (endsWithAux(stem)) stem.resize(stem.size() - 4);
+    while (endsWithAux(stem)) stem.resize(stem.size() - 4);
     const std::string tag = pageTag(base);
     return { stem + tag, stem + kAuxSuffix + tag };
 }
@@ -100,6 +101,26 @@ inline PagePair loadPair(const std::string& name)
         return { stem + tag, name };
     }
     return { name, stem + kAuxSuffix + tag };
+}
+
+/// Keep an exact sibling when present, otherwise try case variants of the
+/// AUX suffix only. The stem and tag must still match the selected main file.
+template<class Exists>
+std::string findAuxSibling(const std::string& canonical, Exists exists)
+{
+    if (exists(canonical)) return canonical;
+    const std::size_t end = canonical.size() - tagLength(canonical);
+    if (end < 4 || canonical.compare(end - 4, 4, kAuxSuffix) != 0) return canonical;
+    std::string match;
+    for (unsigned mask = 1; mask < 8; ++mask) {
+        std::string candidate = canonical;
+        for (unsigned i = 0; i < 3; ++i)
+            if (mask & (1u << i)) candidate[end - 3 + i] = "aux"[i];
+        if (!exists(candidate)) continue;
+        if (!match.empty()) return canonical; // ambiguous on a case-sensitive filesystem
+        match = std::move(candidate);
+    }
+    return match.empty() ? canonical : match;
 }
 
 } // namespace files

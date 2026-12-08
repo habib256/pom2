@@ -919,7 +919,6 @@ set(POM2_FRONTEND_HEADERS
     src/AudioCoordinator.h
     src/DebugCoordinator.h
     src/Debugger_ImGui.h
-    src/DebuggerWatchList.h
     src/DebugAddressMenu.h
     src/DisasmNavigation.h
     src/AyTracePanel.h
@@ -1318,6 +1317,7 @@ set(POM2_RUNTIME_HEADERS
     src/SessionFiles.h
     src/SessionMedia.h
     src/SessionDebugger.h
+    src/DebuggerWatchList.h
     src/QuickSlots.h
     src/InputRecording.h
     src/PrinterRender.h

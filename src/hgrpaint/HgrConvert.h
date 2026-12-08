@@ -175,7 +175,7 @@ void dhgrDecodeScanlineRgb(const uint8_t auxBytes[40], const uint8_t mainBytes[4
 // Decode a PNG/JPG/BMP file to RGBA (4 bytes/pixel). Implemented in
 // HgrImageDecode.cpp (uses stb_image; the impl is linked from the host app), so
 // the pure converter above stays unit-testable without an image decoder.
-// Returns false + sets `err` on failure.
+// Failure clears the image and sets `err`; success clears `err`.
 bool decodeImageFile(const std::string& path, int& w, int& h,
                      std::vector<uint8_t>& rgba, std::string& err);
 

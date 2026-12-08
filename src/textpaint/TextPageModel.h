@@ -153,7 +153,7 @@ struct ScreenChar {
     Attr attr = Attr::Normal;
 };
 
-inline ScreenChar decodeScreenCode(uint8_t code, bool altChar, bool lowercase)
+inline ScreenChar decodeScreenCode(uint8_t code, bool altChar, bool lowercase, bool mouseText = true)
 {
     ScreenChar s;
     auto upper6 = [](unsigned v) { return static_cast<char>(v < 0x20 ? v + 0x40 : v); };
@@ -168,7 +168,7 @@ inline ScreenChar decodeScreenCode(uint8_t code, bool altChar, bool lowercase)
         s.attr = Attr::Inverse;
     } else if (altChar && code < 0x60) {
         s.ascii = static_cast<char>(code);
-        s.attr = Attr::MouseText;
+        s.attr = mouseText ? Attr::MouseText : Attr::Inverse;
     } else if (altChar) {
         s.ascii = static_cast<char>(code);         // inverse lower case
         s.attr = Attr::Inverse;

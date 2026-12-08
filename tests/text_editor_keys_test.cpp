@@ -38,6 +38,7 @@
 
 #include "textpaint/TextEditor.h"
 #include "TestTempPath.h"
+#include "hgrpaint/HgrConvert.h"
 
 #include "imgui.h"
 
@@ -47,6 +48,19 @@
 #include <iterator>
 #include <string>
 #include <vector>
+
+#if defined(__GNUC__) || defined(__clang__)
+#  pragma GCC diagnostic push
+#  pragma GCC diagnostic ignored "-Wunused-function"
+#  pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#  pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+#define STBI_WINDOWS_UTF8
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
+#if defined(__GNUC__) || defined(__clang__)
+#  pragma GCC diagnostic pop
+#endif
 
 namespace {
 int failures = 0;
@@ -63,6 +77,7 @@ struct FakeHost : hgrpaint::IHgrPaintHost {
     std::vector<uint8_t> aux = std::vector<uint8_t>(0x10000, 0xA0);
     LiveVideo lv;
     std::filesystem::path obstruction;
+    std::string suggestedName;
     int writesUntilObstruction = 0;
     void pokeByte(uint16_t a, uint8_t v) override { ram[a] = v; }
     void pokeAuxByte(uint16_t a, uint8_t v) override { aux[a] = v; }
@@ -70,6 +85,12 @@ struct FakeHost : hgrpaint::IHgrPaintHost {
     bool liveVideo(LiveVideo& o) const override { o = lv; return true; }
     void renderHgrPage(const uint8_t*, uint32_t*, bool, bool) override {}
     bool loadImage(const std::string&, uint16_t, std::string& e) override { e = "no"; return false; }
+    bool pickFilePath(bool, const std::string&, const std::string&, const std::string&,
+                      const std::string&, const std::string& defaultName, std::string&) override
+    {
+        suggestedName = defaultName;
+        return false;
+    }
     bool saveImage(const std::string& path, uint16_t address, int size, std::string& e) override
     {
         return saveBytes(path, ram.data() + address, static_cast<std::size_t>(size), e);
@@ -86,20 +107,6 @@ struct FakeHost : hgrpaint::IHgrPaintHost {
 
 FakeHost host;
 } // namespace
-
-// The editor links hgrpaint::decodeImageFile (the picture import); this test
-// imports no picture, so it gets a decoder that refuses every file — the
-// app's is stb_image, whose implementation lives beside GL code
-// (Pom2HgrPaintHost.cpp).
-namespace hgrpaint {
-bool decodeImageFile(const std::string&, int& w, int& h, std::vector<uint8_t>& rgba, std::string& err)
-{
-    w = h = 0;
-    rgba.clear();
-    err = "no image decoder in this test";
-    return false;
-}
-} // namespace hgrpaint
 
 namespace textpaint {
 struct TextEditorTestAccess {
@@ -206,6 +213,14 @@ struct TextEditorTestAccess {
         CHECK(read(main).substr(0, 1) == "\xC1");
         CHECK(read(aux).substr(0, 1) == "\xC2");
 
+        const auto mixedAux = dir / "PAGE.aUx#060400";
+        fs::remove(aux);
+        write(mixedAux, std::string(kPageBytes, '\xC5'));
+        idle(&e);
+        CHECK(e.loadPage(main.u8string()));
+        CHECK(host.ram[0x0400] == 0xC1 && host.aux[0x0400] == 0xC5);
+        fs::remove(mixedAux);
+
         write(aux, std::string(2 * kPageBytes, '\xCA'));
         const auto mainBefore = host.ram, auxBefore = host.aux;
         CHECK(!e.loadPage(aux.u8string()));
@@ -213,6 +228,25 @@ struct TextEditorTestAccess {
         fs::remove(main);
         CHECK(e.loadPage(aux.u8string()));  // standalone legacy [aux][main]
         CHECK(host.ram[0x0400] == 0xCA && host.aux[0x0400] == 0xCA);
+
+        e.switchPage(false, false);
+        e.filePath = (dir / "REPORT.AUX#060800").u8string();
+        e.openFile(E::FileKind::SavePage);
+        CHECK(host.suggestedName == "REPORT.AUX#060400");
+
+        const auto validPicture = dir / fs::u8path(u8"café.ppm");
+        const auto invalidPicture = dir / "notes.png";
+        write(validPicture, "P6\n1 1\n255\n" + std::string("\x12\x34\x56", 3));
+        write(invalidPicture, "This is a text file.");
+        int w = 0, h = 0;
+        std::vector<uint8_t> pixels;
+        std::string error;
+        CHECK(hgrpaint::decodeImageFile(validPicture.u8string(), w, h, pixels, error));
+        CHECK(w == 1 && h == 1 && pixels == std::vector<uint8_t>({0x12, 0x34, 0x56, 0xFF}));
+        CHECK(!hgrpaint::decodeImageFile(invalidPicture.u8string(), w, h, pixels, error));
+        CHECK(error.find("cannot decode image") != std::string::npos);
+        CHECK(w == 0 && h == 0 && pixels.empty());
+        CHECK(hgrpaint::decodeImageFile(validPicture.u8string(), w, h, pixels, error) && error.empty());
         fs::remove_all(dir);
     }
 

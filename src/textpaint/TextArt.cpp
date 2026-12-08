@@ -82,6 +82,11 @@ float adjust(float v, const Params& p)
 
 int columnsOf(const Params& p) { return p.cols == 80 ? 80 : kCols; }
 
+double wholePictureZoom(int w, int h, double frameW, double frameH)
+{
+    return std::min(frameW / w, frameH / h);
+}
+
 /// Frame, then area-sample into the (cols x 7) x 192 dot grid. Picture
 /// outside the frame is dropped; frame outside the picture samples black.
 std::vector<float> sampleDots(const Grey& pic, const Params& p)
@@ -96,10 +101,10 @@ std::vector<float> sampleDots(const Grey& pic, const Params& p)
             const double xa = fr.x + dx * sx, xb = xa + sx;
             // Weights over the whole dot (outside = black, counted in the area).
             double acc = 0.0;
-            const int y0 = std::max(0, static_cast<int>(std::floor(ya)));
-            const int y1 = std::min(pic.h, static_cast<int>(std::ceil(yb)));
-            const int x0 = std::max(0, static_cast<int>(std::floor(xa)));
-            const int x1 = std::min(pic.w, static_cast<int>(std::ceil(xb)));
+            const int y0 = static_cast<int>(std::clamp(std::floor(ya), 0.0, double(pic.h)));
+            const int y1 = static_cast<int>(std::clamp(std::ceil(yb), 0.0, double(pic.h)));
+            const int x0 = static_cast<int>(std::clamp(std::floor(xa), 0.0, double(pic.w)));
+            const int x1 = static_cast<int>(std::clamp(std::ceil(xb), 0.0, double(pic.w)));
             for (int y = y0; y < y1; ++y) {
                 const double wy = std::min<double>(y + 1, yb) - std::max<double>(y, ya);
                 if (wy <= 0) continue;
@@ -122,28 +127,30 @@ FrameRect frameRect(int w, int h, const Framing& f)
 {
     FrameRect r;
     if (w <= 0 || h <= 0) return r;
-    const double aspect = f.aspect > 0.0f ? static_cast<double>(f.aspect)
-                                          : static_cast<double>(w) / h;
+    const double aspect = std::isfinite(f.aspect) && f.aspect > 0.0f ? static_cast<double>(f.aspect)
+                                                                     : static_cast<double>(w) / h;
     double cw = w, ch = h;
     const double shape = cw / ch;
     if (shape > aspect * (1.0 + 1e-6)) cw = ch * aspect;
     else if (shape < aspect * (1.0 - 1e-6)) ch = cw / aspect;
-    const double zoom = std::min<double>(kMaxZoom, std::max<double>(kMinZoom, f.zoom));
+    const double minimum = std::min<double>(kMinZoom, wholePictureZoom(w, h, cw, ch));
+    const double zoom = std::clamp(std::isfinite(f.zoom) ? double(f.zoom) : 1.0, minimum, double(kMaxZoom));
     r.w = cw / zoom;
     r.h = ch / zoom;
-    r.x = std::min(1.0, std::max(0.0, static_cast<double>(f.centerX))) * w - r.w / 2.0;
-    r.y = std::min(1.0, std::max(0.0, static_cast<double>(f.centerY))) * h - r.h / 2.0;
+    r.x = std::clamp(std::isfinite(f.centerX) ? double(f.centerX) : 0.5, 0.0, 1.0) * w - r.w / 2.0;
+    r.y = std::clamp(std::isfinite(f.centerY) ? double(f.centerY) : 0.5, 0.0, 1.0) * h - r.h / 2.0;
     return r;
 }
 
 Framing framingFor(int w, int h, const Framing& f, double cx, double cy, double frameW)
 {
     Framing out = f;
-    if (w <= 0 || h <= 0 || !(frameW > 0.0)) return out;
+    if (w <= 0 || h <= 0 || !(frameW > 0.0) || !std::isfinite(cx) || !std::isfinite(cy)) return out;
     Framing unit = f;
     unit.zoom = 1.0f;
-    const double fullW = frameRect(w, h, unit).w;
-    out.zoom = static_cast<float>(std::min<double>(kMaxZoom, std::max<double>(kMinZoom, fullW / frameW)));
+    const FrameRect full = frameRect(w, h, unit);
+    const double minimum = std::min<double>(kMinZoom, wholePictureZoom(w, h, full.w, full.h));
+    out.zoom = static_cast<float>(std::clamp(full.w / frameW, minimum, double(kMaxZoom)));
     out.centerX = static_cast<float>(std::min(1.0, std::max(0.0, cx / w)));
     out.centerY = static_cast<float>(std::min(1.0, std::max(0.0, cy / h)));
     return out;
@@ -157,7 +164,8 @@ Framing panFrame(int w, int h, const Framing& f, double dx, double dy)
 
 Framing zoomFrameAbout(int w, int h, const Framing& f, double factor, double px, double py)
 {
-    if (!(factor > 0.0)) return f;
+    if (w <= 0 || h <= 0 || !(factor > 0.0) || !std::isfinite(factor) ||
+        !std::isfinite(px) || !std::isfinite(py)) return f;
     const FrameRect r = frameRect(w, h, f);
     // The zoom clamps first, so the anchor follows the factor actually taken.
     const Framing sized = framingFor(w, h, f, r.x + r.w / 2.0, r.y + r.h / 2.0, r.w / factor);
@@ -178,8 +186,11 @@ Framing fitWholePicture(int w, int h, const Framing& f)
     Framing unit = f;
     unit.zoom = 1.0f;
     const FrameRect r = frameRect(w, h, unit);
-    const double frameW = std::max<double>(w, h * (r.w / r.h));
-    return framingFor(w, h, f, w / 2.0, h / 2.0, frameW);
+    const double zoom = wholePictureZoom(w, h, r.w, r.h);
+    unit.zoom = static_cast<float>(zoom);
+    if (unit.zoom > zoom) unit.zoom = std::nextafter(unit.zoom, 0.0f);
+    unit.centerX = unit.centerY = 0.5f;
+    return unit;
 }
 
 View fitView(int w, int h, const FrameRect& fr, double viewW, double viewH, double marginPx)
@@ -344,16 +355,18 @@ Art convert(const Grey& picture, const GlyphRows& glyphs,
     return art;
 }
 
-std::string toText(const Art& art, bool altChar, bool lowercase)
+std::string toText(const Art& art, bool altChar, bool lowercase, NationalSet national, bool mouseText)
 {
     std::string out;
     for (int row = 0; row < kRows; ++row) {
         std::string line;
         for (int col = 0; col < art.cols; ++col) {
-            const char c = decodeScreenCode(art.at(col, row), altChar, lowercase).ascii;
+            const auto code = decodeScreenCode(art.at(col, row), altChar, lowercase, mouseText);
+            const auto c = static_cast<unsigned char>(code.ascii);
             // $FF (and inverse $7F) is DEL, a control character on a host
             // clipboard; the Apple II draws a checkerboard there: '#'.
-            line += (c == 0x7F) ? '#' : c;
+            if (c == 0x7F) line += '#';
+            else line += utf8Char(code.attr == Attr::MouseText ? c : nationalGlyphAt(c, national));
         }
         while (!line.empty() && line.back() == ' ') line.pop_back();
         out += line;

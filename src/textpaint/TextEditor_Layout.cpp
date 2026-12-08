@@ -147,7 +147,14 @@ PagePair pairOf(const std::string& path, uint16_t base)
 PagePair loadPairOf(const std::string& path)
 {
     const std::filesystem::path p(pom2::fsPath(path));
-    const PagePair n = files::loadPair(pom2::utf8(p.filename()));
+    const auto name = pom2::utf8(p.filename());
+    PagePair n = files::loadPair(name);
+    if (!endsWithAux(untagged(name))) {
+        n.aux = files::findAuxSibling(n.aux, [&](const std::string& candidate) {
+            std::error_code ec;
+            return std::filesystem::exists(std::filesystem::symlink_status(p.parent_path() / pom2::fsPath(candidate), ec));
+        });
+    }
     return { pom2::utf8(p.parent_path() / pom2::fsPath(n.main)),
              pom2::utf8(p.parent_path() / pom2::fsPath(n.aux)) };
 }
@@ -496,7 +503,7 @@ void TextEditor::renderPicker()
         const int code = std::clamp(static_cast<int>((m.y - p0.y) / ch), 0, 15) * 16 +
                          std::clamp(static_cast<int>((m.x - p0.x) / cw), 0, 15);
         box(code, IM_COL32(120, 180, 255, 255), 1.0f);
-        const ScreenChar s = decodeScreenCode(static_cast<uint8_t>(code), altChar, lowercase());
+        const ScreenChar s = decodeScreenCode(static_cast<uint8_t>(code), altChar, lowercase(), mouseTextGlyphs());
         ImGui::SetTooltip("$%02X  '%s'  %s%s", code,
                           shownChar(s).c_str(),
                           attrName(s.attr), typing() ? "\nClick: type it at the cursor" : "");
@@ -581,7 +588,7 @@ void TextEditor::renderBottom()
         bool aux = false;
         const uint16_t a = cellAddress(hoverX, hoverY, &aux);
         const uint8_t code = cellAt(hoverX, hoverY);
-        const ScreenChar s = decodeScreenCode(code, altChar, lowercase());
+        const ScreenChar s = decodeScreenCode(code, altChar, lowercase(), mouseTextGlyphs());
         std::snprintf(where, sizeof where, "x=%2d y=%2d  byte=$%04X%s  $%02X '%s' %s", hoverX, hoverY, a,
                       col80 ? (aux ? " aux" : " main") : "", code, shownChar(s).c_str(), attrName(s.attr));
     } else {
@@ -649,10 +656,8 @@ void TextEditor::openFile(FileKind kind)
     const bool save = kind == FileKind::SavePage;
     std::string defName;
     if (save) {
-        std::string stem = untagged(pom2::utf8(pom2::fsPath(filePath).filename()));
-        if (endsWithAux(stem)) stem.resize(stem.size() - 4);
-        if (stem.empty()) stem = "TEXT";
-        defName = stem + pageTag(base());   // always the current page's address
+        defName = pom2::utf8(pom2::fsPath(saveTarget(filePath)).filename());
+        if (defName == pageTag(base())) defName.insert(0, "TEXT");
         std::snprintf(browserName, sizeof browserName, "%s", defName.c_str());
     }
     if (host) {
@@ -697,6 +702,7 @@ void TextEditor::fileAction(FileKind kind, const std::string& path)
 bool TextEditor::loadPage(const std::string& path)
 {
     const std::string name = pom2::utf8(pom2::fsPath(path).filename());
+    std::string loadedPath = path;
     // The bytes in the editor's buffer order: 1 KB, or [aux 1 KB][main 1 KB].
     std::vector<uint8_t> bytes;
     std::string err;
@@ -705,6 +711,7 @@ bool TextEditor::loadPage(const std::string& path)
             err = name + notAPage(path);
     } else {
         const PagePair pair = loadPairOf(path);
+        loadedPath = pair.main;
         const auto& sibling = endsWithAux(untagged(name)) ? pair.main : pair.aux;
         std::error_code ec;
         const bool standalone = std::filesystem::symlink_status(pom2::fsPath(sibling), ec).type() ==
@@ -733,7 +740,7 @@ bool TextEditor::loadPage(const std::string& path)
         for (int x = 0; x < cols(); ++x)
             setCell(x, y, bytes[static_cast<std::size_t>(cellBufferOffset(x, y, cols()))]);
     endEdit();
-    filePath = col80 ? loadPairOf(path).main : path;
+    filePath = std::move(loadedPath);
     char at[8];
     std::snprintf(at, sizeof at, "%04X", base());
     status = "Loaded " + name + (col80 ? " (both halves)" : "") + " into $" + at;

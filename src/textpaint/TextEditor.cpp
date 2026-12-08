@@ -772,6 +772,7 @@ void TextEditor::refreshGlyphs()
         glyphsFrame = frame;
         glyphsAlt = altChar;
         glyphsOk = host && host->characterSetGlyphs(0, altChar, glyphs);
+        glyphsMouseText = glyphsOk && altChar && hasMouseText(glyphs.rows);
         // Its national variant (the accented letters a key may type), read
         // off the glyphs the machine draws NOW — not a catalogue name, which
         // a session load or a replaced dump leaves behind. Twice a second,
