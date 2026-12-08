@@ -23,49 +23,47 @@
 #include "HgrSpriteAsmExport.h"
 
 #include <cctype>
+#include <charconv>
 #include <cstdio>
 #include <sstream>
+#include <string_view>
 
 namespace {
 
-// Append every "$xx" hex byte on a `.byte` line to `out`.
-void parseByteLine(const std::string& line, std::vector<uint8_t>& out)
+std::string_view trim(std::string_view text)
 {
-    for (size_t i = 0; i + 1 < line.size(); ++i) {
-        if (line[i] != '$') continue;
-        auto hex = [](char c) -> int {
-            if (c >= '0' && c <= '9') return c - '0';
-            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-            return -1;
-        };
-        const int hi = hex(line[i + 1]);
-        if (hi < 0) continue;
-        const int lo = (i + 2 < line.size()) ? hex(line[i + 2]) : -1;
-        out.push_back(static_cast<uint8_t>(lo < 0 ? hi : (hi * 16 + lo)));
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) text.remove_prefix(1);
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) text.remove_suffix(1);
+    return text;
+}
+
+// A malformed operand invalidates the block. Dropping it would shift the
+// remaining pixels into different columns or rows.
+bool parseByteLine(std::string_view operands, std::vector<uint8_t>& out)
+{
+    for (;;) {
+        const auto comma = operands.find(',');
+        auto token = trim(operands.substr(0, comma));
+        if (token.empty()) return false;
+        const bool hex = token.front() == '$';
+        if (hex) token.remove_prefix(1);
+        const auto end = token.data() + token.size();
+        unsigned value = 0;
+        const auto parsed = std::from_chars(token.data(), end, value, hex ? 16 : 10);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || value > 0xFF) return false;
+        out.push_back(static_cast<uint8_t>(value));
+        if (comma == std::string_view::npos) return true;
+        operands.remove_prefix(comma + 1);
     }
 }
 
-std::string trim(const std::string& s)
+bool isLabel(std::string_view label)
 {
-    size_t a = 0, b = s.size();
-    while (a < b && std::isspace(static_cast<unsigned char>(s[a]))) ++a;
-    while (b > a && std::isspace(static_cast<unsigned char>(s[b - 1]))) --b;
-    return s.substr(a, b - a);
-}
-
-// True + fills `label` when the trimmed, comment-stripped line is a bare ca65
-// label "ident:".
-bool isLabel(const std::string& code, std::string& label)
-{
-    if (code.size() < 2 || code.back() != ':') return false;
-    for (size_t i = 0; i + 1 < code.size(); ++i) {
-        const char c = code[i];
+    if (label.empty() || !(std::isalpha(static_cast<unsigned char>(label.front())) || label.front() == '_'))
+        return false;
+    for (const char c : label) {
         if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_')) return false;
     }
-    const char c0 = code[0];
-    if (!(std::isalpha(static_cast<unsigned char>(c0)) || c0 == '_')) return false;
-    label = code.substr(0, code.size() - 1);
     return true;
 }
 
@@ -128,34 +126,35 @@ std::vector<AsmSprite> parseSpritesAsm(const std::string& text, size_t minBytes)
     std::istringstream in(text);
     std::string line;
     while (std::getline(in, line)) {
-        std::string t = trim(line);
+        const auto t = trim(line);
         if (t.empty()) continue;
         if (t[0] == ';') {                                  // comment: catch slot name
             const size_t dash = t.find("--");
-            if (t.find("slot") != std::string::npos && dash != std::string::npos) {
-                pendingName = trim(t.substr(dash + 2));
-                const size_t paren = pendingName.find('(');   // drop trailing "(renamed …)"
-                if (paren != std::string::npos) pendingName = trim(pendingName.substr(0, paren));
+            if (t.find("slot") != std::string_view::npos && dash != std::string_view::npos) {
+                const auto name = t.substr(dash + 2);
+                pendingName = trim(name.substr(0, name.find('('))); // drop trailing "(renamed …)"
             }
             continue;
         }
         // Strip any inline comment before inspecting the code.
-        const size_t sc = t.find(';');
-        std::string code = trim(sc == std::string::npos ? t : t.substr(0, sc));
-        std::string label;
-        if (isLabel(code, label)) {
+        auto code = trim(t.substr(0, t.find(';')));
+        const auto colon = code.find(':');
+        auto label = code.substr(0, colon);
+        if (colon != std::string_view::npos && isLabel(label)) {
             flush();
             if (!pendingName.empty()) { cur.name = pendingName; pendingName.clear(); }
             else {
                 if (label.size() > 4 && label.compare(label.size() - 4, 4, "_pat") == 0)
-                    label.resize(label.size() - 4);
+                    label.remove_suffix(4);
                 cur.name = label;
             }
             haveCur = true;
-            continue;
+            code = trim(code.substr(colon + 1));
         }
-        if (haveCur && code.find(".byte") != std::string::npos)
-            parseByteLine(code, cur.bytes);
+        const auto directiveEnd = code.find_first_of(" \t");
+        if (haveCur && code.substr(0, directiveEnd) == ".byte" &&
+            !parseByteLine(code.substr(5), cur.bytes))
+            haveCur = false;
     }
     flush();
     return out;

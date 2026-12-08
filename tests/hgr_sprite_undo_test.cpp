@@ -1,13 +1,36 @@
 // POM2 — GPL-3.0-or-later
 #include "hgrsprite/HgrSpriteEditor.h"
+#include "hgrsprite/HgrSpriteAsmExport.h"
 #include "hgrsprite/HgrSpriteLayout.h"
 #include <cassert>
 #include <cstdio>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 
 namespace hgrsprite {
 struct HgrSpriteEditorTestAccess {
+    static void testEmptyLoad()
+    {
+        HgrSpriteEditor editor(nullptr);
+        editor.beginStroke();
+        assert(editor.recordPlot(0, 0, hgrpaint::HgrColor::White));
+        editor.commitStroke();
+        const auto before = editor.scratch;
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto path = std::filesystem::temp_directory_path() /
+                          ("pom2-empty-sprite-" + std::to_string(stamp) + ".hgrspr");
+        { std::ofstream file(path, std::ios::binary); assert(file.good()); }
+        editor.performFileAction(HgrSpriteEditor::FileAction::LoadSprite, path.u8string());
+        assert(editor.scratch == before && editor.status.find("empty") != std::string::npos);
+        { std::ofstream file(path, std::ios::binary); file.put('\x02'); assert(file.good()); }
+        editor.performFileAction(HgrSpriteEditor::FileAction::LoadSprite, path.u8string());
+        std::filesystem::remove(path);
+        assert(editor.scratch[0] == 0x02 && editor.scratch[1] == 0x00);
+        editor.doUndo();
+        assert(editor.scratch == before);
+    }
+
     static void testGrabbedPalette()
     {
         HgrSpriteEditor editor(nullptr);
@@ -355,6 +378,23 @@ void testBodyLayout()
 
 int main()
 {
+    using hgrsprite::parseSpritesAsm;
+    const auto unrelated = parseSpritesAsm("shape_pat:\n.byteExtra $11\n.byte $22\n", 1);
+    const auto oversized = parseSpritesAsm("bad_pat:\n.byte $11\n.byte $123\ngood_pat:\n.byte $23\n", 1);
+    const auto inlineLabel = parseSpritesAsm("shape_pat: .byte $A, 188 ; pixels\r\n", 2);
+    const bool exactDirective = unrelated.size() == 1 && unrelated[0].bytes == std::vector<uint8_t>{0x22};
+    const bool rejectsOversized = oversized.size() == 1 && oversized[0].name == "good" &&
+                                  oversized[0].bytes == std::vector<uint8_t>{0x23};
+    const bool inlineData = inlineLabel.size() == 1 && inlineLabel[0].name == "shape" &&
+                            inlineLabel[0].bytes == std::vector<uint8_t>{0x0A, 0xBC};
+    if (!exactDirective) std::puts("FAIL: a different directive supplied sprite bytes");
+    if (!rejectsOversized) std::puts("FAIL: a wide hex operand supplied sprite bytes");
+    if (!inlineData) std::puts("FAIL: an inline label lost its sprite bytes");
+    const uint8_t bytes[] = {0x0A, 0xBC};
+    const auto roundTrip = parseSpritesAsm(hgrsprite::formatSpriteAsm("shape", 2, 1, bytes), 2);
+    assert(roundTrip.size() == 1 && roundTrip[0].bytes == std::vector<uint8_t>(bytes, bytes + 2));
+    hgrsprite::HgrSpriteEditorTestAccess::testEmptyLoad();
+    assert(exactDirective && rejectsOversized && inlineData);
     testBodyLayout();
     hgrsprite::HgrSpriteEditorTestAccess::run();
     std::puts("hgr_sprite_undo: OK");

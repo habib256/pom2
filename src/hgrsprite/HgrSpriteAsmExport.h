@@ -59,11 +59,10 @@ std::string sanitizeAsmName(const std::string& raw);
 std::string formatSpriteAsm(const std::string& name, int wBytes, int hRows,
                             const uint8_t* bytes, const std::string& note = "");
 
-// Parse catalogue text: every bare ca65 label starting a run of `.byte` lines
-// totalling at least `minBytes` values becomes one sprite (truncated to exactly
-// minBytes); its name comes from the most recent `; slot … -- name` comment, or
-// the label minus a trailing "_pat". Inline comments are stripped; a base label
-// with no bytes (e.g. `<cat>_hgr_data:`) is flushed away by the next label.
+// Parse catalogue text: a ca65 label may share the first `.byte` line.
+// Blocks with at least `minBytes` hex or decimal bytes are truncated to
+// exactly that size. A malformed byte operand discards its block. The name comes
+// from `; slot … -- name` or the label minus a trailing "_pat".
 // minBytes = 48 for the bundled 3-byte × 16-row GEN2 HGR library.
 std::vector<AsmSprite> parseSpritesAsm(const std::string& text, size_t minBytes);
 

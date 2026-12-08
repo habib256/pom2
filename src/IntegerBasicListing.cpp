@@ -184,7 +184,7 @@ std::string list(uint16_t start, const std::function<uint8_t(uint16_t)>& peek,
             // An integer constant: the marker is the first digit typed and
             // carries no value; the two bytes after it are the number.
             if (b >= 0xB0 && b <= 0xB9) {
-                if (p + 3 > lineEnd) { appendChar(out, b); ++p; spaced = false; continue; }
+                if (p + 3 >= lineEnd) { out += '?'; break; }  // reserve the terminator
                 out += std::to_string(
                     uint16_t(byteAt(p + 1) | byteAt(p + 2) << 8));
                 spaced = false;

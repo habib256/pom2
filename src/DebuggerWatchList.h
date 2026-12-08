@@ -37,6 +37,7 @@
 
 #include "DebugAddress.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -65,7 +66,7 @@ public:
     bool add(const WatchEntry& entry)
     {
         if (entries_.size() >= kMax) return false;
-        for (const WatchEntry& e : entries_) if (e == entry) return false;
+        if (std::find(entries_.begin(), entries_.end(), entry) != entries_.end()) return false;
         entries_.push_back(entry);
         return true;
     }
@@ -73,9 +74,16 @@ public:
     {
         if (index < entries_.size()) entries_.erase(entries_.begin() + static_cast<std::ptrdiff_t>(index));
     }
-    void setFormat(std::size_t index, WatchEntry::Format format)
+    /// False for an invalid index or when another row already has this format.
+    bool setFormat(std::size_t index, WatchEntry::Format format)
     {
-        if (index < entries_.size()) entries_[index].format = format;
+        if (index >= entries_.size()) return false;
+        auto& entry = entries_[index];
+        if (entry.format == format) return true;
+        if (std::find(entries_.begin(), entries_.end(), WatchEntry{entry.at, format}) != entries_.end())
+            return false;
+        entry.format = format;
+        return true;
     }
     void clear() { entries_.clear(); }
 

@@ -261,7 +261,12 @@ void Debugger_ImGui::renderWatch(EmulationController& ctrl, bool* open)
     }
     }
     refs.frame = now;
-    if (reformat >= 0) watches_.setFormat(reformatAt, static_cast<WatchEntry::Format>(reformat));
+    if (reformat >= 0) {
+        if (watches_.setFormat(reformatAt, static_cast<WatchEntry::Format>(reformat)))
+            watchStatus_.clear();
+        else
+            watchStatus_ = "Already watching this address in that format.";
+    }
     if (removeAt < entries.size()) { watches_.remove(removeAt); watchRefs_ = {}; }
     ImGui::End();
 }

@@ -231,6 +231,10 @@ static void testWatchListText()
     pom2::DebuggerWatchList back;
     back.parse(text);
     assert(back.entries() == list.entries());
+    assert(!back.setFormat(3, W::Format::Byte));  // $0010 already has a Byte row
+    assert(back.entries() == list.entries());
+    assert(back.setFormat(3, W::Format::Binary));
+    assert(back.entries()[3].format == W::Format::Binary);
     back.parse("*:$0010/b,garbage,main:$C054/b,*:$12/b,*:$0010/q,");
     assert(back.entries().size() == 2 && back.entries()[1].at.addr == 0xC054);
     back.parse("");

@@ -124,8 +124,8 @@ struct Rgba {
     int h = 0;
     std::vector<uint8_t> px;
 };
-/// A copy no side longer than `maxSide`, box-filtered; the picture itself
-/// when it already fits.
+/// A copy no side longer than `maxSide`, area-filtered with alpha-weighted
+/// colours. The picture itself when it already fits.
 Rgba shrinkToFit(const uint8_t* rgba, int w, int h, int maxSide);
 
 struct Params {

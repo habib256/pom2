@@ -88,8 +88,6 @@ std::vector<float> sampleDots(const Grey& pic, const Params& p)
 {
     const int dotsW = columnsOf(p) * kCellW, dotsH = kRows * kCellH;
     std::vector<float> dots(static_cast<std::size_t>(dotsW * dotsH), 0.0f);
-    if (pic.w <= 0 || pic.h <= 0 || pic.px.size() < static_cast<std::size_t>(pic.w) * static_cast<std::size_t>(pic.h))
-        return dots;
     const FrameRect fr = frameRect(pic.w, pic.h, p.framing);
     const double sx = fr.w / dotsW, sy = fr.h / dotsH;
     for (int dy = 0; dy < dotsH; ++dy) {
@@ -213,22 +211,29 @@ Rgba shrinkToFit(const uint8_t* rgba, int w, int h, int maxSide)
     out.h = std::max(1, static_cast<int>(static_cast<long long>(h) * maxSide / longest));
     out.px.assign(static_cast<std::size_t>(out.w) * static_cast<std::size_t>(out.h) * 4, 0);
     for (int y = 0; y < out.h; ++y) {
-        const int ya = static_cast<int>(static_cast<long long>(y) * h / out.h);
-        const int yb = std::max(ya + 1, static_cast<int>(static_cast<long long>(y + 1) * h / out.h));
+        const double ya = static_cast<double>(y) * h / out.h;
+        const double yb = std::min<double>(h, static_cast<double>(y + 1) * h / out.h);
         for (int x = 0; x < out.w; ++x) {
-            const int xa = static_cast<int>(static_cast<long long>(x) * w / out.w);
-            const int xb = std::max(xa + 1, static_cast<int>(static_cast<long long>(x + 1) * w / out.w));
-            uint64_t sum[4] = {0, 0, 0, 0};
-            for (int sy = ya; sy < yb; ++sy)
-                for (int sx = xa; sx < xb; ++sx)
-                    for (int c = 0; c < 4; ++c)
-                        sum[c] += rgba[(static_cast<std::size_t>(sy) * static_cast<std::size_t>(w) +
-                                        static_cast<std::size_t>(sx)) * 4 + static_cast<std::size_t>(c)];
-            const uint64_t n = static_cast<uint64_t>(yb - ya) * static_cast<uint64_t>(xb - xa);
-            for (int c = 0; c < 4; ++c)
-                out.px[(static_cast<std::size_t>(y) * static_cast<std::size_t>(out.w) +
-                        static_cast<std::size_t>(x)) * 4 + static_cast<std::size_t>(c)] =
-                    static_cast<uint8_t>(sum[c] / n);
+            const double xa = static_cast<double>(x) * w / out.w;
+            const double xb = std::min<double>(w, static_cast<double>(x + 1) * w / out.w);
+            double colour[3] = {};
+            double coverage = 0.0;
+            for (int sy = static_cast<int>(ya); sy < yb; ++sy) {
+                const double wy = std::min<double>(sy + 1, yb) - std::max<double>(sy, ya);
+                for (int sx = static_cast<int>(xa); sx < xb; ++sx) {
+                    const double wx = std::min<double>(sx + 1, xb) - std::max<double>(sx, xa);
+                    const auto* pixel = rgba + (static_cast<std::size_t>(sy) * w + sx) * 4;
+                    const double alpha = wx * wy * pixel[3];
+                    coverage += alpha;
+                    for (int c = 0; c < 3; ++c)
+                        colour[c] += alpha * pixel[c];
+                }
+            }
+            auto* pixel = out.px.data() + (static_cast<std::size_t>(y) * out.w + x) * 4;
+            pixel[3] = static_cast<uint8_t>(std::lround(coverage / ((xb - xa) * (yb - ya))));
+            if (coverage > 0.0)
+                for (int c = 0; c < 3; ++c)
+                    pixel[c] = static_cast<uint8_t>(std::lround(colour[c] / coverage));
         }
     }
     return out;
@@ -266,6 +271,14 @@ Art convert(const Grey& picture, const GlyphRows& glyphs,
     art.cols = cols;
     art.codes.assign(static_cast<std::size_t>(cols) * kRows, kBlank);
     if (allowed.empty()) return art;
+    if (picture.w <= 0 || picture.h <= 0 ||
+        picture.px.size() / static_cast<std::size_t>(picture.w) < static_cast<std::size_t>(picture.h)) {
+        const auto darkest = std::min_element(allowed.begin(), allowed.end(), [&](uint8_t a, uint8_t b) {
+            return litDots(glyphs, a) < litDots(glyphs, b);
+        });
+        std::fill(art.codes.begin(), art.codes.end(), *darkest);
+        return art;
+    }
 
     // Candidates, with what each is matched on.
     struct Candidate { uint8_t code; Cell shape; float ink; };

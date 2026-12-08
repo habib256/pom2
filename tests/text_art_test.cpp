@@ -408,6 +408,14 @@ void testTones()
     const ta::Grey two = ta::greyFromRgba(px, 2, 1);
     CHECK(two.w == 2 && two.px[0] > 0.99f && two.px[1] == 0.0f);
     CHECK(ta::greyFromRgba(nullptr, 2, 2).px.empty());
+
+    // The sparsest glyph is a solid row. The next one has more lit dots,
+    // spread over the cell, so it scores lower against black in shape mode.
+    tp::GlyphRows custom{};
+    custom[0xC1][0] = 0x7F;
+    for (int row = 1; row < 8; row += 2) custom[0xC2][row] = 0x11;
+    const auto empty = ta::convert({}, custom, {0xC2, 0xC1}, {});
+    CHECK(std::all_of(empty.codes.begin(), empty.codes.end(), [](uint8_t code) { return code == 0xC1; }));
 }
 
 bool closeTo(double a, double b) { return a - b < 1e-3 && b - a < 1e-3; }
@@ -462,6 +470,13 @@ void testFraming()
     const ta::Rgba small = ta::shrinkToFit(img.data(), 4, 4, 2);
     CHECK(small.w == 2 && small.h == 2 && small.px[0] == 0 && small.px[4] == 200 && small.px[3] == 255);
     CHECK(ta::shrinkToFit(nullptr, 4, 4, 2).w == 0);
+
+    const uint8_t transparentBlue[] = {255, 0, 0, 255, 0, 0, 255, 0};
+    const auto noFringe = ta::shrinkToFit(transparentBlue, 2, 1, 1);
+    CHECK(noFringe.px == std::vector<uint8_t>({255, 0, 0, 128}));
+    const uint8_t middleWhite[] = {0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255};
+    const auto symmetric = ta::shrinkToFit(middleWhite, 3, 1, 2);
+    CHECK(symmetric.px == std::vector<uint8_t>({85, 85, 85, 255, 85, 85, 85, 255}));
 }
 
 void testPageBytes()
