@@ -87,6 +87,7 @@ public:
         next = drainSpoolFrom(from, out);
         return true;
     }
+    const char* printerSpoolCard() const override { return "ccs7710"; }
 
     uint8_t status() const;
     uint8_t control() const { return control_; }

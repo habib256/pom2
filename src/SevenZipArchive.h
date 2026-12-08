@@ -27,6 +27,9 @@
 // against `maxFolderBytes` before anything is decoded, and the SDK allocates
 // through an allocator with a ceiling (a PPMd header names its own model
 // size, up to 4 GiB; POM2 allows 256 MiB, above 7-Zip's largest preset).
+// That ceiling is per allocation; while the directory is read a 64 MiB
+// budget bounds their sum, because the SDK sizes its per-file arrays by the
+// header's file count before `maxEntries` can be checked.
 //
 // The same ceiling holds for the whole reader: every block decoded counts
 // against `maxFolderBytes`, each time it is decoded. A block's size is not

@@ -21,8 +21,9 @@
 //
 // The TNFS shape (TnfsMedia.h), for the same reasons: no second mount path,
 // and writes go somewhere honest. A URL is downloaded with the host's curl
-// (as RomFetch does); a .gz is inflated, a .zip gives up its first disk
-// image (stb's inflater, ZipMember.h), and so does a .7z (the LZMA SDK,
+// (as RomFetch does); a .gz is inflated, a .zip gives up its disk images
+// (the first, or its playlist's first, is mounted; the others land beside
+// it up to the set's caps — stb's inflater, ZipMember.h), and so does a .7z (the LZMA SDK,
 // SevenZipArchive.h). The result lands in the media cache
 // under a name keyed on its source, and a second mount of the same source
 // reuses it — so what the guest writes stays in the cache copy across
@@ -50,7 +51,7 @@ bool isHttpUrl(const std::string& source);
 /// Ends in .gz, .zip or .7z (case-insensitive).
 bool isCompressedImage(const std::string& source);
 /// A local exchange file a drive cannot take as it is (ExchangeMedia.h):
-/// ShrinkIt .shk/.sdk/.bxy/.sea, DiskCopy .dc/.dc42, Applesauce .a2r, and a
+/// ShrinkIt .shk/.sdk/.bxy/.sea, DiskCopy .dc/.dc42, Applesauce .a2r, Trackstar .app, and a
 /// .image whose header is DiskCopy 4.2's (read from the file).
 bool isExchangeMedia(const std::string& source);
 /// Any of them: a source resolveMediaSource has work to do on.

@@ -201,9 +201,9 @@ bool zipUnpackedSizeWithinCap(const std::vector<std::uint8_t>& zip,
                               std::string& err);
 
 /// Where a download or an import goes: POM2's own `roms/` — the first one
-/// in the search roots outside the per-user data dir, i.e. the folder the
-/// shipped //c firmware is loaded from (beside the binary in a portable
-/// package, ./roms in a source checkout) when `romsDirTakesDownloads`
+/// in the search roots outside the per-user data dir, i.e. the `roms/`
+/// beside the binary in a portable package (which ships no firmware since
+/// 2026-10-29), ./roms in a source checkout, when `romsDirTakesDownloads`
 /// accepts it; else `userDataDir()/roms`, which is searched first and so is
 /// still what the machine loads (AppImage, .deb, macOS .app). Never creates
 /// anything — `fetchMissingRoms` does, when it runs.

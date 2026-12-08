@@ -183,10 +183,10 @@ float Ssi263FormantVoice::resonate(int stage, float in, double centerHz)
     const double r  = resR_[stage];
     const double b  = 2.0 * r * std::cos(2.0 * kPi * fc / fs);
     const double c  = -(r * r);
-    const float  y  = static_cast<float>((1.0 - b - c) * in + b * resY1_[stage] + c * resY2_[stage]);
+    const double y  = (1.0 - b - c) * in + b * resY1_[stage] + c * resY2_[stage];
     resY2_[stage] = resY1_[stage];
     resY1_[stage] = y;
-    return y;
+    return static_cast<float>(y);
 }
 
 void Ssi263FormantVoice::render(float* out, int frames, uint32_t sampleRate, const Params& p)
@@ -213,6 +213,14 @@ void Ssi263FormantVoice::render(float* out, int frames, uint32_t sampleRate, con
     const double target[3] = { static_cast<double>(spec.f1), static_cast<double>(spec.f2),
                                static_cast<double>(spec.f3) };
     const double phaseStep = pitch / fs;
+    // The render rate is the host's divided by the pacing factor, and the
+    // source must not change LEVEL with it (the host-pacing law: tempo and
+    // pitch only). A one-sample unit impulse carries energy in 1/fs and
+    // white noise in 1/sqrt(fs): both are scaled to what they are at the
+    // 44.1 kHz the constants were tuned at ([F], Casso's). Unscaled, the
+    // voice was twice as loud at x2 and half at 50 % (bug hunt 2026-12-08).
+    const float impulseArea = static_cast<float>(fs / 44100.0);
+    const float noiseScale  = static_cast<float>(std::sqrt(fs / 44100.0));
     const float  radScale  = static_cast<float>(fs / 44100.0);
 
     for (int i = 0; i < frames; ++i) {
@@ -235,7 +243,7 @@ void Ssi263FormantVoice::render(float* out, int frames, uint32_t sampleRate, con
         // returning vowel resumes mid-cycle.
         float impulse = 0.0f;
         phase_ += phaseStep;
-        if (phase_ >= 1.0) { phase_ -= 1.0; impulse = 1.0f; }
+        if (phase_ >= 1.0) { phase_ -= 1.0; impulse = impulseArea; }
         excLp1_ += sourcePole_ * (impulse - excLp1_);
         excLp2_ += sourcePole_ * (excLp1_ - excLp2_);
         float s = excLp2_ * kVoicedGain * vaCur_ *
@@ -250,11 +258,11 @@ void Ssi263FormantVoice::render(float* out, int frames, uint32_t sampleRate, con
             const uint32_t bit = lfsr_ & 1u;
             lfsr_ >>= 1;
             if (bit) lfsr_ ^= 0xB400u;
-            noiseLp_ += noisePole_ * ((bit ? 1.0f : -1.0f) - noiseLp_);
+            noiseLp_ += noisePole_ * ((bit ? noiseScale : -noiseScale) - noiseLp_);
             const double fc = std::clamp(fCur_[1] * tract, 50.0, fs * 0.45);
             const double b  = 2.0 * fricR_ * std::cos(2.0 * kPi * fc / fs);
             const double c  = -(fricR_ * fricR_);
-            const float  y  = static_cast<float>((1.0 - b - c) * noiseLp_ + b * fricY1_ + c * fricY2_);
+            const double y  = (1.0 - b - c) * noiseLp_ + b * fricY1_ + c * fricY2_;
             fricY2_ = fricY1_;
             fricY1_ = y;
             fricLp_[0] += fricPole_ * (y - fricLp_[0]);

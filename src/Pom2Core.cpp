@@ -999,6 +999,16 @@ bool Core::attachEzColor(int slot, bool siliconStrict)
     }
     auto card = std::make_unique<EzColorCard>();
     card->setCpu(&impl_->cpu);
+    // The card converts the Apple's cycles to its VDP's own crystal time, so
+    // it must know the clock the CPU runs at NOW: applySpeed only fans out
+    // when the multiplier changes, and without this a PAL core's VDP ran at
+    // 59.51 Hz and an already-fast accelerator multiplied its frame rate
+    // (bug hunt 2026-12-08; the desktop's fix of 2026-10-31, EzColorCard.h).
+    {
+        const double hz = impl_->cpuClockHz * impl_->appliedSpeed;
+        card->setCpuClock(hz);
+        card->setMachineCpuClock(hz);
+    }
     card->vdp().setSiliconStrictMode(siliconStrict);
     impl_->ezColor = card.get();
     impl_->memory.slotBus().plug(slot, std::move(card));

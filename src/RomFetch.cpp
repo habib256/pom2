@@ -1216,29 +1216,28 @@ RomFetchResult fetchMissingRoms(const fs::path& destRoot,
 
     fs::remove_all(scratch, ec);
 
-    char buf[192];
+    // Strings, not a fixed buffer: a 192-byte one cut the first error in
+    // its URL, dropping the dump's name — the part that says which file
+    // failed — and could cut a UTF-8 path mid-character (bug hunt 2026-12-08).
+    std::string head;
     if (r.failed == 0) {
-        std::snprintf(buf, sizeof(buf),
-                      "Saved %d ROM%s to %s (%d already present%s).",
-                      r.saved, r.saved == 1 ? "" : "s",
-                      displayPath(destRoot).c_str(), r.skipped,
-                      r.fromRetroBios ? (", " + std::to_string(r.fromRetroBios) +
-                                         " from RetroBIOS").c_str() : "");
+        head = "Saved " + std::to_string(r.saved) + (r.saved == 1 ? " ROM" : " ROMs") +
+               " to " + displayPath(destRoot) + " (" + std::to_string(r.skipped) +
+               " already present" +
+               (r.fromRetroBios ? ", " + std::to_string(r.fromRetroBios) + " from RetroBIOS"
+                                : std::string()) + ").";
         if (r.replaced > 0) {
             // Say it where the user is looking: a file they had is not the
             // one in roms/ any more.
-            char more[256];
-            std::snprintf(more, sizeof(more),
-                          " %d replaced a different file, kept in %s.",
-                          r.replaced, displayPath(replacedRomsDir()).c_str());
-            r.summary = more;
+            r.summary = " " + std::to_string(r.replaced) +
+                        " replaced a different file, kept in " +
+                        displayPath(replacedRomsDir()) + ".";
         }
     } else {
-        std::snprintf(buf, sizeof(buf),
-                      "Saved %d, failed %d, skipped %d — %s",
-                      r.saved, r.failed, r.skipped, r.error.c_str());
+        head = "Saved " + std::to_string(r.saved) + ", failed " + std::to_string(r.failed) +
+               ", skipped " + std::to_string(r.skipped) + " — " + r.error;
     }
-    r.summary = buf + r.summary;
+    r.summary = head + r.summary;
     // Name the primary source when it was down: the panel otherwise reads
     // as if RetroBIOS alone were the plan, or blames an entry's error.
     if (!archiveDown.empty())

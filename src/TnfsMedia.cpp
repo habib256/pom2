@@ -90,7 +90,8 @@ bool nameSafe(char c)
            c == '.' || c == '-' || c == '_' || c == ' ';
 }
 
-/// A flat, collision-resistant cache name for a remote path. The directories
+/// A flat cache name for a remote path, keyed on a 64-bit FNV-1a of the
+/// exact source (not a cryptographic hash: TODO, bug hunt 2026-12-08). The directories
 /// are folded into the name rather than recreated on disk — a server-supplied
 /// tree is exactly what a path-traversal bug is made of, and nothing here
 /// needs the shape.

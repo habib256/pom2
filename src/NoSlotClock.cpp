@@ -358,6 +358,10 @@ bool NoSlotClock::loadSnapshotState(const uint8_t* data, std::size_t len, bool c
         writeShift_ = r.u64();
         written_    = r.u8() != 0;
         offsetSec_  = static_cast<int64_t>(r.u64());
+        // A set clock stays within its century of the host's; an offset
+        // near INT64_MAX overflowed addSeconds (signed, undefined).
+        constexpr int64_t kMaxOffset = 400LL * 366 * 24 * 60 * 60;
+        if (offsetSec_ > kMaxOffset || offsetSec_ < -kMaxOffset) offsetSec_ = 0;
     } else {
         writeShift_ = clockShift_; written_ = false; offsetSec_ = 0;
     }

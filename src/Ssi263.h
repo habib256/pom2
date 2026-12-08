@@ -220,7 +220,7 @@ public:
     /// oscillator is real time, so a phoneme lasts the same milliseconds
     /// whatever the 6502 does — under a TransWarp (3.5x) or the //c+'s 4x
     /// it therefore lasts 3.5x / 4x as many CPU cycles. Set by the owning
-    /// card's `setCpuClock`; the power-on value is the NTSC nominal. Not
+    /// card from its machine clock (`setMachineCpuClock`); the power-on value is the NTSC nominal. Not
     /// serialised: it is a property of the machine, not of the chip.
     /// XCK, the chip's own clock: the slot bus's phase 0 (1.0227 MHz NTSC,
     /// 1.0156 MHz PAL), which no accelerator raises. Sets the A/!R period

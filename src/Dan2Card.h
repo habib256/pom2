@@ -127,6 +127,9 @@ private:
     std::vector<uint8_t> cmd_;           // the six bytes after it
     int     writeUnit_ = -1;             // a write in flight: its bay (kDiscardWrite: dropped)
     static constexpr int kDiscardWrite = 2;
+    // Unread reply bytes past which a new command drops the backlog (five
+    // whole block replies): keeps the record under the session's 4096 bytes.
+    static constexpr std::size_t kMaxUnreadReply = 5 * 513;
     uint16_t writeBlock_ = 0;
     std::vector<uint8_t> writeBuf_;
     std::deque<uint8_t> out_;            // bytes for the 6502

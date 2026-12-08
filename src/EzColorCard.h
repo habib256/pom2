@@ -61,8 +61,9 @@
 // host — so the card converts what the Apple's CPU runs through a
 // SlotBusClock: an accelerator (TransWarp, Zip, FASTChip) does not make the
 // VDP's frames come 3.5-4x as often, a PAL machine does not slow them to
-// 59.53 Hz (bug hunt 2026-10-31). On a stock NTSC machine — the SDK's
-// `attachEzColor` among them — the ratio is 1 and every cycle passes as is.
+// 59.53 Hz (bug hunt 2026-10-31). On a stock NTSC machine the ratio is 1
+// and every cycle passes as is; the SDK's `attachEzColor` hands the card
+// its core's clock (PAL, accelerator) at the plug, as the desktop does.
 //
 // RESET is the chip's pin, not a power cycle: Ctrl-Reset clears the VDP's
 // registers and keeps its 16 KB of DRAM (TMS9918::resetPin, MAME

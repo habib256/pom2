@@ -18,6 +18,7 @@ src/AbstractionCatalog.cpp
 src/AdtServer.cpp
 src/AiControlServer.cpp
 src/AiControlServer_Program.cpp
+src/AiControlServer_Mouse.cpp
 src/AlfMusicCard.cpp
 src/Apple2Display.cpp
 src/Apple2Display_Beam.cpp

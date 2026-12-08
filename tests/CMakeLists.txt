@@ -7655,6 +7655,7 @@ add_executable(test_ai_control_server
     ${CMAKE_SOURCE_DIR}/src/ProDOSHardDiskCard.cpp
     ${CMAKE_SOURCE_DIR}/src/AiControlServer.cpp
     ${CMAKE_SOURCE_DIR}/src/AiControlServer_Program.cpp
+    ${CMAKE_SOURCE_DIR}/src/AiControlServer_Mouse.cpp
     ${CMAKE_SOURCE_DIR}/src/ProgramLoad.cpp
     ${CMAKE_SOURCE_DIR}/src/TextScreenCapture.cpp
     ${CMAKE_SOURCE_DIR}/src/AiControlServer_Printer.cpp

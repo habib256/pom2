@@ -31,6 +31,7 @@
 #include "SamCard.h"
 #include "SlotBus.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -117,6 +118,14 @@ int main()
             jumped.dac().write(500000, 0x10);
             jumped.onTimeJump();
             expect(jumped.dac().queuedWrites() == 0, "onTimeJump drops the stamped queue");
+            // …and the jump itself is silent: the DAC is back at code $00
+            // with the DC blocker settled on it. It used to see $00 as a
+            // step and pop at half scale on every rewind (2026-12-08).
+            std::vector<float> quiet(256, 1.0f);
+            jumped.dac().fillAudioBuffer(quiet.data(), 256);
+            float peak = 0.0f;
+            for (float v : quiet) peak = std::max(peak, std::fabs(v));
+            expect(peak < 1e-3f, "a time jump does not click");
         }
 
         std::vector<float> out(64);

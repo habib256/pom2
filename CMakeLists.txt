@@ -364,6 +364,7 @@ set(SOURCES
     src/AiControlServer.cpp
     src/AiControlServer_Printer.cpp
     src/AiControlServer_Program.cpp
+    src/AiControlServer_Mouse.cpp
     src/ProgramLoad.cpp
     src/PrinterPortControl.cpp
     src/PrinterRender.cpp
@@ -1387,6 +1388,7 @@ set(POM2_RUNTIME_SOURCES
     src/AiControlServer.cpp
     src/AiControlServer_Printer.cpp
     src/AiControlServer_Program.cpp
+    src/AiControlServer_Mouse.cpp
     src/ProgramLoad.cpp
     src/PrinterPortControl.cpp
     src/PrinterRender.cpp
@@ -2248,6 +2250,7 @@ set(POM2_CORE_SOURCES
     src/AiControlServer.cpp
     src/AiControlServer_Printer.cpp
     src/AiControlServer_Program.cpp
+    src/AiControlServer_Mouse.cpp
     src/ProgramLoad.cpp
     src/PrinterPortControl.cpp
     src/PrinterRender.cpp

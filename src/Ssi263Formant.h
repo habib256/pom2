@@ -97,8 +97,11 @@ private:
     float  excLp1_ = 0, excLp2_ = 0;
     uint32_t lfsr_ = 0xACE1u;
     float  noiseLp_ = 0;
-    float  resY1_[3] = {0, 0, 0}, resY2_[3] = {0, 0, 0};
-    float  fricY1_ = 0, fricY2_ = 0;
+    // double: at deep slow motion the render rate reaches tens of MHz and
+    // the input term (1-b-c)·in falls under a float state's resolution —
+    // the resonators locked at a constant (bug hunt 2026-12-08).
+    double resY1_[3] = {0, 0, 0}, resY2_[3] = {0, 0, 0};
+    double fricY1_ = 0, fricY2_ = 0;
     float  fricLp_[3] = {0, 0, 0};
     float  radPrev_ = 0;
     float  outLp_[2] = {0, 0};

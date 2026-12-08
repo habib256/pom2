@@ -931,6 +931,20 @@ int main()
             CHECK(pom2::mediaDisplayName(second) == "ULTIMA.V~2.po" && get(second) == other);
         }
 
+        // A ShrinkIt archive of 150 disk records: the set stops at the cap
+        // the zip and 7z paths have (100 disks), and the note says so. It
+        // used to write every one (bug hunt 2026-12-08).
+        {
+            std::vector<std::pair<std::string, std::vector<uint8_t>>> many;
+            const std::vector<uint8_t> tiny(512, 0x11);
+            for (int i = 0; i < 150; ++i) many.push_back({ "D" + std::to_string(i), tiny });
+            put(dir / "many.shk", nufxDisks(many));
+            const auto res = pom2::resolveMediaSource((dir / "many.shk").string(), cache);
+            CHECK(res.ok);
+            CHECK(pom2::mediaSetOf(res.localPath, cache).size() == 100);
+            CHECK(res.note.find("50 more disks left") != std::string::npos);
+        }
+
         // A zip member named in CP437 (no UTF-8 flag): "\x90nigme.dsk" is
         // "Énigme.dsk" there and not UTF-8 here. Windows threw on it and
         // APFS refused it; the byte becomes '_'. A UTF-8 name is kept.

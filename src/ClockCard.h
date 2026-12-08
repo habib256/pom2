@@ -278,7 +278,7 @@ private:
     // ── uPD1990AC TP (Timing Pulse) timer ──────────────────────────────
     //
     // The chip toggles its TP output at 2× the labelled rate (MAME
-    // `upd1990a.cpp:248-257` programs `m_timer_tp` at `(clock()/div)*2`).
+    // `upd1990a.cpp:227`, `:319-320` @ mame0289 programs `m_timer_tp` at `(clock()/div)*2`).
     // We track the labelled rate plus the CPU cycles per toggle, and drive
     // the toggle from `advanceCycles()`. A TP rising edge is the IRQ-worthy
     // event, so the slot IRQ fires `tpRateHz_` times per second while

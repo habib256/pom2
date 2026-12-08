@@ -16,7 +16,7 @@
 
 // SamCard — Don't Ask Software's S.A.M. ("Software Automatic Mouth") card,
 // and the four-DAC S.A.M. a2heaven's MEGA Audio emulates.
-// Port of MAME `src/devices/bus/a2bus/a2sam.cpp` (R. Belmont, BSD-3-Clause).
+// [D] Port of MAME `src/devices/bus/a2bus/a2sam.cpp` @ mame0289 (R. Belmont, BSD-3-Clause).
 //
 // Variant::Sam — the whole card, per MAME: ANY write to its $C0nX window
 // drives an 8-bit DAC (`write_c0nx(...) { m_dac->write(data); }`,

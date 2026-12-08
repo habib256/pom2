@@ -70,7 +70,8 @@ bool endsWith(const std::string& s, const char* suffix)
 // The cache key of a source: SHA-256 of its exact spelling, 128 bits of it
 // in hex. It was a 32-bit FNV-1a, and a hit opens no socket: a URL padded
 // until its hash matched a genuine one's, fetched first, was served in its
-// place for good (bug hunt 2026-11-07; TnfsMedia.cpp closed the same hole).
+// place for good (bug hunt 2026-11-07). TnfsMedia.cpp keys on a 64-bit FNV-1a of host,
+// port and path: wider, not cryptographic.
 std::string key(const std::string& s)
 {
     return sha256Hex(reinterpret_cast<const std::uint8_t*>(s.data()), s.size()).substr(0, 32);
@@ -289,7 +290,9 @@ bool readFile(const fs::path& p, std::vector<uint8_t>& out, std::string& err)
     if (size > 4 * kMaxImageBytes) { err = pom2::utf8(p) + ": too large to be a disk"; return false; }
     std::ifstream f(p, std::ios::binary);
     out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-    if (!f && !f.eof()) { err = pom2::utf8(p) + ": read failed"; return false; }
+    // istreambuf_iterator never sets the stream's state: a read that failed
+    // partway is seen by its length alone.
+    if (out.size() != size) { err = pom2::utf8(p) + ": read failed"; return false; }
     return true;
 }
 
@@ -1173,8 +1176,22 @@ void resolveExchange(MediaSourceResult& r, const fs::path& cacheDir)
             leaves[i] = leaf;
         }
     }
+    // The zip and 7z paths' caps (kMaxSetImages, kMaxSetBytes) hold here too:
+    // an archive of thousands of empty disk records (75 bytes each) used to
+    // become as many cache files, each with its own fsync, on the thread
+    // that took the drop (bug hunt 2026-12-08, reproduced with 3000). The
+    // names above are computed over ALL the images, so a name never depends
+    // on where the set stops.
+    std::size_t keep = 1;
+    {
+        std::uint64_t total = images.front().bytes.size();
+        for (; keep < images.size() && keep < kMaxSetImages; ++keep) {
+            if (total + images[keep].bytes.size() > kMaxSetBytes) break;
+            total += images[keep].bytes.size();
+        }
+    }
     std::error_code ec;
-    for (std::size_t i = 0; i < images.size(); ++i) {
+    for (std::size_t i = 0; i < keep; ++i) {
         fs::path dest = cacheDir / pom2::fsPath(k + "-" + leaves[i]);
         // A DiskCopy image an older POM2 converted to a .po, now converted to
         // a .2mg (ExchangeMedia.cpp, its $24 format byte): the .po copy holds
@@ -1196,9 +1213,16 @@ void resolveExchange(MediaSourceResult& r, const fs::path& cacheDir)
         }
         if (i == 0) r.localPath = pom2::utf8(dest);
     }
-    if (images.size() > 1)
-        note += "; the first of " + std::to_string(images.size())
+    if (keep > 1)
+        note += "; the first of " + std::to_string(keep)
               + " disks is mounted: change disk from the drive's menu";
+    if (keep < images.size())
+        note += ", " + std::to_string(images.size() - keep)
+              + (images.size() - keep == 1 ? " more disk" : " more disks")
+              + " left in the archive: POM2 unpacks at most "
+              + std::to_string(kMaxSetImages) + " disks or "
+              + std::to_string(kMaxSetBytes / (1024u * 1024u))
+              + " MiB from one archive (unpack it to reach the others)";
     r.note += std::string(r.note.empty() ? "" : ", ") + note;
 }
 

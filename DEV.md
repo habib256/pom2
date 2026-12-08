@@ -11737,7 +11737,7 @@ chunked body used to read as empty, so `/reset {"kind":"soft"}` ran a HARD
 reset), `Content-Length` must be all digits, and only a native client's
 token guess counts toward the 429 brake — a browser page (`Origin`) or a
 rebound `Host` is refused by policy and no longer keeps the real agent locked
-out (`AiControlServer.cpp:589-614`, `:843-853`).
+out (`readRequest`, `handleClient`).
 
 **Bug hunt 2026-10-23**: "no `Origin`" was not "not a browser". A cross-site
 no-cors GET or HEAD — `<img src="http://127.0.0.1:6503/status">` on any open
@@ -11782,7 +11782,7 @@ limits exposure to local processes.
   draws 32 characters from a 31-symbol ambiguity-free alphabet (~160 bits)
   out of `std::random_device` — and it warns below `kMinTokenLength = 16`.
 - **`--ai-control` honours the configured token.**
-  `MainWindow::startAiControlFromCli` (`MainWindow.cpp:1078-1118`) uses
+  `MainWindow::startAiControlFromCli` uses
   `ai_control_token`, with `$POM2_AI_CONTROL_TOKEN` overriding it; with
   neither set it runs the way the panel does — token-less on loopback behind
   the fence — and **says so in the log**. The variable overrides the setting
@@ -11837,7 +11837,9 @@ the working directory, but only when it is not `$HOME` or above it (a Finder
 launch runs from `/`, a desktop AppImage from `$HOME`); the per-user data
 directory (`pom2::userDataDir()`), for reading and writing; and, for reading
 only (`/disk`, `/snapshot/load`, `/session/load`, `/program/load`), the executable's directory
-and its parent — the install tree and its bundled disks. A disk mounted from
+and, beside it, only the asset folders (`Resources`, `share/POM2`,
+`bundled_disks`, `disks_5.4`, `disks_3.5`, `hdv`) — not the binary's whole
+parent, which is `/usr` on an FHS install. A disk mounted from
 there follows the normal media write policy like any other.
 
 For example, with the server running on its default port:

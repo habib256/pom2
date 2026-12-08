@@ -40,7 +40,7 @@
 // Address map (s = slot number):
 //
 //   $Cs00..$Cs04   SSI263 registers (5)
-//   $Cs05..$CsFF   open bus (returns $FF)
+//   $Cs05..$CsFF   open bus (the floating bus)
 //   $C0(8+s)X      unused (device-select range — Echo II had no soft
 //                  switches, unlike Phasor)
 //
@@ -49,7 +49,7 @@
 // default) — the Apple II's standard "Mockingboard handles music, Echo+
 // handles speech" combo.
 //
-// Audio uses the imported 62-phoneme PCM data (see Ssi263.h), with a
+// Audio is the SSI263's selected voice (Ssi263::Voice), with a
 // 5 ms host gain ramp. Muting leaves the chip's playback timeline running.
 
 #ifndef POM2_ECHO_PLUS_CARD_H
@@ -170,9 +170,8 @@ private:
 
     mutable std::mutex mtx_;
 
-    /// SSI263 advance — track cycles since last advance and forward
-    /// them to the chip. Echo+ has no VIA so there's no separate timer
-    /// to lazy-sync.
+    /// Re-derive the slot IRQ line from A/!R and the latched IRQ enable
+    /// (after a restore).
     void updateIrqFromChip();
 };
 

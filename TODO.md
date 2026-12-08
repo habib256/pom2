@@ -53,6 +53,14 @@ within a POM2 process. The concurrent-writer test reports the OS error on
 failure. The [Windows MSVC job](https://github.com/habib256/pom2/actions/runs/47861421827/job/146776233001)
 on `20de8e89` passed all 30 portable tests, including both regressions.
 
+**Left open by the 2026-12-08 bug hunt**
+([write-up](docs/audits/archives-ai-server-cards-sound-bug-hunt-2026-12-08.md)):
+the Echo / Phasor / Sound II session records carry the SSI263's audio-thread
+cursor (host-sample state; fix = a session form with a fallback for old
+records, as the Echo+ TMS5220 has); the MEA8000 snapshot validator accepts
+an unreachable filter state; the TNFS cache key is a 64-bit FNV-1a (moving to
+SHA-256 needs an owner decision on the existing cached copies).
+
 **GROUiK's requests (2026-12-05):**
 
 - [UI-027](docs/backlog/ui-debugger.md#ui-027) — Save and load named profiles

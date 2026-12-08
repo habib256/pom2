@@ -65,9 +65,11 @@ public:
     virtual pom2::CentronicsPrinter* centronicsPrinter() { return nullptr; }
     /// A printer spool reached without a cast (the AI server's /printer/spool
     /// must not link-depend on every card): true when this card has one, with
-    /// `next` set as by PrinterCard::drainSpoolFrom. The FujiNet printer unit.
+    /// `next` set as by PrinterCard::drainSpoolFrom. The FujiNet printer unit
+    /// and the CCS 7710; `printerSpoolCard` is the name /printer/spool gives.
     virtual bool drainPrinterSpool(std::size_t /*from*/, std::vector<uint8_t>& /*out*/,
                                    std::size_t& /*next*/) const { return false; }
+    virtual const char* printerSpoolCard() const { return ""; }
     virtual ~SlotPeripheral() = default;
 
     /// Short human-readable name (e.g. "Disk II", "Language Card", "80col").
