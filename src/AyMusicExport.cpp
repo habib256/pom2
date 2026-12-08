@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace pom2::aymusic {
 
@@ -70,24 +71,34 @@ void appendAyWrite(std::vector<uint8_t>& o, int chip, uint8_t reg, uint8_t val)
 constexpr uint8_t kRegMask[16] = { 0xFF, 0x0F, 0xFF, 0x0F, 0xFF, 0x0F, 0x1F, 0xFF,
                                    0x1F, 0x1F, 0x1F, 0xFF, 0xFF, 0x0F, 0x00, 0x00 };
 
+bool fitsPositiveField(double rounded, uint32_t max)
+{
+    return rounded >= 1 && rounded <= max;
+}
+
 } // namespace
 
 uint64_t sampleAt(const Capture& c, uint64_t cycle)
 {
-    if (cycle <= c.startCycle || c.busHz <= 0.0) return 0;
+    if (cycle <= c.startCycle || !std::isfinite(c.busHz) || c.busHz <= 0.0) return 0;
     const double s = static_cast<double>(cycle - c.startCycle) * kVgmRate / c.busHz;
-    return static_cast<uint64_t>(std::floor(s));
+    if (s >= static_cast<double>(std::numeric_limits<uint64_t>::max()))
+        return std::numeric_limits<uint64_t>::max();
+    return static_cast<uint64_t>(s);
 }
 
 std::vector<uint8_t> encodeVgm(const Capture& c)
 {
     constexpr std::size_t kHeader = 0x100;
+    const double roundedClock = std::round(c.busHz);
+    const uint64_t endSample = sampleAt(c, c.endCycle);
+    if (!fitsPositiveField(roundedClock, 0x3FFFFFFFu) || endSample > UINT32_MAX) return {};
     std::vector<uint8_t> o(kHeader, 0);
     o[0] = 'V'; o[1] = 'g'; o[2] = 'm'; o[3] = ' ';
     putLe32(o, 0x08, 0x00000171);                       // version 1.71
     putLe32(o, 0x34, static_cast<uint32_t>(kHeader - 0x34));   // data offset, relative
     const int chips = std::clamp(c.chips, 1, 2);
-    uint32_t clock = static_cast<uint32_t>(std::lround(c.busHz));
+    uint32_t clock = static_cast<uint32_t>(roundedClock);
     if (chips == 2) clock |= 0x40000000u;               // bit 30: dual chip
     putLe32(o, 0x74, clock);
     // AY chip type. [D] libvgm ayintf.h @ c5c03a2c: AYTYPE_AY8910 = 0x00,
@@ -104,18 +115,20 @@ std::vector<uint8_t> encodeVgm(const Capture& c)
         if (w.chip >= chips) continue;
         if (w.reg != kResetReg && w.reg > 13) continue;   // the I/O ports make no sound
         const uint64_t s = sampleAt(c, w.cycle);
+        if (s > UINT32_MAX) return {};
         if (s > at) { appendWait(o, s - at); at = s; }
         if (w.reg == kResetReg)
             for (uint8_t r = 0; r < 14; ++r) appendAyWrite(o, w.chip, r, 0);
         else
             appendAyWrite(o, w.chip, w.reg, w.val);
     }
-    const uint64_t total = std::max(at, sampleAt(c, c.endCycle));
+    const uint64_t total = std::max(at, endSample);
     if (total > at) appendWait(o, total - at);
     o.push_back(0x66);                                  // end of sound data
 
+    if (o.size() - 4 > UINT32_MAX) return {};
     putLe32(o, 0x04, static_cast<uint32_t>(o.size() - 4));   // EOF offset
-    putLe32(o, 0x18, static_cast<uint32_t>(std::min<uint64_t>(total, 0xFFFFFFFFu)));
+    putLe32(o, 0x18, static_cast<uint32_t>(total));
     return o;
 }
 
@@ -123,19 +136,47 @@ std::vector<uint8_t> encodeYm5(const Capture& c, int chip, const std::string& ti
 {
     chip = std::clamp(chip, 0, 1);
     const uint64_t cpf = static_cast<uint64_t>(std::max(1, c.cyclesPerFrame));
-    const uint64_t span = c.endCycle > c.startCycle ? c.endCycle - c.startCycle : 0;
-    const uint64_t frames = std::max<uint64_t>(1, (span + cpf - 1) / cpf);
+    const uint64_t end = std::max(c.endCycle, c.startCycle);
+    const uint64_t span = end - c.startCycle;
+    const uint64_t frames = std::max<uint64_t>(1, span / cpf + (span % cpf != 0));
+    const double clock = std::round(c.busHz);
+    const double frameRate = std::round(c.busHz / static_cast<double>(cpf));
+    if (!fitsPositiveField(clock, UINT32_MAX) || !fitsPositiveField(frameRate, UINT16_MAX) ||
+        frames > UINT32_MAX) return {};
 
-    // Replay the writes frame by frame: the registers at each frame's end.
-    std::vector<uint8_t> regs(static_cast<std::size_t>(frames) * 16, 0);
+    std::vector<uint8_t> o;
+    for (char ch : std::string("YM5!LeOnArD!")) o.push_back(static_cast<uint8_t>(ch));
+    appendBe32(o, static_cast<uint32_t>(frames));
+    appendBe32(o, 1);                                   // attributes: interleaved
+    appendBe16(o, 0);                                   // no digidrums
+    appendBe32(o, static_cast<uint32_t>(clock));          // AY master clock
+    appendBe16(o, static_cast<uint16_t>(frameRate));
+    appendBe32(o, 0);                                   // loop frame
+    appendBe16(o, 0);                                   // no extra data
+    for (const std::string& s : { title, std::string("POM2"),
+                                  std::string("Mockingboard AY ") + (chip ? "2" : "1") }) {
+        for (char ch : s) o.push_back(static_cast<uint8_t>(ch == '\0' ? ' ' : ch));
+        o.push_back(0);
+    }
+    const auto data = o.size();
+    if (o.max_size() - data < 4 || frames > (o.max_size() - data - 4) / 16) return {};
+    const auto stride = static_cast<std::size_t>(frames);
+    o.resize(data + 16 * stride + 4);
+
+    // Replay the writes frame by frame, directly into the interleaved data.
     uint8_t live[16];
     for (int r = 0; r < 16; ++r) live[r] = c.initial[chip][r];
     std::size_t next = 0;
-    for (uint64_t f = 0; f < frames; ++f) {
-        const uint64_t frameEnd = c.startCycle + (f + 1) * cpf;
+    while (next < c.writes.size() && c.writes[next].cycle < c.startCycle) ++next;
+    for (std::size_t f = 0; f < stride; ++f) {
+        const uint64_t frameEnd = (uint64_t{f} + 1) * cpf;
         bool envWritten = (f == 0);   // the capture's first frame sets the envelope
-        while (next < c.writes.size() && c.writes[next].cycle < frameEnd) {
-            const Write& w = c.writes[next++];
+        while (next < c.writes.size()) {
+            const Write& w = c.writes[next];
+            // Interior edges belong to the next frame. The final cycle
+            // belongs to the capture, even when it sits on a frame edge.
+            if (w.cycle > end || (w.cycle - c.startCycle >= frameEnd && f + 1 < stride)) break;
+            ++next;
             if (w.chip != chip) continue;
             if (w.reg == kResetReg) {
                 for (int r = 0; r < 14; ++r) live[r] = 0;
@@ -145,32 +186,12 @@ std::vector<uint8_t> encodeYm5(const Capture& c, int chip, const std::string& ti
                 if (w.reg == 13) envWritten = true;
             }
         }
-        for (int r = 0; r < 16; ++r)
-            regs[static_cast<std::size_t>(f) * 16 + static_cast<std::size_t>(r)] =
-                static_cast<uint8_t>(live[r] & kRegMask[r]);
-        regs[static_cast<std::size_t>(f) * 16 + 13] =
-            envWritten ? static_cast<uint8_t>(live[13] & 0x0F) : 0xFF;
+        for (std::size_t r = 0; r < 16; ++r)
+            o[data + r * stride + f] = static_cast<uint8_t>(live[r] & kRegMask[r]);
+        if (!envWritten) o[data + 13 * stride + f] = 0xFF;
     }
 
-    std::vector<uint8_t> o;
-    for (char ch : std::string("YM5!LeOnArD!")) o.push_back(static_cast<uint8_t>(ch));
-    appendBe32(o, static_cast<uint32_t>(frames));
-    appendBe32(o, 1);                                   // attributes: interleaved
-    appendBe16(o, 0);                                   // no digidrums
-    appendBe32(o, static_cast<uint32_t>(std::lround(c.busHz)));   // AY master clock
-    appendBe16(o, static_cast<uint16_t>(std::lround(c.busHz / static_cast<double>(cpf))));
-    appendBe32(o, 0);                                   // loop frame
-    appendBe16(o, 0);                                   // no extra data
-    for (const std::string& s : { title, std::string("POM2"),
-                                  std::string("Mockingboard AY ") + (chip ? "2" : "1") }) {
-        for (char ch : s) o.push_back(static_cast<uint8_t>(ch));
-        o.push_back(0);
-    }
-    // Interleaved: every frame's R0, then every frame's R1, …
-    for (int r = 0; r < 16; ++r)
-        for (uint64_t f = 0; f < frames; ++f)
-            o.push_back(regs[static_cast<std::size_t>(f) * 16 + static_cast<std::size_t>(r)]);
-    for (char ch : std::string("End!")) o.push_back(static_cast<uint8_t>(ch));
+    std::copy_n("End!", 4, o.end() - 4);
     return o;
 }
 

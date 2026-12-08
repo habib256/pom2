@@ -196,12 +196,17 @@ void MainWindow::renderRecordingSection()
                 if (!path.empty()) {
                     const std::vector<uint8_t> bytes = vgm ? pom2::aymusic::encodeVgm(cap)
                                                            : pom2::aymusic::encodeYm5(cap, 0);
-                    std::error_code ec;
-                    recordStatus_ = pom2::writeFileAtomic(std::filesystem::u8path(path), bytes.data(),
-                                                          bytes.size(), ec)
-                        ? deliver(path, "saved " + path + " (" + std::to_string(cap.writes.size()) +
-                                        " AY writes)")
-                        : "cannot write " + path + ": " + ec.message();
+                    if (bytes.empty()) {
+                        recordStatus_ = vgm ? "Capture exceeds VGM timing or size limits"
+                                            : "Capture exceeds YM5 timing or size limits";
+                    } else {
+                        std::error_code ec;
+                        recordStatus_ = pom2::writeFileAtomic(std::filesystem::u8path(path), bytes.data(),
+                                                              bytes.size(), ec)
+                            ? deliver(path, "saved " + path + " (" + std::to_string(cap.writes.size()) +
+                                            " AY writes)")
+                            : "cannot write " + path + ": " + ec.message();
+                    }
                 }
             }
         }

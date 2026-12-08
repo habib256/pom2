@@ -36,9 +36,14 @@ float finiteAxis(float value, bool invert)
     return std::clamp(invert ? -value : value, -1.0f, 1.0f);
 }
 
+float validDeadzone(float deadzone)
+{
+    return std::isfinite(deadzone) ? std::clamp(deadzone, 0.0f, 0.9f) : 0.1f;
+}
+
 float independentAxis(float value, float deadzone)
 {
-    const float dz = std::isfinite(deadzone) ? std::clamp(deadzone, 0.0f, 0.9f) : 0.1f;
+    const float dz = validDeadzone(deadzone);
     const float magnitude = std::fabs(value);
     if (magnitude <= dz) return 0;
     return std::copysign((magnitude - dz) / (1.0f - dz), value);
@@ -338,12 +343,10 @@ void JoystickInput::stickToPaddles(float x, float y, const Binding& b,
 {
     // The deadzone and square-gate steps couple the two axes, so a single
     // axis can't be resolved in isolation — always transform the pair.
-    if (b.invert[0]) x = -x;
-    if (b.invert[1]) y = -y;
-    if (std::isnan(x)) x = 0.0f;
-    if (std::isnan(y)) y = 0.0f;
+    x = finiteAxis(x, b.invert[0]);
+    y = finiteAxis(y, b.invert[1]);
 
-    const float dz  = std::min(std::max(b.deadzone, 0.0f), 0.9f);
+    const float dz  = validDeadzone(b.deadzone);
     const float mag = std::sqrt(x * x + y * y);
     if (mag < dz || mag <= 0.0f) {
         x = 0.0f;

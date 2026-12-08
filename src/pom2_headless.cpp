@@ -1120,6 +1120,10 @@ int main(int argc, char** argv)
             }
             const auto save = [](const std::string& path, const std::vector<uint8_t>& bytes,
                                  const char* what, std::size_t writes) {
+                if (bytes.empty()) {
+                    std::fprintf(stderr, "ERROR: capture exceeds %s timing or size limits\n", what);
+                    return false;
+                }
                 std::error_code ec;
                 if (!pom2::writeFileAtomic(std::filesystem::u8path(path), bytes.data(),
                                            bytes.size(), ec)) {

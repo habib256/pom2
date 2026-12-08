@@ -705,6 +705,41 @@ void putLe32At(std::vector<uint8_t>& m, std::size_t at, uint32_t v)
     for (int i = 0; i < 4; ++i) m[at + static_cast<std::size_t>(i)] = static_cast<uint8_t>((v >> (8 * i)) & 0xFF);
 }
 
+void testRegisterFileBoundaries()
+{
+    AyTimeline t;
+    std::string error;
+    const auto ym = aym::encodeYm5(makeCapture(), 0, std::string("A\0B", 3));
+    const bool title = readYm(ym.data(), ym.size(), t, error) && t.title == "A B" &&
+                       t.author == "POM2" && t.comment == "Mockingboard AY 1";
+
+    const std::string signature = "YM3b";
+    std::vector<uint8_t> ym3b(signature.begin(), signature.end());
+    ym3b.resize(4 + 13 + 4, 0); // one register missing, followed by the loop footer
+    const bool footer = !readYm(ym3b.data(), ym3b.size(), t, error);
+
+    auto vgm = aym::encodeVgm(makeCapture());
+    assert(!vgm.empty() && vgm.back() == 0x66);
+    vgm.pop_back(); // the importer supports tunes missing the stop command
+    const auto tag = vgm.size();
+    vgm.insert(vgm.end(), {'G', 'd', '3', ' ', 0, 1, 0, 0, 0, 0, 0, 0});
+    vgm.insert(vgm.end(), {'T', 0, 0, 0}); // title, followed by six empty strings
+    vgm.resize(vgm.size() + 12, 0);
+    putLe32At(vgm, 0x04, static_cast<uint32_t>(vgm.size() - 4));
+    putLe32At(vgm, 0x14, static_cast<uint32_t>(tag - 0x14));
+    putLe32At(vgm, tag + 8, 16);
+    const bool tagBoundary = readVgm(vgm.data(), vgm.size(), t, error) && t.title == "T";
+    vgm.insert(vgm.begin() + static_cast<std::ptrdiff_t>(tag), 0x66);
+    putLe32At(vgm, 0x04, static_cast<uint32_t>(vgm.size() - 4));
+    putLe32At(vgm, 0x14, static_cast<uint32_t>(tag + 1 - 0x14));
+    putLe32At(vgm, tag + 1 + 8, 2); // the tag ends before the title terminator
+    const bool tagLength = readVgm(vgm.data(), vgm.size(), t, error) && t.title.empty();
+    if (!title) std::fprintf(stderr, "FAIL: an embedded NUL shifts the YM metadata and frames\n");
+    if (!footer) std::fprintf(stderr, "FAIL: the YM3b loop footer was read as frame data\n");
+    if (!tagBoundary || !tagLength) std::fprintf(stderr, "FAIL: VGM did not honor GD3 boundaries\n");
+    assert(title && footer && tagBoundary && tagLength);
+}
+
 /// A one-frame YM5, header laid out as Leonard's table has it (offset 22 =
 /// the chip clock, 26 = the player rate), uncompressed, interleaved.
 std::vector<uint8_t> makeYm5(uint32_t clockHz, uint16_t rate)
@@ -1369,6 +1404,7 @@ int main()
     testPitch();
     testVgmRoundTrip();
     testYmRoundTrip();
+    testRegisterFileBoundaries();
     testEngineTiming();
     testClockSources();
     testRescaleMatrix();

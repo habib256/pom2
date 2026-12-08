@@ -165,14 +165,21 @@ bool readVgm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string
 
     // GD3 tag ($14, relative): track (EN), -, game (EN), -, system (EN), -,
     // author (EN). Best effort: a broken tag costs the title, not the tune.
+    std::size_t commandEnd = end;
     const uint32_t gd3Rel = b.le32(0x14);
     if (gd3Rel != 0) {
         const uint64_t g = 0x14ull + gd3Rel;
-        if (g + 12 <= end && std::memcmp(data + g, "Gd3 ", 4) == 0) {
-            std::size_t off = static_cast<std::size_t>(g) + 12;
+        if (g >= dataStart && g + 4 <= end && std::memcmp(data + g, "Gd3 ", 4) == 0)
+            commandEnd = static_cast<std::size_t>(g);
+        if (commandEnd != end && g + 12 <= end) {
+            std::size_t off = commandEnd + 12;
+            const auto payload = b.le32(commandEnd + 8);
             std::string s[7];
-            bool ok = true;
-            for (int i = 0; i < 7 && ok; ++i) ok = gd3String(b, off, end, s[i]);
+            bool ok = payload <= end - off;
+            if (ok) {
+                const auto tagEnd = off + payload;
+                for (int i = 0; i < 7 && ok; ++i) ok = gd3String(b, off, tagEnd, s[i]);
+            }
             if (ok) {
                 out.title  = !s[0].empty() ? s[0] : s[2];
                 out.author = s[6];
@@ -189,7 +196,7 @@ bool readVgm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string
     bool loopFound = false;
     bool ended = false;
     std::size_t p = dataStart;
-    while (p < end) {
+    while (p < commandEnd) {
         if (loopOff && p == loopOff) {
             loopFound = true;
             out.loopTick = static_cast<uint32_t>(std::min<uint64_t>(sample, 0xFFFFFFFFu));
@@ -200,9 +207,9 @@ bool readVgm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string
         std::size_t len;
         if (cmd == 0x67) {
             // 67 66 tt ss ss ss ss <data>  ([B] spec "data blocks")
-            if (!b.has(p, 7) || p + 7 > end) { error = "truncated VGM data block"; return false; }
+            if (commandEnd - p < 7) { error = "truncated VGM data block"; return false; }
             const uint64_t blk = b.le32(p + 3) & 0x7FFFFFFFu;   // bit 31: second chip's block
-            if (p + 7 + blk > end) { error = "truncated VGM data block"; return false; }
+            if (blk > commandEnd - p - 7) { error = "truncated VGM data block"; return false; }
             len = static_cast<std::size_t>(7 + blk);
         } else {
             len = vgmCommandLength(cmd, version);
@@ -213,7 +220,7 @@ bool readVgm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string
                 error = msg;
                 return false;
             }
-            if (p + len > end) { error = "truncated VGM: a command runs past the end"; return false; }
+            if (len > commandEnd - p) { error = "truncated VGM: a command runs past the end"; return false; }
         }
         if (cmd == 0xA0) {
             const uint8_t aa = b.u8(p + 1);
@@ -302,11 +309,13 @@ bool readYm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string&
                           " file: the Atari ST's is assumed, as ST-Sound does (an Amstrad CPC rip "
                           "would want 1 MHz)";
         out.tickRate = 50;
-        fr = {data + 4, static_cast<uint32_t>((size - 4) / 14), 14, true};
+        std::size_t frameBytes = size - 4;
         if (id("YM3b")) {
             if (size < 8) { error = "truncated YM3b"; return false; }
+            frameBytes -= 4;
             loopFrame = b.le32(size - 4);
         }
+        fr = {data + 4, static_cast<uint32_t>(frameBytes / 14), 14, true};
     } else if (id("YM5!") || id("YM6!")) {
         if (!b.has(4, 30) || std::memcmp(data + 4, "LeOnArD!", 8) != 0) {
             error = "not a valid YM5/YM6 (no \"LeOnArD!\")";
