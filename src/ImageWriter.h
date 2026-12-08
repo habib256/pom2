@@ -298,7 +298,7 @@ public:
         double      lineSpacing= 0.0;   // inches
         const char* colorName  = "";    // current ribbon band
         std::string styleText;          // "bold underline …" ("normal" if none)
-        int         graphicsDpi = 0;    // horizontal density of the active pitch
+        int         graphicsDpi = 0;    // active graphics density, or the pitch's default
         bool        inGraphics  = false;// mid bit-image (remBytes > 0)
     };
 
@@ -403,6 +403,8 @@ public:
     /// a page" and "the sheet is finished" are different events on a printer
     /// whose job may carry several `showpage`s.
     bool adoptRenderedPage(const uint8_t* gray, int w, int h);
+    /// Eject a sheet finished by the renderer's showpage, including blank sheets.
+    void ejectRenderedPage();
 
     /// The current sheet's raster geometry, i.e. what to ask a renderer for.
     int pageRasterWidth()  const { return current_.w; }

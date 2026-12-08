@@ -665,13 +665,17 @@ void MainWindow::pumpPostScript(const std::vector<uint8_t>& fresh)
     if (postScriptSpooler_.takeResult(page)) {
         auto lk = mech->lock();
         if (page.ok) {
-            imageWriter->adoptRenderedPage(page.gray.data(), page.w, page.h);
             // `showpage` is what finished this sheet, so eject it — that is
             // what puts it on the completed stack, into the PDF export and
             // into the print history, exactly like a form feed does for the
             // matrix heads.
-            imageWriter->formFeed();
-            archiveNewPrinterPages();
+            const auto archiveRenderedPage = [&](const auto& rendered) {
+                if (!imageWriter->adoptRenderedPage(rendered.gray.data(), rendered.w, rendered.h))
+                    return;
+                imageWriter->ejectRenderedPage();
+                archiveNewPrinterPages();
+            };
+            archiveRenderedPage(page);
             // …and a job may have said `showpage` more than once. Every
             // further sheet the interpreter drew gets the same treatment,
             // in order, so a multi-page document arrives whole instead of
@@ -679,12 +683,7 @@ void MainWindow::pumpPostScript(const std::vector<uint8_t>& fresh)
             // ejected: a job of up to 65 sheets would otherwise push all but
             // the last 32 off the page stack before the next frame's archive
             // pass saw them (bug hunt 2026-10-23).
-            for (const auto& extra : page.more) {
-                imageWriter->adoptRenderedPage(extra.gray.data(),
-                                               extra.w, extra.h);
-                imageWriter->formFeed();
-                archiveNewPrinterPages();
-            }
+            for (const auto& extra : page.more) archiveRenderedPage(extra);
             if (page.extraPages > 0) {
                 tapeStatusMessage =
                     "LaserWriter: printed " +
