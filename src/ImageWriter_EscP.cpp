@@ -450,7 +450,7 @@ void ImageWriter::execEpsonEscape()
         // lineFeed() then ejects a blank sheet on EVERY feed — the same
         // failure `ESC H 0000` was guarded against at :1604.
         const double skip = static_cast<double>(p0) * lineSpacing_;
-        if (p0 == 0 || skip >= pageHeightIn_) break;
+        if (p0 == 0 || p0 > 127 || skip >= pageHeightIn_) break;
         bottomMargin_ = pageHeightIn_ - skip;
         break;
     }

@@ -70,7 +70,7 @@ void pushCount2(std::vector<uint8_t>& out, int n)
 int rasterStride(const uint32_t* pixels, int w, int h, int stride)
 {
     if (!pixels || w <= 0 || h <= 0) return 0;
-    if (stride <= 0) return w;
+    if (stride == 0) return w;
     return stride >= w ? stride : 0;
 }
 

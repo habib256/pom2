@@ -284,6 +284,12 @@ void testRasterAndCountEdges()
     const bool shortStride = iw.size() == 1 && epson.size() == 1;
     iw.resize(1);
     epson.resize(1);
+    pom2::buildScreenDumpImageWriter(fb, 2, 2, -2, opt, iw);
+    pom2::buildScreenDumpEpson(fb, 2, 2, -2, opt, epson);
+    const bool negativeStride = iw.size() == 1 && epson.size() == 1 &&
+                                !pom2::screenDumpWouldInvert(fb, 2, 2, -2, opt);
+    iw.resize(1);
+    epson.resize(1);
     const std::vector<uint32_t> wide(65536, kBlack);
     pom2::buildScreenDumpImageWriter(wide.data(), 10000, 1, 0, opt, iw);
     pom2::buildScreenDumpEpson(wide.data(), static_cast<int>(wide.size()), 1, 0, opt, epson);
@@ -291,7 +297,8 @@ void testRasterAndCountEdges()
     if (!packedGuess) std::fprintf(stderr, "FAIL: the packed raster gets a different polarity\n");
     if (!shortStride) std::fprintf(stderr, "FAIL: a short stride emits a dump\n");
     if (!wideCounts) std::fprintf(stderr, "FAIL: a width outside the count field emits a dump\n");
-    assert(packedGuess && shortStride && wideCounts);
+    if (!negativeStride) std::fprintf(stderr, "FAIL: a negative stride is treated as packed\n");
+    assert(packedGuess && shortStride && negativeStride && wideCounts);
 }
 
 

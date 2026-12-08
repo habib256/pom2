@@ -334,11 +334,10 @@ const char* ImageWriter::paperSizeName(PaperSize s)
 }
 
 ImageWriter::ImageWriter(int dpi, PaperSize paper)
-    : dpi_(std::clamp(dpi, kMinDpi, kMaxDpi)), paper_(paper)
+    : dpi_(std::clamp(dpi, kMinDpi, kMaxDpi)),
+      paper_(paper < PaperSize::Count ? paper : PaperSize::Letter)
 {
-    const auto i = static_cast<size_t>(paper_) <
-                       static_cast<size_t>(PaperSize::Count)
-                   ? static_cast<size_t>(paper_) : 0u;
+    const auto i = static_cast<size_t>(paper_);
     defaultPageWidth_  = kPapers[i].wPt / 72.0;
     defaultPageHeight_ = kPapers[i].hPt / 72.0;
 
@@ -413,7 +412,14 @@ void ImageWriter::setPowered(bool on)
     if (on == powered_) return;
     powered_ = on;
     if (sound_) sound_->power(on);
-    if (!on) { clearCustomGlyphs(); abandonPendingInput(); }   // RAM: lost (ch. 7)
+    if (!on) {
+        clearCustomGlyphs();
+        abandonPendingInput();
+        pending_.clear();
+        pendingHead_ = 0;
+        credit_ = 0;
+        catchUp_ = false;
+    }
     // DELIBERATELY not resetPrinter() and not newPage(): switching a real
     // printer off does not eject the sheet or wipe what is on it. That is
     // what `powerCycle()` is for, and conflating the two is why "power off"
@@ -654,6 +660,11 @@ void ImageWriter::formFeed()
     // FORM FEED button — don't eject a sheet nothing was printed on
     // (imagewriter.cpp:1606-1613).
     newPage(!currentPageBlank(), true);
+}
+
+void ImageWriter::ejectRenderedPage()
+{
+    newPage(true, true);
 }
 
 bool ImageWriter::currentPageBlank() const
@@ -1179,7 +1190,7 @@ void ImageWriter::setSpeed(Speed s)
 
 void ImageWriter::queueBytes(const uint8_t* data, size_t n)
 {
-    if (!data || n == 0) return;
+    if (!powered_ || !online_ || !data || n == 0) return;
     pending_.insert(pending_.end(), data, data + n);
 
     // Past kMaxBacklog the mechanism gives up on Draft/NLQ pacing — but it
@@ -1431,7 +1442,10 @@ void ImageWriter::advance(uint64_t cycles)
         else                      acceptByte(pending_[pendingHead_++]);
         if (unpaced && sheetsEjected_ != sheetsBefore) credit_ -= ejectCycles();
     }
-    if (!busy()) catchUp_ = false;
+    if (!busy()) {
+        credit_ = 0;
+        catchUp_ = false;
+    }
     compactPending();
 }
 
@@ -2523,12 +2537,14 @@ bool ImageWriter::adoptRenderedPage(const uint8_t* gray, int w, int h)
     // model was never one-bit, it just had no source of greys before.
     const int cw = std::min(w, current_.w);
     const int chh = std::min(h, current_.h);
+    if (cw < current_.w || chh < current_.h)
+        std::fill(current_.pix.begin(), current_.pix.end(), uint8_t{0});
     for (int y = 0; y < chh; ++y) {
         const uint8_t* src = gray + static_cast<size_t>(y) * w;
         uint8_t* dst = current_.pix.data() + static_cast<size_t>(y) * current_.w;
         for (int x = 0; x < cw; ++x) {
             const unsigned ink = (255u - src[x]) * 31u / 255u;
-            dst[x] = static_cast<uint8_t>((7u << 5) | ink);
+            dst[x] = ink ? static_cast<uint8_t>((7u << 5) | ink) : 0;
         }
     }
     // The head has no meaningful position on a page it did not print, and
@@ -2584,6 +2600,7 @@ void ImageWriter::pageToRgba(const Page& p, std::vector<uint8_t>& out)
         out[i * 4 + 2] = c[2];
         out[i * 4 + 3] = 255;
     }
+    std::fill(out.begin() + static_cast<std::ptrdiff_t>(n * 4), out.end(), uint8_t{255});
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -2596,8 +2613,8 @@ ImageWriter::Status ImageWriter::status() const
     s.cpi         = actcpi_;
     s.lineSpacing = lineSpacing_;
     s.colorName   = bandName(static_cast<uint8_t>(color_ >> 5));
-    s.graphicsDpi = kBitImageHorizDpi[printRes_ & 15];
     s.inGraphics  = bitGraph_.remBytes > 0;
+    s.graphicsDpi = s.inGraphics ? bitGraph_.horizDens : kBitImageHorizDpi[printRes_ & 15];
 
     struct { uint16_t bit; const char* name; } kNames[] = {
         { kStyleProp,        "proportional" },
