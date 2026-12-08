@@ -61,6 +61,8 @@ void usage()
         "IMAGE is a 140 KB Apple II CP/M disk (.dsk/.do DOS order, .po ProDOS order,\n"
         ".cpm CP/M order).\n"
         "\n"
+        "  --                         treat all following arguments as literal names\n"
+        "\n"
         "  ls                         list all user areas, or only USER with -u\n"
         "  get NAME [HOSTFILE]        extract NAME (default: same name, cwd)\n"
         "  put HOSTFILE [NAME]        add or replace (default: host file name)\n"
@@ -96,6 +98,10 @@ int main(int argc, char** argv)
     std::vector<std::string> args;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
+        if (a == "--") {
+            args.insert(args.end(), argv + i + 1, argv + argc);
+            break;
+        }
         if (a == "-h" || a == "--help") { usage(); return 0; }
         if (a == "--text")   { textMode = TextMode::Text;   continue; }
         if (a == "--binary") { textMode = TextMode::Binary; continue; }
@@ -204,6 +210,7 @@ int main(int argc, char** argv)
         }
         std::ofstream f(pom2::fsPath(out), std::ios::binary | std::ios::trunc);
         f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+        f.close();
         if (!f) { std::fprintf(stderr, "%s: write failed\n", out.c_str()); return 1; }
         if (args.size() == 3 && out != args[2]) std::printf("%s\n", out.c_str());
         return 0;

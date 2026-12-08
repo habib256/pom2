@@ -78,6 +78,8 @@ void usage()
         "IMAGE is a 140 KB DOS 3.3 disk (.dsk/.do DOS order, .po ProDOS order;\n"
         "the catalog chain overrules the extension when it disagrees).\n"
         "\n"
+        "  --                         treat all following arguments as literal names\n"
+        "\n"
         "  ls                         catalog\n"
         "  get NAME [HOSTFILE]        extract (text converted; A/B/I without header)\n"
         "  list NAME [HOSTFILE]       an A or I BASIC program as a text listing\n"
@@ -116,6 +118,7 @@ bool writeHostFile(const std::string& path, const std::vector<uint8_t>& data)
 {
     std::ofstream f(pom2::fsPath(path), std::ios::binary | std::ios::trunc);
     f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+    f.close();
     return bool(f);
 }
 
@@ -134,6 +137,10 @@ int main(int argc, char** argv)
     std::vector<std::string> args;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
+        if (a == "--") {
+            args.insert(args.end(), argv + i + 1, argv + argc);
+            break;
+        }
         if (a == "-h" || a == "--help") { usage(); return 0; }
         if (a == "--raw") { raw = true; continue; }
         if (a == "--no-tokenize") { tokenize = false; continue; }
@@ -151,7 +158,7 @@ int main(int argc, char** argv)
             } else {
                 char* end = nullptr;
                 addr = std::strtol(v.c_str(), &end, 16);
-                if (*end || addr < 0 || addr > 0xFFFF) {
+                if (end == v.c_str() || *end || addr < 0 || addr > 0xFFFF) {
                     std::fprintf(stderr, "-a expects a hex address\n");
                     return 1;
                 }
