@@ -1,19 +1,15 @@
 // Pom1 Apple 1 Emulator
 // Copyright (C) 2000-2026 Verhille Arnaud
 //
-// Built-in 50-cue beeper SFX bank for the editor's bank browser. This is the
-// C++-side mirror of dev/lib/beep/beep_sfx_bank50.inc (the game-loadable asm
-// copy) — same cues, same [period,length] values, in the same table text so it
-// parses through sfxbeep::parseSfxAsm. Kept as embedded text (not a file read)
-// so the portable editor is self-contained on every host incl. WASM. If you edit
-// one, edit the other; they are a static catalogue so drift is unlikely.
+// The first 50 cues mirror the original beep_sfx_bank50.inc catalogue.
+// Additional POM2 cues follow in the same period/length byte format.
 
 #ifndef SFXBEEP_SFX_BANK_H
 #define SFXBEEP_SFX_BANK_H
 
 namespace sfxbeep {
 
-inline const char* kSfxBank50 =
+inline const char* kSfxBank =
     // pickups / rewards
     "sfx_coin:\n .byte $60,$18\n .byte $40,$28\n .byte $00,$00\n"
     "sfx_coin2:\n .byte $50,$14\n .byte $38,$24\n .byte $00,$00\n"
@@ -74,7 +70,24 @@ inline const char* kSfxBank50 =
     "sfx_ricochet:\n .byte $18,$05\n .byte $28,$05\n .byte $18,$05\n .byte $28,$08\n .byte $00,$00\n"
     // fail / end
     "sfx_death:\n .byte $30,$0A\n .byte $40,$0A\n .byte $50,$0A\n .byte $70,$0A\n .byte $A0,$0A\n .byte $E0,$18\n .byte $00,$00\n"
-    "sfx_gameover:\n .byte $40,$18\n .byte $00,$06\n .byte $50,$18\n .byte $00,$06\n .byte $70,$18\n .byte $00,$06\n .byte $A0,$28\n .byte $00,$00\n";
+    "sfx_gameover:\n .byte $40,$18\n .byte $00,$06\n .byte $50,$18\n .byte $00,$06\n .byte $70,$18\n .byte $00,$06\n .byte $A0,$28\n .byte $00,$00\n"
+
+    // Percussion and machinery
+    "sfx_heartbeat:\n .byte 220,36, 0,85, 250,22, 0,210, 220,36, 0,85, 250,22, 0,0\n"
+    "sfx_ratchet:\n .byte 82,7, 0,46, 76,7, 0,36, 70,7, 0,26, 64,7, 0,16, 58,7, 0,7, 52,7, 0,0\n"
+    "sfx_steam_valve:\n .byte 15,21, 33,9, 12,33, 42,15, 17,19, 51,12, 24,27, 85,9, 43,16, 145,11, 0,0\n"
+    "sfx_clockwork:\n .byte 37,15, 0,120, 158,13, 0,120, 37,15, 0,120, 158,13, 0,0\n"
+    // Signals and ambience
+    "sfx_morse_sos:\n .byte 108,70, 0,32, 108,70, 0,32, 108,70, 0,96, "
+    "108,210, 0,32, 108,210, 0,32, 108,210, 0,96, 108,70, 0,32, 108,70, 0,32, 108,70, 0,0\n"
+    "sfx_sonar_echo:\n .byte 46,220, 0,155, 46,95, 0,155, 46,35, 0,0\n"
+    "sfx_cricket:\n .byte 26,92, 0,10, 23,96, 0,10, 26,92, 0,140, 26,92, 0,10, 23,96, 0,10, 26,92, 0,0\n"
+    "sfx_water_drop:\n .byte 158,8, 118,12, 86,16, 61,24, 43,35, 32,40, 0,165, 190,8, 120,12, 72,20, 0,0\n"
+    // Musical cues
+    "sfx_door_chime:\n .byte 94,220, 0,23, 119,255, 119,165, 0,0\n"
+    "sfx_triplet_fill:\n .byte 182,35, 0,18, 182,35, 0,18, 182,35, 0,35, 132,55, 0,24, 220,90, 0,0\n"
+    "sfx_minor_arpeggio:\n .byte 191,65, 160,78, 126,99, 94,132, 0,30, 126,140, 160,180, 0,0\n"
+    "sfx_victory_fanfare:\n .byte 126,114, 0,16, 126,66, 0,16, 97,148, 77,190, 62,230, 62,160, 0,0\n";
 
 }  // namespace sfxbeep
 

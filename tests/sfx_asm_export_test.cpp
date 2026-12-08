@@ -35,8 +35,8 @@ int main()
     check("UTF-8 BOM on first label", "\xEF\xBB\xBF" + header + ".byte 4,2\n" + end, true);
     if (failures) return 1;
 
-    const auto bank = parseSfxAsm(kSfxBank50);
-    assert(bank.size() == 50);
+    const auto bank = parseSfxAsm(kSfxBank);
+    assert(bank.size() == 62);
     for (const auto& cue : bank) {
         assert(!cue.steps.empty());
         SfxModel model;

@@ -30,7 +30,7 @@ public:
 
 private:
     void renderToolbar();
-    void renderBank();        // built-in 50-cue bank browser
+    void renderBank();        // built-in bank browser
     void renderCurve();       // the editable pitch/duration bar view
     void renderStepEditor();  // precise sliders for the selected step
     void loadFromBank(int index);
