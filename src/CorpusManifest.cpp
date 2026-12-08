@@ -66,6 +66,11 @@ bool tokenize(const std::string& line, std::vector<std::string>& words,
                 w.push_back(d);
             }
             if (!closed) { error = "unterminated quoted string"; return false; }
+            if (i < line.size() && line[i] != '#' &&
+                !std::isspace(static_cast<unsigned char>(line[i]))) {
+                error = "expected whitespace after quoted string";
+                return false;
+            }
         } else {
             while (i < line.size() &&
                    !std::isspace(static_cast<unsigned char>(line[i])) && line[i] != '#')
@@ -139,6 +144,7 @@ bool parseManifest(std::istream& in, Manifest& out, std::string& error)
     out = {};
     std::string line;
     int lineNo = 0;
+    int bootLine = 0;
     std::set<std::string> ids;
     std::set<std::string> checks;   // of the current title
     auto fail = [&](const std::string& why) {
@@ -177,6 +183,7 @@ bool parseManifest(std::istream& in, Manifest& out, std::string& error)
             t.line = lineNo;
             out.titles.push_back(std::move(t));
             checks.clear();
+            bootLine = 0;
             continue;
         }
         if (out.titles.empty()) return fail("'" + kw + "' before any title");
@@ -190,6 +197,7 @@ bool parseManifest(std::istream& in, Manifest& out, std::string& error)
             d.deferred = kw == "swap";
             d.line = lineNo;
             if (!parseInt(w[1], 1, 2, d.unit)) return fail("drive must be 1 or 2");
+            if (w[2].empty()) return fail(kw + " needs a nonempty media path");
             d.media = w[2];
             if (w.size() == 4) {
                 if (w[3].rfind("sha256=", 0) != 0 || !isHex64(w[3].substr(7)))
@@ -233,8 +241,11 @@ bool parseManifest(std::istream& in, Manifest& out, std::string& error)
         }
         if (kw == "boot") {
             if (w.size() != 2) return fail("boot takes a slot or 'cold'");
+            if (bootLine != 0)
+                return fail("boot given twice (first on line " + std::to_string(bootLine) + ")");
             if (w[1] == "cold") t.bootSlot = 0;
             else if (!parseInt(w[1], 1, 7, t.bootSlot)) return fail("boot slot must be 1-7");
+            bootLine = lineNo;
             continue;
         }
         // One of each a title: a second line would silently win, and hide a
@@ -292,6 +303,10 @@ bool parseManifest(std::istream& in, Manifest& out, std::string& error)
         }
         t.steps.push_back(std::move(s));
     }
+    if (in.bad() || !in.eof()) {
+        ++lineNo;
+        return fail("could not read manifest");
+    }
     return finishTitle();
 }
 
@@ -304,21 +319,27 @@ bool parseExpectations(std::istream& in, Expectations& out, std::string& error)
     while (std::getline(in, line)) {
         ++lineNo;
         std::string why;
-        if (!tokenize(line, w, why) ) {
+        if (!tokenize(line, w, why)) {
             error = "line " + std::to_string(lineNo) + ": " + why;
             return false;
         }
         if (w.empty()) continue;
-        if (w.size() != 4 || w[2].size() != 16 || w[3].rfind("fw=", 0) != 0) {
+        if (w.size() != 4 || w[2].size() != 16 || w[3].rfind("fw=", 0) != 0 || w[3].size() == 3 ||
+            !std::all_of(w[2].begin(), w[2].end(), [](unsigned char ch) { return std::isxdigit(ch); })) {
             error = "line " + std::to_string(lineNo) +
                     ": expected '<title> <check> <16-hex hash> fw=<firmware>'";
             return false;
         }
+        for (auto& ch : w[2]) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         if (!out.emplace(std::make_pair(w[0], w[1]), Expected{w[2], w[3].substr(3)}).second) {
             error = "line " + std::to_string(lineNo) + ": " + w[0] + " " + w[1] +
                     " recorded twice";
             return false;
         }
+    }
+    if (in.bad() || !in.eof()) {
+        error = "line " + std::to_string(lineNo + 1) + ": could not read expectations";
+        return false;
     }
     return true;
 }

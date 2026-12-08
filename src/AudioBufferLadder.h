@@ -100,7 +100,15 @@ public:
     Climb poll(double nowSec, std::uint64_t lateNow, std::uint32_t currentFrames,
                Platform p, bool available, bool appliesAtNextLoad)
     {
-        if (pinned_ != 0 || !available || climbDeferred_) return {};
+        if (!available) {
+            restartWindow();
+            return {};
+        }
+        if (pinned_ != 0 || climbDeferred_) return {};
+        // A reset counter starts at a new baseline, even if it is still
+        // above the previous window's starting count.
+        if (lateNow < lateLastPoll_) restartWindow();
+        lateLastPoll_ = lateNow;
         if (windowStartSec_ < 0.0 || nowSec - windowStartSec_ > Policy::kWindowSec) {
             windowStartSec_    = nowSec;
             lateAtWindowStart_ = lateNow;
@@ -128,6 +136,7 @@ private:
     std::uint32_t pinned_            = 0;   ///< 0 = automatic
     std::uint32_t learned_           = 0;   ///< highest rung the ladder reached
     std::uint64_t lateAtWindowStart_ = 0;
+    std::uint64_t lateLastPoll_      = 0;
     double        windowStartSec_    = -1.0;
     bool          climbDeferred_     = false;
 };

@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include <array>
+#include <algorithm>
 #include <cstdint>
+#include <vector>
 
 namespace pom2 {
 
@@ -28,7 +29,7 @@ public:
 
     void setActive(bool active) {
         active_ = active;
-        if (!active) { held_.fill(-1); suppressCharacter_ = false; }
+        if (!active) { held_.clear(); suppressCharacter_ = false; }
     }
     bool active() const { return active_; }
 
@@ -36,37 +37,38 @@ public:
     // Ctrl/Alt/Super keep their normal meaning; Shift/caps lock are allowed.
     bool key(int token, Control control, bool down, bool repeat, bool chord) {
         suppressCharacter_ = false;
-        bool owned = false;
-        for (int& held : held_) {
-            if (held == token && token >= 0) {
-                owned = true;
-                if (!down) held = -1;
-            }
+        const auto key = std::find_if(held_.begin(), held_.end(),
+                                      [token](const Held& h) { return h.token == token; });
+        const bool owned = key != held_.end();
+        if (!down || chord) {
+            if (owned) held_.erase(key);
+            return !down && owned;
         }
-        if (!down) return owned;
         if (!active_ || token < 0) return false;
-        if (chord) {
-            for (int& held : held_)
-                if (held == token) held = -1;
-            return false;
-        }
         if (owned) return suppressCharacter_ = true;
         if (control == None) return false;
-        if (!repeat) held_[control] = token;
+        if (!repeat) held_.push_back({token, control});
         return suppressCharacter_ = true;
     }
 
     bool suppressCharacter() const { return suppressCharacter_; }
     std::uint8_t paddle(int axis) const {
-        const bool negative = held_[axis == 0 ? Left : Up] >= 0;
-        const bool positive = held_[axis == 0 ? Right : Down] >= 0;
+        const bool negative = held(axis == 0 ? Left : Up);
+        const bool positive = held(axis == 0 ? Right : Down);
         return negative == positive ? 128 : negative ? 0 : 255;
     }
-    bool button(int index) const { return held_[index == 0 ? Fire0 : Fire1] >= 0; }
+    bool button(int index) const { return held(index == 0 ? Fire0 : Fire1); }
 
 private:
+    struct Held { int token; Control control; };
+
+    bool held(Control control) const {
+        return std::any_of(held_.begin(), held_.end(),
+                           [control](const Held& h) { return h.control == control; });
+    }
+
     bool active_ = false;
     bool suppressCharacter_ = false;
-    std::array<int, 6> held_{-1, -1, -1, -1, -1, -1};
+    std::vector<Held> held_;
 };
 } // namespace pom2

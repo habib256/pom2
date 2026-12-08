@@ -65,5 +65,16 @@ int main()
     assert(j.key(263, J::Left, true, true, false));
     assert(j.paddle(0) == 0);
     assert(!j.key(-1, J::None, true, false, false));
+
+    // Two physical keys may map to the same button over a layout change.
+    for (const int firstRelease : {'W', 'Z'}) {
+        const int secondRelease = firstRelease == 'W' ? 'Z' : 'W';
+        assert(j.key('W', J::Fire1, true, false, false));
+        assert(j.key('Z', J::Fire1, true, false, false));
+        assert(j.key(firstRelease, J::None, false, false, false));
+        assert(j.button(1));
+        assert(j.key(secondRelease, J::None, false, false, false));
+        assert(!j.button(1));
+    }
     return 0;
 }
