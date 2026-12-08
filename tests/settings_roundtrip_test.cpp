@@ -558,6 +558,37 @@ int main()
         s.restore("slot_5_card", emptyOnPurpose);
         assert(s.has("slot_5_card"));                  // "" is a statement
         assert(s.getString("slot_5_card", "smartport35").empty());
+
+        s.setString("disk", "missing.po");
+        s.holdUnresolvedPath("disk");
+        s.setString("disk", "");
+        assert(s.getString("disk") == "missing.po");
+        const auto held = s.capture("disk");
+        s.setString("disk", "replacement.po");
+        s.restore("disk", held);
+        s.setString("disk", "");
+        assert(s.getString("disk") == "missing.po");
+        s.restore("disk", {true, ""});
+        assert(s.has("disk") && s.getString("disk", "fallback").empty());
+
+        s.setString("disk", "missing-again.po");
+        s.holdUnresolvedPath("disk");
+        s.erase("disk");
+        s.setString("disk", "");
+        assert(s.has("disk") && s.getString("disk", "fallback").empty());
+    }
+
+    // Reusing an instance must load a replacement store, including defaults
+    // when the settings file has been removed in the meantime.
+    {
+        pom2::Settings s;
+        const fs::path file(s.getStorePath());
+        { std::ofstream out(file); out << "previous=one\n"; }
+        assert(s.load() && s.has("previous"));
+        { std::ofstream out(file); out << "current=two\n"; }
+        assert(s.load() && s.getString("current") == "two" && !s.has("previous"));
+        fs::remove(file);
+        assert(!s.load() && s.empty());
     }
 
     // ── A setting the MACHINE has to take leaves nothing behind on refusal ──

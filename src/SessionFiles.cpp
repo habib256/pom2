@@ -11,6 +11,8 @@
 #include "Memory.h"
 #include "Utf8Path.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -112,7 +114,10 @@ std::filesystem::path sessionTarget(const std::string& path, bool replace, std::
     const auto target = replace
         ? std::filesystem::weakly_canonical(requested, ec)
         : std::filesystem::weakly_canonical(requested.parent_path(), ec) / requested.filename();
-    if (ec || target.extension() != ".pom2session") {
+    auto suffix = pom2::utf8(target.extension());
+    std::transform(suffix.begin(), suffix.end(), suffix.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    if (ec || suffix != ".pom2session") {
         error = "session path must resolve to a .pom2session file"; return {};
     }
     return target;

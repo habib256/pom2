@@ -210,6 +210,16 @@ void optionalSections()
            back.breakpoints[0].at.addr == 0x0803);
 }
 
+void uppercaseSessionSuffix()
+{
+    Machine m;
+    const auto path = pom2test::tempPath("pom2-uppercase-session.POM2SESSION");
+    std::string error;
+    assert(saveSessionFile(*m.c, path, error));
+    assert(loadSessionFile(*m.c, path, error));
+    std::filesystem::remove(pom2::fsPath(path));
+}
+
 void refused()
 {
     std::puts("malformed compressed sessions are refused, the machine untouched");
@@ -320,6 +330,7 @@ int main()
     streams();
     roundTrip();
     optionalSections();
+    uppercaseSessionSuffix();
     refused();
     sizes();
     std::puts("session_container: ok");
