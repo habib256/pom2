@@ -874,6 +874,59 @@ std::vector<uint8_t> makeVgm(uint32_t rawClock, uint8_t type, uint8_t flags)
     return v;
 }
 
+void testTuneImportAndEndPosition()
+{
+    int failures = 0;
+    auto check = [&](bool ok, const char* name) {
+        if (!ok) { std::fprintf(stderr, "FAIL: %s\n", name); ++failures; }
+    };
+    AyTimeline t;
+    std::string err;
+    for (const std::string id : {"YM2!", "YM3!", "YM3b"}) {
+        std::vector<uint8_t> file(id.begin(), id.end());
+        file.resize(4 + 27 + (id == "YM3b" ? 4 : 0));
+        check(!loadTune(file, t, err), id.c_str());
+    }
+    for (const std::string& title : {std::string(u8"Démo"), std::string("D\xe9mo")}) {
+        auto file = makeYm5(2000000, 50);
+        file.insert(file.begin() + 34, title.begin(), title.end());
+        check(loadTune(file, t, err) && t.title == u8"Démo",
+              title.size() == 5 ? "UTF-8 YM title" : "legacy YM title");
+    }
+
+    auto tagged = [&](int field, const std::u16string& text) {
+        auto file = makeVgm(2000000, 0, 0);
+        const auto start = file.size();
+        file.insert(file.end(), {'G','d','3',' ', 0,1,0,0, 0,0,0,0});
+        for (int i = 0; i < 11; ++i) {
+            if (i == field) for (char16_t ch : text) {
+                file.push_back(static_cast<uint8_t>(ch));
+                file.push_back(static_cast<uint8_t>(ch >> 8));
+            }
+            file.insert(file.end(), {0,0});
+        }
+        putLe32At(file, start + 8, static_cast<uint32_t>(file.size() - start - 12));
+        putLe32At(file, 0x14, static_cast<uint32_t>(start - 0x14));
+        putLe32At(file, 0x04, static_cast<uint32_t>(file.size() - 4));
+        return loadTune(file, t, err);
+    };
+    check(tagged(0, u"Écho") && t.title == u8"Écho", "GD3 accented title");
+    check(tagged(0, u"\U0001f3b5") && t.title == u8"\U0001f3b5", "GD3 surrogate pair");
+    check(tagged(1, u"音") && t.title == u8"音", "GD3 Japanese title only");
+    check(tagged(7, u"山") && t.author == u8"山", "GD3 Japanese author only");
+
+    AyKeysEngine engine;
+    auto tune = std::make_unique<AyTimeline>();
+    tune->tickRate = 60;
+    tune->lengthTicks = 1;
+    engine.setSampleRate(22050); // 367.5 samples per tick
+    assert(engine.loadTune(std::move(tune)));
+    engine.play();
+    render(engine, 500);
+    check(engine.status().ended && engine.status().tick == 1, "end at fractional sample");
+    assert(!failures);
+}
+
 void testClockSources()
 {
     AyTimeline t;
@@ -1505,6 +1558,7 @@ int main()
     testEngineTiming();
     testSeekTransport();
     testKeyboardAcrossCpuStop();
+    testTuneImportAndEndPosition();
     testClockSources();
     testRescaleMatrix();
     testLhaArchive();

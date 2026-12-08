@@ -305,7 +305,8 @@ void AyKeysEngine::render(float* left, float* right, int frames)
         right[i] = dcR_.process((b + k) * (1.0f / 3.0f)) * kOutputGain;
     }
     if (tune_ && tune_->tickRate) {
-        const uint64_t tick = passStartTick_ + sampleInPass_ * tune_->tickRate / rate_;
+        const uint64_t tick = stEnded_.load(std::memory_order_relaxed) ? tune_->lengthTicks :
+                              passStartTick_ + sampleInPass_ * tune_->tickRate / rate_;
         stTick_.store(static_cast<uint32_t>(std::min<uint64_t>(tick, tune_->lengthTicks)),
                       std::memory_order_relaxed);
     }
