@@ -87,7 +87,25 @@ inline const char* kSfxBank =
     "sfx_door_chime:\n .byte 94,220, 0,23, 119,255, 119,165, 0,0\n"
     "sfx_triplet_fill:\n .byte 182,35, 0,18, 182,35, 0,18, 182,35, 0,35, 132,55, 0,24, 220,90, 0,0\n"
     "sfx_minor_arpeggio:\n .byte 191,65, 160,78, 126,99, 94,132, 0,30, 126,140, 160,180, 0,0\n"
-    "sfx_victory_fanfare:\n .byte 126,114, 0,16, 126,66, 0,16, 97,148, 77,190, 62,230, 62,160, 0,0\n";
+    "sfx_victory_fanfare:\n .byte 126,114, 0,16, 126,66, 0,16, 97,148, 77,190, 62,230, 62,160, 0,0\n"
+
+    // Everyday sounds: a shutter and its return, a carriage bell and lever.
+    "sfx_camera_shutter:\n .byte 25,8, 118,5, 226,12, 0,44, 153,9, 64,6, 0,0\n"
+    "sfx_typewriter_return:\n .byte 34,240, 0,48, 155,5, 32,3, 140,5, 35,3, 125,5, 39,3, "
+    "111,6, 45,3, 98,6, 0,11, 243,20, 0,0\n"
+    // A pinball rattling between bumpers, and a marble settling on a hard floor.
+    "sfx_pinball_bumpers:\n .byte 195,24, 55,92, 0,62, 177,20, 42,115, 0,27, 216,23, 71,102, 0,0\n"
+    "sfx_marble_bounce:\n .byte 69,23, 0,176, 69,20, 0,114, 69,17, 0,75, 69,14, "
+    "0,49, 69,11, 0,32, 69,8, 0,20, 69,5, 0,12, 69,3, 0,0\n"
+    // Breath-length phrases and irregular little impacts.
+    "sfx_cuckoo:\n .byte 116,184, 0,18, 147,208, 0,190, 116,172, 0,18, 147,212, 0,0\n"
+    "sfx_rain_on_tin:\n .byte 44,9, 0,81, 102,7, 0,13, 61,10, 0,50, 37,9, 0,7, "
+    "85,12, 0,92, 55,8, 0,22, 111,7, 0,33, 49,10, 0,0\n"
+    // A slow theremin vibrato and a modem switching between mark and space.
+    "sfx_theremin:\n .byte 167,64, 144,72, 125,80, 110,90, 97,110, 93,57, 97,57, "
+    "101,57, 97,57, 93,57, 97,57, 101,57, 110,82, 125,62, 146,40, 0,0\n"
+    "sfx_modem_connect:\n .byte 78,240, 0,45, 43,255, 43,200, 0,18, 78,28, 43,50, "
+    "78,14, 43,24, 78,29, 43,25, 78,14, 43,73, 78,14, 43,48, 78,42, 0,0\n";
 
 }  // namespace sfxbeep
 
