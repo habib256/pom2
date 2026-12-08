@@ -89,6 +89,7 @@ uint64_t sampleAt(const Capture& c, uint64_t cycle)
 
 std::vector<uint8_t> encodeVgm(const Capture& c)
 {
+    if (c.endCycle < c.startCycle) return {};
     constexpr std::size_t kHeader = 0x100;
     const double roundedClock = std::round(c.busHz);
     const uint64_t endSample = sampleAt(c, c.endCycle);
@@ -112,31 +113,31 @@ std::vector<uint8_t> encodeVgm(const Capture& c)
 
     uint64_t at = 0;
     for (const Write& w : c.writes) {
+        if (w.cycle < c.startCycle) continue;
+        if (w.cycle > c.endCycle) break;
         if (w.chip >= chips) continue;
         if (w.reg != kResetReg && w.reg > 13) continue;   // the I/O ports make no sound
         const uint64_t s = sampleAt(c, w.cycle);
-        if (s > UINT32_MAX) return {};
         if (s > at) { appendWait(o, s - at); at = s; }
         if (w.reg == kResetReg)
             for (uint8_t r = 0; r < 14; ++r) appendAyWrite(o, w.chip, r, 0);
         else
             appendAyWrite(o, w.chip, w.reg, w.val);
     }
-    const uint64_t total = std::max(at, endSample);
-    if (total > at) appendWait(o, total - at);
+    if (endSample > at) appendWait(o, endSample - at);
     o.push_back(0x66);                                  // end of sound data
 
     if (o.size() - 4 > UINT32_MAX) return {};
     putLe32(o, 0x04, static_cast<uint32_t>(o.size() - 4));   // EOF offset
-    putLe32(o, 0x18, static_cast<uint32_t>(total));
+    putLe32(o, 0x18, static_cast<uint32_t>(endSample));
     return o;
 }
 
 std::vector<uint8_t> encodeYm5(const Capture& c, int chip, const std::string& title)
 {
-    chip = std::clamp(chip, 0, 1);
+    if (chip < 0 || chip > 1 || chip >= c.chips || c.endCycle < c.startCycle) return {};
     const uint64_t cpf = static_cast<uint64_t>(std::max(1, c.cyclesPerFrame));
-    const uint64_t end = std::max(c.endCycle, c.startCycle);
+    const uint64_t end = c.endCycle;
     const uint64_t span = end - c.startCycle;
     const uint64_t frames = std::max<uint64_t>(1, span / cpf + (span % cpf != 0));
     const double clock = std::round(c.busHz);
