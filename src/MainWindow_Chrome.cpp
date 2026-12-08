@@ -733,6 +733,71 @@ void MainWindow::renderMenuBar()
             ImGui::TextDisabled("Mounted disks survive the switch.");
             ImGui::EndMenu();
         }
+        // CPU type selector — removed with the Machine menu's realignment of
+        // f298f092 (2026-12-08) while the setting stayed read at every
+        // launch and profile switch, so a stored NMOS / 65C02 choice could no
+        // longer be undone; put back the same day. Three settings:
+        //   * Auto (profile default) — NMOS for II/II+, CMOS for IIe/IIc/IIc+
+        //   * NMOS 6502 — force NMOS regardless of profile (e.g. test
+        //     IIe NMOS-unenhanced behaviour)
+        //   * 65C02 — force CMOS (e.g. run NMOS-era software on 65C02)
+        // Persisted to settings as `cpu_mode_override` so the choice
+        // survives a relaunch. A profile switch re-applies the override.
+        M6502::CpuMode curCpu;
+        { auto st = controller->lockState(); curCpu = st.cpu().getCpuMode(); }
+        const std::string curOverride = settings->getString("cpu_mode_override", "auto");
+        if (ImGui::BeginMenu(ICON_FA_MICROCHIP "  CPU")) {
+            const auto& cfg = pom2::profileConfig(activeProfile);
+            // CMOS-only machines (//c, //c+, enhanced //e, PAL variants) have
+            // a 65C02 soldered in — an NMOS override is physically impossible
+            // AND freezes their 65C02 ROMs (KIL opcodes). resolveCpuMode()
+            // clamps it; mirror that here so the menu can't re-arm the freeze.
+            const bool cmosOnly = (cfg.defaultCpu == M6502::CpuMode::CMOS);
+            const char* profileLabel = cmosOnly ? "65C02" : "NMOS 6502";
+            char autoLabel[64];
+            std::snprintf(autoLabel, sizeof(autoLabel),
+                "Auto (profile default: %s)", profileLabel);
+            if (ImGui::MenuItem(autoLabel, nullptr, curOverride == "auto")) {
+                settings->setString("cpu_mode_override", "auto");
+                settings->save();
+                auto st = controller->lockState();
+                st.cpu().setCpuMode(cfg.defaultCpu);
+                controller->rewind().clear();   // its frames name the other CPU
+            }
+            ImGui::BeginDisabled(cmosOnly);
+            // On a CMOS-only profile the NMOS override is inert (clamped), so
+            // never show it checked there — the running CPU is 65C02.
+            if (ImGui::MenuItem(ICON_FA_MICROCHIP "  NMOS 6502", nullptr,
+                                !cmosOnly &&
+                                (curOverride == "nmos" ||
+                                 (curOverride == "auto" && curCpu == M6502::CpuMode::NMOS
+                                  && curOverride != "65c02")))) {
+                settings->setString("cpu_mode_override", "nmos");
+                settings->save();
+                auto st = controller->lockState();
+                st.cpu().setCpuMode(M6502::CpuMode::NMOS);
+                controller->rewind().clear();   // its frames name the other CPU
+            }
+            ImGui::EndDisabled();
+            if (ImGui::MenuItem(ICON_FA_MICROCHIP "  65C02 (CMOS)", nullptr,
+                                curOverride == "65c02" ||
+                                (curOverride == "auto" && curCpu == M6502::CpuMode::CMOS
+                                 && curOverride != "nmos"))) {
+                settings->setString("cpu_mode_override", "65c02");
+                settings->save();
+                auto st = controller->lockState();
+                st.cpu().setCpuMode(M6502::CpuMode::CMOS);
+                controller->rewind().clear();   // its frames name the other CPU
+            }
+            ImGui::Separator();
+            ImGui::TextDisabled("NMOS = original 1975. Disables");
+            ImGui::TextDisabled("STZ/BRA/PHX/etc. and SMB/RMB/");
+            ImGui::TextDisabled("BBR/BBS extensions.");
+            ImGui::TextDisabled("Override persists across profile");
+            ImGui::TextDisabled("switches (NMOS ignored on 65C02-");
+            ImGui::TextDisabled("only models: //c, //c+, enh. //e).");
+            ImGui::EndMenu();
+        }
 #ifndef __EMSCRIPTEN__
         if (ImGui::MenuItem("Save configuration profile as...", nullptr, false,
                             !settingsReadOnly() && !sessionMachineActive_))
