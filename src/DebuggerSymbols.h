@@ -24,10 +24,13 @@ inline std::string_view debuggerTextWithoutBom(std::string_view text)
 }
 
 class DebuggerSymbols {
+    static bool hexPrefix(std::string_view text) {
+        return text.substr(0, 2) == "0x" || text.substr(0, 2) == "0X";
+    }
 public:
     static bool address(std::string_view text, uint16_t& out) {
         if (!text.empty() && text.front() == '$') text.remove_prefix(1);
-        else if (text.size() > 2 && text.substr(0, 2) == "0x") text.remove_prefix(2);
+        else if (hexPrefix(text)) text.remove_prefix(2);
         if (text.empty()) return false;
         unsigned value = 0;
         const auto result = std::from_chars(text.data(), text.data() + text.size(), value, 16);
@@ -37,10 +40,14 @@ public:
         return true;
     }
 
-    bool resolve(std::string_view name, uint16_t& out) const {
+    bool resolveName(std::string_view name, uint16_t& out) const {
         const auto it = names_.find(std::string(name));
         if (it != names_.end()) { out = it->second.addr; return true; }
-        return address(name, out);
+        return false;
+    }
+
+    bool resolve(std::string_view name, uint16_t& out) const {
+        return resolveName(name, out) || address(name, out);
     }
 
     bool resolveLocation(std::string_view text, DebugAddress& out) const {
@@ -51,7 +58,7 @@ public:
         const auto target = qualified ? text.substr(colon + 1) : text;
         // A numeric prefix explicitly selects an address, even when a label
         // happens to use that spelling. Bare tokens can still name labels.
-        if ((target.substr(0, 1) == "$" || target.substr(0, 2) == "0x") && address(target, value.addr)) {
+        if ((target.substr(0, 1) == "$" || hexPrefix(target)) && address(target, value.addr)) {
             out = value;
             return true;
         }
@@ -94,15 +101,19 @@ public:
             ++number;
             const auto comment = line.find_first_of(";#");
             if (comment != std::string::npos) line.resize(comment);
+            const auto equals = line.find('=');
+            if (equals != std::string::npos && line.find('=', equals + 1) == std::string::npos) line.replace(equals, 1, " = ");
             std::istringstream words(line);
             std::string first, second, third, extra, name, value;
             if (!(words >> first)) continue;
             words >> second >> third >> extra;
-            if (first == "al" && !third.empty() && extra.empty()) {
+            const bool assignment = second == "=" || (second.size() == 3 &&
+                (second[0] == 'e' || second[0] == 'E') && (second[1] == 'q' || second[1] == 'Q') &&
+                (second[2] == 'u' || second[2] == 'U'));
+            if (first == "al" && !assignment && !third.empty() && extra.empty()) {
                 value = second;
                 name = third;
-            } else if ((second == "=" || second == "EQU" || second == "equ") &&
-                       !third.empty() && extra.empty()) {
+            } else if (assignment && !third.empty() && extra.empty()) {
                 name = first;
                 value = third;
             } else if (!second.empty() && third.empty()) {
@@ -115,7 +126,6 @@ public:
             // used to refuse the whole file, and with it every label of the
             // program. They are skipped and counted; an AppleWin or VICE
             // line that does not parse is still an error, as is a conflict.
-            const bool assignment = second == "=" || second == "EQU" || second == "equ";
             const bool validName = !name.empty() && name.size() <= 255 &&
                 name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.$@:") == std::string::npos;
             DebugAddress addr;

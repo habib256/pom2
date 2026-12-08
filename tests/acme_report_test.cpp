@@ -582,6 +582,21 @@ void testDebuggerTextImports()
     assert(map.lookup({0x0800, {}})->line == 10);
 }
 
+void testImportedAssemblyLabels()
+{
+    pom2::DebuggerSymbols symbols;
+    std::string error;
+    uint16_t address = 0;
+    assert(symbols.load("first=$1234\nBEEF Equ $1234\nFEED = aux1:0X2345\nal=$3456", error));
+    assert(symbols.resolveName("first", address) && address == 0x1234);
+    assert(symbols.resolveName("BEEF", address) && address == 0x1234);
+    assert(symbols.resolveName("FEED", address) && address == 0x2345);
+    assert(symbols.resolveName("al", address) && address == 0x3456);
+    assert(!symbols.resolveName("CAFE", address));
+    assert(!symbols.load("broken==$1234", error));
+    assert(symbols.label(0x1234) == "first");
+}
+
 void testAssignmentsAndLocale()
 {
     const std::string head = "\n; ******** Source: symbols.a\n";
@@ -623,6 +638,7 @@ int main()
 {
     testLabelFileConstants();
     testDebuggerTextImports();
+    testImportedAssemblyLabels();
     testAssignmentsAndLocale();
     testRealAcme097();
     testTrunkMacroBanners();

@@ -51,18 +51,30 @@ bool assemble6502(const std::string& source, uint16_t pc, Cpu6502Set set,
 {
     error.clear();
     auto fail = [&](const char* why) { error = why; return false; };
-    const auto comment = source.find(';');
-    std::string text = source.substr(0, comment);
+    const auto first = source.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return fail("Enter an instruction.");
+    const auto last = source.find_last_not_of(" \t\r\n");
+    std::string text = source.substr(first, last - first + 1);
+    if (text.find_first_of("\r\n") != std::string::npos) return fail("Enter one instruction per line.");
+    const auto comment = text.find(';');
+    if (comment != std::string::npos) text.resize(comment);
     for (char& c : text) c = char(std::toupper(static_cast<unsigned char>(c)));
-    const auto begin = text.find_first_not_of(" \t\r\n");
-    if (begin == std::string::npos) return fail("Enter an instruction.");
-    text.erase(0, begin);
+    if (text.empty()) return fail("Enter an instruction.");
     const auto split = text.find_first_of(" \t\r\n");
     const std::string mnemonic = text.substr(0, split);
     if (mnemonic == "???") return fail("Unknown mnemonic.");
     std::string operand = split == std::string::npos ? "" : text.substr(split);
+    // Spaces may surround punctuation, but cannot splice two numeric tokens.
+    for (auto space = operand.find_first_of(" \t"); space != std::string::npos;) {
+        const auto next = operand.find_first_not_of(" \t", space);
+        if (next == std::string::npos) break;
+        if (space && std::isalnum(static_cast<unsigned char>(operand[space - 1])) &&
+            std::isalnum(static_cast<unsigned char>(operand[next])))
+            return fail("Unexpected space inside operand.");
+        space = operand.find_first_of(" \t", next);
+    }
     operand.erase(std::remove_if(operand.begin(), operand.end(),
-        [](unsigned char c) { return std::isspace(c); }), operand.end());
+        [](char c) { return c == ' ' || c == '\t'; }), operand.end());
     AddrMode mode = AM_IMP, fallback = AM_IMP;
     unsigned value = 0, target = 0;
     bool wide = false;
