@@ -126,6 +126,7 @@ public:
     void play();
     void pause();
     void stop();                       // back to the start, silent
+    bool seek(uint32_t tick);           // keep playing or paused at the new position
     void setLoop(bool loop);
     void setVoicing(pom2::ay::Voicing v);
     /// The clock the three chips run at (the window's target: Spectrum,
@@ -155,13 +156,18 @@ public:
     static constexpr float kOutputGain = 0.35f;
 
 private:
-    enum class Op : uint8_t { Load, Play, Pause, Stop, Loop, Voicing, Clock, KeyWrite };
+    enum class Op : uint8_t { Load, Play, Pause, Stop, Seek, Loop, Voicing, Clock, KeyWrite };
+    using RegisterImage = std::array<std::array<uint8_t, 16>, 2>;
+    static constexpr std::size_t kSeekStride = 1024;
     struct Command {
         Op       op = Op::Play;
         uint8_t  a = 0, b = 0;
         uint32_t gen = 0;
         double   d = 0.0;
         const AyTimeline* tune = nullptr;
+        uint32_t tick = 0;
+        std::size_t nextEvent = 0;
+        RegisterImage registers{};
     };
 
     // audio thread
@@ -176,6 +182,7 @@ private:
     // UI thread
     std::vector<std::pair<uint32_t, std::unique_ptr<AyTimeline>>> owned_;
     uint32_t nextGen_ = 0;
+    std::vector<RegisterImage> seekPoints_;  // registers after each kSeekStride writes
 
     // audio -> UI
     std::atomic<uint32_t> ackGen_{0};

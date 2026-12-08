@@ -88,48 +88,22 @@ inline void mixSourcesInto(float* output, int frameCount,
     std::memset(output, 0,
                 static_cast<size_t>(frameCount) * kMixChannels * sizeof(float));
 
-
-    // Machine halted (see setSuspended): emit the silence the memset already
-    // wrote and DON'T call the sources at all. Calling them would let the
-    // free-running generators keep droning while the CPU that feeds them is
-    // parked, and would walk the speaker's cycle cursor past a frozen
-    // Memory::cycleCounter. The meters still bleed off on the usual 0.85
-    // envelope so the mixer's needles fall to zero instead of freezing at
-    // whatever the last live buffer measured.
-    if (p.suspended) {
-        for (AudioSource* src : sources) {
-            const float peak = src->lastBufferPeak.load(std::memory_order_relaxed);
-            src->lastBufferPeak.store(peak * 0.85f, std::memory_order_relaxed);
-        }
-        st.peakL.store(st.peakL.load(std::memory_order_relaxed) * 0.85f,
-                           std::memory_order_relaxed);
-        st.peakR.store(st.peakR.load(std::memory_order_relaxed) * 0.85f,
-                           std::memory_order_relaxed);
-        // …and the CRACKLE tally goes to zero with them (bug hunt #19). The
-        // early return skips both tally blocks, so `clicksPerSecond` used to
-        // freeze at its last live value for the whole pause: the panel then
-        // accused a stopped machine of crackling, which is exactly the
-        // diagnostic this column exists to make trustworthy. The trace
-        // scratch is reset too, so the first buffer after the resume does
-        // not book a jump against a pre-pause sample.
-        for (AudioSource* src : sources) {
-            src->clicksPerSecond.store(0.0f, std::memory_order_relaxed);
-            src->traceLastL_ = src->traceLastR_ = 0.0f;
-            src->traceJumps_ = src->traceFrames_ = 0;
-        }
-        st.clicks.store(0.0f, std::memory_order_relaxed);
-        st.masterGainPrimed = false;   // the resume re-primes, it does not fade in
-        st.traceLastL = st.traceLastR = 0.0f;
-        st.traceJumps = st.traceFrames = 0;
-        return;
-    }
-
     if (static_cast<int>(st.tmpL.size()) < frameCount) {
         st.tmpL.resize(static_cast<size_t>(frameCount));
         st.tmpR.resize(static_cast<size_t>(frameCount));
     }
 
+    bool mixedSource = false;
     for (AudioSource* src : sources) {
+        if (p.suspended && !src->playsWhileCpuStopped()) {
+            const float peak = src->lastBufferPeak.load(std::memory_order_relaxed);
+            src->lastBufferPeak.store(peak * 0.85f, std::memory_order_relaxed);
+            src->clicksPerSecond.store(0.0f, std::memory_order_relaxed);
+            src->traceLastL_ = src->traceLastR_ = 0.0f;
+            src->traceJumps_ = src->traceFrames_ = 0;
+            continue;
+        }
+        mixedSource = true;
         // Zero the temp buffer before each source. The AudioSource
         // contract is *either* assign (Speaker, Cassette, Mockingboard
         // all do `output[i] = ...`) *or* mix additively starting from
@@ -223,6 +197,16 @@ inline void mixSourcesInto(float* output, int frameCount,
         const float decayedSrc =
             srcPeak > prevSrc * 0.85f ? srcPeak : prevSrc * 0.85f;
         src->lastBufferPeak.store(decayedSrc, std::memory_order_relaxed);
+    }
+
+    if (p.suspended && !mixedSource) {
+        st.peakL.store(st.peakL.load(std::memory_order_relaxed) * 0.85f, std::memory_order_relaxed);
+        st.peakR.store(st.peakR.load(std::memory_order_relaxed) * 0.85f, std::memory_order_relaxed);
+        st.clicks.store(0.0f, std::memory_order_relaxed);
+        st.masterGainPrimed = false;
+        st.traceLastL = st.traceLastR = 0.0f;
+        st.traceJumps = st.traceFrames = 0;
+        return;
     }
 
     // Master gain + mute, then clamp. Snapshot atomics once per buffer

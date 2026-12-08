@@ -29,8 +29,7 @@
 #ifndef POM2_AY_KEYS_HOST_H
 #define POM2_AY_KEYS_HOST_H
 
-#include "AudioSource.h"
-#include "aykeys/AyKeysEngine.h"
+#include "AyKeysAudio.h"
 #include "aykeys/IAyKeysHost.h"
 
 #include <cstdint>
@@ -38,21 +37,6 @@
 #include <vector>
 
 class EmulationController;
-
-/// The AY Keyboard's audio source: a native stereo source (a two-chip tune
-/// sits left / right as on a Mockingboard), rendered by the engine.
-class AyKeysAudio final : public AudioSource, public RateAware
-{
-public:
-    aykeys::AyKeysEngine& engine() { return engine_; }
-
-    void fillAudioBuffer(float* output, int frameCount) override;
-    bool fillAudioBufferStereo(float* left, float* right, int frameCount) override;
-    void setSampleRate(uint32_t hz) override { engine_.setSampleRate(hz); }
-
-private:
-    aykeys::AyKeysEngine engine_;
-};
 
 class Pom2AyKeysHost final : public aykeys::IAyKeysHost
 {

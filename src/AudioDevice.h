@@ -124,14 +124,14 @@ public:
         return mix_.clicks.load(std::memory_order_relaxed);
     }
 
-    /// Silence the whole bus without touching any source's state or the
+    /// Suspend machine audio without changing any source's state or the
     /// user's mixer settings. The emulated machine can be halted (toolbar
     /// pause, a debugger breakpoint, a profile switch, a rewind scrub) while
     /// the host device keeps calling us at 60-ish buffers a second: the
     /// free-running sources — the AY generators on a Mockingboard/Phasor,
     /// the floppy motor loop — have no idea the CPU stopped and go on
     /// droning the last register set for as long as the machine is paused.
-    /// `EmulationController::setMode` drives this: silent unless Running.
+    /// `EmulationController::setMode` drives this. Host instruments can keep playing.
     /// Suspending here rather than in each source also freezes the speaker's
     /// cycle→sample cursor, which is what the consumer-ahead re-anchor in
     /// `SpeakerDevice::fillAudioBuffer` exists to repair after a pause.

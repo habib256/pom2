@@ -21,28 +21,6 @@
 #include "NativeFileDialog.h"
 #include "ZipMember.h"
 
-#include <algorithm>
-
-void AyKeysAudio::fillAudioBuffer(float* output, int frameCount)
-{
-    // The mono path (a mixer that does not take the stereo one): render in
-    // stack-sized pieces and fold, so the audio thread never allocates.
-    constexpr int kChunk = 256;
-    float l[kChunk], r[kChunk];
-    for (int done = 0; done < frameCount;) {
-        const int n = std::min(kChunk, frameCount - done);
-        engine_.render(l, r, n);
-        for (int i = 0; i < n; ++i) output[done + i] = 0.5f * (l[i] + r[i]);
-        done += n;
-    }
-}
-
-bool AyKeysAudio::fillAudioBufferStereo(float* left, float* right, int frameCount)
-{
-    engine_.render(left, right, frameCount);
-    return true;
-}
-
 double Pom2AyKeysHost::mockingboardClockHz() const
 {
     // The AY's pin 22 is the slot's phase-0 line: the BUS clock of the
