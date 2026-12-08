@@ -11350,10 +11350,11 @@ pom2_add_headless_test(test_text_art
 # a key that wrote nothing starts no typing run, a hidden tab keeps its page
 # and undo history while a true open follows the screen, Ctrl+V ends the
 # typing, a key mid-drag is ignored, stale status lines go (review of
-# 2026-12-05). The picture decoder is a refusing stand-in in the test.
+# 2026-12-05). The picture loader also runs against the real decoder.
 pom2_add_headless_test(test_text_editor_keys
     NAME text_editor_keys TIMEOUT 15 PORTABLE
     SOURCES text_editor_keys_test.cpp
+            ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrImageDecode.cpp
             ${CMAKE_SOURCE_DIR}/src/textpaint/TextArt.cpp
             ${CMAKE_SOURCE_DIR}/src/textpaint/TextEditor.cpp
             ${CMAKE_SOURCE_DIR}/src/textpaint/TextEditor_Import.cpp

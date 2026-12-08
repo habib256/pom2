@@ -69,6 +69,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -504,6 +505,29 @@ void testPageBytes()
     CHECK(page[0x78] == 0 && page[0x478] == 0);
 }
 
+void testPictureBoundaries()
+{
+    const ta::Framing base;
+    const auto panorama = ta::frameRect(1600, 100, ta::fitWholePicture(1600, 100, base));
+    const auto portrait = ta::frameRect(100, 1600, ta::fitWholePicture(100, 1600, base));
+    CHECK(panorama.w >= 1600 && closeTo(panorama.x, 0));
+    CHECK(portrait.h >= 1600 && closeTo(portrait.y, 0));
+
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    for (const auto& moved : {ta::panFrame(800, 600, base, nan, 20),
+                              ta::zoomFrameAbout(800, 600, base, 2, nan, 300)})
+        CHECK(same(ta::frameRect(800, 600, moved), 0, 0, 800, 600));
+
+    ta::Art national;
+    national.codes.assign(960, tp::kBlank);
+    national.codes[0] = 0xFB;
+    CHECK(ta::toText(national, false, true, tp::NationalSet::French).substr(0, 3) == u8"é\n");
+    CHECK(tp::decodeScreenCode(0x41, true, true, false).attr == tp::Attr::Inverse);
+    national.codes[0] = 0x40;
+    CHECK(ta::toText(national, true, true, tp::NationalSet::French, false).substr(0, 3) == u8"à\n");
+    CHECK(ta::toText(national, true, true, tp::NationalSet::French).substr(0, 2) == "@\n");
+}
+
 void testFileNames()
 {
     namespace tf = textpaint::files;
@@ -516,6 +540,8 @@ void testFileNames()
     const tf::PagePair s = tf::savePair("PIC.AUX#060400", 0x0800);
     CHECK(s.main == "PIC#060800" && s.aux == "PIC.AUX#060800");
     CHECK(tf::savePair("PIC", 0x0400).main == "PIC#060400");
+    const auto nested = tf::savePair("PIC.AUX.aux#060400", 0x0800);
+    CHECK(tf::savePair(nested.main, 0x0800).main == nested.main);
 
     // A load: the picked file and the one beside it, under the PICKED tag.
     tf::PagePair l = tf::loadPair("PIC#060400");          // picked while on page 2
@@ -526,6 +552,9 @@ void testFileNames()
     CHECK(l.main == "pic#060800" && l.aux == "pic.aux#060800");
     l = tf::loadPair("PIC");                              // renamed without a tag
     CHECK(l.main == "PIC" && l.aux == "PIC.AUX");
+    const auto matchesMixed = [](const std::string& name) { return name == "PIC.aUx#060400"; };
+    CHECK(tf::findAuxSibling(tf::loadPair("PIC#060400").aux, matchesMixed) == "PIC.aUx#060400");
+    CHECK(tf::findAuxSibling(tf::loadPair("PIC#060800").aux, matchesMixed) == "PIC.AUX#060800");
 }
 
 // §9 — the Text tool.
@@ -762,6 +791,7 @@ int main()
     testTones();
     testFraming();
     testPageBytes();
+    testPictureBoundaries();
     testFileNames();
     testNational();
     testTypingCursor();

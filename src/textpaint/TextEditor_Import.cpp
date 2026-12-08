@@ -428,7 +428,9 @@ void TextEditor::renderImport()
                                              : "This character set cannot be read.");
     ImGui::SameLine();
     if (ImGui::Button("Copy as text")) {
-        ImGui::SetClipboardText(art::toText(imp.result, imp.alt, imp.traits.lowercase).c_str());
+        const auto nationalSet = nationalSetFromGlyphs(imp.glyphs.rows);
+        ImGui::SetClipboardText(art::toText(imp.result, imp.alt, imp.traits.lowercase,
+                                          nationalSet, imp.traits.mouseText).c_str());
         status = "The converted page is on the clipboard as text";
     }
     ImGui::EndDisabled();

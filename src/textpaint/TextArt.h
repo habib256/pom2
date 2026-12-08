@@ -77,7 +77,8 @@ enum class Mode : uint8_t { Shape, Density };
 /// Framing. The frame is the screen's 4:3 shape; at zoom 1 it is the largest
 /// 4:3 window that fits the picture. Zoom > 1 frames closer (up to 16x),
 /// zoom < 1 pulls back and the frame overhangs the picture, the margin black
-/// like the screen (down to 0.25x). The centre is in picture fractions.
+/// like the screen (down to 0.25x or far enough to fit a very wide or tall
+/// picture). The centre is in picture fractions.
 struct Framing {
     float zoom = 1.0f;
     float centerX = 0.5f;
@@ -163,7 +164,8 @@ int litDots(const GlyphRows& glyphs, uint8_t code);
 /// kRows lines of plain text: each code as the character it shows (an
 /// inverse or flashing one as its letter, MouseText as its index's capital,
 /// DEL — the checkerboard — as '#', never a raw $7F).
-std::string toText(const Art& art, bool altChar, bool lowercase);
+std::string toText(const Art& art, bool altChar, bool lowercase,
+                   NationalSet national = NationalSet::None, bool mouseText = true);
 
 /// The page bytes of `art`: 1 KB in 40 columns, [aux 1 KB][main 1 KB] in 80
 /// (TextPageModel.h cellBufferOffset). Holes stay `hole`.

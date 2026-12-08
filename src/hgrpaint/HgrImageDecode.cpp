@@ -32,13 +32,31 @@
 #include "Utf8Path.h"
 
 #include <filesystem>
+#include <memory>
 
 namespace hgrpaint {
+namespace {
+
+bool imageDimensionsFit(int w, int h)
+{
+    return w > 0 && h > 0 && w <= 2048 && h <= 2048 &&
+           static_cast<uint64_t>(w) * static_cast<uint64_t>(h) <= 4000000;
+}
+
+std::string imageDecodeError()
+{
+    const char* why = stbi_failure_reason();
+    return std::string("cannot decode image: ") + (why ? why : "unknown format");
+}
+
+} // namespace
 
 bool decodeImageFile(const std::string& path, int& w, int& h,
                      std::vector<uint8_t>& rgba, std::string& err)
 {
     w = h = 0;
+    rgba.clear();
+    err.clear();
     namespace fs = std::filesystem;
     std::error_code ec;
     constexpr std::uintmax_t kMaxSourceBytes = 64u * 1024u * 1024u;
@@ -47,22 +65,32 @@ bool decodeImageFile(const std::string& path, int& w, int& h,
         err = "image source is not a regular file or exceeds 64 MiB";
         return false;
     }
-    int channels = 0;
-    if (!stbi_info(path.c_str(), &w, &h, &channels) || w <= 0 || h <= 0 ||
-        w > 2048 || h > 2048 ||
-        static_cast<uint64_t>(w) * static_cast<uint64_t>(h) > 4000000ull) {
+    // Both operations use the same open stream, with the host's UTF-8 path
+    // handling. stb_image rewinds it after reading the header.
+    const std::unique_ptr<std::FILE, decltype(&std::fclose)> file(pom2::fopenUtf8(path, "rb"), std::fclose);
+    if (!file) { err = "cannot open image file"; return false; }
+    int width = 0, height = 0, channels = 0;
+    if (!stbi_info_from_file(file.get(), &width, &height, &channels)) {
+        err = imageDecodeError();
+        return false;
+    }
+    if (!imageDimensionsFit(width, height)) {
         err = "image dimensions exceed the 4-megapixel import limit";
-        w = h = 0;
         return false;
     }
-    unsigned char* pixels = stbi_load(path.c_str(), &w, &h, &channels, 4);
+    const std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
+        stbi_load_from_file(file.get(), &width, &height, &channels, 4), stbi_image_free);
     if (!pixels) {
-        const char* why = stbi_failure_reason();
-        err = std::string("cannot decode image: ") + (why ? why : "unknown format");
+        err = imageDecodeError();
         return false;
     }
-    rgba.assign(pixels, pixels + static_cast<size_t>(w) * h * 4);
-    stbi_image_free(pixels);
+    if (!imageDimensionsFit(width, height)) {
+        err = "image dimensions exceed the 4-megapixel import limit";
+        return false;
+    }
+    rgba.assign(pixels.get(), pixels.get() + static_cast<std::size_t>(width) * height * 4);
+    w = width;
+    h = height;
     return true;
 }
 

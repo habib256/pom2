@@ -240,11 +240,13 @@ private:
     // ── The machine's glyphs (the character grid, the status line) ────────
     hgrpaint::IHgrPaintHost::CharSetGlyphs glyphs;
     bool glyphsOk = false, glyphsAlt = false, pickerPhase = false;
+    bool glyphsMouseText = false;
     int  glyphsFrame = -1000;
     std::vector<uint32_t> pickerRgba;
     void* pickerTex = nullptr;
     void refreshGlyphs();
     bool lowercase() const { return !glyphsOk || glyphs.lowercase; }
+    bool mouseTextGlyphs() const { return !glyphsOk || glyphsAlt != altChar || glyphsMouseText; }
 
     // ── Layout (TextEditor_Layout.cpp) ────────────────────────────────────
     std::string status;
