@@ -75,6 +75,8 @@ void usage()
         ".dsk / .do (DOS sector order), or a .2mg (2IMG, ProDOS or DOS order; its\n"
         "header and chunks are kept, its lock bit honoured).\n"
         "\n"
+        "  --                         treat all following arguments as literal names\n"
+        "\n"
         "  ls [DIR]                   catalog of the volume, or of a directory\n"
         "  get PATH [HOSTFILE]        extract (a TXT file's line ends converted)\n"
         "  list PATH [HOSTFILE]       a BAS or INT program as a text listing\n"
@@ -112,6 +114,7 @@ bool writeHostFile(const std::string& path, const std::vector<uint8_t>& data)
 {
     std::ofstream f(pom2::fsPath(path), std::ios::binary | std::ios::trunc);
     f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+    f.close();
     return bool(f);
 }
 
@@ -199,6 +202,10 @@ int main(int argc, char** argv)
     std::vector<std::string> args;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
+        if (a == "--") {
+            args.insert(args.end(), argv + i + 1, argv + argc);
+            break;
+        }
         if (a == "-h" || a == "--help") { usage(); return 0; }
         if (a == "--raw") { raw = true; continue; }
         if (a == "--no-tokenize") { tokenize = false; continue; }

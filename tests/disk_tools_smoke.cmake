@@ -319,4 +319,35 @@ foreach(name IN ITEMS hello HeLlO)
     file(REMOVE "${WORK}/extracted.bas")
 endforeach()
 
+# Literal host names on both sides of a transfer, including a help switch
+# which previously returned success without creating the requested file.
+function(literal_transfer tool image source destination)
+    file(WRITE "${WORK}/${source}" "literal operand\n")
+    run(0 o "${tool}" ${ARGN} "${image}" put -- "${source}" ODD.TXT)
+    run(0 o "${tool}" "${image}" get ODD.TXT -- "${destination}")
+    file(READ "${WORK}/${destination}" actual)
+    if(NOT actual STREQUAL "literal operand\n")
+        message(FATAL_ERROR "${tool} failed to transfer a literal file name")
+    endif()
+
+    # With a zero-byte per-process limit, a small buffered write may succeed
+    # until close. Ignore SIGXFSZ so the CLI itself must report the error.
+    if(UNIX)
+        run(1 o sh -c "ulimit -f 0 && trap '' XFSZ && exec \"$@\"" sh
+            "${tool}" "${image}" get ODD.TXT limited-output)
+        expect("${o}" "write failed" "a failed output flush must be reported")
+    endif()
+endfunction()
+literal_transfer("${DOS}" d.dsk --help --raw -t T)
+literal_transfer("${PRODOS}" p.po -a --no-tokenize -t TXT)
+literal_transfer("${CPM}" cpm.dsk --text --binary --text)
+
+file(SHA256 "${WORK}/d.dsk" before)
+execute_process(COMMAND "${DOS}" -a "" d.dsk put notes.txt BADADDR
+                WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE code ERROR_VARIABLE err)
+file(SHA256 "${WORK}/d.dsk" after)
+if(NOT code EQUAL 1 OR NOT err MATCHES "hex address" OR NOT before STREQUAL after)
+    message(FATAL_ERROR "empty DOS load address must fail before editing the image")
+endif()
+
 message(STATUS "disk_tools_smoke: OK")
