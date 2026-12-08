@@ -1083,8 +1083,8 @@ public:
     }
 
     /// Paste a block of text. Line-endings normalised to CR ($0D) — `\r\n`,
-    /// `\r`, `\n` all collapse to one CR. Non-printable controls below
-    /// `$20` other than CR / HT are dropped silently. Capped at
+    /// `\r`, `\n` and Unicode line breaks become CR. DEL and non-printable
+    /// controls below `$20` other than line endings and HT are dropped. Capped at
     /// `kPasteMaxChars` so a runaway clipboard can't overwhelm the queue.
     /// Bytes are appended to an internal FIFO; after the strobe is cleared,
     /// the next `$C000` read promotes a byte. The ROM's strobe-and-poll loop

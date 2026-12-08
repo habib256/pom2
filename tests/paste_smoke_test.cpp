@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -126,8 +127,136 @@ static void testLineAtATimeAccelerated()
     std::printf("paste_smoke: the hold counts time under a 4x CPU OK\n");
 }
 
+static bool testKeyboardBoundaries()
+{
+    bool ok = true;
+    const auto check = [&](bool passed, const char* message) {
+        if (!passed) {
+            std::fprintf(stderr, "FAIL: %s\n", message);
+            ok = false;
+        }
+    };
+    const auto drain = [](Memory& mem) {
+        std::string text;
+        while (keyReady(mem)) text.push_back(static_cast<char>(consumeKey(mem)));
+        return text;
+    };
+    {
+        Memory mem;
+        mem.pasteText("A");
+        mem.queueKey('Z');
+        check(drain(mem) == "AZ", "a single latched paste byte comes before a live key");
+
+        pom2::Keyboard before;
+        before.pasteText("A", 1, false);
+        std::vector<uint8_t> saved;
+        before.appendSdkState(saved);
+        pom2::Keyboard restored;
+        check(restored.loadSdkState(saved.data(), saved.size(), true), "load a saved paste latch");
+        restored.queueKey('Z');
+        const auto first = restored.readLatch();
+        restored.clearStrobe();
+        check(first == ('A' | 0x80) && restored.readLatch() == ('Z' | 0x80),
+              "SDK state round-trips the ownership of a latched paste byte");
+    }
+    {
+        pom2::Keyboard keyboard;
+        keyboard.setKeyHeld(7, true);
+        keyboard.queueKey('X');
+        keyboard.stampRepeat(0, 100, 3);
+        keyboard.clearStrobe();
+        keyboard.pasteText("A", 1, false);
+        keyboard.serviceRepeat(4800);
+        check(keyboard.readLatch() == ('A' | 0x80), "repeat cannot overwrite the last latched paste byte");
+        keyboard.clearStrobe();
+        keyboard.serviceRepeat(5200);
+        check(keyboard.readLatch() == ('X' | 0x80), "repeat resumes after the paste");
+    }
+    {
+        pom2::Keyboard keyboard;
+        keyboard.pasteText("\rA", 2, false);
+        const bool returned = keyboard.readLatch() == ('\r' | 0x80);
+        keyboard.clearStrobe();
+        const bool waiting = keyboard.pasteHeld() && (keyboard.readLatch() & 0x80) == 0;
+        keyboard.releasePasteHold();
+        check(returned && waiting && keyboard.readLatch() == ('A' | 0x80),
+              "a leading Return in the paste also delays the next line");
+    }
+    {
+        Memory mem;
+        mem.pasteText("A\x7f" "B");
+        check(drain(mem) == "AB", "clipboard DEL is filtered");
+        mem.pasteRawKeys("\x7f", 1);
+        check(drain(mem) == "\x7f", "the raw input path still delivers DEL");
+    }
+    {
+        Memory mem;
+        mem.pasteText("A\xC2\x85" "B\xE2\x80\xA8" "C\xE2\x80\xA9" "D");
+        check(drain(mem) == "A\rB\rC\rD", "Unicode line breaks do not join pasted lines");
+    }
+    {
+        Memory mem;
+        mem.pasteText("A\r\x07\nB");
+        check(drain(mem) == "A\rB", "a filtered control inside CRLF does not create an extra Return");
+    }
+    {
+        pom2::Keyboard keyboard;
+        keyboard.setKeyHeld(7, true);
+        keyboard.queueKey(0x1B);
+        keyboard.setKeyHeld(7, true);
+        keyboard.powerOn();
+        check(keyboard.readLatch() == 0x9B, "duplicate key-down preserves the held Escape at power-on");
+    }
+    {
+        pom2::Keyboard before;
+        before.setKeyHeld(7, true);
+        before.queueKey('A');
+        before.clearStrobe();
+        std::vector<uint8_t> saved;
+        before.appendSdkState(saved);
+
+        pom2::Keyboard keyboard;
+        keyboard.setKeyHeld(7, true);
+        keyboard.queueKey('Z');
+        keyboard.stampRepeat(0, 100, 3);
+        check(keyboard.loadSdkState(saved.data(), saved.size(), true), "load the keyboard fixture");
+        keyboard.serviceRepeat(4800);
+        check(!keyboard.repeatArmed() && (keyboard.readLatch() & 0x80) == 0,
+              "loading SDK state cancels repeats scheduled on the old clock");
+    }
+    {
+        pom2::Keyboard keyboard;
+        keyboard.setKeyHeld(7, true);
+        keyboard.queueKey('X');
+        keyboard.stampRepeat(20'000, 100, 3);
+        keyboard.powerOn();
+        keyboard.clearStrobe();
+        keyboard.stampRepeat(0, 100, 3);
+        keyboard.serviceRepeat(4799);
+        const bool waited = (keyboard.readLatch() & 0x80) == 0;
+        keyboard.serviceRepeat(4800);
+        check(waited && keyboard.readLatch() == ('X' | 0x80),
+              "a held key starts a fresh repeat delay when power-on restarts the beam clock");
+    }
+    {
+        Memory mem;
+        M6502 cpu(&mem);
+        mem.setCpu(&cpu);
+        mem.setVideoStandard(VideoStandard::PAL);
+        mem.pasteText("X\rY");
+        const bool lineRead = consumeKey(mem) == 'X' && consumeKey(mem) == '\r';
+        const bool held = !keyReady(mem);
+        mem.setCycleCounter(POM2_TIMING_PAL.cpuClockHz / 10 - 1);
+        const bool notYet = !keyReady(mem);
+        mem.setCycleCounter(POM2_TIMING_PAL.cpuClockHz / 10);
+        check(lineRead && held && notYet && keyReady(mem), "PAL releases the next line at 0.1 seconds");
+    }
+    return ok;
+}
+
 int main()
 {
+    if (!testKeyboardBoundaries()) return 1;
     testReleasePollDoesNotEatTheQueue();
     testLineAtATime();
     testLineAtATimeAccelerated();
