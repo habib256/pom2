@@ -449,6 +449,7 @@ session_snapshot
 session_writable_media
 settings_roundtrip
 seven_zip_archive
+sfx_asm_export
 sirius_joyport
 slinky_card
 slip_framer

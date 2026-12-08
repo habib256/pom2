@@ -3,8 +3,11 @@
 
 #include "sfxbeep/SfxAsmExport.h"
 
+#include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <sstream>
+#include <string_view>
 
 namespace sfxbeep {
 
@@ -52,70 +55,76 @@ std::string formatSfxAsm(const SfxModel& model) {
 
 // --- parsing ----------------------------------------------------------------
 
-// Strip a trailing `;` comment and surrounding whitespace.
-static std::string strip(const std::string& line) {
-    std::string s = line;
-    std::size_t c = s.find(';');
-    if (c != std::string::npos) s.erase(c);
-    std::size_t b = s.find_first_not_of(" \t\r\n");
-    if (b == std::string::npos) return "";
-    std::size_t e = s.find_last_not_of(" \t\r\n");
-    return s.substr(b, e - b + 1);
+static std::string_view trim(std::string_view text) {
+    const auto first = text.find_first_not_of(" \t\r\n");
+    if (first == std::string_view::npos) return {};
+    return text.substr(first, text.find_last_not_of(" \t\r\n") - first + 1);
 }
 
-// Parse a byte token: "$1A" (hex) or "26" (decimal). Returns false on garbage.
-static bool parseByte(std::string t, int& out) {
-    // trim
-    std::size_t b = t.find_first_not_of(" \t");
-    if (b == std::string::npos) return false;
-    t = t.substr(b);
-    std::size_t e = t.find_last_not_of(" \t");
-    t = t.substr(0, e + 1);
-    if (t.empty()) return false;
-    int base = 10;
-    if (t[0] == '$') { base = 16; t.erase(0, 1); }
-    if (t.empty()) return false;
-    try {
-        std::size_t pos = 0;
-        long v = std::stol(t, &pos, base);
-        if (pos != t.size() || v < 0 || v > 255) return false;
-        out = static_cast<int>(v);
-        return true;
-    } catch (...) {
-        return false;
-    }
+static bool parseByte(std::string_view token, uint8_t& byte) {
+    token = trim(token);
+    if (token.empty()) return false;
+    const bool hex = token.front() == '$';
+    if (hex || token.front() == '+') token.remove_prefix(1);
+    if (token.empty()) return false;
+    const char* end = token.data() + token.size();
+    const auto result = std::from_chars(token.data(), end, byte, hex ? 16 : 10);
+    return result.ec == std::errc{} && result.ptr == end;
 }
 
 std::vector<ParsedSfx> parseSfxAsm(const std::string& text) {
     std::vector<ParsedSfx> out;
     std::istringstream in(text);
     std::string raw;
-    ParsedSfx* cur = nullptr;
-
+    ParsedSfx cue;
+    int period = -1;
+    bool firstLine = true;
     while (std::getline(in, raw)) {
-        std::string line = strip(raw);
-        if (line.empty()) continue;
-
-        // Label line: "sfx_foo:"
-        if (line.back() == ':') {
-            std::string lbl = line.substr(0, line.size() - 1);
-            out.push_back({});
-            cur = &out.back();
-            cur->name = (lbl.rfind("sfx_", 0) == 0) ? lbl.substr(4) : lbl;
+        std::string_view line(raw);
+        if (firstLine && line.substr(0, 3) == "\xEF\xBB\xBF") line.remove_prefix(3);
+        firstLine = false;
+        line = trim(line.substr(0, line.find(';')));
+        const auto colon = line.find(':');
+        if (colon != std::string_view::npos) {
+            cue = {};
+            period = -1;
+            const auto label = trim(line.substr(0, colon));
+            if (label.substr(0, 4) != "sfx_" || label.size() == 4 ||
+                label.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_", 4)
+                    != std::string_view::npos) continue;
+            cue.name = label.substr(4);
+            line = trim(line.substr(colon + 1));
+        }
+        if (cue.name.empty() || line.empty()) continue;
+        const auto split = line.find_first_of(" \t");
+        const auto directive = line.substr(0, split);
+        if (split == std::string_view::npos || directive.size() != 5 ||
+            !std::equal(directive.begin(), directive.end(), ".byte",
+                        [](unsigned char a, char b) { return std::tolower(a) == b; })) {
+            cue = {};
             continue;
         }
 
-        // Data line: ".byte $p, $l"
-        if (cur && line.rfind(".byte", 0) == 0) {
-            std::string rest = line.substr(5);
-            std::size_t comma = rest.find(',');
-            if (comma == std::string::npos) continue;
-            int p = 0, l = 0;
-            if (!parseByte(rest.substr(0, comma), p)) continue;
-            if (!parseByte(rest.substr(comma + 1), l)) continue;
-            if (l == 0) { cur = nullptr; continue; }   // terminator ends this table
-            cur->steps.push_back(Step{static_cast<uint8_t>(p),
-                                      static_cast<uint8_t>(l)});
+        // ca65 emits a contiguous byte stream regardless of directive boundaries.
+        auto operands = line.substr(split);
+        for (;;) {
+            const auto comma = operands.find(',');
+            uint8_t byte = 0;
+            if (!parseByte(operands.substr(0, comma), byte)) {
+                cue = {};
+                break;
+            }
+            if (period < 0) period = byte;
+            else if (byte == 0) {
+                out.push_back(std::move(cue));
+                cue = {};
+                break;
+            } else {
+                cue.steps.push_back({static_cast<uint8_t>(period), byte});
+                period = -1;
+            }
+            if (comma == std::string_view::npos) break;
+            operands.remove_prefix(comma + 1);
         }
     }
     return out;

@@ -38,7 +38,8 @@ struct ParsedSfx {
 
 // Parse every `sfx_<name>:` table in `text` back to steps. Tolerant of comments
 // (`;`), blank lines and `$`/decimal byte forms; stops each table at its 0-length
-// terminator. The inverse of formatSfxAsm for any table it produced.
+// terminator. Each .byte contributes to a continuous stream of period/length
+// pairs. Malformed or unterminated tables are discarded. The inverse of formatSfxAsm for any table it produced.
 std::vector<ParsedSfx> parseSfxAsm(const std::string& text);
 
 }  // namespace sfxbeep
