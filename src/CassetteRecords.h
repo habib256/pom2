@@ -37,8 +37,9 @@ std::vector<TapeRecord> decodeRecords(const std::vector<uint32_t>& halfCycles, d
 enum class TapeKind { Empty, IntegerBasic, Applesoft, UnverifiedBasic, Binary };
 
 /// A checksum-valid 2- or 3-byte header followed by a checksum-valid
-/// program suggests Integer BASIC or Applesoft, respectively. If the
-/// header matches but the program checksum fails, classify it separately.
+/// program of the declared length (count or inclusive end offset) suggests
+/// Integer BASIC or Applesoft, respectively. A length or checksum mismatch
+/// leaves the program unverified.
 TapeKind classify(const std::vector<TapeRecord>& records);
 
 /// The pulse train the Monitor's WRITE makes of `records` (header tone,

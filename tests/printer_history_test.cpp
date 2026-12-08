@@ -56,6 +56,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <locale>
 #include <string>
 #include <thread>
 #include <vector>
@@ -597,8 +598,8 @@ void testRepeatedIndexRowsAreBounded()
 
     PrinterHistory h;
     assert(h.open(dir.string(), err));
-    assert(h.size() == PrinterHistory::kMaxPages);
-    std::printf("  ok: repeated index rows are capped during parsing\n");
+    assert(h.size() == 1 && h.pages()[0].job == PrinterHistory::kMaxPages + 50);
+    std::printf("  ok: repeated index rows retain only the newest metadata\n");
 }
 
 void testOversizedEncodedPageIsRejectedBeforeDecode()
@@ -811,8 +812,94 @@ void testEraseAndClearAcrossInstances()
     std::printf("  ok: an erase and a clear hold across two instances\n");
 }
 
+void testIndexAndJobEdgeCases()
+{
+    bool ok = true;
+    const auto check = [&](bool passed, const char* message) {
+        if (!passed) { std::fprintf(stderr, "FAIL: %s\n", message); ok = false; }
+    };
+    const auto page = makePage(4, 4, 1);
+    std::string err;
+    {
+        const auto dir = scratch("future_index");
+        {
+            PrinterHistory h;
+            assert(h.open(dir.string(), err));
+            assert(h.addPage(page, 0, 0, 8.5, 11.0, err));
+        }
+        std::ofstream(dir / "index.txt") << "pom2-printer-history\t10\n";
+        PrinterHistory h;
+        assert(h.open(dir.string(), err));
+        check(fs::exists(dir / "p000001.png"), "a future index version leaves its PNG alone");
+    }
+    {
+        PrinterHistory h;
+        assert(h.open(scratch("unreadable_dimensions").string(), err));
+        const auto tooWide = makePage(static_cast<int>(ImageWriter::kMaxPaperLengthIn *
+                                                       ImageWriter::kMaxDpi) + 2, 1, 1);
+        check(!h.addPage(tooWide, 0, 0, 8.5, 11.0, err) && h.size() == 0,
+              "a raster the archive reader cannot reopen is refused");
+    }
+    {
+        const auto dir = scratch("locale");
+        struct Comma : std::numpunct<char> {
+            char do_decimal_point() const override { return ','; }
+        };
+        const auto previous = std::locale::global(std::locale(std::locale::classic(), new Comma));
+        {
+            PrinterHistory h;
+            assert(h.open(dir.string(), err));
+            assert(h.addPage(page, 0, 0, 8.5, 11.25, err));
+        }
+        std::locale::global(previous);
+        PrinterHistory h;
+        assert(h.open(dir.string(), err));
+        check(h.size() == 1 && h.pages()[0].paperW == 8.5 && h.pages()[0].paperL == 11.25,
+              "fractional paper dimensions survive a locale change");
+        std::ofstream(dir / "index.txt")
+            << "pom2-printer-history\t1\r\n"
+            << "p000001.png\t2026-01-01\t1\t0\t0\t8,5\t11,25\t4\t4\t144\r\n";
+        assert(h.open(dir.string(), err));
+        check(h.size() == 1 && h.pages()[0].paperW == 8.5 && h.pages()[0].paperL == 11.25,
+              "legacy comma decimals are still read");
+    }
+    {
+        const auto dir = scratch("interleaved_jobs");
+        PrinterHistory a, b;
+        assert(a.open(dir.string(), err) && b.open(dir.string(), err));
+        assert(a.addPage(page, 0, 0, 8.5, 11.0, err));
+        a.flushPending();
+        const auto jobA = a.pages()[0].job;
+        assert(b.addPage(page, 0, 0, 8.5, 11.0, err));
+        b.flushPending();
+        const auto jobB = b.pages()[0].job;
+        assert(a.addPage(page, 0, 0, 8.5, 11.0, err));
+        a.flushPending();
+        check(jobA != jobB && a.pages()[0].job == jobA &&
+              a.jobPages(jobA).size() == 2 && a.jobPages(jobB).size() == 1,
+              "interleaved printouts stay in their own jobs");
+    }
+    {
+        const auto dir = scratch("duplicate_page");
+        {
+            PrinterHistory h;
+            assert(h.open(dir.string(), err));
+            assert(h.addPage(page, 0, 0, 8.5, 11.0, err));
+        }
+        {
+            std::ofstream index(dir / "index.txt", std::ios::app);
+            index << "p000001.png\t2026-01-01\t2\t0\t0\t9\t11\t4\t4\t144\n";
+        }
+        PrinterHistory h;
+        assert(h.open(dir.string(), err));
+        check(h.size() == 1 && h.pages()[0].job == 2, "one PNG has one row with its latest metadata");
+    }
+    assert(ok);
+}
+
 int main()
 {
+    testIndexAndJobEdgeCases();
     testTwoInstancesShareTheHistory();
     testTwoInstancesPrintingAtOnce();
     testEraseAndClearAcrossInstances();

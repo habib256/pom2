@@ -67,19 +67,22 @@ void pushCount2(std::vector<uint8_t>& out, int n)
     out.push_back(static_cast<uint8_t>('0' + n % 10));
 }
 
-bool litFraction(const uint32_t* pixels, int w, int h, int stride,
-                 int threshold, double& fracOut)
+int rasterStride(const uint32_t* pixels, int w, int h, int stride)
 {
-    if (!pixels || w <= 0 || h <= 0) return false;
+    if (!pixels || w <= 0 || h <= 0) return 0;
+    if (stride <= 0) return w;
+    return stride >= w ? stride : 0;
+}
+
+double litFraction(const uint32_t* pixels, int w, int h, int stride, int threshold)
+{
     uint64_t lit = 0;
     for (int y = 0; y < h; ++y) {
         const uint32_t* row = pixels + static_cast<size_t>(y) * stride;
         for (int x = 0; x < w; ++x)
             if (luminance(row[x]) >= threshold) ++lit;
     }
-    fracOut = static_cast<double>(lit) /
-              (static_cast<double>(w) * static_cast<double>(h));
-    return true;
+    return static_cast<double>(lit) / (static_cast<double>(w) * static_cast<double>(h));
 }
 
 } // namespace
@@ -88,20 +91,20 @@ bool screenDumpWouldInvert(const uint32_t* pixels, int w, int h, int stride,
                            const ScreenDumpOptions& opt)
 {
     if (!opt.autoInvert) return opt.invert;
-    double frac = 0.0;
-    if (!litFraction(pixels, w, h, stride, opt.threshold, frac)) return false;
+    stride = rasterStride(pixels, w, h, stride);
+    if (stride == 0) return false;
     // A mostly-lit screen is a text screen (or an inverse-video one): print
     // the DARK pixels, or the page comes out almost solid black and the
     // ribbon pays for it.
-    return frac > 0.5;
+    return litFraction(pixels, w, h, stride, opt.threshold) > 0.5;
 }
 
 void buildScreenDumpImageWriter(const uint32_t* pixels, int w, int h,
                                 int stride, const ScreenDumpOptions& opt,
                                 std::vector<uint8_t>& out)
 {
-    if (!pixels || w <= 0 || h <= 0) return;
-    if (stride <= 0) stride = w;
+    stride = rasterStride(pixels, w, h, stride);
+    if (stride == 0 || w > 9999) return;    // four ASCII digits
 
     const bool invert = screenDumpWouldInvert(pixels, w, h, stride, opt);
 
@@ -172,8 +175,8 @@ void buildScreenDumpEpson(const uint32_t* pixels, int w, int h, int stride,
                           std::vector<uint8_t>& out,
                           EpsonDumpCmd cmd)
 {
-    if (!pixels || w <= 0 || h <= 0) return;
-    if (stride <= 0) stride = w;
+    stride = rasterStride(pixels, w, h, stride);
+    if (stride == 0 || w > 65535) return;   // two binary bytes
 
     const bool invert = screenDumpWouldInvert(pixels, w, h, stride, opt);
 

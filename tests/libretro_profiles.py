@@ -233,6 +233,7 @@ def check_formats(module, system, root, disk):
     (content / "dirtbike.sdk").write_bytes(shrinkit_disk(disk.read_bytes()))
     (content / "hello.aci").write_bytes(applesoft_tape())
     (content / "bad-body.aci").write_bytes(applesoft_tape(bad_body=True))
+    (content / "bad-length.aci").write_bytes(applesoft_tape(length_extra=2))
 
     def boot(name, frames):
         host = Host(module, system, root / "saves", {})
@@ -287,8 +288,9 @@ def check_formats(module, system, root, disk):
     require(count == 5, f"a .7z with one damaged disk should hold the other 5, not {count}")
     _, _, text = boot("hello.aci", 60 * 45)
     require("POM2 TAPE OK" in text and "LOAD" in text, "the Applesoft tape was not LOADed and RUN")
-    _, _, text = boot("bad-body.aci", 120)
-    require("LOAD" not in text, f"the core typed LOAD for a damaged program record: {text!r}")
+    for name in ("bad-body.aci", "bad-length.aci"):
+        _, _, text = boot(name, 120)
+        require("LOAD" not in text, f"the core typed LOAD with {name}: {text!r}")
     # The Passport MIDI card (pom2_midi): a note-on through its ACIA in slot
     # 2 reaches the frontend's MIDI interface, after the first byte timed in
     # microseconds (a byte is 320 us at 31 250 baud).
@@ -598,7 +600,7 @@ def shrinkit_disk(dsk):
     return master + header + blocks
 
 
-def applesoft_tape(bad_body=False):
+def applesoft_tape(bad_body=False, length_extra=0):
     """`10 PRINT "POM2 TAPE OK"` as the Applesoft SAVE writes it, in POM2's
     .aci pulse format: a 3-byte header record (length, then $55), then the
     program ([C] Monitor WRITE: 770 Hz header, a 200/250 us sync cycle, bits
@@ -608,7 +610,7 @@ def applesoft_tape(bad_body=False):
     line = b"\x0a\x00\xba\"POM2 TAPE OK\"\x00"   # line 10, PRINT, the string
     link = 0x0801 + 2 + len(line)
     program = struct.pack("<H", link) + line + b"\x00\x00"
-    records = [struct.pack("<HB", len(program) + 1, 0x55), program + b"\x00\x00"]
+    records = [struct.pack("<HB", len(program) + 1 + length_extra, 0x55), program + b"\x00\x00"]
     hz = 1022727.0
     halves = []
     def half(us):
