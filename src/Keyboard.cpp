@@ -25,12 +25,17 @@
 
 namespace pom2 {
 
+namespace {
+constexpr uint8_t kSdkPasteLatched = 1u << 6;
+}
+
 void Keyboard::appendSdkState(std::vector<uint8_t>& out) const
 {
     std::lock_guard<std::mutex> lock(mtx_);
     byteio::putU8(out, (keyReady_ ? 1 : 0) | (hostKeysTracked_ ? 2 : 0) |
                       (injectedKey_ ? 4 : 0) | (pressCodeValid_ ? 8 : 0) |
-                      (streamPrevCR_ ? 16 : 0) | (pasteHeld_.load() ? 32 : 0));
+                      (streamPrevCR_ ? 16 : 0) | (pasteHeld_.load() ? 32 : 0) |
+                      (pasteLatched_ ? kSdkPasteLatched : 0));
     byteio::putU8(out, lastKey_);
     byteio::putU8(out, pressCode_);
     byteio::putU16(out, pressToken_);
@@ -50,7 +55,8 @@ bool Keyboard::loadSdkState(const uint8_t* data, std::size_t size, bool apply)
     if (!data || !r.has(7 + heldKeys_.size() / 8)) return false;
     const auto flags = r.u8(), key = r.u8(), press = r.u8();
     const auto token = r.u16();
-    if (flags > 63 || key > 127 || press > 127 || token >= heldKeys_.size()) return false;
+    if (flags > 127 || key > 127 || press > 127 || token >= heldKeys_.size() ||
+        ((flags & kSdkPasteLatched) && !(flags & 1))) return false;
     std::bitset<512> held;
     for (size_t i = 0; i < held.size(); i += 8) {
         const auto keys = r.u8();
@@ -68,6 +74,7 @@ bool Keyboard::loadSdkState(const uint8_t* data, std::size_t size, bool apply)
     pasteQueue_.swap(paste);
     heldKeys_ = held;
     keyReady_ = (flags & 1) != 0;
+    pasteLatched_ = (flags & kSdkPasteLatched) != 0;
     hostKeysTracked_ = (flags & 2) != 0;
     injectedKey_ = (flags & 4) != 0;
     pressCodeValid_ = (flags & 8) != 0;
@@ -76,6 +83,7 @@ bool Keyboard::loadSdkState(const uint8_t* data, std::size_t size, bool apply)
     lastKey_ = key;
     pressCode_ = press;
     pressToken_ = token;
+    disarmRepeat();
     publish();
     return true;
 }
@@ -101,21 +109,21 @@ void Keyboard::queueKey(uint8_t apple2Key)
             repeatStampDue_.store(true, std::memory_order_relaxed);
         }
     }
-    injectedKey_ = heldKeys_.none();
-    if (!pasteQueue_.empty()) {
+    if (pasteInFlight()) {
         // A host paste is draining — append so this live keystroke is
         // delivered in order AFTER it, instead of clobbering the currently
         // latched paste byte and jumping the FIFO.
         // Live keys share the paste ceiling: a held key or host automation
         // must not grow this FIFO without bound while the guest is paused.
         if (pasteQueue_.size() + (keyReady_ ? 1u : 0u) >= kPasteMaxChars) return;
-        pasteQueue_.push_back(b);
+        pushOne(b);
         publish();
     } else {
         // No paste in flight: behave like the hardware latch — newest key
         // wins (fast typing overwrites an unread key, as on real hardware).
         lastKey_  = b;
         keyReady_ = true;
+        injectedKey_ = heldKeys_.none();
         publish();
     }
 }
@@ -126,6 +134,8 @@ void Keyboard::clearStrobe()
     // Apple II hardware leaves the key byte in the latch and only releases
     // the strobe — KEYIN re-polls $C000 until a fresh key arrives.
     keyReady_ = false;
+    pasteLatched_ = false;
+    injectedKey_ = false;
     // The next paste byte is NOT promoted here. $C010 is an acknowledgement,
     // and a program is free to read it more than once per key ("is the key
     // back up?"): re-arming inside the clear made every one of those polls
@@ -166,7 +176,7 @@ void Keyboard::serviceRepeat(uint64_t beamNow)
         // strobe is a flip-flop. A paste in flight owns the latch.
         const uint64_t late = (beamNow - repeatNext_) / repeatPeriod_;
         repeatNext_ += (late + 1) * repeatPeriod_;
-        if (pasteQueue_.empty()) {
+        if (!pasteInFlight()) {
             lastKey_  = repeatCode_;
             keyReady_ = true;
             publish();
@@ -188,6 +198,8 @@ uint8_t Keyboard::readLatch()
     if (!keyReady_ && !pasteQueue_.empty() && !pasteHeld_.load(std::memory_order_relaxed)) {
         lastKey_  = pasteQueue_.front() & 0x7F;
         keyReady_ = true;
+        pasteLatched_ = true;
+        injectedKey_ = false;
         pasteQueue_.pop_front();
         pom2::noteHostIo();         // a pasted character taken: same as a key
         // A Return with more to come: the next line waits for this one to be
@@ -206,10 +218,14 @@ void Keyboard::pushOne(uint8_t b)
     if (!keyReady_ && pasteQueue_.empty()) {
         lastKey_  = b;
         keyReady_ = true;
+        pasteLatched_ = true;
+        injectedKey_ = false;
         publish();
         pom2::noteHostIo();         // straight into the latch: an input like any key
     } else {
         pasteQueue_.push_back(b);
+        if (pasteLatched_ && lastKey_ == 0x0D)
+            pasteHeld_.store(true, std::memory_order_relaxed);
     }
 }
 
@@ -275,6 +291,8 @@ const char* asciiFor(uint32_t cp)
         "d","n","o","o","o","o","o","/","o","u","u","u","u","y","th","y" };
     if (cp >= 0xC0 && cp <= 0xFF) return kLatin1[cp - 0xC0];
     switch (cp) {
+        case 0x0085: case 0x2028: case 0x2029:
+            return "\n";
         case 0x00A0: case 0x2007: case 0x2009: case 0x200A: case 0x202F:
             return " ";                                   // no-break / thin spaces
         case 0x00AB: case 0x00BB: case 0x201C: case 0x201D: case 0x201E:
@@ -307,11 +325,18 @@ std::size_t Keyboard::pushChars(const char* data, std::size_t length,
     std::size_t queued = 0;
     // Decided ONCE for the buffer (see isWellFormedUtf8), never per byte.
     const bool utf8 = dropControls && isWellFormedUtf8(data, length);
-    // Everything below the line-ending step, for one 7-bit character.
+    // Filter first so an ignored byte between CR and LF does not split a
+    // single line ending in two. Raw terminal controls still pass through.
     auto emit = [&](uint8_t b) {
         if (queued >= room) return;
         b &= 0x7F;
-        if (dropControls && b < 0x20 && b != 0x0D && b != 0x09) return;
+        if (dropControls && (b == 0x7F || (b < 0x20 && b != '\r' && b != '\n' && b != '\t')))
+            return;
+        const bool cr = b == '\r';
+        const bool pairedLf = b == '\n' && prevWasCR;
+        prevWasCR = cr;
+        if (pairedLf) return;
+        if (b == '\n') b = '\r';
         if (foldToUpper && b >= 'a' && b <= 'z') b = static_cast<uint8_t>(b - 'a' + 'A');
         pushOne(b);
         ++queued;
@@ -332,7 +357,6 @@ std::size_t Keyboard::pushChars(const char* data, std::size_t length,
             std::size_t len = 0;
             if (decodeUtf8(reinterpret_cast<const uint8_t*>(data) + i,
                            length - i, cp, len)) {
-                prevWasCR = false;
                 if (const char* a = asciiFor(cp))
                     for (; *a; ++a) emit(static_cast<uint8_t>(*a));
                 i += len - 1;
@@ -340,32 +364,6 @@ std::size_t Keyboard::pushChars(const char* data, std::size_t length,
             }
         }
 
-        // Apple high-ASCII carries the same line endings with bit 7 set.
-        // Normalize to seven bits before recognizing CR/LF, or a high-bit
-        // LF is filtered out and a high-bit CR + ASCII LF types two Returns.
-        b &= 0x7F;
-        // Line-ending normalisation: \r, \n, and \r\n all collapse to one
-        // CR ($0D). Track the previous byte so the LF after CR doesn't
-        // produce a second CR.
-        if (b == '\r') {
-            b = 0x0D;
-            prevWasCR = true;
-        } else if (b == '\n') {
-            if (prevWasCR) { prevWasCR = false; continue; }  // swallowed
-            b = 0x0D;
-            prevWasCR = false;
-        } else {
-            prevWasCR = false;
-        }
-
-        // emit(): strip the high bit FIRST — Apple II is 7-bit ASCII. Order
-        // matters: a byte in $80-$9F would pass the control filter untouched
-        // and then be masked into a control code (a pasted "é" used to arrive
-        // as Ctrl-C). Mask, then drop unprintable controls except CR and HT
-        // (CLIPBOARD policy only: a TERMINAL byte stream must keep Ctrl-C,
-        // $08 and ESC — see Keyboard.h), then fold a-z → A-Z on a ][ / ][+,
-        // whose keyboard cannot emit $61-$7A (the caller passes
-        // foldToUpper = !iieMode).
         emit(b);
     }
     publish();

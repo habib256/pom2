@@ -123,7 +123,8 @@ public:
         if (token >= heldKeys_.size()) return;
         std::lock_guard<std::mutex> lk(mtx_);
         hostKeysTracked_ = true;
-        if (heldKeys_.test(token) != down) pom2::noteHostIo();   // an input no replay reproduces
+        if (heldKeys_.test(token) == down) return;
+        pom2::noteHostIo();
         heldKeys_.set(token, down);
         if (down) { pressToken_ = token; pressCodeValid_ = false; }
         else if (token == repeatToken_) disarmRepeat();
@@ -207,13 +208,15 @@ public:
         injectedKey_ = false;
         const uint8_t value = (lastKey_ & 0x7F) | (iie && down ? 0x80 : 0);
         keyReady_ = false;
+        pasteLatched_ = false;
         publish();
         return value;
     }
 
     // Host paste. `foldToUpper` maps a-z → A-Z (the ][/][+ keyboard has no
     // lowercase); the caller passes `!iieMode`. Control bytes except CR/HT
-    // are dropped and CR/LF/CRLF collapse to one CR. Returns bytes accepted.
+    // and DEL are dropped. CR/LF/CRLF and Unicode line breaks become CR.
+    // Returns bytes accepted.
     std::size_t pasteText(const char* data, std::size_t length, bool foldToUpper);
     // Raw variant: no filtering or case-folding, same FIFO + cap. For tests
     // and byte-exact injection.
@@ -248,6 +251,7 @@ public:
     void cancelPaste() {
         std::lock_guard<std::mutex> lk(mtx_);
         pasteQueue_.clear();
+        pasteLatched_ = false;
         pasteHeld_.store(false, std::memory_order_relaxed);
         publish();
     }
@@ -264,6 +268,7 @@ public:
         streamPrevCR_ = false;
         heldKeys_.reset();
         pasteQueue_.clear();
+        pasteLatched_ = false;
         pasteHeld_.store(false, std::memory_order_relaxed);
         disarmRepeat();
         publish();
@@ -276,10 +281,17 @@ public:
         std::lock_guard<std::mutex> lk(mtx_);
         streamPrevCR_ = false;
         pasteQueue_.clear();
+        pasteLatched_ = false;
         pasteHeld_.store(false, std::memory_order_relaxed);
         const bool held = pressCodeValid_ && heldKeys_.test(pressToken_);
         lastKey_  = held ? pressCode_ : 0;
         keyReady_ = held;
+        disarmRepeat();
+        if (held) {
+            repeatToken_ = pressToken_;
+            repeatCode_ = pressCode_;
+            repeatStampDue_.store(true, std::memory_order_relaxed);
+        }
         publish();
     }
 
@@ -295,6 +307,7 @@ private:
                           bool foldToUpper, bool dropControls, bool& prevCR);
     // One byte into the latch (if free) or the FIFO. `mtx_` held.
     void pushOne(uint8_t b);
+    bool pasteInFlight() const { return pasteLatched_ || !pasteQueue_.empty(); }
 
     // mtx_ held by the caller.
     void publish() {
@@ -309,6 +322,7 @@ private:
     mutable std::mutex   mtx_;
     uint8_t              lastKey_  = 0;
     bool                 keyReady_ = false;
+    bool                 pasteLatched_ = false;  // the unread latch belongs to the paste
     bool                 hostKeysTracked_ = false;
     bool                 injectedKey_ = false;   // latched key queued with no host key held
     std::bitset<512>     heldKeys_;

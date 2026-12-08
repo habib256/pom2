@@ -32,8 +32,6 @@
 
 namespace {
 constexpr uint64_t kSampleCycles = 8192;
-constexpr uint64_t kSettleCycles = POM2_CPU_CLOCK_HZ / 10;   // 0.1 s
-constexpr uint64_t kMaxWaitCycles = 2 * POM2_CPU_CLOCK_HZ;   // 2 s
 } // namespace
 
 // The keyboard encoder's auto-repeat (Keyboard.h § Auto-repeat): a key
@@ -61,6 +59,7 @@ uint8_t Memory::readKeyLatch()
         // accelerator 0.1 s is 4x the cycles, and the CPU-cycle count let a
         // line go after 25 ms (bug hunt 2026-10-31).
         const uint64_t now = videoNow();
+        const uint64_t clockHz = pom2VideoTiming(videoStandard()).cpuClockHz;
         // The hash only when a sample is due: KEYIN reads $C000 every few
         // cycles, and hashing 1-2 KB on each read slowed the emulation ~3x
         // for as long as a line was held.
@@ -84,8 +83,8 @@ uint8_t Memory::readKeyLatch()
             const uint64_t h = textPageHash();
             if (h != pasteSettle_.hash) { pasteSettle_.hash = h; pasteSettle_.stableSince = now; }
         }
-        if (now - pasteSettle_.stableSince >= kSettleCycles
-            || now - pasteSettle_.heldSince >= kMaxWaitCycles) {
+        if (now - pasteSettle_.stableSince >= clockHz / 10
+            || now - pasteSettle_.heldSince >= 2 * clockHz) {
             pasteSettle_.tracking = false;
             keyboard_.releasePasteHold();
         }
