@@ -49,25 +49,42 @@ The licence files ship next to the fonts in every package (`packaging/bundle.man
 
 ## Photographs
 
-Three photographs ship in the packages, as named in
-`packaging/bundle.manifest`: `pic/Apple_II_plus.jpg` (About),
-`pic/Keyboard_AppleIIe.jpeg` (the clickable //e keyboard) and
-`pic/Keyboard_AppleIIc.png` (the //c-class keyboard). The October 13 changelog
-records the //c image as a supplied photo; that alone does not record its
-photographer or redistribution terms. Packages also carry `pic/retro/`,
-whose illustration notices are described separately below. Other reference
-photographs under `pic/` are not included by the manifest.
+The packages carry the whole `pic/` folder (`dir pic` in
+`packaging/bundle.manifest`, the maintainer's call of 2026-10-29). Its
+photographs — `pic/Apple_II_plus.jpg` (About), `pic/Keyboard_AppleIIe.jpeg`
+and `pic/Keyboard_AppleIIc.png` (the clickable keyboards), the drive and
+printer photos — are the author's own, as he stated on 2026-10-29 during the
+copyright cleanup. The one scan that was not (the cover of Apple's *DOS 3.3
+Basics* manual) stayed out of the tree. The keyboard's right-arrow legend was
+corrected with an image-generation edit in October 2026; the image
+dimensions and hotspot coordinates are unchanged.
 
-The keyboard's right-arrow legend was corrected with an image-generation
-edit in October 2026; the image dimensions and hotspot coordinates are
-unchanged. This edit does not establish the original photograph's provenance.
+`pic/Le Chat Mauve - Logo 3.jpg` is not his: it is the company's own
+artwork (its cat), kept for the Le Chat Mauve credit. The two logos, the
+retro illustrations and `pic/credits/` are described below.
 
-**Provenance and redistribution terms of these three photographs are not
-recorded in this tree.**
-Until the author states where they come from and under which terms, treat
-them as *all rights reserved* by their unknown photographers; a package
-maintainer who needs certainty should replace them with photographs of
-known origin. (Filed in [`docs/backlog/release.md` § G1](docs/backlog/release.md#g1).)
+## Pictures in Help ▸ Thank you (`pic/credits/`)
+
+Each is credited in the window under the picture; `pic/credits/README.txt`
+has the links. Resized and recompressed; the FujiNet logo is drawn white for
+the window's black background, and the Apple //c photo is cropped.
+
+| File | Licence | Author / source |
+|---|---|---|
+| `woz_1983.jpg` | CC BY 2.0 | Alan Light, Wikimedia Commons `File:Steve_Wozniak,_1983.jpg` |
+| `disk_ii_card.jpg` | CC BY-SA 4.0 | Erkaha, Commons `File:Interface_Card_-_Disk_II_Interface_Apple2.jpg` |
+| `apple_iic.jpg` | Public domain | Emiliano Russo (verdebinario), Commons `File:Apple_IIc.jpg` |
+| `mos_6502.jpg` | CC BY-SA 3.0 | Dirk Oppelt, Commons `File:MOS_6502AD_4585_top.jpg` |
+| `apple_1.jpg` | CC BY-SA 4.0 | The wub, Commons `File:Apple-1,_1976,_Computer_History_Museum.jpg` |
+| `mockingboard_v1.jpg` | Public domain | Reinraum, Commons `File:Mockingboard_V1.jpg` |
+| `mame_logo.png` | CC0 1.0 | MAME's documentation, `docs/source/images/MAMElogo.svg`; MAME is a registered trademark |
+| `applewin_logo.png` | GPL-2.0 | AppleWin, `resource/ApplewinLogo.bmp` |
+| `fujinet_logo.png` | GPL-3.0 | FujiNet firmware, `data/webui/template/www/logo.svg` |
+| `adtpro_icon.png` | GPL-2.0-or-later | ADTPro 2.1.0, `org/adtpro/resources/ADTPro.png` |
+| `jim_sather.jpg` | the author's | an illustration he made (2026-12-08), captioned as one |
+| `le_chat_mauve.jpg` | Le Chat Mauve's | the company's cat, resized from `pic/Le Chat Mauve - Logo 3.jpg`; credited to them in the window |
+| `disk_ii_art.png` | MIT | from `pic/retro/` (below) |
+| `iic_at_home.jpg`, `disk_ii_system_master.jpg`, `imagewriter_ii.jpg` | the author's | resized from his photographs in `pic/` |
 
 ## Retro monitor and drive illustrations
 
@@ -97,6 +114,19 @@ geometry. Their reference photographs are not distributed in this directory.
 | Dirtbike 1.1 | GPL-3.0 | [POM2 games](https://github.com/habib256/pom2games/releases/tag/dirtbike-1.1) |
 | ChromaBreak 1.1 | GPL-3.0 | [POM2 games](https://github.com/habib256/pom2games/releases/tag/chromabreak-1.1) |
 | Micro-Sokoban 1.3 | GPL-3.0 | [POM2 games](https://github.com/habib256/pom2games/releases/tag/micro-sokoban-1.3) |
+| ProDOS 8 2.4.3 (`ProDOS_2_4_3.po`) | freely distributed by its author; built on Apple's ProDOS | John Brooks, [prodos8.com](https://prodos8.com/releases/prodos-243/); the copy AppleWin distributes (commit `d3c98bae`) |
+| DOS 3.3 System Master, 1983 (`DOS33-System-Master-680-0210-A.dsk`) | Apple's; shipped on the maintainer's decision (2026-12-08) | the copy AppleWin distributes (commit `d3c98bae`) |
+| ADTPro 2.1.0 disks (`ADTPRO-2.1.0.DSK`, `.PO`, `VDRIVE-2.1.0.DSK`) | GPL-2.0-or-later; ProDOS on them as above | [ADTPro 2.1.0](https://github.com/ADTPro/adtpro/releases/tag/v_2_1_0), `disks/` |
+
+## ADTPro files (`adtpro/`)
+
+ADTPro 2.1.0's Speediboot files, unmodified, from `lib/ADTPro-2.1.0.jar`
+(`org/adtpro/resources/`): the Monitor loader `grub2.dmp`, the client
+`adtpro.raw`, the VSDrive driver `vsdrive_speed.raw`, `BSpeed.raw` (BASIC.SYSTEM)
+and `PDSpeed.raw` (ProDOS 8 2.4.2). GPL-2.0-or-later, licence in
+`adtpro/LICENSE-ADTPro.txt`, sources at the
+[v_2_1_0 tag](https://github.com/ADTPro/adtpro/tree/v_2_1_0). The ADTPro Server
+(Tools ▸ ADTPro Server) sends them to an Apple II that starts with no disk.
 
 The shipped README records machine requirements and source links; SHA256SUMS
 records the pristine images. User disk libraries remain excluded.

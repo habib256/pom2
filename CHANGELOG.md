@@ -10,6 +10,33 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-08 — ProDOS and DOS 3.3 on board, a Thank you worth watching, the CPU menu back
+
+- **ProDOS 8 2.4.3 and the DOS 3.3 System Master ship with POM2**, in the
+  Disk Library's bundled disks, on the owner's decision; so do ADTPro 2.1.0's
+  disks and its Speediboot files (`adtpro/`), for the ADTPro Server to come.
+  Sources and licences in THIRD-PARTY.md; the rule of 2026-10-29 ("no
+  third-party disk in a package") says so.
+- **Help ▸ Thank you** rolls with pictures through the whole credits, each
+  beside the people or the project it shows (Wozniak in 1983, the Disk II
+  card, the //c, the 6502, the Mockingboard, the Apple-1, the logos of MAME,
+  AppleWin, FujiNet and ADTPro, Le Chat Mauve's cat, the author's own
+  photographs and his illustration of Jim Sather), each credited
+  under it; ADTPro and ProDOS 2.4 join the credits. The pictures take less
+  room: French Touch's logo is one screen pixel per dot instead of 560 points
+  wide. One class loads them (`ThanksPictures.h`), so `MainWindow.h` is back
+  under its 2000 lines.
+- **Machine ▸ CPU is back.** The realignment of the Machine menu earlier the
+  same day (f298f092) took it out while the `cpu_mode_override` setting stayed
+  read at every launch: a stored NMOS or 65C02 choice could no longer be
+  undone. `check_settings_keys` caught it.
+- `tests/imagewriter_smoke_test.cpp` went back under its size ceiling (two
+  cases moved to `imagewriter_bounds_cases.h`); `DiskImage.cpp` and
+  `ImageWriter.cpp` ceilings lowered to their sizes.
+- THIRD-PARTY.md said three photographs shipped, of unknown origin: the
+  package carries the whole `pic/` folder, and its photographs are the
+  author's (his statement of 2026-10-29).
+
 ## 2026-12-08 — Bug hunt: archives, AI control server, small cards, sound cards
 
 Four read-only reviews on subsystems the December hunts had not reached;
