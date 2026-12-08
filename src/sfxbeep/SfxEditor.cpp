@@ -17,7 +17,7 @@ namespace sfxbeep {
 SfxEditor::SfxEditor(ISfxHost* host) : host_(host) {
     std::strncpy(nameBuf_, "sfx", sizeof(nameBuf_) - 1);
     nameBuf_[sizeof(nameBuf_) - 1] = '\0';
-    bank_ = parseSfxAsm(kSfxBank50);   // the built-in 50-cue catalogue
+    bank_ = parseSfxAsm(kSfxBank);   // the built-in catalogue
     if (!bank_.empty()) loadFromBank(0);
 }
 
@@ -39,7 +39,7 @@ void SfxEditor::render() {
     ImGui::Separator();
     ImGui::Columns(2, "sfxcols", false);
     ImGui::SetColumnWidth(0, 150.0f);
-    renderBank();                 // left: the 50-cue browser
+    renderBank();                 // left: the browser
     ImGui::NextColumn();
     renderCurve();                // right: editable curve + step editor
     ImGui::Separator();
@@ -69,7 +69,7 @@ void SfxEditor::renderToolbar() {
                         model_.totalHalfCycles());
 }
 
-// Left panel: the built-in 50-cue bank. Click a name to load it; it also
+// Left panel: the built-in bank. Click a name to load it; it also
 // auditions immediately so browsing the bank is audible.
 void SfxEditor::renderBank() {
     ImGui::TextDisabled("Bank (%zu)", bank_.size());

@@ -2088,6 +2088,12 @@ target_include_directories(test_speaker PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME speaker_smoke COMMAND test_speaker)
 set_tests_properties(speaker_smoke PROPERTIES TIMEOUT 5)
 
+add_executable(test_sfx_asm_export
+    sfx_asm_export_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/sfxbeep/SfxAsmExport.cpp)
+target_include_directories(test_sfx_asm_export PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME sfx_asm_export COMMAND test_sfx_asm_export)
+
 add_executable(test_speaker_audio_quality
     speaker_audio_quality_test.cpp
     ${CMAKE_SOURCE_DIR}/src/SpeakerDevice.cpp
