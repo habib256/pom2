@@ -22,6 +22,7 @@
 // stop there.
 
 #include "aykeys/AyRegisterStream.h"
+#include "Utf8Path.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -86,18 +87,31 @@ std::size_t vgmCommandLength(uint8_t cmd, uint32_t version)
     return 0;
 }
 
-/// One UTF-16LE NUL-terminated GD3 string at `off`, as printable ASCII; the
-/// offset moves past it. False when the string runs off the end.
+// Bound the displayed field in characters so a UTF-8 sequence stays intact.
+constexpr std::size_t kMaxMetadataChars = 128;
+
+void appendMetadataChar(std::string& out, char32_t cp)
+{
+    pom2::utf8detail::appendUtf8(out, cp < 0x20 || (cp >= 0x7F && cp < 0xA0) ? '?' : cp);
+}
+
 bool gd3String(const Bytes& b, std::size_t& off, std::size_t end, std::string& out)
 {
     out.clear();
-    while (true) {
-        if (off + 2 > end || !b.has(off, 2)) return false;
-        const uint16_t c = b.le16(off);
+    for (std::size_t count = 0; end - off >= 2; ++count) {
+        char32_t cp = b.le16(off);
         off += 2;
-        if (c == 0) return true;
-        if (out.size() < 128) out.push_back(c >= 0x20 && c < 0x7F ? static_cast<char>(c) : '?');
+        if (cp == 0) return true;
+        if (cp >= 0xD800 && cp <= 0xDFFF) {
+            const uint16_t low = end - off >= 2 ? b.le16(off) : 0;
+            if (cp <= 0xDBFF && low >= 0xDC00 && low <= 0xDFFF) {
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+                off += 2;
+            } else cp = 0xFFFD;
+        }
+        if (count < kMaxMetadataChars) appendMetadataChar(out, cp);
     }
+    return false;
 }
 
 }  // namespace
@@ -176,14 +190,21 @@ bool readVgm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string
             const auto payload = b.le32(commandEnd + 8);
             std::string s[7];
             bool ok = payload <= end - off;
+            const auto tagEnd = ok ? off + payload : off;
             if (ok) {
-                const auto tagEnd = off + payload;
                 for (int i = 0; i < 7 && ok; ++i) ok = gd3String(b, off, tagEnd, s[i]);
             }
             if (ok) {
-                out.title  = !s[0].empty() ? s[0] : s[2];
+                const auto& track = s[0].empty() ? s[1] : s[0];
+                const auto& game = s[2].empty() ? s[3] : s[2];
+                out.title = track.empty() ? game : track;
+                if (!track.empty()) out.comment = game;
                 out.author = s[6];
-                if (!s[0].empty() && !s[2].empty()) out.comment = s[2];
+                if (out.author.empty()) {
+                    std::string japanese;
+                    if (gd3String(b, off, tagEnd, japanese))
+                        out.author = std::move(japanese);
+                }
             }
         }
     }
@@ -273,13 +294,22 @@ struct YmFrames {
 
 bool readNtString(const Bytes& b, std::size_t& off, std::string& out)
 {
+    if (!b.has(off, 1)) return false;
+    const auto* start = b.d + off;
+    const auto* end = static_cast<const uint8_t*>(std::memchr(start, 0, b.n - off));
+    if (!end) return false;
+    const std::string_view raw(reinterpret_cast<const char*>(start), end - start);
+    off += raw.size() + 1;
     out.clear();
-    while (true) {
-        if (!b.has(off, 1)) return false;
-        const uint8_t c = b.u8(off++);
-        if (c == 0) return true;
-        if (out.size() < 128) out.push_back(c >= 0x20 && c < 0x7F ? static_cast<char>(c) : '?');
+    std::size_t pos = 0;
+    for (std::size_t n = 0; pos < raw.size() && n < kMaxMetadataChars; ++n) {
+        char32_t cp = 0;
+        const auto width = pom2::utf8detail::sequenceAt(raw, pos, cp);
+        if (!width) cp = pom2::utf8detail::windows1252(static_cast<unsigned char>(raw[pos]));
+        appendMetadataChar(out, cp);
+        pos += width ? width : 1;
     }
+    return true;
 }
 
 }  // namespace
@@ -315,6 +345,7 @@ bool readYm(const uint8_t* data, std::size_t size, AyTimeline& out, std::string&
             frameBytes -= 4;
             loopFrame = b.le32(size - 4);
         }
+        if (frameBytes % 14 != 0) { error = "incomplete YM register frame"; return false; }
         fr = {data + 4, static_cast<uint32_t>(frameBytes / 14), 14, true};
     } else if (id("YM5!") || id("YM6!")) {
         if (!b.has(4, 30) || std::memcmp(data + 4, "LeOnArD!", 8) != 0) {

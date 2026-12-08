@@ -243,18 +243,6 @@ void AyKeysEditor::renderTransport()
         ImGui::SetTooltip("At the end, go back to the tune's loop point (PT3: its loop\n"
                           "position; YM: its loop frame; VGM: its loop offset, if any).");
     ImGui::EndDisabled();
-    char pos[48];
-    if (t && t->tickRate) {
-        const double rate = static_cast<double>(t->tickRate);
-        std::snprintf(pos, sizeof pos, "%s / %s", timeText((current ? st.tick : 0) / rate).c_str(),
-                      timeText(t->lengthTicks / rate).c_str());
-    } else {
-        std::snprintf(pos, sizeof pos, "no tune");
-    }
-    flow(ImGui::CalcTextSize(pos).x);
-    ImGui::AlignTextToFramePadding();
-    if (t) ImGui::TextUnformatted(pos); else ImGui::TextDisabled("%s", pos);
-
     flow(buttonWidth("8910", true) + buttonWidth("8913", true) + 1.0f, em(1.0f));
     static const char* const kVoicingLabels[2] = { "8910", "8913" };
     static const std::string kVoicingTips[2] = {
@@ -300,6 +288,17 @@ void AyKeysEditor::renderTransport()
     }
 
     if (t) {
+        if (t->lengthTicks && t->tickRate) {
+            const ImS64 start = 0, end = t->lengthTicks;
+            ImS64 tick = current ? st.tick : 0;
+            const double rate = t->tickRate;
+            const std::string position = timeText(tick / rate) + " / " + timeText(end / rate);
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::SliderScalar("##Tune position", ImGuiDataType_S64, &tick, &start, &end,
+                                    position.c_str(), ImGuiSliderFlags_NoInput))
+                engine_.seek(static_cast<uint32_t>(tick));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click or drag to seek");
+        }
         std::string line = t->title.empty() ? tuneName_ : t->title;
         if (!t->author.empty()) line += "  -  " + t->author;
         line += "   [" + t->format + ", " + std::to_string(t->chips) + " AY, " +

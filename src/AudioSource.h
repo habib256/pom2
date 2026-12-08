@@ -37,6 +37,9 @@ class AudioSource
 {
 public:
     virtual ~AudioSource() = default;
+    /// Host instruments can render while the emulated CPU is stopped.
+    virtual bool playsWhileCpuStopped() const { return false; }
+
     /// Fill `output` with `frameCount` mono float32 samples. Called from
     /// the audio callback thread — must be fast and thread-safe.
     /// The mixer places the result in the stereo field using `pan`.

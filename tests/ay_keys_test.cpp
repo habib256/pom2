@@ -27,6 +27,8 @@
 // header of Pt3Player.h names whose) and the note table in Pt3Tables.cpp.
 
 #include "AyMusicExport.h"
+#include "AyKeysAudio.h"
+#include "AudioMix.h"
 #include "aykeys/AyKeysEngine.h"
 #include "aykeys/AyKeysVoice.h"
 #include "aykeys/AyRegisterStream.h"
@@ -35,11 +37,13 @@
 #include "aykeys/Pt3Player.h"
 #include "aykeys/Pt3Tables.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
@@ -616,6 +620,99 @@ void render(AyKeysEngine& e, int n)
     for (int i = 0; i < n; ++i) assert(std::isfinite(l[static_cast<std::size_t>(i)]));
 }
 
+void testKeyboardAcrossCpuStop()
+{
+    struct GuestSource : AudioSource {
+        int buffers = 0;
+        void fillAudioBuffer(float*, int) override { ++buffers; }
+    } guest;
+    AyKeysAudio keyboard;
+    keyboard.setSampleRate(48000);
+    auto& engine = keyboard.engine();
+    auto tune = std::make_unique<AyTimeline>();
+    tune->lengthTicks = 100;
+    tune->tickRate = 50;
+    tune->events = {{0, 0, 0, 100}, {0, 0, 7, 0x3e}, {0, 0, 8, 15}};
+    assert(engine.loadTune(std::move(tune)));
+    engine.play();
+
+    pom2::MixBusState bus;
+    pom2::MixParams params;
+    params.sampleRate = 48000;
+    float stereo[1920];
+    const std::vector<AudioSource*> sources{&guest, &keyboard};
+    auto mix = [&] { pom2::mixSourcesInto(stereo, 960, sources, params, bus); };
+    auto audible = [&] {
+        return std::any_of(std::begin(stereo), std::end(stereo),
+                           [](float value) { return std::fabs(value) > 0.001f; });
+    };
+    mix();
+    const auto runningTick = engine.status().tick;
+    params.suspended = true;
+    mix();
+    assert(audible() && engine.status().tick > runningTick && guest.buffers == 1);
+
+    // Transport commands and live keys must also work when starting in Stop.
+    engine.stop();
+    engine.keyWrite(0, 75);
+    engine.keyWrite(7, 0x3e);
+    engine.keyWrite(8, 15);
+    mix();
+    mix();
+    assert(!engine.status().playing && audible() && engine.status().regs[2][8] == 15);
+    engine.keyWrite(8, 0);
+    engine.play();
+    mix();
+    assert(engine.status().playing && engine.status().regs[2][8] == 0 && guest.buffers == 1);
+    params.suspended = false;
+    const auto stoppedTick = engine.status().tick;
+    mix();
+    assert(engine.status().tick > stoppedTick && audible() && guest.buffers == 2);
+}
+
+void testSeekTransport()
+{
+    AyKeysEngine engine;
+    assert(!engine.seek(10));
+    auto tune = std::make_unique<AyTimeline>();
+    tune->chips = 2;
+    tune->tickRate = 50;
+    tune->lengthTicks = 3000;
+    tune->hasLoop = true;
+    tune->loopTick = 0;
+    tune->events.push_back({0, 1, 8, 12});
+    for (uint32_t t = 0; t < 2200; ++t)
+        tune->events.push_back({t, 0, 0, static_cast<uint8_t>(t)});
+    tune->events.push_back({2199, 0, 0, 42});
+    assert(engine.loadTune(std::move(tune)));
+    engine.setSampleRate(48000);
+    engine.keyWrite(8, 9);
+    assert(engine.seek(2250));
+    render(engine, 960);
+    auto st = engine.status();
+    assert(!st.playing && st.tick == 2250 && st.regs[0][0] == 42 &&
+           st.regs[1][8] == 12 && st.regs[2][8] == 9);
+    engine.play();
+    assert(engine.seek(1022));  // exact checkpoint after the two initial writes
+    render(engine, 961);
+    st = engine.status();
+    assert(st.playing && st.tick == 1023 && st.regs[0][0] == 255);
+    assert(engine.seek(2999));
+    render(engine, 961);
+    assert(engine.status().playing && engine.status().tick == 0);
+    assert(engine.seek(4000));
+    render(engine, 1);
+    st = engine.status();
+    assert(st.ended && !st.playing && st.tick == 3000);
+    assert(engine.seek(5));
+    engine.play();
+    render(engine, 1);
+    assert(engine.status().tick == 5 && engine.status().regs[0][0] == 5);
+    engine.stop();
+    render(engine, 1);
+    assert(engine.status().tick == 0 && !engine.status().playing);
+}
+
 void testEngineTiming()
 {
     auto t = std::make_unique<AyTimeline>();
@@ -775,6 +872,59 @@ std::vector<uint8_t> makeVgm(uint32_t rawClock, uint8_t type, uint8_t flags)
     for (uint8_t b : { uint8_t{0xA0}, uint8_t{0x00}, uint8_t{0xFC}, uint8_t{0x66} }) v.push_back(b);
     putLe32At(v, 0x04, static_cast<uint32_t>(v.size() - 4));
     return v;
+}
+
+void testTuneImportAndEndPosition()
+{
+    int failures = 0;
+    auto check = [&](bool ok, const char* name) {
+        if (!ok) { std::fprintf(stderr, "FAIL: %s\n", name); ++failures; }
+    };
+    AyTimeline t;
+    std::string err;
+    for (const std::string id : {"YM2!", "YM3!", "YM3b"}) {
+        std::vector<uint8_t> file(id.begin(), id.end());
+        file.resize(4 + 27 + (id == "YM3b" ? 4 : 0));
+        check(!loadTune(file, t, err), id.c_str());
+    }
+    for (const std::string& title : {std::string(u8"Démo"), std::string("D\xe9mo")}) {
+        auto file = makeYm5(2000000, 50);
+        file.insert(file.begin() + 34, title.begin(), title.end());
+        check(loadTune(file, t, err) && t.title == u8"Démo",
+              title.size() == 5 ? "UTF-8 YM title" : "legacy YM title");
+    }
+
+    auto tagged = [&](int field, const std::u16string& text) {
+        auto file = makeVgm(2000000, 0, 0);
+        const auto start = file.size();
+        file.insert(file.end(), {'G','d','3',' ', 0,1,0,0, 0,0,0,0});
+        for (int i = 0; i < 11; ++i) {
+            if (i == field) for (char16_t ch : text) {
+                file.push_back(static_cast<uint8_t>(ch));
+                file.push_back(static_cast<uint8_t>(ch >> 8));
+            }
+            file.insert(file.end(), {0,0});
+        }
+        putLe32At(file, start + 8, static_cast<uint32_t>(file.size() - start - 12));
+        putLe32At(file, 0x14, static_cast<uint32_t>(start - 0x14));
+        putLe32At(file, 0x04, static_cast<uint32_t>(file.size() - 4));
+        return loadTune(file, t, err);
+    };
+    check(tagged(0, u"Écho") && t.title == u8"Écho", "GD3 accented title");
+    check(tagged(0, u"\U0001f3b5") && t.title == u8"\U0001f3b5", "GD3 surrogate pair");
+    check(tagged(1, u"音") && t.title == u8"音", "GD3 Japanese title only");
+    check(tagged(7, u"山") && t.author == u8"山", "GD3 Japanese author only");
+
+    AyKeysEngine engine;
+    auto tune = std::make_unique<AyTimeline>();
+    tune->tickRate = 60;
+    tune->lengthTicks = 1;
+    engine.setSampleRate(22050); // 367.5 samples per tick
+    assert(engine.loadTune(std::move(tune)));
+    engine.play();
+    render(engine, 500);
+    check(engine.status().ended && engine.status().tick == 1, "end at fractional sample");
+    assert(!failures);
 }
 
 void testClockSources()
@@ -1406,6 +1556,9 @@ int main()
     testYmRoundTrip();
     testRegisterFileBoundaries();
     testEngineTiming();
+    testSeekTransport();
+    testKeyboardAcrossCpuStop();
+    testTuneImportAndEndPosition();
     testClockSources();
     testRescaleMatrix();
     testLhaArchive();

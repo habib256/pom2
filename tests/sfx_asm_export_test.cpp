@@ -36,7 +36,7 @@ int main()
     if (failures) return 1;
 
     const auto bank = parseSfxAsm(kSfxBank);
-    assert(bank.size() == 62);
+    assert(bank.size() == 70);
     for (const auto& cue : bank) {
         assert(!cue.steps.empty());
         SfxModel model;

@@ -48,6 +48,15 @@ bool AyKeysEngine::loadTune(std::unique_ptr<AyTimeline> tune)
     c.gen  = ++nextGen_;
     c.tune = tune.get();
     if (!ring_.push(c)) return false;
+    seekPoints_.clear();
+    RegisterImage image{};
+    if (tune) {
+        for (std::size_t i = 0; i < tune->events.size(); ++i) {
+            const auto& e = tune->events[i];
+            if (e.chip < 2 && e.reg < 14) image[e.chip][e.reg] = e.val;
+            if ((i + 1) % kSeekStride == 0) seekPoints_.push_back(image);
+        }
+    }
     owned_.emplace_back(c.gen, std::move(tune));
     return true;
 }
@@ -55,6 +64,26 @@ bool AyKeysEngine::loadTune(std::unique_ptr<AyTimeline> tune)
 void AyKeysEngine::play()  { Command c; c.op = Op::Play;  ring_.push(c); }
 void AyKeysEngine::pause() { Command c; c.op = Op::Pause; ring_.push(c); }
 void AyKeysEngine::stop()  { Command c; c.op = Op::Stop;  ring_.push(c); }
+
+bool AyKeysEngine::seek(uint32_t tick)
+{
+    const auto* t = tune();
+    if (!t || !t->tickRate) return false;
+    Command c;
+    c.op = Op::Seek;
+    c.tick = std::min(tick, t->lengthTicks);
+    const auto& events = t->events;
+    const auto after = std::upper_bound(events.begin(), events.end(), c.tick,
+        [](uint32_t pos, const AyEvent& e) { return pos < e.tick; });
+    c.nextEvent = static_cast<std::size_t>(after - events.begin());
+    const auto block = c.nextEvent / kSeekStride;
+    if (block) c.registers = seekPoints_[block - 1];
+    for (auto i = block * kSeekStride; i < c.nextEvent; ++i) {
+        const auto& e = events[i];
+        if (e.chip < 2 && e.reg < 14) c.registers[e.chip][e.reg] = e.val;
+    }
+    return ring_.push(c);
+}
 
 void AyKeysEngine::setLoop(bool loop)
 {
@@ -172,6 +201,20 @@ void AyKeysEngine::drain()
             stEnded_.store(false, std::memory_order_relaxed);
             startOver();
             break;
+        case Op::Seek:
+            passStartTick_ = c.tick;
+            sampleInPass_ = 0;
+            nextEvent_ = c.nextEvent;
+            for (int chip = 0; chip < 2; ++chip) {
+                std::copy(c.registers[chip].begin(), c.registers[chip].end(), written_[chip]);
+                rescaleChip(chip);
+                synth_[chip].resetGenerators();
+                publish(chip);
+            }
+            tuneGain_ = 0.0f;
+            stEnded_.store(c.tick == tune_->lengthTicks, std::memory_order_relaxed);
+            if (c.tick == tune_->lengthTicks) playing_ = false;
+            break;
         case Op::Loop:
             loop_ = c.a != 0;
             break;
@@ -262,7 +305,8 @@ void AyKeysEngine::render(float* left, float* right, int frames)
         right[i] = dcR_.process((b + k) * (1.0f / 3.0f)) * kOutputGain;
     }
     if (tune_ && tune_->tickRate) {
-        const uint64_t tick = passStartTick_ + sampleInPass_ * tune_->tickRate / rate_;
+        const uint64_t tick = stEnded_.load(std::memory_order_relaxed) ? tune_->lengthTicks :
+                              passStartTick_ + sampleInPass_ * tune_->tickRate / rate_;
         stTick_.store(static_cast<uint32_t>(std::min<uint64_t>(tick, tune_->lengthTicks)),
                       std::memory_order_relaxed);
     }
