@@ -139,6 +139,8 @@ bool saveScreenshotPng(const std::filesystem::path& directory,
             continue;
         const std::string_view suffix = std::string_view(name).substr(name.size() - extensionSize);
         if (suffix != ".png" && suffix != ".ppm") continue;
+        std::error_code typeError;
+        if (it->is_directory(typeError)) continue;
         const std::string_view digits = std::string_view(name).substr(
             prefix.size(), name.size() - prefix.size() - extensionSize);
         if (digits.find_first_not_of("0123456789") != std::string_view::npos) continue;

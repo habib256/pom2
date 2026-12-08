@@ -25,6 +25,10 @@
 
 namespace pom2 {
 
+namespace {
+constexpr uint32_t kMaxVarLen = 0x0FFFFFFF;
+}
+
 void MidiFileWriter::start(uint64_t startCycle, double cpuHz)
 {
     recording_ = true;
@@ -70,7 +74,16 @@ bool MidiFileWriter::isRecordable(const MidiMessage& m)
 {
     if (m.bytes.empty()) return false;
     const uint8_t status = m.bytes.front();
-    return status == 0xF0 || (status < 0xF0 && m.bytes.size() >= 2);
+    auto dataEnd = m.bytes.end();
+    if (status == 0xF0) {
+        if (m.bytes.size() < 2 || m.bytes.size() - 1 > kMaxVarLen || m.bytes.back() != 0xF7)
+            return false;
+        --dataEnd;
+    } else if (status < 0x80 || status >= 0xF0 ||
+               m.bytes.size() != 1u + MidiMessageAssembler::dataBytesFor(status)) {
+        return false;
+    }
+    return std::all_of(m.bytes.begin() + 1, dataEnd, [](uint8_t b) { return b < 0x80; });
 }
 
 void MidiFileWriter::add(const MidiMessage& m)
@@ -79,7 +92,7 @@ void MidiFileWriter::add(const MidiMessage& m)
     // Absolute ticks from the start (or the last rebase), rounded once:
     // deltas never drift.
     const uint64_t tick = tickAt(m.cycle);
-    putVarLen(uint32_t(std::min<uint64_t>(tick - lastTick_, 0x0FFFFFFF)));
+    putVarLen(uint32_t(std::min<uint64_t>(tick - lastTick_, kMaxVarLen)));
     lastTick_ = tick;
     if (m.bytes.front() == 0xF0) {
         track_.push_back(0xF0);

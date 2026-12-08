@@ -250,6 +250,10 @@ bool tokenize(const std::string& textIn, std::vector<uint8_t>& program,
         address = next;
     }
     if (!errors.empty()) return false;
+    if (address + 2 > 0x10000) {
+        errors.push_back({0, "the empty program's end marker runs past $FFFF"});
+        return false;
+    }
     out.push_back(0x00);
     out.push_back(0x00);
     program = std::move(out);

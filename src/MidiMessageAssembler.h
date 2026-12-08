@@ -55,10 +55,10 @@ public:
     /// One byte off the wire; completed messages are appended to `out`.
     void feed(uint8_t b, uint64_t cycle, std::vector<MidiMessage>& out);
     void reset();
-
-private:
+    /// Number of data bytes for a fixed-length status.
     static int dataBytesFor(uint8_t status);
 
+private:
     uint8_t running_ = 0;            ///< channel status for running status, 0 = none
     uint8_t status_ = 0;             ///< status of the message being built
     int     need_ = 0;               ///< data bytes still expected

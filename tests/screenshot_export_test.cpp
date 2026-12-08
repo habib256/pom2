@@ -219,6 +219,10 @@ int main(int argc, char** argv)
     const auto oldPpm = read(dir / "SCREENSHOT_1003.PPM");
     assert(std::string(oldPng.begin(), oldPng.end()) == "mixed-case PNG");
     assert(std::string(oldPpm.begin(), oldPpm.end()) == "mixed-case PPM");
+    fs::create_directory(dir / "screenshot_18446744073709551615.png");
+    assert(pom2::saveScreenshotPng(dir, 3, 2, pixels, metadata, saved, error));
+    assert(saved.filename() == "screenshot_1005.png" && read(saved) == png);
+    assert(fs::remove(dir / "screenshot_18446744073709551615.png"));
     checkConcurrentExports(dir / "concurrent", metadata);
     assert(!pom2::saveScreenshotPng(dir / "screenshot_999.png", 3, 2, pixels, metadata, saved, error));
     assert(saved.empty() && !error.empty());

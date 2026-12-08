@@ -32,12 +32,15 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cfenv>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -327,10 +330,10 @@ void testYm5()
 
 void testWav()
 {
-    const fs::path dir = fs::temp_directory_path() / "pom2_wav_test";
-    fs::create_directories(dir);
+    const auto run = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path dir = fs::temp_directory_path() / ("pom2_wav_test_" + std::to_string(run));
+    assert(fs::create_directory(dir));
     const fs::path path = dir / "take.wav";
-    fs::remove(path);
     pom2::WavFileWriter w;
     std::string err;
     assert(w.open(path, 44100, 2, err));
@@ -351,6 +354,24 @@ void testWav()
     auto s16 = [&](std::size_t i) { return static_cast<int16_t>(b[44 + 2 * i] | b[45 + 2 * i] << 8); };
     assert(s16(0) == 0 && s16(1) == 32767 && s16(2) == -32767 && s16(3) == 16384);
     assert(s16(4) == 32767 && s16(5) == -32767);   // clamped
+
+    const auto nonfinite = dir / "nonfinite.wav";
+    assert(w.open(nonfinite, 44100, 2, err));
+    const float special[] = {std::numeric_limits<float>::quiet_NaN(), 0.5f};
+    std::feclearexcept(FE_INVALID);
+    w.write(special, 1);
+    const bool conversionWasValid = std::fetestexcept(FE_INVALID) == 0;
+    // A regular file cannot act as the parent of the next recording.
+    assert(!w.open(path / "new.wav", 44100, 2, err));
+    assert(w.isOpen() && w.close(err));
+    assert(conversionWasValid);
+    {
+        std::ifstream samples(nonfinite, std::ios::binary);
+        samples.seekg(44);
+        const std::vector<uint8_t> pcm((std::istreambuf_iterator<char>(samples)), {});
+        assert(pcm == std::vector<uint8_t>({0, 0, 0, 0x40}));
+    }
+    fs::remove(nonfinite);
 
     // Two automatic exports can choose the same timestamp.
     auto collision = path;

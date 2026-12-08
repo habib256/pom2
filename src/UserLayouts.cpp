@@ -23,11 +23,11 @@
 
 #include <algorithm>
 #include <charconv>
-#include <cstdlib>
-#include <string_view>
+#include <cstdint>
 #include <fstream>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -140,13 +140,23 @@ int decimalField(std::string_view text)
     return result.ec == std::errc{} && result.ptr == end ? value : 0;
 }
 
-bool parseHexId(const std::string& s, std::size_t pos, unsigned long& id)
+bool parseHexId(std::string_view text, uint32_t& id)
 {
-    if (pos >= s.size()) return false;
-    const char* begin = s.c_str() + pos;
-    char* end = nullptr;
-    id = std::strtoul(begin, &end, 16);
-    return end != begin;
+    const auto end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, id, 16);
+    return result.ec == std::errc{} && result.ptr == end;
+}
+
+std::size_t findHeader(const std::string& ini, std::string_view header, std::size_t start = 0)
+{
+    for (auto at = ini.find(header, start); at != std::string::npos;
+         at = ini.find(header, at + header.size())) {
+        if (at != 0 && ini[at - 1] != '\n') continue;
+        auto end = at + header.size();
+        if (end < ini.size() && ini[end] == '\r') ++end;
+        if (end == ini.size() || ini[end] == '\n') return at;
+    }
+    return std::string::npos;
 }
 
 } // namespace
@@ -321,10 +331,9 @@ std::string renameLegacyWindows(const std::string& ini)
         // The present name already has a section: the old one is a leftover
         // (both could be there after a downgrade and an upgrade); keep the
         // present one and leave the old to be forgotten.
-        if (out.find(now) != std::string::npos) continue;
-        for (std::size_t at = out.find(was); at != std::string::npos; at = out.find(was, at + now.size())) {
-            // A section header only: at the start of a line.
-            if (at != 0 && out[at - 1] != '\n') continue;
+        if (findHeader(out, now) != std::string::npos) continue;
+        for (auto at = findHeader(out, was); at != std::string::npos;
+             at = findHeader(out, was, at + now.size())) {
             out.replace(at, was.size(), now);
         }
     }
@@ -355,17 +364,28 @@ std::string dropDanglingDockIds(const std::string& ini)
     };
 
     // Pass 1: the nodes the text defines. ImGui writes each as
-    // "DockNode  ID=0x…" / "DockSpace ID=0x…", indented by depth, " ID=" always
-    // preceded by a space (DockSettingsHandler_WriteAll).
-    std::set<unsigned long> nodes;
+    // "DockNode ID=0x…" or "DockSpace ID=0x…", indented by depth.
+    std::set<uint32_t> nodes;
     bool inDocking = false;
     for (const std::string& raw : lines) {
         const std::string l = stripCr(raw);
         if (isHeader(l)) { inDocking = (l == "[Docking][Data]"); continue; }
         if (!inDocking) continue;
-        const std::size_t at = l.find(" ID=0x");
-        unsigned long id = 0;
-        if (at != std::string::npos && parseHexId(l, at + 6, id)) nodes.insert(id);
+        std::string_view node = l;
+        const auto start = node.find_first_not_of(" \t");
+        if (start == std::string_view::npos) continue;
+        node.remove_prefix(start);
+        const auto separator = node.find_first_of(" \t");
+        const auto kind = node.substr(0, separator);
+        if (kind != "DockNode" && kind != "DockSpace") continue;
+        const auto field = node.find_first_not_of(" \t", separator);
+        if (field == std::string_view::npos) continue;
+        node.remove_prefix(field);
+        constexpr std::string_view idPrefix = "ID=0x";
+        if (node.substr(0, idPrefix.size()) != idPrefix) continue;
+        node.remove_prefix(idPrefix.size());
+        uint32_t id = 0;
+        if (parseHexId(node.substr(0, node.find_first_of(" \t")), id)) nodes.insert(id);
     }
 
     // Pass 2: drop a window's DockId when its node is not among them.
@@ -377,8 +397,9 @@ std::string dropDanglingDockIds(const std::string& ini)
         if (isHeader(l)) {
             inWindow = l.rfind("[Window][", 0) == 0;
         } else if (inWindow && l.rfind("DockId=0x", 0) == 0) {
-            unsigned long id = 0;
-            if (!parseHexId(l, 9, id) || nodes.count(id) == 0) continue;
+            auto field = std::string_view(l).substr(9);
+            uint32_t id = 0;
+            if (!parseHexId(field.substr(0, field.find(',')), id) || nodes.count(id) == 0) continue;
         }
         out += raw;
         out += '\n';

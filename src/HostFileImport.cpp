@@ -137,9 +137,12 @@ bool importHostFile(const std::string& hostPath, const std::vector<std::uint8_t>
         const std::string text(file.data.begin(), file.data.end());
         if (!applesoft::tokenize(text, program, errors, load)) {
             error = "not a usable Applesoft listing";
-            for (std::size_t i = 0; i < errors.size() && i < 3; ++i)
-                error += "\n  line " + std::to_string(errors[i].sourceLine) + ": " +
-                         errors[i].message;
+            for (std::size_t i = 0; i < errors.size() && i < 3; ++i) {
+                error += "\n  ";
+                if (errors[i].sourceLine > 0)
+                    error += "line " + std::to_string(errors[i].sourceLine) + ": ";
+                error += errors[i].message;
+            }
             if (errors.size() > 3)
                 error += "\n  … and " + std::to_string(errors.size() - 3) + " more";
             return false;

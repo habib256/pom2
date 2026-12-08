@@ -77,7 +77,7 @@ constexpr std::size_t kMaxLineBody = 238;
 constexpr unsigned kMaxLineNumber = 63999;
 
 struct TokenizeError {
-    int         sourceLine = 0;   ///< 1-based line of the TEXT
+    int         sourceLine = 0;   ///< 1-based line of the text, or 0 for a program-wide error
     std::string message;
 };
 
