@@ -174,8 +174,9 @@ inline void resampleToLinearRgb(const uint8_t* rgba, int srcW, int srcH, int W, 
     // Bilinear fetch clamped to the CROP window (not the full source), so an
     // interior crop's edge output columns replicate the crop's own border pixels
     // instead of bleeding ~1px of neighbouring content from outside the rect.
-    // The lerp runs on LINEARISED texels: averaging gamma-encoded values (the
-    // old behaviour) systematically darkens the mix, so thin bright details
+    // The lerp runs on linearised texels composited over black: hidden RGB
+    // under transparent pixels must not bleed into visible neighbours.
+    // Averaging gamma-encoded values systematically darkens the mix, so thin bright details
     // (stars, highlights, text) lost energy during the downscale.
     auto sample = [&](float u, float v, float& r, float& g, float& b) {
         u = std::max(static_cast<float>(cx0), std::min(u, cx1 - 1.0f));
@@ -184,7 +185,8 @@ inline void resampleToLinearRgb(const uint8_t* rgba, int srcW, int srcH, int W, 
         const int x1 = std::min(x0 + 1, cx1 - 1), y1 = std::min(y0 + 1, cy1 - 1);
         const float fx = u - x0, fy = v - y0;
         auto px = [&](int x, int y, int c) {
-            return srgb8ToLinearF(rgba[(static_cast<size_t>(y) * srcW + x) * 4 + c]);
+            const auto* pixel = rgba + (static_cast<size_t>(y) * srcW + x) * 4;
+            return srgb8ToLinearF(pixel[c]) * (pixel[3] / 255.0f);
         };
         auto lerp2 = [&](int c) {
             const float a = px(x0, y0, c) * (1 - fx) + px(x1, y0, c) * fx;

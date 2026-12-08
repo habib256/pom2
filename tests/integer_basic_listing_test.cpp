@@ -127,6 +127,9 @@ void testLineStructure()
     CHECK(listOf({ 0x03, 0x0A, 0x00, 0x01 }).empty());
     CHECK(listOf({ 0x40, 0x0A, 0x00, 0x61, 0x01 }).empty());
     CHECK(listOf({}).empty());
+    // The line terminator is not the high byte of a truncated constant.
+    EXPECT(listOf(line(30, {0x61, 0xB7, 0x07})), "30 PRINT ?\n");
+    EXPECT(listOf(line(31, {0x61, 0xB2, 0x01, 0x01})), "31 PRINT 257\n");
 }
 
 // The overlap: $B0-$B9 is a digit in a name, a digit in a string, a digit

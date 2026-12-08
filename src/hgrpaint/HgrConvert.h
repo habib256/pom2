@@ -100,6 +100,7 @@ void hgrDecodeScanlineRgb(const uint8_t bytes[40], uint32_t out[280]);
 // the composite demods vary a field's colour with each dot's NTSC phase.
 void hgrRenderPageRgb(const uint8_t* page8k, uint32_t* out);
 
+// The image converters composite RGBA input over black in linear light.
 // Convert a decoded RGBA image (srcW×srcH, 4 bytes/pixel, top-down) into an 8 KB
 // HGR page (page-relative, $2000 layout). `outPage` must hold kHiresSize bytes.
 // `stats` (optional) receives refinement/diffusion telemetry.

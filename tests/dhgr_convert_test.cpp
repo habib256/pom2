@@ -77,6 +77,20 @@ void stageAndRender(const uint8_t* pair, Memory& mem, Apple2Display& disp)
 
 int main()
 {
+    {
+        const uint8_t source[] = {255, 0, 0, 255, 0, 0, 255, 0};
+        ImportOptions opt;
+        opt.stretch = true;
+        std::vector<LinRgb> out;
+        int x = 0, y = 0, w = 0, h = 0;
+        resampleToLinearRgb(source, 2, 1, 1, 1, opt, out, x, y, w, h);
+        assert(out.size() == 1 && std::abs(out[0].r - 0.5f) < 1e-6f &&
+               out[0].g == 0 && out[0].b == 0);
+        const uint8_t transparentWhite[] = {255, 255, 255, 0};
+        std::vector<uint8_t> page(1024);
+        imageToGrPage(transparentWhite, 1, 1, opt, page.data());
+        assert(std::all_of(page.begin(), page.end(), [](uint8_t b) { return b == 0; }));
+    }
     Memory mem;
     mem.setIIEMode(true);
     Apple2Display disp;
