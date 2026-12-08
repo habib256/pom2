@@ -702,6 +702,9 @@ set(SOURCES
     src/SuperSerialTcpTransport.cpp
     src/VsDriveProtocol.cpp
     src/VsDriveTransport.cpp
+    src/AdtBootstrap.cpp
+    src/AdtEngine.cpp
+    src/AdtNibble.cpp
     src/SystemProfile.cpp
     src/CommandPalette_ImGui.cpp
     src/Pom2Theme.cpp
@@ -938,10 +941,10 @@ set(POM2_FRONTEND_HEADERS
     src/ScreenProbe.h
     src/AppleIoNames.h
     src/ThanksCredits.h
+    src/ThanksPictures.h
     src/Pom2SfxHost.h
     src/FetchedPagesFile.h
     src/SlowMotion.h
-    src/ThanksPictures.h
     src/NativeFileDialog.h
     src/FilePathPicker.h
     src/SessionFilePicker.h
@@ -1004,10 +1007,10 @@ set(POM2_FRONTEND_HEADERS
     src/sfxbeep/SfxEditor.h
     src/sfxbeep/SfxModel.h
     src/sfxbeep/SfxPulse.h
+    src/AyKeysAudio.h
     src/Pom2AyKeysHost.h
     src/aykeys/AyKeysEditor.h
     src/aykeys/AyKeysEngine.h
-    src/AyKeysAudio.h
     src/aykeys/AyKeysVoice.h
     src/aykeys/AyRegisterStream.h
     src/aykeys/AyTimeline.h
@@ -1049,10 +1052,10 @@ set(POM2_FRONTEND_SOURCES
     src/MainWindow_PageMonitor.cpp
     src/MainWindow_TextEditor.cpp
     src/MainWindow_Thanks.cpp
+    src/ThanksPictures.cpp
     src/Pom2SfxHost.cpp
     src/sfxbeep/SfxAsmExport.cpp
     src/sfxbeep/SfxEditor.cpp
-    src/ThanksPictures.cpp
     src/sfxbeep/SfxModel.cpp
     src/sfxbeep/SfxPulse.cpp
     src/Pom2AyKeysHost.cpp
@@ -1355,6 +1358,9 @@ set(POM2_RUNTIME_HEADERS
     src/SuperSerialTcpTransport.h
     src/VsDriveProtocol.h
     src/VsDriveTransport.h
+    src/AdtBootstrap.h
+    src/AdtEngine.h
+    src/AdtNibble.h
     src/ThreadGuard.h
     src/ThreadPriority.h
     src/W5100NameResolver.h
@@ -1465,6 +1471,9 @@ set(POM2_RUNTIME_SOURCES
     src/SuperSerialTcpTransport.cpp
     src/VsDriveProtocol.cpp
     src/VsDriveTransport.cpp
+    src/AdtBootstrap.cpp
+    src/AdtEngine.cpp
+    src/AdtNibble.cpp
     src/W5100HostSockets.cpp
     src/W5100NameResolver.cpp
     src/hgrpaint/HgrFont.cpp
@@ -1554,7 +1563,9 @@ set(HEADERS
     src/ScreenProbe.h
     src/AppleIoNames.h
     src/ThanksCredits.h
+    src/ThanksPictures.h
     src/Pom2SfxHost.h
+    src/AyKeysAudio.h
     src/Pom2AyKeysHost.h
     src/FetchedPagesFile.h
     src/SlowMotion.h
@@ -1563,9 +1574,7 @@ set(HEADERS
     src/MemoryProfile_IIcClass.h
     src/MachineSnapshot.h
     src/RewindBuffer.h
-    src/ThanksPictures.h
     src/AiControlServer.h
-    src/AyKeysAudio.h
     src/AiControlServer_Listener.h
     src/ProgramLoad.h
     src/AiControlJson.h
@@ -2432,6 +2441,9 @@ set(POM2_CORE_SOURCES
     src/SuperSerialTcpTransport.cpp
     src/VsDriveProtocol.cpp
     src/VsDriveTransport.cpp
+    src/AdtBootstrap.cpp
+    src/AdtEngine.cpp
+    src/AdtNibble.cpp
     src/SystemProfile.cpp
     src/AppleIIeKeyboardLayout.cpp
     src/KeyboardSkin.cpp
