@@ -261,15 +261,18 @@ void BlockVolumeScan::advance(uint64_t mediaId, uint32_t blockCount, uint64_t wr
         reset();
         media_ = mediaId;
         writes_ = writes;
-        if (blockCount == 0) return;
-        begin(blockCount, peek);
+        if (blockCount > 0) begin(blockCount, peek);
     } else if (!running_) {
+        if (blockCount == 0) return;
         // A volume being written to is rescanned about once a second.
         if (++sinceBegin_ < kRescanCalls && !stale_) return;
         if (!stale_ && writes == writes_) return;
         writes_ = writes;
         begin(blockCount, peek);
     }
+    // Keep an unread slice until digest consumes it. A media change above
+    // explicitly discards it and starts the new scan.
+    if (!running_ || sliceCount_ != 0) return;
     for (int k = 0; k < kStepsPerCall && !todo_.empty(); ++k) {
         const Work w = todo_.back();
         todo_.pop_back();

@@ -56,6 +56,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -799,6 +800,62 @@ void diskIICard()
     CHECK(v.read[6] == 0 && v.write[10] == 0);
 }
 
+void inspectorBoundaries()
+{
+    uint64_t cycles = uint64_t{0xFFFFFFFFu} << pom2::TrailClock::kStampShift;
+    const auto clock = pom2::TrailClock::counter(&cycles);
+    CHECK(clock.stamp() == UINT32_MAX);
+    cycles += uint64_t{1} << pom2::TrailClock::kStampShift;
+    CHECK(clock.stamp() == 1);
+
+    cycles = 4096;
+    pom2::BlockTrail trail;
+    trail.clock = clock;
+    trail.note(1, 8, 3, true);
+    cycles = 2048;
+    pom2::BlockTrail::View view;
+    trail.take(1, 8, view);
+    CHECK(view.last == -1 && !view.lastWrite && view.write[3] == 0);
+    trail.note(1, 8, 2, true);
+    trail.take(2, 8, view);
+    CHECK(view.last == -1 && !view.lastWrite && view.writes == 0);
+    trail.note(2, 8, 1, true);
+    trail.take(2, 8, view);
+    CHECK(view.last == 1 && view.lastWrite && view.writes == 1);
+
+    CHECK(pom2::placeOf35(0, 0).track == -1 &&
+          pom2::blockOf35(0, 0, 0, 0) == -1 && dv::sectorsOnTrack35(0, 0) == 0);
+    bool arcsAgree = true;
+    for (const uint32_t blocks : {800u, 1600u, 2880u})
+        for (int track = 0; track < dv::kTracks35; ++track)
+            for (int sector = 0; sector < dv::sectorsOnTrack35(track, blocks); ++sector) {
+                const auto arc = dv::sectorArc35(track, sector, blocks, 2);
+                arcsAgree &= dv::spotAt35(track, arc.start, blocks, 2).sector == sector;
+                arcsAgree &= dv::spotAt35(track, std::nextafter(arc.start, 0.0f), blocks, 2).sector != sector;
+            }
+    CHECK(arcsAgree);
+
+    CHECK(dv::TrailTime::at(4'100'000'000u).age(10) == 4'099'999'990u);
+    CHECK(dv::TrailTime::at(UINT32_MAX).age(1) == UINT32_MAX - 1);
+    auto fade = dv::TrailTime::at(100'000);
+    fade.setFadeSeconds(std::numeric_limits<double>::max());
+    CHECK(fade.level(50'000) > 0.0f);
+
+    dv::BlockVolumeScan scan;
+    const std::array<uint8_t, 512> blank{};
+    const auto peek = [&](uint32_t) { return blank.data(); };
+    scan.refresh();
+    scan.advance(0, 0, 0, peek);
+    CHECK(!scan.digest() && !scan.finished() && !scan.scanning());
+    constexpr uint32_t count = dv::BlockVolumeScan::kSliceBlocks + 1;
+    scan.advance(1, count, 0, peek);
+    scan.advance(1, count, 0, peek);
+    scan.digest();
+    scan.advance(1, count, 0, peek);
+    scan.digest();
+    CHECK(scan.finished() && scan.map().variety.front() == 1 && scan.map().variety.back() == 1);
+}
+
 }  // namespace
 
 int main()
@@ -816,6 +873,7 @@ int main()
     blockMap();
     volumeMap();
     trailTime();
+    inspectorBoundaries();
     followRule();
     blockBacking();
     disk35Image();
