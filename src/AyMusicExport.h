@@ -72,14 +72,16 @@ struct Capture {
     std::vector<Write> writes;             // in cycle order
 };
 
-/// The 44.1 kHz sample a cycle lands on.
+/// The 44.1 kHz sample a cycle lands on, saturated at UINT64_MAX.
 uint64_t sampleAt(const Capture& c, uint64_t cycle);
 
 /// A complete VGM 1.71 file: the initial registers at sample 0, every write
-/// at its sample, the length to `endCycle`.
+/// at its sample, the length to `endCycle`. Empty if a format field cannot
+/// represent the capture.
 std::vector<uint8_t> encodeVgm(const Capture& c);
 
-/// A complete uncompressed YM5 file of one chip (0 or 1).
+/// A complete uncompressed YM5 file of one chip (0 or 1). Empty if a format
+/// field cannot represent the capture.
 std::vector<uint8_t> encodeYm5(const Capture& c, int chip,
                                const std::string& title = "POM2 capture");
 

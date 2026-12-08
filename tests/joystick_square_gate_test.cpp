@@ -35,6 +35,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 namespace {
 
@@ -193,6 +194,20 @@ void testDeadzoneEdgeIsContinuous()
     std::printf("  ok: no step across the deadzone edge (128 → %u)\n", px);
 }
 
+void testInvalidHostParameters()
+{
+    uint8_t x, y;
+    JoystickInput::stickToPaddles(std::numeric_limits<float>::infinity(), 1.0f,
+                                 bindingWith(), x, y);
+    const bool axis = x == 128 && y == 255;
+    JoystickInput::stickToPaddles(1.0f, 0.0f,
+                                 bindingWith(true, std::numeric_limits<float>::quiet_NaN()), x, y);
+    const bool deadzone = x == 255 && y == 128;
+    if (!axis) std::fprintf(stderr, "FAIL: one bad stick axis neutralized a working axis\n");
+    if (!deadzone) std::fprintf(stderr, "FAIL: one bad deadzone neutralized the stick\n");
+    assert(axis && deadzone);
+}
+
 void testAxisSnapSuppressesCrossDrift()
 {
     // 5 % Y drift during a full X push must NOT creep the Y paddle (it used
@@ -314,6 +329,7 @@ int main()
     testMapEndpoints();
     testCompositionCentersAndCorners();
     testDeadzoneEdgeIsContinuous();
+    testInvalidHostParameters();
     testAxisSnapSuppressesCrossDrift();
     testGateOffPath();
     testInvert();

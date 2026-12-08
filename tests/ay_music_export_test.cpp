@@ -328,6 +328,61 @@ void testYm5()
     std::printf("  ok: YM5 frames, interleaved, R13 = $FF where unwritten, registers masked\n");
 }
 
+void testCaptureFormatLimits()
+{
+    aym::Capture c;
+    c.busHz = 0;
+    const bool clock = aym::encodeVgm(c).empty() && aym::encodeYm5(c, 0).empty();
+    c.busHz = aym::kVgmRate;
+    c.endCycle = uint64_t{UINT32_MAX} + 1;
+    const bool vgmDuration = aym::encodeVgm(c).empty();
+    c.endCycle = 0;
+    c.cyclesPerFrame = 100000;
+    const bool lowFrameRate = aym::encodeYm5(c, 0).empty();
+    c.cyclesPerFrame = 1;
+    c.busHz = 1000000;
+    const bool highFrameRate = aym::encodeYm5(c, 0).empty();
+    if (!clock) std::fprintf(stderr, "FAIL: missing AY master clock accepted\n");
+    if (!vgmDuration) std::fprintf(stderr, "FAIL: VGM duration exceeds its header field\n");
+    if (!lowFrameRate || !highFrameRate) std::fprintf(stderr, "FAIL: unrepresentable YM frame rate accepted\n");
+    assert(clock && vgmDuration && lowFrameRate && highFrameRate);
+
+    c.busHz = std::numeric_limits<double>::infinity();
+    assert(aym::sampleAt(c, 1) == 0 && aym::encodeVgm(c).empty());
+    c.busHz = std::numeric_limits<double>::min();
+    assert(aym::sampleAt(c, UINT64_MAX) == UINT64_MAX);
+    c.busHz = 1000000;
+    c.endCycle = uint64_t{UINT32_MAX} + 1;
+    assert(aym::encodeYm5(c, 0, "too long").empty());
+}
+
+void testYmCaptureEnd()
+{
+    aym::Capture c;
+    c.startCycle = 100;
+    c.cyclesPerFrame = 20;
+    c.endCycle = 120;
+    c.writes = {{120, 0, 0, 42}, {121, 0, 0, 99}};
+    const auto atFrameEnd = aym::encodeYm5(c, 0);
+    c.endCycle = 118;
+    c.writes[0].cycle = 118;
+    c.writes[1].cycle = 119;
+    const auto atPartialEnd = aym::encodeYm5(c, 0);
+    c.startCycle = UINT64_MAX - 21;
+    c.endCycle = UINT64_MAX - 2;
+    c.cyclesPerFrame = 25;
+    c.writes = {{UINT64_MAX - 3, 0, 0, 42}};
+    const auto nearCounterEnd = aym::encodeYm5(c, 0);
+    const auto keepsLastValue = [](const std::vector<uint8_t>& ym) {
+        return ym.size() >= 20 && ym[ym.size() - 20] == 42;
+    };
+    const bool captureEnd = keepsLastValue(atFrameEnd) && keepsLastValue(atPartialEnd);
+    const bool counterEnd = keepsLastValue(nearCounterEnd);
+    if (!captureEnd) std::fprintf(stderr, "FAIL: YM frame used writes on the wrong side of capture end\n");
+    if (!counterEnd) std::fprintf(stderr, "FAIL: YM lost a write near the cycle counter limit\n");
+    assert(captureEnd && counterEnd);
+}
+
 void testWav()
 {
     const auto run = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -530,6 +585,8 @@ int main()
     testVgmRoundTrip();
     testCaptureAcrossTimeJumps();
     testYm5();
+    testCaptureFormatLimits();
+    testYmCaptureEnd();
     testWav();
     testWavRecovery();
     testRing();
