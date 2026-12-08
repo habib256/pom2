@@ -25,6 +25,7 @@
 #include "Pom2Theme.h"
 #include "sfxbeep/SfxEditor.h"
 #include "ThanksCredits.h"
+#include "ThanksPictures.h"
 
 #include "imgui.h"
 
@@ -32,6 +33,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 
 void MainWindow::renderThanksWindow()
 {
@@ -48,29 +50,28 @@ void MainWindow::renderThanksWindow()
     const ImVec2 area   = ImGui::GetContentRegionAvail();
     const float  base   = ImGui::GetFontSize();
     // Line heights by kind: a name, a title, a note, a blank.
-    // French Touch's logo (kind 4): the group's original one, 560x150 dots,
-    // each stored as 2x4 texels (1120x600). Drawn 560 points wide, so a dot
-    // is one point by two — whole screen pixels at 1x and at 2x, and it
-    // stays the pixel art it is. A window too narrow for that shrinks it
-    // (the texture minifies smoothly, see ensureFrenchTouchLogoLoaded).
-    ensureFrenchTouchLogoLoaded();
-    const bool  hasLogo  = ftLogoTex_ && ftLogoW_ > 0 && ftLogoH_ > 0;
-    const float logoW = hasLogo
-        ? std::floor(std::min(area.x * 0.85f, static_cast<float>(ftLogoW_) * 0.5f))
-        : 0.0f;
-    const float logoH = hasLogo
-        ? std::floor(logoW * static_cast<float>(ftLogoH_) / static_cast<float>(ftLogoW_))
-        : 0.0f;
-    // The Apple II logo (kind 4, "apple2"): a smooth picture, at most its own
-    // size, never wider than 60 % of the window.
-    const bool  hasApple = appleLogoTex_ && appleLogoW_ > 0 && appleLogoH_ > 0;
-    const float appleW = hasApple ? std::min({static_cast<float>(appleLogoW_), area.x * 0.6f,
-                                              base * 26.0f}) : 0.0f;
-    const float appleH = hasApple ? appleW * static_cast<float>(appleLogoH_) /
-                                             static_cast<float>(appleLogoW_) : 0.0f;
-    const auto pictureHeight = [&](const char* which) {
-        if (std::strcmp(which, "apple2") == 0) return hasApple ? appleH + base * 1.6f : 0.0f;
-        return hasLogo ? logoH + base * 1.2f : 0.0f;
+    // The pictures (kind 4, ThanksPictures.h): each at most its own share
+    // of the window and its own number of lines, and pixel art at a whole
+    // number of screen pixels per texel when that fits — so the credits
+    // keep an even rhythm whatever the window, and nothing fills it.
+    if (!thanksPictures_) thanksPictures_ = std::make_unique<pom2::ThanksPictures>();
+    const float fbScale = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
+    struct Drawn { unsigned tex = 0; float w = 0.0f, h = 0.0f; };
+    const auto picture = [&](const char* key) {
+        Drawn d;
+        const pom2::ThanksPictures::Picture* p = thanksPictures_->get(key);
+        if (!p || p->width <= 0 || p->height <= 0) return d;
+        const float natural = p->screenPixelsPerTexel > 0.0f
+            ? static_cast<float>(p->width) * p->screenPixelsPerTexel / fbScale
+            : static_cast<float>(p->width);
+        d.tex = p->texture;
+        d.w = std::floor(std::min({natural, area.x * p->maxShare, base * p->maxLines}));
+        d.h = std::floor(d.w * static_cast<float>(p->height) / static_cast<float>(p->width));
+        return d;
+    };
+    const auto pictureHeight = [&](const char* key) {
+        const Drawn d = picture(key);
+        return d.tex ? d.h + base * 0.9f : 0.0f;
     };
     const float size[5]   = {base * 1.15f, base * 1.55f, base * 1.0f, base, base};
     const float height[5] = {size[0] * 1.45f, size[1] * 2.1f, size[2] * 1.5f, base * 1.2f, 0.0f};
@@ -80,10 +81,10 @@ void MainWindow::renderThanksWindow()
     // The credits open on the Apple II photograph, the About box's, centred.
     ensureAboutImageLoaded();
     const bool  hasPhoto = aboutImageTex_ && aboutImageW_ > 0 && aboutImageH_ > 0;
-    const float photoW   = hasPhoto ? std::min(300.0f, area.x * 0.6f) : 0.0f;
+    const float photoW   = hasPhoto ? std::min(base * 15.0f, area.x * 0.45f) : 0.0f;
     const float photoH   = hasPhoto ? photoW * static_cast<float>(aboutImageH_) /
                                                static_cast<float>(aboutImageW_) : 0.0f;
-    const float photoBlock = hasPhoto ? photoH + base * 3.0f : 0.0f;
+    const float photoBlock = hasPhoto ? photoH + base * 1.5f : 0.0f;
     float total = photoBlock;
     for (const pom2::CreditLine& line : pom2::kThanksCredits) total += lineHeight(line);
 
@@ -127,15 +128,12 @@ void MainWindow::renderThanksWindow()
     for (const pom2::CreditLine& line : pom2::kThanksCredits) {
         const float h = lineHeight(line);
         if (line.kind == 4) {
-            const bool apple = std::strcmp(line.text, "apple2") == 0;
-            const bool have = apple ? hasApple : hasLogo;
-            const float pw = apple ? appleW : logoW, ph = apple ? appleH : logoH;
-            if (have && y + h > origin.y && y < origin.y + area.y) {
-                const float x = std::floor(origin.x + (area.x - pw) * 0.5f);
-                const float top = std::floor(y + (h - ph) * 0.5f);
-                draw->AddImage(static_cast<ImTextureID>(static_cast<intptr_t>(
-                                   apple ? appleLogoTex_ : ftLogoTex_)),
-                               ImVec2(x, top), ImVec2(x + pw, top + ph));
+            const Drawn d = picture(line.text);
+            if (d.tex && y + h > origin.y && y < origin.y + area.y) {
+                const float x = std::floor(origin.x + (area.x - d.w) * 0.5f);
+                const float top = std::floor(y + (h - d.h) * 0.5f);
+                draw->AddImage(static_cast<ImTextureID>(static_cast<intptr_t>(d.tex)),
+                               ImVec2(x, top), ImVec2(x + d.w, top + d.h));
             }
             y += h;
             continue;

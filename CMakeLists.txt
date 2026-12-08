@@ -496,6 +496,7 @@ set(SOURCES
     src/MainWindow_PageMonitor.cpp
     src/MainWindow_TextEditor.cpp
     src/MainWindow_Thanks.cpp
+    src/ThanksPictures.cpp
     src/Pom2SfxHost.cpp
     src/sfxbeep/SfxAsmExport.cpp
     src/sfxbeep/SfxEditor.cpp
@@ -940,6 +941,7 @@ set(POM2_FRONTEND_HEADERS
     src/Pom2SfxHost.h
     src/FetchedPagesFile.h
     src/SlowMotion.h
+    src/ThanksPictures.h
     src/NativeFileDialog.h
     src/FilePathPicker.h
     src/SessionFilePicker.h
@@ -1050,6 +1052,7 @@ set(POM2_FRONTEND_SOURCES
     src/Pom2SfxHost.cpp
     src/sfxbeep/SfxAsmExport.cpp
     src/sfxbeep/SfxEditor.cpp
+    src/ThanksPictures.cpp
     src/sfxbeep/SfxModel.cpp
     src/sfxbeep/SfxPulse.cpp
     src/Pom2AyKeysHost.cpp
@@ -1560,6 +1563,7 @@ set(HEADERS
     src/MemoryProfile_IIcClass.h
     src/MachineSnapshot.h
     src/RewindBuffer.h
+    src/ThanksPictures.h
     src/AiControlServer.h
     src/AyKeysAudio.h
     src/AiControlServer_Listener.h

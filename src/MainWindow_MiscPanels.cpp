@@ -876,56 +876,6 @@ void MainWindow::ensureAboutImageLoaded()
     aboutImageH_   = h;
 }
 
-void MainWindow::ensureFrenchTouchLogoLoaded()
-{
-    if (ftLogoTried_) return;
-    ftLogoTried_ = true;
-
-    const std::string path = pom2::findResource("pic/french_touch_logo.png");
-    if (path.empty()) return;
-
-    int w = 0, h = 0, channels = 0;
-    unsigned char* pixels = stbi_load(path.c_str(), &w, &h, &channels, 4);
-    if (!pixels) return;
-
-    GLuint tex = 0;
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    // NEAREST when enlarged: the dots stay square-edged. LINEAR when
-    // reduced: every dot is 2x4 identical texels, so the 2:1 reduction of a
-    // 1x display averages texels of ONE dot and is exact, where NEAREST
-    // would sample on the seam between two texels (the Thanks window).
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0,
-                 GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-    stbi_image_free(pixels);
-
-    ftLogoTex_ = tex;
-    ftLogoW_   = w;
-    ftLogoH_   = h;
-
-    // The Apple II logo of the makers' section, loaded with it (smooth).
-    const std::string apple = pom2::findResource("pic/apple_ii_logo.png");
-    int aw = 0, ah = 0, ac = 0;
-    unsigned char* ap = apple.empty() ? nullptr : stbi_load(apple.c_str(), &aw, &ah, &ac, 4);
-    if (!ap) return;
-    GLuint at = 0;
-    glGenTextures(1, &at);
-    glBindTexture(GL_TEXTURE_2D, at);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, aw, ah, 0, GL_RGBA, GL_UNSIGNED_BYTE, ap);
-    stbi_image_free(ap);
-    appleLogoTex_ = at;
-    appleLogoW_   = aw;
-    appleLogoH_   = ah;
-}
-
 void MainWindow::renderWelcomePanelWindow()
 {
     if (!show(pom2::PanelId::Welcome)) return;
