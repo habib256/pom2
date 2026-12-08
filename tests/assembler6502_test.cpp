@@ -31,7 +31,12 @@ int main()
     check("NOP", 0, true, {0xEA});
     check("LDA #%10101010", 0, false, {0xA9, 0xAA});
     check("LDA #255", 0, false, {0xA9, 255});
+    check("\r\n LDA ( $12 , X ) ; comment\r\n", 0, false, {0xA1, 0x12});
     const auto previous = bytes;
+    for (const char* split : {"LDA #1 2", "LDA $A B", "LDA #%1\t0", "NOP ; ok\nRTS", "LDA\n#$10"}) {
+        assert(!assemble6502(split, 0, true, bytes, error));
+        assert(!error.empty() && bytes == previous);
+    }
     for (const char* invalid : {"", "???", "LDA #$100", "LDA #-1", "LDA $10000", "LDA $1G", "LDA (1", "LDA (256),Y", "RTS A", "BRK $12", "BNE $0281", "BNE $0382", "LDA #1 garbage"}) {
         assert(!assemble6502(invalid, 0x300, true, bytes, error));
         assert(!error.empty() && bytes == previous);

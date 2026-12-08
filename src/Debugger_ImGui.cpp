@@ -1341,10 +1341,8 @@ bool Debugger_ImGui::loadSourceMapFile(const std::string& path)
                                 text.compare(0,14,"version\tmajor=")==0);
     // A !pseudopc address may name a label: the ones loaded in Symbols.
     auto label = [this](std::string_view name, long long& value) {
-        uint16_t addr=0, literal=0;
-        if (!symbols_.resolve(name,addr)) return false;
-        // resolve() also reads bare hex: "BEEF" must be a loaded name.
-        if (DebuggerSymbols::address(name,literal) && symbols_.label(addr)!=name) return false;
+        uint16_t addr = 0;
+        if (!symbols_.resolveName(name, addr)) return false;
         value=addr; return true;
     };
     if (cc65 && !cc65dbg::toSourceMap(text,converted,sourceStatus_)) return false;
