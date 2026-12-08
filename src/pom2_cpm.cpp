@@ -61,7 +61,7 @@ void usage()
         "IMAGE is a 140 KB Apple II CP/M disk (.dsk/.do DOS order, .po ProDOS order,\n"
         ".cpm CP/M order).\n"
         "\n"
-        "  ls                         list the files (user 0-15)\n"
+        "  ls                         list all user areas, or only USER with -u\n"
         "  get NAME [HOSTFILE]        extract NAME (default: same name, cwd)\n"
         "  put HOSTFILE [NAME]        add or replace (default: host file name)\n"
         "  rm NAME                    delete\n"
@@ -90,6 +90,7 @@ int main(int argc, char** argv)
 {
     pom2::Utf8Args utf8Args(argc, argv);   // UTF-8 on Windows too (Utf8Args.h)
     int user = 0;
+    bool userSpecified = false;
     enum class TextMode { Auto, Text, Binary };
     TextMode textMode = TextMode::Auto;
     std::vector<std::string> args;
@@ -102,11 +103,12 @@ int main(int argc, char** argv)
             if (i + 1 >= argc) { usage(); return 1; }
             char* end = nullptr;
             const long v = std::strtol(argv[++i], &end, 10);
-            if (*end || v < 0 || v > 15) {
+            if (end == argv[i] || *end || v < 0 || v > 15) {
                 std::fprintf(stderr, "-u expects 0-15\n");
                 return 1;
             }
             user = int(v);
+            userSpecified = true;
             continue;
         }
         args.push_back(a);
@@ -173,6 +175,7 @@ int main(int argc, char** argv)
 
     if (cmd == "ls" && args.size() == 2) {
         for (const auto& f : disk.list()) {
+            if (userSpecified && f.user != user) continue;
             std::printf("%2d  %-12s %7u  %3d K%s%s\n", f.user, f.name.c_str(),
                         f.bytes, f.blocks, f.readOnly ? "  R/O" : "",
                         f.system ? "  SYS" : "");

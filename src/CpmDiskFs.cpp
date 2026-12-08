@@ -189,6 +189,7 @@ void CpmDisk::storeDirectory()
 
 std::vector<uint8_t> CpmDisk::imageInOrder(SectorOrder order) const
 {
+    if (image_.empty()) return {};
     CpmDisk out;
     out.image_.assign(image_.size(), 0);
     out.order_ = order;
@@ -200,12 +201,14 @@ std::vector<uint8_t> CpmDisk::imageInOrder(SectorOrder order) const
 
 bool CpmDisk::open(std::vector<uint8_t> image, SectorOrder order, std::string& error)
 {
+    order_ = order;
+    orderOverridden_ = false;
     if (image.size() != kImageBytes) {
+        image_.clear();
         error = "not a 140 KB 5.25\" image (" + std::to_string(image.size()) + " bytes)";
         return false;
     }
     image_ = std::move(image);
-    orderOverridden_ = false;
     // An entry is either free ($E5) or a user number 0-31 followed by eleven
     // printable name bytes (attribute bits masked) and block numbers inside
     // the disk. A DOS 3.3 or ProDOS disk fails this on its first entry.
@@ -272,6 +275,7 @@ std::vector<bool> CpmDisk::usedBlocks() const
 
 int CpmDisk::freeBlocks() const
 {
+    if (image_.empty()) return 0;
     const auto used = usedBlocks();
     return int(std::count(used.begin(), used.begin() + kDataBlocks, false));
 }
@@ -279,6 +283,7 @@ int CpmDisk::freeBlocks() const
 std::vector<int> CpmDisk::entriesOf(int user, const std::string& name11) const
 {
     std::vector<int> out;
+    if (image_.empty() || user < 0 || user > 15) return out;
     for (int i = 0; i < kDirEntries; ++i)
         if (!unused(dir_[i]) && dir_[i][0] == user && sameName(dir_[i], name11))
             out.push_back(i);
@@ -291,6 +296,7 @@ std::vector<int> CpmDisk::entriesOf(int user, const std::string& name11) const
 std::vector<FileInfo> CpmDisk::list() const
 {
     std::vector<FileInfo> files;
+    if (image_.empty()) return files;
     std::map<std::pair<int, std::string>, size_t> index;
     std::map<size_t, int> lastExtent;
     for (const auto& e : dir_) {
@@ -303,12 +309,12 @@ std::vector<FileInfo> CpmDisk::list() const
             FileInfo f;
             f.user = e[0];
             f.name = name;
-            f.readOnly = (e[9] & 0x80) != 0;
-            f.system = (e[10] & 0x80) != 0;
             files.push_back(f);
             lastExtent[it->second] = -1;
         }
         FileInfo& f = files[it->second];
+        f.readOnly |= (e[9] & 0x80) != 0;
+        f.system |= (e[10] & 0x80) != 0;
         for (int i = 16; i < 32; ++i) if (e[i]) ++f.blocks;
         const int x = extentNumber(e);
         if (x > lastExtent[it->second]) {
@@ -386,15 +392,20 @@ bool CpmDisk::writeFile(int user, const std::string& name,
                         const std::vector<uint8_t>& data, std::string& error)
 {
     std::string n11;
+    if (image_.empty()) { error = "no open CP/M disk"; return false; }
     if (user < 0 || user > 15) { error = "user number must be 0-15"; return false; }
     if (!toDirName(name, n11)) { error = "invalid CP/M file name: " + name; return false; }
-    if (anyReadOnly(entriesOf(user, n11), dir_)) { error = readOnlyError(name); return false; }
+    const auto existing = entriesOf(user, n11);
+    if (anyReadOnly(existing, dir_)) { error = readOnlyError(name); return false; }
 
     // Work on copies so a disk-full or directory-full refusal changes nothing.
     uint8_t dir[kDirEntries][32];
     std::memcpy(dir, dir_, sizeof dir);
-    for (auto& e : dir)
-        if (!unused(e) && e[0] == user && sameName(e, n11)) e[0] = kDeleted;
+    uint8_t systemBit = 0;
+    for (int idx : existing) {
+        systemBit |= dir[idx][10] & 0x80;
+        dir[idx][0] = kDeleted;
+    }
 
     std::vector<bool> used(kMaxReadBlock + 1, false);
     for (int b = 0; b < kDirBlocks; ++b) used[size_t(b)] = true;
@@ -430,6 +441,7 @@ bool CpmDisk::writeFile(int user, const std::string& name,
         std::memset(e, 0, 32);
         e[0] = uint8_t(user);
         std::memcpy(e + 1, n11.data(), 11);
+        e[10] |= systemBit;
         e[12] = uint8_t(x & 0x1F);
         e[14] = uint8_t(x >> 5);
         const size_t first = x * kRecordsPerExtent;
@@ -452,6 +464,7 @@ std::vector<uint8_t> CpmDisk::textToCpm(const std::vector<uint8_t>& host)
     out.reserve(host.size() + host.size() / 16 + 1);
     for (size_t i = 0; i < host.size(); ++i) {
         const uint8_t c = host[i];
+        if (c == 0x1A) break;
         if (c == '\r') {
             if (i + 1 < host.size() && host[i + 1] == '\n') ++i;   // CRLF
             out.push_back('\r'); out.push_back('\n');

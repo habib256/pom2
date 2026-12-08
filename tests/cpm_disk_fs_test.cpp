@@ -157,6 +157,47 @@ void testReadOnlyAttribute()
     CHECK(ro.writeFile(1, "KEEP.TXT", pattern(10, 1), err));
 }
 
+void testDirectoryBoundaries()
+{
+    CpmDisk disk;
+    CHECK(disk.freeBlocks() == 0);
+    std::string err;
+    CHECK(disk.open(blankImage(), SectorOrder::Dos, err));
+    CHECK(disk.writeFile(0, "SYSTEM.COM", pattern(17000, 7), err));
+    auto img = disk.image();
+    auto* directory = img.data() + (3 * 16 + kSkew[0]) * 256;
+    directory[32 + 9] |= 0x80;    // only the second extent has the attributes
+    directory[32 + 10] |= 0x80;
+    CHECK(disk.open(img, SectorOrder::Dos, err));
+    const auto files = disk.list();
+    CHECK(files.size() == 1 && files.front().readOnly);
+    CHECK(files.size() == 1 && files.front().system);
+    directory[32 + 9] &= 0x7F;
+    CHECK(disk.open(img, SectorOrder::Dos, err));
+    CHECK(disk.writeFile(0, "SYSTEM.COM", {42}, err));
+    CHECK(disk.list().front().system);
+
+    // Label entries share the filename fields, but belong to CP/M itself.
+    auto* label = directory + 64;
+    std::memset(label, 0, 32);
+    label[0] = 0x20;
+    std::memcpy(label + 1, "VOLUME     ", 11);
+    CHECK(disk.open(img, SectorOrder::Dos, err));
+    std::vector<uint8_t> data;
+    CHECK(!disk.readFile(32, "VOLUME", data, err));
+    CHECK(!disk.removeFile(32, "VOLUME", err));
+    CHECK(disk.image() == img);
+    CHECK(!disk.open({}, SectorOrder::Dos, err));
+    CHECK(disk.image().empty() && disk.list().empty());
+    CHECK(disk.freeBlocks() == 0 && disk.imageInOrder(SectorOrder::Prodos).empty());
+    CHECK(!disk.writeFile(0, "NOFILE", {}, err));
+    CHECK(!disk.readFile(0, "SYSTEM.COM", data, err));
+    CHECK(disk.open(blankImage(), SectorOrder::Dos, err));
+
+    const std::vector<uint8_t> ended = {'A', 0x1A};
+    CHECK(CpmDisk::textToCpm(ended) == ended);
+}
+
 void testDirectoryFull()
 {
     CpmDisk d;
@@ -447,6 +488,7 @@ void testTextNaming()
 int main()
 {
     testBlank();
+    testDirectoryBoundaries();
     testReadOnlyAttribute();
     testDirectoryFull();
     testZeroFilledDirectorySector();
