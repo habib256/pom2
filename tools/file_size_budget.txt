@@ -504,8 +504,10 @@ src/DiskIICard.cpp                       2089
 # SplitMix64 finaliser the hash now folds each input through, its source
 # and the measured rates; the history went to the CHANGELOG.
 #   src/DiskImage.cpp: 3280 -> 3285 (+5)
-src/DiskImage.cpp                        3285
-src/ImageWriter.cpp                      2809
+# 2026-12-08: lowered to its size (3285 -> 3172).
+src/DiskImage.cpp                        3172
+# 2026-12-08: lowered to its size (2809 -> 2639).
+src/ImageWriter.cpp                      2639
 # 2026-11-29: +1 each, the `#include "Utf8Path.h"` of the UTF-8 path sweep
 # (DEV.md § Paths are UTF-8): a trace file named by an environment variable,
 # or a host-folder / ROM stream, now opens through pom2::fsPath / fopenUtf8.
@@ -639,4 +641,7 @@ src/W5100Device.cpp                      2085
 # 2026-11-27: +2, an #include and one call. The breakpoint gates' cases are
 # in debugger_gates_cases.h, like the two before them.
 tests/debugger_test.cpp                  2102
-tests/imagewriter_smoke_test.cpp         2015
+# 2026-12-08: imagewriter_smoke_test.cpp LEFT THIS FILE. The hunt of the day
+# (458d07b9) took it to 2108; its two newest cases moved to
+# imagewriter_bounds_cases.h, included like debugger_test.cpp's, and it is
+# 1990 lines now, under the watch threshold.
