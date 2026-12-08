@@ -28,11 +28,15 @@ namespace pom2::paddlemouse {
 inline constexpr double kMinRange = 0.2;   // 5× — past this the knob is a switch
 
 /// `pos` between `lo` and `hi` (screen pixels) → paddle 0..255.
+/// Unavailable coordinates centre the paddle. Invalid sensitivity uses the full span.
 inline uint8_t axisToPaddle(double pos, double lo, double hi, double range)
 {
-    if (!(hi > lo)) return 128;
+    const double span = hi - lo;
+    if (!std::isfinite(pos) || !std::isfinite(span) || !(span > 0.0))
+        return 128;
+    if (!std::isfinite(range)) range = 1.0;
     range = std::clamp(range, kMinRange, 1.0);
-    const double t = (pos - lo) / (hi - lo);                // 0..1 across the screen
+    const double t = (pos - lo) / span;                     // 0..1 across the screen
     const double u = std::clamp((t - 0.5) / range + 0.5, 0.0, 1.0);
     return static_cast<uint8_t>(std::lround(u * 255.0));
 }

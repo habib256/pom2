@@ -1167,11 +1167,15 @@ void MainWindow::pollJoystickAndPushToMemory(double deltaSeconds)
         bool extraButtons[3] = { mouseButtonsPb[0], mouseButtonsPb[1], mouseButtonsPb[2] };
         if (mousePaddles) {
             const ImVec2 p = ImGui::GetMousePos();
-            const double range = paddleMouseRange();
-            paddle[0] = pom2::paddlemouse::axisToPaddle(
-                p.x, screenRectMin.x, screenRectMax.x, range);
-            paddle[1] = pom2::paddlemouse::axisToPaddle(
-                p.y, screenRectMin.y, screenRectMax.y, range);
+            if (ImGui::IsMousePosValid(&p)) {
+                const double range = paddleMouseRange();
+                paddle[0] = pom2::paddlemouse::axisToPaddle(
+                    p.x, screenRectMin.x, screenRectMax.x, range);
+                paddle[1] = pom2::paddlemouse::axisToPaddle(
+                    p.y, screenRectMin.y, screenRectMax.y, range);
+            } else {
+                paddle[0] = paddle[1] = 128;
+            }
         }
 
         // Keyboard mode owns PDL0/1, even centred, so a mouse or a drifting

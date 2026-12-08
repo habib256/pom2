@@ -229,6 +229,8 @@ inline std::vector<MediaRescueEntry> takeMediaRescueNotices(const std::string& f
     std::vector<MediaRescueEntry> out;
     if (file.empty()) return out;
     const std::filesystem::path p = pom2::fsPath(file);
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(p, ec)) return out;
     {
         std::ifstream in(p, std::ios::binary);
         if (!in) return out;
@@ -253,8 +255,8 @@ inline std::vector<MediaRescueEntry> takeMediaRescueNotices(const std::string& f
             }
             out.push_back(std::move(e));
         }
+        if (in.bad() || !in.eof()) return {};
     }
-    std::error_code ec;
     std::filesystem::remove(p, ec);
     return out;
 }
@@ -282,17 +284,17 @@ inline MediaRescueResult rescueMediumBytes(const std::string& imagePath,
     if (stem.empty()) stem = "unsaved-disk";
     const std::string copyExt = ext.empty() ? pom2::utf8(image.extension()) : ext;
 
-    std::vector<fs::path> dirs;
-    if (!imagePath.empty()) dirs.push_back(image.has_parent_path() ? image.parent_path() : fs::path("."));
+    std::vector<std::pair<fs::path, bool>> dirs;
+    if (!imagePath.empty())
+        dirs.emplace_back(image.has_parent_path() ? image.parent_path() : fs::path("."), false);
     const std::string fallback = mediaRescueFallbackDir();
-    if (!fallback.empty()) dirs.push_back(pom2::fsPath(fallback));
+    if (!fallback.empty()) dirs.emplace_back(pom2::fsPath(fallback), true);
 
     const std::string what = imagePath.empty() ? std::string("a disk") : imagePath;
     const std::string base = detail::rescueBaseName(stem);
-    for (std::size_t i = 0; i < dirs.size(); ++i) {
-        const auto& dir = dirs[i];
+    for (const auto& [dir, create] : dirs) {
         std::error_code ec;
-        if (i > 0) fs::create_directories(dir, ec);   // the fallback, made on demand
+        if (create) fs::create_directories(dir, ec);
         std::string failure;
         for (int n = 1; n <= detail::kRescueNameLimit; ++n) {
             const auto target = detail::rescueCandidate(dir, base, copyExt, suffix, n);

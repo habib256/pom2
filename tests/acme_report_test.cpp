@@ -33,6 +33,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <locale>
 #include <string>
 
 namespace {
@@ -542,11 +543,47 @@ void testLabelFileConstants()
     assert(!symbols.load("A = $0800\nA = $0801\n", error));
 }
 
+void testAssignmentsAndLocale()
+{
+    const std::string head = "\n; ******** Source: symbols.a\n";
+    std::string report = head;
+    report += row(1, "", "", "\t!set Where = $9000");
+    report += row(2, "", "", "\t!set Where = UNRESOLVED");
+    report += row(3, "", "", "\t!pseudopc Where {");
+    report += row(4, "2000", "ea", "\tnop");
+    report += row(5, "", "", "\t}");
+    report += row(6, "", "", "\t!set\tWhere = $A000");
+    report += row(7, "", "", "\t!pseudopc Where {");
+    report += row(8, "2001", "ea", "\tnop");
+    report += row(9, "", "", "\t}");
+    Loaded m;
+    const auto finalSymbols = [](std::string_view name, long long& value) {
+        if (name != "Where") return false;
+        value = 0xA000;
+        return true;
+    };
+    const bool assignment = load(m, report, {}, finalSymbols) && m.c.unresolved == 1 &&
+                            m.line(0x9000) == 0 && m.line(0xA000) == 8;
+
+    struct GroupedDigits : std::numpunct<char> {
+        char do_thousands_sep() const override { return '_'; }
+        std::string do_grouping() const override { return "\3"; }
+    };
+    const auto localizedReport = head + row(1234, "1234", "ea", "\tnop");
+    const auto previous = std::locale::global(std::locale(std::locale::classic(), new GroupedDigits));
+    const bool numeric = load(m, localizedReport) && m.line(0x1234) == 1234;
+    std::locale::global(previous);
+    if (!assignment) std::fprintf(stderr, "FAIL: an unresolved assignment kept a stale address\n");
+    if (!numeric) std::fprintf(stderr, "FAIL: locale affected the generated source map\n");
+    assert(assignment && numeric);
+}
+
 } // namespace
 
 int main()
 {
     testLabelFileConstants();
+    testAssignmentsAndLocale();
     testRealAcme097();
     testTrunkMacroBanners();
     testSourceReturns();
