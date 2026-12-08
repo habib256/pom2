@@ -327,6 +327,23 @@ void testMidiFile()
     std::printf("  ok: Standard MIDI File bytes, timed on the emulated clock\n");
 }
 
+void testMidiFileRejectsMalformedEvents()
+{
+    pom2::MidiFileWriter writer;
+    writer.start(0, 1000.0);
+    const auto emptyFile = writer.bytes();
+    for (const pom2::MidiMessage& event : std::vector<pom2::MidiMessage>{
+             {1, {0x3C, 0x64}}, {2, {0x90, 0x3C}}, {3, {0xC0, 1, 2}},
+             {4, {0x90, 0x3C, 0x80}}, {5, {0xF0}}, {6, {0xF0, 0x7E}},
+             {7, {0xF0, 0xF7, 0xF7}},
+         })
+        writer.add(event);
+    assert(writer.events() == 0 && writer.bytes() == emptyFile);
+    writer.add({0, {0xC0, 5}});
+    writer.add({0, {0xF0, 0xF7}});
+    assert(writer.events() == 2);
+}
+
 void testCoordinatorRecording()
 {
     pom2::MidiOutputCoordinator c;          // no port: nothing is played
@@ -837,6 +854,7 @@ int main()
     testPacedFanOutKeepsTheCarry();
     testAssembler();
     testMidiFile();
+    testMidiFileRejectsMalformedEvents();
     testCoordinatorRecording();
     testCoordinatorRebuiltCard();
     testRecordingTimingBoundaries();

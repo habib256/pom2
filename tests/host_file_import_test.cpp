@@ -202,6 +202,9 @@ int main()
     CHECK(error.find("AppleSingle") != std::string::npos && untouched.name == "KEEP");
     CHECK(!importHostFile("BAD.bas", bytesOf("10 PRINT 1\n99999 PRINT 2\n"), untouched, error));
     CHECK(error.find("line 2") != std::string::npos && untouched.name == "KEEP");
+    CHECK(!importHostFile("EMPTY#FCFFFF", bytesOf("10 END\n10\n"), untouched, error));
+    CHECK(error.find("end marker runs past $FFFF") != std::string::npos &&
+          error.find("line 0") == std::string::npos && untouched.name == "KEEP");
 
     if (failures) { std::printf("host_file_import: %d check(s) failed\n", failures); return 1; }
     std::printf("host_file_import: OK\n");

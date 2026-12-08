@@ -242,6 +242,12 @@ void testRenamedWindows()
     check(lay::renameLegacyWindows(both) == both, "a layout that already has the present name is left alone");
     const std::string inText = "[Window][A]\nName=x [Window][CRT Settings (Composite NTSC)]\n";
     check(lay::renameLegacyWindows(inText) == inText, "only a section header at the start of a line");
+    const std::string mention = "; backup of [Window][CRT Settings]\n";
+    check(lay::renameLegacyWindows(mention + old) == mention + out,
+          "mention of the present header does not block the migration");
+    const std::string partial = "[Window][CRT Settings (Composite NTSC)] extra\n";
+    check(lay::renameLegacyWindows(partial + old) == partial + out,
+          "a partial header is left alone");
     check(lay::renameLegacyWindows("").empty(), "empty text stays empty");
 }
 
@@ -263,6 +269,14 @@ void testDanglingDockIds()
                              "DockSpace ID=0x00000005 Window=0x1 Pos=0,0 Size=10,10\r\n";
     check(lay::dropDanglingDockIds(crlf).find("DockId=0x00000005") != std::string::npos,
           "CRLF text read the same");
+    const std::string bogusNode = "[Window][A]\nDockId=0x00000005\n[Docking][Data]\n"
+                                  "; DockSpace ID=0x00000005 Pos=0,0 Size=10,10\n";
+    check(lay::dropDanglingDockIds(bogusNode).find("DockId=") == std::string::npos,
+          "a comment does not define a dock node");
+    const std::string badId = "[Window][A]\nDockId=0x00000005junk\n[Docking][Data]\n"
+                              "DockSpace ID=0x00000005 Pos=0,0 Size=10,10\n";
+    check(lay::dropDanglingDockIds(badId).find("DockId=") == std::string::npos,
+          "a window dock ID with trailing junk is removed");
 }
 
 void testUndoSlot()

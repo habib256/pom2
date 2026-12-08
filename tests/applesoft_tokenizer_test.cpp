@@ -400,6 +400,9 @@ void testErrors()
     CHECK(as::tokenize(big, out, errors, 0x0801));
     CHECK(!as::tokenize(big, out, errors, 0xF000));
     CHECK(out.empty() && errors.size() == 1);
+    CHECK(as::tokenize("", out, errors, 0xFFFE) && out == Bytes({0, 0}));
+    CHECK(!as::tokenize("10 END\n10\n", out, errors, 0xFFFF));
+    CHECK(out.empty() && errors.size() == 1);
 }
 
 } // namespace

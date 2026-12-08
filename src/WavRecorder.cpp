@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace pom2 {
 
@@ -63,17 +64,29 @@ bool WavFileWriter::open(const std::filesystem::path& path, uint32_t sampleRate,
         error = "invalid PCM sample rate or channel count";
         return false;
     }
-    discard();
-    target_ = path;
-    temp_   = tempSiblingPath(path);
+    auto target = path;
+    auto temp = tempSiblingPath(target);
     std::error_code ec;
-    if (!prepareTempPath(temp_, ec)) { error = "cannot prepare " + temp_.u8string() + ": " + ec.message(); return false; }
-    file_ = pom2::fopenUtf8(pom2::utf8(temp_), "wb");
-    if (!file_) { error = "cannot create " + temp_.u8string(); return false; }
-    rate_ = sampleRate; channels_ = channels; frames_ = 0; writeFailed_ = false;
+    if (!prepareTempPath(temp, ec)) { error = "cannot prepare " + temp.u8string() + ": " + ec.message(); return false; }
+    auto* file = pom2::fopenUtf8(pom2::utf8(temp), "wb");
+    if (!file) { error = "cannot create " + temp.u8string(); return false; }
     uint8_t h[44];
-    buildHeader(h, rate_, channels_, 0);
-    if (std::fwrite(h, 1, sizeof h, file_) != sizeof h) writeFailed_ = true;
+    buildHeader(h, sampleRate, channels, 0);
+    if (std::fwrite(h, 1, sizeof h, file) != sizeof h || std::fflush(file) != 0) {
+        std::fclose(file);
+        std::filesystem::remove(temp, ec);
+        error = "cannot write WAV header: " + temp.u8string();
+        return false;
+    }
+    discard();
+    target_ = std::move(target);
+    temp_ = std::move(temp);
+    file_ = file;
+    rate_ = sampleRate;
+    channels_ = channels;
+    frames_ = 0;
+    writeFailed_ = false;
+    error.clear();
     return true;
 }
 
@@ -84,7 +97,8 @@ void WavFileWriter::write(const float* interleaved, std::size_t frames)
     scratch_.resize(n);
     uint8_t* out = reinterpret_cast<uint8_t*>(scratch_.data());
     for (std::size_t i = 0; i < n; ++i) {
-        const float v = std::clamp(interleaved[i], -1.0f, 1.0f);
+        const float sample = interleaved[i];
+        const float v = std::isnan(sample) ? 0.0f : std::clamp(sample, -1.0f, 1.0f);
         const int s = static_cast<int>(std::lround(v * 32767.0f));
         le16(out + i * 2, static_cast<uint16_t>(static_cast<int16_t>(s)));   // little-endian on any host
     }

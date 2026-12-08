@@ -52,12 +52,13 @@ class WavFileWriter
 public:
     ~WavFileWriter();
 
-    /// Start a 16-bit PCM file. False with `error` set on failure.
+    /// Start a 16-bit PCM file. On failure, set `error` and keep any active take.
     bool open(const std::filesystem::path& path, uint32_t sampleRate, int channels,
               std::string& error);
     bool isOpen() const { return file_ != nullptr; }
 
-    /// Interleaved float frames in [-1, 1]; clamped and rounded to 16 bits.
+    /// Interleaved float frames clamped to [-1, 1] and rounded to 16 bits.
+    /// NaN samples are written as silence.
     void write(const float* interleaved, std::size_t frames);
 
     /// Patch the header, sync, and publish under the name given to open() —
