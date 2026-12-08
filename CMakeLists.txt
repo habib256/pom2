@@ -1005,6 +1005,7 @@ set(POM2_FRONTEND_HEADERS
     src/Pom2AyKeysHost.h
     src/aykeys/AyKeysEditor.h
     src/aykeys/AyKeysEngine.h
+    src/AyKeysAudio.h
     src/aykeys/AyKeysVoice.h
     src/aykeys/AyRegisterStream.h
     src/aykeys/AyTimeline.h
@@ -1560,6 +1561,7 @@ set(HEADERS
     src/MachineSnapshot.h
     src/RewindBuffer.h
     src/AiControlServer.h
+    src/AyKeysAudio.h
     src/AiControlServer_Listener.h
     src/ProgramLoad.h
     src/AiControlJson.h
