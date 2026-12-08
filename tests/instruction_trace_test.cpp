@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <locale>
 #include <map>
 #include <sstream>
 #include <string>
@@ -208,6 +209,24 @@ void testCallgrindA15Flip()
     std::printf("  ok: callgrind routines under the A15 flip, by physical cell\n");
 }
 
+void testCallgrindTextFields()
+{
+    struct GroupedDigits : std::numpunct<char> {
+        char do_thousands_sep() const override { return '_'; }
+        std::string do_grouping() const override { return "\3"; }
+    };
+    const auto previous = std::locale::global(std::locale(std::locale::classic(), new GroupedDigits));
+    const auto text = pom2::callgrindProfile({{0x0800, 1234, 5678, {}}}, nullptr,
+                                            "folder\r\nApple II\nprogram");
+    std::locale::global(previous);
+    const bool counts = text.find("\nsummary: 5678 1234\n") != std::string::npos &&
+                        text.find("\ntotals: 5678 1234\n") != std::string::npos;
+    const bool command = text.find("\ncmd: folder Apple II program\npositions:") != std::string::npos;
+    if (!counts) std::fprintf(stderr, "FAIL: locale changed Callgrind totals\n");
+    if (!command) std::fprintf(stderr, "FAIL: a multiline command broke the Callgrind header\n");
+    assert(counts && command);
+}
+
 } // namespace
 
 int main()
@@ -217,6 +236,7 @@ int main()
     testKnownLoop();
     testCallgrind();
     testCallgrindA15Flip();
+    testCallgrindTextFields();
     std::printf("instruction_trace: all passed\n");
     return 0;
 }

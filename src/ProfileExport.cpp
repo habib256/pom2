@@ -21,6 +21,7 @@
 #include "DebugAddress.h"
 
 #include <cstdio>
+#include <locale>
 #include <map>
 #include <sstream>
 
@@ -112,11 +113,19 @@ std::string callgrindProfile(const std::vector<Debugger::ProfileEntry>& entries,
     }
 
     std::ostringstream o;
+    o.imbue(std::locale::classic());
     o << "# callgrind format\n"
       << "version: 1\n"
       << "creator: POM2\n"
-      << "cmd: " << (command.empty() ? std::string("Apple II") : command) << "\n"
-      << "positions: instr\n"
+      << "cmd: ";
+    if (command.empty()) o << "Apple II";
+    // The command is a single header field, even when a path has newlines.
+    for (std::size_t i = 0; i < command.size(); ++i) {
+        const char c = command[i];
+        if (c == '\r' && i + 1 < command.size() && command[i + 1] == '\n') continue;
+        o << (c == '\r' || c == '\n' || c == '\0' ? ' ' : c);
+    }
+    o << "\npositions: instr\n"
       << "events: Cycles Visits\n"
       << "summary: " << totalCycles << ' ' << totalVisits << "\n\n";
     for (const auto& [bank, routines] : tree) {

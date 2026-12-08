@@ -543,6 +543,45 @@ void testLabelFileConstants()
     assert(!symbols.load("A = $0800\nA = $0801\n", error));
 }
 
+void testDebuggerTextImports()
+{
+    pom2::DebuggerSymbols symbols;
+    pom2::DebuggerSourceMap map;
+    std::string error;
+    const bool symbolBom = symbols.load("\xEF\xBB\xBF" "0800 start\r\n", error);
+    const bool sourceBom = map.load("\xEF\xBB\xBF" "# source map\r\n0800 source.s 10\r\n", error);
+    assert(symbols.load("0800 start\n", error));
+    const bool badBank = !symbols.load("start = aux128:$0800\n", error) && symbols.size() == 1;
+    const bool badName = !symbols.load("bad!name = $10000\n", error) && symbols.size() == 1;
+
+    assert(symbols.load("$0800 = $1800\nmain:$0800 = $2800\n0x0800 = $3800\n", error));
+    pom2::DebugAddress address;
+    const bool numeric = symbols.resolveLocation("$0800", address) && address.addr == 0x0800 &&
+        symbols.resolveLocation("main:$0800", address) && address.addr == 0x0800 &&
+        address.bank.kind == B::Main && symbols.resolveLocation("0x0800", address) && address.addr == 0x0800;
+
+    std::string full;
+    for (unsigned i = 0; i < 65536; ++i) full += "0800 name" + std::to_string(i) + '\n';
+    full += "0800 name0\n";
+    const bool duplicate = symbols.load(full, error) && symbols.size() == 65536 &&
+                           symbols.label(0x0800) == "name0";
+
+    assert(map.load("0800 source.s 10\n", error));
+    const std::string nulPath = std::string("0800 \"source.s") + '\0' + "other.s\" 11\n";
+    const bool decimal = !map.load("0800 source.s -4294967295\n", error) && map.size() == 1;
+    const bool nul = !map.load(nulPath, error) && map.size() == 1;
+    const bool delimiter = !map.load("0800 \"source.s\"11\n", error) && map.size() == 1;
+    if (!symbolBom || !sourceBom) std::fprintf(stderr, "FAIL: UTF-8 BOM prevents debugger text import\n");
+    if (!badBank || !badName) std::fprintf(stderr, "FAIL: malformed assignment silently skipped\n");
+    if (!numeric) std::fprintf(stderr, "FAIL: a label shadows an explicit hexadecimal address\n");
+    if (!duplicate) std::fprintf(stderr, "FAIL: a duplicate label counts against the unique-name limit\n");
+    if (!decimal) std::fprintf(stderr, "FAIL: a negative source line wraps to a positive line\n");
+    if (!nul) std::fprintf(stderr, "FAIL: a source path containing a NUL was accepted\n");
+    if (!delimiter) std::fprintf(stderr, "FAIL: a quoted source path lost its field boundary\n");
+    assert(symbolBom && sourceBom && badBank && badName && numeric && duplicate && decimal && nul && delimiter);
+    assert(map.lookup({0x0800, {}})->line == 10);
+}
+
 void testAssignmentsAndLocale()
 {
     const std::string head = "\n; ******** Source: symbols.a\n";
@@ -583,6 +622,7 @@ void testAssignmentsAndLocale()
 int main()
 {
     testLabelFileConstants();
+    testDebuggerTextImports();
     testAssignmentsAndLocale();
     testRealAcme097();
     testTrunkMacroBanners();
