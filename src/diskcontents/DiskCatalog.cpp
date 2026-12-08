@@ -78,16 +78,9 @@ bool DiskCatalog::open(const std::string& path, std::string& error)
     prodosfs::ImageFile container;
     std::vector<uint8_t> blocks;
     auto& pro = candidate.disk_.emplace<prodosfs::ProDOSDisk>();
-    const bool decoded = prodosfs::readImageFile(image, ext, container, blocks, error);
-    if (ext == ".2mg" || ext == ".2img") {
-        if (!decoded) return false;
-        if (container.kind != prodosfs::ImageFile::Kind::TwoImg) {
-            error = "Missing 2IMG header: " + path;
-            return false;
-        }
-    }
-    bool isProDOS = decoded && pro.open(std::move(blocks), error);
-    if (!isProDOS && decoded && image.size() == 143360 &&
+    if (!prodosfs::readImageFile(image, ext, container, blocks, error)) return false;
+    bool isProDOS = pro.open(std::move(blocks), error);
+    if (!isProDOS && image.size() == 143360 &&
         container.kind != prodosfs::ImageFile::Kind::TwoImg) {
         const auto alternate = container.kind == prodosfs::ImageFile::Kind::DosOrder ? ".po" : ".do";
         isProDOS = prodosfs::readImageFile(image, alternate, container, blocks, error) &&
@@ -99,7 +92,7 @@ bool DiskCatalog::open(const std::string& path, std::string& error)
     } else {
         auto& dos = candidate.disk_.emplace<dos33fs::Dos33Disk>();
         auto order = dos33fs::orderForPath(path);
-        if (decoded && container.kind == prodosfs::ImageFile::Kind::TwoImg) {
+        if (container.kind == prodosfs::ImageFile::Kind::TwoImg) {
             order = dos33fs::orderForPath(container.twoImgDosOrder ? "disk.do" : "disk.po");
             image = std::vector<uint8_t>(image.begin() + container.dataOffset,
                                          image.begin() + container.dataOffset + container.dataLength);

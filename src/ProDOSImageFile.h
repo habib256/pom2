@@ -54,6 +54,7 @@ struct ImageFile {
 
 /// The volume's blocks from a file's bytes. `extension` is lowercase with
 /// its dot (".dsk"); a 2IMG is recognised by its magic whatever it says.
+/// A .2mg or .2img file must contain that header and a whole-block payload.
 /// False with `error` for a damaged 2IMG or a nibble one.
 bool readImageFile(const std::vector<uint8_t>& file, const std::string& extension,
                    ImageFile& layout, std::vector<uint8_t>& blocks, std::string& error);

@@ -311,7 +311,6 @@ bool transfer(const std::string& port, int baud, Mode mode, const std::string& p
         if (!load(local, 40u << 20, input) ||
             (dosOrder && input.size() != 143360) ||
             !prodosfs::readImageFile(input, extension, container, source, error) ||
-            (twoImg && container.kind != prodosfs::ImageFile::Kind::TwoImg) ||
             source.empty() || source.size() % kBlock != 0 || source.size() / kBlock > 65535) {
             if (error.empty()) error = "Expected a supported sector image of up to 65535 blocks";
             return false;

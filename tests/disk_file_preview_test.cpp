@@ -22,6 +22,8 @@ int main()
     }
     assert(!previewDiskFile(true, 0xfc, 0, {0x07, 0x08, 10, 0, 0xba}).message.empty());
     assert(!previewDiskFile(true, 0xfa, 0, {5, 10, 0, 1}).message.empty());
+    const std::vector<uint8_t> control{0x0a, 0x08, 10, 0, 0xba, '"', 0x04, '"', 0, 0, 0};
+    assert(previewDiskFile(true, 0xfc, 0, control).text == "10 PRINT \"^D\"\n");
 
     std::vector<uint8_t> hgr(8192, 0x55);
     const auto screen = previewDiskFile(false, 4, 0x4000, hgr);
@@ -55,10 +57,19 @@ int main()
 
     std::vector<uint8_t> dhgr(16384);
     std::fill_n(dhgr.begin(), 8192, 0x55);
+    for (size_t i = 8192; i < dhgr.size(); ++i) dhgr[i] = static_cast<uint8_t>(i % 113);
     const auto doubleScreen = previewDiskFile(true, 8, 0, dhgr);
     assert(doubleScreen.width == 560 && doubleScreen.height == 192);
     uint32_t expected[560]{};
     const int row = hgrpaint::hgrByteOffset(0, 24);
     hgrpaint::dhgrDecodeScanlineRgb(dhgr.data() + row, dhgr.data() + 8192 + row, expected);
     assert(std::equal(expected, expected + 560, doubleScreen.rgba.data() + 560 * 24));
+
+    auto trimmedBanks = dhgr;
+    trimmedBanks.resize(8192 + 8184);
+    assert(previewDiskFile(true, 8, 0, trimmedBanks).rgba == doubleScreen.rgba);
+    trimmedBanks.erase(trimmedBanks.begin() + 8184, trimmedBanks.begin() + 8192);
+    assert(previewDiskFile(true, 8, 0, trimmedBanks).rgba == doubleScreen.rgba);
+    dhgr.resize(8192 + 8183);
+    assert(previewDiskFile(true, 8, 0, dhgr).rgba.empty());
 }
