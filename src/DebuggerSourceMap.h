@@ -4,6 +4,8 @@
 #include "DebuggerSymbols.h"
 #include "Utf8Path.h"
 #include <algorithm>
+#include <cctype>
+#include <charconv>
 #include <iterator>
 #include <iomanip>
 #include <sstream>
@@ -17,7 +19,7 @@ public:
         if (text.size()>4*1024*1024) { error="Source map exceeds 4 MiB."; return false; }
         std::vector<Entry> entries;
         std::map<DebugBank,uint16_t> ends;
-        std::istringstream input(text);
+        std::istringstream input{std::string(debuggerTextWithoutBom(text))};
         std::string row; unsigned number=0;
         DebuggerSymbols parser;
         while (std::getline(input,row)) {
@@ -25,15 +27,22 @@ public:
             std::istringstream words(row);
             words >> std::ws;
             if (words.eof() || words.peek()=='#') continue;
-            Entry entry{}; std::string range, extra; uint16_t end=0;
-            words >> range >> std::quoted(entry.file) >> entry.line;
+            Entry entry{}; std::string range, extra, sourceLine; uint16_t end=0;
+            words >> range >> std::quoted(entry.file);
+            const bool separator = std::isspace(words.peek());
+            words >> sourceLine;
+            std::string_view digits(sourceLine);
+            if (digits.substr(0, 1) == "+") digits.remove_prefix(1);
+            const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), entry.line, 10);
+            const bool validLine = parsed.ec == std::errc{} && parsed.ptr == digits.data() + digits.size() &&
+                                   entry.line > 0 && entry.line <= 1000000;
             // A name is the text of another program (an assembler wrote it
             // as its C runtime got it): UTF-8 from here on, so it reaches the
             // file system through Utf8Path.h like any other (utf8OrWindows1252).
             entry.file = utf8OrWindows1252(entry.file);
             const auto dash=range.find('-');
-            const bool valid = words && !(words >> extra) && entry.line>0 && entry.line<=1000000 &&
-                !entry.file.empty() && entry.file.size()<=4096 &&
+            const bool valid = words && separator && !(words >> extra) && validLine &&
+                !entry.file.empty() && entry.file.size()<=4096 && entry.file.find('\0')==std::string::npos &&
                 parser.resolveLocation(range.substr(0,dash),entry.start) &&
                 (dash==std::string::npos || DebuggerSymbols::address(range.substr(dash+1),end));
             entry.end = dash==std::string::npos ? entry.start.addr : end;

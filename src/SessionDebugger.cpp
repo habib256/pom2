@@ -2,6 +2,7 @@
 // SessionDebugger — see the header.
 #include "SessionDebugger.h"
 
+#include "DebuggerWatchList.h"
 #include "SessionMedia.h"
 
 #include <algorithm>
@@ -190,7 +191,14 @@ void appendSessionDebugger(std::vector<uint8_t>& core, const SessionDebuggerReco
         o.push_back(uint8_t(wp.hasGate ? 2 : 0));
         if (wp.hasGate) putGate(o, wp.gate);
     }
-    const std::string watch = record.ui.watchList.size() <= kMaxWatchText ? record.ui.watchList : std::string();
+    std::string watch = record.ui.watchList.size() <= kMaxWatchText ? record.ui.watchList : std::string();
+    if (watch.find('\0') != std::string::npos) {
+        // Keep readable Watch rows without writing a record the session
+        // reader would refuse because of a damaged text field.
+        DebuggerWatchList parsed;
+        parsed.parse(watch);
+        watch = parsed.text();
+    }
     put32(o, uint32_t(watch.size()));
     o.insert(o.end(), watch.begin(), watch.end());
     o.push_back(record.ui.hasMark ? 1 : 0);

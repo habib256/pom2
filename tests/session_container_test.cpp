@@ -199,6 +199,7 @@ void optionalSections()
     SessionDebuggerRecord::Breakpoint bp;
     bp.at.addr = 0x0803; bp.at.bank.kind = DebugBank::Main;
     dbg.breakpoints.push_back(bp);
+    dbg.ui.watchList = std::string("*:$0010/b,bad") + '\0' + "row,main:$0803/w";
     appendSessionDebugger(archive.core, dbg);
     const Blob file = encode(archive);
     SessionArchive decoded; std::string e;
@@ -207,7 +208,7 @@ void optionalSections()
     assert(readSessionHostPaths(decoded.core, read, e) && read.size() == 1 && read[0].slot == 6 && read[0].drive == 0);
     bool present = false; SessionDebuggerRecord back;
     assert(readSessionDebugger(decoded.core, present, back, e) && present && back.breakpoints.size() == 1 &&
-           back.breakpoints[0].at.addr == 0x0803);
+           back.breakpoints[0].at.addr == 0x0803 && back.ui.watchList == "*:$0010/b,main:$0803/w");
 }
 
 void uppercaseSessionSuffix()

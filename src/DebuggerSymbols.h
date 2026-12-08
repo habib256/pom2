@@ -17,6 +17,12 @@
 
 namespace pom2 {
 
+inline std::string_view debuggerTextWithoutBom(std::string_view text)
+{
+    if (text.substr(0, 3) == "\xEF\xBB\xBF") text.remove_prefix(3);
+    return text;
+}
+
 class DebuggerSymbols {
 public:
     static bool address(std::string_view text, uint16_t& out) {
@@ -39,15 +45,20 @@ public:
 
     bool resolveLocation(std::string_view text, DebugAddress& out) const {
         DebugAddress value;
+        const auto colon = text.find(':');
+        const bool qualified = colon != std::string_view::npos &&
+                               DebugBank::parse(text.substr(0, colon), value.bank);
+        const auto target = qualified ? text.substr(colon + 1) : text;
+        // A numeric prefix explicitly selects an address, even when a label
+        // happens to use that spelling. Bare tokens can still name labels.
+        if ((target.substr(0, 1) == "$" || target.substr(0, 2) == "0x") && address(target, value.addr)) {
+            out = value;
+            return true;
+        }
         const auto named = names_.find(std::string(text));
         if (named != names_.end()) { out=named->second; return true; }
-        if (address(text,value.addr)) { out=value; return true; }
-        const auto colon = text.find(':');
-        if (colon != std::string_view::npos) {
-            if (!DebugBank::parse(std::string(text.substr(0,colon)), value.bank)) return false;
-            text.remove_prefix(colon+1);
-        }
-        if (!resolve(text,value.addr)) return false;
+        if (colon != std::string_view::npos && !qualified) return false;
+        if (!(qualified ? resolve(target, value.addr) : address(target, value.addr))) return false;
         out=value; return true;
     }
 
@@ -75,7 +86,7 @@ public:
         if (text.size() > 4 * 1024 * 1024) { error = "Symbol file exceeds 4 MiB"; return false; }
         std::map<std::string, DebugAddress> names;
         std::map<DebugAddress, std::string> labels, cells;
-        std::istringstream input{std::string(text)};
+        std::istringstream input{std::string(debuggerTextWithoutBom(text))};
         std::string line;
         std::size_t number = 0;
         std::size_t skipped = 0;
@@ -105,19 +116,21 @@ public:
             // program. They are skipped and counted; an AppleWin or VICE
             // line that does not parse is still an error, as is a conflict.
             const bool assignment = second == "=" || second == "EQU" || second == "equ";
+            const bool validName = !name.empty() && name.size() <= 255 &&
+                name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.$@:") == std::string::npos;
             DebugAddress addr;
-            if (assignment && !name.empty() && !DebuggerSymbols{}.resolveLocation(value, addr)) {
+            const bool validAddress = validName && DebuggerSymbols{}.resolveLocation(value, addr);
+            if (assignment && validName && !validAddress && value.find(':') == std::string::npos) {
                 ++skipped;
                 continue;
             }
-            const bool validName = !name.empty() && name.size() <= 255 &&
-                name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.$@:") == std::string::npos;
-            if (!validName || !DebuggerSymbols{}.resolveLocation(value, addr) ||
-                (names.count(name) && names.at(name) != addr) || names.size() >= 65536) {
+            const auto prior = names.find(name);
+            if (!validAddress || (prior != names.end() ? prior->second != addr : names.size() >= 65536)) {
                 error = "Invalid or conflicting symbol at line " + std::to_string(number);
                 return false;
             }
-            names[name] = addr;
+            if (prior != names.end()) continue;
+            names.emplace(name, addr);
             labels.emplace(addr, name);
             cells.emplace(physicalCell(addr), name);   // the first one wins, as above
         }
