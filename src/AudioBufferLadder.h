@@ -26,6 +26,7 @@
 #include "AudioBufferPolicy.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 namespace pom2 {
@@ -89,7 +90,7 @@ public:
     /// the re-open and that poll (one UI frame) are not counted. There used
     /// to be a variant that took the counter at the re-open; the poll
     /// overwrote it, so it did exactly this (bug hunt 2026-11-17).
-    void restartWindow() { windowStartSec_ = -1.0; }
+    void restartWindow() { windowOpen_ = false; }
 
     /// Once per UI frame. `lateNow` is the device's running count of late
     /// callbacks, `nowSec` any monotonic clock. Climbs one rung when the
@@ -100,16 +101,18 @@ public:
     Climb poll(double nowSec, std::uint64_t lateNow, std::uint32_t currentFrames,
                Platform p, bool available, bool appliesAtNextLoad)
     {
-        if (!available) {
+        if (!available || !std::isfinite(nowSec)) {
             restartWindow();
             return {};
         }
         if (pinned_ != 0 || climbDeferred_) return {};
-        // A reset counter starts at a new baseline, even if it is still
-        // above the previous window's starting count.
-        if (lateNow < lateLastPoll_) restartWindow();
+        // A reset counter or clock starts at a new baseline, even if it is
+        // still above the previous window's starting value.
+        if (windowOpen_ && (lateNow < lateLastPoll_ || nowSec < lastPollSec_)) restartWindow();
         lateLastPoll_ = lateNow;
-        if (windowStartSec_ < 0.0 || nowSec - windowStartSec_ > Policy::kWindowSec) {
+        lastPollSec_ = nowSec;
+        if (!windowOpen_ || nowSec - windowStartSec_ > Policy::kWindowSec) {
+            windowOpen_        = true;
             windowStartSec_    = nowSec;
             lateAtWindowStart_ = lateNow;
             return {};
@@ -137,7 +140,9 @@ private:
     std::uint32_t learned_           = 0;   ///< highest rung the ladder reached
     std::uint64_t lateAtWindowStart_ = 0;
     std::uint64_t lateLastPoll_      = 0;
-    double        windowStartSec_    = -1.0;
+    double        windowStartSec_    = 0.0;
+    double        lastPollSec_       = 0.0;
+    bool          windowOpen_       = false;
     bool          climbDeferred_     = false;
 };
 

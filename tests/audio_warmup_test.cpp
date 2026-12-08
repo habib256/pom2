@@ -119,6 +119,11 @@ void policy()
     // A re-warm (a profile switch) widens the lead only.
     a = w.begin(t, 256, 0);
     CHECK(a.leadSec == AudioWarmup::kWarmLeadSec && w.warm() && !w.deviceWaitsForQuiet());
+    AudioWarmup replaced;
+    replaced.begin(0, 256, 1024);
+    replaced.begin(1, 512, 0);
+    CHECK(!replaced.deviceWaitsForQuiet());
+    CHECK(replaced.poll(4.0, 0.016, 0, 0).leadSec == AudioWarmup::kSteadyLeadSec && !replaced.warm());
 
     // A climb or a pin while the device waits: it is not brought down.
     AudioWarmup v;

@@ -67,6 +67,9 @@ void testRungs()
     assert(P::nextPeriodFrames(2048, P::Platform::Desktop) == 2048);
     assert(P::nextPeriodFrames(2048, P::Platform::Browser) == 4096);
     assert(P::nextPeriodFrames(8192, P::Platform::BrowserMobile) == 8192);
+    assert(P::nextPeriodFrames(480, P::Platform::Desktop) == 512);
+    assert(P::nextPeriodFrames(0, P::Platform::Desktop) == 256);
+    assert(P::nextPeriodFrames(0x80000000u, P::Platform::Desktop) == 0x80000000u);
     // 3 × 256 at 48 kHz = 16 ms; 3 × 2048 = 128 ms.
     const double b256 = P::bufferSeconds(256, 48000);
     assert(b256 > 0.0159 && b256 < 0.0161);

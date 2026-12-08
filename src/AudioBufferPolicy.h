@@ -119,8 +119,9 @@ struct AudioBufferPolicy
     static constexpr std::uint32_t nextPeriodFrames(std::uint32_t current,
                                                     Platform p)
     {
-        const std::uint32_t next = current * 2;
-        return next <= maxPeriodFrames(p) ? next : current;
+        for (std::uint32_t rung = kMinPeriodFrames; rung <= maxPeriodFrames(p); rung *= 2)
+            if (rung > current) return rung;
+        return current;
     }
 
     /// Seconds of audio the device holds at that period.

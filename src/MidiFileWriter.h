@@ -78,13 +78,13 @@ public:
 
 private:
     void putVarLen(uint32_t v);
-    uint64_t tickAt(uint64_t stamp) const;   ///< never before lastTick_
+    long double tickAt(uint64_t stamp) const;
 
     bool recording_ = false;
     uint64_t startCycle_ = 0;
     double cpuHz_ = 1022727.0;
-    uint64_t baseTick_ = 0;          ///< the file's tick at startCycle_ (rebase)
-    uint64_t lastTick_ = 0;
+    long double baseTick_ = 0;      ///< exact file time at startCycle_, in ticks
+    long double lastTick_ = 0;      ///< exact file time of the last encoded event
     std::vector<uint8_t> track_;     ///< events after the tempo, no End of Track
     std::size_t events_ = 0;
 };

@@ -48,6 +48,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <string>
 #include <system_error>
@@ -342,6 +343,55 @@ void testMidiFileRejectsMalformedEvents()
     writer.add({0, {0xC0, 5}});
     writer.add({0, {0xF0, 0xF7}});
     assert(writer.events() == 2);
+}
+
+void testMidiTimingAndSizeBoundaries()
+{
+    pom2::MidiFileWriter writer;
+    writer.start(0, 960);
+    writer.add({0, {0x90, 60, 64}});
+    writer.add({0x0FFFFFFFu + 17, {0x80, 60, 0}});
+    const std::vector<uint8_t> tail{0xFF, 0xFF, 0xFF, 0x7F, 0xFF, 0x01, 0,
+                                    17, 0x80, 60, 0, 0, 0xFF, 0x2F, 0};
+    const auto longTake = writer.bytes();
+    const bool longGap = longTake.size() >= tail.size() &&
+        std::equal(tail.rbegin(), tail.rend(), longTake.rbegin()) && writer.events() == 2;
+
+    writer.start(0, 3000);
+    writer.add({1, {0x90, 60, 64}});
+    writer.rebase(1, 100, 3000);
+    writer.add({101, {0x90, 61, 64}});
+    writer.rebase(101, 200, 3000);
+    writer.add({201, {0x80, 60, 0}});
+    const auto fractional = writer.bytes();
+    const bool precise = fractional.at(29) == 0 && fractional.at(33) == 1 && fractional.at(37) == 0;
+
+    writer.start(0, 960);
+    writer.start(0, std::numeric_limits<double>::infinity());
+    writer.rebase(3, 10, std::numeric_limits<double>::infinity());
+    writer.add({14, {0x90, 60, 64}});
+    const bool finiteClock = writer.bytes().at(29) == 7;
+
+    pom2::MidiMessageAssembler assembler;
+    std::vector<pom2::MidiMessage> events;
+    const std::size_t limit = pom2::MidiMessageAssembler::kMaxSysEx;
+    assembler.feed(0xF0, 0, events);
+    for (std::size_t i = 0; i < limit - 2; ++i) assembler.feed(1, 1, events);
+    assembler.feed(0xF7, 2, events);
+    const bool limitAccepted = events.size() == 1 && events.front().bytes.size() == limit;
+    events.clear();
+    assembler.feed(0xF0, 3, events);
+    for (std::size_t i = 0; i < limit - 1; ++i) assembler.feed(1, 4, events);
+    assembler.feed(0xF7, 5, events);
+    assembler.feed(0xC0, 6, events);
+    assembler.feed(8, 7, events);
+    const bool overflowDropped = events.size() == 1 && events.back().bytes == std::vector<uint8_t>({0xC0, 8});
+
+    if (!longGap) std::fprintf(stderr, "FAIL: MIDI export shortened a long gap\n");
+    if (!precise) std::fprintf(stderr, "FAIL: MIDI rebases rounded away fractional timing\n");
+    if (!finiteClock) std::fprintf(stderr, "FAIL: a non-finite MIDI clock froze the track\n");
+    if (!limitAccepted || !overflowDropped) std::fprintf(stderr, "FAIL: the SysEx limit omitted the final byte\n");
+    assert(longGap && precise && finiteClock && limitAccepted && overflowDropped);
 }
 
 void testCoordinatorRecording()
@@ -855,6 +905,7 @@ int main()
     testAssembler();
     testMidiFile();
     testMidiFileRejectsMalformedEvents();
+    testMidiTimingAndSizeBoundaries();
     testCoordinatorRecording();
     testCoordinatorRebuiltCard();
     testRecordingTimingBoundaries();
