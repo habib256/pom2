@@ -45,6 +45,7 @@ namespace {
 constexpr char kAciMagic[] = "POM1ACI1";
 constexpr uint32_t kMaxRealtimeGapCycles = 50000;
 constexpr uint32_t kAudioRampInSamples = 64;
+constexpr std::size_t kStreamReadFrames = 1024;
 
 template <typename Emit>
 bool writeTapeAtomic(const std::string& path, std::string& error, Emit&& emit)
@@ -281,30 +282,23 @@ CassetteDevice::~CassetteDevice()
 
 void CassetteDevice::fillAudioBuffer(float* output, int frameCount)
 {
+    if (frameCount <= 0) return;
     // Stream mode — direct decode + resample via miniaudio.
     if (audioStreamMode) {
         std::lock_guard<std::mutex> lock(audioStreamMutex);
-        if (!audioStreamDecoderOpen || !playbackActive ||
+        if (!audioStreamDecoder || !playbackActive ||
             playbackPaused.load(std::memory_order_acquire)) {
             std::fill_n(output, frameCount, 0.0f);
             return;
         }
-        ma_uint64 framesRead = 0;
-        const double k = hostPacing_.load(std::memory_order_relaxed);
-        if (k == 1.0) {
-            ma_decoder_read_pcm_frames(&audioStreamDecoder, output,
-                                       static_cast<ma_uint64>(frameCount), &framesRead);
-            audioStreamCursor += framesRead;
-            streamPrimed_ = false;
-        } else {
-            framesRead = static_cast<ma_uint64>(readStreamPaced(output, frameCount, k));
-        }
+        const double k = hostPacing_.load(std::memory_order_relaxed) *
+                         audioStreamRate / audioOutputSampleRate.load(std::memory_order_relaxed);
+        const int consumed = readStreamPaced(output, frameCount, k);
 
         constexpr float kStreamGain = 0.71f;
         const float vol = muted.load(std::memory_order_relaxed)
             ? 0.0f
             : volume.load(std::memory_order_relaxed);
-        const int consumed = static_cast<int>(framesRead);
         for (int i = 0; i < consumed; ++i) {
             output[i] *= kStreamGain * vol;
             if (audioRampInSamplesRemaining > 0) {
@@ -314,10 +308,7 @@ void CassetteDevice::fillAudioBuffer(float* output, int frameCount)
                 audioRampInSamplesRemaining--;
             }
         }
-        if (consumed < frameCount) {
-            std::fill_n(output + consumed, frameCount - consumed, 0.0f);
-            if (framesRead == 0) playbackActive = false;
-        }
+        std::fill_n(output + consumed, frameCount - consumed, 0.0f);
         // Mix the mode-transition clunk on top.
         {
             std::lock_guard<std::mutex> clickLock(audioMutex);
@@ -381,28 +372,30 @@ void CassetteDevice::setHostPacing(double k)
     hostPacing_.store(std::clamp(k, 1e-3, 1e3), std::memory_order_relaxed);
 }
 
+void CassetteDevice::resetStreamRead(uint64_t frame)
+{
+    audioStreamCursor = frame;
+    streamBuf_.clear();
+    streamBufPos_ = 0;
+    streamFrac_ = 0.0;
+    streamPrimed_ = false;
+    streamHasNext_ = false;
+}
+
 int CassetteDevice::readStreamPaced(float* output, int frameCount, double k)
 {
-    // The audio-file deck is a peripheral of the machine like every other
-    // (the host-pacing law, HostPacing.h): under pacing k the tape is played
-    // k times faster, tempo AND pitch — k decoded frames per host frame,
-    // linearly interpolated. Paused, the bus is suspended and nothing is
-    // read, so it stops with the machine. audioStreamMutex held. A cursor
-    // that moved under the resampler (a seek, a rewind, a reopen) restarts
-    // it from the decoder's new position.
-    if (!streamPrimed_ || audioStreamCursor != streamCursorAt_) {
-        streamBuf_.clear();
-        streamBufPos_ = 0;
-        streamFrac_ = 0.0;
-        streamPrimed_ = false;
+    // Keep a single interpolation cursor at every speed, including 1x.
+    // The decoder can read ahead without moving the audible tape position.
+    if (audioStreamTotalFrames && audioStreamCursor >= audioStreamTotalFrames) {
+        playbackActive = false;
+        return 0;
     }
     auto next = [this](float& out) -> bool {
         if (streamBufPos_ >= streamBuf_.size()) {
-            streamBuf_.resize(1024);
+            streamBuf_.resize(kStreamReadFrames);
             ma_uint64 got = 0;
-            ma_decoder_read_pcm_frames(&audioStreamDecoder, streamBuf_.data(),
+            ma_decoder_read_pcm_frames(audioStreamDecoder.get(), streamBuf_.data(),
                                        static_cast<ma_uint64>(streamBuf_.size()), &got);
-            audioStreamCursor += got;
             streamBuf_.resize(static_cast<std::size_t>(got));
             streamBufPos_ = 0;
             if (got == 0) return false;
@@ -411,22 +404,32 @@ int CassetteDevice::readStreamPaced(float* output, int frameCount, double k)
         return true;
     };
     int written = 0;
-    bool ended = false;
     if (!streamPrimed_) {
-        if (!next(streamPrev_) || !next(streamNext_)) ended = true;
-        else streamPrimed_ = true;
-    }
-    while (!ended && written < frameCount) {
-        while (streamFrac_ >= 1.0) {
-            streamPrev_ = streamNext_;
-            if (!next(streamNext_)) { ended = true; break; }
-            streamFrac_ -= 1.0;
+        if (!next(streamPrev_)) {
+            playbackActive = false;
+            return 0;
         }
-        if (ended) break;
-        output[written++] = streamPrev_ + static_cast<float>(streamFrac_) * (streamNext_ - streamPrev_);
-        streamFrac_ += k;
+        streamHasNext_ = next(streamNext_);
+        streamPrimed_ = true;
     }
-    streamCursorAt_ = audioStreamCursor;
+    while (written < frameCount) {
+        // Hold the final sample through its interval, including at <1x.
+        output[written++] = streamHasNext_
+            ? streamPrev_ + static_cast<float>(streamFrac_) * (streamNext_ - streamPrev_)
+            : streamPrev_;
+        streamFrac_ += k;
+        while (streamFrac_ >= 1.0 && streamHasNext_) {
+            streamPrev_ = streamNext_;
+            streamHasNext_ = next(streamNext_);
+            streamFrac_ -= 1.0;
+            ++audioStreamCursor;
+        }
+        if (streamFrac_ >= 1.0) {
+            resetStreamRead(audioStreamCursor + 1);
+            playbackActive = false;
+            break;
+        }
+    }
     return written;
 }
 
@@ -524,7 +527,8 @@ void CassetteDevice::resetCpuSide()
     const uint64_t since = currentCycle > lastOutputToggleCycle
         ? std::min<uint64_t>(currentCycle - lastOutputToggleCycle, UINT32_MAX) : 0;
     uint64_t keep = since;
-    if (outputLevel && recordingStarted && !recordedDurations.empty()) {
+    if (outputLevel && recordingStarted) {
+        recordRedo_.clear();
         if (recordedDurations.size() < kMaxRecordedTransitions)
             recordedDurations.push_back(static_cast<uint32_t>(std::max<uint64_t>(1, since)));
         else
@@ -618,22 +622,17 @@ void CassetteDevice::setPlaybackPaused(bool paused)
 
 void CassetteDevice::seekRelativeSeconds(double deltaSeconds)
 {
-    if (!audioStreamMode) return;
+    if (!audioStreamMode || !std::isfinite(deltaSeconds)) return;
     std::lock_guard<std::mutex> lock(audioStreamMutex);
-    if (!audioStreamDecoderOpen || audioOutputSampleRate == 0) return;
+    if (!audioStreamDecoder) return;
 
-    const int64_t rate = static_cast<int64_t>(audioOutputSampleRate);
-    int64_t newFrame = static_cast<int64_t>(audioStreamCursor) +
-                       static_cast<int64_t>(std::llround(deltaSeconds * static_cast<double>(rate)));
-    if (newFrame < 0) newFrame = 0;
-    if (audioStreamTotalFrames > 0 &&
-        newFrame >= static_cast<int64_t>(audioStreamTotalFrames)) {
-        newFrame = static_cast<int64_t>(audioStreamTotalFrames) - 1;
-    }
-    if (ma_decoder_seek_to_pcm_frame(&audioStreamDecoder,
-                                     static_cast<ma_uint64>(newFrame)) != MA_SUCCESS)
-        return;
-    audioStreamCursor = static_cast<uint64_t>(newFrame);
+    const double offset = deltaSeconds * audioStreamRate;
+    const double target = static_cast<double>(audioStreamCursor) + streamFrac_ + offset;
+    const double last = audioStreamTotalFrames ? static_cast<double>(audioStreamTotalFrames - 1)
+                                              : std::nextafter(static_cast<double>(INT64_MAX), 0.0);
+    const auto newFrame = static_cast<uint64_t>(std::clamp(std::round(target), 0.0, last));
+    if (ma_decoder_seek_to_pcm_frame(audioStreamDecoder.get(), newFrame) != MA_SUCCESS) return;
+    resetStreamRead(newFrame);
     audioRampInSamplesRemaining = kAudioRampInSamples;
 }
 
@@ -641,16 +640,16 @@ double CassetteDevice::getPlaybackPositionSeconds() const
 {
     if (!audioStreamMode) return 0.0;
     std::lock_guard<std::mutex> lock(audioStreamMutex);
-    if (audioOutputSampleRate == 0) return 0.0;
-    return static_cast<double>(audioStreamCursor) / static_cast<double>(audioOutputSampleRate);
+    if (audioStreamRate == 0) return 0.0;
+    return (static_cast<double>(audioStreamCursor) + streamFrac_) / audioStreamRate;
 }
 
 double CassetteDevice::getPlaybackTotalSeconds() const
 {
     if (!audioStreamMode) return 0.0;
     std::lock_guard<std::mutex> lock(audioStreamMutex);
-    if (audioOutputSampleRate == 0) return 0.0;
-    return static_cast<double>(audioStreamTotalFrames) / static_cast<double>(audioOutputSampleRate);
+    if (audioStreamRate == 0) return 0.0;
+    return static_cast<double>(audioStreamTotalFrames) / audioStreamRate;
 }
 
 void CassetteDevice::queueAudioSegment(uint32_t cycles, bool level)
@@ -834,8 +833,9 @@ void CassetteDevice::rewindTape()
 {
     if (audioStreamMode) {
         std::lock_guard<std::mutex> lock(audioStreamMutex);
-        if (audioStreamDecoderOpen) ma_decoder_seek_to_pcm_frame(&audioStreamDecoder, 0);
-        audioStreamCursor = 0;
+        if (!audioStreamDecoder || ma_decoder_seek_to_pcm_frame(audioStreamDecoder.get(), 0) != MA_SUCCESS)
+            return;
+        resetStreamRead(0);
         playbackActive = false;
         clearLiveAudioState();
         return;
@@ -864,7 +864,7 @@ void CassetteDevice::playTape()
     playbackPaused.store(false, std::memory_order_release);
     if (audioStreamMode) {
         std::lock_guard<std::mutex> lock(audioStreamMutex);
-        if (!audioStreamDecoderOpen) return;
+        if (!audioStreamDecoder) return;
         playbackActive = true;
         playbackArmed  = false;
         audioRampInSamplesRemaining = kAudioRampInSamples;
@@ -1227,38 +1227,49 @@ bool CassetteDevice::decodeWavTape(const std::string& path, std::vector<uint32_t
     return true;
 }
 
+void CassetteDevice::StreamDecoderDeleter::operator()(ma_decoder* decoder) const
+{
+    ma_decoder_uninit(decoder);
+    delete decoder;
+}
+
+CassetteDevice::StreamDecoder CassetteDevice::openStreamDecoder(const std::string& path, uint32_t rate)
+{
+    auto decoder = std::make_unique<ma_decoder>();
+    const ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 1, rate);
+#ifdef _WIN32   // miniaudio's narrow opener reads the ANSI code page (Utf8Path.h)
+    const auto status = ma_decoder_init_file_w(pom2::fsPath(path).c_str(), &cfg, decoder.get());
+#else
+    const auto status = ma_decoder_init_file(path.c_str(), &cfg, decoder.get());
+#endif
+    if (status != MA_SUCCESS) return {};
+    return StreamDecoder(decoder.release());
+}
+
 bool CassetteDevice::loadAudioStream(const std::string& path)
 {
-    closeAudioStream();
-    loadedDurations.clear();
     std::lock_guard<std::mutex> lock(audioStreamMutex);
-
-    ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 1, audioOutputSampleRate);
-#ifdef _WIN32   // miniaudio's narrow opener reads the ANSI code page (Utf8Path.h)
-    if (ma_decoder_init_file_w(pom2::fsPath(path).c_str(), &cfg, &audioStreamDecoder) != MA_SUCCESS) {
-#else
-    if (ma_decoder_init_file(path.c_str(), &cfg, &audioStreamDecoder) != MA_SUCCESS) {
-#endif
+    const uint32_t rate = audioOutputSampleRate;
+    auto decoder = openStreamDecoder(path, rate);
+    if (!decoder) {
         lastError = "Cannot decode audio: " + path;
-        // closeAudioStream() already ran: the previous decoder is gone.
-        // Leaving loadedTapeReady / audioStreamMode set described a tape
-        // that Play and a rate change could not move (hunt #21).
-        audioStreamMode  = false;
-        loadedTapeReady  = false;
-        loadedTapePath.clear();
         return false;
     }
-    audioStreamDecoderOpen = true;
-    audioStreamCursor      = 0;
     ma_uint64 total = 0;
-    if (ma_decoder_get_length_in_pcm_frames(&audioStreamDecoder, &total) != MA_SUCCESS) total = 0;
+    if (ma_decoder_get_length_in_pcm_frames(decoder.get(), &total) != MA_SUCCESS) total = 0;
+    streamBuf_.reserve(kStreamReadFrames);
+    audioStreamDecoder = std::move(decoder);
+    audioStreamRate = rate;
     audioStreamTotalFrames = total;
-    audioStreamMode        = true;
+    resetStreamRead(0);
+    loadedDurations.clear();
+    loadInfo.clear();
     loadedTapePath         = path;
     loadedTapeReady        = true;
-    playbackArmed          = false;
-    playbackActive         = false;
     loadedInitialLevel     = false;
+    detachedSession_       = false;
+    resetPlaybackState();
+    audioStreamMode        = true;
     stopPulseAudio();
     fireClickIfModeChanged();
     lastError.clear();
@@ -1268,50 +1279,47 @@ bool CassetteDevice::loadAudioStream(const std::string& path)
 void CassetteDevice::setAudioOutputSampleRate(uint32_t hz)
 {
     const uint32_t rate = std::max<uint32_t>(1, hz);
-    const uint32_t previous = audioOutputSampleRate;
-    if (rate == previous) return;
-    audioOutputSampleRate = rate;
-
-    // A stream-mode decoder converts to the rate it was OPENED with. Reopen
-    // it at the new one, landing on the same position in seconds.
-    std::string path;
-    double      seconds = 0.0;
-    {
-        std::lock_guard<std::mutex> lock(audioStreamMutex);
-        if (!audioStreamDecoderOpen) return;
-        path    = loadedTapePath;
-        seconds = static_cast<double>(audioStreamCursor) /
-                  static_cast<double>(previous ? previous : 1);
-    }
-    if (path.empty()) return;
-
-    // `loadAudioStream` is the MOUNT path: it disarms the deck and drops the
-    // initial-level flag, which would silently stop a tape that is playing.
-    // Reopening is not a mount, so the transport state is carried across.
-    const bool armed     = playbackArmed;
-    const bool active    = playbackActive.load(std::memory_order_relaxed);
-    const bool initLevel = loadedInitialLevel;
-    if (!loadAudioStream(path)) return;          // leaves lastError set
-    playbackArmed      = armed;
-    loadedInitialLevel = initLevel;
-    playbackActive.store(active, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lock(audioStreamMutex);
-    if (!audioStreamDecoderOpen) return;
-    const ma_uint64 frame =
-        static_cast<ma_uint64>(seconds * static_cast<double>(rate));
-    if (frame < audioStreamTotalFrames &&
-        ma_decoder_seek_to_pcm_frame(&audioStreamDecoder, frame) == MA_SUCCESS)
-        audioStreamCursor = frame;
+    audioOutputSampleRate = rate;
+    if (!audioStreamDecoder || rate == audioStreamRate) return;
+
+    // Prepare the replacement at the audible position before closing the
+    // original. If the file moved, the paced reader adapts the still-open
+    // decoder's rate to the new host rate.
+    auto decoder = openStreamDecoder(loadedTapePath, rate);
+    if (!decoder) {
+        lastError = "Cannot reopen audio at the new sample rate: " + loadedTapePath;
+        return;
+    }
+    ma_uint64 total = 0;
+    if (ma_decoder_get_length_in_pcm_frames(decoder.get(), &total) != MA_SUCCESS) total = 0;
+    const double position = (static_cast<double>(audioStreamCursor) + streamFrac_) * rate / audioStreamRate;
+    const auto limit = total ? static_cast<double>(total)
+                             : std::nextafter(static_cast<double>(INT64_MAX), 0.0);
+    const bool wasAtEnd = audioStreamTotalFrames && audioStreamCursor >= audioStreamTotalFrames;
+    const auto frame = wasAtEnd && total
+        ? static_cast<uint64_t>(total)
+        : static_cast<uint64_t>(std::min(std::round(position), limit));
+    const bool atEnd = total && frame == total;
+    if (!atEnd && frame != 0 && ma_decoder_seek_to_pcm_frame(decoder.get(), frame) != MA_SUCCESS) {
+        lastError = "Cannot restore the audio position at the new sample rate: " + loadedTapePath;
+        return;
+    }
+    audioStreamDecoder = std::move(decoder);
+    audioStreamRate = rate;
+    audioStreamTotalFrames = total;
+    resetStreamRead(frame);
+    if (atEnd) playbackActive = false;
+    audioRampInSamplesRemaining = kAudioRampInSamples;
+    lastError.clear();
 }
 
 void CassetteDevice::closeAudioStream()
 {
     std::lock_guard<std::mutex> lock(audioStreamMutex);
-    if (audioStreamDecoderOpen) {
-        ma_decoder_uninit(&audioStreamDecoder);
-        audioStreamDecoderOpen = false;
-    }
-    audioStreamCursor      = 0;
+    audioStreamDecoder.reset();
+    resetStreamRead(0);
+    audioStreamRate = 0;
     audioStreamTotalFrames = 0;
 }
 

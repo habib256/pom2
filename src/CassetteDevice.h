@@ -55,6 +55,7 @@
 #include <atomic>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -235,7 +236,9 @@ public:
     bool isAudioAvailable() const { return audioAvailable; }
     bool isAudioStreamMode() const { return audioStreamMode; }
     size_t getLoadedTransitionCount() const {
-        return audioStreamMode ? static_cast<size_t>(audioStreamTotalFrames) : loadedDurations.size();
+        if (!audioStreamMode) return loadedDurations.size();
+        std::lock_guard<std::mutex> lock(audioStreamMutex);
+        return static_cast<size_t>(audioStreamTotalFrames);
     }
     size_t getRecordedTransitionCount() const { return recordedDurations.size(); }
     /// The loaded program tape's half-cycle durations, in cycles of the
@@ -340,7 +343,7 @@ private:
     bool detachedSession_ = false;
     bool audioAvailable = false;
     bool autoRewindEnabled = false;     // see setAutoRewind
-    uint32_t audioOutputSampleRate = kWavFileSampleRate;
+    std::atomic<uint32_t> audioOutputSampleRate{kWavFileSampleRate};
 
     struct AudioSegment {
         uint32_t remainingSamples;
@@ -418,8 +421,10 @@ private:
     // first branch, before any lock) while the UI thread flips it in
     // loadTape/ejectTape/loadAudioStream — a plain bool here is a data race.
     std::atomic<bool> audioStreamMode{false};
-    bool      audioStreamDecoderOpen  = false;
-    ma_decoder audioStreamDecoder{};
+    struct StreamDecoderDeleter { void operator()(ma_decoder* decoder) const; };
+    using StreamDecoder = std::unique_ptr<ma_decoder, StreamDecoderDeleter>;
+    StreamDecoder audioStreamDecoder;
+    uint32_t  audioStreamRate         = 0;
     uint64_t  audioStreamCursor       = 0;
     uint64_t  audioStreamTotalFrames  = 0;
     // The paced read of the stream (setHostPacing, readStreamPaced), under
@@ -430,7 +435,9 @@ private:
     double              streamFrac_ = 0.0;
     float               streamPrev_ = 0.0f, streamNext_ = 0.0f;
     bool                streamPrimed_ = false;
-    uint64_t            streamCursorAt_ = 0;
+    bool                streamHasNext_ = false;
+    static StreamDecoder openStreamDecoder(const std::string& path, uint32_t rate);
+    void resetStreamRead(uint64_t frame);
     int readStreamPaced(float* output, int frameCount, double k);
 
     mutable std::string lastError;
