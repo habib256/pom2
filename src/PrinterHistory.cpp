@@ -39,6 +39,7 @@
 #include <atomic>
 #include <cerrno>
 #include <limits>
+#include <locale>
 #include <optional>
 #include <sstream>
 #include <thread>
@@ -81,6 +82,21 @@ constexpr int kMaxPageDimension =
 constexpr uint64_t kMaxPagePixels =
     static_cast<uint64_t>(ImageWriter::kMaxPaperWidthIn * ImageWriter::kMaxDpi + 1) *
     static_cast<uint64_t>(ImageWriter::kMaxPaperLengthIn * ImageWriter::kMaxDpi + 1);
+
+bool validPageDimensions(int w, int h)
+{
+    return w > 0 && h > 0 && w <= kMaxPageDimension && h <= kMaxPageDimension &&
+           static_cast<uint64_t>(w) * h <= kMaxPagePixels;
+}
+
+bool readPaperMeasure(std::string text, double& value)
+{
+    // Older builds wrote with the host's locale and may have used a comma.
+    std::replace(text.begin(), text.end(), ',', '.');
+    std::istringstream input(text);
+    input.imbue(std::locale::classic());
+    return (input >> value) && input.peek() == std::char_traits<char>::eof();
+}
 
 /// Sheets ejected within this many seconds of each other belong to the same
 /// print job. A multi-page document ejects its sheets seconds apart; a new
@@ -307,6 +323,7 @@ bool PrinterHistory::open(const std::string& dir, std::string& err)
     dir_ = dir;
     pages_.clear();
     nextJob_ = nextFile_ = 1;
+    activeJob_ = 0;
     lastPageEpoch_ = 0;
     // The merge tells "a row we dropped" from "a foreign row still being
     // written" by this mark. Left at 0 it took every row open() had just
@@ -399,7 +416,9 @@ PrinterHistory::IndexState PrinterHistory::readIndex(bool keepMissing)
     if (!in) return present ? IndexState::Bad : IndexState::Missing;
 
     std::string line;
-    if (!std::getline(in, line) || line.rfind(kIndexMagic, 0) != 0) {
+    std::getline(in, line);
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line != kIndexMagic) {
         pom2::log().warn("PrinterHistory",
                          "unrecognised index format — starting a fresh history");
         return IndexState::Bad;
@@ -430,14 +449,13 @@ PrinterHistory::IndexState PrinterHistory::readIndex(bool keepMissing)
             p.job    = std::stoull(job);
             p.model  = std::stoi(model);
             p.ribbon = std::stoi(ribbon);
-            p.paperW = std::stod(pw);
-            p.paperL = std::stod(pl);
             p.w      = std::stoi(w);
             p.h      = std::stoi(h);
             p.dpi    = std::stoi(dpi);
         } catch (...) {
             continue;                    // malformed record, skip it
         }
+        if (!readPaperMeasure(pw, p.paperW) || !readPaperMeasure(pl, p.paperL)) continue;
 
         // Drop entries whose PNG has gone — a user who deleted files by hand
         // should not get a history full of dead rows.
@@ -455,9 +473,11 @@ PrinterHistory::IndexState PrinterHistory::readIndex(bool keepMissing)
         } catch (...) {
             continue;
         }
-        // The index is user-editable and may repeat the same existing PNG an
-        // arbitrary number of times. Enforce the documented store cap while
-        // parsing as well as while adding, otherwise open() itself can OOM.
+        // A PNG belongs to one row. Keep its newest metadata before applying
+        // the cap so evicting an older duplicate cannot delete a live file.
+        const auto previous = std::find_if(pages_.begin(), pages_.end(),
+            [&](const HistoryPage& earlier) { return earlier.file == p.file; });
+        if (previous != pages_.end()) pages_.erase(previous);
         if (pages_.size() == kMaxPages) pages_.erase(pages_.begin());
         pages_.push_back(std::move(p));
     }
@@ -570,6 +590,7 @@ bool PrinterHistory::writeIndex(std::string& err) const
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         if (!out) { err = "cannot write " + pom2::utf8(tmp); return false; }
+        out.imbue(std::locale::classic());
         out << kIndexMagic << "\n";
         // Oldest first on disk: appending is then the natural order, and a
         // reader that stops early still has the oldest records intact.
@@ -801,15 +822,8 @@ bool PrinterHistory::addPage(const ImageWriter::Page& page, int model,
                              std::string& err)
 {
     if (dir_.empty()) { err = "history is not open"; return false; }
-    const bool dimensionsOverflow =
-        page.w > 0 && page.h > 0 &&
-        static_cast<size_t>(page.w) >
-            std::numeric_limits<size_t>::max() / static_cast<size_t>(page.h);
-    const size_t expectedPixels =
-        (page.w > 0 && page.h > 0 && !dimensionsOverflow)
-            ? static_cast<size_t>(page.w) * static_cast<size_t>(page.h)
-            : 0;
-    if (expectedPixels == 0 || page.pix.size() != expectedPixels) {
+    if (!validPageDimensions(page.w, page.h) ||
+        page.pix.size() != static_cast<size_t>(page.w) * page.h) {
         err = "invalid page raster dimensions";
         return false;
     }
@@ -829,6 +843,7 @@ bool PrinterHistory::addPage(const ImageWriter::Page& page, int model,
 
     const int64_t now = nowEpoch();
     const uint64_t previousNextJob = nextJob_;
+    const uint64_t previousActiveJob = activeJob_;
     const uint64_t previousNextFile = nextFile_;
     const int64_t previousLastPage = lastPageEpoch_;
     HistoryPage p;
@@ -837,9 +852,10 @@ bool PrinterHistory::addPage(const ImageWriter::Page& page, int model,
     // Sheets ejected close together are one document; a sheet much later is
     // a new one. Without this every page of a report is its own "job" and
     // re-preview becomes useless.
-    p.job = (lastPageEpoch_ != 0 && now - lastPageEpoch_ <= kJobGapSeconds)
-                ? nextJob_ - 1
-                : nextJob_++;
+    // The global next number may have advanced when another window printed.
+    if (lastPageEpoch_ == 0 || now - lastPageEpoch_ > kJobGapSeconds)
+        activeJob_ = nextJob_++;
+    p.job = activeJob_;
     p.model  = model;
     p.ribbon = ribbon;
     p.paperW = paperW;
@@ -861,6 +877,7 @@ bool PrinterHistory::addPage(const ImageWriter::Page& page, int model,
     if (!writeIndex(err)) {
         pages_ = previousPages;
         nextJob_ = previousNextJob;
+        activeJob_ = previousActiveJob;
         nextFile_ = previousNextFile;
         lastPageEpoch_ = previousLastPage;
         return false;
@@ -1006,10 +1023,7 @@ bool PrinterHistory::loadRgba(const HistoryPage& p, std::vector<uint8_t>& rgba,
     }
     int infoW = 0, infoH = 0, infoComp = 0;
     if (!stbi_info(pom2::utf8(full).c_str(), &infoW, &infoH, &infoComp) ||
-        infoW <= 0 || infoH <= 0 || infoW > kMaxPageDimension ||
-        infoH > kMaxPageDimension ||
-        static_cast<uint64_t>(infoW) * static_cast<uint64_t>(infoH) >
-            kMaxPagePixels) {
+        !validPageDimensions(infoW, infoH)) {
         err = "history page dimensions are invalid or too large";
         return false;
     }
@@ -1019,9 +1033,7 @@ bool PrinterHistory::loadRgba(const HistoryPage& p, std::vector<uint8_t>& rgba,
         err = "cannot read " + pom2::utf8(full);
         return false;
     }
-    if (w <= 0 || h <= 0 || w > kMaxPageDimension ||
-        h > kMaxPageDimension ||
-        static_cast<uint64_t>(w) * static_cast<uint64_t>(h) > kMaxPagePixels) {
+    if (!validPageDimensions(w, h)) {
         stbi_image_free(data);
         err = "decoded history page dimensions are too large";
         return false;
@@ -1090,6 +1102,7 @@ bool PrinterHistory::clear(std::string& err)
     }
     for (const auto& p : doomed) removeOrQueue(p.file);
     lastPageEpoch_ = 0;
+    activeJob_ = 0;
     return true;
 }
 

@@ -107,6 +107,22 @@ void testBadProgramChecksum()
     }
 }
 
+void testBasicHeaderLength()
+{
+    const auto body = program(16, 5);
+    for (auto header : {std::vector<uint8_t>{17, 0}, std::vector<uint8_t>{17, 0, 0}}) {
+        const auto records = tape::decodeRecords(tape::encodeRecords({header, body}, kHz), kHz);
+        CHECK(records.size() == 2 && records.front().checksumOk && records.back().checksumOk);
+        CHECK(tape::classify(records) == tape::TapeKind::UnverifiedBasic);
+        for (const uint8_t declared : {15, 16}) {
+            header[0] = declared;
+            const auto valid = tape::decodeRecords(tape::encodeRecords({header, body}, kHz), kHz);
+            CHECK(tape::classify(valid) == (header.size() == 2 ? tape::TapeKind::IntegerBasic
+                                                              : tape::TapeKind::Applesoft));
+        }
+    }
+}
+
 void testBadChecksumAndNoise()
 {
     const std::vector<uint8_t> header = {0x10, 0x00};
@@ -140,6 +156,7 @@ int main()
     testBadChecksumAndNoise();
     testIncompleteRecord();
     testBadProgramChecksum();
+    testBasicHeaderLength();
     if (g_fail) {
         std::fprintf(stderr, "cassette_records: %d check(s) failed\n", g_fail);
         return 1;

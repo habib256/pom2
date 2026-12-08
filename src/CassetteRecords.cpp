@@ -93,7 +93,12 @@ TapeKind classify(const std::vector<TapeRecord>& records)
     if (records.size() < 2 || !records.front().checksumOk) return TapeKind::Binary;
     const auto headerSize = records.front().bytes.size();
     if (headerSize != 2 && headerSize != 3) return TapeKind::Binary;
-    if (!records[1].checksumOk) return TapeKind::UnverifiedBasic;
+    const auto& header = records.front().bytes;
+    const std::size_t declared = header[0] | (std::size_t{header[1]} << 8);
+    const auto& body = records[1];
+    // Tapes can declare a byte count or an end offset for an inclusive read.
+    if (!body.checksumOk || body.bytes.size() < declared || body.bytes.size() - declared > 1)
+        return TapeKind::UnverifiedBasic;
     return headerSize == 2 ? TapeKind::IntegerBasic : TapeKind::Applesoft;
 }
 

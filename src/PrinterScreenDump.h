@@ -82,8 +82,9 @@ struct ScreenDumpOptions {
 /// 72 dpi, bit 0 = topmost dot of the band).
 ///
 /// `pixels` is 32-bit 0xAABBGGRR (RGBA little-endian, R in the low byte —
-/// Apple2Display's native framebuffer format), `stride` in PIXELS (pass `w`
-/// for a packed buffer). Appends to `out`; does not clear it.
+/// Apple2Display's native framebuffer format), `stride` in pixels (0 or `w`
+/// for a packed buffer). Appends to `out` if the stride covers the width
+/// and the width fits the protocol's column count.
 void buildScreenDumpImageWriter(const uint32_t* pixels, int w, int h,
                                 int stride, const ScreenDumpOptions& opt,
                                 std::vector<uint8_t>& out);
@@ -100,6 +101,7 @@ enum class EpsonDumpCmd {
 /// Build the byte stream for an Epson ESC/P head (a binary count and bit 7 as
 /// the topmost dot of the band — both the opposite of the C. Itoh family,
 /// which is exactly why this is a second builder and not a flag).
+/// Uses the same raster and append rules as the ImageWriter builder.
 void buildScreenDumpEpson(const uint32_t* pixels, int w, int h, int stride,
                           const ScreenDumpOptions& opt,
                           std::vector<uint8_t>& out,

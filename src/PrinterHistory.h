@@ -232,6 +232,7 @@ private:
     uint64_t nextFileAtLastMerge_ = 0;
     uint64_t                 nextJob_  = 1;
     uint64_t                 nextFile_ = 1;
+    uint64_t                 activeJob_ = 0;  ///< this instance's most recent print job
     /// Wall-clock seconds since the last stored page, used to decide whether
     /// the next one continues the same job.
     int64_t                  lastPageEpoch_ = 0;

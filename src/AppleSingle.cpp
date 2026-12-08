@@ -168,8 +168,9 @@ bool decode(const std::vector<uint8_t>& bytes, File& out, std::string& error)
     // Every range is now known to be inside `bytes`: build the result.
     const bool homeProdos = version == kVersion1
         && std::memcmp(p + kFillerOffset, kHomeProdos, kFillerSize) == 0;
+    const bool hasProdosEntry = std::any_of(entries.begin(), entries.end(),
+        [](const Entry& e) { return e.id == kIdProdosInfo; });
     File f;
-    bool haveV2Info = false;
     for (const Entry& e : entries) {
         const uint8_t* at = p + e.offset;
         switch (e.id) {
@@ -186,12 +187,11 @@ bool decode(const std::vector<uint8_t>& bytes, File& out, std::string& error)
             f.access   = be16(at);
             f.fileType = be16(at + 2);
             f.auxType  = be32(at + 4);
-            haveV2Info = true;
             break;
         case kIdFileInfoV1:
             // Its layout depends on the home file system; only ProDOS's is
             // read. Entry 11, if a file has both, is the more specific one.
-            if (!homeProdos || haveV2Info) break;
+            if (!homeProdos || hasProdosEntry) break;
             if (e.length < kFileInfoV1Size) {
                 error = entryName(e.id) + " is " + std::to_string(e.length)
                       + " bytes; a ProDOS one needs " + std::to_string(kFileInfoV1Size);

@@ -71,7 +71,7 @@ std::string tapeCommand(const TapePlan& plan, MachineKind machine, std::string& 
         note = "Integer BASIC tape (" + size + "): LOAD, then RUN";
         return "\x02\rLOAD\rRUN\r";
     case TapePlan::Kind::UnverifiedBasic:
-        note = "Tape program record failed its checksum. Follow the tape's instructions to load it manually.";
+        note = "Tape program record has an unexpected length or checksum. Follow the tape's instructions to load it manually.";
         return {};
     case TapePlan::Kind::Binary:
         break;

@@ -355,6 +355,26 @@ void testVersion1()
     CHECK(contains(refused(shortV1), "entry 7"));
 }
 
+void testPreferredMetadataDoesNotDependOnDescriptorOrder()
+{
+    for (const bool legacyFirst : {true, false}) {
+        Bytes image = header(3, as::kVersion1);
+        const char filesystem[] = "ProDOS          ";
+        std::copy_n(filesystem, 16, image.begin() + 8);
+        constexpr uint32_t payload = 26 + 3 * 12;
+        if (legacyFirst) entry(image, 7, payload, 1);
+        entry(image, 11, payload + 1, 8);
+        if (!legacyFirst) entry(image, 7, payload, 1);
+        entry(image, 1, payload + 9, 1);
+        image.insert(image.end(), {0, 0, 0xC3, 0, 6, 0, 0, 0x20, 0, 0xEA});
+        as::File decoded;
+        std::string error;
+        CHECK(as::decode(image, decoded, error));
+        CHECK(decoded.hasProdosInfo && decoded.fileType == 6 && decoded.auxType == 0x2000);
+        CHECK(decoded.data == Bytes{0xEA});
+    }
+}
+
 } // namespace
 
 int main()
@@ -366,6 +386,7 @@ int main()
     testRoundTrips();
     testHostile();
     testVersion1();
+    testPreferredMetadataDoesNotDependOnDescriptorOrder();
     if (g_fail) {
         std::fprintf(stderr, "apple_single: %d failure(s)\n", g_fail);
         return 1;
