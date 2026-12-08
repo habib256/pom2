@@ -1060,33 +1060,45 @@ std::vector<std::string> mediaSetOf(const std::string& image, const fs::path& ca
     const std::string k = keyed ? name.substr(0, 32) : legacySetKey(image);
     if (k.empty() || !fs::equivalent(p.parent_path(), cacheDir, ec)) return {image};
     const std::string prefix = k + "-";
+    const auto mountedKey = mediaPathKey(image);
+    std::unordered_set<std::string> seen;
+    const auto add = [&](const fs::path& disk) {
+        const auto path = pom2::utf8(disk);
+        const auto key = mediaPathKey(path);
+        std::error_code identityError;
+        const bool current = key == mountedKey || fs::equivalent(disk, p, identityError);
+        if (seen.insert(current ? mountedKey : key).second) set.push_back(current ? image : path);
+    };
     // The archive's own playlist, kept by the resolve: its disks, its order.
     {
         std::ifstream in(playlistCachePath(cacheDir, k), std::ios::binary);
         std::string leaf;
         while (in && std::getline(in, leaf)) {
             if (!leaf.empty() && leaf.back() == '\r') leaf.pop_back();
+            if (leaf.find_first_of("/\\") != std::string::npos || !mountableName(leaf)) continue;
             const fs::path disk = cacheDir / pom2::fsPath(prefix + leaf);
-            if (leaf.empty() || !fs::is_regular_file(disk, ec)) continue;
-            if (std::find(set.begin(), set.end(), pom2::utf8(disk)) == set.end()) set.push_back(pom2::utf8(disk));
+            if (fs::is_regular_file(disk, ec)) add(disk);
         }
         if (!set.empty()) {
-            if (std::find(set.begin(), set.end(), pom2::utf8(p)) == set.end()) set.insert(set.begin(), image);
+            if (!seen.count(mountedKey)) set.insert(set.begin(), image);
             return set;
         }
     }
+    std::vector<std::string> candidates;
     for (fs::directory_iterator it(cacheDir, ec), end; !ec && it != end; it.increment(ec)) {
         const std::string other = pom2::utf8(it->path().filename());
-        if (other.rfind(prefix, 0) != 0 || !it->is_regular_file(ec)) continue;
+        std::error_code entryError;
+        if (other.rfind(prefix, 0) != 0 || !it->is_regular_file(entryError)) continue;
         // A converted archive's own copy, and the copies a commit set aside
         // (MediaFileStamp: `.guest-`, `.recovered.woz`), are not disks of the set.
         if (other.find(".guest-") != std::string::npos || other.find(".recovered.") != std::string::npos)
             continue;
         if (!mountableName(other) || isCompressedImage(other) || exchange::hasExchangeExtension(other)) continue;
-        set.push_back(pom2::utf8(it->path()));
+        candidates.push_back(other);
     }
-    std::sort(set.begin(), set.end());
-    if (std::find(set.begin(), set.end(), pom2::utf8(p)) == set.end()) set.insert(set.begin(), image);
+    std::sort(candidates.begin(), candidates.end());
+    for (const auto& candidate : candidates) add(cacheDir / fsPath(candidate));
+    if (!seen.count(mountedKey)) set.insert(set.begin(), image);
     return set;
 }
 

@@ -44,6 +44,7 @@
 #include "EmulationController.h"
 #include "PrinterRender.h"
 #include "ProgramLoad.h"
+#include "ResourcePaths.h"
 #include "SessionFiles.h"
 #include "SessionMedia.h"
 #include "SnapshotIO.h"
@@ -514,6 +515,34 @@ void arguments(int argc, char** argv)
     assert(copy[count] == nullptr);
 }
 
+void namedProfiles(const fs::path& dir)
+{
+    const auto root = dir / "test-config";
+#ifdef _WIN32
+    assert(_wputenv_s(L"POM2_CONFIG_DIR", root.c_str()) == 0);
+#else
+    assert(setenv("POM2_CONFIG_DIR", root.c_str(), 1) == 0);
+#endif
+    const auto original = root / "profiles" / "profile-original";
+    fs::create_directories(original);
+    std::ofstream(original / "state.cfg") << "system_profile=iie\n";
+    std::ofstream(original / "imgui.ini") << "[Window][Apple II Screen]\n";
+    const auto externalLabel = dir / "external-label.txt";
+    std::ofstream(externalLabel) << "Original";
+    std::error_code ec;
+    fs::create_symlink(externalLabel, original / "name.txt", ec);
+    if (!ec) assert(pom2::namedConfigs() == std::vector<std::string>{"original"});
+
+    const auto alias = original.parent_path() / "profile-alias";
+    fs::create_directory_symlink(original, alias, ec);
+    if (!ec) {
+        assert(!pom2::useNamedConfig("alias"));
+        std::string error;
+        assert(!pom2::deleteNamedConfig("alias", error));
+        assert(fs::is_symlink(alias) && fs::is_regular_file(original / "state.cfg"));
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
@@ -535,6 +564,7 @@ int main(int argc, char** argv)
     fence(dir);
     fenceEdges(dir);
     arguments(argc, argv);
+    namedProfiles(dir);
     fs::remove_all(dir, ec);
     assert(!fs::exists(dir));
     std::puts("utf8_paths OK");

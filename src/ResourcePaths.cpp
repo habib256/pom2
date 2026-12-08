@@ -219,7 +219,8 @@ fs::path namedConfigDir(const std::string& name)
 static bool isNamedConfig(const fs::path& dir)
 {
     std::error_code ec;
-    return !dir.empty() && fs::is_regular_file(dir / "state.cfg", ec) &&
+    return !dir.empty() && fs::is_directory(fs::symlink_status(dir, ec)) &&
+           fs::is_regular_file(dir / "state.cfg", ec) &&
            fs::is_regular_file(dir / "imgui.ini", ec);
 }
 
@@ -236,7 +237,13 @@ std::vector<std::string> namedConfigs()
         if (basename.compare(0, 8, "profile-") != 0) continue;
         const auto slug = basename.substr(8);
         if (namedConfigDir(slug) != dir || !isNamedConfig(dir)) continue;
-        std::ifstream label(dir / "name.txt", std::ios::binary);
+        const auto labelPath = dir / "name.txt";
+        std::error_code labelError;
+        if (!fs::is_regular_file(fs::symlink_status(labelPath, labelError))) {
+            names.push_back(slug);
+            continue;
+        }
+        std::ifstream label(labelPath, std::ios::binary);
         char name[49] = {};
         label.read(name, sizeof(name));
         const std::string displayName(name, static_cast<std::size_t>(label.gcount()));
