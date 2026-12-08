@@ -48,6 +48,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -106,6 +107,13 @@ std::string lowerExtension(const std::string& path)
     std::string ext = pom2::utf8(pom2::fsPath(path).extension());
     for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return ext;
+}
+
+bool sameHostFile(const std::string& a, const std::string& b)
+{
+    const auto left = pom2::fsPath(a), right = pom2::fsPath(b);
+    std::error_code ec;
+    return left == right || fs::equivalent(left, right, ec);
 }
 
 /// Write `bytes` to `path` through the durable temp + rename every POM2
@@ -201,23 +209,31 @@ bool parseHex(const char* text, long& out)
 int commandNew(const std::vector<std::string>& args, bool force)
 {
     enum class Kind { None, Dos33, Prodos, Unformatted } kind = Kind::None;
-    std::string path, name = "NEW.DISK";
-    long volume = 254, blocks = 280;
+    std::string path;
+    std::optional<std::string> name;
+    std::optional<long> volume, blockCount;
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string& a = args[i];
-        const auto value = [&](long lo, long hi, long& out) {
+        const auto value = [&](long lo, long hi, std::optional<long>& out) {
             char* end = nullptr;
             if (i + 1 >= args.size()) return false;
-            out = std::strtol(args[++i].c_str(), &end, 10);
-            return *end == '\0' && out >= lo && out <= hi;
+            const long number = std::strtol(args[++i].c_str(), &end, 10);
+            if (*end != '\0' || number < lo || number > hi) return false;
+            out = number;
+            return true;
         };
-        if (a == "--dos33") kind = Kind::Dos33;
-        else if (a == "--prodos") kind = Kind::Prodos;
-        else if (a == "--unformatted") kind = Kind::Unformatted;
-        else if (a == "--volume") {
+        if (a == "--dos33" || a == "--prodos" || a == "--unformatted") {
+            const auto requested = a == "--dos33" ? Kind::Dos33 :
+                                   a == "--prodos" ? Kind::Prodos : Kind::Unformatted;
+            if (kind != Kind::None && kind != requested) {
+                std::fprintf(stderr, "new: choose only one of --dos33, --prodos and --unformatted\n");
+                return 1;
+            }
+            kind = requested;
+        } else if (a == "--volume") {
             if (!value(1, 254, volume)) { std::fprintf(stderr, "--volume expects 1..254\n"); return 1; }
         } else if (a == "--blocks") {
-            if (!value(16, 65535, blocks)) { std::fprintf(stderr, "--blocks expects 16..65535\n"); return 1; }
+            if (!value(16, 65535, blockCount)) { std::fprintf(stderr, "--blocks expects 16..65535\n"); return 1; }
         } else if (a == "--name") {
             if (i + 1 >= args.size()) { usage(); return 1; }
             name = args[++i];
@@ -228,13 +244,22 @@ int commandNew(const std::vector<std::string>& args, bool force)
         std::fprintf(stderr, "new: give an image name and one of --dos33, --prodos, --unformatted\n");
         return 1;
     }
+    if (volume && kind != Kind::Dos33) {
+        std::fprintf(stderr, "new: --volume requires --dos33\n");
+        return 1;
+    }
+    if ((name || blockCount) && kind != Kind::Prodos) {
+        std::fprintf(stderr, "new: --name and --blocks require --prodos\n");
+        return 1;
+    }
     const std::string ext = lowerExtension(path);
     std::vector<uint8_t> out;
     std::string error;
 
     if (kind == Kind::Prodos) {
+        const auto blocks = blockCount.value_or(280);
         std::vector<uint8_t> volumeBytes =
-            pom2::prodosfs::ProDOSDisk::format(static_cast<uint32_t>(blocks), name, error);
+            pom2::prodosfs::ProDOSDisk::format(static_cast<uint32_t>(blocks), name.value_or("NEW.DISK"), error);
         if (volumeBytes.empty()) { std::fprintf(stderr, "%s\n", error.c_str()); return 1; }
         // Block 0 is the boot block; ours says the disk is not a startup
         // disk rather than running zeros (the PROM loads its first half).
@@ -254,7 +279,7 @@ int commandNew(const std::vector<std::string>& args, bool force)
             return 1;
         }
     } else if (kind == Kind::Dos33) {
-        if (!wrap(pom2::diskbuild::blankDos33(static_cast<uint8_t>(volume)), ext, out, error)) {
+        if (!wrap(pom2::diskbuild::blankDos33(static_cast<uint8_t>(volume.value_or(254))), ext, out, error)) {
             std::fprintf(stderr, "%s\n", error.c_str());
             return 1;
         }
@@ -290,6 +315,10 @@ int commandBoot(const std::vector<std::string>& args, bool force)
         else { usage(); return 1; }
     }
     if (names.size() != 2) { usage(); return 1; }
+    if (sameHostFile(names[0], names[1])) {
+        std::fprintf(stderr, "boot: choose a different output file from the input binary\n");
+        return 1;
+    }
     std::vector<uint8_t> payload;
     if (!readHostFile(names[1], payload)) {
         std::fprintf(stderr, "%s: cannot read\n", names[1].c_str());
@@ -423,10 +452,7 @@ int commandRecover(const std::vector<std::string>& args, bool force)
     if (args.size() != 2) { usage(); return 1; }
     // By FILE, not by spelling: `a.woz` and `./a.woz` (or a hard link, or a
     // symlink) are the same file, and --force would have overwritten it.
-    std::error_code sameEc;
-    if (pom2::fsPath(args[0]) == pom2::fsPath(args[1]) ||
-        (fs::exists(pom2::fsPath(args[1]), sameEc) &&
-         fs::equivalent(pom2::fsPath(args[0]), pom2::fsPath(args[1]), sameEc))) {
+    if (sameHostFile(args[0], args[1])) {
         // The damaged file is the evidence; it is never the output.
         std::fprintf(stderr, "recover writes a COPY: give another name for the healthy file\n");
         return 1;

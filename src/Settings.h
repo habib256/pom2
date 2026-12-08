@@ -99,7 +99,11 @@ public:
     /// the configured disk for good. While a key is held, setString(key, "")
     /// keeps the configured path; any non-empty value releases the hold.
     void holdUnresolvedPath(const std::string& key) { heldPaths_.insert(key); }
-    void erase(const std::string& key)       { store.erase(key); }
+    void erase(const std::string& key)
+    {
+        store.erase(key);
+        heldPaths_.erase(key);
+    }
 
     /// One key's previous state, so a refused change can be undone EXACTLY.
     /// `getString(key, "")` collapses the two cases `has()` exists to tell
@@ -112,15 +116,18 @@ public:
     struct Saved {
         bool        present = false;
         std::string value;
+        bool        held = false;
     };
     Saved capture(const std::string& key) const
     {
-        return Saved{ has(key), getString(key, "") };
+        return Saved{has(key), getString(key, ""), heldPaths_.count(key) != 0};
     }
     void restore(const std::string& key, const Saved& saved)
     {
-        if (saved.present) setString(key, saved.value);
-        else               erase(key);
+        erase(key);
+        if (!saved.present) return;
+        store[key] = saved.value;
+        if (saved.held) heldPaths_.insert(key);
     }
 
     /// True when the store holds no keys — i.e. `load()` found no file, or

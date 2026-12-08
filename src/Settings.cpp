@@ -167,6 +167,11 @@ size_t findSeparator(const std::string& line)
 
 bool Settings::load()
 {
+    store.clear();
+    heldPaths_.clear();
+    lastWritten_.clear();
+    hasWritten_ = false;
+    unreadableOnDisk_ = false;
     const fs::path path = resolveStorePath();
     std::error_code sizeEc;
     const auto bytes = fs::file_size(path, sizeEc);
@@ -180,22 +185,24 @@ bool Settings::load()
         unreadableOnDisk_ = true;
         return false;
     };
-    if (!sizeEc && bytes > kMaxSettingsBytes)
-        return refuse("Refusing oversized settings file: ");
-    std::error_code existsEc;
-    if (sizeEc && fs::exists(path, existsEc) && !existsEc)
-        return refuse("Refusing non-regular settings file: ");
-    std::ifstream f(path);
-    if (!f) {
+    if (sizeEc) {
         std::error_code ec;
-        if (fs::exists(path, ec) || ec)
-            return refuse("Cannot read settings file: ");
-        return false;         // missing → use defaults; not an error
+        if (fs::status(path, ec).type() == fs::file_type::not_found &&
+            (!ec || ec == std::errc::no_such_file_or_directory)) return false;
+        return refuse("Cannot size settings file: ");
     }
+    if (bytes > kMaxSettingsBytes)
+        return refuse("Refusing oversized settings file: ");
 
+    std::ifstream f(path, std::ios::binary);
+    std::string text(static_cast<std::size_t>(bytes), '\0');
+    if (!f || (!text.empty() && !f.read(text.data(), static_cast<std::streamsize>(text.size()))) ||
+        f.peek() != std::char_traits<char>::eof() || f.bad())
+        return refuse("Cannot read complete settings file: ");
+    std::istringstream input(text);
     std::string line;
     bool first = true;
-    while (std::getline(f, line)) {
+    while (std::getline(input, line)) {
         // A UTF-8 BOM is what a Windows text editor leaves behind when a user
         // hand-edits state.cfg (the header invites exactly that). Those three
         // bytes glue themselves to the first key, which then matches nothing
