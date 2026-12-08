@@ -140,6 +140,27 @@ BLOCK = bytes([0x80]) * 256 + bytes([0x81]) * 256
 EMPTY = bytes(512)
 with tempfile.TemporaryDirectory() as work:
     root = Path(work)
+    # Argument errors must return usage (2) before opening volumes or serial devices.
+    missing_device = str(root / "absent-device")
+    missing_disk = str(root / "absent.po")
+    invalid = [
+        ["ports", "--baud", "9600"],
+        ["ports", missing_disk],
+        ["serve", "--port", missing_device, "--baud", "9600bps", missing_disk],
+        ["serve", "--port", missing_device, "--baud", "19.2", missing_disk],
+        ["serve", "--port", missing_device, "--baud", "4294976896", missing_disk],
+        ["serve", "--port", "--read-only", missing_disk],
+        ["transfer", "--port", "--batch", "--send", missing_disk],
+        ["bootstrap", "--port", "--run", "--load", "0800", missing_disk],
+        ["serve", "--port", missing_device, ""],
+        ["serve", "--port", missing_device, missing_disk, ""],
+    ]
+    failures = []
+    for args in invalid:
+        result = subprocess.run([sys.argv[1], *args], capture_output=True, timeout=5)
+        if result.returncode != 2 or b"Usage:" not in result.stderr:
+            failures.append((args, result.returncode))
+    assert not failures, failures
     image = root / "disk.po"
     run_case(["--receive", image], upload)
     assert image.read_bytes() == BLOCK + EMPTY

@@ -27,9 +27,8 @@
 #include <charconv>
 #include <csignal>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <string>
+#include <string_view>
 
 namespace {
 
@@ -59,6 +58,20 @@ int usage()
 }
 
 
+bool parseBaud(std::string_view value, int& baud)
+{
+    const auto end = value.data() + value.size();
+    const auto result = std::from_chars(value.data(), end, baud);
+    return result.ec == std::errc{} && result.ptr == end && baud > 0;
+}
+
+bool parsePort(std::string_view value, std::string& port)
+{
+    if (value.empty() || value.front() == '-') return false;
+    port.assign(value);
+    return true;
+}
+
 int runTransfer(int argc, char** argv, bool bootstrap)
 {
     std::string port, path, error;
@@ -70,11 +83,10 @@ int runTransfer(int argc, char** argv, bool bootstrap)
     Mode mode = Mode::Send;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
-        if (arg == "--port" && i + 1 < argc) port = argv[++i];
-        else if (arg == "--baud" && i + 1 < argc) {
-            const std::string value = argv[++i];
-            const auto result = std::from_chars(value.data(), value.data() + value.size(), baud);
-            if (result.ec != std::errc{} || result.ptr != value.data() + value.size()) return usage();
+        if (arg == "--port" && i + 1 < argc) {
+            if (!parsePort(argv[++i], port)) return usage();
+        } else if (arg == "--baud" && i + 1 < argc) {
+            if (!parseBaud(argv[++i], baud)) return usage();
         } else if (bootstrap && arg == "--load" && !address && i + 1 < argc) {
             const std::string value = argv[++i];
             const auto result = std::from_chars(value.data(), value.data() + value.size(), address, 16);
@@ -112,6 +124,7 @@ int main(int argc, char** argv)
     const std::string command = argv[1];
 
     if (command == "ports") {
+        if (argc != 2) return usage();
         const auto ports = pom2::SerialPort::enumerate();
         if (ports.empty()) { std::printf("no serial device found\n"); return 0; }
         for (const auto& p : ports)
@@ -127,10 +140,12 @@ int main(int argc, char** argv)
     int volumes = 0;
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--port" && i + 1 < argc)      config.port = argv[++i];
-        else if (a == "--baud" && i + 1 < argc) config.baud = std::atoi(argv[++i]);
-        else if (a == "--read-only")            readOnly = true;
-        else if (!a.empty() && a[0] == '-')     return usage();
+        if (a == "--port" && i + 1 < argc) {
+            if (!parsePort(argv[++i], config.port)) return usage();
+        } else if (a == "--baud" && i + 1 < argc) {
+            if (!parseBaud(argv[++i], config.baud)) return usage();
+        } else if (a == "--read-only")            readOnly = true;
+        else if (a.empty() || a[0] == '-')     return usage();
         else if (volumes < 2)                   config.volumes[static_cast<std::size_t>(volumes++)] = a;
         else                                    return usage();
     }
