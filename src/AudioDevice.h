@@ -85,6 +85,13 @@ public:
     float getMasterVolume() const { return masterVolume_.load(std::memory_order_relaxed); }
     void  setMasterMuted(bool m) { masterMuted_.store(m, std::memory_order_relaxed); }
     bool  isMasterMuted() const  { return masterMuted_.load(std::memory_order_relaxed); }
+    /// Silence the output for a while WITHOUT touching the user's mute: the
+    /// ADTPro server holds it while it plays a tape to a real Apple II down
+    /// the same sound output (MainWindow_AdtPro.cpp). Not a setting — never
+    /// saved, so a quit or an autosave in the middle of a tape cannot leave
+    /// the next launch muted, which setting `master_muted` itself would do.
+    void  setOutputHeld(bool h) { outputHeld_.store(h, std::memory_order_relaxed); }
+    bool  isOutputHeld() const  { return outputHeld_.load(std::memory_order_relaxed); }
 
     /// Fold the stereo mix back down to a centred mono image
     /// (0.5 * (L + R) on both channels — the exact signal the bus
@@ -236,6 +243,7 @@ private:
 
     std::atomic<float> masterVolume_{1.0f};
     std::atomic<bool>  masterMuted_{false};
+    std::atomic<bool>  outputHeld_{false};    // see setOutputHeld
     std::atomic<bool>  monoDownmix_{false};
     // Default FALSE: a bare AudioDevice (tests, headless composition) must
     // behave exactly as before. Only an explicit setMode(Stopped) mutes it.

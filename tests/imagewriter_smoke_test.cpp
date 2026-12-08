@@ -678,24 +678,17 @@ void testCommandBoundsAndTabs()
         }
     }
 
-    // 3. `ESC c` must not silently destroy the sheet on the platen. The
-    //    reference could discard it (imagewriter.cpp:315) because it wrote
-    //    every page to disk as it went; here the sheet exists nowhere
-    //    else, so a short report with no trailing FF vanished the moment
-    //    the next program sent its init.
+    // 3. `ESC c` must not silently destroy the sheet on the platen (the
+    //    reference discards it, imagewriter.cpp:315) — and it moves no
+    //    paper either: [B] TR p. 87 and Table A-2, "Top of form:
+    //    Unchanged". The sheet stays where it is (imagewriter_techref).
     {
         ImageWriter iw(144, ImageWriter::PaperSize::Letter);
         feed(iw, "IMPORTANT REPORT");
         assert(!iw.currentPageBlank());
-        assert(iw.completedPageCount() == 0);
         feed(iw, "\x1B" "c");
-        assert(iw.completedPageCount() == 1);  // ejected, not binned
-        assert(iw.currentPageBlank());         // fresh sheet on the platen
-
-        // …but `ESC c` on a blank platen must not eject a blank sheet,
-        // the same rule the FORM FEED button follows.
-        feed(iw, "\x1B" "c");
-        assert(iw.completedPageCount() == 1);
+        assert(iw.completedPageCount() == 0);  // neither binned nor fed out
+        assert(!iw.currentPageBlank());        // still on the platen
     }
 
     // 4. `ESC H 0000` — a zero-length page made every LF eject, so three
@@ -1682,7 +1675,9 @@ static void testRepeatRestoresEighthBitSwitch()
         iw.setSpeed(ImageWriter::Speed::Instant);
         const double y1 = iw.status().headY;
         iw.printBytes(hi, sizeof hi);
-        assert((iw.status().headY == y1) == open &&
+        // The power-on puts B-6 back to "Ignore" ([B] TR Table A-1), so the
+        // $8D is a CR either way — unless ESC V's mask was left raised.
+        assert(iw.status().headY != y1 &&
                "after a power-off mid ESC V, $8D follows switch B-6 again");
     }
     std::printf("  a power-off mid ESC V restores the B-6 mask: OK\n");
@@ -1796,22 +1791,28 @@ static void testTabRackOverflowStaysInsideTheCommand()
 
 static void testLfAfterCrSwitchDoesNotStack()
 {
-    ImageWriter iw(144, ImageWriter::PaperSize::Letter);
-    // Open B-6 (what any driver printing high-ASCII does), then close A-8
-    // through ESC D — the documented "line feed after CR".
+    // The guest's A-8 (ESC D with bit 7) and the line-feed setting are the
+    // SAME switch and must never stack: a bare CR feeds exactly once. With
+    // the setting On / Off the guest's A-8 is obeyed as on the real printer
+    // — a guest LF after the CR is then a real second feed; in Auto the
+    // guest's A-8 is recorded, not obeyed (imagewriter_serial,
+    // testGuestA8Decision) and the LF after a fed CR is swallowed.
     const uint8_t open[]  = { 0x1B, 'Z', 0x00, 0x20 };
     const uint8_t setA8[] = { 0x1B, 'D', 0x80, 0x00 };
-    iw.printBytes(open, sizeof open);
-    iw.printBytes(setA8, sizeof setA8);
-    const double y0 = iw.status().headY;
-    const double line = iw.status().lineSpacing;
-    iw.printChar(0x0D);                     // one bare CR
-    const double dy = iw.status().headY - y0;
-    assert(std::fabs(dy - line) < 1e-6 &&
-           "a bare CR with A-8 closed fed two lines");
-    iw.printChar(0x0D); iw.printChar(0x0A);  // CR + LF: the DIP double-space
-    assert(std::fabs((iw.status().headY - y0) - 3 * line) < 1e-6 &&
-           "a guest LF after the switch's own feed is a real second feed");
+    for (const bool userSet : { false, true }) {
+        ImageWriter iw(144, ImageWriter::PaperSize::Letter);
+        if (userSet) iw.setAutoFeedMode(ImageWriter::AutoFeed::Off);
+        iw.printBytes(open, sizeof open);
+        iw.printBytes(setA8, sizeof setA8);
+        const double y0 = iw.status().headY;
+        const double line = iw.status().lineSpacing;
+        iw.printChar(0x0D);                     // one bare CR
+        assert(std::fabs(iw.status().headY - y0 - line) < 1e-6 &&
+               "a bare CR with A-8 closed fed two lines");
+        iw.printChar(0x0D); iw.printChar(0x0A);  // CR + LF
+        const double lines = userSet ? 3 : 2;
+        assert(std::fabs((iw.status().headY - y0) - lines * line) < 1e-6);
+    }
     std::printf("  A-8 line feed does not stack with AutoFeed: OK\n");
 }
 

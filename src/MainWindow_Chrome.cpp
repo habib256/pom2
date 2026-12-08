@@ -1303,14 +1303,15 @@ void MainWindow::renderMenuBar()
         panelMenuItem(pom2::PanelId::ScreenInspector);
         panelMenuItem(pom2::PanelId::PageMonitor);
         panelMenuItem(pom2::PanelId::DiskInspector);
-        // Real hardware was in the panel catalog (so the palette) but in no
-        // menu from the day it landed: the docs said Tools > Real hardware
-        // and the owner looked for it there (2026-12-08).
+        // The ADTPro Server (once "Real hardware") was in the panel catalog,
+        // so the palette, but in no menu from the day it landed: the docs
+        // said Tools > Real hardware and the owner looked for it there
+        // (2026-12-08).
         const bool aiShown = !panels_.hidden(pom2::PanelId::AiControl);
-        const bool realShown = !panels_.hidden(pom2::PanelId::RealHardware);
-        if (aiShown || realShown) {
+        const bool adtShown = !panels_.hidden(pom2::PanelId::AdtProServer);
+        if (aiShown || adtShown) {
             pom2::menuHeading("External control");
-            if (realShown) panelMenuItem(pom2::PanelId::RealHardware);
+            if (adtShown) panelMenuItem(pom2::PanelId::AdtProServer);
             if (aiShown) panelMenuItem(pom2::PanelId::AiControl);
         }
         ImGui::EndMenu();

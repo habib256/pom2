@@ -17,9 +17,10 @@
 // ServedMediaFiles — an image file this process SERVES to another machine,
 // as the emulator's own mounts see it.
 //
-// Tools > Real hardware (RealHardware_ImGui.h) runs an ADT server
+// Tools > ADTPro Server (adtpro/AdtProServer_ImGui.h) runs an ADT server
 // (AdtServer.h) that hands .po / .hdv images to a REAL Apple II over a
-// serial cable and writes the Apple's blocks into the files themselves. A
+// serial cable — or to the Apple II inside POM2, through its serial card
+// (AdtMachineTransport.h; it claims too since 2026-12-08) — and writes the Apple's blocks into the files themselves. A
 // served file is in no drive, so "one image, one drive"
 // (`pom2::imageMountedElsewhere`, MediaMount.h) did not see it: while the
 // server served foo.po, any mount — a drive's picker, a drop, the Disk
@@ -40,7 +41,7 @@
 //     copy would hand the real Apple stale blocks;
 //   * a `MediaFileLock` (MediaFileLock.h), so ANOTHER POM2 process on this
 //     computer sees the file as held (`mediaFileIsMounted`): its media cache
-//     does not move it, its Real hardware window and `pom2_adt` refuse to
+//     does not move it, its ADTPro Server window and `pom2_adt` refuse to
 //     serve it;
 //   * a second `MediaFileLock`, on a name no drive ever locks (the path +
 //     `kServedLockSuffix`), which says "served" where the first says only
@@ -88,8 +89,8 @@ namespace pom2 {
 inline constexpr const char* kServedLockSuffix = ".pom2-served";
 
 /// One served file: the path as the server named it, and who serves it, in
-/// words a refusal can show ("the Real hardware server (Tools > Real
-/// hardware)").
+/// words a refusal can show ("the ADTPro Server (Tools > ADTPro Server)",
+/// AdtServer::Config::servedBy).
 struct ServedMediaFile {
     std::string path;
     std::string server;
@@ -190,7 +191,7 @@ inline bool mediaFileServed(const std::string& path, std::string* server = nullp
 }
 
 /// Whether a server holds `path`'s "served" lock — another POM2 process on
-/// this computer (a Real hardware window, `pom2_adt`), or this one: ask
+/// this computer (an ADTPro Server window, `pom2_adt`), or this one: ask
 /// `mediaFileServed` first, which also names the server. File I/O: never
 /// with `stateMutex` held. False whenever it cannot tell.
 inline bool mediaFileServedElsewhere(const std::string& path)
@@ -211,7 +212,7 @@ inline bool servedMountRefused(const char* tag, const std::string& path)
         if (!mediaFileServedElsewhere(path)) return false;
         by = "another POM2 on this computer";
     }
-    log().warn(tag, path + " is being served to a real Apple II by " + by + ": not mounted");
+    log().warn(tag, path + " is being served by " + by + ": not mounted");
     return true;
 }
 

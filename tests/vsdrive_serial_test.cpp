@@ -1,7 +1,7 @@
 // POM2 Apple II Emulator — GPL-3.0-or-later
 // Copyright (C) 2026 VERHILLE Arnaud
 #include "SuperSerialCard.h"
-#include "VsDriveTransport.h"
+#include "adtpro/AdtMachineTransport.h"
 
 #include <algorithm>
 #include <array>

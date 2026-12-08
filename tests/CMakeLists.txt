@@ -2202,6 +2202,9 @@ add_executable(test_printer_paper_tray
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
 )
 target_include_directories(test_printer_paper_tray PRIVATE ${CMAKE_SOURCE_DIR}/src)
@@ -6645,6 +6648,9 @@ add_executable(test_imagewriter
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
     ${CMAKE_SOURCE_DIR}/src/PrinterCard.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -6671,6 +6677,9 @@ add_executable(test_imagewriter_escape
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
     ${CMAKE_SOURCE_DIR}/src/PrinterCard.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -6690,12 +6699,44 @@ endif()
 add_test(NAME imagewriter_escape COMMAND test_imagewriter_escape)
 set_tests_properties(imagewriter_smoke PROPERTIES TIMEOUT 10)
 
+# The ImageWriter II against Apple's Technical Reference / Owner's Manual
+# (audit of 2026-12-09): 8-bit ESC D/Z, ESC c without paper motion, the face
+# substitutions, the 144-dpi half-height cell, wide/bold bit images, A-7.
+add_executable(test_imagewriter_techref
+    imagewriter_techref_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
+    ${POM2_TEST_CORE_SOURCES}
+)
+target_include_directories(test_imagewriter_techref PRIVATE ${CMAKE_SOURCE_DIR}/src)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(test_imagewriter_techref PRIVATE
+        ${CMAKE_DL_LIBS} Threads::Threads m)
+endif()
+if(APPLE)
+    target_link_libraries(test_imagewriter_techref PRIVATE
+        "-framework CoreAudio" "-framework AudioToolbox" "-framework AudioUnit")
+endif()
+if(WIN32)
+    target_link_libraries(test_imagewriter_techref PRIVATE winmm)
+endif()
+add_test(NAME imagewriter_techref COMMAND test_imagewriter_techref)
+set_tests_properties(imagewriter_techref PROPERTIES TIMEOUT 10)
+
 # CARDS-011: the ImageWriter residue (imagewriter_residue_test.cpp).
 add_executable(test_imagewriter_residue
     imagewriter_residue_test.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
     ${CMAKE_SOURCE_DIR}/src/PrinterCard.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -6727,6 +6768,9 @@ add_executable(test_imagewriter_pdf
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriterPdf.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
     ${POM2_TEST_CORE_SOURCES}
@@ -7586,31 +7630,28 @@ set_tests_properties(ssc_acia_smoke PROPERTIES TIMEOUT 5)
 # a2filecmd's vsdrive.s driver.
 add_executable(test_vsdrive_protocol
     vsdrive_protocol_test.cpp
-    ${CMAKE_SOURCE_DIR}/src/VsDriveProtocol.cpp)
+    ${CMAKE_SOURCE_DIR}/src/adtpro/VsDriveProtocol.cpp)
 target_include_directories(test_vsdrive_protocol PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME vsdrive_protocol COMMAND test_vsdrive_protocol)
 set_tests_properties(vsdrive_protocol PROPERTIES TIMEOUT 5)
 
-add_executable(test_vsdrive_serial
-    vsdrive_serial_test.cpp
-    ${CMAKE_SOURCE_DIR}/src/VsDriveProtocol.cpp
-    ${CMAKE_SOURCE_DIR}/src/VsDriveTransport.cpp
-    ${CMAKE_SOURCE_DIR}/src/SuperSerialCard.cpp
-    ${CMAKE_SOURCE_DIR}/src/SuperSerialTcpTransport.cpp
-    ${POM2_TEST_CORE_SOURCES})
+add_executable(test_vsdrive_serial vsdrive_serial_test.cpp)
 target_include_directories(test_vsdrive_serial PRIVATE ${CMAKE_SOURCE_DIR}/src)
-if(UNIX AND NOT APPLE)
-    target_link_libraries(test_vsdrive_serial PRIVATE ${CMAKE_DL_LIBS} Threads::Threads m)
-endif()
-if(APPLE)
-    target_link_libraries(test_vsdrive_serial PRIVATE
-        "-framework CoreAudio" "-framework AudioToolbox" "-framework AudioUnit")
-endif()
-if(WIN32)
-    target_link_libraries(test_vsdrive_serial PRIVATE winmm ws2_32)
-endif()
+# The SSC, the ADTPro transport, its engine and the VSDrive protocol come
+# with the core.
+target_link_libraries(test_vsdrive_serial PRIVATE pom2_core_test)
 add_test(NAME vsdrive_serial COMMAND test_vsdrive_serial)
 set_tests_properties(vsdrive_serial PROPERTIES TIMEOUT 10)
+
+# POM2's ADTPro server behind the EMULATED serial card: Speediboot typed at
+# the guest's line rate with its pauses in MACHINE time, what the guest
+# echoes meanwhile dropped, and a request answered by the engine's worker
+# (a file's size) reaching the guest through the card.
+add_executable(test_adt_machine_transport adt_machine_transport_test.cpp)
+target_include_directories(test_adt_machine_transport PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_adt_machine_transport PRIVATE pom2_core_test)
+add_test(NAME adt_machine_transport COMMAND test_adt_machine_transport)
+set_tests_properties(adt_machine_transport PROPERTIES TIMEOUT 30)
 
 # ─── The telnet keyboard bridge is a terminal, not a clipboard (hunt #14) ─
 # Control bytes reach $C000 (Ctrl-C, $08, ESC), ENTER is one CR even under
@@ -9311,6 +9352,9 @@ add_executable(test_postscript_render
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
 )
 target_include_directories(test_postscript_render PRIVATE ${CMAKE_SOURCE_DIR}/src)
@@ -10054,18 +10098,16 @@ add_test(NAME serial_port COMMAND test_serial_port
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_tests_properties(serial_port PROPERTIES TIMEOUT 20)
 
-# 2b. AdtServer: the VSDrive protocol served on a host serial port, for a
-# real Apple II (docs/adt_server_plan.md). Same pty harness, same SKIP.
+# 2b. AdtServer: POM2's ADTPro server (its VSDrive part here) on a host
+# serial port, for a real Apple II (docs/adt_server_plan.md). Same pty
+# harness, same SKIP.
 add_executable(test_adt_server
     adt_server_test.cpp
-    ${CMAKE_SOURCE_DIR}/src/AdtServer.cpp
-    ${CMAKE_SOURCE_DIR}/src/VsDriveProtocol.cpp
-    ${CMAKE_SOURCE_DIR}/src/SerialPort.cpp
+    ${CMAKE_SOURCE_DIR}/src/adtpro/AdtServer.cpp
 )
 target_include_directories(test_adt_server PRIVATE ${CMAKE_SOURCE_DIR}/src)
-if(UNIX AND NOT APPLE)
-    target_link_libraries(test_adt_server PRIVATE Threads::Threads)
-endif()
+# The engine, the VSDrive protocol and the serial port come with the core.
+target_link_libraries(test_adt_server PRIVATE pom2_core_test)
 add_test(NAME adt_server COMMAND test_adt_server
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 set_tests_properties(adt_server PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
@@ -10188,6 +10230,9 @@ add_executable(test_printer_glyph
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
 )
 target_include_directories(test_printer_glyph PRIVATE ${CMAKE_SOURCE_DIR}/src)
@@ -10209,6 +10254,9 @@ add_executable(test_printer_screen_dump
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
 )
 target_include_directories(test_printer_screen_dump PRIVATE ${CMAKE_SOURCE_DIR}/src)
@@ -10257,6 +10305,9 @@ add_executable(test_printer_history
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
     ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
 )
 target_include_directories(test_printer_history PRIVATE ${CMAKE_SOURCE_DIR}/src)
@@ -10476,6 +10527,11 @@ if(POM2_PYTHON3)
     add_test(NAME fetch_test_media
              COMMAND ${POM2_PYTHON3} -I ${CMAKE_SOURCE_DIR}/tools/fetch_test_media.py --self-test)
     set_tests_properties(fetch_test_media PROPERTIES TIMEOUT 30)
+    # tools/midi2ym.py (MIDI → YM5 for the AY Keyboard): a MIDI built in
+    # memory, converted, and the YM read back by readYm's rules.
+    add_test(NAME midi2ym
+             COMMAND ${POM2_PYTHON3} -I ${CMAKE_SOURCE_DIR}/tools/midi2ym.py --self-test)
+    set_tests_properties(midi2ym PROPERTIES TIMEOUT 30)
 endif()
 
 # Not a C++ test: what needs pinning here is packaging/bundle.manifest and its
@@ -10962,6 +11018,14 @@ pom2_add_headless_test(test_printer_coordinator
     SOURCES printer_coordinator_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
+# The ImageWriter II's side of the serial cable (2026-12-09): DTR busy/ready
+# and XON/XOFF at the Technical Reference's thresholds, and the ESC ? answer,
+# through a Super Serial Card and a //c printer port.
+pom2_add_headless_test(test_imagewriter_serial
+    NAME imagewriter_serial TIMEOUT 20
+    SOURCES imagewriter_serial_test.cpp
+    LINK_LIBRARIES pom2_core_test)
+
 # ─── Apple Parallel Interface + the 1981 Grappler, with their ROMs ────────
 pom2_add_headless_test(test_parallel_cards
     NAME parallel_cards TIMEOUT 60
@@ -11176,7 +11240,7 @@ pom2_add_headless_test(test_host_folder_one_bay
     SOURCES host_folder_one_bay_test.cpp
     LINK_LIBRARIES pom2_core_test)
 
-# One image, one writer (2026-12-04): a file the Real hardware window's ADT
+# One image, one writer (2026-12-04): a file the ADTPro Server window's ADT
 # server serves (ServedMediaFiles.h) is refused to every drive, and a restore
 # that took one back empties that drive. The claim itself: `adt_server`.
 pom2_add_headless_test(test_served_media_mount
@@ -12226,6 +12290,98 @@ endif()
 target_link_libraries(vidhd_panel_ui_probe PRIVATE pom2_core_test ${GLFW_TARGET} ${OPENGL_LIBRARIES})
 endif()
 
+# imagewriter_ui_probe — the ImageWriter window (ImageWriter_ImGui) drawn off
+# screen in each state its status line names: idle, printing, a sheet on the
+# platen, the Error light, deselected by the guest, the handshake waiting.
+# PNGs under probeOutDir()/imagewriter_ui; for eyes, hence a probe.
+if(TARGET pom2_core_test)
+add_executable(imagewriter_ui_probe EXCLUDE_FROM_ALL
+    imagewriter_ui_probe.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_ImGui.cpp
+    ${CMAKE_SOURCE_DIR}/src/PinchZoom_ImGui.cpp
+    ${CMAKE_SOURCE_DIR}/src/NativeFileDialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
+    ${CMAKE_SOURCE_DIR}/src/UiFonts.cpp
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp
+    ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp
+)
+target_include_directories(imagewriter_ui_probe PRIVATE
+    ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${IMGUI_DIR})
+target_compile_definitions(imagewriter_ui_probe PRIVATE GLFW_INCLUDE_NONE)
+if(APPLE)
+    target_compile_definitions(imagewriter_ui_probe PRIVATE GL_SILENCE_DEPRECATION)
+    target_sources(imagewriter_ui_probe PRIVATE ${CMAKE_SOURCE_DIR}/src/NativeFileDialog_mac.mm)
+    target_link_libraries(imagewriter_ui_probe PRIVATE "-framework Cocoa")
+endif()
+target_link_libraries(imagewriter_ui_probe PRIVATE pom2_core_test ${GLFW_TARGET} ${OPENGL_LIBRARIES})
+endif()
+
+# adtpro_server_ui_probe — Tools > ADTPro Server (adtpro/AdtProServer_ImGui)
+# drawn off screen: a real Apple II, the one in POM2 with an SSC, a //c, and
+# a machine with no serial port (a stand-in machine; nothing starts). PNGs
+# under probeOutDir()/adtpro_server_ui; for eyes, hence a probe.
+if(TARGET pom2_core_test)
+add_executable(adtpro_server_ui_probe EXCLUDE_FROM_ALL
+    adtpro_server_ui_probe.cpp
+    ${CMAKE_SOURCE_DIR}/src/adtpro/AdtProServer_ImGui.cpp
+    ${CMAKE_SOURCE_DIR}/src/adtpro/AdtHost.cpp
+    ${CMAKE_SOURCE_DIR}/src/adtpro/AdtServer.cpp
+    ${CMAKE_SOURCE_DIR}/src/NativeFileDialog.cpp
+    ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
+    ${CMAKE_SOURCE_DIR}/src/UiFonts.cpp
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp
+    ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp
+)
+target_include_directories(adtpro_server_ui_probe PRIVATE
+    ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${IMGUI_DIR})
+target_compile_definitions(adtpro_server_ui_probe PRIVATE GLFW_INCLUDE_NONE)
+if(APPLE)
+    target_compile_definitions(adtpro_server_ui_probe PRIVATE GL_SILENCE_DEPRECATION)
+    target_sources(adtpro_server_ui_probe PRIVATE ${CMAKE_SOURCE_DIR}/src/NativeFileDialog_mac.mm)
+    target_link_libraries(adtpro_server_ui_probe PRIVATE "-framework Cocoa")
+endif()
+target_link_libraries(adtpro_server_ui_probe PRIVATE pom2_core_test ${GLFW_TARGET} ${OPENGL_LIBRARIES})
+endif()
+
+# aykeys_ui_probe — Tools > Sound > AY Keyboard (aykeys/AyKeysEditor, drawn
+# with aykeys/AySynthPanel) off screen: the first size, a large and a narrow
+# one, a short one and UI scale 1.5, idle and with a tune playing and a key
+# held (no audio device: the probe pumps the engine). PNGs under
+# probeOutDir()/aykeys_ui; for eyes, hence a probe.
+if(TARGET pom2_core_test)
+add_executable(aykeys_ui_probe EXCLUDE_FROM_ALL
+    aykeys_ui_probe.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/AyKeysEditor.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/AySynthPanel.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/AyKeysEngine.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/AyRegisterStream.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/AyTuneLoader.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/LhaArchive.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/Pt3Player.cpp
+    ${CMAKE_SOURCE_DIR}/src/aykeys/Pt3Tables.cpp
+    ${CMAKE_SOURCE_DIR}/src/Pom2Theme.cpp
+    ${CMAKE_SOURCE_DIR}/src/UiFonts.cpp
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp
+    ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp
+)
+target_include_directories(aykeys_ui_probe PRIVATE
+    ${CMAKE_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR} ${IMGUI_DIR})
+target_compile_definitions(aykeys_ui_probe PRIVATE GLFW_INCLUDE_NONE)
+if(APPLE)
+    target_compile_definitions(aykeys_ui_probe PRIVATE GL_SILENCE_DEPRECATION)
+endif()
+target_link_libraries(aykeys_ui_probe PRIVATE pom2_core_test ${GLFW_TARGET} ${OPENGL_LIBRARIES})
+endif()
+
 # ─── HGR / DHGR Paint editor window, at four sizes and two UI scales ───────
 # The editor (src/hgrpaint, POM2's host) drawn off screen in every state that
 # changes its layout — tools, DHGR / GR, the file browser and the import
@@ -13105,6 +13261,9 @@ set(POM2_PROBE_TARGETS
     disk_inspector_ui_probe
     crt_settings_ui_probe
     vidhd_panel_ui_probe
+    imagewriter_ui_probe
+    adtpro_server_ui_probe
+    aykeys_ui_probe
     paint_ui_probe
 )
 set(_pom2_probe_present)
@@ -13337,6 +13496,15 @@ target_link_libraries(test_a2osx_boot PRIVATE pom2_core_test)
 add_test(NAME a2osx_boot COMMAND test_a2osx_boot WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 set_tests_properties(a2osx_boot PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
 
+# Speediboot end to end inside POM2 (adt_speediboot_test.cpp): a //e with a
+# Super Serial Card and a //c on its modem port, no DOS, IN#2 + Ctrl-A 14B,
+# the loader, ProDOS and the ADTPro client over the emulated line, then the
+# client receives ADTPRO-2.1.0.DSK onto a blank disk. SKIP without the ROMs.
+add_executable(test_adt_speediboot adt_speediboot_test.cpp)
+target_link_libraries(test_adt_speediboot PRIVATE pom2_core_test)
+add_test(NAME adt_speediboot COMMAND test_adt_speediboot WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(adt_speediboot PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+
 add_executable(test_session_machine session_machine_test.cpp)
 target_link_libraries(test_session_machine PRIVATE pom2_core_test)
 add_test(NAME session_machine COMMAND test_session_machine)
@@ -13486,6 +13654,100 @@ if(POM2_NODE_EXECUTABLE)
     set_tests_properties(wasm_setup_link PROPERTIES TIMEOUT 30)
 endif()
 
+# ─── The ADTPro Server's Ethernet and cassette transports ─────────────────
+# (docs/adt_server_plan.md). The transports are in the core; AdtServer and
+# AdtHost (the loop and its thread) are linked here as the application does.
+#
+# adt_audio_codec: the cassette signal alone (AdtAudioCodec) — the format
+# value by value, round trips through half-cycles and through samples at
+# several rates, and a line's damage (DC, level, polarity, noise, speed).
+add_executable(test_adt_audio_codec
+    adt_audio_codec_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/adtpro/AdtAudioCodec.cpp)
+target_include_directories(test_adt_audio_codec PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME adt_audio_codec COMMAND test_adt_audio_codec)
+set_tests_properties(adt_audio_codec PROPERTIES TIMEOUT 60)
+
+# adt_udp: the datagram format against vectors from ADTPro's source, the
+# server on a real loopback UDP socket (an ephemeral port) with a client
+# speaking the client's side, and the virtual host of the emulated network
+# (AdtGuestUdpBackend). Loopback only.
+add_executable(test_adt_udp
+    adt_udp_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/adtpro/AdtHost.cpp
+    ${CMAKE_SOURCE_DIR}/src/adtpro/AdtServer.cpp
+    ${CMAKE_SOURCE_DIR}/src/DiskBuilder.cpp)
+target_include_directories(test_adt_udp PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_adt_udp PRIVATE pom2_core_test)
+add_test(NAME adt_udp COMMAND test_adt_udp WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_tests_properties(adt_udp PROPERTIES TIMEOUT 60)
+
+# adt_cassette: the cassette transport inside POM2 with the real Monitor ROM
+# and ADTPro's real audio client — the Monitor's W decoded, a bootstrap file
+# read by the Monitor's R, ADTPro's bare-metal audio bootstrap, then a disk
+# received and sent by the client over the cassette line (AdtCassetteLine).
+# Skipped without roms/apple2e_unenh.rom.
+add_executable(test_adt_cassette adt_cassette_test.cpp)
+target_include_directories(test_adt_cassette PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_adt_cassette PRIVATE pom2_core_test)
+add_test(NAME adt_cassette COMMAND test_adt_cassette WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(adt_cassette PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+
+# adt_audio: the cassette transport for a real Apple II (AdtAudioLink) with a
+# simulated sound card and a simulated Apple on the other side of it, in
+# simulated time: a disk each way through samples at two rates, a
+# transmission cut short, a bootstrap file, the device going away. No sound
+# card is opened.
+add_executable(test_adt_audio adt_audio_link_test.cpp)
+target_include_directories(test_adt_audio PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_adt_audio PRIVATE pom2_core_test)
+add_test(NAME adt_audio COMMAND test_adt_audio WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_tests_properties(adt_audio PROPERTIES TIMEOUT 120)
+
+# adt_ethernet_guest: ADTPro's real Ethernet client inside POM2 against the
+# virtual host of the emulated network (AdtGuestUdpBackend, 10.0.2.65) — an
+# Uthernet I, then an Uthernet II, with no host transport behind; a disk
+# received and sent, byte for byte. Skipped without roms/apple2e_unenh.rom.
+add_executable(test_adt_ethernet_guest adt_ethernet_guest_test.cpp)
+target_include_directories(test_adt_ethernet_guest PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_adt_ethernet_guest PRIVATE pom2_core_test)
+add_test(NAME adt_ethernet_guest COMMAND test_adt_ethernet_guest WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+set_tests_properties(adt_ethernet_guest PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+
+# adt_session: the emulated machine's ADTPro servers on an Uthernet and on the
+# cassette jacks across a session load (closed with no lock held, writes
+# committed, claims released, no line left in the deck), a refused load (both
+# go on serving) and a session save (nothing of them in the file).
+add_executable(test_adt_session adt_session_test.cpp)
+target_include_directories(test_adt_session PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_adt_session PRIVATE pom2_core_test)
+add_test(NAME adt_session COMMAND test_adt_session WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_tests_properties(adt_session PROPERTIES TIMEOUT 60)
+
+# adt_volumes: the files the ADTPro Server is given, as a user meets them — a
+# .2mg served with its header kept, DOS-order and nibble images refused by
+# name, a volume write-protected while served left untouched (and the notch
+# refused from POM2 meanwhile), a diversion said, a disk sent under a served
+# volume's name refused, a missing folder said, the advice under an error, and
+# pom2_adt's wav/unwav output rules.
+add_executable(test_adt_volumes
+    adt_volumes_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/adtpro/pom2_adt_audio.cpp)
+target_include_directories(test_adt_volumes PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(test_adt_volumes PRIVATE pom2_core_test)
+add_test(NAME adt_volumes COMMAND test_adt_volumes WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+set_tests_properties(adt_volumes PROPERTIES TIMEOUT 60)
+
+
+# ─── ImageWriter soak (2026-12-09): one long job through every path ───────
+# Tens of pages of numbered lines and every command class, direct, Grappler+,
+# SSC with and without the handshake, //c port; instant and real speed in
+# machine time at host pacing x1 and x8. Read back through the glyph tap.
+pom2_add_headless_test(test_imagewriter_soak
+    NAME imagewriter_soak TIMEOUT 60
+    SOURCES imagewriter_soak_test.cpp
+    LINK_LIBRARIES pom2_core_test)
+
 # ═══ The directory-wide sweeps — LAST, and kept last ══════════════════════
 # A directory-wide sweep is only directory-wide if nothing is added after it.
 # Twice now (2026-09-07, 2026-09-09 — bug hunt #16 found fourteen entries
@@ -13551,4 +13813,3 @@ foreach(_pom2_t IN LISTS _pom2_all_tests)
     math(EXPR _pom2_to "${_pom2_to} * ${POM2_TEST_TIMEOUT_SCALE}")
     set_tests_properties(${_pom2_t} PROPERTIES TIMEOUT ${_pom2_to})
 endforeach()
-

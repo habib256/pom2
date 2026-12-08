@@ -14,18 +14,24 @@
 // You should have received a copy of the GNU General Public License
 // along with this program. If not, see <https://www.gnu.org/licenses/>.
 
-// AyKeysEditor — see the header. Layout, top to bottom:
-//   1. transport: Load, Play/Pause, Stop, Loop, position / length, title,
-//      [8910 | 8913], [Mockingboard | Atari ST | Spectrum | As written]
-//      clock ("As written" greyed until a tune is loaded); under the
-//      title, the clock the tune was written for and where that came from
-//      (its header, or a convention), and the rescale in effect
-//   2. the registers, one row per chip, then each chip decoded
-//   3. the keyboard's instrument
-//   4. the piano, the full width of the window
+// AyKeysEditor — see the header. The window is one instrument, drawn with
+// the primitives of AySynthPanel.h. Top to bottom:
+//   1. the panel, sections packed into rows that wrap with the width:
+//      TUNE (the display: title, position, seek bar, format, chip clock),
+//      PLAYER (Load, Play/Pause, Stop, Loop), CHIP (8910 | 8913), TARGET
+//      CLOCK (Mockingboard | Atari ST | Spectrum | As written - greyed
+//      until a tune is loaded), KEYS VOICE (channel, tone, noise, envelope),
+//      NOISE / LEVEL / ENVELOPE (three knobs and the shape), KEYBOARD
+//      (octave, layout, panic), CHANNEL MONITOR (each chip decoded, LED
+//      level bars), REGISTERS (each chip raw), INFORMATION (the clock the
+//      tune was written for and where that came from, the rescale in
+//      effect, the loader's notes, the status line)
+//   2. the piano, the full width, kept at the bottom of the window: the
+//      panel scrolls above it when the window is too short
 
 #include "aykeys/AyKeysEditor.h"
 
+#include "aykeys/AySynthPanel.h"
 #include "aykeys/AyTuneLoader.h"
 #include "aykeys/Pt3Player.h"
 
@@ -38,6 +44,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace aykeys {
@@ -101,55 +108,77 @@ std::string timeText(double seconds)
     return b;
 }
 
-/// Widths in units of the current font, so the window lays out the same at
-/// every UI scale (POM2 scales fonts, not pixels).
-float em(float n) { return ImGui::GetFontSize() * n; }
+namespace pn = panel;
+using panel::em;
 
-float buttonWidth(const char* label, bool small = false)
+/// Space between two controls of a section, and between two sections.
+float controlGap() { return em(0.35f); }
+float sectionGap() { return em(0.35f); }
+
+/// Where a row of buttons starts in a section's rectangle, so that it sits
+/// in the middle: a button keeps room for a two-line caption, and a row
+/// whose captions have one line moves up by half of the unused one.
+float buttonRowY(ImVec2 origin, ImVec2 inner, int captionLines)
 {
-    const ImGuiStyle& st = ImGui::GetStyle();
-    return ImGui::CalcTextSize(label, nullptr, true).x + (small ? st.FramePadding.x : st.FramePadding.x * 2.0f);
+    return origin.y + (inner.y - pn::ledButtonHeight()) * 0.5f -
+           (captionLines < 2 ? em(pn::kSilkScale) * 0.5f : 0.0f);
 }
 
-float checkboxWidth(const char* label)
+/// The width `n` buttons with these captions take side by side.
+float buttonsWidth(const char* const* captions, int n)
 {
-    return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x +
-           ImGui::CalcTextSize(label, nullptr, true).x;
+    float w = controlGap() * static_cast<float>(n - 1);
+    for (int i = 0; i < n; ++i) w += pn::ledButtonWidth(captions[i]);
+    return w;
 }
 
-/// The next item on this line if `width` still fits, else on a new one: the
-/// rows wrap instead of running off a narrow dock or a 150 % UI scale.
-void flow(float width, float gap = -1.0f)
+// The captions, as silk-screened ('\n' = a second line). The play button's
+// column is as wide as its longer caption, so it does not move.
+const char* const kPlayerCaptions[4]  = { "LOAD", "PAUSE", "STOP", "LOOP" };
+const char* const kVoicingCaptions[2] = { "8910", "8913" };
+const char* const kChannelCaptions[3] = { "A", "B", "C" };
+const char* const kGateCaptions[3]    = { "TONE", "NOISE", "ENV" };
+
+/// The channel monitor's columns, em. One group per channel (a level bar
+/// that takes what is left, E, note, period, T N), then noise, then envelope.
+constexpr float kMonLabel = 3.3f, kMonChanFixed = 7.9f, kMonBarMin = 2.6f, kMonNoise = 2.4f, kMonEnv = 5.3f,
+                kMonGroupGap = 0.8f, kMonPad = 0.4f;
+enum : unsigned { kMonA = 1, kMonB = 2, kMonC = 4, kMonNoiseBit = 8, kMonEnvBit = 16, kMonAll = 31 };
+
+float monitorWidth(unsigned mask)
 {
-    ImGui::SameLine(0.0f, gap);
-    if (ImGui::GetContentRegionAvail().x < width) ImGui::NewLine();
+    float w = kMonLabel + kMonPad * 2.0f;
+    int groups = 0;
+    for (int ch = 0; ch < 3; ++ch)
+        if (mask & (1u << ch)) { w += kMonChanFixed + kMonBarMin; ++groups; }
+    if (mask & kMonNoiseBit) { w += kMonNoise; ++groups; }
+    if (mask & kMonEnvBit) { w += kMonEnv; ++groups; }
+    return em(w + kMonGroupGap * static_cast<float>(groups - 1));
 }
 
-/// Segmented row of `n` buttons, one lit; returns the choice (0..n-1).
-/// `disabled`, when given, greys the buttons it marks (their tooltips still
-/// show, to say why).
-int segmented(const char* id, const char* const* labels, const std::string* tips, int n, int value,
-              const bool* disabled = nullptr)
+/// Height of the registers display for `rows` chips.
+float registersBody(int rows) { return em(0.25f + 0.8f + 1.0f * static_cast<float>(rows) + 0.25f); }
+
+/// The piano's geometry for a given width: as many octaves as fit at a
+/// playable key width, all eight when the panel is wide.
+struct PianoGeometry {
+    int   octaves;
+    float whiteW, whiteH;
+};
+
+PianoGeometry pianoGeometry(float width)
 {
-    ImGui::PushID(id);
-    int out = value;
-    for (int i = 0; i < n; ++i) {
-        if (i) ImGui::SameLine(0.0f, 1.0f);
-        const bool on = value == i;
-        const bool off = disabled && disabled[i];
-        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        ImGui::BeginDisabled(off);
-        if (ImGui::SmallButton(labels[i])) out = i;
-        ImGui::EndDisabled();
-        if (on) ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tips[i].c_str());
-    }
-    ImGui::PopID();
-    return out;
+    PianoGeometry g;
+    g.octaves = std::clamp(static_cast<int>(width / (7.0f * em(1.1f))), 2, 8);
+    g.whiteW = std::max(4.0f, std::floor(width / static_cast<float>(g.octaves * 7)));
+    g.whiteH = std::clamp(g.whiteW * 4.2f, em(4.5f), em(8.0f));
+    return g;
 }
 
 /// The targets, in ChipTarget order (the buttons' order).
 const char* const kTargetLabels[kChipTargetCount] = { "Mockingboard", "Atari ST", "Spectrum", "As written" };
+/// The same, as silk-screened on the panel.
+const char* const kTargetCaptions[kChipTargetCount] = { "MOCKING\nBOARD", "ATARI\nST", "ZX\nSPECTRUM", "AS\nWRITTEN" };
 
 /// What a tune written for `fromHz` becomes on a chip at `toHz`.
 std::string rescaleText(double fromHz, double toHz)
@@ -204,279 +233,724 @@ void AyKeysEditor::render()
     rendered_ = true;
     engine_.collectGarbage();
     applyClock();
-    renderTransport();
-    ImGui::Separator();
-    renderRegisters();
-    ImGui::Separator();
-    renderInstrument();
-    renderKeyboard();
-    if (!status_.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped("%s", status_.c_str());
-        ImGui::PopStyleColor();
+    edit_ = InstrumentEdit{};
+
+    // The instrument's body over the whole window: the panel face between
+    // two wooden cheeks. It does not scroll; what is on it does.
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 clip0 = dl->GetClipRectMin(), clip1 = dl->GetClipRectMax();
+    const float cheek = avail.x >= em(30.0f) ? em(1.0f) : em(0.5f), margin = em(0.45f);
+    pn::chassis(dl, clip0, clip1, std::max(0.0f, at.x - clip0.x) + cheek,
+                std::max(0.0f, clip1.x - (at.x + avail.x)) + cheek);
+    const float innerX = std::floor(at.x + cheek + margin);
+    const float innerW = std::max(em(8.0f), std::floor(avail.x - (cheek + margin) * 2.0f));
+
+    // The keyboard keeps the bottom of the window, the panel scrolls above
+    // it when the window is too short for all its sections.
+    // What a tall window has left once the sections are all in view goes to
+    // the keys first, up to a real key's proportions, then to INFORMATION.
+    const PianoGeometry piano = pianoGeometry(innerW);
+    const float felt = em(0.3f), below = em(0.5f), gap = em(0.35f);
+    float whiteH = piano.whiteH;
+    if (panelNeed_ > 0.0f) {
+        const float spare = avail.y - gap - felt - below - panelNeed_ - whiteH;
+        const float tallest = std::max(whiteH, std::min(piano.whiteW * 6.0f, em(12.0f)));
+        if (spare > 0.0f) whiteH = std::floor(std::min(tallest, whiteH + spare));
     }
-    renderLoadPrompt();
-}
-
-// ── 1. transport ───────────────────────────────────────────────────────
-
-void AyKeysEditor::renderTransport()
-{
-    const AyTimeline* t = engine_.tune();
-    const AyKeysEngine::Status st = engine_.status();
-    const bool current = t && st.gen == engine_.tuneGen();
-
-    if (ImGui::Button("Load...")) doLoad();
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("A PT3, VGM / VGZ or YM tune. Dropping the file on POM2's window\n"
-                          "loads it here too.");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!t);
-    if (ImGui::Button(current && st.playing ? "Pause" : "Play")) {
-        if (current && st.playing) engine_.pause(); else engine_.play();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Stop")) engine_.stop();
-    ImGui::SameLine();
-    if (ImGui::Checkbox("Loop", &loop_)) engine_.setLoop(loop_);
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("At the end, go back to the tune's loop point (PT3: its loop\n"
-                          "position; YM: its loop frame; VGM: its loop offset, if any).");
-    ImGui::EndDisabled();
-    flow(buttonWidth("8910", true) + buttonWidth("8913", true) + 1.0f, em(1.0f));
-    static const char* const kVoicingLabels[2] = { "8910", "8913" };
-    static const std::string kVoicingTips[2] = {
-        "AY-3-8910: a counter fires at or past its period (POM2's default)",
-        "AY-3-8913: a counter fires on equality only, as measured on real\n8913s (AyPsgSynth.h)",
-    };
-    const int v = segmented("voicing", kVoicingLabels, kVoicingTips, 2, voicing8913_ ? 1 : 0);
-    if ((v == 1) != voicing8913_) {
-        voicing8913_ = v == 1;
-        engine_.setVoicing(voicing8913_ ? pom2::ay::Voicing::Ay8913 : pom2::ay::Voicing::Ay8910);
-    }
-
-    // The target clock: four choices, each tooltip saying what it does to
-    // the tune loaded now (or that the piano is in tune on it).
-    const double mb = host_->mockingboardClockHz();
-    std::string tips[kChipTargetCount] = {
-        "What this tune gives on an Apple II: the chips run at the Apple bus clock,\n" + clockText(mb) +
-            ", as a Mockingboard's AY does (it follows the profile's video\n"
-            "standard, NTSC or PAL). Load a Spectrum or Atari ST tune and judge\n"
-            "whether it is worth taking for the Apple II. The default.",
-        "The chips run at the Atari ST's YM2149 clock, " + clockText(kAtariStClockHz) + ".",
-        "The chips run at a ZX Spectrum 128's AY clock, " + clockText(kSpectrumClockHz) + ".",
-        t ? "The chips run at the clock the tune was written for, " + clockText(t->clockHz) +
-                ":\nthe reference to compare a conversion with."
-          : std::string("The chips run at the clock the tune was written for: the\n"
-                        "reference to compare a conversion with. Load a tune first."),
-    };
-    const bool disabled[kChipTargetCount] = { false, false, false, t == nullptr };
-    for (int i = 0; i < kChipTargetCount; ++i) {
-        if (disabled[i]) continue;
-        const double to = targetClockHz(static_cast<ChipTarget>(i), mb, t ? t->clockHz : 0.0);
-        tips[i] += t ? "\nThis tune, written for " + clockText(t->clockHz) + ": " + rescaleText(t->clockHz, to) +
-                           (t->clockHz == to ? "" : "\n(high notes, noise and the envelope cannot follow exactly)")
-                     : std::string("\nThe piano plays in tune on it: a key's period is worked out for this clock.");
-    }
-    float targetsWidth = 2.0f;
-    for (const char* l : kTargetLabels) targetsWidth += buttonWidth(l, true);
-    flow(targetsWidth, em(0.8f));
-    const int c = segmented("clock", kTargetLabels, tips, kChipTargetCount, static_cast<int>(target_), disabled);
-    if (c != static_cast<int>(target_)) {
-        target_ = static_cast<ChipTarget>(c);
-        applyClock();
-    }
-
-    if (t) {
-        if (t->lengthTicks && t->tickRate) {
-            const ImS64 start = 0, end = t->lengthTicks;
-            ImS64 tick = current ? st.tick : 0;
-            const double rate = t->tickRate;
-            const std::string position = timeText(tick / rate) + " / " + timeText(end / rate);
-            ImGui::SetNextItemWidth(-1);
-            if (ImGui::SliderScalar("##Tune position", ImGuiDataType_S64, &tick, &start, &end,
-                                    position.c_str(), ImGuiSliderFlags_NoInput))
-                engine_.seek(static_cast<uint32_t>(tick));
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click or drag to seek");
-        }
-        std::string line = t->title.empty() ? tuneName_ : t->title;
-        if (!t->author.empty()) line += "  -  " + t->author;
-        line += "   [" + t->format + ", " + std::to_string(t->chips) + " AY, " +
-                std::to_string(t->tickRate) + " Hz]";
-        ImGui::TextWrapped("%s", line.c_str());
-        // The clock, never silently: what the tune was written for, who says
-        // so, and what the chips do with it.
-        std::string written = "Written for " + clockText(t->clockHz);
-        if (!t->clockName.empty()) written += ", " + t->clockName;
-        written += std::string(t->clockSource == ClockSource::Header ? "  -  stated by the file: "
-                                                                     : "  -  by convention: ") +
-                   t->clockOrigin;
-        ImGui::TextWrapped("%s", written.c_str());
-        const double to = chipClock();
-        const std::string played = "Played at " + clockText(to) + " (" +
-                                   kTargetLabels[static_cast<int>(target_)] + "): " + rescaleText(t->clockHz, to);
-        ImGui::TextWrapped("%s", played.c_str());
-        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.75f, 0.3f, 1.0f));
-        for (const std::string& n : t->notes) ImGui::TextWrapped("%s", n.c_str());
-        ImGui::PopStyleColor();
-    }
-}
-
-// ── 2. registers ───────────────────────────────────────────────────────
-
-void AyKeysEditor::renderRegisters()
-{
-    const AyTimeline* t = engine_.tune();
-    const AyKeysEngine::Status st = engine_.status();
-    const int tuneChips = t ? t->chips : 0;
-    const double clock = chipClock();
-
-    const ImGuiTableFlags flags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg |
-                                  ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_NoHostExtendX;
-    if (ImGui::BeginTable("regs", 15, flags)) {
-        ImGui::TableSetupColumn("chip");
-        for (int r = 0; r < 14; ++r) {
-            char h[8];
-            std::snprintf(h, sizeof h, "R%d", r);
-            ImGui::TableSetupColumn(h);
-        }
-        ImGui::TableHeadersRow();
-        auto row = [&](const char* label, int chip) {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(label);
-            for (int r = 0; r < 14; ++r) {
-                ImGui::TableNextColumn();
-                ImGui::Text("%02X", st.regs[chip][r]);
-            }
-        };
-        if (tuneChips >= 1) row(tuneChips == 2 ? "Tune 1" : "Tune", 0);
-        if (tuneChips >= 2) row("Tune 2", 1);
-        row("Keys", 2);
-        ImGui::EndTable();
-    }
-
-    // Decoded: per channel the period, its note, the amplitude (E =
-    // envelope) and the mixer gates (T tone, N noise; '-' = gated off).
-    const ImGuiTableFlags dflags = ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_BordersInnerV |
-                                   ImGuiTableFlags_NoHostExtendX;
-    if (ImGui::BeginTable("decoded", 6, dflags)) {
-        for (const char* h : { "", "A: period note vol", "B", "C", "noise", "envelope" })
-            ImGui::TableSetupColumn(h);
-        ImGui::TableHeadersRow();
-        auto decoded = [&](const char* label, int chip) {
-            const uint8_t* r = st.regs[chip];
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(label);
-            for (int ch = 0; ch < 3; ++ch) {
-                const int tp = r[ch * 2] | (r[ch * 2 + 1] & 0x0F) << 8;
-                const int amp = r[8 + ch];
-                char nb[8];
-                const int note = static_cast<int>(std::lround(noteForPeriod(tp, clock)));
-                char ampText[4];
-                if (amp & 0x10) std::snprintf(ampText, sizeof ampText, "E");
-                else            std::snprintf(ampText, sizeof ampText, "%d", amp & 0x0F);
-                ImGui::TableNextColumn();
-                ImGui::PushStyleColor(ImGuiCol_Text, (amp & 0x1F) ? channelColour(chip, ch)
-                                                                  : ImGui::GetColorU32(ImGuiCol_TextDisabled));
-                ImGui::Text("%03X %-3s %-2s %c%c", tp, noteName(note, nb, sizeof nb), ampText,
-                            (r[7] >> ch) & 1 ? '-' : 'T', (r[7] >> (ch + 3)) & 1 ? '-' : 'N');
-                ImGui::PopStyleColor();
-            }
-            ImGui::TableNextColumn();
-            ImGui::Text("%02X", r[6] & 0x1F);
-            ImGui::TableNextColumn();
-            ImGui::Text("%04X %s", r[11] | r[12] << 8, shapeName(r[13]));
-        };
-        if (tuneChips >= 1) decoded(tuneChips == 2 ? "Tune 1" : "Tune", 0);
-        if (tuneChips >= 2) decoded("Tune 2", 1);
-        decoded("Keys", 2);
-        ImGui::EndTable();
-    }
-}
-
-// ── 3. instrument ──────────────────────────────────────────────────────
-
-void AyKeysEditor::renderInstrument()
-{
-    bool changed = false;
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Keys on");
-    for (int ch = 0; ch < 3; ++ch) {
-        ImGui::SameLine();
-        char lbl[8];
-        std::snprintf(lbl, sizeof lbl, "%c##ch", 'A' + ch);
-        if (ImGui::RadioButton(lbl, inst_.channel == ch)) { inst_.channel = ch; changed = true; }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The keyboard's chip, channel %c", 'A' + ch);
-    }
-    flow(checkboxWidth("Tone") + checkboxWidth("Noise"), em(1.0f));
-    changed |= ImGui::Checkbox("Tone", &inst_.tone);
-    ImGui::SameLine();
-    changed |= ImGui::Checkbox("Noise", &inst_.noise);
-    if (inst_.noise) {
-        flow(em(5.5f));
-        ImGui::SetNextItemWidth(em(5.5f));
-        changed |= ImGui::SliderInt("##np", &inst_.noisePeriod, 0, 31, "noise %d");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Noise period (R6, 0-31)");
-    }
-    flow(em(5.0f), em(1.0f));
-    ImGui::BeginDisabled(inst_.envelope);
-    ImGui::SetNextItemWidth(em(5.0f));
-    changed |= ImGui::SliderInt("##vol", &inst_.volume, 0, 15, "vol %d");
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Fixed volume, 0-15 (unused while the envelope drives the channel)");
-    flow(checkboxWidth("Envelope"));
-    const bool envToggled = ImGui::Checkbox("Envelope", &inst_.envelope);
-    changed |= envToggled;
-    bool shapeChanged = false;
-    if (inst_.envelope) {
-        flow(em(5.5f));
-        ImGui::SetNextItemWidth(em(5.5f));
-        char shapePreview[24];
-        std::snprintf(shapePreview, sizeof shapePreview, "%X %s", inst_.envShape, shapeName(inst_.envShape));
-        if (ImGui::BeginCombo("##shape", shapePreview)) {
-            for (int sh = 0; sh < 16; ++sh) {
-                char item[24];
-                std::snprintf(item, sizeof item, "%X %s", sh, shapeName(sh));
-                if (ImGui::Selectable(item, inst_.envShape == sh)) { inst_.envShape = sh; shapeChanged = true; }
-            }
-            ImGui::EndCombo();
-        }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Envelope shape (R13); each new key restarts it");
-        flow(em(7.0f));
-        ImGui::SetNextItemWidth(em(7.0f));
-        changed |= ImGui::DragInt("##ep", &inst_.envPeriod, 4.0f, 0, 65535, "period %d");
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Envelope period (R11/R12): one step every 16 x period clocks");
-    }
-    changed |= shapeChanged;
-
-    flow(em(5.5f), em(1.0f));
-    ImGui::SetNextItemWidth(em(5.5f));
-    ImGui::SliderInt("##oct", &octave_, 0, 6, "octave %d");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The PC keys' lower octave (underlined on the piano)");
-    flow(buttonWidth("QWERTY", true) + buttonWidth("Panic", true) + ImGui::GetStyle().ItemSpacing.x);
-    if (ImGui::SmallButton(azerty_ ? "AZERTY" : "QWERTY")) azerty_ = !azerty_;
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(azerty_ ? "PC keys: W S X D C V G B H N J , ; = lower octave,\n"
-                                    "A 2 Z 3 E R 5 T 6 Y 7 U I = upper octave"
-                                  : "PC keys: Z S X D C V G B H N J M , = lower octave,\n"
-                                    "Q 2 W 3 E R 5 T 6 Y 7 U I = upper octave");
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Panic")) panic();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Silence the keyboard's chip and stop the tune");
+    const float panelH = std::max(em(9.0f), std::floor(avail.y - gap - felt - whiteH - below));
+    ImGui::SetCursorScreenPos(ImVec2(innerX, at.y));
+    if (ImGui::BeginChild("panel", ImVec2(innerW, panelH), ImGuiChildFlags_NavFlattened,
+                          ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_HorizontalScrollbar))
+        renderPanel();
+    ImGui::EndChild();
+    ImGui::SetCursorScreenPos(ImVec2(innerX, at.y + panelH + gap + felt));
+    renderKeyboard(innerW, whiteH);
 
     // A held note follows the controls live; only a new shape (or switching
     // the envelope on) restarts the envelope, as a real R13 store would.
-    if (changed && heldNote_ >= 0) {
+    if (edit_.changed && heldNote_ >= 0) {
         if (inst_.channel != keyChannel_) {
             keyRegs_[8 + keyChannel_] = 0;
             engine_.keyWrite(static_cast<uint8_t>(8 + keyChannel_), 0);
         }
-        sendKeyRegisters(shapeChanged || (envToggled && inst_.envelope));
+        sendKeyRegisters(edit_.shape || (edit_.envToggled && inst_.envelope));
     }
+    renderLoadPrompt();
+}
+
+// ── the panel: sections packed into rows ───────────────────────────────
+
+namespace {
+
+enum class Section { Display, Player, Chip, Clock, Voice, Sound, Keyboard, Monitor, Registers, Info };
+
+struct Slot {
+    Section     section;
+    const char* title;
+    float       width;      // what its controls need, the section's padding included
+    float       body;       // height of its controls
+    bool        flex;       // takes the row's spare width
+    ImU32       rule;
+    unsigned    arg;
+};
+
+}  // namespace
+
+void AyKeysEditor::renderPanel()
+{
+    const float width = ImGui::GetContentRegionAvail().x;
+    pn::brandStrip("AY KEYBOARD", "THREE-VOICE PROGRAMMABLE SOUND GENERATOR", width);
+
+    const AyTimeline* t = engine_.tune();
+    const int rows = (t ? std::clamp(t->chips, 1, 2) : 0) + 1;           // chips shown: the tune's, the keys'
+    const float pad = pn::sectionPadX() * 2.0f;
+    const float buttons = pn::ledButtonHeight(), knobs = pn::knobHeight();
+    const float monitorBody = em(0.2f + 0.85f + 1.05f * static_cast<float>(rows) + 0.25f);
+    const float registers = registersBody(rows);
+    const float clockWidth = buttonsWidth(kTargetCaptions, kChipTargetCount);
+    const float voiceWidth = buttonsWidth(kChannelCaptions, 3) + em(0.6f) + buttonsWidth(kGateCaptions, 3);
+    const float soundWidth = pn::knobWidth() * 3.0f + em(3.6f) + controlGap() * 3.0f;
+    const float keyboardWidth = em(1.5f * 3.0f) + em(0.3f) + pn::ledButtonWidth("AZERTY") +
+                                pn::ledButtonWidth("PANIC") + controlGap() * 2.0f;
+
+    Slot slots[13];
+    int n = 0;
+    const auto add = [&](Section s, const char* title, float w, float body, bool flex = false,
+                         ImU32 rule = pn::kAccent, unsigned arg = 0) {
+        slots[n++] = Slot{ s, title, w + pad, body, flex, rule, arg };
+    };
+    add(Section::Display, "TUNE", em(17.0f), em(4.45f), true);
+    add(Section::Player, "PLAYER", buttonsWidth(kPlayerCaptions, 4), buttons);
+    add(Section::Chip, "CHIP", buttonsWidth(kVoicingCaptions, 2), buttons);
+    add(Section::Clock, "TARGET CLOCK", clockWidth, buttons);
+    add(Section::Voice, "KEYS VOICE", voiceWidth, buttons);
+    add(Section::Sound, "NOISE / LEVEL / ENVELOPE", soundWidth, knobs);
+    add(Section::Keyboard, "KEYBOARD", keyboardWidth, buttons);
+    // One wide monitor when it fits, else a section per channel.
+    if (monitorWidth(kMonAll) + pad <= width) {
+        add(Section::Monitor, "CHANNEL MONITOR", monitorWidth(kMonAll), monitorBody, true, pn::kAccent, kMonAll);
+    } else {
+        add(Section::Monitor, "CHANNEL A", monitorWidth(kMonA), monitorBody, true, channelColour(0, 0), kMonA);
+        add(Section::Monitor, "CHANNEL B", monitorWidth(kMonB), monitorBody, true, channelColour(0, 1), kMonB);
+        add(Section::Monitor, "CHANNEL C", monitorWidth(kMonC), monitorBody, true, channelColour(0, 2), kMonC);
+        add(Section::Monitor, "NOISE / ENVELOPE", monitorWidth(kMonNoiseBit | kMonEnvBit), monitorBody, true,
+            pn::kAccent, kMonNoiseBit | kMonEnvBit);
+    }
+    add(Section::Registers, "REGISTERS", em(kMonLabel + 14.0f * 1.5f + 0.8f), registers);
+    add(Section::Info, "INFORMATION", em(14.0f), std::max(registers, em(3.3f)), true);
+
+    // Rows: every section that fits goes on the row; a row's spare width
+    // goes to its flexible sections (to all, when it has none), and it has
+    // one height.
+    const float gap = sectionGap();
+    int rowEnd[IM_ARRAYSIZE(slots)];
+    float rowBody[IM_ARRAYSIZE(slots)];
+    int rowCount = 0;
+    float total = 0.0f;
+    for (int i = 0; i < n;) {
+        int j = i;
+        float used = slots[i].width, body = slots[i].body;
+        while (j + 1 < n && used + gap + slots[j + 1].width <= width) {
+            ++j;
+            used += gap + slots[j].width;
+            body = std::max(body, slots[j].body);
+        }
+        rowEnd[rowCount] = j;
+        rowBody[rowCount++] = body;
+        total += std::ceil(body + pn::sectionChromeHeight()) + (i ? gap : 0.0f);
+        i = j + 1;
+    }
+    // What the window has left under the last row goes to it: it ends with
+    // INFORMATION, whose text then needs no scrolling. (The keys took their
+    // share first: render() sizes them from `panelNeed_`.)
+    panelNeed_ = ImGui::GetCursorPosY() + total + 2.0f;
+    const float left = ImGui::GetContentRegionAvail().y - total - 2.0f;
+    if (left > 0.0f) rowBody[rowCount - 1] += left;
+
+    ImVec2 at = ImGui::GetCursorScreenPos();
+    for (int row = 0, i = 0; row < rowCount; ++row) {
+        const int j = rowEnd[row];
+        float used = gap * static_cast<float>(j - i);
+        int flexible = 0;
+        for (int k = i; k <= j; ++k) {
+            used += slots[k].width;
+            flexible += slots[k].flex ? 1 : 0;
+        }
+        const float spare = std::max(0.0f, width - used);
+        const float height = std::ceil(rowBody[row] + pn::sectionChromeHeight());
+        float x = at.x;
+        for (int k = i; k <= j; ++k) {
+            const Slot& slot = slots[k];
+            float w = slot.width;
+            if (flexible) w += slot.flex ? spare / static_cast<float>(flexible) : 0.0f;
+            else          w += spare / static_cast<float>(j - i + 1);
+            w = std::floor(w);
+            ImGui::SetCursorScreenPos(ImVec2(std::floor(x), at.y));
+            ImVec2 origin, inner;
+            if (pn::beginSection(slot.title, slot.title, ImVec2(w, height), slot.rule, &origin, &inner)) {
+                switch (slot.section) {
+                case Section::Display:   sectionDisplay(origin, inner); break;
+                case Section::Player:    sectionPlayer(origin, inner); break;
+                case Section::Chip:      sectionChip(origin, inner); break;
+                case Section::Clock:     sectionClock(origin, inner); break;
+                case Section::Voice:     sectionVoice(origin, inner); break;
+                case Section::Sound:     sectionSound(origin, inner); break;
+                case Section::Keyboard:  sectionKeyboard(origin, inner); break;
+                case Section::Monitor:   sectionMonitor(origin, inner, slot.arg); break;
+                case Section::Registers: sectionRegisters(origin, inner); break;
+                case Section::Info:      sectionInfo(origin, inner); break;
+                }
+            }
+            pn::endSection();
+            x += w + gap;
+        }
+        at.y += height + (row + 1 < rowCount ? gap : 0.0f);
+        i = j + 1;
+    }
+    ImGui::SetCursorScreenPos(ImVec2(at.x, at.y - 1.0f));
+    ImGui::Dummy(ImVec2(1.0f, 1.0f));
+}
+
+// ── the tune: display, transport, chip, clock ──────────────────────────
+
+void AyKeysEditor::sectionDisplay(ImVec2 o, ImVec2 s)
+{
+    const AyTimeline* t = engine_.tune();
+    const AyKeysEngine::Status st = engine_.status();
+    const bool current = t && st.gen == engine_.tuneGen();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    pn::displayFrame(dl, o, ImVec2(o.x + s.x, o.y + s.y));
+    const ImVec2 a(o.x + em(0.45f), o.y + em(0.22f));
+    const float w = s.x - em(0.9f);
+    dl->PushClipRect(a, ImVec2(a.x + w, o.y + s.y - em(0.1f)), true);
+
+    // Line 1: the title (its author; the whole line as a tooltip), scrolling
+    // when it is longer than the display. A load that FAILED takes the line,
+    // in red, until the next load or the display is clicked: the tune that
+    // goes on playing is not the file just asked for.
+    std::string line = t ? (t->title.empty() ? tuneName_ : t->title) : std::string("NO TUNE");
+    if (t && !t->author.empty()) line += "  -  " + t->author;
+    const double now = ImGui::GetTime();
+    if (statusError_) {
+        const double age = now - statusAt_;
+        const bool flash = age < 2.0 && static_cast<int>(age * 4.0) % 2 == 1;
+        pn::marqueeText(dl, a, w, flash ? pn::shade(pn::kVfdRed, 0.45f) : pn::kVfdRed, status_.c_str(),
+                        age - 2.0);
+    } else {
+        pn::marqueeText(dl, a, w, t ? pn::kVfd : pn::kVfdDim, line.c_str(), now - titleAt_);
+    }
+
+    // Line 2: the position in seven segments, the length, PLAY and LOOP.
+    const bool seekable = t && t->lengthTicks && t->tickRate;
+    const uint32_t end = seekable ? t->lengthTicks : 0;
+    const uint32_t tick = current && seekable ? std::min(st.tick, end) : 0;
+    const float segH = em(1.2f), y1 = a.y + em(1.3f);
+    const std::string position = seekable ? timeText(tick / static_cast<double>(t->tickRate)) : std::string("-:--.-");
+    pn::sevenSeg(dl, ImVec2(a.x, y1), segH, position.c_str(), pn::kVfd, pn::kVfdGhost);
+    if (seekable) {
+        const std::string length = "/ " + timeText(end / static_cast<double>(t->tickRate));
+        pn::scaledText(dl, ImVec2(a.x + pn::sevenSegWidth(position.c_str(), segH) + em(0.3f), y1 + segH - em(0.82f)),
+                       0.82f, pn::kVfdDim, length.c_str());
+    }
+    const float flagW = std::max(pn::scaledTextWidth(0.72f, "PLAY"), pn::scaledTextWidth(0.72f, "LOOP"));
+    pn::scaledText(dl, ImVec2(a.x + w - flagW, y1 - em(0.05f)), 0.72f,
+                   current && st.playing ? pn::kVfd : pn::kVfdGhost, "PLAY");
+    pn::scaledText(dl, ImVec2(a.x + w - flagW, y1 + em(0.65f)), 0.72f, t && loop_ ? pn::kVfd : pn::kVfdGhost, "LOOP");
+
+    // Line 3: the position as a bar; click or drag on it to seek.
+    const float y2 = y1 + segH + em(0.22f), barH = em(0.45f);
+    const int segments = std::max(8, static_cast<int>(w / em(0.5f)));
+    pn::ledBar(dl, ImVec2(a.x, y2), ImVec2(w, barH),
+               seekable ? static_cast<int>(std::lround(static_cast<double>(tick) / end * segments)) : 0, segments,
+               pn::kVfd);
+
+    // Line 4: what the file is, and the clock the chips run at.
+    const float y3 = y2 + barH + em(0.18f);
+    const std::string clock = clockText(chipClock());
+    const float clockW = pn::scaledTextWidth(0.8f, clock.c_str());
+    if (t) {
+        const std::string what = t->format + "   " + std::to_string(t->chips) + " AY   " +
+                                 std::to_string(t->tickRate) + " Hz";
+        if (pn::scaledTextWidth(0.8f, what.c_str()) + em(0.6f) + clockW <= w)
+            pn::scaledText(dl, ImVec2(a.x, y3), 0.8f, pn::kVfdDim, what.c_str());
+    }
+    pn::scaledText(dl, ImVec2(a.x + w - clockW, y3), 0.8f, pn::kVfdDim, clock.c_str());
+    dl->PopClipRect();
+
+    ImGui::SetCursorScreenPos(a);
+    if (statusError_) {
+        if (ImGui::InvisibleButton("##error", ImVec2(w, em(1.1f)))) statusError_ = false;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n(click to dismiss)", status_.c_str());
+    } else {
+        ImGui::Dummy(ImVec2(w, em(1.1f)));
+        if (t && ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s   [%s, %d AY, %u Hz]", line.c_str(), t->format.c_str(), t->chips,
+                              static_cast<unsigned>(t->tickRate));
+    }
+    ImGui::SetCursorScreenPos(ImVec2(a.x, y2 - em(0.12f)));
+    ImGui::BeginDisabled(!seekable);
+    ImGui::InvisibleButton("##Tune position", ImVec2(w, barH + em(0.24f)));
+    ImGui::EndDisabled();
+    if (seekable && ImGui::IsItemActive()) {
+        const float f = std::clamp((ImGui::GetIO().MousePos.x - a.x) / w, 0.0f, 1.0f);
+        const uint32_t want = static_cast<uint32_t>(std::lround(static_cast<double>(f) * end));
+        if (ImGui::IsItemActivated() || want != seekTick_) {
+            seekTick_ = want;
+            engine_.seek(want);
+        }
+    } else if (seekable && ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Click or drag to seek");
+    }
+}
+
+void AyKeysEditor::sectionPlayer(ImVec2 o, ImVec2 s)
+{
+    const AyTimeline* t = engine_.tune();
+    const AyKeysEngine::Status st = engine_.status();
+    const bool playing = t && st.gen == engine_.tuneGen() && st.playing;
+    float x = o.x + (s.x - buttonsWidth(kPlayerCaptions, 4)) * 0.5f;
+    const float y = buttonRowY(o, s, 1);
+    const auto column = [&](int i) {
+        const ImVec2 p(x, y);
+        x += pn::ledButtonWidth(kPlayerCaptions[i]) + controlGap();
+        return p;
+    };
+    ImVec2 p = column(0);
+    if (pn::ledButton("load", "LOAD", p, pn::ledButtonWidth("LOAD"), false, pn::kCapIvory, 0, pn::Glyph::Load))
+        doLoad();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Load... a PT3, VGM / VGZ or YM tune. Dropping the file on POM2's\n"
+                          "window loads it here too.");
+    p = column(1);
+    if (pn::ledButton("play", playing ? "PAUSE" : "PLAY", p, pn::ledButtonWidth("PAUSE"), playing, pn::kCapIvory,
+                      pn::kLedGreen, playing ? pn::Glyph::Pause : pn::Glyph::Play, !t)) {
+        if (playing) engine_.pause(); else engine_.play();
+    }
+    p = column(2);
+    if (pn::ledButton("stop", "STOP", p, pn::ledButtonWidth("STOP"), false, pn::kCapIvory, 0, pn::Glyph::Stop, !t))
+        engine_.stop();
+    p = column(3);
+    if (pn::ledButton("loop", "LOOP", p, pn::ledButtonWidth("LOOP"), loop_, pn::kCapAmber, pn::kLedRed,
+                      pn::Glyph::None, !t)) {
+        loop_ = !loop_;
+        engine_.setLoop(loop_);
+    }
+    if (t && ImGui::IsItemHovered())
+        ImGui::SetTooltip("At the end, go back to the tune's loop point (PT3: its loop\n"
+                          "position; YM: its loop frame; VGM: its loop offset, if any).");
+}
+
+void AyKeysEditor::sectionChip(ImVec2 o, ImVec2 s)
+{
+    static const char* const kTips[2] = {
+        "AY-3-8910: a counter fires at or past its period (POM2's default)",
+        "AY-3-8913: a counter fires on equality only, as measured on real\n8913s (AyPsgSynth.h)",
+    };
+    float x = o.x + (s.x - buttonsWidth(kVoicingCaptions, 2)) * 0.5f;
+    const float y = buttonRowY(o, s, 1);
+    for (int i = 0; i < 2; ++i) {
+        const float w = pn::ledButtonWidth(kVoicingCaptions[i]);
+        if (pn::ledButton(kVoicingCaptions[i], kVoicingCaptions[i], ImVec2(x, y), w, voicing8913_ == (i == 1),
+                          pn::kCapGrey, pn::kLedRed) &&
+            voicing8913_ != (i == 1)) {
+            voicing8913_ = i == 1;
+            engine_.setVoicing(voicing8913_ ? pom2::ay::Voicing::Ay8913 : pom2::ay::Voicing::Ay8910);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kTips[i]);
+        x += w + controlGap();
+    }
+}
+
+// The target clock: four choices, each tooltip saying what it does to the
+// tune loaded now (or that the piano is in tune on it).
+void AyKeysEditor::sectionClock(ImVec2 o, ImVec2 s)
+{
+    const AyTimeline* t = engine_.tune();
+    const double mb = host_->mockingboardClockHz();
+    float x = o.x + (s.x - buttonsWidth(kTargetCaptions, kChipTargetCount)) * 0.5f;
+    const float y = buttonRowY(o, s, 2);
+    for (int i = 0; i < kChipTargetCount; ++i) {
+        const bool disabled = i == static_cast<int>(ChipTarget::AsWritten) && !t;
+        const float w = pn::ledButtonWidth(kTargetCaptions[i]);
+        if (pn::ledButton(kTargetLabels[i], kTargetCaptions[i], ImVec2(x, y), w, static_cast<int>(target_) == i,
+                          pn::kCapIvory, pn::kLedRed, pn::Glyph::None, disabled) &&
+            static_cast<int>(target_) != i) {
+            target_ = static_cast<ChipTarget>(i);
+            applyClock();
+        }
+        x += w + controlGap();
+        if (!ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) continue;
+        std::string tip;
+        switch (static_cast<ChipTarget>(i)) {
+        case ChipTarget::Mockingboard:
+            tip = "Mockingboard. What this tune gives on an Apple II: the chips run at the Apple bus clock,\n" +
+                  clockText(mb) +
+                  ", as a Mockingboard's AY does (it follows the profile's video\n"
+                  "standard, NTSC or PAL). Load a Spectrum or Atari ST tune and judge\n"
+                  "whether it is worth taking for the Apple II. The default.";
+            break;
+        case ChipTarget::AtariSt:
+            tip = "Atari ST. The chips run at the Atari ST's YM2149 clock, " + clockText(kAtariStClockHz) + ".";
+            break;
+        case ChipTarget::Spectrum:
+            tip = "Spectrum. The chips run at a ZX Spectrum 128's AY clock, " + clockText(kSpectrumClockHz) + ".";
+            break;
+        case ChipTarget::AsWritten:
+            tip = t ? "As written. The chips run at the clock the tune was written for, " + clockText(t->clockHz) +
+                          ":\nthe reference to compare a conversion with."
+                    : std::string("As written. The chips run at the clock the tune was written for: the\n"
+                                  "reference to compare a conversion with. Load a tune first.");
+            break;
+        }
+        if (!disabled) {
+            const double to = targetClockHz(static_cast<ChipTarget>(i), mb, t ? t->clockHz : 0.0);
+            tip += t ? "\nThis tune, written for " + clockText(t->clockHz) + ": " + rescaleText(t->clockHz, to) +
+                           (t->clockHz == to ? "" : "\n(high notes, noise and the envelope cannot follow exactly)")
+                     : std::string("\nThe piano plays in tune on it: a key's period is worked out for this clock.");
+        }
+        ImGui::SetTooltip("%s", tip.c_str());
+    }
+}
+
+// ── the keyboard's instrument ──────────────────────────────────────────
+
+void AyKeysEditor::sectionVoice(ImVec2 o, ImVec2 s)
+{
+    float x = o.x + (s.x - buttonsWidth(kChannelCaptions, 3) - em(0.6f) - buttonsWidth(kGateCaptions, 3)) * 0.5f;
+    const float y = buttonRowY(o, s, 1);
+    for (int ch = 0; ch < 3; ++ch) {
+        const float w = pn::ledButtonWidth(kChannelCaptions[ch]);
+        if (pn::ledButton(kChannelCaptions[ch], kChannelCaptions[ch], ImVec2(x, y), w, inst_.channel == ch,
+                          pn::kCapGrey, channelColour(0, ch)) &&
+            inst_.channel != ch) {
+            inst_.channel = ch;
+            edit_.changed = true;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Keys on: the keyboard's chip, channel %c", 'A' + ch);
+        x += w + controlGap();
+    }
+    x += em(0.6f) - controlGap();
+    bool* const gates[3] = { &inst_.tone, &inst_.noise, &inst_.envelope };
+    static const char* const kTips[3] = {
+        "Tone: the channel's square wave reaches the output",
+        "Noise: the noise generator reaches the output",
+        "Envelope: the envelope generator drives the channel's level\ninstead of the fixed volume",
+    };
+    for (int i = 0; i < 3; ++i) {
+        const float w = pn::ledButtonWidth(kGateCaptions[i]);
+        if (pn::ledButton(kGateCaptions[i], kGateCaptions[i], ImVec2(x, y), w, *gates[i], pn::kCapIvory,
+                          pn::kLedRed)) {
+            *gates[i] = !*gates[i];
+            edit_.changed = true;
+            if (i == 2) edit_.envToggled = true;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kTips[i]);
+        x += w + controlGap();
+    }
+}
+
+void AyKeysEditor::sectionSound(ImVec2 o, ImVec2 s)
+{
+    const float kw = pn::knobWidth(), shapeW = em(3.6f);
+    float x = o.x + (s.x - kw * 3.0f - shapeW - controlGap() * 3.0f) * 0.5f;
+    const float y = o.y + (s.y - pn::knobHeight()) * 0.5f;
+    char text[16];
+    std::snprintf(text, sizeof text, "%d", inst_.noisePeriod);
+    edit_.changed |= pn::knob("noise", "NOISE", ImVec2(x, y), kw, &inst_.noisePeriod, 0, 31, 8, 1.0f, text,
+                              !inst_.noise, "Noise period (R6, 0-31); used while Noise is on");
+    x += kw + controlGap();
+    std::snprintf(text, sizeof text, "%d", inst_.volume);
+    edit_.changed |= pn::knob("level", "LEVEL", ImVec2(x, y), kw, &inst_.volume, 0, 15, 13, 1.0f, text,
+                              inst_.envelope,
+                              "Fixed volume, 0-15 (unused while the envelope drives the channel)");
+    x += kw + controlGap();
+    std::snprintf(text, sizeof text, "%d", inst_.envPeriod);
+    edit_.changed |= pn::knob("period", "PERIOD", ImVec2(x, y), kw, &inst_.envPeriod, 0, 65535, 400, 3.0f, text,
+                              !inst_.envelope,
+                              "Envelope period (R11/R12): one step every 16 x period clocks");
+    x += kw + controlGap();
+
+    // The envelope shape: a small display of the waveform; a click opens the
+    // sixteen of them.
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const bool off = !inst_.envelope;
+    pn::silkText(dl, x + shapeW * 0.5f, y + em(0.82f), off ? pn::kSilkDim : pn::kSilk, "SHAPE");
+    const ImVec2 d0(std::floor(x), std::floor(y + em(1.12f))), d1(d0.x + shapeW, d0.y + em(1.75f));
+    ImGui::SetCursorScreenPos(d0);
+    ImGui::BeginDisabled(off);
+    if (ImGui::InvisibleButton("shape", ImVec2(shapeW, d1.y - d0.y))) ImGui::OpenPopup("shapes");
+    ImGui::EndDisabled();
+    const bool hovered = !off && ImGui::IsItemHovered();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Envelope shape (R13): %X %s; each new key restarts it.\nClick to choose among the sixteen.",
+                          inst_.envShape, shapeName(inst_.envShape));
+    pn::displayFrame(dl, d0, d1);
+    if (hovered) dl->AddRect(d0, d1, pn::kAccent, em(0.18f));
+    const ImU32 ink = off ? pn::kVfdGhost : pn::kVfd;
+    pn::envelopeShape(dl, ImVec2(d0.x + em(0.4f), d0.y + em(0.45f)), ImVec2(shapeW - em(0.8f), em(0.85f)),
+                      inst_.envShape, ink, std::max(1.5f, em(0.11f)));
+    std::snprintf(text, sizeof text, "R13 = %X", inst_.envShape);
+    pn::silkText(dl, x + shapeW * 0.5f, y + pn::knobHeight(), off ? pn::kSilkDim : pn::kVfdAmber, text);
+
+    if (ImGui::BeginPopup("shapes")) {
+        const ImVec2 tile(em(3.4f), em(2.3f));
+        ImDrawList* pdl = ImGui::GetWindowDrawList();
+        for (int sh = 0; sh < 16; ++sh) {
+            if (sh % 4) ImGui::SameLine(0.0f, em(0.3f));
+            ImGui::PushID(sh);
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            if (ImGui::InvisibleButton("s", tile)) {
+                inst_.envShape = sh;
+                edit_.changed = edit_.shape = true;
+                ImGui::CloseCurrentPopup();
+            }
+            const bool on = inst_.envShape == sh, hot = ImGui::IsItemHovered();
+            const ImVec2 q(p.x + tile.x, p.y + tile.y);
+            pn::displayFrame(pdl, p, q);
+            if (on || hot) pdl->AddRect(p, q, on ? pn::kVfdAmber : pn::kAccent, em(0.18f), on ? 2.0f : 1.0f);
+            char hex[4];
+            std::snprintf(hex, sizeof hex, "%X", sh);
+            pn::scaledText(pdl, ImVec2(p.x + em(0.3f), p.y + em(0.12f)), 0.8f, pn::kVfdDim, hex);
+            pn::envelopeShape(pdl, ImVec2(p.x + em(0.4f), p.y + em(1.1f)), ImVec2(tile.x - em(0.8f), em(0.85f)), sh,
+                              pn::kVfd, std::max(1.5f, em(0.11f)));
+            ImGui::PopID();
+        }
+        ImGui::EndPopup();
+    }
+}
+
+void AyKeysEditor::sectionKeyboard(ImVec2 o, ImVec2 s)
+{
+    const float small = em(1.5f);
+    const float natural = small * 3.0f + em(0.3f) + pn::ledButtonWidth("AZERTY") + pn::ledButtonWidth("PANIC") +
+                          controlGap() * 2.0f;
+    float x = o.x + (s.x - natural) * 0.5f;
+    const float y = buttonRowY(o, s, 1);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const char* const octaveTip = "The PC keys' lower octave (underlined on the piano)";
+
+    // Octave: down, the digit, up.
+    const float capY = y + pn::ledButtonHeight() - em(1.5f);
+    pn::silkText(dl, x + small * 1.5f + em(0.15f), capY - em(0.15f), pn::kSilk, "OCTAVE");
+    if (pn::ledButton("oct-", "", ImVec2(x, y), small, false, pn::kCapGrey, 0, pn::Glyph::Down, octave_ <= 0))
+        --octave_;
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", octaveTip);
+    x += small + em(0.15f);
+    const ImVec2 d0(std::floor(x), std::floor(capY)), d1(d0.x + small, d0.y + em(1.5f));
+    pn::displayFrame(dl, d0, d1);
+    const char digit[2] = { static_cast<char>('0' + std::clamp(octave_, 0, 9)), 0 };
+    const float segH = em(1.0f);
+    pn::sevenSeg(dl, ImVec2(d0.x + (small - segH * 0.62f) * 0.5f, d0.y + em(0.25f)), segH, digit, pn::kVfd,
+                 pn::kVfdGhost);
+    ImGui::SetCursorScreenPos(d0);
+    ImGui::Dummy(ImVec2(small, em(1.5f)));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", octaveTip);
+    x += small + em(0.15f);
+    if (pn::ledButton("oct+", "", ImVec2(x, y), small, false, pn::kCapGrey, 0, pn::Glyph::Up, octave_ >= 6))
+        ++octave_;
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", octaveTip);
+    x += small + controlGap();
+
+    float w = pn::ledButtonWidth("AZERTY");
+    if (pn::ledButton("layout", "AZERTY", ImVec2(x, y), w, azerty_, pn::kCapIvory, pn::kLedRed)) azerty_ = !azerty_;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(azerty_ ? "AZERTY (press for QWERTY). PC keys: W S X D C V G B H N J , ; = lower octave,\n"
+                                    "A 2 Z 3 E R 5 T 6 Y 7 U I = upper octave"
+                                  : "QWERTY (press for AZERTY). PC keys: Z S X D C V G B H N J M , = lower octave,\n"
+                                    "Q 2 W 3 E R 5 T 6 Y 7 U I = upper octave");
+    x += w + controlGap();
+    w = pn::ledButtonWidth("PANIC");
+    if (pn::ledButton("panic", "PANIC", ImVec2(x, y), w, false, pn::kCapRed, 0)) panic();
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Silence the keyboard's chip and stop the tune");
+}
+
+// ── what the chips receive ─────────────────────────────────────────────
+
+namespace {
+
+/// The chips on show, top to bottom: the tune's (one or two), the keys'.
+int shownChips(const AyTimeline* t, int chips[3], const char* labels[3])
+{
+    const int tuneChips = t ? t->chips : 0;
+    int n = 0;
+    if (tuneChips >= 1) { chips[n] = 0; labels[n++] = tuneChips >= 2 ? "TUNE 1" : "TUNE"; }
+    if (tuneChips >= 2) { chips[n] = 1; labels[n++] = "TUNE 2"; }
+    chips[n] = 2;
+    labels[n++] = "KEYS";
+    return n;
+}
+
+}  // namespace
+
+// Decoded: per channel the level as an LED bar (E = the envelope drives
+// it), the note, the tone period, and the mixer gates (T tone, N noise;
+// dark = gated off); then the noise period, the envelope period and shape.
+void AyKeysEditor::sectionMonitor(ImVec2 o, ImVec2 s, unsigned mask)
+{
+    const AyKeysEngine::Status st = engine_.status();
+    const double clock = chipClock();
+    int chips[3];
+    const char* labels[3];
+    const int rows = shownChips(engine_.tune(), chips, labels);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    pn::displayFrame(dl, o, ImVec2(o.x + s.x, o.y + s.y), true);
+    dl->PushClipRect(o, ImVec2(o.x + s.x, o.y + s.y), true);
+
+    int channels = 0;
+    float fixed = kMonLabel + kMonPad * 2.0f;
+    int groups = 0;
+    for (int ch = 0; ch < 3; ++ch)
+        if (mask & (1u << ch)) { fixed += kMonChanFixed; ++channels; ++groups; }
+    if (mask & kMonNoiseBit) { fixed += kMonNoise; ++groups; }
+    if (mask & kMonEnvBit) { fixed += kMonEnv; ++groups; }
+    fixed += kMonGroupGap * static_cast<float>(groups - 1);
+    const float barW = channels ? std::max(em(1.0f), (s.x - em(fixed)) / static_cast<float>(channels)) : 0.0f;
+
+    const float scale = 0.9f, headY = o.y + em(0.2f), rowY = headY + em(0.85f), rowH = em(1.05f);
+    const ImU32 ghost = IM_COL32(52, 52, 56, 255);
+    const float x0 = o.x + em(kMonPad);
+    for (int i = 0; i < rows; ++i)
+        pn::scaledText(dl, ImVec2(x0, rowY + rowH * static_cast<float>(i)), pn::kSilkScale, pn::kSilkDim, labels[i]);
+    float x = x0 + em(kMonLabel);
+    for (int ch = 0; ch < 3; ++ch) {
+        if (!(mask & (1u << ch))) continue;
+        char head[16];
+        std::snprintf(head, sizeof head, "CHANNEL %c", 'A' + ch);
+        pn::scaledText(dl, ImVec2(x, headY), pn::kSilkScale, channelColour(0, ch), head);
+        for (int i = 0; i < rows; ++i) {
+            const uint8_t* r = st.regs[chips[i]];
+            const float y = rowY + rowH * static_cast<float>(i);
+            const int tp = r[ch * 2] | (r[ch * 2 + 1] & 0x0F) << 8;
+            const int amp = r[8 + ch];
+            const bool env = amp & 0x10;
+            const ImU32 colour = channelColour(chips[i], ch);
+            const ImU32 ink = (amp & 0x1F) ? colour : ghost;
+            pn::ledBar(dl, ImVec2(x, y + em(0.2f)), ImVec2(barW, em(0.55f)), env ? 15 : (amp & 0x0F), 15,
+                       env ? pn::kLedAmber : colour, env ? 0.55f : 1.0f);
+            float cx = x + barW + em(0.25f);
+            pn::scaledText(dl, ImVec2(cx, y), scale, env ? pn::kLedAmber : ghost, "E");
+            cx += em(0.9f);
+            char nb[8], pb[8];
+            noteName(static_cast<int>(std::lround(noteForPeriod(tp, clock))), nb, sizeof nb);
+            pn::scaledText(dl, ImVec2(cx, y), scale, ink, nb);
+            cx += em(2.4f);
+            std::snprintf(pb, sizeof pb, "%03X", tp);
+            pn::scaledText(dl, ImVec2(cx, y), scale, ink, pb);
+            cx += em(2.3f);
+            pn::scaledText(dl, ImVec2(cx, y), scale, (r[7] >> ch) & 1 ? ghost : colour, "T");
+            pn::scaledText(dl, ImVec2(cx + em(0.8f), y), scale, (r[7] >> (ch + 3)) & 1 ? ghost : colour, "N");
+        }
+        x += barW + em(kMonChanFixed + kMonGroupGap);
+    }
+    if (mask & kMonNoiseBit) {
+        pn::scaledText(dl, ImVec2(x, headY), pn::kSilkScale, pn::kSilk, "NOISE");
+        for (int i = 0; i < rows; ++i) {
+            char b[8];
+            std::snprintf(b, sizeof b, "%02X", st.regs[chips[i]][6] & 0x1F);
+            pn::scaledText(dl, ImVec2(x, rowY + rowH * static_cast<float>(i)), scale, pn::kSilk, b);
+        }
+        x += em(kMonNoise + kMonGroupGap);
+    }
+    if (mask & kMonEnvBit) {
+        pn::scaledText(dl, ImVec2(x, headY), pn::kSilkScale, pn::kSilk, "ENVELOPE");
+        for (int i = 0; i < rows; ++i) {
+            const uint8_t* r = st.regs[chips[i]];
+            const float y = rowY + rowH * static_cast<float>(i);
+            char b[8];
+            std::snprintf(b, sizeof b, "%04X", r[11] | r[12] << 8);
+            pn::scaledText(dl, ImVec2(x, y), scale, pn::kSilk, b);
+            pn::envelopeShape(dl, ImVec2(x + em(2.9f), y + em(0.2f)), ImVec2(em(2.2f), em(0.6f)), r[13] & 0x0F,
+                              pn::kLedAmber, std::max(1.0f, em(0.09f)));
+        }
+    }
+    dl->PopClipRect();
+    ImGui::SetCursorScreenPos(o);
+    ImGui::Dummy(s);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("What each chip receives, decoded. Per channel: the level (amber,\n"
+                          "with E lit: the envelope drives it), the note, the tone period\n"
+                          "(hex), and the mixer gates - T tone, N noise, dark = gated off.\n"
+                          "Then the noise period, the envelope period and its shape.");
+}
+
+// The fourteen registers each chip receives, raw.
+void AyKeysEditor::sectionRegisters(ImVec2 o, ImVec2 s)
+{
+    const AyKeysEngine::Status st = engine_.status();
+    int chips[3];
+    const char* labels[3];
+    const int rows = shownChips(engine_.tune(), chips, labels);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    s.y = std::min(s.y, registersBody(rows));               // the row may be taller: the display is not
+    pn::displayFrame(dl, o, ImVec2(o.x + s.x, o.y + s.y));
+    dl->PushClipRect(o, ImVec2(o.x + s.x, o.y + s.y), true);
+    const float x0 = o.x + em(0.4f), cells = x0 + em(kMonLabel);
+    const float pitch = (o.x + s.x - em(0.4f) - cells) / 14.0f;
+    const float headY = o.y + em(0.25f), rowY = headY + em(0.8f);
+    for (int r = 0; r < 14; ++r) {
+        char h[8];
+        std::snprintf(h, sizeof h, "R%d", r);
+        const float cx = cells + pitch * (static_cast<float>(r) + 0.5f);
+        pn::scaledText(dl, ImVec2(cx - pn::scaledTextWidth(0.72f, h) * 0.5f, headY), 0.72f, pn::kVfdDim, h);
+        for (int i = 0; i < rows; ++i) {
+            char b[4];
+            std::snprintf(b, sizeof b, "%02X", st.regs[chips[i]][r]);
+            pn::scaledText(dl, ImVec2(cx - pn::scaledTextWidth(0.9f, b) * 0.5f, rowY + em(1.0f) * static_cast<float>(i)),
+                           0.9f, pn::kVfd, b);
+        }
+    }
+    for (int i = 0; i < rows; ++i)
+        pn::scaledText(dl, ImVec2(x0, rowY + em(1.0f) * static_cast<float>(i) + em(0.08f)), pn::kSilkScale, pn::kVfdDim,
+                       labels[i]);
+    dl->PopClipRect();
+    ImGui::SetCursorScreenPos(o);
+    ImGui::Dummy(s);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("The fourteen registers each chip receives, frame by frame\n"
+                          "(a tune's, after the rescale to the target clock).");
+}
+
+// The clock, never silently: what the tune was written for, who says so,
+// and what the chips do with it; the loader's notes; the last status.
+void AyKeysEditor::sectionInfo(ImVec2 o, ImVec2 s)
+{
+    const AyTimeline* t = engine_.tune();
+    pn::displayFrame(ImGui::GetWindowDrawList(), o, ImVec2(o.x + s.x, o.y + s.y));
+    ImGui::SetCursorScreenPos(ImVec2(o.x + em(0.45f), o.y + em(0.2f)));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, em(0.1f)));
+    if (ImGui::BeginChild("text", ImVec2(s.x - em(0.6f), s.y - em(0.35f)), ImGuiChildFlags_None,
+                          ImGuiWindowFlags_NoBackground)) {
+        ImGui::PushStyleColor(ImGuiCol_Text, pn::kVfd);
+        if (!status_.empty()) {                              // first: it is what just happened
+            ImGui::PushStyleColor(ImGuiCol_Text, statusError_ ? pn::kVfdRed : pn::kVfdDim);
+            ImGui::TextWrapped("%s", status_.c_str());
+            ImGui::PopStyleColor();
+        }
+        if (t) {
+            std::string written = "Written for " + clockText(t->clockHz);
+            if (!t->clockName.empty()) written += ", " + t->clockName;
+            written += std::string(t->clockSource == ClockSource::Header ? "  -  stated by the file: "
+                                                                         : "  -  by convention: ") +
+                       t->clockOrigin;
+            ImGui::TextWrapped("%s", written.c_str());
+            const double to = chipClock();
+            const std::string played = "Played at " + clockText(to) + " (" +
+                                       kTargetLabels[static_cast<int>(target_)] + "): " +
+                                       rescaleText(t->clockHz, to);
+            ImGui::TextWrapped("%s", played.c_str());
+            ImGui::PushStyleColor(ImGuiCol_Text, pn::kVfdAmber);
+            for (const std::string& note : t->notes) ImGui::TextWrapped("%s", note.c_str());
+            ImGui::PopStyleColor();
+        } else {
+            ImGui::TextWrapped("%s", "No tune. LOAD a PT3, VGM / VGZ or YM file, or drop one on the window. "
+                                     "The piano plays the keyboard's own chip.");
+        }
+        ImGui::PopStyleColor();
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
 }
 
 // ── 4. keyboard ────────────────────────────────────────────────────────
@@ -595,30 +1069,32 @@ void AyKeysEditor::handlePcKeys()
     }
 }
 
-void AyKeysEditor::renderKeyboard()
+void AyKeysEditor::renderKeyboard(float width, float whiteHeight)
 {
     // As many octaves as fit at a playable key width, all eight when the
     // window is wide; the view keeps the PC keys' two octaves in sight.
-    const float avail = ImGui::GetContentRegionAvail().x;
-    const int octaves = std::clamp(static_cast<int>(avail / (7.0f * em(1.1f))), 2, 8);
+    const PianoGeometry g = pianoGeometry(width);
+    const int octaves = g.octaves;
     const int viewOct = std::clamp(octave_ - (octaves - 2) / 2, 0, 8 - octaves);
     handlePcKeys();
 
     const int   totalWhite = octaves * 7;
-    const float whiteW = std::floor(avail / static_cast<float>(totalWhite));
-    const float whiteH = std::clamp(whiteW * 4.2f, em(4.5f), em(8.0f));
-    const float blackW = whiteW * 0.62f, blackH = whiteH * 0.62f;
+    const float whiteW = g.whiteW, whiteH = std::max(g.whiteH, whiteHeight);
+    const float blackW = std::floor(whiteW * 0.62f), blackH = std::floor(whiteH * 0.62f);
     static const int whiteSemis[7] = {0, 2, 4, 5, 7, 9, 11};
     static const int blackAfter[5] = {0, 1, 3, 4, 5};
     static const int blackSemis[5] = {1, 3, 6, 8, 10};
 
-    const ImVec2 org = ImGui::GetCursorScreenPos();
+    // Centred between the cheeks (the key width is a whole number of pixels).
     const ImVec2 size(totalWhite * whiteW, whiteH);
+    ImVec2 org = ImGui::GetCursorScreenPos();
+    org.x = std::floor(org.x + std::max(0.0f, width - size.x) * 0.5f);
+    ImGui::SetCursorScreenPos(org);
     ImGui::InvisibleButton("piano", size);
     ImDrawList* dl = ImGui::GetWindowDrawList();
 
     auto whiteNote = [&](int wi) { return (viewOct + wi / 7) * 12 + whiteSemis[wi % 7]; };
-    auto blackX = [&](int o, int b) { return (o * 7 + blackAfter[b] + 1) * whiteW - blackW * 0.5f; };
+    auto blackX = [&](int o, int b) { return std::floor((o * 7 + blackAfter[b] + 1) * whiteW - blackW * 0.5f); };
     auto noteAt = [&](ImVec2 p) -> int {
         const float rx = p.x - org.x, ry = p.y - org.y;
         if (rx < 0 || rx >= size.x || ry < 0 || ry >= whiteH) return -1;
@@ -641,42 +1117,49 @@ void AyKeysEditor::renderKeyboard()
     const AyTimeline* t = engine_.tune();
     const int tuneChips = t && st.gen == engine_.tuneGen() ? t->chips : 0;
     const double clock = chipClock();
-    std::vector<ImU32> lit[kNoteCount];
+    constexpr int kMaxSources = 7;
+    ImU32 lit[kNoteCount][kMaxSources];
+    uint8_t litCount[kNoteCount] = {};
+    auto addLit = [&](int note, ImU32 colour) {
+        if (litCount[note] < kMaxSources) lit[note][litCount[note]++] = colour;
+    };
     auto light = [&](int chip, const uint8_t* r) {
         for (int ch = 0; ch < 3; ++ch) {
             if ((r[7] >> ch) & 1) continue;                  // tone gated off
             if ((r[8 + ch] & 0x1F) == 0) continue;           // silent
             const int tp = r[ch * 2] | (r[ch * 2 + 1] & 0x0F) << 8;
             const int note = static_cast<int>(std::lround(noteForPeriod(tp, clock)));
-            if (note >= 0 && note < kNoteCount) lit[note].push_back(channelColour(chip, ch));
+            if (note >= 0 && note < kNoteCount) addLit(note, channelColour(chip, ch));
         }
     };
-    for (int c = 0; c < tuneChips; ++c) light(c, st.regs[c]);
-    if (heldNote_ >= 0) lit[heldNote_].push_back(channelColour(2, 0));
+    for (int c = 0; c < std::min(tuneChips, 2); ++c) light(c, st.regs[c]);
+    if (heldNote_ >= 0) addLit(heldNote_, channelColour(2, 0));
 
     auto markers = [&](int note, float x0, float x1, float yBottom) {
-        const std::vector<ImU32>& v = lit[note];
-        if (v.size() < 2) return;                            // one source: the fill says it
-        const float w = std::max(3.0f, (x1 - x0 - 4.0f) / static_cast<float>(v.size()));
-        for (std::size_t i = 0; i < v.size(); ++i) {
+        const int count = litCount[note];
+        if (count < 2) return;                               // one source: the fill says it
+        const float w = std::max(3.0f, (x1 - x0 - 4.0f) / static_cast<float>(count));
+        for (int i = 0; i < count; ++i) {
             const float x = x0 + 2.0f + w * static_cast<float>(i);
-            dl->AddRectFilled(ImVec2(x, yBottom - 8.0f), ImVec2(x + w - 1.0f, yBottom - 2.0f), v[i]);
+            dl->AddRectFilled(ImVec2(x, yBottom - 8.0f), ImVec2(std::min(x1, x + w - 1.0f), yBottom - 2.0f),
+                              lit[note][i]);
         }
     };
 
+    const ImVec2 end(org.x + size.x, org.y + whiteH);
+    dl->AddRectFilled(org, end, IM_COL32(20, 20, 22, 255));
     for (int wi = 0; wi < totalWhite; ++wi) {
         const int note = whiteNote(wi);
         const ImVec2 p0(org.x + wi * whiteW, org.y), p1(p0.x + whiteW - 1.0f, org.y + whiteH);
-        dl->AddRectFilled(p0, p1, lit[note].empty() ? IM_COL32(238, 238, 240, 255) : lit[note].front());
-        dl->AddRect(p0, p1, IM_COL32(40, 40, 40, 255));
-        markers(note, p0.x, p1.x, p1.y);
+        pn::whiteKey(dl, p0, p1, litCount[note] ? lit[note][0] : 0, note == heldNote_);
+        markers(note, p0.x, p1.x, p1.y - em(0.3f));
         if (wi % 7 == 0) {
             char b[8];
             std::snprintf(b, sizeof b, "C%d", viewOct + wi / 7);
-            const ImVec2 ts = ImGui::CalcTextSize(b);
-            if (ts.x <= whiteW - 2.0f)                       // only where it fits
-                dl->AddText(ImVec2(p0.x + (whiteW - ts.x) * 0.5f, org.y + whiteH - ts.y - em(0.8f)),
-                            IM_COL32(90, 90, 90, 255), b);
+            const float tw = pn::scaledTextWidth(0.8f, b);
+            if (tw <= whiteW - 3.0f)                         // only where it fits
+                pn::scaledText(dl, ImVec2(p0.x + (whiteW - tw) * 0.5f, org.y + whiteH - em(1.75f)), 0.8f,
+                               IM_COL32(100, 100, 100, 255), b);
         }
     }
     for (int o = 0; o < octaves; ++o)
@@ -684,17 +1167,25 @@ void AyKeysEditor::renderKeyboard()
             const int note = (viewOct + o) * 12 + blackSemis[b];
             const float bx = blackX(o, b);
             const ImVec2 p0(org.x + bx, org.y), p1(p0.x + blackW, org.y + blackH);
-            dl->AddRectFilled(p0, p1, lit[note].empty() ? IM_COL32(24, 24, 28, 255) : lit[note].front());
-            dl->AddRect(p0, p1, IM_COL32(0, 0, 0, 255));
-            markers(note, p0.x, p1.x, p1.y);
+            pn::blackKey(dl, p0, p1, litCount[note] ? lit[note][0] : 0, note == heldNote_);
+            markers(note, p0.x, p1.x, p1.y - em(0.45f));
         }
+    pn::keyBed(dl, org, end, em(0.3f));
     // The PC keys' two octaves, underlined.
     const float u0 = org.x + (octave_ - viewOct) * 7 * whiteW;
     const float u1 = std::min(org.x + size.x, u0 + 14 * whiteW);
+    const float uy = org.y + whiteH + em(0.18f), uh = std::max(2.0f, std::floor(em(0.14f)));
     if (u1 > u0)
-        dl->AddLine(ImVec2(u0, org.y + whiteH + 2.0f), ImVec2(u1, org.y + whiteH + 2.0f),
-                    kbdActive_ ? IM_COL32(245, 190, 60, 255) : IM_COL32(120, 120, 120, 255), 2.0f);
-    ImGui::Dummy(ImVec2(size.x, 4.0f));
+        dl->AddRectFilled(ImVec2(u0, uy), ImVec2(u1 - 1.0f, uy + uh),
+                          kbdActive_ ? IM_COL32(245, 190, 60, 255) : IM_COL32(120, 120, 120, 255));
+    ImGui::Dummy(ImVec2(size.x, std::max(1.0f, em(0.5f) - ImGui::GetStyle().ItemSpacing.y)));
+}
+
+void AyKeysEditor::setStatus(std::string text, bool error)
+{
+    status_ = std::move(text);
+    statusError_ = error;
+    statusAt_ = ImGui::GetCurrentContext() ? ImGui::GetTime() : 0.0;
 }
 
 // ── loading ────────────────────────────────────────────────────────────
@@ -702,16 +1193,16 @@ void AyKeysEditor::renderKeyboard()
 bool AyKeysEditor::loadFile(const std::string& path)
 {
     std::ifstream in(pom2::fsPath(path), std::ios::binary);
-    if (!in) { status_ = "Cannot open " + path; return false; }
+    if (!in) { setStatus("Cannot open " + path, true); return false; }
     in.seekg(0, std::ios::end);
     const std::streamoff len = in.tellg();
     if (len <= 0 || static_cast<uint64_t>(len) > kMaxFileBytes) {
-        status_ = baseName(path) + ": " + (len <= 0 ? "empty" : "too large for an AY tune");
+        setStatus(baseName(path) + ": " + (len <= 0 ? "empty" : "too large for an AY tune"), true);
         return false;
     }
     in.seekg(0, std::ios::beg);
     std::vector<uint8_t> bytes(static_cast<std::size_t>(len));
-    if (!in.read(reinterpret_cast<char*>(bytes.data()), len)) { status_ = "Cannot read " + path; return false; }
+    if (!in.read(reinterpret_cast<char*>(bytes.data()), len)) { setStatus("Cannot read " + path, true); return false; }
 
     auto tune = std::make_unique<AyTimeline>();
     std::string error;
@@ -719,15 +1210,16 @@ bool AyKeysEditor::loadFile(const std::string& path)
         return host_->gunzip(gz, out);
     };
     if (!loadTune(bytes, *tune, error, gunzip)) {
-        status_ = baseName(path) + ": " + error;
+        setStatus(baseName(path) + ": " + error, true);
         return false;
     }
     if (!engine_.loadTune(std::move(tune))) {
-        status_ = "The audio engine is not running: the tune was not handed over.";
+        setStatus("The audio engine is not running: the tune was not handed over.", true);
         return false;
     }
     tuneName_ = baseName(path);
-    status_ = "Loaded " + tuneName_;
+    setStatus("Loaded " + tuneName_, false);
+    titleAt_ = statusAt_;
     applyClock();
     engine_.setLoop(loop_);
     engine_.play();

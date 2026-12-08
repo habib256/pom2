@@ -1,71 +1,236 @@
 # POM2 — SPDX-License-Identifier: GPL-3.0-or-later
-"""Exercise the CLI over a pseudo-terminal using ADTPro wide serial packets."""
+"""`pom2_adt serve` over a pseudo-terminal: what the ADTPro client of a real
+Apple II would send, through the whole tool — the port, the speed switch of
+Speediboot, the engine, the folder. The protocol itself, byte for byte, is
+pinned by adt_engine_test; this checks the plumbing around it."""
 
 import binascii
-import functools
-import operator
 import os
 from pathlib import Path
 import pty
 import select
-import struct
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 
 def envelope(opcode, payload=b""):
-    header = struct.pack("<BHB", 0xC1, len(payload), opcode)
-    checksum = functools.partial(functools.reduce, operator.xor)
-    return header + bytes([checksum(header)]) + (
-        payload + bytes([checksum(payload)]) if payload else b""
-    )
+    header = bytes([0xC1, len(payload) & 0xFF, len(payload) >> 8, opcode])
+    check = 0
+    for b in header:
+        check ^= b
+    out = header + bytes([check])
+    if payload:
+        check = 0
+        for b in payload:
+            check ^= b
+        out += payload + bytes([check])
+    return out
 
 
-def image_packet(block, data, corrupt=False):
-    # Fixtures use one constant byte per page. This encoder exercises the
-    # zero run terminator and previous-byte carry across a page boundary.
-    compressed = bytearray()
-    last = 0
-    for start in range(0, len(data), 256):
-        value = data[start]
-        assert data[start : start + 256] == bytes([value]) * 256
-        if value != last:
-            compressed.append((value - last) & 255)
-        compressed.extend((0, 0))
-        last = value
-    header = struct.pack("<BHB", 0xC1, len(data), 0xD3)
-    crc = binascii.crc_hqx(data, 0) ^ corrupt
-    return (
-        header
-        + bytes([functools.reduce(operator.xor, header)])
-        + struct.pack("<H", block)
-        + compressed
-        + struct.pack("<H", crc)
-    )
+def request(opcode, name, extra=b""):
+    return envelope(opcode, bytes(c | 0x80 for c in name.encode()) + b"\0" + extra)
 
 
-def read(fd, count):
+def ack(kind, block):
+    return envelope(0xCB, bytes([kind, block & 0xFF, block >> 8]))
+
+
+def summary(errors=0):
+    return envelope(0xD9, bytes([errors]))
+
+
+def data_packet(data, block):
+    """The client's RLE: a difference, or a zero then where the run ends."""
+    out = bytearray([0xC1, len(data) & 0xFF, len(data) >> 8, 0xD3])
+    out.append(out[0] ^ out[1] ^ out[2] ^ out[3])
+    out += bytes([block & 0xFF, block >> 8])
+    prev = 0
+    for base in range(0, len(data), 256):
+        pos = 0
+        while pos < 256:
+            v = data[base + pos]
+            d = (v - prev) & 0xFF
+            prev = v
+            out.append(d)
+            pos += 1
+            if d == 0:
+                while pos < 256 and data[base + pos] == v:
+                    pos += 1
+                out.append(pos & 0xFF)
+    crc = binascii.crc_hqx(data, 0)
+    out += bytes([crc & 0xFF, crc >> 8])
+    return bytes(out)
+
+
+def read(fd, count, timeout=4.0):
     data = b""
+    deadline = time.monotonic() + timeout
     while len(data) < count:
-        assert select.select([fd], [], [], 4)[0], f"timeout reading {count} bytes, got {data!r}"
+        left = deadline - time.monotonic()
+        assert left > 0 and select.select([fd], [], [], left)[0], \
+            f"timeout reading {count} bytes, got {data!r}"
         data += os.read(fd, count - len(data))
     return data
 
 
-def run_case(args, remote, expected=0, bootstrap=False):
+def quiet(fd, seconds=0.3):
+    assert not select.select([fd], [], [], seconds)[0], "unexpected bytes from the server"
+
+
+def wait_for(path, timeout=4.0):
+    deadline = time.monotonic() + timeout
+    while not path.exists():
+        assert time.monotonic() < deadline, f"{path} never appeared"
+        time.sleep(0.02)
+
+
+tool = sys.argv[1]
+with tempfile.TemporaryDirectory() as work:
+    root = Path(work)
+
+    # Argument errors: usage (2) before any port or file is opened.
+    missing = str(root / "absent-device")
+    invalid = [
+        ["ports", "--baud", "9600"],
+        ["serve"],
+        ["serve", "--port", missing, "--baud", "9600bps"],
+        ["serve", "--port", missing, "--baud", "19.2"],
+        ["serve", "--port", missing, "--boot-baud", "-1"],
+        ["serve", "--port", "--read-only"],
+        ["serve", "--port", missing, "--dir"],
+        ["serve", "--port", missing, "--dir", "--speediboot"],
+        ["serve", "--port", missing, "a.po", "b.po", "c.po"],
+        ["transfer", "--port", missing, "--send", "x.po"],   # gone: the server does it
+    ]
+    invalid += [
+        ["serve", "--udp", "192.168.1.5"],            # a space for the = : not a volume
+        ["serve", "--udp=127.0.0.1:70000"],
+        ["serve", "--audio", "--volume", "150"],
+        ["serve", "--udp", "--speediboot"],
+        ["serve", "--port", missing, "--udp"],        # one transport
+        ["wav", "--boot", "prodos"],                  # no --out
+        ["wav", "--boot", "nothing", "--out", str(root / "x.wav")],
+        ["unwav"],
+    ]
+    failures = []
+    for args in invalid:
+        result = subprocess.run([tool, *args], capture_output=True, timeout=5)
+        # ONE line that says what is wrong and where the help is — not the
+        # whole usage, which hid the reason.
+        lines = result.stderr.decode().strip().splitlines()
+        if (result.returncode != 2 or len(lines) != 1 or not lines[0].startswith("pom2_adt: ")
+                or "--help" not in lines[0] or b"Usage:" in result.stderr):
+            failures.append((args, result.returncode, result.stderr))
+    assert not failures, failures
+    # --help is not an error: the usage on stdout, status 0.
+    for flag in ("--help", "-h", "help"):
+        result = subprocess.run([tool, flag], capture_output=True, timeout=5)
+        assert result.returncode == 0 and b"Usage:" in result.stdout and not result.stderr, flag
+    # What cannot be served is named before anything opens (status 1).
+    result = subprocess.run([tool, "serve", "--udp=127.0.0.1:0", "--dir", str(root / "nowhere")],
+                            capture_output=True, timeout=5)
+    assert result.returncode == 1 and b"no such folder" in result.stderr, result.stderr
+    dos = root / "game.dsk"
+    dos.write_bytes(bytes(143360))
+    result = subprocess.run([tool, "serve", "--udp=127.0.0.1:0", "--dir", str(root), str(dos)],
+                            capture_output=True, timeout=5)
+    assert result.returncode == 1 and b"DOS 3.3 sector order" in result.stderr, result.stderr
+    # wav / unwav never write over their input, nor an existing file without --force.
+    sound = root / "tape.wav"
+    payload = root / "payload.bin"
+    payload.write_bytes(bytes(range(256)))
+    def run(*args):
+        return subprocess.run([tool, *args], capture_output=True, timeout=20)
+    assert run("wav", "--file", str(payload), "--out", str(payload)).returncode == 1
+    assert payload.read_bytes() == bytes(range(256))
+    assert run("wav", "--file", str(payload), "--out", str(sound), "--leader", "400").returncode == 0
+    first = sound.read_bytes()
+    result = run("wav", "--file", str(payload), "--out", str(sound), "--leader", "500")
+    assert result.returncode == 1 and b"--force" in result.stderr and sound.read_bytes() == first
+    assert run("wav", "--file", str(payload), "--out", str(sound), "--leader", "500", "--force").returncode == 0
+    assert sound.read_bytes() != first
+    result = run("wav", "--file", str(payload), "--out", str(root / "no" / "x.wav"))
+    assert result.returncode == 1 and b"does not exist" in result.stderr, result.stderr
+    result = run("unwav", str(sound), "--out", str(sound))
+    assert result.returncode == 1 and b"input file itself" in result.stderr
+    decoded = root / "decoded.bin"
+    assert run("unwav", str(sound), "--out", str(decoded)).returncode == 0
+    assert decoded.read_bytes() == bytes(range(256))
+    # A damaged recording: status 1, and --out only with --force.
+    damaged = bytearray(sound.read_bytes())
+    middle = len(damaged) * 3 // 4
+    for i in range(middle, middle + 400, 2):       # 200 samples of silence inside the data
+        damaged[i] = damaged[i + 1] = 0
+    bad = root / "damaged.wav"
+    bad.write_bytes(bytes(damaged))
+    kept = root / "kept.bin"
+    result = run("unwav", str(bad), "--out", str(kept))
+    assert result.returncode == 1 and not kept.exists(), (result.returncode, result.stdout, result.stderr)
+    result = run("unwav", str(bad), "--out", str(kept), "--force")
+    assert result.returncode == 1 and kept.exists(), (result.returncode, result.stdout, result.stderr)
+
+    folder = root / "disks"
+    folder.mkdir()
+    boot = root / "adtpro"
+    boot.mkdir()
+    (boot / "grub2.dmp").write_bytes(b"CALL -151\r\n300G\r\n")
+    (boot / "PDSpeed.raw").write_bytes(bytes([0x42]) * 300)
+    (boot / "adtpro.raw").write_bytes(bytes([0x24]) * 200)
+
     master, slave = pty.openpty()
     try:
-        args = [sys.argv[1], "bootstrap" if bootstrap else "transfer",
-                "--port", os.ttyname(slave), *args]
+        args = [tool, "serve", "--port", os.ttyname(slave), "--dir", str(folder),
+                "--bootstrap", str(boot), "--speediboot"]
         with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
             try:
-                if not bootstrap:
-                    assert select.select([process.stdout], [], [], 4)[0], "host did not start"
-                    assert process.stdout.readline().startswith(b"Waiting for")
-                remote(master)
-                out, err = process.communicate(timeout=5)
-                assert process.returncode == expected, (out, err)
+                # Speediboot: the loader as Monitor text, CR as $8D, LF dropped,
+                # a pause after each line; what the Apple echoes meanwhile is
+                # dropped, and once the last pause is over the server answers.
+                assert read(master, 10) == b"CALL -151\x8d"
+                os.write(master, b"\xc1\xc3\xc1\xcc")        # "ACAL" echoed: ignored
+                assert read(master, 5) == b"300G\x8d"
+                time.sleep(0.8)                              # the last line's pause
+                os.write(master, envelope(0xC6, b"\xb2"))    # '2': ProDOS
+                reply = read(master, 3 + 300)
+                assert reply[:3] == b"P\x2c\x01" and reply[3:] == bytes([0x42]) * 300, reply[:8]
+                os.write(master, envelope(0xC6, b"\xb6"))    # '6': the client
+                reply = read(master, 3 + 200)
+                assert reply[:3] == b"A\xc8\x00", reply[:8]
+
+                # Receive on the Apple's side = a disk sent to the host.
+                disk = bytes(range(256)) * 2 + bytes([0x55]) * 512
+                os.write(master, request(0xD0, "NEW", bytes([2, 0])))
+                assert read(master, 1) == b"\0"
+                os.write(master, data_packet(disk, 0))
+                assert read(master, 1) == b"\x06"
+                os.write(master, summary(0))
+                wait_for(folder / "NEW.po")
+                assert (folder / "NEW.po").read_bytes() == disk
+
+                # And back: its size, then the get, packet by packet.
+                os.write(master, request(0xDA, "NEW.PO"))
+                assert read(master, 3) == b"\x02\x00\x00"
+                os.write(master, request(0xC7, "NEW.PO", bytes([16])))
+                assert read(master, 1) == b"\0"
+                os.write(master, ack(0x06, 0))
+                packet = data_packet(disk, 0)
+                assert read(master, len(packet)) == packet
+                os.write(master, ack(0x06, 2))
+                quiet(master)
+                os.write(master, summary(0))
+
+                # A name outside the folder is refused.
+                os.write(master, request(0xD0, "../EVIL", bytes([1, 0])))
+                assert read(master, 1) == b"\x02"
+                assert not (root / "EVIL.po").exists()
+
+                process.send_signal(signal.SIGTERM)
+                out, err = process.communicate(timeout=10)
+                assert process.returncode == 0, (out, err)
+                assert b"2 disk(s) moved" in out, out
             finally:
                 if process.poll() is None:
                     process.kill()
@@ -73,127 +238,4 @@ def run_case(args, remote, expected=0, bootstrap=False):
         os.close(master)
         os.close(slave)
 
-
-def upload(fd, *, batch=False, error=0):
-    if not batch:
-        os.write(fd, envelope(0xDA, b"DISK\0"))
-        assert read(fd, 3) == b"\0\0\2"
-    os.write(fd, envelope(0xC2 if batch else 0xD0, b"DISK\0\2\0"))
-    assert read(fd, 1) == b"\0"
-    os.write(fd, image_packet(0, BLOCK, corrupt=True))
-    assert read(fd, 1) == b"\x15"
-    os.write(fd, image_packet(0, BLOCK))
-    assert read(fd, 1) == b"\6"
-    os.write(fd, image_packet(0, BLOCK))
-    assert read(fd, 1) == b"\6"
-    os.write(fd, image_packet(1, EMPTY))
-    assert read(fd, 1) == b"\6"
-    os.write(fd, image_packet(1, EMPTY))
-    assert read(fd, 1) == b"\6"
-    os.write(fd, envelope(0xD9, bytes([error])))
-
-
-def download(fd):
-    os.write(fd, envelope(0xDA, b"DISK.PO\0"))
-    assert read(fd, 3) == b"\2\0\0"
-    os.write(fd, envelope(0xC7, b"DISK.PO\0\2"))
-    assert read(fd, 1) == b"\0"
-    os.write(fd, envelope(0xCB, b"\6\0\0"))
-    packet = image_packet(0, BLOCK + EMPTY)
-    assert read(fd, len(packet)) == packet
-    os.write(fd, envelope(0xCB, b"\x15\0\0"))
-    assert read(fd, len(packet)) == packet
-    os.write(fd, envelope(0xCB, b"\6\2\0"))
-
-
-def batch_upload(fd):
-    upload(fd, batch=True)
-    upload(fd, batch=True)
-    os.write(fd, envelope(0xD8))
-
-
-def batch_invalid_home(fd, home):
-    upload(fd, batch=True)
-    os.write(fd, home)
-
-
-def destination_appears(fd, destination):
-    os.write(fd, envelope(0xD0, b"DISK\0\1\0"))
-    assert read(fd, 1) == b"\0"
-    destination.write_bytes(b"new host file")
-    os.write(fd, image_packet(0, BLOCK))
-    assert read(fd, 1) == b"\6"
-    os.write(fd, envelope(0xD9, b"\0"))
-
-
-def capture(fd, *, batch=False):
-    os.write(fd, envelope(0xCD if batch else 0xCE, b"DISK\0\0\0"))
-    assert read(fd, 1) == b"\0"
-    for track in range(35):
-        data = bytes([0x80 + track]) * (26 * 512)
-        os.write(fd, image_packet(0, data))
-        assert read(fd, 2) == b"\6\6"
-    os.write(fd, envelope(0xD9, b"\0"))
-
-
-BLOCK = bytes([0x80]) * 256 + bytes([0x81]) * 256
-EMPTY = bytes(512)
-with tempfile.TemporaryDirectory() as work:
-    root = Path(work)
-    # Argument errors must return usage (2) before opening volumes or serial devices.
-    missing_device = str(root / "absent-device")
-    missing_disk = str(root / "absent.po")
-    invalid = [
-        ["ports", "--baud", "9600"],
-        ["ports", missing_disk],
-        ["serve", "--port", missing_device, "--baud", "9600bps", missing_disk],
-        ["serve", "--port", missing_device, "--baud", "19.2", missing_disk],
-        ["serve", "--port", missing_device, "--baud", "4294976896", missing_disk],
-        ["serve", "--port", "--read-only", missing_disk],
-        ["transfer", "--port", "--batch", "--send", missing_disk],
-        ["bootstrap", "--port", "--run", "--load", "0800", missing_disk],
-        ["serve", "--port", missing_device, ""],
-        ["serve", "--port", missing_device, missing_disk, ""],
-    ]
-    failures = []
-    for args in invalid:
-        result = subprocess.run([sys.argv[1], *args], capture_output=True, timeout=5)
-        if result.returncode != 2 or b"Usage:" not in result.stderr:
-            failures.append((args, result.returncode))
-    assert not failures, failures
-    image = root / "disk.po"
-    run_case(["--receive", image], upload)
-    assert image.read_bytes() == BLOCK + EMPTY
-    run_case(["--send", image], download)
-    run_case(["--receive", root / "failed.po"], lambda fd: upload(fd, error=1), expected=1)
-    assert not (root / "failed.po").exists()
-    (root / "disk-1.po").write_bytes(b"untouched")
-    run_case(["--batch", root], batch_upload)
-    assert (root / "disk-1.po").read_bytes() == b"untouched"
-    assert (root / "disk-2.po").read_bytes() == (root / "disk-3.po").read_bytes() == BLOCK + EMPTY
-    bad_checksum = envelope(0xD8)[:-1] + b"\0"
-    for i, home in enumerate((bad_checksum, envelope(0xD8, b"\1"))):
-        batch_dir = root / f"invalid-home-{i}"
-        batch_dir.mkdir()
-        run_case(["--batch", batch_dir], lambda fd: batch_invalid_home(fd, home), expected=1)
-        assert (batch_dir / "disk-1.po").read_bytes() == BLOCK + EMPTY
-    occupied = root / "occupied.po"
-    run_case(["--receive", occupied], lambda fd: destination_appears(fd, occupied), expected=1)
-    assert occupied.read_bytes() == b"new host file"
-    run_case(["--capture", root / "raw.adtnib"], capture)
-    raw = (root / "raw.adtnib").read_bytes()
-    assert len(raw) == 35 * 26 * 512
-    assert raw[0] == 0x80 and raw[26 * 512] == 0x81 and raw[-1] == 0x80 + 34
-    def capture_batch(fd):
-        capture(fd, batch=True)
-        os.write(fd, envelope(0xD8))
-
-    run_case(["--capture-batch", root], capture_batch)
-    assert (root / "disk-1.adtnib").read_bytes() == raw
-    binary = root / "bootstrap.bin"
-    binary.write_bytes(bytes.fromhex("A9 27 60"))
-    command = b"0800: A9 27 60\r0800G\r"
-    def monitor(fd):
-        assert read(fd, len(command)) == command
-
-    run_case(["--load", "0800", "--run", binary], monitor, bootstrap=True)
+print("adt_disk_transfer: pom2_adt serve passed")

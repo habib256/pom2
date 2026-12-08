@@ -17,6 +17,7 @@
 #include "MediaMount.h"
 #include "MediaNotch.h"
 #include "MediaWritePolicy.h"
+#include "ServedMediaFiles.h"
 #include "ProDOSBlockCard.h"
 #include "ProDOSHardDiskCard.h"
 #include "SlotBus.h"
@@ -135,6 +136,21 @@ notchFile(const StorageCoordinator& coordinator, EmulationController& controller
 {
     StorageCoordinator::MediaCommandResult result;
     if (path.empty()) return notchError("no image to write-protect");
+    // A file an ADTPro server is serving as a VSDrive volume is being
+    // written by that server, through a handle opened before the tick: the
+    // notch would be shown as set while the Apple II went on changing the
+    // file. Refused, naming who serves it; the notch is set once that
+    // server is stopped. (Set from outside POM2 all the same, the server
+    // stops writing into the file: VsDriveProtocol::commitBlock.) File I/O
+    // — the "served" locks — with no lock held.
+    if (protect) {
+        if (std::string by; pom2::mediaFileServed(path, &by))
+            return notchError(path + " is being served by " + by +
+                              " — stop that server first, then write-protect the file");
+        if (pom2::mediaFileServedElsewhere(path))
+            return notchError(path + " is being served by another POM2 on this computer (its ADTPro "
+                              "Server window, or pom2_adt) — stop that server first");
+    }
     // Every mounted medium that saves into that file. The files are
     // compared with fs::equivalent, unlocked: the Disk Library names a disk
     // relative ("disks_5.4/x.dsk") while a file-dialog or CLI mount holds it

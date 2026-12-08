@@ -149,7 +149,7 @@ std::vector<std::string> mountedImagePaths(EmulationController& ctrl);
 /// saves into beside its image — a diverted mount's `.guest-…` copy, a
 /// refused save's `.recovered.woz` (`pom2::heldMediaSideFiles`) — until that
 /// disk is ejected, whatever the target — and for a file this process's ADT
-/// server is serving to a real Apple II (Tools > Real hardware,
+/// server is serving to a real Apple II (Tools > ADTPro Server,
 /// `pom2::mediaFileServed`, ServedMediaFiles.h) until it stops, the error
 /// naming the server — and for one ANOTHER POM2 on this computer is serving
 /// (`pom2::mediaFileServedElsewhere`, a lock file). The mount helpers below

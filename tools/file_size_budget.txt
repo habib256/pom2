@@ -507,7 +507,18 @@ src/DiskIICard.cpp                       2089
 # 2026-12-08: lowered to its size (3285 -> 3172).
 src/DiskImage.cpp                        3172
 # 2026-12-08: lowered to its size (2809 -> 2639).
-src/ImageWriter.cpp                      2639
+# 2026-12-09 — the ImageWriter II against Apple's Technical Reference and
+# Owner's Manual (imagewriter_techref): 8-bit ESC D/Z pattern bytes, ESC c
+# without paper motion, A-5/A-7 defaults and A-7, the draft/NLQ face
+# substitutions, the 144-dpi half-height/script cell, wide and bold bit
+# images, MouseText, the quoted 10 cpi and 4 in/s — each with its graded
+# page citation, which is most of the growth.
+#   src/ImageWriter.cpp: 2639 -> 2751 (+112)
+# 2026-12-09 (later): the Diablo 630 parser moved to ImageWriter_Diablo.cpp;
+# the panel, DIP switches, self-test (ImageWriter_Panel.cpp), the print line
+# and software select (ImageWriter_LineBuffer.cpp) went to their own files.
+# Lowered to the size: 2751 -> 2443.
+src/ImageWriter.cpp                      2443
 # 2026-11-29: +1 each, the `#include "Utf8Path.h"` of the UTF-8 path sweep
 # (DEV.md § Paths are UTF-8): a trace file named by an environment variable,
 # or a host-folder / ROM stream, now opens through pom2::fsPath / fopenUtf8.

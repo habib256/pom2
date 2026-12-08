@@ -25,7 +25,7 @@
 // What this does NOT prove: anything about a real cable, a baud rate or an
 // adapter's handshake lines (the plan's § 4 checklist).
 
-#include "AdtServer.h"
+#include "adtpro/AdtServer.h"
 #include "MediaAutosave.h"
 #include "SerialPort.h"
 #include "ServedMediaFiles.h"
@@ -213,7 +213,9 @@ int main()
     // request, as a person waits for the window to say so.
     std::atomic<bool> up{false};
     std::thread host([&] {
-        served = server.serve(config, stop, error, [&](const std::string&) { up.store(true); });
+        served = server.serve(config, stop, error, [&](const std::string& line) {
+            if (line.rfind("serving on ", 0) == 0) up.store(true);
+        });
     });
     for (int i = 0; i < 300 && !up.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     expect(up.load(), "the server opens the port");
@@ -243,6 +245,10 @@ int main()
     sendAll(master, w);
     reply = readN(master, 5);
     expect(reply.size() == 5 && reply[4] == xorOf(data.data(), 512), "a block write is acknowledged");
+    // Answered from the volume's memory copy; the engine's worker commits it
+    // to the file a moment later (AdtEngine.h, THREADS).
+    for (int i = 0; i < 400 && fileBlock(vol1, 5) != data; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     expect(fileBlock(vol1, 5) == data, "...and is in the image file");
 
     // 3. The same write to drive 2 (command 4), read-only: refused (the
@@ -264,21 +270,21 @@ int main()
     sendAll(master, w);
     // Until the server SAYS it dropped it (a sleep of a fixed length raced the
     // server on a loaded machine).
-    for (int i = 0; i < 600 && server.counters().dropped.load() == 0; ++i)
+    for (int i = 0; i < 600 && server.status().dropped == 0; ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     sendAll(master, request(5, 2));              // read drive 2, block 2
     reply = readN(master, 522);
     const auto want2 = fileBlock(vol2, 2);
     expect(reply.size() == 522 && std::equal(want2.begin(), want2.end(), reply.begin() + 9),
            "after a request cut short, the next one is answered");
-    expect(server.counters().dropped.load() == 1, "...and the cut one was counted as dropped");
+    expect(server.status().dropped == 1, "...and the cut one was counted as dropped");
 
     stop.store(true);
     host.join();
     expect(served, ("the server stops cleanly (" + error + ")").c_str());
     expect(!pom2::mediaFileServed(vol1.string()) && !pom2::mediaFileServed(vol2.string()),
            "...and its claims end with it");
-    expect(server.counters().requests.load() == 4, "four requests were answered");
+    expect(server.status().requests == 4, "four requests were answered");
 
     ::close(master);
     std::error_code ec;

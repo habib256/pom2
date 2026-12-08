@@ -33,7 +33,7 @@
 #include "SuperSerialTcpTransport.h"
 #include "UthernetCard.h"
 #include "UthernetIICard.h"
-#include "VsDriveTransport.h"
+#include "adtpro/AdtMachineTransport.h"
 
 #include <exception>
 #include <string>
@@ -290,6 +290,7 @@ DevicePanelCoordinator::captureSerialCards() const
             snapshot.vsDrivePaths[drive] = card->vsDrivePath(drive);
             snapshot.vsDriveReadOnly[drive] = card->vsDriveReadOnly(drive);
         }
+        snapshot.adtFolder = card->adtFolder();
         snapshot.printerTap = card->printerTap();
         snapshot.mode = static_cast<std::uint8_t>(card->mode());
         snapshot.dsw1 = card->dipSwitch1();
@@ -352,8 +353,12 @@ DevicePanelCoordinator::applySerial(const SerialCommand& command)
     }
     if (command.requestStartVsDrive) {
         result.startAttempted = true;
-        auto transport = makeVsDriveTransport(*card, command.vsDrivePaths,
-                                              result.error, command.vsDriveReadOnly);
+        AdtEngine::Config config;
+        config.folder = command.adtFolder;
+        config.volumes = command.vsDrivePaths;
+        config.readOnly = command.vsDriveReadOnly;
+        config.bootstrap = command.adtBootstrap;
+        auto transport = makeAdtTransport(*card, config, result.error);
         if (!transport) return result;
         card->stopListening();
         card->setTransport(std::move(transport));
@@ -367,7 +372,7 @@ DevicePanelCoordinator::applySerial(const SerialCommand& command)
                 card->setMode(SuperSerialCard::Mode::Communications);
         }
         result.startSucceeded = card->startListening(0);
-        if (!result.startSucceeded) result.error = "Could not start VSDrive host.";
+        if (!result.startSucceeded) result.error = "Could not start the ADTPro server.";
         if (result.startSucceeded) {
             const std::string suffix = "_slot" + std::to_string(command.slot);
             settings_.setBool("vsdrive_enabled" + suffix, true);

@@ -1384,6 +1384,11 @@ void MainWindow::stopSlotNetworkWorkers()
     // have already committed the profile and stopped the worker, and main()
     // has no catch — an escaping exception is a `std::terminate` with no log
     // line. Each card's stop is tried even if a sibling's threw.
+    //
+    // The ADTPro server on an Ethernet card or on the cassette jacks first
+    // (MainWindow_AdtPro.cpp; never throws): it holds files, and the machine
+    // about to be replaced points at it.
+    stopAdtMachineLinks();
     std::vector<pom2::FujiNetTransport*> links;
     std::vector<SuperSerialCard*> serials;
     try {

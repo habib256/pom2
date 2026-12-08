@@ -41,6 +41,7 @@
 #ifndef POM2_PRINTER_MECHANISM_H
 #define POM2_PRINTER_MECHANISM_H
 
+#include "ImageWriterSerialLink.h"
 #include "MachineTimeDevice.h"
 
 #include <atomic>
@@ -101,6 +102,9 @@ private:
     std::atomic<bool>   backPressure_{false};
     std::atomic<PrinterSoundSink*> sound_{nullptr};
     bool     busyDriven_ = false;       // the BUSY level last put on the cable
+    /// The serial cable's way back — DTR, XON/XOFF, the `ESC ?` answer —
+    /// when the source is a Super Serial Card or the //c printer port.
+    ImageWriterSerialLink link_;
     bool     haveLast_   = false;
     uint64_t lastBeam_   = 0;           // the beam cycle the mechanism is at
     /// The beam cycle at which the head can next take a unit while BUSY is

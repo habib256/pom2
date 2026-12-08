@@ -67,7 +67,7 @@
 #include "Pom2SfxHost.h"
 #include "sfxbeep/SfxEditor.h"
 #include "Pom2AyKeysHost.h"
-#include "RealHardware_ImGui.h"   // Tools > Real hardware (MainWindow_RealHardware.cpp)
+#include "adtpro/AdtProServer_ImGui.h"   // Tools > ADTPro Server (MainWindow_AdtPro.cpp)
 #include "aykeys/AyKeysEditor.h"
 #include "MouseCoordinator.h"
 #include "NetworkCoordinator.h"
@@ -651,89 +651,7 @@ MainWindow::MainWindow(bool forceIIPlus)
                 joystick->markBindingExplicit();
             }
         }
-        // Paper + raster density survive a restart; the printed sheets
-        // themselves deliberately do not (they are output, like the spool).
-        {
-            const int paper = settings->getInt("imagewriter_paper", 0);
-            if (paper > 0 && paper < static_cast<int>(
-                                pom2::ImageWriter::PaperSize::Count))
-                imageWriter->setPaperSize(
-                    static_cast<pom2::ImageWriter::PaperSize>(paper));
-            // Mechanical sound. Its LEVELS come from
-            // `audioCoordinator_->restore()` further up (volume, mute and —
-            // new — the pan that persist() had always written and nobody
-            // read). Only the WIRING is done here; the audio-source
-            // REGISTRATION lives at the end of plugSlotsFromSettings()
-            // instead, because both slot-rebuild paths (profile switch, Slot
-            // Config "Apply") call unregisterAllAudioSources() and then only
-            // re-register card-owned sources. Registering here meant the
-            // printer went permanently silent after the first profile switch
-            // — including the one the constructor itself performs when the
-            // saved profile differs from the ROM auto-probe.
-            imageWriter->setSoundSink(printerSound.get());
-
-            // Durable printouts, alongside the spool and trace files POM2
-            // already writes there.
-            {
-                std::string herr;
-                const auto historyDir = pom2::userDataDir() / "printouts" / "history";
-                if (!printerHistory->open(pom2::utf8(historyDir), herr))
-                    pom2::log().warn("PrinterHistory", herr);
-            }
-
-            imageWriter->setModel(static_cast<pom2::IwModel>(
-                std::clamp(settings->getInt("imagewriter_model", 0), 0,
-                           static_cast<int>(pom2::IwModel::Count) - 1)));
-            imageWriter->setDpi(settings->getInt("imagewriter_dpi",
-                                                 imageWriter->dpi()));
-            // Line-feed-after-CR switch. Old configs stored a bool; the
-            // mode (Auto/On/Off) supersedes it and Auto is the default —
-            // it settles the question from the stream itself.
-            imageWriter->setAutoFeedMode(
-                static_cast<pom2::ImageWriter::AutoFeed>(
-                    std::clamp(settings->getInt("imagewriter_autolf_mode",
-                        static_cast<int>(pom2::ImageWriter::AutoFeed::Auto)),
-                        0, static_cast<int>(
-                               pom2::ImageWriter::AutoFeed::Count) - 1)));
-            // POM2_TRACE_PRINTER=1 (or =<path>) opens the printer trace
-            // before anything can print, so a printout that goes wrong
-            // during boot is captured too.
-            // A path: read from the wide environment (Utf8Path.h).
-            if (const std::string t = pom2::envUtf8("POM2_TRACE_PRINTER"); !t.empty()) {
-                if (t != "0") {
-                    const std::string path =
-                        t == "1"
-                            ? pom2::utf8(pom2::userDataDir() / "printouts" /
-                               "imagewriter_trace.log")
-                            : t;
-                    std::string err;
-                    if (imageWriter->startTrace(path, err))
-                        pom2::log().info("ImageWriter", "Tracing to " + path);
-                    else
-                        pom2::log().warn("ImageWriter", err);
-                }
-            }
-            printerBackPressure =
-                settings->getBool("imagewriter_backpressure", false);
-            imageWriter->setRibbon(
-                static_cast<pom2::ImageWriter::Ribbon>(
-                    std::clamp(settings->getInt("imagewriter_ribbon", 0), 0,
-                               static_cast<int>(
-                                   pom2::ImageWriter::Ribbon::Count) - 1)));
-            const int spd = settings->getInt(
-                "imagewriter_speed",
-                static_cast<int>(pom2::ImageWriter::Speed::Draft));
-            if (spd >= 0 && spd < static_cast<int>(
-                                pom2::ImageWriter::Speed::Count))
-                imageWriter->setSpeed(
-                    static_cast<pom2::ImageWriter::Speed>(spd));
-            // From here on the CPU thread drives the mechanism, on the
-            // machine's time (PrinterMechanism.h): every later touch of the
-            // ImageWriter takes the printer's lock.
-            printerCoordinator_->attachPrinter(*imageWriter, *controller);
-            printerCoordinator_->mechanism()->setSound(printerSound.get());
-            printerCoordinator_->mechanism()->setBackPressure(printerBackPressure);
-        }
+        restorePrinterSettings();   // MainWindow_Printer.cpp
         sscPortInput       = settings->getInt  ("ssc_port",        sscPortInput);
         diskTurboWhileMotor = settings->getBool("disk_turbo",      diskTurboWhileMotor);
         // Dallas DS1216E "No-Slot Clock" — under the motherboard ROM
@@ -1133,6 +1051,7 @@ MainWindow::~MainWindow()
     aiServer->stop();
     if (diskSwapHold_) diskSwapHold_->settle(false);
     diskSwapHold_.reset();
+    stopAdtMachineLinks();   // the deck must not keep a pointer to a line about to die (MainWindow_AdtPro.cpp)
     controller->stop();
     memHeatmap_->detach(*controller);   // Memory and the debugger point into it
     debuggerPanel->detachTrace(*controller);   // so does the debugger's trace

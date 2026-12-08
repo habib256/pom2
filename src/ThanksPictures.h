@@ -31,6 +31,10 @@ public:
         float    screenPixelsPerTexel = 0.0f;
         float    maxLines = 0.0f;   ///< widest, in lines of text (the font's height)
         float    maxShare = 0.0f;   ///< widest, as a share of the window's width
+        /// 0: drawn square-cornered (a cut-out or a logo, whose own alpha
+        /// gives its outline). Otherwise a photograph, its corners rounded
+        /// by this share of its shorter side.
+        float    rounding = 0.0f;
     };
 
     ThanksPictures() = default;

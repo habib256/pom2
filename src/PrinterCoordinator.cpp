@@ -436,6 +436,36 @@ void PrinterCoordinator::resetFeedCursor() noexcept
 {
     source_ = {};
     consumed_ = 0;
+    serialTarget_ = 0;       // an address the rebuild may hand to a new card
+    serialSlot_ = -1;
+    serialDtrDriven_ = true;
+}
+
+void PrinterCoordinator::serialLinkLocked(SlotBus& bus, int slot, bool dtr,
+                                          const std::vector<std::uint8_t>& toHost)
+{
+    SuperSerialCard* card = nullptr;
+    if (slot > 0 && slot < SlotBus::kSlotCount)
+        card = dynamic_cast<SuperSerialCard*>(bus.peripheral(slot));
+    const auto id = reinterpret_cast<std::uintptr_t>(card);
+    if (id != serialTarget_) {
+        // The cable left that card: its lines go back to idle, if it is
+        // still the card it was (an unplugged one's address means nothing).
+        if (serialTarget_ != 0 && serialSlot_ > 0 && serialSlot_ < SlotBus::kSlotCount) {
+            auto* old = dynamic_cast<SuperSerialCard*>(bus.peripheral(serialSlot_));
+            if (old && reinterpret_cast<std::uintptr_t>(old) == serialTarget_)
+                old->setPrinterDtr(true);
+        }
+        serialTarget_ = id;
+        serialSlot_ = slot;
+        serialDtrDriven_ = true;
+    }
+    if (!card) return;
+    if (dtr != serialDtrDriven_) {
+        card->setPrinterDtr(dtr);
+        serialDtrDriven_ = dtr;
+    }
+    if (!toHost.empty()) card->queuePrinterReply(toHost.data(), toHost.size());
 }
 
 } // namespace pom2

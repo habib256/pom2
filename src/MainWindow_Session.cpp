@@ -344,6 +344,11 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
                         static_cast<int>(imageWriter->autoFeedMode()));
     settings->setInt   ("imagewriter_speed",
                         static_cast<int>(imageWriter->speed()));
+    settings->setBool  ("imagewriter_speed_by_font", true);   // MainWindow_Printer.cpp
+    settings->setInt   ("imagewriter_dip_sw1", imageWriter->dip().sw1);
+    settings->setInt   ("imagewriter_dip_sw2", imageWriter->dip().sw2);
+    settings->setBool  ("imagewriter_form_follows_paper",
+                        imageWriter->formFollowsPaper());
     if (printerLock.owns_lock()) printerLock.unlock();   // before the machine's lock below
     // No-ops when no Grappler+ is plugged, so the keys keep their previous
     // values rather than being overwritten with a default.

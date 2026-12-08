@@ -1,0 +1,122 @@
+// POM2 Apple II Emulator — GPL-3.0-or-later
+// Copyright (C) 2026 VERHILLE Arnaud
+//
+// ImageWriter_LineBuffer.cpp — the two things the ImageWriter II's print
+// buffer makes observable, without a print buffer: CTRL-X (cancel the
+// current line) and the DC1 / DC3 software select.
+//
+// [B] ImageWriter II Technical Reference (Apple, 1985) p. 84 (OCR): "No text
+// is printed until a print command (such as a carriage return) is received
+// or the buffer contains a full line of text. If any line of text contains
+// the 'cancel current line' command shown in Table 6-3, that line is
+// cancelled (that is, not printed)." "CONTROL-X cancels all text and
+// unexecuted commands in the next line of text to be printed (the 'current
+// line') in the print buffer ... Only the line containing the CONTROL-X is
+// cancelled; all lines before and after the current line are printed."
+// Print commands: CR, LF, FF (p. 82, switch A-7), and a full line (p. 62).
+//
+// POM2 lays the dots down as the bytes arrive, so the observable result is
+// produced the other way round: at each line start the state a command
+// inside the line could change is noted (LineState), and the band of paper
+// the line can ink is copied before its first dot; CAN puts both back.
+// [F] A custom-character load (ESC - / ESC I) inside a cancelled line is
+// not undone — the set is kept. Settled by: CTRL-X after an ESC I … CTRL-D
+// on a real ImageWriter II.
+//
+// DC1 / DC3 ([B] TR p. 88, Table 6-6, and p. 193): "Whether the printer
+// responds to the software select and deselect commands is determined by
+// software switch A-5 ... The default is for the printer not to respond";
+// A-5 OPEN enables it (Table A-5). Deselected, "the DTR signal from the
+// printer goes false" (and an XOFF is sent, p. 193): `selected()` is false,
+// which ImageWriterSerialLink turns into both. "These commands are provided
+// for use with systems that can be set to ignore the DTR signal": what such a
+// system sends meanwhile is dropped, except the DC1 that reselects.
+// [F] Whether a deselected printer keeps those bytes for later instead is
+// not printed. Settled by: DC3, text, DC1 sent with DTR ignored to a real
+// ImageWriter II. [D] web-a2e citoh-printer.js:202-208 @ 345455a2 drops them.
+
+#include "ImageWriter.h"
+
+#include <algorithm>
+#include <cstring>
+
+namespace pom2 {
+
+namespace {
+constexpr uint8_t kSwitchASoftSelectOff = 0x10;   // A-5, as in ImageWriter.cpp
+/// The band a line can ink below its line start: the NLQ cell (18 rows at
+/// 1/144 in), an underline on wire 9 (8/72 + 1/72), ESC t's shift — 12/72
+/// covers them all.
+constexpr double kLineBandIn = 12.0 / 72.0;
+}
+
+void ImageWriter::beginLine()
+{
+    LineState& s = lineStart_;
+    s.curX = curX_; s.curY = curY_;
+    s.cpi = cpi_; s.actcpi = actcpi_; s.columnCpi = columnCpi_;
+    s.extraIntraSpace = extraIntraSpace_; s.hmi = hmi_; s.lineSpacing = lineSpacing_;
+    s.leftMargin = leftMargin_; s.topMargin = topMargin_;
+    s.bottomMargin = bottomMargin_; s.pageHeight = pageHeightIn_;
+    std::copy(std::begin(horiztabs_), std::end(horiztabs_), s.tabs);
+    s.style = style_; s.printRes = printRes_; s.color = color_;
+    s.switcha = switcha_; s.switchb = switchb_; s.numTabs = numHorizTabs_;
+    s.verticalDot = verticalDot_; s.customFont = customFont_;
+    s.definedUnit = definedUnit_; s.quality = quality_;
+    s.crBeforeLf = crBeforeLf_; s.mouseText = mouseText_;
+    s.guestA8 = guestA8_;
+    lineInked_ = false;          // the band is copied on the line's first dot
+    lineBand_.clear();
+    lineGlyphMark_ = glyphTap_ ? glyphTap_->size() : 0;
+}
+
+void ImageWriter::noteLineInk()
+{
+    lineInked_ = true;
+    sheetInked_ = true;
+    const int y0 = std::clamp(static_cast<int>(lineStart_.curY * dpi_), 0, current_.h);
+    const int y1 = std::clamp(static_cast<int>((lineStart_.curY + kLineBandIn) * dpi_) + 1,
+                              0, current_.h);
+    lineBandY0_ = y0;
+    const auto* from = current_.pix.data() + static_cast<size_t>(y0) * current_.w;
+    lineBand_.assign(from, from + static_cast<size_t>(y1 - y0) * current_.w);
+}
+
+void ImageWriter::cancelLine()
+{
+    // The ink: the band as it was before the line's first dot.
+    if (lineInked_ && !lineBand_.empty()) {
+        std::memcpy(current_.pix.data() + static_cast<size_t>(lineBandY0_) * current_.w,
+                    lineBand_.data(), lineBand_.size());
+        ++revision_;
+    }
+    // The unexecuted commands: every setting back to the line's start.
+    const LineState& s = lineStart_;
+    curX_ = s.curX; curY_ = s.curY;
+    cpi_ = s.cpi; actcpi_ = s.actcpi; columnCpi_ = s.columnCpi;
+    extraIntraSpace_ = s.extraIntraSpace; hmi_ = s.hmi; lineSpacing_ = s.lineSpacing;
+    leftMargin_ = s.leftMargin; pageHeightIn_ = s.pageHeight;
+    std::copy(std::begin(s.tabs), std::end(s.tabs), horiztabs_);
+    style_ = s.style; printRes_ = s.printRes; color_ = s.color;
+    switcha_ = s.switcha; switchb_ = s.switchb; numHorizTabs_ = s.numTabs;
+    verticalDot_ = s.verticalDot; customFont_ = s.customFont;
+    definedUnit_ = s.definedUnit; quality_ = s.quality;
+    crBeforeLf_ = s.crBeforeLf; mouseText_ = s.mouseText;
+    guestA8_ = s.guestA8;
+    updateSwitch();              // the charset map and B-6 from the switches
+    topMargin_ = s.topMargin; bottomMargin_ = s.bottomMargin;
+    if (glyphTap_ && glyphTap_->size() > lineGlyphMark_) glyphTap_->resize(lineGlyphMark_);
+    if (trace_) traceEvent("CAN  the current line cancelled");
+    beginLine();                 // what follows is a fresh current line
+}
+
+bool ImageWriter::softSelectByte(uint8_t raw)
+{
+    if (switcha_ & kSwitchASoftSelectOff) return false;   // A-5 closed: deaf
+    const uint8_t c = static_cast<uint8_t>(raw & 0x7F);
+    if (c == 0x13 && !softDeselected_) { softDeselected_ = true;  return true; }
+    if (c == 0x11 &&  softDeselected_) { softDeselected_ = false; return true; }
+    return false;
+}
+
+} // namespace pom2

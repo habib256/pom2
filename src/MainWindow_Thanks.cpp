@@ -56,7 +56,7 @@ void MainWindow::renderThanksWindow()
     // keep an even rhythm whatever the window, and nothing fills it.
     if (!thanksPictures_) thanksPictures_ = std::make_unique<pom2::ThanksPictures>();
     const float fbScale = std::max(1.0f, ImGui::GetIO().DisplayFramebufferScale.x);
-    struct Drawn { unsigned tex = 0; float w = 0.0f, h = 0.0f; };
+    struct Drawn { unsigned tex = 0; float w = 0.0f, h = 0.0f, rounding = 0.0f; };
     const auto picture = [&](const char* key) {
         Drawn d;
         const pom2::ThanksPictures::Picture* p = thanksPictures_->get(key);
@@ -67,6 +67,7 @@ void MainWindow::renderThanksWindow()
         d.tex = p->texture;
         d.w = std::floor(std::min({natural, area.x * p->maxShare, base * p->maxLines}));
         d.h = std::floor(d.w * static_cast<float>(p->height) / static_cast<float>(p->width));
+        d.rounding = std::floor(p->rounding * std::min(d.w, d.h));
         return d;
     };
     const auto pictureHeight = [&](const char* key) {
@@ -132,8 +133,13 @@ void MainWindow::renderThanksWindow()
             if (d.tex && y + h > origin.y && y < origin.y + area.y) {
                 const float x = std::floor(origin.x + (area.x - d.w) * 0.5f);
                 const float top = std::floor(y + (h - d.h) * 0.5f);
-                draw->AddImage(static_cast<ImTextureID>(static_cast<intptr_t>(d.tex)),
-                               ImVec2(x, top), ImVec2(x + d.w, top + d.h));
+                const ImTextureID tex = static_cast<ImTextureID>(static_cast<intptr_t>(d.tex));
+                if (d.rounding > 0.0f)   // a photograph: rounded corners
+                    draw->AddImageRounded(tex, ImVec2(x, top), ImVec2(x + d.w, top + d.h),
+                                          ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+                                          IM_COL32_WHITE, d.rounding);
+                else                     // a cut-out or a logo: its own alpha
+                    draw->AddImage(tex, ImVec2(x, top), ImVec2(x + d.w, top + d.h));
             }
             y += h;
             continue;

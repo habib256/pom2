@@ -66,25 +66,29 @@ retro illustrations and `pic/credits/` are described below.
 ## Pictures in Help ▸ Thank you (`pic/credits/`)
 
 Each is credited in the window under the picture; `pic/credits/README.txt`
-has the links. Resized and recompressed; the FujiNet logo is drawn white for
-the window's black background, and the Apple //c photo is cropped.
+has the links and what was done to each. Prepared for the window's black
+background: objects and logos cut out on transparency, photographs cropped,
+resized and lightly level-corrected; nothing redrawn. The FujiNet logo is
+drawn white, and the Le Chat Mauve cat has a thin lilac line around it so its
+black outlines stay visible.
 
 | File | Licence | Author / source |
 |---|---|---|
 | `woz_1983.jpg` | CC BY 2.0 | Alan Light, Wikimedia Commons `File:Steve_Wozniak,_1983.jpg` |
-| `disk_ii_card.jpg` | CC BY-SA 4.0 | Erkaha, Commons `File:Interface_Card_-_Disk_II_Interface_Apple2.jpg` |
-| `apple_iic.jpg` | Public domain | Emiliano Russo (verdebinario), Commons `File:Apple_IIc.jpg` |
-| `mos_6502.jpg` | CC BY-SA 3.0 | Dirk Oppelt, Commons `File:MOS_6502AD_4585_top.jpg` |
+| `disk_ii_card.png` | CC BY-SA 4.0 | Erkaha, Commons `File:Interface_Card_-_Disk_II_Interface_Apple2.jpg` |
+| `apple_iic.png` | CC0 1.0 | Benoît Prieur, Commons `File:Apple_Museum_(Prague)_Apple_IIc_(1984).jpg` |
+| `mos_6502.png` | CC BY-SA 3.0 | Dirk Oppelt, Commons `File:MOS_6502AD_4585_top.jpg` |
 | `apple_1.jpg` | CC BY-SA 4.0 | The wub, Commons `File:Apple-1,_1976,_Computer_History_Museum.jpg` |
-| `mockingboard_v1.jpg` | Public domain | Reinraum, Commons `File:Mockingboard_V1.jpg` |
+| `mockingboard_v1.png` | Public domain | Reinraum, Commons `File:Mockingboard_V1.jpg` |
 | `mame_logo.png` | CC0 1.0 | MAME's documentation, `docs/source/images/MAMElogo.svg`; MAME is a registered trademark |
 | `applewin_logo.png` | GPL-2.0 | AppleWin, `resource/ApplewinLogo.bmp` |
 | `fujinet_logo.png` | GPL-3.0 | FujiNet firmware, `data/webui/template/www/logo.svg` |
 | `adtpro_icon.png` | GPL-2.0-or-later | ADTPro 2.1.0, `org/adtpro/resources/ADTPro.png` |
-| `jim_sather.jpg` | the author's | an illustration he made (2026-12-08), captioned as one |
-| `le_chat_mauve.jpg` | Le Chat Mauve's | the company's cat, resized from `pic/Le Chat Mauve - Logo 3.jpg`; credited to them in the window |
+| `jim_sather.jpg` | used in POM2's credits with the owner's permission; rights remain with the artist | an illustration by the artist Khaibitgfx, supplied by POM2's author; cropped only |
+| `le_chat_mauve.png` | Le Chat Mauve's | the company's cat, from `pic/Le Chat Mauve - Logo 3.jpg`; credited to them in the window |
 | `disk_ii_art.png` | MIT | from `pic/retro/` (below) |
-| `iic_at_home.jpg`, `disk_ii_system_master.jpg`, `imagewriter_ii.jpg` | the author's | resized from his photographs in `pic/` |
+| `imagewriter_ii.png` | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) | Museum Rotterdam (inventory 78017-B), Commons `File:Printer_behorend_bij_Apple_Macintosh_Plus_computer,_objectnr_78017-B.JPG`; cut out from its black background and reduced |
+| `iic_at_home.jpg`, `disk_ii_system_master.png` | the author's | from his photographs in `pic/` |
 
 ## Retro monitor and drive illustrations
 
@@ -123,7 +127,10 @@ geometry. Their reference photographs are not distributed in this directory.
 ADTPro 2.1.0's Speediboot files, unmodified, from `lib/ADTPro-2.1.0.jar`
 (`org/adtpro/resources/`): the Monitor loader `grub2.dmp`, the client
 `adtpro.raw`, the VSDrive driver `vsdrive_speed.raw`, `BSpeed.raw` (BASIC.SYSTEM)
-and `PDSpeed.raw` (ProDOS 8 2.4.2). GPL-2.0-or-later, licence in
+and `PDSpeed.raw` (ProDOS 8 2.4.2); and, from the same folder of the same
+jar, its audio-bootstrap files, read by the Apple's Monitor from its cassette
+input: `PD.raw` (ProDOS 8 2.4.2), `adtproaud.raw` and `adtproeth.raw` (the
+cassette and Ethernet clients). GPL-2.0-or-later, licence in
 `adtpro/LICENSE-ADTPro.txt`, sources at the
 [v_2_1_0 tag](https://github.com/ADTPro/adtpro/tree/v_2_1_0). The ADTPro Server
 (Tools ▸ ADTPro Server) sends them to an Apple II that starts with no disk.

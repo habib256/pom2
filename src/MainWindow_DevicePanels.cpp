@@ -22,6 +22,7 @@
 
 #include "FilePathPicker.h"
 #include "MainWindow.h"
+#include "adtpro/AdtProServer_ImGui.h"
 #include "DevicePanelCoordinator.h"
 #include "EmulationController.h"
 
@@ -53,7 +54,8 @@
 #include "SuperSerialCard.h"
 #include "UthernetCard.h"
 #include "UthernetIICard.h"
-#include "VsDriveTransport.h"
+#include "adtpro/AdtBootstrap.h"
+#include "adtpro/AdtMachineTransport.h"
 
 #include "imgui.h"
 #include "Utf8Path.h"
@@ -149,7 +151,7 @@ void MainWindow::renderSscPanelWindow()
         const auto& counters = traffic.frozen ? traffic.held : ssc.diagnostics;
 
         ImGui::PushID(slot);
-        ImGui::TextWrapped("Slot %d · %s", slot, ssc.vsDriveActive ? "VSDrive active" :
+        ImGui::TextWrapped("Slot %d · %s", slot, ssc.vsDriveActive ? "ADTPro Server active" :
                            connected ? "Client connected" : listening ? "Waiting for client" : "Listener stopped");
         const auto& lines = ssc.diagnostics.lines;
         if (ssc.diagnostics.baud > 0)
@@ -255,7 +257,7 @@ void MainWindow::renderSscPanelWindow()
 
                 if (ssc.vsDriveActive) ImGui::EndDisabled();
                 if (ssc.vsDriveActive) {
-                    ImGui::TextWrapped("Internal VSDrive host is using this serial port.");
+                    // Said once, below ("POM2's ADTPro Server is on this port").
                 } else if (listening) {
                     ImGui::TextWrapped("Connect from a host terminal:");
                     ImGui::TextWrapped("  telnet 127.0.0.1 %d", ssc.port);
@@ -285,70 +287,22 @@ void MainWindow::renderSscPanelWindow()
                                       "XMODEM / Kermit / ADTPro / any binary protocol.");
                 }
 
-                // ADTPro VSDrive protocol, served locally by the emulated serial
-                // port. The guest still needs its VDrive driver (A2FileCommander
-                // installs one); this panel selects the host's two ProDOS images.
-                {
-                    using PathBuffers = std::array<std::array<char, 1024>, 2>;
-                    static std::map<int, PathBuffers> pathDrafts;
-                    static std::map<int, std::array<bool, 2>> readOnlyDrafts;
-                    static uint32_t pathSeedGen = 0;
-                    if (pathSeedGen != mediaPanelSeedGen_) {
-                        pathSeedGen = mediaPanelSeedGen_;
-                        pathDrafts.clear();
-                        readOnlyDrafts.clear();
-                    }
-                    auto [pathIt, inserted] = pathDrafts.try_emplace(slot);
-                    if (inserted) {
-                        for (int drive = 0; drive < 2; ++drive) {
-                            const std::string key = "vsdrive_path" +
-                                std::to_string(drive + 1) + "_slot" + std::to_string(slot);
-                            const std::string path = ssc.vsDriveActive
-                                ? ssc.vsDrivePaths[drive]
-                                : (settings ? settings->getString(key, "") : "");
-                            std::strncpy(pathIt->second[drive].data(), path.c_str(),
-                                         pathIt->second[drive].size() - 1);
-                            readOnlyDrafts[slot][drive] = ssc.vsDriveActive
-                                ? ssc.vsDriveReadOnly[drive]
-                                : (settings && settings->getBool(
-                                    "vsdrive_read_only" + std::to_string(drive + 1) +
-                                    "_slot" + std::to_string(slot), false));
-                        }
-                    }
-                    ImGui::Separator();
-                    ImGui::TextUnformatted("VSDrive");
-                    for (int drive = 0; drive < 2; ++drive) {
-                        ImGui::PushID(drive);
-                        ImGui::Text("Drive %d", drive + 1);
-                        const float browseWidth = pom2::nativeFileDialogAvailable()
-                            ? ImGui::CalcTextSize("Browse...").x + 2 * ImGui::GetStyle().FramePadding.x +
-                                ImGui::GetStyle().ItemSpacing.x
-                            : 0.0f;
-                        ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - browseWidth));
-                        ImGui::InputText("##drive_path", pathIt->second[drive].data(),
-                                         pathIt->second[drive].size());
-                        pom2::browseFilePath(false, "Choose VSDrive volume", "po,hdv,2mg", pathIt->second[drive]);
-                        ImGui::SameLine();
-                        ImGui::Checkbox("Read only", &readOnlyDrafts[slot][drive]);
-                        ImGui::PopID();
-                    }
-#ifdef __EMSCRIPTEN__
-                    ImGui::BeginDisabled();
+                // POM2's ADTPro server (VSDrive, the client's transfers,
+                // Speediboot) has its own window since 2026-12-08: this
+                // card's panel only says when it is the port's transport.
+                // Not in the browser: no host serial port and no worker
+                // thread there, so neither server can start (the panel is
+                // hidden from the menus for the same reason).
+#ifndef __EMSCRIPTEN__
+                ImGui::Separator();
+                if (ssc.vsDriveActive)
+                    ImGui::TextWrapped("POM2's ADTPro Server is on this port.");
+                if (ImGui::Button("ADTPro Server..."))
+                    show(pom2::PanelId::AdtProServer) = true;
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Disk transfers, VSDrive volumes and Speediboot for the\n"
+                                      "Apple II in POM2 (or a real one): Tools > ADTPro Server.");
 #endif
-                    if (ssc.vsDriveActive) {
-                        if (ImGui::Button("Stop VSDrive")) cmd.requestStopVsDrive = true;
-                    } else if (ImGui::Button("Start VSDrive")) {
-                        cmd.requestStartVsDrive = true;
-                        for (int drive = 0; drive < 2; ++drive) {
-                            cmd.vsDrivePaths[drive] = pathIt->second[drive].data();
-                            cmd.vsDriveReadOnly[drive] = readOnlyDrafts[slot][drive];
-                        }
-                    }
-#ifdef __EMSCRIPTEN__
-                    ImGui::EndDisabled();
-                    ImGui::TextDisabled("VSDrive host unavailable in the browser build.");
-#endif
-                }
 
                 if (ssc.vsDriveActive) ImGui::BeginDisabled();
                 bool tap = ssc.printerTap;
@@ -463,7 +417,7 @@ void MainWindow::renderSscPanelWindow()
         if (r.startAttempted && !r.startSucceeded) {
             tapeStatusMessage = r.error.empty()
                 ? "SSC slot " + std::to_string(cmd.slot) + ": bind failed (port busy?)"
-                : "VSDrive: " + r.error;
+                : "ADTPro Server: " + r.error;
             tapeStatusUntil   = lastFrameTime + 4.0;
         }
     }
@@ -1159,11 +1113,28 @@ void MainWindow::startDeferredSscListeners()
             std::array<bool, 2> readOnly{
                 settings->getBool("vsdrive_read_only1" + suffix, false),
                 settings->getBool("vsdrive_read_only2" + suffix, false)};
+            // The whole ADTPro server, as the window starts it: the volumes,
+            // the folder (adtpro_folder, else POM2's ADTPro folder) and the
+            // Speediboot files.
+            pom2::AdtEngine::Config adt;
+            adt.volumes = paths;
+            adt.readOnly = readOnly;
+            adt.folder = settings->getString("adtpro_folder", "");
+            if (adt.folder.empty()) adt.folder = pom2::defaultAdtFolder();
             std::string error;
-            auto transport = pom2::makeVsDriveTransport(*card, paths, error, readOnly);
+            adt.bootstrap = pom2::loadAdtBootstrapFiles(error);
+            error.clear();
+            auto transport = pom2::makeAdtTransport(*card, adt, error);
             if (!transport) {
-                pom2::log().warn("VSDrive", "slot " + std::to_string(slot) +
+                pom2::log().warn("ADTPro", "slot " + std::to_string(slot) +
                                   ": " + error);
+                // Said where the user looks, not only in the log: the status
+                // line now, and the ADTPro Server window when it is opened
+                // (a volume moved or deleted since, or now also in a drive).
+                const std::string said = "The ADTPro server saved for the serial port in slot " +
+                                         std::to_string(slot) + " did not start: " + error;
+                tapeStatusMessage = said;
+                pom2::AdtProServerPanel::postMachineNotice(said);
                 continue;
             }
             card->setTransport(std::move(transport));
@@ -1172,9 +1143,13 @@ void MainWindow::startDeferredSscListeners()
             if (!card->builtInPort())
                 card->setMode(SuperSerialCard::Mode::Communications);
             card->setPrinterTap(false);
-            if (!card->startListening(0))
-                pom2::log().warn("VSDrive", "slot " + std::to_string(slot) +
-                                  ": host did not start");
+            if (!card->startListening(0)) {
+                pom2::log().warn("ADTPro", "slot " + std::to_string(slot) +
+                                  ": the server did not start");
+                tapeStatusMessage = "The ADTPro server saved for the serial port in slot " +
+                                    std::to_string(slot) + " did not start.";
+                pom2::AdtProServerPanel::postMachineNotice(tapeStatusMessage);
+            }
 #endif
             continue;
         }

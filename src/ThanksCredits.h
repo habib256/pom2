@@ -147,7 +147,7 @@ inline constexpr CreditLine kThanksCredits[] = {
     {0, "Walt Broedner|IOU and MMU"},
     {3, ""},
     {4, "apple2c"},
-    {2, "the Apple //c - Emiliano Russo, verdebinario, public domain"},
+    {2, "the Apple //c - photo Beno\xC3\xAEt Prieur, CC0 1.0"},
     {0, "Ernie Beernink|the //c firmware"},
     {0, "James Huston|the //c firmware"},
     {0, "Bruce Tognazzini|MouseText"},
@@ -260,10 +260,11 @@ inline constexpr CreditLine kThanksCredits[] = {
 
     {1, "Documentation, dumps and measurements"},
     {3, ""},
-    // The author's own picture of Jim Sather (2026-12-08), captioned as an
-    // illustration: the other pictures here are photographs.
+    // Jim Sather by the artist Khaibitgfx, supplied by the owner for these
+    // credits (2026-12-08) and captioned as an illustration: the other
+    // pictures here are photographs. Cropped only.
     {4, "sather"},
-    {2, "Jim Sather - illustration by Arnaud Verhille"},
+    {2, "Jim Sather - illustration by Khaibitgfx"},
     {0, "Jim Sather|Understanding the Apple II / IIe"},
     {0, "Linards Ticmanis|video timing"},
     {0, "Steve Chamberlin / BMOW|the Liron ROM dump, Floppy Emu"},
@@ -323,7 +324,7 @@ inline constexpr CreditLine kThanksCredits[] = {
     {0, "Oscar Casamitjana|apple2e-emulator artwork"},
     {3, ""},
     {4, "imagewriter"},
-    {2, "the ImageWriter II - photo Arnaud Verhille"},
+    {2, "the ImageWriter II - photo Museum Rotterdam, CC BY-SA 3.0"},
     {0, "Scott Lawrence|ImageWriter II recordings"},
     {3, ""},
     {0, "Omar Cornut|Dear ImGui"},

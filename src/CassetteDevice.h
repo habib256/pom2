@@ -48,6 +48,7 @@
 #define POM2_CASSETTE_DEVICE_H
 
 #include "AudioSource.h"
+#include "CassetteLine.h"
 #include "CpuClock.h"
 #include "third_party/miniaudio.h"
 
@@ -142,6 +143,12 @@ public:
             advancePlayback(static_cast<uint32_t>(cycles));
         currentCycle += static_cast<uint32_t>(cycles);
     }
+
+    /// Plug something else than the deck into the two jacks (CassetteLine.h:
+    /// the ADTPro Server's audio modem); null puts the deck back. Under
+    /// `stateMutex` when the deck is wired to a machine. Not saved.
+    void setLine(pom2::CassetteLine* line) { line_ = line; }
+    pom2::CassetteLine* line() const { return line_; }
 
     /// $C060 read: bit-7 = sign of the cassette input comparator.
     uint8_t readTapeInput();
@@ -340,6 +347,7 @@ private:
     static std::string lookupTapeInfo(const std::string& path);
 
 private:
+    pom2::CassetteLine* line_ = nullptr;   // non-owning; see setLine
     bool detachedSession_ = false;
     bool audioAvailable = false;
     bool autoRewindEnabled = false;     // see setAutoRewind

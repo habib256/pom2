@@ -21,6 +21,7 @@
 #include "SerialPort.h"
 
 #include <chrono>
+#include <thread>
 
 #include <algorithm>
 
@@ -57,6 +58,7 @@ namespace pom2 {
 
 SerialPort::~SerialPort() = default;
 std::vector<SerialPort::Info> SerialPort::enumerate() { return {}; }
+std::vector<SerialPort::Info> SerialPort::enumerateCables() { return {}; }
 bool SerialPort::open(const std::string&, int)
 { lastError_ = "serial ports are not available in this build"; return false; }
 bool SerialPort::isOpen() const { return false; }
@@ -68,9 +70,38 @@ int  SerialPort::readSome(uint8_t*, std::size_t, int) { return -1; }
 bool SerialPort::setDtr(bool) { return false; }
 bool SerialPort::setRts(bool) { return false; }
 bool SerialPort::getModemLines(bool&, bool&) const { return false; }
+bool SerialPort::setBaud(int) { return false; }
+bool SerialPort::drain(int, const std::atomic<bool>*) { return false; }
+bool SerialPort::discardInput() { return false; }
+bool SerialPort::setHardwareFlow(bool) { return false; }
 void SerialPort::setError(const std::string& what) { lastError_ = what; }
 
-#else // POM2_HAS_SERIAL
+#endif
+
+bool SerialPort::isCableDeviceName(const std::string& name)
+{
+    if (name.compare(0, 3, "cu.") != 0) return false;
+    std::string n = name;
+    std::transform(n.begin(), n.end(), n.begin(),
+                   [](unsigned char c) { return static_cast<char>(::tolower(c)); });
+    // The system's own, never a cable: the Bluetooth listener, the kernel's
+    // debug consoles.
+    return n.find("bluetooth-incoming-port") == std::string::npos &&
+           n.find("debug-console") == std::string::npos && n.find("wlan-debug") == std::string::npos;
+}
+
+bool SerialPort::isLikelyAdapter(const std::string& path)
+{
+    std::string n = path.substr(path.find_last_of("/\\") + 1);
+    std::transform(n.begin(), n.end(), n.begin(),
+                   [](unsigned char c) { return static_cast<char>(::tolower(c)); });
+    if (n.compare(0, 3, "cu.") != 0) return true;       // not a macOS name: Linux, Windows
+    for (const char* mark : {"usb", "slab_", "pl2303", "keyserial", "ftdi", "serial"})
+        if (n.find(mark) != std::string::npos) return true;
+    return false;
+}
+
+#if POM2_HAS_SERIAL
 
 void SerialPort::setError(const std::string& what) { lastError_ = what; }
 
@@ -167,6 +198,52 @@ std::vector<SerialPort::Info> SerialPort::enumerate()
                        [](unsigned char c) { return static_cast<char>(::tolower(c)); });
         return d.find("fujinet") != std::string::npos ||
                d.find("fujiapple") != std::string::npos;
+    });
+    return out;
+}
+
+std::vector<SerialPort::Info> SerialPort::enumerateCables()
+{
+    std::vector<Info> out;
+#ifdef __APPLE__
+    // cu.* ONLY (trap 3), and every one of them: an adapter's name is its
+    // driver's business (cu.usbserial-*, cu.KeySerial1, cu.PL2303-*, …).
+    for (const auto& p : scanDir("/dev", { "cu." }))
+        if (isCableDeviceName(p.substr(p.find_last_of('/') + 1)))
+            out.push_back({ p, isLikelyAdapter(p) ? p : p + "  (not a USB adapter by its name: Bluetooth?)" });
+    // The adapters first: cu.* also names every paired Bluetooth device.
+    std::stable_partition(out.begin(), out.end(), [](const Info& i) { return isLikelyAdapter(i.path); });
+#else
+    const auto have = [&out](const std::string& path) {
+        return std::any_of(out.begin(), out.end(), [&path](const Info& i) { return i.path == path; });
+    };
+    for (const auto& link : scanDir("/dev/serial/by-id", { "" })) {
+        const std::string base = link.substr(link.find_last_of('/') + 1);
+        if (base == "." || base == "..") continue;
+        out.push_back({ link, base });
+    }
+    // The plain names too when by-id gave nothing (it lists the same USB
+    // devices), and the built-in ports that are really there: a ttyS* node
+    // exists for every port the kernel COULD have, so only one that opens
+    // and answers as a terminal is listed.
+    if (out.empty())
+        for (const auto& p : scanDir("/dev", { "ttyACM", "ttyUSB" })) out.push_back({ p, p });
+    for (const auto& p : scanDir("/dev", { "ttyS" })) {
+        if (have(p)) continue;
+        const int fd = ::open(p.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
+        if (fd < 0) continue;
+        termios t{};
+        const bool real = ::tcgetattr(fd, &t) == 0;
+        ::close(fd);
+        if (real) out.push_back({ p, p + " (built-in port)" });
+    }
+#endif
+    // A FujiNet is no serial cable: last.
+    std::stable_partition(out.begin(), out.end(), [](const Info& i) {
+        std::string d = i.description;
+        std::transform(d.begin(), d.end(), d.begin(),
+                       [](unsigned char c) { return static_cast<char>(::tolower(c)); });
+        return d.find("fujinet") == std::string::npos && d.find("fujiapple") == std::string::npos;
     });
     return out;
 }
@@ -383,6 +460,84 @@ bool SerialPort::setRts(bool on)
     return ::ioctl(fd_, on ? TIOCMBIS : TIOCMBIC, &bits) == 0;
 }
 
+bool SerialPort::setBaud(int baud)
+{
+    if (fd_ < 0) return false;
+    const speed_t speed = baudConstant(baud);
+    if (speed == 0) {
+        setError("unsupported baud rate " + std::to_string(baud));
+        return false;
+    }
+    termios tio{};
+    if (::tcgetattr(fd_, &tio) != 0) {
+        setError(path_ + ": tcgetattr: " + std::strerror(errno));
+        return false;
+    }
+    ::cfsetispeed(&tio, speed);
+    ::cfsetospeed(&tio, speed);
+    // TCSANOW: the caller drains first (drain(), bounded). TCSADRAIN here
+    // waited in the kernel with no bound and no way out when RTS/CTS held
+    // the output back — the thread could not be stopped (bug hunt
+    // 2026-12-08).
+    if (::tcsetattr(fd_, TCSANOW, &tio) != 0) {
+        setError(path_ + ": tcsetattr: " + std::strerror(errno));
+        return false;
+    }
+    return true;
+}
+
+bool SerialPort::drain(int stallMs, const std::atomic<bool>* abort)
+{
+    if (fd_ < 0) return false;
+    // Not tcdrain(): it sleeps in the kernel until the queue is empty, with
+    // no bound, and under RTS/CTS with the peer's line low that is forever.
+    // The queue is watched instead, and given up once it stands still.
+    using Clock = std::chrono::steady_clock;
+    int last = -1;
+    auto moved = Clock::now();
+    for (;;) {
+        int queued = 0;
+        if (::ioctl(fd_, TIOCOUTQ, &queued) != 0) return true;   // no queue to ask: nothing to wait on
+        if (queued <= 0) return true;
+        if (abort && abort->load(std::memory_order_relaxed)) break;
+        const auto now = Clock::now();
+        if (queued != last) {
+            last = queued;
+            moved = now;
+        } else if (now - moved >= std::chrono::milliseconds(stallMs)) {
+            setError(path_ + ": " + std::to_string(queued) +
+                     " bytes not sent (is the handshake line held low?)");
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ::tcflush(fd_, TCOFLUSH);   // they must not leave at the next speed
+    return false;
+}
+
+bool SerialPort::discardInput()
+{
+    if (fd_ < 0) return false;
+    return ::tcflush(fd_, TCIFLUSH) == 0;
+}
+
+bool SerialPort::setHardwareFlow(bool on)
+{
+    if (fd_ < 0) return false;
+    termios tio{};
+    if (::tcgetattr(fd_, &tio) != 0) {
+        setError(path_ + ": tcgetattr: " + std::strerror(errno));
+        return false;
+    }
+    if (on) tio.c_cflag |= static_cast<tcflag_t>(CRTSCTS);
+    else    tio.c_cflag &= static_cast<tcflag_t>(~CRTSCTS);
+    if (::tcsetattr(fd_, TCSANOW, &tio) != 0) {
+        setError(path_ + ": tcsetattr: " + std::strerror(errno));
+        return false;
+    }
+    return true;
+}
+
 bool SerialPort::getModemLines(bool& dtrOut, bool& rtsOut) const
 {
     if (fd_ < 0) return false;
@@ -472,6 +627,13 @@ std::vector<SerialPort::Info> SerialPort::enumerate()
                d.find("acm") != std::string::npos;
     });
     return out;
+}
+
+std::vector<SerialPort::Info> SerialPort::enumerateCables()
+{
+    // The registry lists every COM port there is. A FujiNet is not told
+    // apart from an adapter there (both are usbser devices).
+    return enumerate();
 }
 
 bool SerialPort::open(const std::string& path, int baud)
@@ -655,6 +817,83 @@ bool SerialPort::setRts(bool on)
 {
     if (!isOpen()) return false;
     return EscapeCommFunction(H(handle_), on ? SETRTS : CLRRTS) != 0;
+}
+
+bool SerialPort::setBaud(int baud)
+{
+    if (!isOpen()) return false;
+    // The caller drains first (drain(), bounded): FlushFileBuffers here
+    // waited with no bound when RTS/CTS held the output back.
+    DCB dcb{};
+    dcb.DCBlength = sizeof(dcb);
+    if (!GetCommState(H(handle_), &dcb)) {
+        setError(path_ + ": GetCommState: " + win32ErrorText(GetLastError()));
+        return false;
+    }
+    dcb.BaudRate = static_cast<DWORD>(baud);
+    if (!SetCommState(H(handle_), &dcb)) {
+        setError(path_ + ": SetCommState: " + win32ErrorText(GetLastError()));
+        return false;
+    }
+    return true;
+}
+
+bool SerialPort::drain(int stallMs, const std::atomic<bool>* abort)
+{
+    if (!isOpen()) return false;
+    // Not FlushFileBuffers: no bound (see the POSIX form).
+    using Clock = std::chrono::steady_clock;
+    DWORD last = MAXDWORD;
+    auto moved = Clock::now();
+    for (;;) {
+        DWORD errors = 0;
+        COMSTAT stat{};
+        if (!ClearCommError(H(handle_), &errors, &stat)) {
+            setError(path_ + ": ClearCommError: " + win32ErrorText(GetLastError()));
+            return false;
+        }
+        if (stat.cbOutQue == 0) return true;
+        if (abort && abort->load(std::memory_order_relaxed)) break;
+        const auto now = Clock::now();
+        if (stat.cbOutQue != last) {
+            last = stat.cbOutQue;
+            moved = now;
+        } else if (now - moved >= std::chrono::milliseconds(stallMs)) {
+            setError(path_ + ": " + std::to_string(stat.cbOutQue) +
+                     " bytes not sent (is the handshake line held low?)");
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    PurgeComm(H(handle_), PURGE_TXABORT | PURGE_TXCLEAR);   // not at the next speed
+    return false;
+}
+
+bool SerialPort::discardInput()
+{
+    if (!isOpen()) return false;
+    return PurgeComm(H(handle_), PURGE_RXCLEAR) != 0;
+}
+
+bool SerialPort::setHardwareFlow(bool on)
+{
+    if (!isOpen()) return false;
+    DCB dcb{};
+    dcb.DCBlength = sizeof(dcb);
+    if (!GetCommState(H(handle_), &dcb)) {
+        setError(path_ + ": GetCommState: " + win32ErrorText(GetLastError()));
+        return false;
+    }
+    // SetCommState re-applies the DTR/RTS controls: keep RTS asserted when
+    // the handshake is off (the ADTPro server's line is up), DTR enabled.
+    dcb.fOutxCtsFlow = on ? TRUE : FALSE;
+    dcb.fRtsControl  = on ? RTS_CONTROL_HANDSHAKE : RTS_CONTROL_ENABLE;
+    dcb.fDtrControl  = DTR_CONTROL_ENABLE;
+    if (!SetCommState(H(handle_), &dcb)) {
+        setError(path_ + ": SetCommState: " + win32ErrorText(GetLastError()));
+        return false;
+    }
+    return true;
 }
 
 bool SerialPort::getModemLines(bool&, bool&) const

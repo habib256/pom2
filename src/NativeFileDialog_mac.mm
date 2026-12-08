@@ -33,4 +33,24 @@ FileDialogResult nativeFileDialog(bool save, const std::string& title,
         return FileDialogResult::Selected;
     }
 }
+
+FileDialogResult nativeFolderDialog(const std::string& title, const std::string& directory,
+                                    std::string& path)
+{
+    path.clear();
+    @autoreleasepool {
+        NSOpenPanel* panel = [NSOpenPanel openPanel];
+        panel.title = [NSString stringWithUTF8String:title.c_str()];
+        panel.canChooseFiles = NO;
+        panel.canChooseDirectories = YES;
+        panel.canCreateDirectories = YES;
+        panel.allowsMultipleSelection = NO;
+        if (!directory.empty())
+            panel.directoryURL = [NSURL fileURLWithPath:[NSString stringWithUTF8String:directory.c_str()] isDirectory:YES];
+        if ([panel runModal] != NSModalResponseOK) return FileDialogResult::Cancelled;
+        if (!panel.URL.isFileURL) return FileDialogResult::Unavailable;
+        path = panel.URL.fileSystemRepresentation;
+        return FileDialogResult::Selected;
+    }
+}
 }

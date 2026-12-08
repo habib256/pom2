@@ -244,26 +244,28 @@ bool imageMountedElsewhere(EmulationController& ctrl, const std::string& path,
                        "image would each write their own view of the disk into it";
         return true;
     }
-    // A file this process SERVES to a real Apple II (Tools > Real hardware,
+    // A file this process SERVES to a real Apple II (Tools > ADTPro Server,
     // ServedMediaFiles.h) is in no drive, and the server writes the Apple's
     // blocks into it: a drive mounting it made two writers of one file, and
     // the server's writes, recorded as this process's own, were then taken
     // by the drive's commit for its own (2026-12-04). Refused whatever the
     // drive and whatever the volume's "Read only" tick, as a second mount.
     if (std::string server; pom2::mediaFileServed(path, &server)) {
-        error = path + " is being served to a real Apple II by " + server +
-                " — stop serving it there first: the real Apple's writes and "
-                "the emulated one's would go into one file";
+        // `server` says which server and which Apple II (the real one, or
+        // the one in POM2 on its serial port, network card or cassette).
+        error = path + " is being served by " + server +
+                " — stop that server first: its Apple II's writes and this "
+                "drive's would go into one file";
         return true;
     }
     // The same file served by ANOTHER POM2 on this computer — `pom2_adt`, or
-    // another window's Real hardware server: its "served" lock says so
+    // another window's ADTPro Server: its "served" lock says so
     // (ServedMediaFiles.h). Until 2026-12-04 nothing refused it and the two
     // processes each diverted to a `.guest-…` copy. File I/O (the lock
     // folder): this function is called with no lock held.
     if (pom2::mediaFileServedElsewhere(path)) {
-        error = path + " is being served to a real Apple II by another POM2 on this "
-                       "computer (its Real hardware window, or pom2_adt) — stop "
+        error = path + " is being served by another POM2 on this "
+                       "computer (its ADTPro Server window, or pom2_adt) — stop "
                        "serving it there first";
         return true;
     }
@@ -358,12 +360,12 @@ void dropDuplicateMounts(SlotBus& bus, std::vector<std::string>* warnings)
 {
     std::vector<std::pair<std::string, std::string>> seen;   // path, where
     auto claim = [&](const std::string& path, const std::string& where) {
-        // A file the Real hardware server is serving is no drive's either
+        // A file the ADTPro Server is serving is no drive's either
         // (ServedMediaFiles.h): a slot rebuild or a profile switch that
         // reloads a remembered path must not take it back while it is served.
         if (std::string server; pom2::mediaFileServed(path, &server)) {
             if (warnings)
-                warnings->push_back(where + ": " + path + " is being served to a real Apple II by " +
+                warnings->push_back(where + ": " + path + " is being served by " +
                                     server + " — left empty");
             log().warn("Storage", where + ": " + path + " is served by " + server + "; left empty");
             return false;

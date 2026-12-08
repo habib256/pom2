@@ -89,7 +89,7 @@
 #include <string_view>
 #include <vector>
 
-namespace pom2 { class SuperSerialTransport; class SerialMachinePeer; }
+namespace pom2 { class SuperSerialTransport; class SerialMachinePeer; class AdtEngine; }
 
 class SuperSerialCard : public SlotPeripheral
 {
@@ -168,6 +168,7 @@ public:
     ///
     ///   Auto            POM2's historical model: DCD+DSR active while a
     ///                   telnet peer is connected or the printer tap is armed
+    ///                   (then following the printer's DTR, setPrinterDtr)
     ///                   (or `setModemLinesTied`), CTS always active.
     ///   Nothing         no cable. On an SSC every input reads ACTIVE: the
     ///                   card has 15 kΩ pull-ups to +12 V on CTS, DCD and
@@ -175,7 +176,9 @@ public:
     ///                   like a ready device and PR#n prints into the void.
     ///                   (A //c port: DCD inactive, see below.)
     ///   PrinterReady    a printer on the usual null-modem printer cable: its
-    ///                   DTR (pin 20) drives DCD and DSR, CTS active.
+    ///                   DTR drives DCD and DSR, CTS active — live, from the
+    ///                   ImageWriter's handshake (setPrinterDtr; [B]
+    ///                   ImageWriter II Technical Reference Table E-3 p. 189).
     ///   PrinterOffline  the same printer offline, out of paper or buffer
     ///                   full: it drops DTR, so DCD and DSR go inactive; CTS
     ///                   stays active. The Apple firmware waits (`$CAF5`).
@@ -185,7 +188,9 @@ public:
     ///
     /// On a //c port (`setBuiltInPort`) only DCD comes from the cable — its
     /// CTS is grounded and its DSR is not on the connector — so there the
-    /// explicit cables set DCD alone, CTS stays active and DSR reads inactive.
+    /// explicit cables set DCD alone, CTS stays active, and DSR reads
+    /// inactive on port 1 and ACTIVE on port 2 (the keyboard strobe idles
+    /// active: ADTPro's //c loader waits for it; inputLinesLocked).
     enum class Cable : uint8_t {
         Auto, Nothing, PrinterReady, PrinterOffline, Modem, NullModem,
     };
@@ -249,6 +254,10 @@ public:
     bool vsDriveActive() const;
     std::string vsDrivePath(int drive) const;
     bool vsDriveReadOnly(int drive) const;
+    /// POM2's ADTPro server on this card, when it is the transport (UI
+    /// thread, like every transport access); null otherwise.
+    pom2::AdtEngine* adtEngine();
+    std::string adtFolder() const;
     uint16_t getPort()      const { return port;       }
     uint64_t bytesRx()      const { return rxCount;    }
     uint64_t bytesTx()      const { return txCount;    }
@@ -344,6 +353,24 @@ public:
     size_t drainPrinterSpoolFrom(size_t from, std::vector<uint8_t>& out) const;
     size_t printerSpoolBytes() const;
     void   clearPrinterSpool();
+
+    /// The ImageWriter's DTR as Apple's cable lands it on this port
+    /// (ImageWriterSerialLink.h). [B] ImageWriter II Technical Reference
+    /// Table E-3 p. 189 (page image): the printer's DTR (mini-circular pin 1,
+    /// an output, Table E-2) goes to "DSR ... 6" and "DCD ... 8" of the
+    /// computer's RS-232 connector, "Connect together at DB25" — so on a
+    /// card it is DCD and DSR, the two lines `Cable::PrinterOffline` drops;
+    /// on a //c port only DCD reaches the ACIA (inputLinesLocked). Applies
+    /// with the tap armed under `Cable::Auto` and under `PrinterReady`.
+    /// Default ready: nothing changes unless the printer's real handshake is
+    /// on (`imagewriter_backpressure`).
+    void setPrinterDtr(bool ready);
+    bool printerDtr() const;
+    /// Characters the printer sends back (XON / XOFF, the `ESC ?` answer):
+    /// delivered to the receiver one character time apart at the programmed
+    /// rate, in MACHINE cycles (advanceCycles), like a machine peer's.
+    void   queuePrinterReply(const uint8_t* data, size_t n);
+    size_t pendingPrinterReply() const;
 
     /// Telnet RX line-ending normaliser (drop NUL, CR LF → CR, LF → CR).
     /// Public + static so it is unit-testable in isolation; the RX worker
@@ -698,6 +725,7 @@ private:
     std::atomic<bool>        machinePeerArmed_{false};
     double                   peerTxAcc_ = 0.0;
     double                   peerRxAcc_ = 0.0;
+    double                   peerPollAcc_ = 0.0;   ///< cycles since the last pollToGuest
     std::deque<uint8_t>      peerRx_;
     /// serviceMachinePeer feeds the peer nothing while `peerRx_` holds more
     /// than this (one 522-byte VSDrive answer and change): back-pressure.
@@ -839,6 +867,19 @@ private:
     // once so it is not silent, but only once (a guest that trips it will
     // trip it again immediately, and a log storm helps nobody).
     bool   printerSpoolTrimWarned_ = false;
+    // What the printer side was before POM2's ADTPro server borrowed the
+    // port (setTransport), restored when the server's transport leaves.
+    struct PrinterLinkSaved {
+        bool valid = false, tap = false;
+        Cable cable = Cable::Auto;
+        uint8_t dip1 = 0, dip2 = 0;
+    } printerLinkSaved_;
+    // The printer's side of the cable (setPrinterDtr / queuePrinterReply).
+    bool                 printerDtr_ = true;
+    std::deque<uint8_t>  printerReply_;
+    double               printerReplyAcc_ = 0.0;
+    std::atomic<bool>    printerReplyArmed_{false};
+    void servicePrinterReply(int cycles);
 
     void buildRom();
 };

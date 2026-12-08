@@ -1318,8 +1318,8 @@ void MainWindow::onFileDrop(int count, const char** paths, bool atPointer)
     // A font (.ttf/.ttc/.otf/.bdf) goes to the Paint editor's Text tool; a
     // picture too, when dropped on that editor showing its Text tool.
     if (routePaintFontDrop(count, paths, atPointer)) return;
-    // A .po/.hdv dropped ON the Real hardware window is a volume to serve.
-    if (routeRealHardwareDrop(count, paths, atPointer)) return;
+    // A .po/.hdv/.2mg dropped ON the ADTPro Server window is a volume to serve.
+    if (routeAdtProDrop(count, paths, atPointer)) return;
     if (atPointer && window) {
         double x = 0, y = 0;
         glfwGetCursorPos(window, &x, &y);

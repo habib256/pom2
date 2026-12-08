@@ -10,6 +10,253 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-09 — The ImageWriter II against Apple's manuals
+
+An audit of the printer against the *ImageWriter II Technical Reference* (TR)
+and the *Owner's Manual* (OM), command by command: 86 entries, 74 now correct
+(50 before the audit), none that loses the stream's sync. The matrix, what
+remains and the design for the continuous-form page model are in
+`docs/printer_plan.md` §§ 12-14.
+
+- **What a user will notice.**
+  - **`ESC c` moves no paper** (TR p. 87, Table A-2: "Top of form:
+    Unchanged"; the head returns to the left margin). POM2 used to eject the
+    sheet, a deviation taken so that a short report with no form feed was not
+    lost when the next program sent its init. Nothing is lost now either: the
+    sheet stays on the platen, the next job prints below it, and it reaches
+    the tray at the next form feed, at FORM FEED, at POWER off and at quit —
+    the panel says "A printed sheet is on the platen" and when a new job is
+    continuing on it. **Press FORM FEED between two jobs that must not share
+    a sheet.** A mid-line `ESC c` overprints, as on the printer.
+  - **Print speed follows the font**: draft 250, correspondence 180, NLQ
+    45 cps (OM Table C-1 p. 84), half speed in bold (TR p. 52), 4 in/s paper.
+    The "Print speed" choices are Instant / Real speed / Slow motion; a
+    v1.3.1 setting of "NLQ" is migrated once to Real speed
+    (`imagewriter_speed_by_font`). While printing, the panel says which line
+    and about how long is left.
+  - **One status line, always visible**: off, deselected (panel or the
+    guest's DC3 — Select now takes it back), the Error light of DIP SW2-4
+    closed with no option card (and how to get out), the Apple II waiting on
+    the handshake, a hex dump, printing.
+  - **Print Quality and Line Feed buttons** (deselected only, OM p. 42), the
+    **DIP switches** with the factory setting (TR p. 21), read at power-on,
+    the **hex dump** (SELECT held at power-on, TR pp. 16-17) and a self-test
+    (FORM FEED held; its page is POM2's own — no manual prints it, [F]).
+  - **MouseText** (`ESC &`, and $C0-$DF in 8-bit mode), half-height and
+    scripts at their real size, the draft / NLQ face substitutions, wide and
+    bold bit images.
+- **The serial side.** The printer's DTR (busy under 30 bytes free, ready at
+  100: TR p. 193) reaches the Super Serial Card's DSR and DCD as Apple's
+  cable wires it (TR Table E-3), XON/XOFF when SW2 asks, and `ESC ?` answers
+  "IW10" (+ "C" with the colour ribbon), at the card's rate in machine time.
+  All of it behind the existing "Make the Apple II wait for the printer"
+  option, now offered for every card that honours it; off, a program reads
+  what it read before.
+- **`ESC D` / `ESC Z` read their pattern bytes as 8 bits** (TR pp. 36, 86):
+  `ESC D $80 NUL` could not be reached. The TR itself warns (p. 32) that
+  Applesoft, which sets bit 7 on everything, then flips switch A-8 with any
+  language change — a reviewer printed it: overprinted or double-spaced
+  pages. So with "Line feed after CR" on **Auto** (a host guess standing in
+  for a cable, a card and a DIP switch nobody set) the host keeps deciding
+  and the guest's A-8 is shown, not obeyed; set to On or Off, it behaves as
+  the printer does, the panel says "A-8 changed by the Apple II", and
+  choosing a value takes the switch back.
+- **A port the ADTPro server used prints again**: starting the server on a
+  slot-1 serial port turned the printer tap off and nothing put it back
+  until the next launch (already so in 1.3.1). `SuperSerialCard::setTransport`
+  now restores tap, cable and mode.
+- **Help ▸ Thank you shows a whole ImageWriter II**: Museum Rotterdam's
+  photograph (inventory 78017-B, CC BY-SA 3.0, from Wikimedia Commons), cut
+  out, in place of a close-up nobody could recognise. Credits in
+  `pic/credits/README.txt` and THIRD-PARTY.md.
+- Pinned by `imagewriter_techref`, `imagewriter_serial` and
+  `imagewriter_soak` (30 pages, 1020 numbered lines through every command
+  class, direct and through the cards, with and without the handshake: each
+  line once and in order, the same pages at pacing x1 and x8); probe
+  `imagewriter_ui_probe`.
+
+## 2026-12-09 — The ADTPro Server: three cables, a window for people who are not specialists, two bug hunts
+
+- **Ethernet and cassette.** The server now speaks ADTPro's UDP protocol
+  (`AdtUdpLink`; a real Apple II with an Uthernet) and its audio protocol
+  (`AdtAudioCodec`, `AdtAudioLink`: the host's sound output to CASSETTE IN,
+  CASSETTE OUT to a sound input — `AudioLineOutput`, `AudioCaptureDevice`,
+  on the audio library POM2 already links), with the bare-metal tape
+  bootstrap (`2000.62E7R` …). For the Apple II inside POM2: a virtual host at
+  10.0.2.65 inside the NAT (`AdtGuestUdpBackend` — the loopback fence is not
+  touched) and a line on the cassette deck (`AdtCassetteLine`), both in
+  machine time. Tested with ADTPro's own clients in the emulated machine: a
+  disk each way, byte for byte, over an Uthernet I, an Uthernet II and the
+  cassette ports, and the tape bootstrap on the unenhanced //e ROM
+  (`adt_udp`, `adt_ethernet_guest`, `adt_audio`, `adt_audio_codec`,
+  `adt_cassette`, `adt_session`). **None of it has met a real Apple II or a
+  real sound card**, and the enhanced //e's Monitor reads tapes through
+  other code, not tried. `pom2_adt` gained `serve --udp`, `wav`, `unwav`,
+  `audio-devices`; three more ADTPro 2.1.0 files ship in `packaging/adtpro/`
+  (THIRD-PARTY.md).
+- **The window was unreadable; it is four steps now** — the connection
+  (cable, which Apple II, port), the disks on this computer, one Start /
+  Stop button with the state in words and what to do about an error, then
+  what to do on the Apple II, with the lines to type in boxes that can be
+  copied. Every term of art has a plain label or a tooltip; ADTPro's own
+  wording was checked against its client's source. For Ethernet nothing is
+  preselected under "Who may connect": the safe bind makes a real Apple II
+  fail silently, the other opens a password-less file server to the local
+  network, and neither should happen without the user saying so.
+- **First hunt (three reviewers, the engine and its threads).**
+  - Nibble copies never worked: the command bytes were the protocol
+    document's ($CD / $CC), which contradicts its own letters; the client
+    and ADTPro's server both say 'N' = $CE, 'M' = $CD. A single send got no
+    answer and every disk of a batch landed in one file.
+  - The emulated machine's server claimed none of its volumes, so one image
+    could have two writers inside one process, where nothing diverts
+    (`AdtVolumeClaim.h`, now shared by every server).
+  - A disk sent from the Apple replaced a write-protected image and took its
+    notch off; a transfer was accepted without knowing the folder could be
+    written, then dropped with a log line. Both are refused at the request,
+    as ADTPro does, and a save that still fails keeps the bytes
+    (`MediaRescue.h`).
+  - `tcdrain` under RTS/CTS with the Apple silent never returned, and Stop,
+    closing the window and quitting all joined that thread
+    (`SerialPort::drain` is bounded). A VSDrive write that kept failing
+    starved every other request; a restart after a refused session load
+    served the original file instead of the `.guest-…` copy.
+- **Second hunt (ten reviewers, as a user).** A `.2mg` was offered as a
+  volume everywhere and refused at every Start — it is served now, its
+  header kept. Ticking "Write-protected" on a served file did nothing while
+  the UI said it had. A file dropped on the window that the window did not
+  take was inserted and booted in the emulator. A VSDrive setup saved by
+  1.3.1 vanished from the new window after Stop. A diversion to a
+  `.guest-…` copy was said only on stderr. The emulator's own sound went
+  down the wire with the tape signal. `pom2_adt` answered every mistake with
+  its whole usage, and `wav` / `unwav` replaced any file. And a GCC-only
+  `-Wshadow` in `AdtNibble.cpp` would have turned Linux CI red at the first
+  push. Pinned by `adt_volumes` and the tests above.
+
+## 2026-12-08 — The AY Keyboard looks like the instrument it is
+
+- **Tools ▸ AY Keyboard is drawn as a synthesiser of the early
+  1980s** — a charcoal panel between two wooden cheeks, silk-screened
+  section boxes, capped buttons with an LED, three knobs, a fluorescent
+  display with the position in seven segments, LED level bars per channel,
+  and a keyboard with bevelled white keys and raised black ones. An original
+  panel: no maker's name, logo or artwork. Nothing else changed — the
+  engine, the formats, the clocks, every control and every tooltip are the
+  ones of before; the two tables (registers raw, registers decoded) became
+  the REGISTERS display and the CHANNEL MONITOR, the text under the title
+  the INFORMATION display.
+- **Why a second file.** `aykeys/AySynthPanel.h/.cpp` holds the drawing
+  primitives (a knob, a button, a display, a key) and knows nothing of the
+  AY chip; `AyKeysEditor` decides which control goes where and what it
+  does. Everything is procedural `ImDrawList` — no image, no font — and
+  every size is a multiple of the font size, so the panel follows the UI
+  scale.
+- **Layout.** Sections are packed into rows that wrap with the window's
+  width (the channel monitor splits into a section per channel when the
+  wide form does not fit); the piano keeps the bottom of the window and the
+  panel scrolls above it when the window is too short. At the window's
+  first size (820 x 470) a one-chip tune shows every section with no
+  scrolling of the panel (INFORMATION scrolls its own text when it is
+  longer than the three or four lines it has there). A taller window gives
+  its height to the keys first, up to a real key's proportions, then to
+  INFORMATION.
+- **A load that fails cannot be missed**: the message takes the TUNE
+  display's title line, in red, flashing for two seconds, until the next
+  load or a click on it — the tune that goes on playing is not the file
+  just asked for. It is also the first line of INFORMATION, and a dropped
+  file that failed no longer shows its name in the status bar as if it had
+  loaded. A title longer than the display scrolls through it.
+- **What changed for the hand.** Noise period, level and envelope period
+  are knobs: drag (Shift = fine), double-click = the default, right-click
+  or Ctrl+click to type the value (applied as typed; Enter or a click
+  elsewhere keeps it, Escape cancels), the numeric keypad's + / - with the
+  keyboard focus; every knob's tooltip says so. **The wheel steps a knob
+  only while it is held** — hovering is not enough, or wheeling the panel
+  past a knob would change the instrument — and the main row's - and = do
+  nothing: on a PC AZERTY keyboard that - is the 6 key, a note. The
+  envelope period knob gives the short periods most of its travel. The
+  envelope shape is a small display of the waveform — click for the
+  sixteen, drawn. The octave is two buttons around a
+  digit. The noise and envelope controls are greyed while their switch is
+  off, where they used to be hidden. The piano's lit-key list no longer
+  allocates each frame.
+- **A pitfall for the next panel**: Dear ImGui 1.92.8 swapped `thickness`
+  and `flags` in `ImDrawList::AddRect`, `AddPolyline` and `PathStroke`. The
+  old order still compiles when the flag is an enum and the thickness a
+  literal — `AddRect(a, b, col, r, ImDrawFlags_RoundCornersBottom)` drew
+  every white key with a 192-pixel outline.
+- Probe `aykeys_ui_probe` (target `probes`): the window off screen at five
+  sizes (one at UI scale 1.5), idle and with a tune playing and a key held.
+
+## 2026-12-08 — The ADTPro Server: one window, a real Apple II or POM2's own, Speediboot tested end to end
+
+- **Tools ▸ ADTPro Server** replaces Tools ▸ Real hardware and the VSDrive
+  part of the Super Serial panel: one window for the ADTPro client of a
+  REAL Apple II on the host's serial port or of the Apple II in POM2 on its
+  serial port (a Super Serial Card, or a //c port), whatever the emulated
+  machine has plugged in. A folder the client sends to and receives from,
+  two VSDrive volumes, Start / Stop, what the server is doing (a progress
+  bar during a transfer), the Speediboot button, and how to start the
+  Apple's side — from nothing, or with the ADTPro disk — with the card's
+  slot and the Ctrl-A code filled in. Its settings are `adtpro_*`; the old
+  `real_hw_*` keys never shipped. A folder chooser (`nativeFolderDialog`:
+  AppKit, SHBrowseForFolder, zenity / kdialog) is new for it.
+- **Everything ADTPro moved to `src/adtpro/`.** `AdtDiskTransfer` (the
+  single-transfer `pom2_adt transfer` / `bootstrap`) is gone: the engine
+  answers all of it, and `pom2_adt serve` gained `--dir`, `--boot-baud`,
+  `--handshake`, `--speediboot` and `--bootstrap`.
+- **The real port's server runs the engine**, as ADTPro's own server holds
+  the line ([D] SerialTransport.java @ 3580637b): DTR and RTS asserted
+  (POM2 opened every port with them low, for the FujiNet: a Super Serial
+  Card on a null-modem cable then saw no DSR, DCD or CTS), RTS/CTS only on
+  request, the loader at the bootstrap speed, then — after its last pause
+  and a flush of what came back — the run speed (`SerialPort::setBaud`,
+  `drain`, `discardInput`, `setHardwareFlow`). Its VSDrive writes are now
+  answered from memory and committed by the engine's worker, like the
+  emulated card's.
+- **The emulated card's server is the whole engine** (`AdtMachineTransport`,
+  was `VsDriveTransport`): the card asks the peer for what it sends on its
+  own (`SerialMachinePeer::pollToGuest`, once a character time and right
+  after each byte), in machine time, and counts its queued answers in the
+  back-pressure (`pendingToGuest`). The engine drops what the Apple sends
+  while the loader types (ADTPro's `flushReceiveBuffer`: the Monitor's echo
+  starts with $C1, an envelope's first byte).
+- **Speediboot works on a //e and a //c in POM2, and makes the ADTPro disk.**
+  `adt_speediboot`: Ctrl-Reset, `IN#2`, Ctrl-A 14B, the loader, ProDOS and
+  the client over the line; Format a blank disk with the client, Receive
+  ADTPRO-2.1.0.DSK — byte for byte the original — then power off and on:
+  the disk boots ADTPro and its serial client starts. On both machines.
+- **The //c's modem port reads DSR active.** POM2 held it inactive (the line
+  is the keyboard strobe on port 2, not a cable signal), and ADTPro's
+  loader, which sends only while DSR is active, hung at "LOADING MLI:" on a
+  //c. It is how //c owners start ADTPro on their machines, so the line
+  idles active there ([A] by that use; [D] MAME takes it from the cable;
+  [F] the strobe's pulse on a key press is not modelled). Port 1 unchanged.
+- **A folder named `ADTPro` hid the Speediboot files on macOS.** The user
+  data's disk folder and the package's `adtpro/` are one name on a
+  case-insensitive file system, and the lookup took the disk folder. The
+  files are found by `grub2.dmp` now, and the disk folder is `ADTPro disks`.
+
+## 2026-12-08 — Piano MIDI files for the AY Keyboard
+
+- **`tools/midi2ym.py` turns a piano MIDI file into a YM the AY Keyboard
+  plays.** The player read PT3, VGM and YM, and the owner's music is MIDI.
+  The tool writes YM5, interleaved and uncompressed — the very shape
+  POM2's own capture writes, so the loader needs nothing new — on one chip,
+  three voices. A piano through three square waves needed three decisions
+  that are not obvious and are now in the file: the envelope is written in
+  dB and turned into a level through the AY's measured DAC curve (the
+  4-bit volume is logarithmic, so a decay that is exponential in amplitude
+  is a straight line in levels); a note left out for want of a voice never
+  comes back later (it would surface half-decayed, seconds after its
+  strike), and is counted; and the velocities are lifted so the loudest note reaches level
+  15, because a "pp" LilyPond file otherwise peaks at level 10. Default
+  clock 2 MHz (the YM convention); `--clock mockingboard-pal` writes for
+  the default profile's Mockingboard, which then plays it unrescaled.
+  Pinned by `midi2ym` (its `--self-test`). Five public-domain Mutopia
+  pieces (Satie, Bach, Chopin, Beethoven, Schumann) converted and loaded
+  through `loadTune` compiled alone, outside the tree.
+
 ## 2026-12-08 — Real hardware in the Tools menu, a guard that lied under load, a test disk kept apart
 
 - **Tools ▸ Real hardware was in no menu.** The window has been in the panel
@@ -45,7 +292,7 @@ marker and the previous one.
   beside the people or the project it shows (Wozniak in 1983, the Disk II
   card, the //c, the 6502, the Mockingboard, the Apple-1, the logos of MAME,
   AppleWin, FujiNet and ADTPro, Le Chat Mauve's cat, the author's own
-  photographs and his illustration of Jim Sather), each credited
+  photographs and Khaibitgfx's illustration of Jim Sather), each credited
   under it; ADTPro and ProDOS 2.4 join the credits. The pictures take less
   room: French Touch's logo is one screen pixel per dot instead of 560 points
   wide. One class loads them (`ThanksPictures.h`), so `MainWindow.h` is back

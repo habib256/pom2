@@ -11,6 +11,7 @@
 #endif
 #include <windows.h>
 #include <commdlg.h>
+#include <shlobj.h>
 #elif !defined(__APPLE__) && !defined(__EMSCRIPTEN__)
 #include "ChildProcess.h"
 #include <cerrno>
@@ -53,6 +54,67 @@ bool nativeFileDialogAvailable()
     return available;
 #endif
 }
+
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(__EMSCRIPTEN__)
+namespace {
+// zenity or kdialog as a child, its answer read off its standard output.
+// Selected with `path` set, Cancelled, or Unavailable.
+FileDialogResult runPicker(const std::string& executable, std::vector<std::string>& owned,
+                           std::string& path)
+{
+    std::vector<char*> argv;
+    for (auto& arg : owned) argv.push_back(arg.data());
+    argv.push_back(nullptr);
+    // POM2's UI is English; the picker would otherwise follow the desktop's
+    // language (a fr_FR session showed "Annuler" / "Ouvrir" in an English
+    // UI). LANGUAGE outranks LC_ALL / LC_MESSAGES / LANG for gettext (GTK)
+    // and KDE's translations, while LANG keeps its UTF-8 codeset, so host
+    // file names with accents still display. Built before the fork: the child
+    // may not allocate.
+    std::string languageVar = "LANGUAGE=en_US:en";
+    std::vector<char*> envp;
+    for (char** e = environ; e && *e; ++e)
+        if (std::strncmp(*e, "LANGUAGE=", 9) != 0) envp.push_back(*e);
+    envp.push_back(languageVar.data());
+    envp.push_back(nullptr);
+    long maxFd = ::sysconf(_SC_OPEN_MAX);
+    if (maxFd < 3 || maxFd > 65536) maxFd = 65536;
+    int channel[2];
+    if (::pipe(channel) != 0) return FileDialogResult::Unavailable;
+    const pid_t child = ::fork();
+    if (child == 0) {
+        // No allocation or shell after fork in this multithreaded process.
+        if (::dup2(channel[1], STDOUT_FILENO) < 0) ::_exit(127);
+        const int nullFd = ::open("/dev/null", O_RDWR);
+        if (nullFd >= 0) { ::dup2(nullFd, STDIN_FILENO); ::dup2(nullFd, STDERR_FILENO); }
+        for (int fd = 3; fd < maxFd; ++fd) ::close(fd);
+        ::execve(executable.c_str(), argv.data(), envp.data());
+        ::_exit(127);
+    }
+    ::close(channel[1]);
+    if (child < 0) { ::close(channel[0]); return FileDialogResult::Unavailable; }
+    char buffer[4096];
+    bool readFailed = false;
+    for (;;) {
+        const auto count = ::read(channel[0], buffer, sizeof(buffer));
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) { if (count < 0) readFailed = true; break; }
+        if (path.size() + static_cast<size_t>(count) <= 32768)
+            path.append(buffer, static_cast<size_t>(count));
+        else readFailed = true;
+    }
+    ::close(channel[0]);
+    int status = 0;
+    pid_t waited;
+    do { waited = ::waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
+    if (waited < 0 || readFailed || !WIFEXITED(status) || WEXITSTATUS(status) > 1)
+        return FileDialogResult::Unavailable;
+    if (WEXITSTATUS(status) == 1) { path.clear(); return FileDialogResult::Cancelled; }
+    if (!path.empty() && path.back() == '\n') path.pop_back();
+    return path.empty() ? FileDialogResult::Cancelled : FileDialogResult::Selected;
+}
+} // namespace
+#endif
 
 FileDialogResult nativeFileDialog(bool save, const std::string& title,
     const std::string& extCsv, const std::string& directory,
@@ -116,61 +178,84 @@ FileDialogResult nativeFileDialog(bool save, const std::string& title,
         owned = {executable, "--title", title, save ? "--getsavefilename" : "--getopenfilename",
             initial.u8string(), patterns};
     }
-    std::vector<char*> argv;
-    for (auto& arg : owned) argv.push_back(arg.data());
-    argv.push_back(nullptr);
-    // POM2's UI is English; the picker would otherwise follow the desktop's
-    // language (a fr_FR session showed "Annuler" / "Ouvrir" in an English
-    // UI). LANGUAGE outranks LC_ALL / LC_MESSAGES / LANG for gettext (GTK)
-    // and KDE's translations, while LANG keeps its UTF-8 codeset, so host
-    // file names with accents still display. Built before the fork: the child
-    // may not allocate.
-    std::string languageVar = "LANGUAGE=en_US:en";
-    std::vector<char*> envp;
-    for (char** e = environ; e && *e; ++e)
-        if (std::strncmp(*e, "LANGUAGE=", 9) != 0) envp.push_back(*e);
-    envp.push_back(languageVar.data());
-    envp.push_back(nullptr);
-    long maxFd = ::sysconf(_SC_OPEN_MAX);
-    if (maxFd < 3 || maxFd > 65536) maxFd = 65536;
-    int channel[2];
-    if (::pipe(channel) != 0) return FileDialogResult::Unavailable;
-    const pid_t child = ::fork();
-    if (child == 0) {
-        // No allocation or shell after fork in this multithreaded process.
-        if (::dup2(channel[1], STDOUT_FILENO) < 0) ::_exit(127);
-        const int nullFd = ::open("/dev/null", O_RDWR);
-        if (nullFd >= 0) { ::dup2(nullFd, STDIN_FILENO); ::dup2(nullFd, STDERR_FILENO); }
-        for (int fd = 3; fd < maxFd; ++fd) ::close(fd);
-        ::execve(executable.c_str(), argv.data(), envp.data());
-        ::_exit(127);
-    }
-    ::close(channel[1]);
-    if (child < 0) { ::close(channel[0]); return FileDialogResult::Unavailable; }
-    char buffer[4096];
-    bool readFailed = false;
-    for (;;) {
-        const auto count = ::read(channel[0], buffer, sizeof(buffer));
-        if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) { if (count < 0) readFailed = true; break; }
-        if (path.size() + static_cast<size_t>(count) <= 32768)
-            path.append(buffer, static_cast<size_t>(count));
-        else readFailed = true;
-    }
-    ::close(channel[0]);
-    int status = 0;
-    pid_t waited;
-    do { waited = ::waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
-    if (waited < 0 || readFailed || !WIFEXITED(status) || WEXITSTATUS(status) > 1)
-        return FileDialogResult::Unavailable;
-    if (WEXITSTATUS(status) == 1) { path.clear(); return FileDialogResult::Cancelled; }
-    if (!path.empty() && path.back() == '\n') path.pop_back();
+    const FileDialogResult ran = runPicker(executable, owned, path);
+    if (ran != FileDialogResult::Selected) return ran;
     // zenity and kdialog leave a typed "page1" as it is (bug hunt
     // 2026-11-17: a PNG, a PDF and a tape saved with no extension). Their
     // overwrite question was about the name without it.
     if (save) path = withDefaultExtension(path, extCsv);
 #endif
     return path.empty() ? FileDialogResult::Cancelled : FileDialogResult::Selected;
+#endif
+}
+
+FileDialogResult nativeFolderDialog(const std::string& title, const std::string& directory,
+                                    std::string& path)
+{
+    path.clear();
+#if defined(__EMSCRIPTEN__)
+    (void)title; (void)directory;
+    return FileDialogResult::Unavailable;
+#elif defined(_WIN32)
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const auto wideTitle = std::filesystem::u8path(title).wstring();
+    // The folder already in the field is where the chooser opens, as on
+    // macOS and Linux: SHBrowseForFolder itself starts at the Desktop, and
+    // is told otherwise once its window exists.
+    // [B] Microsoft Learn, BrowseCallbackProc: BFFM_INITIALIZED, then
+    // BFFM_SETSELECTIONW with wParam TRUE and lParam a path. It works in the
+    // old dialog and in the new one. Not run on Windows by hand.
+    const std::wstring wideStart = directory.empty() ? std::wstring()
+                                                     : std::filesystem::u8path(directory).wstring();
+    BROWSEINFOW info{};
+    info.hwndOwner = GetActiveWindow();
+    info.lpszTitle = wideTitle.c_str();
+    if (!wideStart.empty()) {
+        info.lParam = reinterpret_cast<LPARAM>(wideStart.c_str());
+        info.lpfn = [](HWND window, UINT message, LPARAM, LPARAM start) -> int {
+            if (message == BFFM_INITIALIZED && start != 0)
+                SendMessageW(window, BFFM_SETSELECTIONW, TRUE, start);
+            return 0;
+        };
+    }
+    // [B] Microsoft Learn, SHBrowseForFolderW, Remarks: with COM initialised
+    // COINIT_MULTITHREADED on this thread the call FAILS when
+    // BIF_NEWDIALOGSTYLE is set. The UI thread can be in that apartment
+    // already (miniaudio's context initialises COM multithreaded and keeps
+    // it), and CoInitializeEx then answers RPC_E_CHANGED_MODE: the button
+    // did nothing at all. So the new style only where the apartment is
+    // ours; otherwise the old dialog, which opens in either. Not run on
+    // Windows by hand (bug hunt 2026-12-08).
+    info.ulFlags = BIF_RETURNONLYFSDIRS;
+    if (SUCCEEDED(com)) info.ulFlags |= BIF_NEWDIALOGSTYLE;
+    PIDLIST_ABSOLUTE list = SHBrowseForFolderW(&info);
+    FileDialogResult result = FileDialogResult::Cancelled;
+    if (list) {
+        std::vector<wchar_t> buffer(32768, 0);
+        if (SHGetPathFromIDListEx(list, buffer.data(), static_cast<DWORD>(buffer.size()), GPFIDL_DEFAULT)) {
+            path = std::filesystem::path(buffer.data()).u8string();
+            result = FileDialogResult::Selected;
+        } else {
+            result = FileDialogResult::Unavailable;
+        }
+        CoTaskMemFree(list);
+    }
+    if (SUCCEEDED(com)) CoUninitialize();
+    return result;
+#else
+    std::string executable = ChildProcess::findOnPath("zenity");
+    std::vector<std::string> owned;
+    if (!executable.empty()) {
+        owned = {executable, "--file-selection", "--directory", "--title=" + title};
+        if (!directory.empty())
+            owned.push_back("--filename=" + (std::filesystem::u8path(directory) / "").u8string());
+    } else {
+        executable = ChildProcess::findOnPath("kdialog");
+        if (executable.empty()) return FileDialogResult::Unavailable;
+        owned = {executable, "--title", title, "--getexistingdirectory",
+                 directory.empty() ? std::string(".") : directory};
+    }
+    return runPicker(executable, owned, path);
 #endif
 }
 #endif

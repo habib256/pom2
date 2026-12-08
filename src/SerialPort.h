@@ -100,6 +100,22 @@ public:
     /// HKLM\HARDWARE\DEVICEMAP\SERIALCOMM. Never throws; an empty result just
     /// means nothing is plugged in.
     static std::vector<Info> enumerate();
+    /// Every device a serial CABLE could be on, for a user who plugs an
+    /// adapter of any make (the ADTPro Server): macOS every /dev/cu.* but the
+    /// system's own (Bluetooth-Incoming-Port, debug-console, wlan-debug);
+    /// Linux the by-id names, then ttyUSB*, ttyACM* and the ttyS* that
+    /// answer as serial ports; Windows as enumerate(). A FujiNet goes LAST
+    /// here, where enumerate() puts it first: it is not a serial cable.
+    /// enumerate() itself is unchanged (the FujiNet panel's list).
+    static std::vector<Info> enumerateCables();
+    /// The rule of enumerateCables for one macOS /dev/cu.* name ("cu.KeySerial1").
+    static bool isCableDeviceName(const std::string& name);
+    /// The device's name says it is a USB-to-serial adapter (or, on Linux, a
+    /// USB or built-in port; on Windows, any COM port). On macOS /dev/cu.*
+    /// also holds every paired Bluetooth device (a headset, a game pad):
+    /// those are listed by enumerateCables — after the adapters — and are
+    /// not what a window should choose by itself.
+    static bool isLikelyAdapter(const std::string& path);
 
     /// Open in raw binary mode with DTR/RTS de-asserted (trap 1). Returns
     /// false and fills lastError() on failure.
@@ -109,7 +125,6 @@ public:
     bool isHealthy();
     void close();
 
-    /// Write everything or fail. false = the device went away.
     /// Write everything or fail. false = the device went away, or the whole
     /// write did not fit in `timeoutMs`.
     ///
@@ -145,6 +160,35 @@ public:
     /// distinguish "DTR is low" from "there is no DTR here", which matters
     /// because the FujiNet reset circuit only exists on the real thing.
     bool modemControlSupported() const;
+
+    /// Change the speed of an open port, after what was written has left
+    /// (tcsetattr TCSANOW; Windows SetCommState — at once: call drain() first
+    /// for what is still queued). The ADTPro server types its
+    /// Speediboot loader at the bootstrap speed and serves at the run speed
+    /// ([D] ADTPro SerialTransport.setSlowSpeed / setFullSpeed @ 3580637b:
+    /// `setParams` on the open port). False, with lastError(), when refused.
+    bool setBaud(int baud);
+    /// Wait until every byte written has left the driver's queue. Bounded:
+    /// when the queue has not moved for `stallMs` (RTS/CTS on and the
+    /// peer's line low, a cable pulled), or `abort` is set, the unsent
+    /// bytes are DROPPED and the call returns false with lastError(). The
+    /// queue is polled (TIOCOUTQ; ClearCommError) — tcdrain and
+    /// FlushFileBuffers have no bound, and a thread asleep in them could
+    /// not be stopped (bug hunt 2026-12-08). The last character may still
+    /// be in the UART when this returns true, as with tcdrain on a
+    /// USB adapter — the ADTPro server's speed changes come after a pause
+    /// of the loader's, which covers it.
+    bool drain(int stallMs = 3000, const std::atomic<bool>* abort = nullptr);
+    /// Drop what the driver received and nobody read ([D] ADTPro's
+    /// flushReceiveBuffer before it serves at full speed after Speediboot).
+    bool discardInput();
+    /// RTS/CTS hardware flow control on or off ([D] ADTPro's "hardware
+    /// handshaking" option, `setFlowControlMode(RTSCTS_IN | RTSCTS_OUT)`,
+    /// off by default). open() leaves it off. On Windows SetCommState
+    /// re-applies the line controls, so this leaves DTR and RTS ASSERTED
+    /// (RTS under the handshake when on): an Apple II server's line, never
+    /// to be called on a FujiNet port (trap 1).
+    bool setHardwareFlow(bool on);
 
     const std::string& path() const { return path_; }
     const std::string& lastError() const { return lastError_; }

@@ -15,10 +15,9 @@
 # and they can never appear in the measured set — the first armed run
 # (2026-09-15) failed on exactly those three.
 src/AbstractionCatalog.cpp
-src/AdtServer.cpp
 src/AiControlServer.cpp
-src/AiControlServer_Program.cpp
 src/AiControlServer_Mouse.cpp
+src/AiControlServer_Program.cpp
 src/AlfMusicCard.cpp
 src/Apple2Display.cpp
 src/Apple2Display_Beam.cpp
@@ -28,7 +27,9 @@ src/Apple2Display_LoRes7M.cpp
 src/Apple2Display_OeDemod.cpp
 src/AppleWinNtsc.cpp
 src/AtaBlockDevice.cpp
+src/AudioCaptureDevice.cpp
 src/AudioDevice.cpp
+src/AudioLineOutput.cpp
 src/AyMusicExport.cpp
 src/Block512Backing.cpp
 src/BlockVolumeMap.cpp
@@ -72,12 +73,16 @@ src/FujiNetCardFactory.cpp
 src/FujiNetNetDevice.cpp
 src/GrapplerCard.cpp
 src/Hd6845Crtc.cpp
+src/HostAddresses.cpp
 src/HostFileTag.cpp
 src/IIcExternalSmartPort.cpp
 src/IWMDevice.cpp
 src/ImageWriter.cpp
 src/ImageWriterPdf.cpp
 src/ImageWriter_CustomChars.cpp
+src/ImageWriter_Diablo.cpp
+src/ImageWriter_LineBuffer.cpp
+src/ImageWriter_Panel.cpp
 src/InputRecording.cpp
 src/InstructionTrace.cpp
 src/IntegerBasicListing.cpp
@@ -183,6 +188,16 @@ src/WorkstationCard.cpp
 src/Z80.cpp
 src/ZipMember.cpp
 src/ZlibStream.cpp
+src/adtpro/AdtAdvice.cpp
+src/adtpro/AdtAudioBootstrap.cpp
+src/adtpro/AdtAudioCodec.cpp
+src/adtpro/AdtAudioLink.cpp
+src/adtpro/AdtCassetteLine.cpp
+src/adtpro/AdtGuestUdpBackend.cpp
+src/adtpro/AdtHost.cpp
+src/adtpro/AdtServer.cpp
+src/adtpro/AdtUdpLink.cpp
+src/adtpro/pom2_adt_audio.cpp
 src/aykeys/AyKeysEngine.cpp
 src/aykeys/AyRegisterStream.cpp
 src/aykeys/AyTuneLoader.cpp

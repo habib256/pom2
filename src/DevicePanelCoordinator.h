@@ -32,11 +32,13 @@
 #include "LeChatMauve_ImGui.h"
 #include "SystemProfile.h"
 #include "SuperSerialCard.h"
+#include "adtpro/AdtEngine.h"
 #include "Uthernet_ImGui.h"
 
 #include <cstdint>
 #include <array>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -77,9 +79,12 @@ public:
         bool listening = false;
         bool connected = false;
         bool rawMode = false;
+        /// POM2's ADTPro server is this card's transport (adtpro/
+        /// AdtMachineTransport.h): VSDrive, the client's transfers, Speediboot.
         bool vsDriveActive = false;
         std::array<std::string, 2> vsDrivePaths{};
         std::array<bool, 2> vsDriveReadOnly{};
+        std::string adtFolder;
         bool printerTap = false;
         /// SW1:5-6 as `SuperSerialCard::Mode`; meaningless on a built-in port.
         std::uint8_t mode = 0;
@@ -97,10 +102,15 @@ public:
         std::uint16_t port = 0;
         bool requestStart = false;
         bool requestStop = false;
+        /// Start / stop POM2's ADTPro server on this card (the ADTPro Server
+        /// window): its VSDrive volumes, the folder its client sees, and the
+        /// Speediboot files (null: no Speediboot).
         bool requestStartVsDrive = false;
         bool requestStopVsDrive = false;
         std::array<std::string, 2> vsDrivePaths{};
         std::array<bool, 2> vsDriveReadOnly{};
+        std::string adtFolder;
+        std::shared_ptr<const pom2::AdtBootstrapFiles> adtBootstrap;
         bool requestRawMode = false;
         bool rawMode = false;
         bool requestPrinterTap = false;

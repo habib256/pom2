@@ -272,8 +272,10 @@ at 8.17 cycles a cell; then re-bless the corpus with the reason recorded.
 
 ## STORAGE-019 — POM2 as the host of a real Apple II (ADT / VSDrive server)
 
-**Priority:** 🟡 · **State:** Steps 1-2 built 2026-12-03/04 (`pom2_adt serve`,
-Tools ▸ Real hardware); nothing tried on a real machine.
+**Priority:** 🟡 · **State:** The ADTPro Server built 2026-12-03/08 (`pom2_adt
+serve`, Tools ▸ ADTPro Server: transfers, VSDrive, Speediboot, for a real
+Apple II or the one in POM2; `src/adtpro/`); Ethernet and cassette to do;
+nothing tried on a real machine.
 
 Plan and detail: [adt_server_plan.md](../adt_server_plan.md). Left, from the
 [hunt of 2026-12-04](../audits/bug-hunt-2026-12-04.md):

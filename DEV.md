@@ -5011,8 +5011,57 @@ writes, and the clock it was written for) · `Pt3Player` + `Pt3Tables` (module b
 commented slot for a further format) · `LhaArchive` (one-member -lh5- /
 -lh0- archives, POM2's own decoder) · `AyKeysVoice.h` (note ↔ period, source → target
 rescaling, the keyboard's instrument) · `AyKeysEngine` (the audio-thread side) ·
-`AyKeysEditor` (the window) · `IAyKeysHost.h` (the seam). The window links
-ImGui; nothing else in `aykeys/` does.
+`AyKeysEditor` (the window: which control goes where, what it does) ·
+`AySynthPanel` (how a control looks: the panel's drawing primitives) ·
+`IAyKeysHost.h` (the seam). Those two link ImGui; nothing else in `aykeys/`
+does.
+
+**The window is drawn as an instrument** (`AySynthPanel.h/.cpp`,
+2026-12-08): the front panel of an early-1980s synthesiser — charcoal face,
+wooden end cheeks, an orange stripe, silk-screened section boxes, capped
+buttons with an LED, rotary knobs, a fluorescent display (the position in
+seven segments), LED bar meters, a keyboard with bevelled white keys and
+raised black ones. An original panel: no maker's name, logo or artwork.
+All procedural `ImDrawList`, no image and no font; every size is a multiple
+of the font size (`panel::em`), so it follows the UI scale and the DPI;
+the primitives keep no state but a knob's value at the start of its drag
+(ImGui's state storage) and allocate nothing. `AySynthPanel` knows nothing
+of the AY chip.
+Sections, in order: **TUNE** (title, position, the seek bar — click or drag
+— format and the chips' clock), **PLAYER**, **CHIP** (8910 / 8913),
+**TARGET CLOCK**, **KEYS VOICE** (channel, tone, noise, envelope), **NOISE /
+LEVEL / ENVELOPE** (three knobs and the shape, greyed while their switch is
+off), **KEYBOARD** (octave, layout, panic), **CHANNEL MONITOR** (each chip
+decoded: level bar, E, note, period, T N, then noise and envelope),
+**REGISTERS** (each chip raw), **INFORMATION** (the source clock and its
+origin, the rescale, the loader's notes, the status line).
+`AyKeysEditor::renderPanel` packs them into rows that wrap with the width —
+a row's spare width goes to its flexible sections, to all when it has none;
+the monitor splits into a section per channel when its wide form does not
+fit — and what height is left goes to the last row (INFORMATION), after
+the keys took theirs: `render` sizes the piano from the height the sections
+needed the frame before (`panelNeed_`), up to six key widths or 12 em. Each section is a child
+window (it clips; `ImGuiChildFlags_NavFlattened`, so keyboard navigation
+crosses them). The piano keeps the bottom of the window; the panel is a
+child above it that scrolls when the window is too short, sideways too.
+A knob: drag up or right (Shift = fine), double-click = default,
+right-click or Ctrl+click = type the value (`ImGuiItemFlags_LiveEditOnInputScalar`:
+applied as typed, so a click elsewhere keeps it; Enter closes, Escape gives
+the old value back), the keypad's + / - with the keyboard focus; the
+envelope period's is on a cube law (0-65535 on one turn). Two rules that
+keep a value from changing by accident: **the wheel steps a knob only while
+it is held** (`SetItemKeyOwner` then, so the panel stays put) — never on a
+hover, the panel scrolls under the pointer — and **no main-row key turns a
+knob**: `-` is the 6 key of a PC AZERTY layout, a note of the upper octave.
+Every knob's tooltip ends with its gestures (`panel::knob` appends them).
+**A failed load** takes the TUNE display's title line in red (flashing two
+seconds, until the next load or a click) and is the first line of
+INFORMATION; a title or an error too long for the display scrolls
+(`panel::marqueeText`). Pitfall met here: Dear
+ImGui 1.92.8 swapped `thickness` and `flags` in `AddRect` / `AddPolyline` /
+`PathStroke`, and the old argument order still compiles. Eyes:
+`aykeys_ui_probe` (target `probes`) draws the window off screen at five
+sizes (one at UI scale 1.5), idle and playing, pumping the engine itself.
 
 **Time is audio samples, not emulated time.** A loader renders the WHOLE
 tune to an immutable `AyTimeline` on the UI thread — a PT3's pointer-chasing
@@ -5146,6 +5195,29 @@ documented length; YM2!/YM3!/YM3b/YM5!/YM6!, interleaved or not; YM5/YM6
 special effects and digidrums are NOT played and the window says so. Every
 offset is bounds-checked: truncated and corrupted files are refused without
 a read past the end (`ay_keys`, under ASan/UBSan).
+
+**MIDI → YM: `tools/midi2ym.py`** (Python 3, standard library only; ctest
+`midi2ym` runs its `--self-test`). A piano piece in a Standard MIDI File
+(format 0/1, tempo map, running status, velocity, sustain pedal CC64) becomes
+a YM the window opens: `tools/midi2ym.py piece.mid [-o out.ym]`. It writes
+the shape `AyMusicExport` writes — YM5!, interleaved, uncompressed, no
+digidrums, R13 = $FF every frame — so `readYm` takes it as it is; a YM drives
+ONE chip, hence three voices at most (`--voices`). The header carries
+`--clock` (default `atari`, 2 MHz, the YM convention; `mockingboard` 1 022 727,
+`mockingboard-pal` 1 015 625 — the Mockingboard target of POM2's default PAL
+profile, which then plays the periods unrescaled — `spectrum`, `cpc`, or
+hertz), `--rate` 50 (or 60). Each note is a tone channel whose 4-bit volume
+follows a piano envelope written in dB — the strike at a level from the
+velocity (the loudest note lifted to 15 unless `--no-normalize`), a fast then
+a slow exponential decay, faster for high notes, a damper release once key
+and pedal are up — mapped through the AY's DAC curve ([A] Westcott's
+measurement, `AyPsgSynth.h` `kVolumeTable`); the rates are [F], tuned by
+ear (`--decay`, `--release-ms`). More notes than voices: the highest and the
+lowest held note first, then loudness and fresh attacks, an octave doubling
+last; a note left out is DROPPED (or CUT if it loses its voice while held)
+and both are counted, or `--arpeggio` rotates the held inner notes through
+the free voice(s). Channel 10 (drums), pitch bend and programs are ignored;
+notes below the chip's range at the chosen clock go up an octave.
 
 **In POM2.** `Pom2AyKeysHost` (an `AudioSource` with the native-stereo
 path: a two-chip tune left / right as on a Mockingboard, the keyboard
@@ -13922,6 +13994,13 @@ face — with the seven locale substitutions per bank. Consequences:
   guest saying "move exactly this far".
 - **International sets are the ROM's own substitutions**, not the nearest
   CP437 stand-in.
+- **MouseText** *(2026-12-09)*: the draft, correspondence-fixed and NLQ-fixed
+  banks also carry the 32 MouseText glyphs (`...Mouse`, $C0-$DF, [B] TR
+  Tables C-2 / C-5 / C-10), printed for a high-ASCII $C0-$DF with switch B-6
+  open, or for $40-$5F after `ESC &` until `ESC $` / `ESC c` (TR Table 4-2).
+  The generator emits them (web-a2e @ `345455a2`, the glyph data otherwise
+  byte-identical to the earlier import); a proportional face has none, so the
+  fixed one of its tier stands in ([F]).
 
 The CP437 font is KEPT as the fallback for anything a bank does not carry, and
 as the one-file revert if the provenance question below is ever answered "no".
@@ -13987,6 +14066,68 @@ wipe it, which is exactly what distinguishes them from `powerCycle()`.
 `setPaperDimensions()` takes any size in 1/4" steps, clamps to the tractor's
 range, and writes back what it *committed* so a caller cannot end up believing
 it got a size the printer refused.
+
+**PRINT QUALITY and LINE FEED buttons** *(2026-12-09, `ImageWriter_Panel.cpp`)*.
+[B] Owner's Manual pp. 42-43: "Only the On/Off button works when the Select
+light is on" — so both are live only deselected, in the panel too. Print
+Quality walks draft → standard → NLQ ([F] the order) and selects the font now;
+TR p. 39, "the software commands override the setting of the control-panel
+button", so a later `ESC a` / `m` / `M` wins until `ESC c`, which comes back to
+the button's choice (Table 4-1 "Default: The setting of the Print Quality
+switch"; Table A-2's "Draft" is that switch's factory state — [F] where they
+could differ). Power-on is draft. Line Feed is one line per press ([F] the
+hold-for-four-then-form-feed is not modelled). The panel's FORM FEED stays a
+host action that works selected too: the print history archives on it.
+
+**DIP switches** *(2026-12-09, `ImageWriterDip.h`)*. Both banks as bits,
+factory "DIPSW1(00000100) DIPSW2(1100)" ([B] TR p. 21; Table 2-1 pp. 22-23):
+Elite, American, 11 in, no perforation skip, 9600 baud, hardware handshake,
+no option card. **Read at power-on**, as the manual says ("Be sure to turn the
+power off before adjusting the switches", p. 21; SW2 "can be changed only by
+turning off the printer", p. 24): `setDip` is latched by the next power-on —
+the panel's POWER (which now also resets the settings to Table A-1, keeping
+the sheet), a power cycle or a model change — and `ESC c` applies the latched
+ones (Table A-2 "Per DIP"). What each switch drives (`applyDipDefaults`,
+ImageWriter II only): SW1-1..3 the language (A-1..A-3), SW1-5 the
+perforation skip (B-3), SW1-6/7 the pitch, SW1-4 the form length, SW2-3 the
+serial protocol. Settings: `imagewriter_dip_sw1`, `imagewriter_dip_sw2`
+(bitmasks, bit n = switch n+1 closed), `imagewriter_form_follows_paper`.
+Three POM2 stand-ins, each a setting: **SW1-8** is the existing
+`imagewriter_autolf_mode` (On = closed, Off = open, Auto = POM2 guesses);
+**SW1-4** is used only with "form follows the paper" off (default on, so A4 or
+Legal is not cut at 11 in — off, the form is 11 or 12 in, cut to the sheet);
+**SW2-1/2** (baud) are shown and stored, but the line's rate is the serial
+card's programmed one — a mismatch is not modelled. **SW2-4** closed with no
+option card (POM2 has none) is the Owner's Manual's p. 41 fault: the Error
+light, and the printer takes nothing (`dipError`). SW2-5/6 (hammer timing)
+are not modelled.
+
+**CTRL-X and DC1 / DC3, without a print buffer** *(2026-12-09,
+`ImageWriter_LineBuffer.cpp`)*. POM2 inks each byte as it arrives, so the
+line buffer's two observable effects are produced backwards. CTRL-X "cancels
+all text and unexecuted commands in the next line of text to be printed"
+([B] TR p. 84): at every line start — after CR, LF, FF (and VT, US n, a full
+line) — the state a command in the line can change is noted (`LineState`),
+and the band of paper the line can ink (12/72 in) is copied before its first
+dot; CAN puts both back and the head returns to the line's start. An earlier
+line overprinted by the cancelled one survives. ([F] a custom-character load
+inside the cancelled line is kept.) DC3 / DC1 ([B] TR p. 88, Table 6-6)
+deselect and reselect only with switch A-5 open (`ESC Z DLE NUL`; Table A-5
+default closed = deaf): deselected, `selected()` is false — DTR false, or an
+XOFF, through ImageWriterSerialLink — and every byte but the DC1 is dropped
+([F] kept instead? [D] web-a2e drops them). Pinned by `imagewriter_techref`.
+
+**Self-test and hex dump** *(2026-12-09, `ImageWriter::powerOn`)*, started as
+the manuals start them: POWER on with FORM FEED held runs the self-test ([B]
+Owner's Manual p. 23: "a repeated printing of the ImageWriter II character
+set", all the colours with the colour ribbon; TR p. 21: the "DIPSW1(…)
+DIPSW2(…)" switch line). Neither manual prints the page, so its layout is
+POM2's ([F]: the switch line, then $20-$7E one line a pass in the seven
+colours, half a page; settled by a real printout); it goes through the
+mechanism like any job. POWER on with SELECT held is the data dump ([B] TR
+pp. 16-17: "ESC c prints out as 1B63"): every byte, controls included, as
+two capital hex digits, until the next power-off; [F] a full line feeds.
+The panel offers both while the printer is off.
 
 Design notes and the remaining phases: [docs/printer_plan.md](docs/printer_plan.md).
 
@@ -14063,7 +14204,15 @@ the same plotter (`fillDots`). Bold = 1.5× dot width (what a
 half-dot-offset second pass leaves on paper); italics shear one dot over
 the cell height; double-width halves `actcpi`. Proportional mode
 (`ESC p` / `ESC P`) advances by the glyph's own ROM escapement
-(`ImageWriter::glyphAdvance`), not a fixed cell.
+(`ImageWriter::glyphAdvance`), not a fixed cell. **The face that fires is
+not always the one selected** *(2026-12-09)*: bold, double width,
+half-height, sub/superscript and proportional leave draft for
+correspondence, and half-height / scripts leave NLQ too ([B] TR pp. 39,
+49-55; `currentBank()`), while `quality()` keeps the guest's `ESC a`.
+Half-height, superscript and subscript are that correspondence face at
+**144 dpi vertical** — rows 1/144" apart from wire 4, wire 1 or wire 5
+(`scriptCell`, TR pp. 52-55; it was a 2/3 cell); half-height underline is on
+wire 7 ([F] its second pass).
 
 **Dots are painted as the page-pixel interval they cover**, replacing the
 reference's `pixsize` + "Primative scaling function" fudge
@@ -14075,7 +14224,8 @@ graphics dumps have no seams and no doubled columns.
 `ESC V` / `ESC U` are the repeat-column forms. Bit 7 is **never** masked
 inside a bit image — it is pin 8. Everywhere else soft switch B-6 strips
 it, which is what makes Apple II `COUT` output (always bit-7 set) print
-as plain ASCII.
+as plain ASCII. Double width prints two columns a byte and bold widens
+each dot, set before the graphics command ([B] TR p. 107).
 
 **Line feed after CR is auto-detected** (`AutoFeed::Auto`, the default).
 SW A-8 has three right answers and no user should have to guess which:
@@ -14121,28 +14271,56 @@ and pinned by `testCommandBoundsAndTabs`:
   (`imagewriter.cpp:665-678`), so `ESC 3` mid-line threw the head from
   1.25″ back to 0.02″ — outside the left margin — and destroyed every
   justified line a proportional driver produced.
-- **`ESC c` ejects the sheet on the platen instead of binning it.** The
-  reference discards it (`imagewriter.cpp:315`) and can afford to: it
-  wrote each page to disk as it went. Here the sheet exists nowhere else,
-  so a short report with no trailing form feed vanished the moment the
-  next program sent its init. A blank platen still does not eject, the
-  same rule the FORM FEED button follows.
+- **`ESC c` keeps the sheet on the platen and moves no paper** — this
+  REPLACED the earlier deviation (an eject) on 2026-12-09. The reference
+  discards the sheet (`imagewriter.cpp:315`), and the eject was the answer
+  to "a short report with no trailing form feed vanished the moment the
+  next program sent its init". But it fed paper the printer does not feed:
+  [B] TR p. 87 / Table A-2, "Top of form: Unchanged" — the head goes home
+  ([D] web-a2e agrees). Nothing is lost by keeping the sheet where it is:
+  the report stays on the platen, the next job prints below it on the same
+  sheet, and the sheet reaches the tray and the history at the next form
+  feed, at the FORM FEED button, after a POWER off/on (which keeps the
+  paper) and at quit (MainWindow feeds a printed platen out to the history).
+  The host's "Reset printer" power cycle still ejects a printed sheet.
+  Pinned by `imagewriter_techref` (`testShortReportIsNotLost`).
 - **`ESC H` and `ESC L` clamp to the sheet.** `ESC H 0000` set a
   zero-length page so every line feed ejected — three LFs, three sheets,
   and a real job rolled the whole 32-page stack away in blanks. `ESC L
   999` put the left margin 83″ out and every page came out blank; `ESC L
   000` gave a negative margin that clipped the first character. All
   silent. A margin or page length off the paper is a garbled parameter,
-  not an instruction.
+  not an instruction. The continuous-form model that would lift the page
+  clamp (`ESC v`, forms shorter than 1 in, reverse feed into the sheet above)
+  is designed, not built: [docs/printer_plan.md § 13](docs/printer_plan.md#13-continuous-form--design-not-built);
+  the options left out (SheetFeeder, 32K, AppleTalk) are in § 14.
 
-**What the guest cannot reach**: bit 7 of either soft switch. The bit-7
-mask (`printCharInternal`, following `imagewriter.cpp:1260-1263`) is
-applied before the escape parser sees the byte, so `ESC D`/`ESC Z` can
-only set bits 0-6. Left alone deliberately — neither bit 7 is wired to
-anything here. A-8 is the "LF after CR" switch, which POM2 models with
-`AutoFeed` above rather than the switch byte, and B-8 is unused
-(`updateSwitch` reads the charset field, B-1 slash-zero, B-3 perforation
-skip and B-6 eighth-data-bit).
+**`ESC D` / `ESC Z` read their two pattern bytes 8-bit** *(2026-12-09)*.
+[B] TR p. 36: the printer "automatically changes to 8-bit mode when the
+escape-sequence command sent to it uses 8-bit data; for example, the
+software switch commands" — Table 5-15's `ESC D $80 NUL` (LF after CR)
+only exists through bit 7, and p. 32 warns that an Applesoft `ESC D` /
+`ESC Z` (bit 7 on every byte) closes / opens A-8. Until then the bit-7 mask
+ran before the parser and A-8 was reachable only with B-6 already open.
+**Who obeys the guest's A-8** *(owner's decision, 2026-12-09, after two
+reviewers reproduced it)*: in **Auto** — POM2's guess standing in for a
+cable / card / DIP SW1-8 combination the user never set — the guest's A-8
+is recorded (`guestA8()`) and shown, **not obeyed**: the host keeps deciding
+the feed and a guest LF after a host-fed CR is still swallowed. Otherwise
+Applesoft's documented `PRINT CHR$(27);"Z";CHR$(7);CHR$(0);` (bit 7 on every
+byte, the pattern $87 also opening A-8) made every later line on an SSC
+overprint, and `ESC D` on the //c port double-spaced everything, until a
+reset — the very failure TR p. 32 warns of on a real printer, but caused
+here by a guess. With the setting **On / Off** the user has taken the DIP
+switch's place, and the guest's A-8 acts exactly as on the real printer (a
+guest LF after a CR the switch fed is a second feed); the panel then shows
+"A-8 changed by the Apple II (ESC D / ESC Z)" beside the setting, and
+choosing a value there takes the switch back. A Grappler+ that strips bit 7
+never carries A-8. Pinned with the reviewers' byte streams through the SSC,
+the //c port and the Grappler+ by `imagewriter_serial` (`testGuestA8Decision`).
+Defaults are Table A-5's: A-5 and A-7 come up closed;
+A-7 open ("Only CR causes printing") makes LF and FF act only right after a
+CR (TR p. 35). B-8 is unused.
 
 **Paper handling**: `FF` ($0C) and a full page both eject onto the
 completed stack; the FORM FEED button will not eject a blank sheet. The
@@ -14189,13 +14367,29 @@ the printer's (the Grappler's printer-type switch is applied after the
 panel). Headless hosts install no mechanism, as before: no paper, no BUSY.
 Pinned by `pacing_invisible` (the handshake at x1, x2, x0.5, 10 %, x4, and
 nothing moving while paused) and `host_pacing_law` (associativity).
-Speeds are Apple's published figures (*ImageWriter II Owner's Manual*, "Specifications"): **250 cps draft**,
-**45 cps NLQ**, both quoted at the 12 cpi default pitch, so the carriage
-crosses `cps/12` inches per second. `byteCost()` charges per byte from
+Speeds are Apple's published figures ([B] *ImageWriter II Owner's Manual*
+Table C-1 p. 84, page image): **250 cps draft**, 180 correspondence,
+**45 cps NLQ**, each "@ 10 cpi", so the carriage crosses `cps/10` inches
+per second (this said 12 cpi until 2026-12-09). **The rate is the face
+that fires** *(2026-12-09)*: `effectiveQuality()` after the substitutions
+above, halved in bold ("The printer runs at half speed during boldface
+printing", TR p. 52; p. 107 for graphics). The host's Speed setting
+(`imagewriter_speed`) is now "Instant (prints as the bytes arrive)" (0),
+"Real speed (the font sets it)" (1, the default) and "Slow motion (real
+speed x 0.18)" (2). Until v1.3.1, 2 was "Near letter quality (45 cps)", a flat
+rate: a stored 2 is **migrated once to 1** at load (`imagewriter_speed_by_font`
+marks a file already written by the new meaning, MainWindow_Printer.cpp), so
+an old NLQ choice does not silently become 8 cps. The NLQ return slew runs at
+the draft carriage (the head returns without printing): charged at 45 cps it
+had doubled an NLQ page (hunt 2026-12-09). The panel's always-visible line
+says "Printing — line n, about t s left" (`estimatedSecondsLeft`, [F] at the
+face in use). `byteCost()` charges per byte from
 that: one character = `1/cps`; a bit-image byte = one dot column at the
-active density on a unidirectional (half-rate) pass; `CR` = a direction
-change in draft but the full return slew in NLQ (draft is bidirectional);
-`LF` = `lineSpacing / 5 ips` of paper transport; `FF` = whatever is left
+active density on a unidirectional (half-rate, [F]) pass at the draft
+carriage; `CR` = a direction change ([F] 0.02 s) except the full return slew
+when NLQ fires ([F] that NLQ is unidirectional is not in the manual);
+`LF` = `lineSpacing / 4 ips` of paper transport ("Max. 24 lps @ 6 lpi",
+the same table and TR p. 184; it was 5); `FF` = whatever is left
 of the sheet. Escape-sequence bytes and other control codes cost one cycle
 of the timebase — they land in a register, not on paper, and the cycle only
 keeps a flood of them (`ESC V 9999` past the margin) from being unbounded
@@ -14319,6 +14513,88 @@ progress, and `(Apple II waiting)` when the handshake is holding the
 guest. The
 synthetic `PrinterCard`'s ROM never polls (its handler is `STA`/`RTS`), so
 it is not throttled — its queue simply drains at printer speed.
+
+**The serial cable talks back** *(2026-12-09)*. The ImageWriter II is a
+SERIAL printer, and on a Super Serial Card or the //c printer port its side
+of the cable is `ImageWriterSerialLink.h`, driven by `PrinterMechanism` in
+the machine's time and delivered by `PrinterCoordinator::serialLinkLocked`:
+
+- **DTR** ([B] TR p. 193, page image): busy when the 2 KB input buffer has
+  "room left for less than 30 characters", ready again "when there is room
+  for at least 100", false while deselected. It lands where Apple's cable
+  puts it — the printer's DTR (mini-circular pin 1) to the computer's DSR
+  and DCD, "Connect together at DB25" (TR Table E-3 p. 189) — so
+  `SuperSerialCard::setPrinterDtr` drops DCD + DSR on a card and DCD on a //c
+  port (only DCD is on its connector), under `Cable::Auto` with the tap armed
+  and under `Cable::PrinterReady`. The Apple firmware's `$CAF5` wait then
+  holds the guest. The card syncs the mechanism on every status read, so
+  the line changes at the instruction that reads it.
+- **XON / XOFF** when DIP SW2-3 selects it (`ImageWriter::setSerialProtocol`):
+  DTR stays true, XOFF below 266 free (once), XON at 337 free, at power-on
+  and on selection, XOFF on deselection (p. 193). They arrive in the 6551's
+  receiver one character time apart at the programmed rate, in machine
+  cycles (`SuperSerialCard::queuePrinterReply`).
+- **`ESC ?`** answers "IW10", plus "C" with the four-colour ribbon (p. 89;
+  never "F": no SheetFeeder), up the same line — always, whatever the
+  handshake setting. A parallel card has no return path: the answer is
+  dropped.
+
+The buffer thresholds and XON / XOFF follow the same opt-in as BUSY
+(`imagewriter_backpressure`); off, the line idles ready and nothing a
+program reads changes. "The excess data is lost" (p. 193) is NOT modelled:
+a program that ignores the handshake loses nothing. **The parallel cards**
+keep BUSY = "the 2 KB buffer is full" with no hysteresis: the ImageWriter II
+has no parallel interface, so no Apple document gives one ([F]: POM2's own
+stand-in for a Centronics printer behind a Grappler+ or PIC). Pinned by
+`imagewriter_serial`. **The checkbox follows the card** *(2026-12-09)*: the
+mechanism publishes what it sees at the cable (`ImageWriter::CableView`: fed,
+honours the handshake, serial, on, the Apple II held now) and the panel offers
+"Make the Apple II wait for the printer" for every card that honours it — the
+Grappler+, the parallel cards, an SSC printer or the //c printer port — through
+`ImageWriter_ImGui::setHandshakeControl` (MainWindow_Printer.cpp); it used to
+exist only with a Grappler+ plugged although it governs the serial DTR too.
+"The Apple II is waiting" comes from `CableView::held`, not from the queue's
+length (the DTR drops at 2019 bytes queued, so "more than 2048" never fired).
+**After POM2's ADTPro server** ran on a printer port, `SuperSerialCard::
+setTransport` hands the printer side back: the server's start turns the tap
+off, cables a null modem and (on a card) selects communications mode, and its
+stop put back only the transport, so PR#1 never reached the ImageWriter again
+until a relaunch (already so at v1.3.1). The card saves tap, cable and mode
+when a server transport (`isVsDrive`) arrives and restores them when an
+ordinary one replaces it. Pinned by `imagewriter_serial`.
+
+**What the panel always shows** *(2026-12-09)*: one line under its buttons
+(`ImageWriter::panelStatus`), in the printer's own terms — POWER off; the
+Error light (SW2-4 closed with no option card: "open that switch in Printer
+settings > DIP switches, then POWER off and on"); deselected by the panel or
+by the guest's DC3 (Select shows unticked, and ticking it reselects — TR p.
+193: DTR "is set true whenever the printer is selected either by the
+front-panel switch or by sending it a CONTROL-Q"); the Apple II waiting; the
+hex dump; printing; and a printed sheet left on the platen, or a new job
+(`ESC c`) continuing on it — "FORM FEED sends it to the tray". Each says
+whether the Apple II is held or its bytes are lost. There is no paper-out:
+POM2's fanfold never runs out. A power-on now comes up selected (TR p. 193:
+"When the printer is turned on, it comes up in the selected state"), so the
+self-test also prints after Select had been unticked (Owner's Manual p. 23
+starts it with FORM FEED held while pressing On/Off; p. 42, "When you start
+the ImageWriter II with paper loaded, the Select light comes on
+automatically"). With the Error light POM2's printer takes nothing, the
+self-test included, and the status line says why ([F] whether a real one runs
+its self-test with SW2-4 closed and no card is not in the manuals). Rendered by `imagewriter_ui_probe` (scenes idle, printing,
+sheet on platen, error light, deselected, waiting).
+
+**Soak** *(2026-12-09, `imagewriter_soak`)*: one generated job of 30 pages
+(1020 numbered lines, ~48 KB, every command class) straight in, through a
+Grappler+ and an SSC at instant speed; a 4-page one at real speed in machine
+time straight in (slices x1 / x8), through an SSC and a //c port with DTR and
+a Grappler+ with ACK (a simulated guest polling the card), x1 = x8. It reads
+the printout back through `ImageWriter::setGlyphTap` (a CTRL-X removes the
+cancelled line's records too) and asserts every numbered line once and in
+order, nothing cancelled or DC3-dropped printed, one sheet per form feed, the
+bytes received, the Table A-2 state after the closing `ESC c`, and equal pages
+and finishing cycle at x1 and x8. Its direct paths and `imagewriter_techref`
+also ran clean under ASan + UBSan in a scratch build (the card paths need the
+whole core and were not sanitized).
 
 **Rewind vs. paper (accepted design)**: the printer chain (card spools,
 `ImageWriter::pending_`, the paper stack) lives entirely outside
@@ -18254,12 +18530,17 @@ accelerator's); PAUSE, under which nothing moves. What it took:
   Manual 1979 p. 6-7, the REPT key, which POM2 does not have). The host's
   `GLFW_REPEAT` no longer reaches the machine; a recording made at x1
   replays at x2 to the cycle.
-- **VSDrive** (`VsDriveTransport.cpp`): POM2's own server is part of the
+- **VSDrive** (`adtpro/AdtMachineTransport.cpp`, since 2026-12-08 the whole
+  ADTPro server, `AdtEngine.h`): POM2's own server is part of the
   machine, a `SerialMachinePeer` the SSC hands each byte as it leaves the
-  6551, answering at the line's rate in machine cycles; its images in
-  memory, its writes committed off the lock by a writer thread. The line
+  6551, answering at the line's rate in machine cycles (what the engine sends
+  on its own — the Speediboot loader with its pauses in the guest's time, an
+  answer its worker finished — the card asks for with `pollToGuest`, once a
+  character time and right after each byte it hands over); its images in
+  memory, its writes committed off the lock by the engine's worker. The line
   back-pressures *(2026-12-04)*: the SSC feeds the peer nothing while more
-  than `kPeerRxBackPressure` (1024) answer bytes wait to go down — a guest
+  than `kPeerRxBackPressure` (1024) answer bytes wait to go down, the
+  engine's queued answers counted (`pendingToGuest`) — a guest
   that sent read requests (5 bytes, 522 back) and never took the answers
   grew that queue without bound, ~1.2 MB per emulated second at 115 200
   baud. [F] How much a real ADTPro host buffers before its serial write
@@ -18291,9 +18572,10 @@ accelerator's); PAUSE, under which nothing moves. What it took:
   (`rescueUnsaved` → `rescueMediumBytes`). The whole-volume copy is taken
   under `imageMtx_`, which the CPU thread holds only while it lays a
   written block into the memory copy: memory only, never file I/O. The real
-  serial port's server (`AdtServer.cpp`) commits each write before its
-  answer through the same `commitBlock`, so it diverts the same way, before
-  the answer; nothing it answered "written" was ever only in memory.
+  serial port's server (`adtpro/AdtServer.cpp`) runs the same engine since
+  2026-12-08, so the same contract: answered from the memory copy, committed
+  by the worker, diverted the same way. (Before, it committed each write
+  before its answer.)
   Until 2026-12-04 the drive refused every later write instead, and the
   writes the transport had already acknowledged and queued were dropped.
 - **The cassette** (`Memory::cassetteAdvanceCycles`): the program tape

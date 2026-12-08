@@ -173,13 +173,40 @@ def emit_overrides(name, per_locale):
         # allocate an array of constant size 0"), which broke the Windows
         # release build. Consumers iterate to `...Count`, which stays 0, so the
         # placeholder is never read.
-        return ("inline constexpr IwOverride %s[1] = {};\n"
+        return ("inline constexpr IwOverride %s[1] = {};   "
+                "// MSVC rejects a zero-length array (C2466); Count stays 0\n"
                 "inline constexpr size_t %sCount = 0;" % (name, name))
     return ("inline constexpr IwOverride %s[] = {\n%s\n};\n"
             "inline constexpr size_t %sCount =\n"
             "    sizeof(%s) / sizeof(%s[0]);"
             % (name, "\n".join(rows), name, name, name))
 
+
+# MouseText: the 32 glyphs at $C0-$DF ([B] ImageWriter II Technical Reference
+# Tables C-2, C-5 and C-10 — draft, correspondence fixed and NLQ fixed; the
+# proportional faces have none). Emitted only for a bank whose source carries
+# them, as `<bank>Mouse[kIwMouseCount]`.
+MOUSE_FIRST = 0xC0
+MOUSE_COUNT = 32
+
+
+def emit_mouse(name, table):
+    codes = [c for c in range(MOUSE_FIRST, MOUSE_FIRST + MOUSE_COUNT) if c in table]
+    if not codes:
+        return None
+    lines = ["/// MouseText $C0-$DF for the bank above (ESC & maps it to $40-$5F)."]
+    lines.append("inline constexpr IwGlyph %sMouse[kIwMouseCount] = {" % name)
+    for code in range(MOUSE_FIRST, MOUSE_FIRST + MOUSE_COUNT):
+        cols = table.get(code)
+        if cols is None:
+            lines.append("    { {}, 0 },%s// $%02X" % (" " * 4, code))
+        else:
+            if len(cols) > MAX_COLS:
+                raise SystemExit("glyph $%02X in %s has %d columns > %d"
+                                 % (code, name, len(cols), MAX_COLS))
+            lines.append("    %s,  // $%02X" % (emit_glyph(cols), code))
+    lines.append("};")
+    return "\n".join(lines)
 
 def main():
     if len(sys.argv) != 2:
@@ -190,11 +217,22 @@ def main():
         root = sys.argv[1]
 
     out = []
-    out.append("""// VERHILLE Arnaud 2026
-
-// POM2 Apple II Emulator
-// Copyright (C) 2026
+    out.append("""// POM2 Apple II Emulator
+// Copyright (C) 2026 VERHILLE Arnaud
 //
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <https://www.gnu.org/licenses/>.
+
 // ImageWriterRom.h — GENERATED, DO NOT EDIT BY HAND.
 //   Regenerate with: tools/import_printer_roms.py <path-to-web-a2e>
 //
@@ -225,8 +263,11 @@ def main():
 // the advance. Trimming it would make every proportional glyph touch the
 // next one.
 //
-// Codes run $20-$7E. A glyph the bank does not carry has width 0, and the
-// renderer falls back to POM2's bundled CP437 font for it.
+// Codes run $20-$7E; the draft, correspondence-fixed and NLQ-fixed banks
+// add MouseText, $C0-$DF, as `...Mouse`. A glyph the bank does not carry has
+// width 0, and the renderer falls back to POM2's bundled CP437 font for it.
+//
+// Last regenerated from web-a2e @ 345455a29207372381fc4006f6c4ce5e26eaa282.
 
 #ifndef POM2_IMAGEWRITER_ROM_H
 #define POM2_IMAGEWRITER_ROM_H
@@ -241,6 +282,8 @@ inline constexpr uint8_t kIwFirstCode = 0x%02X;
 inline constexpr uint8_t kIwLastCode  = 0x%02X;
 inline constexpr size_t  kIwCodeCount = %d;
 inline constexpr size_t  kIwMaxCols   = %d;
+inline constexpr uint8_t kIwMouseFirst = 0x%02X;
+inline constexpr size_t  kIwMouseCount = %d;
 
 /// The seven alternate-language sets the DIP switches / `ESC D` select. `US`
 /// is the base bank, so it never appears in an override table.
@@ -269,7 +312,7 @@ inline const IwGlyph* findOverride(const IwOverride* table, size_t count,
             return &table[i].glyph;
     return nullptr;
 }
-""" % (FIRST_CODE, LAST_CODE, CODE_COUNT, MAX_COLS))
+""" % (FIRST_CODE, LAST_CODE, CODE_COUNT, MAX_COLS, MOUSE_FIRST, MOUSE_COUNT))
 
     for filename, symbol, cname, desc in BANKS:
         path = os.path.join(root, filename)
@@ -290,6 +333,11 @@ inline const IwGlyph* findOverride(const IwOverride* table, size_t count,
             if t:
                 per_locale[loc] = t
         out.append(emit_overrides(cname + "Overrides", per_locale))
+        # The ImageWriter II's MouseText only: the FX-80 table's $C0-$DF
+        # range is not MouseText and nothing reads it.
+        mouse = emit_mouse(cname, base) if cname.startswith("kIw2") else None
+        if mouse:
+            out.append(mouse)
 
     out.append("""
 } // namespace iwrom

@@ -61,9 +61,10 @@ bool MainWindow::routeAyTuneDrop(int count, const char** paths)
         // Opened, not focused: this runs inside glfwPollEvents, between two
         // ImGui frames, where focusing a window is not ImGui's to do.
         show(pom2::PanelId::AyKeys) = true;
-        ayKeysEditor_->loadFile(paths[i]);
-        tapeStatusMessage = "AY Keyboard: " +
-                            pom2::utf8(std::filesystem::u8path(paths[i]).filename());
+        // A load that failed says why, not the name as if it had loaded.
+        tapeStatusMessage = ayKeysEditor_->loadFile(paths[i])
+                                ? "AY Keyboard: " + pom2::utf8(std::filesystem::u8path(paths[i]).filename())
+                                : "AY Keyboard: " + ayKeysEditor_->status();
         tapeStatusUntil = lastFrameTime + 4.0;
         return true;
     }

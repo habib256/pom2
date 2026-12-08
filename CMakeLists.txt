@@ -494,6 +494,7 @@ set(SOURCES
     src/CrtSettings_ImGui.cpp
     src/MainWindow_MiscPanels.cpp
     src/MainWindow_PageMonitor.cpp
+    src/MainWindow_Printer.cpp
     src/MainWindow_TextEditor.cpp
     src/MainWindow_Thanks.cpp
     src/ThanksPictures.cpp
@@ -504,11 +505,12 @@ set(SOURCES
     src/sfxbeep/SfxPulse.cpp
     src/Pom2AyKeysHost.cpp
     src/MainWindow_AyKeys.cpp
-    src/MainWindow_RealHardware.cpp
-    src/RealHardware_ImGui.cpp
-    src/AdtHost.cpp
-    src/AdtServer.cpp
+    src/MainWindow_AdtPro.cpp
+    src/adtpro/AdtProServer_ImGui.cpp
+    src/adtpro/AdtHost.cpp
+    src/adtpro/AdtServer.cpp
     src/aykeys/AyKeysEditor.cpp
+    src/aykeys/AySynthPanel.cpp
     src/aykeys/AyKeysEngine.cpp
     src/aykeys/AyRegisterStream.cpp
     src/aykeys/AyTuneLoader.cpp
@@ -602,6 +604,9 @@ set(SOURCES
     src/ImageWriter.cpp
     src/ImageWriter_CustomChars.cpp
     src/ImageWriter_EscP.cpp
+    src/ImageWriter_LineBuffer.cpp
+    src/ImageWriter_Panel.cpp
+    src/ImageWriter_Diablo.cpp
     src/ImageWriterPdf.cpp
     src/ImageWriter_ImGui.cpp
     src/Rewind_ImGui.cpp
@@ -700,11 +705,21 @@ set(SOURCES
     src/SpeakerDevice.cpp
     src/SuperSerialCard.cpp
     src/SuperSerialTcpTransport.cpp
-    src/VsDriveProtocol.cpp
-    src/VsDriveTransport.cpp
-    src/AdtBootstrap.cpp
-    src/AdtEngine.cpp
-    src/AdtNibble.cpp
+    src/adtpro/VsDriveProtocol.cpp
+    src/adtpro/AdtMachineTransport.cpp
+    src/adtpro/AdtBootstrap.cpp
+    src/adtpro/AdtEngine.cpp
+    src/adtpro/AdtNibble.cpp
+    src/adtpro/AdtAdvice.cpp
+    src/adtpro/AdtAudioBootstrap.cpp
+    src/adtpro/AdtAudioCodec.cpp
+    src/adtpro/AdtAudioLink.cpp
+    src/adtpro/AdtCassetteLine.cpp
+    src/adtpro/AdtGuestUdpBackend.cpp
+    src/adtpro/AdtUdpLink.cpp
+    src/AudioCaptureDevice.cpp
+    src/AudioLineOutput.cpp
+    src/HostAddresses.cpp
     src/SystemProfile.cpp
     src/CommandPalette_ImGui.cpp
     src/Pom2Theme.cpp
@@ -878,6 +893,7 @@ set(POM2_FOUNDATION_SOURCES
 )
 
 set(POM2_FOUNDATION_HEADERS
+    src/SampleRing.h
     src/Utf8Path.h
     src/Utf8Args.h
     src/SessionArchive.h
@@ -918,6 +934,7 @@ set(POM2_FOUNDATION_HEADERS
 )
 
 set(POM2_FRONTEND_HEADERS
+    src/adtpro/AdtLegacySettings.h
     src/UnsavedMediaNotice_ImGui.h
     src/SettingRebuild.h
     src/FujiNetConfigHostClick.h
@@ -1010,6 +1027,7 @@ set(POM2_FRONTEND_HEADERS
     src/AyKeysAudio.h
     src/Pom2AyKeysHost.h
     src/aykeys/AyKeysEditor.h
+    src/aykeys/AySynthPanel.h
     src/aykeys/AyKeysEngine.h
     src/aykeys/AyKeysVoice.h
     src/aykeys/AyRegisterStream.h
@@ -1050,6 +1068,7 @@ set(POM2_FRONTEND_SOURCES
     src/MainWindow_Recording.cpp
     src/MainWindow_MiscPanels.cpp
     src/MainWindow_PageMonitor.cpp
+    src/MainWindow_Printer.cpp
     src/MainWindow_TextEditor.cpp
     src/MainWindow_Thanks.cpp
     src/ThanksPictures.cpp
@@ -1060,11 +1079,12 @@ set(POM2_FRONTEND_SOURCES
     src/sfxbeep/SfxPulse.cpp
     src/Pom2AyKeysHost.cpp
     src/MainWindow_AyKeys.cpp
-    src/MainWindow_RealHardware.cpp
-    src/RealHardware_ImGui.cpp
-    src/AdtHost.cpp
-    src/AdtServer.cpp
+    src/MainWindow_AdtPro.cpp
+    src/adtpro/AdtProServer_ImGui.cpp
+    src/adtpro/AdtHost.cpp
+    src/adtpro/AdtServer.cpp
     src/aykeys/AyKeysEditor.cpp
+    src/aykeys/AySynthPanel.cpp
     src/aykeys/AyKeysEngine.cpp
     src/aykeys/AyRegisterStream.cpp
     src/aykeys/AyTuneLoader.cpp
@@ -1091,8 +1111,8 @@ set(POM2_FRONTEND_SOURCES
     # anywhere lower would just be a lie the guard then enforces.
     src/pom2_bench.cpp
     src/pom2_corpus.cpp
-    src/pom2_adt.cpp
-    src/AdtDiskTransfer.cpp
+    src/adtpro/pom2_adt.cpp
+    src/adtpro/pom2_adt_audio.cpp
     src/pom2_cpm.cpp
     src/pom2_disk.cpp
     src/pom2_dos33.cpp
@@ -1214,6 +1234,7 @@ set(POM2_FRONTEND_SOURCES
 )
 
 set(POM2_MACHINE_HEADERS
+    src/CassetteLine.h
     src/Z80StateBlob.h
     src/DebugAddress.h
     src/Opcode6502.h
@@ -1350,17 +1371,32 @@ set(POM2_RUNTIME_HEADERS
     src/FujiNetCardFactory.h
     src/FujiNetNetDevice.h
     src/ImageWriterRom.h
+    src/ImageWriterDip.h
+    src/ImageWriterSerialLink.h
     src/SlipFramer.h
     src/SocketCompat.h
     src/SocketUtil.h
     src/SpOverSlipLink.h
     src/SpTransport.h
     src/SuperSerialTcpTransport.h
-    src/VsDriveProtocol.h
-    src/VsDriveTransport.h
-    src/AdtBootstrap.h
-    src/AdtEngine.h
-    src/AdtNibble.h
+    src/adtpro/VsDriveProtocol.h
+    src/adtpro/AdtMachineTransport.h
+    src/adtpro/AdtVolumeClaim.h
+    src/adtpro/AdtBootstrap.h
+    src/adtpro/AdtEngine.h
+    src/adtpro/AdtNibble.h
+    src/adtpro/AdtAdvice.h
+    src/adtpro/AdtAudioBootstrap.h
+    src/adtpro/AdtAudioCodec.h
+    src/adtpro/AdtAudioLink.h
+    src/adtpro/AdtCassetteLine.h
+    src/adtpro/AdtGuestUdpBackend.h
+    src/adtpro/AdtLink.h
+    src/adtpro/AdtUdpEnvelope.h
+    src/adtpro/AdtUdpLink.h
+    src/AudioCaptureDevice.h
+    src/AudioLineOutput.h
+    src/HostAddresses.h
     src/ThreadGuard.h
     src/ThreadPriority.h
     src/W5100NameResolver.h
@@ -1441,6 +1477,9 @@ set(POM2_RUNTIME_SOURCES
     src/ImageWriter.cpp
     src/ImageWriter_CustomChars.cpp
     src/ImageWriter_EscP.cpp
+    src/ImageWriter_LineBuffer.cpp
+    src/ImageWriter_Panel.cpp
+    src/ImageWriter_Diablo.cpp
     src/ImageWriterPdf.cpp
     src/MachineSnapshot.cpp
     src/Pom2Core.cpp
@@ -1469,11 +1508,21 @@ set(POM2_RUNTIME_SOURCES
     src/SpSerialTransport.cpp
     src/SpTcpTransport.cpp
     src/SuperSerialTcpTransport.cpp
-    src/VsDriveProtocol.cpp
-    src/VsDriveTransport.cpp
-    src/AdtBootstrap.cpp
-    src/AdtEngine.cpp
-    src/AdtNibble.cpp
+    src/adtpro/VsDriveProtocol.cpp
+    src/adtpro/AdtMachineTransport.cpp
+    src/adtpro/AdtBootstrap.cpp
+    src/adtpro/AdtEngine.cpp
+    src/adtpro/AdtNibble.cpp
+    src/adtpro/AdtAdvice.cpp
+    src/adtpro/AdtAudioBootstrap.cpp
+    src/adtpro/AdtAudioCodec.cpp
+    src/adtpro/AdtAudioLink.cpp
+    src/adtpro/AdtCassetteLine.cpp
+    src/adtpro/AdtGuestUdpBackend.cpp
+    src/adtpro/AdtUdpLink.cpp
+    src/AudioCaptureDevice.cpp
+    src/AudioLineOutput.cpp
+    src/HostAddresses.cpp
     src/W5100HostSockets.cpp
     src/W5100NameResolver.cpp
     src/hgrpaint/HgrFont.cpp
@@ -2167,7 +2216,7 @@ else()
         # TCP/UDP sockets, the SSC telnet bridge and the AI control server all
         # go through it, on top of the htons/ntohs framing helpers that were
         # the only reason to link it before. See src/SocketCompat.h.
-        target_link_libraries(${PROJECT_NAME} winmm ws2_32 comdlg32)
+        target_link_libraries(${PROJECT_NAME} winmm ws2_32 comdlg32 shell32 ole32)
     endif()
 
     if(APPLE)
@@ -2378,6 +2427,9 @@ set(POM2_CORE_SOURCES
     src/ImageWriter.cpp
     src/ImageWriter_CustomChars.cpp
     src/ImageWriter_EscP.cpp
+    src/ImageWriter_LineBuffer.cpp
+    src/ImageWriter_Panel.cpp
+    src/ImageWriter_Diablo.cpp
     src/ImageWriterPdf.cpp
     src/Ssi263.cpp
     src/Ssi263Formant.cpp
@@ -2439,11 +2491,21 @@ set(POM2_CORE_SOURCES
     src/SpeakerDevice.cpp
     src/SuperSerialCard.cpp
     src/SuperSerialTcpTransport.cpp
-    src/VsDriveProtocol.cpp
-    src/VsDriveTransport.cpp
-    src/AdtBootstrap.cpp
-    src/AdtEngine.cpp
-    src/AdtNibble.cpp
+    src/adtpro/VsDriveProtocol.cpp
+    src/adtpro/AdtMachineTransport.cpp
+    src/adtpro/AdtBootstrap.cpp
+    src/adtpro/AdtEngine.cpp
+    src/adtpro/AdtNibble.cpp
+    src/adtpro/AdtAdvice.cpp
+    src/adtpro/AdtAudioBootstrap.cpp
+    src/adtpro/AdtAudioCodec.cpp
+    src/adtpro/AdtAudioLink.cpp
+    src/adtpro/AdtCassetteLine.cpp
+    src/adtpro/AdtGuestUdpBackend.cpp
+    src/adtpro/AdtUdpLink.cpp
+    src/AudioCaptureDevice.cpp
+    src/AudioLineOutput.cpp
+    src/HostAddresses.cpp
     src/SystemProfile.cpp
     src/AppleIIeKeyboardLayout.cpp
     src/KeyboardSkin.cpp
@@ -2892,20 +2954,18 @@ target_include_directories(pom2_cpm PRIVATE ${POM2_SRC_DIR})
 endif()
 
 # ─── pom2_adt ─────────────────────────────────────────────────────────────
-# Host tool: POM2 as the host of a REAL Apple II over a serial cable — serve
-# ProDOS-order images as VSDrive volumes (src/AdtServer.h,
-# docs/adt_server_plan.md).
+# Host tool: POM2 as the host of a REAL Apple II over a serial cable — POM2's
+# ADTPro server: the client's disk transfers, VSDrive volumes and Speediboot
+# (src/adtpro/AdtServer.h, AdtEngine.h, docs/adt_server_plan.md). The engine,
+# the VSDrive protocol and the serial port are in the core.
 if(NOT EMSCRIPTEN)
 add_executable(pom2_adt
-    src/pom2_adt.cpp
-    src/AdtDiskTransfer.cpp
-    src/AdtServer.cpp
-    src/ProDOSDiskFs.cpp
-    src/ProDOSImageFile.cpp
-    src/VsDriveProtocol.cpp
-    src/SerialPort.cpp
+    src/adtpro/pom2_adt.cpp
+    src/adtpro/pom2_adt_audio.cpp
+    src/adtpro/AdtServer.cpp
 )
-target_include_directories(pom2_adt PRIVATE ${POM2_SRC_DIR})
+target_include_directories(pom2_adt PRIVATE ${POM2_SRC_DIR} ${POM2_GENERATED_DIR})
+target_link_libraries(pom2_adt PRIVATE pom2_core)
 endif()
 
 # ─── pom2_dos33 ───────────────────────────────────────────────────────────

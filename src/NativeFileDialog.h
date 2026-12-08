@@ -15,5 +15,9 @@ FileDialogResult nativeFileDialog(bool save, const std::string& title,
 // in "Save sheet as PNG" becomes page1.png. A name that has an extension,
 // or an empty extCsv, is returned unchanged.
 std::string withDefaultExtension(const std::string& path, const std::string& extCsv);
+// A folder, chosen (the ADTPro Server's folder). UI thread only, without
+// stateMutex. `directory` is where it starts, when the chooser can.
+FileDialogResult nativeFolderDialog(const std::string& title, const std::string& directory,
+                                    std::string& path);
 }
 #endif

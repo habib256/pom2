@@ -745,6 +745,13 @@ void CassetteDevice::beginRecordingIfNeeded()
 
 uint8_t CassetteDevice::toggleOutput()
 {
+    if (line_) {
+        // The deck is out of the circuit (CassetteLine.h): the edge goes to
+        // the line, nothing is recorded.
+        line_->outputToggled(currentCycle);
+        outputLevel = !outputLevel;
+        return outputLevel ? 0x80 : 0x00;
+    }
     beginRecordingIfNeeded();
     // A new edge writes a new future: the one a rewind set aside is gone.
     if (!recordRedo_.empty()) recordRedo_.clear();
@@ -809,6 +816,7 @@ uint8_t CassetteDevice::readTapeInput()
     // reads 1 (MAME apple2.cpp:439 / apple2e.cpp:2180 `input() > 0.0 ? 0 :
     // 0x80`; AppleWin Tape.cpp, citing Understanding the Apple IIe pp.
     // 7-5/7-6). POM2 had it inverted, and an idle deck read $00, not $80.
+    if (line_) return line_->inputPositive(currentCycle) ? 0x00 : 0x80;   // CassetteLine.h
     if (rewinding) return inputLevel ? 0x00 : 0x80;
 
     // Leader-preservation (POM2-only, opt-in): if the Monitor's READ

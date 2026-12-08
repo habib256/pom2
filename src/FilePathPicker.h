@@ -57,6 +57,16 @@ inline void browseFilePath(bool save, const char* title,
         ImGui::EndPopup();
     }
 }
+// A folder: a "Browse..." beside a path field, the OS folder chooser.
+inline void browseFolderPath(const char* title, std::string& path)
+{
+    if (!nativeFileDialogAvailable()) return;
+    ImGui::SameLine();
+    if (ImGui::Button("Browse...")) {
+        std::string picked;
+        if (nativeFolderDialog(title, path, picked) == FileDialogResult::Selected) path = picked;
+    }
+}
 template <size_t N> inline void browseFilePath(bool save, const char* title,
     const char* extensions, char (&buffer)[N])
 { browseFilePath(save, title, extensions, buffer, N); }

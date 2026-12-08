@@ -23,6 +23,13 @@
          release job caught it. -->
     <key>LSMinimumSystemVersion</key>       <string>10.15</string>
 
+    <!-- The ADTPro Server's cassette transport listens to a real Apple II's
+         cassette OUT on an audio input (src/AudioCaptureDevice.h). macOS asks
+         the user with this sentence the first time; without the key the
+         system ends the process when the input is opened. -->
+    <key>NSMicrophoneUsageDescription</key>
+    <string>POM2 listens to an audio input only when you start the ADTPro Server on the cassette ports, to receive what a real Apple II sends from its cassette output.</string>
+
     <!-- Disk images open with POM2 from Finder. The Apple II formats have no
          registered UTIs, so they are declared by extension. -->
     <key>CFBundleDocumentTypes</key>

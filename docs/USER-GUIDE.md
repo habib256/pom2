@@ -33,7 +33,7 @@ with `-Remove`; register again after moving it. Opening an image mounts it in
 the matching drive and boots under the saved machine profile.
 
 File-path fields in the SmartPort, Disk II, HDV, Sony 3.5-inch, Media, cassette,
-VSDrive, paste-from-file and text-printer panels have a **Browse...** button
+ADTPro Server, paste-from-file and text-printer panels have a **Browse...** button
 when a native chooser is available. Choose the file, then use the panel's
 **Mount**, **Insert**, **Load**, **Save** or **Paste** action. Cancelling the
 chooser preserves the previous path. Manual entry remains available when the
@@ -673,6 +673,19 @@ a printer interface, and watch the dots appear on the page. The printer handles
 text, graphics and colour, with PNG and multi-page PDF export. It prints at
 its real speed in the machine's time: faster under the speed menu, stopped
 while the machine is paused ([Speed, slow motion and pause](#speed-slow-motion-and-pause)).
+The rate follows the font the program uses (draft 250, standard 180, NLQ 45
+characters a second, half in bold); **Print speed** can make it instant or
+slower. The line under the window's buttons says what the printer is doing,
+or why it takes nothing (switched off, deselected, the Error light).
+
+Like the real printer, an `ESC c` from a program moves no paper: a short
+printout with no form feed stays on the platen, and the next job prints
+below it on the same sheet. Press **Form feed** between jobs to start each on
+a new sheet; the sheet reaches the tray and the print history at the next
+form feed, and when you quit. **Make the Apple II wait for the printer**
+(Printer settings) turns on the printer's handshake with every card that has
+one — the Grappler+ and the parallel cards' BUSY, the serial cards' and the
+//c printer port's DTR: the Apple II then waits for the paper, as it did.
 
 ### Load and record a cassette
 
@@ -805,13 +818,37 @@ assign images to its eight SmartPort bays. To use its floppy role, configure
 Disk II in another slot (usually slot 6) and mount the floppy image there.
 The CFFA3000's CF/USB file browser and automatic virtual-slot assignment
 are not emulated. Floppy Emu remains a separate device with its own panel.
+**Tools ▸ ADTPro Server** copies whole disks between this computer and an
+Apple II running the ADTPro program, serves one or two files as disk drives
+of that Apple II (VSDrive), and can start ADTPro on an Apple II that has no
+disk at all. The window is four numbered steps, read from top to bottom:
+
+1. **Connection** — which Apple II (**A real Apple II**, or **The Apple II
+   inside POM2**) and which cable: **serial** (a Super Serial Card or a //c
+   port; a USB-to-serial adapter on this computer), **Ethernet** (an Uthernet
+   card) or **cassette** (two audio cables to the cassette sockets of a II,
+   II+ or //e). For a real Apple II on Ethernet, **Who may connect** has to be
+   chosen before Start: ADTPro has no password, so serving the local network
+   is your decision; the window then shows the address to type on the Apple II.
+2. **Disks on this computer** — the folder the Apple II sends disks to and
+   receives them from, and optionally Drive 1 and Drive 2.
+3. **Start the server** — the state, the progress of a copy, and what to do
+   about an error.
+4. **On the Apple II** — what to type there, including the steps that start
+   ADTPro from nothing over the serial cable or the cassette sockets.
+
+None of this has been tried on a real Apple II yet; the window says so too.
+The same server runs from a terminal as `pom2_adt` (`pom2_adt --help`).
+
 To serve VSDrive volumes, put a Super Serial Card in a free slot (slot 2 is
-the usual choice), open **Super Serial**, enter one or two raw ProDOS-order
-image paths (`.po` or `.hdv`), and select **Start VSDrive**. POM2 then serves
+the usual choice), open **Tools ▸ ADTPro Server** (or the **ADTPro Server...**
+button in the Super Serial panel), choose **The Apple II inside POM2**, give one or
+two ProDOS-order volumes (`.po`, `.hdv`, or a `.2mg` in ProDOS order) as Drive 1 and Drive 2, and start the server. POM2 then serves
 the ADTPro VSDrive block protocol locally on that card; the Apple II program
 still needs a VSDrive driver, such as the one in A2 File Cmd. Writes go to
-the selected image files unless **Read only** is selected. Stop VSDrive before
-changing their paths. Ordinary desktop settings remember the selected paths
+the selected image files unless the file's **Protect** box is ticked. Stop the server before
+changing their paths; a volume it serves cannot be mounted in a drive, nor the
+other way round. Ordinary desktop settings remember the selected paths
 and restart an enabled VSDrive host on the next launch. This is separate from
 `.pom2session`: a session saves every Super Serial Card, VSDrive running or
 not, but never the VSDrive host itself — the restored card comes back as if
@@ -1378,8 +1415,14 @@ and changed paths. Exit status 0 means the comparison completed,
 including when differences were found. Use
 `pom2_disk import-trackstar IN.app OUT.woz` to save a Trackstar conversion.
 
-For a real Apple II over a serial cable, see [whole-disk transfer and
-Monitor bootstrap](adt_server_plan.md#step-3--whole-disk-transfers).
+For a real Apple II, `pom2_adt serve` is the ADTPro Server of **Tools ▸
+ADTPro Server** on the command line: `--port DEVICE` (a serial cable),
+`--udp=ADDRESS` (Ethernet) or `--audio` (the cassette sockets), with
+`pom2_adt wav` and `unwav` for the cassette signal as files. Like
+`pom2_disk`, `wav` and `unwav` need `--force` to replace an existing file
+and never write over their own input. See [starting the Apple's
+side](adt_server_plan.md#2-starting-the-apples-side); nothing of it has
+been tried on real hardware yet.
 
 `pom2_disk new`, `boot` and `recover` require `--force` to replace an
 occupied destination, including when another process takes the name during

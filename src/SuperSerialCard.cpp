@@ -308,8 +308,31 @@ void SuperSerialCard::setTransport(std::unique_ptr<pom2::SuperSerialTransport> t
 {
     // Replacing a live transport must not leave its thread running.
     if (transport_) transport_->stop();
+    // POM2's ADTPro server borrows the port from the printer: the window
+    // that starts it turns the printer tap off, cables a null modem and (on
+    // a card) selects communications mode — and its Stop put back only the
+    // transport. PR#1 then never reached the ImageWriter again until a
+    // relaunch (hunt 2026-12-09, finding 32, already in v1.3.1). So the card
+    // keeps the printer side as it was when a server transport arrived and
+    // restores it when an ordinary transport replaces the server.
+    const bool wasServer = transport_ && transport_->isVsDrive();
+    const bool isServer  = t && t->isVsDrive();
+    if (isServer && !wasServer) {
+        std::lock_guard<std::mutex> lk(bufferMtx);
+        printerLinkSaved_ = { true, printerTap_, cable_, lastDip1, lastDip2 };
+    }
     transport_ = std::move(t);
     listening = transport_ && transport_->isListening();
+    if (wasServer && !isServer && printerLinkSaved_.valid) {
+        std::lock_guard<std::mutex> lk(bufferMtx);
+        const InputLines before = inputLinesLocked();
+        printerTap_ = printerLinkSaved_.tap;
+        cable_      = printerLinkSaved_.cable;
+        lastDip1    = printerLinkSaved_.dip1;
+        lastDip2    = printerLinkSaved_.dip2;
+        printerLinkSaved_.valid = false;
+        applyInputLineChangeLocked(before, inputLinesLocked());
+    }
 }
 
 bool SuperSerialCard::vsDriveActive() const
@@ -325,6 +348,16 @@ std::string SuperSerialCard::vsDrivePath(int drive) const
 bool SuperSerialCard::vsDriveReadOnly(int drive) const
 {
     return transport_ && transport_->vsDriveReadOnly(drive);
+}
+
+pom2::AdtEngine* SuperSerialCard::adtEngine()
+{
+    return transport_ ? transport_->adtEngine() : nullptr;
+}
+
+std::string SuperSerialCard::adtFolder() const
+{
+    return transport_ ? transport_->adtFolder() : std::string{};
 }
 
 // ── Transport hooks ─────────────────────────────────────────────────────
@@ -537,6 +570,7 @@ void SuperSerialCard::attachMachinePeer(pom2::SerialMachinePeer* peer)
     machinePeer_ = peer;
     peerTxAcc_ = 0.0;
     peerRxAcc_ = 0.0;
+    peerPollAcc_ = 0.0;
     peerRx_.clear();
     machinePeerArmed_.store(peer != nullptr, std::memory_order_relaxed);
 }
@@ -584,12 +618,19 @@ void SuperSerialCard::serviceMachinePeer(int cycles)
             // reading, which is the shape taken here; how much its OS
             // buffers first is the host's, and this bound is POM2's.
             while (!txBuf.empty() && peerTxAcc_ >= perChar &&
-                   peerRx_.size() + replies.size() <= kPeerRxBackPressure) {
+                   peerRx_.size() + replies.size() + machinePeer_->pendingToGuest() <
+                       kPeerRxBackPressure) {
                 const uint8_t b = txBuf.front();
                 txBuf.pop_front();
                 peerTxAcc_ -= perChar;
                 ++taken;
                 machinePeer_->receiveFromGuest(b, replies);
+                // An answer the byte completed starts down the line one
+                // character time after it (the ADTPro engine queues its
+                // answers instead of returning them), within the same bound.
+                const std::size_t held = peerRx_.size() + replies.size();
+                if (held < kPeerRxBackPressure)
+                    machinePeer_->pollToGuest(replies, kPeerRxBackPressure - held, 0.0);
             }
             if (txBuf.empty()) peerTxAcc_ = 0.0;
             // Held back, the line is idle: no burst of banked character
@@ -600,6 +641,22 @@ void SuperSerialCard::serviceMachinePeer(int cycles)
                 peerRx_.insert(peerRx_.end(), replies.begin(), replies.end());
             }
             if (wasFull && taken > 0 && txIrqEnable_) raiseIrqSource(IRQ_TDRE);
+        }
+        // What the peer sends on its own, asked about once a character time
+        // (a poll per instruction would take the peer's lock a million times
+        // a second for nothing), in the machine's seconds, and only while the
+        // line down to the guest has room (the same back-pressure).
+        peerPollAcc_ += cycles;
+        const double pollEvery = perChar > 0.0 ? perChar : 512.0;
+        if (peerPollAcc_ >= pollEvery && peerRx_.size() < kPeerRxBackPressure) {
+            std::vector<uint8_t> more;
+            machinePeer_->pollToGuest(more, kPeerRxBackPressure - peerRx_.size(),
+                                      cpuClockHz_ > 0.0 ? peerPollAcc_ / cpuClockHz_ : 0.0);
+            peerPollAcc_ = 0.0;
+            if (!more.empty()) {
+                if (peerRx_.empty()) peerRxAcc_ = 0.0;
+                peerRx_.insert(peerRx_.end(), more.begin(), more.end());
+            }
         }
     }
     // On the CPU thread already: drive the line now.
@@ -883,6 +940,10 @@ void SuperSerialCard::advanceCycles(int cycles)
     if (machinePeerArmed_.load(std::memory_order_relaxed) && cycles > 0 &&
         !pom2::HostReplayMute::active())
         serviceMachinePeer(cycles);
+    // The printer's answers down the line, on the same clock.
+    if (printerReplyArmed_.load(std::memory_order_relaxed) && cycles > 0 &&
+        !pom2::HostReplayMute::active())
+        servicePrinterReply(cycles);
 
     // [B] R6551 "Continuous Data Transmit", figure 7: with the transmit
     // interrupt armed and nothing to send, "IRQ interrupts continue to occur
@@ -1006,18 +1067,35 @@ SuperSerialCard::InputLines SuperSerialCard::inputLinesLocked() const
     if (linesForTestSet_) return linesForTest_;
     // A //c port wires only DCD to the connector (pin 5, "DSR" on the
     // label): its CTS is grounded, and DSR is the disk port's EXTINT on
-    // port 1 and the keyboard strobe on port 2 — held inactive here, since
-    // neither is a cable signal. //c Technical Reference 2nd ed., ch. 3
-    // pp. 103-105 and Table 11-37; MAME apple2e.cpp:5531-5551.
+    // port 1 and the keyboard strobe on port 2 ([B] //c Technical Reference
+    // 2nd ed., ch. 3 pp. 103-105 and Table 11-37; neither a cable signal).
+    // This rule is for an EXPLICIT cable; with the default Cable::Auto a
+    // built-in port still follows whether a device is attached, as a slot
+    // card does (the last lines of this function).
+    // Port 1's DSR is held inactive, as before. Port 2's reads ACTIVE
+    // (2026-12-08): [C] ADTPro's Speediboot loader (grub2.dmp @ 2.1.0, the
+    // send loop at $73F6-$7405: LDA $C0A9 at $73FD, the slot patched in at
+    // $73FE / AND #$50 / CMP #$10 / BNE $73F6) sends only while DSR is
+    // active — what the software expects — and [E] it is how //c owners
+    // start ADTPro on their real machines ("an IIc's serial port is always
+    // 'virtual' slot #2", ADTPro's bootstrap page) — so the line is taken
+    // to idle active there. Held inactive, the
+    // loader hung at "LOADING MLI:" (adt_speediboot). [D] MAME (mame0287
+    // apple2e.cpp:5297-5301) takes the modem port's DSR from the cable, an
+    // active null modem included: the same answer for ADTPro, another
+    // reading of the wiring. [F] The strobe's pulse on a key press (the
+    // //c's keyboard interrupt) is not modelled. Settled by: the status
+    // register read on a real //c's modem port, idle and during a key press.
     if (builtInPort_ && cable_ != Cable::Auto) {
         bool dcd = true;
         switch (cable_) {
             case Cable::Nothing:
             case Cable::PrinterOffline: dcd = false; break;
             case Cable::Modem:          dcd = connected.load(); break;
+            case Cable::PrinterReady:   dcd = printerDtr_; break;   // setPrinterDtr
             default:                    dcd = true; break;
         }
-        return { dcd, false, true };
+        return { dcd, slot == 2, true };
     }
     switch (cable_) {
         // [B] SSC manual (1981) p. 48, "Data Input and Output": "Three of
@@ -1036,14 +1114,19 @@ SuperSerialCard::InputLines SuperSerialCard::inputLinesLocked() const
         // hung PR#n in communications mode. A real SSC prints into the
         // void and returns. `docs/audits/parite-a2ssc-2026-11-01.md`, 1.
         case Cable::Nothing:        return { true,  true,  true  };
-        case Cable::PrinterReady:   return { true,  true,  true  };
+        case Cable::PrinterReady:   return { printerDtr_, printerDtr_, true };  // setPrinterDtr
         case Cable::PrinterOffline: return { false, false, true  };
         case Cable::Modem:          return { connected.load(), true, true };
         case Cable::NullModem:      return { true,  true,  true  };
         case Cable::Auto:           break;
     }
-    const bool up = deviceAttached() ||
-                    modemLinesTied_.load(std::memory_order_relaxed);
+    bool up = deviceAttached() ||
+              modemLinesTied_.load(std::memory_order_relaxed);
+    // An ImageWriter on the tap holds its lines with its own DTR
+    // (setPrinterDtr) — not when a telnet peer or tied lines answer instead.
+    if (printerTap_ && !printerDtr_ && !connected &&
+        !modemLinesTied_.load(std::memory_order_relaxed))
+        up = false;
     return { up, up, true };
 }
 
@@ -1187,6 +1270,15 @@ uint8_t SuperSerialCard::deviceSelectRead(uint8_t low4)
                 return b;
             }
             case 0x1: {  // status register
+                // A tapped printer's DTR at THIS instruction
+                // (MachineTimeDevice.h), asked with the ring's lock free:
+                // the mechanism's drain takes it.
+                bool tap = false;
+                {
+                    std::lock_guard<std::mutex> lk(bufferMtx);
+                    tap = printerTap_;
+                }
+                if (tap) syncHostPrinter(-1);
                 std::lock_guard<std::mutex> lk(bufferMtx);
                 // Parity belongs to the byte sitting in RDR, and a driver
                 // reads STATUS before RDR — so the check runs here, where the
@@ -1359,6 +1451,58 @@ void SuperSerialCard::transmitByte(uint8_t v)
                     "guest; the printout will have a gap.");
             }
         }
+    }
+}
+
+void SuperSerialCard::setPrinterDtr(bool ready)
+{
+    std::lock_guard<std::mutex> lk(bufferMtx);
+    if (printerDtr_ == ready) return;
+    const InputLines before = inputLinesLocked();
+    printerDtr_ = ready;
+    applyInputLineChangeLocked(before, inputLinesLocked());
+}
+
+bool SuperSerialCard::printerDtr() const
+{
+    std::lock_guard<std::mutex> lk(bufferMtx);
+    return printerDtr_;
+}
+
+void SuperSerialCard::queuePrinterReply(const uint8_t* data, size_t n)
+{
+    if (!data || n == 0) return;
+    std::lock_guard<std::mutex> lk(bufferMtx);
+    printerReply_.insert(printerReply_.end(), data, data + n);
+    printerReplyArmed_.store(true, std::memory_order_relaxed);
+}
+
+size_t SuperSerialCard::pendingPrinterReply() const
+{
+    std::lock_guard<std::mutex> lk(bufferMtx);
+    return printerReply_.size();
+}
+
+void SuperSerialCard::servicePrinterReply(int cycles)
+{
+    std::lock_guard<std::mutex> lk(bufferMtx);
+    // One character time at the programmed rate, in machine cycles — the
+    // printer answers "at the current communication rate" ([B] ImageWriter
+    // II Technical Reference p. 89), which must be the card's for the two
+    // to talk at all: the baud rate is the card's business. Unprogrammed:
+    // at once. A received byte lands in the 6551 like any other (RDRF, IRQ).
+    const double perChar = bytesPerSecond_ > 0.0 ? cpuClockHz_ / bytesPerSecond_ : 0.0;
+    printerReplyAcc_ += cycles;
+    while (!printerReply_.empty() && printerReplyAcc_ >= perChar) {
+        const uint8_t b = printerReply_.front();
+        printerReply_.pop_front();
+        deliverRxBytesLocked(&b, 1);
+        ++rxCount;
+        printerReplyAcc_ -= perChar;
+    }
+    if (printerReply_.empty()) {
+        printerReplyAcc_ = 0.0;
+        printerReplyArmed_.store(false, std::memory_order_relaxed);
     }
 }
 

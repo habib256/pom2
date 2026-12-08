@@ -21,6 +21,11 @@
 // by frame, and the notes they make light up on the piano in their
 // channel's colour.
 //
+// It is drawn as one instrument — the front panel of an early-1980s
+// synthesiser, sections of buttons and knobs over a keyboard — with the
+// primitives of AySynthPanel.h. This file decides which control goes where
+// and what it does; how a knob or a key looks is the panel's business.
+//
 // The piano: white keys with the black ones overlaid, mouse press and
 // glissando, two PC keyboard rows as two octaves (QWERTY or AZERTY), an
 // octave shift, a panic button.
@@ -35,6 +40,8 @@
 #include "aykeys/AyKeysEngine.h"
 #include "aykeys/AyKeysVoice.h"
 #include "aykeys/IAyKeysHost.h"
+
+#include "imgui.h"
 
 #include <cstdint>
 #include <string>
@@ -65,11 +72,25 @@ public:
     /// The status line says what happened; true when it plays.
     bool loadFile(const std::string& path);
 
+    /// What the last load said (the window shows it; a host may repeat it).
+    const std::string& status() const { return status_; }
+
 private:
-    void renderTransport();
-    void renderRegisters();
-    void renderInstrument();
-    void renderKeyboard();
+    // The panel's sections: `origin` / `inner` are the rectangle each has
+    // for its controls (AySynthPanel.h beginSection).
+    void renderPanel();
+    void sectionDisplay(ImVec2 origin, ImVec2 inner);
+    void sectionPlayer(ImVec2 origin, ImVec2 inner);
+    void sectionChip(ImVec2 origin, ImVec2 inner);
+    void sectionClock(ImVec2 origin, ImVec2 inner);
+    void sectionVoice(ImVec2 origin, ImVec2 inner);
+    void sectionSound(ImVec2 origin, ImVec2 inner);
+    void sectionKeyboard(ImVec2 origin, ImVec2 inner);
+    void sectionMonitor(ImVec2 origin, ImVec2 inner, unsigned groups);
+    void sectionRegisters(ImVec2 origin, ImVec2 inner);
+    void sectionInfo(ImVec2 origin, ImVec2 inner);
+    void renderKeyboard(float width, float whiteHeight);
+    void setStatus(std::string text, bool error);
     void handlePcKeys();
     void pressPiano(int note);
     void releasePiano();
@@ -97,6 +118,16 @@ private:
     bool          voicingSynced_ = false;   // took the cards' voicing once
     bool          rendered_ = false;        // drawn since the last close
     double        appliedClock_ = 0.0;
+    uint32_t      seekTick_ = 0;            // last position asked for in a drag
+
+    /// What this frame's controls changed in the instrument, applied to a
+    /// held note once the panel is drawn.
+    struct InstrumentEdit {
+        bool changed = false;       // any control
+        bool shape = false;         // the envelope shape: R13 is written
+        bool envToggled = false;    // the envelope switch
+    };
+    InstrumentEdit edit_;
 
     int  heldNote_  = -1;               // sounding on the keyboard chip
     bool pianoDown_ = false;            // mouse held on the piano
@@ -104,6 +135,10 @@ private:
     int  kbdNote_   = -1;               // held through the PC keyboard
 
     std::string status_;
+    bool        statusError_ = false;       // the last load failed
+    double      statusAt_ = 0.0;            // ImGui time it was set
+    double      titleAt_ = 0.0;             // ImGui time the title last changed
+    float       panelNeed_ = 0.0f;          // height the panel's sections took last frame
     std::string tuneName_;
     bool loadPromptOpen_ = false;
     char loadPath_[512] = {};

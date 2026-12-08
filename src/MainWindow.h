@@ -152,7 +152,7 @@ namespace pom2 { class ScreenInspector_ImGui; }
 class Pom2HgrPaintHost;
 class Pom2SfxHost;
 namespace sfxbeep { class SfxEditor; }
-class Pom2AyKeysHost; namespace pom2 { class RealHardwarePanel; }
+class Pom2AyKeysHost; namespace pom2 { class AdtProServerPanel; struct AdtMachineLinks; }
 namespace aykeys { class AyKeysEditor; }
 namespace hgrpaint { class HgrPaintEditor; class PageMonitorView; } namespace textpaint { class TextEditor; }
 namespace hgrsprite { class HgrSpriteEditor; }
@@ -493,7 +493,7 @@ private:
     std::unique_ptr<Pom2AyKeysHost>               ayKeysHost_;
     std::unique_ptr<aykeys::AyKeysEditor>         ayKeysEditor_;
     void renderAyKeysWindow();
-    std::unique_ptr<pom2::RealHardwarePanel> realHardware_; void renderRealHardwareWindow(); bool routeRealHardwareDrop(int count, const char** paths, bool atPointer);   // Tools ▸ Real hardware, built on first use; takes a .po/.hdv dropped on it
+    std::unique_ptr<pom2::AdtProServerPanel> adtProServer_; void renderAdtProServerWindow(); bool routeAdtProDrop(int count, const char** paths, bool atPointer); std::shared_ptr<pom2::AdtMachineLinks> adtMachineLinks_; void stopAdtMachineLinks();   // Tools ▸ ADTPro Server (MainWindow_AdtPro.cpp), built on first use; takes a volume dropped on it; the emulated machine's Ethernet / cassette servers, stopped before the machine is replaced
     bool routeAyTuneDrop(int count, const char** paths);
     bool routePaintFontDrop(int count, const char** paths, bool atPointer);   // a font file: the Paint editor's Text tool
     // All plugged Disk II cards, sorted by slot ascending. `diskCard`
@@ -1601,6 +1601,7 @@ private:
     pom2::DiskInspectorWindow diskInspector_;   // Tools ▸ Disk Inspector
     void renderPageMonitorWindow();   // MainWindow_PageMonitor.cpp, with the three below
     hgrpaint::PageMonitorView& pageMonitorView(); void restorePageMonitorSettings(); void savePageMonitorSettings();
+    void restorePrinterSettings();   // MainWindow_Printer.cpp
     void renderTextEditorWindow(); void restoreTextEditorSettings(); void saveTextEditorSettings();   // MainWindow_TextEditor.cpp
     void renderRewindWindow(float deltaSeconds);
     // Drive hold-to-rewind from the combined input sources (F6 key + toolbar

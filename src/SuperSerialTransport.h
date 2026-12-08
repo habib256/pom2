@@ -28,6 +28,7 @@
 #ifndef POM2_SUPER_SERIAL_TRANSPORT_H
 #define POM2_SUPER_SERIAL_TRANSPORT_H
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -35,7 +36,7 @@
 namespace pom2 {
 
 /// A peer that is part of the MACHINE rather than the world outside it —
-/// POM2's own VSDrive server (VsDriveTransport.cpp). The host-pacing law
+/// POM2's own ADTPro server, VSDrive included (adtpro/AdtMachineTransport.cpp). The host-pacing law
 /// (HostPacing.h): its byte timing is something the guest sees, so it runs
 /// on the machine's time. The card hands it each byte the instant the byte's
 /// last bit leaves the 6551 at the programmed rate, counted in the MACHINE's
@@ -49,7 +50,22 @@ public:
     /// One byte from the guest; answers appended to `replies`. CPU thread,
     /// the card's buffer lock held: memory work only, no file I/O.
     virtual void receiveFromGuest(uint8_t byte, std::vector<uint8_t>& replies) = 0;
+    /// What the peer sends on its own — an answer its worker finished, the
+    /// Speediboot loader typed at its pace: at most `room` bytes appended to
+    /// `out`. `seconds` is the MACHINE time since the last call (the pauses
+    /// are the guest's). CPU thread, the card's buffer lock held: memory work
+    /// only.
+    virtual void pollToGuest(std::vector<uint8_t>& out, std::size_t room, double seconds)
+    {
+        (void)out; (void)room; (void)seconds;
+    }
+    /// Answers the peer holds and has not handed over yet: the card's
+    /// back-pressure counts them with its own queue (a peer whose answers
+    /// wait in its outbox would otherwise be fed requests without bound).
+    virtual std::size_t pendingToGuest() const { return 0; }
 };
+
+class AdtEngine;
 
 class SuperSerialTransport
 {
@@ -70,6 +86,11 @@ public:
     virtual bool isVsDrive() const { return false; }
     virtual std::string vsDrivePath(int) const { return {}; }
     virtual bool vsDriveReadOnly(int) const { return false; }
+    /// POM2's ADTPro server on this card (adtpro/AdtMachineTransport.h), for
+    /// the ADTPro Server window: its status, its Speediboot. Null otherwise.
+    virtual AdtEngine* adtEngine() { return nullptr; }
+    /// The folder that server serves.
+    virtual std::string adtFolder() const { return {}; }
 };
 
 } // namespace pom2

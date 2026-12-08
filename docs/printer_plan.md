@@ -21,7 +21,9 @@ Reference:
 of this hardware family available), read at commit-of-2026-08-08.
 
 POM2 already has a strong ImageWriter II: a full C. Itoh command parser ported
-line-for-line from AppleWin's `imagewriter.cpp`, a subtractive four-band colour
+from greg-kennedy/ImageWriter's `imagewriter.cpp` (= GSport `efcba1b4`, the
+GSport / KEGS / DOSBox lineage — not AppleWin, which has no ImageWriter; see
+`docs/audits/parite-imagewriter-2026-11-01.md`), a subtractive four-band colour
 ribbon model, cycle-accurate draft/NLQ pacing, a paper tray and PDF export.
 The gaps are not in the *command set* — they are in **what the head puts on
 paper**, in **how many heads there are**, and in a handful of host-side
@@ -41,6 +43,8 @@ features POM2 never grew.
 - [10. What NOT to take from web-a2e](#10-what-not-to-take-from-web-a2e)
 - [11. Effort and ordering](#11-effort-and-ordering)
 - [12. What implementation changed](#12-what-implementation-changed)
+- [13. Continuous form — design, not built](#13-continuous-form--design-not-built)
+- [14. Out of scope: the ImageWriter II's options](#14-out-of-scope-the-imagewriter-iis-options)
 
 ## 1. Where POM2 was (pre-plan, 2026-08)
 
@@ -49,7 +53,7 @@ From `src/ImageWriter.h/.cpp` (719 + 2141 lines today):
 
 | Area | State |
 |---|---|
-| Command parser | **Strong.** ESC C/D/F/G/H/I/K/L/R/S/T/U/V/Z/a/g/h/l/s/t/u/'/(/) …, soft switches, user-defined characters, tabs, margins — ported from AppleWin `imagewriter.cpp` with cited line ranges |
+| Command parser | **Strong.** ESC C/D/F/G/H/I/K/L/R/S/T/U/V/Z/a/g/h/l/s/t/u/'/(/) …, soft switches, user-defined characters, tabs, margins — ported from greg-kennedy/ImageWriter `imagewriter.cpp` (GSport lineage; the original row said AppleWin, which has none) with cited line ranges |
 | Colour ribbon | **Strong.** Four-band subtractive model, one byte per page pixel (`yyyxxxxx`: 5 bits ink, 3 bits band) |
 | Pacing | **Better than the reference.** Draft/NLQ cps from Apple's published figures, with a catch-up model. *(Corrected: never `emuCycles`-driven — host time as built, § 9; the machine's time since the 2026-11-30 ruling — `ImageWriter::advance` in beam cycles, `PrinterMechanism.h`; DEV § ImageWriter II printer.)* |
 | Paper | Fixed `PaperSize` enum (Letter/…); auto-feed DIP modelled with a latch |
@@ -457,3 +461,112 @@ shared by all of them), and the `printerSetup`-style AI control commands —
 the AI control API has since grown the card-side `/printer-port`,
 `/slot-log` and `/printer/spool` ([printer-detection § 12](printer-detection.md#12-pom2s-controls-cli-http-library)),
 but still nothing that selects the printer model, ribbon or paper.
+
+**Audited against Apple's documents (2026-12-09).** Command by command against
+the *ImageWriter II Technical Reference* (archive.org
+`AppleImageWriterIITechnicalReferenceManual`, page images read where it
+mattered) and the *Owner's Manual* Table C-1. Fixed and pinned by
+`imagewriter_techref`: `ESC D` / `ESC Z` read their pattern bytes 8-bit (A-8,
+Table 5-15); `ESC c` moves no paper (Table A-2); A-5 / A-7 come up closed and
+A-7 open is honoured; `ESC -` / `ESC +` no longer open switch B-6; the face
+substitutions (draft → correspondence under bold, double width, half-height,
+scripts, proportional; NLQ → correspondence under half-height and scripts);
+the 144-dpi half-height / script cell; double-width and bold bit images;
+MouseText (`ESC &` and $C0-$DF); the carriage rate quoted at 10 cpi and paper
+at 4 in/s. Then, the same day: the serial cable's way back (DTR at 30/100
+bytes free, XON/XOFF at 266/337, the `ESC ?` answer, through the SSC and the
+//c printer port — `imagewriter_serial`); the print rate of the face that
+fires, half in bold; the Print Quality and Line Feed buttons; the DIP
+switches, read at power-on; CTRL-X and DC1/DC3 with A-5; the self-test and the
+hex dump. Still missing: the continuous form (§ 13, designed) and the options
+(§ 14, out of scope). A user-side review of the two passes the same night
+fixed what a person printing meets: the guest's switch A-8 obeyed only once
+the user has set the line-feed switch (Auto keeps deciding), the panel's
+always-visible status line (off, Error light, deselected, the Apple II
+waiting, a printed sheet on the platen), the old "NLQ" speed migrated, the
+handshake checkbox for every card that has one, and the printer port given
+back after the ADTPro server. `imagewriter_soak` is the stability check.
+
+## 13. Continuous form — design, not built
+
+*(2026-12-09.)* The last ImageWriter II gap with a real cost to fix. It was
+NOT started: it changes the page raster, the PDF export, the print history and
+the paper tray together, and the two failure cases the current clamps exist
+for must not come back. What it would take:
+
+**What is wrong today.** A page is a sheet raster of the host paper's length,
+and the top of form is that sheet's top edge. So:
+
+- `ESC v` (set top of form here, [B] TR Table 5-9 p. 69) is parsed and dropped:
+  a form feed always goes to the next sheet's top, plus the perforation skip.
+- `ESC H nnnn` ([B] TR Table 5-3 p. 61, 0001-9999 in 1/144 in) is clamped to
+  1 in ... the sheet's length (DEV § ImageWriter, "`ESC H` and `ESC L` clamp to
+  the sheet"), and each form is a whole sheet raster: 1-in labels (the TR's
+  own example, p. 62) give eleven mostly blank 11-in sheets per inch of labels,
+  and labels shorter than 1 in are refused.
+- Reverse feeding ([B] TR p. 73: "not guaranteed once the bottom edge of a form
+  has left the forms tractor") stops at the top of the current sheet; it cannot
+  reach the sheet above.
+- The perforation skip is measured from the sheet's top, not from the TOF.
+
+**The model.** Separate the PAPER from the FORM.
+
+1. *Paper*: fanfold sheets of the host paper's length, perforation to
+   perforation — what the tray shows, the PDF holds and the history archives,
+   exactly as today (`ImageWriter::Page`).
+2. *Form*: the guest's TOF (an absolute position on the paper strip, set by
+   `ESC v` and at power-on to the head's position, Table A-1) and its length
+   (`ESC H`, DIP SW1-4). A form feed moves the paper to the next TOF; it does
+   NOT eject a sheet. A sheet leaves the platen when the paper has moved past
+   its bottom perforation by more than the head-to-tractor distance.
+3. *Head*: an absolute Y on the strip. The printer keeps the current sheet and
+   the one above it editable (two rasters), so a reverse feed inks the
+   previous sheet until it is retired. [F] The head-to-tractor distance is not
+   in the manual: one sheet is the bound to start with; settled by measuring
+   a reverse feed across a perforation on a real ImageWriter II.
+
+**Why the old failures cannot come back.** "`ESC H 0000` set a zero-length
+page so every line feed ejected — a real job rolled the whole 32-page stack
+away in blanks": sheets are cut by the PAPER's length only, so no form length,
+however small, can eject a sheet; `ESC H 0000` is outside the TR's range and is
+ignored. A form feed with a 1/144-in form moves the paper 1/144 in.
+"`ESC L 999` put the left margin 83 in out": unchanged, margins are not part of
+this.
+
+**What changes, where.** `ImageWriter.h/.cpp`: `tofY_`, `formLength_`, the
+head's strip Y, `newPage` split into "the paper moved past a perforation"
+(retire a sheet) and "form feed" (move to the next TOF); `lineFeed`'s eject
+test becomes a perforation test; `updateSwitch`'s perforation skip relative
+to the TOF. `ImageWriter_ImGui`: the platen view shows the two live sheets;
+the FORM FEED button becomes "to the next TOF" and a separate host "tear off"
+retires the sheet on the platen (what quit and the history use today).
+`PrinterHistory`, `ImageWriterPdf`: unchanged — they still receive whole
+sheets. The `kMaxPageStackBytes` budget is unchanged.
+
+**Tests.** `ESC H 0000` / `0001` / `9999` streams produce no more sheets than
+the paper's length allows; `ESC H 0144` labels: eleven forms per Letter sheet,
+a form feed per label, one sheet out; `ESC v` then FF lands at the TOF offset
+on the next form; a reverse feed across a perforation inks the previous sheet;
+a job ending mid-sheet stays on the platen; the perforation skip from a TOF
+set mid-sheet; the PDF and history of a three-sheet job with reverse feeds;
+the cases pinned today (`imagewriter_smoke` `testCommandBoundsAndTabs` cases
+4-6, `printer_paper_tray`, `printer_history`). Estimate: two to three days.
+
+## 14. Out of scope: the ImageWriter II's options
+
+Not modelled, by decision (2026-12-09), each with its reason:
+
+- **SheetFeeder** ([B] TR ch. 9 pp. 127-129): a paper mechanism (sheet pick,
+  the paper-out sensor's three roles, reverse feed limited to 1/2 in, `ESC v`
+  ignored). POM2's paper is fanfold; the only guest-visible traces would be
+  the "F" of the `ESC ?` answer and the sheet timing, and no Apple II program
+  is known to depend on either. `ESC ?` therefore never answers "F".
+- **32K Memory option** (p. 129): a larger input buffer (16-20 pages) and a
+  2-s RAM test at power-on. POM2's back-pressure model keeps the 2 KB buffer of
+  a stock printer; the option would only move the DTR thresholds. SW2-4 closed
+  without it is the manual's fault state (the Error light), which POM2 models.
+- **AppleTalk option** (p. 131): LocalTalk printing, where `ESC ?` is the one
+  unusable command. An Apple II reaches a LocalTalk ImageWriter through the
+  Apple II Workstation Card — that is the Workstation Card's side
+  (`WorkstationCard`, docs/printer_plan_2.md § 5), not the printer's.
+

@@ -67,6 +67,12 @@ constexpr uint8_t kSwitchALfWhenLineFull = 0x20;
 // the perforation skip — the reference read the skip off this bit and so did
 // POM2. Nothing here answers DC1/DC3 in software, so the bit is deliberately
 // unmodelled; it is called out only so the next reader does not reuse it.
+// [B] TR Table A-5: its default is the D-setting (closed, "Disabled"), and
+// A-7's ("CR,LF,FF") too, so both bits come up SET. A-7 open = "Only CR
+// causes printing" (Table 6-1): LF and FF then "function only when used
+// immediately following a carriage return character" (p. 35).
+constexpr uint8_t kSwitchASoftSelectOff  = 0x10;
+constexpr uint8_t kSwitchAPrintOnLfFf    = 0x40;
 
 // Soft switch B. Perforation skip is B-3, and its polarity is *open = skip*:
 // the same table reads "B-3 | Perforation skip | Skip (Z-setting) | No skip
@@ -114,13 +120,16 @@ constexpr uint8_t kIntlCharSets[8][10] = {
 // 1/72 in, NLQ is 18 rows at 1/144 in. Both make a cell 1/8 in tall, which is
 // why a mixed-quality line still sits on one baseline.
 const IwRomBank kBankStdFixed { iwrom::kIw2StdFixed,  iwrom::kIw2StdFixedOverrides,
-                              iwrom::kIw2StdFixedOverridesCount,  9, 1.0 / 72.0,  false };
+                              iwrom::kIw2StdFixedOverridesCount,  9, 1.0 / 72.0,  false,
+                              iwrom::kIw2StdFixedMouse };
 const IwRomBank kBankStdProp  { iwrom::kIw2StdProp,   iwrom::kIw2StdPropOverrides,
                               iwrom::kIw2StdPropOverridesCount,   9, 1.0 / 72.0,  true  };
 const IwRomBank kBankDraft    { iwrom::kIw2Draft,     iwrom::kIw2DraftOverrides,
-                              iwrom::kIw2DraftOverridesCount,     9, 1.0 / 72.0,  false };
+                              iwrom::kIw2DraftOverridesCount,     9, 1.0 / 72.0,  false,
+                              iwrom::kIw2DraftMouse };
 const IwRomBank kBankNlqFixed { iwrom::kIw2NlqFixed,  iwrom::kIw2NlqFixedOverrides,
-                              iwrom::kIw2NlqFixedOverridesCount, 18, 1.0 / 144.0, false };
+                              iwrom::kIw2NlqFixedOverridesCount, 18, 1.0 / 144.0, false,
+                              iwrom::kIw2NlqFixedMouse };
 const IwRomBank kBankNlqProp  { iwrom::kIw2NlqProp,   iwrom::kIw2NlqPropOverrides,
                               iwrom::kIw2NlqPropOverridesCount,  18, 1.0 / 144.0, true  };
 const IwRomBank kBankIw1Fixed { iwrom::kIw1Fixed,     iwrom::kIw1FixedOverrides,
@@ -170,15 +179,10 @@ const IwModelProfile kModels[static_cast<size_t>(IwModel::Count)] = {
     // ImageWriter II — the superset.
     { "ImageWriter II", /*colour*/ true, /*tiers*/ true,
       &kBankStdFixed, &kBankStdProp, &kBankDraft, &kBankNlqFixed, &kBankNlqProp,
-      // 250 cps draft, Apple's published figure — the same number this
-      // file's Specifications comment, `speedName`'s "Draft (250 cps)", the
-      // header doc, DEV.md and imagewriter_smoke's own arithmetic all carry.
-      // The per-model table (d20871c3) replaced `kDraftCps = 250.0` with 180
-      // in this one row — the correspondence/standard tier's rate, selected
-      // here from the HOST's Draft rung — and left every other mention at
-      // 250, so every draft print took 39 % too long and a back-pressured
-      // guest sat in its ACK loop 39 % longer. Every other row carries its
-      // own published figure, so the default was the only one out.
+      // 250 cps draft and 45 NLQ, Apple's published figures ([B] OM Table
+      // C-1 p. 84); correspondence's 180 is kCorrespondenceCps (byteCost
+      // picks the face that fires). d20871c3 once put 180 here as the
+      // draft rate, and every draft print took 39 % too long.
       12.0, 2, 96, 250.0, 45.0, IwLineage::CItoh, 0, nullptr, 0 },
     // ImageWriter I — mono, one face, powers up at Elite 12 cpi.
     { "ImageWriter I", false, false,
@@ -270,8 +274,8 @@ constexpr iwrom::IwLocale kCharsetToLocale[8] = {
     iwrom::IwLocale::FR, iwrom::IwLocale::ES,
 };
 
-// ESC K n → ribbon band (imagewriter.cpp:935-949). n is an ASCII digit:
-// 0 black, 1 yellow, 2 magenta, 3 cyan, 4 orange(red), 5 green, 6 purple.
+// ESC K n → ribbon band. [B] TR Table 8-6 p. 123 (= [D] imagewriter.cpp:935-949
+// @ d0d70958): 0 black, 1 yellow, 2 magenta, 3 cyan, 4 orange, 5 green, 6 purple.
 constexpr uint8_t kRibbonBand[7] = { 7, 4, 1, 2, 5, 6, 3 };
 
 const char* bandName(uint8_t band)
@@ -299,14 +303,18 @@ inline int paramDigit(uint8_t p)
     return (p >= '0' && p <= '9') ? static_cast<int>(p) - '0' : 0;
 }
 
-// ─── Mechanism speed (ImageWriter II Owner's Manual, "Specifications") ──
-// 250 cps draft / 45 cps NLQ, both quoted at the 12 cpi default pitch —
-// so the carriage crosses cps/cpi inches per second. Graphics passes are
-// unidirectional (the head only prints left-to-right so the dot columns
-// stay in register), which halves the effective rate. Paper transport is
-// quoted as a 5 in/s slew.
-constexpr double kQuotedCpi = 12.0;
-constexpr double kFeedIps  = 5.0;
+// ─── Mechanism speed ────────────────────────────────────────────────────
+// [B] ImageWriter II Owner's Manual (Apple, 1985) Table C-1 p. 84, read on
+// the page image: "Draft max 250 cps @ 10 cpi", "Correspondence max 180 cps
+// @ 10 cpi", "NLQ max 45 cps @ 10 cpi", "Line Feed Speed: Max. 24 lps @ 6
+// lpi" — the TR's Appendix D p. 184 repeats the last. So the carriage crosses
+// cps/10 inches per second and paper moves 24/6 = 4 in/s. (This said 12 cpi
+// and 5 in/s, both unsourced.) [F] Graphics passes at half that rate (taken
+// as unidirectional) and the 0.02 s draft CR are estimates. Settled by:
+// timing an `ESC G 0576` line and a CR on a real ImageWriter II.
+constexpr double kQuotedCpi = 10.0;
+constexpr double kCorrespondenceCps = 180.0;   // ImageWriter II, same table
+constexpr double kFeedIps  = 4.0;
 /// The dearest unit the cost model may ask for. `ESC H 9999` + FF on the
 /// longest paper is ~14 s of honest transport; anything past this is a cost
 /// model mistake, and a unit that could never be afforded would wedge the
@@ -420,10 +428,11 @@ void ImageWriter::setPowered(bool on)
         credit_ = 0;
         catchUp_ = false;
     }
-    // DELIBERATELY not resetPrinter() and not newPage(): switching a real
-    // printer off does not eject the sheet or wipe what is on it. That is
-    // what `powerCycle()` is for, and conflating the two is why "power off"
-    // in an emulator so often loses the user's page.
+    // Switching a real printer off does not eject the sheet or wipe what is
+    // on it, so no newPage(). Switching it ON is a power-on all the same:
+    // [B] TR Table A-1, every setting to its default and the switches read,
+    // "Top of form: Current position of print head" — the sheet stays.
+    if (on) resetPrinter(/*keepPaper=*/true);
 }
 
 void ImageWriter::rebuildPage()
@@ -432,6 +441,7 @@ void ImageWriter::rebuildPage()
     current_.h = std::max(1, static_cast<int>(defaultPageHeight_ * dpi_));
     current_.pix.assign(static_cast<size_t>(current_.w) * current_.h, 0);
     current_.dpi = dpi_;
+    sheetInked_ = false;
     ++revision_;
 }
 
@@ -439,8 +449,10 @@ void ImageWriter::rebuildPage()
 // Reset / paper handling (imagewriter.cpp:262-325, 1222-1252)
 // ─────────────────────────────────────────────────────────────────────────
 
-void ImageWriter::resetPrinter()
+void ImageWriter::resetPrinter(bool keepPaper, bool softReset)
 {
+    const double paperY = curY_;
+    if (!softReset) dipActive_ = dip_;   // a power-on reads the switches
     color_        = 7 << 5;             // COLOR_BLACK
     curX_ = curY_ = 0.0;
     abandonPendingInput();   // ImageWriter_CustomChars.cpp
@@ -471,8 +483,11 @@ void ImageWriter::resetPrinter()
     // "Font: Draft". The old comment cited Table 4-1, whose "Default" column
     // points at the Print Quality button — which the facing text puts on
     // draft at power-up. `docs/audits/parite-imagewriter-2026-11-01.md`,
-    // constat 4.
-    quality_      = Quality::Draft;
+    // constat 4. The panel's Print Quality button is back on draft at
+    // power-up; `ESC c` returns to what the button selected
+    // (ImageWriter_Panel.cpp, pressPrintQuality).
+    if (!softReset) panelQuality_ = Quality::Draft;
+    quality_      = panelQuality_;
     if (sound_) sound_->printQuality(static_cast<int>(quality_));
     // The 630's tab rack is part of the reset — its ESC 2 exists precisely
     // because tabs otherwise survive everything.
@@ -482,7 +497,17 @@ void ImageWriter::resetPrinter()
     style_        = 0; epsonWide_ = epsonLineWide_ = false;
     extraIntraSpace_ = 0.0;
     hmi_          = -1.0;
-    switcha_      = 0;                  // SWITCHA_CHARSET_US
+    // US charset, A-5 and A-7 closed (Table A-5 defaults; see the constants).
+    switcha_      = kSwitchASoftSelectOff | kSwitchAPrintOnLfFf;
+    guestA8_       = -1;                // A-8 back to "Per SW 1-8"
+    softDeselected_ = false;
+    if (!softReset) hexDump_ = false;   // a power-on ends the data dump
+    // [B] TR p. 193: "When the printer is turned on, it comes up in the
+    // selected state" (and the Owner's Manual p. 42: "the Select light comes
+    // on automatically"). So a power-on ticks Select again.
+    if (!softReset) online_ = true;
+    mouseText_     = false;             // Table A-2: "Standard ASCII"
+    prevCr_        = false;
     // ' ' is B-6 set (bit 7 ignored, the factory setting). B-3 must come up
     // SET too: the D-setting (the bit closed/set) is "No skip", and the
     // factory default is no skip — "the factory setting of switch 1-5 is
@@ -507,18 +532,26 @@ void ImageWriter::resetPrinter()
     feedLatchedOff_ = false;
     crJustFed_      = false;
 
+    applyDipDefaults();                  // ImageWriter_Panel.cpp
     selectDefaultMap();
     updateMetrics();
     updateSwitch();
 
-    // Keep whatever is already on the platen. The reference discards it
-    // (imagewriter.cpp:315) — it could afford to, because it wrote each
-    // page out to disk as it went; here the sheet exists nowhere else, so
-    // discarding is silent data loss. A short report with no trailing form
-    // feed vanished the moment the next program sent its `ESC c` init.
-    // Eject it instead: that is also what the paper does on a real desk —
-    // you do not get the sheet back by pressing reset.
+    // The guest's `ESC c` moves no paper: [B] TR p. 87 / Table A-2 ("Top of
+    // form: Unchanged"); the only motion named is "moving the print head all
+    // the way to the left margin" — so a mid-line ESC c overprints, as on the
+    // printer. [D] web-a2e citoh-printer.js:607 @ 345455a2 agrees. (It used
+    // to eject: DEV § ImageWriter II printer, deliberate deviations.)
+    if (keepPaper) {
+        curY_ = paperY;
+        curX_ = leftMargin_;
+        if (softReset && !currentPageBlank()) continuingSheet_ = true;
+        beginLine();
+        return;
+    }
+    // A host power cycle / reconfiguration: eject, the sheet exists nowhere else.
     newPage(!currentPageBlank(), true);
+    beginLine();
 }
 
 void ImageWriter::resetPrinterHard()
@@ -641,6 +674,8 @@ void ImageWriter::newPage(bool save, bool resetx)
     }
     if (resetx) curX_ = leftMargin_;
     curY_ = topMargin_;
+    continuingSheet_ = false;
+    sheetInked_ = false;
     std::fill(current_.pix.begin(), current_.pix.end(), uint8_t{0});
     ++revision_;
 }
@@ -692,6 +727,7 @@ void ImageWriter::fillDots(double xInch, double yInch,
                            double wInch, double hInch)
 {
     if (current_.pix.empty()) return;
+    if (!lineInked_) noteLineInk();      // CAN's copy of the band, before the first dot
 
     int x0 = static_cast<int>(std::floor(xInch * dpi_ + 0.5));
     int y0 = static_cast<int>(std::floor(yInch * dpi_ + 0.5));
@@ -750,6 +786,19 @@ bool ImageWriter::modelIgnoresEsc(uint8_t cmd) const
     return false;
 }
 
+ImageWriter::Quality ImageWriter::effectiveQuality() const
+{
+    // See currentBank() for the manual's words.
+    const uint16_t notDraft = kStyleBold | kStyleDoubleWidth | kStyleHalfHeight |
+                              kStyleSuperscript | kStyleSubscript | kStyleProp;
+    const uint16_t notNlq   = kStyleHalfHeight | kStyleSuperscript | kStyleSubscript;
+    if (modelProfile().lineage == IwLineage::CItoh &&
+        ((quality_ == Quality::Draft && (style_ & notDraft)) ||
+         (quality_ == Quality::NLQ && (style_ & notNlq))))
+        return Quality::Correspondence;
+    return quality_;
+}
+
 const IwRomBank& ImageWriter::currentBank() const
 {
     // ESC a picks the quality; ESC p / ESC P pick proportional. Draft has no
@@ -762,14 +811,26 @@ const IwRomBank& ImageWriter::currentBank() const
     const IwModelProfile& p = modelProfile();
     const bool prop = (style_ & kStyleProp) != 0;
 
+    // The face that FIRES, after the substitutions the manual spells out.
+    // [B] TR p. 39 (Table 4-1): "The boldface, double-width, half-height,
+    // subscript, superscript, and proportional printing options are not
+    // available for the draft font. If you select any of these options while
+    // printing in the draft font, the printer changes to the correspondence
+    // font; when you deselect the option, the printer returns to draft font"
+    // (again pp. 49, 51, 52); pp. 53-55: half-height, subscript and
+    // superscript leave NLQ for correspondence the same way. `quality_`
+    // keeps what the guest selected. [D] web-a2e citoh-printer.js:838-850
+    // @ 345455a2 applies the same two rules.
+    const Quality q = effectiveQuality();
+
     if (prop) {
         // NLQ has its own proportional bank; everything else uses the
         // correspondence one, which is also all a single-face head has.
-        if (quality_ == Quality::NLQ && p.nlqProp) return *p.nlqProp;
+        if (q == Quality::NLQ && p.nlqProp) return *p.nlqProp;
         return *p.stdProp;
     }
 
-    switch (quality_) {
+    switch (q) {
     case Quality::Draft:  return p.draft    ? *p.draft    : *p.stdFixed;
     case Quality::NLQ:    return p.nlqFixed ? *p.nlqFixed : *p.stdFixed;
     case Quality::Correspondence:
@@ -779,6 +840,20 @@ const IwRomBank& ImageWriter::currentBank() const
 
 const iwrom::IwGlyph* ImageWriter::romGlyph(uint8_t ch) const
 {
+    // MouseText: $C0-$DF with the eighth bit included (B-6 open), or $40-$5F
+    // after ESC & ([B] TR pp. 40-41, Table 4-2; the glyphs are Tables C-2,
+    // C-5 and C-10). A proportional face has none, so the fixed one of the
+    // same tier stands in — [F] the manual does not say. Settled by: ESC p
+    // ESC & on a real ImageWriter II.
+    if (model_ == IwModel::ImageWriterII &&
+        ((ch >= 0xC0 && ch <= 0xDF) || (mouseText_ && ch >= 0x40 && ch <= 0x5F))) {
+        const IwRomBank& bank = currentBank();
+        const IwModelProfile& p = modelProfile();
+        const iwrom::IwGlyph* table = bank.mouse ? bank.mouse
+                                    : (bank.rows > 9 ? p.nlqFixed : p.stdFixed)->mouse;
+        const iwrom::IwGlyph* g = table ? &table[ch & 0x1F] : nullptr;
+        return (g && g->width) ? g : nullptr;
+    }
     // Bit 7 is masked by the character generator (soft switch B-6) before it
     // reaches the ROM, exactly as `curMap_` handles it for the fallback font.
     const uint8_t code = static_cast<uint8_t>(ch & 0x7F);
@@ -815,6 +890,32 @@ double ImageWriter::glyphAdvance(uint8_t ch) const
     return static_cast<double>(g->width) / unit;
 }
 
+// Where a half-height / superscript / subscript cell lands. [B] TR pp.
+// 52-55: all three are "correspondence font characters with a vertical dot
+// density of 144 dots per inch ... achieved by printing one pass, executing
+// a paper movement of 1/144 inch, and then overprinting"; half-height uses
+// "print head wires 4-7" only, subscript "the bottom five print wires",
+// superscript "the top five". Two passes of n wires 1/144" apart are 2n
+// rows, so the font's rows land 1/144" apart from the first wire, cut after
+// 2n. POM2 drew them at 1/108" (two thirds, not half) on the baseline.
+// [F] Which glyph row the 8-row half-height cell loses (the font has 9) is
+// inferred, not printed. Settled by: a half-height "gy" on a real
+// ImageWriter II. The ESC/P head keeps its own two-thirds cell.
+void ImageWriter::scriptCell(double& top, double& dotH, int& rowLimit,
+                             int rows) const
+{
+    const uint16_t sup = style_ & kStyleSuperscript, sub = style_ & kStyleSubscript;
+    if (!(sup || sub || (style_ & kStyleHalfHeight))) return;
+    if (modelProfile().lineage != IwLineage::CItoh) {
+        dotH *= 2.0 / 3.0;
+        if (!sup) top += (8.0 / 72.0) - static_cast<double>(rows) * dotH;
+        return;
+    }
+    dotH     = 1.0 / 144.0;
+    top     += sup ? 0.0 : (sub ? 4.0 / 72.0 : 3.0 / 72.0);   // wire 1 / 5 / 4
+    rowLimit = (sup || sub) ? 10 : 8;                          // 5 or 4 wires x 2
+}
+
 void ImageWriter::renderGlyph(uint8_t ch)
 {
     const IwRomBank& bank = currentBank();
@@ -833,14 +934,8 @@ void ImageWriter::renderGlyph(uint8_t ch)
     const int    rows = g ? bank.rows : hgrpaint::kBBFontGlyphH;
     double dotH = g ? bank.rowPitch : 1.0 / 72.0;
     double top  = curY_;
-
-    if (style_ & (kStyleSuperscript | kStyleSubscript | kStyleHalfHeight)) {
-        dotH *= 2.0 / 3.0;
-        // Superscript hugs the ascender line; the other two sit on the
-        // baseline of the full-height cell.
-        if (!(style_ & kStyleSuperscript))
-            top += (8.0 / 72.0) - static_cast<double>(rows) * dotH;
-    }
+    int    rowLimit = rows;
+    scriptCell(top, dotH, rowLimit, rows);
 
     // Bold on a real head is a second pass shifted half a dot — here the
     // dot is simply 1.5x wide, which is what that pass leaves on paper.
@@ -862,7 +957,7 @@ void ImageWriter::renderGlyph(uint8_t ch)
         for (int gx = 0; gx < cols; ++gx) {
             const uint32_t col = g->cols[gx];
             if (!col) continue;
-            for (int gy = 0; gy < rows; ++gy) {
+            for (int gy = 0; gy < rows && gy < rowLimit; ++gy) {
                 if (!(col & (1u << gy))) continue;
                 // Italics shear the cell by one dot over its height, matching
                 // the reference's 0.20 FreeType x-shear (imagewriter.cpp:437-442).
@@ -879,7 +974,7 @@ void ImageWriter::renderGlyph(uint8_t ch)
     // font. Kept deliberately: it is the graceful degradation, and it is what
     // keeps the printer working if the ROM tables ever have to be dropped.
     const uint8_t fallback = curMap_[ch];
-    for (int gy = 0; gy < hgrpaint::kBBFontGlyphH; ++gy) {
+    for (int gy = 0; gy < hgrpaint::kBBFontGlyphH && gy < rowLimit; ++gy) {
         for (int gx = 0; gx < hgrpaint::kBBFontGlyphW; ++gx) {
             if (!hgrpaint::bbFontPixel(fallback, gx, gy)) continue;
             const double shear = (style_ & kStyleItalics)
@@ -896,7 +991,8 @@ void ImageWriter::acceptByte(uint8_t ch)
     // cannot reach it. Both DROP the byte rather than buffering it — a real
     // printer has no backlog to flush when you switch it back on, and
     // pretending otherwise would print a burst of stale output.
-    if (!powered_ || !online_) return;
+    if (!powered_ || !online_ || dipError()) return;
+    if (softDeselected_) { softSelectByte(ch); return; }   // only DC1 is heard
 
     ++bytesIn_;
     // Rolling raw capture — drops the oldest half when full so a runaway
@@ -906,6 +1002,7 @@ void ImageWriter::acceptByte(uint8_t ch)
                    raw_.begin() + static_cast<std::ptrdiff_t>(raw_.size() / 2));
     raw_.push_back(ch);
     if (trace_) traceByte(ch);
+    if (hexDump_) { hexDumpByte(ch); return; }   // ImageWriter_Panel.cpp
     printCharInternal(ch);
 }
 
@@ -965,8 +1062,15 @@ void ImageWriter::printCharInternal(uint8_t ch)
     // BINARY parameters, which are full bytes: masking them turned an FX-80
     // `ESC K 0xE0 0x01` (480 columns) into 352 and printed the rest of the
     // graphics as text, and `ESC J 216` into an 88/216" feed (bug hunt
-    // 2026-09-29). The B-6 switch is a C. Itoh text rule.
-    if (msb_ != 255 && bitGraph_.remBytes == 0 &&
+    // 2026-09-29). The B-6 switch is a C. Itoh text rule. Nor for ESC D /
+    // ESC Z's pattern bytes: [B] TR p. 36, the printer "automatically
+    // changes to 8-bit mode when the escape-sequence command ... uses 8-bit
+    // data; for example, the software switch commands" (Table 5-15, p. 32).
+    // [D] web-a2e citoh-printer.js:455-465 @ 345455a2 reads them raw too.
+    const bool switchByte = (escCmd_ == 0x44 || escCmd_ == 0x5A) &&
+                            numParam_ < neededParam_ &&
+                            modelProfile().lineage == IwLineage::CItoh;
+    if (msb_ != 255 && bitGraph_.remBytes == 0 && !switchByte &&
         epsonNeed_ == 0 && diabloNeed_ == 0)
         ch &= 0x7F;
 
@@ -979,6 +1083,7 @@ void ImageWriter::printCharInternal(uint8_t ch)
     const CustomGlyph* custom = customGlyphFor(ch);
     if (custom) renderCustomGlyph(*custom);
     else renderGlyph(ch);
+    if (glyphTap_) glyphTap_->push_back({ sheetsEjected_, curY_, lineStart, ch });
 
     // Slashed zero when soft switch B-1 is closed (imagewriter.cpp:1325).
     // Overstrike, not substitution: the real switch prints a slash THROUGH
@@ -1010,8 +1115,15 @@ void ImageWriter::printCharInternal(uint8_t ch)
     curX_ += advance;
 
     if (style_ & kStyleUnderline) {
-        // One pin below the cell, across the character just printed.
-        fillDots(lineStart, curY_ + 8.0 / 72.0,
+        // Wire 9, across the character just printed — wire 7 under
+        // half-height text "unless subscript or superscript is called at the
+        // same time, in which case wire 9 is used" ([B] TR p. 53). [F] On
+        // wire 7's second pass (1/144" lower), below the half-height
+        // capitals rather than through them: inferred, not printed.
+        const bool halfOnly = (style_ & kStyleHalfHeight) &&
+                              !(style_ & (kStyleSuperscript | kStyleSubscript)) &&
+                              modelProfile().lineage == IwLineage::CItoh;
+        fillDots(lineStart, curY_ + (halfOnly ? 6.5 : 8.0) / 72.0,
                  curX_ - lineStart, 1.0 / 72.0);
     }
 
@@ -1022,6 +1134,7 @@ void ImageWriter::printCharInternal(uint8_t ch)
         if (sound_) sound_->carriageReturn(curX_ - leftMargin_);
         curX_ = leftMargin_;
         if (switcha_ & kSwitchALfWhenLineFull) lineFeed();
+        beginLine();                     // a full line printed (ImageWriter_LineBuffer.cpp)
     }
 }
 
@@ -1168,15 +1281,16 @@ void ImageWriter::setAutoFeedMode(AutoFeed m)
     if (m >= AutoFeed::Count) m = AutoFeed::Auto;
     feedMode_       = m;
     feedLatchedOff_ = false;      // re-arm the detector on any change
+    guestA8_        = -1;         // the user takes the switch back
     crJustFed_      = false;
 }
 
 const char* ImageWriter::speedName(Speed s)
 {
     switch (s) {
-        case Speed::Draft: return "Draft (250 cps)";
-        case Speed::NLQ:   return "Near letter quality (45 cps)";
-        default:           return "Instant (no mechanism delay)";
+        case Speed::Draft: return "Real speed (the font sets it)";
+        case Speed::NLQ:   return "Slow motion (real speed x 0.18)";
+        default:           return "Instant (prints as the bytes arrive)";
     }
 }
 
@@ -1281,12 +1395,21 @@ double ImageWriter::byteCost(uint8_t ch) const
 {
     if (speed_ == Speed::Instant) return 0.0;
 
-    // A single-face head has one mechanical speed; only the ImageWriter II
-    // pays the NLQ penalty, because only it has an NLQ pass to make.
+    // The rate of the face that FIRES (effectiveQuality): [B] OM Table C-1
+    // p. 84 / TR p. 184, "Draft 250 cps, Correspondence 180 cps, NLQ 45
+    // cps" (TR p. 39 the same), and "The printer runs at half speed during
+    // boldface printing" (TR p. 52; p. 107 for graphics). A single-face head
+    // has one speed. The host's Speed setting multiplies the result
+    // (speedMultiplier) — it used to pick draft or NLQ pacing whatever the
+    // guest printed.
     const IwModelProfile& mp = modelProfile();
-    const double cps = (mp.qualityTiers && speed_ == Speed::NLQ)
-                           ? mp.nlqCps : mp.draftCps;
-    const double ips = cps / kQuotedCpi;      // carriage inches per second
+    const Quality face = effectiveQuality();
+    const double half = ((style_ & kStyleBold) && mp.lineage == IwLineage::CItoh) ? 0.5 : 1.0;
+    double cps = mp.draftCps;
+    if (mp.qualityTiers)
+        cps = face == Quality::NLQ ? mp.nlqCps
+            : face == Quality::Correspondence ? kCorrespondenceCps : mp.draftCps;
+    cps *= half * speedMultiplier();
 
     // Bit-image data: the byte is a dot column (or a third of one on the
     // LQ's 24-pin pitches), not a glyph. Same head, half the sweep rate.
@@ -1296,10 +1419,15 @@ double ImageWriter::byteCost(uint8_t ch) const
         // Charging for it is what made an over-long `ESC V`/`ESC U` run hold
         // the guest's BUSY line for tens of emulated seconds printing nothing.
         if (curX_ >= rightMargin_) return 0.0;
-        const double colsPerSec = (ips * 0.5) * bitGraph_.horizDens;
+        // Graphics owe nothing to the font: the draft carriage, halved in
+        // bold, times the host's multiplier.
+        const double gfxIps = mp.draftCps * half * speedMultiplier() / kQuotedCpi;
+        const double colsPerSec = (gfxIps * 0.5) * bitGraph_.horizDens;
         const double perColumn  = (colsPerSec > 0.0) ? 1.0 / colsPerSec : 0.0;
         const uint8_t perCol    = bitGraph_.bytesColumn ? bitGraph_.bytesColumn : 1;
-        return perColumn / perCol;
+        const bool    wide      = (style_ & kStyleDoubleWidth) &&
+                                  mp.lineage == IwLineage::CItoh;   // two columns a byte
+        return (wide ? 2.0 : 1.0) * perColumn / perCol;
     }
 
     // Mid-escape-sequence bytes (the command letter and its ASCII digit
@@ -1320,9 +1448,13 @@ double ImageWriter::byteCost(uint8_t ch) const
         case 0x0D: {   // CR — carriage back to the left margin
             // Draft is bidirectional (the head prints on the return
             // sweep), so a CR costs only the direction change; NLQ is
-            // unidirectional and pays the full slew back.
-            double t = (speed_ == Speed::NLQ)
-                     ? std::max(0.0, curX_ - leftMargin_) / ips
+            // unidirectional and pays the full slew back — at the carriage's
+            // slew, the draft rate, not at the 45 cps it prints at: the head
+            // returns without printing. (Charged at the print rate it doubled
+            // an NLQ page, hunt 2026-12-09.) [F] both, as above.
+            const double slewIps = mp.draftCps * speedMultiplier() / kQuotedCpi;
+            double t = (face == Quality::NLQ)
+                     ? std::max(0.0, curX_ - leftMargin_) / slewIps
                      : 0.02;
             // Paper transport time is positive in both directions (ESC r
             // makes lineSpacing_ negative; a negative cost *credited* the
@@ -1497,22 +1629,15 @@ void ImageWriter::printBitGraph(uint8_t ch)
     // Only paint once a whole column has arrived.
     if (bitGraph_.readBytesColumn < bitGraph_.bytesColumn) return;
 
-    // The carriage stops at the right margin. Every other head-motion path in
-    // this file honours it — the text advance wraps on it (printCharInternal
-    // below), ESC F / ESC ' refuse a move past it — but the graphics advance
-    // did not, so a long bit-image run walked `curX_` arbitrarily far off the
-    // sheet: `ESC V 9060 <col>` parks the head 113 inches out on an 8.5-inch
-    // page. Nothing reached the paper (fillDots clips to the raster), and yet
-    // the mechanism model charged the full dot-column rate for every one of
-    // those columns — ~22 emulated seconds of BUSY for a line the hardware
-    // finishes in two, with a status line reporting a head position no
-    // ImageWriter can reach. `rightMargin_` is only ever the paper width (no
-    // command narrows it), so discarding here removes exactly the columns
-    // `fillDots` was already throwing away: the ink on the sheet is
-    // unchanged, which is what `imagewriter_smoke` now pins.
-    //
-    // DISCARDED, not wrapped: wrapping a bit image would corrupt it, and an
-    // over-long graphics line on the real printer loses its excess columns.
+    // The carriage stops at the right margin, in graphics too (DEV.md § ImageWriter
+    // II printer): a long run used to walk `curX_` off the sheet and charge
+    // BUSY for columns that never reached the paper. `rightMargin_` is the
+    // 8-inch line from home ([B] TR p. 184 "Printed Line Length: 8 inches
+    // maximum"), or the paper edge if narrower. DISCARDED, not wrapped.
+    // [F] What the head does with the excess is not in the manual: TR p. 106
+    // allows only "one full line's worth of data", and p. 34 says a full
+    // line of "text or graphics" returns the carriage. Settled by: an
+    // `ESC G 1300` at 160 dpi on a real ImageWriter II.
     if (curX_ >= rightMargin_) {
         curX_ = rightMargin_;          // parked against the stop, not past it
         bitGraph_.readBytesColumn = 0;
@@ -1536,6 +1661,14 @@ void ImageWriter::printBitGraph(uint8_t ch)
     const double oldY  = curY_;
     const double dotH  = 1.0 / bitGraph_.vertDens;
     const double dotW  = 1.0 / bitGraph_.horizDens;
+    // [B] TR p. 107: "In double-width mode, the ImageWriter II prints two
+    // identical columns of dots for every byte of data ... In boldface mode
+    // the ImageWriter II prints each dot in the graphics pattern twice with
+    // a small shift of position" (also p. 52) — both set BEFORE the graphics
+    // command. Bold widens the dot as on text (renderGlyph).
+    const bool   ci    = modelProfile().lineage == IwLineage::CItoh;
+    const double colW  = (ci && (style_ & kStyleDoubleWidth)) ? 2.0 * dotW : dotW;
+    const double inkW  = (ci && (style_ & kStyleBold)) ? colW + 0.5 * dotW : colW;
 
     // ESC t shifts the LQ column down by n/216 in (imagewriter.cpp:1574-1577).
     if (printRes_ > 7 && verticalDot_ != 0)
@@ -1548,14 +1681,14 @@ void ImageWriter::printBitGraph(uint8_t ch)
         // round trip rather than by eye.
         for (int b = 0; b < 8; ++b) {
             const unsigned mask = bitGraph_.msbTop ? (0x80u >> b) : (1u << b);
-            if (bitGraph_.column[i] & mask) fillDots(curX_, curY_, dotW, dotH);
+            if (bitGraph_.column[i] & mask) fillDots(curX_, curY_, inkW, dotH);
             curY_ += dotH;
         }
     }
 
     curY_ = oldY;
     bitGraph_.readBytesColumn = 0;
-    curX_ += dotW;
+    curX_ += colW;
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -1582,6 +1715,11 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     // immediately after one counts as the guest supplying its own feed.
     const bool wasCrFed = crJustFed_;
     crJustFed_ = false;
+    const bool wasCr = prevCr_;
+    prevCr_ = false;
+    // A-7 open ("Only CR causes printing", Table 6-1): LF and FF "function
+    // only when used immediately following a carriage return" ([B] TR p. 35).
+    const bool lfFfLive = (switcha_ & kSwitchAPrintOnLfFf) || wasCr;
 
     // ── Phase 0: US n — the byte after US IS the count ──────────────────
     //
@@ -1606,6 +1744,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
                                (ch >= 0x20 && ch < 0x7F) ? ch : '?', ch, n,
                                n == 1 ? "" : "s");
         for (int i = 0; i < n; ++i) lineFeed();
+        beginLine();
         return true;
     }
 
@@ -1616,7 +1755,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         numParam_ = 0;
 
         switch (escCmd_) {
-        case 0x21: case 0x22: case 0x24: case 0x2b: case 0x2e:
+        case 0x21: case 0x22: case 0x24: case 0x26: case 0x2b: case 0x2e:
         case 0x27: case 0x2a: case 0x2d: case 0x49:
         case 0x30: case 0x31: case 0x32: case 0x33: case 0x34:
         case 0x35: case 0x36: case 0x3c: case 0x3e: case 0x3f:
@@ -1684,6 +1823,10 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     }
     if (escCmd_ == 0) {
         // ── Phase 3: bare control codes ─────────────────────────────────
+        // CR, LF and FF print the line: the next one starts after them,
+        // whichever way the case below returns (ImageWriter_LineBuffer.cpp).
+        struct LineEnd { ImageWriter* w; ~LineEnd() { if (w) w->beginLine(); } }
+        lineEnd{ (ch == 0x0D || ch == 0x0A || ch == 0x0C || ch == 0x0B) ? this : nullptr };
         switch (ch) {
         case 0x00: return true;                 // NUL ignored
         case 0x07: return true;                 // BEL
@@ -1724,22 +1867,21 @@ bool ImageWriter::processCommandChar(uint8_t ch)
             }
             return true;
         case 0x0c:                              // FF
+            if (!lfFfLive) return true;
             if (crBeforeLf_) curX_ = leftMargin_;   // same insertion as LF
             newPage(true, true);
             return true;
         case 0x0d:                              // CR
             curX_ = leftMargin_;
-            // A-8 and the AutoFeed detector are the SAME switch modelled
-            // twice, and they used to STACK: a guest that opened B-6 (which
-            // is what any driver printing high-ASCII or MouseText does) could
-            // then reach bit 7 of switch A with `ESC D`, and every bare CR
-            // fed TWO lines. The hardware feeds exactly once when A-8 is
-            // closed. `crJustFed_` is deliberately NOT set on that path: with
-            // the switch genuinely closed, a guest LF right after is a real
-            // second feed — the classic DIP-switch double-space — and
-            // swallowing it would hide the setting the user chose (bug hunt
-            // #10).
-            if (switcha_ & kSwitchALfAfterCr) { lineFeed(); return true; }
+            prevCr_ = true;
+            // The guest's A-8 (ESC D / ESC Z) is obeyed only with the switch
+            // set by the user (On / Off), as on the real printer — closed, a
+            // guest LF after is a real second feed. In Auto, POM2's guess, it
+            // is recorded, not obeyed ([B] TR p. 32; DEV § ImageWriter II).
+            if (feedMode_ != AutoFeed::Auto && guestA8_ >= 0) {
+                if (guestA8_ == 1) lineFeed();
+                return true;
+            }
             if (!autoFeedActive()) return true;
             lineFeed();
             crJustFed_ = true;    // an LF right after this one is the
@@ -1760,6 +1902,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
                 }
                 return true;
             }
+            if (!lfFfLive) return true;
             // [B] TR pp. 75-76: after a line feed "The printer is set to
             // start the next line at the left margin", unless `ESC l 1`
             // turned the insertion off. POM2 advanced the paper without
@@ -1772,13 +1915,15 @@ bool ImageWriter::processCommandChar(uint8_t ch)
             style_ |= kStyleDoubleWidth;  updateMetrics(); return true;
         case 0x0f:                              // SI  double width off
             style_ &= ~kStyleDoubleWidth; updateMetrics(); return true;
-        case 0x11: return true;                 // DC1 select printer
+        case 0x11: return true;                 // DC1: acceptByte (soft select)
         case 0x12:                              // DC2 cancel condensed
             hmi_ = -1.0;
             style_ &= ~kStyleCondensed;   updateMetrics(); return true;
-        case 0x13: return true;                 // DC3 deselect printer
+        case 0x13:                              // DC3 deselect printer
+            softSelectByte(ch);                 // ImageWriter_LineBuffer.cpp
+            return true;
         case 0x14: return true;                 // DC4
-        case 0x18: return true;                 // CAN
+        case 0x18: cancelLine(); return true;   // CAN (ImageWriter_LineBuffer.cpp)
         case 0x1b: escSeen_ = true;  return true;   // ESC
         case 0x1f: fsSeen_  = true;  return true;   // US
         // An unassigned control is ignored, not drawn as CP437 art.
@@ -1998,7 +2143,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     case 0x59: style_ &= ~kStyleUnderline; break;   // ESC Y
 
     case 0x3c: case 0x3e: break;                // uni/bidirectional — no head
-    case 0x63: resetPrinter(); break;           // ESC c  initialize
+    case 0x63: resetPrinter(true, true); break; // ESC c  soft reset, no paper motion
 
     case 0x48:                                  // ESC H nnnn  page length
         spacesToZeros(4);
@@ -2042,8 +2187,9 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         if (sound_) sound_->printQuality(static_cast<int>(quality_));
         break;
     case 0x3d: break;                           // internal font ID
-    case 0x24: customFont_ = 0; break;          // ESC $  standard font
-    case 0x3f: break;                           // ESC ?  ID string: no back-channel
+    case 0x24: customFont_ = 0; mouseText_ = false; break;  // ESC $  standard ASCII + font
+    case 0x26: mouseText_ = true; break;        // ESC &  MouseText at $40-$5F
+    case 0x3f: queueIdentification(); break;   // ESC ?  ImageWriterSerialLink.h
     case 0x4f: case 0x6f: break;                // paper-out detector
     case 0x6b: break;                           // optional font
     case 0x6c:                                  // ESC l n  CR before LF/FF
@@ -2164,11 +2310,13 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     case 0x5a:                                  // ESC Z nn  open switches
         switcha_ &= ~params_[0];
         switchb_ &= ~params_[1];
+        if (params_[0] & kSwitchALfAfterCr) guestA8_ = 0;   // opened: CR only
         updateSwitch();
         break;
     case 0x44:                                  // ESC D nn  close switches
         switcha_ |= params_[0];
         switchb_ |= params_[1];
+        if (params_[0] & kSwitchALfAfterCr) guestA8_ = 1;   // closed: CR plus LF
         updateSwitch();
         break;
 
@@ -2181,350 +2329,6 @@ bool ImageWriter::processCommandChar(uint8_t ch)
 
     escCmd_ = 0;
     return true;
-}
-
-
-// ─────────────────────────────────────────────────────────────────────────
-// Palette
-// ─────────────────────────────────────────────────────────────────────────
-
-// ─────────────────────────────────────────────────────────────────────────
-// Diablo 630 — the LaserWriter's daisywheel emulation mode
-// ─────────────────────────────────────────────────────────────────────────
-//
-// A THIRD grammar over the same mechanism, on the precedent the FX-80 set:
-// the page, dot plotter, margins, paper, pacing, PDF export and print history
-// below the command layer are the ones every other head uses. What is
-// genuinely different is the model of motion. A daisywheel has no pitch and no
-// line spacing — it has an HMI and a VMI, indices in 1/120 and 1/48 inch that
-// the driver sets explicitly — and it has no graphics commands whatsoever.
-//
-// This is what made the LaserWriter reachable from an Apple II at all without
-// PostScript: the back-panel switch offered Diablo 630 emulation so software
-// with a 630 driver (which was most word processors, the 630 being the
-// daisywheel of the era) could print text over the serial port. POM2 receives
-// exactly that stream — through the Super Serial Card's printer tap, which is
-// the transport a real LaserWriter hung off.
-//
-// DELIBERATELY CONSERVATIVE. Only the commands whose encoding is unambiguous
-// are decoded; everything else falls through to "unknown ESC, dropped with its
-// ESC", which is what the firmware itself did. That is the safer error on this
-// grammar: guessing a parameter COUNT wrong does not lose a command, it prints
-// the parameter as a character and desynchronises the rest of the job. The
-// LaserWriter's emulation was a subset of the real 630 anyway, so a
-// conservative subset is closer to the machine than an eager one.
-//
-// The parameter counts are no longer guessed. Diablo's own
-// `90440-00A Model 630/630ECS API Interface Manual, Rev A (12/82)` settles
-// every one of them (fetched 2026-11-01 from bitsavers, pdf/diablo/printer/630;
-// § 3.5 is the command summary, p. 3-12/3-13):
-//
-//   § 3.9.4.1  HMI = (ASCII character - 1) x 1/120"  via ESC US n
-//   § 3.9.4.2  VMI = (ASCII character - 1) x 1/48"   via ESC RS n
-//   § 3.9.4.3  ESC FF n sets lines per page to n ITSELF (not n-1), 1..126
-//   § 3.13.1   ESC HT n: Horizontal Position = (n - 1) x HMI, leftmost = 1
-//   § 3.13.2   ESC VT n: Vertical Position   = (n - 1) x VMI, top line = 1
-//   p. 3-13    ESC L / ESC T take NO parameter (lower / top page margin here)
-//   § 3.24.4   bold overprint is ESC O, cleared by CR, ESC & or ESC X
-//   § 3.24.11  ESC X cancels the WP modes but NOT proportional space
-//
-// so an older comment here that called ESC FF n and ESC L undecidable is gone:
-// both are decoded, the way the manual writes them.
-//
-// Still not decoded, and why: ESC 3 / ESC 4 (HyPlot graphics, API-2 only) —
-// the LaserWriter had no such hardware. ESC W (shadow print, § 3.24.5: a second
-// strike 1/120" over) and ESC % / ESC N (carriage settling time, § 3.24.6) —
-// POM2's page model has no shadow bit and no settling time to spend, and
-// inventing one would print something the machine does not.
-
-bool ImageWriter::processDiabloChar(uint8_t ch)
-{
-    // The effective advance for one character cell: the guest's HMI when it
-    // set one, the pitch otherwise. Backspace and tabs both move by it.
-    const double cell = (hmi_ > 0.0) ? hmi_ : 1.0 / actcpi_;
-
-    const bool wasCrFed = crJustFed_;
-    crJustFed_ = false;
-
-    if (diabloNeed_ > 0) {
-        diabloNeed_ = 0;
-        params_[0]  = ch;
-        execDiabloEscape();
-        return true;
-    }
-
-    if (escSeen_) {
-        escSeen_   = false;
-        diabloCmd_ = ch;
-
-        switch (ch) {
-        // ── Margins and tabs, all set at the CURRENT position ───────────
-        case '9': leftMargin_   = curX_;                     return true;
-        case '0': rightMargin_  = curX_;                     return true;
-        case 'T': if (pageHoldsALine(curY_, bottomMargin_)) topMargin_ = curY_;   // PRN-4
-                  return true;
-        case 'C': topMargin_    = 0.0;                                  // clear
-                  bottomMargin_ = pageHeightIn_;             return true;
-        case '1': // Set a tab here. Kept sorted so the HT scan is a
-                  // straight walk, deduplicated so setting the same stop
-                  // twice does not make HT stall on it, and CAPPED: a real
-                  // 630's rack is one bit per column position, and the two
-                  // other heads bound theirs at 32/16 for the reason stated
-                  // over `kMaxPages` — "a guest that form-feeds in a loop
-                  // must not exhaust host RAM". These two were unbounded,
-                  // and `ESC 1`/`ESC -` cost no mechanism time, so a guest
-                  // could push ~500 k stops a second on the UI thread.
-                  if (diabloTabs_.size() < kMaxDiabloTabs &&
-                      std::find_if(diabloTabs_.begin(), diabloTabs_.end(),
-                          [&](double t) { return std::fabs(t - curX_) < 1e-9; })
-                      == diabloTabs_.end()) {
-                      diabloTabs_.insert(
-                          std::lower_bound(diabloTabs_.begin(), diabloTabs_.end(), curX_),
-                          curX_);
-                  }
-                  return true;
-        case '8': // Clear the tab at the current position, if there is one.
-                  diabloTabs_.erase(
-                      std::remove_if(diabloTabs_.begin(), diabloTabs_.end(),
-                          [&](double t) { return std::fabs(t - curX_) < 1e-9; }),
-                      diabloTabs_.end());
-                  return true;
-        case '2': diabloTabs_.clear(); diabloVTabs_.clear(); return true;   // all tabs, H and V
-        case '-': // Vertical tab here — same cap and same dedup as `ESC 1`.
-                  // This one had NEITHER, and re-sorted the whole vector on
-                  // every insert: `1B 2D` in a loop grew it without limit at
-                  // O(N^2) on the UI thread, which stops the window painting
-                  // (cancel button included) within seconds.
-                  if (diabloVTabs_.size() < kMaxDiabloVTabs &&
-                      std::find_if(diabloVTabs_.begin(), diabloVTabs_.end(),
-                          [&](double t) { return std::fabs(t - curY_) < 1e-9; })
-                      == diabloVTabs_.end()) {
-                      diabloVTabs_.insert(
-                          std::lower_bound(diabloVTabs_.begin(), diabloVTabs_.end(), curY_),
-                          curY_);
-                  }
-                  return true;
-        case 'L': // Bottom margin here; the same floor as ESC FF n (PRN-4):
-                  // sent at home, it left no line and every LF ejected.
-                  if (pageHoldsALine(topMargin_, curY_ + lineSpacing_))
-                      bottomMargin_ = curY_ + lineSpacing_;
-                  return true;
-
-        // ── Styles ─────────────────────────────────────────────────────
-        case 'E': style_ |=  kStyleUnderline;                return true;
-        case 'R': style_ &= ~kStyleUnderline;                return true;
-        case 'O': style_ |=  kStyleBold;                     return true;
-        case '&': style_ &= ~kStyleBold;                     return true;
-        // Proportional spacing on / off. The unit matters as much as the
-        // style bit: a proportional glyph advances by its OWN escapement
-        // (glyphAdvance), and that escapement is quoted in the dot unit the
-        // pitch command established. The 630 emulation powers up at the
-        // profile's fixed pitch (1/80"), and dividing the ROM's escapements
-        // by that gave every glyph ~1.8× its width — about 5 cpi. The bank
-        // it draws from is the C. Itoh proportional face, whose widths are
-        // the `ESC p` unit — 1/144", the 10 cpi proportional pitch, which is
-        // also the pitch this head comes up in. ESC Q hands the unit back to
-        // the profile with the style.
-        case 'P': style_ |=  kStyleProp;  definedUnit_ = 144;
-                  updateMetrics();                           return true;
-        case 'Q': style_ &= ~kStyleProp;
-                  definedUnit_ = modelProfile().defaultUnit;
-                  updateMetrics();                           return true;
-
-        // ESC S — "Set HMI to value defined by setting of SPACING switch"
-        // (API § 3.5, p. 3-13). § 3.9.4.1 says what that means: "While the
-        // terminal is in remote HMI mode, the SPACING switch is ignored. An
-        // ESC S sequence will return control of HMI to the SPACING switch."
-        // POM2's SPACING switch is the model profile's pitch, which is what
-        // hmi_ == 0 selects. The table also lists proportional space as
-        // "cleared by ESC S", so this is ESC Q's job plus the HMI release.
-        // It used to be dropped, which left a driver that tightened the HMI
-        // for one passage printing the whole rest of the job at that HMI.
-        case 'S': hmi_ = 0.0;
-                  style_ &= ~kStyleProp;
-                  definedUnit_ = modelProfile().defaultUnit;
-                  updateMetrics();                           return true;
-
-        // ESC X — "Cancel all WP modes except Proportional Space"
-        // (§ 3.24.11): Auto Underscore, Bold Overprint, Shadow Print, Program
-        // Mode, Offset Selection, Auto Justify and Auto Center go; increased
-        // carriage settling time and proportional space stay. Of those, POM2
-        // models underline and bold, so those two are what it clears — and
-        // note it does NOT touch kStyleProp, which is the whole point of the
-        // section's last sentence.
-        case 'X': style_ &= ~(kStyleUnderline | kStyleBold); return true;
-
-        // ── Fractional and reverse motion ──────────────────────────────
-        case 'U':                                        // half line feed
-            curY_ += lineSpacing_ / 2.0;
-            if (curY_ > bottomMargin_ - lineSpacing_) newPage(true, false);
-            return true;
-        case 'D':                                        // reverse half feed
-            curY_ = std::max(topMargin_, curY_ - lineSpacing_ / 2.0);
-            return true;
-        case 0x0A:                                       // ESC LF: reverse
-            curY_ = std::max(topMargin_, curY_ - lineSpacing_);
-            return true;
-
-        // ── One parameter ──────────────────────────────────────────────
-        case 0x1E:   // ESC RS n — VMI, (n-1)/48 in
-        case 0x1F:   // ESC US n — HMI, (n-1)/120 in
-        case 0x09:   // ESC HT n — absolute horizontal tab
-        case 0x0B:   // ESC VT n — absolute vertical tab
-        case 0x0C:   // ESC FF n — lines per page
-        // ESC CR P (Remote RESET) and ESC SUB I (Initialize) — the parameter
-        // decides, and `execDiabloEscape` acts on it.
-        case 0x0D: case 0x1A:
-        // One byte, consumed, not modelled (630 SPI / ECS): it used to print.
-        // DC1 offset selection (§ 3.24.2), SYN, SO print-wheel download /
-        // program mode (§ 3.24.8), EM feeder control (§ 3.26, API-2 only),
-        // CAN print-speed timing (§ 3.28), and `.` the HyPlot plot character.
-        case 0x11: case 0x16: case 0x0E: case 0x19:
-        case 0x18: case '.':
-            diabloNeed_ = 1;
-            return true;
-
-        default:
-            // Unknown, or a 630 command this emulation never carried.
-            // Dropped with its ESC; anything after it prints, which is what
-            // the firmware did.
-            return true;
-        }
-    }
-
-    switch (ch) {
-    case 0x1B: escSeen_ = true;                              return true;
-    case 0x08:                                               // BS
-        // The 630 had no bold wheel: a driver printed the character, backed
-        // up one HMI and printed it again. That lands here, and the page
-        // model ORs ink, so the overstrike emerges for free.
-        curX_ = std::max(leftMargin_, curX_ - cell);
-        return true;
-    case 0x09: {                                             // HT
-        for (double t : diabloTabs_) {
-            if (t > curX_ + 1e-9) { curX_ = std::min(t, rightMargin_); return true; }
-        }
-        // Past the last stop the carriage just takes one cell, rather than
-        // jumping to the right margin and wrapping every tab.
-        curX_ = std::min(curX_ + cell, rightMargin_);
-        return true;
-    }
-    case 0x0D:                                               // CR
-        curX_ = leftMargin_;
-        // § 3.24.4: bold overprint ends at CR (as does shadow print, which
-        // POM2 does not model). Auto Underscore does NOT — § 3.24.3 has CR
-        // draw the underscore and return the carriage, and says the mode is
-        // "cancelled by either sequence ESC R or ESC X", so kStyleUnderline
-        // deliberately survives this line.
-        style_ &= ~kStyleBold;
-        if (!autoFeedActive()) return true;
-        lineFeed();
-        crJustFed_ = true;
-        return true;
-    case 0x0A:                                               // LF
-        if (wasCrFed) {
-            // The guest feeds its own lines: swallow this LF and, in Auto,
-            // stop feeding on CR — as the other two heads do. A daisywheel
-            // driver underlines and bolds by overprinting after a bare CR,
-            // and that pass landed a line low here (bug hunt 2026-10-23).
-            if (feedMode_ == AutoFeed::Auto && !feedLatchedOff_) {
-                feedLatchedOff_ = true;
-                if (trace_)
-                    traceEvent("auto line-feed OFF — the guest sent its "
-                               "own LF after a CR");
-            }
-            return true;
-        }
-        lineFeed();
-        return true;
-    case 0x0C:                                               // FF
-        // Same rule as the other two heads: a form feed in the data stream
-        // is paper motion, so it ejects; `formFeed()` is the panel button
-        // and its "not if the sheet is blank" rule belongs there only.
-        newPage(true, true);
-        return true;
-    case 0x0B:                                               // VT: next ESC - stop
-        for (double t : diabloVTabs_)
-            if (t > curY_ + 1e-9) { curY_ = std::min(t, bottomMargin_); break; }
-        return true;
-    default:
-        break;
-    }
-    // NUL and DEL are "ignored in all modes"; BEL is the buzzer, SO/SI the ECS
-    // character sets, DC1-DC4 / ETX / ACK protocol: none is ever printed (630
-    // SPI § 3.2-3.13). Unlisted ones used to come out as glyphs.
-    return ch < 0x20 || ch == 0x7F;
-}
-
-void ImageWriter::execDiabloEscape()
-{
-    const uint8_t p0 = params_[0];
-
-    switch (diabloCmd_) {
-    case 0x1F:                                     // ESC US n: HMI (n-1)/120 in
-        // n = 1 is a LEGAL zero motion — a driver stacks accents with it. The
-        // shared advance reads hmi_ <= 0 as "no override", so zero is a
-        // vanishing step instead (and still never loops against the wrap).
-        hmi_ = (p0 > 1) ? static_cast<double>(p0 - 1) / 120.0 : 1e-9;
-        break;
-    case 0x1E:                                     // ESC RS n: VMI (n-1)/48 in
-        // RS is the VERTICAL index and US the horizontal (630 SPI § 3; ECS/
-        // API § 3.4) — POM2 had them swapped. A zero VMI is still refused:
-        // every line would print on top of the last.
-        if (p0 > 1) lineSpacing_ = static_cast<double>(p0 - 1) / 48.0;
-        break;
-    case 0x09: {                                   // ESC HT n
-        // (n-1) HMI from the paper's position 0, not from the left margin.
-        const double cell = (hmi_ > 0.0) ? hmi_ : 1.0 / actcpi_;
-        curX_ = std::min(kHomeX + static_cast<double>(p0 > 0 ? p0 - 1 : 0) * cell,
-                         rightMargin_);
-        break;
-    }
-    case 0x0B: {                                   // ESC VT n
-        // (n-1) VMI from the top of the PAGE, not the top margin.
-        const double y = static_cast<double>(p0 > 0 ? p0 - 1 : 0) * lineSpacing_;
-        curY_ = std::min(y, bottomMargin_);
-        break;
-    }
-    case 0x0C: {                                   // ESC FF n: n lines per page (66 at reset)
-        // A page with no room for one line is refused, as ESC H and ESC N
-        // refuse theirs (PRN-4): every LF would eject, and each blank sheet
-        // lands in the durable print history. [E] Not the 630's own rule —
-        // the SPI manual gives none; a real one would end the page.
-        const double bottom = std::min(pageHeightIn_, p0 * lineSpacing_);
-        if (p0 > 0 && pageHoldsALine(topMargin_, bottom)) bottomMargin_ = bottom;
-        break;
-    }
-    case 0x0D:                                     // ESC CR P — Remote RESET
-    case 0x1A:                                     // ESC SUB I — Initialize
-        // § 3.23.1: ESC SUB I "will cause the Model 630 to unconditionally
-        // execute an initialize sequence regardless of any error conditions
-        // that may exist within the printer. This command is executed
-        // immediately when received over the interface, unlike the
-        // corresponding remote reset sequence ESC CR P which is queued along
-        // with other commands. The Model 630 will default to the same
-        // conditions that exist at power-up." And § 3.9.4: ESC CR P "may also
-        // be used here to cancel all optional format factors and return to
-        // the format selected by the SPACING switch."
-        //
-        // POM2's input stream IS the queue, so the immediate/queued
-        // distinction has no analogue and the two land on the same power-up
-        // path `ESC c` takes on the Epson head. Both used to consume their
-        // parameter and do nothing, so a driver that opened its job with a
-        // remote reset — the normal way to clear whatever the last job left
-        // — inherited the previous job's HMI, VMI, tab racks and styles.
-        //
-        // ESC SUB's other sub-commands are deliberately untouched: R resets
-        // error conditions POM2 has none of, SO is a memory test, and 1 / 3
-        // request a status byte back over the serial line, which this head
-        // has no return path for.
-        if ((diabloCmd_ == 0x0D && p0 == 'P') || (diabloCmd_ == 0x1A && p0 == 'I'))
-            resetPrinter();
-        break;
-    default:
-        break;
-    }
-    diabloCmd_ = 0;
 }
 
 bool ImageWriter::adoptRenderedPage(const uint8_t* gray, int w, int h)

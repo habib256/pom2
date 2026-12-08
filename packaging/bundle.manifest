@@ -117,6 +117,12 @@ file packaging/adtpro/PDSpeed.raw adtpro/PDSpeed.raw
 file packaging/adtpro/adtpro.raw adtpro/adtpro.raw
 file packaging/adtpro/vsdrive_speed.raw adtpro/vsdrive_speed.raw
 file packaging/adtpro/BSpeed.raw adtpro/BSpeed.raw
+# …and what it sends down the cassette port to the same Apple II (the Monitor's
+# tape read): ProDOS, and the cassette and Ethernet clients (adtpro.raw is the
+# serial one).
+file packaging/adtpro/PD.raw adtpro/PD.raw
+file packaging/adtpro/adtproaud.raw adtpro/adtproaud.raw
+file packaging/adtpro/adtproeth.raw adtpro/adtproeth.raw
 file packaging/adtpro/LICENSE-ADTPro.txt adtpro/LICENSE-ADTPro.txt
 file packaging/adtpro/README.txt adtpro/README.txt
 

@@ -135,6 +135,13 @@ public:
     /// (`pacing_invisible`'s adversarial cuts, 2026-11-30).
     FeedBatch drainLocked(SlotBus& bus, int justSpooled = 0);
     BusyUpdate setBusyLocked(SlotBus& bus, bool busy);
+    /// The serial cable's way back (ImageWriterSerialLink.h): the Super
+    /// Serial Card / //c port at `slot` gets the printer's DTR (on edges)
+    /// and the characters in `toHost`; `slot` < 1 means no serial source,
+    /// and a card that stopped being the source is released (DTR ready).
+    /// Machine lock held, as for the two above.
+    void serialLinkLocked(SlotBus& bus, int slot, bool dtr,
+                          const std::vector<std::uint8_t>& toHost);
     void persistGrappler(Settings& settings,
                          EmulationController& controller) const;
 
@@ -172,6 +179,9 @@ private:
     bool           busyDriven_ = false;
     std::uintptr_t grapplerTarget_ = 0;       // the same pair for a Grappler+
     bool           grapplerDriven_ = false;
+    std::uintptr_t serialTarget_ = 0;         // serialLinkLocked's card…
+    int            serialSlot_ = -1;          // …where it was…
+    bool           serialDtrDriven_ = true;   // …and the DTR it last got
 
 private:
     /// The Printer panel's own copy of the synthetic card's spool: the raw

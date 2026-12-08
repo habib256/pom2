@@ -36,23 +36,25 @@
 // "no new third-party dependency" rule (the reference needs SDL 1.2 +
 // FreeType, neither of which POM2 links):
 //
-//   1. Glyphs come from the repo's own 8x8 CP437 dot-matrix font
-//      (`hgrpaint::kBBFontCp437`, 7 px wide + 1 px gap) instead of a
-//      FreeType-rendered TrueType face. This is *closer* to the real
-//      hardware, not further: an ImageWriter draft character really is an
-//      8-dot-wide cell at the pitch's graphics density, so a character and
-//      a graphics column go through the same dot plotter here.
+//   1. Glyphs come from the character-ROM banks in `ImageWriterRom.h`
+//      (Apple's published dot patterns, TR Appendix C), with the repo's
+//      8x8 CP437 font (`hgrpaint::kBBFontCp437`) only as the fallback for
+//      a code no bank carries — never a FreeType face. A character and a
+//      graphics column go through the same dot plotter here.
 //   2. Dots are painted as the page-pixel interval they cover
 //      (`fillDots`) instead of the reference's `pixsize` heuristic with its
 //      "Primative scaling function" fudge (imagewriter.cpp:1556-1573).
 //      Adjacent dots abut exactly at any page DPI, so graphics dumps have
 //      no seams and no double-width columns.
-//   3. `resetPrinter()` leaves bold OFF. The reference switches it on
-//      (imagewriter.cpp:289) to thicken a thin TrueType face; on a real
-//      dot-matrix cell that just smears every glyph.
+//   3. `resetPrinter()` leaves bold OFF, as [B] TR Tables A-1 / A-2
+//      ("Boldface text: Off") say. The reference's `STYLE_BOLD` at reset
+//      (imagewriter.cpp:289 @ greg-kennedy d0d70958 = GSport efcba1b4) is a
+//      2025 compile fix of a `STYLE_BASE` typo, not a design (GSport had
+//      `style = 0` from 2014 to 2024; docs/audits/parite-imagewriter-
+//      2026-11-01.md, AMONT FAUX A).
 //
-// Proportional mode (ESC p / ESC P) selects the stated pitch but keeps the
-// fixed 7-dot cell — the font has no per-glyph advance table.
+// Proportional mode (ESC p / ESC P) advances by each glyph's own ROM
+// escapement (`glyphAdvance`), in 144 or 160 dots to the inch.
 //
 // Page raster encoding (verbatim from the reference, imagewriter.cpp:203-208)
 // -------------------------------------------------------------------------
@@ -69,14 +71,17 @@
 //
 // Threading
 // ---------
-// UI-thread only. The emulator core never touches this object; the UI
-// drains the interface card's spool (which *is* mutex-guarded) and feeds
-// the bytes here between frames.
+// Not thread-safe by itself. In a machine it is owned by the
+// `PrinterMechanism` (PrinterMechanism.h), which the CPU thread advances
+// in beam cycles under the mechanism's own lock; the UI reads it under
+// that lock. Tests and tools drive a bare instance on one thread.
 
 #ifndef POM2_IMAGEWRITER_H
 #define POM2_IMAGEWRITER_H
 
 #include "ImageWriterRom.h"   // character ROM banks (generated)
+#include "ImageWriterDip.h"
+#include "ImageWriterSerialLink.h"
 #include "PrinterSoundSink.h"
 
 #include <cstddef>
@@ -203,6 +208,9 @@ struct IwRomBank {
     int                      rows;
     double                   rowPitch;
     bool                     proportional;
+    /// MouseText, $C0-$DF (`iwrom::kIwMouseCount` glyphs); null when the
+    /// face has none (the proportional banks, the other heads).
+    const iwrom::IwGlyph*    mouse = nullptr;
 };
 
 /// Everything that differs between the three C. Itoh heads. Adding a member
@@ -432,8 +440,76 @@ public:
     /// Front-panel SELECT. Offline stops accepting data (the printer is still
     /// on, the software just cannot reach it), which is what "deselected"
     /// means to a driver and the usual reason a real one appears to hang.
-    void setOnline(bool on) { online_ = on; }
+    /// Ticking Select also reselects a printer the guest deselected with
+    /// DC3: [B] TR p. 193, "The DTR line is set true whenever the printer is
+    /// selected either by the front-panel switch or by sending it a CONTROL-Q".
+    void setOnline(bool on) { online_ = on; if (on) softDeselected_ = false; }
     bool online() const { return online_; }
+
+    /// Powered and on line: what the serial handshake reports as "selected"
+    /// (ImageWriterSerialLink.h).
+    bool selected() const { return powered_ && online_ && !softDeselected_ && !dipError(); }
+    /// Deselected by the guest's DC3 with switch A-5 open (ImageWriter_LineBuffer.cpp).
+    bool softDeselected() const { return softDeselected_; }
+    /// A guest `ESC c` came while a printed sheet was on the platen: the next
+    /// job is continuing on it (no paper moves at ESC c, TR p. 87). Cleared
+    /// when the sheet leaves. For the panel.
+    bool continuingSheet() const { return continuingSheet_; }
+    /// Seconds of mechanism work still queued, at the rate of the face in use
+    /// now — an estimate for the panel ([F]: a job that changes face or
+    /// prints graphics takes another time).
+    double estimatedSecondsLeft() const;
+    /// The panel's always-visible line: what the printer is doing, or why it
+    /// takes nothing (off, the Error light, deselected, the Apple II held, a
+    /// printed sheet on the platen) — in the printer's own terms. Empty when
+    /// idle, ready and clean. ImageWriter_Panel.cpp.
+    std::string panelStatus(bool haveSource) const;
+
+    /// What the mechanism last saw at the cable (PrinterMechanism.h), for the
+    /// panel: is a card feeding, does it honour the printer's handshake, is
+    /// it serial, is the handshake on, and is the Apple II being held now.
+    struct CableView {
+        bool fed = false, handshakes = false, serial = false;
+        bool handshakeOn = false, held = false;
+    };
+    void setCableView(const CableView& v) { cableView_ = v; }
+    const CableView& cableView() const { return cableView_; }
+
+    /// Test hook: every glyph printed — the sheet number, the head's Y and X,
+    /// the code — appended to `tap` (nullptr: off). A CTRL-X removes the
+    /// cancelled line's records, as it removes its ink. Lets a test read the
+    /// printout back as text instead of from pixels.
+    struct GlyphRecord { size_t sheet; double y, x; uint8_t ch; };
+    void setGlyphTap(std::vector<GlyphRecord>* tap) { glyphTap_ = tap; lineGlyphMark_ = 0; }
+
+    /// The DIP switches (ImageWriterDip.h). Set at any time; the printer
+    /// reads them at its next power-on — the panel's POWER, a power cycle,
+    /// a model change — as the real one does (ImageWriterDip.h's p. 21/24).
+    void setDip(const ImageWriterDip& d) { dip_ = d; }
+    const ImageWriterDip& dip() const { return dip_; }
+    const ImageWriterDip& activeDip() const { return dipActive_; }
+    /// POM2's stand-in for SW1-4, on by default: the form length is the
+    /// paper's (Letter's 11 in is the factory 11 anyway), so an A4 or Legal
+    /// sheet is not cut at 11 in. Off, SW1-4 decides, 11 or 12 in.
+    void setFormFollowsPaper(bool on) { formFollowsPaper_ = on; }
+    bool formFollowsPaper() const { return formFollowsPaper_; }
+    /// SW2-4 closed with no option card fitted (POM2 has none): [B] Owner's
+    /// Manual p. 41, "When the Error light blinks irregularly, check DIP
+    /// switch SW2-4 ... If you don't have an accessory card ... the switch
+    /// should be set to Open." The printer then takes nothing.
+    bool dipError() const { return dipActive_.optionCard(); }
+    /// DIP SW2-3, the serial protocol the handshake speaks.
+    void setSerialProtocol(ImageWriterSerialLink::Protocol p) { serialProtocol_ = p; }
+    ImageWriterSerialLink::Protocol serialProtocol() const { return serialProtocol_; }
+
+    /// Characters the printer sends back up its serial line since the last
+    /// call — the `ESC ?` identification (ImageWriterSerialLink.h). A
+    /// parallel interface has no return path and simply drops them.
+    void takeReplies(std::vector<uint8_t>& out)
+    {
+        out.insert(out.end(), reply_.begin(), reply_.end());
+        reply_.clear();
+    }
 
     /// The ImageWriter's "line feed after carriage return" DIP switch
     /// (SW A-8) — the setting that decides whether a printout comes out
@@ -475,9 +551,17 @@ public:
     AutoFeed autoFeedMode() const { return feedMode_; }
     /// What the mechanism is actually doing right now (Auto resolved).
     bool     autoFeedActive() const {
+        // With the switch set by the user (On / Off), the guest's ESC D /
+        // ESC Z overrides it, as [B] TR Table 5-15 has software override the
+        // DIP switch; in Auto it is recorded, not obeyed — see guestA8_.
+        if (feedMode_ != AutoFeed::Auto && guestA8_ >= 0) return guestA8_ == 1;
         return feedMode_ == AutoFeed::On ||
                (feedMode_ == AutoFeed::Auto && !feedLatchedOff_);
     }
+    /// The A-8 the guest last set with ESC D / ESC Z: -1 none since the last
+    /// reset or panel choice, 0 opened (CR only), 1 closed (CR plus LF).
+    /// Obeyed with the setting On / Off, shown but not obeyed in Auto.
+    int      guestA8() const { return guestA8_; }
     /// True once Auto has seen the guest manage its own line feeds.
     bool     autoFeedLatchedOff() const { return feedLatchedOff_; }
 
@@ -501,11 +585,11 @@ public:
     // speed menu's xk, slower in slow motion, not at all while paused, the
     // same under an accelerator (the host-pacing law).
     //
-    // Speeds are Apple's published figures (ImageWriter II Owner's
-    // Manual, "Specifications"): 250 cps draft, 45 cps near-letter-
-    // quality. `Instant` is the old behaviour — everything prints as it
-    // arrives (sheets still take an eject's time: kCatchUpSheets per 60th
-    // of a second).
+    // Speeds are Apple's published figures ([B] ImageWriter II Owner's
+    // Manual Table C-1 p. 84): 250 cps draft, 180 correspondence, 45 NLQ —
+    // of the face that fires, half in bold (byteCost). `Instant` is the old
+    // behaviour — everything prints as it arrives (sheets still take an
+    // eject's time: kCatchUpSheets per 60th of a second).
     /// Print quality the GUEST selected with `ESC a n` (Table 4-1:
     /// 0 = correspondence, 1 = draft, 2 = NLQ). Distinct from `Speed`
     /// below, which is the USER's choice of mechanism (a faster or slower
@@ -513,8 +597,22 @@ public:
     /// before the character ROMs landed, when NLQ could only mean "slower".
     enum class Quality : uint8_t { Correspondence = 0, Draft, NLQ, Count };
     Quality quality() const { return quality_; }
+    /// The face that FIRES: draft and NLQ give way to correspondence under
+    /// the styles they lack ([B] TR pp. 39, 49-55). Drives the glyphs and,
+    /// with bold, the print rate.
+    Quality effectiveQuality() const;
 
+    /// The USER's choice, stored as `imagewriter_speed` 0 / 1 / 2 — kept
+    /// valid: `Instant` prints with no mechanism delay; `Draft` (1, the
+    /// default) is the real mechanism, its rate following the face that
+    /// fires (byteCost); `NLQ` (2) is that real rate slowed by 45/250, the
+    /// pace the old NLQ setting gave a draft printout. The enumerator names
+    /// are the stored values' history, not the faces.
     enum class Speed : uint8_t { Instant = 0, Draft, NLQ, Count };
+    double speedMultiplier() const
+    {
+        return speed_ == Speed::NLQ ? 45.0 / 250.0 : 1.0;
+    }
     static const char* speedName(Speed s);
 
     void  setSpeed(Speed s);
@@ -632,6 +730,21 @@ public:
     void clearRawStream() { raw_.clear(); }
 
     // ─── Front panel ─────────────────────────────────────────────────────
+    /// PRINT QUALITY button: walks draft → standard (correspondence) → NLQ
+    /// and selects that font now; the software commands override it, and
+    /// `ESC c` comes back to it. Like every panel button but ON/OFF it works
+    /// only with the printer deselected — false (ignored) while selected.
+    /// ImageWriter_Panel.cpp has the manual's words.
+    bool    pressPrintQuality();
+    Quality panelQuality() const { return panelQuality_; }
+    /// LINE FEED button: one line of paper, only while deselected.
+    bool    pressLineFeed();
+    /// POWER switched on with a button held down (ImageWriter_Panel.cpp):
+    /// FORM FEED runs the self-test, SELECT the hexadecimal data dump —
+    /// which lasts until the next power-off.
+    enum class PowerOnHold : uint8_t { None = 0, FormFeed, Select };
+    void    powerOn(PowerOnHold held);
+    bool    hexDump() const { return hexDump_; }
     /// FORM FEED button: eject the sheet (ignored when it is still blank).
     void formFeed();
     /// Power cycle: every setting back to factory defaults, sheet cleared.
@@ -707,6 +820,60 @@ private:
     /// out as a staircase. `docs/audits/...`, constat 2.
     bool     crBeforeLf_ = true;
     uint8_t  msb_ = 0;                    // 255 = pass bit 7 through
+    std::vector<uint8_t> reply_;          // see takeReplies
+    ImageWriterSerialLink::Protocol serialProtocol_ = ImageWriterSerialLink::Protocol::Hardware;
+    ImageWriterDip dip_;                  // as set (setDip)
+    ImageWriterDip dipActive_;            // as read at the last power-on
+    bool           formFollowsPaper_ = true;
+    /// The power-on and `ESC c` defaults that come from the switches
+    /// (language, pitch, perforation skip, form length, protocol): the
+    /// ImageWriter II's only (ImageWriter_Panel.cpp).
+    void applyDipDefaults();
+
+    // ── The print line and software select (ImageWriter_LineBuffer.cpp) ──
+    /// Everything a command inside a line can change, so `CAN` can undo it.
+    struct LineState {
+        double   curX = 0, curY = 0, cpi = 12, actcpi = 12, columnCpi = 10;
+        double   extraIntraSpace = 0, hmi = -1, lineSpacing = 1.0 / 6.0;
+        double   leftMargin = 0.25, topMargin = 0, bottomMargin = 11, pageHeight = 11;
+        double   tabs[32]{};
+        uint16_t style = 0;
+        uint8_t  printRes = 2, color = 7 << 5, switcha = 0, switchb = ' ';
+        uint8_t  numTabs = 0, verticalDot = 0, customFont = 0;
+        double   definedUnit = 96;
+        Quality  quality = Quality::Draft;
+        bool     crBeforeLf = true, mouseText = false;
+        int8_t   guestA8 = -1;
+    };
+    LineState            lineStart_;
+    bool                 lineInked_ = true;      // false: the band is not saved yet
+    int                  lineBandY0_ = 0;        // the band's first raster row
+    std::vector<uint8_t> lineBand_;              // its pixels before the first dot
+    bool                 softDeselected_ = false;
+    bool                 hexDump_ = false;       // powerOn(PowerOnHold::Select)
+    bool                 continuingSheet_ = false;
+    std::vector<GlyphRecord>* glyphTap_ = nullptr;
+    size_t               lineGlyphMark_ = 0;     // tap size at the line's start
+    bool                 sheetInked_ = false;    // a dot since the sheet came in (panelStatus)
+    CableView            cableView_;
+    /// The self-test's byte stream, printed by the mechanism like any job.
+    std::vector<uint8_t> selfTestStream() const;
+    void hexDumpByte(uint8_t raw);
+    void beginLine();
+    void noteLineInk();
+    void cancelLine();
+    /// DC3 / DC1 with A-5 open; `true` if it changed the selection.
+    bool softSelectByte(uint8_t raw);
+    /// `ESC ?` on the ImageWriter II (the I and the DMP have no such
+    /// command): "IW10", "C" with the four-colour ribbon fitted. POM2 has no
+    /// SheetFeeder, so never "F".
+    void queueIdentification()
+    {
+        if (model_ != IwModel::ImageWriterII) return;
+        const std::string id = ImageWriterSerialLink::identification(
+            ribbon_ == Ribbon::FourColour, false);
+        reply_.insert(reply_.end(), id.begin(), id.end());
+    }
 
     // ─── Custom characters (ImageWriter II Technical Reference, ch. 7) ──
     // `ESC -` / `ESC +` pick an 8- or 16-dot maximum and erase the set;
@@ -726,6 +893,9 @@ private:
     uint8_t     customWidth_ = 0;         // as sent: the bytes to consume
     uint8_t     customPos_   = 0;
     uint8_t     customFont_  = 0;         // 0 standard, 1 ESC ', 2 ESC *
+    /// `ESC &`: $40-$5F print the MouseText glyphs until `ESC $` ([B] TR
+    /// Table 4-2); Table A-2 puts it back to "Standard ASCII" at ESC c.
+    bool        mouseText_   = false;
     void feedCustomLoad(uint8_t raw);
     void execCustomCharEscape(uint8_t cmd);   // ESC - + I ' *
     void abandonPendingInput();   // ESC c and power-off
@@ -769,6 +939,7 @@ private:
 
     uint8_t  printRes_ = 2;               // pitch → graphics density index
     Quality  quality_  = Quality::Correspondence;   // ESC a n
+    Quality  panelQuality_ = Quality::Draft;       // the Print Quality button
     double   extraIntraSpace_ = 0.0;
     double   definedUnit_ = 96.0;
     double   hmi_ = -1.0;                 // horizontal motion index override
@@ -779,6 +950,13 @@ private:
     AutoFeed feedMode_       = AutoFeed::Auto;
     bool     feedLatchedOff_ = false;   // Auto saw the guest's own LF
     bool     crJustFed_      = false;   // last byte was a CR that fed
+    /// The guest's A-8 (ESC D / ESC Z with bit 7, [B] TR Table 5-15): see
+    /// guestA8(). Cleared by a reset and by a choice in the panel, which
+    /// takes the switch back (setAutoFeedMode).
+    int8_t   guestA8_        = -1;
+    /// The previous command byte was a CR — A-7 open lets LF / FF act only
+    /// "immediately following a carriage return" ([B] TR p. 35).
+    bool     prevCr_         = false;
 
     // ─── Mechanism pacing (see queueBytes/advance) ───────────────────────
     Speed                speed_ = Speed::Draft;
@@ -962,7 +1140,12 @@ private:
     uint8_t  curMap_[256]{};
 
     // ─── Internals ───────────────────────────────────────────────────────
-    void resetPrinter();
+    /// `keepPaper`: no paper motion, the head home — the guest's `ESC c`
+    /// ([B] TR p. 87, Table A-2 "Top of form: Unchanged") and the panel's
+    /// POWER (Table A-1, "Top of form: Current position of print head").
+    /// `softReset`: `ESC c` — the switches are not re-read and the Print
+    /// Quality button keeps its choice; otherwise a power-on.
+    void resetPrinter(bool keepPaper = false, bool softReset = false);
     void rebuildPage();
     void newPage(bool save, bool resetx);
     void updateSwitch();
@@ -976,6 +1159,8 @@ private:
 
     bool processCommandChar(uint8_t ch);
     void renderGlyph(uint8_t ch);
+    /// Half-height / super / subscript cell: first row, row pitch, rows kept.
+    void scriptCell(double& top, double& dotH, int& rowLimit, int rows) const;
     /// Character-ROM bank the current quality + proportional state selects,
     /// the glyph it holds for `ch` (nullptr = fall back to the bundled font),
     /// and the advance a proportional face asks for (0 = use the pitch cell).

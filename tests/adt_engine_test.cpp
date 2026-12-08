@@ -9,8 +9,8 @@
 // (`CommsThread.java`). The real client is run against it by the
 // `adt_speediboot_probe` (it needs ADTPro's disk); this test needs nothing.
 
-#include "AdtEngine.h"
-#include "AdtNibble.h"
+#include "adtpro/AdtEngine.h"
+#include "adtpro/AdtNibble.h"
 #include "DiskBuilder.h"
 
 #include <cassert>
@@ -302,7 +302,18 @@ int main()
         CHECK(out.empty());
         e.take(out, 1 << 20, 0.2);
         CHECK(!out.empty() && out.back() == 0x8D);
-        for (int i = 0; i < 20; ++i) e.take(out, 1 << 20, 0.6);
+        // What comes back while the loader types is no request: dropped, as
+        // ADTPro's flushReceiveBuffer does ("ACAL" echoed, $C1 first).
+        const Bytes echo{0xC1, 0xC3, 0xC1, 0xCC};
+        e.feed(echo.data(), echo.size());
+        const Bytes last{'3', '0', '0', 'G', 0x8D};
+        for (int i = 0; i < 20 && !(out.size() >= last.size() &&
+                                    std::equal(last.begin(), last.end(), out.end() - 5)); ++i)
+            e.take(out, 1 << 20, 0.6);
+        CHECK(out.size() >= last.size() && std::equal(last.begin(), last.end(), out.end() - 5));
+        CHECK(e.loaderSending());          // its last line's pause is not over
+        e.feed(echo.data(), echo.size());  // still dropped
+        e.take(out, 1 << 20, 0.3);
         CHECK(!e.loaderSending());
         const Bytes f2{0xC1, 1, 0, 0xC6, static_cast<uint8_t>(0xC1 ^ 1 ^ 0xC6), 0xB2, 0xB2};
         out = talk(e, f2);
@@ -334,19 +345,51 @@ int main()
         Bytes capture;
         while (capture.size() < pom2::adt::kNibbleCaptureBytes) capture.insert(capture.end(), rev.begin(), rev.end());
         capture.resize(pom2::adt::kNibbleCaptureBytes);
-        // Start the capture on a field, as the client does.
-        CHECK((talk(e, request(0xCD, "NIBCOPY", {0, 0})) == Bytes{0x00}));
-        for (int t = 0; t < 35; ++t) {
-            for (uint32_t b = 0; b < 26; b += 2) {
-                const Bytes out = talk(e, dataPacket(capture.data() + b * 512, 1024, b));
-                if (b + 2 < 26) CHECK((out == Bytes{0x06}));
-                else CHECK(out.size() == 2 && out[0] == 0x06 && (out[1] == 0x06 || out[1] == 0x05));
-                if (b + 2 == 26 && out.size() == 2 && out[1] == 0x05) b = static_cast<uint32_t>(-2);   // read again
+        // Start the capture on a field, as the client does. One disk:
+        // 'N' ($CE). A batch: 'M' ($CD), and each disk gets its number.
+        // [C] the client's const.i CHR_N / CHR_M and serproto.asm
+        // BATCHREQUEST; [D] CommsThread.dispatchCommand cases 206 and 205.
+        // protocolwide.apt's table ($CD / $CC) is wrong, and this test
+        // pinned it until 2026-12-08.
+        auto sendNibbleDisk = [&](uint8_t command, const char* name) {
+            CHECK((talk(e, request(command, name, {0, 0})) == Bytes{0x00}));
+            for (int t = 0; t < 35; ++t) {
+                for (uint32_t b = 0; b < 26; b += 2) {
+                    const Bytes out = talk(e, dataPacket(capture.data() + b * 512, 1024, b));
+                    if (b + 2 < 26) CHECK((out == Bytes{0x06}));
+                    else CHECK(out.size() == 2 && out[0] == 0x06 && (out[1] == 0x06 || out[1] == 0x05));
+                    if (b + 2 == 26 && out.size() == 2 && out[1] == 0x05) b = static_cast<uint32_t>(-2);   // read again
+                }
             }
-        }
-        talk(e, summary(0));
-        const Bytes nib = slurp(dir / "NIBCOPY.nib");
-        CHECK(nib.size() == 35 * 6656);
+            talk(e, summary(0));
+        };
+        sendNibbleDisk(0xCE, "NIBCOPY");
+        CHECK(slurp(dir / "NIBCOPY.nib").size() == 35 * 6656);
+        CHECK(talk(e, request(0xCC, "NIBCOPY", {0, 0})).empty());   // no such command
+        sendNibbleDisk(0xCD, "SET");
+        sendNibbleDisk(0xCD, "SET");
+        CHECK(slurp(dir / "SET0001.nib").size() == 35 * 6656);      // not one file twice
+        CHECK(slurp(dir / "SET0002.nib").size() == 35 * 6656);
+        CHECK(!fs::exists(dir / "SET.nib"));
+    }
+    // ── A write-protected file of that name is refused at the request,
+    //    as ADTPro's server does (it opens the output first), and keeps
+    //    its notch and its bytes ──────────────────────────────────────────
+    {
+        const fs::path guarded = dir / "GUARDED.PO";
+        { std::ofstream out(guarded, std::ios::binary); out << "keep me"; }
+        std::error_code pe;
+        fs::permissions(guarded, fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write,
+                        fs::perm_options::remove, pe);
+        CHECK(!pe);
+        CHECK((talk(e, request(0xD0, "GUARDED.PO", {0x20, 0x03})) == Bytes{0x02}));
+        CHECK((slurp(guarded) == Bytes{'k', 'e', 'e', 'p', ' ', 'm', 'e'}));
+        CHECK((fs::status(guarded).permissions() & fs::perms::owner_write) == fs::perms::none);
+        fs::permissions(guarded, fs::perms::owner_write, fs::perm_options::add, pe);
+        // The same request once the notch is off is accepted (and cancelled).
+        CHECK((talk(e, request(0xD0, "GUARDED.PO", {0x20, 0x03})) == Bytes{0x00}));
+        CHECK(talk(e, home()).empty());
+        CHECK((slurp(guarded) == Bytes{'k', 'e', 'e', 'p', ' ', 'm', 'e'}));
     }
     // ── Home cancels a transfer in hand; a stray ACK is answered Home ──
     {

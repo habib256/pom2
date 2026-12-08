@@ -95,8 +95,12 @@ void PrinterMechanism::advanceLocked(Memory& mem, int justSpooled)
     // take: hence twice at most.
     const bool postScript = printer_.modelProfile().lineage == IwLineage::PostScript;
     bool busy = false;
+    PrinterCoordinator::SourceKind source = PrinterCoordinator::SourceKind::None;
+    int sourceSlot = -1;
     for (int pass = 0; pass < 2; ++pass) {
         auto batch = cable_.drainLocked(mem.slotBus(), pass == 0 ? justSpooled : 0);
+        source = batch.source;
+        sourceSlot = batch.sourceSlot;
         if (!batch.bytes.empty()) {
             if (postScript) {
                 postScript_.insert(postScript_.end(), batch.bytes.begin(), batch.bytes.end());
@@ -124,10 +128,43 @@ void PrinterMechanism::advanceLocked(Memory& mem, int justSpooled)
         if (!released) break;
     }
 
+    // The serial cable's way back (ImageWriterSerialLink.h). The answers the
+    // head produced (`ESC ?`) go up the line whatever the handshake setting
+    // — a parallel card has no return path and they are dropped. The DTR
+    // thresholds and XON / XOFF follow the buffer only with the real
+    // handshake on (`imagewriter_backpressure`), as BUSY does: off, the
+    // line idles ready and a program that reads it sees what it saw before.
+    std::vector<uint8_t> toHost;
+    printer_.takeReplies(toHost);
+    const bool serial = source == PrinterCoordinator::SourceKind::SuperSerial;
+    if (serial && backPressure() && !postScript) {
+        link_.protocol = printer_.serialProtocol();
+        const long freeBytes = ImageWriterSerialLink::kBufferBytes -
+                               static_cast<long>(printer_.pendingBytes());
+        const bool wasDtr = link_.dtr;
+        link_.update(freeBytes, printer_.selected(), toHost);
+        if (wasDtr != link_.dtr && printer_.tracing())
+            printer_.traceEvent("DTR=%d — %zu bytes queued", link_.dtr ? 1 : 0,
+                                printer_.pendingBytes());
+    } else {
+        link_.release();
+    }
+    cable_.serialLinkLocked(mem.slotBus(), serial ? sourceSlot : -1, link_.dtr, toHost);
+
     // While BUSY is held, the next instant the head can take a unit is the
-    // next instant the line can drop: the CPU's slice ends there.
+    // next instant the line can drop: the CPU's slice ends there. The same
+    // for a serial line held by DTR or an XOFF.
+    using SK = PrinterCoordinator::SourceKind;
+    const bool held = busyDriven_ || (serial && (!link_.dtr || link_.xoffSent));
+    ImageWriter::CableView view;
+    view.fed = source != SK::None;
+    view.handshakes = source == SK::Grappler || source == SK::Parallel || serial;
+    view.serial = serial;
+    view.handshakeOn = backPressure();
+    view.held = held && backPressure();
+    printer_.setCableView(view);
     uint64_t at = kNoEvent;
-    if (busyDriven_) {
+    if (held) {
         const uint64_t ahead = printer_.cyclesUntilNextUnit();
         if (ahead != ImageWriter::kNoUnit) at = now + std::max<uint64_t>(ahead, 1);
     }

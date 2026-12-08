@@ -362,6 +362,18 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
         ImGui::SetTooltip("The ImageWriter is the printer, not the card. "
                           "Plug a Printer or Grappler+ card in Slot Config, "
                           "then PR#n from BASIC.");
+    // What the printer is doing, or why it takes nothing — always in view.
+    {
+        const std::string line = iw.panelStatus(host.haveSource);
+        const bool trouble = !iw.selected() || iw.cableView().held;
+        if (!line.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                                  trouble ? ImVec4(0.95f, 0.55f, 0.20f, 1.0f)
+                                          : ImVec4(0.70f, 0.75f, 0.80f, 1.0f));
+            ImGui::TextWrapped("%s", line.c_str());
+            ImGui::PopStyleColor();
+        }
+    }
 
     // ─── Sheet selection ─────────────────────────────────────────────────
     // Which sheet the panel is showing is DERIVED state over a vector the
@@ -592,26 +604,146 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
             if (ImGui::Checkbox("Power", &pw)) iw.setPowered(pw);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip(
-                    "Switched off, the printer ignores everything the Apple II "
-                    "sends — and KEEPS THE PAPER.\n"
-                    "That is the difference from a power cycle, which clears "
-                    "the sheet.");
+                    "Switched off, the printer takes nothing the Apple II "
+                    "sends, and KEEPS THE PAPER.\n"
+                    "Switched on, it comes up selected with its settings back "
+                    "to the power-on defaults; the sheet stays.\n"
+                    "Reset printer is a power cycle that also ejects a printed "
+                    "sheet onto the stack.");
 
             ImGui::SameLine();
-            bool on = iw.online();
+            // Ticked only when the printer takes data: deselected by the
+            // Apple II (DC3) shows unticked, and ticking reselects it.
+            bool on = iw.selected();
+            ImGui::BeginDisabled(!iw.powered() || iw.dipError());
             if (ImGui::Checkbox("Select (online)", &on)) iw.setOnline(on);
-            if (ImGui::IsItemHovered())
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                 ImGui::SetTooltip(
-                    "Deselected, the printer is powered but unreachable — the "
-                    "front-panel button.\n"
-                    "This is the usual reason a real one appears to hang: the "
-                    "data goes nowhere.");
+                    "The front-panel SELECT. Deselected, the printer is on but "
+                    "takes nothing: with \"Make the Apple II wait\" on\n"
+                    "a serial card holds the Apple II until Select is back; "
+                    "otherwise what it sends is lost.\n"
+                    "Also reselects a printer the Apple II deselected with DC3.");
 
-            if (!iw.powered() || !iw.online()) {
+            // POWER with a button held: the self-test and the data dump
+            // (ImageWriter_Panel.cpp, Owner's Manual p. 23, TR p. 17).
+            if (!iw.powered()) {
+                if (ImGui::SmallButton("On, holding FORM FEED (self-test)"))
+                    iw.powerOn(ImageWriter::PowerOnHold::FormFeed);
                 ImGui::SameLine();
+                if (ImGui::SmallButton("On, holding SELECT (hex dump)"))
+                    iw.powerOn(ImageWriter::PowerOnHold::Select);
+            } else if (iw.hexDump()) {
                 ImGui::TextColored(ImVec4(0.95f, 0.65f, 0.20f, 1.0f),
-                                   iw.powered() ? "offline — data discarded"
-                                                : "off — data discarded");
+                                   "hex dump: every byte prints as two digits "
+                                   "until the printer is switched off");
+            }
+
+            // PRINT QUALITY and LINE FEED: the printer's own buttons, live only
+            // while deselected (ImageWriter_Panel.cpp, Owner's Manual p. 42).
+            {
+                ImGui::BeginGroup();
+                ImGui::BeginDisabled(iw.selected() || !iw.powered());
+                if (iw.modelProfile().qualityTiers) {
+                    const ImageWriter::Quality pq = iw.panelQuality();
+                    const char* pqName = pq == ImageWriter::Quality::NLQ ? "NLQ"
+                                       : pq == ImageWriter::Quality::Draft ? "Draft"
+                                                                           : "Standard";
+                    if (ImGui::Button((std::string("Print quality: ") + pqName +
+                                       "##pq").c_str()))
+                        iw.pressPrintQuality();
+                    ImGui::SameLine();
+                }
+                if (ImGui::Button("Line feed##panelLf")) iw.pressLineFeed();
+                ImGui::EndDisabled();
+                ImGui::EndGroup();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip(
+                        "The printer's own buttons. As on the real panel they "
+                        "work only with Select off.\n"
+                        "Print quality walks Draft, Standard, NLQ; a program's "
+                        "ESC a overrides it, ESC c comes back to it.");
+            }
+
+            // The DIP switches (ImageWriterDip.h): read at power-on, as on
+            // the real printer — set them, then power-cycle.
+            if (iw.model() == pom2::IwModel::ImageWriterII &&
+                ImGui::TreeNode("DIP switches")) {
+                pom2::ImageWriterDip d = iw.dip();
+                bool changed = false;
+                static const char* kLang[8] = { "American", "Italian", "Danish",
+                    "British", "German", "Swedish", "French", "Spanish" };
+                int lang = d.language();
+                ImGui::SetNextItemWidth(120);
+                if (ImGui::Combo("SW1-1..3 language", &lang, kLang, 8)) {
+                    d.sw1 = static_cast<uint8_t>((d.sw1 & ~0x07) | lang);
+                    changed = true;
+                }
+                static const char* kPitch[4] = { "10 cpi (Pica)", "12 cpi (Elite)",
+                    "17 cpi (Ultracondensed)", "160 dpi (Elite proportional)" };
+                int pitch = static_cast<int>(d.pitch());
+                ImGui::SetNextItemWidth(200);
+                if (ImGui::Combo("SW1-6/7 pitch", &pitch, kPitch, 4)) {
+                    d.sw1 = static_cast<uint8_t>((d.sw1 & ~0x60) | (pitch << 5));
+                    changed = true;
+                }
+                bool form12 = d.form12(), perf = d.perfSkip();
+                if (ImGui::Checkbox("SW1-4 12-inch form", &form12)) {
+                    d.sw1 = static_cast<uint8_t>(form12 ? (d.sw1 | 0x08) : (d.sw1 & ~0x08));
+                    changed = true;
+                }
+                ImGui::SameLine();
+                bool follow = iw.formFollowsPaper();
+                if (ImGui::Checkbox("form follows the paper (POM2)", &follow))
+                    iw.setFormFollowsPaper(follow);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("On (the default), the page is as long as the "
+                                      "paper set above and SW1-4 is not used:\n"
+                                      "an A4 or Legal sheet is not cut at 11 in.");
+                if (ImGui::Checkbox("SW1-5 perforation skip", &perf)) {
+                    d.sw1 = static_cast<uint8_t>(perf ? (d.sw1 | 0x10) : (d.sw1 & ~0x10));
+                    changed = true;
+                }
+                ImGui::TextDisabled("SW1-8 line feed after CR: the \"Line feed "
+                                    "after CR\" setting (Auto is POM2's).");
+                static const char* kBaud[4] = { "300", "1200", "2400", "9600" };
+                int baud = d.sw2 & 0x03;
+                ImGui::SetNextItemWidth(90);
+                if (ImGui::Combo("SW2-1/2 baud", &baud, kBaud, 4)) {
+                    d.sw2 = static_cast<uint8_t>((d.sw2 & ~0x03) | baud);
+                    changed = true;
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("The line's rate is the serial card's: POM2 "
+                                      "takes the card's programmed rate,\nand a "
+                                      "mismatch is not modelled.");
+                bool xon = d.xonXoff(), opt = d.optionCard();
+                if (ImGui::Checkbox("SW2-3 XON/XOFF (open: hardware handshake)", &xon)) {
+                    d.sw2 = static_cast<uint8_t>(xon ? (d.sw2 | 0x04) : (d.sw2 & ~0x04));
+                    changed = true;
+                }
+                if (ImGui::Checkbox("SW2-4 option card enabled", &opt)) {
+                    d.sw2 = static_cast<uint8_t>(opt ? (d.sw2 | 0x08) : (d.sw2 & ~0x08));
+                    changed = true;
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("No option card (32K memory, AppleTalk) is "
+                                      "modelled: closed with none fitted,\nthe "
+                                      "Error light blinks and the printer takes "
+                                      "nothing (Owner's Manual p. 41).");
+                if (changed) iw.setDip(d);
+                if (ImGui::SmallButton("Factory settings")) iw.setDip(pom2::ImageWriterDip{});
+                if (iw.dip().sw1 != iw.activeDip().sw1 || iw.dip().sw2 != iw.activeDip().sw2) {
+                    ImGui::SameLine();
+                    ImGui::TextColored(ImVec4(0.95f, 0.65f, 0.20f, 1.0f),
+                                       "read at the next power-on");
+                }
+                if (iw.dipError())
+                    ImGui::TextColored(ImVec4(0.95f, 0.30f, 0.20f, 1.0f),
+                                       "Error light blinking: SW2-4 is closed and "
+                                       "no option card is fitted");
+                ImGui::TreePop();
             }
 
             // Paper size, in the quarter-inch steps a tractor is adjusted in.
@@ -648,21 +780,34 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
 
         ImGui::Separator();
 
-        if (host.onBackPressureChanged) {
-            bool bp = host.backPressure;
-            if (ImGui::Checkbox("Make the Apple II wait for the printer",
-                                &bp))
-                host.onBackPressureChanged(bp);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip(
-                    "The real handshake: once the printer's 2 KB buffer is "
-                    "full it stops acknowledging,\nand the guest's firmware "
-                    "spins until the paper catches up.\n"
-                    "Faithful — a real Apple II sat there for minutes "
-                    "printing a Print Shop card — but an\nemulator that "
-                    "stops responding that long is indistinguishable from a "
-                    "crash, so it is off\nby default. The printout builds up "
-                    "at the same speed either way.");
+        // The real handshake, for every card that honours it (CableView):
+        // the host's own control when it gave one, else the window's.
+        {
+            const auto& cv = iw.cableView();
+            const bool own = static_cast<bool>(handshakeSet_);
+            if ((own && cv.handshakes) || host.onBackPressureChanged) {
+                bool bp = own ? handshakeGet_() : host.backPressure;
+                if (ImGui::Checkbox("Make the Apple II wait for the printer", &bp)) {
+                    if (own) handshakeSet_(bp);
+                    else     host.onBackPressureChanged(bp);
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip(cv.serial
+                        ? "The real serial handshake: the printer drops DTR "
+                          "when its 2 KB buffer has room for less than 30\n"
+                          "characters, and raises it at 100 (or sends XOFF / "
+                          "XON with SW2-3). The card's firmware waits.\n"
+                          "Faithful, but an Apple II held for minutes looks "
+                          "like a hang: off by default. Off, nothing waits\n"
+                          "and nothing is lost. The paper builds up at the "
+                          "same speed either way."
+                        : "The real parallel handshake: once the printer's "
+                          "2 KB buffer is full it holds BUSY / ACK, and the\n"
+                          "card's firmware waits until the paper catches up.\n"
+                          "Faithful, but an Apple II held for minutes looks "
+                          "like a hang: off by default. The paper builds\n"
+                          "up at the same speed either way.");
+            }
         }
 
         ImGui::SetNextItemWidth(240);
@@ -712,6 +857,15 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
             ImGui::TextDisabled(iw.autoFeedLatchedOff()
                                 ? "(guest feeds its own lines)"
                                 : "(printer is feeding)");
+        }
+        if (iw.guestA8() >= 0) {
+            // ESC D / ESC Z with bit 7 changed switch A-8 (DEV § ImageWriter
+            // II printer): obeyed with On / Off, recorded in Auto.
+            ImGui::TextColored(ImVec4(0.95f, 0.65f, 0.20f, 1.0f),
+                "A-8 changed by the Apple II (ESC D / ESC Z): %s%s",
+                iw.guestA8() == 1 ? "line feed after CR" : "no line feed after CR",
+                iw.autoFeedMode() == ImageWriter::AutoFeed::Auto
+                    ? " — not obeyed in Auto" : " — choose a value above to take it back");
         }
 
         // ─── Interface-card DIP (Grappler+ S1 printer type) ──────────────
@@ -818,10 +972,13 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip(
                 "How fast the mechanism prints what the card sends it.\n"
-                "Draft / NLQ are the real ImageWriter II rates, so a page\n"
-                "builds up line by line and the Apple II waits on BUSY once\n"
-                "the printer's 2 KB buffer is full — like the real thing.\n"
-                "Instant prints everything the moment it arrives.");
+                "Real speed: the rate of the font the printer is using — "
+                "draft 250, standard 180, NLQ 45\ncharacters a second, half "
+                "in bold (Owner's Manual). A page builds up line by line.\n"
+                "Slow motion: that rate x 0.18. Instant: everything prints "
+                "the moment it arrives.\n"
+                "The Apple II waits for the printer only with \"Make the "
+                "Apple II wait\" ticked.");
     }
 
     // Paper size, page DPI and Instant speed all reach `resetPrinter()` /
@@ -921,9 +1078,7 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
     // impatient way out (the real printer has no such button).
     if (iw.busy()) {
         ImGui::SameLine();
-        const bool waiting =
-            host.backPressure &&
-            iw.pendingBytes() > ImageWriter::kInputBufferBytes;
+        const bool waiting = iw.cableView().held;
         // A repeat run (ESC R / ESC V / ESC U) is work the mechanism owes
         // that never sat in the input buffer, so the byte count alone would
         // read "0 B queued" for a printer that is visibly still going.
@@ -1000,10 +1155,13 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
 
     ImGui::BeginChild("##iwPaper", ImVec2(0, 0), true,
                       ImGuiWindowFlags_HorizontalScrollbar);
-    if (iw.bytesReceived() == 0 && sel.nDone == 0) {
-        ImGui::TextDisabled(
-            "Nothing printed yet. Plug a Printer or Grappler+ card in\n"
-            "Slot Config, then from BASIC:   PR#1 : PRINT \"HELLO\" : PR#0");
+    if (iw.bytesReceived() == 0 && sel.nDone == 0 && iw.selected()) {
+        // Only when the printer is ready: otherwise the status line above
+        // names the real cause (off, deselected, the Error light).
+        ImGui::TextDisabled(host.haveSource
+            ? "Nothing printed yet. From BASIC:   PR#1 : PRINT \"HELLO\" : PR#0"
+            : "Nothing printed yet. Plug a Printer or Grappler+ card in\n"
+              "Slot Config, then from BASIC:   PR#1 : PRINT \"HELLO\" : PR#0");
         ImGui::Separator();
     }
 

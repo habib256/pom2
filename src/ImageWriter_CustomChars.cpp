@@ -75,13 +75,20 @@ void ImageWriter::execCustomCharEscape(uint8_t cmd)
     switch (cmd) {
     case 0x2d: case 0x2b:                 // ESC - / ESC +  max 8 / 16 dots
         // "When you send the ESC - or ESC + control codes … any previously-
-        // loaded custom characters are erased from memory", and both "switch
-        // the ImageWriter II into 8-bit mode": the data bytes are 8 bits —
-        // what ESC Z ^@ SPACE does (open switch B-6).
+        // loaded custom characters are erased from memory". Their "8-bit
+        // mode" (p. 97) is the LOAD's: [B] TR p. 36 / p. 86, the printer
+        // "automatically changes to 8-bit mode when the escape-sequence
+        // command sent to it uses 8-bit data; for example ... the commands
+        // for down-loading a custom character set" — and switch B-6 exists
+        // because that does not carry over to text: fetching a 160-239
+        // character with ESC ' still needs "the ESC Z command ... to
+        // recognize the eighth data bit" (pp. 45, 99). The load takes raw
+        // bytes (feedCustomLoad runs before the text mask), so B-6 is left
+        // alone; POM2 used to open it here, and every later Applesoft byte
+        // (bit 7 set) then printed as high ASCII — $8D a glyph, not a CR.
+        // [D] web-a2e citoh-printer.js:600-601 @ 345455a2 leaves it too.
         clearCustomGlyphs();
         customWide_ = (cmd == 0x2b);
-        switchb_ &= static_cast<uint8_t>(~0x20);
-        updateSwitch();
         break;
     case 0x49: customLoad_ = CustomLoad::Key; break;   // ESC I  start loading
     case 0x27: customFont_ = 1; break;                 // ESC '  custom font
@@ -170,20 +177,21 @@ void ImageWriter::renderCustomGlyph(const CustomGlyph& g)
 {
     // Wires are 1/72 in apart; wires 2-9 sit one wire lower than 1-8.
     const double dotW = customDotPitch();
+    // Wire w of the 9-wire head is row w-1 of the cell; a half-height or
+    // script cell maps the rows the way it maps a ROM glyph's (scriptCell).
     double dotH = 1.0 / 72.0;
-    double top  = curY_ + (g.lowerWires ? 1.0 / 72.0 : 0.0);
-    if (style_ & (kStyleSuperscript | kStyleSubscript | kStyleHalfHeight)) {
-        dotH *= 2.0 / 3.0;
-        if (!(style_ & kStyleSuperscript)) top += (8.0 / 72.0) - 8.0 * dotH;
-    }
+    double top  = curY_;
+    int    rowLimit = 9;
+    scriptCell(top, dotH, rowLimit, 9);
+    const int shift = g.lowerWires ? 1 : 0;
     const double inkW = (style_ & kStyleBold) ? dotW * 1.5 : dotW;
     int pins = 0;
     for (int x = 0; x < g.width; ++x) {
-        for (int y = 0; y < 8; ++y) {
+        for (int y = 0; y < 8 && y + shift < rowLimit; ++y) {
             if (!(g.cols[x] & (1u << y))) continue;
             ++pins;
             const double shear = (style_ & kStyleItalics) ? dotW * (7 - y) / 7.0 : 0.0;
-            fillDots(curX_ + x * dotW + shear, top + y * dotH, inkW, dotH);
+            fillDots(curX_ + x * dotW + shear, top + (y + shift) * dotH, inkW, dotH);
         }
     }
     if (sound_ && pins) sound_->strike(std::min(pins, 9));

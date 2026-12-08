@@ -23,6 +23,8 @@ a2osx_boot
 abstraction_catalog
 accelerator_clock_chunk
 acme_report
+adt_disk_transfer
+adt_engine
 adt_server
 ai_control_json
 ai_control_mem_bank
@@ -329,6 +331,7 @@ memory_cpu_view
 memory_heatmap
 memory_viewer_policy
 memory_viewer_write_lock
+midi2ym
 mixed_band_beam_split
 mockingboard_4am_detect_smoke
 mockingboard_4c_bus
@@ -592,3 +595,12 @@ z80_zexall
 z80_zexdoc
 zip_chip
 native_file_dialog linux
+adt_machine_transport
+adt_speediboot
+adt_audio
+adt_audio_codec
+adt_cassette
+adt_ethernet_guest
+adt_udp
+adt_session
+adt_volumes

@@ -22,6 +22,12 @@
 #include "SmartPortHdvUnit.h"
 #include "SuperSerialCard.h"
 #include "FujiNetCard.h"
+#include "NetworkBackend.h"
+#include "UthernetCard.h"
+#include "UthernetIICard.h"
+#include "CassetteDevice.h"
+#include "adtpro/AdtCassetteLine.h"
+#include "adtpro/AdtGuestUdpBackend.h"
 #include "Logger.h"
 #include "MediaAutosave.h"
 #include <algorithm>
@@ -411,6 +417,23 @@ std::vector<StoppedHostWorker> stopOutgoingHostWorkers(EmulationController& c)
             if (fujinet->transportLink().isRunning()) stopped.push_back({i, true, 0});
             fujinet->transportLink().stop();
         }
+        // The ADTPro server on an Ethernet card (AdtGuestUdpBackend, the
+        // card's backend): closed here, with no lock held — it commits its
+        // volumes and gives up its claims — so that the card's destruction
+        // under the lock finds nothing left to write. Not restarted on a
+        // refusal: Tools > ADTPro Server shows it stopped (its owner,
+        // MainWindow_AdtPro.cpp, puts the card's transport back).
+        NetworkBackend* net = nullptr;
+        if (auto* u1 = dynamic_cast<UthernetCard*>(card)) net = u1->backend();
+        else if (auto* u2 = dynamic_cast<UthernetIICard*>(card)) net = u2->backend();
+        if (auto* adt = dynamic_cast<AdtGuestUdpBackend*>(net)) adt->close();
+    }
+    // The same server on the cassette jacks (AdtCassetteLine, owned by
+    // MainWindow): out of the deck under a brief lock, then closed with the
+    // lock released. Its owner destroys it once it sees it unplugged.
+    if (auto* line = dynamic_cast<AdtCassetteLine*>(c.cassette().line())) {
+        { auto st = c.lockState(); c.cassette().setLine(nullptr); }
+        line->close();
     }
     return stopped;
 }

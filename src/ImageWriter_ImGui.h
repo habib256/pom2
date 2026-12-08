@@ -103,7 +103,19 @@ public:
     /// Drop the GL texture (call before the GL context goes away).
     void shutdown();
 
+    /// "Make the Apple II wait for the printer", owned by the host and set
+    /// once: the panel offers it whenever the card feeding the printer
+    /// honours the handshake (ImageWriter::CableView) — a Grappler+, a
+    /// parallel card, a Super Serial Card or a //c printer port.
+    void setHandshakeControl(std::function<bool()> get, std::function<void(bool)> set)
+    {
+        handshakeGet_ = std::move(get);
+        handshakeSet_ = std::move(set);
+    }
+
 private:
+    std::function<bool()>     handshakeGet_;
+    std::function<void(bool)> handshakeSet_;
     unsigned int tex_  = 0;
     int          texW_ = 0, texH_ = 0;
     /// What the texture currently holds: page index (-1 = the sheet in

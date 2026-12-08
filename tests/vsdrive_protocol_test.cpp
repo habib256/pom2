@@ -1,6 +1,6 @@
 // POM2 Apple II Emulator — GPL-3.0-or-later
 // Copyright (C) 2026 VERHILLE Arnaud
-#include "VsDriveProtocol.h"
+#include "adtpro/VsDriveProtocol.h"
 #include "Block512Backing.h"
 #include "MediaAutosave.h"   // noteOwnMediaWrite: an HDV-shaped commit of POM2's own
 
@@ -226,7 +226,7 @@ int main()
 
     // A file ANOTHER PROGRAM replaced while writes the guest had been told
     // were done still waited to be committed — the emulated Super Serial
-    // Card's queue (VsDriveTransport.cpp), modelled here by a sink that only
+    // Card's queue (AdtMachineTransport.cpp: the engine's worker), modelled here by a sink that only
     // queues. CLAUDE.md, "a commit never replaces a file it does not
     // recognise": the stranger's file stays byte-identical. And the guest's
     // data is not lost: the commit that finds the stranger DIVERTS the drive
@@ -317,7 +317,8 @@ int main()
     // used to re-read the size from the new file while the copy kept the
     // old one: a read past the copy's end sent heap bytes to the client and
     // a write past it overran the heap. Both are refused now. With no sink
-    // (the real serial port's server, AdtServer.cpp) the commit runs before
+    // (no production caller since 2026-12-08: both servers run AdtEngine,
+    // which sets one) the commit runs before
     // the answer, and diverts the same way.
     {
         host.close();

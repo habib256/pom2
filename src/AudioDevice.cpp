@@ -97,7 +97,8 @@ void AudioDevice::mixSources(float* output, int frameCount)
 {
     std::lock_guard<std::mutex> lock(sourcesMutex);
     pom2::MixParams p;
-    p.masterGain = masterMuted_.load(std::memory_order_relaxed)
+    p.masterGain = (masterMuted_.load(std::memory_order_relaxed) ||
+                    outputHeld_.load(std::memory_order_relaxed))
                        ? 0.0f
                        : masterVolume_.load(std::memory_order_relaxed);
     p.mono       = monoDownmix_.load(std::memory_order_relaxed);
