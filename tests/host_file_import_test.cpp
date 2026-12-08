@@ -103,6 +103,22 @@ int main()
     CHECK(importHostFile("thing.txt", applesingle::encode(wrapped), f, error));
     CHECK(f.type == 0x06 && f.name == "thing");                // the wrapper, not ".txt"
 
+    for (const char* path : {"prog.As", "prog.aS"}) {
+        CHECK(importHostFile(path, applesingle::encode(wrapped), f, error));
+        CHECK(f.name == "prog" && f.data == wrapped.data);
+    }
+
+    // These are literal bytes in an Applesoft source file. In particular,
+    // Ctrl-D in a PRINT string is how a BASIC program issues DOS commands.
+    for (const char* line : {"10 PRINT \"\x04" "CATALOG\"",
+                             "10 REM \x07" "BELL", "10 DATA \x0b" "X,Y",
+                             "10 PRINT \"\x7f\""}) {
+        std::vector<uint8_t> expected;
+        CHECK(applesoft::tokenize(line, expected, errors));
+        CHECK(importHostFile("CONTROL.bas", bytesOf(line), f, error));
+        CHECK(f.data == expected);
+    }
+
     // A wrapper with no ProDOS info: the bytes are unwrapped, the name types them.
     applesingle::File bare;
     bare.data = bytesOf("plain\n");

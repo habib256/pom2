@@ -59,7 +59,7 @@ struct ImportedFile {
 };
 
 /// True when `data` reads as a typed listing rather than a stored program:
-/// printable ASCII and line ends only, and a digit first.
+/// first nonblank character is a digit, with no embedded NUL terminators.
 bool looksLikeBasicListing(const std::vector<std::uint8_t>& data);
 
 struct ImportOptions {
