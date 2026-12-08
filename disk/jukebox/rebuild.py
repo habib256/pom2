@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-IMAGE = HERE.parent / "AtariST Collection for Apple II Mockinboard.dsk"
+IMAGE = HERE.parents[1] / "disks_5.4" / "AtariST Collection for Apple II Mockinboard.dsk"
 
 
 def main():

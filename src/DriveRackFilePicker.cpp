@@ -33,7 +33,7 @@ void DriveRackFilePicker::browse(const std::string& directory) {
             auto ext = pom2::utf8(item.path().extension());
             std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
             if (ext != ".dsk" && ext != ".do" && ext != ".po" && ext != ".nib" && ext != ".nb2" &&
-                ext != ".woz" && ext != ".moof" && ext != ".2mg" && ext != ".hdv" && ext != ".d13" && ext != ".image" &&
+                ext != ".woz" && ext != ".moof" && ext != ".2mg" && ext != ".2img" && ext != ".hdv" && ext != ".d13" && ext != ".image" &&
                 ext != ".zip" && ext != ".7z" && ext != ".gz" && ext != ".shk" && ext != ".sdk" && ext != ".bxy" &&
                 ext != ".sea" && ext != ".dc" && ext != ".dc42" && ext != ".a2r" && ext != ".app") continue;
         }
@@ -71,7 +71,7 @@ std::optional<DriveRackSelection> DriveRackFilePicker::render() {
             std::string picked;
             const auto status = nativeFileDialog(false,
                 boot_ ? std::string("Insert disk and boot") : "Insert disk into " + target_.label,
-                "dsk,do,po,nib,woz,moof,2mg,hdv,d13,image,zip,7z,gz", directory_, "", picked);
+                "dsk,do,po,nib,woz,moof,2mg,2img,hdv,d13,image,zip,7z,gz", directory_, "", picked);
             if (status == FileDialogResult::Cancelled) return {};
             ImGui::OpenPopup("Insert disk into drive");
             if (status == FileDialogResult::Selected) {

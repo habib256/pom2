@@ -43,77 +43,15 @@ bool fitsMetadataColumns()
     return ImGui::GetContentRegionAvail().x >= 34.f * ImGui::GetFontSize();
 }
 
-// 5.25" extensions: .dsk .do .po(143360) .nib .woz .d13. We do NOT size-gate
-// on the .po here — the dedicated 3.5" scanner sees the 800K bucket. `.d13`
-// is the 13-sector (DOS 3.1/3.2/3.2.1) raw image (35×13×256 = 116480 B).
-// `ext` arrives already lower-cased from rescanInto.
-// NOTE on `.2mg`: classifyDiskForSlot classifies that envelope by PARSING its
-// header, which these filters cannot afford — they run over every file of a
-// directory scan. The size rules below stay a deliberate cheap approximation
-// of it; the other extensions mirror it exactly.
-bool accept525(const std::string& ext, uint64_t sz) {
-    // An 800K `.dsk` is a Sony 3.5" payload, not a 5.25" one — accept35
-    // takes it, matching classifyDiskForSlot.
-    if (ext == ".dsk" && (sz == 819200 || sz == 409600 || sz == 1474560)) return false;
-    if (ext == ".dsk" || ext == ".do" || ext == ".nib" || ext == ".nb2" || ext == ".woz"
-        || ext == ".d13")
-        return true;
-    if (ext == ".po") {
-        // 143 360 = 35 tracks × 16 sectors × 256 B = stock 5.25" ProDOS.
-        return sz == 143360 || sz == 143360 + 64; // raw or 2IMG-wrapped
-    }
-    // 2IMG-wrapped 5.25" floppy (common Asimov format). Anything .2mg
-    // below the 800K Sony size is a 5.25" candidate — the DiskImage
-    // loader validates the payload precisely. Mirrors classifyDiskForSlot.
-    if ((ext == ".2mg" || ext == ".2img") && sz < 409600) return true;
-    return false;
-}
-
-bool accept35(const std::string& ext, uint64_t sz) {
-    // A `.woz` is FLUX: its file size is a property of the dump, not of the
-    // payload, so it cannot be sniffed by size and is offered to BOTH bays.
-    // The loaders sort it out and say which they wanted — `Disk35Image`
-    // refuses a 5.25" WOZ by name, `DiskImage` refuses a 3.5" one.
-    if (ext == ".woz" || ext == ".moof") return true;
-    // Disk35Image takes a bare 800K payload under .po, .dsk and .image alike.
-    if ((ext == ".dsk" || ext == ".image") &&
-        (sz == 819200 || sz == 409600 || sz == 1474560)) return true;
-    if (ext != ".po" && ext != ".2mg" && ext != ".2img") return false;
-    // 800 K = 1600 × 512 = 819 200. 2IMG envelope adds ≤ 4 KB.
-    return sz == 819200 || sz == 819200 + 64
-        || (sz > 819200 && sz < 819200 + 4096)
-        || sz == 409600 || sz == 409600 + 64
-        || (sz > 409600 && sz < 409600 + 4096)
-        || sz == 1474560 || sz == 1474560 + 64
-        || (sz > 1474560 && sz < 1474560 + 4096);
-}
-
-bool acceptHdv(const std::string& ext, uint64_t sz) {
-    // `.hdv` is UNAMBIGUOUSLY a hard-disk volume at ANY valid 512-aligned
-    // size, exactly 800K included (1600 blocks, e.g. AppleWorks_AW.hdv).
-    // The old `sz > 819200` bound hid those from every Library tab — they
-    // fail accept525 and accept35 too — while drag-drop and the kiosk scan
-    // (both classifyDiskForSlot) mounted and booted them fine.
-    if (ext == ".hdv")
-        return sz >= 512 &&
-               ((sz % 512 == 0) || (sz > 64 && (sz - 64) % 512 == 0));
-    // A `.2mg` IS ambiguous, so it only reaches the HDV tab above 800K —
-    // accept35 has already claimed the ones at or below it.
-    if (ext != ".2mg" && ext != ".2img") return false;
-    if (sz <= 819200) return false;
-    return (sz % 512 == 0) || ((sz - 64) % 512 == 0);
-}
-
 // The Floppy Emu's SD card is not one medium: the device emulates 5.25",
 // 3.5", UniDisk and Smartport HD, so its folder legitimately holds all of
 // them side by side. Accept anything the three tabs above would, WITHOUT
 // their size sniffing — the sniff exists to route a file to the right bay,
 // and here the bay is decided per click by the file's own classification.
-bool acceptFloppyEmu(const std::string& ext, uint64_t sz) {
-    (void)sz;
+bool isLibraryExtension(const std::string& ext) {
     return ext == ".dsk" || ext == ".do"  || ext == ".po"  || ext == ".nib" || ext == ".nb2"
         || ext == ".woz" || ext == ".moof" || ext == ".d13" || ext == ".2mg" || ext == ".2img"
-        || ext == ".hdv";
+        || ext == ".hdv" || ext == ".image";
 }
 
 // Case-insensitive substring scan — `needle` should already be lower-
@@ -161,7 +99,7 @@ std::string fmtDate(std::time_t t) {
 void DiskLibrary_ImGui::rescanInto(
     std::vector<Entry>&              out,
     const std::vector<const char*>&  roots,
-    bool (*acceptExtAndSize)(const std::string&, uint64_t))
+    DiskSlotClass target)
 {
     out.clear();
     std::error_code ec;
@@ -187,12 +125,19 @@ void DiskLibrary_ImGui::rescanInto(
                 c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             const auto sz = static_cast<uint64_t>(de.file_size(ec));
             if (ec) continue;
-            if (!acceptExtAndSize(ext, sz)) continue;
+            if (!isLibraryExtension(ext)) continue;
+            const auto path = pom2::utf8(de.path());
+            // WOZ files are browsable in both floppy bays. Floppy Emu accepts
+            // all supported extensions and chooses the bay when the user clicks.
+            const bool fluxBay = ext == ".woz" &&
+                (target == DiskSlotClass::Floppy525 || target == DiskSlotClass::Sony35);
+            if (target != DiskSlotClass::Unknown && !fluxBay && classifyDiskForSlot(path) != target)
+                continue;
 
             Entry e;
             e.displayName = pom2::utf8(fs::relative(de.path(), root, ec));
             if (e.displayName.empty()) e.displayName = name;
-            e.fullPath    = pom2::utf8(de.path());
+            e.fullPath    = path;
             e.sizeBytes   = sz;
             // The notch: no write bit for anyone → the loaders mount it
             // write-protected (MediaNotch.h). One status() per file, at scan.
@@ -222,27 +167,27 @@ void DiskLibrary_ImGui::rescan()
 {
     rescanInto(disk525_,
                { "disks_5.4", "../disks_5.4", "../../disks_5.4" },
-               &accept525);
+               DiskSlotClass::Floppy525);
     rescanInto(disk35_,
                { "disks_3.5", "../disks_3.5", "../../disks_3.5",
                  "disks_5.4",   "../disks_5.4",   "../../disks_5.4" },
-               &accept35);
+               DiskSlotClass::Sony35);
     rescanInto(hdv_,
                { "hdv", "../hdv", "../../hdv" },
-               &acceptHdv);
+               DiskSlotClass::Hdv);
     rescanInto(floppyEmu_,
                { "floppyemu", "../floppyemu", "../../floppyemu" },
-               &acceptFloppyEmu);
+               DiskSlotClass::Unknown);
     // Packaged disks remain visible even when a user library already exists.
-    auto appendBundled = [&](auto& entries, auto accept) {
+    auto appendBundled = [&](auto& entries, DiskSlotClass target) {
         std::vector<Entry> bundled;
         const auto root = findFirstResource({"bundled_disks", "packaging/disks"});
-        rescanInto(bundled, {root.c_str()}, accept);
+        rescanInto(bundled, {root.c_str()}, target);
         entries.insert(entries.end(), bundled.begin(), bundled.end());
     };
-    appendBundled(disk525_, &accept525);
-    appendBundled(disk35_, &accept35);
-    appendBundled(hdv_, &acceptHdv);
+    appendBundled(disk525_, DiskSlotClass::Floppy525);
+    appendBundled(disk35_, DiskSlotClass::Sony35);
+    appendBundled(hdv_, DiskSlotClass::Hdv);
     needsRescan_ = false;
 }
 

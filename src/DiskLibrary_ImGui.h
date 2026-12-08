@@ -57,6 +57,8 @@
 #include <string>
 #include <vector>
 
+enum class DiskSlotClass;
+
 namespace pom2 {
 
 class DiskLibrary_ImGui
@@ -262,8 +264,7 @@ private:
     void rescan();
     void rescanInto(std::vector<Entry>& out,
                     const std::vector<const char*>& roots,
-                    bool (*acceptExtAndSize)(const std::string& ext,
-                                             uint64_t sz));
+                    DiskSlotClass target);
     void applySort(std::vector<Entry>& entries) const;
     // Returns true if `name` (case-insensitive) contains the current
     // search filter. Empty filter matches everything.

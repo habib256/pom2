@@ -140,13 +140,13 @@ bool FloppyEmuDevice::acceptsFile(const std::string& filename) const
     switch (mode_) {
         case FloppyEmuMode::Disk525:
             return ext == ".dsk" || ext == ".do" || ext == ".po" ||
-                   ext == ".nib" || ext == ".nb2" || ext == ".woz" || ext == ".2mg";
+                   ext == ".nib" || ext == ".nb2" || ext == ".woz" || ext == ".2mg" || ext == ".2img";
         case FloppyEmuMode::Disk35:
         case FloppyEmuMode::Unidisk35:
             return ext == ".dsk" || ext == ".do" || ext == ".po" ||
-                   ext == ".moof" || ext == ".woz" || ext == ".2mg";
+                   ext == ".moof" || ext == ".woz" || ext == ".2mg" || ext == ".2img";
         case FloppyEmuMode::SmartportHD:
-            return ext == ".po" || ext == ".hdv" || ext == ".2mg";
+            return ext == ".po" || ext == ".hdv" || ext == ".2mg" || ext == ".2img";
     }
     return false;
 }
