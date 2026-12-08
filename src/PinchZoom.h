@@ -50,6 +50,7 @@
 // Win32 window procedure and Emscripten's DOM callbacks all run there, so no
 // lock is taken.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -72,10 +73,11 @@ inline constexpr float kWheelNotchLog = 0.22314355f;
 /// gesture events at once; without a bound the view would leap.
 inline constexpr float kMaxLog = 1.3862944f;
 
-inline float clampLog(float v)
+inline float clampLog(double v)
 {
     if (!std::isfinite(v)) return 0.0f;
-    return v < -kMaxLog ? -kMaxLog : (v > kMaxLog ? kMaxLog : v);
+    constexpr double limit = kMaxLog;
+    return static_cast<float>(std::clamp(v, -limit, limit));
 }
 
 /// Ctrl+wheel notches (ImGui's units: +1 = one notch away from the user,
@@ -91,12 +93,12 @@ inline float wheelToLog(float notches) { return clampLog(notches * kWheelNotchLo
 inline float domCtrlWheelToLog(double deltaY, int deltaMode)
 {
     if (!std::isfinite(deltaY)) return 0.0f;
-    if (deltaMode == 0) {
-        const double px = deltaY < -25.0 ? -25.0 : (deltaY > 25.0 ? 25.0 : deltaY);
-        return clampLog(static_cast<float>(-px / 100.0));
+    switch (deltaMode) {
+    case 0: return clampLog(-std::clamp(deltaY, -25.0, 25.0) / 100.0);
+    case 1: return clampLog((-deltaY / 3.0) * kWheelNotchLog);
+    case 2: return clampLog(-deltaY * kWheelNotchLog);
+    default: return 0.0f;
     }
-    const double notches = deltaMode == 1 ? -deltaY / 3.0 : -deltaY;
-    return wheelToLog(static_cast<float>(notches));
 }
 
 /// macOS `-[NSEvent magnification]`: the scale changes by (1 + m).
@@ -104,7 +106,7 @@ inline float magnificationToLog(double m)
 {
     if (!std::isfinite(m)) return 0.0f;
     if (m <= -0.95) return -kMaxLog;
-    return clampLog(static_cast<float>(std::log1p(m)));
+    return clampLog(std::log1p(m));
 }
 
 /// A distance (or scale) ratio, new / old — WM_GESTURE GID_ZOOM, Safari's
@@ -112,7 +114,7 @@ inline float magnificationToLog(double m)
 inline float ratioToLog(double ratio)
 {
     if (!std::isfinite(ratio) || ratio <= 0.0) return 0.0f;
-    return clampLog(static_cast<float>(std::log(ratio)));
+    return clampLog(std::log(ratio));
 }
 
 /// Is this wheel a zoom? ImGui's Ctrl held — and only that: ImGui never
@@ -160,22 +162,21 @@ struct LadderAccumulator {
 inline int ladderMove(const float* rungs, int n, int current, float fit, int steps)
 {
     if (n <= 0 || steps == 0) return current;
-    if (current >= 0) {
-        const int to = current + steps;
-        return to < 0 ? 0 : (to > n - 1 ? n - 1 : to);
-    }
+    const auto moveFrom = [n](int from, int delta) {
+        return static_cast<int>(std::clamp(std::int64_t{from} + delta, std::int64_t{0},
+                                           std::int64_t{n - 1}));
+    };
+    if (current >= 0) return moveFrom(current, steps);
     if (steps > 0) {
         int i = 0;
         while (i < n && !(rungs[i] > fit)) ++i;   // the first rung above the fit
         if (i == n) return -1;
-        const int to = i + steps - 1;
-        return to > n - 1 ? n - 1 : to;
+        return moveFrom(i, steps - 1);
     }
     int i = n - 1;
     while (i >= 0 && !(rungs[i] < fit)) --i;      // the first rung below it
     if (i < 0) return -1;
-    const int to = i + steps + 1;
-    return to < 0 ? 0 : to;
+    return moveFrom(i, steps + 1);
 }
 
 class Router {
@@ -245,13 +246,16 @@ private:
     {
         const float v = clampLog(logScale);
         if (v == 0.0f) return;
-        queuedLog_ = clampLog(queuedLog_ + v);
-        if (hasFocal) { queuedFocal_ = focal; queuedHasFocal_ = true; }
+        queuedLog_ += v;      // clamp the net movement when the frame begins
+        if (hasFocal && std::isfinite(focal.x) && std::isfinite(focal.y)) {
+            queuedFocal_ = focal;
+            queuedHasFocal_ = true;
+        }
     }
 
     bool  inverted_ = false;
     bool  pressCancel_ = false;
-    float queuedLog_ = 0.0f;
+    double queuedLog_ = 0.0;
     bool  queuedFit_ = false;
     bool  queuedHasFocal_ = false;
     Point queuedFocal_{};

@@ -79,7 +79,9 @@
 #include <cstdint>
 #include <functional>
 #include <iomanip>
+#include <locale>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -376,6 +378,7 @@ struct Context { std::size_t file = 0; bool macro = false; };
 inline std::string qualified(std::string_view bank, unsigned addr)
 {
     std::ostringstream out;
+    out.imbue(std::locale::classic());
     if (!bank.empty()) out << bank << ':';
     out << '$' << std::uppercase << std::hex << std::setw(4) << std::setfill('0') << addr;
     return out.str();
@@ -425,7 +428,7 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
     // two million rows was billions of steps.
     std::vector<long> pseudoOpen;
     std::vector<Placed> placed;
-    std::map<std::string, long long, std::less<>> assigned;
+    std::map<std::string, std::optional<long long>, std::less<>> assigned;
     std::size_t pos = 0, number = 0;
     long lastMore = -1;                      // the last placed row with "..."
     bool jumped = false;                     // a `*=` / `!skip` since that row
@@ -436,7 +439,11 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
     const std::function<bool(std::string_view, long long&)> resolve =
         [&](std::string_view name, long long& v) {
             const auto it = assigned.find(name);
-            if (it != assigned.end()) { v = it->second; return true; }
+            if (it != assigned.end()) {
+                if (!it->second) return false;
+                v = *it->second;
+                return true;
+            }
             return lookup && lookup(name, v);
         };
     auto fail = [&](const std::string& why) {
@@ -511,16 +518,22 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
         if (!ctx.macro) {
             const std::string_view code = codePart(row.text);
             std::string_view statement = trim(code);
-            if (startsWithNoCase(statement, "!set ")) statement = trim(statement.substr(5));
+            if (startsWithNoCase(statement, "!set") && statement.size() > 4 &&
+                (statement[4] == ' ' || statement[4] == '\t'))
+                statement = trim(statement.substr(5));
             if (!statement.empty() && isNameStart(statement[0]) && statement[0] != '.' && statement[0] != '@') {
                 std::size_t n = 0;
                 while (n < statement.size() && isNameChar(statement[n])) ++n;
                 const std::string_view name = statement.substr(0, n);
                 const std::string_view rest = trim(statement.substr(n));
-                long long value = 0;
-                if (rest.size() > 1 && rest[0] == '=' && rest[1] != '=' &&
-                    Expression(rest.substr(1), resolve).evaluate(value) && assigned.size() < 65536)
-                    assigned[std::string(name)] = value;
+                if (startsAssignment(rest, 0) &&
+                    (assigned.size() < 65536 || assigned.find(name) != assigned.end())) {
+                    long long value = 0;
+                    const bool known = Expression(rest.substr(1), resolve).evaluate(value);
+                    // An unknown assignment shadows both the previous value
+                    // and a label from the separate symbol file.
+                    assigned.insert_or_assign(std::string(name), known ? std::optional{value} : std::nullopt);
+                }
             }
             char quote = 0;
             std::size_t pseudoAt = std::string_view::npos;   // where "!pseudopc"'s expression starts
@@ -639,6 +652,7 @@ inline bool toSourceMap(std::string_view report, Conversion& out, std::string& e
     }
 
     std::ostringstream map;
+    map.imbue(std::locale::classic());
     map << "# Converted by POM2 from an ACME report.\n";
     unsigned a = 0;
     while (a < 0x10000) {

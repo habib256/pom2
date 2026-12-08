@@ -166,6 +166,20 @@ bool concurrentRescuesKeepEveryCopy(const fs::path& dir)
 int main()
 {
     TempRoot root;
+    const fs::path directoryNotice = root.dir / "notice-directory";
+    fs::create_directory(directoryNotice);
+    const auto noNotice = pom2::takeMediaRescueNotices(pom2::utf8(directoryNotice));
+    const bool keptDirectory = noNotice.empty() && fs::is_directory(directoryNotice);
+    const fs::path anonymousFolder = root.dir / "anonymous" / "copies";
+    const std::vector<uint8_t> anonymous{0x42, 0x17};
+    pom2::setMediaRescueFallbackDir(pom2::utf8(anonymousFolder));
+    const auto savedAnonymous = pom2::rescueMediumBytes({}, anonymous, ".po", {}, "test", "no source path");
+    const bool wroteAnonymous = savedAnonymous.written &&
+        pom2::fsPath(savedAnonymous.path).parent_path() == anonymousFolder &&
+        readFile(pom2::fsPath(savedAnonymous.path)) == anonymous;
+    if (!keptDirectory) std::fprintf(stderr, "FAIL: a directory was removed as a notice file\n");
+    if (!wroteAnonymous) std::fprintf(stderr, "FAIL: the fallback folder was not made for an unnamed image\n");
+    assert(keptDirectory && wroteAnonymous);
     const bool pathsPreserved = noticePathsRoundTrip(root.dir / "format-test.txt");
     const bool copiesPreserved = concurrentRescuesKeepEveryCopy(root.dir / "concurrent");
     assert(pathsPreserved);

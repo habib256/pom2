@@ -86,6 +86,9 @@ void testConversions()
     CHECK(near(pz::domCtrlWheelToLog(-3.0, 1), std::log(1.25f)));
     CHECK(near(pz::domCtrlWheelToLog(1.0, 2), -std::log(1.25f)));
     CHECK(pz::domCtrlWheelToLog(nan, 0) == 0.0f);
+    CHECK(pz::domCtrlWheelToLog(-3.0, 99) == 0.0f);
+    CHECK(near(pz::domCtrlWheelToLog(-std::numeric_limits<double>::max(), 1), pz::kMaxLog));
+    CHECK(near(pz::domCtrlWheelToLog(std::numeric_limits<double>::max(), 2), -pz::kMaxLog));
     // Only Ctrl turns a wheel into a zoom.
     CHECK(pz::wheelIsZoom(true, 1.0f));
     CHECK(!pz::wheelIsZoom(false, 1.0f));
@@ -138,6 +141,26 @@ void testAccumulationAndFocal()
     r.setHitChain({kWin});
     CHECK(r.take(kWin, kView, g));
     CHECK(near(g.logScale, pz::kMaxLog));
+
+    // The limit applies to the net movement of the frame.
+    r.push(pz::kMaxLog);
+    r.push(pz::kMaxLog);
+    r.push(-pz::kMaxLog);
+    r.beginFrame({200.0f, 200.0f});
+    r.setHitChain({kWin});
+    CHECK(r.take(kWin, kView, g) && near(g.logScale, pz::kMaxLog));
+
+    // A bad coordinate must not replace the most recent usable point.
+    const auto nan = std::numeric_limits<float>::quiet_NaN();
+    r.pushAt(pz::kWheelNotchLog, {250.0f, 260.0f});
+    r.pushAt(pz::kWheelNotchLog, {nan, 300.0f});
+    r.beginFrame({120.0f, 130.0f});
+    r.setHitChain({kWin});
+    CHECK(r.take(kWin, kView, g) && g.focal.x == 250.0f && g.focal.y == 260.0f &&
+          near(g.logScale, 2.0f * pz::kWheelNotchLog));
+    r.pushAt(pz::kWheelNotchLog, {220.0f, std::numeric_limits<float>::infinity()});
+    r.beginFrame({120.0f, 130.0f});
+    CHECK(r.focal().x == 120.0f && r.focal().y == 130.0f);
 
     // Nothing queued: nothing pending.
     r.beginFrame({200.0f, 200.0f});
@@ -249,6 +272,10 @@ void testLadderMove()
     CHECK(pz::ladderMove(z, n, 4, 0.9f, 3) == 4);
     CHECK(pz::ladderMove(z, n, 0, 0.9f, -2) == 0);
     CHECK(pz::ladderMove(z, n, 2, 0.9f, 0) == 2);
+    const int most = std::numeric_limits<int>::max();
+    CHECK(pz::ladderMove(z, n, 2, 0.9f, most) == n - 1);
+    CHECK(pz::ladderMove(z, n, -1, 0.9f, most) == n - 1);
+    CHECK(pz::ladderMove(z, n, -1, 1.05f, std::numeric_limits<int>::min()) == 0);
 }
 
 } // namespace

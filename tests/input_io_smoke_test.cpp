@@ -40,6 +40,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -267,6 +268,9 @@ void testPaddleMouse()
     // A range below the floor is clamped; a degenerate screen is centred.
     assert(axisToPaddle(300, 100, 500, 0.0) == 128);
     assert(axisToPaddle(300, 100, 100, 1.0) == 128);
+    assert(axisToPaddle(std::numeric_limits<double>::quiet_NaN(), 100, 500, 1.0) == 128);
+    assert(axisToPaddle(500, 100, std::numeric_limits<double>::infinity(), 1.0) == 128);
+    assert(axisToPaddle(200, 100, 500, std::numeric_limits<double>::quiet_NaN()) == 64);
     std::printf("[ OK ] mouse → paddles: absolute, clamped at the screen edges\n");
 }
 
