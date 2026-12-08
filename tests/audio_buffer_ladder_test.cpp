@@ -12,6 +12,7 @@
 #include "AudioBufferLadder.h"
 
 #include <cstdio>
+#include <limits>
 
 using pom2::AudioBufferLadder;
 using Platform = pom2::AudioBufferPolicy::Platform;
@@ -94,6 +95,21 @@ void unavailableDeviceBreaksTheWindow()
     l.poll(1.0, 11, 256, Platform::Desktop, false, false);
     CHECK(l.poll(2.0, 10 + kLate, 256, Platform::Desktop, true, false).frames == 0);
     CHECK(l.poll(3.0, 10 + 2 * kLate, 256, Platform::Desktop, true, false).frames == 512);
+}
+
+void invalidClockBreaksTheWindow()
+{
+    AudioBufferLadder l;
+    l.poll(10.0, 0, 256, Platform::Desktop, true, false);
+    l.poll(12.0, kLate - 1, 256, Platform::Desktop, true, false);
+    CHECK(l.poll(11.0, kLate, 256, Platform::Desktop, true, false).frames == 0);
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    CHECK(l.poll(nan, 2 * kLate, 256, Platform::Desktop, true, false).frames == 0);
+    CHECK(l.poll(14.0, 3 * kLate, 256, Platform::Desktop, true, false).frames == 0);
+    CHECK(l.poll(15.0, 4 * kLate, 256, Platform::Desktop, true, false).frames == 512);
+    l.restartWindow();
+    CHECK(l.poll(-2.0, 4 * kLate, 256, Platform::Desktop, true, false).frames == 0);
+    CHECK(l.poll(-1.0, 5 * kLate, 256, Platform::Desktop, true, false).frames == 512);
 }
 
 void stopsAtTheTop()
@@ -203,6 +219,7 @@ int main()
     restartedWindowForgetsTheOldDevice();
     counterRegressionsStartANewWindow();
     unavailableDeviceBreaksTheWindow();
+    invalidClockBreaksTheWindow();
     stopsAtTheTop();
     noClimbWhilePinnedOrClosed();
     browserClimbsOncePerLoad();

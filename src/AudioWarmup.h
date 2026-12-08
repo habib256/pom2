@@ -103,7 +103,7 @@ public:
     {
         lead_         = kWarmLeadSec;
         target_       = deviceTarget;
-        if (deviceWarm > deviceTarget) deviceDown_ = true;
+        deviceDown_   = deviceTarget != 0 && deviceWarm > deviceTarget;
         steadySince_  = nowSec;
         quietSince_   = -1.0;
         lastLateSeen_ = false;

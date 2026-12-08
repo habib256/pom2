@@ -163,8 +163,10 @@ inline void mixSourcesInto(float* output, int frameCount,
             // AY1/AY2, Phasor AY pairs), so `pan` is deliberately NOT
             // applied here.
             for (int i = 0; i < frameCount; ++i) {
-                const float l = st.tmpL[i];
-                const float r = st.tmpR[i];
+                const float l = std::isfinite(st.tmpL[i]) ? st.tmpL[i] : 0.0f;
+                const float r = std::isfinite(st.tmpR[i]) ? st.tmpR[i] : 0.0f;
+                st.tmpL[i] = l;
+                st.tmpR[i] = r;
                 const float a = std::max(std::fabs(l), std::fabs(r));
                 if (a > srcPeak) srcPeak = a;
                 output[2 * i]     += l;
@@ -177,12 +179,13 @@ inline void mixSourcesInto(float* output, int frameCount,
             // mono source 3 dB down the day the bus went stereo, which
             // is a silent regression nobody asked for; the Apple speaker
             // has no stereo position to be faithful to anyway.
-            const float pan = std::max(-1.0f, std::min(1.0f,
-                src->pan.load(std::memory_order_relaxed)));
+            const float rawPan = src->pan.load(std::memory_order_relaxed);
+            const float pan = std::isfinite(rawPan) ? std::clamp(rawPan, -1.0f, 1.0f) : 0.0f;
             const float gL = (pan > 0.0f) ? (1.0f - pan) : 1.0f;
             const float gR = (pan < 0.0f) ? (1.0f + pan) : 1.0f;
             for (int i = 0; i < frameCount; ++i) {
-                const float s = st.tmpL[i];
+                const float s = std::isfinite(st.tmpL[i]) ? st.tmpL[i] : 0.0f;
+                st.tmpL[i] = s;
                 const float a = std::fabs(s);
                 if (a > srcPeak) srcPeak = a;
                 output[2 * i]     += s * gL;
@@ -225,7 +228,7 @@ inline void mixSourcesInto(float* output, int frameCount,
     // Master gain + mute, then clamp. Snapshot atomics once per buffer
     // (tens of ns vs frameCount loads) — they don't change mid-buffer in
     // any user-perceptible way.
-    const float masterGain = p.masterGain;
+    const float masterGain = std::isfinite(p.masterGain) ? p.masterGain : 1.0f;
     // …reached by a RAMP, not a step (bug hunt #19): muting or dragging the
     // master slider during a sustained note stepped the whole mix by up to
     // full scale at a buffer boundary. 5 ms: instant to the hand, inaudible

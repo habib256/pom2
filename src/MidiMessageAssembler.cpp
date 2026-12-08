@@ -79,7 +79,7 @@ void MidiMessageAssembler::feed(uint8_t b, uint64_t cycle, std::vector<MidiMessa
     }
     // A data byte.
     if (inSysEx_) {
-        if (building_.size() >= kMaxSysEx) sysExOverflow_ = true;
+        if (building_.size() >= kMaxSysEx - 1) sysExOverflow_ = true; // leave room for EOX
         else building_.push_back(b);
         return;
     }

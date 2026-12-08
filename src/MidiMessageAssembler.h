@@ -49,7 +49,7 @@ struct MidiMessage {
 class MidiMessageAssembler
 {
 public:
-    /// SysEx longer than this is dropped whole (a runaway stream).
+    /// SysEx longer than this, including F0 and F7, is dropped whole.
     static constexpr std::size_t kMaxSysEx = 64 * 1024;
 
     /// One byte off the wire; completed messages are appended to `out`.

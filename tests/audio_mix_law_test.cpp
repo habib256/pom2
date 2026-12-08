@@ -31,12 +31,14 @@
 // card's audio through the BASE class instead of knowing card names.
 
 #include "AudioMix.h"
+#include "AudioDevice.h"
 #include "DiskIICard.h"
 #include "Mockingboard.h"
 #include "SlotBus.h"
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -57,6 +59,18 @@ struct ConstSource : AudioSource {
     void fillAudioBuffer(float* out, int frames) override
     {
         for (int i = 0; i < frames; ++i) out[i] = v;
+    }
+};
+
+struct FaultyStereoSource : ConstSource {
+    FaultyStereoSource() : ConstSource(0) {}
+    bool fillAudioBufferStereo(float* left, float* right, int frames) override
+    {
+        for (int i = 0; i < frames; ++i) {
+            left[i] = std::numeric_limits<float>::infinity();
+            right[i] = 0.125f;
+        }
+        return true;
     }
 };
 
@@ -151,12 +165,45 @@ void testTheLaw()
           "the master meter is fed");
 }
 
+void testNonfiniteInputs()
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    ConstSource good(0.25f), broken(nan);
+    pom2::MixBusState state;
+    pom2::MixParams params;
+    float out[2]{};
+    pom2::mixSourcesInto(out, 1, {&good, &broken}, params, state);
+    check(out[0] == 0.25f && out[1] == 0.25f, "a non-finite sample does not corrupt other sources");
+    FaultyStereoSource stereo;
+    pom2::mixSourcesInto(out, 1, {&good, &stereo}, params, state);
+    check(out[0] == 0.25f && out[1] == 0.375f, "a faulty stereo channel preserves the other channel");
+
+    good.pan.store(nan);
+    pom2::mixSourcesInto(out, 1, {&good}, params, state);
+    check(out[0] == 0.25f && out[1] == 0.25f, "an invalid pan keeps both channels centred");
+
+    good.pan.store(0);
+    params.masterGain = nan;
+    pom2::MixBusState fresh;
+    pom2::mixSourcesInto(out, 1, {&good}, params, fresh);
+    check(out[0] == 0.25f && out[1] == 0.25f, "invalid master gain uses unity");
+    params.masterGain = 0;
+    params.sampleRate = 200;
+    pom2::mixSourcesInto(out, 1, {&good}, params, fresh);
+    check(out[0] == 0 && out[1] == 0, "muting works after an invalid master gain");
+
+    AudioDevice device(AudioDevice::OutputMode::Offline);
+    device.setMasterVolume(nan);
+    check(device.getMasterVolume() == 1, "the device keeps a valid master volume for playback and settings");
+}
+
 }  // namespace
 
 int main()
 {
     testTheBusExposesCardAudio();
     testTheLaw();
+    testNonfiniteInputs();
     if (g_failures) return 1;
     std::puts("audio_mix_law OK");
     return 0;

@@ -129,6 +129,7 @@ void AudioDevice::setCaptureRing(pom2::AudioCaptureRing* ring)
 
 void AudioDevice::setMasterVolume(float v)
 {
+    if (!std::isfinite(v)) v = 1.0f;
     if (v < 0.0f) v = 0.0f;
     if (v > 2.0f) v = 2.0f;
     masterVolume_.store(v, std::memory_order_relaxed);

@@ -27,23 +27,32 @@ namespace pom2 {
 
 namespace {
 constexpr uint32_t kMaxVarLen = 0x0FFFFFFF;
+constexpr uint32_t kTrackOverhead = 11;  // tempo and end-of-track events
+
+unsigned varLenSize(uint32_t value)
+{
+    unsigned size = 1;
+    while (value >>= 7) ++size;
+    return size;
+}
 }
 
 void MidiFileWriter::start(uint64_t startCycle, double cpuHz)
 {
     recording_ = true;
     startCycle_ = startCycle;
-    if (cpuHz > 0.0) cpuHz_ = cpuHz;
+    if (cpuHz > 0.0 && std::isfinite(cpuHz)) cpuHz_ = cpuHz;
     baseTick_ = 0;
     lastTick_ = 0;
     track_.clear();
     events_ = 0;
 }
 
-uint64_t MidiFileWriter::tickAt(uint64_t stamp) const
+long double MidiFileWriter::tickAt(uint64_t stamp) const
 {
-    const double seconds = stamp > startCycle_ ? double(stamp - startCycle_) / cpuHz_ : 0.0;
-    return std::max<uint64_t>(lastTick_, baseTick_ + uint64_t(std::llround(seconds * kTicksPerSecond)));
+    const uint64_t elapsed = stamp > startCycle_ ? stamp - startCycle_ : 0;
+    const long double ticks = static_cast<long double>(elapsed) * kTicksPerSecond / cpuHz_;
+    return std::max(lastTick_, baseTick_ + ticks);
 }
 
 void MidiFileWriter::rebase(uint64_t oldStamp, uint64_t newStamp, double cpuHz)
@@ -51,7 +60,7 @@ void MidiFileWriter::rebase(uint64_t oldStamp, uint64_t newStamp, double cpuHz)
     if (!recording_) return;
     baseTick_ = tickAt(oldStamp);    // on the old count, at the old clock
     startCycle_ = newStamp;
-    if (cpuHz > 0.0) cpuHz_ = cpuHz;
+    if (cpuHz > 0.0 && std::isfinite(cpuHz)) cpuHz_ = cpuHz;
 }
 
 void MidiFileWriter::discard()
@@ -91,12 +100,29 @@ void MidiFileWriter::add(const MidiMessage& m)
     if (!recording_ || !isRecordable(m)) return;
     // Absolute ticks from the start (or the last rebase), rounded once:
     // deltas never drift.
-    const uint64_t tick = tickAt(m.cycle);
-    putVarLen(uint32_t(std::min<uint64_t>(tick - lastTick_, kMaxVarLen)));
+    const long double tick = tickAt(m.cycle);
+    const long double rounded = std::round(tick);
+    if (rounded >= std::ldexp(1.0L, 64)) return;
+    const uint64_t delta = static_cast<uint64_t>(rounded) - static_cast<uint64_t>(std::round(lastTick_));
+    const uint64_t padding = delta == 0 ? 0 : (delta - 1) / kMaxVarLen;
+    const auto remainder = static_cast<uint32_t>(delta - padding * kMaxVarLen);
+    const bool sysEx = m.bytes.front() == 0xF0;
+    const auto dataBytes = static_cast<uint32_t>(m.bytes.size() - 1);
+    const uint64_t added = padding * 7 + varLenSize(remainder) + m.bytes.size() +
+                           (sysEx ? varLenSize(dataBytes) : 0);
+    if (added > UINT32_MAX - kTrackOverhead - track_.size()) return;
+
+    // SMF deltas have four bytes at most. Empty text events extend the
+    // silence without sending anything to the synth or changing the tempo.
+    for (uint64_t i = 0; i < padding; ++i) {
+        putVarLen(kMaxVarLen);
+        track_.insert(track_.end(), {0xFF, 0x01, 0x00});
+    }
+    putVarLen(remainder);
     lastTick_ = tick;
-    if (m.bytes.front() == 0xF0) {
+    if (sysEx) {
         track_.push_back(0xF0);
-        putVarLen(uint32_t(m.bytes.size() - 1));
+        putVarLen(dataBytes);
         track_.insert(track_.end(), m.bytes.begin() + 1, m.bytes.end());
     } else {
         track_.insert(track_.end(), m.bytes.begin(), m.bytes.end());
