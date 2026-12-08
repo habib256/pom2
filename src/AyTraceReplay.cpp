@@ -38,6 +38,7 @@ TraceVoice replay(const Capture& trace, int chip, uint32_t rate, bool filtered)
     out.audio.reserve(static_cast<std::size_t>(std::ceil(duration / cyclesPerSample)));
     uint32_t cycle = 0, tick = 8;
     std::size_t event = 0;
+    while (event < trace.writes.size() && trace.writes[event].cycle < trace.startCycle) ++event;
     double sum = 0;
     while (cycle < duration) {
         if (cycle == tick) {
@@ -84,14 +85,14 @@ TraceVoice replay(const Capture& trace, int chip, uint32_t rate, bool filtered)
 TraceReplay replayTrace(const Capture& trace, int chip, uint32_t rate, bool filtered)
 {
     TraceReplay out;
-    if (chip < 0 || chip > 1 || rate == 0 || rate > 384000 ||
+    if (chip < 0 || chip > 1 || chip >= trace.chips || rate == 0 || rate > 384000 ||
         !(trace.busHz > 0 && trace.busHz <= 4000000) || trace.endCycle <= trace.startCycle ||
         trace.endCycle - trace.startCycle > 3 * trace.busHz + 1) return out;
     out.rate = rate;
     out.voices[0] = replay<false>(trace, chip, rate, filtered);
     out.voices[1] = replay<true>(trace, chip, rate, filtered);
     for (const auto& w : trace.writes)
-        if (w.chip == chip && w.cycle < trace.endCycle &&
+        if (w.chip == chip && w.cycle >= trace.startCycle && w.cycle < trace.endCycle &&
             ((w.reg >= 11 && w.reg <= 13) || w.reg == kResetReg))
             out.envelopeWrites.push_back(w);
     return out;

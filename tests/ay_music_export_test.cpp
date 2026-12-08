@@ -356,6 +356,48 @@ void testCaptureFormatLimits()
     assert(aym::encodeYm5(c, 0, "too long").empty());
 }
 
+void testCaptureWindow()
+{
+    aym::Capture c;
+    c.busHz = 44100;
+    c.cyclesPerFrame = 882;
+    c.startCycle = 100;
+    c.endCycle = 200;
+    c.initial[0][7] = 0x3f;
+    c.initial[0][8] = 15;
+    c.writes = {{100, 0, 0, 42}, {200, 0, 0, 43}};
+    const auto reference = aym::encodeVgm(c);
+    const auto decoded = readVgm(reference);
+    assert(decoded.events.back() == (Event{100, 0, 0, 43}));
+    assert(decoded.events[decoded.events.size() - 2] == (Event{0, 0, 0, 42}));
+    const auto cleanAudio = aym::replayTrace(c, 0, 44100, false).voices[0].audio;
+    assert(!cleanAudio.empty());
+    bool passed = true;
+    auto check = [&](bool ok, const char* name) {
+        if (!ok) std::fprintf(stderr, "FAIL: %s\n", name);
+        passed &= ok;
+    };
+    c.writes.insert(c.writes.begin(), {99, 0, 8, 0});
+    check(aym::encodeVgm(c) == reference, "VGM stale volume write");
+    check(aym::replayTrace(c, 0, 44100, false).voices[0].audio == cleanAudio, "stale volume in replay");
+    c.writes.front().reg = aym::kResetReg;
+    check(aym::encodeVgm(c) == reference, "VGM stale reset");
+    check(aym::replayTrace(c, 0, 44100, false).envelopeWrites.empty(), "stale envelope marker");
+    c.writes.erase(c.writes.begin());
+    c.writes.push_back({201, 0, 8, 0});
+    check(aym::encodeVgm(c) == reference, "VGM extends past capture end");
+    c.writes.back().cycle = UINT64_MAX;
+    check(aym::encodeVgm(c) == reference, "unrelated later event prevents export");
+    c.chips = 1;
+    check(aym::replayTrace(c, 1, 44100, false).rate == 0, "replay of absent socket");
+    check(aym::encodeYm5(c, 1).empty(), "YM export of absent socket");
+    c.endCycle = c.startCycle - 1;
+    c.writes.clear();
+    check(aym::encodeVgm(c).empty(), "reversed VGM capture");
+    check(aym::encodeYm5(c, 0).empty(), "reversed YM capture");
+    assert(passed);
+}
+
 void testYmCaptureEnd()
 {
     aym::Capture c;
@@ -586,6 +628,7 @@ int main()
     testCaptureAcrossTimeJumps();
     testYm5();
     testCaptureFormatLimits();
+    testCaptureWindow();
     testYmCaptureEnd();
     testWav();
     testWavRecovery();
