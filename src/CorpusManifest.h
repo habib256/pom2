@@ -95,8 +95,8 @@ struct Manifest {
 /// `out` should be trusted. Rejects: an unknown keyword, a device or step
 /// before any `title`, a duplicate title id or check name, a malformed
 /// number, a unit other than 1-2, a slot outside 1-7, an unknown key name,
-/// a cross-colour amount outside 0-1, a second `pal-monitor` or
-/// `cross-colour` line in one title, a title with no `check`. (An unknown
+/// an empty media path, a cross-colour amount outside 0-1, a second `boot`,
+/// `pal-monitor` or `cross-colour` line in one title, a title with no `check`. (An unknown
 /// PAL monitor name is refused by pom2_corpus, see Title::palMonitor.)
 bool parseManifest(std::istream& in, Manifest& out, std::string& error);
 
@@ -108,6 +108,8 @@ struct Expected {
 /// Keyed by (title id, check name).
 using Expectations = std::map<std::pair<std::string, std::string>, Expected>;
 
+/// Read 16-digit hex hashes (normalised to lowercase) and nonempty firmware
+/// fingerprints. Report malformed lines, duplicate checks and read errors.
 bool parseExpectations(std::istream& in, Expectations& out, std::string& error);
 /// The file `--bless` writes: a header comment, then one sorted line per
 /// check, so a re-bless diffs line by line.

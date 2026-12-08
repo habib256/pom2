@@ -73,6 +73,29 @@ void restartedWindowForgetsTheOldDevice()
     CHECK(l.poll(3.0, 12 + kLate + kLate, 256, Platform::Desktop, true, false).frames == 512);
 }
 
+void counterRegressionsStartANewWindow()
+{
+    AudioBufferLadder l;
+    l.poll(0.0, 10, 256, Platform::Desktop, true, false);
+    CHECK(l.poll(1.0, 0, 256, Platform::Desktop, true, false).frames == 0);
+    CHECK(l.poll(2.0, kLate, 256, Platform::Desktop, true, false).frames == 512);
+
+    l.restartWindow();
+    l.poll(3.0, 20, 256, Platform::Desktop, true, false);
+    l.poll(4.0, 20 + kLate - 1, 256, Platform::Desktop, true, false);
+    l.poll(5.0, 21, 256, Platform::Desktop, true, false);
+    CHECK(l.poll(6.0, 20 + kLate, 256, Platform::Desktop, true, false).frames == 0);
+}
+
+void unavailableDeviceBreaksTheWindow()
+{
+    AudioBufferLadder l;
+    l.poll(0.0, 10, 256, Platform::Desktop, true, false);
+    l.poll(1.0, 11, 256, Platform::Desktop, false, false);
+    CHECK(l.poll(2.0, 10 + kLate, 256, Platform::Desktop, true, false).frames == 0);
+    CHECK(l.poll(3.0, 10 + 2 * kLate, 256, Platform::Desktop, true, false).frames == 512);
+}
+
 void stopsAtTheTop()
 {
     AudioBufferLadder l;
@@ -178,6 +201,8 @@ int main()
     climbsOnLateCallbacks();
     windowExpires();
     restartedWindowForgetsTheOldDevice();
+    counterRegressionsStartANewWindow();
+    unavailableDeviceBreaksTheWindow();
     stopsAtTheTop();
     noClimbWhilePinnedOrClosed();
     browserClimbsOncePerLoad();

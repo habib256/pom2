@@ -102,16 +102,16 @@ public:
     Levels onAlt(bool rightAlt, bool down, int mods, bool hostIsWindows)
     {
         Alt& a = rightAlt ? right_ : left_;
-        a.down = down;
-        if (down) {
+        if (down && !a.down) {
             // The setting is applied live in publish(), not here.
             a.appleKey = keychord::altDrivesAppleKeys(mods, /*settingEnabled=*/true,
                                                      hostIsWindows, rightAlt);
-        } else {
+        } else if (!down) {
             a.appleKey  = false;
             a.resetHold = false;
             if (rightAlt) rightLevel3_ = false;
         }
+        a.down = down;
         return publish();
     }
 

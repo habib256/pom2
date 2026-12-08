@@ -84,9 +84,9 @@ swap <1|2> <path> [sha256=<hex>]        # replace an initially mounted Disk II
 ```
 
 The parser refuses an unknown keyword, a duplicate title or check, a slot
-outside 1-7, a drive other than 1-2, an unknown key or card model, a
-cross-colour amount outside 0-1, a second `pal-monitor` or `cross-colour` line
-in one title, and a title with no check. Each refusal is
+outside 1-7, a drive other than 1-2, an empty media path, an unknown key or
+card model, a cross-colour amount outside 0-1, a second `boot`, `pal-monitor`
+or `cross-colour` line in one title, and a title with no check. Each refusal is
 pinned in `corpus_manifest`. An unknown profile or PAL monitor name is
 refused by `pom2_corpus` when it loads the manifest (exit 2, naming the line).
 

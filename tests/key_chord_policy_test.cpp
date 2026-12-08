@@ -440,8 +440,13 @@ void testHostAltOrderings()
               "Windows AltGr (Right Alt with CONTROL) does not press Solid-Apple");
         check(lv(h.onReset(), false, false, false), "nor at a reset");
         check(h.rightAltDown(), "…but it is tracked as physically down (the chords' AltGr test)");
+        check(lv(h.onAlt(true, true, kModAlt, true), false, false, false),
+              "a repeat without CONTROL does not turn AltGr into Solid-Apple");
+        h.onAlt(true, false, 0, true);
         check(lv(h.onAlt(true, true, kModAlt, true), false, true, true),
               "a later Right Alt press without CONTROL on Windows is Solid-Apple");
+        check(lv(h.onAlt(true, true, kModControl | kModAlt, true), false, true, false),
+              "adding CONTROL during a hold does not turn Solid-Apple into AltGr");
         h.onAlt(true, false, 0, true);
         check(lv(h.onAlt(false, true, kModControl | kModAlt, true), true, false, true),
               "Windows Ctrl + LEFT Alt is Open-Apple (Open-Apple + Ctrl-Reset)");

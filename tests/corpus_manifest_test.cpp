@@ -26,12 +26,25 @@
 #include <cstdlib>
 #include <sstream>
 #include <string>
+#include <utility>
 
 using namespace pom2::corpus;
 
 namespace {
 
 int failures = 0;
+
+class FailingRead : public std::streambuf {
+public:
+    explicit FailingRead(std::string prefix) : prefix_(std::move(prefix))
+    {
+        setg(prefix_.data(), prefix_.data(), prefix_.data() + prefix_.size());
+    }
+
+private:
+    int_type underflow() override { throw std::ios_base::failure("simulated read error"); }
+    std::string prefix_;
+};
 
 void expect(bool ok, const char* what)
 {
@@ -188,6 +201,9 @@ int main()
     refuses("title a iie\n  run -1\n  check x\n", 2, "a negative run");
     refuses("title a iie\n  run 5s\n  check x\n", 2, "a run with a unit");
     refuses("title a iie\n  type \"open\n  check x\n", 2, "an unterminated string");
+    refuses("title \"a\"iie\n  check x\n", 1, "adjacent fields without whitespace");
+    refuses("title a iie\n  diskii 1 \"\"\n  check x\n", 2, "an empty media path");
+    refuses("title a iie\n  boot cold\n  boot 6\n  check x\n", 3, "a second boot directive");
     refuses("title a iie\n  diskii 1 a.dsk sha256=ABC\n  check x\n", 2, "a short sha256");
     refuses("title a iie\n  diskii 1 a.dsk\n  diskii 1 b.dsk\n  check x\n", 3,
             "one drive given twice");
@@ -205,6 +221,8 @@ int main()
         std::string err;
         expect(parses("title v1.2_x-y iie\n  check a.b_c-1\n", ok, err),
                "a plain id with '.', '_' and '-' is still accepted");
+        expect(parses("title \"quoted\" iie\n  type \"RUN\"# comment\n  check x", ok, err),
+               "a comment may follow a quoted field and the last line may end at EOF");
     }
 
     // ── Expectations: round trip, sorted, refusals.
@@ -226,8 +244,25 @@ int main()
         Expectations back;
         std::istringstream in("a one 0123 fw=x\n");
         expect(!parseExpectations(in, back, error), "a short hash is refused");
+        std::istringstream nonhex("a one 0123456789abcdeg fw=x\n");
+        expect(!parseExpectations(nonhex, back, error), "a nonhex hash is refused");
+        std::istringstream uppercase("a one 0123456789ABCDEF fw=x\n");
+        expect(parseExpectations(uppercase, back, error) && back.at({"a", "one"}).hash == "0123456789abcdef",
+               "an uppercase hash compares the same as a lowercase hash");
+        std::istringstream noFirmware("a one 0123456789abcdef fw=\n");
+        expect(!parseExpectations(noFirmware, back, error), "an empty firmware fingerprint is refused");
         std::istringstream dup("a one 0123456789abcdef fw=x\na one 0123456789abcdef fw=x\n");
         expect(!parseExpectations(dup, back, error), "a check recorded twice is refused");
+    }
+    {
+        FailingRead manifestBytes("title a iie\ncheck x\n");
+        std::istream brokenManifest(&manifestBytes);
+        expect(!parseManifest(brokenManifest, m, error) && error.find("line 3:") == 0,
+               "a read error after a complete title fails the manifest");
+        FailingRead expectationBytes("a x 0123456789abcdef fw=x\n");
+        std::istream brokenExpectations(&expectationBytes);
+        expect(!parseExpectations(brokenExpectations, e, error) && error.find("line 2:") == 0,
+               "a read error after a complete expectation fails the file");
     }
 
     // ── The frame hash: size counts, every pixel counts, fixed values.
