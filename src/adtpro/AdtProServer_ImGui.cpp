@@ -589,6 +589,7 @@ void AdtProServerPanel::render(bool& open, Settings& settings, bool readOnly, Ad
                                   std::to_string(static_cast<int>(cable_));
     followEvents(live.log, followKey);
     followTransfer(machine, live, followKey);
+    followAutoStart(machine, port);
 
     // Every server that runs, and the files it holds — but the one this
     // window is showing: no drop changes a field while any runs

@@ -77,6 +77,7 @@
 #ifndef POM2_ADTPRO_SERVER_IMGUI_H
 #define POM2_ADTPRO_SERVER_IMGUI_H
 
+#include "adtpro/AdtAutoStart.h"
 #include "adtpro/AdtEngine.h"
 #include "adtpro/AdtHost.h"
 
@@ -178,6 +179,11 @@ public:
     /// included ("\r" is Return): the lines step 3 shows. False when none
     /// could be queued.
     virtual bool typeKeys(const std::string& keys) { (void)keys; return false; }
+    /// Keys typed and not yet read by the emulated Apple II.
+    virtual std::size_t keysPending() { return 0; }
+    /// The emulated machine's own time, in seconds (its crystal: the speed
+    /// menu does not change what a second of it is); < 0 when unknown.
+    virtual double machineSeconds() { return -1.0; }
 };
 
 class AdtProServerPanel
@@ -331,6 +337,10 @@ private:
     bool pathField(int which, const char* id, std::string& path, float trailing, const char* empty);
     void drawFolderContents(AdtMachineAccess& machine, const std::string& folder);
     void drawNotifyOption();
+    /// Step 3 for the Apple II inside POM2: one button that starts the
+    /// server if needed, types the keys and sends ADTPro (AdtAutoStart).
+    void drawAutoStart(AdtMachineAccess& machine, const AdtMachinePort* port, const Live& live);
+    void followAutoStart(AdtMachineAccess& machine, const AdtMachinePort* port);
     void drawConnection(AdtMachineAccess& machine, const std::vector<AdtMachinePort>& ports, bool busy);
     void drawRealPort();
     void drawRealEthernet();
@@ -448,6 +458,8 @@ private:
     std::string                    copiedNote_;        ///< "GAMES.DSK copied", for a while
     double                         copiedNoteAt_ = -100.0;
     bool                           notify_ = true;     ///< setting adtpro_notify
+    AdtAutoStart                   autoStart_;         ///< the one button's sequence, for the Apple II in POM2
+    std::string                    autoStartKey_;      ///< target, cable and slot it runs for
     Settings*                      settingsNow_ = nullptr;   ///< render's, while it draws
     bool                           readOnlyNow_ = false;
 };

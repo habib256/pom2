@@ -10,6 +10,24 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-09 — ADTPro Server: one button starts ADTPro on the Apple II inside POM2
+
+- **For the Apple II inside POM2, "Start ADTPro" is one button**: once the
+  user has the ] prompt, *Start ADTPro on the Apple II in POM2* starts the
+  server if it is not running, types the keys and sends ADTPro — on the
+  serial card IN#2, Ctrl-A 14B (no Return on a //c) then the start-up
+  program; on the cassette sockets CALL -151, ProDOS played and started
+  (2003G), the chosen client played and started. The bar follows it, with
+  Cancel. A real Apple II keeps the steps, the keys to type by hand.
+- The sequence is `AdtAutoStart` (src/adtpro), GUI-free, behind a driver:
+  each line is typed through the raw key path, then it waits for the paste
+  queue to empty plus a margin of the MACHINE's time (1 s; 8 s after 2003G),
+  so the speed menu does not shorten it. `adt_speediboot` (a //e with a
+  Super Serial Card, a //c's modem port) and `adt_cassette` now start ADTPro
+  through it, and the transfers that follow still come out byte for byte.
+- The "Type them on the Apple II in POM2" buttons of the previous entry are
+  gone: the one button does it.
+
 ## 2026-12-09 — ADTPro Server: time left, ready steps, disks dropped in, Ctrl-A that is Ctrl-A
 
 - **"Copy these lines" copied the WORD "Ctrl-A"**, not the key: pasted, the

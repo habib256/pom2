@@ -713,6 +713,7 @@ set(SOURCES
     src/adtpro/AdtEngine.cpp
     src/adtpro/AdtNibble.cpp
     src/adtpro/AdtAdvice.cpp
+    src/adtpro/AdtAutoStart.cpp
     src/adtpro/AdtAudioBootstrap.cpp
     src/adtpro/AdtAudioCodec.cpp
     src/adtpro/AdtAudioLink.cpp
@@ -1390,6 +1391,7 @@ set(POM2_RUNTIME_HEADERS
     src/adtpro/AdtEngine.h
     src/adtpro/AdtNibble.h
     src/adtpro/AdtAdvice.h
+    src/adtpro/AdtAutoStart.h
     src/adtpro/AdtAudioBootstrap.h
     src/adtpro/AdtAudioCodec.h
     src/adtpro/AdtAudioLink.h
@@ -1519,6 +1521,7 @@ set(POM2_RUNTIME_SOURCES
     src/adtpro/AdtEngine.cpp
     src/adtpro/AdtNibble.cpp
     src/adtpro/AdtAdvice.cpp
+    src/adtpro/AdtAutoStart.cpp
     src/adtpro/AdtAudioBootstrap.cpp
     src/adtpro/AdtAudioCodec.cpp
     src/adtpro/AdtAudioLink.cpp
@@ -2503,6 +2506,7 @@ set(POM2_CORE_SOURCES
     src/adtpro/AdtEngine.cpp
     src/adtpro/AdtNibble.cpp
     src/adtpro/AdtAdvice.cpp
+    src/adtpro/AdtAutoStart.cpp
     src/adtpro/AdtAudioBootstrap.cpp
     src/adtpro/AdtAudioCodec.cpp
     src/adtpro/AdtAudioLink.cpp

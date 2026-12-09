@@ -44,6 +44,7 @@
 #include "MainWindow.h"
 
 #include "AudioDevice.h"
+#include "CpuClock.h"
 
 #include "DevicePanelCoordinator.h"
 #include "EmulationController.h"
@@ -349,6 +350,16 @@ public:
     bool typeKeys(const std::string& keys) override
     {
         return !keys.empty() && controller_.memory().pasteRawKeys(keys.data(), keys.size()) > 0;
+    }
+
+    std::size_t keysPending() override { return controller_.memory().pendingPasteSize(); }
+
+    // The crystal's time (Memory::videoNow), read under the machine's lock.
+    double machineSeconds() override
+    {
+        auto st = controller_.lockState();
+        const double hz = static_cast<double>(pom2VideoTiming(st.memory().videoStandard()).cpuClockHz);
+        return hz > 0.0 ? static_cast<double>(st.memory().videoNow()) / hz : -1.0;
     }
 
     // A disk copied while the user is elsewhere: the Dock icon bounces, the

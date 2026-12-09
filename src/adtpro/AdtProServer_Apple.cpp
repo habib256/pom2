@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <ctime>
 #include <string>
 #include <vector>
@@ -33,18 +34,6 @@ namespace pom2 {
 
 using namespace adtui;
 
-namespace {
-
-// Lines of step 3 typed on the Apple II inside POM2: a line end is its
-// Return key.
-void typeOn(AdtMachineAccess& machine, std::string keys)
-{
-    for (char& c : keys)
-        if (c == '\n') c = '\r';
-    machine.typeKeys(keys);
-}
-
-} // namespace
 
 // ── 3  On the Apple II ─────────────────────────────────────────────────────
 
@@ -85,7 +74,9 @@ void AdtProServerPanel::drawOnTheApple(AdtMachineAccess& machine, const AdtMachi
     ImGui::PushID(shown);
     switch (shown) {
     case 0:
-        if (cable_ == Cable::Serial) {
+        if (target_ == Target::Machine && cable_ != Cable::Ethernet) {
+            drawAutoStart(machine, port, live);
+        } else if (cable_ == Cable::Serial) {
             drawSpeediboot(machine, port, live.busy());
         } else if (cable_ == Cable::Cassette) {
             drawTapeBoot(machine, live);
@@ -104,6 +95,138 @@ void AdtProServerPanel::drawOnTheApple(AdtMachineAccess& machine, const AdtMachi
     default: drawDriveSteps(live.busy()); break;
     }
     ImGui::PopID();
+}
+
+// The Apple II inside POM2: one button does what a person would — the
+// server started if it is not, the keys typed, ADTPro sent — in the order
+// AdtAutoStart keeps; only the ] prompt is left to the user (whose program
+// may be running).
+void AdtProServerPanel::drawAutoStart(AdtMachineAccess& machine, const AdtMachinePort* port, const Live& live)
+{
+    const Palette& pal = palette();
+    const bool serial = cable_ == Cable::Serial;
+    ImGui::PushID("autostart");
+    dim(serial ? "ProDOS and ADTPro are sent to the Apple II in POM2 over its serial card: it needs no disk."
+               : "ProDOS and ADTPro are played to the Apple II in POM2 through its cassette sockets: it "
+                 "needs no disk.");
+    step(1, "Get the ] prompt with nothing loaded on the Apple II in POM2: eject the disk of drive 1 "
+            "(or be quick), restart it (F12) and press F11 - POM2's Ctrl-Reset - before a disk loads.");
+    static constexpr AdtAudioBoot kClients[] = {AdtAudioBoot::AudioClient, AdtAudioBoot::SerialClient,
+                                                AdtAudioBoot::EthernetClient};
+    const char* const clientNames[] = {"Cassette version - goes on with the cassette",
+                                       "Serial version - for a serial card afterwards",
+                                       "Ethernet version - for an Uthernet card afterwards"};
+    tapeClient_ = std::clamp(tapeClient_, 0, 2);
+    std::string blocked;
+    if (!live.busy()) blocked = whyNotReady(machine, port);
+    if (serial && !bootstrap_) blocked = "Not possible with this copy of POM2: " + bootstrapError_;
+    const BootFile* prodos = nullptr;
+    const BootFile* client = nullptr;
+    if (!serial) {
+        step(2, "Choose which ADTPro the Apple II gets:");
+        ImGui::Indent(stepIndent());
+        fillWidth();
+        if (ImGui::BeginCombo("##client", clientNames[tapeClient_])) {
+            for (int i = 0; i < 3; ++i)
+                if (ImGui::Selectable(clientNames[i], i == tapeClient_)) tapeClient_ = i;
+            ImGui::EndCombo();
+        }
+        ImGui::Unindent(stepIndent());
+        prodos = &bootFile(AdtAudioBoot::ProDOS);
+        client = &bootFile(kClients[tapeClient_]);
+        if (!prodos->ok || !client->ok)
+            blocked = "Not possible with this copy of POM2: " + (!prodos->ok ? prodos->error : client->error);
+    }
+    step(serial ? 2 : 3, "Then click:");
+    ImGui::Indent(stepIndent());
+    const bool running = autoStart_.running();
+    ImGui::BeginDisabled(running || !blocked.empty());
+    const bool go = primaryButton("Start ADTPro on the Apple II in POM2");
+    ImGui::EndDisabled();
+    tip(!blocked.empty() ? "Not ready yet. " + blocked
+        : running        ? std::string("It is under way: the line below says what it is doing.")
+        : serial ? std::string("Starts the server if it is not running, types IN#2 and Ctrl-A 14B on the Apple II, "
+                               "then sends ProDOS and ADTPro over the serial card.")
+                 : std::string("Starts the server if it is not running, types CALL -151, plays ProDOS and starts "
+                               "it, then plays ADTPro and starts it."));
+    if (go && !preview_) {
+        bool up = live.busy();
+        if (!up) {
+            up = startServer(machine, port);
+            if (up && settingsNow_ && !readOnlyNow_) saveChoices(*settingsNow_, port);
+        }
+        if (up) {
+            autoStartKey_ = std::to_string(static_cast<int>(cable_)) + ":" + std::to_string(port ? port->slot : 0);
+            const double t = machine.machineSeconds();
+            autoStart_.begin(serial ? AdtAutoStart::serial(appleSlot(port), sscBaudCode(9600), appleIsIIc(port))
+                                    : AdtAutoStart::cassette(prodos->file, client->file, kClients[tapeClient_]),
+                             t >= 0.0 ? t : ImGui::GetTime());
+            followAutoStart(machine, port);
+        }
+    }
+    if (autoStart_.running()) {
+        wrapped(colour(pal.info), autoStart_.state() + "...");
+        if (ImGui::SmallButton("Cancel")) autoStart_.cancel();
+        tip("Stops typing and sending. On the Apple II, press F11 (Ctrl-Reset) to get the prompt back.");
+    } else if (!autoStart_.error().empty()) {
+        wrapped(colour(pal.danger), autoStart_.error());
+    } else if (autoStart_.finished()) {
+        wrapped(colour(pal.ok), serial ? "Done: lines of numbers scroll on the Apple II, then ProDOS and ADTPro "
+                                         "load by themselves and ADTPro's menu appears."
+                                       : "Done: ADTPro is starting on the Apple II in POM2.");
+    }
+    dim(serial ? "About a minute. If nothing happens, press F11 on the Apple II, get the ] prompt again and "
+                 "click once more."
+               : "About " + duration((prodos ? prodos->seconds : 0.0) + (client ? client->seconds : 0.0) + 15.0) +
+                     " of the machine's time - less at a faster speed (the speed menu).");
+    dim("To keep ADTPro for next time: in ADTPro, press F (FORMAT) to format a blank disk, then "
+        "R (RECEIVE) ADTPRO-2.1.0.DSK from the folder onto it. That disk starts ADTPro from then on.");
+    ImGui::Unindent(stepIndent());
+    ImGui::PopID();
+}
+
+// Once a frame (render): the one button's sequence goes on whatever the
+// window shows, on the cable and slot it was started for.
+void AdtProServerPanel::followAutoStart(AdtMachineAccess& machine, const AdtMachinePort* port)
+{
+    if (!autoStart_.running()) return;
+    (void)port;
+    const std::size_t colon = autoStartKey_.find(':');
+    const bool serial = autoStartKey_.substr(0, colon) == std::to_string(static_cast<int>(Cable::Serial));
+    const int slot = colon == std::string::npos ? 0 : std::atoi(autoStartKey_.c_str() + colon + 1);
+    struct Driver final : AdtAutoStart::Driver {
+        AdtProServerPanel& panel;
+        AdtMachineAccess&  machine;
+        bool               serial;
+        int                slot;
+        Driver(AdtProServerPanel& p, AdtMachineAccess& m, bool s, int sl) : panel(p), machine(m), serial(s), slot(sl) {}
+        bool type(const std::string& keys) override { return machine.typeKeys(keys); }
+        std::size_t keysPending() override { return machine.keysPending(); }
+        bool startLoader(std::string& error) override
+        {
+            AdtEngine* e = serial ? machine.engine(slot) : nullptr;
+            if (!e) { error = "The server on the serial card is not running any more."; return false; }
+            return e->startLoader(error);
+        }
+        bool play(AdtAudioBoot which, std::string& error) override
+        {
+            const BootFile& f = panel.bootFile(which);
+            if (!f.ok) { error = f.error; return false; }
+            if (!machine.playCassette(f.file.bytes, error)) return false;
+            // The bar shows it as a file played by hand.
+            panel.playTitle_ = f.file.title;
+            panel.playTotal_ = f.seconds;
+            panel.playSeen_ = false;
+            return true;
+        }
+        bool playing() override { return machine.cassette().sending; }
+        double now() override
+        {
+            const double t = machine.machineSeconds();
+            return t >= 0.0 ? t : ImGui::GetTime();
+        }
+    } driver(*this, machine, serial, slot);
+    autoStart_.advance(driver);
 }
 
 // The cassette's way to start an Apple II that has nothing: the Monitor's
@@ -157,15 +280,12 @@ void AdtProServerPanel::drawTapeBoot(AdtMachineAccess& machine, const Live& live
                         "before a disk loads. Then type:"
                       : "Switch the Apple II on and press Ctrl-Reset before a disk loads. Then type:");
     ImGui::Indent(stepIndent());
-    if (keysBox("monitor", {{"CALL -151", "then press Return: the prompt becomes *"}}, "CALL -151\n", onMachine))
-        typeOn(machine, "CALL -151\n");
+    keysBox("monitor", {{"CALL -151", "then press Return: the prompt becomes *"}}, "CALL -151\n");
     ImGui::Unindent(stepIndent());
     step(3, "ProDOS first. Type this line (0 is zero), press Return - the cursor disappears: the "
             "Apple II is listening - then click the button:");
     ImGui::Indent(stepIndent());
-    if (keysBox("readprodos", {{prodos.file.readCommand(), "then press Return"}}, prodos.file.readCommand() + "\n",
-                onMachine))
-        typeOn(machine, prodos.file.readCommand() + "\n");
+    keysBox("readprodos", {{prodos.file.readCommand(), "then press Return"}}, prodos.file.readCommand() + "\n");
     play("prodos", AdtAudioBoot::ProDOS, prodos);
     if (onMachine)
         dim("At the end the Apple II beeps and shows * again. If it shows ERR: press F11 (Ctrl-Reset), "
@@ -178,9 +298,7 @@ void AdtProServerPanel::drawTapeBoot(AdtMachineAccess& machine, const Live& live
     ImGui::Unindent(stepIndent());
     step(4, "Start ProDOS. Type this; a * prompt comes back:");
     ImGui::Indent(stepIndent());
-    if (keysBox("runprodos", {{prodos.file.runCommand(), "then press Return"}}, prodos.file.runCommand() + "\n",
-                onMachine))
-        typeOn(machine, prodos.file.runCommand() + "\n");
+    keysBox("runprodos", {{prodos.file.runCommand(), "then press Return"}}, prodos.file.runCommand() + "\n");
     ImGui::Unindent(stepIndent());
     step(5, "Now ADTPro itself. Choose which one, type its line, press Return, then click the button:");
     ImGui::Indent(stepIndent());
@@ -190,16 +308,12 @@ void AdtProServerPanel::drawTapeBoot(AdtMachineAccess& machine, const Live& live
             if (ImGui::Selectable(clientNames[i], i == tapeClient_)) tapeClient_ = i;
         ImGui::EndCombo();
     }
-    if (keysBox("readclient", {{client.file.readCommand(), "then press Return"}}, client.file.readCommand() + "\n",
-                onMachine))
-        typeOn(machine, client.file.readCommand() + "\n");
+    keysBox("readclient", {{client.file.readCommand(), "then press Return"}}, client.file.readCommand() + "\n");
     play("client", kClients[tapeClient_], client);
     ImGui::Unindent(stepIndent());
     step(6, "After the beep, start ADTPro. Type this:");
     ImGui::Indent(stepIndent());
-    if (keysBox("runclient", {{client.file.runCommand(), "then press Return"}}, client.file.runCommand() + "\n",
-                onMachine))
-        typeOn(machine, client.file.runCommand() + "\n");
+    keysBox("runclient", {{client.file.runCommand(), "then press Return"}}, client.file.runCommand() + "\n");
     if (!playError_.empty()) wrapped(colour(pal.danger), playError_);
     dim("Run inside POM2 on the unenhanced //e only. An Apple ][+ has the same tape code in its ROM, "
         "byte for byte, and was not run; the enhanced //e reads tapes through other code, which was "
@@ -249,15 +363,14 @@ void AdtProServerPanel::drawSpeediboot(AdtMachineAccess& machine, const AdtMachi
                 "This is the //c's printer port. ADTPro is used on the modem port: choose \"//c modem "
                 "port (slot 2)\" in step 1. (The printer port takes its commands with Ctrl-I instead of "
                 "Ctrl-A, and was not tried.)");
-    if (keysBox("keys",
+    keysBox("keys",
             {{in, "then press Return"},
              {"Ctrl-A", iic ? "hold Control and press A; a blinking ? appears"
                              : "hold Control and press A; the Apple II answers APPLE SSC:"},
              {speed, iic ? "no Return: the ? goes away" : "then press Return"}},
             // The keys themselves: Ctrl-A is $01, and on a //c no Return
             // after the speed.
-            in + "\n" + "\x01" + speed + (iic ? "" : "\n"), target_ == Target::Machine))
-        typeOn(machine, in + "\n" + "\x01" + speed + (iic ? "" : "\n"));
+            in + "\n" + "\x01" + speed + (iic ? "" : "\n"));
     ImGui::Unindent(stepIndent());
     step(4, "Then click here:");
     ImGui::Indent(stepIndent());

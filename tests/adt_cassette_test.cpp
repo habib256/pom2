@@ -26,6 +26,7 @@
 #include "Memory.h"
 #include "ResourcePaths.h"
 #include "adtpro/AdtAudioBootstrap.h"
+#include "adtpro/AdtAutoStart.h"
 #include "adtpro/AdtAudioCodec.h"
 #include "adtpro/AdtCassetteLine.h"
 
@@ -132,7 +133,16 @@ public:
         run(0.5);
         return lastLine().find("*") != std::string::npos;
     }
+    /// Ctrl-Reset: back to the ] prompt.
+    void ctrlReset()
+    {
+        cpu_.softReset();
+        mem_.resetSoftSwitchesWarm();
+        mem_.slotBus().reset();
+        run(0.5);
+    }
     void type(const std::string& keys) { mem_.pasteRawKeys(keys.data(), keys.size()); }
+    std::size_t keysPending() const { return mem_.pendingPasteSize(); }
 
     std::string screen()
     {
@@ -326,23 +336,41 @@ int scenario(const fs::path& work)
     {
         check(prodos.readCommand() == "2000.62E7R" && prodos.runCommand() == "2003G",
               "ProDOS: " + prodos.readCommand() + ", " + prodos.runCommand());
-        check(line.sendFile(prodos.bytes, adtaudio::kBootstrapLeaderCycles), "ProDOS is queued");
-        m.type(prodos.readCommand() + "\r");
-        m.run(prodos.seconds(adtaudio::kBootstrapLeaderCycles) + 2.0);
-        check(m.screen().find("ERR") == std::string::npos, "ProDOS is read without ERR");
-        m.type(prodos.runCommand() + "\r");
-        // [D] bootstrapaudio.apt: "This first boot stage should leave your
-        // screen ... with the cursor blinking after an asterisk prompt".
-        m.run(8.0);
-        const bool prompt = m.screen().find("PRODOS 8") != std::string::npos &&
-                            m.screen().find("*") != std::string::npos;
-        check(prompt, "2003G: ProDOS starts and leaves the Monitor's prompt");
-        if (!prompt) std::printf("%s", m.screen().c_str());
-        check(line.sendFile(client.bytes, adtaudio::kBootstrapLeaderCycles), "the cassette client is queued");
-        m.type(client.readCommand() + "\r");
-        m.run(client.seconds(adtaudio::kBootstrapLeaderCycles) + 2.0);
-        check(m.screen().find("ERR") == std::string::npos, "the client is read without ERR (" + client.readCommand() + ")");
-        m.type(client.runCommand() + "\r");
+        // The whole of it as the window's one button for the Apple II inside
+        // POM2 does it (AdtAutoStart): CALL -151, ProDOS queued and its line
+        // typed, read; 2003G; the client queued and read; 800G — on this
+        // machine's own time, the keys through the paste.
+        struct Driver final : AdtAutoStart::Driver {
+            Machine& m;
+            AdtCassetteLine& line;
+            const AdtAudioBootFile& prodos;
+            const AdtAudioBootFile& client;
+            double t = 0.0;
+            Driver(Machine& mm, AdtCassetteLine& l, const AdtAudioBootFile& p, const AdtAudioBootFile& c)
+                : m(mm), line(l), prodos(p), client(c) {}
+            bool type(const std::string& keys) override { m.type(keys); return true; }
+            std::size_t keysPending() override { return m.keysPending(); }
+            bool startLoader(std::string& error) override { error = "no serial here"; return false; }
+            bool play(AdtAudioBoot which, std::string&) override
+            {
+                return line.sendFile(which == AdtAudioBoot::ProDOS ? prodos.bytes : client.bytes,
+                                     adtaudio::kBootstrapLeaderCycles);
+            }
+            bool playing() override { return line.status().sending; }
+            double now() override { return t; }
+        } driver(m, line, prodos, client);
+        // The Monitor's prompt is the one button's starting point too: back
+        // to the ] prompt first (Ctrl-Reset), as a user would leave it.
+        m.ctrlReset();
+        check(m.lastLine().find("]") != std::string::npos, "Ctrl-Reset: the ] prompt");
+        AdtAutoStart autoStart;
+        autoStart.begin(AdtAutoStart::cassette(prodos, client, AdtAudioBoot::AudioClient), 0.0);
+        for (int i = 0; i < 6000 && autoStart.advance(driver); ++i) {
+            m.run(0.1);
+            driver.t += 0.1;
+        }
+        check(autoStart.finished(), "the one button's sequence ran to its end " + autoStart.error());
+        check(m.screen().find("ERR") == std::string::npos, "ProDOS and the client were read without ERR");
         up = m.runUntil("(R)ECEIVE", 20.0);
         check(up, "800G: ADTPro's cassette client shows its menu");
         if (!up) std::printf("%s", m.screen().c_str());

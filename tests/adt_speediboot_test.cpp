@@ -22,6 +22,7 @@
 #include "SlotCardFactory.h"
 #include "SuperSerialCard.h"
 #include "SystemProfile.h"
+#include "adtpro/AdtAutoStart.h"
 #include "adtpro/AdtBootstrap.h"
 #include "adtpro/AdtMachineTransport.h"
 
@@ -156,6 +157,7 @@ public:
     }
 
     void type(const std::string& keys) { mem_.pasteRawKeys(keys.data(), keys.size()); }
+    std::size_t keysPending() const { return mem_.pendingPasteSize(); }
 
     /// Power off and on: RAM lost, the disk in S6,D1 boots.
     void powerCycle()
@@ -246,15 +248,36 @@ int scenario(bool iic)
     check(m.bareMetal(), std::string(tag) + ": Ctrl-Reset gives the ] prompt");
 
     // [D] ADTPro: IN#2, then Ctrl-A 14B — Return on a Super Serial Card,
-    // none on a //c (its firmware takes the command on the B). In ONE paste,
-    // as the window's "Type them on the Apple II in POM2" sends it
-    // (AdtProServer_Apple.cpp): the paste's line-at-a-time hold keeps Ctrl-A
-    // back until IN#2 has been taken.
-    m.type(iic ? std::string("IN#2\r" "\x01" "14B") : std::string("IN#2\r" "\x01" "14B\r"));
-    m.run(1.0);
-    std::string err;
+    // none on a //c (its firmware takes the command on the B) — then the
+    // server's start-up program. Done by AdtAutoStart, the sequence behind
+    // the window's one button for the Apple II inside POM2, on this
+    // machine's own time: the keys in one paste (its line-at-a-time hold
+    // keeps Ctrl-A back until IN#2 has been taken), then the loader.
+    struct Driver final : pom2::AdtAutoStart::Driver {
+        Machine& m;
+        double   t = 0.0;
+        explicit Driver(Machine& machine) : m(machine) {}
+        bool type(const std::string& keys) override { m.type(keys); return true; }
+        std::size_t keysPending() override { return m.keysPending(); }
+        bool startLoader(std::string& error) override
+        {
+            pom2::AdtEngine* engine = m.engine();
+            return engine && engine->startLoader(error);
+        }
+        bool play(pom2::AdtAudioBoot, std::string& error) override { error = "no cassette here"; return false; }
+        bool playing() override { return false; }
+        double now() override { return t; }
+    } driver(m);
+    pom2::AdtAutoStart autoStart;
+    // 14: the Ctrl-A code of 9600 baud ([D] ADTPro's bootstrap page @ 2.1.0,
+    // "<ctrl-A>14B"; AdtProServerPanel::sscBaudCode).
+    autoStart.begin(pom2::AdtAutoStart::serial(2, 14, iic), 0.0);
+    for (int i = 0; i < 400 && autoStart.advance(driver); ++i) {
+        m.run(0.05);
+        driver.t += 0.05;
+    }
+    check(autoStart.finished(), std::string(tag) + ": the one button's sequence ran to its end " + autoStart.error());
     pom2::AdtEngine* e = m.engine();
-    check(e && e->startLoader(err), std::string(tag) + ": the server types the loader " + err);
     const bool client = m.runUntil("(R)ECEIVE", 90.0);
     check(client, std::string(tag) + ": the ADTPro client starts");
     if (!client) {
