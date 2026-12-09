@@ -18,6 +18,11 @@
 //   * after the closing ESC c the state is TR Table A-2's;
 //   * x1 and x8 host pacing give the same pages, at the same machine cycle
 //     (the host-pacing law).
+// The paper (ImageWriter_Paper.cpp) has its own job: one-inch labels, ESC v,
+// reverse feeds across perforations, a 20-inch form, ESC H 0000 — on endless
+// fanfold, a two-sheet stack and cut sheets, the harness loading paper and
+// pressing SELECT whenever the Error light comes on. Every numbered line must
+// come back once, in order, and every path must print the same sheets.
 // The address sanitizer pass is the SOAK_DIRECT_ONLY build of this file (see
 // DEV.md § ImageWriter II printer): the card paths need the whole core.
 
@@ -107,6 +112,36 @@ Job makeJob(int pages, int linesPerPage, bool softSelect)
     return j;
 }
 
+/// The paper's own job: forms that are not the sheet, and the head going back
+/// across a perforation. Sheets are not predicted here: every path must print
+/// the ones the reference path did.
+Job makePaperJob()
+{
+    const std::string E = "\x1B";
+    Job j;
+    int n = 0;
+    auto line = [&](const std::string& tail) {
+        char tok[16];
+        std::snprintf(tok, sizeof tok, "L%05d", ++n);
+        add(j, std::string(tok) + tail + "\r\n");
+    };
+    add(j, E + "H0144");                                      // one-inch labels (TR p. 61)
+    for (int k = 0; k < 14; ++k) { line(" label"); add(j, "\x0C"); }
+    add(j, E + "H1584\n\n\n" + E + "v");                      // 11 in, TOF half an inch down
+    for (int k = 0; k < 160; ++k) {
+        line(k % 3 ? " fanfold" : E + "a2 nlq" + E + "a1");
+        if (k % 25 == 24)                                     // back up three lines and down
+            add(j, E + "r\n\n\n" + E + "F0500*\r" + E + "f\n\n\n");
+    }
+    add(j, "\x0C" + E + "H2880");                              // a 20-inch form
+    for (int k = 0; k < 12; ++k) line(" long form");
+    add(j, "\x0C" + E + "H0000");                              // ignored
+    line(" after ESC H 0000");
+    add(j, "\x0C" + E + "c");
+    j.lines = n;
+    return j;
+}
+
 /// The numbered lines as printed, in page order (sheet, then Y), and whether
 /// any cancelled / dropped text reached the paper.
 std::vector<int> readBack(const std::vector<ImageWriter::GlyphRecord>& tap, bool& junk)
@@ -156,6 +191,20 @@ uint64_t hashPages(const ImageWriter& iw)
     return h;
 }
 
+/// Every numbered line once, in order, nothing cancelled; every byte taken.
+void checkLines(const Job& job, const Result& r, const char* what)
+{
+    bool ok = !r.junk && r.lines.size() == static_cast<size_t>(job.lines);
+    for (size_t i = 0; ok && i < r.lines.size(); ++i) ok = r.lines[i] == static_cast<int>(i + 1);
+    if (!ok) std::printf("    %s: %zu lines read back (want %d), junk=%d\n",
+                         what, r.lines.size(), job.lines, r.junk);
+    assert(ok && "every numbered line once, in order");
+    if (r.bytes != job.bytes.size())
+        std::printf("    %s: %llu bytes received (want %zu)\n", what,
+                    static_cast<unsigned long long>(r.bytes), job.bytes.size());
+    assert(r.bytes == job.bytes.size() && "no byte lost at paper out");
+}
+
 void checkInvariants(const Job& job, const Result& r, const char* what)
 {
     bool ok = !r.junk && r.lines.size() == static_cast<size_t>(job.lines);
@@ -202,16 +251,36 @@ Result runDirectInstant(const Job& job)
     return r;
 }
 
+struct Paper {
+    ImageWriter::PaperKind kind = ImageWriter::PaperKind::Fanfold;
+    int stack = 0;                    // 0 = endless
+};
+
+/// The user at the printer: the Error light is on, so paper goes in and
+/// SELECT is pressed ([B] Owner's Manual p. 41). Returns whether it did.
+bool tendPaper(ImageWriter& iw, int& loads)
+{
+    if (!iw.paperOut()) return false;
+    iw.loadPaper();
+    iw.setOnline(true);
+    ++loads;
+    return true;
+}
+
 /// Real speed in machine cycles, advanced in slices of `slice` cycles.
-Result runDirectPaced(const Job& job, uint64_t slice)
+Result runDirectPaced(const Job& job, uint64_t slice, Paper paper = {},
+                      ImageWriter::Speed speed = ImageWriter::Speed::Draft, int* loads = nullptr)
 {
     ImageWriter iw(72, ImageWriter::PaperSize::Letter);
     std::vector<ImageWriter::GlyphRecord> tap;
     iw.setGlyphTap(&tap);
-    iw.setSpeed(ImageWriter::Speed::Draft);
+    iw.setSpeed(speed);
+    iw.setPaperKind(paper.kind, paper.stack);
     iw.queueBytes(job.bytes.data(), job.bytes.size());
     uint64_t cycles = 0;
-    while (iw.busy()) { iw.advance(slice); cycles += slice; }
+    int tended = 0;
+    while (iw.busy()) { iw.advance(slice); cycles += slice; tendPaper(iw, tended); }
+    if (loads) *loads = tended;
     Result r;
     r.lines = readBack(tap, r.junk);
     r.sheets = iw.sheetsEjected();
@@ -228,7 +297,8 @@ Result runDirectPaced(const Job& job, uint64_t slice)
 // ends (the CPU thread's MachineTimeDevice::advanceTo) every `slice` cycles.
 enum class Path { Grappler, SscFree, SscHandshake, IIcHandshake };
 
-Result runCard(const Job& job, Path path, ImageWriter::Speed speed, uint64_t slice)
+Result runCard(const Job& job, Path path, ImageWriter::Speed speed, uint64_t slice,
+               Paper paper = {})
 {
     EmulationController controller;
     pom2::PrinterCoordinator cable;
@@ -236,6 +306,8 @@ Result runCard(const Job& job, Path path, ImageWriter::Speed speed, uint64_t sli
     std::vector<ImageWriter::GlyphRecord> tap;
     iw.setGlyphTap(&tap);
     iw.setSpeed(speed);
+    iw.setPaperKind(paper.kind, paper.stack);
+    int tended = 0;
     const bool grappler = path == Path::Grappler;
     const bool handshake = path != Path::SscFree;
     {
@@ -258,6 +330,8 @@ Result runCard(const Job& job, Path path, ImageWriter::Speed speed, uint64_t sli
         if (now >= nextSlice) {
             cable.mechanism()->advanceTo(st.memory(), true);
             nextSlice += slice;
+            auto lk = cable.mechanism()->lock();
+            tendPaper(iw, tended);
         }
     };
     {
@@ -286,6 +360,8 @@ Result runCard(const Job& job, Path path, ImageWriter::Speed speed, uint64_t sli
             if (!busy) break;
             run(st, 2000);
             cable.mechanism()->advanceTo(st.memory(), true);
+            auto lk = cable.mechanism()->lock();
+            tendPaper(iw, tended);
         }
     }
     Result r;
@@ -361,6 +437,44 @@ int main()
                 "(%.1f s of machine time, the guest held %llu polls)\n",
                 sh1.doneAtCycle / 1022727.0, static_cast<unsigned long long>(sh1.waits));
 #endif
+    // ── The paper: forms that are not the sheet, three kinds of paper ──
+    {
+        using K = ImageWriter::PaperKind;
+        const Job pj = makePaperJob();
+        const Paper endless{ K::Fanfold, 0 }, stack{ K::Fanfold, 2 }, cut{ K::CutSheet, 0 };
+        int loads = 0;
+        const Result ref = runDirectPaced(pj, 17030, endless, ImageWriter::Speed::Instant, &loads);
+        checkLines(pj, ref, "paper, fanfold");
+        assert(loads == 0 && ref.sheets >= 3);
+        const Result refx8 = runDirectPaced(pj, 8 * 17030, endless);
+        checkLines(pj, refx8, "paper, fanfold, real speed x8");
+        assert(refx8.pageHash == ref.pageHash && refx8.sheets == ref.sheets);
+
+        const Result st = runDirectPaced(pj, 17030, stack, ImageWriter::Speed::Instant, &loads);
+        checkLines(pj, st, "paper, two-sheet stacks");
+        assert(loads >= 1 && "the stack ran out and was reloaded");
+        const Result cs = runDirectPaced(pj, 17030, cut, ImageWriter::Speed::Draft, &loads);
+        checkLines(pj, cs, "paper, cut sheets");
+        assert(loads >= static_cast<int>(cs.sheets) - 1 && "a sheet loaded for every page");
+        std::printf("  ok: paper — labels, ESC v, reverse feeds across perforations, a "
+                    "20-in form: %zu fanfold sheets, %zu cut sheets (%d loads)\n",
+                    ref.sheets, cs.sheets, loads);
+#ifndef SOAK_DIRECT_ONLY
+        const Result pg = runCard(pj, Path::Grappler, ImageWriter::Speed::Draft, 17030, endless);
+        checkLines(pj, pg, "paper, Grappler+");
+        assert(pg.pageHash == ref.pageHash && pg.sheets == ref.sheets);
+        const Result gc = runCard(pj, Path::Grappler, ImageWriter::Speed::Draft, 17030, cut);
+        checkLines(pj, gc, "paper, Grappler+ + ACK, cut sheets");
+        assert(gc.pageHash == cs.pageHash && gc.sheets == cs.sheets &&
+               "BUSY held the guest while the paper was out");
+        const Result sc = runCard(pj, Path::SscHandshake, ImageWriter::Speed::Draft,
+                                  8 * 17030, cut);
+        checkLines(pj, sc, "paper, SSC + DTR, cut sheets");
+        assert(sc.pageHash == cs.pageHash && sc.sheets == cs.sheets &&
+               "DTR held the guest while the paper was out");
+        std::printf("  ok: paper through the Grappler+ and the SSC, the guest held at paper out\n");
+#endif
+    }
     std::printf("PASS\n");
     return 0;
 }

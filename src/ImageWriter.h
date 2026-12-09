@@ -443,12 +443,23 @@ public:
     /// Ticking Select also reselects a printer the guest deselected with
     /// DC3: [B] TR p. 193, "The DTR line is set true whenever the printer is
     /// selected either by the front-panel switch or by sending it a CONTROL-Q".
-    void setOnline(bool on) { online_ = on; if (on) softDeselected_ = false; }
+    /// Pressed after loading paper, it is what resumes; pressed with the
+    /// paper still out, "Each time you press the Select button, one line will
+    /// print" ([B] Owner's Manual p. 42).
+    void setOnline(bool on)
+    {
+        online_ = on;
+        if (on) { softDeselected_ = false; paperGrace_ = paperOut_; }
+    }
     bool online() const { return online_; }
 
     /// Powered and on line: what the serial handshake reports as "selected"
     /// (ImageWriterSerialLink.h).
-    bool selected() const { return powered_ && online_ && !softDeselected_ && !dipError(); }
+    bool selected() const
+    {
+        return powered_ && online_ && !softDeselected_ && !dipError() &&
+               (!paperOut_ || paperGrace_);
+    }
     /// Deselected by the guest's DC3 with switch A-5 open (ImageWriter_LineBuffer.cpp).
     bool softDeselected() const { return softDeselected_; }
     /// A guest `ESC c` came while a printed sheet was on the platen: the next
@@ -475,8 +486,9 @@ public:
     void setCableView(const CableView& v) { cableView_ = v; }
     const CableView& cableView() const { return cableView_; }
 
-    /// Test hook: every glyph printed — the sheet number, the head's Y and X,
-    /// the code — appended to `tap` (nullptr: off). A CTRL-X removes the
+    /// Test hook: every glyph printed — the sheet it lands on (numbered as
+    /// `sheetsEjected()` counts them), the head's Y on it and its X, the code —
+    /// appended to `tap` (nullptr: off). A CTRL-X removes the
     /// cancelled line's records, as it removes its ink. Lets a test read the
     /// printout back as text instead of from pixels.
     struct GlyphRecord { size_t sheet; double y, x; uint8_t ch; };
@@ -745,8 +757,51 @@ public:
     enum class PowerOnHold : uint8_t { None = 0, FormFeed, Select };
     void    powerOn(PowerOnHold held);
     bool    hexDump() const { return hexDump_; }
-    /// FORM FEED button: eject the sheet (ignored when it is still blank).
+    /// HOST convenience, NOT on the printer: tear the printed paper off —
+    /// the sheets on the platen go to the tray (a blank one is not ejected)
+    /// and a fresh sheet comes up with its top at the head, which is the new
+    /// top of form (ImageWriter_Paper.cpp). The panel's "Tear off", quit,
+    /// tests.
     void formFeed();
+    /// The front panel's FORM FEED: to the next top of form, only while
+    /// deselected ([B] Owner's Manual p. 42). False when it did nothing.
+    bool pressFormFeed();
+
+    // ─── The paper (ImageWriter_Paper.cpp) ───────────────────────────────
+    /// Fanfold (pin-fed, sheets joined at perforations) or cut sheets (one
+    /// sheet at a time through the pressure roller). Default fanfold.
+    enum class PaperKind : uint8_t { Fanfold = 0, CutSheet, Count };
+    /// `stackSheets` = sheets in a fanfold stack, 0 = endless (the default:
+    /// the paper never runs out). Changing either loads new paper.
+    void setPaperKind(PaperKind k, int stackSheets = 0);
+    PaperKind paperKind() const { return paperKind_; }
+    int stackSheets() const { return stackSheets_; }
+    /// The paper-out sensor tripped: the Error light ([B] TR p. 74, Owner's
+    /// Manual p. 41). The input buffer waits; nothing is lost.
+    bool paperOut() const { return paperOut_; }
+    /// No paper under the head (a cut sheet taken out, the stack ended).
+    bool noPaper() const { return noPaper_; }
+    /// The user puts paper in: a new cut sheet or fanfold stack. Printing
+    /// resumes when SELECT is pressed.
+    void loadPaper();
+    /// The paper-out sensor: ESC O off, ESC o on ([B] TR p. 74).
+    bool paperSensor() const { return paperSensor_; }
+    /// The fanfold sheet above the one under the head, still attached for a
+    /// reverse feed (ImageWriter_Paper.cpp); null when there is none.
+    const Page* previousSheet() const { return havePrev_ ? &prev_ : nullptr; }
+    /// Nothing printed on the paper still in the printer (this sheet and the
+    /// one above it).
+    bool platenBlank() const;
+    /// Paper out with no SELECT grace: the input buffer is held, not drained.
+    bool paperHolds() const { return paperOut_ && !paperGrace_; }
+    /// Where the head is on the paper, for the panel. Inches; `headY` and
+    /// `formTop` are measured from the top edge of the sheet under the head
+    /// (`formTop` may be negative: the form began on the sheet above).
+    struct PaperView {
+        double sheetH = 11.0, headY = 0.0, formTop = 0.0, formLength = 11.0;
+        bool hasPrevious = false, noPaper = false;
+    };
+    PaperView paperView() const;
     /// Power cycle: every setting back to factory defaults, sheet cleared.
     void resetPrinterHard();
     /// Power cycle *and* throw away the completed-sheet stack.
@@ -836,6 +891,7 @@ private:
         double   curX = 0, curY = 0, cpi = 12, actcpi = 12, columnCpi = 10;
         double   extraIntraSpace = 0, hmi = -1, lineSpacing = 1.0 / 6.0;
         double   leftMargin = 0.25, topMargin = 0, bottomMargin = 11, pageHeight = 11;
+        double   formTop = 0;                // formTopAbs_ (ESC v moves it)
         double   tabs[32]{};
         uint16_t style = 0;
         uint8_t  printRes = 2, color = 7 << 5, switcha = 0, switchb = ' ';
@@ -848,6 +904,7 @@ private:
     LineState            lineStart_;
     bool                 lineInked_ = true;      // false: the band is not saved yet
     int                  lineBandY0_ = 0;        // the band's first raster row
+    double               lineBandSheet_ = 0.0;   // sheetTopAbs_ when it was copied
     std::vector<uint8_t> lineBand_;              // its pixels before the first dot
     bool                 softDeselected_ = false;
     bool                 hexDump_ = false;       // powerOn(PowerOnHold::Select)
@@ -1148,6 +1205,25 @@ private:
     void resetPrinter(bool keepPaper = false, bool softReset = false);
     void rebuildPage();
     void newPage(bool save, bool resetx);
+    /// ESC v: the top of form where the head is.
+    void setTopOfForm();
+    // ImageWriter_Paper.cpp — sheets in, sheets out.
+    void retireSheet(Page& sheet);
+    void syncPaper(bool finalize);
+    void normaliseForm();
+    void restartStack();
+    Page      prev_;                    // the sheet above the head, still attached
+    bool      havePrev_ = false;
+    double    sheetTopAbs_ = 0.0;       // top edge of current_ on the strip, inches
+    double    formTopAbs_  = 0.0;       // top of form on the strip (curY_ = 0 there)
+    double    paperEndAbs_ = -1.0;      // trailing edge of the paper, < 0 = endless
+    PaperKind paperKind_ = PaperKind::Fanfold;
+    int       stackSheets_ = 0;
+    bool      noPaper_ = false;
+    bool      paperOut_ = false;        // the sensor tripped: Error light, deselected
+    bool      paperSensor_ = true;      // ESC O off / ESC o on (TR p. 74)
+    bool      paperGrace_  = false;     // SELECT pressed with paper out: one line
+    bool      unidirectional_ = false;  // ESC > (TR p. 63)
     void updateSwitch();
     void updateMetrics();
     void selectDefaultMap();

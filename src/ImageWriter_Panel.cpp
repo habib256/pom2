@@ -52,9 +52,11 @@ bool ImageWriter::pressPrintQuality()
 
 bool ImageWriter::pressLineFeed()
 {
-    // [F] Holding the button ("repeated line feeds up to four times. After
-    // the fourth line feed, the printer automatically performs a form feed")
-    // is not modelled: the panel offers single presses.
+    // One press, one line. Held, [B] Owner's Manual p. 43 (read on the page
+    // image): "the printer will perform repeated line feeds up to four
+    // times. After the fourth line feed, the printer automatically performs
+    // a form feed. When the Select light is on, pressing the Line Feed button
+    // has no effect" — the panel repeats the press (ImageWriter_ImGui.cpp).
     if (selected() || !powered_) return false;
     lineFeed();
     return true;
@@ -68,11 +70,25 @@ bool ImageWriter::pressLineFeed()
 // color ribbon, this test will print all the colors the ImageWriter II can
 // generate"; [B] TR p. 21: the printout gives "the current switch positions
 // ... DIPSW1(00000100) DIPSW2(1100)", and "RAM = 32KB" with the 32K option.
-// [F] The page itself is printed in neither manual: the switch line, then
-// the printable set $20-$7E one line a pass, the ribbon's seven colours in
-// turn, half a page ("Let the ImageWriter II print a half a page or so",
-// p. 61), is POM2's layout. The real test runs until the power goes off.
-// Settled by: a self-test printout of a real ImageWriter II.
+// [B] Apple, Technical Procedures ImageWriter II, "Basics" 1.8 (rev. May
+// 91, archive.org Apple_Technical_Procedures_ImageWriter_II, page image):
+// "The first part of the printout shows the ROM revision number, the DIP
+// switch settings, and whether an option card is installed. Then the
+// printer prints the character set continuously. (If you are using a
+// colored ribbon, the printer alternates the color of each line.)" — the
+// Service Source's "Self-Test" page says the same and draws identical lines.
+// [C] The header's words and layout are the ROM's own strings, read in a
+// uPD7810 listing of a 32 KB ImageWriter II ROM (github.com/RealDeuce/
+// iw2analysis @ d05862c0, strings at 0x26D2, routine 0x222E-0x22A0, read by
+// a third party and not checked against a printout): "SELF TEST",
+// "ROMREV(04)", the switch line with ",'1=ON,0=OFF'", "RAM= nn KB  AT=ON|OFF",
+// each indented twenty columns and followed by two line feeds. "04" is that
+// dump's revision; others print theirs. [F] What is kept: no printout of a
+// real self-test was found, so the 20-column indent (the analyst's reading
+// of one instruction), the RAM line without an option card ("0 KB") and the
+// length — half a page ("Let the ImageWriter II print a half a page or so",
+// p. 61); the real test runs until the power goes off. Settled by: a
+// self-test printout of a real ImageWriter II.
 //
 // Hex dump: [B] TR pp. 16-17: "turn the printer off, press the SELECT button,
 // and hold that button down while you turn the printer back on. Then run the
@@ -99,8 +115,11 @@ std::vector<uint8_t> ImageWriter::selfTestStream() const
 {
     std::vector<uint8_t> out;
     auto add = [&](const std::string& t) { out.insert(out.end(), t.begin(), t.end()); };
-    add(dipActive_.selfTestLine());
-    add("\n\n");                         // LF: CR insertion is on (Table A-1)
+    const std::string indent(20, ' ');
+    add(indent + "SELF TEST\n\n");     // LF: CR insertion is on (Table A-1)
+    add(indent + "ROMREV(04)\n\n");
+    add(indent + dipActive_.selfTestLine() + ",'1=ON,0=OFF'\n\n");
+    add(indent + "RAM= 0 KB  AT=OFF\n\n");
     const bool colour = ribbon_ == Ribbon::FourColour && modelProfile().colourRibbon;
     for (int pass = 0; pass < 30; ++pass) {
         if (colour) add(std::string("\x1BK") + static_cast<char>('0' + pass % 7));
@@ -139,6 +158,20 @@ std::string ImageWriter::panelStatus(bool haveSource) const
         return "Error light: SW2-4 says an option card is fitted and none is — open "
                "that switch in Printer settings > DIP switches, then POWER off and on" +
                (cv.held ? held : lost);
+    // [B] Owner's Manual p. 41: "When the Error light is on continuously, the
+    // ImageWriter II has run out of paper. Load the appropriate paper and
+    // press the Select button to continue printing."
+    if (paperOut_)
+        return std::string("Error light: out of paper — Load paper, then tick Select; "
+                           "what is in the printer's buffer waits") +
+               (paperGrace_ ? " (Select pressed: one more line)" : "") +
+               (cv.held ? held
+                        : haveSource ? std::string(" — with no handshake, what the Apple II "
+                                                   "sends past the buffer is lost")
+                                     : std::string());
+    if (noPaper_)
+        return "No paper under the head: it prints on the bare platen (ESC O turned "
+               "the paper-out sensor off) — Load paper";
     if (softDeselected_)
         return "Deselected by the Apple II (DC3, switch A-5 open) — tick Select to "
                "reselect it" + (cv.held ? held : std::string(" — until then, all but DC1 is dropped"));
@@ -161,9 +194,9 @@ std::string ImageWriter::panelStatus(bool haveSource) const
     }
     if (continuingSheet_ && sheetInked_)
         return "A new job (ESC c) is continuing on the printed sheet on the platen — "
-               "FORM FEED sends it to the tray";
+               "Tear off sends it to the tray";
     if (sheetInked_)
-        return "A printed sheet is on the platen — FORM FEED sends it to the tray";
+        return "A printed sheet is on the platen — Tear off sends it to the tray";
     return std::string();
 }
 
@@ -200,10 +233,12 @@ void ImageWriter::applyDipDefaults()
         style_ |= kStyleProp; break;
     }
     // Page length "Per DIP switch 1-4", 11 or 12 in — unless POM2's
-    // stand-in has the form follow the paper (setFormFollowsPaper). A form
-    // longer than the sheet raster is cut to it.
+    // stand-in has the form follow the paper (setFormFollowsPaper). It is a
+    // FORM length: a 12-inch form on 11-inch paper drifts an inch a form
+    // against the perforations, as it would on the printer
+    // (ImageWriter_Paper.cpp).
     if (!formFollowsPaper_) {
-        pageHeightIn_ = std::min(defaultPageHeight_, d.form12() ? 12.0 : 11.0);
+        pageHeightIn_ = d.form12() ? 12.0 : 11.0;
         bottomMargin_ = pageHeightIn_;
     }
     serialProtocol_ = d.xonXoff() ? ImageWriterSerialLink::Protocol::XonXoff

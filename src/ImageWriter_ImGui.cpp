@@ -93,6 +93,39 @@ std::string uniqueStem(const std::string& dir, const char* prefix,
     return base;                       // pathological — 1000 in one second
 }
 
+// The paper still in the printer, as the user would see it on the desk:
+// where each form begins (`ESC v`, `ESC H`, DIP SW1-4 — blue, dashed, across
+// the sheet) and the print line (a red mark in the pin-feed strip).
+// `sheetTopIn` is this sheet's top edge relative to the sheet under the head
+// (0, or minus a sheet for the one above it).
+void drawFormMarks(const ImVec2& p0, float totalW, float pxPerIn,
+                   const ImageWriter::PaperView& pv, double sheetTopIn, bool head)
+{
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImU32 kTof  = IM_COL32( 70, 120, 200, 200);
+    const ImU32 kHead = IM_COL32(210,  40,  40, 230);
+    if (pv.formLength > 0.0 && pv.formLength * pxPerIn >= 6.0) {
+        const double first = std::ceil((sheetTopIn - pv.formTop) / pv.formLength);
+        for (int k = 0; k < 400; ++k) {
+            const double y = pv.formTop + (first + k) * pv.formLength - sheetTopIn;
+            if (y > pv.sheetH + 1e-9) break;
+            const float sy = p0.y + static_cast<float>(y) * pxPerIn;
+            for (float x = 0.0f; x < totalW; x += 10.0f)
+                dl->AddLine(ImVec2(p0.x + x, sy),
+                            ImVec2(p0.x + std::min(totalW, x + 5.0f), sy), kTof, 1.0f);
+        }
+    }
+    if (head && !pv.noPaper) {
+        const float hy = p0.y + static_cast<float>(pv.headY - sheetTopIn) * pxPerIn;
+        const float s = std::max(4.0f, 0.12f * pxPerIn);
+        dl->AddTriangleFilled(ImVec2(p0.x, hy - s), ImVec2(p0.x + 1.6f * s, hy),
+                              ImVec2(p0.x, hy + s), kHead);
+        dl->AddTriangleFilled(ImVec2(p0.x + totalW, hy - s),
+                              ImVec2(p0.x + totalW - 1.6f * s, hy),
+                              ImVec2(p0.x + totalW, hy + s), kHead);
+    }
+}
+
 } // namespace
 
 ImageWriter_ImGui::~ImageWriter_ImGui() { shutdown(); }
@@ -329,13 +362,17 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
     }
 
     // ─── Front panel ─────────────────────────────────────────────────────
-    if (ImGui::Button(ICON_FA_ARROW_ROTATE_RIGHT " Form feed")) {
+    if (ImGui::Button(ICON_FA_SCISSORS " Tear off")) {
+        iw.notifyTearOff();
         iw.formFeed();
         follow_ = true;
     }
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Eject the sheet in progress onto the stack.\n"
-                          "A blank sheet is not ejected (like the real button).");
+        ImGui::SetTooltip("Not on the printer: POM2 tears the printed paper off "
+                          "and puts it on the stack\n(and in the print history); "
+                          "fresh paper comes up with its top edge at the head.\n"
+                          "A blank sheet is not kept. The printer's own FORM FEED "
+                          "is with its buttons below.");
     ImGui::SameLine();
     if (ImGui::Button(ICON_FA_ROTATE_LEFT " Reset printer")) {
         iw.resetPrinterHard();
@@ -394,31 +431,36 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
     // same reason.
     struct Selection {
         size_t nDone  = 0;   // completed sheets on the stack
+        bool   prev   = false; // + the fanfold sheet above the head, still attached
         int    nTotal = 1;   // + the one under the head
         int    shown  = 0;   // 0 .. nTotal-1
     };
     auto resolve = [&]() -> Selection {
         Selection s;
         s.nDone  = iw.completedPageCount();
-        s.nTotal = static_cast<int>(s.nDone) + 1;
+        s.prev   = iw.previousSheet() != nullptr;
+        s.nTotal = static_cast<int>(s.nDone) + (s.prev ? 1 : 0) + 1;
         // "Follow" means "show me what is being printed". After a form feed
         // the sheet under the head is blank and the interesting one is on
         // the stack, so follow the last *inked* sheet until the new one
         // gets ink — otherwise a one-page job looks like it printed nothing
         // at all.
         if (follow_) {
-            viewPage_ = (s.nDone > 0 && iw.currentPageBlank())
-                            ? static_cast<int>(s.nDone) - 1
+            viewPage_ = (s.nTotal > 1 && iw.currentPageBlank())
+                            ? s.nTotal - 2
                             : -1;
         }
-        s.shown = (viewPage_ < 0) ? static_cast<int>(s.nDone) : viewPage_;
+        s.shown = (viewPage_ < 0) ? s.nTotal - 1 : viewPage_;
         s.shown = std::clamp(s.shown, 0, s.nTotal - 1);
         return s;
     };
-    auto sheet = [&iw](const Selection& s) -> const ImageWriter::Page& {
-        return (s.shown < static_cast<int>(s.nDone))
-                   ? iw.completedPage(static_cast<size_t>(s.shown))
-                   : iw.currentPage();
+    auto sheetAt = [&iw](const Selection& s, int i) -> const ImageWriter::Page& {
+        if (i < static_cast<int>(s.nDone)) return iw.completedPage(static_cast<size_t>(i));
+        if (s.prev && i == static_cast<int>(s.nDone)) return *iw.previousSheet();
+        return iw.currentPage();
+    };
+    auto sheet = [&sheetAt](const Selection& s) -> const ImageWriter::Page& {
+        return sheetAt(s, s.shown);
     };
     // A completed sheet's texture key includes droppedPageCount(): when the
     // cap drops the oldest sheet every index renames a different page, and a
@@ -655,7 +697,26 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
                         iw.pressPrintQuality();
                     ImGui::SameLine();
                 }
-                if (ImGui::Button("Line feed##panelLf")) iw.pressLineFeed();
+                // LINE FEED: a line on the press; held, a line every half
+                // second up to four, then a form feed (Owner's Manual p. 43;
+                // [F] the repeat interval is not in the manual).
+                ImGui::Button("Line feed##panelLf");
+                if (ImGui::IsItemActivated()) {
+                    lfHeldFeeds_ = iw.pressLineFeed() ? 1 : 0;
+                } else if (ImGui::IsItemActive() && lfHeldFeeds_ > 0 && lfHeldFeeds_ <= 4) {
+                    const float held = ImGui::GetIO().MouseDownDuration[ImGuiMouseButton_Left];
+                    if (held >= 0.5f * static_cast<float>(lfHeldFeeds_)) {
+                        if (lfHeldFeeds_ < 4) iw.pressLineFeed();
+                        else                  { iw.pressFormFeed(); follow_ = true; }
+                        ++lfHeldFeeds_;
+                    }
+                } else if (!ImGui::IsItemActive()) {
+                    lfHeldFeeds_ = 0;
+                }
+                ImGui::SameLine();
+                // The printer's own FORM FEED: to the next top of form, only
+                // while deselected (Owner's Manual p. 42).
+                if (ImGui::Button("Form feed##panelFf")) { iw.pressFormFeed(); follow_ = true; }
                 ImGui::EndDisabled();
                 ImGui::EndGroup();
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
@@ -773,9 +834,53 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
             }
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip(
-                    "Continuous tractor paper, in 1/4\" steps. The form length "
-                    "the guest sets with ESC H\noverrides this for pagination; "
-                    "changing either restarts the sheet in progress.");
+                    "The paper, in 1/4\" steps: a sheet is what the tray, the PNG, "
+                    "the PDF and the history hold.\nThe FORM is the program's "
+                    "(ESC H, ESC v, DIP SW1-4) and may be shorter or longer;\n"
+                    "changing the paper restarts the sheet in progress.");
+        }
+
+        // Fanfold or cut sheets, and how much of it (ImageWriter_Paper.cpp).
+        {
+            int kind = static_cast<int>(iw.paperKind());
+            int stack = iw.stackSheets();
+            bool finite = stack > 0;
+            ImGui::SetNextItemWidth(240);
+            bool ch = ImGui::Combo("Paper kind", &kind,
+                                   "Fanfold (pin-fed, sheets joined)\0"
+                                   "Cut sheets (one at a time)\0");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(
+                    "Fanfold: the sheet above stays attached, so a reverse line "
+                    "feed can go back onto it.\nCut sheets: each sheet ends on "
+                    "its own; past its bottom edge the paper-out sensor stops "
+                    "the printer\n(Load paper, then Select). ESC O turns the "
+                    "sensor off: the head then prints on the bare platen.");
+            if (kind == 0) {
+                ch |= ImGui::Checkbox("Stack of", &finite);
+                ImGui::SameLine();
+                ImGui::BeginDisabled(!finite);
+                ImGui::SetNextItemWidth(110);
+                int n = std::max(1, stack);
+                if (ImGui::InputInt("sheets##iwStack", &n)) { stack = std::clamp(n, 1, 9999); ch = true; }
+                ImGui::EndDisabled();
+                if (!finite) stack = 0;
+                else if (stack == 0) stack = 100;
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                    ImGui::SetTooltip("Unticked: the paper never runs out (the "
+                                      "default). Ticked: when the stack ends the "
+                                      "Error light comes on.");
+            }
+            if (ch) {
+                iw.setPaperKind(static_cast<ImageWriter::PaperKind>(kind), stack);
+                texPage_ = -2;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Load paper")) { iw.loadPaper(); texPage_ = -2; }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Put a new sheet or a new stack in, its top "
+                                  "edge at the print line.\nAfter paper out, "
+                                  "press Select to go on: nothing was lost.");
         }
 
         ImGui::Separator();
@@ -1040,6 +1145,11 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
             std::vector<const ImageWriter::Page*> sheets;
             for (size_t i = 0; i < sel.nDone; ++i)
                 sheets.push_back(&iw.completedPage(i));
+            if (const ImageWriter::Page* above = iw.previousSheet()) {
+                if (std::any_of(above->pix.begin(), above->pix.end(),
+                                [](uint8_t v) { return v != 0; }))
+                    sheets.push_back(above);
+            }
             if (!iw.currentPageBlank())
                 sheets.push_back(&iw.currentPage());
             if (sheets.empty()) {
@@ -1174,8 +1284,10 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
     // not ink — they're decoration around the raster, so the page
     // bitmap and the "Save sheet as PNG" export stay pure printable
     // area. (Apple, *ImageWriter II Owner's Manual*, "Paper".)
-    auto drawSheet = [](const ImVec2& p0, int w, int h, int dpi, float scale,
-                        unsigned texId) {
+    // Cut sheets have no pin-feed strips: the same margins, bare paper.
+    const bool pinFeed = iw.paperKind() == ImageWriter::PaperKind::Fanfold;
+    auto drawSheet = [pinFeed](const ImVec2& p0, int w, int h, int dpi, float scale,
+                               unsigned texId) {
         const float stripPx  = 0.5f  * dpi;     // pin-feed strip
         const float holeR    = 0.078f * dpi;    // ⌀ ~4 mm
         const float holePitch= 0.5f  * dpi;     // holes on 1/2" centres
@@ -1187,10 +1299,11 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
         const ImU32 kHole  = IM_COL32( 42,  42,  46, 255);
         const ImU32 kPerf  = IM_COL32(196, 192, 182, 255);
 
-        dl->AddRectFilled(p0, p1, kPaper);
+        dl->AddRectFilled(pinFeed ? p0 : ImVec2(p0.x + stripPx * scale, p0.y),
+                          pinFeed ? p1 : ImVec2(p1.x - stripPx * scale, p1.y), kPaper);
 
         // Sprocket holes down both strips.
-        for (float y = holePitch * 0.5f; y < h; y += holePitch) {
+        for (float y = holePitch * 0.5f; pinFeed && y < h; y += holePitch) {
             const float cy = p0.y + y * scale;
             for (int side = 0; side < 2; ++side) {
                 const float cx = p0.x + (side ? totalW - stripPx * 0.5f
@@ -1214,10 +1327,12 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
                             ImVec2(p0.x + (x + 0.03f * dpi) * scale, sy),
                             kPerf, 1.0f);
         };
-        dottedV(stripPx);
-        dottedV(stripPx + w);
-        dottedH(0.0f);
-        dottedH(static_cast<float>(h));
+        if (pinFeed) {
+            dottedV(stripPx);
+            dottedV(stripPx + w);
+            dottedH(0.0f);
+            dottedH(static_cast<float>(h));
+        }
 
         if (texId)
             dl->AddImage(static_cast<ImTextureID>(static_cast<intptr_t>(texId)),
@@ -1276,20 +1391,33 @@ void ImageWriter_ImGui::render(bool* open, ImageWriter& iw,
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 0.0f));
         const int frame = ImGui::GetFrameCount();
         std::vector<float> tops(static_cast<size_t>(sel.nTotal) + 1, 0.0f);
+        const ImageWriter::PaperView pv = iw.paperView();
+        const int liveIdx = sel.nTotal - 1;
         for (int i = 0; i < sel.nTotal; ++i) {
             const bool done = i < static_cast<int>(sel.nDone);
-            const ImageWriter::Page& pg =
-                done ? iw.completedPage(static_cast<size_t>(i)) : live;
+            const bool above = !done && i < liveIdx;     // the attached sheet
+            const ImageWriter::Page& pg = sheetAt(sel, i);
             const float w = (pg.w + 2.0f * stripPx) * scale;
             const float h = pg.h * scale;
             tops[static_cast<size_t>(i)] = ImGui::GetCursorPosY();
             const ImVec2 p0 = ImGui::GetCursorScreenPos();
-            if (pg.w > 0 && pg.h > 0 &&
+            if (i == liveIdx && pv.noPaper) {
+                // Past the end of the paper: the bare platen.
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                dl->AddRectFilled(p0, ImVec2(p0.x + w, p0.y + h), IM_COL32(40, 40, 44, 255));
+                dl->AddText(ImVec2(p0.x + 12.0f, p0.y + 12.0f), IM_COL32(230, 140, 60, 255),
+                            "No paper in the printer: Load paper, then Select");
+            } else if (pg.w > 0 && pg.h > 0 &&
                 ImGui::IsRectVisible(p0, ImVec2(p0.x + w, p0.y + h))) {
-                const int key = done
-                    ? static_cast<int>(iw.droppedPageCount()) + i : -1;
+                const int key = done ? static_cast<int>(iw.droppedPageCount()) + i
+                              : above ? -3 : -1;
                 drawSheet(p0, pg.w, pg.h, dpi, scale,
                           sheetTexture(pg, key, iw.revision(), frame));
+                // The sheets still in the printer: where each form begins
+                // (blue, dashed) and the print head (red, in the margin).
+                if (i == liveIdx || above)
+                    drawFormMarks(p0, w, scale * dpi, pv, above ? -pv.sheetH : 0.0,
+                                  i == liveIdx);
             }
             ImGui::Dummy(ImVec2(w, h));
         }

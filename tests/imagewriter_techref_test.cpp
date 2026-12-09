@@ -352,8 +352,9 @@ void testDipSwitches()
         p.printBytes(reinterpret_cast<const uint8_t*>("X\x0C"), 2);
         assert(std::fabs(p.status().headY - 0.5) < 1e-9);
     }
-    // SW1-4 with the form no longer following the paper: 12 in on Legal.
-    auto linesPerPage = [](bool follow) {
+    // SW1-4 with the form no longer following the paper: a 12-in form on
+    // 14-in Legal — a FORM FEED goes 12 in down the same sheet.
+    auto formLength = [](bool follow) {
         ImageWriterDip twelve;
         twelve.sw1 |= 0x08;
         ImageWriter p(72, ImageWriter::PaperSize::Legal);
@@ -361,12 +362,11 @@ void testDipSwitches()
         p.setFormFollowsPaper(follow);
         p.resetPrinterHard();
         p.printChar('X');
-        int lf = 0;
-        while (p.completedPageCount() == 0 && lf < 200) { p.printChar(0x0A); ++lf; }
-        return lf;
+        p.printChar(0x0C);
+        return p.sheetsEjected() * 14.0 + p.status().headY;
     };
-    assert(linesPerPage(false) == 72 && "12 in at 6 lines an inch");
-    assert(linesPerPage(true) == 84 && "the stand-in: Legal's 14 in");
+    assert(std::fabs(formLength(false) - 12.0) < 1e-9 && "SW1-4: 12 in");
+    assert(std::fabs(formLength(true) - 14.0) < 1e-9 && "the stand-in: Legal's 14 in");
     // SW2-4 closed with no option card: the Error light, nothing printed.
     {
         ImageWriterDip opt;
@@ -425,12 +425,18 @@ void testSelfTestAndHexDump()
 
     ImageWriter st(72, ImageWriter::PaperSize::Letter);
     st.powerOn(ImageWriter::PowerOnHold::FormFeed);
-    const std::string head = "DIPSW1(00000100) DIPSW2(1100)";
     assert(st.pendingBytes() > 30 * 95 && "the self-test is a job of its own");
     st.flushPending();
     assert(!st.currentPageBlank());
-    assert(std::string(st.rawStream().begin(), st.rawStream().begin() + head.size()) == head &&
-           "it opens with the switch line of TR p. 21");
+    // Technical Procedures 1.8: ROM revision, switches, option card, then
+    // the character set; the words are the ROM's (iw2analysis), the switch
+    // line TR p. 21's.
+    const std::string raw(st.rawStream().begin(), st.rawStream().end());
+    const std::string pad(20, ' ');
+    assert(raw.rfind(pad + "SELF TEST\n\n" + pad + "ROMREV(04)\n\n" + pad +
+                     "DIPSW1(00000100) DIPSW2(1100),'1=ON,0=OFF'\n\n" + pad +
+                     "RAM= 0 KB  AT=OFF\n\n", 0) == 0 &&
+           "the header: SELF TEST, ROMREV, the switch line of TR p. 21, RAM");
     std::printf("  ok: self-test and hex dump at power-on\n");
 }
 
@@ -438,7 +444,7 @@ void testSelfTestAndHexDump()
 // trailing form feed vanished the moment the next program sent its init".
 // With ESC c moving no paper (TR p. 87) the report stays on the platen, the
 // next job prints below it on the same sheet, and the sheet reaches the tray
-// at the next form feed, at the FORM FEED button, and across a power-off.
+// at the next form feed, at Tear off, and across a power-off.
 void testShortReportIsNotLost()
 {
     auto job1 = std::string("REPORT\r\n");
@@ -479,9 +485,33 @@ void testShortReportIsNotLost()
 
 } // namespace
 
+// [A] Apple's print sample No. 1792842 (measured on its scan): MouseText
+// under a proportional pitch advances 16 dot columns of that density.
+// [B] TR p. 6: an unknown ESC letter is dropped with the ESC, a control
+// byte included.
+void testMouseTextProportionalAndUnknownEscape()
+{
+    for (const char* pitch : { "P", "p" }) {
+        auto iw = run({});
+        const double unit = pitch[0] == 'P' ? 160.0 : 144.0;
+        const std::string job = std::string("\x1B") + pitch + "\x1B&";
+        iw->printBytes(reinterpret_cast<const uint8_t*>(job.data()), job.size());
+        const double x0 = iw->status().headX;
+        iw->printChar('@');                       // MouseText under ESC &
+        assert(near(iw->status().headX - x0, 16.0 / unit) && "16 columns of the pitch");
+    }
+    auto iw = run({});
+    const double x0 = iw->status().headX, y0 = iw->status().headY;
+    iw->printBytes(reinterpret_cast<const uint8_t*>("\x1B" "j\x1B\r"), 4);
+    assert(near(iw->status().headX, x0) && near(iw->status().headY, y0) &&
+           iw->currentPageBlank() && "ESC j and ESC CR: both bytes ignored");
+    std::printf("  ok: proportional MouseText, unknown ESC\n");
+}
+
 int main()
 {
     std::printf("ImageWriter II vs the Technical Reference\n");
+    testMouseTextProportionalAndUnknownEscape();
     testSwitchBytesAreEightBit();
     testSoftResetMovesNoPaper();
     testCustomLoadLeavesEighthBitSwitch();

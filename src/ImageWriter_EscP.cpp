@@ -237,9 +237,9 @@ bool ImageWriter::processEpsonChar(uint8_t ch)
         lineFeed();
         return true;
     case 0x0C:                                                        // FF
-        // `newPage(true, …)`, NOT `formFeed()`. `formFeed()` is the FRONT
-        // PANEL button and carries the panel's rule — "don't eject a sheet
-        // nothing was printed on". A form feed in the DATA STREAM is paper
+        // `newPage(true, …)`, NOT `formFeed()`. `formFeed()` is the host's
+        // tear-off and carries its rule — "keep no sheet nothing was printed
+        // on". A form feed in the DATA STREAM is paper
         // motion the guest asked for, and the C. Itoh head at :1642 ejects
         // unconditionally for exactly that reason (pinned by
         // imagewriter_smoke's `ESC R 999 <FF>` case, which asserts all 999
@@ -306,6 +306,7 @@ void ImageWriter::epsonVerticalTab()
     }
     if (sound_) sound_->paperFeed(topMargin_ + next - curY_);
     curY_ = topMargin_ + next;
+    syncPaper(false);
 }
 
 // One byte of an ESC D / ESC B / ESC b list. NUL, or a value not above the
@@ -418,6 +419,7 @@ void ImageWriter::execEpsonEscape()
         // curY_ past the bottom margin and fillDots then clipped every
         // following band silently until the next CR/LF-driven eject.
         if (curY_ > bottomMargin_ - lineSpacing_) newPage(true, false);
+        else syncPaper(false);           // a form may straddle a perforation
         break;
     case 0x6A:                                     // ESC j n  reverse feed
         curY_ = std::max(topMargin_, curY_ - static_cast<double>(p0) / 216.0);
@@ -433,11 +435,11 @@ void ImageWriter::execEpsonEscape()
         const double len = (epsonCount_ >= 2)
                                ? static_cast<double>(epsonParams_[1])
                                : lines * lineSpacing_;
-        // Clamped to the PHYSICAL sheet, not to kMaxPaperLengthIn — same rule
-        // and same reason as the C. Itoh `ESC H` at :1610. A form longer than
-        // the mounted paper has everything past the raster dropped silently by
-        // fillDots and its eject deferred to the guest's form length, so a
-        // 14"-fanfold driver on a Letter tray lost ~3" of every page.
+        // Clamped to the PHYSICAL sheet, not to kMaxPaperLengthIn: a 14"
+        // fanfold driver on a Letter tray once lost ~3" of every page. The
+        // C. Itoh head no longer needs the clamp — its forms run across the
+        // perforations (ImageWriter_Paper.cpp) — but this head's page model
+        // was not reviewed against an FX-80 manual for it, so it keeps it.
         pageHeightIn_ = std::clamp(len, 1.0, defaultPageHeight_);
         bottomMargin_ = pageHeightIn_;
         topMargin_    = 0.0;

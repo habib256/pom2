@@ -349,6 +349,9 @@ void MainWindow::persistSession(bool flushMedia, bool publishSettings)
     settings->setInt   ("imagewriter_dip_sw2", imageWriter->dip().sw2);
     settings->setBool  ("imagewriter_form_follows_paper",
                         imageWriter->formFollowsPaper());
+    settings->setInt   ("imagewriter_paper_kind",
+                        static_cast<int>(imageWriter->paperKind()));
+    settings->setInt   ("imagewriter_paper_stack", imageWriter->stackSheets());
     if (printerLock.owns_lock()) printerLock.unlock();   // before the machine's lock below
     // No-ops when no Grappler+ is plugged, so the keys keep their previous
     // values rather than being overwritten with a default.

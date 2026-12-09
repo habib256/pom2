@@ -1083,7 +1083,7 @@ MainWindow::~MainWindow()
             auto lk = mech->lock();
             if (imageWriter->modelProfile().lineage != pom2::IwLineage::PostScript) {
                 imageWriter->flushPending();
-                if (!imageWriter->currentPageBlank()) imageWriter->formFeed();
+                if (!imageWriter->platenBlank()) imageWriter->formFeed();
             }
             archiveNewPrinterPages();
         }

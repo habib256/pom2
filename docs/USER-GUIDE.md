@@ -680,9 +680,21 @@ or why it takes nothing (switched off, deselected, the Error light).
 
 Like the real printer, an `ESC c` from a program moves no paper: a short
 printout with no form feed stays on the platen, and the next job prints
-below it on the same sheet. Press **Form feed** between jobs to start each on
-a new sheet; the sheet reaches the tray and the print history at the next
-form feed, and when you quit. **Make the Apple II wait for the printer**
+below it on the same sheet. Press **Tear off** between jobs to start each on
+a new sheet (that button is POM2's, not the printer's); a sheet reaches the
+tray and the print history when the paper moves past its perforation, at
+Tear off, and when you quit. The printer's own **Form feed** button sits
+with Print quality and Line feed and, as on the real one, works only with
+Select off.
+
+The paper and the program's page are two things, as on the printer. A
+program can set its own page length (one-inch labels, a 20-inch form) and
+its own top of form; the paper view marks where each of its pages begins
+(blue) and where the print head is (red). **Paper kind** (Printer settings)
+is fanfold by default, endless; you can give it a stack of so many sheets,
+or feed cut sheets. When the paper runs out the Error light comes on and
+the printer stops, holding what it has: press **Load paper**, then tick
+**Select**, and it goes on where it stopped. **Make the Apple II wait for the printer**
 (Printer settings) turns on the printer's handshake with every card that has
 one — the Grappler+ and the parallel cards' BUSY, the serial cards' and the
 //c printer port's DTR: the Apple II then waits for the paper, as it did.

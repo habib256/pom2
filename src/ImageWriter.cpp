@@ -441,6 +441,10 @@ void ImageWriter::rebuildPage()
     current_.h = std::max(1, static_cast<int>(defaultPageHeight_ * dpi_));
     current_.pix.assign(static_cast<size_t>(current_.w) * current_.h, 0);
     current_.dpi = dpi_;
+    // A printed sheet still attached above goes to the tray as it was.
+    if (havePrev_ && !platenBlank()) retireSheet(prev_);
+    havePrev_ = false;
+    prev_ = Page{current_.w, current_.h, {}, dpi_};
     sheetInked_ = false;
     ++revision_;
 }
@@ -500,6 +504,10 @@ void ImageWriter::resetPrinter(bool keepPaper, bool softReset)
     // US charset, A-5 and A-7 closed (Table A-5 defaults; see the constants).
     switcha_      = kSwitchASoftSelectOff | kSwitchAPrintOnLfFf;
     guestA8_       = -1;                // A-8 back to "Per SW 1-8"
+    // Tables A-1 and A-2: "Paper-out sensor: On"; TR p. 63, ESC > lasts
+    // "until canceled by the other or until the printer is reset".
+    paperSensor_    = true;
+    unidirectional_ = false;
     softDeselected_ = false;
     if (!softReset) hexDump_ = false;   // a power-on ends the data dump
     // [B] TR p. 193: "When the printer is turned on, it comes up in the
@@ -543,14 +551,19 @@ void ImageWriter::resetPrinter(bool keepPaper, bool softReset)
     // printer. [D] web-a2e citoh-printer.js:607 @ 345455a2 agrees. (It used
     // to eject: DEV § ImageWriter II printer, deliberate deviations.)
     if (keepPaper) {
-        curY_ = paperY;
+        // ESC c: "Top of form: Unchanged" (Table A-2). A power-on: "Top of
+        // form: Current position of print head" (Table A-1) — the TOF moves
+        // to the head, the head stays.
+        if (softReset) curY_ = paperY;
+        else           formTopAbs_ += paperY;
         curX_ = leftMargin_;
         if (softReset && !currentPageBlank()) continuingSheet_ = true;
         beginLine();
         return;
     }
-    // A host power cycle / reconfiguration: eject, the sheet exists nowhere else.
-    newPage(!currentPageBlank(), true);
+    // A host power cycle / reconfiguration: the printed paper to the tray, the
+    // sheet exists nowhere else; fresh paper, its top at the head.
+    formFeed();
     beginLine();
 }
 
@@ -582,6 +595,7 @@ void ImageWriter::clearAll()
     // `sheetsEjected()` stays monotonic (resetting it would make the
     // archiver's `ejected <= archived` test skip real pages later).
     std::fill(current_.pix.begin(), current_.pix.end(), uint8_t{0});
+    havePrev_ = false;
     ++revision_;
     pages_.clear();
     droppedPages_ = 0;
@@ -642,110 +656,6 @@ void ImageWriter::updateMetrics()
     }
     if (style_ & kStyleDoubleWidth) actcpi_ /= 2.0;
     if (actcpi_ <= 0.0) actcpi_ = 12.0;
-}
-
-void ImageWriter::newPage(bool save, bool resetx)
-{
-    if (trace_) {
-        traceFlushRow();
-        std::fprintf(trace_,
-            "[%8.3f] PAGE %s (head was at %.2f\" x %.2f\", %zu on the stack)\n",
-            traceClock_, save ? "sheet ejected" : "sheet restarted",
-            curX_, curY_, pages_.size());
-    }
-    if (save) {
-        // Two ceilings, one rule (oldest first, counted): the sheet count,
-        // and the bytes those sheets hold — see kMaxPageStackBytes for why
-        // the count alone bounded nothing. Room is made BEFORE the copy so
-        // the stack never stands above the budget, even for one statement.
-        size_t held = completedPageBytes();
-        while (!pages_.empty() &&
-               (pages_.size() >= kMaxPages ||
-                held + current_.pix.size() > kMaxPageStackBytes)) {
-            held -= pages_.front().pix.size();
-            pages_.erase(pages_.begin());
-            ++droppedPages_;
-        }
-        pages_.push_back(current_);
-        // Monotonic (unlike pages_.size(), which the cap holds at 32) so
-        // the catch-up drain can budget ejects — each one copies a whole
-        // page raster, so a form-feed storm is dear per byte.
-        ++sheetsEjected_;
-    }
-    if (resetx) curX_ = leftMargin_;
-    curY_ = topMargin_;
-    continuingSheet_ = false;
-    sheetInked_ = false;
-    std::fill(current_.pix.begin(), current_.pix.end(), uint8_t{0});
-    ++revision_;
-}
-
-size_t ImageWriter::completedPageBytes() const
-{
-    // Summed on demand rather than kept as a running total: at most
-    // kMaxPages terms, once per eject, and nothing to fall out of step when
-    // the stack is cleared or restored.
-    size_t bytes = 0;
-    for (const Page& p : pages_) bytes += p.pix.size();
-    return bytes;
-}
-
-void ImageWriter::formFeed()
-{
-    // FORM FEED button — don't eject a sheet nothing was printed on
-    // (imagewriter.cpp:1606-1613).
-    newPage(!currentPageBlank(), true);
-}
-
-void ImageWriter::ejectRenderedPage()
-{
-    newPage(true, true);
-}
-
-bool ImageWriter::currentPageBlank() const
-{
-    for (uint8_t v : current_.pix)
-        if (v != 0) return false;
-    return true;
-}
-
-void ImageWriter::lineFeed()
-{
-    if (sound_) sound_->paperFeed(lineSpacing_);
-    curY_ += lineSpacing_;
-    // Reverse feeds (ESC r) stop at the top edge of the sheet — the head
-    // position must never walk off the raster into negative territory.
-    if (curY_ < 0.0) curY_ = 0.0;
-    if (curY_ > bottomMargin_ - lineSpacing_) newPage(true, false);
-}
-
-// ─────────────────────────────────────────────────────────────────────────
-// Dot plotting
-// ─────────────────────────────────────────────────────────────────────────
-
-void ImageWriter::fillDots(double xInch, double yInch,
-                           double wInch, double hInch)
-{
-    if (current_.pix.empty()) return;
-    if (!lineInked_) noteLineInk();      // CAN's copy of the band, before the first dot
-
-    int x0 = static_cast<int>(std::floor(xInch * dpi_ + 0.5));
-    int y0 = static_cast<int>(std::floor(yInch * dpi_ + 0.5));
-    int x1 = static_cast<int>(std::floor((xInch + wInch) * dpi_ + 0.5));
-    int y1 = static_cast<int>(std::floor((yInch + hInch) * dpi_ + 0.5));
-    if (x1 <= x0) x1 = x0 + 1;          // a dot is never sub-pixel
-    if (y1 <= y0) y1 = y0 + 1;
-
-    x0 = std::max(x0, 0); y0 = std::max(y0, 0);
-    x1 = std::min(x1, current_.w); y1 = std::min(y1, current_.h);
-    if (x0 >= x1 || y0 >= y1) return;
-
-    const uint8_t ink = static_cast<uint8_t>(color_ | 0x1F);
-    for (int y = y0; y < y1; ++y) {
-        uint8_t* row = current_.pix.data() + static_cast<size_t>(y) * current_.w;
-        for (int x = x0; x < x1; ++x) row[x] |= ink;
-    }
-    ++revision_;
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -843,8 +753,9 @@ const iwrom::IwGlyph* ImageWriter::romGlyph(uint8_t ch) const
     // MouseText: $C0-$DF with the eighth bit included (B-6 open), or $40-$5F
     // after ESC & ([B] TR pp. 40-41, Table 4-2; the glyphs are Tables C-2,
     // C-5 and C-10). A proportional face has none, so the fixed one of the
-    // same tier stands in — [F] the manual does not say. Settled by: ESC p
-    // ESC & on a real ImageWriter II.
+    // same tier stands in, on a 16-column advance (glyphAdvance; [A] Apple's
+    // print sample, measured). [F] Which tier's shape: the scan's dots are
+    // too coarse to tell standard from NLQ.
     if (model_ == IwModel::ImageWriterII &&
         ((ch >= 0xC0 && ch <= 0xDF) || (mouseText_ && ch >= 0x40 && ch <= 0x5F))) {
         const IwRomBank& bank = currentBank();
@@ -887,6 +798,15 @@ double ImageWriter::glyphAdvance(uint8_t ch) const
     // proportional text came out monospaced.
     const double unit = (definedUnit_ > 0) ? static_cast<double>(definedUnit_)
                                            : 144.0;
+    // MouseText has no proportional face: [A] Apple's "ImageWriter II PRINT
+    // SAMPLE No. 1792842" (archive.org ImageWriter_II_Print_Samples, a
+    // 200 ppi scan, measured 2026-12-09) prints it in both proportional
+    // lines with a 16-column advance at that pitch's density (0.100 in under
+    // ESC P, 0.111 in under ESC p, against the ASCII's 160/144 ratio), the
+    // fixed glyph stretched over it.
+    if (model_ == IwModel::ImageWriterII &&
+        ((ch >= 0xC0 && ch <= 0xDF) || (mouseText_ && ch >= 0x40 && ch <= 0x5F)))
+        return 16.0 / unit;
     return static_cast<double>(g->width) / unit;
 }
 
@@ -1083,7 +1003,14 @@ void ImageWriter::printCharInternal(uint8_t ch)
     const CustomGlyph* custom = customGlyphFor(ch);
     if (custom) renderCustomGlyph(*custom);
     else renderGlyph(ch);
-    if (glyphTap_) glyphTap_->push_back({ sheetsEjected_, curY_, lineStart, ch });
+    if (glyphTap_) {
+        // The sheet it lands on (counted from power-on) and Y on that sheet:
+        // the one above when a reverse feed took the head back onto it.
+        const double ys = formTopAbs_ + curY_ - sheetTopAbs_;
+        const bool above = havePrev_ && ys < 0.0;
+        glyphTap_->push_back({ sheetsEjected_ + (havePrev_ && !above ? 1 : 0),
+                               above ? ys + defaultPageHeight_ : ys, lineStart, ch });
+    }
 
     // Slashed zero when soft switch B-1 is closed (imagewriter.cpp:1325).
     // Overstrike, not substitution: the real switch prints a slash THROUGH
@@ -1304,7 +1231,21 @@ void ImageWriter::setSpeed(Speed s)
 
 void ImageWriter::queueBytes(const uint8_t* data, size_t n)
 {
-    if (!powered_ || !online_ || !data || n == 0) return;
+    if (!powered_ || !data || n == 0) return;
+    if (!online_) {
+        // Deselected by the user it takes nothing. Out of paper the input
+        // buffer still takes what was in flight when DTR / BUSY went up:
+        // "The computer then stops sending data and the printer stops
+        // printing. After you add more paper, you can resume printing
+        // without losing any text" ([B] Owner's Manual p. 42).
+        // [F] What a printer with a full buffer does with more, when no
+        // handshake stops the computer: POM2 loses it. Settled by: sending
+        // to a real ImageWriter II out of paper with the handshake cut.
+        if (!paperOut_) return;
+        const size_t have = pendingBytes();
+        n = std::min(n, have < kInputBufferBytes ? kInputBufferBytes - have : size_t{0});
+        if (n == 0) return;
+    }
     pending_.insert(pending_.end(), data, data + n);
 
     // Past kMaxBacklog the mechanism gives up on Draft/NLQ pacing — but it
@@ -1370,8 +1311,8 @@ void ImageWriter::flushPending(bool budgetSheets)
 
     // What a partly-expanded repeat still owes comes off the head first —
     // it was asked for before anything queued behind it.
-    while (repeatRemaining_ > 0 && !spent()) printRepeatUnit();
-    while (pendingHead_ < pending_.size() && !spent()) {
+    while (repeatRemaining_ > 0 && !spent() && !paperHolds()) printRepeatUnit();
+    while (pendingHead_ < pending_.size() && !spent() && !paperHolds()) {
         acceptByte(pending_[pendingHead_++]);
         while (repeatRemaining_ > 0 && !spent()) printRepeatUnit();
     }
@@ -1453,7 +1394,9 @@ double ImageWriter::byteCost(uint8_t ch) const
             // returns without printing. (Charged at the print rate it doubled
             // an NLQ page, hunt 2026-12-09.) [F] both, as above.
             const double slewIps = mp.draftCps * speedMultiplier() / kQuotedCpi;
-            double t = (face == Quality::NLQ)
+            // ESC > asks for the same return pass in every face ([B] TR
+            // p. 63-64, Table 5-5: "Unidirectional printing").
+            double t = (face == Quality::NLQ || unidirectional_)
                      ? std::max(0.0, curX_ - leftMargin_) / slewIps
                      : 0.02;
             // Paper transport time is positive in both directions (ESC r
@@ -1464,8 +1407,8 @@ double ImageWriter::byteCost(uint8_t ch) const
         }
         case 0x0A:     // LF — one line of paper transport
             return std::fabs(lineSpacing_) / kFeedIps;
-        case 0x0C:     // FF — slew whatever is left of the sheet
-            return std::max(0.5, bottomMargin_ - curY_) / kFeedIps;
+        case 0x0C:     // FF — slew to the next top of form
+            return std::max(0.0, pageHeightIn_ - curY_ + topMargin_) / kFeedIps;
         default:
             break;
     }
@@ -1528,7 +1471,8 @@ int64_t ImageWriter::nextUnitNeed() const
 
 uint64_t ImageWriter::cyclesUntilNextUnit() const
 {
-    if (!busy()) return kNoUnit;
+    // Out of paper nothing happens until the user loads some: no event.
+    if (!busy() || paperHolds()) return kNoUnit;
     const int64_t need = nextUnitNeed();
     return credit_ >= need ? 0 : static_cast<uint64_t>(need - credit_);
 }
@@ -1554,12 +1498,16 @@ void ImageWriter::advance(uint64_t cycles)
         catchUp_     = false;
         return;
     }
+    // Out of paper the mechanism stands still and banks nothing: the
+    // buffer waits for paper and SELECT, then prints at its own pace.
+    if (paperHolds()) { credit_ = 0; return; }
     const uint64_t add = std::min<uint64_t>(cycles, uint64_t{1} << 50);
     traceCycles_ += add;
     traceClock_ = static_cast<double>(traceCycles_) / timebaseHz_;
     credit_ += static_cast<int64_t>(add);
 
     while (busy()) {
+        if (paperHolds()) { credit_ = 0; break; }   // out of paper: the buffer waits
         const bool unpaced = catchUp_ || speed_ == Speed::Instant;
         const int64_t need = nextUnitNeed();
         if (credit_ < need) break;
@@ -1635,9 +1583,15 @@ void ImageWriter::printBitGraph(uint8_t ch)
     // 8-inch line from home ([B] TR p. 184 "Printed Line Length: 8 inches
     // maximum"), or the paper edge if narrower. DISCARDED, not wrapped.
     // [F] What the head does with the excess is not in the manual: TR p. 106
-    // allows only "one full line's worth of data", and p. 34 says a full
-    // line of "text or graphics" returns the carriage. Settled by: an
-    // `ESC G 1300` at 160 dpi on a real ImageWriter II.
+    // allows only "one full line's worth of data", and pp. 63 and 79 say a
+    // carriage return "is always executed automatically when the printer
+    // receives enough text or graphics data to fill an entire line" — read
+    // literally, the rest would overprint from the left margin. [C] A lead
+    // the other way, not verified: the uPD7810 listing of a 32 KB ImageWriter
+    // II ROM (github.com/RealDeuce/iw2analysis @ d05862c0,
+    // disasm/iw2_upd7810_full.lst, 0x3419-0x3446) appears to flush the line
+    // and then read and drop the remaining count. Settled by: an `ESC G 1300`
+    // at 160 dpi on a real ImageWriter II.
     if (curX_ >= rightMargin_) {
         curX_ = rightMargin_;          // parked against the stop, not past it
         bitGraph_.readBytesColumn = 0;
@@ -1808,6 +1762,11 @@ bool ImageWriter::processCommandChar(uint8_t ch)
             msb_ = 255;
             break;
         default:
+            // [B] TR p. 6 (read on the page image): "If the first character
+            // after an ESC character is not a legitimate command identifier,
+            // both it and the ESC are ignored by the printer" — a control
+            // byte included. [C] The same in the ROM listing (iw2analysis @
+            // d05862c0, 0x2C07: the default handler is a bare RET).
             neededParam_ = 0;
             escCmd_      = 0;
             return true;
@@ -1860,10 +1819,12 @@ bool ImageWriter::processCommandChar(uint8_t ch)
                     if (verttabs_[i] > curY_ &&
                         (moveTo < 0.0 || verttabs_[i] < moveTo))
                         moveTo = verttabs_[i];
-                if (moveTo > bottomMargin_ - lineSpacing_ || moveTo < 0.0)
+                if (moveTo > bottomMargin_ - lineSpacing_ || moveTo < 0.0) {
                     newPage(true, false);
-                else
+                } else {
                     curY_ = moveTo;
+                    syncPaper(false);      // a form longer than the sheet
+                }
             }
             return true;
         case 0x0c:                              // FF
@@ -2142,22 +2103,25 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     case 0x58: style_ |= kStyleUnderline;  break;   // ESC X
     case 0x59: style_ &= ~kStyleUnderline; break;   // ESC Y
 
-    case 0x3c: case 0x3e: break;                // uni/bidirectional — no head
+    case 0x3c: unidirectional_ = false; break;  // ESC <  bidirectional (TR p. 64)
+    case 0x3e: unidirectional_ = true;  break;  // ESC >  unidirectional: a return pass a line
     case 0x63: resetPrinter(true, true); break; // ESC c  soft reset, no paper motion
 
     case 0x48:                                  // ESC H nnnn  page length
         spacesToZeros(4);
-        // Clamped to something a sheet can be. `ESC H 0000` set a
-        // zero-length page, so every single line feed ejected: three LFs
-        // produced three sheets and a real job blew the whole 32-page
-        // stack away in blanks. The upper end is the physical raster —
-        // past it the head runs off the bottom and the ink is dropped
-        // silently, with no eject to show for it.
-        pageHeightIn_ = std::clamp(param4() / 144.0,
-                                   1.0, defaultPageHeight_);
-        bottomMargin_ = pageHeightIn_;
-        topMargin_    = 0.0;
-        updateSwitch();
+        // [B] TR p. 61: "The range of nnnn is from 0001 to 9999" (in
+        // 1/144 inch). A FORM length, not a sheet: one-inch labels give
+        // eleven forms to a sheet, a 20-inch form spans two
+        // (ImageWriter_Paper.cpp). `ESC H 0000` is outside the range and
+        // ignored — it once set a zero-length page, so every line feed
+        // ejected a sheet and a job blew the whole stack away in blanks;
+        // now no form length can eject a sheet, only paper motion does.
+        if (param4() >= 1) {
+            pageHeightIn_ = param4() / 144.0;
+            bottomMargin_ = pageHeightIn_;
+            topMargin_    = 0.0;
+            updateSwitch();
+        }
         break;
 
     case 0x21: style_ |= kStyleBold;  updateMetrics(); break;   // ESC !
@@ -2190,7 +2154,10 @@ bool ImageWriter::processCommandChar(uint8_t ch)
     case 0x24: customFont_ = 0; mouseText_ = false; break;  // ESC $  standard ASCII + font
     case 0x26: mouseText_ = true; break;        // ESC &  MouseText at $40-$5F
     case 0x3f: queueIdentification(); break;   // ESC ?  ImageWriterSerialLink.h
-    case 0x4f: case 0x6f: break;                // paper-out detector
+    // [B] TR p. 74, Table 5-13 (read on the page image): ESC O "Paper-out
+    // sensor off", ESC o "Paper-out sensor on (default)".
+    case 0x4f: paperSensor_ = false; break;
+    case 0x6f: paperSensor_ = true;  break;
     case 0x6b: break;                           // optional font
     case 0x6c:                                  // ESC l n  CR before LF/FF
         // [B] TR Table 5-14 p. 75: `ESC l 0` = "Insert CR before LF and FF
@@ -2229,15 +2196,7 @@ bool ImageWriter::processCommandChar(uint8_t ch)
         break;
 
     case 0x76:                                  // ESC v  set TOF here
-        // Declared, deliberately not modelled. Table 5-9: "ESC v … Sets TOF
-        // to current position". POM2's page is a fixed raster whose origin is
-        // the top edge of the sheet, so a movable top-of-form would have to
-        // re-base `newPage`, the perforation window and the page raster
-        // together — a page-model change, not a command. Listed here so it
-        // reads as a KNOWN command the head has no mechanism for, and is
-        // dropped as such, rather than falling through `default` as an
-        // unknown one. (Both spellings consume the same single byte; the
-        // difference is that this one is traced and documented.)
+        setTopOfForm();                         // TR p. 69 (ImageWriter_Paper.cpp)
         break;
 
     case 0x4b: {                                // ESC K n  ribbon colour
@@ -2413,7 +2372,7 @@ ImageWriter::Status ImageWriter::status() const
 {
     Status s;
     s.headX       = std::min(curX_, rightMargin_);
-    s.headY       = curY_;
+    s.headY       = formTopAbs_ + curY_ - sheetTopAbs_;   // on the sheet
     s.cpi         = actcpi_;
     s.lineSpacing = lineSpacing_;
     s.colorName   = bandName(static_cast<uint8_t>(color_ >> 5));

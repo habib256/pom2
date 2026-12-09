@@ -2202,6 +2202,7 @@ add_executable(test_printer_paper_tray
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
@@ -6648,6 +6649,7 @@ add_executable(test_imagewriter
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
@@ -6677,6 +6679,7 @@ add_executable(test_imagewriter_escape
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
@@ -6707,6 +6710,7 @@ add_executable(test_imagewriter_techref
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
@@ -6728,12 +6732,44 @@ endif()
 add_test(NAME imagewriter_techref COMMAND test_imagewriter_techref)
 set_tests_properties(imagewriter_techref PROPERTIES TIMEOUT 10)
 
+# The paper apart from the form (ImageWriter_Paper.cpp, 2026-12-09): ESC H as
+# a form length, ESC v, the TOF at power-on, reverse feeds onto the sheet
+# above, cut sheets, the paper-out sensor and SELECT's one line, the panel's
+# FORM FEED, ESC > (imagewriter_paper_test.cpp).
+add_executable(test_imagewriter_paper
+    imagewriter_paper_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
+    ${CMAKE_SOURCE_DIR}/src/hgrpaint/HgrFont.cpp
+    ${POM2_TEST_CORE_SOURCES}
+)
+target_include_directories(test_imagewriter_paper PRIVATE ${CMAKE_SOURCE_DIR}/src)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(test_imagewriter_paper PRIVATE
+        ${CMAKE_DL_LIBS} Threads::Threads m)
+endif()
+if(APPLE)
+    target_link_libraries(test_imagewriter_paper PRIVATE
+        "-framework CoreAudio" "-framework AudioToolbox" "-framework AudioUnit")
+endif()
+if(WIN32)
+    target_link_libraries(test_imagewriter_paper PRIVATE winmm)
+endif()
+add_test(NAME imagewriter_paper COMMAND test_imagewriter_paper)
+set_tests_properties(imagewriter_paper PROPERTIES TIMEOUT 10)
+
 # CARDS-011: the ImageWriter residue (imagewriter_residue_test.cpp).
 add_executable(test_imagewriter_residue
     imagewriter_residue_test.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
@@ -6768,6 +6804,7 @@ add_executable(test_imagewriter_pdf
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
@@ -9352,6 +9389,7 @@ add_executable(test_postscript_render
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
@@ -10230,6 +10268,7 @@ add_executable(test_printer_glyph
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
@@ -10254,6 +10293,7 @@ add_executable(test_printer_screen_dump
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
@@ -10305,6 +10345,7 @@ add_executable(test_printer_history
     ${CMAKE_SOURCE_DIR}/src/ImageWriter.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_CustomChars.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_EscP.cpp
+    ${CMAKE_SOURCE_DIR}/src/ImageWriter_Paper.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_LineBuffer.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Panel.cpp
     ${CMAKE_SOURCE_DIR}/src/ImageWriter_Diablo.cpp
@@ -12292,7 +12333,8 @@ endif()
 
 # imagewriter_ui_probe — the ImageWriter window (ImageWriter_ImGui) drawn off
 # screen in each state its status line names: idle, printing, a sheet on the
-# platen, the Error light, deselected by the guest, the handshake waiting.
+# platen, the Error light, deselected by the guest, the handshake waiting —
+# and the paper: one-inch labels, a reverse feed across a perforation, paper out.
 # PNGs under probeOutDir()/imagewriter_ui; for eyes, hence a probe.
 if(TARGET pom2_core_test)
 add_executable(imagewriter_ui_probe EXCLUDE_FROM_ALL

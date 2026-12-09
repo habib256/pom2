@@ -111,6 +111,15 @@ void MainWindow::restorePrinterSettings()
             settings->getInt("imagewriter_dip_sw1", pom2::ImageWriterDip::kFactorySw1),
             settings->getInt("imagewriter_dip_sw2", pom2::ImageWriterDip::kFactorySw2)));
         imageWriter->setFormFollowsPaper(settings->getBool("imagewriter_form_follows_paper", true));
+        // Fanfold with no end unless the user chose otherwise (2026-12-09):
+        // what every earlier POM2 printed on.
+        {
+            const int kind = settings->getInt("imagewriter_paper_kind", 0);
+            imageWriter->setPaperKind(
+                kind == 1 ? pom2::ImageWriter::PaperKind::CutSheet
+                          : pom2::ImageWriter::PaperKind::Fanfold,
+                settings->getInt("imagewriter_paper_stack", 0));
+        }
         imageWriter->resetPrinterHard();   // the printer powers up on its switches
         // From here on the CPU thread drives the mechanism, on the
         // machine's time (PrinterMechanism.h): every later touch of the

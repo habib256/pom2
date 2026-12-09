@@ -58,6 +58,7 @@ void ImageWriter::beginLine()
     s.extraIntraSpace = extraIntraSpace_; s.hmi = hmi_; s.lineSpacing = lineSpacing_;
     s.leftMargin = leftMargin_; s.topMargin = topMargin_;
     s.bottomMargin = bottomMargin_; s.pageHeight = pageHeightIn_;
+    s.formTop = formTopAbs_;
     std::copy(std::begin(horiztabs_), std::end(horiztabs_), s.tabs);
     s.style = style_; s.printRes = printRes_; s.color = color_;
     s.switcha = switcha_; s.switchb = switchb_; s.numTabs = numHorizTabs_;
@@ -74,10 +75,15 @@ void ImageWriter::noteLineInk()
 {
     lineInked_ = true;
     sheetInked_ = true;
-    const int y0 = std::clamp(static_cast<int>(lineStart_.curY * dpi_), 0, current_.h);
-    const int y1 = std::clamp(static_cast<int>((lineStart_.curY + kLineBandIn) * dpi_) + 1,
+    // On the sheet under the head (the band's part on a sheet above, after
+    // a reverse feed across a perforation, is not kept: CAN restores it only
+    // on this sheet).
+    const double ys = lineStart_.formTop + lineStart_.curY - sheetTopAbs_;
+    const int y0 = std::clamp(static_cast<int>(ys * dpi_), 0, current_.h);
+    const int y1 = std::clamp(static_cast<int>((ys + kLineBandIn) * dpi_) + 1,
                               0, current_.h);
     lineBandY0_ = y0;
+    lineBandSheet_ = sheetTopAbs_;
     const auto* from = current_.pix.data() + static_cast<size_t>(y0) * current_.w;
     lineBand_.assign(from, from + static_cast<size_t>(y1 - y0) * current_.w);
 }
@@ -85,14 +91,14 @@ void ImageWriter::noteLineInk()
 void ImageWriter::cancelLine()
 {
     // The ink: the band as it was before the line's first dot.
-    if (lineInked_ && !lineBand_.empty()) {
+    if (lineInked_ && !lineBand_.empty() && lineBandSheet_ == sheetTopAbs_) {
         std::memcpy(current_.pix.data() + static_cast<size_t>(lineBandY0_) * current_.w,
                     lineBand_.data(), lineBand_.size());
         ++revision_;
     }
     // The unexecuted commands: every setting back to the line's start.
     const LineState& s = lineStart_;
-    curX_ = s.curX; curY_ = s.curY;
+    curX_ = s.curX; curY_ = s.curY; formTopAbs_ = s.formTop;
     cpi_ = s.cpi; actcpi_ = s.actcpi; columnCpi_ = s.columnCpi;
     extraIntraSpace_ = s.extraIntraSpace; hmi_ = s.hmi; lineSpacing_ = s.lineSpacing;
     leftMargin_ = s.leftMargin; pageHeightIn_ = s.pageHeight;

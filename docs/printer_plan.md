@@ -43,7 +43,7 @@ features POM2 never grew.
 - [10. What NOT to take from web-a2e](#10-what-not-to-take-from-web-a2e)
 - [11. Effort and ordering](#11-effort-and-ordering)
 - [12. What implementation changed](#12-what-implementation-changed)
-- [13. Continuous form — design, not built](#13-continuous-form--design-not-built)
+- [13. Continuous form — built](#13-continuous-form--built)
 - [14. Out of scope: the ImageWriter II's options](#14-out-of-scope-the-imagewriter-iis-options)
 
 ## 1. Where POM2 was (pre-plan, 2026-08)
@@ -487,70 +487,75 @@ waiting, a printed sheet on the platen), the old "NLQ" speed migrated, the
 handshake checkbox for every card that has one, and the printer port given
 back after the ADTPro server. `imagewriter_soak` is the stability check.
 
-## 13. Continuous form — design, not built
+## 13. Continuous form — built
 
-*(2026-12-09.)* The last ImageWriter II gap with a real cost to fix. It was
-NOT started: it changes the page raster, the PDF export, the print history and
-the paper tray together, and the two failure cases the current clamps exist
-for must not come back. What it would take:
+*(Designed 2026-12-09, built the same day: `src/ImageWriter_Paper.cpp`; the
+mechanics in DEV § ImageWriter, "The paper apart from the form".)*
 
-**What is wrong today.** A page is a sheet raster of the host paper's length,
-and the top of form is that sheet's top edge. So:
+**What was wrong.** A page was a sheet raster of the host paper's length and
+the top of form was that sheet's top edge: `ESC v` ([B] TR Table 5-9 p. 69)
+was parsed and dropped; `ESC H nnnn` ([B] TR Table 5-3 p. 61, 0001-9999 in
+1/144 in) was clamped to 1 in ... the sheet, each form a whole sheet raster;
+reverse feeding stopped at the top of the current sheet; the perforation skip
+was measured from the sheet's top; and the FORM FEED button worked while
+selected.
 
-- `ESC v` (set top of form here, [B] TR Table 5-9 p. 69) is parsed and dropped:
-  a form feed always goes to the next sheet's top, plus the perforation skip.
-- `ESC H nnnn` ([B] TR Table 5-3 p. 61, 0001-9999 in 1/144 in) is clamped to
-  1 in ... the sheet's length (DEV § ImageWriter, "`ESC H` and `ESC L` clamp to
-  the sheet"), and each form is a whole sheet raster: 1-in labels (the TR's
-  own example, p. 62) give eleven mostly blank 11-in sheets per inch of labels,
-  and labels shorter than 1 in are refused.
-- Reverse feeding ([B] TR p. 73: "not guaranteed once the bottom edge of a form
-  has left the forms tractor") stops at the top of the current sheet; it cannot
-  reach the sheet above.
-- The perforation skip is measured from the sheet's top, not from the TOF.
+**The model, as built.** The PAPER is separate from the FORM.
 
-**The model.** Separate the PAPER from the FORM.
-
-1. *Paper*: fanfold sheets of the host paper's length, perforation to
-   perforation — what the tray shows, the PDF holds and the history archives,
-   exactly as today (`ImageWriter::Page`).
-2. *Form*: the guest's TOF (an absolute position on the paper strip, set by
-   `ESC v` and at power-on to the head's position, Table A-1) and its length
-   (`ESC H`, DIP SW1-4). A form feed moves the paper to the next TOF; it does
-   NOT eject a sheet. A sheet leaves the platen when the paper has moved past
-   its bottom perforation by more than the head-to-tractor distance.
-3. *Head*: an absolute Y on the strip. The printer keeps the current sheet and
-   the one above it editable (two rasters), so a reverse feed inks the
-   previous sheet until it is retired. [F] The head-to-tractor distance is not
-   in the manual: one sheet is the bound to start with; settled by measuring
-   a reverse feed across a perforation on a real ImageWriter II.
+1. *Paper*: sheets of the host paper's length, perforation to perforation —
+   what the tray shows, the PDF holds and the history archives
+   (`ImageWriter::Page`, unchanged). Fanfold (default) or cut sheets
+   (`imagewriter_paper_kind`), endless or a finite stack
+   (`imagewriter_paper_stack`).
+2. *Form*: the guest's TOF, an absolute position on the strip
+   (`formTopAbs_`), set by `ESC v` and at power-on to the head (Table A-1),
+   unchanged by `ESC c` (Table A-2); its length is `ESC H`, DIP SW1-4 or the
+   paper. A form feed moves the paper to the next TOF; a sheet leaves the
+   platen when the paper moves past its bottom perforation.
+3. *Head*: `curY_` relative to the TOF (every parser unchanged), the sheet
+   under it at `sheetTopAbs_`. Fanfold keeps the sheet above attached
+   (`prev_`) until the head is an inch onto the next ([F] `kAttachedIn`:
+   the head-to-tractor distance is not in the manual; settled by measuring a
+   reverse feed across a perforation on a real ImageWriter II).
 
 **Why the old failures cannot come back.** "`ESC H 0000` set a zero-length
 page so every line feed ejected — a real job rolled the whole 32-page stack
-away in blanks": sheets are cut by the PAPER's length only, so no form length,
-however small, can eject a sheet; `ESC H 0000` is outside the TR's range and is
-ignored. A form feed with a 1/144-in form moves the paper 1/144 in.
-"`ESC L 999` put the left margin 83 in out": unchanged, margins are not part of
-this.
+away in blanks": sheets are cut by the PAPER's length only, so no form
+length, however small, can eject a sheet; `ESC H 0000` is outside the TR's
+range and is ignored; a form feed with a 1/144-in form moves the paper
+1/144 in. "`ESC L 999` put the left margin 83 in out": unchanged, margins
+are not part of this. Both pinned (`imagewriter_paper`, `imagewriter_smoke`
+`testCommandBoundsAndTabs`).
 
-**What changes, where.** `ImageWriter.h/.cpp`: `tofY_`, `formLength_`, the
-head's strip Y, `newPage` split into "the paper moved past a perforation"
-(retire a sheet) and "form feed" (move to the next TOF); `lineFeed`'s eject
-test becomes a perforation test; `updateSwitch`'s perforation skip relative
-to the TOF. `ImageWriter_ImGui`: the platen view shows the two live sheets;
-the FORM FEED button becomes "to the next TOF" and a separate host "tear off"
-retires the sheet on the platen (what quit and the history use today).
-`PrinterHistory`, `ImageWriterPdf`: unchanged — they still receive whole
-sheets. The `kMaxPageStackBytes` budget is unchanged.
+**What came with it.** The front-panel FORM FEED acts only deselected
+([B] Owner's Manual p. 42) and feeds to the next TOF; the host's **Tear off**
+("not on the printer") is what quit and the history use. The paper-out
+sensor ([B] TR p. 74; `ESC O` off, `ESC o` on, Table 5-13): the Error light,
+the printer deselected, the input buffer held and the guest held by DTR /
+BUSY, *Load paper* and Select resume, Select alone prints one line ([B]
+Owner's Manual p. 42). `ESC >` / `ESC <` (TR pp. 63-64) cost a return pass
+on every line or none. The panel draws the tops of form and the print line
+on the sheets in the printer.
 
-**Tests.** `ESC H 0000` / `0001` / `9999` streams produce no more sheets than
-the paper's length allows; `ESC H 0144` labels: eleven forms per Letter sheet,
-a form feed per label, one sheet out; `ESC v` then FF lands at the TOF offset
-on the next form; a reverse feed across a perforation inks the previous sheet;
-a job ending mid-sheet stays on the platen; the perforation skip from a TOF
-set mid-sheet; the PDF and history of a three-sheet job with reverse feeds;
-the cases pinned today (`imagewriter_smoke` `testCommandBoundsAndTabs` cases
-4-6, `printer_paper_tray`, `printer_history`). Estimate: two to three days.
+**Tests.** `imagewriter_paper` (labels: eleven forms per Letter sheet; `ESC H
+0000` / `0001`; `ESC v`; TOF at power-on and `ESC c`; a 20-in form; a reverse
+feed onto the sheet above; a line across a perforation on both sheets; cut
+sheets and paper out; Select's one line; `ESC O`; the FORM FEED button;
+`ESC >`), and the paper job of `imagewriter_soak` on three kinds of paper
+through the Grappler+ and the SSC. The cases pinned before still pass
+(`printer_paper_tray`, `printer_history`, `imagewriter_pdf`).
+
+**What remains.** (1) The dot: POM2 fills the whole 1/72-in dot cell; the
+ImageWriter II's wire is 0.30 mm ([B] Technical Procedures, Basics 13) and
+isolated dots on a 300 dpi scan of real output measure about 0.65 of the
+pitch (DEV § ImageWriter, "What the documents settled") — a round dot of
+that size, drawn without slowing the renderer or changing the PDF's
+vector-free raster, would need every pixel-count test and page hash
+re-derived. (2) Backspace under a proportional pitch by the width of the
+character that follows ([C] lead only). (3) The [F]s that need the iron:
+`kAttachedIn`, where a hand-loaded sheet's first line falls, what a full
+buffer does with more bytes when no handshake holds the computer, a real
+self-test printout, the over-long graphics line.
 
 ## 14. Out of scope: the ImageWriter II's options
 

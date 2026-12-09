@@ -14075,9 +14075,17 @@ TR p. 39, "the software commands override the setting of the control-panel
 button", so a later `ESC a` / `m` / `M` wins until `ESC c`, which comes back to
 the button's choice (Table 4-1 "Default: The setting of the Print Quality
 switch"; Table A-2's "Draft" is that switch's factory state — [F] where they
-could differ). Power-on is draft. Line Feed is one line per press ([F] the
-hold-for-four-then-form-feed is not modelled). The panel's FORM FEED stays a
-host action that works selected too: the print history archives on it.
+could differ). Power-on is draft. Line Feed is one line per press; held, the
+panel repeats it every half second up to four lines and then feeds a form
+([B] Owner's Manual p. 43, page image: "repeated line feeds up to four times.
+After the fourth line feed, the printer automatically performs a form feed";
+[F] the half second). FORM FEED is the printer's
+button too (`pressFormFeed`, 2026-12-09): live only deselected, it feeds to the
+next top of form like the guest's CTRL-L ([B] TR p. 69: "The form feed (FF)
+command has the same effect as pressing the Form Feed button"). The host's
+**Tear off** (`formFeed()`, labelled "not on the printer") is what quit, the
+paper-tray tools and the print history use: it sends the printed paper to the
+tray and brings fresh paper up with its top edge at the head.
 
 **DIP switches** *(2026-12-09, `ImageWriterDip.h`)*. Both banks as bits,
 factory "DIPSW1(00000100) DIPSW2(1100)" ([B] TR p. 21; Table 2-1 pp. 22-23):
@@ -14121,13 +14129,45 @@ XOFF, through ImageWriterSerialLink — and every byte but the DC1 is dropped
 the manuals start them: POWER on with FORM FEED held runs the self-test ([B]
 Owner's Manual p. 23: "a repeated printing of the ImageWriter II character
 set", all the colours with the colour ribbon; TR p. 21: the "DIPSW1(…)
-DIPSW2(…)" switch line). Neither manual prints the page, so its layout is
-POM2's ([F]: the switch line, then $20-$7E one line a pass in the seven
-colours, half a page; settled by a real printout); it goes through the
-mechanism like any job. POWER on with SELECT held is the data dump ([B] TR
+DIPSW2(…)" switch line). Its contents are Apple's service documents' ([B]
+Technical Procedures ImageWriter II 1.8 and the Service Source, page images:
+"the ROM revision number, the DIP switch settings, and whether an option card
+is installed. Then the printer prints the character set continuously", the
+colour changing every line); its header's words are the ROM's own strings
+([C] a uPD7810 listing of a 32 KB ImageWriter II ROM, github.com/RealDeuce/
+iw2analysis @ d05862c0, read by a third party): "SELF TEST", "ROMREV(04)",
+the switch line with ",'1=ON,0=OFF'", "RAM= 0 KB  AT=OFF", each indented 20
+columns ([F] the indent, the "04" of that one dump, the half-page length;
+settled by a real printout — none was found); it goes through the mechanism
+like any job. POWER on with SELECT held is the data dump ([B] TR
 pp. 16-17: "ESC c prints out as 1B63"): every byte, controls included, as
 two capital hex digits, until the next power-off; [F] a full line feeds.
 The panel offers both while the printer is off.
+
+**What the documents settled, and what they did not** *(2026-12-09)*.
+An unknown `ESC x` is dropped with its letter, a control byte included ([B]
+TR p. 6, page image; [C] the ROM listing above: the default handler is a
+bare RET) — as POM2 did. MouseText under a proportional pitch advances 16
+dot columns of that pitch's density ([A] Apple's "ImageWriter II PRINT
+SAMPLE No. 1792842", archive.org `ImageWriter_II_Print_Samples`, a 200 ppi
+scan measured against its own ASCII lines: 0.100 in under `ESC P`, 0.111 in
+under `ESC p`); it took the fixed glyph's width before (`glyphAdvance`). A
+graphics run past the line stays [F], now with both readings in
+`printBitGraph`: the TR's "a carriage return is always executed
+automatically" when text or graphics fill a line (pp. 63, 79) against the
+listing's apparent discard. Still [F] after the search: the glyph printed
+for an unassigned high-ASCII code with the eighth bit included (TR p. 148
+assigns $C0-$DF to MouseText and $A0-$EF to custom characters, nothing
+else), backspace under a proportional pitch (the listing moves back by the
+width of the character that FOLLOWS the BS, [C], unverified; POM2 backs one
+pitch cell), and no real self-test printout. For the page's look: the
+ImageWriter II's print wire is 0.30 mm ([B] Technical Procedures, Basics 13),
+0.85 of the 1/72-in row pitch, and a 300 dpi scan of real 144 x 144 graphics
+(github.com/gamache/imagewriter @ b92ec168, `lenna-quality-1.png`) measures
+isolated dots at about 0.65 of the pitch; POM2 fills the whole dot cell
+(`fillDots`), which reads darker than paper. Not changed: every pixel test
+and page hash rests on the full cell, and a round dot is a renderer change
+of its own (docs/printer_plan.md § 13, "What remains").
 
 Design notes and the remaining phases: [docs/printer_plan.md](docs/printer_plan.md).
 
@@ -14280,20 +14320,22 @@ and pinned by `testCommandBoundsAndTabs`:
   ([D] web-a2e agrees). Nothing is lost by keeping the sheet where it is:
   the report stays on the platen, the next job prints below it on the same
   sheet, and the sheet reaches the tray and the history at the next form
-  feed, at the FORM FEED button, after a POWER off/on (which keeps the
-  paper) and at quit (MainWindow feeds a printed platen out to the history).
+  feed that crosses its perforation, at Tear off, after a POWER off/on
+  (which keeps the paper) and at quit (MainWindow tears a printed platen off
+  to the history).
   The host's "Reset printer" power cycle still ejects a printed sheet.
   Pinned by `imagewriter_techref` (`testShortReportIsNotLost`).
-- **`ESC H` and `ESC L` clamp to the sheet.** `ESC H 0000` set a
-  zero-length page so every line feed ejected — three LFs, three sheets,
-  and a real job rolled the whole 32-page stack away in blanks. `ESC L
-  999` put the left margin 83″ out and every page came out blank; `ESC L
-  000` gave a negative margin that clipped the first character. All
-  silent. A margin or page length off the paper is a garbled parameter,
-  not an instruction. The continuous-form model that would lift the page
-  clamp (`ESC v`, forms shorter than 1 in, reverse feed into the sheet above)
-  is designed, not built: [docs/printer_plan.md § 13](docs/printer_plan.md#13-continuous-form--design-not-built);
-  the options left out (SheetFeeder, 32K, AppleTalk) are in § 14.
+- **`ESC L` clamps to the sheet; `ESC H` is a form length.** `ESC L 999`
+  put the left margin 83″ out and every page came out blank; `ESC L 000`
+  gave a negative margin that clipped the first character. A margin off the
+  paper is a garbled parameter, not an instruction. `ESC H` used to clamp
+  too — `ESC H 0000` had set a zero-length page so every line feed ejected,
+  three LFs three sheets, and a real job rolled the whole 32-page stack away
+  in blanks — until the paper was separated from the form (2026-12-09, below
+  and [docs/printer_plan.md § 13](docs/printer_plan.md#13-continuous-form--built)):
+  `ESC H 0001`-`9999` is now any form the TR allows, and `0000`, outside its
+  range, is ignored. The options left out (SheetFeeder, 32K, AppleTalk) are
+  in § 14.
 
 **`ESC D` / `ESC Z` read their two pattern bytes 8-bit** *(2026-12-09)*.
 [B] TR p. 36: the printer "automatically changes to 8-bit mode when the
@@ -14322,12 +14364,61 @@ Defaults are Table A-5's: A-5 and A-7 come up closed;
 A-7 open ("Only CR causes printing") makes LF and FF act only right after a
 CR (TR p. 35). B-8 is unused.
 
-**Paper handling**: `FF` ($0C) and a full page both eject onto the
-completed stack; the FORM FEED button will not eject a blank sheet. The
+**Paper handling**: a sheet reaches the completed stack when the paper moves
+past its bottom perforation (below); Tear off will not keep a blank sheet. The
 stack is capped at `kMaxPages` (32) with older sheets rolled off and
 counted in `droppedPageCount()` — a guest that form-feeds in a loop must
 not exhaust host RAM. Page size = paper size (points/72) × page DPI;
 Letter at the default 144 dpi is 1224×1584.
+
+**The paper apart from the form** *(2026-12-09, `ImageWriter_Paper.cpp`)*.
+The PAPER is a strip of sheets of the host paper's length joined at
+perforations; a sheet is what the tray, the PNG, the PDF and the print
+history hold, exactly as before. The FORM is the guest's: its top
+(`formTopAbs_`, a position on the strip) is set by `ESC v` ([B] TR p. 69) and
+at power-on to the head's position (Table A-1; `ESC c` leaves it, Table A-2),
+and its length is `ESC H` (0001-9999/144 in, [B] TR p. 61), DIP SW1-4, or the
+paper (`imagewriter_form_follows_paper`). `curY_` stays relative to the TOF,
+so every parser is unchanged; `sheetTopAbs_` is the top edge of the sheet
+under the head. A form feed moves to the next TOF (`newPage`) and finishes
+the sheet it leaves if it crosses a perforation; a line feed with no
+perforation skip just moves on, across forms and perforations, as the
+printer does — the skip (switch B-3, the last and first half inch, TR p. 25)
+is measured from the TOF. One-inch labels are eleven forms to a Letter sheet;
+a 20-inch form spans two. No form length can eject a sheet: sheets leave by
+paper motion only, so `ESC H 0001` + 200 LFs is three sheets of paper, not
+200. **Fanfold** (the default) keeps the sheet above the head attached
+(`prev_`) until the head is an inch onto the next one ([F] `kAttachedIn`;
+TR p. 73 only says reverse feeding is "not guaranteed once the bottom edge of
+a form has left the forms tractor"), so a reverse feed across a perforation
+inks it, and a line printed across a perforation lands on both sheets
+(`fillDots` splits it; the paper moves on when the line under the head,
+1/8 in, reaches past the edge). **Cut sheets** (`imagewriter_paper_kind` = 1)
+have nothing above: a reverse feed stops at the sheet's top, what hangs past
+its foot is printed on nothing, and the paper-out sensor ends each sheet.
+**Paper out** ([B] TR p. 74: "when approximately 7/144 inch of paper
+remains, the Error Light comes on and the printer is deselected"; Owner's
+Manual pp. 41-42): with cut sheets, or a finite fanfold stack
+(`imagewriter_paper_stack` sheets, 0 = endless, the default), the printer
+deselects (`online_` off, `paperOut()`), holds its input buffer
+(`paperHolds()`: `advance` banks no credit and schedules no event), drops
+DTR on a serial cable and raises BUSY on a parallel one with the handshake
+on, and still takes the bytes in flight up to its 2 KB buffer ([F] what it
+does past that with no handshake: POM2 loses them). *Load paper* puts a
+fresh sheet or stack in, its top edge at the head ([F] where a hand-loaded
+sheet's first line falls); ticking Select resumes — and ticked with the
+paper still out it prints one line and deselects again ("Each time you
+press the Select button, one line will print", Owner's Manual p. 42). `ESC O`
+turns the sensor off (Table 5-13, read on the page image; `ESC o` and both
+resets turn it on): the head then prints on the bare platen and the ink goes
+nowhere. The panel's paper view marks each top of form (blue, dashed) and
+the print line (red, in the pin-feed strips) on the sheets still in the
+printer. The glyph tap records the sheet a glyph lands on and its Y there.
+Nothing here is in a session: the printer and its paper are the host's
+(docs/session-format.md). Pinned by `imagewriter_paper` and by the paper job
+of `imagewriter_soak` (labels, `ESC v`, reverse feeds across perforations, a
+20-inch form, `ESC H 0000`, on endless fanfold, a two-sheet stack and cut
+sheets, through the Grappler+ and the SSC with DTR).
 
 **The mechanism prints at its own speed.** The card hands bytes over at
 bus speed — a `PRINT` loop spools a page in a millisecond of emulated
@@ -14387,10 +14478,12 @@ face in use). `byteCost()` charges per byte from
 that: one character = `1/cps`; a bit-image byte = one dot column at the
 active density on a unidirectional (half-rate, [F]) pass at the draft
 carriage; `CR` = a direction change ([F] 0.02 s) except the full return slew
-when NLQ fires ([F] that NLQ is unidirectional is not in the manual);
+when NLQ fires ([F] that NLQ is unidirectional is not in the manual) or after
+the guest's `ESC >` ("Unidirectional printing", [B] TR pp. 63-64, Table 5-5;
+`ESC <` and a reset go back to bidirectional — pinned by `imagewriter_paper`);
 `LF` = `lineSpacing / 4 ips` of paper transport ("Max. 24 lps @ 6 lpi",
-the same table and TR p. 184; it was 5); `FF` = whatever is left
-of the sheet. Escape-sequence bytes and other control codes cost one cycle
+the same table and TR p. 184; it was 5); `FF` = the paper to the next top
+of form. Escape-sequence bytes and other control codes cost one cycle
 of the timebase — they land in a register, not on paper, and the cycle only
 keeps a flood of them (`ESC V 9999` past the margin) from being unbounded
 work at one instant. `Speed::Instant` restores the old print-as-it-arrives
@@ -14404,7 +14497,7 @@ stayed asserted, and the guest hung in its firmware ACK loop (Print Shop
 froze on every page eject), and a watchdog then forced such bytes through.
 In the machine's time there is no cap (a paused machine banks nothing) and
 no watchdog: every unit's price is bounded by `kMaxUnitSeconds` (60 s;
-`ESC H 9999` + FF is ~14 s of honest transport), so every unit is afforded
+`ESC H 9999` + FF is 69.4 in of paper, ~17 s of honest transport), so every unit is afforded
 in its time. Pinned by `imagewriter_smoke` (`testNoUnaffordableByte`,
 `testCommandBoundsAndTabs` case 6).
 
@@ -14463,7 +14556,8 @@ printer stream to a file* (→ the per-user printouts directory) or set
 `POM2_TRACE_PRINTER=1` (or `=<path>`) before launch to catch a printout
 that happens during boot.
 
-**The paper is continuous fanfold, not a cut sheet.** An ImageWriter II is
+**The paper is continuous fanfold by default** (cut sheets are a choice,
+above). An ImageWriter II is
 fed 9.5" pin-feed stock: the printable body plus a 0.5" tractor strip each
 side, each strip perforated off along sprocket holes on 1/2" centres, and
 each sheet joined to the next by a horizontal perforation. The panel draws
@@ -14571,9 +14665,10 @@ by the guest's DC3 (Select shows unticked, and ticking it reselects — TR p.
 193: DTR "is set true whenever the printer is selected either by the
 front-panel switch or by sending it a CONTROL-Q"); the Apple II waiting; the
 hex dump; printing; and a printed sheet left on the platen, or a new job
-(`ESC c`) continuing on it — "FORM FEED sends it to the tray". Each says
-whether the Apple II is held or its bytes are lost. There is no paper-out:
-POM2's fanfold never runs out. A power-on now comes up selected (TR p. 193:
+(`ESC c`) continuing on it — "Tear off sends it to the tray"; out of paper
+(the Error light, "Load paper, then tick Select"), and no paper under the head
+with the sensor off. Each says whether the Apple II is held or its bytes are
+lost. Endless fanfold, the default, never runs out. A power-on now comes up selected (TR p. 193:
 "When the printer is turned on, it comes up in the selected state"), so the
 self-test also prints after Select had been unticked (Owner's Manual p. 23
 starts it with FORM FEED held while pressing On/Off; p. 42, "When you start
@@ -14654,7 +14749,8 @@ rather than from the manual, and the manual disagreed with all five:
   pitch's own dot (144 dpi pica-proportional, 160 elite-proportional),
   not a fixed 1/120", and **`ESC m`** *inserts* dot spaces between two
   characters instead of setting a persistent pad.
-* **`ESC v`** sets top-of-form to the current position; it was dropped.
+* **`ESC v`** sets top-of-form to the current position; it was dropped,
+  and is modelled since the paper was separated from the form (2026-12-09).
 
 On the Epson head, `ESC l` and `ESC Q` (margins) are now consumed with
 their parameter, which is what the surrounding comment had always

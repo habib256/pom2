@@ -83,6 +83,7 @@ src/ImageWriter_CustomChars.cpp
 src/ImageWriter_Diablo.cpp
 src/ImageWriter_LineBuffer.cpp
 src/ImageWriter_Panel.cpp
+src/ImageWriter_Paper.cpp
 src/InputRecording.cpp
 src/InstructionTrace.cpp
 src/IntegerBasicListing.cpp

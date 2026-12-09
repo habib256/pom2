@@ -184,6 +184,7 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
         case 'U':                                        // half line feed
             curY_ += lineSpacing_ / 2.0;
             if (curY_ > bottomMargin_ - lineSpacing_) newPage(true, false);
+            else syncPaper(false);
             return true;
         case 'D':                                        // reverse half feed
             curY_ = std::max(topMargin_, curY_ - lineSpacing_ / 2.0);
@@ -265,13 +266,14 @@ bool ImageWriter::processDiabloChar(uint8_t ch)
         return true;
     case 0x0C:                                               // FF
         // Same rule as the other two heads: a form feed in the data stream
-        // is paper motion, so it ejects; `formFeed()` is the panel button
-        // and its "not if the sheet is blank" rule belongs there only.
+        // is paper motion, to the next top of form; `formFeed()` is the
+        // host's tear-off and its "keep no blank sheet" rule belongs there.
         newPage(true, true);
         return true;
     case 0x0B:                                               // VT: next ESC - stop
         for (double t : diabloVTabs_)
             if (t > curY_ + 1e-9) { curY_ = std::min(t, bottomMargin_); break; }
+        syncPaper(false);
         return true;
     default:
         break;
@@ -310,6 +312,7 @@ void ImageWriter::execDiabloEscape()
         // (n-1) VMI from the top of the PAGE, not the top margin.
         const double y = static_cast<double>(p0 > 0 ? p0 - 1 : 0) * lineSpacing_;
         curY_ = std::min(y, bottomMargin_);
+        syncPaper(false);
         break;
     }
     case 0x0C: {                                   // ESC FF n: n lines per page (66 at reset)

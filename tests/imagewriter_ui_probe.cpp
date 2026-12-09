@@ -136,6 +136,31 @@ int main(int argc, char** argv)
     // box and "Make the Apple II wait".
     scenes.push_back({ "deselected_settings", scenes[4].setup });
     scenes.push_back({ "waiting_settings", scenes[5].setup });
+    // The paper apart from the form (ImageWriter_Paper.cpp): one-inch
+    // labels with their tops of form; a reverse feed across a perforation
+    // onto the sheet still attached; cut sheets out of paper, with the
+    // settings open on the paper kind and Load paper.
+    scenes.push_back({ "labels", [](IW& iw) {
+        iw.setAutoFeedMode(IW::AutoFeed::Off);
+        send(iw, "\x1B" "H0144");
+        for (int k = 1; k <= 8; ++k)
+            send(iw, "  LABEL " + std::to_string(k) + "\r\n  1 INFINITE LOOP\r\f");
+    } });
+    scenes.push_back({ "reverse_across_perforation", [](IW& iw) {
+        iw.setAutoFeedMode(IW::AutoFeed::Off);
+        for (int k = 1; k <= 66; ++k) send(iw, "LINE " + std::to_string(k) + "\r\n");
+        send(iw, "\x1Br\n\n\n\x1B" "K1      REVERSE FED ONTO THE SHEET ABOVE\r\x1B" "K0\x1B" "f\n\n\n\n");
+        send(iw, "BACK ON THE NEW SHEET\r\n");
+    } });
+    scenes.push_back({ "paper_out_settings", [](IW& iw) {
+        iw.setAutoFeedMode(IW::AutoFeed::Off);
+        iw.setSpeed(IW::Speed::Instant);
+        iw.setPaperKind(IW::PaperKind::CutSheet);
+        std::string job;
+        for (int k = 1; k <= 75; ++k) job += "CUT SHEET LINE " + std::to_string(k) + "\r\n";
+        iw.queueBytes(reinterpret_cast<const uint8_t*>(job.data()), job.size());
+        iw.tick(1.0);
+    } });
     const int w = 760, h = 980;
     int written = 0;
     for (const Scene& s : scenes) {

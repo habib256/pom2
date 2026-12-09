@@ -604,6 +604,7 @@ set(SOURCES
     src/ImageWriter.cpp
     src/ImageWriter_CustomChars.cpp
     src/ImageWriter_EscP.cpp
+    src/ImageWriter_Paper.cpp
     src/ImageWriter_LineBuffer.cpp
     src/ImageWriter_Panel.cpp
     src/ImageWriter_Diablo.cpp
@@ -1477,6 +1478,7 @@ set(POM2_RUNTIME_SOURCES
     src/ImageWriter.cpp
     src/ImageWriter_CustomChars.cpp
     src/ImageWriter_EscP.cpp
+    src/ImageWriter_Paper.cpp
     src/ImageWriter_LineBuffer.cpp
     src/ImageWriter_Panel.cpp
     src/ImageWriter_Diablo.cpp
@@ -2427,6 +2429,7 @@ set(POM2_CORE_SOURCES
     src/ImageWriter.cpp
     src/ImageWriter_CustomChars.cpp
     src/ImageWriter_EscP.cpp
+    src/ImageWriter_Paper.cpp
     src/ImageWriter_LineBuffer.cpp
     src/ImageWriter_Panel.cpp
     src/ImageWriter_Diablo.cpp

@@ -115,8 +115,12 @@ void PrinterMechanism::advanceLocked(Memory& mem, int justSpooled)
         // No source (unplugged, the tap off) or the PostScript lineage (no
         // input-buffer model): release the line, or a back-pressured guest
         // spins on the ACK bit for ever.
+        // Out of paper the printer holds its buffer and "the computer then
+        // stops sending data" ([B] Owner's Manual p. 42): on a parallel
+        // cable that is BUSY, as on the serial one it is DTR (selected()).
         busy = batch.haveSource() && !postScript && backPressure() &&
-               printer_.pendingBytes() > ImageWriter::kInputBufferBytes;
+               (printer_.pendingBytes() > ImageWriter::kInputBufferBytes ||
+                printer_.paperHolds());
         const bool released = busyDriven_ && !busy;
         const auto update = cable_.setBusyLocked(mem.slotBus(), busy);
         if (update.changed && printer_.tracing())

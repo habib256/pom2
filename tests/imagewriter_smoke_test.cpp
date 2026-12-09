@@ -853,7 +853,8 @@ void testCommandBoundsAndTabs()
     // 6. The stall watchdog must not fire on a byte that is merely SLOW.
     //    `ESC H 9999` + FF is honest mechanism time, and a flat 10 s cap
     //    cut it short and logged a STALL for a printer working correctly.
-    //    (ESC H now clamps too, so this also checks the two interact.)
+    //    ESC H is a FORM length now ([B] TR p. 61, 0001-9999), no longer
+    //    clamped to the sheet: 9999/144 = 69.4 inches of paper at 4 in/s.
     {
         ImageWriter iw(144, ImageWriter::PaperSize::Letter);
         iw.setSpeed(ImageWriter::Speed::Draft);
@@ -863,13 +864,13 @@ void testCommandBoundsAndTabs()
         int ticks = 0;
         while (iw.busy() && ticks < 60 * 60) { iw.tick(1.0 / 60.0); ++ticks; }
         assert(!iw.busy());
-        // Letter is 11" of transport at 5 ips = 2.2 s, well inside the
-        // watchdog — the byte was affordable, not forced.
-        assert(ticks / 60.0 < 9.0);
+        // 69.4 in at 4 in/s = 17.4 s; six Letter perforations crossed.
+        assert(ticks / 60.0 > 17.0 && ticks / 60.0 < 18.0);
+        assert(iw.sheetsEjected() == 6);
     }
 
     std::printf("  ok: HT/VT nearest stop, ESC 1-6 relative, ESC c keeps the "
-                "sheet, ESC H/L clamped\n");
+                "sheet, ESC L clamped, ESC H a form length\n");
 }
 
 void testBoundedCatchUp()

@@ -65,7 +65,7 @@ int renderPrinterBytesToPng(const std::vector<uint8_t>& bytes, IwModel model,
     printer.setModel(model);
     if (dpi > 0) printer.setDpi(dpi);
     printer.printBytes(bytes.data(), bytes.size());
-    if (!printer.currentPageBlank()) printer.formFeed();
+    if (!printer.platenBlank()) printer.formFeed();
 
     if (printer.droppedPageCount() != 0) {
         error = "the stream ran to more pages than the printer keeps (" +

@@ -10,6 +10,37 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-09 — ImageWriter II: the paper apart from the form
+
+- **A program's page is no longer the sheet.** `ESC H` takes every length the
+  Technical Reference allows (TR p. 61: one-inch labels print eleven to a
+  sheet, a 20-inch form spans two), `ESC v` sets the top of form (TR p. 69),
+  and at power-on it is where the head is (Table A-1). A sheet goes to the
+  tray when the paper moves past its perforation; a reverse line feed can go
+  back onto the fanfold sheet above, and a line across a perforation prints
+  on both. `ESC H 0000` is ignored, and no form length can roll blank sheets
+  out any more — the old clamps that stood in for this model were themselves
+  the cause of the "whole stack in blanks" bug. New file
+  `ImageWriter_Paper.cpp`; test `imagewriter_paper`.
+- **Paper you can run out of.** Printer settings: fanfold or cut sheets, an
+  endless (default, as before) or finite stack, and Load paper. Out of paper,
+  the Error light comes on and the printer deselects and holds its buffer,
+  the Apple II held by DTR or BUSY (TR p. 74); Select alone prints one more
+  line, as the Owner's Manual says (p. 42). `ESC O` / `ESC o` switch the
+  sensor off and on.
+- **The front panel as on the printer**: FORM FEED works only with Select
+  off (OM p. 42) — "Tear off" is POM2's own button for sending the paper to
+  the tray — and holding LINE FEED gives four lines then a form feed (OM
+  p. 43). `ESC >` / `ESC <` make a line cost a return pass, or not.
+- **Settled from new sources**: MouseText under a proportional pitch advances
+  16 dots (measured on Apple's print sample); the self-test prints the header
+  Apple's Technical Procedures and the firmware's own strings describe (a
+  public disassembly of an ImageWriter II ROM, RealDeuce/iw2analysis); an
+  unknown `ESC` code is graded [B]. The audit matrix is at 83 of 86.
+- Not in a session: the printer and its paper are host-side, so sessions are
+  unchanged. Real DOS 3.3 output printed through the real Grappler+ and Super
+  Serial Card firmware (text, listing, hi-res screen dump).
+
 ## 2026-12-09 — The ImageWriter II against Apple's manuals
 
 An audit of the printer against the *ImageWriter II Technical Reference* (TR)

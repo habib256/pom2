@@ -131,6 +131,7 @@ private:
     int   viewHistory_ = -1;
     std::string historyFile_;    // which stored file the texture holds
     bool  follow_   = true;      // snap to the newest sheet
+    int   lfHeldFeeds_ = 0;      // LINE FEED held: feeds made so far (max 4, then FF)
     int   zoomMode_ = 0;         // 0 = fit width, else index into kZooms
     pinch::LadderAccumulator pinchLadder_;   // a pinch steps the zoom ladder
     void  pinchZoom(float fitScale);         // this frame's pinch, if aimed here
