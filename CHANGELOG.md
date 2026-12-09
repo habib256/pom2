@@ -10,6 +10,39 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-09 — ADTPro Server: the state always in view, one task at a time
+
+- **A bar at the top that does not scroll away.** The state in words and
+  colour, the Start / Stop button, the progress of a disk or of a file
+  played to the Apple II (with Cancel), the cassette input's level, the
+  error with what to do, and the last event. Before, all of it sat in step 3
+  in the middle of one long column: reading the instructions of step 4 hid
+  the progress and the errors, and an error's reason was in a folded list at
+  the bottom.
+- **The settings step aside while the server runs.** Steps 1 and 2 become a
+  three-line summary (cable, disk folder, drives) with *Change the
+  settings...*, which stops the server after asking — and says so when a
+  disk is on its way. On Ethernet, who called and the address to type stay
+  under it.
+- **Step 3 shows one task at a time**, chosen by four buttons: start ADTPro
+  with no disk, copy to this computer, copy to the Apple II, drives over
+  the cable. It shows the first until the Apple II has asked for something,
+  then copying, until a button is pressed.
+- **Paths read by their end** (".../adtpro/disks", "LETTERS.PO"), the full
+  one in the tooltip, typed in on a click; the disk folder lists its disk
+  images with their sizes and has *Open the folder*.
+- **Wide windows use their width**: steps 1-2 on the left, step 3 on the
+  right, each scrolling alone.
+- Less text always on screen: "not yet tried with a real Apple II" is one
+  small line in the bar with its (?); how to plug the two audio cables is
+  folded away; the Apple II choice sits on one line; *Send the start-up
+  program* and the *Play* buttons are drawn as the step's main action.
+- The window is now three files: `AdtProServer_ImGui.cpp` (setup, bar,
+  layout), `AdtProServer_Apple.cpp` (step 3, events) and
+  `AdtProServer_Widgets.h`; the steps are renumbered (Start is no longer a
+  step, the Apple II's side is 3). Probe `adtpro_server_ui_probe` gains
+  `wide`, `wide_transferring` and `task_copy`.
+
 ## 2026-12-09 — ImageWriter II: round dots faster than the square ones were
 
 - **Printing lost no speed to the round dots.** Struck one by one, a round

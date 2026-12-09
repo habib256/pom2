@@ -55,6 +55,7 @@
 #include "SystemProfile.h"
 #include "UthernetCard.h"
 #include "UthernetIICard.h"
+#include "UnsavedMediaNotice_ImGui.h"
 #include "adtpro/AdtAudioCodec.h"
 #include "adtpro/AdtCassetteLine.h"
 #include "adtpro/AdtGuestUdpBackend.h"
@@ -336,6 +337,12 @@ public:
     {
         if (links_.cassette) links_.cassette->cancelSend();
     }
+
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    // ImGui's opener waits for xdg-open, which may keep a file manager in
+    // the foreground: the detached one (MainWindow_Chrome.cpp).
+    void openFolder(const std::string& path) override { (void)pom2::openHostPathDetached(path); }
+#endif
 
 private:
     EmulationController&          controller_;

@@ -507,6 +507,7 @@ set(SOURCES
     src/MainWindow_AyKeys.cpp
     src/MainWindow_AdtPro.cpp
     src/adtpro/AdtProServer_ImGui.cpp
+    src/adtpro/AdtProServer_Apple.cpp
     src/adtpro/AdtHost.cpp
     src/adtpro/AdtServer.cpp
     src/aykeys/AyKeysEditor.cpp
@@ -936,6 +937,7 @@ set(POM2_FOUNDATION_HEADERS
 
 set(POM2_FRONTEND_HEADERS
     src/adtpro/AdtLegacySettings.h
+    src/adtpro/AdtProServer_Widgets.h
     src/UnsavedMediaNotice_ImGui.h
     src/SettingRebuild.h
     src/FujiNetConfigHostClick.h
@@ -1082,6 +1084,7 @@ set(POM2_FRONTEND_SOURCES
     src/MainWindow_AyKeys.cpp
     src/MainWindow_AdtPro.cpp
     src/adtpro/AdtProServer_ImGui.cpp
+    src/adtpro/AdtProServer_Apple.cpp
     src/adtpro/AdtHost.cpp
     src/adtpro/AdtServer.cpp
     src/aykeys/AyKeysEditor.cpp

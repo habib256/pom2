@@ -25,6 +25,8 @@
 //                  played, a disk arriving with the input's level, an input
 //                  that delivers only silence, and the Apple II in POM2
 //   eth_narrow, tape_narrow    two of those in a narrow dock
+//   wide / wide_transferring   a wide window: setup left, the Apple II right
+//   task_copy      step 3 showing "Copy to this computer"
 //
 // The server's state is a stand-in (AdtProServerPanel::setPreview) and so is
 // the emulated machine (AdtMachineAccess): no serial port, no socket and no
@@ -111,6 +113,7 @@ struct Scene {
     bool  reachChosen = true;     ///< Ethernet: "Who may connect" was chosen before
     bool  directCable = false;    ///< Ethernet: only a self-assigned address
     bool  badVolume = false;      ///< Drive 1 is a DOS-order .dsk
+    int   task = -1;              ///< step 3's task (-1: as the window picks it)
 };
 
 }  // namespace
@@ -175,7 +178,7 @@ int main(int argc, char** argv)
         {"narrow", "real", {ssc}, Stage::Waiting, 360, 2300},
         {"narrow_stopped", "real", {ssc}, Stage::Stopped, 360, 2300},
         {"zoom", "real", {ssc}, Stage::Transferring, 1000, 2300, 1.5f},
-        {"advanced", "real", {ssc}, Stage::Transferring, 720, 2300, 1.0f, false, true},
+        {"advanced", "real", {ssc}, Stage::Stopped, 720, 2300, 1.0f, false, true},
         {"eth_stopped", "real", {ssc}, Stage::Stopped, 720, 1500, 1.0f, false, false, "ethernet"},
         {"eth_serving", "real", {ssc}, Stage::Waiting, 720, 1500, 1.0f, false, false, "ethernet"},
         {"eth_machine", "machine", {ssc}, Stage::Waiting, 720, 1500, 1.0f, false, false, "ethernet"},
@@ -194,6 +197,11 @@ int main(int argc, char** argv)
         {"bad_volume", "real", {ssc}, Stage::Stopped, 720, 1500, 1.0f, false, false, "serial", true, false, true},
         // A file error at Start: the advice is about the file, not the cable.
         {"error_file", "real", {ssc}, Stage::FileError, 720, 1500},
+        // A wide window: steps 1-2 on the left, step 3 on the right.
+        {"wide", "real", {ssc}, Stage::Stopped, 1100, 1100},
+        {"wide_transferring", "real", {ssc}, Stage::Transferring, 1100, 1100},
+        // Step 3's second task, chosen.
+        {"task_copy", "real", {ssc}, Stage::Waiting, 720, 1500, 1.0f, false, false, "serial", true, false, false, 1},
     };
     int written = 0;
     for (const Scene& s : scenes) {
@@ -290,6 +298,8 @@ int main(int argc, char** argv)
             preview.log = {preview.error};
             break;
         }
+        preview.openFolds = s.openAll;
+        preview.task = s.task;
         panel.setPreview(preview);
 
         FakeMachine machine;
@@ -319,16 +329,6 @@ int main(int argc, char** argv)
             if (frame > 0) {
                 ImGui::SetWindowPos(kWindow, ImVec2(0, 0));
                 ImGui::SetWindowSize(kWindow, ImVec2(static_cast<float>(s.w), static_cast<float>(s.h)));
-            }
-            if (s.openAll && frame < 3) {
-                // Every tree node and header of the window, opened by its id.
-                ImGui::Begin(kWindow);
-                ImGuiStorage* st = ImGui::GetStateStorage();
-                for (const char* label : {"Advanced settings", "Copy a disk from the Apple II to this computer",
-                                          "Copy a disk from this computer to the Apple II",
-                                          "Use files of this computer as Apple II drives", "###events"})
-                    st->SetInt(ImGui::GetID(label), 1);
-                ImGui::End();
             }
             bool open = true;
             panel.render(open, settings, /*readOnly=*/true, machine);

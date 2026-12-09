@@ -18,20 +18,27 @@
 // laid out in the order a person does things, for someone who has an Apple
 // II and a cable and does not know ADTPro's words:
 //
-//   1  Connection        the cable — serial, Ethernet (network) or cassette
-//                        (audio cables) — which Apple II, and that cable's
-//                        own few settings; the rest folded away
-//   2  Disks on this     the folder the disks are kept in, with what it
-//      computer          holds, and the two files served as drives (VSDrive)
-//   3  Start the server  one large Start / Stop button, the state in words
-//                        and colour, a progress bar, an error with what to
-//                        do about it; on Ethernet who called, on the
-//                        cassette the input's level and what is playing
-//   4  On the Apple II   what to do there, step by step: start with no disk
-//                        (Speediboot on a serial cable, the Monitor's tape
-//                        read on the cassette), copy a disk each way, use
-//                        the drives
-//   Recent events        the server's own lines, copyable
+//   the bar at the top  always in view, whatever is scrolled: the state in
+//                       words and colour, Start / Stop, the progress of a
+//                       disk or of a file played, the input's level on the
+//                       cassette, the error and what to do about it, the
+//                       last event
+//   1  Connection       the cable — serial, Ethernet (network) or cassette
+//                       (audio cables) — which Apple II, and that cable's
+//                       own few settings; the rest folded away
+//   2  Disks on this    the folder the disks are kept in, with what it
+//      computer         holds, and the two files served as drives (VSDrive);
+//                       paths shown by their end, typed in on a click
+//   3  On the Apple II  one task at a time, chosen by a row of buttons:
+//                       start ADTPro with no disk (Speediboot on a serial
+//                       cable, the Monitor's tape read on the cassette),
+//                       copy a disk each way, use the drives — the first
+//                       until the Apple II has spoken, then copying
+//   Recent events       the server's own lines, copyable
+//
+// While the server runs, steps 1 and 2 shrink to what it uses, with a
+// "Change the settings" that stops it after asking. A wide window puts
+// steps 1-2 on the left and step 3 on the right, each scrolling alone.
 //
 // Every term of art is either in parentheses after plain words or behind a
 // "(?)" tooltip. Sizes are multiples of the font size (the interface zoom),
@@ -82,6 +89,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace pom2 {
@@ -158,6 +166,10 @@ public:
     /// keep the emulated machine's own sound out of the same output
     /// (AdtAudioLink::Config::onPlaying). Empty: nothing is muted.
     virtual std::function<void(bool)> emulatorSoundHook() { return {}; }
+    /// Show a folder of this computer in its file manager (the disk folder's
+    /// "Open folder"). By default ImGui's shell opener; MainWindow's waits
+    /// for nothing on Linux (openHostPathDetached).
+    virtual void openFolder(const std::string& path);
 };
 
 class AdtProServerPanel
@@ -195,7 +207,7 @@ public:
     void noteDropRefused(const std::string& path);
     /// Something that happened to an emulated machine's server while no
     /// window looked (its restart at launch failed): shown in the events
-    /// and as the state of step 3. UI thread; kept until a window shows it.
+    /// and as the state in the bar at the top. UI thread; kept until a window shows it.
     static void postMachineNotice(const std::string& text);
     /// The window was closed: the REAL Apple II's server, which nobody can
     /// see any more, is stopped whatever its cable (the emulated machine's
@@ -231,6 +243,8 @@ public:
         /// This computer's addresses as the Ethernet status shows them
         /// (HostAddresses.h): on a local network, and self-assigned.
         std::vector<std::string>      lanAddresses, directAddresses;
+        bool                          openFolds = false;      ///< every fold of the window open
+        int                           task = -1;              ///< step 3's task shown (-1: as a user would see it)
     };
     void setPreview(const Preview& preview);
 
@@ -257,7 +271,7 @@ private:
         double           seconds = 0.0;    ///< its tape's length (computed once: it encodes the file)
         std::string      error;
     };
-    /// A file another running server holds, and whose server (step 3's refusal).
+    /// A file another running server holds, and whose server (Start's refusal).
     struct Held { std::string path, who; };
     /// What the window says about the folder and the two files (step 2).
     struct DiskFacts {
@@ -265,7 +279,8 @@ private:
         bool                     folderExists = false;
         bool                     truncated = false;   ///< the scan stopped at its bound
         std::size_t              images = 0;
-        std::vector<std::string> firstNames;      ///< a few, sorted
+        /// The first few disk images, sorted, with their sizes in bytes.
+        std::vector<std::pair<std::string, unsigned long long>> listed;
         std::array<bool, 2>      volumeMissing{false, false};
         /// Why that file cannot be a drive of the Apple II ("" = it can):
         /// VsDriveProtocol::volumeProblem — a DOS-order or nibble image, a
@@ -281,18 +296,26 @@ private:
     const BootFile& bootFile(AdtAudioBoot which);
     static AdtHost::Transport transportOf(Cable cable);
     std::string whyNotReady(AdtMachineAccess& machine, const AdtMachinePort* port) const;
+    void drawStatusBar(Settings& settings, bool readOnly, AdtMachineAccess& machine,
+                       const AdtMachinePort* port, const Live& live);
+    void drawCableBar(AdtMachineAccess& machine, const Live& live);
+    void drawSetup(AdtMachineAccess& machine, const std::vector<AdtMachinePort>& ports,
+                   const AdtMachinePort* port, const Live& live);
+    void drawTarget();
+    void drawSummary(AdtMachineAccess& machine, const std::vector<AdtMachinePort>& ports,
+                     const AdtMachinePort* port, const Live& live);
+    void drawCableHelp(const Live& live);
+    bool pathField(int which, const char* id, std::string& path, float trailing, const char* empty);
+    void drawFolderContents(AdtMachineAccess& machine, const std::string& folder);
     void drawConnection(AdtMachineAccess& machine, const std::vector<AdtMachinePort>& ports, bool busy);
     void drawRealPort();
     void drawRealEthernet();
     void drawRealCassette();
     void drawMachineCable(AdtMachineAccess& machine, const std::vector<AdtMachinePort>& ports);
-    void drawDisks(bool busy);
+    void drawDisks(AdtMachineAccess& machine);
     bool startServer(AdtMachineAccess& machine, const AdtMachinePort* port);
     void stopServer(AdtMachineAccess& machine, const AdtMachinePort* port);
     void saveChoices(Settings& settings, const AdtMachinePort* port) const;
-    void drawStartStop(Settings& settings, bool readOnly, AdtMachineAccess& machine,
-                       const AdtMachinePort* port, const Live& live);
-    void drawCableStatus(AdtMachineAccess& machine, const Live& live);
     void drawOnTheApple(AdtMachineAccess& machine, const AdtMachinePort* port, const Live& live);
     void drawSpeediboot(AdtMachineAccess& machine, const AdtMachinePort* port, bool serving);
     void drawTapeBoot(AdtMachineAccess& machine, const Live& live);
@@ -372,6 +395,15 @@ private:
     std::array<std::string, 2>     shownVolume_;
     std::array<bool, 2>            shownReadOnly_{false, false};
     float                          x0_ = 0, y0_ = 0, x1_ = 0, y1_ = 0;
+    // Step 3's task: 0 start ADTPro, 1 copy to this computer, 2 copy to the
+    // Apple II, 3 drives. Until a button is pressed it follows the server
+    // (the start until the Apple II has asked for something).
+    int                            task_ = 0;
+    bool                           taskChosen_ = false;
+    // pathField: which path (folder, drive 1, drive 2) is being typed, and
+    // which one takes the keyboard on the next frame.
+    std::array<bool, 3>            pathEditing_{false, false, false};
+    int                            pathFocus_ = -1;
 };
 
 } // namespace pom2

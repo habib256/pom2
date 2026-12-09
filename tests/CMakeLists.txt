@@ -12369,6 +12369,7 @@ if(TARGET pom2_core_test)
 add_executable(adtpro_server_ui_probe EXCLUDE_FROM_ALL
     adtpro_server_ui_probe.cpp
     ${CMAKE_SOURCE_DIR}/src/adtpro/AdtProServer_ImGui.cpp
+    ${CMAKE_SOURCE_DIR}/src/adtpro/AdtProServer_Apple.cpp
     ${CMAKE_SOURCE_DIR}/src/adtpro/AdtHost.cpp
     ${CMAKE_SOURCE_DIR}/src/adtpro/AdtServer.cpp
     ${CMAKE_SOURCE_DIR}/src/NativeFileDialog.cpp
