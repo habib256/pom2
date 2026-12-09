@@ -1241,8 +1241,51 @@ private:
     // 8 x 8 sub-pixel phases of a (2R+1)^2 stamp.
     std::vector<uint8_t> dotStamp_;
     std::vector<uint8_t> dotStampBox_;  // per phase: first/last inked column, row
+    // The same stamp, one 8-pixel word per row (2R+1 <= 8 for every wire at
+    // every density up to kMaxDpi), and per row the lanes the dot inks: the
+    // whole row of a dot in one word operation instead of eight.
+    std::vector<uint64_t> dotStampWord_;
+    std::vector<uint64_t> dotStampMask_;
     int       dotStampR_ = 0;
     double    dotStampKey_ = -1.0;     // wire diameter in pixels it was built for
+    void ensureDotStamp(double wirePx);
+    void inkBox(Page& pg, double xInch, double yInch, double wInch, double hInch,
+                double cellW, double cellH, double wire, uint8_t color);
+    // strikePass's cache, direct-mapped: one pass's ink (0-31 a pixel, as a
+    // round dot adds it) and the lanes it touches, from (ox, oy) pixels off
+    // the origin's pixel, `words` 8-pixel words wide.
+    struct InkPass {
+        uint64_t content[2] = {0, 0};
+        double   geom[5] = {};
+        double   wirePx = -1.0;
+        int      phase = -1;
+        int      ox = 0, oy = 0, words = 0, rows = 0;
+        std::vector<uint64_t> ink, lane;
+    };
+    std::vector<InkPass> inkPasses_;
+    size_t               inkPassCount_ = 0;
+    // strikeColumn's tables, for one geometry: a column's ink by phase and
+    // pattern, four pins (16) and a whole byte (256, bit t = the dot t from
+    // the top, made by adding its two halves), the words in one pool (per
+    // row and word: ink, then the lanes it touches).
+    struct ColumnInk {
+        int32_t at = -1;              // pool offset; -1 not made yet
+        int16_t ox = 0, oy = 0;       // first pixel off the origin's pixel
+        uint8_t words = 0, rows = 0;  // rows 0: no ink
+        bool    split = false;        // a byte whose halves do not share words
+    };
+    std::vector<ColumnInk> columnNibbles_;   // [phase * 16 + pattern]
+    std::vector<ColumnInk> columnBytes_;     // [phase * 256 + byte]
+    std::vector<uint64_t>  columnPool_;
+    double                 columnGeom_[5] = {};
+    int                    columnHalf8_ = 0; // four dots' height, 1/8 pixels
+    const ColumnInk& columnNibble(int phase, unsigned bits, double wire);
+    const ColumnInk& columnByte(int phase, unsigned byte, double wire);
+    bool layColumnInk(const ColumnInk& c, int bx, int by, uint64_t bandAll);
+    void passOrigin(double xInch, double yInch, int& bx, int& by, int& phase) const;
+    bool layPass(const InkPass& p, int bx, int by);
+    std::vector<double>  passXy_;      // strikePass's scratch, kept for its capacity
+    Page                 passPage_;
     void updateSwitch();
     void updateMetrics();
     void selectDefaultMap();
@@ -1313,6 +1356,33 @@ private:
     /// (ImageWriter_Paper.cpp).
     void fillDots(double xInch, double yInch, double wInch, double hInch,
                   double cellW = 0.0, double cellH = 0.0);
+
+    /// One pass of the head at once: every dot of a glyph, or of a graphics
+    /// column, each `fillDots(x + dx, y + dy, inkW, inkH, cellW, cellH)`.
+    /// With round dots the pass's ink is computed once per (what is struck,
+    /// sub-pixel phase of its origin) and laid down eight pixels at a word —
+    /// per dot, the round pin costs far more than the square cell did, and
+    /// most passes repeat. `content` + `geom` name what is struck: equal
+    /// keys must mean equal dots. `emit` lists the offsets (x, y pairs, in
+    /// inches) only when the pass is not cached. Returns false when the pass
+    /// must go dot by dot: square dots, or the pass reaching the edge of the
+    /// sheet or the sheet above (ImageWriter_Paper.cpp).
+    struct PassDots {
+        uint64_t content[2] = {0, 0};
+        double   geom = 0.0;               // anything else the offsets depend on
+        double   inkW = 0.0, inkH = 0.0, cellW = 0.0, cellH = 0.0;
+        void   (*emit)(const void* ctx, std::vector<double>& xy) = nullptr;
+        const void* ctx = nullptr;
+    };
+    bool strikePass(double xInch, double yInch, const PassDots& pass);
+    /// A graphics column (`bytes` of `column`, pin order per `msbTop`), as
+    /// strikePass, a byte at a time through a table indexed by its pattern
+    /// and phase, for round dots of `wire` inches (0: none, square dots).
+    /// Returns the bytes (bit i) still to strike dot by dot — all of them
+    /// with square dots.
+    unsigned strikeColumn(double xInch, double yInch, const uint8_t* column, int bytes,
+                          bool msbTop, double inkW, double dotW, double dotH, double wire);
+    void buildPass(InkPass& p, const PassDots& pass, int phase, double wire);
 
     void lineFeed();
 };

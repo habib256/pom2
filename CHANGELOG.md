@@ -10,6 +10,30 @@ the newest marker are not in a tagged release yet. A version's notes go in
 `docs/releases/v<x.y.z>.md` and are written from the entries between its
 marker and the previous one.
 
+## 2026-12-09 — ImageWriter II: round dots faster than the square ones were
+
+- **Printing lost no speed to the round dots.** Struck one by one, a round
+  dot cost 1.8-3.2x a square cell: the anti-aliased disc touches 3 x 3 pixels
+  where the cell filled 2, and most of the time went into placing each dot,
+  not into its ink. Now a whole pass goes at once: the dots of a glyph, or of
+  a graphics byte, are struck once at the sub-pixel phase of the pass's
+  origin and that ink is laid again, eight pixels at a time, wherever the same
+  pass lands at the same phase (a graphics byte is made from two halves of
+  four pins, sixteen patterns, so even the first page is not spent building
+  them). Measured on an Apple M-series machine, against the square cells as
+  they were: a page at 144 dpi, graphics 3.45 → 2.71 ms, draft 1.10 → 0.51,
+  NLQ 2.66 → 0.60; at 300 dpi 5.81 → 5.13, 1.63 → 1.01, 3.24 → 1.14. The
+  square cells got faster too (2.46, 0.84, 1.95 ms at 144 dpi).
+- **What moved**: each dot of a pass sits at the origin's phase, rounded to
+  1/8 pixel, plus its offset, instead of being rounded on its own, so a dot
+  moves by 1/16 pixel at most (2.3 % of the bytes of a mixed test page differ,
+  by 9/31 of ink at most; the eye sees no difference). Ink adds as
+  min(31, a + b), so laying a pass at once is otherwise exactly laying its
+  dots. A pass that reaches the edge of the sheet, or the sheet above, still
+  goes dot by dot. `imagewriter_paper` pins that the cache never changes the
+  page (`testRoundDotPassesAreStateless`), and the disc's own tests (area,
+  solid NLQ, the single-pass seam) now run through the passes.
+
 ## 2026-12-09 — ImageWriter II: round dots, a test page for a real printer, a panel that agrees with itself
 
 - **Round dots.** Each pin prints a round dot of the wire's diameter —
@@ -20,8 +44,8 @@ marker and the previous one.
   graphics are solid, draft shows its separate dots, a single 72-dpi pass
   shows the faint row seams the double pass removes. Colours still mix per
   dot. **Printer settings ▸ Dots ▸ Square** brings back the old sharp cells
-  (`imagewriter_dot_shape`). It costs time: a graphics page renders in about
-  17 ms instead of 4.5, the soak job +49 %. No number was re-blessed: the
+  (`imagewriter_dot_shape`). It cost time, a graphics page about 3.8x
+  (repaired the same day: the entry above). No number was re-blessed: the
   tests that measure where the wires strike run with square cells and say
   why; `imagewriter_paper` pins the disc itself (ink = πr², solid double
   pass, the single-pass seam). Positions, lines and sheets are unchanged.

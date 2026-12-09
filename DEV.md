@@ -14184,10 +14184,24 @@ the colour bands OR'd per pixel as before, so overprints mix per dot. A box
 wider than one strike's cell (bold's half-dot second pass, double width, the
 underline) is the head striking along it: the disc swept over the cell
 centres. A single strike stamps a precomputed disc (8 x 8 sub-pixel phases,
-only its inked box): a full graphics page costs about 3.8x the square cells'
-time at 144 dpi (17 ms instead of 4.5 ms a page, measured on an Apple M-series
-machine; 2.3x at 300 dpi), because an anti-aliased 0.30 mm disc touches 3 x 3
-pixels where a cell filled 2. The heads with no source for their wire (the
+only its inked box, a row of it in one 8-pixel word). **A pass goes at once**
+(`strikePass`, `strikeColumn`): the dots of a glyph, or of a graphics byte,
+are struck once on a scratch page at the sub-pixel phase (1/8 px) of the
+pass's origin, the ink kept, and laid again, a word at a time, wherever the
+same pass lands at that phase — a glyph keyed by its ROM table's address and
+its geometry, a graphics byte made by adding its two halves of four pins (16
+patterns, so a first page does not build 256 per phase from scratch). Ink adds
+as min(31, a + b), so a pass laid at once leaves what its dots would one by
+one, except that each dot sits at the origin's rounded phase plus its offset
+instead of being rounded alone: it moves by 1/16 px at most (on a mixed test
+page, 2.3 % of the bytes differ, by at most 9/31 of ink). A pass reaching the
+edge of the sheet or the sheet above goes dot by dot. The cache never changes
+the page (`imagewriter_paper`, `testRoundDotPassesAreStateless`). Round dots
+dot by dot cost 1.8-3.2x the square cells (an anti-aliased 0.30 mm disc
+touches 3 x 3 pixels where a cell filled 2); by passes they cost less than the
+square cells did before them — measured on an Apple M-series machine, a page
+at 144 dpi: graphics 3.45 → 2.71 ms, draft 1.10 → 0.51, NLQ 2.66 → 0.60; at
+300 dpi 5.81 → 5.13, 1.63 → 1.01, 3.24 → 1.14. The heads with no source for their wire (the
 DMP, the 8510A, the NEC, the Epsons, the Diablo) keep square cells, and
 **Dots: Square** (`imagewriter_dot_shape` = 1) gives the old look back on any
 head: whole cells, full ink, sharper on screen. The tests that read WHERE the

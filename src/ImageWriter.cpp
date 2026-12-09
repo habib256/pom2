@@ -874,6 +874,31 @@ void ImageWriter::renderGlyph(uint8_t ch)
                     if (g->cols[gx] & (1u << gy)) ++pins;
             if (pins) sound_->strike(std::min(pins, 9));
         }
+        // Round dots: the whole glyph in one pass (ImageWriter_Paper.cpp).
+        // Its dots are the loop below, offsets from (curX_, top); the glyph
+        // is a static ROM table, so its address names its columns.
+        struct GlyphPass { const iwrom::IwGlyph* g; int cols, rows, rowLimit; bool italics;
+                           double dotW, dotH, shearSpan; };
+        const GlyphPass gp{g, cols, rows, rowLimit, (style_ & kStyleItalics) != 0,
+                           dotW, dotH, shearSpan};
+        PassDots pass;
+        pass.content[0] = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(g));
+        pass.content[1] = static_cast<uint64_t>(cols) | static_cast<uint64_t>(rows) << 8 |
+                          static_cast<uint64_t>(rowLimit) << 16 | static_cast<uint64_t>(gp.italics) << 24;
+        pass.inkW = inkW; pass.inkH = inkH; pass.cellW = dotW; pass.cellH = dotH; pass.ctx = &gp;
+        pass.emit = [](const void* ctx, std::vector<double>& xy) {
+            const GlyphPass& q = *static_cast<const GlyphPass*>(ctx);
+            for (int gx = 0; gx < q.cols; ++gx) {
+                const uint32_t col = q.g->cols[gx];
+                for (int gy = 0; gy < q.rows && gy < q.rowLimit; ++gy) {
+                    if (!(col & (1u << gy))) continue;
+                    const double shear = q.italics ? q.dotW * (q.rows - 1 - gy) * q.shearSpan : 0.0;
+                    xy.push_back(gx * q.dotW + shear);
+                    xy.push_back(gy * q.dotH);
+                }
+            }
+        };
+        if (strikePass(curX_, top, pass)) return;
         for (int gx = 0; gx < cols; ++gx) {
             const uint32_t col = g->cols[gx];
             if (!col) continue;
@@ -1628,15 +1653,31 @@ void ImageWriter::printBitGraph(uint8_t ch)
     if (printRes_ > 7 && verticalDot_ != 0)
         curY_ += static_cast<double>(verticalDot_) / bitGraph_.vertDens;
 
-    for (uint8_t i = 0; i < bitGraph_.bytesColumn; ++i) {
-        // C. Itoh packs pin 1 (top) in bit 0; Epson ESC/P packs it in bit 7.
-        // Walking the wrong way mirrors every image vertically in 8-pixel
-        // stripes — which still looks like a picture, so it is pinned by a
-        // round trip rather than by eye.
-        for (int b = 0; b < 8; ++b) {
-            const unsigned mask = bitGraph_.msbTop ? (0x80u >> b) : (1u << b);
-            if (bitGraph_.column[i] & mask) fillDots(curX_, curY_, inkW, dotH, dotW, dotH);
-            curY_ += dotH;
+    // Round dots: the column a byte at a time (ImageWriter_Paper.cpp); a
+    // byte it cannot lay (the edge of the sheet) goes dot by dot, in the
+    // same walk as the loop below.
+    const double wire = dotShape_ == DotShape::Round ? wireDiameterIn() : 0.0;
+    if (wire > 0.0) {
+        const unsigned left = strikeColumn(curX_, curY_, bitGraph_.column, bitGraph_.bytesColumn,
+                                           bitGraph_.msbTop, inkW, dotW, dotH, wire);
+        for (uint8_t i = 0; i < bitGraph_.bytesColumn && left; ++i)
+            for (int b = 0; b < 8; ++b) {
+                const unsigned mask = bitGraph_.msbTop ? (0x80u >> b) : (1u << b);
+                if ((left & (1u << i)) && (bitGraph_.column[i] & mask))
+                    fillDots(curX_, curY_, inkW, dotH, dotW, dotH);
+                curY_ += dotH;
+            }
+    } else {
+        for (uint8_t i = 0; i < bitGraph_.bytesColumn; ++i) {
+            // C. Itoh packs pin 1 (top) in bit 0; Epson ESC/P packs it in bit 7.
+            // Walking the wrong way mirrors every image vertically in 8-pixel
+            // stripes — which still looks like a picture, so it is pinned by a
+            // round trip rather than by eye.
+            for (int b = 0; b < 8; ++b) {
+                const unsigned mask = bitGraph_.msbTop ? (0x80u >> b) : (1u << b);
+                if (bitGraph_.column[i] & mask) fillDots(curX_, curY_, inkW, dotH, dotW, dotH);
+                curY_ += dotH;
+            }
         }
     }
 

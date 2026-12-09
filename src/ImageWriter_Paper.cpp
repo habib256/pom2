@@ -47,7 +47,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 
 namespace pom2 {
 
@@ -371,6 +373,180 @@ double ImageWriter::wireDiameterIn() const
     }
 }
 
+void ImageWriter::ensureDotStamp(double dpx)
+{
+    // One strike — the common case, every dot of a glyph or a graphics
+    // column — stamps a precomputed dot: the same ink as inkBox's `round`,
+    // measured at the dot centre's sub-pixel phase (1/8 px), without a square
+    // root per pixel.
+    if (dpx == dotStampKey_) return;
+    dotStampKey_ = dpx;
+    const double r = 0.5 * dpx;
+    dotStampR_ = static_cast<int>(std::ceil(r + 0.5));
+    const int n = 2 * dotStampR_ + 1;
+    dotStamp_.assign(static_cast<size_t>(64) * n * n, 0);
+    dotStampBox_.assign(static_cast<size_t>(64) * 4, 0);
+    for (int fy = 0; fy < 8; ++fy)
+        for (int fx = 0; fx < 8; ++fx) {
+            uint8_t* st = dotStamp_.data() + static_cast<size_t>(fy * 8 + fx) * n * n;
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    // pixel (base + i - R) centre vs the dot at base + f
+                    const double dx = (i - dotStampR_ + 0.5) - fx / 8.0;
+                    const double dy = (j - dotStampR_ + 0.5) - fy / 8.0;
+                    const double cov = r + 0.5 - std::sqrt(dx * dx + dy * dy);
+                    st[j * n + i] = cov <= 0.0 ? 0
+                        : static_cast<uint8_t>((cov >= 1.0 ? 1.0 : cov) * 31.0 + 0.5);
+                }
+            // Only the inked part is visited.
+            int i0 = n, i1 = -1, j0 = n, j1 = -1;
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i)
+                    if (st[j * n + i]) {
+                        i0 = std::min(i0, i); i1 = std::max(i1, i);
+                        j0 = std::min(j0, j); j1 = std::max(j1, j);
+                    }
+            uint8_t* box = dotStampBox_.data() + (fy * 8 + fx) * 4;
+            box[0] = static_cast<uint8_t>(i0); box[1] = static_cast<uint8_t>(i1 + 1);
+            box[2] = static_cast<uint8_t>(j0); box[3] = static_cast<uint8_t>(j1 + 1);
+        }
+    // The word form: lane i of row j is stamp pixel i, in memory order (built
+    // through memcpy, so it holds on either byte order — the arithmetic in
+    // inkBox never carries from one lane to the next). 2R+1 <= 8 for every
+    // wire at every density up to kMaxDpi (0.35 mm at 300 dpi: 7).
+    dotStampWord_.assign(static_cast<size_t>(64) * 8, 0);
+    dotStampMask_.assign(static_cast<size_t>(64) * 8, 0);
+    if (n <= 8) {
+        for (int ph = 0; ph < 64; ++ph)
+            for (int j = 0; j < n; ++j) {
+                uint8_t ink[8] = {}, lane[8] = {};
+                for (int i = 0; i < n; ++i) {
+                    ink[i]  = dotStamp_[static_cast<size_t>(ph) * n * n + j * n + i];
+                    lane[i] = ink[i] ? 0xFF : 0x00;
+                }
+                std::memcpy(&dotStampWord_[static_cast<size_t>(ph) * 8 + j], ink, 8);
+                std::memcpy(&dotStampMask_[static_cast<size_t>(ph) * 8 + j], lane, 8);
+            }
+    }
+}
+
+namespace {
+
+// Eight pixels at once, each as a round dot adds ink: low five bits + ink
+// (<= 62, so no carry leaves a lane), a lane past 31 saturates to 31, the
+// ribbon band ORs where the dot inks. A lane with no ink adds 0 and keeps its
+// byte. Adding then saturating is min(31, a + b), so a pass added at once
+// and the same dots added one by one leave the same page.
+inline uint64_t addInk(uint64_t v, uint64_t ink, uint64_t lane, uint64_t bandAll)
+{
+    constexpr uint64_t kLo  = 0x1F1F1F1F1F1F1F1FULL;
+    constexpr uint64_t kHi  = 0xE0E0E0E0E0E0E0E0ULL;
+    constexpr uint64_t kOvf = 0x2020202020202020ULL;
+    const uint64_t sum = (v & kLo) + ink;
+    const uint64_t ovf = sum & kOvf;
+    const uint64_t lo  = (sum | (ovf - (ovf >> 5))) & kLo;
+    return (v & kHi) | (bandAll & lane) | lo;
+}
+
+} // namespace
+
+void ImageWriter::inkBox(Page& pg, double xInch, double y0in, double wInch, double hInch,
+                         double cellW, double cellH, double wire, uint8_t color)
+{
+    // Square: the whole box, full ink, the colour bands OR'd — POM2's look
+    // until 2026-12-09 and the heads with no wire diameter.
+    if (wire <= 0.0) {
+        int x0 = static_cast<int>(std::floor(xInch * dpi_ + 0.5));
+        int x1 = static_cast<int>(std::floor((xInch + wInch) * dpi_ + 0.5));
+        int y0 = static_cast<int>(std::floor(y0in * dpi_ + 0.5));
+        int y1 = static_cast<int>(std::floor((y0in + hInch) * dpi_ + 0.5));
+        if (x1 <= x0) x1 = x0 + 1;       // a dot is never sub-pixel
+        if (y1 <= y0) y1 = y0 + 1;
+        x0 = std::max(x0, 0); y0 = std::max(y0, 0);
+        x1 = std::min(x1, pg.w); y1 = std::min(y1, pg.h);
+        if (x0 >= x1 || y0 >= y1) return;
+        const uint8_t ink = static_cast<uint8_t>(color | 0x1F);
+        for (int y = y0; y < y1; ++y) {
+            uint8_t* row = pg.pix.data() + static_cast<size_t>(y) * pg.w;
+            for (int x = x0; x < x1; ++x) row[x] |= ink;
+        }
+        return;
+    }
+    const uint8_t band = static_cast<uint8_t>(color & 0xE0);
+    const bool single = (cellW <= 0.0 || cellW >= wInch) && (cellH <= 0.0 || cellH >= hInch);
+
+    if (single) {
+        ensureDotStamp(wire * dpi_);
+        const int R = dotStampR_, n = 2 * R + 1;
+        const double cx = (xInch + 0.5 * wInch) * dpi_, cy = (y0in + 0.5 * hInch) * dpi_;
+        int bx = static_cast<int>(std::floor(cx)), by = static_cast<int>(std::floor(cy));
+        int fx = static_cast<int>((cx - bx) * 8.0 + 0.5), fy = static_cast<int>((cy - by) * 8.0 + 0.5);
+        if (fx == 8) { fx = 0; ++bx; }
+        if (fy == 8) { fy = 0; ++by; }
+        const uint8_t* st = dotStamp_.data() + static_cast<size_t>(fy * 8 + fx) * n * n;
+        const uint8_t* box = dotStampBox_.data() + (fy * 8 + fx) * 4;
+        const int j0 = std::max<int>(box[2], R - by), j1 = std::min<int>(box[3], pg.h - by + R);
+        if (n <= 8 && bx - R >= 0 && bx - R + 8 <= pg.w) {
+            const uint64_t bandAll = 0x0101010101010101ULL * band;
+            const size_t ph = static_cast<size_t>(fy * 8 + fx) * 8;
+            for (int j = j0; j < j1; ++j) {
+                uint8_t* row = pg.pix.data() + static_cast<size_t>(by - R + j) * pg.w + (bx - R);
+                uint64_t v;
+                std::memcpy(&v, row, 8);
+                v = addInk(v, dotStampWord_[ph + j], dotStampMask_[ph + j], bandAll);
+                std::memcpy(row, &v, 8);
+            }
+            return;
+        }
+        const int i0 = std::max<int>(box[0], R - bx), i1 = std::min<int>(box[1], pg.w - bx + R);
+        for (int j = j0; j < j1; ++j) {
+            uint8_t* row = pg.pix.data() + static_cast<size_t>(by - R + j) * pg.w + (bx - R);
+            const uint8_t* srow = st + j * n;
+            for (int i = i0; i < i1; ++i) {
+                const int sum = (row[i] & 0x1F) + srow[i];
+                row[i] = static_cast<uint8_t>((row[i] & 0xE0) | (srow[i] ? band : 0) |
+                                              (sum > 31 ? 31 : sum));
+            }
+        }
+        return;
+    }
+
+    // Round over a box: a pin of the wire's diameter at the centre of every
+    // strike in it — the strike centres fill a rectangle (a segment for
+    // bold's second pass or an underline), and the ink is every point within
+    // a radius of it. Anti-aliased by the pixel centre's distance to that
+    // edge (one pixel of ramp), at the page's resolution. Ink ADDS,
+    // saturating: where two dots overlap the paper takes both strikes, and a
+    // pixel two rows of dots each half cover is whole — which is what keeps
+    // an area of overlapping dots solid. The colour bands are OR'd per pixel
+    // as before, so an overprint mixes per dot.
+    const double s  = static_cast<double>(dpi_);
+    const double r  = 0.5 * wire * s;
+    const double cw = (cellW > 0.0 && cellW < wInch) ? cellW : wInch;
+    const double ch = (cellH > 0.0 && cellH < hInch) ? cellH : hInch;
+    const double cx0 = (xInch + 0.5 * cw) * s, cx1 = (xInch + wInch - 0.5 * cw) * s;
+    const double cy0 = (y0in + 0.5 * ch) * s,  cy1 = (y0in + hInch - 0.5 * ch) * s;
+    const int x0 = std::max(0, static_cast<int>(std::floor(cx0 - r - 0.5)));
+    const int x1 = std::min(pg.w, static_cast<int>(std::ceil(cx1 + r + 0.5)));
+    const int y0 = std::max(0, static_cast<int>(std::floor(cy0 - r - 0.5)));
+    const int y1 = std::min(pg.h, static_cast<int>(std::ceil(cy1 + r + 0.5)));
+    for (int y = y0; y < y1; ++y) {
+        const double py = y + 0.5;
+        const double dy = std::max(0.0, std::max(cy0 - py, py - cy1));
+        uint8_t* row = pg.pix.data() + static_cast<size_t>(y) * pg.w;
+        for (int x = x0; x < x1; ++x) {
+            const double px = x + 0.5;
+            const double dx = std::max(0.0, std::max(cx0 - px, px - cx1));
+            const double cov = r + 0.5 - std::sqrt(dx * dx + dy * dy);
+            if (cov <= 0.0) continue;
+            const int add = static_cast<int>((cov >= 1.0 ? 1.0 : cov) * 31.0 + 0.5);
+            if (add == 0) continue;
+            const int sum = std::min(31, (row[x] & 0x1F) + add);
+            row[x] = static_cast<uint8_t>((row[x] & 0xE0) | band | sum);
+        }
+    }
+}
+
 void ImageWriter::fillDots(double xInch, double yInch, double wInch, double hInch,
                            double cellW, double cellH)
 {
@@ -381,135 +557,333 @@ void ImageWriter::fillDots(double xInch, double yInch, double wInch, double hInc
     // on the sheet still attached above (a reverse feed).
     const double ys = formTopAbs_ + yInch - sheetTopAbs_;
     const double wire = dotShape_ == DotShape::Round ? wireDiameterIn() : 0.0;
-
-    // Square: the whole box, full ink, the colour bands OR'd — POM2's look
-    // until 2026-12-09 and the heads with no wire diameter.
-    auto square = [&](Page& pg, double y0in, double y1in) {
-        int x0 = static_cast<int>(std::floor(xInch * dpi_ + 0.5));
-        int x1 = static_cast<int>(std::floor((xInch + wInch) * dpi_ + 0.5));
-        int y0 = static_cast<int>(std::floor(y0in * dpi_ + 0.5));
-        int y1 = static_cast<int>(std::floor(y1in * dpi_ + 0.5));
-        if (x1 <= x0) x1 = x0 + 1;       // a dot is never sub-pixel
-        if (y1 <= y0) y1 = y0 + 1;
-        x0 = std::max(x0, 0); y0 = std::max(y0, 0);
-        x1 = std::min(x1, pg.w); y1 = std::min(y1, pg.h);
-        if (x0 >= x1 || y0 >= y1) return;
-        const uint8_t ink = static_cast<uint8_t>(color_ | 0x1F);
-        for (int y = y0; y < y1; ++y) {
-            uint8_t* row = pg.pix.data() + static_cast<size_t>(y) * pg.w;
-            for (int x = x0; x < x1; ++x) row[x] |= ink;
-        }
-    };
-
-    // Round: a pin of the wire's diameter at the centre of every strike in
-    // the box — the strike centres fill a rectangle (a point for one dot, a
-    // segment for bold's second pass or an underline), and the ink is every
-    // point within a radius of it. Anti-aliased by the pixel centre's
-    // distance to that edge (one pixel of ramp), at the page's resolution.
-    // Ink ADDS, saturating: where two dots overlap the paper takes both
-    // strikes, and a pixel two rows of dots each half cover is whole —
-    // which is what keeps an area of overlapping dots solid. The colour
-    // bands are OR'd per pixel as before, so an overprint mixes per dot.
-    auto round = [&](Page& pg, double y0in) {
-        const double s  = static_cast<double>(dpi_);
-        const double r  = 0.5 * wire * s;
-        const double cw = (cellW > 0.0 && cellW < wInch) ? cellW : wInch;
-        const double ch = (cellH > 0.0 && cellH < hInch) ? cellH : hInch;
-        const double cx0 = (xInch + 0.5 * cw) * s, cx1 = (xInch + wInch - 0.5 * cw) * s;
-        const double cy0 = (y0in + 0.5 * ch) * s,  cy1 = (y0in + hInch - 0.5 * ch) * s;
-        const int x0 = std::max(0, static_cast<int>(std::floor(cx0 - r - 0.5)));
-        const int x1 = std::min(pg.w, static_cast<int>(std::ceil(cx1 + r + 0.5)));
-        const int y0 = std::max(0, static_cast<int>(std::floor(cy0 - r - 0.5)));
-        const int y1 = std::min(pg.h, static_cast<int>(std::ceil(cy1 + r + 0.5)));
-        const uint8_t band = static_cast<uint8_t>(color_ & 0xE0);
-        for (int y = y0; y < y1; ++y) {
-            const double py = y + 0.5;
-            const double dy = std::max(0.0, std::max(cy0 - py, py - cy1));
-            uint8_t* row = pg.pix.data() + static_cast<size_t>(y) * pg.w;
-            for (int x = x0; x < x1; ++x) {
-                const double px = x + 0.5;
-                const double dx = std::max(0.0, std::max(cx0 - px, px - cx1));
-                const double cov = r + 0.5 - std::sqrt(dx * dx + dy * dy);
-                if (cov <= 0.0) continue;
-                const int add = static_cast<int>((cov >= 1.0 ? 1.0 : cov) * 31.0 + 0.5);
-                if (add == 0) continue;
-                const int sum = std::min(31, (row[x] & 0x1F) + add);
-                row[x] = static_cast<uint8_t>((row[x] & 0xE0) | band | sum);
-            }
-        }
-    };
-
-    // One strike — the common case, every dot of a glyph or a graphics
-    // column — stamps a precomputed dot: the same ink as `round`, measured at
-    // the dot centre's sub-pixel phase (1/8 px), without a square root per
-    // pixel. That keeps the round page within reach of the square one.
-    const bool single = wire > 0.0 &&
-                        (cellW <= 0.0 || cellW >= wInch) && (cellH <= 0.0 || cellH >= hInch);
-    if (single) {
-        const double dpx = wire * dpi_;
-        if (dpx != dotStampKey_) {
-            dotStampKey_ = dpx;
-            const double r = 0.5 * dpx;
-            dotStampR_ = static_cast<int>(std::ceil(r + 0.5));
-            const int n = 2 * dotStampR_ + 1;
-            dotStamp_.assign(static_cast<size_t>(64) * n * n, 0);
-            dotStampBox_.assign(static_cast<size_t>(64) * 4, 0);
-            for (int fy = 0; fy < 8; ++fy)
-                for (int fx = 0; fx < 8; ++fx) {
-                    uint8_t* st = dotStamp_.data() + static_cast<size_t>(fy * 8 + fx) * n * n;
-                    for (int j = 0; j < n; ++j)
-                        for (int i = 0; i < n; ++i) {
-                            // pixel (base + i - R) centre vs the dot at base + f
-                            const double dx = (i - dotStampR_ + 0.5) - fx / 8.0;
-                            const double dy = (j - dotStampR_ + 0.5) - fy / 8.0;
-                            const double cov = r + 0.5 - std::sqrt(dx * dx + dy * dy);
-                            st[j * n + i] = cov <= 0.0 ? 0
-                                : static_cast<uint8_t>((cov >= 1.0 ? 1.0 : cov) * 31.0 + 0.5);
-                        }
-                    // Only the inked part is visited.
-                    int i0 = n, i1 = -1, j0 = n, j1 = -1;
-                    for (int j = 0; j < n; ++j)
-                        for (int i = 0; i < n; ++i)
-                            if (st[j * n + i]) {
-                                i0 = std::min(i0, i); i1 = std::max(i1, i);
-                                j0 = std::min(j0, j); j1 = std::max(j1, j);
-                            }
-                    uint8_t* box = dotStampBox_.data() + (fy * 8 + fx) * 4;
-                    box[0] = static_cast<uint8_t>(i0); box[1] = static_cast<uint8_t>(i1 + 1);
-                    box[2] = static_cast<uint8_t>(j0); box[3] = static_cast<uint8_t>(j1 + 1);
-                }
-        }
-    }
-    auto stamp = [&](Page& pg, double y0in) {
-        const int R = dotStampR_, n = 2 * R + 1;
-        const double cx = (xInch + 0.5 * wInch) * dpi_, cy = (y0in + 0.5 * hInch) * dpi_;
-        int bx = static_cast<int>(std::floor(cx)), by = static_cast<int>(std::floor(cy));
-        int fx = static_cast<int>((cx - bx) * 8.0 + 0.5), fy = static_cast<int>((cy - by) * 8.0 + 0.5);
-        if (fx == 8) { fx = 0; ++bx; }
-        if (fy == 8) { fy = 0; ++by; }
-        const uint8_t* st = dotStamp_.data() + static_cast<size_t>(fy * 8 + fx) * n * n;
-        const uint8_t* box = dotStampBox_.data() + (fy * 8 + fx) * 4;
-        const uint8_t band = static_cast<uint8_t>(color_ & 0xE0);
-        const int i0 = std::max<int>(box[0], R - bx), i1 = std::min<int>(box[1], pg.w - bx + R);
-        const int j0 = std::max<int>(box[2], R - by), j1 = std::min<int>(box[3], pg.h - by + R);
-        for (int j = j0; j < j1; ++j) {
-            uint8_t* row = pg.pix.data() + static_cast<size_t>(by - R + j) * pg.w + (bx - R);
-            const uint8_t* srow = st + j * n;
-            for (int i = i0; i < i1; ++i) {
-                const int sum = (row[i] & 0x1F) + srow[i];
-                row[i] = static_cast<uint8_t>((row[i] & 0xE0) | (srow[i] ? band : 0) |
-                                              (sum > 31 ? 31 : sum));
-            }
-        }
-    };
-    auto paint = [&](Page& pg, double y0in) {
-        if (single)        stamp(pg, y0in);
-        else if (wire > 0.0) round(pg, y0in);
-        else               square(pg, y0in, y0in + hInch);
-    };
-    if (ys - wire < 0.0 && havePrev_) paint(prev_, ys + defaultPageHeight_);
-    if (ys + hInch > 0.0 || wire > 0.0) paint(current_, ys);
+    if (ys - wire < 0.0 && havePrev_)
+        inkBox(prev_, xInch, ys + defaultPageHeight_, wInch, hInch, cellW, cellH, wire, color_);
+    if (ys + hInch > 0.0 || wire > 0.0)
+        inkBox(current_, xInch, ys, wInch, hInch, cellW, cellH, wire, color_);
     ++revision_;
+}
+
+void ImageWriter::passOrigin(double xInch, double yInch, int& bx, int& by, int& phase) const
+{
+    // The origin's pixel and its 1/8-pixel phase, as inkBox places one dot;
+    // every dot of a pass keeps its offset from it.
+    const double ox = xInch * dpi_, oy = (formTopAbs_ + yInch - sheetTopAbs_) * dpi_;
+    bx = static_cast<int>(std::floor(ox));
+    by = static_cast<int>(std::floor(oy));
+    int fx = static_cast<int>((ox - bx) * 8.0 + 0.5), fy = static_cast<int>((oy - by) * 8.0 + 0.5);
+    if (fx == 8) { fx = 0; ++bx; }
+    if (fy == 8) { fy = 0; ++by; }
+    phase = fy * 8 + fx;
+}
+
+void ImageWriter::buildPass(InkPass& p, const PassDots& pass, int phase, double wire)
+{
+    // Strike the dots one by one exactly as fillDots would, on a scratch page
+    // whose origin pixel sits at the same phase, and keep the inked part.
+    const int fx = phase & 7, fy = phase >> 3;
+    const double wirePx = wire * dpi_;
+    p.words = p.rows = 0;
+    p.ink.clear(); p.lane.clear();
+    passXy_.clear();
+    if (pass.emit) pass.emit(pass.ctx, passXy_);
+    if (passXy_.empty()) return;
+    double minX = passXy_[0], maxX = minX, minY = passXy_[1], maxY = minY;
+    for (size_t i = 0; i < passXy_.size(); i += 2) {
+        minX = std::min(minX, passXy_[i]);     maxX = std::max(maxX, passXy_[i]);
+        minY = std::min(minY, passXy_[i + 1]); maxY = std::max(maxY, passXy_[i + 1]);
+    }
+    const int margin = static_cast<int>(std::ceil(wirePx)) + 3;
+    const int offX = margin - static_cast<int>(std::floor(minX * dpi_));
+    const int offY = margin - static_cast<int>(std::floor(minY * dpi_));
+    passPage_.dpi = dpi_;
+    passPage_.w = offX + static_cast<int>(std::ceil((maxX + pass.inkW) * dpi_)) + margin;
+    passPage_.h = offY + static_cast<int>(std::ceil((maxY + pass.inkH) * dpi_)) + margin;
+    passPage_.pix.assign(static_cast<size_t>(passPage_.w) * passPage_.h, 0);
+    const double x0 = (offX + fx / 8.0) / dpi_, y0 = (offY + fy / 8.0) / dpi_;
+    for (size_t i = 0; i < passXy_.size(); i += 2)
+        inkBox(passPage_, x0 + passXy_[i], y0 + passXy_[i + 1],
+               pass.inkW, pass.inkH, pass.cellW, pass.cellH, wire, 0);
+    int i0 = passPage_.w, i1 = -1, j0 = passPage_.h, j1 = -1;
+    for (int j = 0; j < passPage_.h; ++j)
+        for (int i = 0; i < passPage_.w; ++i)
+            if (passPage_.pix[static_cast<size_t>(j) * passPage_.w + i]) {
+                i0 = std::min(i0, i); i1 = std::max(i1, i);
+                j0 = std::min(j0, j); j1 = std::max(j1, j);
+            }
+    if (i1 < 0) return;
+    p.ox = i0 - offX;
+    p.oy = j0 - offY;
+    p.words = (i1 - i0 + 8) / 8;
+    p.rows = j1 - j0 + 1;
+    p.ink.assign(static_cast<size_t>(p.words) * p.rows, 0);
+    p.lane.assign(p.ink.size(), 0);
+    for (int j = 0; j < p.rows; ++j)
+        for (int w = 0; w < p.words; ++w) {
+            uint8_t ink[8] = {}, lane[8] = {};
+            for (int k = 0; k < 8; ++k) {
+                const int i = i0 + w * 8 + k;
+                if (i > i1) break;
+                ink[k]  = passPage_.pix[static_cast<size_t>(j0 + j) * passPage_.w + i];
+                lane[k] = ink[k] ? 0xFF : 0x00;
+            }
+            std::memcpy(&p.ink[static_cast<size_t>(j) * p.words + w], ink, 8);
+            std::memcpy(&p.lane[static_cast<size_t>(j) * p.words + w], lane, 8);
+        }
+}
+
+bool ImageWriter::layPass(const InkPass& p, int bx, int by)
+{
+    // Nothing struck: nothing happens, as with no fillDots at all.
+    if (p.rows == 0) return true;
+    // The pass must lie whole on the sheet under the head; at an edge, or
+    // reaching the sheet above, the dots go one by one (fillDots clips them
+    // and splits them across the perforation).
+    const int x0 = bx + p.ox, y0 = by + p.oy;
+    if (x0 < 0 || y0 < 0 || x0 + p.words * 8 > current_.w || y0 + p.rows > current_.h)
+        return false;
+    if (!lineInked_) noteLineInk();      // CAN's copy of the band, before the first dot
+    if (noPaper_) return true;           // past the end of the paper: the platen
+    const uint64_t bandAll = 0x0101010101010101ULL * static_cast<uint8_t>(color_ & 0xE0);
+    uint8_t* row = current_.pix.data() + static_cast<size_t>(y0) * current_.w + x0;
+    const size_t stride = static_cast<size_t>(current_.w);
+    const uint64_t* ink = p.ink.data();
+    const uint64_t* lane = p.lane.data();
+    for (int j = 0; j < p.rows; ++j, row += stride)
+        for (int w = 0; w < p.words; ++w, ++ink, ++lane) {
+            uint64_t v;
+            std::memcpy(&v, row + 8 * w, 8);
+            v = addInk(v, *ink, *lane, bandAll);
+            std::memcpy(row + 8 * w, &v, 8);
+        }
+    ++revision_;
+    return true;
+}
+
+bool ImageWriter::strikePass(double xInch, double yInch, const PassDots& pass)
+{
+    if (dotShape_ != DotShape::Round || current_.pix.empty()) return false;
+    const double wire = wireDiameterIn();
+    if (wire <= 0.0) return false;
+    int bx = 0, by = 0, phase = 0;
+    passOrigin(xInch, yInch, bx, by, phase);
+    const double wirePx = wire * dpi_;
+    const double geom[5] = {pass.geom, pass.inkW, pass.inkH, pass.cellW, pass.cellH};
+
+    // FNV-style mix of the key; equal keys always land in the same slot.
+    auto bitsOf = [](double d) { uint64_t u; std::memcpy(&u, &d, 8); return u; };
+    uint64_t h = 1469598103934665603ULL;
+    auto mix = [&h](uint64_t v) { h = (h ^ v) * 1099511628211ULL; h ^= h >> 29; };
+    mix(pass.content[0]); mix(pass.content[1]);
+    for (double g : geom) mix(bitsOf(g));
+    mix(bitsOf(wirePx)); mix(static_cast<uint64_t>(phase));
+    // Open addressing, eight probes: a pass is always met before the first
+    // empty slot of its walk (nothing is removed, only replaced in place).
+    // Full past three quarters, the table starts over.
+    constexpr size_t kSlots = 4096;
+    if (inkPasses_.empty() || inkPassCount_ > kSlots * 3 / 4) {
+        inkPasses_.assign(kSlots, InkPass{});
+        inkPassCount_ = 0;
+    }
+    InkPass* hit = nullptr;
+    InkPass* slot = nullptr;
+    for (size_t k = 0, i = h & (kSlots - 1); k < 8; ++k, i = (i + 1) & (kSlots - 1)) {
+        InkPass& q = inkPasses_[i];
+        if (q.phase < 0) { slot = &q; ++inkPassCount_; break; }
+        if (q.phase == phase && q.wirePx == wirePx &&
+            q.content[0] == pass.content[0] && q.content[1] == pass.content[1] &&
+            std::memcmp(q.geom, geom, sizeof geom) == 0) { hit = &q; break; }
+    }
+    if (!hit) {
+        InkPass& p = slot ? *slot : inkPasses_[h & (kSlots - 1)];
+        p.content[0] = pass.content[0]; p.content[1] = pass.content[1];
+        std::memcpy(p.geom, geom, sizeof geom);
+        p.wirePx = wirePx;
+        p.phase = phase;
+        buildPass(p, pass, phase, wire);
+        hit = &p;
+    }
+    const InkPass& p = *hit;
+    return layPass(p, bx, by);
+}
+
+const ImageWriter::ColumnInk& ImageWriter::columnNibble(int phase, unsigned bits, double wire)
+{
+    ColumnInk& c = columnNibbles_[static_cast<size_t>(phase) * 16 + bits];
+    if (c.at >= 0) return c;
+    struct Nibble { unsigned bits; double dotH; };
+    const Nibble nb{bits, columnGeom_[2]};
+    PassDots pass;
+    pass.inkW = columnGeom_[0]; pass.inkH = columnGeom_[2];
+    pass.cellW = columnGeom_[1]; pass.cellH = columnGeom_[2];
+    pass.ctx = &nb;
+    pass.emit = [](const void* ctx, std::vector<double>& xy) {
+        const Nibble& q = *static_cast<const Nibble*>(ctx);
+        for (int t = 0; t < 4; ++t)
+            if (q.bits & (1u << t)) { xy.push_back(0.0); xy.push_back(t * q.dotH); }
+    };
+    InkPass tmp;
+    buildPass(tmp, pass, phase, wire);
+    c.at = static_cast<int32_t>(columnPool_.size());
+    c.ox = static_cast<int16_t>(tmp.ox);
+    c.oy = static_cast<int16_t>(tmp.oy);
+    c.words = static_cast<uint8_t>(tmp.words);
+    c.rows = static_cast<uint8_t>(tmp.rows);
+    for (size_t k = 0; k < tmp.ink.size(); ++k) {
+        columnPool_.push_back(tmp.ink[k]);
+        columnPool_.push_back(tmp.lane[k]);
+    }
+    return c;
+}
+
+const ImageWriter::ColumnInk& ImageWriter::columnByte(int phase, unsigned byte, double wire)
+{
+    // The two halves added: the top four dots at the byte's phase, the bottom
+    // four columnHalf8_ eighths of a pixel lower (the phase they would have
+    // had alone, give or take the eighth both are rounded to).
+    if (columnBytes_[static_cast<size_t>(phase) * 256 + byte].at >= 0)
+        return columnBytes_[static_cast<size_t>(phase) * 256 + byte];
+    const int fx = phase & 7, fy = phase >> 3;
+    const int y2 = fy + columnHalf8_;
+    const int dy = y2 >> 3;                       // columnHalf8_ >= 0
+    const int phase2 = (y2 & 7) * 8 + fx;
+    const ColumnInk lo = columnNibble(phase, byte & 15, wire);
+    const ColumnInk hi = columnNibble(phase2, byte >> 4, wire);
+    ColumnInk& c = columnBytes_[static_cast<size_t>(phase) * 256 + byte];
+    c.at = static_cast<int32_t>(columnPool_.size());
+    if (lo.rows && hi.rows && (lo.ox != hi.ox || lo.words != hi.words)) {
+        c.split = true;                           // laid half by half
+        return c;
+    }
+    const ColumnInk& any = lo.rows ? lo : hi;
+    const int top = lo.rows ? (hi.rows ? std::min<int>(lo.oy, dy + hi.oy) : lo.oy) : dy + hi.oy;
+    const int bot = std::max(lo.rows ? lo.oy + lo.rows : top, hi.rows ? dy + hi.oy + hi.rows : top);
+    if (bot - top > 255) { c.split = true; return c; }
+    c.ox = any.ox;
+    c.oy = static_cast<int16_t>(top);
+    c.words = any.words;
+    c.rows = static_cast<uint8_t>(bot - top);
+    columnPool_.resize(columnPool_.size() + static_cast<size_t>(c.rows) * c.words * 2, 0);
+    auto add = [&](const ColumnInk& h, int off) {
+        if (!h.rows) return;
+        for (int j = 0; j < h.rows; ++j)
+            for (int w = 0; w < h.words; ++w) {
+                const size_t src = static_cast<size_t>(h.at) + (static_cast<size_t>(j) * h.words + w) * 2;
+                const size_t dst = static_cast<size_t>(c.at) +
+                                   (static_cast<size_t>(off + j) * c.words + w) * 2;
+                columnPool_[dst] = addInk(columnPool_[dst], columnPool_[src], 0, 0);
+                columnPool_[dst + 1] |= columnPool_[src + 1];
+            }
+    };
+    add(lo, lo.oy - top);
+    add(hi, dy + hi.oy - top);
+    return c;
+}
+
+bool ImageWriter::layColumnInk(const ColumnInk& c, int bx, int by, uint64_t bandAll)
+{
+    if (c.rows == 0) return true;
+    const int x0 = bx + c.ox, y0 = by + c.oy;
+    if (x0 < 0 || y0 < 0 || x0 + c.words * 8 > current_.w || y0 + c.rows > current_.h)
+        return false;
+    uint8_t* row = current_.pix.data() + static_cast<size_t>(y0) * current_.w + x0;
+    const size_t stride = static_cast<size_t>(current_.w);
+    const uint64_t* src = columnPool_.data() + c.at;
+    if (c.words == 1) {                  // a column: one word a row
+        for (int j = 0; j < c.rows; ++j, row += stride, src += 2) {
+            uint64_t v;
+            std::memcpy(&v, row, 8);
+            v = addInk(v, src[0], src[1], bandAll);
+            std::memcpy(row, &v, 8);
+        }
+        return true;
+    }
+    for (int j = 0; j < c.rows; ++j, row += stride)
+        for (int w = 0; w < c.words; ++w, src += 2) {
+            uint64_t v;
+            std::memcpy(&v, row + 8 * w, 8);
+            v = addInk(v, src[0], src[1], bandAll);
+            std::memcpy(row + 8 * w, &v, 8);
+        }
+    return true;
+}
+
+unsigned ImageWriter::strikeColumn(double xInch, double yInch, const uint8_t* column,
+                                   int bytes, bool msbTop, double inkW, double dotW, double dotH,
+                                   double wire)
+{
+    // Graphics come a column at a time, tens of thousands a page: each byte's
+    // pattern and phase index a table straight, with no key to hash. A byte
+    // is made by adding its two halves, sixteen patterns of four pins (made
+    // from the dots), so the first page is not spent making 256 x phases
+    // passes from scratch. Ink adds, so what is laid is what the dots leave
+    // one by one. The tables hold one geometry (the run's densities, the
+    // wire, the page's resolution) and start over when it changes.
+    unsigned left = 0;
+    for (int i = 0; i < bytes; ++i) if (column[i]) left |= 1u << i;
+    if (!left || wire <= 0.0 || current_.pix.empty()) return left;
+    const double geom[5] = {inkW, dotW, dotH, wire, static_cast<double>(dpi_)};
+    if (columnNibbles_.empty() || std::memcmp(columnGeom_, geom, sizeof geom) != 0) {
+        std::memcpy(columnGeom_, geom, sizeof geom);
+        columnNibbles_.assign(64 * 16, ColumnInk{});
+        columnBytes_.assign(64 * 256, ColumnInk{});
+        columnPool_.clear();
+        columnHalf8_ = static_cast<int>(std::floor(4.0 * dotH * dpi_ * 8.0 + 0.5));
+    }
+    // [the walk] C. Itoh packs pin 1 (top) in bit 0, Epson in bit 7: the
+    // tables take the top dot in bit 0.
+    static constexpr uint8_t kRev4[16] = {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15};
+    const double ox = xInch * dpi_;
+    int bx = static_cast<int>(std::floor(ox));
+    int fx = static_cast<int>((ox - bx) * 8.0 + 0.5);
+    if (fx == 8) { fx = 0; ++bx; }
+    const double ys = formTopAbs_ + yInch - sheetTopAbs_;
+    const uint64_t bandAll = 0x0101010101010101ULL * static_cast<uint8_t>(color_ & 0xE0);
+    bool inked = false, laid = false;
+    for (int i = 0; i < bytes; ++i) {
+        const uint8_t raw = column[i];
+        if (!raw) continue;
+        const unsigned b = msbTop ? static_cast<unsigned>(kRev4[raw >> 4] | kRev4[raw & 15] << 4) : raw;
+        const double oy = (ys + i * 8 * dotH) * dpi_;
+        int by = static_cast<int>(std::floor(oy));
+        int fy = static_cast<int>((oy - by) * 8.0 + 0.5);
+        if (fy == 8) { fy = 0; ++by; }
+        const int phase = fy * 8 + fx;
+        const ColumnInk& c0 = columnBytes_[static_cast<size_t>(phase) * 256 + b];
+        const ColumnInk& c = c0.at >= 0 ? c0 : columnByte(phase, b, wire);
+        // The first ink of the line: CAN's copy of the band, before it.
+        auto firstInk = [&] {
+            if (!inked && !lineInked_) noteLineInk();
+            inked = true;
+            return !noPaper_;
+        };
+        if (!c.split) {
+            const int x0 = bx + c.ox, y0 = by + c.oy;
+            if (x0 < 0 || y0 < 0 || x0 + c.words * 8 > current_.w || y0 + c.rows > current_.h)
+                continue;                          // the edge: dot by dot
+            if (firstInk()) laid = layColumnInk(c, bx, by, bandAll) || laid;
+            left &= ~(1u << i);
+            continue;
+        }
+        const ColumnInk& lo = columnNibble(phase, b & 15, wire);
+        const int y2 = fy + columnHalf8_;
+        const ColumnInk& hi = columnNibble((y2 & 7) * 8 + fx, b >> 4, wire);
+        const int by2 = by + (y2 >> 3);
+        auto fits = [&](const ColumnInk& h, int yb) {
+            const int x0 = bx + h.ox, y0 = yb + h.oy;
+            return h.rows == 0 || (x0 >= 0 && y0 >= 0 && x0 + h.words * 8 <= current_.w &&
+                                   y0 + h.rows <= current_.h);
+        };
+        if (!fits(lo, by) || !fits(hi, by2)) continue;
+        if (firstInk()) {
+            layColumnInk(lo, bx, by, bandAll);
+            layColumnInk(hi, bx, by2, bandAll);
+            laid = true;
+        }
+        left &= ~(1u << i);
+    }
+    if (laid) ++revision_;
+    return left;
 }
 
 } // namespace pom2

@@ -379,8 +379,49 @@ void testRoundDots()
 
 } // namespace
 
+// Round dots go a pass at a time (a glyph, a graphics byte) through a cache
+// of their ink (ImageWriter_Paper.cpp, strikePass / strikeColumn): what the
+// cache holds must never change the page. The same job on a fresh printer
+// and on one that has already printed other glyphs, styles, colours and
+// graphics (then fed to a new sheet) leaves the same bytes, at 144 and 300
+// dpi; and a line running to the right edge (where a pass falls back to the
+// dots one by one) still prints its last glyph.
+void testRoundDotPassesAreStateless()
+{
+    std::string job = kEsc + "a2" + "NLQ: The quick brown fox 0123\r\n" +
+                      kEsc + "a1" + "Draft: jumps over the lazy dog\r\n" +
+                      kEsc + "a0" + kEsc + "!" + "Bold" + kEsc + "\"" + " " +
+                      kEsc + "X" + "under" + kEsc + "Y" + " " + kEsc + "K2" + "magenta" +
+                      kEsc + "K0" + "\r\n" + kEsc + "G0200";
+    for (int i = 0; i < 200; ++i) job += static_cast<char>((i * 37) & 0xFF);
+    job += "\r\n";
+    std::string other = kEsc + "a2" + "Zyxw VUTS %&*() " + kEsc + "a0" + kEsc + "!" + "qrst" +
+                        kEsc + "\"" + kEsc + "K1" + "abc" + kEsc + "K0" + "\r\n" + kEsc + "G0100";
+    for (int i = 0; i < 100; ++i) other += static_cast<char>((i * 91 + 7) & 0xFF);
+    other += "\r\n";
+    for (int dpi : {144, 300}) {
+        auto a = fresh(dpi);
+        send(*a, job);
+        auto b = fresh(dpi);
+        send(*b, other + job + other + "\f");
+        send(*b, job);
+        assert(!blank(a->currentPage()));
+        assert(a->currentPage().pix == b->currentPage().pix && "the pass cache changed the page");
+    }
+    // The right edge: 'W' after 'W' up to the margin, every one inked.
+    auto e = fresh(144);
+    send(*e, kEsc + "a2" + std::string(200, 'W') + "\r\n");
+    const ImageWriter::Page& p = e->currentPage();
+    int lastInk = -1;
+    for (int y = 0; y < p.h; ++y)
+        for (int x = 0; x < p.w; ++x)
+            if (p.pix[static_cast<size_t>(y) * p.w + x] && x > lastInk) lastInk = x;
+    assert(lastInk > p.w * 9 / 10 && "the glyphs at the right edge were dropped");
+}
+
 int main()
 {
+    testRoundDotPassesAreStateless();
     testRoundDots();
     testLabels();
     testNoFormLengthEjectsTheStack();
